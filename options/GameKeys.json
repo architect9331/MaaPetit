@@ -101,8 +101,19 @@
       "type": "select",
       "label": "手机键",
       "description": "打开游戏内手机桌面的快捷键（用于进入活动中心、络米足迹、小街角、奇物商城等应用）。",
-      "default_case": "tab",
+      "default_case": "esc",
       "cases": [
+        {
+          "name": "esc",
+          "label": "ESC（推荐）",
+          "pipeline_override": {
+            "MaaPetit_Key_Phone": {
+              "custom_action_param": {
+                "key": "esc"
+              }
+            }
+          }
+        },
         {
           "name": "tab",
           "label": "TAB",
@@ -121,17 +132,6 @@
             "MaaPetit_Key_Phone": {
               "custom_action_param": {
                 "key": "p"
-              }
-            }
-          }
-        },
-        {
-          "name": "esc",
-          "label": "ESC",
-          "pipeline_override": {
-            "MaaPetit_Key_Phone": {
-              "custom_action_param": {
-                "key": "esc"
               }
             }
           }
@@ -192,8 +192,19 @@
     "GameKey_Backpack": {
       "type": "select",
       "label": "背包键",
-      "default_case": "b",
+      "default_case": "e",
       "cases": [
+        {
+          "name": "e",
+          "label": "E（推荐）",
+          "pipeline_override": {
+            "MaaPetit_Key_Backpack": {
+              "custom_action_param": {
+                "key": "e"
+              }
+            }
+          }
+        },
         {
           "name": "b",
           "label": "B",

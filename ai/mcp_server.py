@@ -184,9 +184,10 @@ def get_setup_status(_):
         "version": interface["version"], "app_running": running(), "config_exists": config is not None,
         "can_write": ALLOW_WRITE and not running() and config is not None, "write_enabled": ALLOW_WRITE,
         "first_run_notice_confirmed": False, "pages": [],
-        "requirements": ["游戏画面为 16:9，推荐 1920×1080", "核对「设置 → 任务设置 → 游戏键位」与游戏内一致",
-                         "所选任务涉及的地图、传送点、能力和关卡已解锁",
-                         "使用五星全收集前，清除游戏内祝福闪光仓库的筛选"],
+        "requirements": ["游戏画面为 16:9 窗口模式，推荐 1920×1080 或 1280×720",
+                         "若游戏以管理员权限运行，请同样以管理员权限启动 MaaPetit",
+                         "核对「设置 → 任务设置 → 游戏键位与对话辅助」符合当前操作习惯",
+                         "所选任务涉及的界面或地图功能（如星空街市、足迹手册）已在游戏内解锁"],
     }
     if config:
         status["first_run_notice_confirmed"] = bool(config.get("settings", {}).get("setupVersion"))
@@ -292,9 +293,11 @@ def set_task_option(args):
 def set_game_keys(args):
     config = writable_config()
     interface = load_interface()
-    if args["option"] not in interface["global_options"] or not args["option"].startswith("GameKeys"):
-        raise ToolError(f"按键选项只能是 {[key for key in interface['global_options'] if key.startswith('GameKeys')]}。")
-    value = checked_value(args["option"], interface["options"][args["option"]], args["values"])
+    allowed_keys = [key for key in interface["global_options"] if key.startswith("GameKey")]
+    if args["option"] not in allowed_keys:
+        raise ToolError(f"按键选项只能是 {allowed_keys}。")
+    raw_value = args["value"] if "value" in args else args["values"]
+    value = checked_value(args["option"], interface["options"][args["option"]], raw_value)
     config.setdefault("globalOptionValues", {})[args["option"]] = value
     return {"option": args["option"], "stored": value, "backup": save_config(config)}
 
@@ -312,7 +315,8 @@ WRITE_TOOLS = {
     "add_task": (add_task, "把任务添加到配置页末尾。需要先取得用户同意。", {"page": PAGE, "task": TASK}, ["page", "task"]),
     "set_task_option": (set_task_option, "修改任务选项。switch 传布尔值，select 传 case 名，checkbox 传 case 名数组，input 传字段对象。需要先取得用户同意。",
                         {"page": PAGE, "task": TASK, "option": {"type": "string"}, "value": {}}, ["page", "task", "option", "value"]),
-    "set_game_keys": (set_game_keys, "修改全局游戏键位，values 是字段名到键名的对象。需要先取得用户同意。", {"option": {"type": "string"}, "values": {"type": "object"}}, ["option", "values"]),
+    "set_game_keys": (set_game_keys, "修改全局游戏键位选项（如 GameKey_Skip）。select 传 case 名到 value，input/hotkey 传字段对象到 value 或 values。需要先取得用户同意。",
+                      {"option": {"type": "string"}, "value": {}, "values": {"type": "object"}}, ["option"]),
 }
 ALLOW_WRITE = False
 

@@ -60,48 +60,6 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Local -Python
 
 构建工具的 npm 缓存及安装诊断日志保存在 `.build/npm-cache/`。GitHub 自动构建失败时会将其中的日志保存为 `MaaPetit-build-npm-logs` 附件，保留 7 天，便于定位安装失败的具体原因。
 
-## 识别模型更新
-
-`scripts/model_update.py` 负责游戏更新后的祝福闪光种类、等级、角标模型与衣柜服装目录，OCR 模型不在其中。工具只离线工作，不启动游戏。素材路径放在 `.local/model-update/config.json`，产物放在 `.build/model-update/<run>/`，两者都不进入仓库。
-
-按顺序运行，`<run>` 取一个版本名：
-
-| 步骤 | 命令（`python scripts/model_update.py ...`） | 约需 | 人工确认 |
-| --- | --- | --- | --- |
-| 0. 解包新版本物品表和图标 | 本机私有流程 | 约 20 分钟 | 卡片抽查 |
-| 1. 记录基线 | `init --run <run>` | 秒级 | |
-| 2. 对比差异 | `discover --run <run>` | 秒级 | 查看 `diff.json` 的新增、移除、改名 |
-| 3. 列出缺口 | `assets --run <run>` | 秒级 | 祝福名称和颜色自动取自游戏配置表，配置表缺的项才要手填 `blessing-labels.json`；确实缺图时用 `--accept-gaps "<原因>"` |
-| 4. 训练祝福 | `train --run <run> --model identity` | 约 2 分钟 | |
-| 5. 更新衣柜目录 | `train --run <run> --model wardrobe` | 秒级 | |
-| 6. 对比评估 | `evaluate --run <run> --model blessing`，`--model wardrobe` | 各数分钟 | 不通过时查看 `evaluation/*-gate.json` |
-| 7. 打包校验 | `package --run <run>` | 约 1 分钟 | 查看 `package.json` |
-| 8. 替换模型 | `promote --run <run> --confirm` | 约 1 分钟 | 由人决定是否替换 |
-
-衣柜读取直接使用图鉴文字识别与目录查表，更新时只扩展部位与服装标签映射，原有类别编号保持稳定。
-
-等级和角标的类别不随新祝福变化，第 6 步会检查它们在新图标上的表现。只有检查不通过或卡片界面变了才需要 `train --model level` 或 `badge`；界面变了还要先取得新的界面捕获。
-
-替换门禁：
-
-- 原有类别的准确率不能下降。下降就拦下；只有配对检验不显著时，才能用 `--waive "<检查名>=<原因>"` 记录原因后放行。
-- 新类别与原有类别在同样的合成条件下比较，不能显著偏低，并且必须认得自己的原始卡片。
-- 模型文件校验、标签一致性和打包运行环境中的实际加载都必须通过。
-
-门禁指标主要来自合成卡片和同一账号的截图，不代表真实游戏中的准确率。替换后仍需在游戏内核对新衣服和新祝福闪光。第 8 步只改工作区：它会更新模型、`build/resource-models.lock.json`、`model-contract.json` 和祝福闪光图鉴，并运行 `python scripts/release.py check`，失败时自动还原。提交、发版和本地客户端同步要另外进行。
-
-祝福闪光的模板回退图标来自公开 Wiki（`resource/image/blessing/`），需要另行补充。游戏导出素材不能放进仓库。
-
-## 祝福闪光角标模型
-
-发布包包含训练好的三分类模型，运行时使用现有 NumPy 和 OpenCV。需要重新训练时，在开发 Python 中安装 `build/requirements-model-training.txt`，然后运行：
-
-```powershell
-python scripts/train_blessing_badge.py --logs logs/blessing-lock --version <模型版本> --update-lock
-```
-
-训练使用经锁按钮核验的锁定状态、已确认的堆叠数量，以及整仓容量核对通过的单个未锁定样本。模型保存彩色像素与梯度特征的线性 SVM 权重；训练日志和原图保留在本地。分类分数处于模型间隔内或特征超出训练范围时，仓库读取会改用点击核验。新模型的游戏内表现由实际运行确认。
-
 ## GitHub 发布
 
 普通提交和推送只同步源码，不触发构建。日常开发时将待发布说明记录在 `CHANGELOG.md` 顶部的 `## [待发布]` 章节下。「Build Windows x64」工作流仅在手动触发时检查 `main` 分支：
@@ -118,8 +76,6 @@ gh workflow run build-windows.yml --ref main -f version=minor
 ```
 
 Windows 构建成功后，发布任务会创建指向本次构建提交的 `v<版本号>` 标签，上传运行包、源码包和 SHA-256 校验文件，核对 GitHub 上的附件哈希后公开 Release。新版本标为预发布，更新说明取自 `CHANGELOG.md` 中对应版本的内容。
-
-Release 公开后，服务器上的 QQ 机器人通过 GitHub Webhook 向交流群发送更新公告，包含版本号、完整更新日志和更新方式，长公告自动分条。程序与维护说明见 [QQ 更新公告](scripts/qq_notifier/README.md)。
 
 发布任务使用 `scripts/incremental.py` 对完整运行包逐文件计算 SHA-256，发布 `MaaPetit-v<版本>-update.json` 与 `MaaPetit-v<目标>-from-v<起始>.patch.zip`。版本清单保留最近 10 个起始版本的文件哈希，分别生成直达本版的增量包；增量包不小于完整包时只保留完整包。首次接入时从上一版本的完整运行包建立基准，后续直接复用上一版本的清单。附件校验文件覆盖完整包、源码包、版本清单和增量包。
 
