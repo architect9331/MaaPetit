@@ -93,10 +93,10 @@
         }
       ]
     },
-    "Fishing_AutoFood": {
+    "Fishing_AutoEat": {
       "type": "switch",
-      "label": "零体力自动补充便携餐食",
-      "description": "检测到右下角体力归零或「没有力气」提示时，自动按 Z 食用便携餐食；若餐食耗尽连续补充无效则安全停止。",
+      "label": "饥饿值为 0 时自动吃食物",
+      "description": "每竿抛竿前检测右下角饥饿值，为 0 且已配置快捷食物时自动按 Z 进食；未配置或餐食耗尽时安全停机防空挥。",
       "default_case": "Yes",
       "cases": [
         {
@@ -105,18 +105,18 @@
           "pipeline_override": {
             "MaaPetit_Fishing": {
               "custom_action_param": {
-                "auto_food": true
+                "auto_eat": true
               }
             }
           }
         },
         {
           "name": "No",
-          "label": "关闭（零体力直接停机）",
+          "label": "关闭",
           "pipeline_override": {
             "MaaPetit_Fishing": {
               "custom_action_param": {
-                "auto_food": false
+                "auto_eat": false
               }
             }
           }
@@ -189,7 +189,7 @@
       "option": [
         "Fishing_MaxCasts",
         "Fishing_CastHold",
-        "Fishing_AutoFood",
+        "Fishing_AutoEat",
         "Fishing_RecordHarvest"
       ]
     },

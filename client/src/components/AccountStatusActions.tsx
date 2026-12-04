@@ -6,6 +6,7 @@ import {
   Hand,
   MessageSquareMore,
   Store,
+  Utensils,
 } from 'lucide-react';
 import {
   cropMarketWindowInfo,
@@ -52,6 +53,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
   const dialogueActive = assistEnabled && !!explorationSettings.AssistDialogue;
   const pickupActive = assistEnabled && !!explorationSettings.AssistPickup;
   const fishingActive = assistEnabled && !!explorationSettings.AssistFishing;
+  const autoEatActive = assistEnabled && !!explorationSettings.AssistAutoEat;
 
   const handleToggleFeature = (feature: ExplorationFeature, next: boolean) => {
     const store = useAppStore.getState();
@@ -134,6 +136,22 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             >
               <Fish className="h-3 w-3" />
               {fishingActive ? '自动提竿·开' : '自动提竿'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleToggleFeature('AssistAutoEat', !autoEatActive)}
+              className={clsx(
+                'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                autoEatActive
+                  ? assistStatus === 'error'
+                    ? 'border-warning/50 bg-warning/15 text-warning hover:bg-warning/25'
+                    : 'border-accent/50 bg-accent/15 text-accent hover:bg-accent/25'
+                  : 'border-border bg-bg-secondary text-text-primary hover:bg-bg-hover',
+              )}
+              title={assistError || '常驻自动吃食物（饥饿值为 0 且已配置快捷食物时自动按 Z 进食）'}
+            >
+              <Utensils className="h-3 w-3" />
+              {autoEatActive ? '自动吃食·开' : '自动吃食'}
             </button>
           </>
         )}
@@ -346,6 +364,64 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
               onChange={(event) => handleToggleFeature('AssistFishing', event.target.checked)}
             />
             <SwitchTrack checked={fishingActive} />
+          </label>
+
+          <label
+            className={clsx(
+              'flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition-colors',
+              autoEatActive
+                ? assistStatus === 'error'
+                  ? 'border-warning/50 bg-warning/10'
+                  : 'border-accent/40 bg-accent/10'
+                : 'border-border bg-bg-primary hover:bg-bg-hover/60',
+            )}
+            title={
+              assistError ||
+              '饥饿值为 0 且快捷栏已配置食物时自动按 Z 吃食物，未配置食物时自动跳过'
+            }
+          >
+            <div className="min-w-0 flex items-center gap-2">
+              <Utensils
+                className={clsx(
+                  'h-4 w-4 shrink-0',
+                  autoEatActive
+                    ? assistStatus === 'error'
+                      ? 'text-warning'
+                      : 'text-accent'
+                    : 'text-text-secondary',
+                )}
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-medium text-text-primary">常驻自动吃食物</span>
+                  {autoEatActive && (
+                    <span
+                      className={clsx(
+                        'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                        assistStatus === 'running'
+                          ? 'bg-accent/15 text-accent'
+                          : assistStatus === 'error'
+                            ? 'bg-warning/15 text-warning'
+                            : 'bg-bg-secondary text-text-muted',
+                      )}
+                    >
+                      {explorationStatusLabels[assistStatus]}
+                    </span>
+                  )}
+                </div>
+                <p className="truncate text-[10px] text-text-muted">
+                  饥饿值为 0 且已配食物时自动按 Z，空槽位自动跳过
+                </p>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              role="switch"
+              className="peer sr-only"
+              checked={autoEatActive}
+              onChange={(event) => handleToggleFeature('AssistAutoEat', event.target.checked)}
+            />
+            <SwitchTrack checked={autoEatActive} />
           </label>
         </div>
       )}

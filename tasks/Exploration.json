@@ -175,6 +175,36 @@
           }
         }
       ]
+    },
+    "AssistAutoEat": {
+      "type": "switch",
+      "label": "自动吃食物",
+      "description": "常驻监测右下角饥饿值，为 0 且快捷栏已配置食物时自动按 Z 吃食物；未配置食物时自动跳过。",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "开启",
+          "pipeline_override": {
+            "MaaPetit_Assist_AutoEat": {
+              "custom_action_param": {
+                "value": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "关闭",
+          "pipeline_override": {
+            "MaaPetit_Assist_AutoEat": {
+              "custom_action_param": {
+                "value": false
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

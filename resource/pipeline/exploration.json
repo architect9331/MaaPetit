@@ -39,5 +39,12 @@
     "custom_action_param": {
       "value": false
     }
+  },
+  "MaaPetit_Assist_AutoEat": {
+    "action": "Custom",
+    "custom_action": "maapetit.feature_settings",
+    "custom_action_param": {
+      "value": false
+    }
   }
 }

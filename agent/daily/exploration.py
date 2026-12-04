@@ -526,6 +526,8 @@ class Exploration(Runtime):
     PICKUP_COOLDOWN = 0.24
     FISHING_INTERVAL = 0.08
     FISHING_COOLDOWN = 0.80
+    AUTO_EAT_INTERVAL = 0.80
+    AUTO_EAT_COOLDOWN = 2.80
     TYPING_COOLDOWN = 0.30
     TEARDROP_COOLDOWN = 0.48
     CHOICE_COOLDOWN = 0.48
@@ -535,6 +537,7 @@ class Exploration(Runtime):
         self._detector = DialogueDetector()
         self._pickup = PickupDetector()
         self._fishing_vision = None
+        self._food_vision = None
 
     @staticmethod
     def _bubble_text_sig(frame: np.ndarray | None) -> np.ndarray | None:
@@ -694,7 +697,8 @@ class Exploration(Runtime):
         dialogue_on = self._feature_enabled("MaaPetit_Assist_Dialogue", True)
         pickup_on = self._feature_enabled("MaaPetit_Assist_Pickup", False)
         fishing_on = self._feature_enabled("MaaPetit_Assist_Fishing", False)
-        if not dialogue_on and not pickup_on and not fishing_on:
+        auto_eat_on = self._feature_enabled("MaaPetit_Assist_AutoEat", False)
+        if not dialogue_on and not pickup_on and not fishing_on and not auto_eat_on:
             self.log("未开启任何辅助功能，常驻助手已退出。")
             return True
         if dialogue_on and not self._detector.ready:
@@ -713,7 +717,15 @@ class Exploration(Runtime):
             if not self._fishing_vision.bite_ready:
                 self.log("缺少咬钩图标模板（resource/image/fishing/bite_icon.png），自动提竿将跳过。")
                 fishing_on = False
-        if not dialogue_on and not pickup_on and not fishing_on:
+        if auto_eat_on:
+            from food_vision import FoodVision, VK_Z
+            self._food_vision = FoodVision()
+            if not self._food_vision.ready:
+                self.log("缺少食物状态识别模板（resource/image/exploration/food_*.png），自动吃食物将跳过。")
+                auto_eat_on = False
+        else:
+            VK_Z = ord("Z")
+        if not dialogue_on and not pickup_on and not fishing_on and not auto_eat_on:
             return False
 
         adapter = self._foreground_input()
@@ -745,6 +757,8 @@ class Exploration(Runtime):
             enabled_desc.append(f"自动拾取（{'，'.join(filter_notes)}）")
         if fishing_on:
             enabled_desc.append("自动提竿（咬钩自动收线 + 红线防断线）")
+        if auto_eat_on:
+            enabled_desc.append("自动吃食物（饥饿值为 0 且已配置食物时按 Z）")
         self.log(f"常驻辅助已启动：{'、'.join(enabled_desc)}。")
 
         session = active_session()
@@ -760,11 +774,16 @@ class Exploration(Runtime):
         if fishing_on:
             intervals["fishing"] = self.FISHING_INTERVAL
             cooldowns["fishing"] = self.FISHING_COOLDOWN
+        if auto_eat_on:
+            intervals["auto_eat"] = self.AUTO_EAT_INTERVAL
+            cooldowns["auto_eat"] = self.AUTO_EAT_COOLDOWN
         schedule = PeriodicSchedule(intervals, cooldowns, now=now)
 
         advances = 0
         pickups = 0
         reels = 0
+        eats = 0
+        eat_stall_streak = 0
         last_dialogue_seen_at = 0.0
         last_teardrop_sig: np.ndarray | None = None
         typing_acted_sig: np.ndarray | None = None
@@ -773,7 +792,7 @@ class Exploration(Runtime):
         bg_use_click_fallback = False
 
         def _loop() -> bool:
-            nonlocal advances, pickups, reels, last_dialogue_seen_at
+            nonlocal advances, pickups, reels, eats, eat_stall_streak, last_dialogue_seen_at
             nonlocal last_teardrop_sig, typing_acted_sig
             nonlocal bg_key_stall_count, bg_key_last_sig, bg_use_click_fallback
             while not self.stopped:
@@ -793,6 +812,8 @@ class Exploration(Runtime):
                     schedule.intervals["pickup"] = self.PICKUP_INTERVAL if foreground else 0.30
                 if fishing_on:
                     schedule.intervals["fishing"] = self.FISHING_INTERVAL if foreground else 0.50
+                if auto_eat_on:
+                    schedule.intervals["auto_eat"] = self.AUTO_EAT_INTERVAL if foreground else 1.20
 
                 now = wall_time.monotonic()
                 due = schedule.due(now)
@@ -933,6 +954,30 @@ class Exploration(Runtime):
                                             detail=True,
                                         )
                     schedule.checked("pickup", wall_time.monotonic(), acted=pickup_acted)
+
+                if "auto_eat" in due and self._food_vision is not None:
+                    eat_acted = False
+                    now_e = wall_time.monotonic()
+                    in_dialogue_guard = dialogue_active_now or (now_e - last_dialogue_seen_at) < 0.60
+                    if not in_dialogue_guard and frame is not None and adapter.foreground() and not self.stopped:
+                        food_st = self._food_vision.inspect(frame)
+                        if food_st.should_eat:
+                            eat_acted = bool(self.controller.post_click_key(VK_Z).wait().succeeded)
+                            if eat_acted:
+                                eats += 1
+                                eat_stall_streak += 1
+                                schedule.cooldowns["auto_eat"] = (
+                                    8.0 if eat_stall_streak >= 2 else self.AUTO_EAT_COOLDOWN
+                                )
+                                if eats == 1 or eats % 10 == 0:
+                                    self.log(
+                                        f"自动吃食物已触发 {eats} 次（饥饿值为 0，已按 Z）。",
+                                        detail=True,
+                                    )
+                        else:
+                            eat_stall_streak = 0
+                            schedule.cooldowns["auto_eat"] = self.AUTO_EAT_COOLDOWN
+                    schedule.checked("auto_eat", wall_time.monotonic(), acted=eat_acted)
             return True
 
         try:

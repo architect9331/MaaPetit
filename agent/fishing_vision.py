@@ -19,8 +19,6 @@ from daily.runtime import RESOURCE
 BITE_SEARCH_ROI = (80, 40, 1120, 620)
 TOOL_TAB_ROI = (1175, 570, 90, 60)
 RED_LINE_ROI = (267, 200, 920, 233)
-# Covers the low-stamina orange-red digit left of the `Z` portable meal gauge (launch & beta 16:9 HUD).
-STAMINA_DIGIT_ROI = (1010, 548, 62, 68)
 
 BITE_SCALES = (0.72, 0.80, 0.88, 0.96, 1.00, 1.08, 1.18, 1.30)
 BITE_CC_THRESHOLD = 0.78
@@ -243,120 +241,6 @@ class FishingVision:
         counts = np.bincount(bin_idx, minlength=bins)
         active_bins = int(np.sum(counts >= 5))
         return active_bins >= 4
-
-    @staticmethod
-    def is_stamina_zero(frame: np.ndarray | None) -> bool:
-        """Detect the orange-red `0` stamina digit next to the bottom-right `Z` meal gauge.
-
-        Uses pure color + connected-component topology + 4-quadrant symmetry (<0.2ms, zero
-        template assets):
-        - Rejects normal white/cream stamina numbers (>=10).
-        - Rejects open red digits (`1, 2, 3, 4, 5, 7`: 0 enclosed holes) and `8` (2 holes).
-        - Rejects `6` and `9` via centered-hole & 4-quadrant stroke balance checks.
-        - Rejects multi-digit red numbers (`10`, `20`) via single-glyph width/count bounds.
-        """
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
-            return False
-        rx, ry, rw, rh = STAMINA_DIGIT_ROI
-        crop = frame[ry : ry + rh, rx : rx + rw]
-        b = crop[:, :, 0].astype(np.int16)
-        g = crop[:, :, 1].astype(np.int16)
-        r = crop[:, :, 2].astype(np.int16)
-        red = (r >= 145) & (r >= g + 32) & (r >= b + 42) & (g <= 145)
-        red_total = int(np.count_nonzero(red))
-        if red_total < 35 or red_total > 360:
-            return False
-
-        # Label 8-connected red foreground components in pure NumPy/OpenCV-agnostic BFS.
-        h_roi, w_roi = red.shape
-        visited = np.zeros_like(red, dtype=bool)
-        glyphs: list[tuple[int, int, int, int, np.ndarray]] = []
-        for sy in range(h_roi):
-            for sx in range(w_roi):
-                if not red[sy, sx] or visited[sy, sx]:
-                    continue
-                stack = [(sy, sx)]
-                visited[sy, sx] = True
-                pts: list[tuple[int, int]] = []
-                while stack:
-                    cy, cx = stack.pop()
-                    pts.append((cy, cx))
-                    for ny in range(max(0, cy - 1), min(h_roi, cy + 2)):
-                        for nx in range(max(0, cx - 1), min(w_roi, cx + 2)):
-                            if red[ny, nx] and not visited[ny, nx]:
-                                visited[ny, nx] = True
-                                stack.append((ny, nx))
-                if len(pts) < 18:
-                    continue
-                ys_p = [p[0] for p in pts]
-                xs_p = [p[1] for p in pts]
-                y0, y1 = min(ys_p), max(ys_p) + 1
-                x0, x1 = min(xs_p), max(xs_p) + 1
-                gw, gh = x1 - x0, y1 - y0
-                if gh < 11:
-                    continue
-                if gw > 20 or gh > 28 or gw < 7:
-                    # Rejects multi-digit numbers (`10` has a narrow `1` with gw<7 beside `0`, or merged >20px).
-                    return False
-                box_mask = np.zeros((gh, gw), dtype=bool)
-                for py, px in pts:
-                    box_mask[py - y0, px - x0] = True
-                glyphs.append((x0, y0, gw, gh, box_mask))
-
-        if len(glyphs) != 1:
-            return False
-
-        _, _, gw, gh, glyph = glyphs[0]
-        if not (0.50 <= gw / float(gh) <= 0.90):
-            return False
-
-        # Flood-fill 4-connected background on 1px-padded glyph to find enclosed interior holes.
-        padded = np.zeros((gh + 2, gw + 2), dtype=bool)
-        padded[1 : gh + 1, 1 : gw + 1] = glyph
-        bg = ~padded
-        bg_vis = np.zeros_like(bg, dtype=bool)
-        holes: list[list[tuple[int, int]]] = []
-        ph, pw = bg.shape
-        for sy in range(ph):
-            for sx in range(pw):
-                if not bg[sy, sx] or bg_vis[sy, sx]:
-                    continue
-                touches_border = False
-                stack = [(sy, sx)]
-                bg_vis[sy, sx] = True
-                comp: list[tuple[int, int]] = []
-                while stack:
-                    cy, cx = stack.pop()
-                    if cy == 0 or cy == ph - 1 or cx == 0 or cx == pw - 1:
-                        touches_border = True
-                    comp.append((cy - 1, cx - 1))
-                    for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
-                        if 0 <= ny < ph and 0 <= nx < pw and bg[ny, nx] and not bg_vis[ny, nx]:
-                            bg_vis[ny, nx] = True
-                            stack.append((ny, nx))
-                if not touches_border and len(comp) >= 6:
-                    holes.append(comp)
-
-        if len(holes) != 1:
-            return False
-
-        hole = holes[0]
-        hcy = sum(p[0] for p in hole) / float(len(hole))
-        hcx = sum(p[1] for p in hole) / float(len(hole))
-        if not (0.34 <= hcx / float(gw) <= 0.66 and 0.34 <= hcy / float(gh) <= 0.66):
-            return False
-
-        # 4-quadrant stroke symmetry check (separates symmetric `0` from `6` / `9`).
-        mid_y, mid_x = gh // 2, gw // 2
-        q_counts = (
-            int(np.count_nonzero(glyph[:mid_y, :mid_x])),
-            int(np.count_nonzero(glyph[:mid_y, gw - mid_x :])),
-            int(np.count_nonzero(glyph[gh - mid_y :, :mid_x])),
-            int(np.count_nonzero(glyph[gh - mid_y :, gw - mid_x :])),
-        )
-        if min(q_counts) < 4:
-            return False
-        return (min(q_counts) / float(max(q_counts))) >= 0.45
 
 
 def set_left_hold(adapter, held: bool) -> None:

@@ -1,9 +1,9 @@
 """Fixed-spot automatic fishing state machine for 《星布谷地》(Petit Planet).
 
 Built on verified 《星布谷地》 fishing mechanics (referencing `mywen35-beep/XXB`, GPL-3.0):
-1. Stamina guard (`零体力补充`): Check the bottom-right `0` stamina indicator and the
-   in-game `"没有力气时无法使用工具"` prompt; optionally press `Z` (`food`) to eat a
-   portable meal with empty-food retry protection.
+1. Hunger & stamina guard (`零饥饿自动吃食物与空挥熔断`): Inspect the `[Z]` hunger HUD via
+   `FoodVision`; auto-eat when configured, or stop safely instead of empty-casting
+   when food is unconfigured, exhausted, or `"没有力气时无法使用工具"` appears.
 2. Cast (`抛竿`): Hold Left Mouse for `cast_hold` seconds and release. Once cast,
    the bottom-right `Tab` tool indicator disappears. (If `Tab` is already hidden
    when the task starts, skip casting and monitor the active line directly.)
@@ -30,6 +30,7 @@ from client_config import parse_custom_param
 from daily.exploration import DialogueDetector
 from daily.runtime import Runtime
 from fishing_vision import BiteHit, FishingVision, set_left_hold as _set_left_hold
+from food_vision import FoodVision, VK_Z
 from registration import agent_action
 from task_control import task_time
 
@@ -44,7 +45,7 @@ CATCH_TOAST_ROI = (55, 380, 220, 68)
 # Cream dialogue text body for first-time / special catch announcements.
 DIALOGUE_TEXT_ROI = (370, 540, 530, 128)
 
-MAX_FOOD_ATTEMPTS = 3
+MAX_EAT_ATTEMPTS = 2
 
 _BRACKET_NAME_RE = re.compile(r"[「『【《]([^」』】》\s]{1,12})[」』】》]")
 _LEADING_PREFIX_RE = re.compile(r"^(?:恭喜)?(?:获得了?|钓到了?|钓上了?|捕获了?|[+＋]\s*\d+)\s*")
@@ -113,67 +114,6 @@ def format_harvest_summary(counts: Counter[str], total_catches: int) -> str:
     return body
 
 
-def _refill_stamina_if_needed(
-    runtime: Runtime,
-    vision: FishingVision,
-    frame,
-    *,
-    auto_food: bool,
-    toast_confirmed: bool = False,
-) -> tuple[str, int]:
-    """Check 0-stamina state and optionally press `Z` (`food`) to refill.
-
-    Returns `(status, meals_used)` where `status` is `"ok"`, `"ate"`, or `"stop"`.
-    """
-    hud_zero = vision.is_stamina_zero(frame)
-    if hud_zero and not toast_confirmed:
-        runtime.sleep(0.15)
-        if runtime.stopped:
-            return ("stop", 0)
-        recheck = runtime.capture()
-        hud_zero = vision.is_stamina_zero(recheck) or (
-            runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=recheck) is not None
-        )
-
-    if not toast_confirmed and not hud_zero:
-        return ("ok", 0)
-
-    if not auto_food:
-        runtime.log("检测到角色体力归零（没有力气），未开启自动补充便携餐食，自动钓鱼安全停止。")
-        return ("stop", 0)
-
-    meals_used = 0
-    for attempt in range(1, MAX_FOOD_ATTEMPTS + 1):
-        if runtime.stopped:
-            return ("stop", meals_used)
-        runtime.log(
-            f"检测到体力归零，按 Z 补充便携餐食（第 {attempt}/{MAX_FOOD_ATTEMPTS} 次）……",
-            detail=(attempt > 1),
-        )
-        runtime.press_key("food", post_delay=1.15)
-        meals_used += 1
-        if runtime.stopped:
-            return ("stop", meals_used)
-
-        after = runtime.capture()
-        if hud_zero:
-            if not vision.is_stamina_zero(after):
-                runtime.sleep(0.35)
-                return ("ate", meals_used)
-        else:
-            # HUD digit was not visible; wait briefly for any fading exhausted toast to clear.
-            runtime.sleep(0.55)
-            after = runtime.capture()
-            if (
-                not vision.is_stamina_zero(after)
-                and runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=after) is None
-            ):
-                return ("ate", meals_used)
-
-    runtime.log("连续尝试按 Z 补充便携餐食后仍处于零体力状态（可能餐食已耗尽或未装备），自动钓鱼安全停止。")
-    return ("stop", meals_used)
-
-
 @agent_action("maapetit.fishing")
 class FishingAction(CustomAction):
     """Fixed-spot auto-fishing loop for 《星布谷地》."""
@@ -203,6 +143,7 @@ class FishingAction(CustomAction):
         runtime = Runtime(context)
         vision = FishingVision()
         detector = DialogueDetector()
+        food_vision = FoodVision()
         adapter = runtime._foreground_input()
 
         params = parse_custom_param(argv.custom_action_param)
@@ -210,21 +151,21 @@ class FishingAction(CustomAction):
         cast_hold = max(0.08, min(1.5, float(params.get("cast_hold", 0.35))))
         bite_timeout = max(8.0, min(40.0, float(params.get("bite_timeout", 18.0))))
         reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
-        auto_food = bool(params.get("auto_food", True))
+        auto_eat = bool(params.get("auto_eat", True))
         record_harvest = bool(params.get("record_harvest", True))
 
         if not vision.bite_ready:
             runtime.log("缺少咬钩图标模板 resource/image/fishing/bite_icon.png，无法启动自动钓鱼。")
             return False
 
-        food_note = "，开启零体力自动吃餐食" if auto_food else ""
+        eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
         runtime.log(
-            f"开始定点自动钓鱼（计划 {max_casts} 竿，抛竿蓄力 {cast_hold:.2f}s，咬钩图标 + 红线防断线模式{food_note}）……"
+            f"开始定点自动钓鱼（计划 {max_casts} 竿，抛竿蓄力 {cast_hold:.2f}s，咬钩图标 + 红线防断线{eat_note}）……"
         )
         casts = 0
         catches = 0
-        meals_used = 0
-        stamina_cast_failures = 0
+        eats = 0
+        exhausted_recoveries = 0
         harvest_counts: Counter[str] = Counter()
         max_loop_guards = max_casts * 2 + 8
         loop_steps = 0
@@ -234,9 +175,10 @@ class FishingAction(CustomAction):
                 loop_steps += 1
                 idx = casts + 1
                 if runtime.stopped:
+                    eat_log = f"，自动进食 {eats} 次" if eats > 0 else ""
                     summary = format_harvest_summary(harvest_counts, catches)
-                    extra = f"；渔获：{summary}" if summary else ""
-                    runtime.log(f"自动钓鱼已手动停止（共抛竿 {casts} 次，完成收竿 {catches} 次{extra}）。")
+                    harvest_log = f"；渔获统计：{summary}" if summary else ""
+                    runtime.log(f"自动钓鱼已手动停止（共抛竿 {casts} 次，完成收竿 {catches} 次{eat_log}{harvest_log}）。")
                     return False
 
                 pre_frame = runtime.capture()
@@ -244,37 +186,51 @@ class FishingAction(CustomAction):
                     runtime.log("检测到背包已满或钓具状态提示，自动钓鱼安全停止。")
                     break
 
-                # Dismiss any lingering catch/dialogue bubble before checking HUD or casting.
+                # Dismiss any lingering catch/dialogue bubble before casting.
                 if detector.detect(pre_frame) is not None:
                     runtime.press_key("skip", post_delay=0.5)
                     pre_frame = runtime.capture()
 
-                # Pre-cast HUD zero-stamina check (fast <0.2ms red `0` topology check).
-                stamina_status, delta_meals = _refill_stamina_if_needed(
-                    runtime, vision, pre_frame, auto_food=auto_food
-                )
-                meals_used += delta_meals
-                if stamina_status == "stop":
-                    break
-                if stamina_status == "ate":
-                    pre_frame = runtime.capture()
+                # Pre-cast zero-hunger check via FoodVision: auto-eat if configured, else stop safely.
+                if food_vision.ready:
+                    food_st = food_vision.inspect(pre_frame)
+                    if food_st.hunger_zero:
+                        if not auto_eat:
+                            runtime.log("检测到饥饿值为 0 且未开启自动吃食物，无法使用鱼竿，自动钓鱼安全停止。")
+                            break
+                        if food_st.hud_visible and not food_st.food_configured:
+                            runtime.log("检测到饥饿值为 0，但快捷栏未配置食物，自动钓鱼安全停止。")
+                            break
+                        if food_st.should_eat:
+                            ate_ok = False
+                            for attempt in range(1, MAX_EAT_ATTEMPTS + 1):
+                                if runtime.stopped:
+                                    return False
+                                runtime.press_key(VK_Z, post_delay=1.45)
+                                after_eat = runtime.capture()
+                                pre_frame = after_eat
+                                if not food_vision.inspect(after_eat).hunger_zero:
+                                    eats += 1
+                                    ate_ok = True
+                                    runtime.log(f"检测到饥饿值为 0，已自动按 Z 吃食物（累计 {eats} 次）。", detail=True)
+                                    break
+                                if attempt >= MAX_EAT_ATTEMPTS:
+                                    runtime.log("连续 2 次按 Z 后饥饿值仍为 0（可能餐食已耗尽或处于冷却），自动钓鱼安全停止。")
+                            if not ate_ok:
+                                break
 
                 # ── Stage 1: Cast (or resume if already cast manually) ──────────────
                 already_cast = vision.tool_tab_ready and not vision.is_tool_visible(pre_frame, runtime, allow_ocr=True)
                 if already_cast:
-                    # Guard against starting right on a 0-stamina shake where Tab is momentarily hidden.
                     if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=pre_frame) is not None:
-                        stamina_cast_failures += 1
-                        if stamina_cast_failures > MAX_FOOD_ATTEMPTS:
-                            runtime.log("连续补充便携餐食后仍处于没有力气状态，自动钓鱼安全停止。")
-                            break
-                        s_state, d_meals = _refill_stamina_if_needed(
-                            runtime, vision, pre_frame, auto_food=auto_food, toast_confirmed=True
-                        )
-                        meals_used += d_meals
-                        if s_state == "stop":
-                            break
-                        continue
+                        if auto_eat and exhausted_recoveries < MAX_EAT_ATTEMPTS:
+                            exhausted_recoveries += 1
+                            runtime.press_key(VK_Z, post_delay=1.45)
+                            eats += 1
+                            runtime.log(f"检测到「没有力气」提示，已尝试按 Z 补充食物（累计 {eats} 次）。", detail=True)
+                            continue
+                        runtime.log("检测到角色没有力气无法使用鱼竿，自动钓鱼安全停止。")
+                        break
                     runtime.log(f"第 {idx} 竿检测到已处于抛竿状态，直接等待咬钩。", detail=True)
                     casts += 1
                 else:
@@ -293,11 +249,8 @@ class FishingAction(CustomAction):
                     while task_time.monotonic() < cast_confirm_deadline and not runtime.stopped:
                         runtime.sleep(0.12)
                         check_frame = runtime.capture()
-                        if vision.is_stamina_zero(check_frame):
-                            exhausted_toast = True
-                            break
                         if vision.tool_tab_ready and not vision.is_tool_visible(check_frame):
-                            # On 0 stamina, Tab briefly hides during the exhausted shake while a center toast pops up.
+                            # On 0 hunger, Tab briefly hides during the exhausted shake while a center toast pops up.
                             if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None:
                                 exhausted_toast = True
                             else:
@@ -309,24 +262,22 @@ class FishingAction(CustomAction):
 
                     if not exhausted_toast and not cast_confirmed:
                         check_frame = runtime.capture()
-                        if (
-                            vision.is_stamina_zero(check_frame)
-                            or runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None
-                        ):
+                        if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None:
                             exhausted_toast = True
 
                     if exhausted_toast:
-                        stamina_cast_failures += 1
-                        if stamina_cast_failures > MAX_FOOD_ATTEMPTS:
-                            runtime.log("连续补充便携餐食后仍无法抛竿（可能餐食已耗尽或未装备），自动钓鱼安全停止。")
-                            break
-                        s_state, d_meals = _refill_stamina_if_needed(
-                            runtime, vision, check_frame, auto_food=auto_food, toast_confirmed=True
-                        )
-                        meals_used += d_meals
-                        if s_state == "stop":
-                            break
-                        continue
+                        if auto_eat and exhausted_recoveries < MAX_EAT_ATTEMPTS:
+                            st_now = food_vision.inspect(check_frame) if food_vision.ready else None
+                            if st_now is not None and st_now.hud_visible and not st_now.food_configured:
+                                runtime.log("检测到角色没有力气且快捷栏未配置食物，自动钓鱼安全停止。")
+                                break
+                            exhausted_recoveries += 1
+                            runtime.press_key(VK_Z, post_delay=1.45)
+                            eats += 1
+                            runtime.log(f"抛竿时检测到「没有力气」提示，已按 Z 补充食物（累计 {eats} 次）。", detail=True)
+                            continue
+                        runtime.log("检测到角色没有力气无法继续抛竿，自动钓鱼安全停止。")
+                        break
 
                     if not cast_confirmed:
                         if runtime.find_text(REJECT_CAST_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None:
@@ -361,12 +312,6 @@ class FishingAction(CustomAction):
                         early_dialogue = True
                         break
 
-                    # If exhausted toast appeared right after Tab hid (~0.3-1.2s), catch it immediately!
-                    if (task_time.monotonic() - bite_start) <= 2.5 and vision.is_stamina_zero(frame):
-                        cast_cancelled = True
-                        cancelled_by_stamina = True
-                        break
-
                     # If Tab stays visible after cast settled, line was retracted/cancelled.
                     if vision.tool_tab_ready and (task_time.monotonic() - bite_start) >= 1.8:
                         if vision.is_tool_visible(frame):
@@ -374,7 +319,7 @@ class FishingAction(CustomAction):
                             if tab_return_streak >= 3:
                                 cast_cancelled = True
                                 if (
-                                    vision.is_stamina_zero(frame)
+                                    (food_vision.ready and food_vision.inspect(frame).hunger_zero)
                                     or runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame) is not None
                                 ):
                                     cancelled_by_stamina = True
@@ -390,31 +335,31 @@ class FishingAction(CustomAction):
                 if cast_cancelled:
                     if cancelled_by_stamina:
                         casts = max(0, casts - 1)
-                        stamina_cast_failures += 1
-                        if stamina_cast_failures > MAX_FOOD_ATTEMPTS:
-                            runtime.log("连续补充便携餐食后仍无法抛竿（可能餐食已耗尽或未装备），自动钓鱼安全停止。")
-                            break
-                        s_state, d_meals = _refill_stamina_if_needed(
-                            runtime, vision, frame, auto_food=auto_food, toast_confirmed=True
-                        )
-                        meals_used += d_meals
-                        if s_state == "stop":
-                            break
-                        continue
+                        if auto_eat and exhausted_recoveries < MAX_EAT_ATTEMPTS:
+                            st_now = food_vision.inspect(frame) if food_vision.ready else None
+                            if st_now is not None and st_now.hud_visible and not st_now.food_configured:
+                                runtime.log("检测到饥饿值为 0 且快捷栏未配置食物，自动钓鱼安全停止。")
+                                break
+                            exhausted_recoveries += 1
+                            runtime.press_key(VK_Z, post_delay=1.45)
+                            eats += 1
+                            runtime.log(f"检测到零体力空挥中断，已按 Z 补充食物（累计 {eats} 次）。", detail=True)
+                            continue
+                        runtime.log("检测到角色没有力气无法抛竿，自动钓鱼安全停止。")
+                        break
                     runtime.log(f"第 {idx} 竿状态回到主界面，准备下一竿。", detail=True)
                     runtime.sleep(0.5)
                     continue
 
                 if bite_hit is None and not early_dialogue:
-                    stamina_cast_failures = 0
+                    exhausted_recoveries = 0
                     runtime.log(f"第 {idx} 竿等待 {bite_timeout:.0f}s 未检测到咬钩图标，收竿重抛。", detail=True)
                     runtime.diagnostic("fishing_bite_timeout", f"第 {idx} 竿等待咬钩超时")
                     adapter.click_mouse(0, seconds=0.08)
                     runtime.sleep(1.0)
                     continue
 
-                # Valid cast confirmed a bite / catch -> reset consecutive stamina failure guard.
-                stamina_cast_failures = 0
+                exhausted_recoveries = 0
 
                 # ── Stage 3: Hold Left Mouse to reel + release on red tension line ─
                 reel_outcome = "new_catch" if early_dialogue else "timeout"
@@ -512,8 +457,8 @@ class FishingAction(CustomAction):
         finally:
             adapter.release()
 
-        meal_note = f"，补充餐食 {meals_used} 次" if meals_used > 0 else ""
+        eat_note_end = f"，自动进食 {eats} 次" if eats > 0 else ""
         harvest_summary = format_harvest_summary(harvest_counts, catches)
         harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
-        runtime.log(f"定点自动钓鱼结束：共抛竿 {casts} 次，完成收竿 {catches} 次{meal_note}{harvest_note}。")
+        runtime.log(f"定点自动钓鱼结束：共抛竿 {casts} 次，完成收竿 {catches} 次{eat_note_end}{harvest_note}。")
         return True
