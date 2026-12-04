@@ -93,6 +93,66 @@
         }
       ]
     },
+    "Fishing_AutoFood": {
+      "type": "switch",
+      "label": "零体力自动补充便携餐食",
+      "description": "检测到右下角体力归零或「没有力气」提示时，自动按 Z 食用便携餐食；若餐食耗尽连续补充无效则安全停止。",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "MaaPetit_Fishing": {
+              "custom_action_param": {
+                "auto_food": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "关闭（零体力直接停机）",
+          "pipeline_override": {
+            "MaaPetit_Fishing": {
+              "custom_action_param": {
+                "auto_food": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Fishing_RecordHarvest": {
+      "type": "switch",
+      "label": "统计钓获鱼类名称",
+      "description": "收竿后识别获得物品提示与新图鉴对白中的鱼类名称，结束时在日志汇总本轮渔获。",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "MaaPetit_Fishing": {
+              "custom_action_param": {
+                "record_harvest": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "关闭",
+          "pipeline_override": {
+            "MaaPetit_Fishing": {
+              "custom_action_param": {
+                "record_harvest": false
+              }
+            }
+          }
+        }
+      ]
+    },
     "Inspect_Tag": {
       "type": "input",
       "label": "采样标签",
@@ -128,7 +188,9 @@
       ],
       "option": [
         "Fishing_MaxCasts",
-        "Fishing_CastHold"
+        "Fishing_CastHold",
+        "Fishing_AutoFood",
+        "Fishing_RecordHarvest"
       ]
     },
     {
