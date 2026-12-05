@@ -22,7 +22,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".build" / "downloads"
-SOURCE_DIRS = ("agent", "ai", "client", "resource", "tasks", "options", "docs/images", "build", "scripts", "licenses", ".github")
+SOURCE_DIRS = ("agent", "ai", "client", "resource", "tasks", "options", "docs/images", "build", "scripts", "tests", "licenses", ".github")
 SOURCE_FILES = ("interface.json", ".gitignore", ".gitattributes", ".node-version",
                 "rust-toolchain.toml", "requirements.txt", "requirements.lock",
                 "README.md", "CHANGELOG.md", "BUILDING.md", "docs/manual.md",
