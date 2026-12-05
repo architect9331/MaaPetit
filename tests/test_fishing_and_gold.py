@@ -261,5 +261,97 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         self.assertLess(moves[1][0], 0)
 
 
+@unittest.skipUnless(hasattr(cv_mod.cv2, "GaussianBlur"), "requires real OpenCV runtime")
+class TestAdaptiveCoastalFishVision(unittest.TestCase):
+    @staticmethod
+    def _synth_ocean(
+        water_bgr: tuple[int, int, int],
+        *,
+        fish_scale: tuple[float, float, float] | None = None,
+        caustic_amp: float = 0.0,
+        noise_std: float = 1.5,
+        shore_foam: bool = False,
+        seed: int = 42,
+    ) -> np.ndarray:
+        cv2 = cv_mod.cv2
+        rng = np.random.default_rng(seed)
+        h, w = 720, 1280
+        img = np.zeros((h, w, 3), dtype=np.float32)
+        img[:, :680] = np.array(water_bgr, dtype=np.float32)
+        img[:, 680:] = np.array([150, 175, 195], dtype=np.float32)
+        gx = np.linspace(1.06, 0.90, 680, dtype=np.float32)[None, :, None]
+        img[:, :680] *= gx
+        if caustic_amp > 0.0:
+            yy, xx = np.mgrid[0:h, 0:680]
+            wave = (np.sin(xx * 0.09 + yy * 0.06) * np.cos(xx * 0.05 - yy * 0.11)).astype(np.float32)
+            img[:, :680, 1] += caustic_amp * wave
+            img[:, :680, 0] += caustic_amp * 0.55 * wave
+        if shore_foam:
+            cv2.ellipse(img, (655, 320), (14, 90), 0, 0, 360, (235, 240, 245), -1)
+            cv2.ellipse(img, (635, 320), (8, 70), 0, 0, 360, (40, 45, 50), -1)
+        if noise_std > 0.0:
+            img += rng.normal(0.0, noise_std, size=img.shape).astype(np.float32)
+        if fish_scale is not None:
+            mask = np.zeros((h, w), dtype=np.uint8)
+            cv2.ellipse(mask, (380, 320), (26, 11), -25, 0, 360, 255, -1)
+            f_blur = cv2.GaussianBlur(mask.astype(np.float32) / 255.0, (5, 5), 1.0)
+            for c in range(3):
+                img[:, :, c] = img[:, :, c] * (1.0 - f_blur * (1.0 - fish_scale[c]))
+        return np.clip(img, 0, 255).astype(np.uint8)
+
+    def test_adaptive_projection_suppresses_green_caustics_and_tracks_warm_tint(self) -> None:
+        caustic_frame = self._synth_ocean((185, 165, 22), caustic_amp=18.0)
+        ocean = cv_mod.segment_open_ocean(caustic_frame)
+        _, (wb, wg, wr) = cv_mod.compute_adaptive_water_projection(caustic_frame, ocean)
+        self.assertGreater(wb, wg)
+        self.assertGreaterEqual(wb, 0.55)
+        self.assertLess(wr, 0.15)
+
+        sunset_frame = self._synth_ocean((110, 92, 58), caustic_amp=5.0)
+        sunset_ocean = cv_mod.segment_open_ocean(sunset_frame)
+        _, (sb, sg, sr) = cv_mod.compute_adaptive_water_projection(sunset_frame, sunset_ocean)
+        self.assertGreater(sr, wr)
+        self.assertAlmostEqual(sb + sg + sr, 1.0, places=4)
+
+    def test_detects_fish_in_pitch_dark_midnight_and_warm_sunset_without_duplicates(self) -> None:
+        # 1. Pitch-dark midnight sea
+        night = self._synth_ocean((42, 30, 12), fish_scale=(0.60, 0.58, 0.62), caustic_amp=2.0, noise_std=1.0)
+        night_ocean = cv_mod.segment_open_ocean(night)
+        self.assertGreater(float(np.mean(night_ocean[:, :680] > 0)), 0.85)
+        night_hits = cv_mod.detect_fish_shadows(night, ocean_mask=night_ocean)
+        self.assertEqual(len(night_hits), 1)
+        self.assertLess(abs(night_hits[0].cx - 380.0), 6.0)
+        self.assertLess(abs(night_hits[0].cy - 320.0), 6.0)
+
+        # 2. Warm sunset amber-blue sea
+        sunset = self._synth_ocean((110, 92, 58), fish_scale=(0.64, 0.64, 0.65), caustic_amp=6.0)
+        sunset_ocean = cv_mod.segment_open_ocean(sunset)
+        self.assertGreater(float(np.mean(sunset_ocean[:, :680] > 0)), 0.85)
+        sunset_hits = cv_mod.detect_fish_shadows(sunset, ocean_mask=sunset_ocean)
+        self.assertEqual(len(sunset_hits), 1)
+        self.assertLess(abs(sunset_hits[0].cx - 380.0), 6.0)
+
+        # 3. Sunlit turquoise sea with caustics: must produce exactly 1 deduplicated detection
+        sunlit = self._synth_ocean((185, 165, 22), fish_scale=(0.66, 0.72, 0.75), caustic_amp=18.0)
+        sunlit_hits = cv_mod.detect_fish_shadows(sunlit)
+        self.assertEqual(len(sunlit_hits), 1)
+
+    def test_zero_false_positives_on_caustics_dark_noise_and_dry_night_land(self) -> None:
+        for frame in (
+            self._synth_ocean((185, 165, 22), fish_scale=None, caustic_amp=24.0, noise_std=2.0, shore_foam=True),
+            self._synth_ocean((40, 28, 12), fish_scale=None, caustic_amp=2.5, noise_std=2.2),
+            self._synth_ocean((110, 92, 58), fish_scale=None, caustic_amp=10.0, noise_std=2.0, shore_foam=True),
+        ):
+            self.assertEqual(cv_mod.detect_fish_shadows(frame), [])
+
+        # Dry dark inland grass / gray stone / dim night sand must not segment as ocean
+        inland = np.zeros((720, 1280, 3), dtype=np.uint8)
+        inland[:, :420] = (32, 48, 28)   # dark night grass
+        inland[:, 420:860] = (52, 50, 48)  # gray night stone
+        inland[:, 860:] = (45, 55, 62)   # dark warm sand
+        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(inland))), 0)
+        self.assertEqual(cv_mod.detect_fish_shadows(inland), [])
+
+
 if __name__ == "__main__":
     unittest.main()

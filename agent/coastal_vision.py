@@ -175,12 +175,12 @@ def whiteness_highpass(bgr: np.ndarray) -> np.ndarray:
 def segment_open_ocean(bgr: np.ndarray) -> np.ndarray:
     """Return binary uint8 mask (0/255) of deep fish-bearing ocean water across lighting modes.
 
-    Uses lighting-adaptive red suppression (`R / B <= 0.24`), blue-over-green dominance
-    (`B - G >= 10`), and an adaptive per-frame brightness floor (`0.65 * median_ocean_V`,
-    clamped to `[32, 95]`) so deep ocean segments cleanly from bright noon and warm sunset
-    through twilight and dark night, while excluding shallow green coral shoals, wet/dry
-    beach sand, boulders, and piers. Interior holes (fish shadows, cast reticles, moonlight
-    reflections) are filled without bridging onto sand.
+    Uses lighting-adaptive red suppression (`R / B`), brightness-scaled blue-over-green
+    dominance (`B - G`), and an adaptive per-frame brightness floor so deep ocean segments
+    cleanly from bright noon and warm sunset through twilight, fog/snow, and very dark night,
+    while excluding shallow green coral flats, wet/dry beach sand, boulders, and piers.
+    Interior holes (fish shadows, cast reticles, moonlight reflections) are filled without
+    bridging onto sand.
     """
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     b = bgr[:, :, 0].astype(np.float32)
@@ -191,23 +191,41 @@ def segment_open_ocean(bgr: np.ndarray) -> np.ndarray:
     vv = hsv[:, :, 2]
 
     r_ratio = r / np.maximum(b, 1.0)
+    bg_diff = b - g
+    # Preserve the exact 14/10 px blue-over-green margins on sunlit water (B >= 117),
+    # while scaling proportionally in dark night (B ~ 30..80) so dim navy ocean stays intact.
+    bg_seed_floor = np.minimum(14.0, np.maximum(5.0, 0.12 * b))
+    bg_core_floor = np.minimum(10.0, np.maximum(4.0, 0.09 * b))
     fh, fw = bgr.shape[:2]
 
-    def _extract_ocean(seed_mask: np.ndarray, s_min: int, r_cap: float) -> np.ndarray:
+    def _extract_ocean(
+        seed_mask: np.ndarray,
+        s_min: int,
+        r_cap: float,
+        *,
+        h_lo: int = 92,
+        h_hi: int = 122,
+        v_min_cap: float = 32.0,
+        min_comp_area: int = 8000,
+        min_br_diff: float = 0.0,
+    ) -> np.ndarray:
         seed_vs = vv[seed_mask]
         if seed_vs.size >= 3000:
-            v_floor = max(32.0, min(95.0, float(np.median(seed_vs)) * 0.65))
+            v_floor = max(v_min_cap, min(95.0, float(np.median(seed_vs)) * 0.65))
         else:
-            v_floor = 48.0
+            v_floor = max(v_min_cap, 48.0)
 
-        core = (
-            (hh >= 92)
-            & (hh <= 122)
+        core_bool = (
+            (hh >= h_lo)
+            & (hh <= h_hi)
             & (ss >= s_min)
             & (vv >= v_floor)
             & (r_ratio <= r_cap)
-            & ((b - g) >= 10.0)
-        ).astype(np.uint8) * 255
+            & (bg_diff >= bg_core_floor)
+        )
+        if min_br_diff > 0.0:
+            core_bool = core_bool & ((b - r) >= min_br_diff)
+        core = core_bool.astype(np.uint8) * 255
 
         core = cv2.morphologyEx(
             core, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
@@ -216,7 +234,7 @@ def segment_open_ocean(bgr: np.ndarray) -> np.ndarray:
         num, labels, stats, _ = cv2.connectedComponentsWithStats(core)
         ocean = np.zeros_like(core)
         for lbl in range(1, num):
-            if stats[lbl, cv2.CC_STAT_AREA] >= 8000:
+            if stats[lbl, cv2.CC_STAT_AREA] >= min_comp_area:
                 ocean[labels == lbl] = 255
 
         if not np.any(ocean):
@@ -236,21 +254,17 @@ def segment_open_ocean(bgr: np.ndarray) -> np.ndarray:
                     ocean[lbl_h == lbl] = 255
         return ocean
 
-    # Clear/sunlit/night ocean has high blue purity (R/B <= 0.24, S >= 165). Under snow,
-    # overcast mist, or deep-navy twilight, atmospheric haze lifts open-ocean R/B to
-    # ~0.27..0.38; fall back to the adaptive muted-ocean pass whenever the strict pass fails
-    # to produce a full open-ocean component (avoiding the case where a small 3k-7k px strip
-    # satisfied strict_seed yet got discarded by the 8k component filter).
+    # Pass 1: Clear/sunlit/night ocean has high blue purity (R/B <= 0.24, S >= 165).
     strict_seed = (
         (hh >= 93)
         & (hh <= 122)
         & (ss >= 165)
-        & (vv >= 32)
+        & (vv >= 24)
         & (r_ratio <= 0.24)
-        & ((b - g) >= 14.0)
+        & (bg_diff >= bg_seed_floor)
     )
     ocean = (
-        _extract_ocean(strict_seed, 165, 0.24)
+        _extract_ocean(strict_seed, 165, 0.24, v_min_cap=20.0)
         if int(np.count_nonzero(strict_seed)) >= 3000
         else np.zeros((fh, fw), dtype=np.uint8)
     )
@@ -258,23 +272,114 @@ def segment_open_ocean(bgr: np.ndarray) -> np.ndarray:
     if strict_area >= 20000:
         return ocean
 
+    # Pass 2: Snow, overcast mist, or deep-navy twilight lifts R/B to ~0.27..0.42.
     muted_seed = (
         (hh >= 93)
         & (hh <= 122)
         & (ss >= 140)
-        & (vv >= 32)
+        & (vv >= 22)
         & (r_ratio <= 0.42)
-        & ((b - g) >= 14.0)
+        & (bg_diff >= bg_seed_floor)
     )
     if int(np.count_nonzero(muted_seed)) >= 3000:
         s_min = max(135, int(np.percentile(ss[muted_seed], 10)) - 10)
         r_cap = min(0.44, float(np.median(r_ratio[muted_seed])) + 0.09)
-        muted_ocean = _extract_ocean(muted_seed, s_min, r_cap)
-        if int(np.count_nonzero(muted_ocean)) >= max(20000, strict_area * 2):
+        muted_ocean = _extract_ocean(muted_seed, s_min, r_cap, v_min_cap=18.0)
+        muted_area = int(np.count_nonzero(muted_ocean))
+        if muted_area >= max(20000, strict_area * 2):
             return muted_ocean
-        if strict_area == 0:
-            return muted_ocean
+        if strict_area == 0 and muted_area > 0:
+            ocean = muted_ocean
+            strict_area = muted_area
+
+    # Pass 3: Conservative fallback for very dim night, thick fog, or warm sunset-tinted water
+    # where atmospheric scatter lifts R/B up to ~0.60 or lowers saturation to ~85..135.
+    dim_seed = (
+        (hh >= 88)
+        & (hh <= 126)
+        & (ss >= 85)
+        & (vv >= 20)
+        & (r_ratio <= 0.60)
+        & (bg_diff >= np.minimum(10.0, np.maximum(4.0, 0.09 * b)))
+        & ((b - r) >= 14.0)
+    )
+    if int(np.count_nonzero(dim_seed)) >= 4000:
+        s_min = max(80, int(np.percentile(ss[dim_seed], 10)) - 10)
+        r_cap = min(0.62, float(np.median(r_ratio[dim_seed])) + 0.10)
+        dim_ocean = _extract_ocean(
+            dim_seed,
+            s_min,
+            r_cap,
+            h_lo=88,
+            h_hi=126,
+            v_min_cap=16.0,
+            min_comp_area=12000,
+            min_br_diff=12.0,
+        )
+        dim_area = int(np.count_nonzero(dim_ocean))
+        if dim_area >= max(20000, strict_area * 2) or (strict_area == 0 and dim_area > 0):
+            return dim_ocean
     return ocean
+
+
+def _fast_gaussian_blur(arr: np.ndarray, sigma: float, scale: int = 4) -> np.ndarray:
+    """Compute large-sigma smooth fields via downsampled Gaussian blur (~20-50x faster)."""
+    h, w = arr.shape[:2]
+    if scale <= 1 or sigma < 8.0 or min(h, w) < scale * 16:
+        return cv2.GaussianBlur(arr, (0, 0), sigmaX=sigma, sigmaY=sigma)
+    small = cv2.resize(arr, (w // scale, h // scale), interpolation=cv2.INTER_AREA)
+    blurred = cv2.GaussianBlur(small, (0, 0), sigmaX=sigma / scale, sigmaY=sigma / scale)
+    return cv2.resize(blurred, (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+def compute_adaptive_water_projection(
+    bgr: np.ndarray,
+    ocean_mask: np.ndarray,
+) -> tuple[np.ndarray, tuple[float, float, float]]:
+    """Compute a minimum-variance dominant-water-color scalar projection `(proj, (wB, wG, wR))`.
+
+    Weights each BGR channel by `max(median(I_c) - 6, 0) / max(local_noise_std(I_c), 3)^2`
+    over interior ocean pixels. On bright turquoise/blue ocean this automatically prioritizes
+    the clean Blue channel over noisy green shallow-water caustics; on warm sunset, dim night,
+    or overcast gray-blue water it smoothly rebalances across all informative channels.
+    """
+    b = bgr[:, :, 0].astype(np.float32)
+    g = bgr[:, :, 1].astype(np.float32)
+    r = bgr[:, :, 2].astype(np.float32)
+    ocean_px = ocean_mask > 0
+    if int(np.count_nonzero(ocean_px)) < 500:
+        weights = (0.55, 0.35, 0.10)
+        return weights[0] * b + weights[1] * g + weights[2] * r, weights
+
+    # Measure channel median & ripple noise at half resolution for fast per-frame execution.
+    h, w = bgr.shape[:2]
+    hw, hh_s = max(1, w // 2), max(1, h // 2)
+    bgr_s = cv2.resize(bgr, (hw, hh_s), interpolation=cv2.INTER_AREA)
+    ocean_s = cv2.resize(ocean_mask, (hw, hh_s), interpolation=cv2.INTER_NEAREST)
+    inner_s = (
+        cv2.erode(ocean_s, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))) > 0
+    )
+    sample_mask = inner_s if int(np.count_nonzero(inner_s)) >= 150 else (ocean_s > 0)
+
+    scores: list[float] = []
+    for idx in range(3):
+        ch = bgr_s[:, :, idx].astype(np.float32)
+        smooth = cv2.GaussianBlur(ch, (0, 0), sigmaX=3.5, sigmaY=3.5)
+        resid = np.abs(ch - smooth)[sample_mask]
+        med_val = float(np.median(ch[sample_mask]))
+        # MAD -> robust Gaussian noise estimate resistant to fish silhouettes.
+        noise_std = max(3.0, 1.4826 * float(np.median(resid)))
+        signal = max(0.0, med_val - 6.0)
+        scores.append(signal / (noise_std * noise_std))
+
+    total = sum(scores)
+    if total <= 1e-6:
+        weights = (0.50, 0.35, 0.15)
+    else:
+        weights = (scores[0] / total, scores[1] / total, scores[2] / total)
+
+    proj = weights[0] * b + weights[1] * g + weights[2] * r
+    return proj, weights
 
 
 def detect_ocean_side(bgr: np.ndarray, ocean_mask: np.ndarray | None = None) -> str | None:
@@ -576,6 +681,117 @@ def detect_fish_shadows(
                     dist_to_player=dist,
                 )
             )
+
+    # Secondary branch C: illumination- and color-adaptive water-projection detector.
+    # Uses inverse-variance dominant-water-color channel weights (`compute_adaptive_water_projection`)
+    # paired with multiplicative-lighting-invariant log attenuation (`ln(bg_p / p)`) and clean-water
+    # local Z-score normalization. Recovers fish silhouettes in very dim night water, warm sunset
+    # tints, overcast haze, and noisy green shallow-water caustics without lowering daytime guards.
+    if int(np.count_nonzero(ocean_px)) >= 2000:
+        proj, _ = compute_adaptive_water_projection(bgr, ocean)
+        ocean_p_med = float(np.median(proj[ocean_px]))
+        p_hi = min(240.0, max(90.0, ocean_p_med * 1.45))
+        p_lo = max(10.0, ocean_p_med * 0.45)
+        ap_w = (
+            ocean_px
+            & (proj >= p_lo)
+            & (proj <= p_hi)
+            & (r_ratio <= min(0.70, ocean_r_med + 0.18))
+        ).astype(np.float32)
+        ap_den = _fast_gaussian_blur(ap_w, 28.0)
+        bg_p = np.where(
+            ap_den > 0.05,
+            _fast_gaussian_blur(proj * ap_w, 28.0) / np.maximum(ap_den, 1e-4),
+            proj,
+        )
+        # Estimate local water ripple std strictly on non-dark water pixels so a fish body
+        # never inflates its own surrounding variance estimate.
+        clean_w = ((ap_w > 0.5) & (proj >= bg_p * 0.88)).astype(np.float32)
+        clean_den = _fast_gaussian_blur(clean_w, 28.0)
+        bg_var = np.where(
+            clean_den > 0.05,
+            _fast_gaussian_blur(((proj - bg_p) ** 2) * clean_w, 28.0)
+            / np.maximum(clean_den, 1e-4),
+            16.0,
+        )
+        bg_std = np.maximum(np.sqrt(np.maximum(bg_var, 0.0)), np.maximum(2.0, 0.032 * bg_p))
+        log_drop = np.log(np.maximum(bg_p, 6.0) / np.maximum(proj, 4.0))
+        z_score = (bg_p - proj) / bg_std
+        min_abs_drop = np.maximum(4.5, 0.07 * bg_p)
+
+        search_adapt = (dist_from_shore >= 14.0) & (dist_from_sand >= 50.0) & (hud == 0)
+        search_adapt[:105, :] = False
+        if max_y < h:
+            search_adapt[max_y:, :] = False
+        adapt_px = (
+            search_adapt
+            & (log_drop >= 0.20)
+            & (z_score >= 2.2)
+            & ((bg_p - proj) >= min_abs_drop)
+            & (r_ratio <= min(0.72, ocean_r_med + 0.26))
+        ).astype(np.uint8) * 255
+        adapt_px = cv2.morphologyEx(
+            adapt_px, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        )
+        if int(np.count_nonzero(adapt_px)) >= 85:
+            adapt_grouped = cv2.dilate(
+                adapt_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))
+            )
+            a_num, a_labels, a_stats, _ = cv2.connectedComponentsWithStats(adapt_grouped)
+            for lbl in range(1, a_num):
+                x, y, bw, bh, _ = a_stats[lbl]
+                if max(bw, bh) > 195 or min(bw, bh) < 10:
+                    continue
+                if max(bw, bh) / max(1, min(bw, bh)) > 4.2:
+                    continue
+                sub_lbl = a_labels[y : y + bh, x : x + bw] == lbl
+                sub_raw = (adapt_px[y : y + bh, x : x + bw] > 0) & sub_lbl
+                raw_px = int(np.sum(sub_raw))
+                if raw_px < 85 or raw_px > 4800:
+                    continue
+                # Reject bright yellow/orange UI labels or bobber contamination inside box.
+                box_r = r[y : y + bh, x : x + bw]
+                box_g = g[y : y + bh, x : x + bw]
+                box_b = b[y : y + bh, x : x + bw]
+                if int(np.count_nonzero((box_r >= 185.0) & (box_g >= 185.0) & (box_b <= 175.0))) >= 8:
+                    continue
+                ys, xs = np.nonzero(sub_raw)
+                cx = x + float(np.mean(xs))
+                cy = y + float(np.mean(ys))
+                peak_z = float(np.percentile(z_score[y + ys, x + xs], 90))
+                peak_log = float(np.percentile(log_drop[y + ys, x + xs], 90))
+                body_p = float(np.median(proj[y + ys, x + xs]))
+                if peak_z < 2.8 or peak_log < 0.24:
+                    continue
+                pad_r = max(28, int(max(bw, bh) * 0.55) + 14)
+                rxs = np.clip(np.round(cx + pad_r * ring_cos).astype(int), 0, w - 1)
+                rys = np.clip(np.round(cy + pad_r * ring_sin).astype(int), 0, h - 1)
+                if float(np.mean(ocean[rys, rxs] > 0)) < 0.72:
+                    continue
+                ring_ps = proj[rys, rxs]
+                ring_p25 = float(np.percentile(ring_ps, 25))
+                ring_med = float(np.median(ring_ps))
+                ring_std = max(2.0, 1.4826 * float(np.median(np.abs(ring_ps - ring_med))))
+                ring_log = float(np.log(max(ring_p25, 6.0) / max(body_p, 4.0)))
+                ring_z = (ring_p25 - body_p) / max(ring_std, 0.03 * ring_med)
+                if ring_log < 0.21 or ring_z < 2.4:
+                    continue
+                if any(
+                    float(np.hypot(existing.cx - cx, existing.cy - cy)) <= 45.0
+                    for existing in candidates
+                ):
+                    continue
+                dist = float(np.hypot(cx - px0, cy - py0))
+                candidates.append(
+                    FishShadow(
+                        cx=cx,
+                        cy=cy,
+                        area_px=raw_px,
+                        peak_contrast=float(ring_p25 - body_p),
+                        box=(int(x), int(y), int(bw), int(bh)),
+                        dist_to_player=dist,
+                    )
+                )
 
     # Secondary branch B: gold-rimmed high-quality fish silhouettes inside cool deep ocean.
     # Open ocean has B > G >> R (r - b << 0), while an emissive golden rim blended over cool
