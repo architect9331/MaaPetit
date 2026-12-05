@@ -173,7 +173,7 @@ class FishingAction(CustomAction):
                     return False
 
                 pre_frame = runtime.capture()
-                if runtime.find_text(BAG_FULL_KEYWORDS, frame=pre_frame) is not None:
+                if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=pre_frame) is not None:
                     runtime.log("检测到背包已满或钓具状态提示，自动钓鱼安全停止。")
                     break
 

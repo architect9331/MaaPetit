@@ -102,6 +102,9 @@ def format_harvest_summary(counts: Counter[str], total_catches: int) -> str:
 BITE_SEARCH_ROI = (80, 40, 1120, 620)
 TOOL_TAB_ROI = (1175, 570, 90, 60)
 ROD_ACTION_ROI = (1118, 632, 74, 80)
+# While aiming (holding LMB) or with the line cast in water, jump & Tab hide and
+# the same white fishing-rod action silhouette shifts +70 px to the right (x: 1133 -> 1203).
+ROD_ACTION_ACTIVE_ROI = (1188, 632, 74, 80)
 WHEEL_SEARCH_ROI = (400, 140, 480, 460)
 WHEEL_BADGE_ROI = (1050, 70, 220, 80)
 WHEEL_CENTER_XY = (640, 360)
@@ -444,11 +447,16 @@ class FishingVision:
                     return True
         return False
 
-    def rod_action_score(self, frame: np.ndarray) -> float:
+    def rod_action_score(
+        self,
+        frame: np.ndarray,
+        *,
+        roi: tuple[int, int, int, int] = ROD_ACTION_ROI,
+    ) -> float:
         """Match the skin-independent bottom-right white fishing-rod action silhouette."""
         if self._rod_action_mask is None:
             return 0.0
-        rx, ry, rw, rh = ROD_ACTION_ROI
+        rx, ry, rw, rh = roi
         crop = frame[ry : ry + rh, rx : rx + rw]
         th, tw = self._rod_action_mask.shape[:2]
         if crop.shape[0] < th or crop.shape[1] < tw:
@@ -460,8 +468,18 @@ class FishingVision:
         return float(cv2.matchTemplate(white_mask, self._rod_action_mask, cv2.TM_CCOEFF_NORMED).max())
 
     def is_fishing_rod_equipped(self, frame: np.ndarray) -> bool:
-        """Return True when the bottom-right HUD shows the fishing rod as the active tool."""
+        """Return True when the bottom-right HUD shows the fishing rod as the idle active tool."""
         return self.rod_action_score(frame) >= ROD_ACTION_CC_THRESHOLD
+
+    def is_fishing_rod_active(self, frame: np.ndarray) -> bool:
+        """Return True when the rod icon is in its shifted active slot (aiming or cast in water).
+
+        Requires the `Tab` tool-wheel badge to be hidden (when template is loaded) so normal idle
+        tools near the jump icon cannot trigger a false positive.
+        """
+        if self.tool_tab_ready and self.is_tool_visible(frame):
+            return False
+        return self.rod_action_score(frame, roi=ROD_ACTION_ACTIVE_ROI) >= ROD_ACTION_CC_THRESHOLD
 
     def find_wheel_rod_slot(self, frame: np.ndarray) -> tuple[int, int] | None:
         """Locate the fishing rod icon inside an open Tab radial tool wheel (1280x720)."""
@@ -894,6 +912,34 @@ def ensure_fishing_rod_equipped(
     curr = runtime.capture() if frame is None else frame
     if vision.is_fishing_rod_equipped(curr):
         return True
+
+    # Already holding the fishing rod in active aiming (LMB held) or cast-in-water state:
+    # the Tab wheel is disabled and the white rod icon shifts +70 px into ROD_ACTION_ACTIVE_ROI.
+    is_active_fn = getattr(vision, "is_fishing_rod_active", None)
+    if callable(is_active_fn) and is_active_fn(curr):
+        if hasattr(adapter, "buttons"):
+            set_left_hold(adapter, False, allow_background=False)
+        runtime.sleep(0.35)
+        chk = runtime.capture()
+        if chk is not None and vision.is_fishing_rod_equipped(chk):
+            runtime.log("检测到当前已处于持竿瞄准/抛竿状态，已自动复位为空闲持竿。", detail=True)
+            return True
+        if (
+            chk is not None
+            and getattr(vision, "tool_tab_ready", False)
+            and not vision.is_tool_visible(chk)
+            and callable(getattr(adapter, "click_mouse", None))
+        ):
+            retract_cast_and_wait(runtime, adapter, vision)
+            chk = runtime.capture()
+            if chk is not None and vision.is_fishing_rod_equipped(chk):
+                runtime.log("检测到当前已处于抛竿/收线状态，已自动收竿复位为手持钓竿。", detail=True)
+                return True
+        if chk is not None and is_active_fn(chk):
+            runtime.log("检测到当前已手持钓竿（处于瞄准/抛竿状态），跳过工具轮盘切换。", detail=True)
+            return True
+        if chk is not None:
+            curr = chk
 
     from navigation.controller import relative_camera
 

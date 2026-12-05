@@ -961,7 +961,7 @@ class BazaarBridgeFishingAction(CustomAction):
             adapter.check()
             frame = runtime.capture()
             sampler.maybe_capture_lighting_shift(frame)
-            if runtime.find_text(BAG_FULL_KEYWORDS, frame=frame) is not None:
+            if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame) is not None:
                 runtime.log("检测到背包已满或钓具状态提示，街市绕桥钓鱼安全停止。")
                 return ("stop", catches_added, casts_added, eats_added)
 

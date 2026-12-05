@@ -159,6 +159,96 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
         self.assertNotIn(fv_mod.VK_TAB, ctrl.downs)
         self.assertFalse(adapter.held)
 
+    def test_is_fishing_rod_active_detects_shifted_slot_only_when_tab_hidden(self) -> None:
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+        vision = fv_mod.FishingVision()
+        if not vision.rod_action_ready:
+            self.skipTest("rod action template missing")
+
+        mask = vision._rod_action_mask
+        assert mask is not None
+        th, tw = mask.shape[:2]
+
+        # Blank dark frame: neither idle nor active slot matches.
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+        self.assertFalse(vision.is_fishing_rod_equipped(blank))
+        self.assertFalse(vision.is_fishing_rod_active(blank))
+
+        # Place the white rod silhouette at the real shifted active coordinates (1203, 648)
+        # with warm aiming halo behind it and Tab hidden.
+        active = np.zeros((720, 1280, 3), dtype=np.uint8)
+        active[632:712, 1188:1262] = (70, 210, 245)  # yellow-gold aiming halo (high S)
+        patch = active[648 : 648 + th, 1203 : 1203 + tw]
+        patch[mask > 0] = (248, 248, 248)  # crisp white rod silhouette
+        self.assertFalse(vision.is_fishing_rod_equipped(active))
+        self.assertTrue(vision.is_fishing_rod_active(active))
+
+        # When Tab badge IS visible (idle HUD), active-slot detection must stay False.
+        if vision.tool_tab_ready and vision._tool_tab is not None:
+            with_tab = active.copy()
+            tab_h, tab_w = vision._tool_tab.shape[:2]
+            tx, ty, _, _ = fv_mod.TOOL_TAB_ROI
+            with_tab[ty + 4 : ty + 4 + tab_h, tx + 4 : tx + 4 + tab_w] = vision._tool_tab
+            self.assertTrue(vision.is_tool_visible(with_tab))
+            self.assertFalse(vision.is_fishing_rod_active(with_tab))
+
+    def test_ensure_fishing_rod_equipped_recovers_from_active_cast_without_tab(self) -> None:
+        ctrl = _FakeController()
+        adapter = _FakeAdapter(ctrl)
+        adapter.buttons = {0}
+        released_mouse: list[int] = []
+        clicked_mouse: list[int] = []
+        bg_ups: list[bool] = []
+        adapter.release_mouse = lambda btn: (adapter.buttons.discard(btn), released_mouse.append(btn))
+        adapter.bg_left_up = lambda: bg_ups.append(True)
+        adapter.click_mouse = lambda btn, seconds=0.08: clicked_mouse.append(btn)
+
+        states = iter(["active", "cast", "idle", "idle"])
+        logs: list[str] = []
+
+        class _FakeRuntime:
+            stopped = False
+            controller = ctrl
+
+            def capture(self):
+                return next(states, "idle")
+
+            def sleep(self, _seconds):
+                pass
+
+            def log(self, msg, **kw):
+                logs.append(msg)
+
+        vision = SimpleNamespace(
+            rod_action_ready=True,
+            tool_tab_ready=True,
+            is_fishing_rod_equipped=lambda st: st == "idle",
+            is_fishing_rod_active=lambda st: st in ("active", "cast"),
+            is_tool_visible=lambda st: st == "idle",
+        )
+
+        ok = fv_mod.ensure_fishing_rod_equipped(_FakeRuntime(), adapter, vision)
+        self.assertTrue(ok)
+        self.assertEqual(released_mouse, [0])
+        self.assertTrue(bg_ups)
+        self.assertEqual(clicked_mouse, [0])
+        self.assertEqual(ctrl.downs, [])
+        self.assertEqual(ctrl.clicks, [])
+        self.assertTrue(any("收竿复位" in m for m in logs))
+
+    def test_bag_full_ocr_calls_use_center_toast_roi(self) -> None:
+        from pathlib import Path
+        import re
+
+        root = Path(__file__).resolve().parents[1] / "agent" / "action"
+        for rel in ("fishing.py", "coastal_fishing.py", "bazaar_bridge_fishing.py"):
+            src = (root / rel).read_text(encoding="utf-8")
+            matches = re.findall(r"find_text\(\s*BAG_FULL_KEYWORDS[^)]*\)", src)
+            self.assertTrue(matches, f"{rel} missing BAG_FULL_KEYWORDS find_text call")
+            for call in matches:
+                self.assertIn("roi=CENTER_TOAST_ROI", call, f"{rel}: {call}")
+
 
 class TestGoldFishTargetFiltering(unittest.TestCase):
     def test_normalize_and_select_fish_shadows(self) -> None:
