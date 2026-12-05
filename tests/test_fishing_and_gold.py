@@ -184,11 +184,21 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
 
         moves: list[tuple[int, int]] = []
         with patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]):
-            with patch.object(cf_mod, "detect_fish_shadows", side_effect=[[g1], [n1]]):
+            # gold_only: frame1 has gold, both frame2 & transient retry frame2b only have ordinary fish -> reject & restore yaw.
+            with patch.object(cf_mod, "detect_fish_shadows", side_effect=[[g1], [n1], [n1]]):
                 fish, yaw = action._verify_fish_multi_angle(rt, adapter, "left", target_quality="gold_only")
             self.assertIsNone(fish)
             self.assertEqual(yaw, 0)
             self.assertEqual(moves, [(-65, 0), (65, 0)])
+
+            # Transient surf-shimmer retry: frame2 misses once, frame2b recovers -> confirms without restoring yaw.
+            moves.clear()
+            with patch.object(cf_mod, "detect_fish_shadows", side_effect=[[g1], [], [g1]]):
+                fish, yaw = action._verify_fish_multi_angle(rt, adapter, "left", target_quality="gold_only")
+            self.assertIsNotNone(fish)
+            self.assertTrue(fish.is_gold)
+            self.assertEqual(yaw, -65)
+            self.assertEqual(moves, [(-65, 0)])
 
             moves.clear()
             with patch.object(cf_mod, "detect_fish_shadows", side_effect=[[n1, g1], [n1, g1]]):
