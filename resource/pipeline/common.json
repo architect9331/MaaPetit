@@ -215,13 +215,26 @@
     "action": "Custom",
     "custom_action": "maapetit.coastal_fishing",
     "custom_action_param": {
-      "max_catches": 50,
+      "max_catches": 0,
       "bite_timeout": 18.0,
       "reel_timeout": 45.0,
       "auto_eat": true,
       "target_quality": "all",
       "record_harvest": true,
       "coast_offset_px": 140
+    },
+    "timeout": 7200000
+  },
+  "MaaPetit_BazaarBridgeFishing": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.bazaar_bridge_fishing",
+    "custom_action_param": {
+      "max_catches": 0,
+      "bite_timeout": 18.0,
+      "reel_timeout": 45.0,
+      "auto_eat": true,
+      "record_harvest": true
     },
     "timeout": 7200000
   },

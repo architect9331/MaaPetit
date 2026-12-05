@@ -10,6 +10,7 @@ import {
   Flower2,
   Hand,
   MessageSquareMore,
+  Music,
   Shell,
   SlidersHorizontal,
   Sparkles,
@@ -95,6 +96,13 @@ const ASSIST_ITEMS: readonly AssistItemMeta[] = [
     shortLabel: '捕虫',
     hint: '手持捕虫网且出现黄色蝴蝶提示时自动按左键',
     icon: Bug,
+  },
+  {
+    key: 'AssistRhythm',
+    label: '自动节奏挑战',
+    shortLabel: '节奏',
+    hint: '阿莱舞台节奏挑战中纯视觉识别动作并按拍回放 A/W/D',
+    icon: Music,
   },
 ];
 
