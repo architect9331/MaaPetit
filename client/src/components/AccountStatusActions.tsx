@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import {
   Bug,
+  ChefHat,
   ChevronDown,
   ChevronsUp,
   Clock,
@@ -32,6 +33,7 @@ import {
 } from '@/services/explorationService';
 import { explorationFeatures, type ExplorationFeature } from '@/types/exploration';
 import { isTauri } from '@/utils/paths';
+import { CookingWorkbenchModal } from './CookingWorkbenchModal';
 import { FlowerWorkbenchModal } from './FlowerWorkbenchModal';
 import { SwitchTrack } from './ui/SwitchTrack';
 
@@ -121,6 +123,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
   const [now, setNow] = useState(() => Date.now());
   const [menuOpen, setMenuOpen] = useState(false);
   const [flowerOpen, setFlowerOpen] = useState(false);
+  const [cookingOpen, setCookingOpen] = useState(false);
   const [compactPopoverPos, setCompactPopoverPos] = useState<{ top: number; right: number } | null>(null);
   const configBtnRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -284,6 +287,15 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
           <Flower2 className="h-3.5 w-3.5 text-accent" />
           花朵工作台
         </button>
+        <button
+          type="button"
+          onClick={() => setCookingOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-2.5 py-1 text-xs font-medium text-text-primary transition-colors hover:border-accent/40 hover:bg-accent/10 hover:text-accent"
+          title="打开料理食谱工作台：全 104 道料理体力与 Buff 速查、手头食材反查与图鉴收集进度"
+        >
+          <ChefHat className="h-3.5 w-3.5 text-accent" />
+          料理工作台
+        </button>
         {isTauri() && (
           <>
             <button
@@ -360,6 +372,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
           </>
         )}
         <FlowerWorkbenchModal open={flowerOpen} onClose={() => setFlowerOpen(false)} />
+        <CookingWorkbenchModal open={cookingOpen} onClose={() => setCookingOpen(false)} />
       </div>
     );
   }
@@ -407,6 +420,23 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         </span>
         <span className="shrink-0 text-xs text-text-secondary group-hover:text-accent transition-colors">
           配方 · 模拟 · 收集
+        </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setCookingOpen(true)}
+        className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/60 bg-bg-primary/60 px-3 py-2.5 text-left transition-colors hover:border-accent/45 hover:bg-accent/10 group"
+        title="打开料理食谱工作台：全 104 道料理体力与 Buff 速查、手头食材反查与图鉴收集进度"
+      >
+        <span className="inline-flex items-center gap-2 min-w-0">
+          <ChefHat className="h-4 w-4 shrink-0 text-accent" />
+          <span className="truncate text-[13px] font-semibold text-text-primary group-hover:text-accent transition-colors">
+            料理食谱工作台
+          </span>
+        </span>
+        <span className="shrink-0 text-xs text-text-secondary group-hover:text-accent transition-colors">
+          食谱 · 反查 · 图鉴
         </span>
       </button>
 
@@ -527,6 +557,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
       )}
 
       <FlowerWorkbenchModal open={flowerOpen} onClose={() => setFlowerOpen(false)} />
+      <CookingWorkbenchModal open={cookingOpen} onClose={() => setCookingOpen(false)} />
     </div>
   );
 }
