@@ -45,7 +45,9 @@ from coastal_vision import (
     detect_ocean_side,
     extract_shore_features,
     match_shore_progress,
+    normalize_fish_target_quality,
     segment_open_ocean,
+    select_fish_shadows,
 )
 from daily.exploration import DialogueDetector
 from daily.runtime import Runtime
@@ -187,6 +189,8 @@ class CoastalFishingAction(CustomAction):
         runtime: Runtime,
         adapter: ForegroundInput,
         ocean_side: str,
+        *,
+        target_quality: str = "all",
     ) -> tuple[FishShadow | None, int]:
         """Confirm a fish shadow from a shifted camera angle before committing to cast.
 
@@ -198,11 +202,14 @@ class CoastalFishingAction(CustomAction):
         # 1. Confirm after walking momentum settles.
         runtime.sleep(0.15)
         frame1 = runtime.capture()
-        f1 = [
-            f
-            for f in detect_fish_shadows(frame1)
-            if 125.0 <= f.cy <= 560.0 and f.dist_to_player <= 520.0
-        ]
+        f1 = select_fish_shadows(
+            [
+                f
+                for f in detect_fish_shadows(frame1)
+                if 125.0 <= f.cy <= 560.0 and f.dist_to_player <= 520.0
+            ],
+            target_quality=target_quality,
+        )
         if not f1:
             return (None, 0)
 
@@ -213,11 +220,14 @@ class CoastalFishingAction(CustomAction):
         if runtime.stopped:
             return (None, yaw_dx)
         frame2 = runtime.capture()
-        f2 = [
-            f
-            for f in detect_fish_shadows(frame2)
-            if 115.0 <= f.cy <= 575.0 and f.dist_to_player <= 535.0
-        ]
+        f2 = select_fish_shadows(
+            [
+                f
+                for f in detect_fish_shadows(frame2)
+                if 115.0 <= f.cy <= 575.0 and f.dist_to_player <= 535.0
+            ],
+            target_quality=target_quality,
+        )
         if f2:
             return (f2[0], yaw_dx)
 
@@ -503,6 +513,7 @@ class CoastalFishingAction(CustomAction):
         reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
         auto_eat = bool(params.get("auto_eat", True))
         record_harvest = bool(params.get("record_harvest", True))
+        target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
         desired_offset_px = max(80.0, min(260.0, float(params.get("coast_offset_px", 140.0))))
 
         if not fishing_vision.bite_ready:
@@ -513,13 +524,19 @@ class CoastalFishingAction(CustomAction):
             return False
 
         target_note = "无限巡逻" if max_catches == 0 else f"目标 {max_catches} 条"
+        quality_note = (
+            " + 仅钓金边高品质鱼"
+            if target_quality == "gold_only"
+            else (" + 优先金边高品质鱼" if target_quality == "gold_priority" else "")
+        )
         eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
-        runtime.log(f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 落点闭环瞄准{eat_note}）……")
+        runtime.log(f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 落点闭环瞄准{quality_note}{eat_note}）……")
 
         fwd_b = adapter.bindings.get("forward")
 
         casts = 0
         catches = 0
+        gold_catches = 0
         eats = 0
         turnarounds = 0
         harvest_counts: Counter[str] = Counter()
@@ -637,7 +654,14 @@ class CoastalFishingAction(CustomAction):
                 sampler.maybe_capture_lighting_shift(frame)
 
                 # 5. Scan open ocean for castable fish shadows.
-                fishes = detect_fish_shadows(frame, ocean_mask=ocean) if now >= skip_fish_until else []
+                fishes = (
+                    select_fish_shadows(
+                        detect_fish_shadows(frame, ocean_mask=ocean),
+                        target_quality=target_quality,
+                    )
+                    if now >= skip_fish_until
+                    else []
+                )
                 castable = [
                     f
                     for f in fishes
@@ -655,12 +679,15 @@ class CoastalFishingAction(CustomAction):
                                 walking = False
 
                             verified_fish, verify_yaw = self._verify_fish_multi_angle(
-                                runtime, adapter, ocean_side
+                                runtime,
+                                adapter,
+                                ocean_side,
+                                target_quality=target_quality,
                             )
                             if runtime.stopped:
                                 return False
                             if verified_fish is None:
-                                runtime.log("换视角二次确认未见鱼影（疑似水面反光或岸边阴影），继续沿海岸巡逻。", detail=True)
+                                runtime.log("换视角二次确认未见符合条件的鱼影（疑似水面反光或目标游走），继续沿海岸巡逻。", detail=True)
                                 skip_fish_until = task_time.monotonic() + 0.9
                                 prev_motion_frame = None
                                 continue
@@ -681,6 +708,7 @@ class CoastalFishingAction(CustomAction):
                                 mode="strict",
                                 initial_target=best_fish,
                                 ocean_side=ocean_side,
+                                target_quality=target_quality,
                             )
                             last_bag_check_at = 0.0
                             prev_motion_frame = None
@@ -738,6 +766,8 @@ class CoastalFishingAction(CustomAction):
                                 break
                             if outcome == "caught":
                                 catches += 1
+                                if best_fish.is_gold:
+                                    gold_catches += 1
                             elif outcome == "escaped":
                                 # Fish swam away: brief cooldown so if it is still nearby we can re-aim quickly.
                                 skip_fish_until = task_time.monotonic() + 0.45
@@ -893,11 +923,12 @@ class CoastalFishingAction(CustomAction):
         finally:
             adapter.release()
 
+        gold_note_end = f"（含金边 {gold_catches} 次）" if gold_catches > 0 else ""
         eat_note_end = f"，自动进食 {eats} 次" if eats > 0 else ""
         turn_note_end = f"，折返 {turnarounds} 次" if turnarounds > 0 else ""
         harvest_summary = format_harvest_summary(harvest_counts, catches)
         harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
         runtime.log(
-            f"海岸巡逻自动钓鱼结束：共抛竿 {casts} 次，完成收竿 {catches} 次{turn_note_end}{eat_note_end}{harvest_note}。"
+            f"海岸巡逻自动钓鱼结束：共抛竿 {casts} 次，完成收竿 {catches} 次{gold_note_end}{turn_note_end}{eat_note_end}{harvest_note}。"
         )
         return True

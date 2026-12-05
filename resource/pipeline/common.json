@@ -205,6 +205,7 @@
       "reel_timeout": 45.0,
       "auto_eat": true,
       "auto_aim": true,
+      "target_quality": "all",
       "record_harvest": true
     },
     "timeout": 1800000
@@ -218,6 +219,7 @@
       "bite_timeout": 18.0,
       "reel_timeout": 45.0,
       "auto_eat": true,
+      "target_quality": "all",
       "record_harvest": true,
       "coast_offset_px": 140
     },

@@ -90,6 +90,36 @@ class FishShadow:
     is_gold: bool = False
 
 
+FISH_TARGET_QUALITIES = ("all", "gold_priority", "gold_only")
+
+
+def normalize_fish_target_quality(raw: object) -> str:
+    """Normalize fish quality policy to `"all" | "gold_priority" | "gold_only"`."""
+    val = str(raw or "all").strip().lower()
+    return val if val in FISH_TARGET_QUALITIES else "all"
+
+
+def select_fish_shadows(
+    fishes: list[FishShadow],
+    target_quality: str = "all",
+) -> list[FishShadow]:
+    """Filter and prioritize detected fish shadows according to `target_quality`.
+
+    - `"all"`: keep original distance/size ranking.
+    - `"gold_priority"`: place gold-rimmed high-quality fish shadows ahead of ordinary
+      ones while preserving relative ordering within each tier.
+    - `"gold_only"`: keep only gold-rimmed high-quality fish shadows.
+    """
+    policy = normalize_fish_target_quality(target_quality)
+    if not fishes or policy == "all":
+        return list(fishes)
+    if policy == "gold_only":
+        return [f for f in fishes if f.is_gold]
+    gold = [f for f in fishes if f.is_gold]
+    normal = [f for f in fishes if not f.is_gold]
+    return gold + normal
+
+
 @dataclass(frozen=True)
 class ShoreFeatures:
     """Rotation- and translation-invariant ORB features on static shore scenery."""
@@ -939,6 +969,7 @@ def aim_and_cast_reticle(
     ocean_side: str | None = None,
     fallback_hold_s: float = 0.35,
     timeout_s: float = 4.5,
+    target_quality: str = "all",
 ) -> AimResult:
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
 
@@ -963,11 +994,13 @@ def aim_and_cast_reticle(
     from task_control import task_time
 
     strict = mode == "strict"
+    quality_policy = normalize_fish_target_quality(target_quality)
     adapter.release()
     adapter.check()
 
     target_x = initial_target.cx if initial_target is not None else None
     target_y = initial_target.cy if initial_target is not None else None
+    target_is_gold = bool(initial_target.is_gold) if initial_target is not None else False
     fish_vx = 0.0
     fish_vy = 0.0
     last_fish_at = task_time.monotonic()
@@ -1025,30 +1058,63 @@ def aim_and_cast_reticle(
             # Refresh visible open-water fish shadows & estimate 2D swimming velocity on static camera.
             if not sweeping:
                 ocean = segment_open_ocean(frame)
-                fishes = detect_fish_shadows(frame, ocean_mask=ocean)
+                all_fishes = detect_fish_shadows(frame, ocean_mask=ocean)
+                fishes = select_fish_shadows(all_fishes, quality_policy)
                 if fishes:
                     if target_x is not None and target_y is not None:
-                        nearest = min(
-                            fishes,
-                            key=lambda f: math.hypot(f.cx - target_x, f.cy - target_y),
-                        )
-                        if math.hypot(nearest.cx - target_x, nearest.cy - target_y) <= 180.0:
-                            dt_f = now_t - last_fish_at
-                            if 0.04 <= dt_f <= 0.60:
-                                inst_vx = (nearest.cx - target_x) / dt_f
-                                inst_vy = (nearest.cy - target_y) / dt_f
-                                if math.hypot(inst_vx, inst_vy) <= 260.0:
-                                    fish_vx = 0.50 * fish_vx + 0.50 * inst_vx
-                                    fish_vy = 0.50 * fish_vy + 0.50 * inst_vy
-                            target_x, target_y = nearest.cx, nearest.cy
-                            last_fish_at = now_t
-                        elif ret.state == "red" or not strict:
+                        if quality_policy == "gold_priority" and not target_is_gold and fishes[0].is_gold:
                             target_x, target_y = fishes[0].cx, fishes[0].cy
+                            target_is_gold = True
                             fish_vx, fish_vy = 0.0, 0.0
                             last_fish_at = now_t
+                        else:
+                            nearest = min(
+                                fishes,
+                                key=lambda f: math.hypot(f.cx - target_x, f.cy - target_y),
+                            )
+                            if math.hypot(nearest.cx - target_x, nearest.cy - target_y) <= 180.0:
+                                dt_f = now_t - last_fish_at
+                                if 0.04 <= dt_f <= 0.60:
+                                    inst_vx = (nearest.cx - target_x) / dt_f
+                                    inst_vy = (nearest.cy - target_y) / dt_f
+                                    if math.hypot(inst_vx, inst_vy) <= 260.0:
+                                        fish_vx = 0.50 * fish_vx + 0.50 * inst_vx
+                                        fish_vy = 0.50 * fish_vy + 0.50 * inst_vy
+                                target_x, target_y = nearest.cx, nearest.cy
+                                target_is_gold = target_is_gold or nearest.is_gold
+                                last_fish_at = now_t
+                            elif ret.state == "red" or not strict:
+                                target_x, target_y = fishes[0].cx, fishes[0].cy
+                                target_is_gold = fishes[0].is_gold
+                                fish_vx, fish_vy = 0.0, 0.0
+                                last_fish_at = now_t
                     else:
                         target_x, target_y = fishes[0].cx, fishes[0].cy
+                        target_is_gold = fishes[0].is_gold
                         fish_vx, fish_vy = 0.0, 0.0
+                        last_fish_at = now_t
+                elif (
+                    quality_policy == "gold_only"
+                    and target_x is not None
+                    and target_y is not None
+                    and all_fishes
+                ):
+                    # Keep tight continuity tracking (<= 75 px) on an already-confirmed gold fish
+                    # if its golden rim momentarily flickers out for a single frame, without jumping
+                    # to unrelated ordinary fish elsewhere in the ocean.
+                    nearest_any = min(
+                        all_fishes,
+                        key=lambda f: math.hypot(f.cx - target_x, f.cy - target_y),
+                    )
+                    if math.hypot(nearest_any.cx - target_x, nearest_any.cy - target_y) <= 75.0:
+                        dt_f = now_t - last_fish_at
+                        if 0.04 <= dt_f <= 0.60:
+                            inst_vx = (nearest_any.cx - target_x) / dt_f
+                            inst_vy = (nearest_any.cy - target_y) / dt_f
+                            if math.hypot(inst_vx, inst_vy) <= 260.0:
+                                fish_vx = 0.50 * fish_vx + 0.50 * inst_vx
+                                fish_vy = 0.50 * fish_vy + 0.50 * inst_vy
+                        target_x, target_y = nearest_any.cx, nearest_any.cy
                         last_fish_at = now_t
                 elif (not strict) and target_x is None:
                     sweeping = True
@@ -1063,9 +1129,21 @@ def aim_and_cast_reticle(
                 lead_y = (fish_vy / fish_speed) * lead_dist
 
             # Instant lock-on: solid glowing ring confirmed!
+            # In strict gold_only mode, ignore incidental solid hits while crossing over an
+            # unrelated ordinary fish far from our locked gold target.
+            hit_allowed = True
+            if (
+                strict
+                and quality_policy == "gold_only"
+                and target_x is not None
+                and target_y is not None
+                and math.hypot(ret.cx - target_x, ret.cy - target_y) > 95.0
+            ):
+                hit_allowed = False
+
             # If the fish is actively swimming and we only clipped its tail (reticle trails behind
             # its velocity vector), apply ONE quick lead nudge ahead of its nose before releasing.
-            if ret.state == "hit":
+            if ret.state == "hit" and hit_allowed:
                 should_lead_nudge = False
                 if (
                     lead_nudges_done == 0

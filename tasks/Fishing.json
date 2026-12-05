@@ -123,6 +123,36 @@
         }
       ]
     },
+    "Fishing_TargetQuality": {
+      "type": "select",
+      "label": "鱼影目标策略",
+      "description": "开启抛竿自动瞄准后生效；在海边定点垂钓时可优先瞄准金边高品质鱼影，视野无金边鱼时仍正常垂钓避免原地空等。",
+      "default_case": "all",
+      "cases": [
+        {
+          "name": "all",
+          "label": "全部鱼影（默认）",
+          "pipeline_override": {
+            "MaaPetit_Fishing": {
+              "custom_action_param": {
+                "target_quality": "all"
+              }
+            }
+          }
+        },
+        {
+          "name": "gold_priority",
+          "label": "优先金边高品质鱼影",
+          "pipeline_override": {
+            "MaaPetit_Fishing": {
+              "custom_action_param": {
+                "target_quality": "gold_priority"
+              }
+            }
+          }
+        }
+      ]
+    },
     "Fishing_AutoEat": {
       "type": "switch",
       "label": "饥饿值为 0 时自动吃食物",
@@ -295,6 +325,47 @@
         }
       ]
     },
+    "CoastalFishing_TargetQuality": {
+      "type": "select",
+      "label": "鱼影目标策略",
+      "description": "控制海岸巡逻时的鱼影筛选策略：可照常全钓、优先瞄准金边高品质鱼影，或跳过普通鱼影仅钓金边高品质鱼。",
+      "default_case": "all",
+      "cases": [
+        {
+          "name": "all",
+          "label": "全部鱼影（默认）",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "target_quality": "all"
+              }
+            }
+          }
+        },
+        {
+          "name": "gold_priority",
+          "label": "优先金边高品质鱼影",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "target_quality": "gold_priority"
+              }
+            }
+          }
+        },
+        {
+          "name": "gold_only",
+          "label": "仅钓金边高品质鱼影",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "target_quality": "gold_only"
+              }
+            }
+          }
+        }
+      ]
+    },
     "Inspect_Tag": {
       "type": "input",
       "label": "采样标签",
@@ -332,6 +403,7 @@
         "Fishing_MaxCasts",
         "Fishing_CastHold",
         "Fishing_AutoAim",
+        "Fishing_TargetQuality",
         "Fishing_AutoEat",
         "Fishing_RecordHarvest"
       ]
@@ -350,6 +422,7 @@
       ],
       "option": [
         "CoastalFishing_MaxCatches",
+        "CoastalFishing_TargetQuality",
         "CoastalFishing_AutoEat",
         "CoastalFishing_RecordHarvest"
       ]
