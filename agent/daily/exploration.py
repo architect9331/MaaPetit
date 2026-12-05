@@ -74,12 +74,54 @@ SAFE_PICKUP_LABELS = frozenset({
     "收集",
 })
 DEFAULT_PICKUP_BLACKLIST: tuple[str, ...] = ("拾取雪球",)
+DEFAULT_DIALOGUE_CHOICE_BLACKLIST: tuple[str, ...] = (
+    # 友邻（邻居）日常互动菜单
+    "聊一聊",
+    "闲聊",
+    "聊天",
+    "送礼",
+    "赠礼",
+    "送礼物",
+    "送份礼物",
+    "赠送礼物",
+    "友邻服饰",
+    "换装",
+    "搬家",
+    "定居",
+    "邀请入住",
+    "一起散步",
+    "邀你同行",
+    "合影",
+    # 功能 NPC / 商店 / 传送菜单
+    "去星空街市",
+    "星海航行",
+    "逛街",
+    "商店",
+    "购买",
+    "出售",
+    "菜价",
+    "开石",
+    "扩建",
+    "改造",
+    "兑换",
+    # 友邻与功能菜单常见收尾项
+    "没什么事",
+    "有其他的事",
+    "下次再说",
+    "先不了",
+    "再见",
+)
 _KEYWORD_SPLIT_RE = re.compile(r"[,，、;；\s]+")
 _PICKUP_SEP_RE = re.compile(r"[\s·•:：]+")
+_CHOICE_NORM_RE = re.compile(r"[\s·•:：，,。.!！?？~～]+")
 
 
 def _normalize_pickup_text(text: str) -> str:
     return _PICKUP_SEP_RE.sub("", text or "")
+
+
+def _normalize_choice_text(text: str) -> str:
+    return _CHOICE_NORM_RE.sub("", text or "")
 
 
 def parse_pickup_keywords(raw: str | Iterable[str] | None) -> tuple[str, ...]:
@@ -97,6 +139,63 @@ def parse_pickup_keywords(raw: str | Iterable[str] | None) -> tuple[str, ...]:
             seen.add(cleaned)
             result.append(cleaned)
     return tuple(result)
+
+
+def parse_dialogue_choice_keywords(raw: str | Iterable[str] | None) -> tuple[str, ...]:
+    """Parse comma/space/顿号-separated dialogue-choice blacklist keywords into a deduplicated tuple."""
+    if raw is None:
+        return ()
+    tokens = _KEYWORD_SPLIT_RE.split(raw) if isinstance(raw, str) else list(raw)
+    result: list[str] = []
+    seen: set[str] = set()
+    for token in tokens:
+        if not isinstance(token, str):
+            continue
+        cleaned = _normalize_choice_text(token)
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            result.append(cleaned)
+    return tuple(result)
+
+
+def match_dialogue_choice_blacklist(
+    texts: Iterable[str],
+    blacklist: Iterable[str],
+) -> str | None:
+    """Return the first blacklisted keyword hit by any visible choice text line, else None."""
+    norm_rules = [(_normalize_choice_text(kw), kw) for kw in blacklist if isinstance(kw, str)]
+    norm_rules = [(nkw, raw) for nkw, raw in norm_rules if nkw]
+    if not norm_rules:
+        return None
+    for text in texts:
+        if not isinstance(text, str):
+            continue
+        norm = _normalize_choice_text(text)
+        if not norm:
+            continue
+        for nkw, raw in norm_rules:
+            if nkw in norm:
+                return raw
+    return None
+
+
+def choice_menu_roi(
+    choice_boxes: Iterable[tuple[int, int, int, int]],
+    fallback: tuple[int, int, int, int] = CHOICE_ROI,
+    *,
+    pad: int = 6,
+) -> tuple[int, int, int, int]:
+    """Build a tight 1280x720 OCR ROI spanning all detected choice capsules."""
+    boxes = [b for b in choice_boxes if b and len(b) == 4 and b[2] > 0 and b[3] > 0]
+    if not boxes:
+        return fallback
+    x0 = max(0, min(b[0] for b in boxes) - pad)
+    y0 = max(0, min(b[1] for b in boxes) - pad)
+    x1 = min(1280, max(b[0] + b[2] for b in boxes) + pad)
+    y1 = min(720, max(b[1] + b[3] for b in boxes) + pad)
+    if x1 <= x0 or y1 <= y0:
+        return fallback
+    return (int(x0), int(y0), int(x1 - x0), int(y1 - y0))
 
 
 @dataclass(frozen=True)
@@ -320,6 +419,7 @@ class DialogueHit:
     cc_score: float
     box: tuple[int, int, int, int] | None = None
     choice_count: int = 0
+    choice_boxes: tuple[tuple[int, int, int, int], ...] = ()
 
 
 class DialogueDetector:
@@ -493,6 +593,7 @@ class DialogueDetector:
                 1.0,
                 box=pills[0],
                 choice_count=len(pills),
+                choice_boxes=tuple(pills),
             )
         # Pause cleanly on the 3-dot waiting indicator (`○ ○ ○`).
         if self._has_waiting_dots(frame):
@@ -573,6 +674,77 @@ class Exploration(Runtime):
         params = node_action_params(self.context, "MaaPetit_Assist_DialogueChoice")
         mode = str(params.get("mode", "first")).strip().lower()
         return mode if mode in {"first", "single", "pause"} else "first"
+
+    def _choice_blacklist_config(self) -> tuple[bool, tuple[str, ...], tuple[str, ...]]:
+        params = node_action_params(self.context, "MaaPetit_Assist_DialogueChoice")
+        skip_npc_menu = bool(params.get("skip_npc_menu", True))
+        custom_blacklist = parse_dialogue_choice_keywords(params.get("blacklist", ""))
+        combined = parse_dialogue_choice_keywords((
+            *(DEFAULT_DIALOGUE_CHOICE_BLACKLIST if skip_npc_menu else ()),
+            *custom_blacklist,
+        ))
+        return (skip_npc_menu, custom_blacklist, combined)
+
+    @staticmethod
+    def _choice_menu_sig(
+        frame: np.ndarray | None,
+        roi: tuple[int, int, int, int],
+    ) -> np.ndarray | None:
+        if frame is None or frame.ndim != 3:
+            return None
+        rx, ry, rw, rh = roi
+        if rw <= 0 or rh <= 0 or frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
+            return None
+        crop = frame[ry : ry + rh, rx : rx + rw]
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        return cv2.resize(gray, (48, 32), interpolation=cv2.INTER_AREA).astype(np.int16)
+
+    def _should_skip_choice_menu(
+        self,
+        frame: np.ndarray,
+        hit: DialogueHit,
+        blacklist: tuple[str, ...],
+        cache: dict[str, object],
+    ) -> tuple[bool, str | None]:
+        """Pause auto-selection when any visible dialogue choice hits the blacklist.
+
+        Caches the OCR decision per visual signature of the choice capsule region so a paused
+        neighbor/NPC menu incurs only one OCR call instead of running OCR every poll tick.
+        """
+        if not blacklist:
+            return (False, None)
+        boxes = hit.choice_boxes if hit.choice_boxes else ((hit.box,) if hit.box is not None else ())
+        menu_roi = choice_menu_roi(boxes)
+        sig = self._choice_menu_sig(frame, menu_roi)
+        cached_sig = cache.get("sig")
+        empty_streak = int(cache.get("empty_streak", 0))
+        if (
+            sig is not None
+            and cached_sig is not None
+            and empty_streak == 0
+            and not self._sig_changed(cached_sig, sig)
+        ):
+            matched_cached = cache.get("matched")
+            return (matched_cached is not None, matched_cached if isinstance(matched_cached, str) else None)
+
+        ocr_hits = self.ocr(roi=menu_roi, frame=frame)
+        texts = [h.text for h in ocr_hits if isinstance(h.text, str) and h.text.strip()]
+        if not texts:
+            next_empty = empty_streak + 1
+            if next_empty < 2:
+                # Choice capsules can appear 1 tick before text finishes fading in; wait 1 poll.
+                cache["empty_streak"] = next_empty
+                return (True, None)
+            cache["sig"] = sig
+            cache["matched"] = None
+            cache["empty_streak"] = 0
+            return (False, None)
+
+        matched = match_dialogue_choice_blacklist(texts, blacklist)
+        cache["sig"] = sig
+        cache["matched"] = matched
+        cache["empty_streak"] = 0
+        return (matched is not None, matched)
 
     def _assist_pause(self, seconds: float) -> bool:
         deadline = wall_time.monotonic() + max(0.0, float(seconds))
@@ -746,6 +918,7 @@ class Exploration(Runtime):
         binding = self.game_keys.get("skip")
         jump_binding = self.game_keys.get("jump")
         choice_mode = self._choice_mode()
+        choice_skip_npc, choice_custom_blacklist, choice_blacklist = self._choice_blacklist_config()
         choice_labels = {
             "first": "自动选第一项",
             "single": "仅自动选唯一选项",
@@ -756,7 +929,16 @@ class Exploration(Runtime):
         )
         enabled_desc: list[str] = []
         if dialogue_on:
-            enabled_desc.append(f"自动对话（推进键 {key_hint}，选项：{choice_labels[choice_mode]}）")
+            choice_notes = [f"选项：{choice_labels[choice_mode]}"]
+            if choice_mode != "pause" and choice_blacklist:
+                if choice_skip_npc:
+                    choice_notes.append("避开友邻/功能菜单")
+                if choice_custom_blacklist:
+                    preview = "/".join(choice_custom_blacklist[:3])
+                    if len(choice_custom_blacklist) > 3:
+                        preview += "…"
+                    choice_notes.append(f"自定义排除：{preview}")
+            enabled_desc.append(f"自动对话（推进键 {key_hint}，{'，'.join(choice_notes)}）")
         if pickup_on:
             filter_notes: list[str] = ["[F] 拾取/采集/收获"]
             if self._pickup.blacklist:
@@ -832,6 +1014,18 @@ class Exploration(Runtime):
         bg_key_stall_count = 0
         bg_key_last_sig: np.ndarray | None = None
         bg_use_click_fallback = False
+        choice_cache: dict[str, object] = {
+            "sig": None,
+            "matched": None,
+            "empty_streak": 0,
+            "logged_kw": None,
+        }
+
+        def _reset_choice_cache() -> None:
+            choice_cache["sig"] = None
+            choice_cache["matched"] = None
+            choice_cache["empty_streak"] = 0
+            choice_cache["logged_kw"] = None
 
         def _loop() -> bool:
             nonlocal advances, pickups, reels, eats, jumps, catches, bugs, rhythm_runs, eat_stall_streak
@@ -933,6 +1127,7 @@ class Exploration(Runtime):
                         bg_key_stall_count = 0
                         bg_key_last_sig = None
                         bg_use_click_fallback = False
+                        _reset_choice_cache()
                     elif not self.stopped and adapter.window_alive():
                         dialogue_active_now = True
                         last_dialogue_seen_at = wall_time.monotonic()
@@ -945,9 +1140,21 @@ class Exploration(Runtime):
                                 or (choice_mode == "single" and hit.choice_count == 1)
                             )
                             if should_pick and hit.box is not None:
-                                acted = self._click_choice(adapter, hit.box, is_fg)
-                                schedule.cooldowns["dialogue"] = self.CHOICE_COOLDOWN
+                                blocked, matched_kw = self._should_skip_choice_menu(
+                                    frame, hit, choice_blacklist, choice_cache
+                                )
+                                if blocked:
+                                    if matched_kw and choice_cache.get("logged_kw") != matched_kw:
+                                        choice_cache["logged_kw"] = matched_kw
+                                        self.log(
+                                            f"检测到友邻/受保护对话选项（命中「{matched_kw}」），已暂停自动选择等待手动操作。",
+                                            detail=True,
+                                        )
+                                else:
+                                    acted = self._click_choice(adapter, hit.box, is_fg)
+                                    schedule.cooldowns["dialogue"] = self.CHOICE_COOLDOWN
                         elif hit.kind == "teardrop":
+                            _reset_choice_cache()
                             sig = self._bubble_text_sig(frame)
                             if not is_fg and not bg_use_click_fallback and binding.kind == "key":
                                 if bg_key_last_sig is not None and not self._sig_changed(bg_key_last_sig, sig):
@@ -973,6 +1180,7 @@ class Exploration(Runtime):
                             )
                             schedule.cooldowns["dialogue"] = self.TEARDROP_COOLDOWN
                         elif hit.kind == "typing":
+                            _reset_choice_cache()
                             sig = self._bubble_text_sig(frame)
                             is_closing_same_line = (
                                 last_teardrop_sig is not None
