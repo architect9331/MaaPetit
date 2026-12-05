@@ -74,6 +74,11 @@ from registration import agent_action
 from task_control import task_time
 
 
+def _cancel_fish_cooldown_s(cancel_reason: str | None) -> float:
+    # Only walk past targets that cannot be reached; local aim failures should rescan promptly.
+    return 2.4 if cancel_reason in ("out_of_range", "timeout") else 0.35
+
+
 @agent_action("maapetit.coastal_fishing")
 class CoastalFishingAction(CustomAction):
     """Autonomous top-down coastal patrol fishing loop for 《星布谷地》."""
@@ -844,8 +849,11 @@ class CoastalFishingAction(CustomAction):
                                 if verify_yaw:
                                     relative_camera(runtime.controller, -verify_yaw, 0)
                                     runtime.sleep(0.08)
-                                # Walk past unreachable fish before re-attempting.
-                                skip_fish_until = task_time.monotonic() + 2.4
+                                # Resume scanning quickly after local aim failures; only walk
+                                # past unreachable or timed-out targets before re-attempting.
+                                skip_fish_until = task_time.monotonic() + _cancel_fish_cooldown_s(
+                                    aim_res.cancel_reason
+                                )
                                 continue
 
                             casts += 1

@@ -1169,9 +1169,9 @@ def detect_fish_shadows(
 
     Lighting-adaptive invariants that work from bright noon and warm sunset to dark night
     while rejecting shore/wave/coral shadows and moonlight reflections:
-    1. Relative local green-channel contrast (`dG / bg_G >= 0.18`) and relative luminance drop
-       (`V <= bg_V - 7`) rather than fixed brightness ceilings, paired with the fish shader's
-       navy-indigo hue shift (`dH = H - bg_H >= +3.2`, stricter `>= +4.2` near the drop-off).
+    1. Relative local green-channel contrast (`dG / bg_G >= 0.145`) and relative luminance drop
+       (`V <= bg_V - 6`) rather than fixed brightness ceilings, paired with the fish shader's
+       navy-indigo hue shift (`dH = H - bg_H >= +2.2`, stricter `>= +4.2` near the drop-off).
     2. Distance transform from ocean boundary (`>= 8 px`) and dry/wet sand (`>= 46 px`) plus
        a 24-point surrounding ocean enclosure check (`>= 50%`) capture nearshore fish schools
        in bright turquoise water while rejecting wet-sand troughs and coral-edge caustics.
@@ -1261,9 +1261,9 @@ def detect_fish_shadows(
 
     fish_px = (
         search
-        & (g_drop >= 8.5 * dark_scale * s_pri)
-        & (g_rel_drop >= 0.17 * s_pri)
-        & (v_drop >= 7.0 * dark_scale * s_pri)
+        & (g_drop >= 7.5 * dark_scale * s_pri)
+        & (g_rel_drop >= 0.145 * s_pri)
+        & (v_drop >= 6.0 * dark_scale * s_pri)
         & (h_shift >= 2.2)
         & (hh >= 99.0)
         & (hh <= 130.0)
@@ -1276,7 +1276,7 @@ def detect_fish_shadows(
         fish_px, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
     )
     grouped = cv2.dilate(
-        fish_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (23, 23))
+        fish_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))
     )
     num, labels, stats, _ = cv2.connectedComponentsWithStats(grouped)
 
@@ -1314,7 +1314,7 @@ def detect_fish_shadows(
         sub_lbl = labels[y : y + bh, x : x + bw] == lbl
         sub_raw = (fish_px[y : y + bh, x : x + bw] > 0) & sub_lbl
         raw_px = int(np.sum(sub_raw))
-        if raw_px < 75 or raw_px > 4500:
+        if raw_px < 45 or raw_px > 4500:
             continue
         if _is_shore_attached_shadow(int(x), int(y), int(bw), int(bh)):
             continue
@@ -1324,7 +1324,7 @@ def detect_fish_shadows(
         peak_dg = float(np.percentile(g_drop[y + ys, x + xs], 90))
         peak_rel = float(np.percentile(g_rel_drop[y + ys, x + xs], 90))
         med_dh = float(np.median(h_shift[y + ys, x + xs]))
-        if peak_dg < 11.0 * dark_scale * s_pri or peak_rel < 0.22 * s_pri or med_dh < 3.0:
+        if peak_dg < 9.5 * dark_scale * s_pri or peak_rel < 0.19 * s_pri or med_dh < 2.2:
             continue
         # A dark aquatic silhouette cannot sit inside a glowing surf/shallow pocket far
         # brighter than the open ocean itself.
@@ -1364,10 +1364,10 @@ def detect_fish_shadows(
         search_day[max_y:, :] = False
     day_px = (
         search_day
-        & (v_drop >= 16.0 * dark_scale * s_day)
-        & (v_rel_drop >= 0.15 * s_day)
-        & (g_drop >= 10.0 * dark_scale * s_day)
-        & (g_rel_drop >= 0.14 * s_day)
+        & (v_drop >= 10.0 * dark_scale * s_day)
+        & (v_rel_drop >= 0.09 * s_day)
+        & (g_drop >= 8.0 * dark_scale * s_day)
+        & (g_rel_drop >= 0.09 * s_day)
         & (hh >= 85.0)
         & (hh <= 130.0)
         & ((b - g) >= 2.0)
@@ -1378,7 +1378,7 @@ def detect_fish_shadows(
     )
     if int(np.count_nonzero(day_px)) >= 95:
         day_grouped = cv2.dilate(
-            day_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))
+            day_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (27, 27))
         )
         d_num, d_labels, d_stats, _ = cv2.connectedComponentsWithStats(day_grouped)
         for lbl in range(1, d_num):
@@ -1388,7 +1388,7 @@ def detect_fish_shadows(
             sub_lbl = d_labels[y : y + bh, x : x + bw] == lbl
             sub_raw = (day_px[y : y + bh, x : x + bw] > 0) & sub_lbl
             raw_px = int(np.sum(sub_raw))
-            if raw_px < 95 or raw_px > 5000:
+            if raw_px < 65 or raw_px > 5000:
                 continue
             if _is_shore_attached_shadow(int(x), int(y), int(bw), int(bh)):
                 continue
@@ -1413,7 +1413,19 @@ def detect_fish_shadows(
                 or (dv25 / max(ring_v_p25, 1.0)) < 0.19 * s_day
                 or (dg25 / max(ring_g_p25, 1.0)) < 0.17 * s_day
             ):
-                continue
+                # A breaking wave can hide most of a real fish, leaving only a compact dark
+                # body beside a much brighter foam arc. Accept that specific geometry while
+                # rejecting smooth wave troughs whose whole surrounding ring stays uniform.
+                ring_v_p75 = float(np.percentile(vv[rys, rxs], 75))
+                ring_g_p75 = float(np.percentile(g[rys, rxs], 75))
+                partly_occluded = (
+                    max(bw, bh) <= 90
+                    and 0.55 <= bw / max(bh, 1) <= 1.80
+                    and ring_v_p75 - body_v >= 55.0 * dark_scale * s_day
+                    and ring_g_p75 - body_g >= 35.0 * dark_scale * s_day
+                )
+                if not partly_occluded:
+                    continue
             if any(float(np.hypot(existing.cx - cx, existing.cy - cy)) <= 45.0 for existing in candidates):
                 continue
             dist = float(np.hypot(cx - px0, cy - py0))
@@ -1431,7 +1443,7 @@ def detect_fish_shadows(
 
     # Secondary branch B: gold-rimmed high-quality fish silhouettes inside cool deep ocean.
     # Open ocean has B > G >> R (r - b << 0), while an emissive golden rim blended over cool
-    # cyan-blue water produces a yellow/chartreuse-gold outline (H in [24, 54], S in [42, 98]
+    # cyan-blue water produces a yellow/chartreuse-gold outline (H in [24, 60], S in [42, 98]
     # median, G >= R) rather than desaturated white sun-glint ripples (S ~ 26..33), red-orange
     # bobber floats (H ~ 13..20, R >> G), or hyper-saturated opaque UI waypoint/buff icons
     # (S > 105, R > G).
@@ -1452,14 +1464,14 @@ def detect_fish_shadows(
     gold_px = (
         search_gold
         & (hh >= 24.0)
-        & (hh <= 54.0)
+        & (hh <= 60.0)
         & (ss >= 34.0)
         & (vv >= np.maximum(bg_v + 24.0 * s_gold, 115.0))
-        & (rb_diff >= 14.0 * s_gold)
+        & (rb_diff >= 4.0 * s_gold)
         & (gb_diff >= 18.0 * s_gold)
     ).astype(np.uint8) * 255
 
-    if int(np.count_nonzero(gold_px)) >= 55:
+    if int(np.count_nonzero(gold_px)) >= 12:
         gold_grouped = cv2.dilate(
             gold_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))
         )
@@ -1471,7 +1483,7 @@ def detect_fish_shadows(
             sub_lbl = g_labels[y : y + bh, x : x + bw] == lbl
             sub_raw = (gold_px[y : y + bh, x : x + bw] > 0) & sub_lbl
             raw_px = int(np.sum(sub_raw))
-            if raw_px < 55 or raw_px > 4500:
+            if raw_px < 12 or raw_px > 4500:
                 continue
             ys, xs = np.nonzero(sub_raw)
             cx = x + float(np.mean(xs))
@@ -1482,7 +1494,7 @@ def detect_fish_shadows(
                 continue
             peak_gold = float(np.percentile(rb_diff[y + ys, x + xs], 90))
             peak_gb = float(np.percentile(gb_diff[y + ys, x + xs], 90))
-            if peak_gold < 30.0 * s_gold or peak_gb < 40.0 * s_gold or peak_gb < peak_gold - 6.0:
+            if peak_gold < 6.0 * s_gold or peak_gb < 40.0 * s_gold or peak_gb < peak_gold - 6.0:
                 continue
             pad_r = max(30, int(max(bw, bh) * 0.58) + 14)
             rxs = np.clip(np.round(cx + pad_r * ring_cos).astype(int), 0, w - 1)
@@ -1490,13 +1502,13 @@ def detect_fish_shadows(
             if float(np.mean(ocean[rys, rxs] > 0)) < 0.65:
                 continue
             # Ensure the surrounding ring is genuinely cool blue/cyan water, not warm sunset shore/sand.
-            if float(np.mean(rb_diff[rys, rxs])) > -18.0:
+            if float(np.median(rb_diff[rys, rxs])) > -18.0:
                 continue
 
             # Merge with an overlapping dark-body fish shadow if both interior and gold rim matched.
             merged = False
             for idx, existing in enumerate(candidates):
-                if float(np.hypot(existing.cx - cx, existing.cy - cy)) <= 45.0:
+                if float(np.hypot(existing.cx - cx, existing.cy - cy)) <= 55.0:
                     ex0, ey0, ebw, ebh = existing.box
                     nx0 = min(ex0, int(x))
                     ny0 = min(ey0, int(y))
@@ -1515,6 +1527,8 @@ def detect_fish_shadows(
                     merged = True
                     break
             if not merged:
+                if raw_px < 40:
+                    continue
                 dist = float(np.hypot(cx - px0, cy - py0))
                 candidates.append(
                     FishShadow(
@@ -2214,10 +2228,11 @@ def aim_and_cast_reticle(
     (`mode="strict"`):
     - While holding LMB, the camera locks in place and mouse deltas move the 2D cast reticle.
     - Tracks live fish velocity `(vx, vy)` on the frozen camera and applies a bounded predictive
-      lead (`~0.55s` flight time, capped at `55 px`) so moving fish are intercepted ahead of
+      lead (`~0.45s` flight time, capped at `42 px`) so moving fish are intercepted ahead of
       their nose rather than behind their tail.
-    - When `hit` (solid glowing ring) triggers on a swimming fish while the reticle is trailing
-      behind its movement vector, applies one fast lead nudge before releasing.
+    - In `stationary` mode only, a solid ring on a fast swimming fish may get one final lead
+      nudge. Coastal `strict` mode treats the first solid ring as ground truth and releases
+      without any additional movement.
     - `mode="strict"`: Servos onto `initial_target` (or live deep-water fish); fast-fails if
       the reticle covers the candidate without turning solid (proving it is not a real fish)
       or hits max cast radius, then drags onto dry land (`red`) before release to cancel cleanly.
@@ -2338,8 +2353,10 @@ def aim_and_cast_reticle(
             if ret.state == "hit" and hit_allowed:
                 fish_speed_now = math.hypot(fish_vx, fish_vy)
                 should_lead_nudge = False
+                # A solid coastal lock is authoritative: never risk losing it for prediction.
                 if (
-                    lead_nudges_done == 0
+                    not strict
+                    and lead_nudges_done == 0
                     and vel_samples >= 2
                     and fish_speed_now >= 32.0
                     and target_x is not None
