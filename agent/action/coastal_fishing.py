@@ -214,22 +214,24 @@ class CoastalFishingAction(CustomAction):
             return (None, 0)
 
         # 2. Shift viewing angle slightly toward the ocean side to confirm from a second angle.
+        # Allow one brief re-capture (0.10s) if breaking surf momentarily hides the fish on frame2.
         yaw_dx = -65 if ocean_side == "left" else 65
         relative_camera(runtime.controller, yaw_dx, 0)
-        runtime.sleep(0.12)
-        if runtime.stopped:
-            return (None, yaw_dx)
-        frame2 = runtime.capture()
-        f2 = select_fish_shadows(
-            [
-                f
-                for f in detect_fish_shadows(frame2)
-                if 115.0 <= f.cy <= 575.0 and f.dist_to_player <= 535.0
-            ],
-            target_quality=target_quality,
-        )
-        if f2:
-            return (f2[0], yaw_dx)
+        for attempt in range(2):
+            runtime.sleep(0.12 if attempt == 0 else 0.10)
+            if runtime.stopped:
+                return (None, yaw_dx)
+            frame2 = runtime.capture()
+            f2 = select_fish_shadows(
+                [
+                    f
+                    for f in detect_fish_shadows(frame2)
+                    if 115.0 <= f.cy <= 575.0 and f.dist_to_player <= 535.0
+                ],
+                target_quality=target_quality,
+            )
+            if f2:
+                return (f2[0], yaw_dx)
 
         # No fish confirmed at second angle -> restore original coastline yaw and keep patrolling.
         relative_camera(runtime.controller, -yaw_dx, 0)
@@ -557,6 +559,7 @@ class CoastalFishingAction(CustomAction):
         place_warned = False
         lost_coast_ticks = 0
         fish_confirm_streak = 0
+        fish_miss_grace = 0
         skip_fish_until = 0.0
         prev_motion_frame = None
         prev_motion_at = 0.0
@@ -565,8 +568,11 @@ class CoastalFishingAction(CustomAction):
         stall_grace_until = 0.0
         last_bag_check_at = 0.0
         last_pitch_keep_at = task_time.monotonic()
+        last_fish_seen_at = last_pitch_keep_at
+        last_no_fish_hint_at = last_pitch_keep_at
         last_err_x = 0.0
         retract_attempts = 0
+        rejected_verify_count = 0
 
         try:
             # Auto-equip fishing rod via Tab tool wheel if holding another tool at startup.
@@ -607,6 +613,8 @@ class CoastalFishingAction(CustomAction):
             side_cn = "左侧" if ocean_side == "left" else "右侧"
             runtime.log(f"已锁定最俯视视角，检测到海面位于画面{side_cn}，开始沿海岸线巡逻。", detail=True)
             last_loop_at = task_time.monotonic()
+            last_fish_seen_at = last_loop_at
+            last_no_fish_hint_at = last_loop_at
             stall_grace_until = last_loop_at + 2.0
 
             while not runtime.stopped:
@@ -621,10 +629,10 @@ class CoastalFishingAction(CustomAction):
                 if walking:
                     walk_time += dt_loop
 
-                # 1. Periodic bag full / rod durability stop guard (avoid running OCR on every walk tick).
+                # 1. Periodic bag full / rod durability stop guard (scoped to toast ROI to avoid full-screen OCR stalls).
                 if now - last_bag_check_at >= 3.0:
                     last_bag_check_at = now
-                    if runtime.find_text(BAG_FULL_KEYWORDS, frame=frame) is not None:
+                    if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame) is not None:
                         runtime.log("检测到背包已满或钓具状态提示，海岸巡逻钓鱼安全停止。")
                         break
 
@@ -702,15 +710,25 @@ class CoastalFishingAction(CustomAction):
                 castable = [
                     f
                     for f in fishes
-                    if 140.0 <= f.cy <= 550.0 and f.dist_to_player <= 510.0
+                    if 130.0 <= f.cy <= 565.0 and f.dist_to_player <= 515.0
                 ]
                 if castable:
                     best_fish = castable[0]
                     # If fish is still far ahead near top of screen, keep walking closer first.
                     if best_fish.cy >= 180.0 or best_fish.dist_to_player <= 400.0:
+                        fish_miss_grace = 0
                         fish_confirm_streak += 1
+                        if fish_confirm_streak == 1:
+                            # Stop walking on the first close sighting so momentum & steering
+                            # don't carry the player past the fish before frame 2 confirms it.
+                            if walking and (best_fish.cy >= 230.0 or best_fish.dist_to_player <= 400.0):
+                                adapter._up(fwd_b)
+                                walking = False
+                                runtime.sleep(0.08)
+                                continue
                         if fish_confirm_streak >= 2:
                             fish_confirm_streak = 0
+                            fish_miss_grace = 0
                             if walking:
                                 adapter._up(fwd_b)
                                 walking = False
@@ -724,11 +742,15 @@ class CoastalFishingAction(CustomAction):
                             if runtime.stopped:
                                 return False
                             if verified_fish is None:
+                                rejected_verify_count += 1
                                 runtime.log("换视角二次确认未见符合条件的鱼影（疑似水面反光或目标游走），继续沿海岸巡逻。", detail=True)
-                                skip_fish_until = task_time.monotonic() + 0.9
+                                skip_fish_until = task_time.monotonic() + 0.55
                                 prev_motion_frame = None
                                 continue
                             best_fish = verified_fish
+                            last_fish_seen_at = task_time.monotonic()
+                            last_no_fish_hint_at = last_fish_seen_at
+                            rejected_verify_count = 0
                             if best_fish.is_gold:
                                 sampler.submit(runtime.capture(), "gold_fish")
 
@@ -820,7 +842,11 @@ class CoastalFishingAction(CustomAction):
                             stall_grace_until = task_time.monotonic() + 2.5
                             continue
                 else:
-                    fish_confirm_streak = 0
+                    if fish_confirm_streak > 0 and fish_miss_grace < 1:
+                        fish_miss_grace += 1
+                    else:
+                        fish_confirm_streak = 0
+                        fish_miss_grace = 0
 
                 # 6. Coastline visual-servoing steering (pure pursuit along deep-water drop-off).
                 coast = analyze_coastline(
@@ -829,6 +855,25 @@ class CoastalFishingAction(CustomAction):
                     desired_offset_px=desired_offset_px,
                     ocean_mask=ocean,
                 )
+
+                # Periodic actionable diagnostic hint if patrolling for a long stretch without confirming fish.
+                if (now - last_fish_seen_at) >= 45.0 and (now - last_no_fish_hint_at) >= 60.0:
+                    last_no_fish_hint_at = now
+                    quality_label = {
+                        "all": "全部鱼影",
+                        "gold_priority": "优先金边",
+                        "gold_only": "仅钓金边",
+                    }.get(target_quality, "全部鱼影")
+                    reject_note = (
+                        f"，近段二次确认过滤 {rejected_verify_count} 次"
+                        if rejected_verify_count > 0
+                        else ""
+                    )
+                    runtime.log(
+                        f"已沿海岸巡逻 {int(now - last_fish_seen_at)}s 暂未确认可抛竿鱼影"
+                        f"（当前深海占比 {coast.ocean_ratio * 100:.0f}%，目标策略：{quality_label}{reject_note}）；"
+                        "如附近明显有鱼却走过，请确认已关闭 HDR/画面滤镜、将视角滚轮拉远，并确保位于海边沙滩。"
+                    )
 
                 if coast.ocean_ratio < 0.03 or coast.steer_err_x is None:
                     lost_coast_ticks += 1
