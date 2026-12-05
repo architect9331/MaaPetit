@@ -712,6 +712,21 @@ def run_reel_loop(
     )
 
 
+def _resolve_tool_ring_vk(runtime) -> int:
+    """Resolve the configured tool-wheel virtual key code, defaulting to Tab."""
+    game_keys = getattr(runtime, "game_keys", None)
+    if game_keys is not None:
+        try:
+            binding = game_keys.get("tool_ring")
+            if getattr(binding, "kind", None) == "key":
+                code = int(binding.code)
+                if 0 < code < 256:
+                    return code
+        except (AttributeError, KeyError, TypeError, ValueError):
+            pass
+    return VK_TAB
+
+
 def ensure_fishing_rod_equipped(
     runtime,
     adapter,
@@ -720,10 +735,10 @@ def ensure_fishing_rod_equipped(
     frame: np.ndarray | None = None,
     max_attempts: int = 2,
 ) -> bool:
-    """Auto-switch to the fishing rod via the Tab radial tool wheel if another tool is equipped.
+    """Auto-switch to the fishing rod via the tool wheel if another tool is equipped.
 
     Checks the skin-independent bottom-right white action icon first (0 ms overhead when already
-    holding a fishing rod). Supports both hold-Tab-and-release and toggle-Tab wheel behavior,
+    holding a fishing rod). Supports both hold-and-release and toggle wheel behavior,
     as well as both locked-pointer and unlocked-cursor selection.
     """
     if not vision.rod_action_ready:
@@ -734,6 +749,8 @@ def ensure_fishing_rod_equipped(
         return True
 
     from navigation.controller import relative_camera
+
+    tool_vk = _resolve_tool_ring_vk(runtime)
 
     def _wheel_open(img: np.ndarray) -> bool:
         if runtime.find_text(("工具焕新", "工具换新"), roi=WHEEL_BADGE_ROI, frame=img) is not None:
@@ -752,20 +769,20 @@ def ensure_fishing_rod_equipped(
             return False
         adapter.check()
 
-        # Hold Tab to open radial tool wheel, always releasing safely in finally.
+        # Hold tool-ring key to open radial tool wheel, always releasing safely in finally.
         tab_held = False
         slot_xy = WHEEL_ROD_DEFAULT_XY
         try:
-            if adapter.controller.post_key_down(VK_TAB).wait().succeeded:
-                adapter.held.add(VK_TAB)
+            if adapter.controller.post_key_down(tool_vk).wait().succeeded:
+                adapter.held.add(tool_vk)
                 tab_held = True
             runtime.sleep(0.28)
             wheel_frame = runtime.capture()
             if not _wheel_open(wheel_frame):
                 runtime.sleep(0.20)
                 wheel_frame = runtime.capture()
-            if not _wheel_open(wheel_frame):
-                continue
+                if not _wheel_open(wheel_frame):
+                    continue
 
             detected_slot = vision.find_wheel_rod_slot(wheel_frame)
             if detected_slot is not None:
@@ -786,22 +803,22 @@ def ensure_fishing_rod_equipped(
                 runtime.sleep(0.14)
         finally:
             if tab_held:
-                adapter.release_key(VK_TAB)
+                adapter.release_key(tool_vk)
 
         runtime.sleep(0.42)
         after_frame = runtime.capture()
 
-        # Fallback if Tab acts as a toggle wheel (still open after release): click the rod slot directly.
+        # Fallback if tool-ring acts as a toggle wheel (still open after release): click the rod slot directly.
         if runtime.find_text(("工具焕新", "工具换新"), roi=WHEEL_BADGE_ROI, frame=after_frame) is not None:
             runtime.click(int(slot_xy[0]), int(slot_xy[1]), post_delay=0.42)
             after_frame = runtime.capture()
             if runtime.find_text(("工具焕新", "工具换新"), roi=WHEEL_BADGE_ROI, frame=after_frame) is not None:
-                runtime.controller.post_click_key(VK_TAB).wait()
+                runtime.controller.post_click_key(tool_vk).wait()
                 runtime.sleep(0.25)
                 after_frame = runtime.capture()
 
         if vision.is_fishing_rod_equipped(after_frame):
-            runtime.log("检测到当前未手持钓竿，已自动通过 Tab 工具轮盘切换为钓竿。")
+            runtime.log("检测到当前未手持钓竿，已自动通过工具轮盘切换为钓竿。")
             return True
 
     runtime.log("未能自动切换为钓竿，请确认工具轮盘中已有钓竿或手动切出钓竿后重试。")

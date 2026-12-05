@@ -23,6 +23,7 @@ from file_io import write_json
 
 PROGRAMS = ("PetitPlanet.exe",)
 GAME_CLASSES = ("UnityWndClass", "UnrealWindow")
+GAME_TITLE_PATTERN = re.compile(r"\s*(Petit\s*Planet|星布谷地)\s*")
 LAUNCHER_EXECUTABLES = {"hyp.exe", "launcher.exe"}
 HYP_GAME_BIZ = "hyg_cn"
 
@@ -141,7 +142,7 @@ def game_window():
                 and user32.GetClassNameW(hwnd, class_name, len(class_name))
                 and class_name.value in GAME_CLASSES
                 and user32.GetWindowTextW(hwnd, title, len(title))
-                and re.fullmatch(r"\s*(Petit Planet|星布谷地)\s*", title.value)):
+                and GAME_TITLE_PATTERN.fullmatch(title.value)):
             rect = wintypes.RECT()
             if user32.IsIconic(hwnd):
                 # Minimized game windows may report an empty client area.
