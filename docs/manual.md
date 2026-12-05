@@ -1,5 +1,7 @@
 # MaaPetit 用户手册
 
+**简体中文** · [English](manual.en.md)
+
 [返回首页](../README.md) · [更新日志](../CHANGELOG.md) · [问题反馈](https://github.com/architect9331/MaaPetit/issues)
 
 欢迎使用 MaaPetit！日常领奖、3D 自动寻路、多场景自动钓鱼、常驻探索辅助，以及农作物、花朵杂交与料理食谱三大规划工作台都集中在这里，按自己的游戏习惯组合使用即可。

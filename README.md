@@ -4,6 +4,8 @@
 
 # MaaPetit
 
+**简体中文** · [English](README.en.md)
+
 ✨ 一款《星布谷地》（Petit Planet）游戏小助手 ✨
 
 [![版本](https://img.shields.io/github/v/release/architect9331/MaaPetit?include_prereleases&label=release&color=2f7d57)](https://github.com/architect9331/MaaPetit/releases)
