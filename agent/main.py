@@ -20,6 +20,7 @@ if maafw_dir.is_dir():
 from maa.agent.agent_server import AgentServer
 from maa.toolkit import Toolkit
 
+import agent.action.bazaar_bridge_fishing
 import agent.action.claim_tasks
 import agent.action.close_game
 import agent.action.coastal_fishing

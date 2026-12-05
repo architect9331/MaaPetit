@@ -39,6 +39,10 @@ _VALID_EVENTS = frozenset(
         "lighting_shift",
         "gold_fish",
         "turnaround",
+        "bazaar_startup",
+        "bazaar_pose_lost",
+        "bazaar_gold_fish",
+        "bazaar_cast_escape",
     }
 )
 
@@ -171,10 +175,17 @@ class CoastalSampleCollector:
             return False
 
         now = time.monotonic()
-        max_per_run = 2 if event == "gold_fish" else (3 if event == "lighting_shift" else 1)
+        max_per_run = (
+            2
+            if event in ("gold_fish", "bazaar_gold_fish", "bazaar_pose_lost", "bazaar_cast_escape")
+            else (3 if event == "lighting_shift" else 1)
+        )
         if self._event_counts.get(event, 0) >= max_per_run:
             return False
-        if event == "gold_fish" and now - self._last_event_at.get(event, 0.0) < 60.0:
+        if (
+            event in ("gold_fish", "bazaar_gold_fish", "bazaar_pose_lost", "bazaar_cast_escape")
+            and now - self._last_event_at.get(event, 0.0) < 45.0
+        ):
             return False
 
         bucket, mean_v, warm_diff = _scene_lighting_metrics(frame)
@@ -184,7 +195,7 @@ class CoastalSampleCollector:
 
         self._event_counts[event] = self._event_counts.get(event, 0) + 1
         self._last_event_at[event] = now
-        if event in ("startup_ocean", "lighting_shift"):
+        if event in ("startup_ocean", "bazaar_startup", "lighting_shift"):
             self._last_climate_at = now
             self._last_bucket = bucket
             self._last_v = mean_v

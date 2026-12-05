@@ -3127,7 +3127,7 @@ dependencies = [
 
 [[package]]
 name = "mxu"
-version = "2.7.1-maapetit.8"
+version = "2.7.1-maapetit.9"
 dependencies = [
  "axum",
  "base64 0.22.1",

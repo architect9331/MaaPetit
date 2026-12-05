@@ -154,7 +154,9 @@ def build_hud_mask(h: int, w: int) -> np.ndarray:
     """Mask static HUD corners in 1280x720 (Esc/top bar, quest tracker, Q/C/Enter, Z/Tab)."""
     hud = np.zeros((h, w), dtype=np.uint8)
     hud[:90, :] = 255
-    hud[:245, :235] = 255
+    # Left-top quest tracker (title + multi-line yellow objectives & counters + 'V 切换追踪' hint).
+    hud[:272, :420] = 255
+    hud[272:318, :190] = 255
     hud[615:, :215] = 255
     hud[520:, 960:] = 255
     return hud
@@ -189,10 +191,56 @@ def segment_open_ocean(bgr: np.ndarray) -> np.ndarray:
     vv = hsv[:, :, 2]
 
     r_ratio = r / np.maximum(b, 1.0)
+    fh, fw = bgr.shape[:2]
+
+    def _extract_ocean(seed_mask: np.ndarray, s_min: int, r_cap: float) -> np.ndarray:
+        seed_vs = vv[seed_mask]
+        if seed_vs.size >= 3000:
+            v_floor = max(32.0, min(95.0, float(np.median(seed_vs)) * 0.65))
+        else:
+            v_floor = 48.0
+
+        core = (
+            (hh >= 92)
+            & (hh <= 122)
+            & (ss >= s_min)
+            & (vv >= v_floor)
+            & (r_ratio <= r_cap)
+            & ((b - g) >= 10.0)
+        ).astype(np.uint8) * 255
+
+        core = cv2.morphologyEx(
+            core, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        )
+
+        num, labels, stats, _ = cv2.connectedComponentsWithStats(core)
+        ocean = np.zeros_like(core)
+        for lbl in range(1, num):
+            if stats[lbl, cv2.CC_STAT_AREA] >= 8000:
+                ocean[labels == lbl] = 255
+
+        if not np.any(ocean):
+            return ocean
+
+        ocean = cv2.morphologyEx(
+            ocean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))
+        )
+
+        # Fill enclosed interior holes (fish shadows, reticles, small wave foam / moon spots).
+        inv = cv2.bitwise_not(ocean)
+        num_h, lbl_h, st_h, _ = cv2.connectedComponentsWithStats(inv)
+        for lbl in range(1, num_h):
+            if st_h[lbl, cv2.CC_STAT_AREA] <= 28000:
+                x, y, bw, bh, _ = st_h[lbl]
+                if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
+                    ocean[lbl_h == lbl] = 255
+        return ocean
+
     # Clear/sunlit/night ocean has high blue purity (R/B <= 0.24, S >= 165). Under snow,
-    # overcast mist, or muted star-sea biomes, atmospheric haze lifts open-ocean R/B to
-    # ~0.28..0.38 (S ~ 155..185); fall back to an adaptive ceiling only when the strict
-    # deep-ocean seed is absent so clear-day submerged rocks and wet sand stay excluded.
+    # overcast mist, or deep-navy twilight, atmospheric haze lifts open-ocean R/B to
+    # ~0.27..0.38; fall back to the adaptive muted-ocean pass whenever the strict pass fails
+    # to produce a full open-ocean component (avoiding the case where a small 3k-7k px strip
+    # satisfied strict_seed yet got discarded by the 8k component filter).
     strict_seed = (
         (hh >= 93)
         & (hh <= 122)
@@ -201,65 +249,31 @@ def segment_open_ocean(bgr: np.ndarray) -> np.ndarray:
         & (r_ratio <= 0.24)
         & ((b - g) >= 14.0)
     )
-    if int(np.count_nonzero(strict_seed)) >= 3000:
-        seed = strict_seed
-        s_min = 165
-        r_cap = 0.24
-    else:
-        muted_seed = (
-            (hh >= 93)
-            & (hh <= 122)
-            & (ss >= 140)
-            & (vv >= 32)
-            & (r_ratio <= 0.42)
-            & ((b - g) >= 14.0)
-        )
-        seed = muted_seed
-        if int(np.count_nonzero(muted_seed)) >= 3000:
-            s_min = max(135, int(np.percentile(ss[muted_seed], 10)) - 10)
-            r_cap = min(0.44, float(np.median(r_ratio[muted_seed])) + 0.09)
-        else:
-            s_min = 165
-            r_cap = 0.24
+    ocean = (
+        _extract_ocean(strict_seed, 165, 0.24)
+        if int(np.count_nonzero(strict_seed)) >= 3000
+        else np.zeros((fh, fw), dtype=np.uint8)
+    )
+    strict_area = int(np.count_nonzero(ocean))
+    if strict_area >= 20000:
+        return ocean
 
-    seed_vs = vv[seed]
-    if seed_vs.size >= 3000:
-        v_floor = max(32.0, min(95.0, float(np.median(seed_vs)) * 0.65))
-    else:
-        v_floor = 48.0
-
-    core = (
-        (hh >= 92)
+    muted_seed = (
+        (hh >= 93)
         & (hh <= 122)
-        & (ss >= s_min)
-        & (vv >= v_floor)
-        & (r_ratio <= r_cap)
-        & ((b - g) >= 10.0)
-    ).astype(np.uint8) * 255
-
-    core = cv2.morphologyEx(
-        core, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        & (ss >= 140)
+        & (vv >= 32)
+        & (r_ratio <= 0.42)
+        & ((b - g) >= 14.0)
     )
-
-    num, labels, stats, _ = cv2.connectedComponentsWithStats(core)
-    ocean = np.zeros_like(core)
-    for lbl in range(1, num):
-        if stats[lbl, cv2.CC_STAT_AREA] >= 8000:
-            ocean[labels == lbl] = 255
-
-    ocean = cv2.morphologyEx(
-        ocean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))
-    )
-
-    # Fill enclosed interior holes (fish shadows, reticles, small wave foam / moon spots).
-    inv = cv2.bitwise_not(ocean)
-    num_h, lbl_h, st_h, _ = cv2.connectedComponentsWithStats(inv)
-    fh, fw = bgr.shape[:2]
-    for lbl in range(1, num_h):
-        if st_h[lbl, cv2.CC_STAT_AREA] <= 28000:
-            x, y, bw, bh, _ = st_h[lbl]
-            if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
-                ocean[lbl_h == lbl] = 255
+    if int(np.count_nonzero(muted_seed)) >= 3000:
+        s_min = max(135, int(np.percentile(ss[muted_seed], 10)) - 10)
+        r_cap = min(0.44, float(np.median(r_ratio[muted_seed])) + 0.09)
+        muted_ocean = _extract_ocean(muted_seed, s_min, r_cap)
+        if int(np.count_nonzero(muted_ocean)) >= max(20000, strict_area * 2):
+            return muted_ocean
+        if strict_area == 0:
+            return muted_ocean
     return ocean
 
 
@@ -564,9 +578,11 @@ def detect_fish_shadows(
             )
 
     # Secondary branch B: gold-rimmed high-quality fish silhouettes inside cool deep ocean.
-    # Open ocean has B > G >> R (r - b << 0), while an emissive golden/pale-gold rim creates a
-    # bright warm yellow/chartreuse-gold outline (H in [10, 56], S >= 22, V >= max(bg_V + 28, 115),
-    # R > B + 8, G > B + 12) completely surrounded by cool blue ocean water.
+    # Open ocean has B > G >> R (r - b << 0), while an emissive golden rim blended over cool
+    # cyan-blue water produces a yellow/chartreuse-gold outline (H in [24, 54], S in [42, 98]
+    # median, G >= R) rather than desaturated white sun-glint ripples (S ~ 26..33), red-orange
+    # bobber floats (H ~ 13..20, R >> G), or hyper-saturated opaque UI waypoint/buff icons
+    # (S > 105, R > G).
     search_gold = (dist_from_shore >= 10.0) & (dist_from_sand >= 50.0) & (hud == 0)
     search_gold[:105, :] = False
     if max_y < h:
@@ -575,15 +591,15 @@ def detect_fish_shadows(
     gb_diff = g - b
     gold_px = (
         search_gold
-        & (hh >= 10.0)
-        & (hh <= 56.0)
-        & (ss >= 22.0)
-        & (vv >= np.maximum(bg_v + 28.0, 115.0))
-        & (rb_diff >= 8.0)
-        & (gb_diff >= 12.0)
+        & (hh >= 24.0)
+        & (hh <= 54.0)
+        & (ss >= 34.0)
+        & (vv >= np.maximum(bg_v + 24.0, 115.0))
+        & (rb_diff >= 14.0)
+        & (gb_diff >= 18.0)
     ).astype(np.uint8) * 255
 
-    if int(np.count_nonzero(gold_px)) >= 36:
+    if int(np.count_nonzero(gold_px)) >= 55:
         gold_grouped = cv2.dilate(
             gold_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))
         )
@@ -595,14 +611,18 @@ def detect_fish_shadows(
             sub_lbl = g_labels[y : y + bh, x : x + bw] == lbl
             sub_raw = (gold_px[y : y + bh, x : x + bw] > 0) & sub_lbl
             raw_px = int(np.sum(sub_raw))
-            if raw_px < 36 or raw_px > 4500:
+            if raw_px < 55 or raw_px > 4500:
                 continue
             ys, xs = np.nonzero(sub_raw)
             cx = x + float(np.mean(xs))
             cy = y + float(np.mean(ys))
+            med_s = float(np.median(ss[y + ys, x + xs]))
+            p90_s = float(np.percentile(ss[y + ys, x + xs], 90))
+            if med_s < 42.0 or med_s > 98.0 or p90_s < 56.0:
+                continue
             peak_gold = float(np.percentile(rb_diff[y + ys, x + xs], 90))
             peak_gb = float(np.percentile(gb_diff[y + ys, x + xs], 90))
-            if peak_gold < 22.0 or peak_gb < 28.0:
+            if peak_gold < 30.0 or peak_gb < 40.0 or peak_gb < peak_gold - 6.0:
                 continue
             pad_r = max(30, int(max(bw, bh) * 0.58) + 14)
             rxs = np.clip(np.round(cx + pad_r * ring_cos).astype(int), 0, w - 1)
@@ -970,6 +990,8 @@ def aim_and_cast_reticle(
     fallback_hold_s: float = 0.35,
     timeout_s: float = 4.5,
     target_quality: str = "all",
+    fish_detector=None,
+    cancel_direction: str | None = None,
 ) -> AimResult:
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
 
@@ -1019,6 +1041,7 @@ def aim_and_cast_reticle(
     sweep_step = 0
     sweeping = (not strict) and (target_x is None)
     hit_cast = False
+    first_live_snap = fish_detector is not None
     last_frame = runtime.capture()
 
     set_left_hold(adapter, True, allow_background=False)
@@ -1057,11 +1080,26 @@ def aim_and_cast_reticle(
 
             # Refresh visible open-water fish shadows & estimate 2D swimming velocity on static camera.
             if not sweeping:
-                ocean = segment_open_ocean(frame)
-                all_fishes = detect_fish_shadows(frame, ocean_mask=ocean)
+                if fish_detector is not None:
+                    all_fishes = fish_detector(frame)
+                else:
+                    ocean = segment_open_ocean(frame)
+                    all_fishes = detect_fish_shadows(frame, ocean_mask=ocean)
                 fishes = select_fish_shadows(all_fishes, quality_policy)
                 if fishes:
-                    if target_x is not None and target_y is not None:
+                    if first_live_snap:
+                        # Holding LMB zooms and pans the aiming camera (~1.7x in Bazaar canal),
+                        # so re-anchor onto the closest live fish to the reticle on the first aim frame.
+                        first_live_snap = False
+                        picked = min(
+                            fishes,
+                            key=lambda f: (0 if f.is_gold else 1, math.hypot(f.cx - ret.cx, f.cy - ret.cy)),
+                        )
+                        target_x, target_y = picked.cx, picked.cy
+                        target_is_gold = picked.is_gold
+                        fish_vx, fish_vy = 0.0, 0.0
+                        last_fish_at = now_t
+                    elif target_x is not None and target_y is not None:
                         if quality_policy == "gold_priority" and not target_is_gold and fishes[0].is_gold:
                             target_x, target_y = fishes[0].cx, fishes[0].cy
                             target_is_gold = True
@@ -1072,7 +1110,7 @@ def aim_and_cast_reticle(
                                 fishes,
                                 key=lambda f: math.hypot(f.cx - target_x, f.cy - target_y),
                             )
-                            if math.hypot(nearest.cx - target_x, nearest.cy - target_y) <= 180.0:
+                            if math.hypot(nearest.cx - target_x, nearest.cy - target_y) <= 210.0:
                                 dt_f = now_t - last_fish_at
                                 if 0.04 <= dt_f <= 0.60:
                                     inst_vx = (nearest.cx - target_x) / dt_f
@@ -1282,11 +1320,15 @@ def aim_and_cast_reticle(
         if not hit_cast:
             if strict:
                 # Drag reticle onto dry land (`red`) before release so unreachable casts cancel cleanly.
-                land_dir = 1 if ocean_side == "left" else -1
+                if cancel_direction == "down":
+                    cancel_dx, cancel_dy = 0, 240
+                else:
+                    land_dir = 1 if ocean_side == "left" else -1
+                    cancel_dx, cancel_dy = land_dir * 520, 0
                 for _ in range(4):
                     if runtime.stopped:
                         return AimResult("stopped", last_frame, drop_xy)
-                    relative_camera(runtime.controller, land_dir * 520, 0)
+                    relative_camera(runtime.controller, cancel_dx, cancel_dy)
                     runtime.sleep(0.07)
                     chk = runtime.capture()
                     last_frame = chk

@@ -384,8 +384,17 @@ class CoastalFishingAction(CustomAction):
                 runtime.log(f"第 {cast_idx} 竿落点附近鱼影已游走，提前收竿重寻。", detail=True)
             else:
                 runtime.log(f"第 {cast_idx} 竿等待 {bite_timeout:.0f}s 未咬钩，收竿继续巡逻。", detail=True)
-            adapter.click_mouse(0, seconds=0.08)
-            runtime.sleep(0.95)
+            for _retract_try in range(2):
+                adapter.click_mouse(0, seconds=0.08)
+                wait_end = task_time.monotonic() + 0.95
+                retracted = not vision.tool_tab_ready
+                while task_time.monotonic() < wait_end and not runtime.stopped:
+                    runtime.sleep(0.12)
+                    if vision.tool_tab_ready and vision.is_tool_visible(runtime.capture()):
+                        retracted = True
+                        break
+                if retracted or runtime.stopped:
+                    break
             return ("escaped" if escaped_retract else "miss", eats_added)
 
         # 3. Reel in with top-down red-line bounds.
@@ -557,6 +566,7 @@ class CoastalFishingAction(CustomAction):
         last_bag_check_at = 0.0
         last_pitch_keep_at = task_time.monotonic()
         last_err_x = 0.0
+        retract_attempts = 0
 
         try:
             # Auto-equip fishing rod via Tab tool wheel if holding another tool at startup.
@@ -591,7 +601,7 @@ class CoastalFishingAction(CustomAction):
                         break
             if ocean_side is None:
                 sampler.submit(init_frame, "ocean_not_found")
-                runtime.log("未在视野中识别到海岸深水区，请站在海边浅滩或沙滩上、手持鱼竿后重试。")
+                runtime.log("未在视野中识别到海岸深水区：海岸巡逻仅适用于海边沙滩；淡水河塘请改用「定点自动钓鱼」，星空街市请使用「星空街市绕桥自动钓鱼」。")
                 return False
             sampler.submit(matched_startup_frame, "startup_ocean")
             side_cn = "左侧" if ocean_side == "left" else "右侧"
@@ -645,7 +655,34 @@ class CoastalFishingAction(CustomAction):
                     # Allow eating animation to finish and walking to accelerate before checking stall.
                     stall_grace_until = task_time.monotonic() + 3.2
 
-                # 4. Non-blocking periodic downward pitch keep-down (never stops walking or loops on bright surf foam).
+                # 4. Guard against lingering cast line (Tab tool badge hidden while bobber is in water).
+                if fishing_vision.tool_tab_ready and not fishing_vision.is_tool_visible(frame):
+                    if walking:
+                        adapter._up(fwd_b)
+                        walking = False
+                    runtime.sleep(0.18)
+                    rechk = runtime.capture()
+                    if (
+                        not runtime.stopped
+                        and detector.detect(rechk) is None
+                        and not fishing_vision.is_tool_visible(rechk)
+                    ):
+                        if retract_attempts < 2:
+                            retract_attempts += 1
+                            runtime.log("检测到鱼线仍处于抛出状态，先自动收竿再继续巡逻。", detail=True)
+                            adapter.click_mouse(0, seconds=0.08)
+                            runtime.sleep(0.85)
+                            prev_motion_frame = None
+                            stall_ticks = 0
+                            fish_confirm_streak = 0
+                            continue
+                        runtime.sleep(0.35)
+                        prev_motion_frame = None
+                        continue
+                else:
+                    retract_attempts = 0
+
+                # 5. Non-blocking periodic downward pitch keep-down (never stops walking or loops on bright surf foam).
                 if now - last_pitch_keep_at >= 6.0:
                     relative_camera(runtime.controller, 0, 120)
                     last_pitch_keep_at = now
@@ -653,7 +690,7 @@ class CoastalFishingAction(CustomAction):
                 ocean = segment_open_ocean(frame)
                 sampler.maybe_capture_lighting_shift(frame)
 
-                # 5. Scan open ocean for castable fish shadows.
+                # 6. Scan open ocean for castable fish shadows.
                 fishes = (
                     select_fish_shadows(
                         detect_fish_shadows(frame, ocean_mask=ocean),
@@ -693,7 +730,7 @@ class CoastalFishingAction(CustomAction):
                                 continue
                             best_fish = verified_fish
                             if best_fish.is_gold:
-                                sampler.submit(frame, "gold_fish")
+                                sampler.submit(runtime.capture(), "gold_fish")
 
                             gold_tag = "金边高品质" if best_fish.is_gold else ""
                             runtime.log(

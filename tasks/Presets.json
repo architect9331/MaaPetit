@@ -59,6 +59,22 @@
           "enabled": false
         }
       ]
+    },
+    {
+      "name": "BazaarBridgeFishing",
+      "label": "星空街市绕桥自动钓鱼",
+      "description": "站在星空街市拱桥入口或任一桥角附近启动：自动切钓竿并按 H 形路线在四个桥角间巡航钓鱼。",
+      "icon": "Compass",
+      "task": [
+        {
+          "name": "fishing_bazaar_bridge",
+          "enabled": true
+        },
+        {
+          "name": "close_game",
+          "enabled": false
+        }
+      ]
     }
   ]
 }
