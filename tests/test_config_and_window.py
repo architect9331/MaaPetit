@@ -107,6 +107,15 @@ class TestConfigAndWindowConsistency(unittest.TestCase):
             for title in bad_titles:
                 self.assertIsNone(pattern.fullmatch(title), f"{name} accepted invalid title {title!r}")
 
+    def test_win32_screencap_fallbacks_include_print_window(self) -> None:
+        interface = json.loads((ROOT / "interface.json").read_text(encoding="utf-8"))
+        win32 = interface["controller"][0]["win32"]
+        self.assertEqual(win32["screencap"], "FramePool")
+        fallbacks = win32.get("screencap_fallbacks", [])
+        self.assertIn("DXGI_DesktopDup_Window", fallbacks)
+        self.assertIn("ScreenDC", fallbacks)
+        self.assertIn("PrintWindow", fallbacks)
+
     def test_changelog_sections_parseable(self) -> None:
         content = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8-sig")
         matches = list(publish_release.SECTION_RE.finditer(content))

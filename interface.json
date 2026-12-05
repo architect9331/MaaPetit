@@ -42,7 +42,8 @@
         "screencap": "FramePool",
         "screencap_fallbacks": [
           "DXGI_DesktopDup_Window",
-          "ScreenDC"
+          "ScreenDC",
+          "PrintWindow"
         ],
         "mouse": "Seize",
         "keyboard": "Seize"

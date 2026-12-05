@@ -431,6 +431,8 @@ export default {
     selectWindow: '請選擇視窗',
     noDevices: '未找到裝置',
     noWindows: '未找到視窗',
+    noWindowsHint:
+      '未找到遊戲視窗：請確認遊戲已進入畫面（非僅停留在啟動器）、未位於其他虛擬桌面；雙螢幕建議設為無邊框/視窗模式並以管理員身分執行本程式',
     playcoverHint: '輸入 PlayCover 應用程式監聽位址',
     lastSelected: '上次選擇 · 點擊搜尋',
     savedDeviceNotFound: '未找到上次的裝置，請檢查連接或重新選擇',

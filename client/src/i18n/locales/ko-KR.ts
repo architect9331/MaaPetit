@@ -439,6 +439,8 @@ export default {
     selectWindow: '윈도우를 선택하세요',
     noDevices: '기기를 찾을 수 없습니다',
     noWindows: '윈도우를 찾을 수 없습니다',
+    noWindowsHint:
+      '게임 창을 찾을 수 없습니다. 런처가 아닌 게임 본체가 현재 가상 데스크톱에 열려 있는지 확인하고, 듀얼 모니터 환경에서는 테두리 없는 창/창 모드 및 관리자 권한 실행을 권장합니다',
     playcoverHint: 'PlayCover 앱 리슨 주소를 입력하세요',
     lastSelected: '이전 선택 · 클릭하여 검색',
     savedDeviceNotFound: '이전 기기를 찾을 수 없습니다. 연결을 확인하거나 다른 기기를 선택하세요',

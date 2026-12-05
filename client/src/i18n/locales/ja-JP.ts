@@ -445,6 +445,8 @@ export default {
     selectWindow: 'ウィンドウを選択してください',
     noDevices: 'デバイスが見つかりません',
     noWindows: 'ウィンドウが見つかりません',
+    noWindowsHint:
+      'ゲームウィンドウが見つかりません。ランチャーではなくゲーム本体が起動済みで現在の仮想デスクトップ上にあることを確認し、マルチモニター環境ではボーダレス/ウィンドウ表示および管理者実行をお試しください',
     playcoverHint: 'PlayCover アプリのリッスンアドレスを入力',
     lastSelected: '前回の選択 · クリックして検索',
     savedDeviceNotFound:

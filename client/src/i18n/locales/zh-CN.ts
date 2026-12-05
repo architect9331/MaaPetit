@@ -435,6 +435,8 @@ export default {
     selectWindow: '请选择窗口',
     noDevices: '未找到设备',
     noWindows: '未找到窗口',
+    noWindowsHint:
+      '未找到游戏窗口：请确认游戏已进入画面（非仅停留在启动器）、未位于其他虚拟桌面；双屏建议设为无边框/窗口模式并以管理员身份运行本程序',
     playcoverHint: '输入 PlayCover 应用监听地址',
     lastSelected: '上次选择 · 点击搜索',
     savedDeviceNotFound: '未找到上次的设备，请检查连接或重新选择',

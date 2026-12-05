@@ -448,6 +448,8 @@ export default {
     selectWindow: 'Select a window',
     noDevices: 'No devices found',
     noWindows: 'No windows found',
+    noWindowsHint:
+      'No game window found: make sure the game client is open (not just the launcher) and on the current virtual desktop; on dual monitors, prefer Borderless/Windowed mode and run as Administrator',
     playcoverHint: 'Enter PlayCover app listen address',
     lastSelected: 'Last selected · Click to search',
     savedDeviceNotFound: 'Previous device not found, please check connection or select another',
