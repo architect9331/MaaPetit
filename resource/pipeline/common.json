@@ -215,7 +215,7 @@
     "action": "Custom",
     "custom_action": "maapetit.coastal_fishing",
     "custom_action_param": {
-      "max_catches": 50,
+      "max_catches": 0,
       "bite_timeout": 18.0,
       "reel_timeout": 45.0,
       "auto_eat": true,
