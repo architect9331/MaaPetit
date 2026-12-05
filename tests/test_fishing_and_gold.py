@@ -26,7 +26,14 @@ import fishing_vision as fv_mod  # noqa: E402
 from game_keys import Binding  # noqa: E402
 
 
-def _fish(cx: float, cy: float, *, dist: float, is_gold: bool = False) -> FishShadow:
+def _fish(
+    cx: float,
+    cy: float,
+    *,
+    dist: float,
+    is_gold: bool = False,
+    source: str = "primary",
+) -> FishShadow:
     return FishShadow(
         cx=cx,
         cy=cy,
@@ -35,6 +42,7 @@ def _fish(cx: float, cy: float, *, dist: float, is_gold: bool = False) -> FishSh
         box=(int(cx) - 15, int(cy) - 15, 30, 30),
         dist_to_player=dist,
         is_gold=is_gold,
+        source=source,
     )
 
 
@@ -357,6 +365,287 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         # Inland beige tiled plaza must never trigger sunset ocean segmentation.
         plaza = np.full((720, 1280, 3), (85, 115, 135), dtype=np.uint8)
         self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(plaza))), 0)
+
+
+class TestCoastalOnlineAdaptation(unittest.TestCase):
+    def test_adaptive_tracker_reticle_closed_loop_and_bounds(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        self.assertEqual(tracker.branch_scale("primary"), 1.0)
+        self.assertEqual(tracker.branch_scale("night_rim"), 1.0)
+
+        # Confirmed on_target_miss tightens ONLY the offending branch, leaving others untouched.
+        miss_res = cv_mod.AimResult(
+            "cancelled",
+            None,
+            (500, 300),
+            cancel_reason="on_target_miss",
+            target_source="night_rim",
+        )
+        note = tracker.record_aim_outcome(miss_res, now=10.0)
+        self.assertIsNotNone(note)
+        self.assertGreater(tracker.branch_scale("night_rim"), 1.05)
+        self.assertEqual(tracker.branch_scale("primary"), 1.0)
+        self.assertEqual(tracker.branch_scale("dusk_chroma"), 1.0)
+
+        # Out-of-range / timeout cancellations must NOT penalize detector thresholds.
+        before_scale = tracker.branch_scale("night_rim")
+        tracker.record_aim_outcome(
+            cv_mod.AimResult("cancelled", None, (500, 300), cancel_reason="out_of_range", target_source="night_rim"),
+            now=12.0,
+        )
+        tracker.record_aim_outcome(
+            cv_mod.AimResult("cancelled", None, (500, 300), cancel_reason="timeout", target_source="night_rim"),
+            now=14.0,
+        )
+        self.assertEqual(tracker.branch_scale("night_rim"), before_scale)
+
+        # Repeated false positives stay strictly capped at MAX_SCALE (1.35).
+        for i in range(10):
+            tracker.record_aim_outcome(miss_res, now=20.0 + i)
+        self.assertAlmostEqual(tracker.branch_scale("night_rim"), tracker.MAX_SCALE, places=4)
+
+        # Confirmed hit_cast relaxes prior branch penalty gently.
+        hit_res = cv_mod.AimResult("hit_cast", None, (500, 300), target_source="night_rim")
+        tracker.record_aim_outcome(hit_res, now=35.0)
+        self.assertLess(tracker.branch_scale("night_rim"), tracker.MAX_SCALE)
+
+        # Prolonged zero-fish patrol over open ocean relaxes global_scale down to MIN_SCALE,
+        # while gold respects its stricter GOLD_MIN_SCALE floor.
+        t2 = cv_mod.CoastalAdaptiveTracker()
+        self.assertIsNone(t2.record_patrol_tick(0.0, ocean_ratio=0.35, had_candidates=False))
+        # Turning inland (ocean_ratio < 0.06) resets dry-spell timer and never relaxes.
+        self.assertIsNone(t2.record_patrol_tick(25.0, ocean_ratio=0.02, had_candidates=False))
+        self.assertEqual(t2.global_scale, 1.0)
+        # Sustained ocean patrol without candidates steps global_scale down smoothly.
+        for ts in (48.0, 63.0, 78.0, 93.0, 108.0):
+            t2.record_patrol_tick(ts, ocean_ratio=0.35, had_candidates=False)
+        self.assertAlmostEqual(t2.global_scale, t2.MIN_SCALE, places=4)
+        self.assertAlmostEqual(t2.branch_scale("primary"), t2.MIN_SCALE, places=4)
+        self.assertAlmostEqual(t2.branch_scale("gold"), t2.GOLD_MIN_SCALE, places=4)
+
+        # A confirmed hit_cast under loosened global_scale retains the working loosened probe.
+        t2.record_aim_outcome(cv_mod.AimResult("hit_cast", None, (400, 300), target_source="primary"), now=115.0)
+        self.assertAlmostEqual(t2.global_scale, t2.MIN_SCALE, places=4)
+
+        # A false positive immediately reels loosened global_scale back toward 1.0.
+        t2.record_aim_outcome(
+            cv_mod.AimResult("cancelled", None, (400, 300), cancel_reason="on_target_miss", target_source="primary"),
+            now=120.0,
+        )
+        self.assertGreater(t2.global_scale, t2.MIN_SCALE)
+        self.assertGreater(t2.branch_scale("primary"), t2.MIN_SCALE)
+
+        # 3 consecutive multi-angle rejections gently nudge only the candidate's branch.
+        t3 = cv_mod.CoastalAdaptiveTracker()
+        cand = _fish(400, 300, dist=180, source="day_neutral")
+        self.assertIsNone(t3.record_verify_result(verified=False, candidate=cand, now=1.0))
+        self.assertIsNone(t3.record_verify_result(verified=False, candidate=cand, now=2.0))
+        v_note = t3.record_verify_result(verified=False, candidate=cand, now=3.0)
+        self.assertIsNotNone(v_note)
+        self.assertGreater(t3.branch_scale("day_neutral"), 1.0)
+        self.assertEqual(t3.branch_scale("primary"), 1.0)
+
+    def test_aim_and_cast_reticle_reports_cancel_reason_and_rejected_sources(self) -> None:
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+            sleep=lambda _s: None,
+            find_text=lambda *a, **kw: None,
+            log=lambda *a, **kw: None,
+        )
+        adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
+        fvision = SimpleNamespace(tool_tab_ready=False)
+
+        # 1. Strict mode: reticle covers candidate yet stays dashed -> on_target_miss.
+        fake_fish = _fish(400, 300, dist=180, source="night_rim")
+        ret_miss = iter([
+            CastReticle("miss", 400, 300, 0.9, 0.4, 8, 50),
+            CastReticle("miss", 405, 300, 0.9, 0.4, 8, 50),
+            CastReticle("miss", 400, 305, 0.9, 0.4, 8, 50),
+            CastReticle("red", 900, 300, 0.2, 0.6, 0, 500),
+        ])
+        coastal_miss = SimpleNamespace(detect_cast_reticle=lambda _f: next(ret_miss, None))
+        with (
+            patch("navigation.controller.relative_camera", return_value=True),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "segment_open_ocean", return_value=np.ones((720, 1280), dtype=np.uint8) * 255),
+            patch.object(cv_mod, "detect_fish_shadows", return_value=[fake_fish]),
+        ):
+            res_miss = cv_mod.aim_and_cast_reticle(
+                rt,
+                adapter,
+                coastal_miss,
+                fvision,
+                mode="strict",
+                initial_target=fake_fish,
+                ocean_side="left",
+            )
+        self.assertEqual(res_miss.status, "cancelled")
+        self.assertEqual(res_miss.cancel_reason, "on_target_miss")
+        self.assertEqual(res_miss.target_source, "night_rim")
+
+        # 2. Strict mode: reticle clamped at max radius without moving -> out_of_range.
+        far_fish = _fish(120, 160, dist=540, source="primary")
+        ret_clamp = iter([
+            CastReticle("miss", 450, 320, 0.9, 0.4, 8, 50),
+            CastReticle("miss", 450, 320, 0.9, 0.4, 8, 50),
+            CastReticle("miss", 450, 320, 0.9, 0.4, 8, 50),
+            CastReticle("miss", 450, 320, 0.9, 0.4, 8, 50),
+            CastReticle("red", 900, 320, 0.2, 0.6, 0, 500),
+        ])
+        coastal_clamp = SimpleNamespace(detect_cast_reticle=lambda _f: next(ret_clamp, None))
+        with (
+            patch("navigation.controller.relative_camera", return_value=True),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "segment_open_ocean", return_value=np.ones((720, 1280), dtype=np.uint8) * 255),
+            patch.object(cv_mod, "detect_fish_shadows", return_value=[far_fish]),
+        ):
+            res_clamp = cv_mod.aim_and_cast_reticle(
+                rt,
+                adapter,
+                coastal_clamp,
+                fvision,
+                mode="strict",
+                initial_target=far_fish,
+                ocean_side="left",
+            )
+        self.assertEqual(res_clamp.status, "cancelled")
+        self.assertEqual(res_clamp.cancel_reason, "out_of_range")
+
+        # 3. Stationary mode: candidate fails on_target_miss, then sweep hits real fish.
+        bad_cand = _fish(400, 300, dist=180, source="day_neutral")
+        ret_stat = iter([
+            CastReticle("miss", 400, 300, 0.9, 0.4, 8, 50),
+            CastReticle("miss", 412, 300, 0.9, 0.4, 8, 50),
+            CastReticle("miss", 400, 312, 0.9, 0.4, 8, 50),
+            CastReticle("hit", 320, 300, 0.95, 0.95, 0, 120),
+        ])
+        coastal_stat = SimpleNamespace(detect_cast_reticle=lambda _f: next(ret_stat, None))
+        with (
+            patch("navigation.controller.relative_camera", return_value=True),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+        ):
+            res_stat = cv_mod.aim_and_cast_reticle(
+                rt,
+                adapter,
+                coastal_stat,
+                fvision,
+                mode="stationary",
+                initial_target=bad_cand,
+                fish_detector=lambda _f: [bad_cand],
+            )
+        self.assertEqual(res_stat.status, "hit_cast")
+        self.assertEqual(res_stat.rejected_sources, ("day_neutral",))
+
+    def test_ema_ocean_tracks_midnight_and_twilight_gaps_without_land_drift(self) -> None:
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+
+        # 1. Seed EMA on calm static dark-night ocean, then darken below static B-G/V floors.
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        for bgr_water in ((62, 44, 10), (54, 38, 8), (46, 31, 6)):
+            f = np.zeros((720, 1280, 3), dtype=np.uint8)
+            f[:, :380] = (34, 38, 52)  # dark wet sand
+            f[:, 380:] = bgr_water
+            oc = cv_mod.segment_open_ocean(f, tracker=tracker)
+            self.assertEqual(int(oc[360, 900]), 255)
+        self.assertTrue(tracker.ocean_ready)
+
+        # Smoothly darken through dark-night static gaps (B-G < 14 and V < 30) down to V=26
+        # with a realistic glowing blue surf ribbon present on every frame.
+        for bgr_dark in ((40, 27, 5), (36, 25, 5), (32, 22, 4), (29, 20, 4), (26, 18, 4)):
+            midnight = np.zeros((720, 1280, 3), dtype=np.uint8)
+            midnight[:, :360] = (24, 28, 34)  # dark wet sand (dimmed with night lighting)
+            midnight[:, 360:520] = (22, 26, 32)  # surf zone base
+            midnight[:, 520:] = bgr_dark
+            cv_mod.cv2.rectangle(midnight, (425, 120), (455, 600), (210, 140, 24), -1)
+
+            static_only = cv_mod.segment_open_ocean(midnight)
+            self.assertEqual(int(static_only[360, 900]), 0)
+
+            ema_ocean = cv_mod.segment_open_ocean(midnight, tracker=tracker)
+            self.assertEqual(tracker.last_ocean_mode, "ema_tracked")
+            self.assertEqual(int(ema_ocean[360, 900]), 255)  # ocean smoothly rescued
+            self.assertEqual(int(ema_ocean[360, 200]), 0)  # wet sand rejected
+            self.assertEqual(int(ema_ocean[360, 440]), 0)  # glowing blue surf rejected
+
+        # Hard anti-land guardrails: abrupt jump to plaza / red sand / grass must return 0.
+        for land_bgr in ((85, 115, 135), (48, 62, 142), (58, 108, 48)):
+            land = np.full((720, 1280, 3), land_bgr, dtype=np.uint8)
+            self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(land, tracker=tracker))), 0)
+
+        # 2. Bright transitional twilight gap (V=138 > bright_dusk 128, R/B=0.52 > muted 0.42).
+        t_twilight = cv_mod.CoastalAdaptiveTracker()
+        for _ in range(3):
+            f_bd = np.zeros((720, 1280, 3), dtype=np.uint8)
+            f_bd[:, :360] = (68, 62, 138)  # red sunset sand
+            f_bd[:, 360:] = (122, 100, 62)  # bright_dusk static ocean (V=122)
+            self.assertEqual(int(cv_mod.segment_open_ocean(f_bd, tracker=t_twilight)[360, 900]), 255)
+
+        gap = np.zeros((720, 1280, 3), dtype=np.uint8)
+        gap[:, :360] = (72, 66, 145)  # red sunset sand
+        gap[:, 360:430] = (176, 148, 168)  # bright pink surf foam
+        gap[:, 430:] = (138, 114, 72)  # transitional twilight gap
+        # Cool steel-blue fish silhouette inside the transitional twilight water.
+        cv_mod.cv2.ellipse(gap, (920, 320), (36, 16), 0, 0, 360, (144, 110, 46), -1)
+
+        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(gap))), 0)
+        gap_ocean = cv_mod.segment_open_ocean(gap, tracker=t_twilight)
+        self.assertEqual(int(gap_ocean[360, 900]), 255)
+        self.assertEqual(int(gap_ocean[360, 200]), 0)
+        self.assertEqual(int(gap_ocean[360, 395]), 0)
+        gap_fishes = cv_mod.detect_fish_shadows(gap, ocean_mask=gap_ocean, tracker=t_twilight)
+        self.assertEqual(len(gap_fishes), 1)
+        self.assertEqual(gap_fishes[0].source, "dusk_chroma")
+        self.assertAlmostEqual(gap_fishes[0].cx, 920.0, delta=15.0)
+
+    def test_closed_loop_sensitivity_recovers_faint_fish_and_decays_on_lighting_shift(self) -> None:
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+
+        # Daytime ocean with a slightly faint neutral-hue fish (dv/V = 0.169: below default 0.19,
+        # above loosened 0.80x = 0.152) plus a shore-attached shadow that stays rejected.
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[:, :340] = (150, 172, 186)  # bright sand
+        frame[:, 340:] = (160, 130, 16)  # bright ocean (V=160, G=130)
+        cv_mod.cv2.ellipse(frame, (880, 340), (38, 16), 0, 0, 360, (133, 106, 13), -1)
+        # Shore-attached dark pier/boulder shadow touching the sand boundary at x=340.
+        cv_mod.cv2.rectangle(frame, (340, 220), (430, 280), (90, 70, 8), -1)
+
+        ocean = cv_mod.segment_open_ocean(frame)
+        self.assertEqual(len(cv_mod.detect_fish_shadows(frame, ocean_mask=ocean)), 0)
+
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.global_scale = 0.80
+        found = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, tracker=tracker)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].source, "day_neutral")
+        self.assertAlmostEqual(found[0].cx, 880.0, delta=15.0)
+
+        # Tighten day_neutral via simulated on_target_miss -> borderline patch suppressed again.
+        tracker.record_aim_outcome(
+            cv_mod.AimResult("cancelled", None, (880, 340), cancel_reason="on_target_miss", target_source="day_neutral"),
+            now=10.0,
+        )
+        tracker.record_aim_outcome(
+            cv_mod.AimResult("cancelled", None, (880, 340), cancel_reason="on_target_miss", target_source="day_neutral"),
+            now=12.0,
+        )
+        self.assertGreater(tracker.branch_scale("day_neutral"), 1.0)
+        self.assertEqual(len(cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, tracker=tracker)), 0)
+
+        # Significant lighting shift (day V=160 -> night V=66) decays stale branch penalty halfway to 1.0.
+        day_f = np.full((720, 1280, 3), (160, 130, 16), dtype=np.uint8)
+        cv_mod.segment_open_ocean(day_f, tracker=tracker)
+        penalized_bias = tracker.branch_bias["day_neutral"]
+        self.assertGreater(penalized_bias, 1.10)
+
+        night_f = np.full((720, 1280, 3), (66, 46, 12), dtype=np.uint8)
+        for _ in range(4):
+            cv_mod.segment_open_ocean(night_f, tracker=tracker)
+        self.assertLess(tracker.branch_bias["day_neutral"], penalized_bias)
+        self.assertGreaterEqual(tracker.branch_bias["day_neutral"], 1.0)
 
 
 if __name__ == "__main__":

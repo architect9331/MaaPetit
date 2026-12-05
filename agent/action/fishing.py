@@ -31,6 +31,7 @@ from bazaar_fishing_vision import (
 )
 from client_config import parse_custom_param
 from coastal_vision import (
+    CoastalAdaptiveTracker,
     CoastalVision,
     aim_and_cast_reticle,
     detect_fish_shadows,
@@ -123,6 +124,7 @@ class FishingAction(CustomAction):
         runtime = Runtime(context)
         vision = FishingVision()
         coastal_vision = CoastalVision()
+        adaptive_tracker = CoastalAdaptiveTracker()
         detector = DialogueDetector()
         food_vision = FoodVision()
         adapter = runtime._foreground_input()
@@ -235,11 +237,15 @@ class FishingAction(CustomAction):
                     casts += 1
                 else:
                     if aim_enabled:
+                        used_coastal_detector = False
+
                         def _detect_stationary_fish(frame):
+                            nonlocal used_coastal_detector
                             bazaar_water = segment_bazaar_canal(frame)
                             if is_bazaar_canal_water(frame, water_mask=bazaar_water):
                                 return detect_bazaar_canal_fish(frame, water_mask=bazaar_water)
-                            return detect_fish_shadows(frame)
+                            used_coastal_detector = True
+                            return detect_fish_shadows(frame, tracker=adaptive_tracker)
 
                         aim_res = aim_and_cast_reticle(
                             runtime,
@@ -253,6 +259,13 @@ class FishingAction(CustomAction):
                         )
                         if aim_res.status == "stopped" or runtime.stopped:
                             return False
+                        if used_coastal_detector and aim_res.status != "stamina":
+                            adapt_note = adaptive_tracker.record_aim_outcome(
+                                aim_res,
+                                now=task_time.monotonic(),
+                            )
+                            if adapt_note:
+                                runtime.log(adapt_note, detail=True)
                         if aim_res.status == "stamina":
                             cont, ate_ok, exhausted_recoveries = self._try_fallback_eat(
                                 runtime,

@@ -88,6 +88,16 @@ class FishShadow:
     box: tuple[int, int, int, int]
     dist_to_player: float
     is_gold: bool = False
+    source: str = "primary"
+
+
+ADAPTIVE_FISH_BRANCHES: tuple[str, ...] = (
+    "primary",
+    "day_neutral",
+    "gold",
+    "dusk_chroma",
+    "night_rim",
+)
 
 
 FISH_TARGET_QUALITIES = ("all", "gold_priority", "gold_only")
@@ -148,6 +158,315 @@ class AimResult:
     status: str  # "hit_cast" | "fallback_cast" | "cancelled" | "stamina" | "stopped"
     frame: object
     drop_xy: tuple[int, int] | None = None
+    cancel_reason: str | None = None  # "on_target_miss" | "out_of_range" | "no_reticle" | "timeout"
+    target_source: str | None = None
+    rejected_sources: tuple[str, ...] = ()
+
+
+class CoastalAdaptiveTracker:
+    """Session-scoped online adaptation complementing static coastal optical rules.
+
+    Two strictly bounded closed-loop mechanisms:
+    1. **Cross-frame EMA ocean appearance tracking**: Learns the calm interior color
+       statistics (BGR, V, B-G, R-B and robust MAD spreads) from statically confirmed
+       deep-ocean frames. Only activates as a transitional fallback when all static
+       tiers collapse (`area < 20000`), while preserving hard physical rejections
+       against glowing blue/pink surf foam, saturated red sand, green reefs/grass,
+       and beige inland plazas, and staying bounded within an anchor drift envelope.
+    2. **Reticle `hit / miss` closed-loop per-branch sensitivity**: Scales contrast
+       thresholds per detection branch within tight safety bounds (`[0.78, 1.35]`,
+       `[0.85, 1.35]` for `"gold"`) without ever loosening geometric, hue, surf, or
+       shore-attachment guards:
+       - Confirmed `on_target_miss` (reticle stayed dashed on candidate) tightens ONLY
+         the offending branch and reels back any over-relaxed dry-spell probe.
+       - Confirmed `hit_cast` (solid reticle on real fish) gently relaxes prior
+         penalties and retains a working loosened probe under dim/low-contrast scenes.
+       - Prolonged zero-candidate patrol over confirmed deep ocean gently lowers
+         contrast thresholds step-by-step to recover faint fish shadows.
+       - Significant lighting transitions automatically decay stale branch biases
+         halfway back toward neutral `1.0`.
+    """
+
+    MIN_CONFIRM_FRAMES = 3
+    MIN_SCALE = 0.78
+    GOLD_MIN_SCALE = 0.85
+    MAX_SCALE = 1.35
+
+    def __init__(self) -> None:
+        # Cross-frame ocean appearance EMA state.
+        self.confirmed_frames: int = 0
+        self.ema_b: float = 0.0
+        self.ema_g: float = 0.0
+        self.ema_r: float = 0.0
+        self.ema_v: float = 0.0
+        self.ema_s: float = 0.0
+        self.ema_bg: float = 0.0
+        self.ema_rb: float = 0.0
+        self.ema_b_std: float = 10.0
+        self.ema_g_std: float = 10.0
+        self.ema_r_std: float = 10.0
+        self.ema_v_std: float = 10.0
+        self.ema_bg_std: float = 8.0
+        self.ema_rb_std: float = 10.0
+        self.anchor_v: float = 0.0
+        self.anchor_bg: float = 0.0
+        self.anchor_rb: float = 0.0
+        self.fallback_streak: int = 0
+        self.lost_frames: int = 0
+        self.ema_rescues: int = 0
+        self.last_ocean_mode: str = "init"
+
+        # Closed-loop sensitivity state.
+        self.global_scale: float = 1.0
+        self.branch_bias: dict[str, float] = {b: 1.0 for b in ADAPTIVE_FISH_BRANCHES}
+        self.hit_count: int = 0
+        self.false_positive_count: int = 0
+        self.verify_reject_streak: int = 0
+        self.last_activity_at: float | None = None
+        self.last_relax_at: float | None = None
+        self._last_calib_v: float | None = None
+        self._last_calib_rb: float | None = None
+
+    @property
+    def ocean_ready(self) -> bool:
+        return self.confirmed_frames >= self.MIN_CONFIRM_FRAMES
+
+    @staticmethod
+    def _robust_stats(arr: np.ndarray) -> tuple[float, float]:
+        med = float(np.median(arr))
+        mad = float(np.median(np.abs(arr - med)))
+        return med, max(3.0, 1.4826 * mad)
+
+    def _decay_biases_on_lighting_shift(self) -> None:
+        if self._last_calib_v is None or self._last_calib_rb is None:
+            self._last_calib_v = self.ema_v
+            self._last_calib_rb = self.ema_rb
+            return
+        if abs(self.ema_v - self._last_calib_v) >= 18.0 or abs(self.ema_rb - self._last_calib_rb) >= 24.0:
+            self.global_scale = round(1.0 + 0.5 * (self.global_scale - 1.0), 4)
+            for name in list(self.branch_bias):
+                self.branch_bias[name] = round(1.0 + 0.5 * (self.branch_bias[name] - 1.0), 4)
+            self._last_calib_v = self.ema_v
+            self._last_calib_rb = self.ema_rb
+
+    def observe_static_ocean(
+        self,
+        b: np.ndarray,
+        g: np.ndarray,
+        r: np.ndarray,
+        ss: np.ndarray,
+        vv: np.ndarray,
+        ocean_mask: np.ndarray,
+    ) -> None:
+        """Update ocean EMA and reset anchor from a statically confirmed ocean mask."""
+        mask_s = ocean_mask[::8, ::8] > 0
+        if int(np.count_nonzero(mask_s)) < 300:
+            return
+        bs = b[::8, ::8][mask_s]
+        gs = g[::8, ::8][mask_s]
+        rs = r[::8, ::8][mask_s]
+        ss_s = ss[::8, ::8][mask_s].astype(np.float32)
+        vs = vv[::8, ::8][mask_s].astype(np.float32)
+        bgs = bs - gs
+        rbs = rs - bs
+
+        med_v, std_v = self._robust_stats(vs)
+        if std_v > 32.0:
+            return
+        med_b, std_b = self._robust_stats(bs)
+        med_g, std_g = self._robust_stats(gs)
+        med_r, std_r = self._robust_stats(rs)
+        med_s = float(np.median(ss_s))
+        med_bg, std_bg = self._robust_stats(bgs)
+        med_rb, std_rb = self._robust_stats(rbs)
+
+        alpha = 1.0 if self.confirmed_frames == 0 else max(0.35, 1.0 / float(self.confirmed_frames + 1))
+        self.ema_b = (1.0 - alpha) * self.ema_b + alpha * med_b
+        self.ema_g = (1.0 - alpha) * self.ema_g + alpha * med_g
+        self.ema_r = (1.0 - alpha) * self.ema_r + alpha * med_r
+        self.ema_v = (1.0 - alpha) * self.ema_v + alpha * med_v
+        self.ema_s = (1.0 - alpha) * self.ema_s + alpha * med_s
+        self.ema_bg = (1.0 - alpha) * self.ema_bg + alpha * med_bg
+        self.ema_rb = (1.0 - alpha) * self.ema_rb + alpha * med_rb
+
+        self.ema_b_std = (1.0 - alpha) * self.ema_b_std + alpha * min(24.0, std_b)
+        self.ema_g_std = (1.0 - alpha) * self.ema_g_std + alpha * min(24.0, std_g)
+        self.ema_r_std = (1.0 - alpha) * self.ema_r_std + alpha * min(24.0, std_r)
+        self.ema_v_std = (1.0 - alpha) * self.ema_v_std + alpha * min(24.0, std_v)
+        self.ema_bg_std = (1.0 - alpha) * self.ema_bg_std + alpha * min(18.0, std_bg)
+        self.ema_rb_std = (1.0 - alpha) * self.ema_rb_std + alpha * min(22.0, std_rb)
+
+        self.anchor_v = med_v
+        self.anchor_bg = med_bg
+        self.anchor_rb = med_rb
+        self.confirmed_frames += 1
+        self.fallback_streak = 0
+        self.lost_frames = 0
+        self.last_ocean_mode = "static"
+        self._decay_biases_on_lighting_shift()
+
+    def observe_ema_ocean(
+        self,
+        med_b: float,
+        med_g: float,
+        med_r: float,
+        med_v: float,
+        med_s: float,
+        med_bg: float,
+        med_rb: float,
+    ) -> None:
+        """Gently blend ocean EMA on a validated transitional fallback frame."""
+        alpha = 0.12
+        self.ema_b = (1.0 - alpha) * self.ema_b + alpha * med_b
+        self.ema_g = (1.0 - alpha) * self.ema_g + alpha * med_g
+        self.ema_r = (1.0 - alpha) * self.ema_r + alpha * med_r
+        self.ema_v = (1.0 - alpha) * self.ema_v + alpha * med_v
+        self.ema_s = (1.0 - alpha) * self.ema_s + alpha * med_s
+        self.ema_bg = (1.0 - alpha) * self.ema_bg + alpha * med_bg
+        self.ema_rb = (1.0 - alpha) * self.ema_rb + alpha * med_rb
+        self.fallback_streak += 1
+        self.lost_frames = 0
+        self.ema_rescues += 1
+        self.last_ocean_mode = "ema_tracked"
+        self._decay_biases_on_lighting_shift()
+
+    def observe_ocean_lost(self) -> None:
+        """Record a frame with no valid ocean; reset stale EMA if ocean disappears for long."""
+        self.lost_frames += 1
+        self.last_ocean_mode = "lost"
+        if self.lost_frames >= 12:
+            self.confirmed_frames = 0
+            self.fallback_streak = 0
+
+    def branch_scale(self, branch: str) -> float:
+        """Return effective contrast threshold multiplier for `branch`."""
+        raw = self.global_scale * self.branch_bias.get(branch, 1.0)
+        lo = self.GOLD_MIN_SCALE if branch == "gold" else self.MIN_SCALE
+        return float(max(lo, min(self.MAX_SCALE, raw)))
+
+    def record_patrol_tick(
+        self,
+        now: float,
+        *,
+        ocean_ratio: float,
+        had_candidates: bool,
+    ) -> str | None:
+        """Gently relax contrast thresholds after prolonged zero-fish patrol over open ocean."""
+        if self.last_activity_at is None:
+            self.last_activity_at = now
+        if had_candidates or ocean_ratio < 0.06:
+            self.last_activity_at = now
+            self.last_relax_at = None
+            return None
+        elapsed = now - self.last_activity_at
+        if elapsed < 22.0:
+            return None
+        if self.last_relax_at is not None and (now - self.last_relax_at) < 14.0:
+            return None
+        self.last_relax_at = now
+        prev = self.global_scale
+        changed = False
+        if self.global_scale > self.MIN_SCALE + 1e-6:
+            self.global_scale = max(self.MIN_SCALE, round(self.global_scale - 0.06, 4))
+            changed = True
+        for name, bias in list(self.branch_bias.items()):
+            if bias > 1.0 + 1e-6:
+                self.branch_bias[name] = max(1.0, round(bias - 0.03, 4))
+                changed = True
+        if changed:
+            return (
+                f"连续巡逻 {int(elapsed)}s 暂未发现鱼影（海面占比 {ocean_ratio * 100:.0f}%），"
+                f"在线自适应微调识鱼灵敏度系数（{prev:.2f} -> {self.global_scale:.2f}）。"
+            )
+        return None
+
+    def record_verify_result(
+        self,
+        *,
+        verified: bool,
+        candidate: FishShadow | None = None,
+        now: float | None = None,
+    ) -> str | None:
+        """Slightly tighten a branch if multi-angle verification rejects 3 candidates in a row."""
+        if verified:
+            self.verify_reject_streak = 0
+            if now is not None:
+                self.last_activity_at = now
+            return None
+        self.verify_reject_streak += 1
+        if self.verify_reject_streak < 3:
+            return None
+        self.verify_reject_streak = 0
+        src = candidate.source if candidate is not None else "primary"
+        prev = self.branch_scale(src)
+        cur_bias = self.branch_bias.get(src, 1.0)
+        self.branch_bias[src] = min(1.30, round(cur_bias + 0.04, 4))
+        after = self.branch_scale(src)
+        if abs(after - prev) >= 0.01:
+            return (
+                f"连续 3 次换视角二次确认未命中（疑似水面反光），"
+                f"温和收紧 {src} 分支阈值系数（{prev:.2f} -> {after:.2f}）。"
+            )
+        return None
+
+    def record_aim_outcome(
+        self,
+        aim_res: AimResult,
+        *,
+        candidate: FishShadow | None = None,
+        now: float | None = None,
+    ) -> str | None:
+        """Update per-branch sensitivity from ground-truth reticle `hit_cast` / `on_target_miss`."""
+        notes: list[str] = []
+        for r_src in aim_res.rejected_sources:
+            self.false_positive_count += 1
+            prev_r = self.branch_scale(r_src)
+            self.branch_bias[r_src] = min(self.MAX_SCALE, round(self.branch_bias.get(r_src, 1.0) + 0.08, 4))
+            after_r = self.branch_scale(r_src)
+            if abs(after_r - prev_r) >= 0.01:
+                notes.append(f"{r_src}({prev_r:.2f}->{after_r:.2f})")
+
+        src = aim_res.target_source or (candidate.source if candidate is not None else "primary")
+        if aim_res.status == "hit_cast":
+            self.hit_count += 1
+            self.verify_reject_streak = 0
+            if now is not None:
+                self.last_activity_at = now
+                self.last_relax_at = None
+            cur_bias = self.branch_bias.get(src, 1.0)
+            if cur_bias > 1.0:
+                self.branch_bias[src] = max(1.0, round(cur_bias - 0.04, 4))
+            if self.global_scale > 1.0:
+                self.global_scale = max(1.0, round(self.global_scale - 0.04, 4))
+            if notes:
+                return f"定点瞄准过程中剔除误检分支并自动收紧：{', '.join(notes)}。"
+            return None
+
+        if aim_res.status == "cancelled" and aim_res.cancel_reason == "on_target_miss":
+            self.false_positive_count += 1
+            prev = self.branch_scale(src)
+            cur_bias = self.branch_bias.get(src, 1.0)
+            self.branch_bias[src] = min(self.MAX_SCALE, round(cur_bias + 0.09, 4))
+            if self.global_scale < 1.0:
+                self.global_scale = min(1.0, round(self.global_scale + 0.05, 4))
+            after = self.branch_scale(src)
+            if abs(after - prev) >= 0.01:
+                return (
+                    f"浮标覆盖目标但未亮实心环（确认非真鱼），"
+                    f"在线收紧 {src} 分支阈值系数（{prev:.2f} -> {after:.2f}）。"
+                )
+        return None
+
+    def diagnostic_tag(self) -> str:
+        """Compact diagnostic suffix for patrol logs when online adaptation is active."""
+        parts: list[str] = []
+        if self.last_ocean_mode == "ema_tracked":
+            parts.append(f"EMA海面追踪中(V≈{self.ema_v:.0f})")
+        if abs(self.global_scale - 1.0) >= 0.01:
+            parts.append(f"灵敏度系数 {self.global_scale:.2f}")
+        if self.hit_count > 0 or self.false_positive_count > 0:
+            parts.append(f"闭环命中/误检 {self.hit_count}/{self.false_positive_count}")
+        return "，".join(parts)
 
 
 def build_hud_mask(h: int, w: int) -> np.ndarray:
@@ -172,27 +491,18 @@ def whiteness_highpass(bgr: np.ndarray) -> np.ndarray:
     return np.clip(wmap - bg, 0.0, 255.0).astype(np.uint8)
 
 
-def segment_open_ocean(bgr: np.ndarray) -> np.ndarray:
-    """Return binary uint8 mask (0/255) of deep fish-bearing ocean water across lighting modes.
-
-    Uses lighting-adaptive red suppression (`R / B <= 0.24`), blue-over-green dominance
-    (`B - G >= 10`), and an adaptive per-frame brightness floor (`0.65 * median_ocean_V`,
-    clamped to `[32, 95]`) so deep ocean segments cleanly from bright noon and warm sunset
-    through twilight and dark night, while excluding shallow green coral shoals, wet/dry
-    beach sand, boulders, and piers. Interior holes (fish shadows, cast reticles, moonlight
-    reflections) are filled without bridging onto sand.
-    """
-    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    b = bgr[:, :, 0].astype(np.float32)
-    g = bgr[:, :, 1].astype(np.float32)
-    r = bgr[:, :, 2].astype(np.float32)
-    hh = hsv[:, :, 0]
-    ss = hsv[:, :, 1]
-    vv = hsv[:, :, 2]
-
-    r_ratio = r / np.maximum(b, 1.0)
-    fh, fw = bgr.shape[:2]
-
+def _segment_open_ocean_static(
+    b: np.ndarray,
+    g: np.ndarray,
+    r: np.ndarray,
+    hh: np.ndarray,
+    ss: np.ndarray,
+    vv: np.ndarray,
+    r_ratio: np.ndarray,
+    fh: int,
+    fw: int,
+) -> np.ndarray:
+    """Static multi-tier coastal ocean segmentation (strict / muted / dusk / bright-dusk / plum)."""
     def _extract_ocean(seed_mask: np.ndarray, s_min: int, r_cap: float) -> np.ndarray:
         bg = b - g
         seed_vs = vv[seed_mask]
@@ -439,6 +749,174 @@ def segment_open_ocean(bgr: np.ndarray) -> np.ndarray:
     return ocean
 
 
+def _extract_ema_tracked_ocean(
+    b: np.ndarray,
+    g: np.ndarray,
+    r: np.ndarray,
+    hh: np.ndarray,
+    ss: np.ndarray,
+    vv: np.ndarray,
+    tracker: CoastalAdaptiveTracker,
+    *,
+    min_area: int = 22000,
+) -> np.ndarray | None:
+    """Continuity fallback using the session's confirmed ocean EMA during lighting transitions.
+
+    Never overrides successful static tiers; enforces hard anti-surf/anti-sand/anti-grass/
+    anti-plaza guardrails, edge-touching large-body calm uniformity, and a bounded anchor
+    drift envelope so EMA tracking can bridge dusk/midnight gaps without drifting onto land.
+    """
+    if not tracker.ocean_ready:
+        return None
+    fh, fw = b.shape[:2]
+    vf = vv.astype(np.float32)
+    bg = b - g
+    rb = r - b
+
+    # Hard anti-surf & anti-land physical guardrails (never relaxed by EMA).
+    glow_surf = (
+        (hh >= 95)
+        & (hh <= 118)
+        & (ss >= 140)
+        & (vf >= tracker.ema_v + 38.0)
+        & (bg >= tracker.ema_bg + 16.0)
+    )
+    bright_foam = (vf >= max(tracker.ema_v + 34.0, 118.0)) & (ss <= 135)
+    foam_u8 = (glow_surf | bright_foam).astype(np.uint8) * 255
+    foam_u8 = cv2.morphologyEx(
+        foam_u8, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    )
+    if int(np.count_nonzero(foam_u8)) >= 200:
+        foam_u8 = cv2.dilate(
+            foam_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+        )
+        not_foam = foam_u8 == 0
+    else:
+        not_foam = np.ones((fh, fw), dtype=bool)
+
+    not_red_sand = ~((ss >= 115) & (rb >= 40.0))
+    not_green_land = (g - b) < 12.0
+    not_beige_plaza = ~(((g - b) >= 10.0) & ((r - g) >= 8.0))
+
+    tol_b = max(22.0, min(36.0, 3.2 * tracker.ema_b_std))
+    tol_g = max(22.0, min(36.0, 3.2 * tracker.ema_g_std))
+    tol_r = max(22.0, min(36.0, 3.2 * tracker.ema_r_std))
+    tol_bg = max(16.0, min(28.0, 2.8 * tracker.ema_bg_std))
+    tol_rb = max(24.0, min(36.0, 3.0 * tracker.ema_rb_std))
+
+    ema_core = (
+        (np.abs(b - tracker.ema_b) <= tol_b)
+        & (np.abs(g - tracker.ema_g) <= tol_g)
+        & (np.abs(r - tracker.ema_r) <= tol_r)
+        & (np.abs(bg - tracker.ema_bg) <= tol_bg)
+        & (np.abs(rb - tracker.ema_rb) <= tol_rb)
+        & (vf >= max(14.0, tracker.ema_v - 30.0))
+        & (vf <= min(235.0, tracker.ema_v + 30.0))
+        & not_foam
+        & not_red_sand
+        & not_green_land
+        & not_beige_plaza
+    ).astype(np.uint8) * 255
+
+    ema_core = cv2.morphologyEx(
+        ema_core, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    )
+    num_e, lbl_e, st_e, _ = cv2.connectedComponentsWithStats(ema_core)
+    ema_ocean = np.zeros_like(ema_core)
+    for lbl in range(1, num_e):
+        x, y, bw, bh, area = st_e[lbl]
+        if area >= 22000 and (x <= 4 or y <= 4 or x + bw >= fw - 4 or y + bh >= fh - 4):
+            sub_mask = lbl_e == lbl
+            if float(np.std(vf[sub_mask])) <= 24.0 and float(np.std(bg[sub_mask])) <= 18.0:
+                ema_ocean[sub_mask] = 255
+
+    if int(np.count_nonzero(ema_ocean)) < min_area:
+        return None
+
+    ema_ocean = cv2.morphologyEx(
+        ema_ocean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))
+    )
+    ema_ocean[~not_foam] = 0
+    inv_e = cv2.bitwise_not(ema_ocean)
+    nh_e, lh_e, sh_e, _ = cv2.connectedComponentsWithStats(inv_e)
+    for lbl in range(1, nh_e):
+        if sh_e[lbl, cv2.CC_STAT_AREA] <= 22000:
+            x, y, bw, bh, _ = sh_e[lbl]
+            if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
+                if float(np.mean(~not_foam[lh_e == lbl])) < 0.25:
+                    ema_ocean[lh_e == lbl] = 255
+
+    mask_s = ema_ocean[::8, ::8] > 0
+    if int(np.count_nonzero(mask_s)) < 300:
+        return None
+    new_b = float(np.median(b[::8, ::8][mask_s]))
+    new_g = float(np.median(g[::8, ::8][mask_s]))
+    new_r = float(np.median(r[::8, ::8][mask_s]))
+    new_v = float(np.median(vf[::8, ::8][mask_s]))
+    new_s = float(np.median(ss[::8, ::8][mask_s]))
+    new_bg = new_b - new_g
+    new_rb = new_r - new_b
+
+    # Enforce bounded drift envelope relative to the last static-confirmed ocean anchor.
+    if (
+        abs(new_v - tracker.anchor_v) > 45.0
+        or abs(new_bg - tracker.anchor_bg) > 28.0
+        or abs(new_rb - tracker.anchor_rb) > 45.0
+    ):
+        return None
+
+    tracker.observe_ema_ocean(new_b, new_g, new_r, new_v, new_s, new_bg, new_rb)
+    return ema_ocean
+
+
+def segment_open_ocean(
+    bgr: np.ndarray,
+    *,
+    tracker: CoastalAdaptiveTracker | None = None,
+) -> np.ndarray:
+    """Return binary uint8 mask (0/255) of deep fish-bearing ocean water across lighting modes.
+
+    Uses lighting-adaptive red suppression (`R / B <= 0.24`), blue-over-green dominance
+    (`B - G >= 10`), and an adaptive per-frame brightness floor (`0.65 * median_ocean_V`,
+    clamped to `[32, 95]`) so deep ocean segments cleanly from bright noon and warm sunset
+    through twilight and dark night, while excluding shallow green coral shoals, wet/dry
+    beach sand, boulders, and piers. Interior holes (fish shadows, cast reticles, moonlight
+    reflections) are filled without bridging onto sand.
+
+    When `tracker` is provided, statically confirmed ocean updates its cross-frame EMA
+    appearance model, which serves as a bounded transitional fallback only if all static
+    tiers collapse (`area < 20000`).
+    """
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    b = bgr[:, :, 0].astype(np.float32)
+    g = bgr[:, :, 1].astype(np.float32)
+    r = bgr[:, :, 2].astype(np.float32)
+    hh = hsv[:, :, 0]
+    ss = hsv[:, :, 1]
+    vv = hsv[:, :, 2]
+
+    r_ratio = r / np.maximum(b, 1.0)
+    fh, fw = bgr.shape[:2]
+
+    ocean = _segment_open_ocean_static(b, g, r, hh, ss, vv, r_ratio, fh, fw)
+    if tracker is None:
+        return ocean
+
+    static_area = int(np.count_nonzero(ocean))
+    if static_area >= 20000:
+        tracker.observe_static_ocean(b, g, r, ss, vv, ocean)
+        return ocean
+
+    ema_ocean = _extract_ema_tracked_ocean(
+        b, g, r, hh, ss, vv, tracker, min_area=max(22000, static_area * 2)
+    )
+    if ema_ocean is not None:
+        return ema_ocean
+
+    tracker.observe_ocean_lost()
+    return ocean
+
+
 def detect_ocean_side(bgr: np.ndarray, ocean_mask: np.ndarray | None = None) -> str | None:
     """Infer whether deep ocean lies on the `"left"` or `"right"` half of the screen."""
     ocean = segment_open_ocean(bgr) if ocean_mask is None else ocean_mask
@@ -553,6 +1031,7 @@ def detect_fish_shadows(
     ocean_mask: np.ndarray | None = None,
     max_y: int = 575,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
+    tracker: CoastalAdaptiveTracker | None = None,
 ) -> list[FishShadow]:
     """Detect dark navy-indigo fish silhouettes & schools across varying time-of-day lighting.
 
@@ -564,9 +1043,22 @@ def detect_fish_shadows(
     2. Distance transform from ocean boundary (`>= 8 px`) and dry/wet sand (`>= 46 px`) plus
        a 24-point surrounding ocean enclosure check (`>= 50%`) capture nearshore fish schools
        in bright turquoise water while rejecting wet-sand troughs and coral-edge caustics.
+    3. When `tracker` is provided, per-branch contrast thresholds are gently scaled within
+       safety bounds (`[0.78, 1.35]`, `[0.85, 1.35]` for gold) based on online reticle
+       `hit / miss` feedback without ever relaxing hue, surf, or shore-attachment guards.
     """
     h, w = bgr.shape[:2]
-    ocean = segment_open_ocean(bgr) if ocean_mask is None else ocean_mask
+    if ocean_mask is not None:
+        ocean = ocean_mask
+    elif tracker is not None:
+        ocean = segment_open_ocean(bgr, tracker=tracker)
+    else:
+        ocean = segment_open_ocean(bgr)
+    s_pri = tracker.branch_scale("primary") if tracker is not None else 1.0
+    s_day = tracker.branch_scale("day_neutral") if tracker is not None else 1.0
+    s_gold = tracker.branch_scale("gold") if tracker is not None else 1.0
+    s_dusk = tracker.branch_scale("dusk_chroma") if tracker is not None else 1.0
+    s_rim = tracker.branch_scale("night_rim") if tracker is not None else 1.0
     hud = build_hud_mask(h, w)
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
 
@@ -622,9 +1114,9 @@ def detect_fish_shadows(
 
     fish_px = (
         search
-        & (g_drop >= 8.5 * dark_scale)
-        & (g_rel_drop >= 0.17)
-        & (v_drop >= 7.0 * dark_scale)
+        & (g_drop >= 8.5 * dark_scale * s_pri)
+        & (g_rel_drop >= 0.17 * s_pri)
+        & (v_drop >= 7.0 * dark_scale * s_pri)
         & (h_shift >= 2.2)
         & (hh >= 99.0)
         & (hh <= 130.0)
@@ -685,7 +1177,7 @@ def detect_fish_shadows(
         peak_dg = float(np.percentile(g_drop[y + ys, x + xs], 90))
         peak_rel = float(np.percentile(g_rel_drop[y + ys, x + xs], 90))
         med_dh = float(np.median(h_shift[y + ys, x + xs]))
-        if peak_dg < 11.0 * dark_scale or peak_rel < 0.22 or med_dh < 3.2:
+        if peak_dg < 11.0 * dark_scale * s_pri or peak_rel < 0.22 * s_pri or med_dh < 3.2:
             continue
         shore_d = float(dist_from_shore[int(round(cy)), int(round(cx))])
         if shore_d < 18.0 and med_dh < 4.2:
@@ -704,6 +1196,7 @@ def detect_fish_shadows(
                 peak_contrast=peak_dg,
                 box=(int(x), int(y), int(bw), int(bh)),
                 dist_to_player=dist,
+                source="primary",
             )
         )
 
@@ -720,10 +1213,10 @@ def detect_fish_shadows(
         search_day[max_y:, :] = False
     day_px = (
         search_day
-        & (v_drop >= 16.0)
-        & (v_rel_drop >= 0.15)
-        & (g_drop >= 13.0)
-        & (g_rel_drop >= 0.14)
+        & (v_drop >= 16.0 * s_day)
+        & (v_rel_drop >= 0.15 * s_day)
+        & (g_drop >= 13.0 * s_day)
+        & (g_rel_drop >= 0.14 * s_day)
         & (hh >= 85.0)
         & (hh <= 130.0)
         & ((b - g) >= 2.0)
@@ -762,7 +1255,7 @@ def detect_fish_shadows(
             ring_g_p25 = float(np.percentile(g[rys, rxs], 25))
             dv25 = ring_v_p25 - body_v
             dg25 = ring_g_p25 - body_g
-            if dv25 < 22.0 or dg25 < 20.0 or (dv25 / max(ring_v_p25, 1.0)) < 0.19:
+            if dv25 < 22.0 * s_day or dg25 < 20.0 * s_day or (dv25 / max(ring_v_p25, 1.0)) < 0.19 * s_day:
                 continue
             if any(float(np.hypot(existing.cx - cx, existing.cy - cy)) <= 45.0 for existing in candidates):
                 continue
@@ -775,6 +1268,7 @@ def detect_fish_shadows(
                     peak_contrast=dv25,
                     box=(int(x), int(y), int(bw), int(bh)),
                     dist_to_player=dist,
+                    source="day_neutral",
                 )
             )
 
@@ -795,9 +1289,9 @@ def detect_fish_shadows(
         & (hh >= 24.0)
         & (hh <= 54.0)
         & (ss >= 34.0)
-        & (vv >= np.maximum(bg_v + 24.0, 115.0))
-        & (rb_diff >= 14.0)
-        & (gb_diff >= 18.0)
+        & (vv >= np.maximum(bg_v + 24.0 * s_gold, 115.0))
+        & (rb_diff >= 14.0 * s_gold)
+        & (gb_diff >= 18.0 * s_gold)
     ).astype(np.uint8) * 255
 
     if int(np.count_nonzero(gold_px)) >= 55:
@@ -823,7 +1317,7 @@ def detect_fish_shadows(
                 continue
             peak_gold = float(np.percentile(rb_diff[y + ys, x + xs], 90))
             peak_gb = float(np.percentile(gb_diff[y + ys, x + xs], 90))
-            if peak_gold < 30.0 or peak_gb < 40.0 or peak_gb < peak_gold - 6.0:
+            if peak_gold < 30.0 * s_gold or peak_gb < 40.0 * s_gold or peak_gb < peak_gold - 6.0:
                 continue
             pad_r = max(30, int(max(bw, bh) * 0.58) + 14)
             rxs = np.clip(np.round(cx + pad_r * ring_cos).astype(int), 0, w - 1)
@@ -851,6 +1345,7 @@ def detect_fish_shadows(
                         box=(nx0, ny0, nx1 - nx0, ny1 - ny0),
                         dist_to_player=existing.dist_to_player,
                         is_gold=True,
+                        source=existing.source,
                     )
                     merged = True
                     break
@@ -865,6 +1360,7 @@ def detect_fish_shadows(
                         box=(int(x), int(y), int(bw), int(bh)),
                         dist_to_player=dist,
                         is_gold=True,
+                        source="gold",
                     )
                 )
 
@@ -876,10 +1372,13 @@ def detect_fish_shadows(
     if ocean_r_med >= 0.48 and int(np.count_nonzero(ocean_px)) >= 15000:
         br = b - r
         w_dusk = (ocean_px & (vv >= 30.0) & (vv <= 125.0)).astype(np.float32)
+        if tracker is not None and int(np.count_nonzero(w_dusk)) < 2000:
+            w_dusk = ocean_px.astype(np.float32)
         bg_s_d = _masked_local_mean(ss, w_dusk, sigma=30.0)
         bg_br_d = _masked_local_mean(br, w_dusk, sigma=30.0)
         s_boost = ss - bg_s_d
         br_boost = br - bg_br_d
+        dusk_v_cap = 105.0 if tracker is None else max(105.0, min(160.0, ocean_v_med + 12.0))
 
         search_dusk = (dist_from_shore >= 10.0) & (hud == 0)
         search_dusk[:95, :] = False
@@ -891,16 +1390,16 @@ def detect_fish_shadows(
             & (hh <= 118.0)
             & (ss >= 58.0)
             & (vv >= 40.0)
-            & (vv <= 105.0)
-            & (s_boost >= 16.0)
-            & (br_boost >= 7.0)
+            & (vv <= dusk_v_cap)
+            & (s_boost >= 16.0 * s_dusk)
+            & (br_boost >= 7.0 * s_dusk)
             & ((b - g) >= 11.0)
         )
         dusk_dark_px = (
             search_dusk
             & (ocean_r_med >= 0.90)
-            & (v_drop >= 10.0)
-            & (br_boost >= 10.0)
+            & (v_drop >= 10.0 * s_dusk)
+            & (br_boost >= 10.0 * s_dusk)
             & (vv >= 30.0)
             & (vv <= 95.0)
             & ((r - b) <= 18.0)
@@ -931,8 +1430,8 @@ def detect_fish_shadows(
                 peak_br = float(np.percentile(br_boost[y + ys, x + xs], 90))
                 peak_dv = float(np.percentile(v_drop[y + ys, x + xs], 90))
                 if not (
-                    (peak_s >= 24.0 and peak_br >= 10.0)
-                    or (ocean_r_med >= 0.90 and peak_br >= 14.0 and peak_dv >= 12.0)
+                    (peak_s >= 24.0 * s_dusk and peak_br >= 10.0 * s_dusk)
+                    or (ocean_r_med >= 0.90 and peak_br >= 14.0 * s_dusk and peak_dv >= 12.0 * s_dusk)
                 ):
                     continue
                 pad_r = max(28, int(max(bw, bh) * 0.55) + 14)
@@ -947,11 +1446,11 @@ def detect_fish_shadows(
                 ring_s_p75 = float(np.percentile(ss[rys[oc_ring_mask], rxs[oc_ring_mask]], 75))
                 ring_br_p75 = float(np.percentile(br[rys[oc_ring_mask], rxs[oc_ring_mask]], 75))
                 ring_v_p25 = float(np.percentile(vv[rys[oc_ring_mask], rxs[oc_ring_mask]], 25))
-                ok_cool = (body_s - ring_s_p75) >= 14.0 and (body_br - ring_br_p75) >= 6.0
+                ok_cool = (body_s - ring_s_p75) >= 14.0 * s_dusk and (body_br - ring_br_p75) >= 6.0 * s_dusk
                 ok_plum = (
                     ocean_r_med >= 0.90
-                    and (body_br - ring_br_p75) >= 10.0
-                    and (ring_v_p25 - body_v) >= 8.0
+                    and (body_br - ring_br_p75) >= 10.0 * s_dusk
+                    and (ring_v_p25 - body_v) >= 8.0 * s_dusk
                 )
                 if not (ok_cool or ok_plum):
                     continue
@@ -966,6 +1465,7 @@ def detect_fish_shadows(
                         peak_contrast=max(peak_s, peak_br),
                         box=(int(x), int(y), int(bw), int(bh)),
                         dist_to_player=dist,
+                        source="dusk_chroma",
                     )
                 )
 
@@ -997,8 +1497,8 @@ def detect_fish_shadows(
             search_rim[max_y:, :] = False
         rim_px = (
             search_rim
-            & (v_boost >= 6.0)
-            & (b_boost >= 6.0)
+            & (v_boost >= 6.0 * s_rim)
+            & (b_boost >= 6.0 * s_rim)
             & (v_boost <= 42.0)
             & (vv <= 124.0)
             & (h_shift_rim <= 1.2)
@@ -1040,9 +1540,10 @@ def detect_fish_shadows(
                     continue
                 peak_dv = float(np.percentile(v_boost[y + ys, x + xs], 90))
                 peak_db = float(np.percentile(b_boost[y + ys, x + xs], 90))
-                if peak_dv < 10.0 or peak_db < 10.0:
+                if peak_dv < 10.0 * s_rim or peak_db < 10.0 * s_rim:
                     continue
-                if float(np.percentile(v_grad[y + ys, x + xs], 90)) < 26.0:
+                # Keep gradient floor strictly above smooth wave swells (< 22) even when loosened.
+                if float(np.percentile(v_grad[y + ys, x + xs], 90)) < 26.0 * max(0.86, s_rim):
                     continue
                 if float(np.median(h_shift_rim[y + ys, x + xs])) > 1.0:
                     continue
@@ -1061,7 +1562,7 @@ def detect_fish_shadows(
                 body_v_p50 = float(np.percentile(vv[y + ys, x + xs], 50))
                 if ring_v_p90 > ocean_v_med + 20.0:
                     continue
-                if (body_v_p90 - ring_v_p75) < 8.5 or (body_v_p50 - float(np.median(ring_v))) < 4.5:
+                if (body_v_p90 - ring_v_p75) < 8.5 * s_rim or (body_v_p50 - float(np.median(ring_v))) < 4.5 * s_rim:
                     continue
                 if any(float(np.hypot(existing.cx - cx, existing.cy - cy)) <= 45.0 for existing in candidates):
                     continue
@@ -1074,6 +1575,7 @@ def detect_fish_shadows(
                         peak_contrast=peak_dv,
                         box=(int(x), int(y), int(bw), int(bh)),
                         dist_to_player=dist,
+                        source="night_rim",
                     )
                 )
 
@@ -1402,6 +1904,7 @@ def aim_and_cast_reticle(
     target_quality: str = "all",
     fish_detector=None,
     cancel_direction: str | None = None,
+    tracker: CoastalAdaptiveTracker | None = None,
 ) -> AimResult:
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
 
@@ -1433,6 +1936,9 @@ def aim_and_cast_reticle(
     target_x = initial_target.cx if initial_target is not None else None
     target_y = initial_target.cy if initial_target is not None else None
     target_is_gold = bool(initial_target.is_gold) if initial_target is not None else False
+    target_source: str | None = initial_target.source if initial_target is not None else None
+    cancel_reason: str | None = None
+    rejected_sources: list[str] = []
     fish_vx = 0.0
     fish_vy = 0.0
     last_fish_at = task_time.monotonic()
@@ -1475,6 +1981,7 @@ def aim_and_cast_reticle(
                         return AimResult("stamina", frame, None)
                 max_missing = 6 if strict else 3
                 if missing_ret_streak >= max_missing:
+                    cancel_reason = "no_reticle"
                     if strict:
                         runtime.log("按住抛竿后未识别到抛竿落点指示器，取消本次瞄准。", detail=True)
                     else:
@@ -1492,6 +1999,9 @@ def aim_and_cast_reticle(
             if not sweeping:
                 if fish_detector is not None:
                     all_fishes = fish_detector(frame)
+                elif tracker is not None:
+                    ocean = segment_open_ocean(frame, tracker=tracker)
+                    all_fishes = detect_fish_shadows(frame, ocean_mask=ocean, tracker=tracker)
                 else:
                     ocean = segment_open_ocean(frame)
                     all_fishes = detect_fish_shadows(frame, ocean_mask=ocean)
@@ -1507,12 +2017,14 @@ def aim_and_cast_reticle(
                         )
                         target_x, target_y = picked.cx, picked.cy
                         target_is_gold = picked.is_gold
+                        target_source = picked.source
                         fish_vx, fish_vy = 0.0, 0.0
                         last_fish_at = now_t
                     elif target_x is not None and target_y is not None:
                         if quality_policy == "gold_priority" and not target_is_gold and fishes[0].is_gold:
                             target_x, target_y = fishes[0].cx, fishes[0].cy
                             target_is_gold = True
+                            target_source = fishes[0].source
                             fish_vx, fish_vy = 0.0, 0.0
                             last_fish_at = now_t
                         else:
@@ -1530,15 +2042,18 @@ def aim_and_cast_reticle(
                                         fish_vy = 0.50 * fish_vy + 0.50 * inst_vy
                                 target_x, target_y = nearest.cx, nearest.cy
                                 target_is_gold = target_is_gold or nearest.is_gold
+                                target_source = nearest.source
                                 last_fish_at = now_t
                             elif ret.state == "red" or not strict:
                                 target_x, target_y = fishes[0].cx, fishes[0].cy
                                 target_is_gold = fishes[0].is_gold
+                                target_source = fishes[0].source
                                 fish_vx, fish_vy = 0.0, 0.0
                                 last_fish_at = now_t
                     else:
                         target_x, target_y = fishes[0].cx, fishes[0].cy
                         target_is_gold = fishes[0].is_gold
+                        target_source = fishes[0].source
                         fish_vx, fish_vy = 0.0, 0.0
                         last_fish_at = now_t
                 elif (
@@ -1659,12 +2174,14 @@ def aim_and_cast_reticle(
                     clamped_streak = 0
 
                 if strict and clamped_streak >= 3:
+                    cancel_reason = "out_of_range"
                     runtime.log("抛竿落点已达最大抛竿半径仍未命中目标鱼影，放弃该目标继续巡逻。", detail=True)
                     break
                 if (not strict) and (not sweeping) and clamped_streak >= 3:
                     sweeping = True
                     target_x = None
                     target_y = None
+                    target_source = None
                     clamped_streak = 0
 
             if sweeping:
@@ -1696,14 +2213,18 @@ def aim_and_cast_reticle(
                     on_target_miss_steps += 1
                     if on_target_miss_steps >= 3:
                         if strict:
+                            cancel_reason = "on_target_miss"
                             runtime.log(
                                 "抛竿落点已移至目标处但虚线未变实线，判定并非真鱼影，取消抛竿继续巡逻。",
                                 detail=True,
                             )
                             break
+                        if target_source is not None:
+                            rejected_sources.append(target_source)
                         sweeping = True
                         target_x = None
                         target_y = None
+                        target_source = None
                         on_target_miss_steps = 0
                         continue
                     off_x, off_y = _MICRO_SWEEP_OFFSETS[(on_target_miss_steps - 1) % len(_MICRO_SWEEP_OFFSETS)]
@@ -1786,7 +2307,21 @@ def aim_and_cast_reticle(
             adapter.click_mouse(0, seconds=0.08)
             runtime.sleep(0.75)
             chk = runtime.capture()
-        return AimResult("cancelled", chk, drop_xy)
+        return AimResult(
+            "cancelled",
+            chk,
+            drop_xy,
+            cancel_reason=cancel_reason or "timeout",
+            target_source=target_source,
+            rejected_sources=tuple(rejected_sources),
+        )
 
-    return AimResult("hit_cast" if hit_cast else "fallback_cast", last_frame, drop_xy)
+    return AimResult(
+        "hit_cast" if hit_cast else "fallback_cast",
+        last_frame,
+        drop_xy,
+        cancel_reason=None,
+        target_source=target_source,
+        rejected_sources=tuple(rejected_sources),
+    )
 
