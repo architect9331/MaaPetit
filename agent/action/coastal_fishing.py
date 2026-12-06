@@ -1603,6 +1603,7 @@ class CoastalFishingAction(CustomAction):
                                 fishing_vision,
                                 mode="strict",
                                 initial_target=best_fish,
+                                coastal_patrol=True,
                                 ocean_side=ocean_side,
                                 target_quality=target_quality,
                                 tracker=adaptive_tracker,
