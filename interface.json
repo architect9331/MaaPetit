@@ -97,6 +97,12 @@
       "icon": "Compass"
     },
     {
+      "name": "farming",
+      "label": "$group.farming.label",
+      "description": "$group.farming.description",
+      "icon": "Sprout"
+    },
+    {
       "name": "daily",
       "label": "$group.daily.label",
       "description": "$group.daily.description",
@@ -115,6 +121,7 @@
     "tasks/StartGame.json",
     "tasks/Routine.json",
     "tasks/Fishing.json",
+    "tasks/Farming.json",
     "tasks/CloseGame.json",
     "tasks/Daily.json",
     "tasks/Exploration.json",

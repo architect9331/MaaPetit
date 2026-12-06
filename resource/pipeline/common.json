@@ -238,6 +238,25 @@
     },
     "timeout": 7200000
   },
+  "MaaPetit_AutoWatering": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.auto_watering",
+    "custom_action_param": {
+      "rows": 5,
+      "cols": 5,
+      "first_direction": "right",
+      "row_direction": "forward",
+      "water_mode": "tap",
+      "step_hold_s": 0.32,
+      "row_step_s": 0.0,
+      "post_water_delay_s": 0.45,
+      "animation_timeout_s": 2.6,
+      "passes": 1,
+      "auto_eat": true
+    },
+    "timeout": 1800000
+  },
   "MaaPetit_CloseGame": {
     "recognition": "DirectHit",
     "action": "Custom",

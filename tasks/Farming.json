@@ -1,0 +1,337 @@
+{
+  "option": {
+    "AutoWatering_Rows": {
+      "type": "select",
+      "label": "$option.AutoWatering_Rows.label",
+      "description": "$option.AutoWatering_Rows.description",
+      "default_case": "5",
+      "cases": [
+        {
+          "name": "3",
+          "label": "$option.AutoWatering_Grid.case.3",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "rows": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "5",
+          "label": "$option.AutoWatering_Grid.case.5_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "rows": 5
+              }
+            }
+          }
+        },
+        {
+          "name": "7",
+          "label": "$option.AutoWatering_Grid.case.7",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "rows": 7
+              }
+            }
+          }
+        },
+        {
+          "name": "9",
+          "label": "$option.AutoWatering_Grid.case.9",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "rows": 9
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoWatering_Cols": {
+      "type": "select",
+      "label": "$option.AutoWatering_Cols.label",
+      "description": "$option.AutoWatering_Cols.description",
+      "default_case": "5",
+      "cases": [
+        {
+          "name": "3",
+          "label": "$option.AutoWatering_Grid.case.3",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "cols": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "5",
+          "label": "$option.AutoWatering_Grid.case.5_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "cols": 5
+              }
+            }
+          }
+        },
+        {
+          "name": "7",
+          "label": "$option.AutoWatering_Grid.case.7",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "cols": 7
+              }
+            }
+          }
+        },
+        {
+          "name": "9",
+          "label": "$option.AutoWatering_Grid.case.9",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "cols": 9
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoWatering_FirstDirection": {
+      "type": "select",
+      "label": "$option.AutoWatering_FirstDirection.label",
+      "description": "$option.AutoWatering_FirstDirection.description",
+      "default_case": "right",
+      "cases": [
+        {
+          "name": "right",
+          "label": "$option.AutoWatering_FirstDirection.case.right",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "first_direction": "right"
+              }
+            }
+          }
+        },
+        {
+          "name": "left",
+          "label": "$option.AutoWatering_FirstDirection.case.left",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "first_direction": "left"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoWatering_WaterMode": {
+      "type": "select",
+      "label": "$option.AutoWatering_WaterMode.label",
+      "description": "$option.AutoWatering_WaterMode.description",
+      "default_case": "tap",
+      "cases": [
+        {
+          "name": "tap",
+          "label": "$option.AutoWatering_WaterMode.case.tap",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "water_mode": "tap"
+              }
+            }
+          }
+        },
+        {
+          "name": "charge_short",
+          "label": "$option.AutoWatering_WaterMode.case.charge_short",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "water_mode": "charge_short"
+              }
+            }
+          }
+        },
+        {
+          "name": "charge_long",
+          "label": "$option.AutoWatering_WaterMode.case.charge_long",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "water_mode": "charge_long"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoWatering_StepHold": {
+      "type": "select",
+      "label": "$option.AutoWatering_StepHold.label",
+      "description": "$option.AutoWatering_StepHold.description",
+      "default_case": "0.32",
+      "cases": [
+        {
+          "name": "0.22",
+          "label": "$option.AutoWatering_StepHold.case.022",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "step_hold_s": 0.22
+              }
+            }
+          }
+        },
+        {
+          "name": "0.32",
+          "label": "$option.AutoWatering_StepHold.case.032",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "step_hold_s": 0.32
+              }
+            }
+          }
+        },
+        {
+          "name": "0.45",
+          "label": "$option.AutoWatering_StepHold.case.045",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "step_hold_s": 0.45
+              }
+            }
+          }
+        },
+        {
+          "name": "0.65",
+          "label": "$option.AutoWatering_StepHold.case.065",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "step_hold_s": 0.65
+              }
+            }
+          }
+        },
+        {
+          "name": "0.90",
+          "label": "$option.AutoWatering_StepHold.case.090",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "step_hold_s": 0.9
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoWatering_Passes": {
+      "type": "select",
+      "label": "$option.AutoWatering_Passes.label",
+      "description": "$option.AutoWatering_Passes.description",
+      "default_case": "1",
+      "cases": [
+        {
+          "name": "1",
+          "label": "$option.AutoWatering_Passes.case.1",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "passes": 1
+              }
+            }
+          }
+        },
+        {
+          "name": "2",
+          "label": "$option.AutoWatering_Passes.case.2",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "passes": 2
+              }
+            }
+          }
+        },
+        {
+          "name": "3",
+          "label": "$option.AutoWatering_Passes.case.3",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "passes": 3
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoWatering_AutoEat": {
+      "type": "select",
+      "label": "$option.AutoWatering_AutoEat.label",
+      "description": "$option.AutoWatering_AutoEat.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoWatering": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "task": [
+    {
+      "name": "auto_watering",
+      "label": "$task.auto_watering.label",
+      "description": "$task.auto_watering.description",
+      "group": [
+        "farming"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_AutoWatering",
+      "controller": [
+        "petit_windows"
+      ],
+      "option": [
+        "AutoWatering_Rows",
+        "AutoWatering_Cols",
+        "AutoWatering_FirstDirection",
+        "AutoWatering_WaterMode",
+        "AutoWatering_StepHold",
+        "AutoWatering_Passes",
+        "AutoWatering_AutoEat"
+      ]
+    }
+  ]
+}
