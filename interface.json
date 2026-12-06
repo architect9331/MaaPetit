@@ -122,6 +122,7 @@
     "tasks/Routine.json",
     "tasks/Fishing.json",
     "tasks/Farming.json",
+    "tasks/Gathering.json",
     "tasks/CloseGame.json",
     "tasks/Daily.json",
     "tasks/Exploration.json",

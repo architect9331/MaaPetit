@@ -1,0 +1,495 @@
+{
+  "option": {
+    "AutoChopping_Mode": {
+      "type": "select",
+      "label": "$option.AutoChopping_Mode.label",
+      "description": "$option.AutoChopping_Mode.description",
+      "default_case": "chop_tap",
+      "cases": [
+        {
+          "name": "chop_tap",
+          "label": "$option.AutoChopping_Mode.case.chop_tap",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "mode": "chop",
+                "input_method": "mouse_left",
+                "swing_hold_s": 0.1
+              }
+            }
+          }
+        },
+        {
+          "name": "chop_charge",
+          "label": "$option.AutoChopping_Mode.case.chop_charge",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "mode": "chop",
+                "input_method": "mouse_left",
+                "swing_hold_s": 0.55
+              }
+            }
+          }
+        },
+        {
+          "name": "shake_interact",
+          "label": "$option.AutoChopping_Mode.case.shake_interact",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "mode": "shake",
+                "input_method": "interact"
+              }
+            }
+          }
+        },
+        {
+          "name": "shake_left",
+          "label": "$option.AutoChopping_Mode.case.shake_left",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "mode": "shake",
+                "input_method": "mouse_left",
+                "swing_hold_s": 0.1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoChopping_MaxSwings": {
+      "type": "select",
+      "label": "$option.AutoGathering_MaxSwings.label",
+      "description": "$option.AutoGathering_MaxSwings.description",
+      "default_case": "6",
+      "cases": [
+        {
+          "name": "3",
+          "label": "$option.AutoGathering_MaxSwings.case.3",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "max_swings": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "6",
+          "label": "$option.AutoGathering_MaxSwings.case.6_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "max_swings": 6
+              }
+            }
+          }
+        },
+        {
+          "name": "12",
+          "label": "$option.AutoGathering_MaxSwings.case.12",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "max_swings": 12
+              }
+            }
+          }
+        },
+        {
+          "name": "25",
+          "label": "$option.AutoGathering_MaxSwings.case.25",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "max_swings": 25
+              }
+            }
+          }
+        },
+        {
+          "name": "50",
+          "label": "$option.AutoGathering_MaxSwings.case.50",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "max_swings": 50
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoChopping_IdleStop": {
+      "type": "select",
+      "label": "$option.AutoGathering_IdleStop.label",
+      "description": "$option.AutoGathering_IdleStop.description",
+      "default_case": "3",
+      "cases": [
+        {
+          "name": "3",
+          "label": "$option.AutoGathering_IdleStop.case.3_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "max_idle_swings": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "5",
+          "label": "$option.AutoGathering_IdleStop.case.5",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "max_idle_swings": 5
+              }
+            }
+          }
+        },
+        {
+          "name": "0",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "max_idle_swings": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoChopping_AutoPickup": {
+      "type": "select",
+      "label": "$option.AutoGathering_AutoPickup.label",
+      "description": "$option.AutoGathering_AutoPickup.description",
+      "default_case": "after_end",
+      "cases": [
+        {
+          "name": "after_end",
+          "label": "$option.AutoGathering_AutoPickup.case.after_end",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "auto_pickup": true,
+                "pickup_after_each": false
+              }
+            }
+          }
+        },
+        {
+          "name": "each",
+          "label": "$option.AutoGathering_AutoPickup.case.each",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "auto_pickup": true,
+                "pickup_after_each": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "auto_pickup": false,
+                "pickup_after_each": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoChopping_AutoEat": {
+      "type": "select",
+      "label": "$option.AutoWatering_AutoEat.label",
+      "description": "$option.AutoWatering_AutoEat.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoChopping": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoMining_Mode": {
+      "type": "select",
+      "label": "$option.AutoMining_Mode.label",
+      "description": "$option.AutoMining_Mode.description",
+      "default_case": "tap",
+      "cases": [
+        {
+          "name": "tap",
+          "label": "$option.AutoMining_Mode.case.tap",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "mode": "mine",
+                "input_method": "mouse_left",
+                "swing_hold_s": 0.1
+              }
+            }
+          }
+        },
+        {
+          "name": "charge",
+          "label": "$option.AutoMining_Mode.case.charge",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "mode": "mine",
+                "input_method": "mouse_left",
+                "swing_hold_s": 0.55
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoMining_MaxSwings": {
+      "type": "select",
+      "label": "$option.AutoGathering_MaxSwings.label",
+      "description": "$option.AutoGathering_MaxSwings.description",
+      "default_case": "6",
+      "cases": [
+        {
+          "name": "3",
+          "label": "$option.AutoGathering_MaxSwings.case.3",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "max_swings": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "6",
+          "label": "$option.AutoGathering_MaxSwings.case.6_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "max_swings": 6
+              }
+            }
+          }
+        },
+        {
+          "name": "12",
+          "label": "$option.AutoGathering_MaxSwings.case.12",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "max_swings": 12
+              }
+            }
+          }
+        },
+        {
+          "name": "25",
+          "label": "$option.AutoGathering_MaxSwings.case.25",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "max_swings": 25
+              }
+            }
+          }
+        },
+        {
+          "name": "50",
+          "label": "$option.AutoGathering_MaxSwings.case.50",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "max_swings": 50
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoMining_IdleStop": {
+      "type": "select",
+      "label": "$option.AutoGathering_IdleStop.label",
+      "description": "$option.AutoGathering_IdleStop.description",
+      "default_case": "3",
+      "cases": [
+        {
+          "name": "3",
+          "label": "$option.AutoGathering_IdleStop.case.3_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "max_idle_swings": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "5",
+          "label": "$option.AutoGathering_IdleStop.case.5",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "max_idle_swings": 5
+              }
+            }
+          }
+        },
+        {
+          "name": "0",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "max_idle_swings": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoMining_AutoPickup": {
+      "type": "select",
+      "label": "$option.AutoGathering_AutoPickup.label",
+      "description": "$option.AutoGathering_AutoPickup.description",
+      "default_case": "after_end",
+      "cases": [
+        {
+          "name": "after_end",
+          "label": "$option.AutoGathering_AutoPickup.case.after_end",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "auto_pickup": true,
+                "pickup_after_each": false
+              }
+            }
+          }
+        },
+        {
+          "name": "each",
+          "label": "$option.AutoGathering_AutoPickup.case.each",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "auto_pickup": true,
+                "pickup_after_each": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "auto_pickup": false,
+                "pickup_after_each": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoMining_AutoEat": {
+      "type": "select",
+      "label": "$option.AutoWatering_AutoEat.label",
+      "description": "$option.AutoWatering_AutoEat.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoMining": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "task": [
+    {
+      "name": "auto_chopping",
+      "label": "$task.auto_chopping.label",
+      "description": "$task.auto_chopping.description",
+      "group": [
+        "farming"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_AutoChopping",
+      "controller": [
+        "petit_windows"
+      ],
+      "option": [
+        "AutoChopping_Mode",
+        "AutoChopping_MaxSwings",
+        "AutoChopping_IdleStop",
+        "AutoChopping_AutoPickup",
+        "AutoChopping_AutoEat"
+      ]
+    },
+    {
+      "name": "auto_mining",
+      "label": "$task.auto_mining.label",
+      "description": "$task.auto_mining.description",
+      "group": [
+        "farming"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_AutoMining",
+      "controller": [
+        "petit_windows"
+      ],
+      "option": [
+        "AutoMining_Mode",
+        "AutoMining_MaxSwings",
+        "AutoMining_IdleStop",
+        "AutoMining_AutoPickup",
+        "AutoMining_AutoEat"
+      ]
+    }
+  ]
+}

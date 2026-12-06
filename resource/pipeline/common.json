@@ -284,6 +284,44 @@
     },
     "timeout": 2400000
   },
+  "MaaPetit_AutoChopping": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.auto_chopping",
+    "custom_action_param": {
+      "mode": "chop",
+      "input_method": "mouse_left",
+      "max_swings": 6,
+      "swing_hold_s": 0.1,
+      "swing_interval_s": 0.25,
+      "post_swing_delay_s": 0.5,
+      "animation_timeout_s": 2.6,
+      "max_idle_swings": 3,
+      "auto_pickup": true,
+      "pickup_after_each": false,
+      "auto_eat": true
+    },
+    "timeout": 900000
+  },
+  "MaaPetit_AutoMining": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.auto_mining",
+    "custom_action_param": {
+      "mode": "mine",
+      "input_method": "mouse_left",
+      "max_swings": 6,
+      "swing_hold_s": 0.1,
+      "swing_interval_s": 0.25,
+      "post_swing_delay_s": 0.5,
+      "animation_timeout_s": 2.6,
+      "max_idle_swings": 3,
+      "auto_pickup": true,
+      "pickup_after_each": false,
+      "auto_eat": true
+    },
+    "timeout": 900000
+  },
   "MaaPetit_CloseGame": {
     "recognition": "DirectHit",
     "action": "Custom",
