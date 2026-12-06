@@ -308,6 +308,447 @@
           }
         }
       ]
+    },
+    "AutoFarming_Rows": {
+      "type": "select",
+      "label": "$option.AutoFarming_Rows.label",
+      "description": "$option.AutoFarming_Rows.description",
+      "default_case": "5",
+      "cases": [
+        {
+          "name": "3",
+          "label": "$option.AutoWatering_Grid.case.3",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "rows": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "5",
+          "label": "$option.AutoWatering_Grid.case.5_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "rows": 5
+              }
+            }
+          }
+        },
+        {
+          "name": "7",
+          "label": "$option.AutoWatering_Grid.case.7",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "rows": 7
+              }
+            }
+          }
+        },
+        {
+          "name": "9",
+          "label": "$option.AutoWatering_Grid.case.9",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "rows": 9
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoFarming_Cols": {
+      "type": "select",
+      "label": "$option.AutoFarming_Cols.label",
+      "description": "$option.AutoFarming_Cols.description",
+      "default_case": "5",
+      "cases": [
+        {
+          "name": "3",
+          "label": "$option.AutoWatering_Grid.case.3",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "cols": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "5",
+          "label": "$option.AutoWatering_Grid.case.5_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "cols": 5
+              }
+            }
+          }
+        },
+        {
+          "name": "7",
+          "label": "$option.AutoWatering_Grid.case.7",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "cols": 7
+              }
+            }
+          }
+        },
+        {
+          "name": "9",
+          "label": "$option.AutoWatering_Grid.case.9",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "cols": 9
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoFarming_FirstDirection": {
+      "type": "select",
+      "label": "$option.AutoWatering_FirstDirection.label",
+      "description": "$option.AutoWatering_FirstDirection.description",
+      "default_case": "right",
+      "cases": [
+        {
+          "name": "right",
+          "label": "$option.AutoWatering_FirstDirection.case.right",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "first_direction": "right"
+              }
+            }
+          }
+        },
+        {
+          "name": "left",
+          "label": "$option.AutoWatering_FirstDirection.case.left",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "first_direction": "left"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoFarming_StepHold": {
+      "type": "select",
+      "label": "$option.AutoWatering_StepHold.label",
+      "description": "$option.AutoWatering_StepHold.description",
+      "default_case": "0.32",
+      "cases": [
+        {
+          "name": "0.22",
+          "label": "$option.AutoWatering_StepHold.case.022",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "step_hold_s": 0.22
+              }
+            }
+          }
+        },
+        {
+          "name": "0.32",
+          "label": "$option.AutoWatering_StepHold.case.032",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "step_hold_s": 0.32
+              }
+            }
+          }
+        },
+        {
+          "name": "0.45",
+          "label": "$option.AutoWatering_StepHold.case.045",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "step_hold_s": 0.45
+              }
+            }
+          }
+        },
+        {
+          "name": "0.65",
+          "label": "$option.AutoWatering_StepHold.case.065",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "step_hold_s": 0.65
+              }
+            }
+          }
+        },
+        {
+          "name": "0.90",
+          "label": "$option.AutoWatering_StepHold.case.090",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "step_hold_s": 0.9
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoFarming_Harvest": {
+      "type": "select",
+      "label": "$option.AutoFarming_Harvest.label",
+      "description": "$option.AutoFarming_Harvest.description",
+      "default_case": "smart",
+      "cases": [
+        {
+          "name": "smart",
+          "label": "$option.AutoFarming_Harvest.case.smart",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "harvest": true,
+                "harvest_mode": "smart_interact"
+              }
+            }
+          }
+        },
+        {
+          "name": "always",
+          "label": "$option.AutoFarming_Harvest.case.always",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "harvest": true,
+                "harvest_mode": "always_interact"
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "harvest": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoFarming_Till": {
+      "type": "select",
+      "label": "$option.AutoFarming_Till.label",
+      "description": "$option.AutoFarming_Till.description",
+      "default_case": "off",
+      "cases": [
+        {
+          "name": "off",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "till": false
+              }
+            }
+          }
+        },
+        {
+          "name": "tap",
+          "label": "$option.AutoFarming_Till.case.tap",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "till": true,
+                "till_hold_s": 0.1
+              }
+            }
+          }
+        },
+        {
+          "name": "charge",
+          "label": "$option.AutoFarming_Till.case.charge",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "till": true,
+                "till_hold_s": 0.55
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoFarming_Sow": {
+      "type": "select",
+      "label": "$option.AutoFarming_Sow.label",
+      "description": "$option.AutoFarming_Sow.description",
+      "default_case": "off",
+      "cases": [
+        {
+          "name": "off",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "sow": false
+              }
+            }
+          }
+        },
+        {
+          "name": "mouse_left",
+          "label": "$option.AutoFarming_Sow.case.mouse_left",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "sow": true,
+                "sow_input": "mouse_left",
+                "sow_hold_s": 0.1
+              }
+            }
+          }
+        },
+        {
+          "name": "interact",
+          "label": "$option.AutoFarming_Sow.case.interact",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "sow": true,
+                "sow_input": "interact"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoFarming_Water": {
+      "type": "select",
+      "label": "$option.AutoFarming_Water.label",
+      "description": "$option.AutoFarming_Water.description",
+      "default_case": "off",
+      "cases": [
+        {
+          "name": "off",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "water": false
+              }
+            }
+          }
+        },
+        {
+          "name": "tap",
+          "label": "$option.AutoWatering_WaterMode.case.tap",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "water": true,
+                "water_hold_s": 0.08
+              }
+            }
+          }
+        },
+        {
+          "name": "charge_short",
+          "label": "$option.AutoWatering_WaterMode.case.charge_short",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "water": true,
+                "water_hold_s": 0.55
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoFarming_StageSwitchWait": {
+      "type": "select",
+      "label": "$option.AutoFarming_StageSwitchWait.label",
+      "description": "$option.AutoFarming_StageSwitchWait.description",
+      "default_case": "4",
+      "cases": [
+        {
+          "name": "0",
+          "label": "$option.AutoFarming_StageSwitchWait.case.0",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "stage_switch_wait_s": 0.0
+              }
+            }
+          }
+        },
+        {
+          "name": "4",
+          "label": "$option.AutoFarming_StageSwitchWait.case.4",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "stage_switch_wait_s": 4.0
+              }
+            }
+          }
+        },
+        {
+          "name": "8",
+          "label": "$option.AutoFarming_StageSwitchWait.case.8",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "stage_switch_wait_s": 8.0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoFarming_AutoEat": {
+      "type": "select",
+      "label": "$option.AutoWatering_AutoEat.label",
+      "description": "$option.AutoWatering_AutoEat.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoFarming": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "task": [
@@ -331,6 +772,31 @@
         "AutoWatering_StepHold",
         "AutoWatering_Passes",
         "AutoWatering_AutoEat"
+      ]
+    },
+    {
+      "name": "auto_farming",
+      "label": "$task.auto_farming.label",
+      "description": "$task.auto_farming.description",
+      "group": [
+        "farming"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_AutoFarming",
+      "controller": [
+        "petit_windows"
+      ],
+      "option": [
+        "AutoFarming_Harvest",
+        "AutoFarming_Till",
+        "AutoFarming_Sow",
+        "AutoFarming_Water",
+        "AutoFarming_Rows",
+        "AutoFarming_Cols",
+        "AutoFarming_FirstDirection",
+        "AutoFarming_StepHold",
+        "AutoFarming_StageSwitchWait",
+        "AutoFarming_AutoEat"
       ]
     }
   ]

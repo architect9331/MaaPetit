@@ -257,6 +257,33 @@
     },
     "timeout": 1800000
   },
+  "MaaPetit_AutoFarming": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.auto_farming",
+    "custom_action_param": {
+      "rows": 5,
+      "cols": 5,
+      "first_direction": "right",
+      "row_direction": "forward",
+      "step_hold_s": 0.32,
+      "row_step_s": 0.0,
+      "harvest": true,
+      "till": false,
+      "sow": false,
+      "water": false,
+      "harvest_mode": "smart_interact",
+      "till_hold_s": 0.1,
+      "sow_hold_s": 0.1,
+      "sow_input": "mouse_left",
+      "water_hold_s": 0.08,
+      "post_action_delay_s": 0.45,
+      "animation_timeout_s": 2.6,
+      "stage_switch_wait_s": 4.0,
+      "auto_eat": true
+    },
+    "timeout": 2400000
+  },
   "MaaPetit_CloseGame": {
     "recognition": "DirectHit",
     "action": "Custom",

@@ -22,16 +22,26 @@ from maa.custom_action import CustomAction
 from client_config import parse_custom_param
 from daily.exploration import DialogueDetector
 from daily.runtime import Runtime
-from fishing_vision import (
+from farming_grid import (
     BAG_FULL_KEYWORDS,
     CENTER_TOAST_ROI,
-    MAX_EAT_ATTEMPTS,
+    GridStep,
+    MAX_CONSECUTIVE_EAT_FAILURES,
     NO_STAMINA_KEYWORDS,
-    dismiss_fishing_blocking_popup,
+    STEP_SETTLE_DELAY_S,
+    TOAST_SETTLE_POLL_S,
+    TOAST_SETTLE_TIMEOUT_S,
+    build_serpentine_plan,
+    clamp_float as _clamp_float,
+    clamp_int as _clamp_int,
+    clear_tile_blockers,
+    trigger_tool_action as _trigger_water_action,
+    try_eat_for_stamina,
+    wait_low_stamina_toast_clear as _wait_low_stamina_toast_clear,
 )
-from food_vision import FoodVision, dismiss_overeat_confirm, perform_safe_eat
+from fishing_vision import MAX_EAT_ATTEMPTS
+from food_vision import FoodVision, perform_safe_eat
 from registration import agent_action
-from task_control import task_time
 from tool_vision import WATERING_CAN_SPEC, ToolVision, ensure_tool_equipped
 
 
@@ -47,21 +57,6 @@ TOOL_STOP_KEYWORDS: tuple[str, ...] = (
     "没有水",
     "请先装水",
 )
-MAX_CONSECUTIVE_EAT_FAILURES = 2
-TOAST_SETTLE_TIMEOUT_S = 2.4
-TOAST_SETTLE_POLL_S = 0.25
-STEP_SETTLE_DELAY_S = 0.10
-
-
-@dataclass(frozen=True)
-class GridStep:
-    """Single tile visit inside a serpentine (S-shaped) flowerbed/crop traversal."""
-
-    pass_index: int  # 1-based
-    row: int         # 0-based (0 = starting edge)
-    col: int         # 0-based (0 = starting column)
-    move_key: str | None
-    move_kind: Literal["start", "col", "row"]
 
 
 @dataclass(frozen=True)
@@ -78,20 +73,6 @@ class WateringParams:
     animation_timeout_s: float = 2.6
     passes: int = 1
     auto_eat: bool = True
-
-
-def _clamp_int(val, default: int, lo: int, hi: int) -> int:
-    try:
-        return max(lo, min(hi, int(val)))
-    except (TypeError, ValueError):
-        return default
-
-
-def _clamp_float(val, default: float, lo: float, hi: float) -> float:
-    try:
-        return max(lo, min(hi, float(val)))
-    except (TypeError, ValueError):
-        return default
 
 
 def parse_watering_params(raw: dict | None) -> WateringParams:
@@ -117,8 +98,7 @@ def parse_watering_params(raw: dict | None) -> WateringParams:
         water_hold_s = mode_default_hold
 
     step_hold_s = _clamp_float(data.get("step_hold_s", 0.32), 0.32, 0.08, 2.0)
-    raw_row_step = data.get("row_step_s", 0.0)
-    parsed_row_step = _clamp_float(raw_row_step, 0.0, 0.0, 2.0)
+    parsed_row_step = _clamp_float(data.get("row_step_s", 0.0), 0.0, 0.0, 2.0)
     row_step_s = step_hold_s if parsed_row_step <= 0.0 else max(0.08, parsed_row_step)
 
     post_water_delay_s = _clamp_float(data.get("post_water_delay_s", 0.45), 0.45, 0.10, 3.0)
@@ -142,102 +122,6 @@ def parse_watering_params(raw: dict | None) -> WateringParams:
     )
 
 
-def build_serpentine_plan(
-    rows: int,
-    cols: int,
-    *,
-    first_direction: Literal["right", "left"] = "right",
-    row_direction: Literal["forward", "backward"] = "forward",
-    passes: int = 1,
-) -> list[GridStep]:
-    """Generate a drift-minimizing S-shaped traversal using fixed-camera `W/A/S/D` steps.
-
-    For `passes >= 2`, each subsequent pass reverses seamlessly from the previous pass's
-    ending tile (so even passes walk directly back to `(0, 0)` with zero deadheading).
-    """
-    r_cnt = max(1, min(12, int(rows)))
-    c_cnt = max(1, min(12, int(cols)))
-    p_cnt = max(1, min(5, int(passes)))
-
-    opp_col: dict[str, str] = {"right": "left", "left": "right"}
-    opp_row: dict[str, str] = {"forward": "backward", "backward": "forward"}
-    pos_col_key = "right" if first_direction == "right" else "left"
-    neg_col_key = opp_col[pos_col_key]
-    pos_row_key = "forward" if row_direction == "forward" else "backward"
-    neg_row_key = opp_row[pos_row_key]
-
-    steps: list[GridStep] = []
-    cur_r, cur_c = 0, 0
-    for p in range(1, p_cnt + 1):
-        row_seq = range(r_cnt) if cur_r == 0 else range(r_cnt - 1, -1, -1)
-        for row_idx, r in enumerate(row_seq):
-            if row_idx > 0:
-                r_key = pos_row_key if r > cur_r else neg_row_key
-                steps.append(GridStep(pass_index=p, row=r, col=cur_c, move_key=r_key, move_kind="row"))
-                cur_r = r
-            else:
-                steps.append(GridStep(pass_index=p, row=cur_r, col=cur_c, move_key=None, move_kind="start"))
-
-            col_seq = range(1, c_cnt) if cur_c == 0 else range(c_cnt - 2, -1, -1)
-            for c in col_seq:
-                c_key = pos_col_key if c > cur_c else neg_col_key
-                steps.append(GridStep(pass_index=p, row=cur_r, col=c, move_key=c_key, move_kind="col"))
-                cur_c = c
-
-    return steps
-
-
-def _trigger_water_action(adapter, hold_s: float) -> None:
-    """Press/hold Left Mouse Button for a single-tile tap or multi-tile charge."""
-    dur = max(0.05, min(2.0, float(hold_s)))
-    if dur <= 0.15:
-        adapter.click_mouse(0, seconds=dur)
-        return
-    adapter.check()
-    adapter.mouse_down(0)
-    try:
-        adapter.wait(dur, restore=False)
-        adapter.check()
-    finally:
-        adapter.release_mouse(0)
-
-
-def _wait_low_stamina_toast_clear(
-    runtime,
-    food_vision: FoodVision,
-    latest_frame,
-    *,
-    timeout_s: float = TOAST_SETTLE_TIMEOUT_S,
-) -> tuple[bool, object]:
-    """Wait briefly after eating for partial-stamina tool toast / eat animation to settle.
-
-    `perform_safe_eat` returns immediately when `not hunger_zero` (e.g. 3 stamina left
-    triggering a multi-tile watering toast). Waiting here prevents retrying the watering
-    action mid-eating animation.
-    """
-    curr = latest_frame
-    deadline = task_time.monotonic() + max(0.3, float(timeout_s))
-    while task_time.monotonic() < deadline and not getattr(runtime, "stopped", False):
-        if curr is not None:
-            st = food_vision.inspect(curr)
-            if not st.hud_visible:
-                dismiss_overeat_confirm(runtime, curr)
-            elif not st.hunger_zero and not st.low_stamina_toast:
-                if (
-                    not callable(getattr(runtime, "find_text", None))
-                    or runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=curr) is None
-                ):
-                    return (True, curr)
-        runtime.sleep(TOAST_SETTLE_POLL_S)
-        if getattr(runtime, "stopped", False):
-            return (False, curr)
-        curr = runtime.capture()
-    if curr is not None:
-        st_end = food_vision.inspect(curr)
-        return (st_end.hud_visible and not st_end.hunger_zero and not st_end.low_stamina_toast, curr)
-    return (False, curr)
-
-
 def _try_eat_for_stamina(
     runtime,
     food_vision: FoodVision,
@@ -247,46 +131,16 @@ def _try_eat_for_stamina(
     from_toast: bool,
     max_attempts: int = MAX_EAT_ATTEMPTS,
 ) -> tuple[bool, int, object, str]:
-    """Handle zero-hunger or partial-stamina tool toast safely.
-
-    Returns `(can_continue, eats_added, latest_frame, reason)`.
-    """
-    if not auto_eat:
-        runtime.log("检测到体力不足且未开启自动吃食物，自动浇花安全停止。")
-        return (False, 0, ref_frame, "no_auto_eat")
-
-    st_now = food_vision.inspect(ref_frame) if (food_vision.ready and ref_frame is not None) else None
-    if st_now is not None and st_now.hud_visible and not st_now.food_configured:
-        runtime.log("检测到体力不足，但快捷栏（Z）未配置食物，自动浇花安全停止。")
-        return (False, 0, ref_frame, "food_unconfigured")
-
-    if not food_vision.ready:
-        runtime.log("检测到体力不足提示，但食物 HUD 模板未就绪，自动浇花安全停止。")
-        return (False, 0, ref_frame, "food_vision_unavailable")
-
-    was_partial_stamina = bool(from_toast and (st_now is None or not st_now.hunger_zero))
-    attempts = 1 if was_partial_stamina else max(1, int(max_attempts))
-    ate_ok, added, latest = perform_safe_eat(runtime, food_vision, ref_frame, max_attempts=attempts)
-    if getattr(runtime, "stopped", False):
-        return (False, added, latest, "stopped")
-
-    if ate_ok and was_partial_stamina and added > 0:
-        # Allow eating animation & fading low-stamina toast to finish before retrying the tile.
-        runtime.sleep(0.95)
-        if getattr(runtime, "stopped", False):
-            return (False, added, latest, "stopped")
-        latest = runtime.capture()
-        settled, latest = _wait_low_stamina_toast_clear(runtime, food_vision, latest)
-        if not settled:
-            return (False, added, latest, "toast_persisted")
-
-    if ate_ok:
-        if added > 0:
-            runtime.log("检测到体力不足，已自动按 Z 吃食物补充体力。", detail=True)
-        return (True, added, latest, "ok")
-
-    runtime.log("自动按 Z 进食后体力仍未恢复（可能餐食已耗尽或处于冷却），自动浇花安全停止。")
-    return (False, added, latest, "eat_failed")
+    return try_eat_for_stamina(
+        runtime,
+        food_vision,
+        ref_frame,
+        auto_eat=auto_eat,
+        from_toast=from_toast,
+        task_label="自动浇花",
+        max_attempts=max_attempts,
+        eat_fn=perform_safe_eat,
+    )
 
 
 @agent_action("maapetit.auto_watering")
@@ -323,20 +177,7 @@ class AutoWateringAction(CustomAction):
                 return False
 
             adapter.check()
-            init_frame = runtime.capture()
-            if init_frame is not None and dialogue_detector.detect(init_frame) is not None:
-                runtime.press_key("skip", post_delay=0.45)
-                init_frame = runtime.capture()
-
-            if (
-                init_frame is not None
-                and tool_vision.tool_tab_ready
-                and not tool_vision.is_tool_visible(init_frame)
-                and callable(getattr(runtime, "ocr", None))
-            ):
-                cleared, refreshed = dismiss_fishing_blocking_popup(runtime, init_frame)
-                if cleared and refreshed is not None:
-                    init_frame = refreshed
+            init_frame = clear_tile_blockers(runtime, tool_vision, dialogue_detector, runtime.capture())
 
             equip_res = ensure_tool_equipped(
                 runtime,
@@ -378,22 +219,8 @@ class AutoWateringAction(CustomAction):
                         stop_reason = "stopped"
                         return False
 
-                    pre_frame = runtime.capture()
-                    if pre_frame is not None and dialogue_detector.detect(pre_frame) is not None:
-                        runtime.press_key("skip", post_delay=0.45)
-                        pre_frame = runtime.capture()
+                    pre_frame = clear_tile_blockers(runtime, tool_vision, dialogue_detector, runtime.capture())
 
-                    if (
-                        pre_frame is not None
-                        and tool_vision.tool_tab_ready
-                        and not tool_vision.is_tool_visible(pre_frame)
-                        and callable(getattr(runtime, "ocr", None))
-                    ):
-                        cleared, refreshed = dismiss_fishing_blocking_popup(runtime, pre_frame)
-                        if cleared and refreshed is not None:
-                            pre_frame = refreshed
-
-                    # Zero-OCR fast dual-track stamina check before watering.
                     if food_vision.ready and pre_frame is not None:
                         fst = food_vision.inspect(pre_frame)
                         if fst.hud_visible and (fst.hunger_zero or fst.low_stamina_toast):
@@ -423,8 +250,6 @@ class AutoWateringAction(CustomAction):
                         stop_reason = "stopped"
                         return False
 
-                    # Post-water anomaly guard: run CENTER_TOAST_ROI OCR only when a stamina cue
-                    # fires or the watering action produced no Tab HUD animation dip.
                     post_toast_tpl = False
                     if food_vision.ready and post_frame is not None:
                         pst = food_vision.inspect(post_frame)
@@ -503,3 +328,22 @@ class AutoWateringAction(CustomAction):
             f"自动浇花完成：已浇 {watered_tiles}/{total_tiles} 格（{params.passes} 轮{eat_summary}{retry_summary}）。"
         )
         return True
+
+
+__all__ = [
+    "AutoWateringAction",
+    "CENTER_TOAST_ROI",
+    "GridStep",
+    "MAX_CONSECUTIVE_EAT_FAILURES",
+    "STEP_SETTLE_DELAY_S",
+    "TOAST_SETTLE_POLL_S",
+    "TOAST_SETTLE_TIMEOUT_S",
+    "TOOL_STOP_KEYWORDS",
+    "WATER_MODE_HOLD_S",
+    "WateringParams",
+    "_trigger_water_action",
+    "_try_eat_for_stamina",
+    "_wait_low_stamina_toast_clear",
+    "build_serpentine_plan",
+    "parse_watering_params",
+]
