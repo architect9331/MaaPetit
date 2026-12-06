@@ -230,12 +230,7 @@ class CoastalFishingAction(CustomAction):
         target_quality: str = "all",
         tracker: CoastalAdaptiveTracker | None = None,
     ) -> tuple[FishShadow | None, int]:
-        """Confirm a fish shadow from a shifted camera angle before committing to cast.
-
-        Briefly yaws slightly toward the ocean (which shifts specular reflections and wave
-        shadows differently from a real submerged fish silhouette), checks that a real
-        fish shadow persists in open deep ocean, and returns `(verified_fish, yaw_applied)`.
-        """
+        """Confirm the fish again while stopped, keeping the camera on the target."""
         adapter.check()
         # 1. Confirm after walking momentum settles.
         runtime.sleep(0.15)
@@ -256,10 +251,9 @@ class CoastalFishingAction(CustomAction):
         if not f1:
             return (None, 0)
 
-        # 2. Shift viewing angle slightly toward the ocean side to confirm from a second angle.
-        # Allow one brief re-capture (0.10s) if breaking surf momentarily hides the fish on frame2.
-        yaw_dx = -65 if ocean_side == "left" else 65
-        relative_camera(runtime.controller, yaw_dx, 0)
+        # Keep the camera still so an incorrect shoreline side cannot turn away
+        # from the fish. The aiming reticle provides the final hit confirmation.
+        yaw_dx = 0
         for attempt in range(2):
             runtime.sleep(0.12 if attempt == 0 else 0.10)
             if runtime.stopped:
@@ -281,9 +275,7 @@ class CoastalFishingAction(CustomAction):
             if f2:
                 return (f2[0], yaw_dx)
 
-        # No fish confirmed at second angle -> restore original coastline yaw and keep patrolling.
-        relative_camera(runtime.controller, -yaw_dx, 0)
-        runtime.sleep(0.08)
+        # No fish confirmed on the subsequent frames.
         return (None, 0)
 
     def _finish_cast_and_reel(
@@ -1214,6 +1206,7 @@ class CoastalFishingAction(CustomAction):
         last_err_x = 0.0
         retract_attempts = 0
         rejected_verify_count = 0
+        verify_retry_pending = False
 
         try:
             # Auto-equip fishing rod via Tab tool wheel if holding another tool at startup.
@@ -1263,12 +1256,14 @@ class CoastalFishingAction(CustomAction):
                     break
 
                 adapter.check()
-                frame = runtime.capture()
                 now = task_time.monotonic()
                 dt_loop = max(0.0, min(0.5, now - last_loop_at))
                 last_loop_at = now
                 if walking:
                     walk_time += dt_loop
+                    adapter._up(fwd_b)
+                    walking = False
+                frame = runtime.capture()
 
                 # 1. Periodic bag full / rod durability stop guard (scoped to toast ROI to avoid full-screen OCR stalls).
                 if now - last_bag_check_at >= 3.0:
@@ -1417,7 +1412,7 @@ class CoastalFishingAction(CustomAction):
                         continue
                     previous_fish, pending_fish = pending_fish, None
                     step = _rear_fish_step(best_fish)
-                    if step and _near_same_fish(previous_fish, best_fish) and is_idle_hud(fishing_vision, frame):
+                    if step and not verify_retry_pending and _near_same_fish(previous_fish, best_fish) and is_idle_hud(fishing_vision, frame):
                         runtime.log(f"鱼影位于角色侧后方，短按移动键调整朝向（{'+'.join(step)}）。", detail=True)
                         generation = adapter.generation
                         self._hold_keys_timed(adapter, step, 0.08)
@@ -1440,8 +1435,8 @@ class CoastalFishingAction(CustomAction):
                             target_quality=target_quality,
                         )
                         if not nearby:
-                            runtime.log("短按后未重新看到原鱼影，恢复海岸巡逻。", detail=True)
-                            skip_fish_until = task_time.monotonic() + 0.55
+                            runtime.log("短按后鱼影暂时消失，原地重新识别。", detail=True)
+                            runtime.sleep(0.12)
                             continue
                         best_fish = nearby[0]
                     verified_fish, verify_yaw = self._verify_fish_multi_angle(
@@ -1462,10 +1457,17 @@ class CoastalFishingAction(CustomAction):
                         runtime.log(verify_note, detail=True)
                     if verified_fish is None:
                         rejected_verify_count += 1
-                        runtime.log("换视角二次确认未见符合条件的鱼影（疑似水面反光或目标游走），继续沿海岸巡逻。", detail=True)
+                        if not verify_retry_pending:
+                            verify_retry_pending = True
+                            runtime.log("鱼影复核暂时失败，原地重新识别。", detail=True)
+                            runtime.sleep(0.12)
+                            continue
+                        verify_retry_pending = False
+                        runtime.log("静止复核未见符合条件的鱼影（疑似水面反光或目标游走），继续沿海岸巡逻。", detail=True)
                         skip_fish_until = task_time.monotonic() + 0.55
                         prev_motion_frame = None
                         continue
+                    verify_retry_pending = False
                     best_fish = verified_fish
                     last_fish_seen_at = task_time.monotonic()
                     last_no_fish_hint_at = last_fish_seen_at
@@ -1486,7 +1488,7 @@ class CoastalFishingAction(CustomAction):
 
                     gold_tag = "金边高品质" if best_fish.is_gold else ""
                     runtime.log(
-                        f"多视角确认{gold_tag}鱼影（位置 {int(best_fish.cx)},{int(best_fish.cy)}，面积 {best_fish.area_px}），开始闭环瞄准抛竿。",
+                        f"静止复核{gold_tag}鱼影（位置 {int(best_fish.cx)},{int(best_fish.cy)}，面积 {best_fish.area_px}），开始闭环瞄准抛竿。",
                         detail=True,
                     )
                     aim_res = aim_and_cast_reticle(
@@ -1620,6 +1622,7 @@ class CoastalFishingAction(CustomAction):
                     continue
                 pending_fish = None
                 fish_miss_grace = 0
+                verify_retry_pending = False
 
                 # 6. Coastline visual-servoing steering (pure pursuit along deep-water drop-off).
                 coast = analyze_coastline(

@@ -287,7 +287,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
                 fish, yaw = action._verify_fish_multi_angle(rt, adapter, "left", target_quality="gold_only")
             self.assertIsNone(fish)
             self.assertEqual(yaw, 0)
-            self.assertEqual(moves, [(-65, 0), (65, 0)])
+            self.assertEqual(moves, [])
 
             # Transient surf-shimmer retry: frame2 misses once, frame2b recovers -> confirms without restoring yaw.
             moves.clear()
@@ -295,15 +295,16 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
                 fish, yaw = action._verify_fish_multi_angle(rt, adapter, "left", target_quality="gold_only")
             self.assertIsNotNone(fish)
             self.assertTrue(fish.is_gold)
-            self.assertEqual(yaw, -65)
-            self.assertEqual(moves, [(-65, 0)])
+            self.assertEqual(yaw, 0)
+            self.assertEqual(moves, [])
 
             moves.clear()
             with patch.object(cf_mod, "detect_fish_shadows", side_effect=[[n1, g1], [n1, g1]]):
                 fish, yaw = action._verify_fish_multi_angle(rt, adapter, "right", target_quality="gold_priority")
             self.assertIsNotNone(fish)
             self.assertTrue(fish.is_gold)
-            self.assertEqual(yaw, 65)
+            self.assertEqual(yaw, 0)
+            self.assertEqual(moves, [])
 
     def test_aim_gold_only_pass_through_and_flicker_guard(self) -> None:
         gold_target = _fish(250, 300, dist=300, is_gold=True)

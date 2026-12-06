@@ -91,7 +91,17 @@ class TestCoastalPatrolRecovery(unittest.TestCase):
         self.assertFalse(self.run_patrol())
         self.verify.assert_not_called()
         self.assertEqual(self.events, [
-            ("down", "W"), ("up", "W"), ("down", "W"), ("release",),
+            ("down", "W"), ("up", "W"), ("down", "W"), ("up", "W"), ("release",),
+        ])
+
+    def test_verify_failure_retries_without_walking_or_second_step(self):
+        rear = fish(570, 500)
+        self.detect.side_effect = [[rear], [rear], [rear], [rear], [rear]]
+        self.verify.side_effect = [(None, 0), TaskStopped("已停止")]
+        self.assertFalse(self.run_patrol())
+        self.assertEqual(self.verify.call_count, 2)
+        self.assertEqual(self.events, [
+            ("down", "S"), ("down", "A"), ("up", "A"), ("up", "S"), ("release",),
         ])
 
     def test_lost_fish_after_step_does_not_start_verification(self):
