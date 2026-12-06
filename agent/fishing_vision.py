@@ -136,6 +136,7 @@ RED_LINE_ROI = (80, 100, 1120, 480)
 BITE_SCALES = (0.72, 0.80, 0.88, 0.96, 1.00, 1.08, 1.18, 1.30)
 BITE_CC_THRESHOLD = 0.78
 BITE_SQ_THRESHOLD = 0.70
+BITE_POLL_INTERVAL_S = 0.03
 
 TOOL_TAB_CC_THRESHOLD = 0.75
 TOOL_TAB_SQ_THRESHOLD = 0.75
@@ -957,13 +958,10 @@ def run_reel_loop(
             else max(0.035, float(red_tap_interval) - eff_red_hold)
         ),
     )
-    use_hdr_heartbeat = _detect_windows_hdr_active() if hdr_guard is None else bool(hdr_guard)
     eff_hb_hold = max(0.15, float(heartbeat_hold_s))
     eff_hb_release = max(0.035, float(heartbeat_release_s))
     hud_checkable = bool(getattr(vision, "tool_tab_ready", False) or getattr(vision, "rod_action_ready", False))
 
-    reel_start = now_fn()
-    reel_deadline = reel_start + reel_timeout
     line_lock = RoundLineLock(bounds=red_line_bounds)
     bg_ignore_segments: list[tuple[int, int, int, int]] = []
     last_bg_sample_at = -1e9
@@ -1031,8 +1029,16 @@ def run_reel_loop(
         return True
 
     try:
+        if is_stopped():
+            return ReelResult(outcome="stopped", red_events=0, used_background=False)
         if not _can_drive() or not _hold(True):
             return ReelResult(outcome="focus_lost", red_events=0, used_background=used_background)
+
+        # Set the hook before querying display properties. Red-line control still
+        # uses the HDR result when the initial lift ends.
+        reel_start = now_fn()
+        reel_deadline = reel_start + reel_timeout
+        use_hdr_heartbeat = _detect_windows_hdr_active() if hdr_guard is None else bool(hdr_guard)
 
         while now_fn() < reel_deadline:
             if is_stopped():

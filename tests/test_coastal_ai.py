@@ -311,7 +311,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
         self.assertFalse(ok)
 
-    def test_aim_reticle_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
+    def test_stationary_aim_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod
 
@@ -354,7 +354,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish_1]),
         ):
             res1 = cv_mod.aim_and_cast_reticle(
-                rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish_1, ocean_side="left"
+                rt, adapter, coastal, fvision, mode="stationary", initial_target=ai_fish_1
             )
 
         self.assertEqual(res1.status, "hit_cast")
@@ -377,14 +377,14 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish_1]),
         ):
             res2 = cv_mod.aim_and_cast_reticle(
-                rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish_1, ocean_side="left"
+                rt, adapter, coastal, fvision, mode="stationary", initial_target=ai_fish_1
             )
 
         self.assertEqual(res2.status, "hit_cast")
         self.assertEqual(len(moves_2), 1)
         self.assertEqual(res2.drop_xy, (492, 340))
 
-    def test_aim_reticle_ai_center_nudge_rolls_back_immediately_when_slipping_off_solid(self) -> None:
+    def test_stationary_aim_ai_center_nudge_rolls_back_when_slipping_off_solid(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod
 
@@ -428,7 +428,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish]),
         ):
             res = cv_mod.aim_and_cast_reticle(
-                rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish, ocean_side="left"
+                rt, adapter, coastal, fvision, mode="stationary", initial_target=ai_fish
             )
 
         self.assertEqual(res.status, "hit_cast")

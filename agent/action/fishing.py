@@ -42,6 +42,7 @@ from daily.exploration import DialogueDetector
 from daily.runtime import Runtime
 from fishing_vision import (
     BAG_FULL_KEYWORDS,
+    BITE_POLL_INTERVAL_S,
     BiteHit,
     CATCH_TOAST_ROI,
     CENTER_TOAST_ROI,
@@ -471,7 +472,7 @@ class FishingAction(CustomAction):
                         else:
                             tab_return_streak = 0
 
-                    runtime.sleep(0.06)
+                    runtime.sleep(0.06 if tab_return_streak else BITE_POLL_INTERVAL_S)
 
                 if runtime.stopped:
                     return False
@@ -515,10 +516,6 @@ class FishingAction(CustomAction):
                 red_pauses = 0
                 dialogue_catch_frame = frame if early_dialogue else None
                 if bite_hit is not None:
-                    runtime.log(
-                        f"第 {idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}, cc={bite_hit.cc_score:.2f}, sq={bite_hit.sq_score:.2f}），按住左键收线。",
-                        detail=True,
-                    )
                     reel_result = run_reel_loop(
                         adapter,
                         vision,
@@ -534,6 +531,10 @@ class FishingAction(CustomAction):
                         ),
                         reel_timeout=reel_timeout,
                         allow_background=not adapter.capture_requires_foreground,
+                    )
+                    runtime.log(
+                        f"第 {idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}, cc={bite_hit.cc_score:.2f}, sq={bite_hit.sq_score:.2f}），已进入自动收线流程。",
+                        detail=True,
                     )
                     reel_outcome = reel_result.outcome
                     red_pauses = reel_result.red_events

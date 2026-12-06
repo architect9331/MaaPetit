@@ -967,7 +967,12 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
             vis_checks["n"] += 1
             return bool(clicks) and vis_checks["n"] >= len(clicks) + 8
 
-        fvision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=_is_tool_vis)
+        fvision = SimpleNamespace(
+            tool_tab_ready=True,
+            is_tool_visible=_is_tool_vis,
+            rod_action_ready=True,
+            is_fishing_rod_active=lambda _frame: not clicks,
+        )
         far_fish = _fish(1020, 380, dist=400, source="night_rim")
         # Reticle stays clamped on water (never reaches "red" during cancel drag).
         coastal = SimpleNamespace(
@@ -1940,6 +1945,30 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         def release_mouse(self, btn: int) -> None:
             self.buttons.discard(btn)
             self.events.append((self.now, "up"))
+
+    def test_hookset_precedes_display_probe_and_skips_input_when_stopped(self) -> None:
+        for stopped in (False, True):
+            with self.subTest(stopped=stopped):
+                adapter = self._FakeClockAdapter()
+
+                def probe_hdr():
+                    self.assertEqual(adapter.events, [(0.0, "down")])
+                    adapter.now += 0.12
+                    return False
+
+                with patch.object(fv_mod, "_detect_windows_hdr_active", side_effect=probe_hdr) as probe:
+                    result = fv_mod.run_reel_loop(
+                        adapter,
+                        SimpleNamespace(),
+                        capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
+                        sleep_fn=lambda _duration: False,
+                        is_stopped=lambda: stopped,
+                        now_fn=lambda: adapter.now,
+                    )
+
+                self.assertEqual(result.outcome, "stopped")
+                self.assertEqual(probe.call_count, int(not stopped))
+                self.assertEqual(adapter.events, [] if stopped else [(0.0, "down"), (0.12, "up")])
 
     def test_sdr_high_duty_red_pulse_flushes_promptly_and_resumes_immediately(self) -> None:
         adapter = self._FakeClockAdapter()

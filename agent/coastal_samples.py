@@ -742,7 +742,7 @@ def submit_aim_samples(
                     },
                     priority=True,
                 )
-        elif cancel_reason in ("timeout", "no_reticle"):
+        elif cancel_reason in ("timeout", "no_reticle", "target_lost"):
             ret_frame = aim_res.aim_frame if aim_res.aim_frame is not None else aim_res.frame
             sampler.submit(
                 ret_frame,

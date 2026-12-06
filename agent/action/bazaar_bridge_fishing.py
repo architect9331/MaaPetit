@@ -54,6 +54,7 @@ from daily.exploration import DialogueDetector
 from daily.runtime import Runtime
 from fishing_vision import (
     BAG_FULL_KEYWORDS,
+    BITE_POLL_INTERVAL_S,
     BiteHit,
     CATCH_TOAST_ROI,
     CENTER_TOAST_ROI,
@@ -762,7 +763,7 @@ class BazaarBridgeFishingAction(CustomAction):
                         escaped_retract = True
                         break
 
-            runtime.sleep(0.06)
+            runtime.sleep(0.06 if tab_return_streak else BITE_POLL_INTERVAL_S)
 
         if runtime.stopped:
             return ("stopped", eats_added)
@@ -794,10 +795,6 @@ class BazaarBridgeFishingAction(CustomAction):
         red_pauses = 0
         dialogue_catch_frame = frame if early_dialogue else None
         if bite_hit is not None:
-            runtime.log(
-                f"第 {cast_idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}），自动收线。",
-                detail=True,
-            )
             reel_result = run_reel_loop(
                 adapter,
                 vision,
@@ -810,6 +807,10 @@ class BazaarBridgeFishingAction(CustomAction):
                 reel_timeout=reel_timeout,
                 allow_background=False,
                 red_line_bounds=BAZAAR_RED_LINE_ROI,
+            )
+            runtime.log(
+                f"第 {cast_idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}），已进入自动收线流程。",
+                detail=True,
             )
             reel_outcome = reel_result.outcome
             red_pauses = reel_result.red_events
