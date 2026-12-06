@@ -29,6 +29,10 @@ from daily.runtime import RESOURCE
 
 COAST_RED_LINE_ROI = (80, 100, 1120, 480)
 PLAYER_SCREEN_CENTER = (640.0, 420.0)
+_LOWER_LEFT_AIM_MAX_Y = 665
+_LOWER_LEFT_SNAP_RADIUS = 145.0  # Allow for camera motion when LMB is pressed.
+_LOWER_LEFT_HIT_RADIUS = 95.0
+_LOWER_LEFT_MISS_RETRIES = 1
 
 _BOBBER_SCALES = (0.80, 0.88, 0.96, 1.0, 1.08, 1.16)
 _BOBBER_MATCH_THRESHOLD = 0.56
@@ -2731,6 +2735,10 @@ class CoastalVision:
         return None
 
 
+def _aim_tracking_radius(dt: float) -> float:
+    return max(75.0, min(145.0, 55.0 + 180.0 * max(0.0, dt)))
+
+
 def aim_and_cast_reticle(
     runtime,
     adapter,
@@ -2747,6 +2755,7 @@ def aim_and_cast_reticle(
     cancel_direction: str | None = None,
     tracker: CoastalAdaptiveTracker | None = None,
     abort_check=None,
+    coastal_patrol: bool = False,
 ) -> AimResult:
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
 
@@ -2787,6 +2796,12 @@ def aim_and_cast_reticle(
     target_source: str | None = initial_target.source if initial_target is not None else None
     target_box: tuple[int, int, int, int] | None = initial_target.box if initial_target is not None else None
     target_conf: float | None = _ai_conf_of(initial_target)
+    guard_lower_left = (
+        coastal_patrol and strict and initial_target is not None
+        and initial_target.cx < PLAYER_SCREEN_CENTER[0]
+        and initial_target.cy > PLAYER_SCREEN_CENTER[1]
+    )
+    lost_frames = 0
     cancel_reason: str | None = None
     rejected_sources: list[str] = []
     fish_vx = 0.0
@@ -2883,7 +2898,9 @@ def aim_and_cast_reticle(
                     if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame) is not None:
                         return AimResult("stamina", frame, None)
                 max_missing = 6 if strict else 3
-                if missing_ret_streak >= max_missing:
+                if guard_lower_left:
+                    lost_frames += 1
+                if missing_ret_streak >= max_missing or (guard_lower_left and lost_frames > _LOWER_LEFT_MISS_RETRIES):
                     cancel_reason = "no_reticle"
                     if strict:
                         runtime.log("按住抛竿后未识别到抛竿落点指示器，取消本次瞄准。", detail=True)
@@ -2945,6 +2962,8 @@ def aim_and_cast_reticle(
             ):
                 hit_allowed = False
 
+            if guard_lower_left and math.hypot(ret.cx - target_x, ret.cy - target_y) > _LOWER_LEFT_HIT_RADIUS:
+                hit_allowed = False
             if ret.state == "hit" and hit_allowed:
                 # When a live AI fish center has been observed on THIS locked aiming camera AND
                 # mouse gain is calibrated for this PC, if the reticle caught off-center on
@@ -2954,6 +2973,7 @@ def aim_and_cast_reticle(
                 if (
                     center_nudges_done == 0
                     and live_fish_synced
+                    and not lost_frames
                     and gain_calibrated
                     and target_source in ("ai_fish", "ai_gold")
                     and target_x is not None
@@ -3108,20 +3128,29 @@ def aim_and_cast_reticle(
                             if tracker is not None
                             else segment_open_ocean(frame)
                         )
+                    detector_options = {"max_y": _LOWER_LEFT_AIM_MAX_Y} if guard_lower_left else {}
                     if tracker is not None:
-                        all_fishes = detect_fish_shadows(
-                            frame,
-                            ocean_mask=cached_ocean,
-                            tracker=tracker,
-                            exclude_xy=ret_exclude,
-                        )
-                    else:
-                        all_fishes = detect_fish_shadows(
-                            frame,
-                            ocean_mask=cached_ocean,
-                            exclude_xy=ret_exclude,
-                        )
+                        detector_options["tracker"] = tracker
+                    all_fishes = detect_fish_shadows(
+                        frame, ocean_mask=cached_ocean, exclude_xy=ret_exclude, **detector_options
+                    )
                 fishes = select_fish_shadows(all_fishes, quality_policy)
+                if guard_lower_left:
+                    # Associate with the patrol fish, then with its last live position.
+                    # Keep the HUD and reticle masks active even during reacquisition.
+                    dt = max(0.0, now_t - last_fish_at)
+                    radius = _LOWER_LEFT_SNAP_RADIUS if first_live_snap else _aim_tracking_radius(dt)
+                    nearest = min(fishes, key=lambda f: math.hypot(f.cx - target_x, f.cy - target_y), default=None)
+                    if nearest is None or math.hypot(nearest.cx - target_x, nearest.cy - target_y) > radius:
+                        lost_frames += 1
+                        prev_ret, prev_move = ret, None
+                        if lost_frames > _LOWER_LEFT_MISS_RETRIES:
+                            cancel_reason = "target_lost"
+                            break
+                        runtime.sleep(0.065)
+                        continue
+                    lost_frames = 0
+                    fishes = [nearest]
                 if fishes:
                     if first_live_snap:
                         # Holding LMB pans/zooms the aiming camera, so re-anchor onto the closest
@@ -3163,7 +3192,7 @@ def aim_and_cast_reticle(
                                 key=lambda f: math.hypot(f.cx - target_x, f.cy - target_y),
                             )
                             dt_f = now_t - last_fish_at
-                            max_jump = max(75.0, min(145.0, 55.0 + 180.0 * max(0.0, dt_f)))
+                            max_jump = _aim_tracking_radius(dt_f)
                             if math.hypot(nearest.cx - target_x, nearest.cy - target_y) <= max_jump:
                                 if 0.04 <= dt_f <= 0.60:
                                     inst_vx = (nearest.cx - target_x) / dt_f
@@ -3418,6 +3447,8 @@ def aim_and_cast_reticle(
         if runtime.stopped:
             return AimResult("stopped", last_frame, drop_xy)
 
+        if guard_lower_left and lost_frames and cancel_reason is None:
+            cancel_reason = "target_lost"
         cancelled_on_red = False
         if not hit_cast:
             if strict or abort_triggered:
@@ -3431,6 +3462,7 @@ def aim_and_cast_reticle(
                     nonlocal target_source
                     if (
                         abort_triggered
+                        or (guard_lower_left and cancel_reason in ("no_reticle", "target_lost"))
                         or r_cand is None
                         or r_cand.state != "hit"
                         or quality_policy == "gold_only"
@@ -3451,7 +3483,7 @@ def aim_and_cast_reticle(
                         target_source = None
                     return True
 
-                if abort_triggered and last_ret is not None and last_ret.state == "red":
+                if (abort_triggered or cancel_reason == "target_lost") and last_ret is not None and last_ret.state == "red":
                     cancelled_on_red = True
                 # Drag reticle onto dry land (`red`) before release so unreachable casts cancel cleanly.
                 # Pull both shoreward and back toward the player's feet so curved beaches & wading

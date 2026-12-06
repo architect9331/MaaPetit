@@ -218,6 +218,61 @@ class TestBullseyeBeaconFilter(unittest.TestCase):
 
 
 class TestAimMicroProbeAndCancelPull(unittest.TestCase):
+    @staticmethod
+    def _patrol_aim(target, rings, detections, *, patrol=True):
+        moves = []
+        with (
+            patch("navigation.controller.relative_camera", side_effect=lambda _, x, y: moves.append((x, y))),
+            patch.object(fv_mod, "set_left_hold"),
+            patch.object(cv_mod, "segment_open_ocean", return_value=None),
+            patch.object(cv_mod, "detect_fish_shadows", side_effect=detections) as detect,
+        ):
+            result = cv_mod.aim_and_cast_reticle(
+                _make_stub_runtime(), SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: next(rings)),
+                SimpleNamespace(tool_tab_ready=False), mode="strict", initial_target=target,
+                coastal_patrol=patrol,
+            )
+        return result, moves, detect.call_count
+
+    def test_patrol_near_far_all_quadrants(self):
+        for sx, sy in [(-1, -1), (1, -1), (-1, 1), (1, 1)]:
+            for dx, dy in [(85, 60), (300, 145)]:
+                with self.subTest(sx=sx, sy=sy, dx=dx):
+                    x, y = 640 + sx * dx, 420 + sy * dy
+                    lower_left = sx < 0 < sy
+                    live_y = y + (35 if lower_left else 0)
+                    def fish(cx, cy):
+                        return FishShadow(cx, cy, 200, 40, (cx-10, cy-5, 20, 10), dx)
+                    target = fish(x, y)
+                    live = fish(x, live_y)
+                    other = fish(745, 410)
+                    def detect(frame, *, max_y=575, **kwargs):
+                        return [f for f in ([other, live] if lower_left else [live]) if f.cy <= max_y]
+                    def run(patrol):
+                        rings = iter([CastReticle("miss", 640, 420, .9, .4, 8, 50),
+                                      CastReticle("hit", x, live_y, .95, .96, 0, 120)])
+                        return self._patrol_aim(target, rings, detect, patrol=patrol)
+                    result, moves, calls = run(True)
+                    self.assertEqual((result.status, calls), ("hit_cast", 1))
+                    self.assertEqual(result.target_box, live.box)
+                    self.assertGreater(sx * moves[0][0], 0)
+                    self.assertGreater(sy * moves[0][1], 0)
+                    if not lower_left:
+                        self.assertEqual(moves, run(False)[1])
+
+    def test_lower_left_lost_lock_holds_once_then_cancels(self):
+        target = FishShadow(500, 530, 200, 40, (490, 525, 20, 10), 150)
+        other = FishShadow(925, 330, 200, 40, (915, 325, 20, 10), 300)
+        miss = CastReticle("miss", 640, 420, .9, .4, 8, 50)
+        red = CastReticle("red", 640, 420, .9, .4, 8, 50)
+        result, moves, calls = self._patrol_aim(target, iter([miss, miss, red]), [[target], [], [other]])
+        self.assertEqual((result.status, result.cancel_reason, calls), ("cancelled", "target_lost", 3))
+        self.assertEqual(len(moves), 1)
+        hit = CastReticle("hit", 500, 530, .95, .96, 0, 120)
+        result, moves, calls = self._patrol_aim(target, iter([miss, miss, hit]), [[], [target]])
+        self.assertEqual((result.status, len(moves), calls), ("hit_cast", 1, 2))
+
     def test_split_reticle_move_caps_vertical_chunk(self) -> None:
         self.assertEqual(_split_reticle_move(0, 0), [])
         self.assertEqual(_split_reticle_move(180, 240), [(180, 240)])
