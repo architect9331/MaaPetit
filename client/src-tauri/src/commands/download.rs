@@ -6,6 +6,7 @@ use log::{error, info, warn};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::Emitter;
 
@@ -16,6 +17,38 @@ use reqwest::header::{ACCEPT, AUTHORIZATION};
 use super::types::{DownloadProgressEvent, DownloadResult};
 use super::update::move_to_old_folder;
 use super::utils::build_user_agent;
+
+/// GitHub API 请求失败的结构化原因，直接序列化给前端。
+/// 前端只依赖 `code`，其余字段用于展示和日志。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum GitHubFetchError {
+    RateLimited { reset_at: Option<i64> },
+    Unauthorized { message: String },
+    Forbidden { status: u16, message: String },
+    NotFound { message: String },
+    Http { status: u16, message: String },
+    Network { message: String },
+    InvalidResponse { message: String },
+    AllSourcesFailed { message: String },
+}
+
+fn truncate_error_body(text: &str) -> String {
+    let trimmed = text.trim();
+    let truncated: String = trimmed.chars().take(300).collect();
+    if trimmed.chars().count() > 300 {
+        format!("{truncated}…")
+    } else {
+        truncated
+    }
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+}
 
 /// 进度上报任务的守卫，在函数任意返回路径上都能确保发送停止信号
 struct ProgressEmitterGuard(Option<tokio::sync::oneshot::Sender<()>>);
@@ -69,7 +102,7 @@ pub async fn get_github_releases(
     proxy_url: Option<String>,
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
-) -> Result<Vec<GitHubRelease>, String> {
+) -> Result<Vec<GitHubRelease>, GitHubFetchError> {
     let url = format!(
         "https://api.github.com/repos/{}/{}/releases?per_page=100",
         owner, repo
@@ -94,6 +127,7 @@ pub async fn get_github_releases(
         all
     };
     let mut errors = Vec::new();
+    let mut direct_error: Option<GitHubFetchError> = None;
     for source in &sources {
         let is_github_direct = source == &url;
         // Credentials and the user's network proxy belong only to GitHub itself.
@@ -123,12 +157,21 @@ pub async fn get_github_releases(
             }
             Ok(_) => errors.push(format!("{source}: 未找到发布包")),
             Err(error) => {
-                warn!("[检查更新] 线路失败: {}: {}", source, error);
-                errors.push(format!("{source}: {error}"));
+                warn!("[检查更新] 线路失败: {}: {:?}", source, error);
+                if is_github_direct {
+                    direct_error = Some(error.clone());
+                }
+                errors.push(format!("{source}: {error:?}"));
             }
         }
     }
-    Err(format!("所有更新线路均不可用: {}", errors.join("; ")))
+    // GitHub 是免费线路的主线路，优先把它的结构化错误（尤其限流）返回给前端。
+    if let Some(error) = direct_error {
+        return Err(error);
+    }
+    Err(GitHubFetchError::AllSourcesFailed {
+        message: errors.join("; "),
+    })
 }
 
 fn build_http_client(
@@ -164,13 +207,14 @@ async fn fetch_releases(
     url: &str,
     github_pat: Option<&str>,
     proxy_url: Option<&str>,
-) -> Result<Vec<GitHubRelease>, String> {
+) -> Result<Vec<GitHubRelease>, GitHubFetchError> {
     let client = build_http_client(
         proxy_url,
         std::time::Duration::from_secs(3),
         std::time::Duration::from_secs(10),
         None,
-    )?;
+    )
+    .map_err(|message| GitHubFetchError::Network { message })?;
     let mut request = client
         .get(url)
         .header(ACCEPT, "application/vnd.github+json");
@@ -180,17 +224,76 @@ async fn fetch_releases(
     let response = request
         .send()
         .await
-        .map_err(|e| e.to_string())?
-        .error_for_status()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| GitHubFetchError::Network {
+            message: e.to_string(),
+        })?;
+
+    let status = response.status();
+    let headers = response.headers();
+    let remaining = headers
+        .get("x-ratelimit-remaining")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u32>().ok());
+    let reset_at = headers
+        .get("x-ratelimit-reset")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<i64>().ok());
+    let retry_after = headers
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<i64>().ok());
+
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(GitHubFetchError::Unauthorized {
+            message: "GitHub Token 无效或已过期".to_string(),
+        });
+    }
+
+    if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+    {
+        // 主限额耗尽时 GitHub 返回 403 + x-ratelimit-remaining: 0；
+        // 二级限额可能返回 429 或 retry-after。
+        if remaining == Some(0) {
+            return Err(GitHubFetchError::RateLimited { reset_at });
+        }
+        if let Some(seconds) = retry_after {
+            return Err(GitHubFetchError::RateLimited {
+                reset_at: Some(unix_now() + seconds.max(0)),
+            });
+        }
+        let body = response.text().await.unwrap_or_default();
+        return Err(GitHubFetchError::Forbidden {
+            status: status.as_u16(),
+            message: truncate_error_body(&body),
+        });
+    }
+
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Err(GitHubFetchError::NotFound {
+            message: format!("GitHub API 返回 404: {url}"),
+        });
+    }
+
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(GitHubFetchError::Http {
+            status: status.as_u16(),
+            message: truncate_error_body(&body),
+        });
+    }
+
     // A mirror index contains only release metadata, never full file manifests.
     if response.content_length().unwrap_or(0) > 8 * 1024 * 1024 {
-        return Err("版本索引过大".into());
+        return Err(GitHubFetchError::InvalidResponse {
+            message: "版本索引过大".to_string(),
+        });
     }
     response
         .json()
         .await
-        .map_err(|e| format!("版本索引无效: {e}"))
+        .map_err(|e| GitHubFetchError::InvalidResponse {
+            message: format!("版本索引无效: {e}"),
+        })
 }
 
 /// 根据版本号获取 GitHub Release，供 Mirror酱查询版本后的下载流程复用。
@@ -203,7 +306,7 @@ pub async fn get_github_release_by_version(
     proxy_url: Option<String>,
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
-) -> Result<Option<GitHubRelease>, String> {
+) -> Result<Option<GitHubRelease>, GitHubFetchError> {
     let releases = get_github_releases(
         owner,
         repo,
