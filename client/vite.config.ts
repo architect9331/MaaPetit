@@ -74,10 +74,9 @@ export default defineConfig(async () => ({
             if (normalizedId.includes("/i18next/") || normalizedId.includes("/react-i18next/")) {
               return "vendor-react";
             }
-            // UI 组件
+            // UI 组件（react-colorful 仅设置页 CustomAccentModal 使用，不纳入首屏 vendor-ui）
             if (
               normalizedId.includes("/lucide-react/") ||
-              normalizedId.includes("/react-colorful/") ||
               normalizedId.includes("/@radix-ui/")
             ) {
               return "vendor-ui";

@@ -20,11 +20,12 @@ from contextlib import contextmanager
 from datetime import datetime
 import os
 from pathlib import Path
+import threading
 import time
 from uuid import uuid4
 
 from daily.clock import server_day_key
-from file_io import read_json, write_json
+from file_io import read_json, read_json_strict, write_json
 from fish_rarity import RARE_TIERS, resolve_fish_rarity
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,32 +47,36 @@ def stats_path(root: Path | None = None, account_key: str = "default") -> Path:
     return base / "default.json"
 
 
+_STATS_THREAD_LOCK = threading.Lock()
+
+
 @contextmanager
 def _stats_lock(root: Path | None = None):
     lock_path = stats_dir(root) / "store.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+b") as handle:
-        handle.seek(0, 2)
-        if handle.tell() == 0:
-            handle.write(b"0")
-            handle.flush()
-        handle.seek(0)
-        if os.name == "nt":
-            import msvcrt
-
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
+    with _STATS_THREAD_LOCK:
+        with lock_path.open("a+b") as handle:
+            handle.seek(0, 2)
+            if handle.tell() == 0:
+                handle.write(b"0")
+                handle.flush()
             handle.seek(0)
             if os.name == "nt":
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
             else:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                if os.name == "nt":
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _blank_ledger(account_key: str = "default") -> dict:
@@ -517,7 +522,7 @@ def upsert_fishing_session(
         entry["meta"] = clean_meta
 
     with _stats_lock(root):
-        doc = read_json(path, default=None)
+        doc = read_json_strict(path, default=None)
         if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
             doc = _blank_ledger(account_key)
         days = doc.get("days")

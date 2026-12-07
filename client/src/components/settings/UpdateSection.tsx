@@ -18,6 +18,7 @@ import {
 import clsx from 'clsx';
 
 import { useAppStore } from '@/stores/appStore';
+import { useShallow } from 'zustand/react/shallow';
 import {
   checkAndPrepareDownload,
   openMirrorChyanWebsite,
@@ -29,7 +30,7 @@ import {
   isDebugVersion,
 } from '@/services/updateService';
 import { createProxySettings, proxySettingsForUpdateDownload } from '@/services/proxyService';
-import { resolveI18nText } from '@/services/contentResolver';
+import { resolveI18nText } from '@/services/iconLoader';
 import { getInterfaceLangKey } from '@/i18n';
 import { loggers } from '@/utils/logger';
 import { ReleaseNotes, DownloadProgressBar } from '../UpdateInfoCard';
@@ -65,7 +66,37 @@ export function UpdateSection() {
     installStatus,
     setInstallStatus,
     setShowInstallConfirmModal,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((state) => ({
+      projectInterface: state.projectInterface,
+      interfaceTranslations: state.interfaceTranslations,
+      dataPath: state.dataPath,
+      language: state.language,
+      mirrorChyanSettings: state.mirrorChyanSettings,
+      setMirrorChyanCdk: state.setMirrorChyanCdk,
+      setMirrorChyanChannel: state.setMirrorChyanChannel,
+      setMirrorChyanCustomMirrors: state.setMirrorChyanCustomMirrors,
+      setMirrorChyanCustomMirrorsOnly: state.setMirrorChyanCustomMirrorsOnly,
+      proxySettings: state.proxySettings,
+      setProxySettings: state.setProxySettings,
+      updateInfo: state.updateInfo,
+      updateCheckLoading: state.updateCheckLoading,
+      setUpdateInfo: state.setUpdateInfo,
+      setUpdateCheckLoading: state.setUpdateCheckLoading,
+      setShowUpdateDialog: state.setShowUpdateDialog,
+      downloadStatus: state.downloadStatus,
+      downloadProgress: state.downloadProgress,
+      downloadError: state.downloadError,
+      setDownloadStatus: state.setDownloadStatus,
+      setDownloadProgress: state.setDownloadProgress,
+      setDownloadSavePath: state.setDownloadSavePath,
+      setDownloadError: state.setDownloadError,
+      resetDownloadState: state.resetDownloadState,
+      installStatus: state.installStatus,
+      setInstallStatus: state.setInstallStatus,
+      setShowInstallConfirmModal: state.setShowInstallConfirmModal,
+    })),
+  );
 
   const [showCdk, setShowCdk] = useState(false);
   const cdkInputRef = useRef<HTMLInputElement>(null);
@@ -76,11 +107,6 @@ export function UpdateSection() {
   );
   const [mirrorsError, setMirrorsError] = useState<string | null>(null);
   const [checkFailed, setCheckFailed] = useState(false);
-  const [, setDebugLog] = useState<string[]>([]);
-
-  const addDebugLog = useCallback((msg: string) => {
-    setDebugLog((prev) => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`]);
-  }, []);
 
   const langKey = getInterfaceLangKey(language);
   const translations = interfaceTranslations[langKey];
@@ -278,16 +304,16 @@ export function UpdateSection() {
 
       if (shouldTryMirrorChyan) {
         if (isDownloadingFromGitHub) {
-          addDebugLog('检测到填入 CDK，正在停止 GitHub 下载并切换到 Mirror酱...');
+          loggers.ui.info('检测到填入 CDK，正在停止 GitHub 下载并切换到 Mirror酱...');
           await cancelDownload();
         } else if (isDownloadFailed) {
-          addDebugLog('检测到填入 CDK，下载之前失败，尝试使用 Mirror酱 重新下载...');
+          loggers.ui.info('检测到填入 CDK，下载之前失败，尝试使用 Mirror酱 重新下载...');
         } else if (isPendingGitHubDownload) {
-          addDebugLog('检测到填入 CDK，GitHub 下载等待中，切换到 Mirror酱...');
+          loggers.ui.info('检测到填入 CDK，GitHub 下载等待中，切换到 Mirror酱...');
         } else if (noUpdateInfoYet) {
-          addDebugLog('检测到填入 CDK，尚未获取到更新信息，使用 Mirror酱 检查更新...');
+          loggers.ui.info('检测到填入 CDK，尚未获取到更新信息，使用 Mirror酱 检查更新...');
         } else {
-          addDebugLog('检测到填入 CDK，尝试获取 Mirror酱 下载链接...');
+          loggers.ui.info('检测到填入 CDK，尝试获取 Mirror酱 下载链接...');
         }
 
         resetDownloadState();
@@ -309,17 +335,17 @@ export function UpdateSection() {
           if (result) {
             setUpdateInfo(result);
             if (result.hasUpdate && result.downloadUrl && result.downloadSource === 'mirrorchyan') {
-              addDebugLog(`已切换到 Mirror酱 下载: ${result.versionName}`);
+              loggers.ui.info(`已切换到 Mirror酱 下载: ${result.versionName}`);
               await startDownload(result);
             } else if (result.hasUpdate && result.downloadUrl) {
-              addDebugLog(`CDK 无效或不匹配，继续使用 ${result.downloadSource} 下载`);
+              loggers.ui.info(`CDK 无效或不匹配，继续使用 ${result.downloadSource} 下载`);
               await startDownload(result);
             } else {
-              addDebugLog('无法获取 Mirror酱 下载链接，请检查 CDK');
+              loggers.ui.warn('无法获取 Mirror酱 下载链接，请检查 CDK');
             }
           }
         } catch (err) {
-          addDebugLog(`切换下载源失败: ${err}`);
+          loggers.ui.warn(`切换下载源失败: ${err}`);
         } finally {
           setUpdateCheckLoading(false);
         }
@@ -339,7 +365,6 @@ export function UpdateSection() {
       setUpdateCheckLoading,
       setUpdateInfo,
       startDownload,
-      addDebugLog,
     ],
   );
 
@@ -390,18 +415,18 @@ export function UpdateSection() {
   // 检查更新
   const handleCheckUpdate = async () => {
     if (!(projectInterface?.mirrorchyan_rid || projectInterface?.github) || !projectInterface?.version) {
-      addDebugLog('未配置更新来源或 version，无法检查更新');
+      loggers.ui.debug('未配置更新来源或 version，无法检查更新');
       return;
     }
 
     if (import.meta.env.DEV) {
-      addDebugLog('MXU 开发模式，跳过检查更新');
+      loggers.ui.debug('MXU 开发模式，跳过检查更新');
       return;
     }
 
     setCheckFailed(false);
     setUpdateCheckLoading(true);
-    addDebugLog(`开始检查更新... (频道: ${mirrorChyanSettings.channel})`);
+    loggers.ui.info(`开始检查更新... (频道: ${mirrorChyanSettings.channel})`);
 
     try {
       const result = await checkAndPrepareDownload({
@@ -419,25 +444,25 @@ export function UpdateSection() {
       if (result) {
         setUpdateInfo(result);
         if (result.hasUpdate) {
-          addDebugLog(`发现新版本: ${result.versionName}`);
+          loggers.ui.info(`发现新版本: ${result.versionName}`);
           if (result.downloadUrl) {
-            addDebugLog(
+            loggers.ui.info(
               `下载来源: ${result.downloadSource === 'github' ? 'GitHub' : 'Mirror酱 CDN'}`,
             );
             startDownload(result);
           } else {
-            addDebugLog('无可用下载链接');
+            loggers.ui.warn('无可用下载链接');
           }
           setShowUpdateDialog(true);
         } else {
-          addDebugLog(`当前已是最新版本: ${result.versionName}`);
+          loggers.ui.info(`当前已是最新版本: ${result.versionName}`);
         }
       } else {
-        addDebugLog('检查更新失败');
+        loggers.ui.warn('检查更新失败');
         setCheckFailed(true);
       }
     } catch (err) {
-      addDebugLog(`检查更新出错: ${err}`);
+      loggers.ui.warn(`检查更新出错: ${err}`);
       setCheckFailed(true);
     } finally {
       setUpdateCheckLoading(false);

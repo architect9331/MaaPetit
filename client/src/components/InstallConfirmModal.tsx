@@ -10,6 +10,7 @@ import {
   PartyPopper,
 } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
+import { useShallow } from 'zustand/react/shallow';
 import {
   installUpdate,
   restartApp,
@@ -44,7 +45,28 @@ export function InstallConfirmModal() {
     resetInstallState,
     autoInstallPending,
     setAutoInstallPending,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((state) => ({
+      updateInfo: state.updateInfo,
+      projectInterface: state.projectInterface,
+      basePath: state.basePath,
+      downloadSavePath: state.downloadSavePath,
+      showInstallConfirmModal: state.showInstallConfirmModal,
+      installStatus: state.installStatus,
+      installError: state.installError,
+      downloadStatus: state.downloadStatus,
+      downloadProgress: state.downloadProgress,
+      downloadError: state.downloadError,
+      justUpdatedInfo: state.justUpdatedInfo,
+      setShowInstallConfirmModal: state.setShowInstallConfirmModal,
+      setInstallStatus: state.setInstallStatus,
+      setInstallError: state.setInstallError,
+      setJustUpdatedInfo: state.setJustUpdatedInfo,
+      resetInstallState: state.resetInstallState,
+      autoInstallPending: state.autoInstallPending,
+      setAutoInstallPending: state.setAutoInstallPending,
+    })),
+  );
 
   const currentVersion = projectInterface?.version || '';
   const projectName = projectInterface?.name;

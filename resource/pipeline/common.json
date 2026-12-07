@@ -1,8 +1,4 @@
 {
-  "MaaPetit_Daily_Action": {
-    "recognition": "DirectHit",
-    "action": "DoNothing"
-  },
   "MaaPetit_Daily_Message": {
     "recognition": "DirectHit",
     "action": "Custom",
@@ -59,30 +55,6 @@
       720
     ],
     "action": "DoNothing"
-  },
-  "MaaPetit_RewardLayer": {
-    "recognition": "OCR",
-    "expected": [
-      "点击屏幕继续",
-      "点击空白处继续",
-      "点击任意位置继续",
-      "点击继续",
-      "获得物品",
-      "领取奖励"
-    ],
-    "roi": [
-      180,
-      100,
-      920,
-      580
-    ],
-    "action": "DoNothing"
-  },
-  "MaaPetit_ReturnMain": {
-    "recognition": "DirectHit",
-    "action": "Key",
-    "key": 27,
-    "post_delay": 700
   },
   "MaaPetit_DailyRoutine": {
     "recognition": "DirectHit",
@@ -234,7 +206,8 @@
       "bite_timeout": 18.0,
       "reel_timeout": 45.0,
       "auto_eat": true,
-      "record_harvest": true
+      "record_harvest": true,
+      "avoid_competition": true
     },
     "timeout": 7200000
   },

@@ -226,7 +226,7 @@ mod imp {
     }
 
     fn record_blocked() {
-        let addr = ACTIVE_SHM_PTR.load(Ordering::Relaxed);
+        let addr = ACTIVE_SHM_PTR.load(Ordering::Acquire);
         if addr != 0 {
             let shm = unsafe { &*(addr as *const SharedState) };
             shm.blocked_count.fetch_add(1, Ordering::Relaxed);
@@ -234,7 +234,7 @@ mod imp {
     }
 
     fn record_passed_up() {
-        let addr = ACTIVE_SHM_PTR.load(Ordering::Relaxed);
+        let addr = ACTIVE_SHM_PTR.load(Ordering::Acquire);
         if addr != 0 {
             let shm = unsafe { &*(addr as *const SharedState) };
             shm.passed_up_count.fetch_add(1, Ordering::Relaxed);
@@ -250,7 +250,7 @@ mod imp {
         if (info.flags & LLMHF_INJECTED) != 0 {
             return;
         }
-        let addr = ACTIVE_SHM_PTR.load(Ordering::Relaxed);
+        let addr = ACTIVE_SHM_PTR.load(Ordering::Acquire);
         if addr == 0 {
             return;
         }
@@ -431,6 +431,14 @@ mod imp {
         }
 
         unsafe fn arm(&mut self, shm: &SharedState) {
+            // 先检测物理鼠标按键状态，避免在用户已按下按键时安装/卸载全局钩子造成短暂干扰
+            if any_mouse_button_down() {
+                self.disarm(shm);
+                shm.state
+                    .store(STATE_DEFERRED_BUTTON_DOWN, Ordering::Release);
+                return;
+            }
+
             let hmod = GetModuleHandleW(ptr::null());
             if self.hook.is_null() {
                 HOOK_ARMED.store(false, Ordering::Release);
@@ -443,6 +451,7 @@ mod imp {
                 self.hook = hook;
             }
 
+            // 安装钩子后再次确认，关闭安装瞬间的竞态窗口
             if any_mouse_button_down() {
                 self.disarm(shm);
                 shm.state
@@ -510,7 +519,7 @@ mod imp {
         wake_event: *mut c_void,
         ack_event: *mut c_void,
         stop_or_parent: *mut c_void,
-        ready_event: *mut c_void,
+        ready_tx: Option<std::sync::mpsc::SyncSender<()>>,
     ) {
         // 确保 GetCursorPos 与 MSLLHOOKSTRUCT.pt 使用同一 Per-Monitor 物理坐标系。
         let _ = SetThreadDpiAwarenessContext(-4isize);
@@ -526,8 +535,9 @@ mod imp {
             l_private: 0,
         };
         PeekMessageW(&mut msg, ptr::null_mut(), WM_USER, WM_USER, PM_NOREMOVE);
-        if !ready_event.is_null() {
-            SetEvent(ready_event);
+        if let Some(tx) = ready_tx {
+            // 若调用方等待超时已 drop 接收端，send 立即返回 Err，不会阻塞也不会触碰已关闭句柄
+            let _ = tx.send(());
         }
 
         let mut guards = GuardHandles::new();
@@ -672,8 +682,7 @@ mod imp {
             let wake_ev = CreateEventW(ptr::null_mut(), 0, 0, wake_w.as_ptr());
             let ack_ev = CreateEventW(ptr::null_mut(), 0, 0, ack_w.as_ptr());
             let stop_ev = CreateEventW(ptr::null_mut(), 1, 0, ptr::null());
-            let ready_ev = CreateEventW(ptr::null_mut(), 1, 0, ptr::null());
-            if wake_ev.is_null() || ack_ev.is_null() || stop_ev.is_null() || ready_ev.is_null() {
+            if wake_ev.is_null() || ack_ev.is_null() || stop_ev.is_null() {
                 if !wake_ev.is_null() {
                     CloseHandle(wake_ev);
                 }
@@ -683,20 +692,18 @@ mod imp {
                 if !stop_ev.is_null() {
                     CloseHandle(stop_ev);
                 }
-                if !ready_ev.is_null() {
-                    CloseHandle(ready_ev);
-                }
                 UnmapViewOfFile(view);
                 CloseHandle(h_map);
                 return None;
             }
+
+            let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<()>(0);
 
             let h_map_raw = h_map as usize;
             let view_raw = view as usize;
             let wake_raw = wake_ev as usize;
             let ack_raw = ack_ev as usize;
             let stop_raw = stop_ev as usize;
-            let ready_raw = ready_ev as usize;
 
             let join = std::thread::Builder::new()
                 .name("maapetit-mouse-guard".to_string())
@@ -707,7 +714,7 @@ mod imp {
                         wake_raw as *mut c_void,
                         ack_raw as *mut c_void,
                         stop_raw as *mut c_void,
-                        ready_raw as *mut c_void,
+                        Some(ready_tx),
                     );
                     CloseHandle(wake_raw as *mut c_void);
                     CloseHandle(ack_raw as *mut c_void);
@@ -717,8 +724,8 @@ mod imp {
 
             match join {
                 Ok(handle) => {
-                    WaitForSingleObject(ready_ev, 1000);
-                    CloseHandle(ready_ev);
+                    let _ = ready_rx.recv_timeout(std::time::Duration::from_millis(1000));
+                    drop(ready_rx);
                     *guard = Some(ServerRuntime {
                         channel_prefix: prefix.clone(),
                         stop_event_raw: stop_raw,
@@ -727,7 +734,6 @@ mod imp {
                     Some(prefix)
                 }
                 Err(_) => {
-                    CloseHandle(ready_ev);
                     CloseHandle(stop_ev);
                     CloseHandle(wake_ev);
                     CloseHandle(ack_ev);
@@ -830,7 +836,7 @@ mod imp {
                 ptr::null_mut()
             };
 
-            run_guard_loop(shm, wake_ev, ack_ev, parent_handle, ptr::null_mut());
+            run_guard_loop(shm, wake_ev, ack_ev, parent_handle, None);
 
             if !parent_handle.is_null() {
                 CloseHandle(parent_handle);

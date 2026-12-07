@@ -54,6 +54,8 @@ export function VCRedistModal({ show, onClose }: VCRedistModalProps) {
 
   const currentSessionId = useRef<number | null>(null);
   const hasStarted = useRef(false);
+  const statusRef = useRef<Status>(status);
+  statusRef.current = status;
 
   // 自动执行流程
   const runAutoProcess = useCallback(async () => {
@@ -113,31 +115,39 @@ export function VCRedistModal({ show, onClose }: VCRedistModalProps) {
   useEffect(() => {
     if (!show) return;
 
+    let cancelled = false;
     let unlisten: (() => void) | null = null;
 
     const setupListener = async () => {
-      unlisten = await listen<DownloadProgress>('download-progress', (event) => {
+      const fn = await listen<DownloadProgress>('download-progress', (event) => {
+        if (cancelled) return;
         if (
           currentSessionId.current !== null &&
           event.payload.session_id !== currentSessionId.current
         ) {
           return;
         }
-        if (currentSessionId.current === null && status === 'downloading') {
+        if (currentSessionId.current === null && statusRef.current === 'downloading') {
           currentSessionId.current = event.payload.session_id;
         }
         setDownloadProgress(event.payload);
       });
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     };
 
-    setupListener();
+    void setupListener();
 
     return () => {
+      cancelled = true;
       if (unlisten) {
         unlisten();
       }
     };
-  }, [show, status]);
+  }, [show]);
 
   // 弹窗显示时自动开始流程
   useEffect(() => {

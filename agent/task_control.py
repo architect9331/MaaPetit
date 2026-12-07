@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
+import threading
 import time as wall_time
 import traceback
 from weakref import WeakSet
@@ -26,6 +27,7 @@ class ForegroundChanged(RuntimeError):
 
 _ACTIVE = ContextVar("foreground_task", default=None)
 REFOCUS_INTERVAL = 3
+_SESSIONS_LOCK = threading.Lock()
 _SESSIONS = OrderedDict()
 _RUNNING = {}
 
@@ -284,36 +286,44 @@ def task_session(context, task_id):
     handle = getattr(tasker, "_handle", None)
     handle = getattr(handle, "value", handle)
     tasker_key = handle if type(handle) is int else id(tasker)
-    if tasker_key in _RUNNING:
+    key = (tasker_key, task_id)
+    with _SESSIONS_LOCK:
+        running_session = _RUNNING.get(tasker_key)
+        if running_session is None:
+            session = _SESSIONS.get(key)
+            if session is None:
+                session = ForegroundSession(context)
+                _SESSIONS[key] = session
+                while len(_SESSIONS) > 16:
+                    _SESSIONS.popitem(last=False)
+            else:
+                _SESSIONS.move_to_end(key)
+                session.context = context
+            _RUNNING[tasker_key] = session
+    if running_session is not None:
         # Native nested callbacks can arrive on another Python thread.
         # They must share their waiting parent's input gate and active clock.
-        session = _RUNNING[tasker_key]
-        token = _ACTIVE.set(session)
+        token = _ACTIVE.set(running_session)
         try:
-            yield session
+            yield running_session
         finally:
             _ACTIVE.reset(token)
         return
-    key = (tasker_key, task_id)
-    session = _SESSIONS.get(key)
-    if session is None:
-        session = ForegroundSession(context)
-        _SESSIONS[key] = session
-        while len(_SESSIONS) > 16:
-            _SESSIONS.popitem(last=False)
-    else:
-        _SESSIONS.move_to_end(key)
-        session.context = context
     token = _ACTIVE.set(session)
-    _RUNNING[tasker_key] = session
     try:
         yield session
     finally:
         try:
             for inputs in list(session.inputs):
                 inputs.release()
-            if session._frame_failure or context.tasker.stopping:
-                _SESSIONS.pop(key, None)
+            stopping = False
+            try:
+                stopping = bool(context.tasker.stopping)
+            except Exception:
+                stopping = False
+            if session._frame_failure or stopping:
+                with _SESSIONS_LOCK:
+                    _SESSIONS.pop(key, None)
         finally:
             # Native proxy/context lifetimes end with the callback. Persist
             # only pause accounting across successive pipeline nodes.
@@ -322,7 +332,9 @@ def task_session(context, task_id):
             session.evidence.release_frame()
             session.frame_validated = False
             session.adapter = session._controller = session.context = None
-            _RUNNING.pop(tasker_key, None)
+            with _SESSIONS_LOCK:
+                if _RUNNING.get(tasker_key) is session:
+                    _RUNNING.pop(tasker_key, None)
             _ACTIVE.reset(token)
 
 

@@ -400,7 +400,7 @@ class Runtime:
         try:
             adapter.wait(duration)
         finally:
-            adapter._up(binding)
+            adapter.release_binding(binding)
         return True
 
     def key(self, name: str, post_delay: float = 0.0) -> bool:

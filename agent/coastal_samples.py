@@ -24,6 +24,7 @@ import cv2
 import numpy as np
 
 from diagnostics import diagnostic_image
+from file_io import read_json, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 DAILY_SAMPLE_LIMIT = 10
@@ -32,12 +33,69 @@ JPEG_QUALITY = 82
 UPLOAD_TIMEOUT_SEC = 8.0
 LIGHTING_SHIFT_INTERVAL_SEC = 900.0
 LIGHTING_CHECK_INTERVAL_SEC = 60.0
+_HDR_CACHE_TTL_SEC = 60.0
 _JPEG_META_PREFIX = b"MPGT1:"
 _MAX_META_BYTES = 2048
 _LOW_CONF_PRIORITY_MAX = 0.45
 
 _QUOTA_LOCK = threading.Lock()
 _QUOTA_FILE = ROOT / "config" / "coastal_sample_quota.json"
+
+_HDR_CACHE_LOCK = threading.Lock()
+_HDR_CACHE_VALUE: bool | None = None
+_HDR_CACHE_EXPIRES_AT = 0.0
+
+_ENV_META_LOCK = threading.Lock()
+_GFX_SETTINGS_LOADED = False
+_GFX_SETTINGS_CACHE: dict | None = None
+
+if os.name == "nt":
+    _WT = ctypes.wintypes
+
+    class _Luid(ctypes.Structure):
+        _fields_ = [("LowPart", _WT.DWORD), ("HighPart", _WT.LONG)]
+
+    class _PathSource(ctypes.Structure):
+        _fields_ = [
+            ("adapterId", _Luid),
+            ("id", _WT.UINT),
+            ("modeInfoIdx", _WT.UINT),
+            ("statusFlags", _WT.UINT),
+        ]
+
+    class _Rational(ctypes.Structure):
+        _fields_ = [("Numerator", _WT.UINT), ("Denominator", _WT.UINT)]
+
+    class _PathTarget(ctypes.Structure):
+        _fields_ = [
+            ("adapterId", _Luid),
+            ("id", _WT.UINT),
+            ("modeInfoIdx", _WT.UINT),
+            ("outputTechnology", _WT.UINT),
+            ("rotation", _WT.UINT),
+            ("scaling", _WT.UINT),
+            ("refreshRate", _Rational),
+            ("scanLineOrdering", _WT.UINT),
+            ("targetAvailable", _WT.BOOL),
+            ("statusFlags", _WT.UINT),
+        ]
+
+    class _PathInfo(ctypes.Structure):
+        _fields_ = [("sourceInfo", _PathSource), ("targetInfo", _PathTarget), ("flags", _WT.UINT)]
+
+    class _ModeInfo(ctypes.Structure):
+        _fields_ = [("infoType", _WT.UINT), ("id", _WT.UINT), ("adapterId", _Luid), ("pad", ctypes.c_byte * 48)]
+
+    class _DeviceInfoHeader(ctypes.Structure):
+        _fields_ = [("type", _WT.UINT), ("size", _WT.UINT), ("adapterId", _Luid), ("id", _WT.UINT)]
+
+    class _AdvancedColorInfo(ctypes.Structure):
+        _fields_ = [
+            ("header", _DeviceInfoHeader),
+            ("value", _WT.UINT),
+            ("colorEncoding", _WT.UINT),
+            ("bitsPerColorChannel", _WT.UINT),
+        ]
 
 _VALID_EVENTS = frozenset(
     {
@@ -265,8 +323,11 @@ def _read_game_graphics_settings() -> dict | None:
     return out or None
 
 
-def _is_windows_hdr_enabled() -> bool | None:
-    """Return True if any active Windows display has HDR (Advanced Color) enabled."""
+_ORIG_READ_GFX_FN = _read_game_graphics_settings
+
+
+def _query_windows_hdr_enabled() -> bool | None:
+    """Query active Windows display paths for HDR (Advanced Color) status."""
     if os.name != "nt":
         return None
     try:
@@ -274,51 +335,6 @@ def _is_windows_hdr_enabled() -> bool | None:
         user32 = ctypes.windll.user32
         qdc_only_active = 2
         info_get_advanced_color = 9
-
-        class _Luid(ctypes.Structure):
-            _fields_ = [("LowPart", wt.DWORD), ("HighPart", wt.LONG)]
-
-        class _PathSource(ctypes.Structure):
-            _fields_ = [
-                ("adapterId", _Luid),
-                ("id", wt.UINT),
-                ("modeInfoIdx", wt.UINT),
-                ("statusFlags", wt.UINT),
-            ]
-
-        class _Rational(ctypes.Structure):
-            _fields_ = [("Numerator", wt.UINT), ("Denominator", wt.UINT)]
-
-        class _PathTarget(ctypes.Structure):
-            _fields_ = [
-                ("adapterId", _Luid),
-                ("id", wt.UINT),
-                ("modeInfoIdx", wt.UINT),
-                ("outputTechnology", wt.UINT),
-                ("rotation", wt.UINT),
-                ("scaling", wt.UINT),
-                ("refreshRate", _Rational),
-                ("scanLineOrdering", wt.UINT),
-                ("targetAvailable", wt.BOOL),
-                ("statusFlags", wt.UINT),
-            ]
-
-        class _PathInfo(ctypes.Structure):
-            _fields_ = [("sourceInfo", _PathSource), ("targetInfo", _PathTarget), ("flags", wt.UINT)]
-
-        class _ModeInfo(ctypes.Structure):
-            _fields_ = [("infoType", wt.UINT), ("id", wt.UINT), ("adapterId", _Luid), ("pad", ctypes.c_byte * 48)]
-
-        class _DeviceInfoHeader(ctypes.Structure):
-            _fields_ = [("type", wt.UINT), ("size", wt.UINT), ("adapterId", _Luid), ("id", wt.UINT)]
-
-        class _AdvancedColorInfo(ctypes.Structure):
-            _fields_ = [
-                ("header", _DeviceInfoHeader),
-                ("value", wt.UINT),
-                ("colorEncoding", wt.UINT),
-                ("bitsPerColorChannel", wt.UINT),
-            ]
 
         n_paths = wt.UINT(0)
         n_modes = wt.UINT(0)
@@ -359,10 +375,43 @@ def _read_controller_hdr_info(controller) -> tuple[bool | None, bool | None]:
     )
 
 
+def _is_windows_hdr_enabled(*, use_cache: bool = True) -> bool | None:
+    """Return True if any active Windows display has HDR (Advanced Color) enabled (60s TTL cache)."""
+    global _HDR_CACHE_VALUE, _HDR_CACHE_EXPIRES_AT
+    if os.name != "nt":
+        return None
+    now = time.monotonic()
+    if use_cache:
+        with _HDR_CACHE_LOCK:
+            if now < _HDR_CACHE_EXPIRES_AT:
+                return _HDR_CACHE_VALUE
+    val = _query_windows_hdr_enabled()
+    with _HDR_CACHE_LOCK:
+        _HDR_CACHE_VALUE = val
+        _HDR_CACHE_EXPIRES_AT = time.monotonic() + _HDR_CACHE_TTL_SEC
+    return val
+
+
+def _cached_game_graphics_settings() -> dict | None:
+    """Read static game graphics settings from registry once per process."""
+    global _GFX_SETTINGS_LOADED, _GFX_SETTINGS_CACHE
+    if _read_game_graphics_settings is not _ORIG_READ_GFX_FN:
+        gfx = _read_game_graphics_settings()
+        return dict(gfx) if gfx else None
+    with _ENV_META_LOCK:
+        if _GFX_SETTINGS_LOADED:
+            return dict(_GFX_SETTINGS_CACHE) if _GFX_SETTINGS_CACHE is not None else None
+    gfx = _read_game_graphics_settings()
+    with _ENV_META_LOCK:
+        _GFX_SETTINGS_CACHE = dict(gfx) if gfx else None
+        _GFX_SETTINGS_LOADED = True
+        return dict(_GFX_SETTINGS_CACHE) if _GFX_SETTINGS_CACHE is not None else None
+
+
 def collect_environment_metadata(controller=None) -> dict:
     """Collect compact, strictly PII-free graphics & display context for sample telemetry."""
     out: dict = {}
-    gfx = _read_game_graphics_settings()
+    gfx = _cached_game_graphics_settings()
     if gfx:
         out["gfx"] = gfx
     mon_hdr, tonemap = _read_controller_hdr_info(controller)
@@ -383,7 +432,7 @@ def _load_quota_state(path: Path, *, version: str | None = None) -> dict:
     today = datetime.date.today().isoformat()
     cur_ver = _current_app_version() if version is None else str(version).strip()[:32]
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = read_json(path, default=None)
         if isinstance(raw, dict):
             client_id = str(raw.get("client_id") or "").strip()
             if len(client_id) != 12 or any(c not in "0123456789abcdef" for c in client_id):
@@ -420,8 +469,7 @@ def _reserve_daily_slot(
             return None
         state["count"] += 1
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+            write_json(path, state)
         except Exception:
             return None
         return str(state["client_id"])
@@ -508,6 +556,8 @@ def _upload_masked_frame(
     client_id: str,
     meta: dict | None = None,
     env_cache: dict | None = None,
+    *,
+    _lighting_metrics: tuple[str, float, float] | None = None,
 ) -> None:
     try:
         masked, masked_box = diagnostic_image(frame, full_frame=True)
@@ -518,7 +568,13 @@ def _upload_masked_frame(
             return
         payload = buf.tobytes()
         fh, fw = frame.shape[:2]
-        _, mean_v, warm_diff = _scene_lighting_metrics(frame)
+        cached_lm = _lighting_metrics
+        if cached_lm is None and isinstance(env_cache, dict):
+            cached_lm = env_cache.get("_lighting_metrics")
+        if isinstance(cached_lm, tuple) and len(cached_lm) == 3:
+            _, mean_v, warm_diff = cached_lm
+        else:
+            _, mean_v, warm_diff = _scene_lighting_metrics(frame)
         env_info: dict = {
             "frame_wh": [int(fw), int(fh)],
             "hour": int(datetime.datetime.now().hour),
@@ -610,6 +666,7 @@ class CoastalSampleCollector:
         meta: dict | None = None,
         priority: bool | None = None,
         controller=None,
+        _lighting_metrics: tuple[str, float, float] | None = None,
     ) -> bool:
         """Queue a single UID-masked frame if opt-in, per-run caps, and daily quota allow."""
         if not self.enabled or frame is None or frame.size == 0 or event not in _VALID_EVENTS:
@@ -622,7 +679,10 @@ class CoastalSampleCollector:
         if cooldown_s > 0.0 and now - self._last_event_at.get(throttle_key, 0.0) < cooldown_s:
             return False
 
-        bucket, mean_v, warm_diff = _scene_lighting_metrics(frame)
+        if _lighting_metrics is not None:
+            bucket, mean_v, warm_diff = _lighting_metrics
+        else:
+            bucket, mean_v, warm_diff = _scene_lighting_metrics(frame)
         meta_copy: dict = dict(meta) if meta else {}
         meta_copy.setdefault("mode", self.mode)
         is_priority = _is_priority_sample(
@@ -668,6 +728,7 @@ class CoastalSampleCollector:
         thread = threading.Thread(
             target=_upload_masked_frame,
             args=(self.url, snapshot, event, bucket, self.version, client_id, meta_copy, env_copy),
+            kwargs={"_lighting_metrics": (bucket, mean_v, warm_diff)},
             name="maapetit-coastal-sample",
             daemon=True,
         )
@@ -694,7 +755,12 @@ class CoastalSampleCollector:
         )
         if not shifted:
             return False
-        return self.submit(frame, "lighting_shift", meta={"frame_kind": "patrol"})
+        return self.submit(
+            frame,
+            "lighting_shift",
+            meta={"frame_kind": "patrol"},
+            _lighting_metrics=(bucket, mean_v, warm_diff),
+        )
 
 
 def submit_aim_samples(

@@ -17,6 +17,7 @@ Provides four geometry- and optics-based detectors normalized to 1280x720:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import math
 from pathlib import Path
 
@@ -497,6 +498,7 @@ class CoastalAdaptiveTracker:
         return "，".join(parts)
 
 
+@lru_cache(maxsize=8)
 def build_hud_mask(h: int, w: int) -> np.ndarray:
     """Mask static HUD corners in 1280x720 (Esc/top bar, quest tracker, Q/C/Enter, Z/Tab)."""
     hud = np.zeros((h, w), dtype=np.uint8)
@@ -506,6 +508,7 @@ def build_hud_mask(h: int, w: int) -> np.ndarray:
     hud[272:318, :245] = 255
     hud[615:, :215] = 255
     hud[520:, 960:] = 255
+    hud.flags.writeable = False
     return hud
 
 
@@ -584,10 +587,12 @@ def _segment_open_ocean_static(
                 cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)),
             )
             n_sf, lbl_sf, st_sf, _ = cv2.connectedComponentsWithStats(surf_clean)
-            surf_bands = np.zeros_like(surf_clean)
-            for s_lbl in range(1, n_sf):
-                if st_sf[s_lbl, cv2.CC_STAT_AREA] >= 250:
-                    surf_bands[lbl_sf == s_lbl] = 255
+            if n_sf > 1:
+                lut_sf = np.zeros(n_sf, dtype=np.uint8)
+                lut_sf[1:] = (st_sf[1:, cv2.CC_STAT_AREA] >= 250).astype(np.uint8) * 255
+                surf_bands = lut_sf[lbl_sf]
+            else:
+                surf_bands = np.zeros_like(surf_clean)
             if np.any(surf_bands):
                 surf_u8 = cv2.dilate(
                     surf_bands,
@@ -614,10 +619,12 @@ def _segment_open_ocean_static(
         )
 
         num, labels, stats, _ = cv2.connectedComponentsWithStats(core)
-        ocean = np.zeros_like(core)
-        for lbl in range(1, num):
-            if stats[lbl, cv2.CC_STAT_AREA] >= 8000:
-                ocean[labels == lbl] = 255
+        if num > 1:
+            lut_oc = np.zeros(num, dtype=np.uint8)
+            lut_oc[1:] = (stats[1:, cv2.CC_STAT_AREA] >= 8000).astype(np.uint8) * 255
+            ocean = lut_oc[labels]
+        else:
+            ocean = np.zeros_like(core)
 
         if not np.any(ocean):
             return ocean
@@ -630,12 +637,18 @@ def _segment_open_ocean_static(
         # but never swallow dark lacy pockets enclosed by glowing surf bands.
         inv = cv2.bitwise_not(ocean)
         num_h, lbl_h, st_h, _ = cv2.connectedComponentsWithStats(inv)
-        for lbl in range(1, num_h):
-            if st_h[lbl, cv2.CC_STAT_AREA] <= 28000:
-                x, y, bw, bh, _ = st_h[lbl]
-                if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
-                    if float(np.mean(~not_surf[lbl_h == lbl])) < 0.25:
-                        ocean[lbl_h == lbl] = 255
+        if num_h > 1:
+            fill_lut = np.zeros(num_h, dtype=bool)
+            surf_mask = ~not_surf
+            for lbl in range(1, num_h):
+                if st_h[lbl, cv2.CC_STAT_AREA] <= 28000:
+                    x, y, bw, bh, _ = st_h[lbl]
+                    if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
+                        sub_m = lbl_h[y : y + bh, x : x + bw] == lbl
+                        if float(np.mean(surf_mask[y : y + bh, x : x + bw][sub_m])) < 0.25:
+                            fill_lut[lbl] = True
+            if np.any(fill_lut):
+                ocean[fill_lut[lbl_h]] = 255
 
         # Reject moonlit teal-blue inland grass (H ~ 94, B-G ~ 11..18, S ~ 198..223 reflecting
         # ambient moonlight red, textured grass blades) under cool night ambient lighting (no
@@ -644,17 +657,18 @@ def _segment_open_ocean_static(
         # deep-blue night ocean (H >= 98, B-G >= 24), and shallow underwater night seagrass
         # (water absorbs red light so S >= 235, R/B <= 0.08).
         num_c, lbl_c, st_c, _ = cv2.connectedComponentsWithStats(ocean)
-        suspicious: list[int] = []
+        suspicious: list[tuple[int, int, int, int, int]] = []
         for c_lbl in range(1, num_c):
             if st_c[c_lbl, cv2.CC_STAT_AREA] < 8000:
                 continue
-            cm = lbl_c == c_lbl
+            cx, cy, cbw, cbh, _ = st_c[c_lbl]
+            cm_sub = lbl_c[cy : cy + cbh, cx : cx + cbw] == c_lbl
             if (
-                float(np.median(hh[cm])) < 98.0
-                and float(np.median(bg[cm])) < 20.0
-                and float(np.median(ss[cm])) < 230.0
+                float(np.median(hh[cy : cy + cbh, cx : cx + cbw][cm_sub])) < 98.0
+                and float(np.median(bg[cy : cy + cbh, cx : cx + cbw][cm_sub])) < 20.0
+                and float(np.median(ss[cy : cy + cbh, cx : cx + cbw][cm_sub])) < 230.0
             ):
-                suspicious.append(c_lbl)
+                suspicious.append((c_lbl, int(cx), int(cy), int(cbw), int(cbh)))
         if suspicious:
             hud_m = build_hud_mask(fh, fw)
             non_oc = (ocean == 0) & (hud_m == 0)
@@ -666,11 +680,16 @@ def _segment_open_ocean_static(
                 if (float(np.count_nonzero(day_land)) / float(non_oc_n)) < 0.25:
                     lap_v = np.abs(cv2.Laplacian(vv, cv2.CV_32F, ksize=3))
                     er_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
-                    for c_lbl in suspicious:
-                        cm_u8 = (lbl_c == c_lbl).astype(np.uint8) * 255
+                    drop_lut = np.zeros(num_c, dtype=bool)
+                    for c_lbl, cx, cy, cbw, cbh in suspicious:
+                        px0, py0 = max(0, cx - 6), max(0, cy - 6)
+                        px1, py1 = min(fw, cx + cbw + 6), min(fh, cy + cbh + 6)
+                        cm_u8 = (lbl_c[py0:py1, px0:px1] == c_lbl).astype(np.uint8) * 255
                         er = cv2.erode(cm_u8, er_k) > 0
-                        if int(np.count_nonzero(er)) >= 500 and float(np.median(lap_v[er])) >= 2.5:
-                            ocean[lbl_c == c_lbl] = 0
+                        if int(np.count_nonzero(er)) >= 500 and float(np.median(lap_v[py0:py1, px0:px1][er])) >= 2.5:
+                            drop_lut[c_lbl] = True
+                    if np.any(drop_lut):
+                        ocean[drop_lut[lbl_c]] = 0
         return ocean
 
     # Clear/sunlit/night ocean has high blue purity (R/B <= 0.24, S >= 165). Under snow,
@@ -733,11 +752,13 @@ def _segment_open_ocean_static(
         merged[~not_foam] = 0
         merged_anchor = cv2.bitwise_or(base_ocean, merged)
         num_s, lbl_s, _, _ = cv2.connectedComponentsWithStats(merged_anchor)
-        ext = np.zeros_like(base_ocean)
-        for s_lbl in range(1, num_s):
-            cm = lbl_s == s_lbl
-            if np.any(base_ocean[cm] > 0):
-                ext[cm] = 255
+        if num_s > 1:
+            touching_s = np.unique(lbl_s[base_ocean > 0])
+            lut_s = np.zeros(num_s, dtype=np.uint8)
+            lut_s[touching_s[touching_s > 0]] = 255
+            ext = lut_s[lbl_s]
+        else:
+            ext = np.zeros_like(base_ocean)
         added = (ext > 0) & (base_ocean == 0)
         if int(np.count_nonzero(added)) < 4000:
             return base_ocean
@@ -747,12 +768,18 @@ def _segment_open_ocean_static(
             return base_ocean
         inv_s = cv2.bitwise_not(ext)
         nh_s, lh_s, sh_s, _ = cv2.connectedComponentsWithStats(inv_s)
-        for h_lbl in range(1, nh_s):
-            if sh_s[h_lbl, cv2.CC_STAT_AREA] <= 28000:
-                x, y, bw, bh, _ = sh_s[h_lbl]
-                if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
-                    if float(np.mean(~not_foam[lh_s == h_lbl])) < 0.30:
-                        ext[lh_s == h_lbl] = 255
+        if nh_s > 1:
+            fill_s = np.zeros(nh_s, dtype=bool)
+            foam_bool = ~not_foam
+            for h_lbl in range(1, nh_s):
+                if sh_s[h_lbl, cv2.CC_STAT_AREA] <= 28000:
+                    x, y, bw, bh, _ = sh_s[h_lbl]
+                    if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
+                        sub_h = lh_s[y : y + bh, x : x + bw] == h_lbl
+                        if float(np.mean(foam_bool[y : y + bh, x : x + bw][sub_h])) < 0.30:
+                            fill_s[h_lbl] = True
+            if np.any(fill_s):
+                ext[fill_s[lh_s]] = 255
         return ext
 
     strict_med_v = float(np.median(vv[strict_seed])) if strict_area >= 20000 else 0.0
@@ -827,27 +854,37 @@ def _segment_open_ocean_static(
             dusk_core, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
         )
         num_d, lbl_d, st_d, _ = cv2.connectedComponentsWithStats(dusk_core)
-        dusk_ocean = np.zeros_like(dusk_core)
-        for lbl in range(1, num_d):
-            if st_d[lbl, cv2.CC_STAT_AREA] >= 12000:
-                cm = lbl_d == lbl
-                # True sunset/dusk water stays distinctly cooler than neutral night sand
-                # (median B - G >= 7.5 vs ~6.0 on dark moonlit sand beaches).
-                if float(np.median((b - g)[cm])) >= 7.5:
-                    dusk_ocean[cm] = 255
+        bg_all = b - g
+        if num_d > 1:
+            keep_d = np.zeros(num_d, dtype=np.uint8)
+            for lbl in range(1, num_d):
+                if st_d[lbl, cv2.CC_STAT_AREA] >= 12000:
+                    x, y, bw, bh, _ = st_d[lbl]
+                    sub_m = lbl_d[y : y + bh, x : x + bw] == lbl
+                    # True sunset/dusk water stays distinctly cooler than neutral night sand
+                    # (median B - G >= 7.5 vs ~6.0 on dark moonlit sand beaches).
+                    if float(np.median(bg_all[y : y + bh, x : x + bw][sub_m])) >= 7.5:
+                        keep_d[lbl] = 255
+            dusk_ocean = keep_d[lbl_d]
+        else:
+            dusk_ocean = np.zeros_like(dusk_core)
         if int(np.count_nonzero(dusk_ocean)) >= max(20000, strict_area * 2):
-            dusk_ocean = cv2.morphologyEx(
-                dusk_ocean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))
-            )
+            dusk_ocean = _fast_morph_close(dusk_ocean, 25)
             dusk_ocean[dusk_foam > 0] = 0
             inv_d = cv2.bitwise_not(dusk_ocean)
             nh_d, lh_d, sh_d, _ = cv2.connectedComponentsWithStats(inv_d)
-            for lbl in range(1, nh_d):
-                if sh_d[lbl, cv2.CC_STAT_AREA] <= 20000:
-                    x, y, bw, bh, _ = sh_d[lbl]
-                    if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
-                        if float(np.mean(dusk_foam[lh_d == lbl] > 0)) < 0.25:
-                            dusk_ocean[lh_d == lbl] = 255
+            if nh_d > 1:
+                fill_d = np.zeros(nh_d, dtype=bool)
+                d_foam_b = dusk_foam > 0
+                for lbl in range(1, nh_d):
+                    if sh_d[lbl, cv2.CC_STAT_AREA] <= 20000:
+                        x, y, bw, bh, _ = sh_d[lbl]
+                        if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
+                            sub_h = lh_d[y : y + bh, x : x + bw] == lbl
+                            if float(np.mean(d_foam_b[y : y + bh, x : x + bw][sub_h])) < 0.25:
+                                fill_d[lbl] = True
+                if np.any(fill_d):
+                    dusk_ocean[fill_d[lh_d]] = 255
             return dusk_ocean
 
         # Brighter cool-slate sunset ocean fallback (V up to 128, edge-touching large water body).
@@ -857,10 +894,10 @@ def _segment_open_ocean_static(
             & (ss <= 155)
             & (vv >= 30.0)
             & (vv <= 128.0)
-            & ((b - g) >= 4.0)
+            & (bg_all >= 4.0)
             & ((r - b) <= 18.0)
         ).astype(np.uint8) * 255
-        bright_foam = ((vv >= 132.0) & (ss <= 125) & ((b - g) >= -4.0)).astype(np.uint8) * 255
+        bright_foam = ((vv >= 132.0) & (ss <= 125) & (bg_all >= -4.0)).astype(np.uint8) * 255
         bright_foam = cv2.morphologyEx(
             bright_foam, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
         )
@@ -873,17 +910,19 @@ def _segment_open_ocean_static(
             bright_dusk_core, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
         )
         num_bd, lbl_bd, st_bd, _ = cv2.connectedComponentsWithStats(bright_dusk_core)
-        bright_dusk_ocean = np.zeros_like(bright_dusk_core)
-        for lbl in range(1, num_bd):
-            x, y, bw, bh, area = st_bd[lbl]
-            if area >= 20000 and (x <= 4 or y <= 4 or x + bw >= fw - 4 or y + bh >= fh - 4):
-                cm = lbl_bd == lbl
-                if float(np.median((b - g)[cm])) >= 7.5:
-                    bright_dusk_ocean[cm] = 255
+        if num_bd > 1:
+            keep_bd = np.zeros(num_bd, dtype=np.uint8)
+            for lbl in range(1, num_bd):
+                x, y, bw, bh, area = st_bd[lbl]
+                if area >= 20000 and (x <= 4 or y <= 4 or x + bw >= fw - 4 or y + bh >= fh - 4):
+                    sub_m = lbl_bd[y : y + bh, x : x + bw] == lbl
+                    if float(np.median(bg_all[y : y + bh, x : x + bw][sub_m])) >= 7.5:
+                        keep_bd[lbl] = 255
+            bright_dusk_ocean = keep_bd[lbl_bd]
+        else:
+            bright_dusk_ocean = np.zeros_like(bright_dusk_core)
         if int(np.count_nonzero(bright_dusk_ocean)) >= max(25000, strict_area * 2):
-            bright_dusk_ocean = cv2.morphologyEx(
-                bright_dusk_ocean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))
-            )
+            bright_dusk_ocean = _fast_morph_close(bright_dusk_ocean, 25)
             bright_dusk_ocean[bright_foam > 0] = 0
             return bright_dusk_ocean
 
@@ -898,7 +937,7 @@ def _segment_open_ocean_static(
             & (vv >= 40.0)
             & (vv <= 122.0)
             & ((g - b) <= 10.0)
-            & ((b - g) >= -10.0)
+            & (bg_all >= -10.0)
             & ((r - b) >= -5.0)
             & ((r - b) <= 38.0)
             & ((r - g) >= 8.0)
@@ -917,26 +956,34 @@ def _segment_open_ocean_static(
             plum_core, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
         )
         num_p, lbl_p, st_p, _ = cv2.connectedComponentsWithStats(plum_core)
-        plum_ocean = np.zeros_like(plum_core)
-        for lbl in range(1, num_p):
-            x, y, bw, bh, area = st_p[lbl]
-            if area >= 25000 and (x <= 4 or y <= 4 or x + bw >= fw - 4 or y + bh >= fh - 4):
-                sub_mask = lbl_p == lbl
-                if float(np.std(vv[sub_mask])) <= 22.0:
-                    plum_ocean[sub_mask] = 255
+        if num_p > 1:
+            keep_p = np.zeros(num_p, dtype=np.uint8)
+            for lbl in range(1, num_p):
+                x, y, bw, bh, area = st_p[lbl]
+                if area >= 25000 and (x <= 4 or y <= 4 or x + bw >= fw - 4 or y + bh >= fh - 4):
+                    sub_m = lbl_p[y : y + bh, x : x + bw] == lbl
+                    if float(np.std(vv[y : y + bh, x : x + bw][sub_m])) <= 22.0:
+                        keep_p[lbl] = 255
+            plum_ocean = keep_p[lbl_p]
+        else:
+            plum_ocean = np.zeros_like(plum_core)
         if int(np.count_nonzero(plum_ocean)) >= max(30000, strict_area * 2):
-            plum_ocean = cv2.morphologyEx(
-                plum_ocean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))
-            )
+            plum_ocean = _fast_morph_close(plum_ocean, 25)
             plum_ocean[plum_foam > 0] = 0
             inv_p = cv2.bitwise_not(plum_ocean)
             nh_p, lh_p, sh_p, _ = cv2.connectedComponentsWithStats(inv_p)
-            for lbl in range(1, nh_p):
-                if sh_p[lbl, cv2.CC_STAT_AREA] <= 20000:
-                    x, y, bw, bh, _ = sh_p[lbl]
-                    if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
-                        if float(np.mean(plum_foam[lh_p == lbl] > 0)) < 0.25:
-                            plum_ocean[lh_p == lbl] = 255
+            if nh_p > 1:
+                fill_p = np.zeros(nh_p, dtype=bool)
+                p_foam_b = plum_foam > 0
+                for lbl in range(1, nh_p):
+                    if sh_p[lbl, cv2.CC_STAT_AREA] <= 20000:
+                        x, y, bw, bh, _ = sh_p[lbl]
+                        if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
+                            sub_h = lh_p[y : y + bh, x : x + bw] == lbl
+                            if float(np.mean(p_foam_b[y : y + bh, x : x + bw][sub_h])) < 0.25:
+                                fill_p[lbl] = True
+                if np.any(fill_p):
+                    plum_ocean[fill_p[lh_p]] = 255
             return plum_ocean
 
         # Sunlit morning / shallow tropical-teal coastal ocean fallback: under dawn or
@@ -961,16 +1008,19 @@ def _segment_open_ocean_static(
         )
         num_t, lbl_t, st_t, _ = cv2.connectedComponentsWithStats(teal_seed)
         if num_t > 1:
-            teal_ocean = np.zeros_like(teal_seed)
+            keep_t = np.zeros(num_t, dtype=np.uint8)
             vv_hf: np.ndarray | None = None
             wet_sand_all: np.ndarray | None = None
             white_foam_all: np.ndarray | None = None
             hud_t: np.ndarray | None = None
+            dil_k31 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))
             for lbl in range(1, num_t):
-                if st_t[lbl, cv2.CC_STAT_AREA] < 18000:
+                x, y, bw, bh, area = st_t[lbl]
+                if area < 18000:
                     continue
-                cm = lbl_t == lbl
-                cm_v = vv[cm]
+                x_i, y_i, bw_i, bh_i = int(x), int(y), int(bw), int(bh)
+                cm_sub = lbl_t[y_i : y_i + bh_i, x_i : x_i + bw_i] == lbl
+                cm_v = vv[y_i : y_i + bh_i, x_i : x_i + bw_i][cm_sub]
                 med_v = float(np.median(cm_v))
                 p90_v = float(np.percentile(cm_v, 90))
                 if med_v < 100.0 or p90_v < 110.0:
@@ -978,46 +1028,56 @@ def _segment_open_ocean_static(
                 if vv_hf is None:
                     vv_f_t = vv.astype(np.float32)
                     vv_hf = np.abs(vv_f_t - cv2.GaussianBlur(vv_f_t, (0, 0), 2.0))
-                med_hf = float(np.median(vv_hf[cm]))
+                med_hf = float(np.median(vv_hf[y_i : y_i + bh_i, x_i : x_i + bw_i][cm_sub]))
                 if wet_sand_all is None:
                     wet_sand_all = (hh >= 6.0) & (hh <= 35.0) & (vv >= 55.0) & ((r - b) >= 15.0)
                     white_foam_all = (ss <= 55.0) & (vv >= 160.0)
                     hud_t = build_hud_mask(fh, fw)
-                cm_u8 = cm.astype(np.uint8) * 255
-                border_raw = (
-                    cv2.dilate(cm_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))) > 0
-                ) & (~cm)
+                px0, py0 = max(0, x_i - 16), max(0, y_i - 16)
+                px1, py1 = min(fw, x_i + bw_i + 16), min(fh, y_i + bh_i + 16)
+                cm_pad = lbl_t[py0:py1, px0:px1] == lbl
+                cm_u8 = cm_pad.astype(np.uint8) * 255
+                border_raw = (cv2.dilate(cm_u8, dil_k31) > 0) & (~cm_pad)
                 if not np.any(border_raw):
                     continue
+                ws_pad = wet_sand_all[py0:py1, px0:px1]
+                wf_pad = white_foam_all[py0:py1, px0:px1]
                 if med_v < 120.0 or p90_v < 134.0:
                     # Lower-luminance warm-morning teal beach requires genuine non-HUD beach sand
                     # and breaking surf foam directly along its border so shaded inland meadows
                     # near corner HUD buttons can never pass.
-                    border_clean = border_raw & (hud_t == 0)
+                    border_clean = border_raw & (hud_t[py0:py1, px0:px1] == 0)
                     if int(np.count_nonzero(border_clean)) < 400:
                         continue
-                    sand_r = float(np.mean(wet_sand_all[border_clean]))
-                    foam_r = float(np.mean(white_foam_all[border_clean]))
+                    sand_r = float(np.mean(ws_pad[border_clean]))
+                    foam_r = float(np.mean(wf_pad[border_clean]))
                     if sand_r < 0.09 or foam_r < 0.08 or med_hf > 0.70:
                         continue
                 else:
-                    sand_r = float(np.mean(wet_sand_all[border_raw]))
-                    foam_r = float(np.mean(white_foam_all[border_raw]))
+                    sand_r = float(np.mean(ws_pad[border_raw]))
+                    foam_r = float(np.mean(wf_pad[border_raw]))
                     if sand_r < 0.06 or foam_r < 0.04:
                         continue
                     hf_cap = 1.05 if (sand_r >= 0.12 and foam_r >= 0.08) else 0.78
                     if med_hf > hf_cap:
                         continue
-                teal_ocean[cm] = 255
+                keep_t[lbl] = 255
+            teal_ocean = keep_t[lbl_t]
             if int(np.count_nonzero(teal_ocean)) >= 18000:
                 teal_ocean = _fast_morph_close(teal_ocean, 31)
                 inv_t = cv2.bitwise_not(teal_ocean)
                 nh_t, lh_t, sh_t, _ = cv2.connectedComponentsWithStats(inv_t)
-                for lbl in range(1, nh_t):
-                    if sh_t[lbl, cv2.CC_STAT_AREA] <= 28000:
-                        x, y, bw, bh, _ = sh_t[lbl]
-                        if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
-                            teal_ocean[lh_t == lbl] = 255
+                if nh_t > 1:
+                    xs_t = sh_t[1:, cv2.CC_STAT_LEFT]
+                    ys_t = sh_t[1:, cv2.CC_STAT_TOP]
+                    bws_t = sh_t[1:, cv2.CC_STAT_WIDTH]
+                    bhs_t = sh_t[1:, cv2.CC_STAT_HEIGHT]
+                    areas_t = sh_t[1:, cv2.CC_STAT_AREA]
+                    fill_t = (areas_t <= 28000) & (xs_t > 0) & (ys_t > 0) & (xs_t + bws_t < fw) & (ys_t + bhs_t < fh)
+                    if np.any(fill_t):
+                        lut_ht = np.zeros(nh_t, dtype=bool)
+                        lut_ht[1:] = fill_t
+                        teal_ocean[lut_ht[lh_t]] = 255
                 return teal_ocean
     return _extend_sunlit_teal_shelf(ocean)
 
@@ -1095,35 +1155,46 @@ def _extract_ema_tracked_ocean(
         ema_core, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
     )
     num_e, lbl_e, st_e, _ = cv2.connectedComponentsWithStats(ema_core)
-    ema_ocean = np.zeros_like(ema_core)
-    lap_vf: np.ndarray | None = None
-    for lbl in range(1, num_e):
-        x, y, bw, bh, area = st_e[lbl]
-        if area >= 22000 and (x <= 4 or y <= 4 or x + bw >= fw - 4 or y + bh >= fh - 4):
-            sub_mask = lbl_e == lbl
-            if float(np.std(vf[sub_mask])) <= 24.0 and float(np.std(bg[sub_mask])) <= 18.0:
-                # Reject high-frequency tufted night grass blades under tree/cliff shadows
-                # (median |Laplacian(V)| ~ 4.0 vs smooth calm twilight/night water <= 2.0).
-                if lap_vf is None:
-                    lap_vf = np.abs(cv2.Laplacian(vf, cv2.CV_32F, ksize=3))
-                if float(np.median(lap_vf[sub_mask])) <= 3.0:
-                    ema_ocean[sub_mask] = 255
+    if num_e > 1:
+        keep_e = np.zeros(num_e, dtype=np.uint8)
+        lap_vf: np.ndarray | None = None
+        for lbl in range(1, num_e):
+            x, y, bw, bh, area = st_e[lbl]
+            if area >= 22000 and (x <= 4 or y <= 4 or x + bw >= fw - 4 or y + bh >= fh - 4):
+                sub_mask = lbl_e[y : y + bh, x : x + bw] == lbl
+                if (
+                    float(np.std(vf[y : y + bh, x : x + bw][sub_mask])) <= 24.0
+                    and float(np.std(bg[y : y + bh, x : x + bw][sub_mask])) <= 18.0
+                ):
+                    # Reject high-frequency tufted night grass blades under tree/cliff shadows
+                    # (median |Laplacian(V)| ~ 4.0 vs smooth calm twilight/night water <= 2.0).
+                    if lap_vf is None:
+                        lap_vf = np.abs(cv2.Laplacian(vf, cv2.CV_32F, ksize=3))
+                    if float(np.median(lap_vf[y : y + bh, x : x + bw][sub_mask])) <= 3.0:
+                        keep_e[lbl] = 255
+        ema_ocean = keep_e[lbl_e]
+    else:
+        ema_ocean = np.zeros_like(ema_core)
 
     if int(np.count_nonzero(ema_ocean)) < min_area:
         return None
 
-    ema_ocean = cv2.morphologyEx(
-        ema_ocean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))
-    )
+    ema_ocean = _fast_morph_close(ema_ocean, 25)
     ema_ocean[~not_foam] = 0
     inv_e = cv2.bitwise_not(ema_ocean)
     nh_e, lh_e, sh_e, _ = cv2.connectedComponentsWithStats(inv_e)
-    for lbl in range(1, nh_e):
-        if sh_e[lbl, cv2.CC_STAT_AREA] <= 22000:
-            x, y, bw, bh, _ = sh_e[lbl]
-            if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
-                if float(np.mean(~not_foam[lh_e == lbl])) < 0.25:
-                    ema_ocean[lh_e == lbl] = 255
+    if nh_e > 1:
+        fill_e = np.zeros(nh_e, dtype=bool)
+        foam_bool_e = ~not_foam
+        for lbl in range(1, nh_e):
+            if sh_e[lbl, cv2.CC_STAT_AREA] <= 22000:
+                x, y, bw, bh, _ = sh_e[lbl]
+                if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
+                    sub_h = lh_e[y : y + bh, x : x + bw] == lbl
+                    if float(np.mean(foam_bool_e[y : y + bh, x : x + bw][sub_h])) < 0.25:
+                        fill_e[lbl] = True
+        if np.any(fill_e):
+            ema_ocean[fill_e[lh_e]] = 255
 
     mask_s = ema_ocean[::8, ::8] > 0
     if int(np.count_nonzero(mask_s)) < 300:
@@ -1291,18 +1362,23 @@ def extend_ocean_with_surf(
     # Exclude the player avatar silhouette so bright white/cyan outfits never bridge surf inland.
     cv2.circle(cool_surf, (sw // 2, int(sh * 0.58)), max(12, int(sw * 0.038)), 0, -1)
 
-    near_oc = cv2.dilate(oc_s, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (33, 33)), iterations=5)
-    cand = cv2.bitwise_and(cool_surf, near_oc)
+    # Distance transform (~0.8ms) matches 5x 33x33 elliptical dilation (radius=80px, ~7.3ms).
+    dist_to_oc = cv2.distanceTransform(cv2.bitwise_not(oc_s), cv2.DIST_L2, 3)
+    cand = cool_surf
+    cand[dist_to_oc > 80.0] = 0
     if int(np.count_nonzero(cand)) < 400:
         return ocean_mask
 
     cand = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
     union = cv2.bitwise_or(oc_s, cand)
     num, lbl, _, _ = cv2.connectedComponentsWithStats(union)
-    out_s = oc_s.copy()
-    for comp in range(1, num):
-        if np.any(oc_s[lbl == comp] > 0):
-            out_s[lbl == comp] = 255
+    if num > 1:
+        touching = np.unique(lbl[oc_s > 0])
+        lut = np.zeros(num, dtype=bool)
+        lut[touching[touching > 0]] = True
+        out_s = np.where(lut[lbl], np.uint8(255), oc_s)
+    else:
+        out_s = oc_s
     return cv2.resize(out_s, (w, h), interpolation=cv2.INTER_NEAREST)
 
 
@@ -1330,18 +1406,23 @@ def analyze_coastline(
     inland_band = ocean[140:560, 680:] if ocean_side == "left" else ocean[140:560, :600]
     inland_ocean_ratio = float(np.mean(inland_band > 0)) if inland_band.size else 0.0
 
-    # Select connected ocean component(s) belonging to the active coast side.
+    # Select connected ocean component(s) belonging to the active coast side via O(H*W) LUT.
     num, labels, stats, _ = cv2.connectedComponentsWithStats(ocean)
-    side_ocean = np.zeros_like(ocean)
-    for lbl in range(1, num):
-        if stats[lbl, cv2.CC_STAT_AREA] < 8000:
-            continue
-        x0 = stats[lbl, cv2.CC_STAT_LEFT]
-        x1 = x0 + stats[lbl, cv2.CC_STAT_WIDTH]
-        if ocean_side == "left" and x0 < fw // 2:
-            side_ocean[labels == lbl] = 255
-        elif ocean_side == "right" and x1 > fw // 2:
-            side_ocean[labels == lbl] = 255
+    if num > 1:
+        areas = stats[1:, cv2.CC_STAT_AREA]
+        x0s = stats[1:, cv2.CC_STAT_LEFT]
+        x1s = x0s + stats[1:, cv2.CC_STAT_WIDTH]
+        if ocean_side == "left":
+            keep = (areas >= 8000) & (x0s < fw // 2)
+        elif ocean_side == "right":
+            keep = (areas >= 8000) & (x1s > fw // 2)
+        else:
+            keep = np.zeros(num - 1, dtype=bool)
+        lut_side = np.zeros(num, dtype=np.uint8)
+        lut_side[1:] = keep.astype(np.uint8) * 255
+        side_ocean = lut_side[labels]
+    else:
+        side_ocean = np.zeros_like(ocean)
 
     ahead_xs: list[float] = []
     side_xs: list[float] = []
@@ -1512,6 +1593,36 @@ def _has_nearby_bullseye_beacon(
     return False
 
 
+def _has_nearby_bullseye_beacon_bgr(
+    bgr: np.ndarray,
+    cx: float,
+    cy: float,
+    *,
+    search_radius: int = 68,
+    min_max_dist: float = 36.0,
+    dist_scale: float = 2.45,
+) -> bool:
+    """Crop the local `(2*R+1)x(2*R+1)` patch BEFORE BGR->HSV conversion for beacon check."""
+    h, w = bgr.shape[:2]
+    x0 = max(0, int(round(cx)) - search_radius)
+    x1 = min(w, int(round(cx)) + search_radius + 1)
+    y0 = max(0, int(round(cy)) - search_radius)
+    y1 = min(h, int(round(cy)) + search_radius + 1)
+    if x1 - x0 < 16 or y1 - y0 < 16:
+        return False
+    patch_hsv = cv2.cvtColor(bgr[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    return _has_nearby_bullseye_beacon(
+        patch_hsv[:, :, 0],
+        patch_hsv[:, :, 1],
+        patch_hsv[:, :, 2],
+        cx - x0,
+        cy - y0,
+        search_radius=search_radius,
+        min_max_dist=min_max_dist,
+        dist_scale=dist_scale,
+    )
+
+
 def detect_fish_shadows(
     bgr: np.ndarray,
     *,
@@ -1562,23 +1673,15 @@ def detect_fish_shadows(
                 pier_mask=pier_mask,
                 player_xy=player_xy,
             )
-            # Lazily convert HSV only when compact AI gold candidates exist, filtering out the
-            # yellow off-screen arrow `▸` attached to a floating 「寻找友邻」 cyan bullseye beacon (`◎`)
-            # without suppressing larger real gold fish swimming nearby.
-            hsv_ai = (
-                cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-                if any(d.is_gold and max(d.box[2], d.box[3]) <= 45 for d in ai_hits)
-                else None
-            )
+            # Crop only the local 137x137 patch before BGR->HSV conversion when compact AI gold
+            # candidates exist, filtering out the yellow off-screen arrow `▸` attached to a
+            # floating 「寻找友邻」 cyan bullseye beacon (`◎`) without suppressing larger real gold fish.
             filtered_ai: list[FishShadow] = []
             for d in ai_hits:
                 if (
                     d.is_gold
-                    and hsv_ai is not None
                     and max(d.box[2], d.box[3]) <= 45
-                    and _has_nearby_bullseye_beacon(
-                        hsv_ai[:, :, 0], hsv_ai[:, :, 1], hsv_ai[:, :, 2], d.cx, d.cy
-                    )
+                    and _has_nearby_bullseye_beacon_bgr(bgr, d.cx, d.cy)
                 ):
                     continue
                 filtered_ai.append(
@@ -1604,6 +1707,7 @@ def detect_fish_shadows(
     if exclude_xy is not None:
         # Mask the active cast reticle & its outer glow halo during aiming so the bright
         # aiming ring on dark night water is never self-detected as a moving fish shadow.
+        hud = hud.copy()
         cv2.ellipse(
             hud,
             (int(round(exclude_xy[0])), int(round(exclude_xy[1]))),
@@ -1733,7 +1837,7 @@ def detect_fish_shadows(
     # Use a 16-unit drop threshold and query the candidate's own pixels (`sub_raw`) so gentle
     # reef drop-off brightness gradients near glowing surf don't falsely merge offshore fish.
     unclipped_dark = ocean_px & ((v_drop >= 16.0) | (g_drop >= 16.0))
-    _, dark_labels, _, _ = cv2.connectedComponentsWithStats(unclipped_dark.astype(np.uint8))
+    _, dark_labels, dark_stats, _ = cv2.connectedComponentsWithStats(unclipped_dark.astype(np.uint8))
     shore_edge_mask = dist_from_shore <= 3.0
     shore_touch_cache: dict[int, bool] = {}
 
@@ -1753,7 +1857,16 @@ def detect_fish_shadows(
         cached = shore_touch_cache.get(dom)
         if cached is not None:
             return cached
-        attached = int(np.count_nonzero((dark_labels == dom) & shore_edge_mask)) >= 12
+        dx, dy, dbw, dbh, _ = dark_stats[dom]
+        attached = (
+            int(
+                np.count_nonzero(
+                    (dark_labels[dy : dy + dbh, dx : dx + dbw] == dom)
+                    & shore_edge_mask[dy : dy + dbh, dx : dx + dbw]
+                )
+            )
+            >= 12
+        )
         shore_touch_cache[dom] = attached
         return attached
 
@@ -3439,8 +3552,11 @@ def aim_and_cast_reticle(
                     scale = max(0.5, min(1.8, gain_x / 3.5))
                     dx = int(max(-520, min(520, round(base_dx * scale))))
                     dy = int(max(-260, min(260, round(base_dy * scale / vertical_scale))))
+            elif target_x is None or target_y is None:
+                cancel_reason = "no_target"
+                runtime.log("闭环瞄准期间未检测到可锁定目标鱼影，取消本次抛竿。", detail=True)
+                break
             else:
-                assert target_x is not None and target_y is not None
                 aim_x = target_x + lead_x
                 aim_y = target_y + lead_y
                 ex = aim_x - ret.cx

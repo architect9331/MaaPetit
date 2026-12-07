@@ -349,23 +349,33 @@ pub struct MaaState {
 }
 
 impl MaaState {
-    /// 清理所有实例的 agent 子进程
+    /// 清理所有实例的 agent 子进程（锁外终止与回收，避免阻塞其他实例操作）
     pub fn cleanup_all_agent_children(&self) {
-        if let Ok(mut instances) = self.instances.lock() {
+        let children: Vec<(String, Child)> = {
+            let mut instances = self
+                .instances
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut collected = Vec::new();
             for (id, instance) in instances.iter_mut() {
-                for mut child in instance.agent_children.drain(..) {
-                    log::info!("Killing agent child process for instance: {}", id);
-                    if let Err(e) = child.kill() {
-                        log::warn!(
-                            "Failed to kill agent child process for instance {}: {:?}",
-                            id,
-                            e
-                        );
-                    }
-                    // 回收子进程，避免 *nix 上产生僵尸进程
-                    let _ = child.wait();
+                for child in instance.agent_children.drain(..) {
+                    collected.push((id.clone(), child));
                 }
             }
+            collected
+        };
+
+        for (id, mut child) in children {
+            log::info!("Killing agent child process for instance: {}", id);
+            if let Err(e) = child.kill() {
+                log::warn!(
+                    "Failed to kill agent child process for instance {}: {:?}",
+                    id,
+                    e
+                );
+            }
+            // 回收子进程，避免 *nix 上产生僵尸进程
+            let _ = child.wait();
         }
     }
 }

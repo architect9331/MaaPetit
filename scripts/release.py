@@ -246,7 +246,14 @@ def prepare(output: Path, *, verify: bool = True) -> Path:
     shutil.copy2(ROOT / "interface.json", output / "interface.json")
     if (ROOT / "licenses").is_dir():
         shutil.copytree(ROOT / "licenses", output / "licenses", dirs_exist_ok=True)
-    shutil.copytree(ROOT / "docs/images", output / "docs/images", dirs_exist_ok=True)
+    # Bundled README*.md and docs/manual*.md link to the UI screenshots in docs/images/;
+    # exclude only the unreferenced duplicate icon.png (resource/icon.png is already packaged).
+    shutil.copytree(
+        ROOT / "docs/images",
+        output / "docs/images",
+        ignore=shutil.ignore_patterns("icon.png"),
+        dirs_exist_ok=True,
+    )
     for name in ("README.md", "README.en.md", "CHANGELOG.md", "BUILDING.md",
                  "docs/manual.md", "docs/manual.en.md", "docs/architecture.md",
                  "THIRD_PARTY_NOTICES.md", "LICENSE", "LICENSE.md"):
@@ -274,7 +281,7 @@ def verify_runtime(output: Path):
     # Importing main registers actions/recognitions; it does not start the socket server or control the game.
     check = """
 import importlib.metadata, json, pathlib, sys
-import cv2, numpy, scipy, strenum
+import cv2, numpy, strenum
 from maa.library import Library
 from maa.resource import Resource
 from maa.tasker import Tasker

@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import { memo, useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -13,10 +13,15 @@ import {
   GripHorizontal,
 } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
+import { useShallow } from 'zustand/react/shallow';
 import { maaService } from '@/services/maaService';
 import { isDeveloperTask, isTaskAvailable } from '@/utils/developerTasks';
 import { useResolvedContent } from '@/services/contentResolver';
 import { loggers, generateTaskPipelineOverride } from '@/utils';
+import {
+  collectTaskPasswordPlaintexts,
+  redactSecretsInText,
+} from '@/utils/passwordOptionValues';
 import { getInterfaceLangKey } from '@/i18n';
 import {
   addTaskPanelHeightMax,
@@ -49,7 +54,7 @@ const log = loggers.task;
 const taskGridClassName = 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,14rem),1fr))] gap-2';
 
 /** 任务按钮组件：支持 hover 显示 description tooltip */
-function TaskButton({
+const TaskButton = memo(function TaskButton({
   task,
   count,
   isNew,
@@ -73,10 +78,12 @@ function TaskButton({
   onClick: () => void;
 }) {
   const { t } = useTranslation();
-  const { resolveI18nText, interfaceTranslations } = useAppStore();
-
-  // 获取翻译表
-  const translations = interfaceTranslations[langKey];
+  const { resolveI18nText, translations } = useAppStore(
+    useShallow((state) => ({
+      resolveI18nText: state.resolveI18nText,
+      translations: state.interfaceTranslations[langKey],
+    })),
+  );
 
   // 解析 description（支持文件/URL/Markdown）
   const resolvedDescription = useResolvedContent(
@@ -157,7 +164,7 @@ function TaskButton({
       </button>
     </Tooltip>
   );
-}
+});
 
 // 生成带新 id 的默认动作配置
 function createDefaultAction(defaultProgram?: string): ActionConfig {
@@ -178,7 +185,7 @@ export function AddTaskPanel() {
   const {
     projectInterface,
     devMode,
-    getActiveInstance,
+    instance,
     addTaskToInstance,
     addMxuSpecialTask,
     resolveI18nText,
@@ -194,7 +201,26 @@ export function AddTaskPanel() {
     addTaskPanelHeight,
     setAddTaskPanelHeight,
     globalOptionValues,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((state) => ({
+      projectInterface: state.projectInterface,
+      devMode: state.devMode,
+      instance: state.instances.find((i) => i.id === state.activeInstanceId) ?? null,
+      addTaskToInstance: state.addTaskToInstance,
+      addMxuSpecialTask: state.addMxuSpecialTask,
+      resolveI18nText: state.resolveI18nText,
+      language: state.language,
+      basePath: state.basePath,
+      registerTaskIdName: state.registerTaskIdName,
+      newTaskNames: state.newTaskNames,
+      removeNewTaskName: state.removeNewTaskName,
+      addPreAction: state.addPreAction,
+      setShowAddTaskPanel: state.setShowAddTaskPanel,
+      addTaskPanelHeight: state.addTaskPanelHeight,
+      setAddTaskPanelHeight: state.setAddTaskPanelHeight,
+      globalOptionValues: state.globalOptionValues,
+    })),
+  );
 
   // Webhook 保留在注册表中以兼容已有任务，但不再提供新增入口。
   const specialTasks = useMemo(
@@ -204,7 +230,6 @@ export function AddTaskPanel() {
 
   const pretasks = useMemo(() => getPretaskItems(projectInterface), [projectInterface]);
 
-  const instance = getActiveInstance();
   const langKey = getInterfaceLangKey(language);
 
   // 统计每个任务被添加的次数
@@ -324,7 +349,16 @@ export function AddTaskPanel() {
           useAppStore.getState().globalOptionValues,
         );
 
-        log.info(`运行中追加特殊任务 ${specialTask.entry}, pipelineOverride:`, pipelineOverride);
+        const secrets = collectTaskPasswordPlaintexts(
+          specialTask.taskDef,
+          addedTask.optionValues,
+          useAppStore.getState().globalOptionValues,
+          specialTask.optionDefs ?? projectInterface?.option ?? {},
+        );
+        log.info(
+          `运行中追加特殊任务 ${specialTask.entry}, pipelineOverride:`,
+          redactSecretsInText(pipelineOverride, secrets),
+        );
 
         // 调用 PostTask（使用注册表中的 entry）
         const maaTaskId = await maaService.runTask(
@@ -340,6 +374,7 @@ export function AddTaskPanel() {
         registerTaskIdName(
           maaTaskId,
           addedTask.customName || t(specialTask.taskDef.label || specialTask.taskName),
+          instance.id,
         );
       } catch (err) {
         log.error(`追加特殊任务失败:`, err);
@@ -388,7 +423,18 @@ export function AddTaskPanel() {
           useAppStore.getState().globalOptionValues,
         );
 
-        log.info('运行中追加任务:', task.entry, ', pipelineOverride:', pipelineOverride);
+        const secrets = collectTaskPasswordPlaintexts(
+          task,
+          addedTask.optionValues,
+          useAppStore.getState().globalOptionValues,
+          projectInterface?.option ?? {},
+        );
+        log.info(
+          '运行中追加任务:',
+          task.entry,
+          ', pipelineOverride:',
+          redactSecretsInText(pipelineOverride, secrets),
+        );
 
         // 调用 PostTask
         const maaTaskId = await maaService.runTask(
@@ -403,7 +449,7 @@ export function AddTaskPanel() {
         // 注册 task_id 与任务名的映射（用于日志显示）
         const taskDisplayName =
           addedTask.customName || resolveI18nText(task.label, langKey) || addedTask.taskName;
-        registerTaskIdName(maaTaskId, taskDisplayName);
+        registerTaskIdName(maaTaskId, taskDisplayName, instance.id);
       } catch (err) {
         log.error('追加任务失败:', err);
       }

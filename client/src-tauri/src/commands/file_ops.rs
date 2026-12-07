@@ -501,11 +501,24 @@ fn collect_recent_collection_files(data_dir: &Path) -> Result<Vec<ExportEntry>, 
 }
 
 pub fn resolve_local_file_path(filename: &str) -> Result<PathBuf, String> {
+    if filename.is_empty() || filename.contains('\0') {
+        return Err(format!("非法文件路径: {}", filename));
+    }
     let exe_dir = get_exe_directory()?;
     let file_path = normalize_path(&exe_dir.join(filename).to_string_lossy());
     // 防止路径穿越，确保仍在 exe 目录下
     if !file_path.starts_with(&exe_dir) {
         return Err(format!("非法文件路径: {}", filename));
+    }
+    // 若目标已存在，额外 canonicalize 校验以防止符号链接逃逸 exe 目录
+    if file_path.exists() {
+        let canon_exe = std::fs::canonicalize(&exe_dir).unwrap_or_else(|_| exe_dir.clone());
+        let canon_file = std::fs::canonicalize(&file_path)
+            .map_err(|e| format!("解析文件路径失败 [{}]: {}", filename, e))?;
+        if !canon_file.starts_with(&canon_exe) {
+            return Err(format!("非法文件路径: {}", filename));
+        }
+        return Ok(canon_file);
     }
     Ok(file_path)
 }
@@ -970,6 +983,17 @@ pub async fn export_logs(
         .map_err(|e| format!("导出任务执行失败: {}", e))?
 }
 
+fn sanitize_export_token(raw: &str) -> String {
+    let mut sanitized: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .collect();
+    while sanitized.contains("..") {
+        sanitized = sanitized.replace("..", "");
+    }
+    sanitized.trim_matches('.').to_string()
+}
+
 fn export_logs_blocking(
     project_name: Option<String>,
     project_version: Option<String>,
@@ -986,8 +1010,15 @@ fn export_logs_blocking(
 
     let now = chrono::Local::now();
     let date_str = now.format("%Y%m%d-%H%M%S");
-    let name = project_name.unwrap_or_else(|| "mxu".to_string());
-    let version = project_version.unwrap_or_default();
+    let name = project_name
+        .as_deref()
+        .map(sanitize_export_token)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "mxu".to_string());
+    let version = project_version
+        .as_deref()
+        .map(sanitize_export_token)
+        .unwrap_or_default();
     let dir_name = if version.is_empty() {
         format!("{}-logs-{}", name, date_str)
     } else {
@@ -996,6 +1027,9 @@ fn export_logs_blocking(
     // 产物放在 debug_exports/ 下而不是 debug/，避免下次导出把上次的产物扫进去。
     let exports_root = data_dir.join(DEBUG_EXPORTS_DIR);
     let out_dir = exports_root.join(&dir_name);
+    if !out_dir.starts_with(&exports_root) {
+        return Err("导出目录路径非法".to_string());
+    }
     std::fs::create_dir_all(&out_dir)
         .map_err(|e| format!("创建导出目录失败 [{}]: {}", out_dir.display(), e))?;
 
@@ -1302,5 +1336,15 @@ mod install_integrity_tests {
         .unwrap();
         assert_eq!(check_install_integrity(&dir), Some("patch_overlay"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitizes_export_tokens_against_traversal() {
+        use super::sanitize_export_token;
+        assert_eq!(sanitize_export_token("MaaPetit"), "MaaPetit");
+        assert_eq!(sanitize_export_token("0.1.18-beta.1"), "0.1.18-beta.1");
+        assert_eq!(sanitize_export_token("../../etc/passwd"), "etcpasswd");
+        assert_eq!(sanitize_export_token("..."), "");
+        assert_eq!(sanitize_export_token("app name/v1:2"), "appnamev12");
     }
 }

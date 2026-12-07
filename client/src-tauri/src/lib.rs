@@ -13,24 +13,6 @@ use tauri::Manager;
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 use ws_broadcast::WsBroadcast;
 
-fn restrict_login_handler<F>(
-    handler: F,
-) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
-where
-    F: Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static,
-{
-    move |invoke| {
-        // Remote login content has access to one purpose-specific command.
-        if invoke.message.webview_ref().label() == "pearpal-login"
-            && invoke.message.command() != "pearpal_complete_login"
-        {
-            invoke.resolver.reject("登录窗口仅可提交美鸭梨登录信息。");
-            return true;
-        }
-        handler(invoke)
-    }
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 日志目录：exe 目录/debug/logs（与前端日志同目录）
@@ -39,10 +21,11 @@ pub fn run() {
     // 确保日志目录存在
     let _ = std::fs::create_dir_all(&logs_dir);
 
-    // 自动迁移旧版注册表自启动到任务计划程序
-    //TODO：26年2月写的，应该过几个月这自动迁移就能去除了，等旧版的都更上来
+    // 异步迁移旧版注册表自启动到任务计划程序，避免阻塞冷启动
     #[cfg(windows)]
-    commands::system::migrate_legacy_autostart();
+    std::thread::spawn(|| {
+        commands::system::migrate_legacy_autostart();
+    });
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -111,7 +94,9 @@ pub fn run() {
             // 先注册共享状态，再启动依赖这些状态的后台任务，避免启动竞态
             app.manage(ws_broadcast.clone());
             app.manage(app_config.clone());
-            commands::resonance::start(app.handle());
+
+            // 尽早初始化本次会话的 Web 服务器鉴权 Token
+            let _ = web_server::get_web_server_token();
 
             // 启动 HTTP Web 服务器（后台 tokio 任务，不阻塞 Tauri 启动）
             {
@@ -120,7 +105,10 @@ pub fn run() {
                 let ws_clone = ws_broadcast.clone();
                 let app_handle = app.handle().clone();
 
-                let settings = app_config.config.lock().unwrap();
+                let settings = app_config
+                    .config
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 let settings_obj = settings.get("settings");
 
                 let web_server_enabled = settings_obj
@@ -218,27 +206,10 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(restrict_login_handler(tauri::generate_handler![
-            commands::pearpal::pearpal_status,
-            commands::pearpal::pearpal_open_login,
-            commands::pearpal::pearpal_complete_login,
-            commands::pearpal::pearpal_logout,
-            commands::resonance::resonance_status,
-            commands::resonance::resonance_set_enabled,
-            commands::resonance::resonance_sync,
-            commands::resonance::resonance_history,
-            commands::resonance::resonance_export,
+        .invoke_handler(tauri::generate_handler![
             commands::account_state::get_account_state,
             commands::fishing_stats::get_fishing_stats,
             commands::fishing_stats::clear_fishing_stats,
-            commands::user_routes::list_routes,
-            commands::user_routes::save_user_route,
-            commands::user_routes::delete_user_route,
-            commands::wardrobe_scoring::get_wardrobe_scoring,
-            commands::wardrobe_scoring::save_wardrobe_scoring,
-            commands::wardrobe_scoring::save_material_plan,
-            commands::wardrobe_scoring::list_game_photos,
-            commands::wardrobe_scoring::read_game_photo_base64,
             // Maa 核心命令
             commands::maa_core::maa_init,
             commands::maa_core::maa_set_resource_dir,
@@ -330,6 +301,7 @@ pub fn run() {
             commands::system::get_os,
             commands::system::get_system_info,
             commands::system::get_web_server_port,
+            commands::system::get_web_server_token,
             commands::system::get_local_lan_ip,
             commands::system::get_webview2_dir,
             // 托盘相关命令
@@ -343,7 +315,7 @@ pub fn run() {
             // 匿名遥测命令
             commands::telemetry::telemetry_init,
             commands::telemetry::telemetry_set_enabled,
-        ]))
+        ])
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;

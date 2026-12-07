@@ -14,10 +14,23 @@ import type {
   InstanceRuntimeInfo,
 } from '@/types/maa';
 import { loggers } from '@/utils/logger';
-import { redactSecretsInText } from '@/utils/passwordOptionValues';
+import {
+  collectPasswordPlaintexts,
+  redactSecretsInText,
+} from '@/utils/passwordOptionValues';
+import { getAllMxuSpecialTasks } from '@/types/specialTasks';
 import { isTauri } from '@/utils/paths';
 import i18n from '@/i18n';
-import { apiDelete, apiGet, apiPost, apiPut, getApiBase } from '@/utils/backendApi';
+import {
+  apiDelete,
+  apiGet,
+  apiPost,
+  apiPut,
+  appendAuthTokenToUrl,
+  getApiBase,
+  getAuthHeaders,
+  getAuthToken,
+} from '@/utils/backendApi';
 import * as wsService from '@/services/wsService';
 import { useAppStore } from '@/stores/appStore';
 import { isDeveloperTask, ROUTE_TEST_ENTRY } from '@/utils/developerTasks';
@@ -49,12 +62,58 @@ function localizeControllerError(error: unknown): unknown {
 }
 
 /**
+ * 从当前状态收集与实例/任务相关的 password 明文，用于脱敏日志中的 pipelineOverride。
+ */
+function collectSecretsForLog(
+  instanceId: string,
+  selectedTaskId?: string,
+  maaTaskId?: number,
+): string[] {
+  const state = useAppStore.getState();
+  const secrets = new Set<string>();
+  const defaultOptions = state.projectInterface?.option ?? {};
+  const specialOptions: Record<string, import('@/types/interface').OptionDefinition> = {};
+  for (const st of getAllMxuSpecialTasks()) {
+    if (st.optionDefs) {
+      Object.assign(specialOptions, st.optionDefs);
+    }
+  }
+  const allOptions = { ...defaultOptions, ...specialOptions };
+
+  for (const s of collectPasswordPlaintexts(state.globalOptionValues, allOptions)) {
+    if (s) secrets.add(s);
+  }
+
+  const instance = state.instances.find((i) => i.id === instanceId);
+  if (instance) {
+    const resolvedTaskId =
+      selectedTaskId ??
+      (maaTaskId !== undefined ? state.maaTaskIdMapping[instanceId]?.[maaTaskId] : undefined);
+    const targetTasks = resolvedTaskId
+      ? instance.selectedTasks.filter((t) => t.id === resolvedTaskId)
+      : instance.selectedTasks;
+    for (const task of targetTasks) {
+      for (const s of collectPasswordPlaintexts(task.optionValues, allOptions)) {
+        if (s) secrets.add(s);
+      }
+    }
+  }
+
+  return [...secrets];
+}
+
+/**
  * 从后端获取最新缓存截图，转换为 base64 data URL（浏览器专用）
  *
  * 后端截图循环（ScreenshotService）负责驱动 post_screencap，此处仅读取缓存。
  */
 async function fetchScreenshotDataUrl(instanceId: string): Promise<string> {
-  const resp = await fetch(`${getApiBase()}/maa/instances/${instanceId}/screenshot`);
+  const token = await getAuthToken();
+  const url = appendAuthTokenToUrl(
+    `${getApiBase()}/maa/instances/${instanceId}/screenshot`,
+    token,
+  );
+  const resp = await fetch(url, { headers: await getAuthHeaders() });
   if (!resp.ok) return '';
   const ct = resp.headers.get('content-type') ?? '';
   if (ct.includes('image/')) {
@@ -388,13 +447,17 @@ export const maaService = {
     if (entry === ROUTE_TEST_ENTRY || isDeveloperTask(projectInterface?.task.find((def) => def.entry === entry))) {
       throw new Error('开发者任务请在停止当前任务后，通过任务列表启动。');
     }
+    const redactedOverride = redactSecretsInText(
+      pipelineOverride,
+      collectSecretsForLog(instanceId, selectedTaskId),
+    );
     log.info(
       '运行任务, 实例:',
       instanceId,
       ', 入口:',
       entry,
       ', pipelineOverride:',
-      pipelineOverride,
+      redactedOverride,
     );
     if (!isTauri()) {
       const result = await apiPost<{ taskIds: number[] }>(
@@ -442,13 +505,17 @@ export const maaService = {
     taskId: number,
     pipelineOverride: string,
   ): Promise<boolean> {
+    const redactedOverride = redactSecretsInText(
+      pipelineOverride,
+      collectSecretsForLog(instanceId, undefined, taskId),
+    );
     log.info(
       '覆盖 Pipeline, 实例:',
       instanceId,
       ', taskId:',
       taskId,
       ', override:',
-      pipelineOverride,
+      redactedOverride,
     );
     const success = isTauri()
       ? await invoke<boolean>('maa_override_pipeline', {

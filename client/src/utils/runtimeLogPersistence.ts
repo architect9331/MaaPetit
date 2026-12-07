@@ -5,9 +5,15 @@ const RUNTIME_LOG_STORAGE_KEY = 'mxu.runtime-logs.v1';
 const STORAGE_VERSION = 1;
 const STORAGE_WRITE_DEBOUNCE_MS = 250;
 
-let pendingPersistedLogsPayload: string | null = null;
+interface PendingPersistSnapshot {
+  logs: Record<string, readonly LogEntry[]>;
+  maxLogsPerInstance: number;
+}
+
+let pendingPersistSnapshot: PendingPersistSnapshot | null = null;
 let pendingPersistedLogsTimeout: number | null = null;
 let pendingPersistedLogsIdleCallback: number | null = null;
+let beforeUnloadRegistered = false;
 
 interface PersistedLogEntry {
   id: string;
@@ -27,6 +33,14 @@ function canUseLocalStorage(): boolean {
   return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
 }
 
+function ensureBeforeUnloadFlush(): void {
+  if (beforeUnloadRegistered || typeof window === 'undefined') return;
+  beforeUnloadRegistered = true;
+  window.addEventListener('beforeunload', () => {
+    flushPersistedLogsWrite();
+  });
+}
+
 function clearPendingPersistedLogsWrite(): void {
   if (pendingPersistedLogsTimeout !== null) {
     window.clearTimeout(pendingPersistedLogsTimeout);
@@ -44,15 +58,41 @@ function clearPendingPersistedLogsWrite(): void {
 }
 
 function flushPersistedLogsWrite(): void {
-  if (!canUseLocalStorage() || pendingPersistedLogsPayload === null) return;
+  if (!canUseLocalStorage() || pendingPersistSnapshot === null) return;
 
-  const payload = pendingPersistedLogsPayload;
-  pendingPersistedLogsPayload = null;
-  pendingPersistedLogsTimeout = null;
-  pendingPersistedLogsIdleCallback = null;
+  const snapshot = pendingPersistSnapshot;
+  pendingPersistSnapshot = null;
+  clearPendingPersistedLogsWrite();
+
+  const sanitized = sanitizeRuntimeLogs(snapshot.logs, snapshot.maxLogsPerInstance);
+  if (Object.keys(sanitized).length === 0) {
+    try {
+      window.localStorage.removeItem(RUNTIME_LOG_STORAGE_KEY);
+    } catch {
+      // Ignore storage cleanup failures. Persistence is best-effort only.
+    }
+    return;
+  }
+
+  const payload: PersistedRuntimeLogs = {
+    version: STORAGE_VERSION,
+    savedAt: new Date().toISOString(),
+    logs: Object.fromEntries(
+      Object.entries(sanitized).map(([instanceId, entries]) => [
+        instanceId,
+        entries.map((entry) => ({
+          id: entry.id,
+          timestamp: entry.timestamp.toISOString(),
+          type: entry.type,
+          message: entry.message,
+          html: entry.html,
+        })),
+      ]),
+    ),
+  };
 
   try {
-    window.localStorage.setItem(RUNTIME_LOG_STORAGE_KEY, payload);
+    window.localStorage.setItem(RUNTIME_LOG_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     try {
       window.localStorage.removeItem(RUNTIME_LOG_STORAGE_KEY);
@@ -62,8 +102,9 @@ function flushPersistedLogsWrite(): void {
   }
 }
 
-function schedulePersistedLogsWrite(payload: PersistedRuntimeLogs): void {
-  pendingPersistedLogsPayload = JSON.stringify(payload);
+function schedulePersistedLogsWrite(snapshot: PendingPersistSnapshot): void {
+  ensureBeforeUnloadFlush();
+  pendingPersistSnapshot = snapshot;
   clearPendingPersistedLogsWrite();
 
   pendingPersistedLogsTimeout = window.setTimeout(() => {
@@ -71,6 +112,7 @@ function schedulePersistedLogsWrite(payload: PersistedRuntimeLogs): void {
 
     if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
       pendingPersistedLogsIdleCallback = window.requestIdleCallback(() => {
+        pendingPersistedLogsIdleCallback = null;
         flushPersistedLogsWrite();
       });
       return;
@@ -153,30 +195,9 @@ export function persistRuntimeLogs(
 ): void {
   if (!canUseLocalStorage()) return;
 
-  const sanitized = sanitizeRuntimeLogs(logs, maxLogsPerInstance);
-  if (Object.keys(sanitized).length === 0) {
-    clearPersistedRuntimeLogs();
-    return;
-  }
-
-  const payload: PersistedRuntimeLogs = {
-    version: STORAGE_VERSION,
-    savedAt: new Date().toISOString(),
-    logs: Object.fromEntries(
-      Object.entries(sanitized).map(([instanceId, entries]) => [
-        instanceId,
-        entries.map((entry) => ({
-          id: entry.id,
-          timestamp: entry.timestamp.toISOString(),
-          type: entry.type,
-          message: entry.message,
-          html: entry.html,
-        })),
-      ]),
-    ),
-  };
-
-  schedulePersistedLogsWrite(payload);
+  // 将 O(N log N) 排序清洗与 JSON.stringify 推迟到 250ms 防抖 flush 阶段执行，
+  // 避免每次 addLog() 在主线程同步全量重排与序列化。
+  schedulePersistedLogsWrite({ logs, maxLogsPerInstance });
 }
 
 export function clearPersistedRuntimeLogs(
@@ -187,13 +208,22 @@ export function clearPersistedRuntimeLogs(
 
   if (!instanceId) {
     clearPendingPersistedLogsWrite();
-    pendingPersistedLogsPayload = null;
+    pendingPersistSnapshot = null;
     try {
       window.localStorage.removeItem(RUNTIME_LOG_STORAGE_KEY);
     } catch {
       // Best-effort cleanup; ignore storage removal failures for consistency.
       return;
     }
+    return;
+  }
+
+  if (pendingPersistSnapshot) {
+    const { [instanceId]: _, ...rest } = pendingPersistSnapshot.logs;
+    schedulePersistedLogsWrite({
+      logs: rest,
+      maxLogsPerInstance: pendingPersistSnapshot.maxLogsPerInstance,
+    });
     return;
   }
 

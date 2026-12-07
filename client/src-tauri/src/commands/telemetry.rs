@@ -35,6 +35,8 @@ use super::AppConfigState;
 
 /// Sentry 客户端守卫；持有期间遥测生效，置为 None 即关闭并 flush。
 static TELEMETRY_GUARD: Mutex<Option<sentry::ClientInitGuard>> = Mutex::new(None);
+/// 遥测客户端是否激活的原子快路径标志（避免高频回调反复争抢 TELEMETRY_GUARD 互斥锁）。
+static TELEMETRY_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// 最近一次初始化配置，供运行时重新开启使用。
 static TELEMETRY_CONFIG: Mutex<Option<TelemetryInitConfig>> = Mutex::new(None);
 /// 错误与运行诊断开关（崩溃、任务 Span、失败事件与截图）。
@@ -318,7 +320,7 @@ fn pending_failure_workers() -> &'static PendingFailureWorkers {
 
 /// 遥测是否处于激活状态（已初始化且客户端存在）。
 pub fn is_active() -> bool {
-    TELEMETRY_GUARD.lock().map(|g| g.is_some()).unwrap_or(false)
+    TELEMETRY_ACTIVE.load(Ordering::Acquire)
 }
 
 /// 错误与运行诊断是否处于激活状态。
@@ -606,7 +608,8 @@ fn shutdown_telemetry_client() {
     if is_active() {
         sentry::end_session_with_status(sentry::protocol::SessionStatus::Exited);
     }
-    // 关闭：丢弃守卫（close 会 flush 并使后续 capture 变为 no-op）
+    // 关闭：先置位原子标志，再丢弃守卫（close 会 flush 并使后续 capture 变为 no-op）
+    TELEMETRY_ACTIVE.store(false, Ordering::Release);
     if let Ok(mut slot) = TELEMETRY_GUARD.lock() {
         *slot = None;
     }
@@ -660,6 +663,7 @@ pub fn on_app_exit() {
     sentry::end_session_with_status(sentry::protocol::SessionStatus::Exited);
 
     // 丢弃守卫触发 flush（上限为 shutdown_timeout）
+    TELEMETRY_ACTIVE.store(false, Ordering::Release);
     if let Ok(mut slot) = TELEMETRY_GUARD.lock() {
         *slot = None;
     }
@@ -707,6 +711,7 @@ fn do_init(config: &TelemetryInitConfig) {
 
     if let Ok(mut slot) = TELEMETRY_GUARD.lock() {
         *slot = Some(guard);
+        TELEMETRY_ACTIVE.store(true, Ordering::Release);
     }
 
     configure_scope(config);
@@ -758,7 +763,11 @@ fn hashed_machine_id() -> String {
 
 /// 采集主机硬件摘要（CPU / 内存 / GPU / OS）。
 fn collect_hardware() -> HardwareInfo {
-    let sys = sysinfo::System::new_all();
+    let sys = sysinfo::System::new_with_specifics(
+        sysinfo::RefreshKind::new()
+            .with_cpu(sysinfo::CpuRefreshKind::new())
+            .with_memory(sysinfo::MemoryRefreshKind::new().with_ram()),
+    );
 
     let cpu = sys
         .cpus()
@@ -2249,6 +2258,23 @@ fn build_diagnostic_log_records(
         .collect()
 }
 
+/// 计算字符串在 JSON 字符串值内部（不含首尾引号）的精确转义后字节长度，与 `serde_json` 保持一致。
+fn json_escaped_str_len(s: &str) -> usize {
+    let mut len = 0usize;
+    for ch in s.chars() {
+        len += json_escaped_char_len(ch);
+    }
+    len
+}
+
+fn json_escaped_char_len(ch: char) -> usize {
+    match ch {
+        '"' | '\\' | '\x08' | '\x0c' | '\n' | '\r' | '\t' => 2,
+        c if (c as u32) < 0x20 => 6, // \u00XX
+        c => c.len_utf8(),
+    }
+}
+
 fn serialized_log_chunks<'a>(
     value: &'a str,
     attributes: &sentry::protocol::Map<String, sentry::protocol::LogAttribute>,
@@ -2259,45 +2285,52 @@ fn serialized_log_chunks<'a>(
         return Vec::new();
     }
 
+    // 预计算一次空 body 记录的固定序列化开销，避免二分探测中反复克隆 attributes 与整包序列化
+    let base_record = sentry::protocol::Log {
+        // Fatal is one of the longest serialized level names, so this is a safe
+        // sizing proxy for the level inferred after splitting.
+        level: sentry::protocol::LogLevel::Fatal,
+        body: String::new(),
+        trace_id,
+        timestamp,
+        severity_number: None,
+        attributes: attributes.clone(),
+    };
+    let Ok(base_serialized) = serde_json::to_vec(&base_record) else {
+        return Vec::new();
+    };
+    let base_len = base_serialized.len();
+    if base_len >= MAX_SERIALIZED_DIAGNOSTIC_LOG_BYTES {
+        log::warn!(
+            "[telemetry] diagnostic log attributes ({} bytes) exceed serialized budget ({} bytes), dropping log body",
+            base_len,
+            MAX_SERIALIZED_DIAGNOSTIC_LOG_BYTES
+        );
+        return Vec::new();
+    }
+    let body_budget = MAX_SERIALIZED_DIAGNOSTIC_LOG_BYTES - base_len;
+
     let mut chunks = Vec::new();
     let mut start = 0;
     while start < value.len() {
-        let mut candidate_end = value
-            .len()
-            .min(start.saturating_add(MAX_SERIALIZED_DIAGNOSTIC_LOG_BYTES));
-        while candidate_end > start && !value.is_char_boundary(candidate_end) {
-            candidate_end -= 1;
-        }
-        if candidate_end == start {
-            candidate_end += value[start..]
-                .chars()
-                .next()
-                .expect("start is before the string end")
-                .len_utf8();
-        }
-
-        let mut boundaries: Vec<usize> = value[start..candidate_end]
-            .char_indices()
-            .skip(1)
-            .map(|(offset, _)| start + offset)
-            .collect();
-        boundaries.push(candidate_end);
-
-        let mut low = 0;
-        let mut high = boundaries.len();
-        let mut best = None;
-        while low < high {
-            let middle = low + (high - low) / 2;
-            let end = boundaries[middle];
-            if diagnostic_log_fits(&value[start..end], attributes, trace_id, timestamp) {
-                best = Some(end);
-                low = middle + 1;
-            } else {
-                high = middle;
+        let mut end = start;
+        let mut used = 0usize;
+        for (rel_offset, ch) in value[start..].char_indices() {
+            let char_cost = json_escaped_char_len(ch);
+            if used + char_cost > body_budget {
+                break;
             }
+            used += char_cost;
+            end = start + rel_offset + ch.len_utf8();
         }
-
-        let end = best.expect("bounded diagnostic attributes leave room for one character");
+        if end == start {
+            // 即使单个字符经 JSON 转义后也超出剩余预算，优雅降级返回而不 panic
+            log::warn!(
+                "[telemetry] remaining diagnostic log budget ({} bytes) cannot fit next character, truncating remaining chunks",
+                body_budget
+            );
+            break;
+        }
         chunks.push(&value[start..end]);
         start = end;
     }
@@ -2310,18 +2343,18 @@ fn diagnostic_log_fits(
     trace_id: Option<sentry::protocol::TraceId>,
     timestamp: SystemTime,
 ) -> bool {
-    let record = sentry::protocol::Log {
-        // Fatal is one of the longest serialized level names, so this is a safe
-        // sizing proxy for the level inferred after splitting.
+    let base_record = sentry::protocol::Log {
         level: sentry::protocol::LogLevel::Fatal,
-        body: body.to_string(),
+        body: String::new(),
         trace_id,
         timestamp,
         severity_number: None,
         attributes: attributes.clone(),
     };
-    serde_json::to_vec(&record)
-        .is_ok_and(|serialized| serialized.len() <= MAX_SERIALIZED_DIAGNOSTIC_LOG_BYTES)
+    serde_json::to_vec(&base_record).is_ok_and(|serialized| {
+        serialized.len().saturating_add(json_escaped_str_len(body))
+            <= MAX_SERIALIZED_DIAGNOSTIC_LOG_BYTES
+    })
 }
 
 fn bounded_log_attribute(value: &str) -> String {
@@ -2445,4 +2478,61 @@ fn finish_run(instance_id: &str, forced_status: Option<SpanStatus>) {
         },
         || transaction.finish(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serialized_log_chunks_handles_oversized_attributes_gracefully_without_panic() {
+        let mut huge_attrs = sentry::protocol::Map::new();
+        for i in 0..60 {
+            huge_attrs.insert(
+                format!("attr.key.{i}"),
+                "v".repeat(200).into(),
+            );
+        }
+
+        let chunks = serialized_log_chunks("hello world", &huge_attrs, None, SystemTime::now());
+        assert!(
+            chunks.is_empty(),
+            "oversized attributes should gracefully return empty chunks instead of panicking"
+        );
+    }
+
+    #[test]
+    fn serialized_log_chunks_respects_budget_for_utf8_and_escaped_chars() {
+        let mut attrs = sentry::protocol::Map::new();
+        attrs.insert("diagnostic.source".to_string(), "maafw.log".into());
+        let ts = SystemTime::now();
+        let body = format!(
+            "{}\n\"quoted\"\\path\x01{}",
+            "星布谷地钓鱼日志_".repeat(500),
+            "🎣".repeat(400)
+        );
+
+        let chunks = serialized_log_chunks(&body, &attrs, None, ts);
+        assert!(chunks.len() >= 2);
+        let rejoined: String = chunks.iter().copied().collect();
+        assert_eq!(rejoined, body);
+
+        for chunk in chunks {
+            let record = sentry::protocol::Log {
+                level: sentry::protocol::LogLevel::Fatal,
+                body: chunk.to_string(),
+                trace_id: None,
+                timestamp: ts,
+                severity_number: None,
+                attributes: attrs.clone(),
+            };
+            let bytes = serde_json::to_vec(&record).unwrap();
+            assert!(
+                bytes.len() <= MAX_SERIALIZED_DIAGNOSTIC_LOG_BYTES,
+                "serialized chunk exceeded budget: {} > {}",
+                bytes.len(),
+                MAX_SERIALIZED_DIAGNOSTIC_LOG_BYTES
+            );
+        }
+    }
 }

@@ -68,3 +68,38 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Typecheck and build frontend
         run: pnpm run build
+
+  rust-checks:
+    name: Rust Backend Checks
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain and clippy
+        run: |
+          rustup show
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup component add clippy
+      - name: Restore Rust compilation cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client/src-tauri
+          prefix-key: v1-rust-ci
+      - name: Ensure placeholder frontendDist exists
+        run: |
+          New-Item -ItemType Directory -Force -Path client/dist | Out-Null
+          if (-not (Test-Path client/dist/index.html)) {
+            Set-Content -Path client/dist/index.html -Value '<!DOCTYPE html><html><body>CI placeholder</body></html>' -Encoding utf8
+          }
+      - name: Cargo check
+        working-directory: client/src-tauri
+        run: cargo check --locked
+      - name: Cargo clippy
+        working-directory: client/src-tauri
+        run: cargo clippy --all-targets --locked
+      - name: Cargo test
+        working-directory: client/src-tauri
+        run: cargo test --locked

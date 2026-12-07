@@ -1,10 +1,5 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import zhCN from './locales/zh-CN';
-import zhTW from './locales/zh-TW';
-import enUS from './locales/en-US';
-import jaJP from './locales/ja-JP';
-import koKR from './locales/ko-KR';
 
 /**
  * 支持的语言配置
@@ -68,20 +63,48 @@ export const getInterfaceLangKey = (lang: LanguagePreference | string): string =
 
 /** 从 localStorage 读取语言偏好（可能为 system） */
 export const getStoredLanguagePreference = (): LanguagePreference | null => {
-  const stored = localStorage.getItem('mxu-language');
-  if (!stored) return null;
-  if (stored === 'system') return 'system';
-  if (stored in SUPPORTED_LANGUAGES) return stored as SupportedLanguage;
+  try {
+    const stored = localStorage.getItem('mxu-language');
+    if (!stored) return null;
+    if (stored === 'system') return 'system';
+    if (stored in SUPPORTED_LANGUAGES) return stored as SupportedLanguage;
+  } catch {
+    // ignore storage errors
+  }
   return null;
 };
 
-const resources = {
-  'zh-CN': { translation: zhCN },
-  'zh-TW': { translation: zhTW },
-  'en-US': { translation: enUS },
-  'ja-JP': { translation: jaJP },
-  'ko-KR': { translation: koKR },
+const localeLoaders: Record<SupportedLanguage, () => Promise<{ default: Record<string, unknown> }>> = {
+  'zh-CN': () => import('./locales/zh-CN'),
+  'zh-TW': () => import('./locales/zh-TW'),
+  'en-US': () => import('./locales/en-US'),
+  'ja-JP': () => import('./locales/ja-JP'),
+  'ko-KR': () => import('./locales/ko-KR'),
 };
+
+const loadedLocales = new Set<SupportedLanguage>();
+const localePromises = new Map<SupportedLanguage, Promise<void>>();
+
+/** 动态加载单个语言包并注册到 i18next，重复调用自动去重 */
+export async function loadLocale(lang: SupportedLanguage): Promise<void> {
+  if (loadedLocales.has(lang)) return;
+
+  const existing = localePromises.get(lang);
+  if (existing) return existing;
+
+  const loader = localeLoaders[lang] ?? localeLoaders['en-US'];
+  const promise = loader()
+    .then((mod) => {
+      i18n.addResourceBundle(lang, 'translation', mod.default, true, true);
+      loadedLocales.add(lang);
+    })
+    .finally(() => {
+      localePromises.delete(lang);
+    });
+
+  localePromises.set(lang, promise);
+  return promise;
+}
 
 // 获取系统语言或存储的语言偏好
 const getInitialLanguage = (): SupportedLanguage => {
@@ -90,19 +113,38 @@ const getInitialLanguage = (): SupportedLanguage => {
   return detectSystemLanguage();
 };
 
-i18n.use(initReactI18next).init({
-  resources,
-  lng: getInitialLanguage(),
+const initialLanguage = getInitialLanguage();
+
+void i18n.use(initReactI18next).init({
+  resources: {},
+  lng: initialLanguage,
   fallbackLng: 'en-US',
   interpolation: {
     escapeValue: false,
   },
+  react: {
+    useSuspense: false,
+    bindI18n: 'languageChanged loaded',
+    bindI18nStore: 'added removed',
+  },
 });
 
-export const setLanguage = (pref: LanguagePreference) => {
+/** 首个激活语言包的加载 Promise，供入口在首屏渲染前等待（仅加载当前一种语言） */
+export const i18nReady: Promise<void> = loadLocale(initialLanguage);
+
+let languageSwitchSeq = 0;
+
+export const setLanguage = async (pref: LanguagePreference): Promise<void> => {
+  const seq = ++languageSwitchSeq;
+  try {
+    localStorage.setItem('mxu-language', pref);
+  } catch {
+    // ignore storage errors
+  }
   const resolved = resolveLanguagePreference(pref);
-  i18n.changeLanguage(resolved);
-  localStorage.setItem('mxu-language', pref);
+  await loadLocale(resolved);
+  if (seq !== languageSwitchSeq) return;
+  await i18n.changeLanguage(resolved);
 };
 
 export default i18n;

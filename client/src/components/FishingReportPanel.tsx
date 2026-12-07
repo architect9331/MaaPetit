@@ -12,7 +12,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { petitServerDayKey } from '@/stores/accountStateStore';
+import { petitServerDayKey } from '@/utils/petitClock';
 import {
   countFishMapByRarity,
   FISH_RARITY_META,

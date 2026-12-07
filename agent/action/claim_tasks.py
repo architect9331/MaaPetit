@@ -22,6 +22,25 @@ from maa.custom_action import CustomAction
 
 from account_state import load_account_state, save_account_state
 from claim_assist import (
+    ENCYCLOPEDIA_CAPSULE_ROI,
+    ENCYCLOPEDIA_CATEGORY_HEADER_ROI,
+    ENCYCLOPEDIA_CATEGORY_KEYWORDS,
+    ENCYCLOPEDIA_HEADER_ROI,
+    ENCYCLOPEDIA_MAIN_BADGE_ROI,
+    ENCYCLOPEDIA_MAIN_TARGETS,
+    ENCYCLOPEDIA_RETURN_PT,
+    FOOTPRINTS_CARDS_ROI,
+    FOOTPRINTS_DAILY_ANIM_ROI,
+    FOOTPRINTS_DAILY_HINT_ROI,
+    FOOTPRINTS_DAILY_REWARD_ROI,
+    FOOTPRINTS_DAILY_TAB_BADGE_ROI,
+    FOOTPRINTS_HEADER_KEYWORDS,
+    FOOTPRINTS_HEADER_ROI,
+    FOOTPRINTS_HUD_ENTRY_ROI,
+    FOOTPRINTS_JUMP_DOWN_PT,
+    FOOTPRINTS_JUMP_DOWN_ROI,
+    FOOTPRINTS_JUMP_UP_PT,
+    FOOTPRINTS_JUMP_UP_ROI,
     FOOTPRINTS_SCROLL_DURATION_MS,
     FOOTPRINTS_SCROLL_END,
     FOOTPRINTS_SCROLL_END_HOLD_MS,
@@ -30,12 +49,33 @@ from claim_assist import (
     FOOTPRINTS_SCROLL_START,
     FOOTPRINTS_SCROLL_WHEEL_DELTA,
     FOOTPRINTS_SCROLL_WHEEL_STEPS,
+    FOOTPRINTS_SIDEBAR_ROI,
+    FOOTPRINTS_TOP_TABS_ROI,
+    REWARD_POPUP_PROMPT_KEYWORDS,
+    REWARD_POPUP_PROMPT_ROI,
+    REWARD_POPUP_TITLE_KEYWORDS,
+    REWARD_POPUP_TITLE_ROI,
     claim_encyclopedia_category_page,
+    claim_encyclopedia_collection_value_page,
+    claim_encyclopedia_main_page,
+    claim_footprints_current_page,
+    claim_footprints_daily_orbit,
+    dismiss_encyclopedia_reward,
+    dismiss_reward_popup,
+    encyclopedia_main_target,
+    find_gift_badges_roi,
+    frame_changed,
+    has_orange_jump_btn,
+    has_reward_popup,
+    is_encyclopedia_bar_expanded,
+    is_encyclopedia_main_header,
+    wait_daily_orbit_badge,
 )
 from client_config import parse_custom_param
 from daily.runtime import RESOURCE, Runtime
 from registration import agent_action
 from task_control import task_time
+from vision import load_template_bgr
 
 
 # Calibrated 1280x720 ROIs & fallback points.
@@ -69,45 +109,9 @@ SEVEN_TEA_CARDS = (
     (1182, 558),
 )
 
-BAZAAR_HEADER_ROI = (20, 15, 260, 75)
 BAZAAR_CAP_ROI = (750, 15, 340, 65)
 BAZAAR_CARDS_ROI = (160, 320, 960, 330)
 BAZAAR_TAB_DAILY = (145, 215)
-
-FOOTPRINTS_HEADER_ROI = (30, 15, 260, 75)
-FOOTPRINTS_HEADER_KEYWORDS = ("足迹手册", "络米足迹", "常驻")
-FOOTPRINTS_TOP_TABS_ROI = (25, 10, 425, 68)
-FOOTPRINTS_DAILY_TAB_BADGE_ROI = (260, 0, 220, 68)
-FOOTPRINTS_DAILY_HINT_ROI = (20, 175, 920, 115)
-FOOTPRINTS_DAILY_ANIM_ROI = (40, 180, 1180, 460)
-FOOTPRINTS_DAILY_REWARD_ROI = (860, 400, 400, 240)
-FOOTPRINTS_HUD_ENTRY_ROI = (900, 0, 380, 100)
-FOOTPRINTS_SIDEBAR_ROI = (40, 68, 105, 632)
-FOOTPRINTS_CARDS_ROI = (140, 100, 1030, 610)
-FOOTPRINTS_JUMP_UP_ROI = (1135, 145, 115, 105)
-FOOTPRINTS_JUMP_UP_PT = (1191, 191)
-FOOTPRINTS_JUMP_DOWN_ROI = (1135, 590, 115, 115)
-FOOTPRINTS_JUMP_DOWN_PT = (1191, 650)
-
-# 万象收藏 calibrated 1280x720 ROIs & safe click centers (always click button center, never the top-right badge!).
-ENCYCLOPEDIA_HEADER_ROI = (20, 15, 220, 75)
-ENCYCLOPEDIA_MAIN_BADGE_ROI = (10, 80, 1250, 620)
-ENCYCLOPEDIA_MAIN_TARGETS: tuple[tuple[str, int, int], ...] = (
-    ("植物", 584, 238),
-    ("杂物", 1014, 244),
-    ("家具", 258, 478),
-    ("服饰", 872, 399),
-    ("生物", 598, 535),
-    ("菜肴", 995, 577),
-    ("当前收藏值", 147, 655),
-)
-ENCYCLOPEDIA_TOP_PILL_ROI = (340, 6, 600, 76)
-ENCYCLOPEDIA_MILESTONE_BAR_ROI = (280, 608, 940, 98)
-ENCYCLOPEDIA_CAPSULE_ROI = (50, 605, 280, 95)
-ENCYCLOPEDIA_CAPSULE_PT = (180, 656)
-ENCYCLOPEDIA_GROUP_GIFT_ROI = (1110, 82, 85, 535)
-ENCYCLOPEDIA_RETURN_PT = (1222, 40)
-ENCYCLOPEDIA_CATEGORY_KEYWORDS = ("生物", "植物", "杂物", "家具", "服饰", "菜肴")
 
 PHONE_SETTINGS_FALLBACK = (163, 615)
 SETTINGS_HEADER_ROI = (40, 15, 200, 85)
@@ -127,23 +131,14 @@ REDEEM_CONFIRM_ROI = (520, 420, 240, 85)
 REDEEM_CONFIRM_FALLBACK = (639, 458)
 REDEEM_MODAL_CLOSE_PT = (859, 212)
 
-HUD_PHONE_BTN_PT = (52, 40)
 PHONE_APP_KEYWORDS = ("奇物商城", "星海唤舟", "络米足迹", "万象收藏", "星订单", "小栖地")
 MAIN_HUD_KEYWORDS = ("星湾", "络米足迹", "背包", "街市导览")
-REWARD_POPUP_PROMPT_KEYWORDS = ("点击屏幕继续", "点击空白处继续", "点击任意位置继续", "点击继续")
-REWARD_POPUP_TITLE_KEYWORDS = ("获得物品", "恭喜获得")
-REWARD_POPUP_PROMPT_ROI = (420, 560, 440, 150)
-REWARD_POPUP_TITLE_ROI = (480, 110, 320, 95)
 SAFE_CLAIM_KEYWORDS = ("一键领取", "全部领取", "领取全部", "领取奖励", "领奖", "签到", "领取")
 FORBIDDEN_BUTTON_KEYWORDS = ("购买", "充值", "前往", "去完成", "解锁", "兑换", "抽取", "祈愿")
 
 
 def _load_bgr(rel_path: str) -> np.ndarray | None:
-    path = RESOURCE / "image" / rel_path
-    if not path.is_file():
-        return None
-    raw = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
-    return np.ascontiguousarray(raw) if raw is not None and raw.ndim == 3 else None
+    return load_template_bgr(RESOURCE / "image" / rel_path)
 
 
 def _match_template_center(
@@ -183,32 +178,12 @@ def _is_phone_open(runtime: Runtime, frame: np.ndarray) -> bool:
     return runtime.find_text(PHONE_APP_KEYWORDS, roi=PHONE_APPS_ROI, frame=frame, exact=True) is not None
 
 
-def _has_reward_popup(runtime: Runtime, frame: np.ndarray, *, include_title: bool = True) -> bool:
-    """Detect modal reward overlays strictly in their centered prompt/title zones (avoiding card descriptions)."""
-    if runtime.find_text(REWARD_POPUP_PROMPT_KEYWORDS, roi=REWARD_POPUP_PROMPT_ROI, frame=frame) is not None:
-        return True
-    if include_title and runtime.find_text(REWARD_POPUP_TITLE_KEYWORDS, roi=REWARD_POPUP_TITLE_ROI, frame=frame) is not None:
-        return True
-    return False
+_has_reward_popup = has_reward_popup
 
 
 def _dismiss_reward_popup(runtime: Runtime, screen_anchor: tuple[str, ...], anchor_roi: tuple[int, int, int, int]) -> bool:
     """Safely dismiss reward overlays until the underlying UI screen anchor is visible again."""
-    dismissed = False
-    for _ in range(4):
-        if runtime.stopped:
-            return dismissed
-        frame = runtime.capture()
-        if _has_reward_popup(runtime, frame, include_title=False):
-            runtime.click(640, 675, post_delay=0.55)
-            dismissed = True
-            continue
-        if runtime.find_text(screen_anchor, roi=anchor_roi, frame=frame) is not None:
-            return dismissed
-        # Underlying header vanished -> likely a reward popup without standard bottom prompt; tap neutral bottom edge.
-        runtime.click(640, 675, post_delay=0.55)
-        dismissed = True
-    return dismissed
+    return dismiss_reward_popup(runtime, screen_anchor, anchor_roi)
 
 
 def _ensure_phone_open(runtime: Runtime) -> bool:
@@ -552,41 +527,16 @@ class ClaimBazaarDailyAction(CustomAction):
 
 
 def _find_gift_badges(frame: np.ndarray, tpl: np.ndarray | None, roi: tuple[int, int, int, int]) -> list[tuple[int, int]]:
-    if tpl is None:
-        return []
-    rx, ry, rw, rh = roi
-    crop = frame[ry : ry + rh, rx : rx + rw]
-    th, tw = tpl.shape[:2]
-    if crop.shape[0] < th or crop.shape[1] < tw:
-        return []
-    res = cv2.matchTemplate(crop, tpl, cv2.TM_CCOEFF_NORMED)
-    ys, xs = np.where(res >= 0.78)
-    raw_hits = sorted(
-        ((float(res[y, x]), rx + int(x) + tw // 2, ry + int(y) + th // 2) for y, x in zip(ys, xs)),
-        reverse=True,
-    )
-    deduped: list[tuple[int, int]] = []
-    for _, px, py in raw_hits:
-        if all(abs(px - hx) > 16 or abs(py - hy) > 16 for hx, hy in deduped):
-            deduped.append((px, py))
-    # Prioritize sub-category badges (x < 102) before main-category badges (x >= 102).
-    deduped.sort(key=lambda pt: (0 if pt[0] < 102 else 1, pt[1]))
-    return deduped
+    return find_gift_badges_roi(frame, tpl, roi, threshold=0.78, prioritize_sub_x=102)
 
 
-def _has_orange_jump_btn(frame: np.ndarray, roi: tuple[int, int, int, int]) -> bool:
-    rx, ry, rw, rh = roi
-    hsv = cv2.cvtColor(frame[ry : ry + rh, rx : rx + rw], cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(hsv, np.array([3, 150, 180], dtype=np.uint8), np.array([16, 255, 255], dtype=np.uint8))
-    return int(cv2.countNonZero(mask)) >= 220
+_has_orange_jump_btn = has_orange_jump_btn
+_frame_changed = frame_changed
 
 
-def _frame_changed(prev: np.ndarray | None, curr: np.ndarray, roi: tuple[int, int, int, int]) -> bool:
-    if prev is None or prev.shape != curr.shape:
-        return True
-    rx, ry, rw, rh = roi
-    diff = cv2.absdiff(prev[ry : ry + rh, rx : rx + rw], curr[ry : ry + rh, rx : rx + rw])
-    return float(np.mean(diff)) > 2.5
+def _task_sleep(seconds: float) -> bool:
+    task_time.sleep(seconds)
+    return True
 
 
 @agent_action("maapetit.claim_footprints")
@@ -599,74 +549,26 @@ class ClaimFootprintsAction(CustomAction):
         badge_tpl: np.ndarray | None,
         *,
         max_wait: float = 4.5,
-    ) -> tuple[np.ndarray, list[tuple[int, int]]]:
+    ) -> tuple[np.ndarray | None, list[tuple[int, int]]]:
         """Wait for unread-distance (+N) and orbit fill animations on 「每日」 to settle and yield the reward badge."""
-        deadline = task_time.monotonic() + max_wait
-        prev_frame: np.ndarray | None = None
-        quiet_polls = 0
-        frame = runtime.capture()
-        while not runtime.stopped:
-            badges = _find_gift_badges(frame, badge_tpl, FOOTPRINTS_DAILY_REWARD_ROI)
-            if badges:
-                return (frame, badges)
-            tab_has_badge = bool(_find_gift_badges(frame, badge_tpl, FOOTPRINTS_DAILY_TAB_BADGE_ROI))
-            animating = prev_frame is None or _frame_changed(prev_frame, frame, FOOTPRINTS_DAILY_ANIM_ROI)
-            if tab_has_badge or animating:
-                quiet_polls = 0
-            else:
-                quiet_polls += 1
-                if quiet_polls >= 2:
-                    return (frame, [])
-            if task_time.monotonic() >= deadline:
-                if tab_has_badge:
-                    runtime.log("「每日」页签显示待领角标，但未在等待时间内检测到右侧奖励气泡角标。", detail=True)
-                return (frame, [])
-            prev_frame = frame
-            task_time.sleep(0.35)
-            frame = runtime.capture()
-        return (frame, [])
+        return wait_daily_orbit_badge(
+            runtime,
+            badge_tpl,
+            max_wait=max_wait,
+            sleep_fn=_task_sleep,
+            now_fn=task_time.monotonic,
+        )
 
     @classmethod
     def _claim_daily_orbit_rewards(cls, runtime: Runtime, badge_tpl: np.ndarray | None) -> int:
         """Switch to the 「每日」 tab (when unlocked) and claim all ready orbit reward bubbles."""
-        frame = runtime.capture()
-        daily_tab = runtime.find_text("每日", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
-        if daily_tab is None:
-            return 0
-
-        on_daily = (
-            runtime.find_text(("每日足迹行为", "今日已走过星球"), roi=FOOTPRINTS_DAILY_HINT_ROI, frame=frame)
-            is not None
+        return claim_footprints_daily_orbit(
+            runtime,
+            badge_tpl,
+            only_if_badged=False,
+            sleep_fn=_task_sleep,
+            now_fn=task_time.monotonic,
         )
-        if not on_daily:
-            runtime.click_box(daily_tab.box, post_delay=0.75)
-
-        claimed_daily = 0
-        stall_count = 0
-        for round_idx in range(15):
-            if runtime.stopped:
-                break
-            wait_sec = 4.8 if round_idx == 0 else 2.4
-            frame, badges = cls._wait_daily_orbit_badge(runtime, badge_tpl, max_wait=wait_sec)
-            if not badges:
-                break
-            bx, by = badges[0]
-            # Reward bubble sits centered to the lower-left of its top-right gift badge
-            # (calibrated on 1280x720: badge=(1145, 484), bubble center~(1101, 520)).
-            click_x = max(860, bx - 44)
-            click_y = min(680, by + 36)
-            runtime.click(click_x, click_y, post_delay=0.8)
-            dismissed = _dismiss_reward_popup(runtime, FOOTPRINTS_HEADER_KEYWORDS, FOOTPRINTS_HEADER_ROI)
-            after_frame = runtime.capture()
-            after_badges = _find_gift_badges(after_frame, badge_tpl, FOOTPRINTS_DAILY_REWARD_ROI)
-            if dismissed or not after_badges or _frame_changed(frame, after_frame, FOOTPRINTS_DAILY_REWARD_ROI):
-                claimed_daily += 1
-                stall_count = 0
-            else:
-                stall_count += 1
-                if stall_count >= 2:
-                    break
-        return claimed_daily
 
     def run(self, context, argv):
         runtime = Runtime(context, allow_background=True)
@@ -698,120 +600,15 @@ class ClaimFootprintsAction(CustomAction):
                 _finish_phone_subpage(runtime)
                 return False
 
-        # If we landed on the 「每日」 tab already, switch back to 「常驻」 first so permanent milestones are checked.
-        frame = runtime.capture()
-        if (
-            runtime.find_text(("每日足迹行为", "今日已走过星球"), roi=FOOTPRINTS_DAILY_HINT_ROI, frame=frame)
-            is not None
-        ):
-            perm_tab = runtime.find_text("常驻", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
-            if perm_tab is not None:
-                runtime.click_box(perm_tab.box, post_delay=0.7)
-
-        claimed = 0
-        consecutive_jumps = 0
-        scroll_steps = 0
-        just_scrolled = False
-        last_jump_frame: np.ndarray | None = None
-        last_scroll_frame: np.ndarray | None = None
-        tried_badges: list[tuple[int, int]] = []
-
-        for _ in range(40):
-            if runtime.stopped:
-                return False
-            frame = runtime.capture()
-
-            # 1. Claim all visible golden 领取 cards first.
-            hit = runtime.find_text("领取", roi=FOOTPRINTS_CARDS_ROI, frame=frame, exact=True)
-            if hit is not None:
-                runtime.click_box(hit.box, post_delay=0.75)
-                _dismiss_reward_popup(runtime, FOOTPRINTS_HEADER_KEYWORDS, FOOTPRINTS_HEADER_ROI)
-                claimed += 1
-                consecutive_jumps = 0
-                scroll_steps = 0
-                just_scrolled = False
-                last_jump_frame = None
-                last_scroll_frame = None
-                tried_badges.clear()
-                continue
-
-            # 2. Primary navigation: click right-side floating orange gift jump button (up or down).
-            # If we just scrolled down and overshot a partially-clipped card, the upper-right prompt
-            # appears immediately — click it first so nothing is missed.
-            has_up = _has_orange_jump_btn(frame, FOOTPRINTS_JUMP_UP_ROI)
-            has_down = _has_orange_jump_btn(frame, FOOTPRINTS_JUMP_DOWN_ROI)
-            jump_stalled = last_jump_frame is not None and not _frame_changed(
-                last_jump_frame, frame, FOOTPRINTS_CARDS_ROI
-            )
-            if (has_up or has_down) and consecutive_jumps < 5 and not jump_stalled:
-                if just_scrolled and has_up:
-                    pt = FOOTPRINTS_JUMP_UP_PT
-                elif has_down:
-                    pt = FOOTPRINTS_JUMP_DOWN_PT
-                else:
-                    pt = FOOTPRINTS_JUMP_UP_PT
-                last_jump_frame = frame
-                runtime.click(pt[0], pt[1], post_delay=0.75)
-                consecutive_jumps += 1
-                just_scrolled = False
-                scroll_steps = 0
-                last_scroll_frame = None
-                continue
-
-            badges = _find_gift_badges(frame, badge_tpl, FOOTPRINTS_SIDEBAR_ROI)
-            if not badges and not (has_up or has_down):
-                break
-
-            # 3. Prefer instant zero-inertia mouse wheel scroll over the cards viewport;
-            #    fall back to fast ease-out drag + end-hold only if wheel scroll is unavailable.
-            # If scrolling overshoots a card, step 2 catches the upper-right orange prompt next turn.
-            can_scroll = scroll_steps < 5 and _frame_changed(last_scroll_frame, frame, FOOTPRINTS_CARDS_ROI)
-            if can_scroll:
-                last_scroll_frame = frame
-                if not runtime.scroll(
-                    FOOTPRINTS_SCROLL_PT[0],
-                    FOOTPRINTS_SCROLL_PT[1],
-                    dy=FOOTPRINTS_SCROLL_WHEEL_DELTA,
-                    steps=FOOTPRINTS_SCROLL_WHEEL_STEPS,
-                    post_delay=FOOTPRINTS_SCROLL_POST_DELAY,
-                ):
-                    runtime.swipe(
-                        FOOTPRINTS_SCROLL_START[0],
-                        FOOTPRINTS_SCROLL_START[1],
-                        FOOTPRINTS_SCROLL_END[0],
-                        FOOTPRINTS_SCROLL_END[1],
-                        duration_ms=FOOTPRINTS_SCROLL_DURATION_MS,
-                        end_hold_ms=FOOTPRINTS_SCROLL_END_HOLD_MS,
-                        post_delay=FOOTPRINTS_SCROLL_POST_DELAY,
-                    )
-                scroll_steps += 1
-                just_scrolled = True
-                last_jump_frame = None
-                continue
-
-            # 4. Fallback: switch to the next sidebar category/sub-category carrying an orange gift badge.
-            next_badge: tuple[int, int] | None = None
-            for cand in badges:
-                if all(abs(cand[0] - tb[0]) > 14 or abs(cand[1] - tb[1]) > 14 for tb in tried_badges):
-                    next_badge = cand
-                    break
-            if next_badge is None:
-                break
-
-            bx, by = next_badge
-            tried_badges.append((bx, by))
-            consecutive_jumps = 0
-            scroll_steps = 0
-            just_scrolled = False
-            last_jump_frame = None
-            last_scroll_frame = None
-            target_x = max(30, bx - 32)
-            target_y = min(690, by + 20)
-            runtime.click(target_x, target_y, post_delay=0.75)
-
-        claimed_daily = 0
-        if not runtime.stopped:
-            claimed_daily = self._claim_daily_orbit_rewards(runtime, badge_tpl)
+        claimed, claimed_daily = claim_footprints_current_page(
+            runtime,
+            badge_tpl,
+            resident_mode=False,
+            sleep_fn=_task_sleep,
+            now_fn=task_time.monotonic,
+        )
+        if runtime.stopped:
+            return False
 
         _finish_phone_subpage(runtime)
         if claimed_daily > 0:
@@ -1243,87 +1040,10 @@ class RedeemCodesAction(CustomAction):
         return True
 
 
-def _find_gift_badges_roi(
-    frame: np.ndarray,
-    tpl: np.ndarray | None,
-    roi: tuple[int, int, int, int],
-    *,
-    threshold: float = 0.76,
-) -> list[tuple[int, int]]:
-    """Detect all orange gift badges in ROI, deduplicated and ordered left-to-right."""
-    if tpl is None:
-        return []
-    rx, ry, rw, rh = roi
-    crop = frame[ry : ry + rh, rx : rx + rw]
-    th, tw = tpl.shape[:2]
-    if crop.shape[0] < th or crop.shape[1] < tw:
-        return []
-    res = cv2.matchTemplate(crop, tpl, cv2.TM_CCOEFF_NORMED)
-    ys, xs = np.where(res >= threshold)
-    raw_hits = sorted(
-        ((float(res[y, x]), rx + int(x) + tw // 2, ry + int(y) + th // 2) for y, x in zip(ys, xs)),
-        reverse=True,
-    )
-    deduped: list[tuple[int, int]] = []
-    for _, px, py in raw_hits:
-        if all(abs(px - hx) > 16 or abs(py - hy) > 16 for hx, hy in deduped):
-            deduped.append((px, py))
-    deduped.sort(key=lambda pt: (pt[0], pt[1]))
-    return deduped
-
-
-def _encyclopedia_main_target(bx: int, by: int) -> tuple[str, int, int]:
-    """Map an orange gift badge on 万象收藏 main desk to its parent button center (never click the badge!)."""
-    best: tuple[float, str, int, int] | None = None
-    for name, cx, cy in ENCYCLOPEDIA_MAIN_TARGETS:
-        if cx <= bx + 18 and cy >= by - 18:
-            dist = ((bx - cx) ** 2 + (by - cy) ** 2) ** 0.5
-            if dist <= 150.0 and (best is None or dist < best[0]):
-                best = (dist, name, cx, cy)
-    if best is not None:
-        return (best[1], best[2], best[3])
-    return ("分类", max(40, bx - 46), min(680, by + 30))
-
-
-def _is_encyclopedia_bar_expanded(frame: np.ndarray) -> bool:
-    """Expanded bottom milestone progress bar fills (380..1160, 640..688) with dark brown."""
-    hsv = cv2.cvtColor(frame[640:688, 380:1160], cv2.COLOR_BGR2HSV)
-    return float(np.mean(hsv[:, :, 2] < 95)) >= 0.55
-
-
-def _is_encyclopedia_top_tab_selected(frame: np.ndarray, tab_x: int) -> bool:
-    """Selected top sub-tab circle shows bright yellow in its lower half (y=45..63, below any 新/gift badge)."""
-    x1 = max(0, tab_x - 14)
-    x2 = min(1280, tab_x + 14)
-    patch = frame[45:63, x1:x2]
-    if patch.size == 0:
-        return False
-    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
-    mask = (hsv[:, :, 0] >= 15) & (hsv[:, :, 0] <= 32) & (hsv[:, :, 1] >= 100) & (hsv[:, :, 2] >= 180)
-    return float(np.mean(mask)) >= 0.18
-
-
-def _dismiss_encyclopedia_reward(runtime: Runtime) -> bool:
-    """Dismiss the 获得物品 / 点击屏幕继续 overlay inside 万象收藏."""
-    dismissed = False
-    for _ in range(4):
-        if runtime.stopped:
-            return dismissed
-        frame = runtime.capture()
-        if _has_reward_popup(runtime, frame):
-            runtime.click(640, 675, post_delay=0.65)
-            dismissed = True
-            continue
-        break
-    return dismissed
-
-
-def _is_encyclopedia_main_header(runtime: Runtime, frame: np.ndarray) -> bool:
-    """Return True only on the 万象收藏 main desk header (never on the 万象收藏值 sub-page)."""
-    hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
-    if hit is None:
-        return False
-    return "收藏值" not in (getattr(hit, "text", "") or "")
+_encyclopedia_main_target = encyclopedia_main_target
+_is_encyclopedia_bar_expanded = is_encyclopedia_bar_expanded
+_dismiss_encyclopedia_reward = dismiss_encyclopedia_reward
+_is_encyclopedia_main_header = is_encyclopedia_main_header
 
 
 @agent_action("maapetit.claim_encyclopedia")
@@ -1331,41 +1051,7 @@ class ClaimEncyclopediaAction(CustomAction):
     """Open 万象收藏 via Phone and claim all milestone / collection rewards without clicking orange badges directly."""
 
     def _claim_collection_value_page(self, runtime: Runtime, badge_tpl: np.ndarray | None) -> int:
-        claimed = 0
-        for _ in range(8):
-            if runtime.stopped:
-                break
-            frame = runtime.capture()
-            if _is_encyclopedia_main_header(runtime, frame):
-                break
-            hit = runtime.find_text(
-                ("一键领取", "全部领取", "领取全部", "领取奖励", "领取"),
-                roi=(100, 90, 1080, 600),
-                frame=frame,
-                exact=True,
-            )
-            if hit is not None:
-                runtime.click_box(hit.box, post_delay=0.75)
-                _dismiss_encyclopedia_reward(runtime)
-                claimed += 1
-                continue
-            badges = _find_gift_badges_roi(frame, badge_tpl, (80, 90, 1120, 600), threshold=0.76)
-            if badges:
-                bx, by = badges[0]
-                runtime.click(max(60, bx - 24), min(685, by + 20), post_delay=0.75)
-                _dismiss_encyclopedia_reward(runtime)
-                claimed += 1
-                continue
-            break
-
-        for _ in range(3):
-            if runtime.stopped:
-                break
-            frame = runtime.capture()
-            if _is_encyclopedia_main_header(runtime, frame):
-                break
-            runtime.click(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], post_delay=0.75)
-        return claimed
+        return claim_encyclopedia_collection_value_page(runtime, badge_tpl, return_to_main=True)
 
     def _claim_category_page(self, runtime: Runtime, badge_tpl: np.ndarray | None) -> int:
         return claim_encyclopedia_category_page(runtime, badge_tpl, return_to_main=True)
@@ -1377,15 +1063,15 @@ class ClaimEncyclopediaAction(CustomAction):
 
         claimed = 0
         frame = runtime.capture()
-        in_main = _is_encyclopedia_main_header(runtime, frame)
-        in_value_page = (
-            not in_main
-            and runtime.find_text("万象收藏值", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is not None
-        )
+        # Single OCR pass on ENCYCLOPEDIA_HEADER_ROI distinguishes main desk vs 万象收藏值 sub-page.
+        header_hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
+        header_text = (getattr(header_hit, "text", "") or "") if header_hit is not None else ""
+        in_main = header_hit is not None and "收藏值" not in header_text
+        in_value_page = header_hit is not None and "收藏值" in header_text
         in_category = (
             not in_main
             and not in_value_page
-            and runtime.find_text(ENCYCLOPEDIA_CATEGORY_KEYWORDS, roi=(70, 15, 220, 75), frame=frame) is not None
+            and runtime.find_text(ENCYCLOPEDIA_CATEGORY_KEYWORDS, roi=ENCYCLOPEDIA_CATEGORY_HEADER_ROI, frame=frame) is not None
             and (
                 _is_encyclopedia_bar_expanded(frame)
                 or runtime.find_text("收集度", roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
@@ -1414,32 +1100,9 @@ class ClaimEncyclopediaAction(CustomAction):
                 _finish_phone_subpage(runtime)
                 return False
 
-        tried_main_targets: set[str] = set()
-        for _ in range(8):
-            if runtime.stopped:
-                return False
-            frame = runtime.capture()
-            if not _is_encyclopedia_main_header(runtime, frame):
-                runtime.click(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], post_delay=0.8)
-                continue
-            badges = _find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MAIN_BADGE_ROI, threshold=0.76)
-            next_target: tuple[str, int, int] | None = None
-            for bx, by in badges:
-                name, tx, ty = _encyclopedia_main_target(bx, by)
-                key = f"{name}:{tx // 20}:{ty // 20}"
-                if key not in tried_main_targets:
-                    tried_main_targets.add(key)
-                    next_target = (name, tx, ty)
-                    break
-            if next_target is None:
-                break
-
-            name, tx, ty = next_target
-            runtime.click(tx, ty, post_delay=0.95)
-            if name == "当前收藏值":
-                claimed += self._claim_collection_value_page(runtime, badge_tpl)
-            else:
-                claimed += self._claim_category_page(runtime, badge_tpl)
+        claimed += claim_encyclopedia_main_page(runtime, badge_tpl, resident_mode=False)
+        if runtime.stopped:
+            return False
 
         _finish_phone_subpage(runtime)
         runtime.log(f"【领取万象收藏】完成：共领取 {claimed} 项收藏奖励。")

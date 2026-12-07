@@ -338,6 +338,21 @@ class _OrtRuntime:
         raise OrtCtypesError(f"ORT status {code}: {msg}")
 
 
+def _resolve_intra_op_threads(intra_op_threads: int) -> int:
+    """Resolve effective intra-op thread count, capping default `0` to avoid oversubscribing CPU."""
+    val = int(intra_op_threads)
+    if val > 0:
+        return val
+    return min(4, max(1, (os.cpu_count() or 4) // 2))
+
+
+def _norm_dll_key(path: Path) -> str:
+    try:
+        return os.path.normcase(str(path.resolve()))
+    except Exception:
+        return os.path.normcase(str(path))
+
+
 class OrtCtypesSession:
     """Thread-safe single-input / single-output float32 CPU inference session via `onnxruntime_maa.dll`."""
 
@@ -352,15 +367,19 @@ class OrtCtypesSession:
     ) -> None:
         if not model_bytes:
             raise ValueError("model_bytes must be non-empty")
+        if isinstance(model_bytes, memoryview) and not model_bytes.c_contiguous:
+            model_bytes = model_bytes.tobytes()
         self._rt = runtime
         self._lock = threading.Lock()
         self._session = ctypes.c_void_p(0)
         self._closed = False
+        eff_intra_threads = _resolve_intra_op_threads(intra_op_threads)
+        self.intra_op_threads = eff_intra_threads
 
         opts = ctypes.c_void_p(0)
         runtime.check_status(runtime.CreateSessionOptions(ctypes.byref(opts)))
         try:
-            runtime.check_status(runtime.SetIntraOpNumThreads(opts, int(intra_op_threads)))
+            runtime.check_status(runtime.SetIntraOpNumThreads(opts, eff_intra_threads))
             runtime.check_status(runtime.SetInterOpNumThreads(opts, int(inter_op_threads)))
             runtime.check_status(runtime.SetSessionExecutionMode(opts, _ORT_SEQUENTIAL))
             runtime.check_status(runtime.SetSessionGraphOptimizationLevel(opts, _ORT_ENABLE_ALL))
@@ -368,13 +387,14 @@ class OrtCtypesSession:
             runtime.check_status(runtime.AddSessionConfigEntry(opts, b"session.intra_op.allow_spinning", spin_val))
             runtime.check_status(runtime.AddSessionConfigEntry(opts, b"session.inter_op.allow_spinning", spin_val))
 
-            buf = (ctypes.c_ubyte * len(model_bytes)).from_buffer_copy(model_bytes)
+            # Zero-copy read-only view keeping `model_bytes` pinned for CreateSessionFromArray.
+            raw_view = np.frombuffer(model_bytes, dtype=np.uint8)
             sess_ptr = ctypes.c_void_p(0)
             runtime.check_status(
                 runtime.CreateSessionFromArray(
                     runtime.env,
-                    ctypes.c_void_p(ctypes.addressof(buf)),
-                    len(model_bytes),
+                    ctypes.c_void_p(int(raw_view.ctypes.data)),
+                    raw_view.nbytes,
                     opts,
                     ctypes.byref(sess_ptr),
                 )
@@ -521,7 +541,7 @@ _RUNTIMES_BY_PATH: dict[str, _OrtRuntime] = {}
 
 
 def _get_or_create_runtime(resolved: Path) -> _OrtRuntime | None:
-    key = str(resolved.resolve()).lower()
+    key = _norm_dll_key(resolved)
     with _RUNTIME_LOCK:
         cached = _RUNTIMES_BY_PATH.get(key)
         if cached is not None:
@@ -536,7 +556,7 @@ def _get_or_create_runtime(resolved: Path) -> _OrtRuntime | None:
 
 
 def get_ort_runtime(dll_path: str | Path | None = None) -> _OrtRuntime | None:
-    """Return shared `_OrtRuntime` singleton, or `None` if unavailable/incompatible."""
+    """Return shared `_OrtRuntime` cached by normalized DLL path, or `None` if unavailable."""
     global _RUNTIME_INIT, _RUNTIME_INSTANCE
     if dll_path is not None:
         resolved = find_onnxruntime_dll(dll_path)

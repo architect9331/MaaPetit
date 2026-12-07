@@ -1,5 +1,4 @@
-import { useAccountStateStore, periodCompleted, periodTaskLabel, crownTargetStars, crownProgress } from '@/stores/accountStateStore';
-import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { memo, useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -321,18 +320,7 @@ function OptionListRenderer({
   );
 }
 
-export function TaskItem({ instanceId, task }: TaskItemProps) {
-  const account = useAccountStateStore((s) => s.data);
-  const accountError = useAccountStateStore((s) => s.error);
-  const crownTarget = crownTargetStars(task.optionValues);
-  const completedPeriod = periodCompleted(account, task.taskName, crownTarget);
-  const progress = task.taskName === 'crown' ? crownProgress(account) : null;
-  const crownStatus = completedPeriod ? '已完成'
-    : task.enabled || task.runOnce ? (progress && progress.stars >= crownTarget ? '待领奖' : '将挑战')
-    : '未勾选';
-  const periodLabel = progress
-    ? `本期 ${progress.stars}/${progress.total} 星 · ${crownStatus}`
-    : periodTaskLabel(task.taskName, completedPeriod, Boolean(task.enabled || task.runOnce));
+export const TaskItem = memo(function TaskItem({ instanceId, task }: TaskItemProps) {
   const { t } = useTranslation();
   const [isEditing, setIsEditing] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -355,49 +343,49 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
     language,
     getActiveInstance,
     showOptionPreview,
-    instanceTaskRunStatus,
-    instances,
+    taskRunStatus,
+    isInstanceRunning,
+    instanceControllerName,
+    instanceResourceName,
     findMaaTaskIdBySelectedTaskId,
     basePath,
     interfaceTranslations,
-    animatingTaskIds,
+    isAnimating,
     removeAnimatingTaskId,
     globalOptionValues,
   } = useAppStore(
-    useShallow((state) => ({
-      projectInterface: state.projectInterface,
-      toggleTaskEnabled: state.toggleTaskEnabled,
-      setTaskRunOnce: state.setTaskRunOnce,
-      toggleTaskExpanded: state.toggleTaskExpanded,
-      removeTaskFromInstance: state.removeTaskFromInstance,
-      confirmBeforeDelete: state.confirmBeforeDelete,
-      renameTask: state.renameTask,
-      duplicateTask: state.duplicateTask,
-      moveTaskUp: state.moveTaskUp,
-      moveTaskDown: state.moveTaskDown,
-      moveTaskToTop: state.moveTaskToTop,
-      moveTaskToBottom: state.moveTaskToBottom,
-      resolveI18nText: state.resolveI18nText,
-      language: state.language,
-      getActiveInstance: state.getActiveInstance,
-      showOptionPreview: state.showOptionPreview,
-      instanceTaskRunStatus: state.instanceTaskRunStatus,
-      instances: state.instances,
-      findMaaTaskIdBySelectedTaskId: state.findMaaTaskIdBySelectedTaskId,
-      basePath: state.basePath,
-      interfaceTranslations: state.interfaceTranslations,
-      animatingTaskIds: state.animatingTaskIds,
-      removeAnimatingTaskId: state.removeAnimatingTaskId,
-      globalOptionValues: state.globalOptionValues,
-    })),
+    useShallow((state) => {
+      const inst = state.instances.find((i) => i.id === instanceId);
+      return {
+        projectInterface: state.projectInterface,
+        toggleTaskEnabled: state.toggleTaskEnabled,
+        setTaskRunOnce: state.setTaskRunOnce,
+        toggleTaskExpanded: state.toggleTaskExpanded,
+        removeTaskFromInstance: state.removeTaskFromInstance,
+        confirmBeforeDelete: state.confirmBeforeDelete,
+        renameTask: state.renameTask,
+        duplicateTask: state.duplicateTask,
+        moveTaskUp: state.moveTaskUp,
+        moveTaskDown: state.moveTaskDown,
+        moveTaskToTop: state.moveTaskToTop,
+        moveTaskToBottom: state.moveTaskToBottom,
+        resolveI18nText: state.resolveI18nText,
+        language: state.language,
+        getActiveInstance: state.getActiveInstance,
+        showOptionPreview: state.showOptionPreview,
+        taskRunStatus: (state.instanceTaskRunStatus[instanceId]?.[task.id] || 'idle') as TaskRunStatus,
+        isInstanceRunning: Boolean(inst?.isRunning),
+        instanceControllerName: inst?.controllerName,
+        instanceResourceName: inst?.resourceName,
+        findMaaTaskIdBySelectedTaskId: state.findMaaTaskIdBySelectedTaskId,
+        basePath: state.basePath,
+        interfaceTranslations: state.interfaceTranslations,
+        isAnimating: state.animatingTaskIds.includes(task.id),
+        removeAnimatingTaskId: state.removeAnimatingTaskId,
+        globalOptionValues: state.globalOptionValues,
+      };
+    }),
   );
-
-  // 获取任务运行状态
-  const taskRunStatus: TaskRunStatus = instanceTaskRunStatus[instanceId]?.[task.id] || 'idle';
-
-  // 获取实例运行状态
-  const instance = instances.find((i) => i.id === instanceId);
-  const isInstanceRunning = instance?.isRunning || false;
 
   // 获取任务定义 - 支持 MXU 内置特殊任务与 pretask 前置任务
   const isMxuTask = isMxuSpecialTask(task.taskName);
@@ -414,8 +402,8 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
 
   // 检查任务是否与当前控制器/资源兼容
   // 未选择时，使用第一个控制器/资源作为默认值判断兼容性
-  const currentControllerName = instance?.controllerName || projectInterface?.controller[0]?.name;
-  const currentResourceName = instance?.resourceName || projectInterface?.resource[0]?.name;
+  const currentControllerName = instanceControllerName || projectInterface?.controller[0]?.name;
+  const currentResourceName = instanceResourceName || projectInterface?.resource[0]?.name;
   const langKey = getInterfaceLangKey(language);
 
   const isControllerIncompatible = useMemo(
@@ -496,8 +484,7 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
   // 用于追踪选项值变化的 ref（避免首次渲染时触发）
   const prevOptionValuesRef = useRef<string | null>(null);
 
-  // 入场动画状态
-  const isAnimating = animatingTaskIds.includes(task.id);
+  // 入场动画元素 ref
   const animationElementRef = useRef<HTMLDivElement | null>(null);
 
   // 当选项值变化且任务状态为 pending 时，调用 overridePipeline 更新任务配置
@@ -704,7 +691,6 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
 
     return previews;
   }, [
-    account?.rotation,
     task.taskName,
     hasOptions,
     projectInterface?.option,
@@ -760,14 +746,16 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
   );
 
   const handleRunFromHere = useCallback(async () => {
-    if (!instance || isInstanceRunning || isIncompatible) return;
-    await taskStartService.start(instance, { startFromTaskId: task.id });
-  }, [instance, isInstanceRunning, isIncompatible, task.id]);
+    const inst = useAppStore.getState().instances.find((i) => i.id === instanceId);
+    if (!inst || isInstanceRunning || isIncompatible) return;
+    await taskStartService.start(inst, { startFromTaskId: task.id });
+  }, [instanceId, isInstanceRunning, isIncompatible, task.id]);
 
   const handleRunSingle = useCallback(async () => {
-    if (!instance || isInstanceRunning || isIncompatible) return;
-    await taskStartService.start(instance, { singleTaskId: task.id });
-  }, [instance, isInstanceRunning, isIncompatible, task.id]);
+    const inst = useAppStore.getState().instances.find((i) => i.id === instanceId);
+    if (!inst || isInstanceRunning || isIncompatible) return;
+    await taskStartService.start(inst, { singleTaskId: task.id });
+  }, [instanceId, isInstanceRunning, isIncompatible, task.id]);
 
   const handleNameClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -910,7 +898,6 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
           'group bg-bg-secondary/50 rounded-xl border border-border/50 overflow-hidden',
           'transition-all duration-200',
           isDragging && 'shadow-lg opacity-50',
-          completedPeriod && 'opacity-60',
           isAnimating && 'animate-task-slide-in',
         )}
       >
@@ -927,7 +914,6 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
 
           {/* 任务名称 - 紧凑显示 */}
           <span className="text-xs text-text-muted/70 truncate">{displayName}</span>
-          {periodLabel && <span className="ml-auto text-[11px] text-text-muted">{periodLabel}</span>}
         </div>
 
         {/* 右键菜单 */}
@@ -946,7 +932,7 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
       className={clsx(
         'group bg-bg-secondary rounded-xl border border-border transition-shadow relative overflow-hidden',
         isDragging && 'shadow-lg opacity-50',
-        (completedPeriod || isIncompatible) && 'opacity-55',
+        isIncompatible && 'opacity-55',
         taskRunStatus === 'running' && 'task-item-running',
         isAnimating && 'animate-task-slide-in',
       )}
@@ -1029,21 +1015,17 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
                 <span
                   className={clsx(
                     'min-w-0 text-sm font-medium truncate',
-                    completedPeriod || isIncompatible ? 'text-text-muted' : task.enabled
-                      ? 'text-text-primary'
-                      : task.runOnce
-                        ? 'text-accent'
-                        : 'text-text-muted',
+                    isIncompatible
+                      ? 'text-text-muted'
+                      : task.enabled
+                        ? 'text-text-primary'
+                        : task.runOnce
+                          ? 'text-accent'
+                          : 'text-text-muted',
                   )}
                 >
                   {displayName}
                 </span>
-                {periodLabel && (
-                  <span className="shrink-0 text-[11px] text-text-muted rounded-lg bg-bg-tertiary px-1.5 py-0.5"
-                    title={accountError ? `账号状态读取失败：${accountError}` : completedPeriod ? "保留勾选，当前周期自动跳过；下个周期自动恢复。" : "执行前会再次读取账号状态。"}>
-                    {accountError ? "状态读取失败" : periodLabel}
-                  </span>
-                )}
                 {task.customName && (
                   <span className="min-w-0 truncate text-xs text-text-muted">
                     ({originalLabel})
@@ -1215,4 +1197,4 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
       />
     </div>
   );
-}
+});

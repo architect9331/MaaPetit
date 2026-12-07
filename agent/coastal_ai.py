@@ -124,6 +124,54 @@ def _net_backend_name(net) -> str:
     return "opencv_dnn"
 
 
+def _within_water_distance(
+    water_mask: np.ndarray,
+    ix: int,
+    iy: int,
+    max_dist_px: float,
+) -> bool:
+    """Return True if `(ix, iy)` lies within exact Euclidean `max_dist_px` of any nonzero water pixel."""
+    if max_dist_px < 0.0:
+        return False
+    wm_h, wm_w = water_mask.shape[:2]
+    if ix < 0 or ix >= wm_w or iy < 0 or iy >= wm_h:
+        return False
+    if water_mask[iy, ix] > 0:
+        return True
+    if max_dist_px == 0.0:
+        return False
+    rad = int(math.floor(max_dist_px))
+    x0 = max(0, ix - rad)
+    x1 = min(wm_w, ix + rad + 1)
+    y0 = max(0, iy - rad)
+    y1 = min(wm_h, iy + rad + 1)
+    patch = water_mask[y0:y1, x0:x1]
+    if not np.any(patch):
+        return False
+    pys, pxs = np.nonzero(patch)
+    dy = pys + (y0 - iy)
+    dx = pxs + (x0 - ix)
+    return float(np.min(dx * dx + dy * dy)) <= max_dist_px * max_dist_px
+
+
+def _hist_percentiles(counts: np.ndarray, total: int, qs: tuple[float, ...]) -> tuple[float, ...]:
+    """Compute exact linear-interpolated percentiles from a 1D integer coordinate histogram."""
+    cdf = np.cumsum(counts)
+    last = total - 1
+    out: list[float] = []
+    for q in qs:
+        pos = (q / 100.0) * last
+        lo_i = int(math.floor(pos))
+        hi_i = int(math.ceil(pos))
+        lo_v = int(np.searchsorted(cdf, lo_i, side="right"))
+        if hi_i == lo_i:
+            out.append(float(lo_v))
+        else:
+            hi_v = int(np.searchsorted(cdf, hi_i, side="right"))
+            out.append(float(lo_v) + (pos - lo_i) * float(hi_v - lo_v))
+    return tuple(out)
+
+
 class FishDetectorAI:
     """Thread-safe YOLOv8n ONNX fish & gold-fish detector (ORT CPU with `cv2.dnn` fallback)."""
 
@@ -234,16 +282,7 @@ class FishDetectorAI:
         if len(idxs) == 0:
             return []
 
-        # Optional water-proximity guardrail (rejects inland traps while allowing nearshore fish).
-        water_dist: np.ndarray | None = None
-        if water_mask is not None and max_water_dist_px is not None:
-            if int(np.count_nonzero(water_mask)) > 0:
-                water_dist = cv2.distanceTransform(
-                    (water_mask == 0).astype(np.uint8) * 255, cv2.DIST_L2, 3
-                )
-            else:
-                return []
-
+        max_water_d = float(max_water_dist_px) if max_water_dist_px is not None else None
         px, py = float(player_xy[0]), float(player_xy[1])
         results: list[FishDetection] = []
         for idx in np.asarray(idxs).reshape(-1):
@@ -278,10 +317,10 @@ class FishDetectorAI:
             if pier_mask is not None and pier_mask[iy, ix] > 0:
                 continue
 
-            if water_dist is not None and max_water_dist_px is not None:
-                if float(water_dist[iy, ix]) > float(max_water_dist_px):
+            if water_mask is not None and max_water_d is not None:
+                if not _within_water_distance(water_mask, ix, iy, max_water_d):
                     continue
-            elif water_mask is not None and max_water_dist_px is None:
+            elif water_mask is not None and max_water_d is None:
                 # Strict water containment (used by Galactic Bazaar canal mask)
                 if water_mask[iy, ix] == 0:
                     continue
@@ -389,7 +428,7 @@ def analyze_pier_obstacle(
         return PierObstacleState(False, 0, 0, 0, None, None, False)
 
     h, w = pier_mask.shape[:2]
-    total_px = int(np.count_nonzero(pier_mask))
+    total_px = int(cv2.countNonZero(pier_mask)) if pier_mask.dtype == np.uint8 else int(np.count_nonzero(pier_mask))
     if total_px < 4000:
         return PierObstacleState(False, 0, 0, total_px, None, None, False)
 
@@ -397,7 +436,8 @@ def analyze_pier_obstacle(
     y0, y1 = int(h * 0.10), int(h * 0.61)
     x0, x1 = int(w * 0.18), int(w * 0.82)
     ahead_roi = pier_mask[y0:y1, x0:x1]
-    ahead_px = int(np.count_nonzero(ahead_roi))
+    ahead_col_counts = np.count_nonzero(ahead_roi, axis=0)
+    ahead_px = int(ahead_col_counts.sum())
 
     # Immediate player-feet contact zone
     fy0, fy1 = int(h * 0.40), int(h * 0.65)
@@ -409,16 +449,19 @@ def analyze_pier_obstacle(
     cx0, cx1 = int(w * 0.34), int(w * 0.66)
     center_px = int(np.count_nonzero(pier_mask[cy0:cy1, cx0:cx1]))
 
-    # Compute robust full-frame pier bounding edges (2nd/98th percentile over main pier body)
-    # so closed-loop bypass can servo directly off the pier's exact relative position to (640, 420).
-    all_ys, all_xs = np.nonzero(pier_mask)
-    pier_left_x = float(np.percentile(all_xs, 2))
-    pier_right_x = float(np.percentile(all_xs, 98))
-    pier_top_y = float(np.percentile(all_ys, 2))
-    pier_bottom_y = float(np.percentile(all_ys, 98))
+    # Compute exact full-frame pier bounding edges (2nd/98th percentile over main pier body)
+    # via O(H*W) row/column histograms + cumsum + searchsorted instead of O(N log N) np.nonzero + sort.
+    col_counts = np.count_nonzero(pier_mask, axis=0)
+    row_counts = np.count_nonzero(pier_mask, axis=1)
+    pier_left_x, pier_right_x = _hist_percentiles(col_counts, total_px, (2.0, 98.0))
+    pier_top_y, pier_bottom_y = _hist_percentiles(row_counts, total_px, (2.0, 98.0))
 
-    ys, xs = np.nonzero(ahead_roi)
-    pier_cx = (float(x0) + float(np.mean(xs))) if xs.size > 0 else float(np.mean(all_xs))
+    if ahead_px > 0:
+        pier_cx = float(x0) + float(
+            np.dot(ahead_col_counts, np.arange(ahead_roi.shape[1], dtype=np.float64))
+        ) / float(ahead_px)
+    else:
+        pier_cx = float(np.dot(col_counts, np.arange(w, dtype=np.float64))) / float(total_px)
 
     blocking_center = center_px >= 6000 or near_feet_px >= 2500
     detected = ahead_px >= ahead_min_px and (blocking_center or ahead_px >= 32000)

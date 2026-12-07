@@ -25,7 +25,7 @@ PROTOCOL_VERSION = "2025-06-18"
 MAX_BACKUPS = 20
 START_TASK = "__MXU_PRETASK__start_game"
 # Not safe to turn on for users: they exist for development and need manual setup.
-HIDDEN_GROUPS = {"developer", "developer_zhaoxi", "developer_xinghai"}
+HIDDEN_GROUPS = {"developer"}
 
 
 class ToolError(Exception):
@@ -213,9 +213,10 @@ def save_config(config):
 def get_setup_status(_):
     interface = load_interface()
     config = load_config()
+    is_running = running()
     status = {
-        "version": interface["version"], "app_running": running(), "config_exists": config is not None,
-        "can_write": ALLOW_WRITE and not running() and config is not None, "write_enabled": ALLOW_WRITE,
+        "version": interface["version"], "app_running": is_running, "config_exists": config is not None,
+        "can_write": ALLOW_WRITE and not is_running and config is not None, "write_enabled": ALLOW_WRITE,
         "first_run_notice_confirmed": False, "pages": [],
         "requirements": ["游戏画面为 16:9 窗口模式，推荐 1920×1080 或 1280×720",
                          "若游戏以管理员权限运行，请同样以管理员权限启动 MaaPetit",
@@ -310,8 +311,8 @@ def set_task_option(args):
     page = page_of(config, args["page"])
     interface = load_interface()
     definition = task_definitions(interface).get(args["task"])
-    if not definition:
-        raise ToolError(f"没有任务 {args['task']}。")
+    if not definition or not visible(definition):
+        raise ToolError(f"没有任务 {args['task']}，可以先调用 list_tasks。")
     allowed = []
     for key in definition.get("option", []):
         option_keys(key, interface["options"], allowed)
@@ -329,7 +330,12 @@ def set_game_keys(args):
     allowed_keys = [key for key in interface["global_options"] if key.startswith("GameKey")]
     if args["option"] not in allowed_keys:
         raise ToolError(f"按键选项只能是 {allowed_keys}。")
-    raw_value = args["value"] if "value" in args else args["values"]
+    if "value" in args:
+        raw_value = args["value"]
+    elif "values" in args:
+        raw_value = args["values"]
+    else:
+        raise ToolError(f"修改按键选项 {args['option']} 时必须提供 value 或 values 参数。")
     value = checked_value(args["option"], interface["options"][args["option"]], raw_value)
     config.setdefault("globalOptionValues", {})[args["option"]] = value
     return {"option": args["option"], "stored": value, "backup": save_config(config)}

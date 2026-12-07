@@ -10,7 +10,7 @@ import time as wall_time
 from task_control import task_time as time
 
 from .models import GameWindowClosed, NavigationError
-from game_keys import Binding, GameKeys, MACRO_KEYS
+from game_keys import Binding, GameKeys, MACRO_KEYS, parse_key
 
 
 MAX_CAMERA_PIXELS = 8192
@@ -54,11 +54,91 @@ class MouseInput(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("payload", InputPayload)]
 
 
+def _init_win32_dlls():
+    if os.name != "nt":
+        return None, None
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetCurrentThreadId.argtypes = []
+    k32.GetCurrentThreadId.restype = wintypes.DWORD
+    u32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(MouseInput), ctypes.c_int]
+    u32.SendInput.restype = wintypes.UINT
+    u32.GetForegroundWindow.argtypes = []
+    u32.GetForegroundWindow.restype = wintypes.HWND
+    u32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    u32.SetForegroundWindow.restype = wintypes.BOOL
+    u32.BringWindowToTop.argtypes = [wintypes.HWND]
+    u32.BringWindowToTop.restype = wintypes.BOOL
+    u32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    u32.ShowWindow.restype = wintypes.BOOL
+    u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    u32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    u32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+    u32.AttachThreadInput.restype = wintypes.BOOL
+    u32.IsWindowVisible.argtypes = [wintypes.HWND]
+    u32.IsWindowVisible.restype = wintypes.BOOL
+    u32.IsWindow.argtypes = [wintypes.HWND]
+    u32.IsWindow.restype = wintypes.BOOL
+    u32.IsIconic.argtypes = [wintypes.HWND]
+    u32.IsIconic.restype = wintypes.BOOL
+    u32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
+    u32.MapVirtualKeyW.restype = wintypes.UINT
+    u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    u32.PostMessageW.restype = wintypes.BOOL
+    u32.SendMessageTimeoutW.argtypes = [
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+        wintypes.UINT,
+        wintypes.UINT,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    u32.SendMessageTimeoutW.restype = ctypes.c_size_t
+    u32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    u32.GetClientRect.restype = wintypes.BOOL
+    u32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    u32.ClientToScreen.restype = wintypes.BOOL
+    u32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    u32.GetCursorPos.restype = wintypes.BOOL
+    u32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+    u32.SetCursorPos.restype = wintypes.BOOL
+    u32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    u32.MonitorFromWindow.restype = wintypes.HMONITOR
+    u32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]
+    u32.GetMonitorInfoW.restype = wintypes.BOOL
+    try:
+        u32.SetThreadDpiAwarenessContext.argtypes = [wintypes.HANDLE]
+        u32.SetThreadDpiAwarenessContext.restype = wintypes.HANDLE
+    except Exception:
+        pass
+    u32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    u32.GetWindowTextLengthW.restype = ctypes.c_int
+    u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    u32.GetWindowTextW.restype = ctypes.c_int
+    u32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    u32.GetClassNameW.restype = ctypes.c_int
+    u32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+    u32.keybd_event.restype = None
+    u32.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
+    u32.mouse_event.restype = None
+    return u32, k32
+
+
+_ORIG_WINDLL = getattr(ctypes, "WinDLL", None)
+_USER32, _KERNEL32 = _init_win32_dlls()
+
+
 def send_mouse(user32, flags, *, dx=0, dy=0, data=0):
     event = MouseInput(type=0, payload=InputPayload(mouse=MouseEvent(
         dx=dx, dy=dy, mouseData=data, dwFlags=flags)))
-    user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(MouseInput), ctypes.c_int]
-    user32.SendInput.restype = wintypes.UINT
+    if (
+        user32 is not _USER32
+        and hasattr(user32.SendInput, "argtypes")
+        and user32.SendInput.argtypes is None
+    ):
+        user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(MouseInput), ctypes.c_int]
+        user32.SendInput.restype = wintypes.UINT
     return user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(event)) == 1
 
 
@@ -84,6 +164,7 @@ class ForegroundInput:
         self.buttons = set()
         self._bg_left_held = False
         self._bg_left_lparam = 0
+        self._bounds_cache: dict[tuple[int, bool], tuple[int, int, int, int] | None] | None = None
         self.bindings = bindings or GameKeys()
         if os.name != "nt":
             raise NavigationError("前台导航仅支持 Windows 游戏窗口。")
@@ -103,63 +184,12 @@ class ForegroundInput:
                              | MaaWin32ScreencapMethodEnum.DXGI_DesktopDup)
         self.capture_requires_foreground = bool(type(capture_method) is int
                                                 and capture_method & screen_methods)
-        self.user32 = ctypes.WinDLL("user32", use_last_error=True)
-        self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        self.kernel32.GetCurrentThreadId.argtypes = []
-        self.kernel32.GetCurrentThreadId.restype = wintypes.DWORD
-        self.user32.GetForegroundWindow.argtypes = []
-        self.user32.GetForegroundWindow.restype = wintypes.HWND
-        self.user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-        self.user32.SetForegroundWindow.restype = wintypes.BOOL
-        self.user32.BringWindowToTop.argtypes = [wintypes.HWND]
-        self.user32.BringWindowToTop.restype = wintypes.BOOL
-        self.user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-        self.user32.ShowWindow.restype = wintypes.BOOL
-        self.user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-        self.user32.GetWindowThreadProcessId.restype = wintypes.DWORD
-        self.user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
-        self.user32.AttachThreadInput.restype = wintypes.BOOL
-        self.user32.IsWindowVisible.argtypes = [wintypes.HWND]
-        self.user32.IsWindowVisible.restype = wintypes.BOOL
-        self.user32.IsWindow.argtypes = [wintypes.HWND]
-        self.user32.IsWindow.restype = wintypes.BOOL
-        self.user32.IsIconic.argtypes = [wintypes.HWND]
-        self.user32.IsIconic.restype = wintypes.BOOL
-        self.user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
-        self.user32.MapVirtualKeyW.restype = wintypes.UINT
-        self.user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-        self.user32.PostMessageW.restype = wintypes.BOOL
-        self.user32.SendMessageTimeoutW.argtypes = [
-            wintypes.HWND,
-            wintypes.UINT,
-            wintypes.WPARAM,
-            wintypes.LPARAM,
-            wintypes.UINT,
-            wintypes.UINT,
-            ctypes.POINTER(ctypes.c_size_t),
-        ]
-        self.user32.SendMessageTimeoutW.restype = ctypes.c_size_t
-        self.user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
-        self.user32.GetClientRect.restype = wintypes.BOOL
-        self.user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
-        self.user32.ClientToScreen.restype = wintypes.BOOL
-        self.user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
-        self.user32.SetCursorPos.restype = wintypes.BOOL
-        self.user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
-        self.user32.MonitorFromWindow.restype = wintypes.HMONITOR
-        self.user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]
-        self.user32.GetMonitorInfoW.restype = wintypes.BOOL
-        try:
-            self.user32.SetThreadDpiAwarenessContext.argtypes = [wintypes.HANDLE]
-            self.user32.SetThreadDpiAwarenessContext.restype = wintypes.HANDLE
-        except Exception:
-            pass
-        self.user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
-        self.user32.GetWindowTextLengthW.restype = ctypes.c_int
-        self.user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-        self.user32.GetWindowTextW.restype = ctypes.c_int
-        self.user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-        self.user32.GetClassNameW.restype = ctypes.c_int
+        if _USER32 is not None and getattr(ctypes, "WinDLL", None) is _ORIG_WINDLL:
+            self.user32 = _USER32
+            self.kernel32 = _KERNEL32
+        else:
+            self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+            self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         if not self.user32.IsWindow(self.hwnd):
             raise GameWindowClosed("连接的游戏窗口已经关闭，请重新连接。")
         class_name = ctypes.create_unicode_buffer(257)
@@ -226,6 +256,19 @@ class ForegroundInput:
                 except Exception:
                     pass
 
+    @contextmanager
+    def _cached_clickable_bounds(self):
+        """Cache _clickable_screen_bounds() within a single click/drag/scroll operation."""
+        existing = getattr(self, "_bounds_cache", None)
+        if existing is not None:
+            yield
+            return
+        self._bounds_cache = {}
+        try:
+            yield
+        finally:
+            self._bounds_cache = None
+
     def _clickable_screen_bounds(
         self,
         *,
@@ -233,6 +276,24 @@ class ForegroundInput:
         check_work_area: bool = True,
     ) -> tuple[int, int, int, int] | None:
         """Compute physical screen bounds inside client area and away from taskbar/offscreen edges."""
+        cache = getattr(self, "_bounds_cache", None)
+        cache_key = (int(margin_px), bool(check_work_area))
+        if cache is not None and cache_key in cache:
+            return cache[cache_key]
+        bounds = self._compute_clickable_screen_bounds(
+            margin_px=margin_px,
+            check_work_area=check_work_area,
+        )
+        if cache is not None:
+            cache[cache_key] = bounds
+        return bounds
+
+    def _compute_clickable_screen_bounds(
+        self,
+        *,
+        margin_px: int = 2,
+        check_work_area: bool = True,
+    ) -> tuple[int, int, int, int] | None:
         with self._per_monitor_dpi():
             if not self.user32.IsWindow(self.hwnd):
                 return None
@@ -310,25 +371,26 @@ class ForegroundInput:
     def _borrowed_cursor(self, screen_x: int, screen_y: int, *, enabled: bool = True, lease_ms: int = 450):
         from mouse_guard import guarded_borrowed_cursor
 
-        clip_rect = (
-            self._clickable_screen_bounds(margin_px=2, check_work_area=True)
-            if enabled
-            else None
-        )
-        with guarded_borrowed_cursor(
-            screen_x,
-            screen_y,
-            enabled=enabled,
-            clickable_check=lambda sx, sy: self._screen_point_clickable(
-                sx, sy, margin_px=2, check_work_area=True
-            ),
-            per_monitor_dpi=self._per_monitor_dpi,
-            stopped=self.stopped,
-            ready=self.capturable,
-            lease_ms=lease_ms,
-            clip_rect=clip_rect,
-        ) as lease:
-            yield lease
+        with self._cached_clickable_bounds():
+            clip_rect = (
+                self._clickable_screen_bounds(margin_px=2, check_work_area=True)
+                if enabled
+                else None
+            )
+            with guarded_borrowed_cursor(
+                screen_x,
+                screen_y,
+                enabled=enabled,
+                clickable_check=lambda sx, sy: self._screen_point_clickable(
+                    sx, sy, margin_px=2, check_work_area=True
+                ),
+                per_monitor_dpi=self._per_monitor_dpi,
+                stopped=self.stopped,
+                ready=self.capturable,
+                lease_ms=lease_ms,
+                clip_rect=clip_rect,
+            ) as lease:
+                yield lease
 
     def _send_window_message(
         self,
@@ -536,51 +598,52 @@ class ForegroundInput:
             raise NavigationError("后台点击时长参数无效。")
         if self.stopped() or not self.capturable():
             return False
-        coords = self._window_point_coords(x, y, ref_size=ref_size, check_work_area=bool(with_cursor_pos))
-        if coords is None:
-            return False
-        lparam, screen_x, screen_y, _, _ = coords
-        if not self._wake_background_window(pause):
-            return False
-        alt_scan = self.user32.MapVirtualKeyW(18, 4) if hold_alt else 0
-        alt_down_lp = (1 | ((alt_scan & 0xFF) << 16) | (1 << 29)) if hold_alt else 0
-        alt_up_lp = (alt_down_lp | 0xC0000000) if hold_alt else 0
-        alt_sent = False
-        with self._borrowed_cursor(screen_x, screen_y, enabled=with_cursor_pos, lease_ms=450) as cursor_ok:
-            if not cursor_ok:
+        with self._cached_clickable_bounds():
+            coords = self._window_point_coords(x, y, ref_size=ref_size, check_work_area=bool(with_cursor_pos))
+            if coords is None:
                 return False
-            try:
-                if hold_alt:
-                    self.user32.PostMessageW(self.hwnd, 0x0104, 18, alt_down_lp)
-                    alt_sent = True
-                    wall_time.sleep(0.045)
-                if with_cursor_pos:
-                    wall_time.sleep(0.002)
-                if not self._send_window_message(_WM_MOUSEMOVE, 0, lparam, "后台鼠标移动", allow_post_fallback=True):
-                    return False
-                # Let unfocused Unity EventSystem / InputSystem update hover coordinates before DOWN.
-                wall_time.sleep(0.06 if with_cursor_pos else 0.01)
-                if with_cursor_pos and hasattr(cursor_ok, "renew"):
-                    cursor_ok.renew(350)
-                if not self._send_window_message(_WM_LBUTTONDOWN, _MK_LBUTTON, lparam, "后台鼠标点击"):
+            lparam, screen_x, screen_y, _, _ = coords
+            if not self._wake_background_window(pause):
+                return False
+            alt_scan = self.user32.MapVirtualKeyW(18, 4) if hold_alt else 0
+            alt_down_lp = (1 | ((alt_scan & 0xFF) << 16) | (1 << 29)) if hold_alt else 0
+            alt_up_lp = (alt_down_lp | 0xC0000000) if hold_alt else 0
+            alt_sent = False
+            with self._borrowed_cursor(screen_x, screen_y, enabled=with_cursor_pos, lease_ms=450) as cursor_ok:
+                if not cursor_ok:
                     return False
                 try:
+                    if hold_alt:
+                        self.user32.PostMessageW(self.hwnd, 0x0104, 18, alt_down_lp)
+                        alt_sent = True
+                        wall_time.sleep(0.045)
                     if with_cursor_pos:
-                        wall_time.sleep(seconds)
-                        pressed = not self.stopped()
-                    else:
-                        pressed = bool(pause(seconds)) if pause is not None else (wall_time.sleep(seconds), not self.stopped())[1]
+                        wall_time.sleep(0.002)
+                    if not self._send_window_message(_WM_MOUSEMOVE, 0, lparam, "后台鼠标移动", allow_post_fallback=True):
+                        return False
+                    # Let unfocused Unity EventSystem / InputSystem update hover coordinates before DOWN.
+                    wall_time.sleep(0.06 if with_cursor_pos else 0.01)
+                    if with_cursor_pos and hasattr(cursor_ok, "renew"):
+                        cursor_ok.renew(350)
+                    if not self._send_window_message(_WM_LBUTTONDOWN, _MK_LBUTTON, lparam, "后台鼠标点击"):
+                        return False
+                    try:
+                        if with_cursor_pos:
+                            wall_time.sleep(seconds)
+                            pressed = not self.stopped()
+                        else:
+                            pressed = bool(pause(seconds)) if pause is not None else (wall_time.sleep(seconds), not self.stopped())[1]
+                    finally:
+                        self._send_window_message(
+                            _WM_LBUTTONUP, 0, lparam, "后台鼠标点击释放", allow_post_fallback=True, ignore_stop=True
+                        )
+                    if with_cursor_pos:
+                        wall_time.sleep(0.025)
+                        return pressed and not self.stopped()
+                    return pressed
                 finally:
-                    self._send_window_message(
-                        _WM_LBUTTONUP, 0, lparam, "后台鼠标点击释放", allow_post_fallback=True, ignore_stop=True
-                    )
-                if with_cursor_pos:
-                    wall_time.sleep(0.025)
-                    return pressed and not self.stopped()
-                return pressed
-            finally:
-                if alt_sent and self.user32.IsWindow(self.hwnd):
-                    self.user32.PostMessageW(self.hwnd, 0x0105, 18, alt_up_lp)
+                    if alt_sent and self.user32.IsWindow(self.hwnd):
+                        self.user32.PostMessageW(self.hwnd, 0x0105, 18, alt_up_lp)
 
     def swipe_window_pos(
         self,
@@ -594,107 +657,108 @@ class ForegroundInput:
         """Send a synchronous bounded drag between two points in background by briefly borrowing the cursor."""
         if self.stopped() or not self.capturable():
             return False
-        c0 = self._window_point_coords(begin[0], begin[1], ref_size=ref_size, check_work_area=True)
-        c1 = self._window_point_coords(end[0], end[1], ref_size=ref_size, check_work_area=True)
-        if c0 is None or c1 is None:
-            return False
-        lp0, sx0, sy0, cx0, cy0 = c0
-        lp1, sx1, sy1, cx1, cy1 = c1
-        if not self._wake_background_window():
-            return False
-        duration_s = max(0.08, min(1.5, float(duration_ms or 160) / 1000.0))
-        hold_s = max(0.0, min(1.0, float(end_hold_ms or 0) / 1000.0))
-        use_eased = hold_s > 0.0
-        last_lp = lp0
-        pressed = False
-        with self._borrowed_cursor(sx0, sy0, enabled=True, lease_ms=500) as cursor_lease:
-            if not cursor_lease:
+        with self._cached_clickable_bounds():
+            c0 = self._window_point_coords(begin[0], begin[1], ref_size=ref_size, check_work_area=True)
+            c1 = self._window_point_coords(end[0], end[1], ref_size=ref_size, check_work_area=True)
+            if c0 is None or c1 is None:
                 return False
-            wall_time.sleep(0.002)
-            if not self._send_window_message(_WM_MOUSEMOVE, 0, lp0, "后台拖动起点", allow_post_fallback=True):
+            lp0, sx0, sy0, cx0, cy0 = c0
+            lp1, sx1, sy1, cx1, cy1 = c1
+            if not self._wake_background_window():
                 return False
-            wall_time.sleep(0.02)
-            if not self._send_window_message(_WM_LBUTTONDOWN, _MK_LBUTTON, lp0, "后台拖动按下"):
-                return False
-            pressed = True
-            try:
-                wall_time.sleep(0.015)
+            duration_s = max(0.08, min(1.5, float(duration_ms or 160) / 1000.0))
+            hold_s = max(0.0, min(1.0, float(end_hold_ms or 0) / 1000.0))
+            use_eased = hold_s > 0.0
+            last_lp = lp0
+            pressed = False
+            with self._borrowed_cursor(sx0, sy0, enabled=True, lease_ms=500) as cursor_lease:
+                if not cursor_lease:
+                    return False
+                wall_time.sleep(0.002)
+                if not self._send_window_message(_WM_MOUSEMOVE, 0, lp0, "后台拖动起点", allow_post_fallback=True):
+                    return False
+                wall_time.sleep(0.02)
+                if not self._send_window_message(_WM_LBUTTONDOWN, _MK_LBUTTON, lp0, "后台拖动按下"):
+                    return False
+                pressed = True
+                try:
+                    wall_time.sleep(0.015)
 
-                def _move_bg(cx: int, cy: int, sx: int, sy: int) -> bool:
-                    nonlocal last_lp
-                    if not self._screen_point_clickable(sx, sy, margin_px=2, check_work_area=True):
-                        return False
-                    last_lp = ((cy & 0xFFFF) << 16) | (cx & 0xFFFF)
-                    cursor_lease.renew(400)
-                    with self._per_monitor_dpi():
-                        self.user32.SetCursorPos(sx, sy)
-                    return self._send_window_message(
-                        _WM_MOUSEMOVE, _MK_LBUTTON, last_lp, "后台拖动轨迹", allow_post_fallback=True
-                    )
-
-                start_cx, start_cy, start_sx, start_sy = cx0, cy0, sx0, sy0
-                dist_px = ((end[0] - begin[0]) ** 2 + (end[1] - begin[1]) ** 2) ** 0.5
-                if use_eased and dist_px >= 40.0:
-                    # Cross Unity's pixelDragThreshold cleanly right near start so OnBeginDrag
-                    # anchors before the main fast drag instead of eating the first large jump.
-                    prime_frac = min(14.0, dist_px * 0.10) / dist_px
-                    start_cx = round(cx0 + (cx1 - cx0) * prime_frac)
-                    start_cy = round(cy0 + (cy1 - cy0) * prime_frac)
-                    start_sx = round(sx0 + (sx1 - sx0) * prime_frac)
-                    start_sy = round(sy0 + (sy1 - sy0) * prime_frac)
-                    if not _move_bg(start_cx, start_cy, start_sx, start_sy):
-                        return False
-                    wall_time.sleep(0.014)
-
-                step_interval = 0.014
-                t0 = wall_time.monotonic()
-                last_c = (start_cx, start_cy)
-                while True:
-                    if self.stopped() or not self.capturable():
-                        return False
-                    elapsed = wall_time.monotonic() - t0
-                    if elapsed <= 0.0:
-                        wall_time.sleep(min(step_interval, duration_s))
-                        continue
-                    u = min(1.0, elapsed / duration_s)
-                    ratio = (1.0 - (1.0 - u) ** 3) if use_eased else u
-                    cx = round(start_cx + (cx1 - start_cx) * ratio)
-                    cy = round(start_cy + (cy1 - start_cy) * ratio)
-                    sx = round(start_sx + (sx1 - start_sx) * ratio)
-                    sy = round(start_sy + (sy1 - start_sy) * ratio)
-                    if (cx, cy) != last_c or u >= 1.0:
-                        if not _move_bg(cx, cy, sx, sy):
+                    def _move_bg(cx: int, cy: int, sx: int, sy: int) -> bool:
+                        nonlocal last_lp
+                        if not self._screen_point_clickable(sx, sy, margin_px=2, check_work_area=True):
                             return False
-                        last_c = (cx, cy)
-                    if u >= 1.0:
-                        break
-                    remaining = duration_s - (wall_time.monotonic() - t0)
-                    if remaining > 0.0:
-                        wall_time.sleep(min(step_interval, remaining))
+                        last_lp = ((cy & 0xFFFF) << 16) | (cx & 0xFFFF)
+                        cursor_lease.renew(400)
+                        with self._per_monitor_dpi():
+                            self.user32.SetCursorPos(sx, sy)
+                        return self._send_window_message(
+                            _WM_MOUSEMOVE, _MK_LBUTTON, last_lp, "后台拖动轨迹", allow_post_fallback=True
+                        )
 
-                if last_lp != lp1:
-                    if not _move_bg(cx1, cy1, sx1, sy1):
-                        return False
+                    start_cx, start_cy, start_sx, start_sy = cx0, cy0, sx0, sy0
+                    dist_px = ((end[0] - begin[0]) ** 2 + (end[1] - begin[1]) ** 2) ** 0.5
+                    if use_eased and dist_px >= 40.0:
+                        # Cross Unity's pixelDragThreshold cleanly right near start so OnBeginDrag
+                        # anchors before the main fast drag instead of eating the first large jump.
+                        prime_frac = min(14.0, dist_px * 0.10) / dist_px
+                        start_cx = round(cx0 + (cx1 - cx0) * prime_frac)
+                        start_cy = round(cy0 + (cy1 - cy0) * prime_frac)
+                        start_sx = round(sx0 + (sx1 - sx0) * prime_frac)
+                        start_sy = round(sy0 + (sy1 - sy0) * prime_frac)
+                        if not _move_bg(start_cx, start_cy, start_sx, start_sy):
+                            return False
+                        wall_time.sleep(0.014)
 
-                if hold_s > 0.0:
-                    hold_deadline = wall_time.monotonic() + hold_s
+                    step_interval = 0.014
+                    t0 = wall_time.monotonic()
+                    last_c = (start_cx, start_cy)
                     while True:
                         if self.stopped() or not self.capturable():
                             return False
-                        cursor_lease.renew(400)
-                        remaining = hold_deadline - wall_time.monotonic()
-                        if remaining <= 0.0:
+                        elapsed = wall_time.monotonic() - t0
+                        if elapsed <= 0.0:
+                            wall_time.sleep(min(step_interval, duration_s))
+                            continue
+                        u = min(1.0, elapsed / duration_s)
+                        ratio = (1.0 - (1.0 - u) ** 3) if use_eased else u
+                        cx = round(start_cx + (cx1 - start_cx) * ratio)
+                        cy = round(start_cy + (cy1 - start_cy) * ratio)
+                        sx = round(start_sx + (sx1 - start_sx) * ratio)
+                        sy = round(start_sy + (sy1 - start_sy) * ratio)
+                        if (cx, cy) != last_c or u >= 1.0:
+                            if not _move_bg(cx, cy, sx, sy):
+                                return False
+                            last_c = (cx, cy)
+                        if u >= 1.0:
                             break
-                        wall_time.sleep(min(0.025, remaining))
-                else:
-                    wall_time.sleep(0.03)
-                return not self.stopped()
-            finally:
-                if pressed:
-                    self._send_window_message(
-                        _WM_LBUTTONUP, 0, last_lp, "后台拖动释放", allow_post_fallback=True, ignore_stop=True
-                    )
-                    wall_time.sleep(0.02)
+                        remaining = duration_s - (wall_time.monotonic() - t0)
+                        if remaining > 0.0:
+                            wall_time.sleep(min(step_interval, remaining))
+
+                    if last_lp != lp1:
+                        if not _move_bg(cx1, cy1, sx1, sy1):
+                            return False
+
+                    if hold_s > 0.0:
+                        hold_deadline = wall_time.monotonic() + hold_s
+                        while True:
+                            if self.stopped() or not self.capturable():
+                                return False
+                            cursor_lease.renew(400)
+                            remaining = hold_deadline - wall_time.monotonic()
+                            if remaining <= 0.0:
+                                break
+                            wall_time.sleep(min(0.025, remaining))
+                    else:
+                        wall_time.sleep(0.03)
+                    return not self.stopped()
+                finally:
+                    if pressed:
+                        self._send_window_message(
+                            _WM_LBUTTONUP, 0, last_lp, "后台拖动释放", allow_post_fallback=True, ignore_stop=True
+                        )
+                        wall_time.sleep(0.02)
 
     def scroll_window_pos(
         self,
@@ -710,39 +774,40 @@ class ForegroundInput:
         """Send synchronous WM_MOUSEWHEEL in background by briefly borrowing the cursor."""
         if self.stopped() or not self.capturable():
             return False
-        coords = self._window_point_coords(x, y, ref_size=ref_size, check_work_area=True)
-        if coords is None:
-            return False
-        lparam, screen_x, screen_y, _, _ = coords
-        if not self._wake_background_window():
-            return False
-        screen_lparam = ((screen_y & 0xFFFF) << 16) | (screen_x & 0xFFFF)
-        repeat = max(1, min(12, int(steps or 1)))
-        gap = max(0.0, min(0.2, float(step_interval)))
-        with self._borrowed_cursor(screen_x, screen_y, enabled=True, lease_ms=450) as cursor_ok:
-            if not cursor_ok:
+        with self._cached_clickable_bounds():
+            coords = self._window_point_coords(x, y, ref_size=ref_size, check_work_area=True)
+            if coords is None:
                 return False
-            wall_time.sleep(0.002)
-            if not self._send_window_message(_WM_MOUSEMOVE, 0, lparam, "后台鼠标移动", allow_post_fallback=True):
+            lparam, screen_x, screen_y, _, _ = coords
+            if not self._wake_background_window():
                 return False
-            wall_time.sleep(0.04)
-            for idx in range(repeat):
-                if self.stopped() or not self.capturable():
+            screen_lparam = ((screen_y & 0xFFFF) << 16) | (screen_x & 0xFFFF)
+            repeat = max(1, min(12, int(steps or 1)))
+            gap = max(0.0, min(0.2, float(step_interval)))
+            with self._borrowed_cursor(screen_x, screen_y, enabled=True, lease_ms=450) as cursor_ok:
+                if not cursor_ok:
                     return False
-                if hasattr(cursor_ok, "renew"):
-                    cursor_ok.renew(350)
-                if dy:
-                    delta_y = max(-32768, min(32767, round(dy)))
-                    if not self._send_window_message(_WM_MOUSEWHEEL, (delta_y & 0xFFFF) << 16, screen_lparam, "后台滚轮消息"):
+                wall_time.sleep(0.002)
+                if not self._send_window_message(_WM_MOUSEMOVE, 0, lparam, "后台鼠标移动", allow_post_fallback=True):
+                    return False
+                wall_time.sleep(0.04)
+                for idx in range(repeat):
+                    if self.stopped() or not self.capturable():
                         return False
-                if dx:
-                    delta_x = max(-32768, min(32767, round(dx)))
-                    if not self._send_window_message(_WM_MOUSEHWHEEL, (delta_x & 0xFFFF) << 16, screen_lparam, "后台横向滚轮消息"):
-                        return False
-                if idx + 1 < repeat and gap > 0.0:
-                    wall_time.sleep(gap)
-            wall_time.sleep(0.03)
-        return not self.stopped()
+                    if hasattr(cursor_ok, "renew"):
+                        cursor_ok.renew(350)
+                    if dy:
+                        delta_y = max(-32768, min(32767, round(dy)))
+                        if not self._send_window_message(_WM_MOUSEWHEEL, (delta_y & 0xFFFF) << 16, screen_lparam, "后台滚轮消息"):
+                            return False
+                    if dx:
+                        delta_x = max(-32768, min(32767, round(dx)))
+                        if not self._send_window_message(_WM_MOUSEHWHEEL, (delta_x & 0xFFFF) << 16, screen_lparam, "后台横向滚轮消息"):
+                            return False
+                    if idx + 1 < repeat and gap > 0.0:
+                        wall_time.sleep(gap)
+                wall_time.sleep(0.03)
+            return not self.stopped()
 
     @property
     def generation(self):
@@ -850,6 +915,29 @@ class ForegroundInput:
         return {"hold_seconds": hold, "settle_seconds": settle,
                 "forward_input_seconds": released_at-started}
 
+    def release_binding(self, binding: Binding | str) -> None:
+        """Release a key or mouse binding without calling check(), swallowing benign errors."""
+        resolved = binding
+        if isinstance(binding, str):
+            try:
+                resolved = self.bindings.get(binding)
+            except Exception:
+                try:
+                    resolved = parse_key(binding)
+                except Exception:
+                    return
+        if resolved is None:
+            return
+        try:
+            kind = getattr(resolved, "kind", None)
+            code = getattr(resolved, "code", None)
+            if kind == "mouse" and code is not None:
+                self.release_mouse(code)
+            elif kind == "key" and code is not None:
+                self.release_key(code)
+        except Exception:
+            pass
+
     def release_key(self, key):
         if key not in self.held:
             return
@@ -929,7 +1017,7 @@ class ForegroundInput:
         try:
             self.wait(seconds)
         finally:
-            self._up(binding)
+            self.release_binding(binding)
 
     def key_down(self, key):
         if key not in MACRO_KEYS:
@@ -1014,7 +1102,13 @@ class ForegroundInput:
             time.sleep(min(.05, max(0, deadline-time.monotonic())))
 
 
-def relative_camera(controller, dx: int, dy: int) -> bool:
+def relative_camera(
+    controller,
+    dx: int,
+    dy: int,
+    *,
+    adapter: ForegroundInput | None = None,
+) -> bool:
     """Prefer native Maa relative motion; bounded fallback for older Seize builds.
 
     This is part of the application, not a computer-use testing workaround.
@@ -1023,7 +1117,8 @@ def relative_camera(controller, dx: int, dy: int) -> bool:
     if (type(dx) is not int or type(dy) is not int
             or abs(dx) > MAX_CAMERA_PIXELS or abs(dy) > 300):
         return False
-    adapter = ForegroundInput(controller, lambda: False)
+    if adapter is None:
+        adapter = ForegroundInput(controller, lambda: False)
     from task_control import active_session
     if active_session() is not None:
         adapter.check()

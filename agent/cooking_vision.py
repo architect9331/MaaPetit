@@ -75,6 +75,10 @@ HQ_CANCEL_CC_THRESHOLD = 0.72
 HQ_STRUCTURAL_TITLE_CC = 0.58
 HQ_STRUCTURAL_CANCEL_CC = 0.65
 
+_HQ_HDR_REF = np.array((61.0, 65.0, 67.0), dtype=np.float32)
+_HQ_CREAM_REF = np.array((212.0, 234.0, 236.0), dtype=np.float32)
+_HQ_BTN_REF = np.array((42.0, 46.0, 53.0), dtype=np.float32)
+
 # Precomputed left-arc annulus masks (excluding top-right swap icon and bottom-right count badge).
 _SLOT_GRID_Y, _SLOT_GRID_X = np.ogrid[
     -SLOT_PATCH_RADIUS : SLOT_PATCH_RADIUS + 1,
@@ -584,19 +588,25 @@ class CookingVision:
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return SlotSafetyReport(slots=(), safe_normal_only=False, blocked_reason="no_slots")
 
-        f = frame.astype(np.float32)
         rad = SLOT_PATCH_RADIUS
+        roi_x0 = max(0, min(SLOT_CENTER_X_CANDIDATES) - rad)
+        roi_x1 = min(frame.shape[1], max(SLOT_CENTER_X_CANDIDATES) + rad + 1)
+        roi_y0 = max(0, SLOT_SCAN_Y_MIN - rad)
+        roi_y1 = min(frame.shape[0], SLOT_SCAN_Y_MAX + rad + 1)
+        f_roi = frame[roi_y0:roi_y1, roi_x0:roi_x1].astype(np.float32)
         candidates: list[tuple[float, int, int]] = []
         for cy in range(SLOT_SCAN_Y_MIN, SLOT_SCAN_Y_MAX + 1, 2):
             if cy - rad < 0 or cy + rad >= frame.shape[0]:
                 continue
+            ly = cy - roi_y0
             best_score = 0.0
             best_cx = SLOT_CENTER_X_CANDIDATES[0]
             for cx in SLOT_CENTER_X_CANDIDATES:
-                b0, g0, r0 = f[cy, cx - 34]
+                lx = cx - roi_x0
+                b0, g0, r0 = f_roi[ly, lx - 34]
                 if not (b0 > 195.0 and g0 > 215.0 and r0 > 220.0):
                     continue
-                patch = f[cy - rad : cy + rad + 1, cx - rad : cx + rad + 1]
+                patch = f_roi[ly - rad : ly + rad + 1, lx - rad : lx + rad + 1]
                 rim_pts = patch[_SLOT_RIM_MASK]
                 rim_ok = float(((rim_pts[:, 0] > 200.0) & (rim_pts[:, 1] > 220.0) & (rim_pts[:, 2] > 225.0)).mean())
                 if rim_ok < SLOT_RIM_MIN_RATIO:
@@ -621,7 +631,9 @@ class CookingVision:
 
         inspected: list[IngredientSlotInspection] = []
         for score, cx, cy in picked:
-            patch = f[cy - rad : cy + rad + 1, cx - rad : cx + rad + 1]
+            ly = cy - roi_y0
+            lx = cx - roi_x0
+            patch = f_roi[ly - rad : ly + rad + 1, lx - rad : lx + rad + 1]
             rarity, n_ratio, p_ratio, g_ratio, b_ratio = self._classify_slot_bg_pixels(patch[_SLOT_BG_MASK])
             inspected.append(
                 IngredientSlotInspection(
@@ -648,30 +660,30 @@ class CookingVision:
     @staticmethod
     def _match_hq_modal_structure(frame: np.ndarray) -> bool:
         """Language-independent structural check for the centered high-quality confirm modal."""
-        f = frame.astype(np.float32)
         # 1. Dark brown-grey header bar on left/right sides away from centered title text.
-        hdr_l = f[138:172, 245:370]
-        hdr_r = f[138:172, 910:1035]
-        hdr_ref = np.array((61.0, 65.0, 67.0), dtype=np.float32)
-        hdr_l_ok = float((np.linalg.norm(hdr_l - hdr_ref, axis=2) <= 28.0).mean())
-        hdr_r_ok = float((np.linalg.norm(hdr_r - hdr_ref, axis=2) <= 28.0).mean())
-        if hdr_l_ok < 0.70 or hdr_r_ok < 0.70:
+        hdr_l = frame[138:172, 245:370].astype(np.float32)
+        hdr_l_ok = float((np.linalg.norm(hdr_l - _HQ_HDR_REF, axis=2) <= 28.0).mean())
+        if hdr_l_ok < 0.70:
+            return False
+        hdr_r = frame[138:172, 910:1035].astype(np.float32)
+        hdr_r_ok = float((np.linalg.norm(hdr_r - _HQ_HDR_REF, axis=2) <= 28.0).mean())
+        if hdr_r_ok < 0.70:
             return False
 
         # 2. Opaque cream modal body below the ingredient rows.
-        body = f[430:535, 260:1020]
-        cream_ref = np.array((212.0, 234.0, 236.0), dtype=np.float32)
-        cream_ok = float((np.linalg.norm(body - cream_ref, axis=2) <= 28.0).mean())
+        body = frame[430:535, 260:1020].astype(np.float32)
+        cream_ok = float((np.linalg.norm(body - _HQ_CREAM_REF, axis=2) <= 28.0).mean())
         if cream_ok < 0.70:
             return False
 
         # 3. Dual dark pill buttons at the bottom of the modal (`取消` left, `开始烹饪` right).
-        btn_ref = np.array((42.0, 46.0, 53.0), dtype=np.float32)
-        left_btn = f[570:605, 435:620]
-        right_btn = f[570:605, 660:845]
-        left_ok = float((np.linalg.norm(left_btn - btn_ref, axis=2) <= 30.0).mean())
-        right_ok = float((np.linalg.norm(right_btn - btn_ref, axis=2) <= 30.0).mean())
-        return left_ok >= 0.55 and right_ok >= 0.55
+        left_btn = frame[570:605, 435:620].astype(np.float32)
+        left_ok = float((np.linalg.norm(left_btn - _HQ_BTN_REF, axis=2) <= 30.0).mean())
+        if left_ok < 0.55:
+            return False
+        right_btn = frame[570:605, 660:845].astype(np.float32)
+        right_ok = float((np.linalg.norm(right_btn - _HQ_BTN_REF, axis=2) <= 30.0).mean())
+        return right_ok >= 0.55
 
     def detect_high_quality_warning(
         self,
@@ -698,6 +710,13 @@ class CookingVision:
             if cancel_cc >= HQ_STRUCTURAL_CANCEL_CC:
                 cth, ctw = self._hq_cancel_gray.shape[:2]
                 cancel_point = (int(cx + lx + ctw // 2), int(cy + ly + cth // 2))
+
+        if (
+            not allow_structural_fallback
+            and title_cc < HQ_STRUCTURAL_TITLE_CC
+            and cancel_cc < HQ_STRUCTURAL_CANCEL_CC
+        ):
+            return None
 
         structural = self._match_hq_modal_structure(frame)
         matched = (

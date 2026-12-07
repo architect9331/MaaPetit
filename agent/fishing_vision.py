@@ -239,9 +239,10 @@ def score_catch_toast_frame(frame: np.ndarray | None) -> float:
         return 0.0
 
     # 2. Dark translucent pill behind the text (either darker than above/below, or dark night bg).
-    pill_v = cv2.cvtColor(frame[388:434, 66:220], cv2.COLOR_BGR2HSV)[:, :, 2].astype(np.float32)
-    above_v = float(cv2.cvtColor(frame[364:384, 66:220], cv2.COLOR_BGR2HSV)[:, :, 2].mean())
-    below_v = float(cv2.cvtColor(frame[438:458, 66:220], cv2.COLOR_BGR2HSV)[:, :, 2].mean())
+    # HSV V equals max(B, G, R) for uint8 BGR; skip three BGR2HSV conversions.
+    pill_v = frame[388:434, 66:220].max(axis=2).astype(np.float32)
+    above_v = float(frame[364:384, 66:220].max(axis=2).mean())
+    below_v = float(frame[438:458, 66:220].max(axis=2).mean())
     pill_bg_v = float(np.percentile(pill_v, 45))
     dark_drop = max(0.0, 0.5 * (above_v + below_v) - pill_bg_v)
     if dark_drop < 10.0 and pill_bg_v > 75.0:
@@ -514,6 +515,23 @@ WHEEL_BADGE_ROI = (1050, 70, 220, 80)
 WHEEL_CENTER_XY = (640, 360)
 WHEEL_ROD_DEFAULT_XY = (642, 206)
 RED_LINE_ROI = (80, 100, 1120, 480)
+
+# Preallocated HSV bounds, dilation kernel, and sample offsets for `detect_red_line`.
+_RED_HIGH_VIVID_LO = np.array([166, 110, 140], dtype=np.uint8)
+_RED_HIGH_VIVID_HI = np.array([179, 255, 255], dtype=np.uint8)
+_RED_PURE_VIVID_LO = np.array([0, 130, 150], dtype=np.uint8)
+_RED_PURE_VIVID_HI = np.array([2, 255, 255], dtype=np.uint8)
+_RED_WARM_VIVID_LO = np.array([3, 185, 180], dtype=np.uint8)
+_RED_WARM_VIVID_HI = np.array([8, 255, 255], dtype=np.uint8)
+_RED_HIGH_AA_LO = np.array([170, 75, 165], dtype=np.uint8)
+_RED_HIGH_AA_HI = np.array([179, 255, 255], dtype=np.uint8)
+_RED_PURE_AA_LO = np.array([0, 95, 180], dtype=np.uint8)
+_RED_PURE_AA_HI = np.array([2, 255, 255], dtype=np.uint8)
+_RED_DILATE_KERNEL = np.ones((3, 3), dtype=np.uint8)
+_RED_SAMPLE_T = (np.arange(40, dtype=np.float64) + 0.5) / 40.0
+_RED_CENTER_OFFSETS = np.array([0.0, -1.0, 1.0, -2.0, 2.0], dtype=np.float64)
+_RED_STEP_OFFSETS = np.arange(1, 11, dtype=np.float64)
+_RED_FLANK_OFFSETS = np.array([7.0, 9.0, 12.0], dtype=np.float64)
 
 BITE_SCALES = (0.72, 0.80, 0.88, 0.96, 1.00, 1.08, 1.18, 1.30)
 BITE_CC_THRESHOLD = 0.78
@@ -945,14 +963,17 @@ class FishingVision:
         """Return True when the bottom-right HUD shows the fishing rod as the idle active tool."""
         return self.rod_action_score(frame) >= ROD_ACTION_CC_THRESHOLD
 
-    def is_fishing_rod_active(self, frame: np.ndarray) -> bool:
+    def is_fishing_rod_active(self, frame: np.ndarray, *, tab_visible: bool | None = None) -> bool:
         """Return True when the rod icon is in its shifted active slot (aiming or cast in water).
 
         Requires the `Tab` tool-wheel badge to be hidden (when template is loaded) so normal idle
         tools near the jump icon cannot trigger a false positive.
         """
-        if self.tool_tab_ready and self.is_tool_visible(frame):
-            return False
+        if self.tool_tab_ready:
+            if tab_visible is None:
+                tab_visible = self.is_tool_visible(frame)
+            if tab_visible:
+                return False
         return self.rod_action_score(frame, roi=ROD_ACTION_ACTIVE_ROI) >= ROD_ACTION_CC_THRESHOLD
 
     def detect_assist_bite(self, frame: np.ndarray, *, tab_visible: bool | None = None) -> BiteHit | None:
@@ -1049,18 +1070,18 @@ class FishingVision:
         #   while the two-sided continuous redness-ridge check rejects sunset sand gradients.
         # Tier 2 (bright AA pure red): catches thin 1.5-2px anti-aliased red lines over sunlit teal
         # water, white caustics, and surf foam where saturation dips to 75..110 while brightness stays high.
-        mask_high_vivid = cv2.inRange(hsv, np.array([166, 110, 140], dtype=np.uint8), np.array([179, 255, 255], dtype=np.uint8))
-        mask_pure_vivid = cv2.inRange(hsv, np.array([0, 130, 150], dtype=np.uint8), np.array([2, 255, 255], dtype=np.uint8))
-        mask_warm_vivid = cv2.inRange(hsv, np.array([3, 185, 180], dtype=np.uint8), np.array([8, 255, 255], dtype=np.uint8))
-        mask_high_aa = cv2.inRange(hsv, np.array([170, 75, 165], dtype=np.uint8), np.array([179, 255, 255], dtype=np.uint8))
-        mask_pure_aa = cv2.inRange(hsv, np.array([0, 95, 180], dtype=np.uint8), np.array([2, 255, 255], dtype=np.uint8))
+        mask_high_vivid = cv2.inRange(hsv, _RED_HIGH_VIVID_LO, _RED_HIGH_VIVID_HI)
+        mask_pure_vivid = cv2.inRange(hsv, _RED_PURE_VIVID_LO, _RED_PURE_VIVID_HI)
+        mask_warm_vivid = cv2.inRange(hsv, _RED_WARM_VIVID_LO, _RED_WARM_VIVID_HI)
+        mask_high_aa = cv2.inRange(hsv, _RED_HIGH_AA_LO, _RED_HIGH_AA_HI)
+        mask_pure_aa = cv2.inRange(hsv, _RED_PURE_AA_LO, _RED_PURE_AA_HI)
         red_mask = cv2.bitwise_or(cv2.bitwise_or(mask_high_vivid, mask_pure_vivid), mask_warm_vivid)
         red_mask = cv2.bitwise_or(red_mask, cv2.bitwise_or(mask_high_aa, mask_pure_aa))
 
         if int(cv2.countNonZero(red_mask)) < 60:
             return None
 
-        dilated = cv2.dilate(red_mask, np.ones((3, 3), dtype=np.uint8), iterations=1)
+        dilated = cv2.dilate(red_mask, _RED_DILATE_KERNEL, iterations=1)
         # HoughLinesP measures Chebyshev projection max(|dx|,|dy|), so minLineLength=55 is required
         # to avoid dropping 45-degree diagonal close-range lines of Euclidean length 75..113px.
         lines = cv2.HoughLinesP(
@@ -1076,20 +1097,19 @@ class FishingVision:
 
         candidates = sorted(
             (
-                (math.hypot(int(item[0][2]) - int(item[0][0]), int(item[0][3]) - int(item[0][1])), tuple(int(v) for v in item[0]))
-                for item in lines
+                (
+                    math.hypot(int(seg[2]) - int(seg[0]), int(seg[3]) - int(seg[1])),
+                    (int(seg[0]), int(seg[1]), int(seg[2]), int(seg[3])),
+                )
+                for seg in np.asarray(lines).reshape(-1, 4)
             ),
             reverse=True,
         )
         ignored = tuple(ignore_segments) if ignore_segments else ()
 
-        # Continuous redness map R - max(G, B): a glowing 1D fishing line forms a sharp two-sided
-        # ridge above BOTH perpendicular flanks, whereas smooth sunset sand isocontours and step
-        # edges (shorelines, bridges, lanterns) have near-zero contrast on at least one side.
-        b_ch = roi[:, :, 0].astype(np.int16)
-        g_ch = roi[:, :, 1].astype(np.int16)
-        r_ch = roi[:, :, 2].astype(np.int16)
-        redness = r_ch - np.maximum(g_ch, b_ch)
+        # Lazily compute continuous redness map R - max(G, B) only if at least one Hough
+        # candidate passes the length and static-background exclusion guards.
+        redness: np.ndarray | None = None
         ys: np.ndarray | None = None
         xs: np.ndarray | None = None
         checked = 0
@@ -1101,87 +1121,99 @@ class FishingVision:
             if ignored and any(_segments_match_static_bg(global_seg, bg) for bg in ignored):
                 continue
             checked += 1
+            if redness is None:
+                # A glowing 1D fishing line forms a sharp two-sided ridge above BOTH perpendicular
+                # flanks, whereas smooth sunset sand isocontours and step edges have near-zero
+                # contrast on at least one side.
+                redness = roi[:, :, 2].astype(np.int16) - np.maximum(roi[:, :, 0], roi[:, :, 1]).astype(np.int16)
 
             ux = (x2 - x1) / best_len
             uy = (y2 - y1) / best_len
             nx, ny = -uy, ux
 
-            sample_count = 40
-            thicknesses: list[int] = []
-            ridges: list[float] = []
-            hit_samples = 0
-            flank_red_hits = 0
-            for i in range(sample_count):
-                t = (i + 0.5) / sample_count
-                cx = x1 + (x2 - x1) * t
-                cy = y1 + (y2 - y1) * t
-                center_x, center_y = int(round(cx)), int(round(cy))
-                if not (0 <= center_x < rw and 0 <= center_y < rh):
-                    continue
-                found_center = False
-                center_red = -999
-                peak_d = 0
-                for d in (0, -1, 1, -2, 2):
-                    px = int(round(cx + nx * d))
-                    py = int(round(cy + ny * d))
-                    if 0 <= px < rw and 0 <= py < rh:
-                        rv = int(redness[py, px])
-                        if rv > center_red:
-                            center_red = rv
-                            peak_d = d
-                        if red_mask[py, px] > 0:
-                            found_center = True
-                if not found_center:
-                    continue
-                hit_samples += 1
-                # Center thickness & flank sampling on the actual local redness peak (not the
-                # straight Hough chord) so slight close-range curvature never pushes one flank
-                # into the line's own glow halo.
-                pcx = cx + nx * peak_d
-                pcy = cy + ny * peak_d
-                width = 1
-                for step in range(1, 11):
-                    px = int(round(pcx + nx * step))
-                    py = int(round(pcy + ny * step))
-                    if 0 <= px < rw and 0 <= py < rh and red_mask[py, px] > 0:
-                        width += 1
-                    else:
-                        break
-                for step in range(1, 11):
-                    px = int(round(pcx - nx * step))
-                    py = int(round(pcy - ny * step))
-                    if 0 <= px < rw and 0 <= py < rh and red_mask[py, px] > 0:
-                        width += 1
-                    else:
-                        break
-                thicknesses.append(width)
-                # Isolated thin fishing line has non-red water/background on both perpendicular flanks;
-                # measure both binary flank occupancy and continuous two-sided redness ridge contrast.
-                pos_flank: list[int] = []
-                neg_flank: list[int] = []
-                for d in (7, 9, 12):
-                    px = int(round(pcx + nx * d))
-                    py = int(round(pcy + ny * d))
-                    if 0 <= px < rw and 0 <= py < rh:
-                        if red_mask[py, px] > 0:
-                            flank_red_hits += 1
-                        pos_flank.append(int(redness[py, px]))
-                    px = int(round(pcx - nx * d))
-                    py = int(round(pcy - ny * d))
-                    if 0 <= px < rw and 0 <= py < rh:
-                        if red_mask[py, px] > 0:
-                            flank_red_hits += 1
-                        neg_flank.append(int(redness[py, px]))
-                if pos_flank and neg_flank:
-                    ridges.append(min(center_red - float(np.median(pos_flank)), center_red - float(np.median(neg_flank))))
-
-            if hit_samples < 26 or not thicknesses or not ridges:
+            cx_all = x1 + (x2 - x1) * _RED_SAMPLE_T
+            cy_all = y1 + (y2 - y1) * _RED_SAMPLE_T
+            center_x = np.rint(cx_all).astype(np.intp)
+            center_y = np.rint(cy_all).astype(np.intp)
+            in_center = (center_x >= 0) & (center_x < rw) & (center_y >= 0) & (center_y < rh)
+            cx = cx_all[in_center]
+            cy = cy_all[in_center]
+            if cx.size < 26:
                 continue
-            median_thickness = float(np.median(thicknesses))
+
+            px_c = np.rint(cx[:, None] + nx * _RED_CENTER_OFFSETS[None, :]).astype(np.intp)
+            py_c = np.rint(cy[:, None] + ny * _RED_CENTER_OFFSETS[None, :]).astype(np.intp)
+            valid_c = (px_c >= 0) & (px_c < rw) & (py_c >= 0) & (py_c < rh)
+            px_c_s = np.where(valid_c, px_c, 0)
+            py_c_s = np.where(valid_c, py_c, 0)
+            found_center = (valid_c & (red_mask[py_c_s, px_c_s] > 0)).any(axis=1)
+            hit_samples = int(np.count_nonzero(found_center))
+            if hit_samples < 26:
+                continue
+
+            # Center thickness & flank sampling on the actual local redness peak (not the
+            # straight Hough chord) so slight close-range curvature never pushes one flank
+            # into the line's own glow halo.
+            red_c = np.where(valid_c[found_center], redness[py_c_s[found_center], px_c_s[found_center]], -999)
+            peak_idx = np.argmax(red_c, axis=1)
+            center_red = red_c[np.arange(hit_samples), peak_idx].astype(np.float64)
+            peak_d = _RED_CENTER_OFFSETS[peak_idx]
+            pcx = cx[found_center] + nx * peak_d
+            pcy = cy[found_center] + ny * peak_d
+
+            px_pos = np.rint(pcx[:, None] + nx * _RED_STEP_OFFSETS[None, :]).astype(np.intp)
+            py_pos = np.rint(pcy[:, None] + ny * _RED_STEP_OFFSETS[None, :]).astype(np.intp)
+            v_pos = (px_pos >= 0) & (px_pos < rw) & (py_pos >= 0) & (py_pos < rh)
+            ok_pos = v_pos & (red_mask[np.where(v_pos, py_pos, 0), np.where(v_pos, px_pos, 0)] > 0)
+            run_pos = np.cumprod(ok_pos, axis=1).sum(axis=1)
+
+            px_neg = np.rint(pcx[:, None] - nx * _RED_STEP_OFFSETS[None, :]).astype(np.intp)
+            py_neg = np.rint(pcy[:, None] - ny * _RED_STEP_OFFSETS[None, :]).astype(np.intp)
+            v_neg = (px_neg >= 0) & (px_neg < rw) & (py_neg >= 0) & (py_neg < rh)
+            ok_neg = v_neg & (red_mask[np.where(v_neg, py_neg, 0), np.where(v_neg, px_neg, 0)] > 0)
+            run_neg = np.cumprod(ok_neg, axis=1).sum(axis=1)
+
+            median_thickness = float(np.median(1 + run_pos + run_neg))
             if median_thickness > 6.5:
                 continue
+
+            # Isolated thin fishing line has non-red water/background on both perpendicular flanks;
+            # measure both binary flank occupancy and continuous two-sided redness ridge contrast.
+            px_fp = np.rint(pcx[:, None] + nx * _RED_FLANK_OFFSETS[None, :]).astype(np.intp)
+            py_fp = np.rint(pcy[:, None] + ny * _RED_FLANK_OFFSETS[None, :]).astype(np.intp)
+            v_fp = (px_fp >= 0) & (px_fp < rw) & (py_fp >= 0) & (py_fp < rh)
+            py_fp_s = np.where(v_fp, py_fp, 0)
+            px_fp_s = np.where(v_fp, px_fp, 0)
+
+            px_fn = np.rint(pcx[:, None] - nx * _RED_FLANK_OFFSETS[None, :]).astype(np.intp)
+            py_fn = np.rint(pcy[:, None] - ny * _RED_FLANK_OFFSETS[None, :]).astype(np.intp)
+            v_fn = (px_fn >= 0) & (px_fn < rw) & (py_fn >= 0) & (py_fn < rh)
+            py_fn_s = np.where(v_fn, py_fn, 0)
+            px_fn_s = np.where(v_fn, px_fn, 0)
+
+            flank_red_hits = int(
+                np.count_nonzero(v_fp & (red_mask[py_fp_s, px_fp_s] > 0))
+                + np.count_nonzero(v_fn & (red_mask[py_fn_s, px_fn_s] > 0))
+            )
             if (flank_red_hits / max(1, hit_samples * 6)) > 0.18:
                 continue
+
+            both_valid = v_fp.any(axis=1) & v_fn.any(axis=1)
+            if not np.any(both_valid):
+                continue
+            v_fp_b = v_fp[both_valid]
+            v_fn_b = v_fn[both_valid]
+            r_fp = redness[py_fp_s[both_valid], px_fp_s[both_valid]]
+            r_fn = redness[py_fn_s[both_valid], px_fn_s[both_valid]]
+            if bool(v_fp_b.all()):
+                med_pos = np.median(r_fp, axis=1)
+            else:
+                med_pos = np.nanmedian(np.where(v_fp_b, r_fp.astype(np.float64), np.nan), axis=1)
+            if bool(v_fn_b.all()):
+                med_neg = np.median(r_fn, axis=1)
+            else:
+                med_neg = np.nanmedian(np.where(v_fn_b, r_fn.astype(np.float64), np.nan), axis=1)
+            ridges = np.minimum(center_red[both_valid] - med_pos, center_red[both_valid] - med_neg)
             if float(np.median(ridges)) < 45.0:
                 continue
 
@@ -1305,15 +1337,34 @@ def make_pre_eat_ready_fn(
         if frame is None:
             return False
         if has_hud_tpl and vision is not None:
-            if not is_idle_hud(vision, frame):
-                return False
-            if is_cast_line_active(vision, frame):
+            tab_ready = bool(getattr(vision, "tool_tab_ready", False))
+            rod_ready = bool(getattr(vision, "rod_action_ready", False))
+            tab_vis = False
+            idle_ok = False
+            if tab_ready:
+                is_vis = getattr(vision, "is_tool_visible", None)
+                if callable(is_vis) and is_vis(frame):
+                    tab_vis = True
+                    idle_ok = True
+            if not idle_ok and rod_ready:
+                is_eq = getattr(vision, "is_fishing_rod_equipped", None)
+                if callable(is_eq) and is_eq(frame):
+                    idle_ok = True
+            if not idle_ok:
                 return False
             # 即使 Tab 徽章尚未完全淡出，若钓竿图标已切入激活槽位（瞄准/抛竿瞬间），同样禁止按 Z。
-            if getattr(vision, "rod_action_ready", False):
+            if rod_ready:
                 is_act = getattr(vision, "is_fishing_rod_active", None)
-                if callable(is_act) and is_act(frame):
-                    return False
+                if callable(is_act):
+                    if (
+                        isinstance(vision, FishingVision)
+                        and type(vision).is_fishing_rod_active is FishingVision.is_fishing_rod_active
+                        and "is_fishing_rod_active" not in getattr(vision, "__dict__", {})
+                    ):
+                        if vision.is_fishing_rod_active(frame, tab_visible=tab_vis):
+                            return False
+                    elif is_act(frame):
+                        return False
         if check_map and is_map_overlay_frame(frame):
             return False
         if check_call_popup and detect_incoming_call_popup(frame) is not None:
@@ -1332,6 +1383,12 @@ def is_cast_line_active(vision: FishingVision, frame: np.ndarray | None) -> bool
     if getattr(vision, "rod_action_ready", False):
         is_act = getattr(vision, "is_fishing_rod_active", None)
         if callable(is_act):
+            if (
+                isinstance(vision, FishingVision)
+                and type(vision).is_fishing_rod_active is FishingVision.is_fishing_rod_active
+                and "is_fishing_rod_active" not in getattr(vision, "__dict__", {})
+            ):
+                return bool(vision.is_fishing_rod_active(frame, tab_visible=False))
             return bool(is_act(frame))
     return bool(getattr(vision, "tool_tab_ready", False))
 
@@ -1909,7 +1966,7 @@ def _is_map_blocking(runtime, frame) -> bool:
         or frame.ndim != 3
         or frame.shape[0] < 360
         or frame.shape[1] < 640
-        or int(frame.max()) <= 0
+        or not np.any(frame)
     ):
         return False
     if not is_map_overlay_frame(frame):

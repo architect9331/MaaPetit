@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Keyboard, Play, StopCircle, AlertCircle, Globe, Sparkles } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
+import { useShallow } from 'zustand/react/shallow';
 import { SwitchButton, buildHotkeyCombo } from '@/components/FormControls';
 import { DesktopOnlyWrapper } from '@/components/ui/DesktopOnlyWrapper';
 
@@ -12,8 +13,13 @@ const MOUSE_BUTTON_NAMES: Record<number, string> = {
 
 export function HotkeySection() {
   const { t } = useTranslation();
-  const { hotkeys, setHotkeys } = useAppStore();
-  const globalHotkeyError = useAppStore((state) => state.globalHotkeyError);
+  const { hotkeys, setHotkeys, globalHotkeyError } = useAppStore(
+    useShallow((state) => ({
+      hotkeys: state.hotkeys,
+      setHotkeys: state.setHotkeys,
+      globalHotkeyError: state.globalHotkeyError,
+    })),
+  );
   const formatHotkeyDisplay = (value: string): string => {
     if (value === 'MouseMiddle') return t('mouseKey.middleFull');
     if (value === 'MouseX1') return t('mouseKey.x1Full');

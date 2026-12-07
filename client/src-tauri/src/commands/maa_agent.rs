@@ -64,7 +64,10 @@ impl AgentOutputBatcher {
 
     pub(crate) fn enqueue(self: &Arc<Self>, stream: &str, line: &str) {
         let should_spawn = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             state.lines.push(line.to_string());
             match state.first_stream.as_ref() {
                 None => state.first_stream = Some(stream.to_string()),
@@ -90,12 +93,15 @@ impl AgentOutputBatcher {
     fn flush_loop(self: Arc<Self>) {
         loop {
             let deadline = {
-                let state = self.state.lock().unwrap();
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 match state.flush_deadline {
                     Some(deadline) => deadline,
                     None => {
-                        drop(state);
-                        self.finish_flush_loop();
+                        // 在同一锁作用域内清零 flush_running 后退出，消除 lost-wakeup 竞态
+                        state.flush_running = false;
                         return;
                     }
                 }
@@ -108,13 +114,16 @@ impl AgentOutputBatcher {
             }
 
             let payload = {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 match state.flush_deadline {
                     Some(current_deadline) if Instant::now() >= current_deadline => {
                         if state.lines.is_empty() {
                             state.flush_deadline = None;
                             state.flush_running = false;
-                            None
+                            return;
                         } else {
                             let merged_line = state.lines.join("\n");
                             state.lines.clear();
@@ -128,37 +137,19 @@ impl AgentOutputBatcher {
                             };
                             state.has_mixed_streams = false;
                             state.flush_deadline = None;
-                            Some((stream, merged_line))
+                            (stream, merged_line)
                         }
                     }
                     Some(_) => continue,
                     None => {
                         state.flush_running = false;
-                        None
+                        return;
                     }
                 }
             };
 
-            match payload {
-                Some((stream, merged_line)) => {
-                    emit_agent_output(&self.app, &self.instance_id, &stream, &merged_line);
-                }
-                None => {
-                    let should_exit = {
-                        let state = self.state.lock().unwrap();
-                        !state.flush_running
-                    };
-                    if should_exit {
-                        return;
-                    }
-                }
-            }
+            emit_agent_output(&self.app, &self.instance_id, &payload.0, &payload.1);
         }
-    }
-
-    fn finish_flush_loop(&self) {
-        let mut state = self.state.lock().unwrap();
-        state.flush_running = false;
     }
 }
 

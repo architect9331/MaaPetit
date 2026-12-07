@@ -1,4 +1,5 @@
 import {
+  memo,
   useState,
   useMemo,
   useEffect,
@@ -14,7 +15,8 @@ import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
 import { isControllerAllowed, isResourceAllowed } from '@/stores/helpers';
 import { useShallow } from 'zustand/react/shallow';
-import { loadIconAsDataUrl, useResolvedContent } from '@/services/contentResolver';
+import { useResolvedContent } from '@/services/contentResolver';
+import { loadIconAsDataUrl } from '@/services/iconLoader';
 import type { OptionValue, CaseItem, InputItem, OptionDefinition } from '@/types/interface';
 import { findMxuOptionByKey } from '@/types/specialTasks';
 import clsx from 'clsx';
@@ -411,7 +413,9 @@ function InputField({
   );
 }
 
-export function OptionEditor({
+const EMPTY_OPTION_VALUES: Record<string, OptionValue> = {};
+
+export const OptionEditor = memo(function OptionEditor({
   instanceId = '',
   taskId = '',
   optionKey,
@@ -434,19 +438,29 @@ export function OptionEditor({
     language,
     basePath,
     interfaceTranslations,
-    instances,
+    taskOptionValues,
+    collapsedOptions,
+    instanceControllerName,
+    instanceResourceName,
   } = useAppStore(
-    useShallow((state) => ({
-      projectInterface: state.projectInterface,
-      setTaskOptionValue: state.setTaskOptionValue,
-      globalOptionValues: state.globalOptionValues,
-      setGlobalOptionValue: state.setGlobalOptionValue,
-      resolveI18nText: state.resolveI18nText,
-      language: state.language,
-      basePath: state.basePath,
-      interfaceTranslations: state.interfaceTranslations,
-      instances: state.instances,
-    })),
+    useShallow((state) => {
+      const inst = instanceId ? state.instances.find((i) => i.id === instanceId) : undefined;
+      const task = !globalScope && taskId ? inst?.selectedTasks.find((t) => t.id === taskId) : undefined;
+      return {
+        projectInterface: state.projectInterface,
+        setTaskOptionValue: state.setTaskOptionValue,
+        globalOptionValues: globalScope ? state.globalOptionValues : EMPTY_OPTION_VALUES,
+        setGlobalOptionValue: state.setGlobalOptionValue,
+        resolveI18nText: state.resolveI18nText,
+        language: state.language,
+        basePath: state.basePath,
+        interfaceTranslations: state.interfaceTranslations,
+        taskOptionValues: task?.optionValues,
+        collapsedOptions: task?.collapsedOptions,
+        instanceControllerName: inst?.controllerName,
+        instanceResourceName: inst?.resourceName,
+      };
+    }),
   );
 
   // 支持 MXU 内置选项定义（检查 optionKey 是否以 __MXU_ 开头）
@@ -456,23 +470,7 @@ export function OptionEditor({
   const optionDef = isMxuOption ? mxuOptionDef : projectInterface?.option?.[optionKey];
 
   // 获取当前任务的所有选项值（用于嵌套选项）；全局作用域下取 globalOptionValues
-  const allOptionValues = useMemo(() => {
-    if (globalScope) return globalOptionValues;
-    const instance = instances.find((i) => i.id === instanceId);
-    const task = instance?.selectedTasks.find((t) => t.id === taskId);
-    return task?.optionValues || {};
-  }, [globalScope, globalOptionValues, instances, instanceId, taskId]);
-  const instance = useMemo(
-    () => instances.find((item) => item.id === instanceId),
-    [instances, instanceId],
-  );
-  // 子选项折叠状态：任务作用域存 store（随配置持久化）；全局作用域用本地 state 兜底
-  const collapsedOptions = useMemo(() => {
-    if (globalScope) return undefined;
-    const instance = instances.find((i) => i.id === instanceId);
-    const task = instance?.selectedTasks.find((t) => t.id === taskId);
-    return task?.collapsedOptions;
-  }, [globalScope, instances, instanceId, taskId]);
+  const allOptionValues = globalScope ? globalOptionValues : (taskOptionValues ?? EMPTY_OPTION_VALUES);
   const [localCollapsed, setLocalCollapsed] = useState(false);
 
   if (!optionDef) return null;
@@ -499,8 +497,8 @@ export function OptionEditor({
       : undefined
     : resolveI18nText(optionDef.description, langKey);
   const translations = interfaceTranslations[langKey];
-  const currentControllerName = instance?.controllerName || projectInterface?.controller[0]?.name;
-  const currentResourceName = instance?.resourceName || projectInterface?.resource[0]?.name;
+  const currentControllerName = instanceControllerName || projectInterface?.controller[0]?.name;
+  const currentResourceName = instanceResourceName || projectInterface?.resource[0]?.name;
   const selfControllerIncompatible = isOptionControllerIncompatible(
     optionDef,
     currentControllerName,
@@ -911,7 +909,7 @@ export function OptionEditor({
       )}
     </div>
   );
-}
+});
 
 interface DropdownPosition {
   top?: number;
