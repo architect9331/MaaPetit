@@ -21,7 +21,7 @@ import { maaService } from '@/services/maaService';
 import { useAppStore } from '@/stores/appStore';
 import { isControllerAllowed } from '@/stores/helpers';
 import { useShallow } from 'zustand/react/shallow';
-import { resolveI18nText } from '@/services/contentResolver';
+import { resolveI18nText } from '@/services/iconLoader';
 import { LinuxInputMethod, parseLinuxInputMethod } from '@/types/maa';
 import type { AdbDevice, Win32Window, GamescopeInstance, ControllerConfig } from '@/types/maa';
 import type { ControllerItem, ResourceItem } from '@/types/interface';
@@ -59,7 +59,9 @@ export function ConnectionPanel() {
     language,
     interfaceTranslations,
     activeInstanceId,
-    instances,
+    hasActiveInstance,
+    activeInstanceIsRunning,
+    activeInstanceSavedDevice,
     cachedAdbDevices,
     cachedWin32Windows,
     cachedWlrootsSockets,
@@ -68,12 +70,12 @@ export function ConnectionPanel() {
     setCachedWin32Windows,
     setCachedWlrootsSockets,
     setCachedGamescopeInstances,
-    selectedController,
-    selectedResource,
+    activeSelectedController,
+    activeSelectedResource,
     setSelectedController,
     setSelectedResource,
-    instanceConnectionStatus,
-    instanceResourceLoaded,
+    storedConnectionStatus,
+    storedResourceLoaded,
     setInstanceConnectionStatus,
     setInstanceResourceLoaded,
     setInstanceSavedDevice,
@@ -84,47 +86,53 @@ export function ConnectionPanel() {
     registerResBatch,
     addLog,
   } = useAppStore(
-    useShallow((state) => ({
-      projectInterface: state.projectInterface,
-      basePath: state.basePath,
-      language: state.language,
-      interfaceTranslations: state.interfaceTranslations,
-      activeInstanceId: state.activeInstanceId,
-      instances: state.instances,
-      cachedAdbDevices: state.cachedAdbDevices,
-      cachedWin32Windows: state.cachedWin32Windows,
-      cachedWlrootsSockets: state.cachedWlrootsSockets,
-      cachedGamescopeInstances: state.cachedGamescopeInstances,
-      setCachedAdbDevices: state.setCachedAdbDevices,
-      setCachedWin32Windows: state.setCachedWin32Windows,
-      setCachedWlrootsSockets: state.setCachedWlrootsSockets,
-      setCachedGamescopeInstances: state.setCachedGamescopeInstances,
-      selectedController: state.selectedController,
-      selectedResource: state.selectedResource,
-      setSelectedController: state.setSelectedController,
-      setSelectedResource: state.setSelectedResource,
-      instanceConnectionStatus: state.instanceConnectionStatus,
-      instanceResourceLoaded: state.instanceResourceLoaded,
-      setInstanceConnectionStatus: state.setInstanceConnectionStatus,
-      setInstanceResourceLoaded: state.setInstanceResourceLoaded,
-      setInstanceSavedDevice: state.setInstanceSavedDevice,
-      connectionPanelExpanded: state.connectionPanelExpanded,
-      setConnectionPanelExpanded: state.setConnectionPanelExpanded,
-      registerCtrlIdName: state.registerCtrlIdName,
-      registerResIdName: state.registerResIdName,
-      registerResBatch: state.registerResBatch,
-      addLog: state.addLog,
-    })),
+    useShallow((state) => {
+      const id = state.activeInstanceId;
+      const inst = id ? state.instances.find((i) => i.id === id) : undefined;
+      return {
+        projectInterface: state.projectInterface,
+        basePath: state.basePath,
+        language: state.language,
+        interfaceTranslations: state.interfaceTranslations,
+        activeInstanceId: id,
+        hasActiveInstance: Boolean(inst),
+        activeInstanceIsRunning: Boolean(inst?.isRunning),
+        activeInstanceSavedDevice: inst?.savedDevice,
+        cachedAdbDevices: state.cachedAdbDevices,
+        cachedWin32Windows: state.cachedWin32Windows,
+        cachedWlrootsSockets: state.cachedWlrootsSockets,
+        cachedGamescopeInstances: state.cachedGamescopeInstances,
+        setCachedAdbDevices: state.setCachedAdbDevices,
+        setCachedWin32Windows: state.setCachedWin32Windows,
+        setCachedWlrootsSockets: state.setCachedWlrootsSockets,
+        setCachedGamescopeInstances: state.setCachedGamescopeInstances,
+        activeSelectedController: id ? state.selectedController[id] : undefined,
+        activeSelectedResource: id ? state.selectedResource[id] : undefined,
+        setSelectedController: state.setSelectedController,
+        setSelectedResource: state.setSelectedResource,
+        storedConnectionStatus: id ? state.instanceConnectionStatus[id] : undefined,
+        storedResourceLoaded: id ? Boolean(state.instanceResourceLoaded[id]) : false,
+        setInstanceConnectionStatus: state.setInstanceConnectionStatus,
+        setInstanceResourceLoaded: state.setInstanceResourceLoaded,
+        setInstanceSavedDevice: state.setInstanceSavedDevice,
+        connectionPanelExpanded: state.connectionPanelExpanded,
+        setConnectionPanelExpanded: state.setConnectionPanelExpanded,
+        registerCtrlIdName: state.registerCtrlIdName,
+        registerResIdName: state.registerResIdName,
+        registerResBatch: state.registerResBatch,
+        addLog: state.addLog,
+      };
+    }),
   );
 
-  // 获取当前活动实例
-  const activeInstance = instances.find((i) => i.id === activeInstanceId);
-
-  // 获取当前实例的连接和资源状态（从 store）
-  const storedConnectionStatus = activeInstanceId
-    ? instanceConnectionStatus[activeInstanceId]
-    : undefined;
-  const storedResourceLoaded = activeInstanceId ? instanceResourceLoaded[activeInstanceId] : false;
+  // 仅基于当前活动实例的连接相关字段构造稳定引用，避免任务/选项修改触发本面板重渲染
+  const activeInstance = useMemo(
+    () =>
+      hasActiveInstance
+        ? { isRunning: activeInstanceIsRunning, savedDevice: activeInstanceSavedDevice }
+        : undefined,
+    [hasActiveInstance, activeInstanceIsRunning, activeInstanceSavedDevice],
+  );
 
   // 设备相关状态
   const [isSearching, setIsSearching] = useState(false);
@@ -253,7 +261,7 @@ export function ConnectionPanel() {
 
   // 获取控制器列表（已在 interfaceLoader 解析阶段按平台过滤）
   const controllers = projectInterface?.controller || [];
-  const currentControllerName = selectedController[instanceId] || controllers[0]?.name;
+  const currentControllerName = activeSelectedController || controllers[0]?.name;
   const currentController =
     controllers.find((c) => c.name === currentControllerName) || controllers[0];
   const controllerType = currentController?.type;
@@ -290,7 +298,7 @@ export function ConnectionPanel() {
     return allResources.filter((r) => !getResourceCompatibility(r).isIncompatible);
   }, [allResources, getResourceCompatibility]);
 
-  const currentResourceName = selectedResource[instanceId] || compatibleResources[0]?.name;
+  const currentResourceName = activeSelectedResource || compatibleResources[0]?.name;
   const currentResource =
     allResources.find((r) => r.name === currentResourceName) || compatibleResources[0];
 
@@ -808,9 +816,9 @@ export function ConnectionPanel() {
 
       // 注册 res_id 与资源名的映射，用于日志显示
       const resourceDisplayName = resolveI18nText(resource.label, translations) || resource.name;
-      registerResBatch(resIds);
+      registerResBatch(resIds, instanceId);
       resIds.forEach((resId) => {
-        registerResIdName(resId, resourceDisplayName);
+        registerResIdName(resId, resourceDisplayName, instanceId);
       });
 
       // 如果没有有效的 resIds，直接标记为加载失败

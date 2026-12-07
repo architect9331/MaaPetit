@@ -2,8 +2,9 @@ import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Minus, Square, X, Copy, Box } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
+import { useShallow } from 'zustand/react/shallow';
 import { getInterfaceLangKey } from '@/i18n';
-import { loadIconAsDataUrl } from '@/services/contentResolver';
+import { loadIconAsDataUrl } from '@/services/iconLoader';
 import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
 
@@ -17,7 +18,15 @@ export function TitleBar() {
   const [iconUrl, setIconUrl] = useState<string | undefined>(undefined);
 
   const { projectInterface, language, resolveI18nText, basePath, interfaceTranslations } =
-    useAppStore();
+    useAppStore(
+      useShallow((state) => ({
+        projectInterface: state.projectInterface,
+        language: state.language,
+        resolveI18nText: state.resolveI18nText,
+        basePath: state.basePath,
+        interfaceTranslations: state.interfaceTranslations,
+      })),
+    );
 
   const langKey = getInterfaceLangKey(language);
   const translations = interfaceTranslations[langKey];
@@ -36,35 +45,53 @@ export function TitleBar() {
       setIconUrl(undefined);
       return;
     }
-    loadIconAsDataUrl(projectInterface.icon, basePath, translations).then(setIconUrl);
+    let cancelled = false;
+    loadIconAsDataUrl(projectInterface.icon, basePath, translations).then((url) => {
+      if (!cancelled) setIconUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [projectInterface?.icon, basePath, translations]);
 
   // 监听窗口最大化状态变化（仅 Windows，用于切换最大化/还原按钮图标）
   useEffect(() => {
     if (!isTauri() || platform !== 'windows') return;
 
+    let cancelled = false;
     let unlisten: (() => void) | null = null;
 
     const setup = async () => {
       try {
         const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        if (cancelled) return;
         const appWindow = getCurrentWindow();
 
         // 获取初始状态
-        setIsMaximized(await appWindow.isMaximized());
+        const maximized = await appWindow.isMaximized();
+        if (cancelled) return;
+        setIsMaximized(maximized);
 
         // 监听窗口状态变化
-        unlisten = await appWindow.onResized(async () => {
-          setIsMaximized(await appWindow.isMaximized());
+        const fn = await appWindow.onResized(async () => {
+          if (cancelled) return;
+          const next = await appWindow.isMaximized();
+          if (!cancelled) setIsMaximized(next);
         });
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       } catch (err) {
         loggers.ui.warn('Failed to setup window state listener:', err);
       }
     };
 
-    setup();
+    void setup();
 
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, [platform]);

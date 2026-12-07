@@ -2,7 +2,7 @@ import { Suspense, lazy } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2, AlertCircle, RefreshCw } from 'lucide-react';
 import { TitleBar } from '@/components';
-import type { BadPathType } from '@/components';
+import type { BadPathType } from '@/components/BadPathModal';
 
 const LazyBadPathModal = lazy(async () => {
   const module = await import('@/components/BadPathModal');

@@ -7,7 +7,7 @@ import {
   type DownloadProgress,
   type DownloadStatus,
 } from '@/stores/appStore';
-import { simpleMarkdownToHtml } from '@/services/contentResolver';
+import { simpleMarkdownToHtml } from '@/services/markdownRenderer';
 import clsx from 'clsx';
 
 // 格式化文件大小

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import clsx from 'clsx';
 import {
   BookOpen,
@@ -107,8 +108,7 @@ function QualityBadge({ quality }: { quality: DishQuality }) {
   );
 }
 
-function BuffBadge({ recipe }: { recipe: CuisineRecipe }) {
-  const { t } = useTranslation();
+function BuffBadge({ recipe, t }: { recipe: CuisineRecipe; t: TFunction }) {
   if (recipe.buffFamily === 'none') {
     return (
       <span className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-bg-tertiary/70 px-2 py-0.5 text-xs text-text-muted">
@@ -152,11 +152,12 @@ function BuffBadge({ recipe }: { recipe: CuisineRecipe }) {
 function IngredientChip({
   slot,
   missing = false,
+  t,
 }: {
   slot: IngredientSlot;
   missing?: boolean;
+  t: TFunction;
 }) {
-  const { t } = useTranslation();
   return (
     <span
       className={clsx(
@@ -185,18 +186,19 @@ function IngredientChip({
   );
 }
 
-function RecipeCard({
+const RecipeCard = memo(function RecipeCard({
   recipe,
   isOwned,
   onToggleOwned,
   missingSlots,
+  t,
 }: {
   recipe: CuisineRecipe;
   isOwned: boolean;
   onToggleOwned: (id: string) => void;
   missingSlots?: IngredientSlot[];
+  t: TFunction;
 }) {
-  const { t } = useTranslation();
   const ratio = getStaminaPerIngredient(recipe);
   const missingSet = useMemo(() => new Set(missingSlots ?? []), [missingSlots]);
   const displayName = getRecipeName(recipe);
@@ -286,7 +288,7 @@ function RecipeCard({
             recipe.ingredients.map((slot, idx) => (
               <div key={`${recipe.id}-slot-${idx}`} className="inline-flex items-center gap-1.5">
                 {idx > 0 && <span className="text-xs font-bold text-text-muted">+</span>}
-                <IngredientChip slot={slot} missing={missingSet.has(slot)} />
+                <IngredientChip slot={slot} missing={missingSet.has(slot)} t={t} />
               </div>
             ))
           ) : (
@@ -299,14 +301,14 @@ function RecipeCard({
 
       {/* 底行：Buff 词条与来源备注 */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
-        <BuffBadge recipe={recipe} />
+        <BuffBadge recipe={recipe} t={t} />
         {displayNote && (
           <span className="text-xs text-text-secondary leading-relaxed">{displayNote}</span>
         )}
       </div>
     </div>
   );
-}
+});
 
 interface CookingWorkbenchModalProps {
   open: boolean;
@@ -319,6 +321,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
 
   // Tab 1: 食谱与 Buff 速查状态
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [appliance, setAppliance] = useState<CookingApplianceId | 'all'>('all');
   const [category, setCategory] = useState<DishCategoryId | 'all'>('all');
   const [buffFamily, setBuffFamily] = useState<BuffFamilyId | 'all'>('all');
@@ -364,7 +367,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
 
   const filteredRecipes = useMemo(() => {
     const base = filterRecipes({
-      query,
+      query: deferredQuery,
       appliance,
       category,
       buffFamily,
@@ -373,7 +376,17 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
       sortBy,
     });
     return unownedOnly ? base.filter((r) => !owned.has(r.id)) : base;
-  }, [query, appliance, category, buffFamily, quality, zeroRareOnly, unownedOnly, sortBy, owned]);
+  }, [
+    deferredQuery,
+    appliance,
+    category,
+    buffFamily,
+    quality,
+    zeroRareOnly,
+    unownedOnly,
+    sortBy,
+    owned,
+  ]);
 
   const hasActiveCatalogFilter =
     query.trim().length > 0 ||
@@ -423,14 +436,14 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
     setShowAllAlmostReady(false);
   };
 
-  const toggleOwned = (id: string) => {
+  const toggleOwned = useCallback((id: string) => {
     setOwned((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  };
+  }, []);
 
   const setCategoryOwnedAll = (catId: DishCategoryId, selectAll: boolean) => {
     const ids = CUISINE_RECIPES.filter((r) => r.category === catId).map((r) => r.id);
@@ -845,6 +858,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                       recipe={recipe}
                       isOwned={owned.has(recipe.id)}
                       onToggleOwned={toggleOwned}
+                      t={t}
                     />
                   ))}
                 </div>
@@ -1067,6 +1081,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                             recipe={recipe}
                             isOwned={owned.has(recipe.id)}
                             onToggleOwned={toggleOwned}
+                            t={t}
                           />
                         ))}
                       </div>
@@ -1114,6 +1129,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                             isOwned={owned.has(recipe.id)}
                             onToggleOwned={toggleOwned}
                             missingSlots={missingSlots}
+                            t={t}
                           />
                         ))}
                       </div>

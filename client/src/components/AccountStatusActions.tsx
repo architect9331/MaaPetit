@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
@@ -15,7 +15,7 @@ import {
   cropMarketWindowInfo,
   nextDailyResetCountdown,
   petitServerDayKey,
-} from '@/stores/accountStateStore';
+} from '@/utils/petitClock';
 import { useAppStore } from '@/stores/appStore';
 import {
   getExplorationStatusLabel,
@@ -25,11 +25,128 @@ import {
 import { explorationFeatures } from '@/types/exploration';
 import { isTauri } from '@/utils/paths';
 import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
-import { CookingWorkbenchModal } from './CookingWorkbenchModal';
-import { CropWorkbenchModal, type CropWorkbenchTab } from './CropWorkbenchModal';
-import { FlowerWorkbenchModal } from './FlowerWorkbenchModal';
-import { ASSIST_ITEMS, ResidentAssistModal } from './ResidentAssistModal';
+import type { CropWorkbenchTab } from './CropWorkbenchModal';
 import { SwitchTrack } from './ui/SwitchTrack';
+
+const LazyResidentAssistModal = lazy(async () => {
+  const module = await import('./ResidentAssistModal');
+  return { default: module.ResidentAssistModal };
+});
+
+const LazyFlowerWorkbenchModal = lazy(async () => {
+  const module = await import('./FlowerWorkbenchModal');
+  return { default: module.FlowerWorkbenchModal };
+});
+
+const LazyCropWorkbenchModal = lazy(async () => {
+  const module = await import('./CropWorkbenchModal');
+  return { default: module.CropWorkbenchModal };
+});
+
+const LazyCookingWorkbenchModal = lazy(async () => {
+  const module = await import('./CookingWorkbenchModal');
+  return { default: module.CookingWorkbenchModal };
+});
+
+function useClockTick(intervalMs = 30000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
+    return () => window.clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}
+
+const CompactResetBadge = memo(function CompactResetBadge() {
+  const { t } = useTranslation();
+  const now = useClockTick();
+  const dayKey = petitServerDayKey(now);
+  const resetCountdown = nextDailyResetCountdown(now);
+
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-2.5 py-1 text-xs text-text-secondary tabular-nums"
+      title={t('quickAssist.resetTooltip', { dayKey, countdown: resetCountdown })}
+    >
+      <Clock className="h-3.5 w-3.5 text-accent" />
+      {t('quickAssist.resetCompact', { countdown: resetCountdown })}
+    </span>
+  );
+});
+
+const QuickAssistClockSection = memo(function QuickAssistClockSection({
+  onOpenMarket,
+}: {
+  onOpenMarket: () => void;
+}) {
+  const { t } = useTranslation();
+  const now = useClockTick();
+  const dayKey = petitServerDayKey(now);
+  const resetCountdown = nextDailyResetCountdown(now);
+  const market = cropMarketWindowInfo(now);
+  const marketNextClock = market.nextLabel.split(' ')[0] || '';
+
+  return (
+    <>
+      {/* 标题行 */}
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-[13px] font-semibold tracking-tight text-text-primary">
+          {t('quickAssist.title')}
+        </span>
+        <span className="shrink-0 rounded-md bg-accent/12 px-2 py-0.5 text-[11px] font-medium text-accent tabular-nums">
+          {dayKey}
+        </span>
+      </div>
+
+      {/* 顶部双状态条：日切倒计时 + 格连菜市 */}
+      <div className="grid grid-cols-2 gap-2">
+        <div
+          className="flex flex-col justify-between gap-1 rounded-xl border border-border/70 bg-bg-primary/70 px-2.5 py-2"
+          title={t('quickAssist.resetTooltip', { dayKey, countdown: resetCountdown })}
+        >
+          <span className="inline-flex items-center gap-1.5 min-w-0 text-xs font-medium text-text-secondary">
+            <Clock className="h-3.5 w-3.5 shrink-0 text-accent" />
+            <span className="truncate">{t('quickAssist.resetTileLabel')}</span>
+          </span>
+          <span className="truncate text-[13px] font-semibold text-text-primary tabular-nums leading-tight">
+            {resetCountdown}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenMarket}
+          className="flex flex-col justify-between gap-1 rounded-xl border border-border/70 bg-bg-primary/70 px-2.5 py-2 text-left transition-colors hover:border-accent/45 hover:bg-accent/10 group"
+          title={`${t('quickAssist.marketNextCountdown', {
+            next: market.nextLabel,
+            countdown: market.countdown,
+          })} · ${t('quickAssist.cropMarketOpenTooltip')}`}
+        >
+          <span className="flex w-full items-center justify-between gap-1 min-w-0">
+            <span className="inline-flex items-center gap-1 min-w-0 text-xs">
+              <Store className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-300" />
+              <span className="truncate font-medium text-text-primary/90 group-hover:text-accent transition-colors">
+                {t('quickAssist.marketTitle')}
+              </span>
+            </span>
+            <span className="shrink-0 rounded bg-sky-500/18 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-sky-700 dark:text-sky-300">
+              {market.label}
+            </span>
+          </span>
+          <span className="flex w-full items-center justify-between gap-1 min-w-0 leading-tight">
+            <span className="truncate text-[13px] font-semibold text-text-primary tabular-nums">
+              {market.countdown}
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-[11.5px] font-medium text-text-secondary tabular-nums group-hover:text-accent transition-colors">
+              <span>{marketNextClock}</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </span>
+          </span>
+        </button>
+      </div>
+    </>
+  );
+});
 
 export interface AccountStatusActionsProps {
   compact?: boolean;
@@ -48,7 +165,6 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
           ? t('mouseKey.middle')
           : rawDialogueHotkey;
   const { enabled: assistEnabled, status: assistStatus, error: assistError } = useExplorationStore();
-  const [now, setNow] = useState(() => Date.now());
   const [assistModalOpen, setAssistModalOpen] = useState(false);
   const [flowerOpen, setFlowerOpen] = useState(false);
   const [flowerJumpTarget, setFlowerJumpTarget] = useState<{
@@ -59,33 +175,32 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
   const [cropInitialTab, setCropInitialTab] = useState<CropWorkbenchTab>('radiant');
   const [cookingOpen, setCookingOpen] = useState(false);
 
-  const openCropWorkbench = (tab: CropWorkbenchTab = 'radiant') => {
+  const openCropWorkbench = useCallback((tab: CropWorkbenchTab = 'radiant') => {
     setCropInitialTab(tab);
     setCropOpen(true);
-  };
+  }, []);
 
-  const handleJumpToFlower = (family: FlowerFamilyId, color: FlowerColorId) => {
+  const openMarketTab = useCallback(() => {
+    openCropWorkbench('market');
+  }, [openCropWorkbench]);
+
+  const handleJumpToFlower = useCallback((family: FlowerFamilyId, color: FlowerColorId) => {
     setCropOpen(false);
     setFlowerJumpTarget({ family, color });
     setFlowerOpen(true);
-  };
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30000);
-    return () => window.clearInterval(timer);
   }, []);
 
-  const dayKey = petitServerDayKey(now);
-  const resetCountdown = nextDailyResetCountdown(now);
-  const market = cropMarketWindowInfo(now);
-  const marketNextClock = market.nextLabel.split(' ')[0] || '';
+  const closeAssistModal = useCallback(() => setAssistModalOpen(false), []);
+  const closeFlowerModal = useCallback(() => setFlowerOpen(false), []);
+  const closeCropModal = useCallback(() => setCropOpen(false), []);
+  const closeCookingModal = useCallback(() => setCookingOpen(false), []);
 
   const enabledItems = useMemo(
-    () => ASSIST_ITEMS.filter((item) => !!explorationSettings[item.key]),
+    () => explorationFeatures.filter((item) => !!explorationSettings[item.key]),
     [explorationSettings],
   );
   const selectedCount = enabledItems.length;
-  const totalCount = ASSIST_ITEMS.length;
+  const totalCount = explorationFeatures.length;
 
   // 总开关：一键启停所有已勾选的常驻辅助项（保留子项配置）
   const handleToggleMaster = (next: boolean) => {
@@ -103,16 +218,48 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
     setExplorationEnabled(true);
   };
 
+  const modals = (
+    <>
+      {assistModalOpen && (
+        <Suspense fallback={null}>
+          <LazyResidentAssistModal
+            open={assistModalOpen}
+            onClose={closeAssistModal}
+            hotkeyLabel={dialogueHotkey}
+          />
+        </Suspense>
+      )}
+      {flowerOpen && (
+        <Suspense fallback={null}>
+          <LazyFlowerWorkbenchModal
+            open={flowerOpen}
+            onClose={closeFlowerModal}
+            initialTarget={flowerJumpTarget}
+          />
+        </Suspense>
+      )}
+      {cropOpen && (
+        <Suspense fallback={null}>
+          <LazyCropWorkbenchModal
+            open={cropOpen}
+            onClose={closeCropModal}
+            initialTab={cropInitialTab}
+            onJumpToFlower={handleJumpToFlower}
+          />
+        </Suspense>
+      )}
+      {cookingOpen && (
+        <Suspense fallback={null}>
+          <LazyCookingWorkbenchModal open={cookingOpen} onClose={closeCookingModal} />
+        </Suspense>
+      )}
+    </>
+  );
+
   if (compact) {
     return (
       <div className="flex items-center gap-1.5 px-1">
-        <span
-          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-2.5 py-1 text-xs text-text-secondary tabular-nums"
-          title={t('quickAssist.resetTooltip', { dayKey, countdown: resetCountdown })}
-        >
-          <Clock className="h-3.5 w-3.5 text-accent" />
-          {t('quickAssist.resetCompact', { countdown: resetCountdown })}
-        </span>
+        <CompactResetBadge />
         <button
           type="button"
           onClick={() => {
@@ -192,85 +339,14 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             </button>
           </>
         )}
-        <ResidentAssistModal
-          open={assistModalOpen}
-          onClose={() => setAssistModalOpen(false)}
-          hotkeyLabel={dialogueHotkey}
-        />
-        <FlowerWorkbenchModal
-          open={flowerOpen}
-          onClose={() => setFlowerOpen(false)}
-          initialTarget={flowerJumpTarget}
-        />
-        <CropWorkbenchModal
-          open={cropOpen}
-          onClose={() => setCropOpen(false)}
-          initialTab={cropInitialTab}
-          onJumpToFlower={handleJumpToFlower}
-        />
-        <CookingWorkbenchModal open={cookingOpen} onClose={() => setCookingOpen(false)} />
+        {modals}
       </div>
     );
   }
 
   return (
     <div className="rounded-xl border border-border bg-bg-secondary p-3.5 space-y-2.5">
-      {/* 标题行 */}
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[13px] font-semibold tracking-tight text-text-primary">
-          {t('quickAssist.title')}
-        </span>
-        <span className="shrink-0 rounded-md bg-accent/12 px-2 py-0.5 text-[11px] font-medium text-accent tabular-nums">
-          {dayKey}
-        </span>
-      </div>
-
-      {/* 顶部双状态条：日切倒计时 + 格连菜市 */}
-      <div className="grid grid-cols-2 gap-2">
-        <div
-          className="flex flex-col justify-between gap-1 rounded-xl border border-border/70 bg-bg-primary/70 px-2.5 py-2"
-          title={t('quickAssist.resetTooltip', { dayKey, countdown: resetCountdown })}
-        >
-          <span className="inline-flex items-center gap-1.5 min-w-0 text-xs font-medium text-text-secondary">
-            <Clock className="h-3.5 w-3.5 shrink-0 text-accent" />
-            <span className="truncate">{t('quickAssist.resetTileLabel')}</span>
-          </span>
-          <span className="truncate text-[13px] font-semibold text-text-primary tabular-nums leading-tight">
-            {resetCountdown}
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => openCropWorkbench('market')}
-          className="flex flex-col justify-between gap-1 rounded-xl border border-border/70 bg-bg-primary/70 px-2.5 py-2 text-left transition-colors hover:border-accent/45 hover:bg-accent/10 group"
-          title={`${t('quickAssist.marketNextCountdown', {
-            next: market.nextLabel,
-            countdown: market.countdown,
-          })} · ${t('quickAssist.cropMarketOpenTooltip')}`}
-        >
-          <span className="flex w-full items-center justify-between gap-1 min-w-0">
-            <span className="inline-flex items-center gap-1 min-w-0 text-xs">
-              <Store className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-300" />
-              <span className="truncate font-medium text-text-primary/90 group-hover:text-accent transition-colors">
-                {t('quickAssist.marketTitle')}
-              </span>
-            </span>
-            <span className="shrink-0 rounded bg-sky-500/18 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-sky-700 dark:text-sky-300">
-              {market.label}
-            </span>
-          </span>
-          <span className="flex w-full items-center justify-between gap-1 min-w-0 leading-tight">
-            <span className="truncate text-[13px] font-semibold text-text-primary tabular-nums">
-              {market.countdown}
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-0.5 text-[11.5px] font-medium text-text-secondary tabular-nums group-hover:text-accent transition-colors">
-              <span>{marketNextClock}</span>
-              <ChevronRight className="h-3.5 w-3.5" />
-            </span>
-          </span>
-        </button>
-      </div>
+      <QuickAssistClockSection onOpenMarket={openMarketTab} />
 
       {/* 三大工作台：紧凑 3 列图标磁贴 */}
       <div className="grid grid-cols-3 gap-2">
@@ -458,23 +534,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         </div>
       )}
 
-      <ResidentAssistModal
-        open={assistModalOpen}
-        onClose={() => setAssistModalOpen(false)}
-        hotkeyLabel={dialogueHotkey}
-      />
-      <FlowerWorkbenchModal
-        open={flowerOpen}
-        onClose={() => setFlowerOpen(false)}
-        initialTarget={flowerJumpTarget}
-      />
-      <CropWorkbenchModal
-        open={cropOpen}
-        onClose={() => setCropOpen(false)}
-        initialTab={cropInitialTab}
-        onJumpToFlower={handleJumpToFlower}
-      />
-      <CookingWorkbenchModal open={cookingOpen} onClose={() => setCookingOpen(false)} />
+      {modals}
     </div>
   );
 }

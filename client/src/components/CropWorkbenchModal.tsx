@@ -22,7 +22,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { cropMarketWindowInfo } from '@/stores/accountStateStore';
+import { cropMarketWindowInfo } from '@/utils/petitClock';
 import {
   CROP_CATALOG,
   CROP_MARKET_CONSTANTS,

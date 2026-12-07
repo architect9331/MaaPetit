@@ -7,6 +7,8 @@
  */
 
 import { createLogger } from '@/utils/logger';
+import { appendAuthTokenToUrl, getAuthTokenSync } from '@/utils/backendApi';
+import { isTauri } from '@/utils/paths';
 
 const log = createLogger('wsService');
 
@@ -65,6 +67,26 @@ let hasEverConnected = false;
 /** 是否发生过一次意外断连（供晚注册的订阅者恢复当前断连态） */
 let hasUnexpectedDisconnect = false;
 
+function dispatchToHandlers<Args extends unknown[]>(
+  handlers: Set<(...args: Args) => void>,
+  ...args: Args
+): void {
+  handlers.forEach((handler) => {
+    try {
+      handler(...args);
+    } catch (err) {
+      log.error('WebSocket 订阅回调执行异常:', err);
+    }
+  });
+}
+
+function detachSocketListeners(socket: WebSocket): void {
+  socket.removeEventListener('open', onOpen);
+  socket.removeEventListener('close', onClose);
+  socket.removeEventListener('error', onError);
+  socket.removeEventListener('message', onMessage);
+}
+
 function notifyConnectionStatus(connected: boolean, force = false) {
   const changed = connected !== currentlyConnected;
   currentlyConnected = connected;
@@ -73,7 +95,7 @@ function notifyConnectionStatus(connected: boolean, force = false) {
     hasUnexpectedDisconnect = false;
   }
   if (!changed && !force) return;
-  connectionStatusHandlers.forEach((h) => h(connected));
+  dispatchToHandlers(connectionStatusHandlers, connected);
 }
 
 // ============================================================================
@@ -89,23 +111,30 @@ export function setServerPort(port: number): void {
   log.info('WebSocket 目标端口已设置:', port);
 }
 
-function getWsUrl(): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-
-  // 已探测到后端端口：直连（tauri 生产模式下 tauri://localhost 相对路径不可用）
+function getBaseWsUrl(): string {
+  // 已探测到后端端口：直连（Tauri 下使用 127.0.0.1 避免 tauri.localhost 触发 CSP/连接失败）
   if (serverPort && serverPort > 0) {
+    if (isTauri()) {
+      return `ws://127.0.0.1:${serverPort}/api/ws`;
+    }
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const hostname = window.location.hostname || '127.0.0.1';
     return `${protocol}//${hostname}:${serverPort}/api/ws`;
   }
 
-  // 正常情况：通过 Nginx 反向代理
-  if (window.location.host) {
+  // 正常情况：通过反向代理或同源 WebServer
+  if (!isTauri() && window.location.host) {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${protocol}//${window.location.host}/api/ws`;
   }
 
   // Fallback：直连后端
-  const hostname = window.location.hostname || '127.0.0.1';
   const port = serverPort || 12701;
+  if (isTauri()) {
+    return `ws://127.0.0.1:${port}/api/ws`;
+  }
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const hostname = window.location.hostname || '127.0.0.1';
   return `${protocol}//${hostname}:${port}/api/ws`;
 }
 
@@ -127,7 +156,9 @@ function scheduleReconnect() {
   reconnectDelay = Math.min(reconnectDelay * 2, 30000);
 }
 
-function onOpen() {
+function onOpen(event: Event) {
+  if (event.target !== ws) return;
+
   log.info('WebSocket 已连接');
   reconnectDelay = 1000;
 
@@ -141,7 +172,13 @@ function onOpen() {
 }
 
 function onClose(event: CloseEvent) {
+  if (event.target !== ws) return;
+
+  const closedSocket = ws;
   ws = null;
+  if (closedSocket) {
+    detachSocketListeners(closedSocket);
+  }
   currentlyConnected = false;
   if (!stopped) {
     log.warn(`WebSocket 断开 (code=${event.code})，准备重连`);
@@ -152,12 +189,15 @@ function onClose(event: CloseEvent) {
   }
 }
 
-function onError() {
+function onError(event: Event) {
+  if (event.target !== ws) return;
   // 错误通常紧接着 onClose，不需要额外处理
   log.debug('WebSocket 发生错误');
 }
 
 function onMessage(event: MessageEvent) {
+  if (event.target !== ws) return;
+
   let msg: WsMessage;
   try {
     msg = JSON.parse(event.data as string) as WsMessage;
@@ -168,18 +208,21 @@ function onMessage(event: MessageEvent) {
 
   switch (msg.type) {
     case 'maa-callback':
-      maaCallbackHandlers.forEach((h) => h(msg.payload.message, msg.payload.details));
+      dispatchToHandlers(maaCallbackHandlers, msg.payload.message, msg.payload.details);
       break;
     case 'maa-agent-output':
-      agentOutputHandlers.forEach((h) =>
-        h(msg.payload.instance_id, msg.payload.stream, msg.payload.line),
+      dispatchToHandlers(
+        agentOutputHandlers,
+        msg.payload.instance_id,
+        msg.payload.stream,
+        msg.payload.line,
       );
       break;
     case 'config-changed':
-      configChangedHandlers.forEach((h) => h());
+      dispatchToHandlers(configChangedHandlers);
       break;
     case 'state-changed':
-      stateChangedHandlers.forEach((h) => h(msg.payload.instance_id, msg.payload.kind));
+      dispatchToHandlers(stateChangedHandlers, msg.payload.instance_id, msg.payload.kind);
       break;
     default:
       log.debug('收到未知 WS 消息类型:', (msg as { type: string }).type);
@@ -196,15 +239,22 @@ export function connect(): void {
     return;
   }
 
-  stopped = false;
-  const url = getWsUrl();
-  log.info('连接 WebSocket:', url);
+  if (ws) {
+    detachSocketListeners(ws);
+    ws = null;
+  }
 
-  ws = new WebSocket(url);
-  ws.addEventListener('open', onOpen);
-  ws.addEventListener('close', onClose);
-  ws.addEventListener('error', onError);
-  ws.addEventListener('message', onMessage);
+  stopped = false;
+  const baseUrl = getBaseWsUrl();
+  const url = appendAuthTokenToUrl(baseUrl, getAuthTokenSync());
+  log.info('连接 WebSocket:', baseUrl);
+
+  const socket = new WebSocket(url);
+  ws = socket;
+  socket.addEventListener('open', onOpen);
+  socket.addEventListener('close', onClose);
+  socket.addEventListener('error', onError);
+  socket.addEventListener('message', onMessage);
 }
 
 /** 主动断开并停止自动重连 */
@@ -217,8 +267,10 @@ export function disconnect(): void {
     reconnectTimer = null;
   }
   if (ws) {
-    ws.close();
+    const current = ws;
     ws = null;
+    detachSocketListeners(current);
+    current.close();
   }
 }
 
@@ -259,8 +311,11 @@ export function onStateChanged(handler: StateChangedHandler): () => void {
 export function onConnectionStatus(handler: ConnectionStatusHandler): () => void {
   connectionStatusHandlers.add(handler);
   if (currentlyConnected || hasUnexpectedDisconnect) {
-    handler(currentlyConnected);
+    try {
+      handler(currentlyConnected);
+    } catch (err) {
+      log.error('WebSocket 连接状态回调执行异常:', err);
+    }
   }
   return () => connectionStatusHandlers.delete(handler);
 }
-

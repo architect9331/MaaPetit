@@ -168,13 +168,13 @@ async function reconcile() {
     language: state.language, maaVersion: state.maaVersion,
     translations: state.interfaceTranslations[getInterfaceLangKey(state.language)],
   });
-  state.registerEntryTaskName('MaaPetit_Exploration', assistTaskLabel);
+  state.registerEntryTaskName('MaaPetit_Exploration', assistTaskLabel, instanceId);
   needsStop = true;
   const ids = await maaService.startTasks(instanceId, [{
     entry: 'MaaPetit_Exploration', task_name: 'exploration', selected_task_id: instanceId,
     pipeline_override: generateTaskPipelineOverride(task, runtimeInterface, controller.name, resource.name, state.globalOptionValues),
   }], normalizeAgentConfigs(pi.agent), state.basePath, state.tcpCompatMode, envs, { name: controller.name, type: controller.type });
-  ids.forEach((id) => state.registerTaskIdName(id, assistTaskLabel));
+  ids.forEach((id) => state.registerTaskIdName(id, assistTaskLabel, instanceId));
   active = true;
   appliedSettings = signature;
   // A toggle or daily reservation can arrive while the Agent is starting.

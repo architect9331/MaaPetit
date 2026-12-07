@@ -2252,20 +2252,63 @@ export const useAppStore = create<AppState>()(
     },
 
     clearControllerRuntimeState: (instanceId) => {
+      // 在 clearTaskRunStatus 清除 maaTaskIdMapping / instancePendingTaskIds 前先收集该实例的 taskId
+      const preState = get();
+      const mappedTaskIds = Object.keys(preState.maaTaskIdMapping[instanceId] ?? {})
+        .map((id) => Number(id))
+        .filter((id) => Number.isFinite(id));
+      const pendingTaskIds = preState.instancePendingTaskIds[instanceId] ?? [];
+
       get().clearLogs(instanceId);
       get().clearTaskRunStatus(instanceId);
 
       set((state) => {
         const trackedCtrlIds = state.instanceCtrlIds[instanceId] ?? [];
+        const trackedResIds = state.instanceResIds[instanceId] ?? [];
+        const trackedTaskIds = new Set<number>([
+          ...(state.instanceTaskIds[instanceId] ?? []),
+          ...mappedTaskIds,
+          ...pendingTaskIds,
+        ]);
+        const trackedEntries = state.instanceEntryNames[instanceId] ?? [];
+
         const nextCtrlIdToName = { ...state.ctrlIdToName };
         const nextCtrlIdToType = { ...state.ctrlIdToType };
-
         for (const ctrlId of trackedCtrlIds) {
           delete nextCtrlIdToName[ctrlId];
           delete nextCtrlIdToType[ctrlId];
         }
 
+        const nextResIdToName = { ...state.resIdToName };
+        const nextResBatchInfo = { ...state.resBatchInfo };
+        for (const resId of trackedResIds) {
+          delete nextResIdToName[resId];
+          delete nextResBatchInfo[resId];
+        }
+
+        const nextTaskIdToName = { ...state.taskIdToName };
+        for (const taskId of trackedTaskIds) {
+          delete nextTaskIdToName[taskId];
+        }
+
         const { [instanceId]: _removedCtrlIds, ...restInstanceCtrlIds } = state.instanceCtrlIds;
+        const { [instanceId]: _removedResIds, ...restInstanceResIds } = state.instanceResIds;
+        const { [instanceId]: _removedTaskIds, ...restInstanceTaskIds } = state.instanceTaskIds;
+        const { [instanceId]: _removedEntryNames, ...restInstanceEntryNames } =
+          state.instanceEntryNames;
+
+        // 仅清理不再被其他实例使用的 entry 映射，避免多实例并发时互相覆盖
+        const retainedEntries = new Set<string>();
+        for (const entries of Object.values(restInstanceEntryNames)) {
+          for (const entry of entries) retainedEntries.add(entry);
+        }
+        const nextEntryToTaskName = { ...state.entryToTaskName };
+        for (const entry of trackedEntries) {
+          if (!retainedEntries.has(entry)) {
+            delete nextEntryToTaskName[entry];
+          }
+        }
+
         const { [instanceId]: _removedConnectionStatus, ...restConnectionStatus } =
           state.instanceConnectionStatus;
         const { [instanceId]: _removedResourceLoaded, ...restResourceLoaded } =
@@ -2277,7 +2320,14 @@ export const useAppStore = create<AppState>()(
         return {
           ctrlIdToName: nextCtrlIdToName,
           ctrlIdToType: nextCtrlIdToType,
+          resIdToName: nextResIdToName,
+          resBatchInfo: nextResBatchInfo,
+          taskIdToName: nextTaskIdToName,
+          entryToTaskName: nextEntryToTaskName,
           instanceCtrlIds: restInstanceCtrlIds,
+          instanceResIds: restInstanceResIds,
+          instanceTaskIds: restInstanceTaskIds,
+          instanceEntryNames: restInstanceEntryNames,
           instanceConnectionStatus: restConnectionStatus,
           instanceResourceLoaded: restResourceLoaded,
           instanceCurrentTaskId: restCurrentTaskId,
@@ -2364,6 +2414,9 @@ export const useAppStore = create<AppState>()(
     ctrlIdToName: {},
     ctrlIdToType: {},
     instanceCtrlIds: {},
+    instanceResIds: {},
+    instanceTaskIds: {},
+    instanceEntryNames: {},
     resIdToName: {},
     resBatchInfo: {},
     taskIdToName: {},
@@ -2379,12 +2432,22 @@ export const useAppStore = create<AppState>()(
         },
       })),
 
-    registerResIdName: (resId, name) =>
+    registerResIdName: (resId, name, instanceId) =>
       set((state) => ({
         resIdToName: { ...state.resIdToName, [resId]: name },
+        ...(instanceId
+          ? {
+              instanceResIds: {
+                ...state.instanceResIds,
+                [instanceId]: Array.from(
+                  new Set([...(state.instanceResIds[instanceId] ?? []), resId]),
+                ),
+              },
+            }
+          : {}),
       })),
 
-    registerResBatch: (resIds) =>
+    registerResBatch: (resIds, instanceId) =>
       set((state) => {
         const newBatchInfo = { ...state.resBatchInfo };
         resIds.forEach((resId, index) => {
@@ -2393,17 +2456,49 @@ export const useAppStore = create<AppState>()(
             isLast: index === resIds.length - 1,
           };
         });
-        return { resBatchInfo: newBatchInfo };
+        return {
+          resBatchInfo: newBatchInfo,
+          ...(instanceId
+            ? {
+                instanceResIds: {
+                  ...state.instanceResIds,
+                  [instanceId]: Array.from(
+                    new Set([...(state.instanceResIds[instanceId] ?? []), ...resIds]),
+                  ),
+                },
+              }
+            : {}),
+        };
       }),
 
-    registerTaskIdName: (taskId, name) =>
+    registerTaskIdName: (taskId, name, instanceId) =>
       set((state) => ({
         taskIdToName: { ...state.taskIdToName, [taskId]: name },
+        ...(instanceId
+          ? {
+              instanceTaskIds: {
+                ...state.instanceTaskIds,
+                [instanceId]: Array.from(
+                  new Set([...(state.instanceTaskIds[instanceId] ?? []), taskId]),
+                ),
+              },
+            }
+          : {}),
       })),
 
-    registerEntryTaskName: (entry, name) =>
+    registerEntryTaskName: (entry, name, instanceId) =>
       set((state) => ({
         entryToTaskName: { ...state.entryToTaskName, [entry]: name },
+        ...(instanceId
+          ? {
+              instanceEntryNames: {
+                ...state.instanceEntryNames,
+                [instanceId]: Array.from(
+                  new Set([...(state.instanceEntryNames[instanceId] ?? []), entry]),
+                ),
+              },
+            }
+          : {}),
       })),
 
     getCtrlName: (ctrlId) => get().ctrlIdToName[ctrlId],

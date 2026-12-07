@@ -97,13 +97,21 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     void loadStats();
     if (!isTauri()) return;
+    let cancelled = false;
     let dispose: (() => void) | undefined;
     void listen('fishing-stats-changed', () => {
-      void loadStats(true);
+      if (!cancelled) void loadStats(true);
     }).then((fn) => {
-      dispose = fn;
+      if (cancelled) {
+        fn();
+      } else {
+        dispose = fn;
+      }
     });
-    return () => dispose?.();
+    return () => {
+      cancelled = true;
+      dispose?.();
+    };
   }, [loadStats]);
 
   // 钓鱼任务或常驻辅助运行中时每 5 秒轻量刷新一次，实时展示最新渔获

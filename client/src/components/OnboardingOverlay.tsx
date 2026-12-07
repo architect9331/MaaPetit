@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
+import { useShallow } from 'zustand/react/shallow';
 import { loggers } from '@/utils/logger';
 import { isDebugVersion } from '@/services/updateService';
 import type {
@@ -50,7 +51,14 @@ function hasActiveModal(): boolean {
 export function OnboardingOverlay() {
   const { t } = useTranslation();
   const { onboardingCompleted, setOnboardingCompleted, setShowAddTaskPanel, projectInterface } =
-    useAppStore();
+    useAppStore(
+      useShallow((state) => ({
+        onboardingCompleted: state.onboardingCompleted,
+        setOnboardingCompleted: state.setOnboardingCompleted,
+        setShowAddTaskPanel: state.setShowAddTaskPanel,
+        projectInterface: state.projectInterface,
+      })),
+    );
 
   const isDevMode = useMemo(
     () => import.meta.env.DEV || isDebugVersion(projectInterface?.version),
@@ -59,6 +67,9 @@ export function OnboardingOverlay() {
 
   const driverRef = useRef<DriverInstance | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const postModalDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stepNextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
   const startedRef = useRef(false);
   // 仅合法完成路径置 true；组件卸载触发的 destroy 走 false 分支，下次重新弹出
   const tourFinishedRef = useRef(false);
@@ -96,7 +107,13 @@ export function OnboardingOverlay() {
           // 进入"添加任务"步骤前，先打开面板再推进
           onNextClick: (_el, _step, { driver: d }) => {
             setShowAddTaskPanel(true);
-            setTimeout(() => d.moveNext(), 150);
+            if (stepNextTimerRef.current) {
+              clearTimeout(stepNextTimerRef.current);
+            }
+            stepNextTimerRef.current = setTimeout(() => {
+              stepNextTimerRef.current = null;
+              if (mountedRef.current) d.moveNext();
+            }, 150);
           },
         },
       },
@@ -119,6 +136,10 @@ export function OnboardingOverlay() {
 
     try {
       const createDriver = await loadDriverFactory();
+      if (!mountedRef.current) {
+        startedRef.current = false;
+        return;
+      }
       const driverInstance = createDriver({
         steps,
         animate: true,
@@ -163,10 +184,16 @@ export function OnboardingOverlay() {
 
   // 等待所有模态弹窗关闭后再启动引导
   useEffect(() => {
-    if (onboardingCompleted || startedRef.current) return;
+    mountedRef.current = true;
+    if (onboardingCompleted || startedRef.current) {
+      return () => {
+        mountedRef.current = false;
+      };
+    }
 
     // 先等一个初始延迟，让界面和可能的模态弹窗都渲染完成
     const initialDelay = setTimeout(() => {
+      if (!mountedRef.current) return;
       // 如果此时没有模态弹窗，直接启动
       if (!hasActiveModal()) {
         void startTour();
@@ -175,24 +202,37 @@ export function OnboardingOverlay() {
 
       // 否则轮询等待模态弹窗关闭
       pollTimerRef.current = setInterval(() => {
+        if (!mountedRef.current) return;
         if (!hasActiveModal()) {
           if (pollTimerRef.current) {
             clearInterval(pollTimerRef.current);
             pollTimerRef.current = null;
           }
           // 模态弹窗关闭后再延迟一小段时间，让退出动画完成
-          setTimeout(() => {
-            void startTour();
+          postModalDelayRef.current = setTimeout(() => {
+            postModalDelayRef.current = null;
+            if (mountedRef.current) {
+              void startTour();
+            }
           }, 300);
         }
       }, 200);
     }, 600);
 
     return () => {
+      mountedRef.current = false;
       clearTimeout(initialDelay);
       if (pollTimerRef.current) {
         clearInterval(pollTimerRef.current);
         pollTimerRef.current = null;
+      }
+      if (postModalDelayRef.current) {
+        clearTimeout(postModalDelayRef.current);
+        postModalDelayRef.current = null;
+      }
+      if (stepNextTimerRef.current) {
+        clearTimeout(stepNextTimerRef.current);
+        stepNextTimerRef.current = null;
       }
       if (driverRef.current?.isActive()) {
         driverRef.current.destroy();

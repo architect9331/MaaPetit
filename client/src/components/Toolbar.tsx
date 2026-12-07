@@ -56,7 +56,7 @@ import type {
   ControllerItem,
   SavedDeviceInfo,
 } from '@/types/interface';
-import { resolveI18nText } from '@/services/contentResolver';
+import { resolveI18nText } from '@/services/iconLoader';
 import { getInterfaceLangKey } from '@/i18n';
 import { PermissionModal } from './toolbar/PermissionModal';
 import { PreflightDialog } from './PreflightDialog';
@@ -74,8 +74,6 @@ import {
   type AutoConnectPhase,
 } from '@/services/taskStartService';
 import { reserveDailyWindow } from '@/services/explorationService';
-import { wardrobeBusy } from '@/services/wardrobeService';
-import { fishingBusy } from '@/services/fishingService';
 import { isTaskSelectedForRun, filterTasksForRun } from '@/utils/taskRunFilter';
 import { isTaskAvailable } from '@/utils/developerTasks';
 import { isTauri } from '@/utils/paths';
@@ -258,8 +256,12 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
   const lastStartCancelledRef = useRef(false);
   const startingRef = useRef(false);
 
-  const tasks = (instance?.selectedTasks || []).filter((task) =>
-    isTaskAvailable(projectInterface?.task.find((def) => def.name === task.taskName), devMode),
+  const tasks = useMemo(
+    () =>
+      (instance?.selectedTasks || []).filter((task) =>
+        isTaskAvailable(projectInterface?.task.find((def) => def.name === task.taskName), devMode),
+      ),
+    [instance?.selectedTasks, projectInterface?.task, devMode],
   );
   const anyExpanded = tasks.some((t) => t.expanded);
 
@@ -389,9 +391,6 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
         onPhaseChange?.('idle');
         return false;
       };
-
-      if (wardrobeBusy()) return failStart(t('taskRuntime.wardrobeBusy'));
-      if (fishingBusy()) return failStart(t('taskRuntime.fishingBusy'));
 
       // UID is confirmed inside the game task before consulting period state.
       const candidates = filterTasksForRun(targetTasks, { startFromTaskId, singleTaskId });
@@ -534,8 +533,6 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
 
       let releaseExploration: (() => void) | undefined;
       try {
-        if (wardrobeBusy()) throw new Error(t('taskRuntime.wardrobeBusy'));
-        if (fishingBusy()) throw new Error(t('taskRuntime.fishingBusy'));
         releaseExploration = await reserveDailyWindow();
         let needsReconnect = false;
         let shouldDelayAfterAdbConnected = false;
@@ -1205,9 +1202,9 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
 
           // 注册 res_id 与资源名的映射
           const resDisplayName = resolveI18nText(resource.label, translations) || resource.name;
-          registerResBatch(resIds);
+          registerResBatch(resIds, targetId);
           resIds.forEach((resId) => {
-            registerResIdName(resId, resDisplayName);
+            registerResIdName(resId, resDisplayName, targetId);
           });
 
           // 等待资源加载完成（通过 callbackCache 缓存机制，避免竞态丢失回调）
@@ -1272,7 +1269,7 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
                 ? t(taskDef.label)
                 : resolveI18nText(taskDef.label, translations)) ||
               selectedTask.taskName;
-            registerEntryTaskName(taskDef.entry, taskDisplayName);
+            registerEntryTaskName(taskDef.entry, taskDisplayName, targetId);
 
             return {
               entry: taskDef.entry,
@@ -1354,7 +1351,7 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
               ? t(taskDef.label)
               : resolveI18nText(taskDef.label, translations)) ||
             selectedTask.taskName;
-          registerTaskIdName(maaTaskId, taskDisplayName);
+          registerTaskIdName(maaTaskId, taskDisplayName, targetId);
         });
 
         log.info(`实例 ${targetInstance.name}: 任务已提交, task_ids:`, startedTaskIds);

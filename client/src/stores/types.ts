@@ -42,7 +42,7 @@ export interface LogEntry {
 
 export type Theme = 'light' | 'dark' | 'system';
 export type Language = 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR';
-export type PageView = 'main' | 'settings' | 'statistics' | 'blessing' | 'exploration' | 'resonance' | 'wardrobe' | 'routes';
+export type PageView = 'main' | 'settings' | 'statistics';
 
 // 定时执行状态信息
 export interface ScheduleExecutionInfo {
@@ -539,6 +539,9 @@ export interface AppState {
   ctrlIdToName: Record<number, string>;
   ctrlIdToType: Record<number, 'device' | 'window'>;
   instanceCtrlIds: Record<string, number[]>;
+  instanceResIds: Record<string, number[]>;
+  instanceTaskIds: Record<string, number[]>;
+  instanceEntryNames: Record<string, string[]>;
   resIdToName: Record<number, string>;
   resBatchInfo: Record<number, { isFirst: boolean; isLast: boolean }>;
   taskIdToName: Record<number, string>;
@@ -549,10 +552,10 @@ export interface AppState {
     name: string,
     type: 'device' | 'window',
   ) => void;
-  registerResIdName: (resId: number, name: string) => void;
-  registerResBatch: (resIds: number[]) => void;
-  registerTaskIdName: (taskId: number, name: string) => void;
-  registerEntryTaskName: (entry: string, name: string) => void;
+  registerResIdName: (resId: number, name: string, instanceId?: string) => void;
+  registerResBatch: (resIds: number[], instanceId?: string) => void;
+  registerTaskIdName: (taskId: number, name: string, instanceId?: string) => void;
+  registerEntryTaskName: (entry: string, name: string, instanceId?: string) => void;
   getCtrlName: (ctrlId: number) => string | undefined;
   getCtrlType: (ctrlId: number) => 'device' | 'window' | undefined;
   getResName: (resId: number) => string | undefined;

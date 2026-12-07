@@ -1,5 +1,6 @@
 import {
   Fragment,
+  memo,
   useRef,
   useEffect,
   useCallback,
@@ -26,14 +27,88 @@ const EXPANDED_LOG_LIMIT = 2000;
 const BOTTOM_FOLLOW_THRESHOLD_PX = 24;
 const EMPTY_LOGS: LogEntry[] = [];
 
+const timeFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
 function formatLogTime(date: Date, locale?: string) {
-  return date.toLocaleTimeString(locale || undefined, {
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  const key = locale || 'default';
+  let formatter = timeFormatterCache.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale || undefined, {
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    timeFormatterCache.set(key, formatter);
+  }
+  return formatter.format(date);
 }
+
+function getLogColor(type: LogType): string {
+  switch (type) {
+    case 'success':
+      return 'text-success';
+    case 'warning':
+      return 'text-warning';
+    case 'error':
+      return 'text-error';
+    case 'agent':
+      return 'text-text-secondary';
+    case 'focus':
+      return 'text-[var(--color-log-info)]';
+    case 'info':
+      return 'text-[var(--color-log-info)]';
+    default:
+      return 'text-text-secondary';
+  }
+}
+
+const LogRow = memo(function LogRow({
+  log,
+  locale,
+  showDivider,
+}: {
+  log: LogEntry;
+  locale: string;
+  showDivider: boolean;
+}) {
+  return (
+    <Fragment>
+      {log.html ? (
+        // 富文本内容（focus 消息支持 Markdown/HTML）
+        <div
+          className={clsx(
+            'py-1.5 px-2 rounded-lg flex items-start gap-3',
+            getLogColor(log.type),
+          )}
+        >
+          <span className="text-text-muted w-[64px] flex-shrink-0 tabular-nums text-[11px] leading-4">
+            {formatLogTime(log.timestamp, locale)}
+          </span>
+          <span
+            className="min-w-0 flex-1 break-words leading-4 focus-content"
+            dangerouslySetInnerHTML={{ __html: log.html }}
+          />
+        </div>
+      ) : (
+        <div
+          className={clsx(
+            'py-1.5 px-2 rounded-lg flex items-start gap-3',
+            getLogColor(log.type),
+          )}
+        >
+          <span className="text-text-muted w-[64px] flex-shrink-0 tabular-nums text-[11px] leading-4">
+            {formatLogTime(log.timestamp, locale)}
+          </span>
+          <span className="min-w-0 flex-1 break-words whitespace-pre-wrap leading-4">
+            {log.message}
+          </span>
+        </div>
+      )}
+      {showDivider && <div className="mx-4 my-1 h-px bg-border/50" aria-hidden="true" />}
+    </Fragment>
+  );
+});
 
 export function LogsPanel({ instanceId }: { instanceId?: string } = {}) {
   const { t, i18n } = useTranslation();
@@ -51,6 +126,7 @@ export function LogsPanel({ instanceId }: { instanceId?: string } = {}) {
     selectedInstanceId,
     clearLogs,
     setMaxLogsPerInstance,
+    currentPage,
   } = useAppStore(
     useShallow((state) => ({
       sidePanelExpanded: state.sidePanelExpanded,
@@ -58,6 +134,7 @@ export function LogsPanel({ instanceId }: { instanceId?: string } = {}) {
       selectedInstanceId: state.activeInstanceId,
       clearLogs: state.clearLogs,
       setMaxLogsPerInstance: state.setMaxLogsPerInstance,
+      currentPage: state.currentPage,
     })),
   );
   const activeInstanceId = instanceId ?? selectedInstanceId;
@@ -85,8 +162,8 @@ export function LogsPanel({ instanceId }: { instanceId?: string } = {}) {
 
     // scrollIntoView would also scroll the page holding this panel.
     const el = logsContainerRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [logs.length, visibleLogLimit]);
+    if (el && el.clientHeight > 0) el.scrollTop = el.scrollHeight;
+  }, [logs, visibleLogLimit, currentPage]);
 
   const handleLogsScroll = useCallback(() => {
     const el = logsContainerRef.current;
@@ -152,25 +229,6 @@ export function LogsPanel({ instanceId }: { instanceId?: string } = {}) {
       }
     })();
   }, [isExpandingLogs, setMaxLogsPerInstance]);
-
-  const getLogColor = (type: LogType) => {
-    switch (type) {
-      case 'success':
-        return 'text-success';
-      case 'warning':
-        return 'text-warning';
-      case 'error':
-        return 'text-error';
-      case 'agent':
-        return 'text-text-secondary';
-      case 'focus':
-        return 'text-[var(--color-log-info)]';
-      case 'info':
-        return 'text-[var(--color-log-info)]';
-      default:
-        return 'text-text-secondary';
-    }
-  };
 
   // 右键菜单处理
   const handleContextMenu = useCallback(
@@ -337,42 +395,12 @@ export function LogsPanel({ instanceId }: { instanceId?: string } = {}) {
               </div>
             )}
             {visibleLogs.map((log, index) => (
-              <Fragment key={log.id}>
-                {log.html ? (
-                  // 富文本内容（focus 消息支持 Markdown/HTML）
-                  <div
-                    className={clsx(
-                      'py-1.5 px-2 rounded-lg flex items-start gap-3',
-                      getLogColor(log.type),
-                    )}
-                  >
-                    <span className="text-text-muted w-[64px] flex-shrink-0 tabular-nums text-[11px] leading-4">
-                      {formatLogTime(log.timestamp, i18n.language)}
-                    </span>
-                    <span
-                      className="min-w-0 flex-1 break-words leading-4 focus-content"
-                      dangerouslySetInnerHTML={{ __html: log.html }}
-                    />
-                  </div>
-                ) : (
-                  <div
-                    className={clsx(
-                      'py-1.5 px-2 rounded-lg flex items-start gap-3',
-                      getLogColor(log.type),
-                    )}
-                  >
-                    <span className="text-text-muted w-[64px] flex-shrink-0 tabular-nums text-[11px] leading-4">
-                      {formatLogTime(log.timestamp, i18n.language)}
-                    </span>
-                    <span className="min-w-0 flex-1 break-words whitespace-pre-wrap leading-4">
-                      {log.message}
-                    </span>
-                  </div>
-                )}
-                {index < visibleLogs.length - 1 && (
-                  <div className="mx-4 my-1 h-px bg-border/50" aria-hidden="true" />
-                )}
-              </Fragment>
+              <LogRow
+                key={log.id}
+                log={log}
+                locale={i18n.language}
+                showDivider={index < visibleLogs.length - 1}
+              />
             ))}
             <div ref={logsEndRef} aria-hidden="true" />
           </>

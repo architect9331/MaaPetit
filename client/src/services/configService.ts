@@ -162,13 +162,25 @@ export async function loadConfig(basePath: string, projectName?: string): Promis
   return defaultConfig;
 }
 
-/**
- * 保存配置到文件
- * @param basePath 基础路径（exe 所在目录）
- * @param config 配置对象
- * @param projectName 项目名称（来自 interface.json 的 name 字段）
- */
-export async function saveConfig(
+interface PendingSaveRequest {
+  basePath: string;
+  config: MxuConfig;
+  projectName?: string;
+  resolvers: Array<(result: boolean) => void>;
+}
+
+/** 串行化写入队列状态：同一时刻最多一个保存操作在执行，期间的新保存请求合并为最新一份 */
+let saveInFlight = false;
+let pendingSaveRequest: PendingSaveRequest | null = null;
+
+function createTempSuffix(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function executeSaveConfig(
   basePath: string,
   config: MxuConfig,
   projectName?: string,
@@ -234,12 +246,8 @@ export async function saveConfig(
     await rollingBackup(basePath, projectName);
 
     const content = JSON.stringify(config, null, 2);
-    // 原子写：先写到 .tmp，再 rename 覆盖正式文件。
-    // 这样即使进程在写入中途被杀（典型场景：自动更新后 Tauri relaunch
-    // 触发 beforeunload，writeTextFile 已经把目标文件截断为 0 字节但内容还没
-    // 落盘），目标文件也只会停留在上一份完整内容，不会出现空 / 损坏的
-    // mxu-{projectName}.json。
-    const tempPath = configPath + '.tmp';
+    // 原子写：先写到唯一后缀的 .tmp，再 rename 覆盖正式文件，避免并发 rename 竞态。
+    const tempPath = `${configPath}.${createTempSuffix()}.tmp`;
     try {
       await writeTextFile(tempPath, content);
       await rename(tempPath, configPath);
@@ -271,6 +279,69 @@ export async function saveConfig(
     log.error('保存配置文件失败:', err);
     return false;
   }
+}
+
+async function drainSaveQueue(initial: PendingSaveRequest): Promise<void> {
+  let current: PendingSaveRequest | null = initial;
+  try {
+    while (current) {
+      const ok = await executeSaveConfig(
+        current.basePath,
+        current.config,
+        current.projectName,
+      ).catch((err) => {
+        log.error('配置保存队列执行异常:', err);
+        return false;
+      });
+      for (const resolve of current.resolvers) {
+        resolve(ok);
+      }
+      current = pendingSaveRequest;
+      pendingSaveRequest = null;
+    }
+  } finally {
+    saveInFlight = false;
+  }
+}
+
+/**
+ * 保存配置到文件（通过串行队列防并发竞态，并合并期间的中间写入请求）
+ * @param basePath 基础路径（exe 所在目录）
+ * @param config 配置对象
+ * @param projectName 项目名称（来自 interface.json 的 name 字段）
+ */
+export function saveConfig(
+  basePath: string,
+  config: MxuConfig,
+  projectName?: string,
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    if (!saveInFlight) {
+      saveInFlight = true;
+      void drainSaveQueue({
+        basePath,
+        config,
+        projectName,
+        resolvers: [resolve],
+      });
+      return;
+    }
+
+    // 已有保存在进行中：合并为最新配置，复用同一份待写槽位
+    if (pendingSaveRequest) {
+      pendingSaveRequest.basePath = basePath;
+      pendingSaveRequest.config = config;
+      pendingSaveRequest.projectName = projectName;
+      pendingSaveRequest.resolvers.push(resolve);
+    } else {
+      pendingSaveRequest = {
+        basePath,
+        config,
+        projectName,
+        resolvers: [resolve],
+      };
+    }
+  });
 }
 
 /**

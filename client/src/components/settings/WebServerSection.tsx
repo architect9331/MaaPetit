@@ -2,7 +2,9 @@ import { useTranslation } from 'react-i18next';
 import { Globe, Server, EthernetPort, ExternalLink } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { isTauri, loggers } from '@/utils';
+import { getAuthToken } from '@/utils/backendApi';
 import { useAppStore } from '@/stores/appStore.ts';
+import { useShallow } from 'zustand/react/shallow';
 import { SwitchButton } from '@/components/FormControls.tsx';
 import clsx from 'clsx';
 
@@ -15,47 +17,67 @@ export function WebServerSection() {
     setWebServerEnabled,
     webServerPort: configuredPort,
     setWebServerPort: setConfiguredPort,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((state) => ({
+      allowLanAccess: state.allowLanAccess,
+      setAllowLanAccess: state.setAllowLanAccess,
+      webServerEnabled: state.webServerEnabled,
+      setWebServerEnabled: state.setWebServerEnabled,
+      webServerPort: state.webServerPort,
+      setWebServerPort: state.setWebServerPort,
+    })),
+  );
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
   const [portInput, setPortInput] = useState(String(configuredPort));
   const [webServerPort, setWebServerPort] = useState<number>(0);
   const [lanIp, setLanIp] = useState<string | null>(null);
+  const [webServerToken, setWebServerToken] = useState<string | null>(null);
 
   useEffect(() => {
     setPortInput(String(configuredPort));
   }, [configuredPort]);
 
   useEffect(() => {
+    let cancelled = false;
     const loadWebServerInfo = async () => {
       if (isTauri()) {
         try {
           const { invoke } = await import('@tauri-apps/api/core');
-          const [port, localIp] = await Promise.all([
+          const [port, localIp, token] = await Promise.all([
             invoke<number>('get_web_server_port'),
             invoke<string | null>('get_local_lan_ip'),
+            getAuthToken(),
           ]);
+          if (cancelled) return;
           setWebServerPort(port);
           setLanIp(localIp);
+          setWebServerToken(token);
         } catch {}
       } else {
-        // 浏览器环境：从当前 URL 推导端口
+        // 浏览器环境：从当前 URL 推导端口，并读取会话令牌
         const port = parseInt(window.location.port, 10);
         if (port) setWebServerPort(port);
+        const token = await getAuthToken();
+        if (!cancelled) setWebServerToken(token);
       }
     };
-    loadWebServerInfo();
+    void loadWebServerInfo();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const webServerAddress = (() => {
+    const tokenFragment = webServerToken ? `#token=${encodeURIComponent(webServerToken)}` : '';
     if (window.location.host && !isTauri()) {
-      return window.location.origin;
+      return `${window.location.origin}${tokenFragment}`;
     }
 
     // Tauri 桌面端直连后端
     if (!webServerPort) return null;
 
     const host = allowLanAccess ? lanIp || 'localhost' : 'localhost';
-    return `http://${host}:${webServerPort}`;
+    return `http://${host}:${webServerPort}${tokenFragment}`;
   })();
 
   const handleLanAccessToggle = useCallback(

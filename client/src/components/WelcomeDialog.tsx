@@ -4,11 +4,11 @@ import { useTranslation } from 'react-i18next';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { useAppStore } from '@/stores/appStore';
 import {
-  markdownToHtml,
   markdownToHtmlWithLocalImages,
   resolveContent,
-  resolveI18nText,
 } from '@/services/contentResolver';
+import { resolveI18nText } from '@/services/iconLoader';
+import { markdownToHtml } from '@/services/markdownRenderer';
 import { getInterfaceLangKey } from '@/i18n';
 import { isTauri, loggers } from '@/utils';
 import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';

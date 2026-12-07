@@ -13,7 +13,7 @@ import { normalizePretaskConfigs } from '@/types/interface';
 import { loggers } from '@/utils/logger';
 import { parseJsonc } from '@/utils/jsonc';
 import { isTauri } from '@/utils/paths';
-import { setBackendPort } from '@/utils/backendApi';
+import { getAuthHeaders, getAuthToken, setBackendPort } from '@/utils/backendApi';
 
 const log = loggers.app;
 
@@ -475,6 +475,8 @@ export async function autoLoadInterface(): Promise<LoadResult> {
     } catch {
       setBackendPort(12701);
     }
+    // 预取 WebServer 会话令牌，供直连内置 WebServer 的 HTTP/媒体请求复用
+    void getAuthToken();
 
     return { interface: pi, translations, basePath, dataPath, backendOS, backendArch };
   }
@@ -498,7 +500,8 @@ export async function autoLoadInterface(): Promise<LoadResult> {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const resp = await fetch(url, { signal: controller.signal });
+        const headers = await getAuthHeaders();
+        const resp = await fetch(url, { signal: controller.signal, headers });
         if (!resp.ok) return null;
         const result = (await resp.json()) as InterfaceApiResult;
         return result?.interface ? result : null;

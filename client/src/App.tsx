@@ -1,4 +1,3 @@
-import { useAccountStateStore } from '@/stores/accountStateStore';
 import {
   explorationOwnsWindow,
   initializeExploration,
@@ -7,7 +6,6 @@ import {
   useExplorationStore,
 } from '@/services/explorationService';
 import { explorationFeatures } from '@/types/exploration';
-import { fishingBusy } from '@/services/fishingService';
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import {
   useAppStore,
@@ -25,7 +23,7 @@ import {
   ConnectionPanel,
 } from '@/components';
 import { BackgroundOverlay } from '@/components/BackgroundOverlay';
-import type { BadPathType } from '@/components';
+import type { BadPathType } from '@/components/BadPathModal';
 import {
   autoLoadInterface,
   loadConfig,
@@ -40,7 +38,7 @@ import {
   stopInstanceTasksAndExitApp,
 } from '@/services';
 import type { ConfigRecoveryNotice } from '@/services';
-import { clearIconDataUrlCache, loadIconAsDataUrl } from '@/services/contentResolver';
+import { clearIconDataUrlCache, loadIconAsDataUrl } from '@/services/iconLoader';
 import * as wsService from '@/services/wsService';
 import {
   downloadUpdate,
@@ -65,7 +63,15 @@ async function getGlobalShortcut() {
   return _globalShortcutModule;
 }
 import { loggers } from '@/utils/logger';
-import { setBackendPort, getApiBase, apiGet } from '@/utils/backendApi';
+import {
+  setBackendPort,
+  getApiBase,
+  apiGet,
+  appendAuthTokenToUrl,
+  getAuthHeaders,
+  getAuthToken,
+  getAuthTokenSync,
+} from '@/utils/backendApi';
 import { getAllLogsFromBackend, type LogEntryDto } from '@/utils/logStdout';
 import { cleanupExpiredLogs } from '@/utils/logRetention';
 import { useMaaCallbackLogger, useMaaAgentLogger } from '@/utils/useMaaCallbackLogger';
@@ -92,7 +98,7 @@ import {
   showWindow,
   MIN_LEFT_PANEL_WIDTH,
 } from '@/utils/windowUtils';
-import { LoadingScreen } from './components/app';
+import { LoadingScreen } from './components/app/LoadingScreen';
 import { ConnectionLostOverlay } from './components/app/ConnectionLostOverlay';
 import { WebUIBetaBanner } from './components/app/WebUIBetaBanner';
 import { AccountStatusActions } from './components/AccountStatusActions';
@@ -160,13 +166,6 @@ const LazyVersionWarningModal = lazy(async () => {
 
 function App() {
   const logRetentionDays = useAppStore((state) => state.logRetentionDays);
-  useEffect(() => {
-    const refresh = () => void useAccountStateStore.getState().refresh().catch(() => {});
-    refresh();
-    const timer = window.setInterval(refresh, 10000);
-    window.addEventListener("focus", refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
-  }, []);
   useEffect(() => monitorExploration(), []);
   const [loadingState, setLoadingState] = useState<LoadingState>('loading');
   useEffect(() => {
@@ -312,7 +311,9 @@ function App() {
           fileData = await readFile(backgroundImage);
           ext = backgroundImage.split('.').pop()?.toLowerCase() || 'png';
         } else {
-          const resp = await fetch(`${getApiBase()}/background-image`);
+          const token = await getAuthToken();
+          const url = appendAuthTokenToUrl(`${getApiBase()}/background-image`, token);
+          const resp = await fetch(url, { headers: await getAuthHeaders() });
           if (!resp.ok) {
             setBackgroundImageDataUrl(undefined);
             return;
@@ -363,14 +364,32 @@ function App() {
     };
   }, [backgroundImage]);
 
+  const settingsExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (settingsExitTimerRef.current) {
+        clearTimeout(settingsExitTimerRef.current);
+      }
+    };
+  }, []);
+
   // 带退出动画的设置页面关闭
   const closeSettingsWithAnimation = useCallback(() => {
     setIsSettingsExiting(true);
-    setTimeout(() => {
+    if (settingsExitTimerRef.current) {
+      clearTimeout(settingsExitTimerRef.current);
+    }
+    settingsExitTimerRef.current = setTimeout(() => {
+      settingsExitTimerRef.current = null;
       setCurrentPage('main');
       setIsSettingsExiting(false);
     }, PAGE_TRANSITION_DURATION);
   }, [setCurrentPage]);
+
+  const handleToggleAddPanel = useCallback(() => {
+    setShowAddTaskPanel(!useAppStore.getState().showAddTaskPanel);
+  }, [setShowAddTaskPanel]);
 
   const isResizingRef = useRef(false);
 
@@ -447,7 +466,7 @@ function App() {
     if (state.autoInstallPending) return;
     if (autoTaskLaunchPendingRef.current) return;
     if (state.instances.some((i) => i.isRunning)) return;
-    if (explorationOwnsWindow() || fishingBusy()) return;
+    if (explorationOwnsWindow()) return;
 
     log.info('自动安装更新：条件满足，弹出安装');
     state.setAutoInstallPending(true);
@@ -685,8 +704,9 @@ function App() {
       setIcon();
     } else {
       // 浏览器环境：更新 <link rel="icon"> favicon
+      let cancelled = false;
       loadIconAsDataUrl(projectInterface.icon, basePath, translations).then((url) => {
-        if (!url) return;
+        if (cancelled || !url) return;
         let link = document.querySelector<HTMLLinkElement>("link[rel~='icon']");
         if (!link) {
           link = document.createElement('link');
@@ -695,6 +715,9 @@ function App() {
         }
         link.href = url;
       });
+      return () => {
+        cancelled = true;
+      };
     }
   }, [projectInterface, language, interfaceTranslations, basePath]);
 
@@ -1328,14 +1351,18 @@ function App() {
         const config = flushConfig();
         if (!config) return;
         const payload = JSON.stringify(config);
-        const url = `${getApiBase()}/config`;
+        const token = getAuthTokenSync();
+        const url = appendAuthTokenToUrl(`${getApiBase()}/config`, token);
         const blob = new Blob([payload], { type: 'application/json' });
         markSelfSave();
         const sent = navigator.sendBeacon?.(url, blob) ?? false;
         if (!sent) {
           void fetch(url, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { 'X-MXU-Token': token } : {}),
+            },
             body: payload,
             keepalive: true,
           }).catch(() => {
@@ -1548,6 +1575,7 @@ function App() {
   useEffect(() => {
     if (!isTauri()) return;
 
+    let cancelled = false;
     let unlistenResize: (() => void) | null = null;
     let unlistenMove: (() => void) | null = null;
     let resizeTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -1556,47 +1584,65 @@ function App() {
     const setupListener = async () => {
       try {
         const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        if (cancelled) return;
         const currentWindow = getCurrentWindow();
 
-        unlistenResize = await currentWindow.onResized(async () => {
+        const resizeFn = await currentWindow.onResized(async () => {
+          if (cancelled) return;
           if (resizeTimeout) {
             clearTimeout(resizeTimeout);
           }
           resizeTimeout = setTimeout(async () => {
+            if (cancelled) return;
             // 最大化时不保存大小
             const isMaximized = await currentWindow.isMaximized();
-            if (isMaximized) return;
+            if (cancelled || isMaximized) return;
 
             const size = await getWindowSize();
-            if (size && isValidWindowSize(size.width, size.height)) {
+            if (!cancelled && size && isValidWindowSize(size.width, size.height)) {
               setWindowSizeStore(size);
             }
           }, 500);
         });
+        if (cancelled) {
+          resizeFn();
+          return;
+        }
+        unlistenResize = resizeFn;
 
-        unlistenMove = await currentWindow.onMoved(async () => {
+        const moveFn = await currentWindow.onMoved(async () => {
+          if (cancelled) return;
           if (moveTimeout) {
             clearTimeout(moveTimeout);
           }
           moveTimeout = setTimeout(async () => {
+            if (cancelled) return;
             // 最大化时不保存位置
             const isMaximized = await currentWindow.isMaximized();
-            if (isMaximized) return;
+            if (cancelled || isMaximized) return;
 
             const position = await getWindowPosition();
-            if (position) {
+            if (!cancelled && position) {
               setWindowPositionStore(position);
             }
           }, 500);
         });
+        if (cancelled) {
+          moveFn();
+          return;
+        }
+        unlistenMove = moveFn;
       } catch (err) {
-        log.warn('监听窗口大小/位置变化失败:', err);
+        if (!cancelled) {
+          log.warn('监听窗口大小/位置变化失败:', err);
+        }
       }
     };
 
-    setupListener();
+    void setupListener();
 
     return () => {
+      cancelled = true;
       if (unlistenResize) {
         unlistenResize();
       }
@@ -1875,6 +1921,7 @@ function App() {
       }
     };
 
+    let cancelled = false;
     let unlistenMouse: (() => void) | null = null;
     const registerKeys = async () => {
       let registeringKey = startKey;
@@ -1896,27 +1943,50 @@ function App() {
         }
 
         if (keyboardEntries.length > 0) {
-          const { register } = await getGlobalShortcut();
+          const { register, unregisterAll } = await getGlobalShortcut();
+          if (cancelled) return;
           for (const item of keyboardEntries) {
+            if (cancelled) {
+              await unregisterAll().catch(() => {});
+              return;
+            }
             registeringKey = item.key;
             await register(toTauriKey(item.key), () => triggerAction(item.action));
           }
+          if (cancelled) {
+            await unregisterAll().catch(() => {});
+            return;
+          }
         }
 
+        if (cancelled) return;
         await invoke('set_mouse_hotkeys', { bindings: mouseBindings });
+        if (cancelled) {
+          await invoke('set_mouse_hotkeys', { bindings: [] }).catch(() => {});
+          return;
+        }
         if (mouseBindings.length > 0) {
           const { listen } = await import('@tauri-apps/api/event');
-          unlistenMouse = await listen<string>('mxu-mouse-hotkey', (event) => {
+          if (cancelled) return;
+          const mouseFn = await listen<string>('mxu-mouse-hotkey', (event) => {
+            if (cancelled) return;
             const act = event.payload;
             if (act === 'start' || act === 'stop' || act === 'toggleDialogue') {
               triggerAction(act);
             }
           });
+          if (cancelled) {
+            mouseFn();
+            return;
+          }
+          unlistenMouse = mouseFn;
         }
 
+        if (cancelled) return;
         log.info('全局快捷键已注册:', startKey, stopKey, toggleDialogueKey);
         setGlobalHotkeyError(null);
       } catch (err) {
+        if (cancelled) return;
         log.error('注册全局快捷键失败:', err);
 
         const message = err instanceof Error ? err.message : String(err);
@@ -1927,12 +1997,15 @@ function App() {
             .catch(() => false);
         }
 
-        setGlobalHotkeyError({ combo: registeringKey, conflict, message });
+        if (!cancelled) {
+          setGlobalHotkeyError({ combo: registeringKey, conflict, message });
+        }
       }
     };
 
-    registerKeys();
+    void registerKeys();
     return () => {
+      cancelled = true;
       if (unlistenMouse) unlistenMouse();
       void invoke('set_mouse_hotkeys', { bindings: [] }).catch(() => {});
       getGlobalShortcut()
@@ -1945,34 +2018,51 @@ function App() {
   useEffect(() => {
     if (!isTauri()) return;
 
+    let cancelled = false;
     let unlistenStart: (() => void) | null = null;
     let unlistenStop: (() => void) | null = null;
 
     const setupTrayListeners = async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
+        if (cancelled) return;
 
-        unlistenStart = await listen('tray-start-tasks', () => {
+        const startFn = await listen('tray-start-tasks', () => {
+          if (cancelled) return;
           log.info('收到托盘开始任务事件');
           document.dispatchEvent(
             new CustomEvent('mxu-start-tasks', { detail: { source: 'tray' } }),
           );
         });
+        if (cancelled) {
+          startFn();
+          return;
+        }
+        unlistenStart = startFn;
 
-        unlistenStop = await listen('tray-stop-tasks', () => {
+        const stopFn = await listen('tray-stop-tasks', () => {
+          if (cancelled) return;
           log.info('收到托盘停止任务事件');
           document.dispatchEvent(new CustomEvent('mxu-stop-tasks', { detail: { source: 'tray' } }));
         });
+        if (cancelled) {
+          stopFn();
+          return;
+        }
+        unlistenStop = stopFn;
 
         log.info('托盘事件监听已注册');
       } catch (err) {
-        log.warn('注册托盘事件监听失败:', err);
+        if (!cancelled) {
+          log.warn('注册托盘事件监听失败:', err);
+        }
       }
     };
 
-    setupTrayListeners();
+    void setupTrayListeners();
 
     return () => {
+      cancelled = true;
       if (unlistenStart) unlistenStart();
       if (unlistenStop) unlistenStop();
     };
@@ -1981,11 +2071,13 @@ function App() {
   useEffect(() => {
     if (!isTauri()) return;
 
+    let cancelled = false;
     let unlisten: (() => void) | null = null;
 
     const setupSelfStopListener = async () => {
       try {
-        unlisten = await maaService.onSelfStopRequested(async ({ instanceId }) => {
+        const fn = await maaService.onSelfStopRequested(async ({ instanceId }) => {
+          if (cancelled) return;
           log.info(`[self-stop#${instanceId}] 收到停止自身请求`);
           try {
             const stopped = await stopInstanceTasksAndExitApp(instanceId);
@@ -1996,14 +2088,22 @@ function App() {
             log.error(`[self-stop#${instanceId}] 停止自身流程失败:`, error);
           }
         });
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       } catch (error) {
-        log.warn('注册停止自身事件监听失败:', error);
+        if (!cancelled) {
+          log.warn('注册停止自身事件监听失败:', error);
+        }
       }
     };
 
     void setupSelfStopListener();
 
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, []);
@@ -2017,81 +2117,6 @@ function App() {
       }}
     />
   );
-
-  // 运行统计与渔获日报页面
-  if (currentPage === 'statistics') {
-    return (
-      <div
-        className={`h-full flex flex-col bg-bg-primary relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
-      >
-        <BackgroundOverlay imageDataUrl={backgroundImageDataUrl} opacity={backgroundOpacity} />
-        <div className="relative z-10 h-full flex flex-col">
-          <ConnectionLostOverlay />
-          <TitleBar />
-          <WebUIBetaBanner />
-          {showInstallConfirmModal && (
-            <Suspense fallback={null}>
-              <LazyInstallConfirmModal />
-            </Suspense>
-          )}
-          <div key="statistics-page" className="flex-1 min-h-0 flex flex-col page-slide-right-enter">
-            <Suspense fallback={null}>
-              <LazyTaskStatsPage onClose={() => setCurrentPage('main')} />
-            </Suspense>
-          </div>
-          <div className="hidden">
-            <Toolbar
-              showAddPanel={showAddTaskPanel}
-              onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)}
-            />
-          </div>
-        </div>
-        {toaster}
-      </div>
-    );
-  }
-
-  // 设置页面
-  if (currentPage === 'settings') {
-    return (
-      <div
-        className={`h-full flex flex-col bg-bg-primary relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
-      >
-        <BackgroundOverlay imageDataUrl={backgroundImageDataUrl} opacity={backgroundOpacity} />
-        <div className="relative z-10 h-full flex flex-col">
-          <ConnectionLostOverlay />
-          <TitleBar />
-          <WebUIBetaBanner />
-          {/* 安装确认模态框 - 在设置页面也需要能弹出 */}
-          {showInstallConfirmModal && (
-            <Suspense fallback={null}>
-              <LazyInstallConfirmModal />
-            </Suspense>
-          )}
-          <div
-            key="settings-page"
-            className={`flex-1 min-h-0 flex flex-col ${isSettingsExiting ? 'page-slide-right-exit' : 'page-slide-right-enter'}`}
-          >
-            <Suspense fallback={null}>
-              <LazySettingsPage onClose={closeSettingsWithAnimation} />
-            </Suspense>
-          </div>
-          {/*
-          让全局快捷键（开始/结束任务）在设置页也能触发：
-          Toolbar 内部监听 mxu-start-tasks / mxu-stop-tasks 并复用既有启动/停止逻辑。
-          这里不显示 Toolbar，仅用于挂载快捷键处理逻辑。
-        */}
-          <div className="hidden">
-            <Toolbar
-              showAddPanel={showAddTaskPanel}
-              onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)}
-            />
-          </div>
-        </div>
-        {toaster}
-      </div>
-    );
-  }
 
   // 计算显示标题（根据 ProjectInterface V2 协议）
   const getDisplayTitle = () => {
@@ -2135,7 +2160,10 @@ function App() {
     );
   }
 
-  // 主页面
+  const isMainPage = currentPage === 'main';
+
+  // 统一外壳：主页面及其 Toolbar 始终挂载，切换设置/统计页时仅隐藏主视图，
+  // 保持 Toolbar 内部的 scheduleService 调度与任务启停编排生命周期不断开。
   return (
     <div
       className={`h-full flex flex-col bg-bg-primary relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
@@ -2152,7 +2180,7 @@ function App() {
         <WebUIBetaBanner />
 
         {/* 欢迎弹窗 */}
-        {projectInterface.welcome && (
+        {isMainPage && projectInterface.welcome && (
           <Suspense
             fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}
           >
@@ -2161,20 +2189,20 @@ function App() {
         )}
 
         {/* 首次设置与使用须知 */}
-        {setupVersion < SETUP_VERSION && (
+        {isMainPage && setupVersion < SETUP_VERSION && (
           <Suspense fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}>
             <LazyFirstRunSetup />
           </Suspense>
         )}
 
-        {/* 新用户引导覆盖层 - 仅在右侧面板可见时显示 */}
-        {setupVersion >= SETUP_VERSION && !onboardingCompleted && !rightPanelCollapsed && (
+        {/* 新用户引导覆盖层 - 仅在主页面且右侧面板可见时显示 */}
+        {isMainPage && setupVersion >= SETUP_VERSION && !onboardingCompleted && !rightPanelCollapsed && (
           <Suspense fallback={null}>
             <LazyOnboardingOverlay />
           </Suspense>
         )}
 
-        {/* 安装确认模态框 */}
+        {/* 安装确认模态框 - 任意页面均需能弹出 */}
         {showInstallConfirmModal && (
           <Suspense fallback={null}>
             <LazyInstallConfirmModal />
@@ -2182,7 +2210,7 @@ function App() {
         )}
 
         {/* VC++ 运行库缺失提示模态框 */}
-        {showVCRedistModal && (
+        {isMainPage && showVCRedistModal && (
           <Suspense fallback={null}>
             <LazyVCRedistModal
               show={showVCRedistModal}
@@ -2192,14 +2220,14 @@ function App() {
         )}
 
         {/* 程序路径问题提示模态框 */}
-        {showBadPathModal && (
+        {isMainPage && showBadPathModal && (
           <Suspense fallback={null}>
             <LazyBadPathModal show={showBadPathModal} type={badPathType} />
           </Suspense>
         )}
 
         {/* MaaFramework 版本警告弹窗 */}
-        {versionWarning && (
+        {isMainPage && versionWarning && (
           <Suspense fallback={null}>
             <LazyVersionWarningModal
               current={versionWarning.current}
@@ -2209,128 +2237,151 @@ function App() {
           </Suspense>
         )}
 
-        {/* 顶部标签栏 */}
-        <TabBar />
+        {/* 主视图容器：切换设置/统计页时保持挂载，避免 Toolbar/scheduleService 反复重建 */}
+        <div className={isMainPage ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+          {/* 顶部标签栏 */}
+          <TabBar />
 
-        {isMobile ? (
-          /* 移动端竖屏布局：单列纵向堆叠 */
-          <div key="main-view-mobile" className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            {/* 可滚动主内容区 */}
-            <div className="flex-1 overflow-y-auto">
-              {/* 功能入口与连接设置 */}
-              <div className="p-2 space-y-2">
-                <AccountStatusActions />
-                <ConnectionPanel />
-              </div>
-
-              {/* 任务列表 */}
-              <TaskList />
-
-              {/* 添加任务面板 */}
-              <div
-                className="grid transition-[grid-template-rows] duration-150 ease-out"
-                style={{ gridTemplateRows: showAddTaskPanel ? '1fr' : '0fr' }}
-              >
-                <div className="overflow-hidden min-h-0">
-                  <AddTaskPanel />
-                </div>
-              </div>
-
-              {/* 工具栏（任务列表下方） */}
-              <Toolbar
-                showAddPanel={showAddTaskPanel}
-                onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)}
-              />
-
-              {/* 运行日志 */}
-              <div className="p-2">
-                <LogsPanel />
-              </div>
-            </div>
-
-            {/* 浮动按钮：定位到运行日志 */}
-            <button
-              type="button"
-              onClick={() =>
-                document.getElementById('logs-panel')?.scrollIntoView({ behavior: 'smooth' })
-              }
-              className="fixed bottom-4 right-4 z-50 p-3 rounded-full bg-accent text-on-accent shadow-lg active:bg-accent-hover transition-colors"
-              aria-label={t('logs.scrollToLogs')}
-              title={t('logs.scrollToLogs')}
-            >
-              <ScrollText className="w-5 h-5" />
-            </button>
-          </div>
-        ) : (
-          /* 桌面端横向分栏布局 */
-          <div key="main-view" className="flex-1 flex overflow-hidden">
-            {/* 左侧任务列表区 */}
-            <div
-              className="flex-1 flex flex-col border-r border-border"
-              style={{ minWidth: MIN_LEFT_PANEL_WIDTH }}
-            >
-              {/* 任务列表 */}
-              <TaskList />
-
-              {/* 添加任务面板 - 使用 grid 动画实现平滑展开/折叠 */}
-              <div
-                className="grid transition-[grid-template-rows] duration-150 ease-out"
-                style={{ gridTemplateRows: showAddTaskPanel ? '1fr' : '0fr' }}
-              >
-                <div className="overflow-hidden min-h-0">
-                  <AddTaskPanel />
-                </div>
-              </div>
-
-              {/* 底部工具栏 */}
-              <Toolbar
-                showAddPanel={showAddTaskPanel}
-                onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)}
-              />
-            </div>
-
-            {/* 分隔条 Resizer */}
-            <div
-              className={`${rightPanelCollapsed ? 'w-4' : 'w-1'} hover:bg-accent/50 cursor-col-resize flex items-center justify-center group shrink-0 transition-all select-none bg-transparent`}
-              onMouseDown={handleResizeStart}
-              title={t('common.resizeOrCollapse', '拖动调整宽度，向右拖动到底可折叠')}
-            >
-              {/* 可视化把手 */}
-              <div className="w-[2px] h-8 rounded-full transition-colors bg-border group-hover:bg-accent" />
-            </div>
-
-            {/* 右侧信息面板 */}
-            {!rightPanelCollapsed && (
-              <div
-                className={`flex flex-col p-3 bg-bg-primary overflow-x-hidden border-l border-transparent ${sidePanelExpanded ? 'gap-3 overflow-y-auto' : 'overflow-hidden'}`}
-                style={{
-                  width: rightPanelWidth,
-                  minWidth: 240,
-                  // 允许收缩但保持最小宽度，确保窗口缩小时不被裁切
-                  flexShrink: 1,
-                }}
-              >
-                {/* 功能入口 */}
-                <div className={sidePanelExpanded ? '' : 'mb-3'}>
+          {isMobile ? (
+            /* 移动端竖屏布局：单列纵向堆叠 */
+            <div key="main-view-mobile" className="flex-1 flex flex-col min-h-0 overflow-hidden">
+              {/* 可滚动主内容区 */}
+              <div className="flex-1 overflow-y-auto">
+                {/* 功能入口与连接设置 */}
+                <div className="p-2 space-y-2">
                   <AccountStatusActions />
+                  <ConnectionPanel />
                 </div>
 
-                {/* 连接设置（可折叠）- 使用 grid 动画 */}
+                {/* 任务列表 */}
+                <TaskList />
+
+                {/* 添加任务面板 */}
                 <div
                   className="grid transition-[grid-template-rows] duration-150 ease-out"
-                  style={{ gridTemplateRows: sidePanelExpanded ? '1fr' : '0fr' }}
+                  style={{ gridTemplateRows: showAddTaskPanel ? '1fr' : '0fr' }}
                 >
-                  <div className="overflow-hidden min-h-0 flex flex-col gap-3">
-                    {/* 连接设置（设备/资源选择） */}
-                    <ConnectionPanel />
-
+                  <div className="overflow-hidden min-h-0">
+                    <AddTaskPanel />
                   </div>
                 </div>
 
+                {/* 工具栏（任务列表下方） */}
+                <Toolbar
+                  showAddPanel={showAddTaskPanel}
+                  onToggleAddPanel={handleToggleAddPanel}
+                />
+
                 {/* 运行日志 */}
-                <LogsPanel />
+                <div className="p-2">
+                  <LogsPanel />
+                </div>
               </div>
-            )}
+
+              {/* 浮动按钮：定位到运行日志 */}
+              <button
+                type="button"
+                onClick={() =>
+                  document.getElementById('logs-panel')?.scrollIntoView({ behavior: 'smooth' })
+                }
+                className="fixed bottom-4 right-4 z-50 p-3 rounded-full bg-accent text-on-accent shadow-lg active:bg-accent-hover transition-colors"
+                aria-label={t('logs.scrollToLogs')}
+                title={t('logs.scrollToLogs')}
+              >
+                <ScrollText className="w-5 h-5" />
+              </button>
+            </div>
+          ) : (
+            /* 桌面端横向分栏布局 */
+            <div key="main-view" className="flex-1 flex overflow-hidden">
+              {/* 左侧任务列表区 */}
+              <div
+                className="flex-1 flex flex-col border-r border-border"
+                style={{ minWidth: MIN_LEFT_PANEL_WIDTH }}
+              >
+                {/* 任务列表 */}
+                <TaskList />
+
+                {/* 添加任务面板 - 使用 grid 动画实现平滑展开/折叠 */}
+                <div
+                  className="grid transition-[grid-template-rows] duration-150 ease-out"
+                  style={{ gridTemplateRows: showAddTaskPanel ? '1fr' : '0fr' }}
+                >
+                  <div className="overflow-hidden min-h-0">
+                    <AddTaskPanel />
+                  </div>
+                </div>
+
+                {/* 底部工具栏 */}
+                <Toolbar
+                  showAddPanel={showAddTaskPanel}
+                  onToggleAddPanel={handleToggleAddPanel}
+                />
+              </div>
+
+              {/* 分隔条 Resizer */}
+              <div
+                className={`${rightPanelCollapsed ? 'w-4' : 'w-1'} hover:bg-accent/50 cursor-col-resize flex items-center justify-center group shrink-0 transition-all select-none bg-transparent`}
+                onMouseDown={handleResizeStart}
+                title={t('common.resizeOrCollapse', '拖动调整宽度，向右拖动到底可折叠')}
+              >
+                {/* 可视化把手 */}
+                <div className="w-[2px] h-8 rounded-full transition-colors bg-border group-hover:bg-accent" />
+              </div>
+
+              {/* 右侧信息面板 */}
+              {!rightPanelCollapsed && (
+                <div
+                  className={`flex flex-col p-3 bg-bg-primary overflow-x-hidden border-l border-transparent ${sidePanelExpanded ? 'gap-3 overflow-y-auto' : 'overflow-hidden'}`}
+                  style={{
+                    width: rightPanelWidth,
+                    minWidth: 240,
+                    // 允许收缩但保持最小宽度，确保窗口缩小时不被裁切
+                    flexShrink: 1,
+                  }}
+                >
+                  {/* 功能入口 */}
+                  <div className={sidePanelExpanded ? '' : 'mb-3'}>
+                    <AccountStatusActions />
+                  </div>
+
+                  {/* 连接设置（可折叠）- 使用 grid 动画 */}
+                  <div
+                    className="grid transition-[grid-template-rows] duration-150 ease-out"
+                    style={{ gridTemplateRows: sidePanelExpanded ? '1fr' : '0fr' }}
+                  >
+                    <div className="overflow-hidden min-h-0 flex flex-col gap-3">
+                      {/* 连接设置（设备/资源选择） */}
+                      <ConnectionPanel />
+                    </div>
+                  </div>
+
+                  {/* 运行日志 */}
+                  <LogsPanel />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 运行统计与渔获日报页面 */}
+        {currentPage === 'statistics' && (
+          <div key="statistics-page" className="flex-1 min-h-0 flex flex-col page-slide-right-enter">
+            <Suspense fallback={null}>
+              <LazyTaskStatsPage onClose={() => setCurrentPage('main')} />
+            </Suspense>
+          </div>
+        )}
+
+        {/* 设置页面 */}
+        {currentPage === 'settings' && (
+          <div
+            key="settings-page"
+            className={`flex-1 min-h-0 flex flex-col ${isSettingsExiting ? 'page-slide-right-exit' : 'page-slide-right-enter'}`}
+          >
+            <Suspense fallback={null}>
+              <LazySettingsPage onClose={closeSettingsWithAnimation} />
+            </Suspense>
           </div>
         )}
       </div>
