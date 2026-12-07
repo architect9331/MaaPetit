@@ -4,5 +4,4 @@ maafw==5.14.2
 MaaAgentBinary==1.0.1
 numpy==1.26.4
 opencv-python==4.10.0.84
-scipy==1.13.1
 StrEnum==0.4.15

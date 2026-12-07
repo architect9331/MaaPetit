@@ -43,13 +43,6 @@
       "sha256": "32dbbd94c26f611dc5cc6979e6b7aa1f55a64d6b463cc1dcd3c95505a63e48fe"
     },
     {
-      "package": "scipy",
-      "version": "1.13.1",
-      "name": "scipy-1.13.1-cp312-cp312-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/3e/df/963384e90733e08eac978cd103c34df181d1fec424de383cdc443f418dd4/scipy-1.13.1-cp312-cp312-win_amd64.whl",
-      "sha256": "cdd7dacfb95fea358916410ec61bbc20440f7860333aee6d882bb8046264e949"
-    },
-    {
       "package": "StrEnum",
       "version": "0.4.15",
       "name": "StrEnum-0.4.15-py3-none-any.whl",
