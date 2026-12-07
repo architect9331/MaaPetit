@@ -524,6 +524,10 @@ class _NativeMouseGuard:
                 proc.terminate()
             except OSError:
                 pass
+            try:
+                proc.wait(timeout=2.0)
+            except (OSError, subprocess.SubprocessError):
+                pass
             k32.CloseHandle(wake_ev)
             k32.CloseHandle(ack_ev)
             k32.UnmapViewOfFile(view)
@@ -620,24 +624,35 @@ class _NativeMouseGuard:
 
     def close(self) -> None:
         with self._lock:
+            proc_dead = self._proc is not None and self._proc.poll() is not None
             if self._armed:
-                self.disarm()
+                if proc_dead:
+                    self._armed = False
+                else:
+                    self.disarm()
             pair = _apis()
             k32 = pair[1] if pair is not None else None
-            if self._owns_channel and self._connected and self._shm is not None:
+            if self._owns_channel and self._connected and self._shm is not None and not proc_dead:
                 try:
                     self._send(_CMD_SHUTDOWN, lease_ms=0, timeout_ms=80)
                 except Exception:
                     pass
             self._connected = False
+            self._initialized = False
+            self._owns_channel = False
             if self._proc is not None:
-                try:
-                    self._proc.wait(timeout=0.3)
-                except Exception:
+                if not proc_dead:
                     try:
-                        self._proc.terminate()
-                    except OSError:
-                        pass
+                        self._proc.wait(timeout=0.3)
+                    except Exception:
+                        try:
+                            self._proc.terminate()
+                        except OSError:
+                            pass
+                        try:
+                            self._proc.wait(timeout=2.0)
+                        except (OSError, subprocess.SubprocessError):
+                            pass
                 self._proc = None
             if k32 is not None:
                 if self._wake_event:

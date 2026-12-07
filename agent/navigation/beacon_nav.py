@@ -22,6 +22,7 @@ from game_keys import Binding
 from jump_vision import JUMP_PROMPT_ROI, has_jump_prompt as _has_jump_prompt
 from navigation.controller import ForegroundInput, relative_camera
 from task_control import task_time
+from vision import load_template_bgr
 
 
 # Calibrated 1280x720 ROIs from real 《星布谷地》 screenshots.
@@ -67,11 +68,15 @@ _NPC_TEMPLATES: dict[str, str] = {
 
 
 def _load_bgr(rel_path: str) -> np.ndarray | None:
-    path = RESOURCE / "image" / rel_path
-    if not path.is_file():
-        return None
-    raw = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
-    return np.ascontiguousarray(raw) if raw is not None and raw.ndim == 3 else None
+    return load_template_bgr(RESOURCE / "image" / rel_path)
+
+
+def _first_ocr_hit(hits, patterns: tuple[str, ...]):
+    for pattern in patterns:
+        for hit in hits:
+            if pattern in hit.text:
+                return hit
+    return None
 
 
 def _circular_mask(h: int, w: int) -> np.ndarray:
@@ -164,12 +169,17 @@ def _is_already_tracking_on_hud(runtime: Runtime, frame: np.ndarray, target_name
     if _is_map_open(runtime, frame) or not target_name:
         return False
     banner_roi = (15, 130, 280, 130)
-    if runtime.find_text("正在寻找", roi=banner_roi, frame=frame) is None:
-        return False
     keywords: list[str] = [target_name]
     if len(target_name) >= 3:
         keywords.append(target_name[:2])
         keywords.append(target_name[-2:])
+    if callable(getattr(runtime, "ocr", None)):
+        hits = runtime.ocr(roi=banner_roi, frame=frame)
+        if _first_ocr_hit(hits, ("正在寻找",)) is None:
+            return False
+        return _first_ocr_hit(hits, tuple(keywords)) is not None
+    if runtime.find_text("正在寻找", roi=banner_roi, frame=frame) is None:
+        return False
     return runtime.find_text(tuple(keywords), roi=banner_roi, frame=frame) is not None
 
 
@@ -295,7 +305,18 @@ def start_map_tracking(
 
     # 若目标已处于追踪状态，按钮为「取消寻找」——严禁误点取消！
     btn_frame = runtime.capture()
-    if runtime.find_text(_TRACK_CANCEL_KEYWORDS, roi=MAP_TRACK_BTN_ROI, frame=btn_frame) is None:
+    if callable(getattr(runtime, "ocr", None)):
+        btn_hits = runtime.ocr(roi=MAP_TRACK_BTN_ROI, frame=btn_frame)
+        if _first_ocr_hit(btn_hits, _TRACK_CANCEL_KEYWORDS) is None:
+            track_hit = _first_ocr_hit(btn_hits, _TRACK_START_KEYWORDS)
+            click_box_fn = getattr(runtime, "click_box", None)
+            if track_hit is not None and callable(click_box_fn) and getattr(track_hit, "box", None) is not None:
+                if not click_box_fn(track_hit.box, post_delay=0.9):
+                    runtime.click(MAP_TRACK_BTN_FALLBACK[0], MAP_TRACK_BTN_FALLBACK[1], post_delay=0.9)
+            else:
+                pt = _hit_xy(track_hit) or MAP_TRACK_BTN_FALLBACK
+                runtime.click(pt[0], pt[1], post_delay=0.9)
+    elif runtime.find_text(_TRACK_CANCEL_KEYWORDS, roi=MAP_TRACK_BTN_ROI, frame=btn_frame) is None:
         click_text_fn = getattr(runtime, "click_text", None)
         clicked = (
             click_text_fn(_TRACK_START_KEYWORDS, roi=MAP_TRACK_BTN_ROI, post_delay=0.9, frame=btn_frame)
@@ -459,9 +480,13 @@ def _shoreline_water_metrics(frame: np.ndarray) -> tuple[float, float, float]:
     return (left_w, right_w, total_w)
 
 
-def _water_side_bias(frame: np.ndarray) -> int:
+def _water_side_bias(
+    frame: np.ndarray,
+    *,
+    shoreline: tuple[float, float, float] | None = None,
+) -> int:
     """Return +1 to flank right (water on left), -1 to flank left (water on right), or 0 if ambiguous/inland."""
-    left_w, right_w, total_w = _shoreline_water_metrics(frame)
+    left_w, right_w, total_w = _shoreline_water_metrics(frame) if shoreline is None else shoreline
     if total_w >= 0.10:
         if left_w - right_w >= 0.04:
             return 1
@@ -513,7 +538,14 @@ def _sky_band_ratios(frame: np.ndarray) -> tuple[float, float]:
     return (float(np.mean(sky[:140, :])), float(np.mean(sky[140:, :])))
 
 
-def _compute_pitch_dy(frame: np.ndarray, by: int, err_x: float, pitch_sign: int) -> int:
+def _compute_pitch_dy(
+    frame: np.ndarray,
+    by: int,
+    err_x: float,
+    pitch_sign: int,
+    *,
+    sky_ratios: tuple[float, float] | None = None,
+) -> int:
     """Closed-loop vertical pitch adjustment anchored to BOTH the beacon and sky horizon.
 
     Prevents tilting upward into the sky when standing directly below an elevated NPC
@@ -522,7 +554,7 @@ def _compute_pitch_dy(frame: np.ndarray, by: int, err_x: float, pitch_sign: int)
     - `dy < 0` (mouse up) tilts camera UP toward horizon -> beacon moves DOWN (`by` increases).
     - `dy > 0` (mouse down) tilts camera DOWN toward ground -> beacon moves UP (`by` decreases).
     """
-    sky_top, sky_mid = _sky_band_ratios(frame)
+    sky_top, sky_mid = _sky_band_ratios(frame) if sky_ratios is None else sky_ratios
     # 1. Hard sky-gazing guard: if sky fills the middle band, always pitch back DOWN to see ground/pier/water.
     if sky_mid >= 0.48:
         step = int(max(32, min(85, (sky_mid - 0.30) * 140.0)))
@@ -619,33 +651,35 @@ class BeaconNavigator:
         try:
             # 1. Back straight out onto dry open ground (long enough to clear the entire 5m pier bridge wall).
             adapter._down(back_b)
-            back_start = wall_time.monotonic()
-            dry_since: float | None = None
-            while True:
-                if self.runtime.stopped:
-                    return (False, actual_dir)
-                elapsed = wall_time.monotonic() - back_start
-                if elapsed >= hard_back_limit:
-                    break
-                frame = self.runtime.capture()
-                if self.detect_target_interact(frame, target_name):
-                    return (True, actual_dir)
-                if clear_shoreline_water:
-                    _, _, water_tot = _shoreline_water_metrics(frame)
-                    if water_tot < 0.05:
-                        if dry_since is None:
-                            dry_since = wall_time.monotonic()
-                        elif elapsed >= back_s and wall_time.monotonic() - dry_since >= 0.70:
-                            break
-                    else:
-                        dry_since = None
-                elif elapsed >= back_s:
-                    break
-                wall_time.sleep(0.10)
-            adapter._up(back_b)
+            try:
+                back_start = wall_time.monotonic()
+                dry_since: float | None = None
+                while True:
+                    if self.runtime.stopped:
+                        return (False, actual_dir)
+                    elapsed = wall_time.monotonic() - back_start
+                    if elapsed >= hard_back_limit:
+                        break
+                    frame = self.runtime.capture()
+                    if self.detect_target_interact(frame, target_name):
+                        return (True, actual_dir)
+                    if clear_shoreline_water:
+                        _, _, water_tot = _shoreline_water_metrics(frame)
+                        if water_tot < 0.05:
+                            if dry_since is None:
+                                dry_since = wall_time.monotonic()
+                            elif elapsed >= back_s and wall_time.monotonic() - dry_since >= 0.70:
+                                break
+                        else:
+                            dry_since = None
+                    elif elapsed >= back_s:
+                        break
+                    wall_time.sleep(0.10)
+            finally:
+                adapter.release_binding(back_b)
 
             if pitch_nudge_dy != 0:
-                relative_camera(self.runtime.controller, 0, pitch_nudge_dy)
+                relative_camera(self.runtime.controller, 0, pitch_nudge_dy, adapter=adapter)
                 wall_time.sleep(0.06)
 
             # Re-evaluate ocean side from the clear dry-beach vantage point after backing away from the pier wall.
@@ -660,33 +694,35 @@ class BeaconNavigator:
             # 2. Pure 90-deg lateral run (`D` for +1 right, `A` for -1 left; ZERO `W`) across dry sand.
             side_b = Binding("key", VK_D if actual_dir >= 0 else VK_A)
             adapter._down(side_b)
-            side_start = wall_time.monotonic()
-            prev_side_frame = self.runtime.capture()
-            prev_side_at = side_start
-            side_stall_ticks = 0
-            while wall_time.monotonic() - side_start < side_s:
-                if self.runtime.stopped:
-                    return (False, actual_dir)
-                frame = self.runtime.capture()
-                if self.detect_target_interact(frame, target_name):
-                    return (True, actual_dir)
-                if _has_jump_prompt(frame):
-                    self._tap_key(adapter, VK_SPACE)
-                now = wall_time.monotonic()
-                if now - prev_side_at >= 0.30:
-                    if _scene_motion(prev_side_frame, frame) < 1.8:
-                        side_stall_ticks += 1
-                        if side_stall_ticks >= 3:
-                            break
-                    else:
-                        side_stall_ticks = 0
-                    prev_side_frame = frame
-                    prev_side_at = now
-                wall_time.sleep(0.10)
-            adapter._up(side_b)
+            try:
+                side_start = wall_time.monotonic()
+                prev_side_frame = self.runtime.capture()
+                prev_side_at = side_start
+                side_stall_ticks = 0
+                while wall_time.monotonic() - side_start < side_s:
+                    if self.runtime.stopped:
+                        return (False, actual_dir)
+                    frame = self.runtime.capture()
+                    if self.detect_target_interact(frame, target_name):
+                        return (True, actual_dir)
+                    if _has_jump_prompt(frame):
+                        self._tap_key(adapter, VK_SPACE)
+                    now = wall_time.monotonic()
+                    if now - prev_side_at >= 0.30:
+                        if _scene_motion(prev_side_frame, frame) < 1.8:
+                            side_stall_ticks += 1
+                            if side_stall_ticks >= 3:
+                                break
+                        else:
+                            side_stall_ticks = 0
+                        prev_side_frame = frame
+                        prev_side_at = now
+                    wall_time.sleep(0.10)
+            finally:
+                adapter.release_binding(side_b)
 
             # 3. Gently turn camera back toward the target so the main loop lines up straight up the ramp.
-            relative_camera(self.runtime.controller, -190 if actual_dir >= 0 else 190, 0)
+            relative_camera(self.runtime.controller, -190 if actual_dir >= 0 else 190, 0, adapter=adapter)
             wall_time.sleep(0.08)
         finally:
             adapter.release()
@@ -758,13 +794,13 @@ class BeaconNavigator:
                 beacon = self.detect_beacon(frame)
                 if beacon is None:
                     if walking_forward:
-                        adapter._up(fwd_b)
+                        adapter.release_binding(fwd_b)
                         walking_forward = False
                     lost_sweeps += 1
                     if lost_sweeps > 12:
-                        # If tracking banner vanished, maybe we already arrived right next to NPC.
+                        # If tracking banner vanished, interact prompt on this frame was already False above.
                         if self.runtime.find_text("正在寻找", roi=(15, 130, 260, 120), frame=frame) is None:
-                            return self.detect_target_interact(frame, target_name)
+                            return False
                         lost_sweeps = 0
                     # Combine horizontal sweep with gentle vertical pitch recovery in case camera stared at floor/sky.
                     sweep_dy = 0
@@ -772,7 +808,7 @@ class BeaconNavigator:
                         sweep_dy = -90 * pitch_sign
                     elif lost_sweeps in (4, 5):
                         sweep_dy = 90 * pitch_sign
-                    relative_camera(self.runtime.controller, 280, sweep_dy)
+                    relative_camera(self.runtime.controller, 280, sweep_dy, adapter=adapter)
                     wall_time.sleep(0.14)
                     prev_motion_frame = None
                     pending_pitch = None
@@ -799,7 +835,7 @@ class BeaconNavigator:
                 # 4. Large heading error or beacon at bottom edge (behind player or camera looking at sky): turn in place.
                 if abs(err_x) > 240 or by > BEACON_BEHIND_Y:
                     if walking_forward:
-                        adapter._up(fwd_b)
+                        adapter.release_binding(fwd_b)
                         walking_forward = False
                     if by > BEACON_BEHIND_Y:
                         behind_ticks += 1
@@ -812,7 +848,7 @@ class BeaconNavigator:
                         if abs(dx) < 90:
                             dx = 120 if err_x >= 0 else -120
                         dy = _compute_pitch_dy(frame, by, err_x, pitch_sign)
-                    relative_camera(self.runtime.controller, dx, dy)
+                    relative_camera(self.runtime.controller, dx, dy, adapter=adapter)
                     last_err_x = err_x
                     prev_motion_frame = None
                     free_motion_since = None
@@ -827,9 +863,10 @@ class BeaconNavigator:
                     cand_dx = int(max(-190, min(190, err_x * gain)))
                     if abs(cand_dx) >= 12:
                         dx = cand_dx
-                dy = _compute_pitch_dy(frame, by, err_x, pitch_sign)
+                sky_ratios = _sky_band_ratios(frame)
+                dy = _compute_pitch_dy(frame, by, err_x, pitch_sign, sky_ratios=sky_ratios)
                 if dx != 0 or dy != 0:
-                    relative_camera(self.runtime.controller, dx, dy)
+                    relative_camera(self.runtime.controller, dx, dy, adapter=adapter)
                     if abs(dy) >= 24 and abs(dx) <= 90 and 115 <= by <= 510:
                         pending_pitch = (dy, by)
                 last_err_x = err_x
@@ -874,8 +911,9 @@ class BeaconNavigator:
                         else:
                             free_motion_since = None
 
-                    _, _, shore_water = _shoreline_water_metrics(frame)
-                    water_bias = _water_side_bias(frame)
+                    shoreline = _shoreline_water_metrics(frame)
+                    _, _, shore_water = shoreline
+                    water_bias = _water_side_bias(frame, shoreline=shoreline)
                     in_pier_water = shore_water >= 0.10
                     near_pier = in_pier_water or water_bias != 0
 
@@ -914,7 +952,7 @@ class BeaconNavigator:
                             max_back_s = back_s
                             side_s = (1.25, 1.85, 1.65, 2.35)[min(flank_attempts - 1, 3)] * speed_scale
 
-                        sky_top, sky_mid = _sky_band_ratios(frame)
+                        sky_top, sky_mid = sky_ratios
                         if sky_mid >= 0.42:
                             pitch_nudge = 85 * pitch_sign
                         elif by < 140 and sky_top < 0.25 and sky_mid < 0.15:
@@ -979,15 +1017,16 @@ def travel_to_bazaar(runtime: Runtime, *, timeout_s: float = 70.0) -> bool:
             runtime.log("已到达星空街市。")
             return True
 
-        # Look for the top bazaar teleport option first.
-        opt = runtime.find_text(("去星空街市", "星空街市", "逛街"), roi=DIALOGUE_CHOICE_ROI, frame=frame)
+        # Look for the top bazaar teleport option first (single OCR pass on DIALOGUE_CHOICE_ROI).
+        choice_hits = runtime.ocr(roi=DIALOGUE_CHOICE_ROI, frame=frame)
+        opt = _first_ocr_hit(choice_hits, ("去星空街市", "星空街市", "逛街"))
         if opt is not None:
             runtime.click_box(opt.box, post_delay=0.95)
             selected_bazaar = True
             continue
         if (
             not selected_bazaar
-            and runtime.find_text(("有其他的事", "没什么事", "再见"), roi=DIALOGUE_CHOICE_ROI, frame=frame) is not None
+            and _first_ocr_hit(choice_hits, ("有其他的事", "没什么事", "再见")) is not None
         ):
             # Fallback to the top option capsule center if OCR missed its text.
             runtime.click(980, 326, post_delay=0.95)

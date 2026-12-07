@@ -16,6 +16,7 @@ Design follows MaaNikki's resident exploration architecture:
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -31,6 +32,7 @@ from navigation.controller import ForegroundInput, scroll_controller, swipe_cont
 from navigation.models import GameWindowClosed
 from scheduling import PeriodicSchedule
 from task_control import TaskStopped, active_session
+from vision import load_template_bgr
 
 
 # Normalized 1280x720 ROIs calibrated from launch-day 《星布谷地》 screenshots.
@@ -271,11 +273,7 @@ class PickupDetector:
         return any(kw in norm for kw in self._extra_whitelist)
 
     def _load_bgr(self, filename: str) -> np.ndarray | None:
-        path = self._image_root / filename
-        if not path.is_file():
-            return None
-        raw = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
-        return np.ascontiguousarray(raw) if raw is not None and raw.ndim == 3 else None
+        return load_template_bgr(self._image_root / filename)
 
     @property
     def ready(self) -> bool:
@@ -907,15 +905,24 @@ class Exploration(Runtime):
         if not foreground:
             return adapter.click_window_pos(cx, cy, self._assist_pause, seconds=seconds, ref_size=viewport.frame_size)
         user32 = getattr(adapter, "user32", None)
+        dpi_ctx = getattr(adapter, "_per_monitor_dpi", None)
         saved_pos: tuple[int, int] | None = None
         if user32 is not None and hasattr(user32, "GetCursorPos") and hasattr(user32, "SetCursorPos"):
             try:
                 import ctypes
                 from ctypes import wintypes
 
+                if hasattr(user32.GetCursorPos, "argtypes") and user32.GetCursorPos.argtypes is None:
+                    user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+                    user32.GetCursorPos.restype = wintypes.BOOL
+                if hasattr(user32.SetCursorPos, "argtypes") and user32.SetCursorPos.argtypes is None:
+                    user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+                    user32.SetCursorPos.restype = wintypes.BOOL
+
                 pt = wintypes.POINT()
-                if user32.GetCursorPos(ctypes.byref(pt)):
-                    saved_pos = (int(pt.x), int(pt.y))
+                with (dpi_ctx() if callable(dpi_ctx) else nullcontext()):
+                    if user32.GetCursorPos(ctypes.byref(pt)):
+                        saved_pos = (int(pt.x), int(pt.y))
             except Exception:
                 saved_pos = None
         try:
@@ -923,7 +930,8 @@ class Exploration(Runtime):
         finally:
             if saved_pos is not None and user32 is not None:
                 try:
-                    user32.SetCursorPos(saved_pos[0], saved_pos[1])
+                    with (dpi_ctx() if callable(dpi_ctx) else nullcontext()):
+                        user32.SetCursorPos(saved_pos[0], saved_pos[1])
                 except Exception:
                     pass
 
@@ -935,12 +943,7 @@ class Exploration(Runtime):
     def _load_tool_tab_template(self) -> np.ndarray | None:
         if self._tool_tab_tpl is not None:
             return self._tool_tab_tpl
-        path = RESOURCE / "image" / "fishing" / "tool_tab.png"
-        if not path.is_file():
-            return None
-        raw = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
-        if raw is not None and raw.ndim == 3:
-            self._tool_tab_tpl = np.ascontiguousarray(raw)
+        self._tool_tab_tpl = load_template_bgr(RESOURCE / "image" / "fishing" / "tool_tab.png")
         return self._tool_tab_tpl
 
     def _is_tab_hud_visible(self, frame: np.ndarray | None) -> bool | None:
@@ -2145,11 +2148,14 @@ class Exploration(Runtime):
                             and not self._collection_vision.sig_changed(enc_stalled_sig, body_sig)
                         )
                         if not is_rejected and not is_stalled:
-                            in_main = claim_helpers.is_encyclopedia_main_header(self, frame)
-                            in_value_page = (
-                                not in_main
-                                and claim_helpers.is_encyclopedia_value_header(self, frame)
+                            header_hit = self.find_text(
+                                "万象收藏",
+                                roi=claim_helpers.ENCYCLOPEDIA_HEADER_ROI,
+                                frame=frame,
                             )
+                            header_text = (getattr(header_hit, "text", "") or "") if header_hit is not None else ""
+                            in_main = header_hit is not None and "收藏值" not in header_text
+                            in_value_page = header_hit is not None and "收藏值" in header_text
                             in_category = (
                                 not in_main
                                 and not in_value_page

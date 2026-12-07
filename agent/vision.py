@@ -80,6 +80,44 @@ def prepared_template(path, *, scale=1, gray=None, color=None, grayscale=False):
                     tuple(tuple(bound) for bound in color) if color else None, grayscale)
 
 
+@lru_cache(maxsize=128)
+def _load_template_bgr_cached(resolved_path: str) -> np.ndarray | None:
+    image = read_image(resolved_path, cv2.IMREAD_COLOR)
+    if image is None or getattr(image, "ndim", 0) != 3:
+        return None
+    arr = np.ascontiguousarray(image)
+    arr.setflags(write=False)
+    return arr
+
+
+@lru_cache(maxsize=128)
+def _load_template_gray_cached(resolved_path: str) -> np.ndarray | None:
+    image = read_image(resolved_path, cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        return None
+    arr = np.ascontiguousarray(image)
+    arr.setflags(write=False)
+    return arr
+
+
+def load_template_bgr(path: str | Path) -> np.ndarray | None:
+    """Load and cache a contiguous read-only BGR template image, or None if missing."""
+    target = Path(path)
+    if not target.is_file():
+        return None
+    return _load_template_bgr_cached(str(target.resolve()))
+
+
+def load_template_gray(path: str | Path) -> np.ndarray | None:
+    """Load and cache a contiguous read-only grayscale template image, or None if missing."""
+    target = Path(path)
+    if not target.is_file():
+        return None
+    return _load_template_gray_cached(str(target.resolve()))
+
+
 def clear_template_cache():
     _prepare.cache_clear()
     _decode.cache_clear()
+    _load_template_bgr_cached.cache_clear()
+    _load_template_gray_cached.cache_clear()

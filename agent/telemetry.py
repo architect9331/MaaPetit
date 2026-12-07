@@ -26,6 +26,7 @@ from coastal_samples import (
     _load_quota_state as _load_sample_quota_state,
     collect_environment_metadata,
 )
+from file_io import read_json, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 _TELEMETRY_QUOTA_FILE = ROOT / "config" / "telemetry_quota.json"
@@ -217,7 +218,7 @@ def _load_telemetry_quota(path: Path, *, version: str | None = None) -> dict:
     except Exception:
         pass
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = read_json(path, default=None)
         if isinstance(raw, dict):
             cid = str(raw.get("client_id") or sample_client_id).strip()
             if len(cid) != 12 or any(c not in "0123456789abcdef" for c in cid):
@@ -262,8 +263,7 @@ def _reserve_telemetry_slot(
         if is_env_profile:
             state["env_sent"] = True
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+            write_json(path, state)
         except Exception:
             return None
         return str(state["client_id"])
@@ -334,10 +334,9 @@ def emit_env_profile_once(*, quota_path: Path = _TELEMETRY_QUOTA_FILE, controlle
         return False
     today = datetime.date.today().isoformat()
     cur_ver = _current_app_version()
-    if _ENV_SENT_DAY == today and (not cur_ver or _ENV_SENT_VERSION == cur_ver):
-        return False
-    _ENV_SENT_DAY = today
-    _ENV_SENT_VERSION = cur_ver
+    with _TELEMETRY_LOCK:
+        if _ENV_SENT_DAY == today and (not cur_ver or _ENV_SENT_VERSION == cur_ver):
+            return False
 
     env_meta = (
         collect_environment_metadata(controller=controller)
@@ -360,4 +359,9 @@ def emit_env_profile_once(*, quota_path: Path = _TELEMETRY_QUOTA_FILE, controlle
         res = env_meta["gfx"].get("res") if isinstance(env_meta["gfx"], dict) else None
         if "aspect" not in payload and isinstance(res, list) and len(res) == 2:
             payload["aspect"] = _classify_aspect(int(res[0]), int(res[1]))
-    return emit_event("env_profile", payload, quota_path=quota_path)
+    sent = emit_event("env_profile", payload, quota_path=quota_path)
+    if sent:
+        with _TELEMETRY_LOCK:
+            _ENV_SENT_DAY = today
+            _ENV_SENT_VERSION = cur_ver
+    return sent

@@ -48,21 +48,51 @@ class TestConfigAndWindowConsistency(unittest.TestCase):
     def test_game_keys_option_defaults_match_agent_defaults(self) -> None:
         raw = json.loads((ROOT / "options" / "GameKeys.json").read_text(encoding="utf-8"))
         node_to_key = {node: key for key, node in game_keys.NODE_ALIASES.items()}
+        checked = 0
         for opt_name, opt_def in raw.get("option", {}).items():
-            override = opt_def.get("pipeline_override", {})
-            inputs = opt_def.get("inputs", [])
-            if not inputs:
-                continue
-            default_val = inputs[0].get("default")
-            for node_name in override:
-                semantic = node_to_key.get(node_name)
-                if semantic and semantic in game_keys.DEFAULTS:
-                    expected_default = game_keys.DEFAULTS[semantic][0]
-                    self.assertEqual(
-                        default_val,
-                        expected_default,
-                        f"{opt_name} ({node_name}) default {default_val!r} != {expected_default!r}",
-                    )
+            opt_type = opt_def.get("type", "select")
+            if opt_type == "select":
+                default_case = opt_def.get("default_case")
+                cases = opt_def.get("cases", [])
+                matched_cases = [c for c in cases if c.get("name") == default_case]
+                if not matched_cases:
+                    if opt_name.startswith("GameKey_"):
+                        self.fail(f"{opt_name} default_case {default_case!r} missing from cases")
+                    continue
+                override = matched_cases[0].get("pipeline_override", {})
+                for node_name, node_cfg in override.items():
+                    semantic = node_to_key.get(node_name)
+                    if semantic and semantic in game_keys.DEFAULTS:
+                        action_param = (node_cfg or {}).get("custom_action_param", {})
+                        default_val = action_param.get("key", action_param.get("value"))
+                        expected_default = game_keys.DEFAULTS[semantic][0]
+                        self.assertIsNotNone(
+                            default_val,
+                            f"{opt_name} ({node_name}) missing default key value",
+                        )
+                        self.assertEqual(
+                            game_keys.parse_key(default_val),
+                            game_keys.parse_key(expected_default),
+                            f"{opt_name} ({node_name}) default {default_val!r} != {expected_default!r}",
+                        )
+                        checked += 1
+            else:
+                override = opt_def.get("pipeline_override", {})
+                inputs = opt_def.get("inputs", [])
+                if not inputs:
+                    continue
+                default_val = inputs[0].get("default")
+                for node_name in override:
+                    semantic = node_to_key.get(node_name)
+                    if semantic and semantic in game_keys.DEFAULTS:
+                        expected_default = game_keys.DEFAULTS[semantic][0]
+                        self.assertEqual(
+                            game_keys.parse_key(default_val),
+                            game_keys.parse_key(expected_default),
+                            f"{opt_name} ({node_name}) default {default_val!r} != {expected_default!r}",
+                        )
+                        checked += 1
+        self.assertGreater(checked, 0, "expected at least one GameKey_* option default to be verified")
 
     def test_window_title_regex_consistent_across_repo(self) -> None:
         interface = json.loads((ROOT / "interface.json").read_text(encoding="utf-8"))
