@@ -25,6 +25,7 @@ from collections import Counter
 from maa.custom_action import CustomAction
 
 from bazaar_fishing_vision import (
+    build_bazaar_canal_search_mask,
     detect_bazaar_canal_fish,
     is_bazaar_canal_water,
     segment_bazaar_canal,
@@ -38,6 +39,7 @@ from coastal_vision import (
     detect_runtime_reticle,
     detect_fish_shadows,
     normalize_fish_target_quality,
+    segment_coastal_scene,
 )
 from daily.exploration import DialogueDetector
 from daily.runtime import Runtime
@@ -275,9 +277,11 @@ class FishingAction(CustomAction):
                     food_st = food_vision.inspect(pre_frame)
                     if food_st.hud_visible and food_st.hunger_zero:
                         if not auto_eat:
+                            stop_reason = "饥饿值为 0 且未开启自动吃食物"
                             runtime.log("检测到饥饿值为 0 且未开启自动吃食物，无法使用鱼竿，自动钓鱼安全停止。")
                             break
                         if not food_st.food_configured:
+                            stop_reason = "快捷栏未配置食物"
                             runtime.log("检测到饥饿值为 0，但快捷栏未配置食物，自动钓鱼安全停止。")
                             break
                         if food_st.should_eat:
@@ -298,6 +302,7 @@ class FishingAction(CustomAction):
                                     eats += eaten_now
                                     runtime.log(f"检测到饥饿值为 0，已自动按 Z 吃食物（累计 {eats} 次）。", detail=True)
                             else:
+                                stop_reason = "餐食已耗尽或自动进食失败"
                                 runtime.log("连续 2 次按 Z 后饥饿值仍为 0（可能餐食已耗尽或处于冷却），自动钓鱼安全停止。")
                                 break
 
@@ -366,6 +371,7 @@ class FishingAction(CustomAction):
                             dialogue_detector=detector,
                         )
                         if not cont:
+                            stop_reason = "体力不足无法继续钓鱼"
                             break
                         if ate_ok:
                             eats += 1
@@ -377,14 +383,44 @@ class FishingAction(CustomAction):
                     if aim_enabled:
                         used_coastal_detector = False
                         used_bazaar_detector = False
+                        cached_water_kind: str | None = None
+                        cached_bazaar_masks: tuple | None = None
+                        cached_coastal_masks: tuple | None = None
 
                         def _detect_stationary_fish(frame):
                             nonlocal used_coastal_detector, used_bazaar_detector
-                            bazaar_water = segment_bazaar_canal(frame)
-                            if is_bazaar_canal_water(frame, water_mask=bazaar_water):
+                            nonlocal cached_water_kind, cached_bazaar_masks, cached_coastal_masks
+                            if cached_water_kind is None:
+                                bazaar_water = segment_bazaar_canal(frame)
+                                if is_bazaar_canal_water(frame, water_mask=bazaar_water):
+                                    cached_water_kind = "bazaar"
+                                    water_m, bridge_m, search_m, _ = build_bazaar_canal_search_mask(
+                                        frame, water_mask=bazaar_water
+                                    )
+                                    cached_bazaar_masks = (water_m, bridge_m, search_m)
+                                else:
+                                    cached_water_kind = "coastal"
+                                    cached_coastal_masks = segment_coastal_scene(
+                                        frame, tracker=adaptive_tracker
+                                    )
+                            if cached_water_kind == "bazaar" and cached_bazaar_masks is not None:
                                 used_bazaar_detector = True
-                                return detect_bazaar_canal_fish(frame, water_mask=bazaar_water)
+                                water_m, bridge_m, search_m = cached_bazaar_masks
+                                return detect_bazaar_canal_fish(
+                                    frame,
+                                    water_mask=water_m,
+                                    bridge_mask=bridge_m,
+                                    search_mask=search_m,
+                                )
                             used_coastal_detector = True
+                            if cached_coastal_masks is not None:
+                                oc_m, pr_m = cached_coastal_masks
+                                return detect_fish_shadows(
+                                    frame,
+                                    ocean_mask=oc_m,
+                                    tracker=adaptive_tracker,
+                                    pier_mask=pr_m,
+                                )
                             return detect_fish_shadows(frame, tracker=adaptive_tracker)
 
                         aim_res = aim_and_cast_reticle(
@@ -424,6 +460,7 @@ class FishingAction(CustomAction):
                                 dialogue_detector=detector,
                             )
                             if not cont:
+                                stop_reason = "体力不足无法继续钓鱼"
                                 break
                             if ate_ok:
                                 eats += 1
@@ -496,6 +533,7 @@ class FishingAction(CustomAction):
                             dialogue_detector=detector,
                         )
                         if not cont:
+                            stop_reason = "体力不足无法继续钓鱼"
                             break
                         if ate_ok:
                             eats += 1
@@ -504,6 +542,7 @@ class FishingAction(CustomAction):
 
                     if not cast_confirmed:
                         if runtime.find_text(REJECT_CAST_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None:
+                            stop_reason = "当前位置无法抛竿"
                             runtime.log("当前位置离水面太远或无法抛竿，请靠近水边面向水面后再试。")
                             break
                         _flush_cast_samples("cast_unconfirmed")
@@ -572,6 +611,7 @@ class FishingAction(CustomAction):
                             dialogue_detector=detector,
                         )
                         if not cont:
+                            stop_reason = "体力不足无法继续钓鱼"
                             break
                         if ate_ok:
                             eats += 1
@@ -742,9 +782,10 @@ class FishingAction(CustomAction):
 
                 runtime.sleep(0.55 if (reel_outcome == "caught" and record_harvest) else 0.65)
         finally:
+            final_stop_reason = stop_reason or ("手动停止" if runtime.stopped else "")
             stats_tracker.finish(
                 status="stopped" if (runtime.stopped or stop_reason == "手动停止") else "completed",
-                stop_reason=stop_reason or ("手动停止" if runtime.stopped else ""),
+                stop_reason=final_stop_reason,
                 casts=casts,
                 catches=catches,
                 gold_catches=gold_catches,
@@ -773,6 +814,7 @@ class FishingAction(CustomAction):
                 cast_cancels=cast_cancels,
                 bite_timeouts=bite_timeouts,
                 reel_failures=reel_failures,
+                stop_reason=final_stop_reason or None,
             )
             adapter.release()
 
