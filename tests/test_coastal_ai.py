@@ -839,5 +839,61 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(len(moves), 1)
 
 
+    def test_detect_and_segment_return_safely_if_closed_during_inference(self) -> None:
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+        det = ai_mod.FishDetectorAI(
+            model_path=ai_mod.FISH_MODEL_PATH.with_name("__missing__.onnx"),
+            prefer_ort=False,
+        )
+        det._net = _FakeNet([])
+        with patch.object(det, "_letterbox", side_effect=lambda bgr: (det.close(), (np.zeros((384, 640, 3), dtype=np.uint8), 0.5, 0, 12))[1]):
+            self.assertEqual(det.detect(frame), [])
+
+        seg = ai_mod.CoastalSegmenterAI(
+            model_path=ai_mod.COASTAL_SEG_MODEL_PATH.with_name("__missing__.onnx"),
+            prefer_ort=False,
+        )
+        seg._net = _FakeNet([])
+        with patch.object(ai_mod.cv2, "resize", side_effect=lambda *a, **kw: (seg.close(), np.zeros((192, 320, 3), dtype=np.uint8))[1]):
+            self.assertIsNone(seg.segment(frame))
+
+    def test_get_ort_runtime_caches_explicit_dll_path(self) -> None:
+        import tempfile
+        from pathlib import Path
+        import ort_ctypes as ort_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dll = Path(tmp) / "onnxruntime_maa.dll"
+            dll.write_bytes(b"placeholder")
+            created: list[Path] = []
+            with (
+                patch.object(ort_mod, "_RUNTIMES_BY_PATH", {}),
+                patch.object(ort_mod, "find_onnxruntime_dll", return_value=dll),
+                patch.object(ort_mod, "_OrtRuntime", side_effect=lambda p: (created.append(p), object())[1]),
+            ):
+                rt1 = ort_mod.get_ort_runtime(dll)
+                rt2 = ort_mod.get_ort_runtime(dll)
+                self.assertIsNotNone(rt1)
+                self.assertIs(rt1, rt2)
+                self.assertEqual(len(created), 1)
+
+    def test_find_onnxruntime_dll_prefers_maafw_binary_path_on_windows(self) -> None:
+        import os
+        import tempfile
+        from pathlib import Path
+        import ort_ctypes as ort_mod
+
+        if os.name != "nt":
+            self.skipTest("find_onnxruntime_dll is Windows-only")
+        with tempfile.TemporaryDirectory() as tmp:
+            dll = Path(tmp) / "onnxruntime_maa.dll"
+            dll.write_bytes(b"placeholder")
+            with patch.dict(os.environ, {"MAAFW_BINARY_PATH": tmp}):
+                self.assertEqual(ort_mod.find_onnxruntime_dll(), dll)
+
+
 if __name__ == "__main__":
     unittest.main()

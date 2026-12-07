@@ -193,7 +193,10 @@ class FishDetectorAI:
             canvas, 1.0 / 255.0, (self.input_w, self.input_h), swapRB=True, crop=False
         )
         with self._lock:
-            out = _infer_net(self._net, blob)
+            net = self._net
+            if net is None:
+                return []
+            out = _infer_net(net, blob)
 
         if out.ndim == 3:
             out = out[0]
@@ -348,7 +351,10 @@ class CoastalSegmenterAI:
             small, 1.0 / 255.0, (self.input_w, self.input_h), swapRB=True, crop=False
         )
         with self._lock:
-            out = _infer_net(self._net, blob)
+            net = self._net
+            if net is None:
+                return None
+            out = _infer_net(net, blob)
 
         logits = out[0] if out.ndim == 4 else out  # (3, H, W)
         logits = logits - np.max(logits, axis=0, keepdims=True)

@@ -13,6 +13,7 @@ or fails initialization.
 from __future__ import annotations
 
 import ctypes
+import importlib.util
 import logging
 import os
 from pathlib import Path
@@ -83,6 +84,9 @@ def find_onnxruntime_dll(explicit_path: str | Path | None = None) -> Path | None
     if explicit_path is not None:
         candidates.append(Path(explicit_path))
     else:
+        env_dir = os.environ.get("MAAFW_BINARY_PATH")
+        if env_dir:
+            candidates.append(Path(env_dir) / "onnxruntime_maa.dll")
         repo_root = Path(__file__).resolve().parents[1]
         candidates.append(repo_root / "maafw" / "onnxruntime_maa.dll")
         candidates.append(Path.cwd() / "maafw" / "onnxruntime_maa.dll")
@@ -91,6 +95,18 @@ def find_onnxruntime_dll(explicit_path: str | Path | None = None) -> Path | None
             candidates.append(py_parent_root / "maafw" / "onnxruntime_maa.dll")
         except Exception:
             pass
+        try:
+            spec = importlib.util.find_spec("maa")
+        except (ImportError, ValueError):
+            spec = None
+        if spec is not None:
+            maa_root = None
+            if spec.origin:
+                maa_root = Path(spec.origin).resolve().parent
+            elif spec.submodule_search_locations:
+                maa_root = Path(next(iter(spec.submodule_search_locations))).resolve()
+            if maa_root is not None:
+                candidates.append(maa_root / "bin" / "onnxruntime_maa.dll")
 
     seen: set[str] = set()
     for path in candidates:
@@ -116,171 +132,189 @@ class _OrtRuntime:
     def __init__(self, dll_path: Path) -> None:
         if os.name != "nt":
             raise OrtCtypesError("onnxruntime_maa.dll ctypes backend is Windows-only")
-        self.dll_path = Path(dll_path)
-        self._lib = ctypes.WinDLL(str(self.dll_path))
-        self._lib.OrtGetApiBase.argtypes = []
-        self._lib.OrtGetApiBase.restype = ctypes.POINTER(_OrtApiBase)
-
-        base_ptr = self._lib.OrtGetApiBase()
-        if not base_ptr:
-            raise OrtCtypesError("OrtGetApiBase returned NULL")
-        base = base_ptr.contents
-        raw_ver = base.GetVersionString()
-        self.version = raw_ver.decode("utf-8", errors="replace") if raw_ver else "unknown"
-
-        api_addr = 0
-        for api_ver in _API_VERSIONS_TO_TRY:
-            ptr = base.GetApi(api_ver)
-            if ptr:
-                api_addr = int(ptr)
-                self.api_version = api_ver
-                break
-        if not api_addr:
-            raise OrtCtypesError(f"GetApi failed for versions {_API_VERSIONS_TO_TRY} (ORT {self.version})")
-
-        self._vtable = ctypes.cast(api_addr, ctypes.POINTER(ctypes.c_void_p))
-
-        # Bind every required OrtApi function pointer once.
-        self.GetErrorCode = self._bind(_SLOT_GET_ERROR_CODE, ctypes.c_int, ctypes.c_void_p)
-        self.GetErrorMessage = self._bind(_SLOT_GET_ERROR_MESSAGE, ctypes.c_char_p, ctypes.c_void_p)
-        self.CreateEnv = self._bind(
-            _SLOT_CREATE_ENV, ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)
+        self.dll_path = Path(dll_path).resolve()
+        self._dll_dir_handle = (
+            os.add_dll_directory(str(self.dll_path.parent))
+            if hasattr(os, "add_dll_directory")
+            else None
         )
-        self.CreateSessionFromArray = self._bind(
-            _SLOT_CREATE_SESSION_FROM_ARRAY,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_size_t,
-            ctypes.c_void_p,
-            ctypes.POINTER(ctypes.c_void_p),
-        )
-        self.Run = self._bind(
-            _SLOT_RUN,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.POINTER(ctypes.c_char_p),
-            ctypes.POINTER(ctypes.c_void_p),
-            ctypes.c_size_t,
-            ctypes.POINTER(ctypes.c_char_p),
-            ctypes.c_size_t,
-            ctypes.POINTER(ctypes.c_void_p),
-        )
-        self.CreateSessionOptions = self._bind(
-            _SLOT_CREATE_SESSION_OPTIONS, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
-        )
-        self.SetSessionExecutionMode = self._bind(
-            _SLOT_SET_SESSION_EXECUTION_MODE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int
-        )
-        self.SetSessionGraphOptimizationLevel = self._bind(
-            _SLOT_SET_SESSION_GRAPH_OPT_LEVEL, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int
-        )
-        self.SetIntraOpNumThreads = self._bind(
-            _SLOT_SET_INTRA_OP_NUM_THREADS, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int
-        )
-        self.SetInterOpNumThreads = self._bind(
-            _SLOT_SET_INTER_OP_NUM_THREADS, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int
-        )
-        self.SessionGetInputCount = self._bind(
-            _SLOT_SESSION_GET_INPUT_COUNT, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t)
-        )
-        self.SessionGetOutputCount = self._bind(
-            _SLOT_SESSION_GET_OUTPUT_COUNT, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t)
-        )
-        self.SessionGetInputName = self._bind(
-            _SLOT_SESSION_GET_INPUT_NAME,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_size_t,
-            ctypes.c_void_p,
-            ctypes.POINTER(ctypes.c_void_p),
-        )
-        self.SessionGetOutputName = self._bind(
-            _SLOT_SESSION_GET_OUTPUT_NAME,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_size_t,
-            ctypes.c_void_p,
-            ctypes.POINTER(ctypes.c_void_p),
-        )
-        self.CreateTensorWithDataAsOrtValue = self._bind(
-            _SLOT_CREATE_TENSOR_WITH_DATA,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_size_t,
-            ctypes.POINTER(ctypes.c_int64),
-            ctypes.c_size_t,
-            ctypes.c_int,
-            ctypes.POINTER(ctypes.c_void_p),
-        )
-        self.GetTensorMutableData = self._bind(
-            _SLOT_GET_TENSOR_MUTABLE_DATA, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
-        )
-        self.GetTensorElementType = self._bind(
-            _SLOT_GET_TENSOR_ELEMENT_TYPE, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)
-        )
-        self.GetDimensionsCount = self._bind(
-            _SLOT_GET_DIMENSIONS_COUNT, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t)
-        )
-        self.GetDimensions = self._bind(
-            _SLOT_GET_DIMENSIONS,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.POINTER(ctypes.c_int64),
-            ctypes.c_size_t,
-        )
-        self.GetTensorTypeAndShape = self._bind(
-            _SLOT_GET_TENSOR_TYPE_AND_SHAPE, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
-        )
-        self.CreateCpuMemoryInfo = self._bind(
-            _SLOT_CREATE_CPU_MEMORY_INFO,
-            ctypes.c_void_p,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.POINTER(ctypes.c_void_p),
-        )
-        self.AllocatorFree = self._bind(_SLOT_ALLOCATOR_FREE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
-        self.GetAllocatorWithDefaultOptions = self._bind(
-            _SLOT_GET_ALLOCATOR_WITH_DEFAULT_OPTIONS, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
-        )
-        self.ReleaseEnv = self._bind(_SLOT_RELEASE_ENV, None, ctypes.c_void_p)
-        self.ReleaseStatus = self._bind(_SLOT_RELEASE_STATUS, None, ctypes.c_void_p)
-        self.ReleaseMemoryInfo = self._bind(_SLOT_RELEASE_MEMORY_INFO, None, ctypes.c_void_p)
-        self.ReleaseSession = self._bind(_SLOT_RELEASE_SESSION, None, ctypes.c_void_p)
-        self.ReleaseValue = self._bind(_SLOT_RELEASE_VALUE, None, ctypes.c_void_p)
-        self.ReleaseTensorTypeAndShapeInfo = self._bind(
-            _SLOT_RELEASE_TENSOR_TYPE_AND_SHAPE_INFO, None, ctypes.c_void_p
-        )
-        self.ReleaseSessionOptions = self._bind(_SLOT_RELEASE_SESSION_OPTIONS, None, ctypes.c_void_p)
-        self.AddSessionConfigEntry = self._bind(
-            _SLOT_ADD_SESSION_CONFIG_ENTRY,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_char_p,
-            ctypes.c_char_p,
-        )
-
-        # Create process-wide OrtEnv, default allocator, and CPU memory info.
-        env_ptr = ctypes.c_void_p(0)
-        self.check_status(self.CreateEnv(_ORT_LOGGING_LEVEL_ERROR, b"MaaPetit", ctypes.byref(env_ptr)))
-        self.env = env_ptr
-
-        alloc_ptr = ctypes.c_void_p(0)
+        self.env = ctypes.c_void_p(0)
         try:
-            self.check_status(self.GetAllocatorWithDefaultOptions(ctypes.byref(alloc_ptr)))
-            self.allocator = alloc_ptr
+            self._lib = ctypes.WinDLL(str(self.dll_path))
+            self._lib.OrtGetApiBase.argtypes = []
+            self._lib.OrtGetApiBase.restype = ctypes.POINTER(_OrtApiBase)
 
-            mem_ptr = ctypes.c_void_p(0)
-            self.check_status(
-                self.CreateCpuMemoryInfo(_ORT_ARENA_ALLOCATOR, _ORT_MEM_TYPE_DEFAULT, ctypes.byref(mem_ptr))
+            base_ptr = self._lib.OrtGetApiBase()
+            if not base_ptr:
+                raise OrtCtypesError("OrtGetApiBase returned NULL")
+            base = base_ptr.contents
+            raw_ver = base.GetVersionString()
+            self.version = raw_ver.decode("utf-8", errors="replace") if raw_ver else "unknown"
+
+            api_addr = 0
+            for api_ver in _API_VERSIONS_TO_TRY:
+                ptr = base.GetApi(api_ver)
+                if ptr:
+                    api_addr = int(ptr)
+                    self.api_version = api_ver
+                    break
+            if not api_addr:
+                raise OrtCtypesError(f"GetApi failed for versions {_API_VERSIONS_TO_TRY} (ORT {self.version})")
+
+            self._vtable = ctypes.cast(api_addr, ctypes.POINTER(ctypes.c_void_p))
+
+            # Bind every required OrtApi function pointer once.
+            self.GetErrorCode = self._bind(_SLOT_GET_ERROR_CODE, ctypes.c_int, ctypes.c_void_p)
+            self.GetErrorMessage = self._bind(_SLOT_GET_ERROR_MESSAGE, ctypes.c_char_p, ctypes.c_void_p)
+            self.CreateEnv = self._bind(
+                _SLOT_CREATE_ENV, ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)
             )
-            self.cpu_mem_info = mem_ptr
+            self.CreateSessionFromArray = self._bind(
+                _SLOT_CREATE_SESSION_FROM_ARRAY,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            self.Run = self._bind(
+                _SLOT_RUN,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_char_p),
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.c_size_t,
+                ctypes.POINTER(ctypes.c_char_p),
+                ctypes.c_size_t,
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            self.CreateSessionOptions = self._bind(
+                _SLOT_CREATE_SESSION_OPTIONS, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+            )
+            self.SetSessionExecutionMode = self._bind(
+                _SLOT_SET_SESSION_EXECUTION_MODE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int
+            )
+            self.SetSessionGraphOptimizationLevel = self._bind(
+                _SLOT_SET_SESSION_GRAPH_OPT_LEVEL, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int
+            )
+            self.SetIntraOpNumThreads = self._bind(
+                _SLOT_SET_INTRA_OP_NUM_THREADS, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int
+            )
+            self.SetInterOpNumThreads = self._bind(
+                _SLOT_SET_INTER_OP_NUM_THREADS, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int
+            )
+            self.SessionGetInputCount = self._bind(
+                _SLOT_SESSION_GET_INPUT_COUNT, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t)
+            )
+            self.SessionGetOutputCount = self._bind(
+                _SLOT_SESSION_GET_OUTPUT_COUNT, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t)
+            )
+            self.SessionGetInputName = self._bind(
+                _SLOT_SESSION_GET_INPUT_NAME,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            self.SessionGetOutputName = self._bind(
+                _SLOT_SESSION_GET_OUTPUT_NAME,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            self.CreateTensorWithDataAsOrtValue = self._bind(
+                _SLOT_CREATE_TENSOR_WITH_DATA,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.POINTER(ctypes.c_int64),
+                ctypes.c_size_t,
+                ctypes.c_int,
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            self.GetTensorMutableData = self._bind(
+                _SLOT_GET_TENSOR_MUTABLE_DATA, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+            )
+            self.GetTensorElementType = self._bind(
+                _SLOT_GET_TENSOR_ELEMENT_TYPE, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)
+            )
+            self.GetDimensionsCount = self._bind(
+                _SLOT_GET_DIMENSIONS_COUNT, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t)
+            )
+            self.GetDimensions = self._bind(
+                _SLOT_GET_DIMENSIONS,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_int64),
+                ctypes.c_size_t,
+            )
+            self.GetTensorTypeAndShape = self._bind(
+                _SLOT_GET_TENSOR_TYPE_AND_SHAPE, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+            )
+            self.CreateCpuMemoryInfo = self._bind(
+                _SLOT_CREATE_CPU_MEMORY_INFO,
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            self.AllocatorFree = self._bind(_SLOT_ALLOCATOR_FREE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+            self.GetAllocatorWithDefaultOptions = self._bind(
+                _SLOT_GET_ALLOCATOR_WITH_DEFAULT_OPTIONS, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+            )
+            self.ReleaseEnv = self._bind(_SLOT_RELEASE_ENV, None, ctypes.c_void_p)
+            self.ReleaseStatus = self._bind(_SLOT_RELEASE_STATUS, None, ctypes.c_void_p)
+            self.ReleaseMemoryInfo = self._bind(_SLOT_RELEASE_MEMORY_INFO, None, ctypes.c_void_p)
+            self.ReleaseSession = self._bind(_SLOT_RELEASE_SESSION, None, ctypes.c_void_p)
+            self.ReleaseValue = self._bind(_SLOT_RELEASE_VALUE, None, ctypes.c_void_p)
+            self.ReleaseTensorTypeAndShapeInfo = self._bind(
+                _SLOT_RELEASE_TENSOR_TYPE_AND_SHAPE_INFO, None, ctypes.c_void_p
+            )
+            self.ReleaseSessionOptions = self._bind(_SLOT_RELEASE_SESSION_OPTIONS, None, ctypes.c_void_p)
+            self.AddSessionConfigEntry = self._bind(
+                _SLOT_ADD_SESSION_CONFIG_ENTRY,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_char_p,
+                ctypes.c_char_p,
+            )
+
+            # Create process-wide OrtEnv, default allocator, and CPU memory info.
+            env_ptr = ctypes.c_void_p(0)
+            self.check_status(self.CreateEnv(_ORT_LOGGING_LEVEL_ERROR, b"MaaPetit", ctypes.byref(env_ptr)))
+            self.env = env_ptr
+
+            alloc_ptr = ctypes.c_void_p(0)
+            try:
+                self.check_status(self.GetAllocatorWithDefaultOptions(ctypes.byref(alloc_ptr)))
+                self.allocator = alloc_ptr
+
+                mem_ptr = ctypes.c_void_p(0)
+                self.check_status(
+                    self.CreateCpuMemoryInfo(_ORT_ARENA_ALLOCATOR, _ORT_MEM_TYPE_DEFAULT, ctypes.byref(mem_ptr))
+                )
+                self.cpu_mem_info = mem_ptr
+            except Exception:
+                if self.env.value:
+                    self.ReleaseEnv(self.env)
+                    self.env = ctypes.c_void_p(0)
+                raise
         except Exception:
-            if self.env.value:
-                self.ReleaseEnv(self.env)
+            if self.env.value and hasattr(self, "ReleaseEnv"):
+                try:
+                    self.ReleaseEnv(self.env)
+                except Exception:
+                    pass
                 self.env = ctypes.c_void_p(0)
+            if self._dll_dir_handle is not None:
+                self._dll_dir_handle.close()
+                self._dll_dir_handle = None
             raise
 
     def _bind(self, slot: int, restype, *argtypes):
@@ -391,10 +425,11 @@ class OrtCtypesSession:
         rt = self._rt
 
         with self._lock:
-            if self._closed or not self._session.value:
+            session = self._session
+            if self._closed or session is None or not session.value:
                 raise OrtCtypesError("OrtCtypesSession is closed")
             in_val = ctypes.c_void_p(0)
-            out_val = ctypes.c_void_p(0)
+            out_vals = (ctypes.c_void_p * 1)(ctypes.c_void_p(0))
             type_info = ctypes.c_void_p(0)
             try:
                 rt.check_status(
@@ -409,10 +444,9 @@ class OrtCtypesSession:
                     )
                 )
                 in_vals = (ctypes.c_void_p * 1)(in_val)
-                out_vals = (ctypes.c_void_p * 1)(ctypes.c_void_p(0))
                 rt.check_status(
                     rt.Run(
-                        self._session,
+                        session,
                         None,
                         self._in_names,
                         in_vals,
@@ -422,6 +456,8 @@ class OrtCtypesSession:
                         out_vals,
                     )
                 )
+                if not out_vals[0]:
+                    raise OrtCtypesError("ORT Run returned NULL output tensor")
                 out_val = ctypes.c_void_p(out_vals[0])
 
                 rt.check_status(rt.GetTensorTypeAndShape(out_val, ctypes.byref(type_info)))
@@ -450,22 +486,26 @@ class OrtCtypesSession:
             finally:
                 if type_info.value:
                     rt.ReleaseTensorTypeAndShapeInfo(type_info)
-                if out_val.value:
-                    rt.ReleaseValue(out_val)
+                if out_vals[0]:
+                    rt.ReleaseValue(ctypes.c_void_p(out_vals[0]))
                 if in_val.value:
                     rt.ReleaseValue(in_val)
 
     def close(self) -> None:
-        with self._lock:
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            return
+        with lock:
             if self._closed:
                 return
             self._closed = True
-            if self._session.value:
+            session = self._session
+            self._session = None
+            if session is not None and session.value:
                 try:
-                    self._rt.ReleaseSession(self._session)
+                    self._rt.ReleaseSession(session)
                 except Exception:
                     pass
-                self._session = ctypes.c_void_p(0)
 
     def __del__(self) -> None:
         try:
@@ -477,6 +517,22 @@ class OrtCtypesSession:
 _RUNTIME_LOCK = threading.Lock()
 _RUNTIME_INIT = False
 _RUNTIME_INSTANCE: _OrtRuntime | None = None
+_RUNTIMES_BY_PATH: dict[str, _OrtRuntime] = {}
+
+
+def _get_or_create_runtime(resolved: Path) -> _OrtRuntime | None:
+    key = str(resolved.resolve()).lower()
+    with _RUNTIME_LOCK:
+        cached = _RUNTIMES_BY_PATH.get(key)
+        if cached is not None:
+            return cached
+        try:
+            runtime = _OrtRuntime(resolved)
+        except Exception as exc:
+            _LOG.debug("Failed to initialize ONNX Runtime from %s: %s", resolved, exc)
+            return None
+        _RUNTIMES_BY_PATH[key] = runtime
+        return runtime
 
 
 def get_ort_runtime(dll_path: str | Path | None = None) -> _OrtRuntime | None:
@@ -484,25 +540,18 @@ def get_ort_runtime(dll_path: str | Path | None = None) -> _OrtRuntime | None:
     global _RUNTIME_INIT, _RUNTIME_INSTANCE
     if dll_path is not None:
         resolved = find_onnxruntime_dll(dll_path)
-        if resolved is None:
-            return None
-        try:
-            return _OrtRuntime(resolved)
-        except Exception as exc:
-            _LOG.debug("Failed to initialize ONNX Runtime from %s: %s", resolved, exc)
-            return None
+        return _get_or_create_runtime(resolved) if resolved is not None else None
 
     if _RUNTIME_INIT:
         return _RUNTIME_INSTANCE
     with _RUNTIME_LOCK:
+        if _RUNTIME_INIT:
+            return _RUNTIME_INSTANCE
+    resolved = find_onnxruntime_dll()
+    runtime = _get_or_create_runtime(resolved) if resolved is not None else None
+    with _RUNTIME_LOCK:
         if not _RUNTIME_INIT:
-            resolved = find_onnxruntime_dll()
-            if resolved is not None:
-                try:
-                    _RUNTIME_INSTANCE = _OrtRuntime(resolved)
-                except Exception as exc:
-                    _LOG.debug("Failed to initialize bundled onnxruntime_maa.dll (%s): %s", resolved, exc)
-                    _RUNTIME_INSTANCE = None
+            _RUNTIME_INSTANCE = runtime
             _RUNTIME_INIT = True
     return _RUNTIME_INSTANCE
 
