@@ -415,7 +415,9 @@ fn update_instance_controller(
     let removed_pool_ctrl = if let Some(old_cfg) = cleanup_config {
         state.controller_pool.lock().ok().and_then(|mut pool| {
             let removed = pool.remove(&old_cfg);
-            info!("ControllerPool: removed unused entry for old config");
+            if removed.is_some() {
+                info!("ControllerPool: removed unused entry for old config");
+            }
             removed
         })
     } else {
@@ -1238,29 +1240,27 @@ pub fn destroy_instance_impl(state: &Arc<MaaState>, instance_id: &str) -> Result
 
     let (removed_instance, cleanup_config) = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
-        let old_config = instances
-            .get(instance_id)
-            .and_then(|inst| inst.controller_config.clone());
         let removed_instance = instances.remove(instance_id);
 
-        let cleanup_config = if removed_instance.is_some() {
+        if let Some(ref inst) = removed_instance {
             info!(
                 "destroy_instance_impl success, instance_id: {}",
                 instance_id
             );
-            old_config.filter(|cfg| {
+            let old_config = inst.controller_config.clone();
+            let cleanup_config = old_config.filter(|cfg| {
                 !instances
                     .values()
-                    .any(|inst| inst.controller_config.as_ref() == Some(cfg))
-            })
+                    .any(|other| other.controller_config.as_ref() == Some(cfg))
+            });
+            (removed_instance, cleanup_config)
         } else {
             warn!(
                 "destroy_instance_impl: instance not found, instance_id: {}",
                 instance_id
             );
-            None
-        };
-        (removed_instance, cleanup_config)
+            (None, None)
+        }
     };
 
     // 在 instances 锁外析构 InstanceRuntime（含断开 agent、回收子进程与销毁 Tasker/Controller）。
@@ -1270,7 +1270,9 @@ pub fn destroy_instance_impl(state: &Arc<MaaState>, instance_id: &str) -> Result
     let removed_pool_ctrl = if let Some(cfg) = cleanup_config {
         state.controller_pool.lock().ok().and_then(|mut pool| {
             let removed = pool.remove(&cfg);
-            info!("ControllerPool: cleaned up entry after instance destroy");
+            if removed.is_some() {
+                info!("ControllerPool: cleaned up entry after instance destroy");
+            }
             removed
         })
     } else {
@@ -2089,7 +2091,6 @@ pub fn run_task_impl(
         task_id
     };
     drop(stale_tasker);
-
     Ok(task_id)
 }
 
@@ -2276,14 +2277,17 @@ pub fn maa_post_click(
 // 截图命令
 // ============================================================================
 
-/// 发起截图请求（内部实现）
+/// 发起截图请求（内部实现；克隆 Controller 后在锁外调用 FFI）
 pub fn post_screencap_impl(state: &MaaState, instance_id: &str) -> Result<i64, String> {
-    let instances = state.instances.lock().map_err(|e| e.to_string())?;
-    let instance = instances.get(instance_id).ok_or("Instance not found")?;
-    let controller = instance
-        .controller
-        .as_ref()
-        .ok_or("Controller not connected")?;
+    let controller = {
+        let instances = state.instances.lock().map_err(|e| e.to_string())?;
+        let instance = instances.get(instance_id).ok_or("Instance not found")?;
+        instance
+            .controller
+            .as_ref()
+            .ok_or("Controller not connected")?
+            .clone()
+    };
     controller.post_screencap().map_err(|e| e.to_string())
 }
 
@@ -2293,23 +2297,33 @@ pub fn maa_post_screencap(state: State<Arc<MaaState>>, instance_id: String) -> R
     post_screencap_impl(&state, &instance_id)
 }
 
-/// 获取缓存的截图（内部实现，返回 base64 编码的 PNG 图像）
-pub fn get_cached_image_impl(state: &MaaState, instance_id: &str) -> Result<String, String> {
-    let instances = state.instances.lock().map_err(|e| e.to_string())?;
-    let instance = instances.get(instance_id).ok_or("Instance not found")?;
-    let controller = instance
-        .controller
-        .as_ref()
-        .ok_or("Controller not connected")?;
+/// 获取缓存的截图原始 PNG 字节（内部实现：克隆 Controller 并在锁外读取图像字节）
+pub fn get_cached_image_bytes_impl(state: &MaaState, instance_id: &str) -> Result<Vec<u8>, String> {
+    let controller = {
+        let instances = state.instances.lock().map_err(|e| e.to_string())?;
+        let instance = instances.get(instance_id).ok_or("Instance not found")?;
+        instance
+            .controller
+            .as_ref()
+            .ok_or("Controller not connected")?
+            .clone()
+    };
 
     let buffer = controller.cached_image().map_err(|e| e.to_string())?;
     let data = buffer
         .to_vec()
-        .ok_or("Failed to convert image buffer".to_string())?;
+        .ok_or_else(|| "Failed to convert image buffer".to_string())?;
 
     if data.is_empty() {
         return Err("No image data available".to_string());
     }
+
+    Ok(data)
+}
+
+/// 获取缓存的截图（内部实现，在锁外完成图像读取与 Base64 编码）
+pub fn get_cached_image_impl(state: &MaaState, instance_id: &str) -> Result<String, String> {
+    let data = get_cached_image_bytes_impl(state, instance_id)?;
 
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     let base64_str = STANDARD.encode(&data);

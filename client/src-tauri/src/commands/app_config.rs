@@ -60,6 +60,14 @@ pub struct AppConfigState {
     pub recovery_notice: Mutex<Option<ConfigRecoveryNotice>>,
     /// 下一次允许尝试滚动备份的时刻，仅作为廉价的提前返回缓存
     pub next_backup_allowed_at: Mutex<Option<NaiveDateTime>>,
+    /// 串行化磁盘保存，防止并发保存造成备份与写入交错竞态
+    save_lock: Mutex<()>,
+}
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl AppConfigState {
@@ -107,17 +115,17 @@ impl AppConfigState {
         // 加载翻译文件
         let translations = load_translations(&interface, exe_dir);
 
-        *self.project_interface.lock().unwrap() = Some(interface);
-        *self.translations.lock().unwrap() = translations;
-        *self.project_name.lock().unwrap() = project_name;
-        *self.base_path.lock().unwrap() = exe_dir.to_string_lossy().to_string();
+        *lock_unpoisoned(&self.project_interface) = Some(interface);
+        *lock_unpoisoned(&self.translations) = translations;
+        *lock_unpoisoned(&self.project_name) = project_name;
+        *lock_unpoisoned(&self.base_path) = exe_dir.to_string_lossy().to_string();
     }
 
     /// 从数据目录加载配置文件，写入内存
     pub fn load_config(&self, data_dir: &Path) {
-        *self.data_path.lock().unwrap() = data_dir.to_string_lossy().to_string();
+        *lock_unpoisoned(&self.data_path) = data_dir.to_string_lossy().to_string();
 
-        let project_name = self.project_name.lock().unwrap().clone();
+        let project_name = lock_unpoisoned(&self.project_name).clone();
         let config_filename = make_config_filename(project_name.as_deref());
         let config_path = data_dir.join("config").join(&config_filename);
 
@@ -130,7 +138,7 @@ impl AppConfigState {
                         match serde_json::from_str::<serde_json::Value>(&content) {
                             Ok(config) if is_valid_mxu_config(&config) => {
                                 log::info!("AppConfigState: config loaded from {:?}", config_path);
-                                *self.config.lock().unwrap() = config;
+                                *lock_unpoisoned(&self.config) = config;
                                 return;
                             }
                             Ok(_) => {
@@ -152,7 +160,7 @@ impl AppConfigState {
             if let Some(recovered) =
                 self.try_recover_config(data_dir, &config_filename, &config_path)
             {
-                *self.config.lock().unwrap() = recovered;
+                *lock_unpoisoned(&self.config) = recovered;
                 return;
             }
         } else {
@@ -163,7 +171,7 @@ impl AppConfigState {
         }
 
         // 默认配置（第一次使用时）
-        *self.config.lock().unwrap() = default_config();
+        *lock_unpoisoned(&self.config) = default_config();
     }
 
     /// 配置损坏时尝试从备份池恢复，成功返回恢复出的配置。
@@ -226,7 +234,7 @@ impl AppConfigState {
                 log::error!("AppConfigState: failed to restore config to disk: {}", e);
             }
 
-            *self.recovery_notice.lock().unwrap() = Some(ConfigRecoveryNotice {
+            *lock_unpoisoned(&self.recovery_notice) = Some(ConfigRecoveryNotice {
                 kind: ConfigRecoveryKind::Restored,
                 backup_time: Some(format_backup_display_time(backup.time)),
             });
@@ -237,7 +245,7 @@ impl AppConfigState {
             return Some(parsed);
         }
 
-        *self.recovery_notice.lock().unwrap() = Some(ConfigRecoveryNotice {
+        *lock_unpoisoned(&self.recovery_notice) = Some(ConfigRecoveryNotice {
             kind: ConfigRecoveryKind::Reset,
             backup_time: None,
         });
@@ -256,7 +264,7 @@ impl AppConfigState {
         let now = Local::now().naive_local();
         let interval = chrono::Duration::seconds(BACKUP_MIN_INTERVAL_SECS);
 
-        if let Some(allowed_at) = *self.next_backup_allowed_at.lock().unwrap() {
+        if let Some(allowed_at) = *lock_unpoisoned(&self.next_backup_allowed_at) {
             if now < allowed_at {
                 return;
             }
@@ -267,7 +275,7 @@ impl AppConfigState {
 
         if let Some(newest) = newest {
             if now.signed_duration_since(newest.time) < interval {
-                *self.next_backup_allowed_at.lock().unwrap() = Some(newest.time + interval);
+                *lock_unpoisoned(&self.next_backup_allowed_at) = Some(newest.time + interval);
                 return;
             }
         }
@@ -289,14 +297,14 @@ impl AppConfigState {
         // 与最新一份备份内容相同时没有备份价值；推迟下次尝试，避免每次保存都重复读盘
         if let Some(newest) = newest {
             if std::fs::read_to_string(&newest.path).ok().as_deref() == Some(content.as_str()) {
-                *self.next_backup_allowed_at.lock().unwrap() = Some(now + interval);
+                *lock_unpoisoned(&self.next_backup_allowed_at) = Some(now + interval);
                 return;
             }
         }
 
         match write_backup(data_path, config_filename, &content) {
             Ok(name) => {
-                *self.next_backup_allowed_at.lock().unwrap() = Some(now + interval);
+                *lock_unpoisoned(&self.next_backup_allowed_at) = Some(now + interval);
                 log::info!("AppConfigState: rolling backup written {}", name);
                 prune_backups(data_path, config_filename);
             }
@@ -309,14 +317,16 @@ impl AppConfigState {
         }
     }
 
-    /// 保存配置到磁盘并更新内存
+    /// 保存配置到磁盘并更新内存（串行化磁盘写入）
     pub fn save_config(&self, config: serde_json::Value) -> Result<(), String> {
-        let data_path = self.data_path.lock().unwrap().clone();
+        let _save_guard = lock_unpoisoned(&self.save_lock);
+
+        let data_path = lock_unpoisoned(&self.data_path).clone();
         if data_path.is_empty() {
             return Err("数据路径未初始化".to_string());
         }
 
-        let project_name = self.project_name.lock().unwrap().clone();
+        let project_name = lock_unpoisoned(&self.project_name).clone();
         let config_filename = make_config_filename(project_name.as_deref());
         let config_dir = Path::new(&data_path).join("config");
 
@@ -360,7 +370,7 @@ impl AppConfigState {
 
         atomic_write_config(&config_path, &content)?;
 
-        *self.config.lock().unwrap() = config;
+        *lock_unpoisoned(&self.config) = config;
         log::debug!("AppConfigState: config saved to {:?}", config_path);
         Ok(())
     }

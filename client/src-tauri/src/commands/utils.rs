@@ -266,7 +266,10 @@ pub fn build_user_agent() -> String {
     format!("MXU/{} ({}; {}) Tauri/{}", version, os, arch, tauri_version)
 }
 
-/// 原子写入文件：先写入同目录 `.tmp` 临时文件并落盘 (`sync_all`)，再原子重命名覆盖目标文件。
+static WRITE_ATOMIC_COUNTER: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
+
+/// 原子写入文件：先写入同目录带 PID 与自增序号的唯一临时文件并落盘 (`sync_all`)，再原子重命名覆盖目标文件。
 pub fn write_atomic(path: &std::path::Path, bytes: impl AsRef<[u8]>) -> Result<(), std::io::Error> {
     use std::io::Write;
 
@@ -275,9 +278,11 @@ pub fn write_atomic(path: &std::path::Path, bytes: impl AsRef<[u8]>) -> Result<(
             std::fs::create_dir_all(parent)?;
         }
     }
+    let pid = std::process::id();
+    let seq = WRITE_ATOMIC_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp_name = match path.file_name().and_then(|n| n.to_str()) {
-        Some(name) => format!("{name}.tmp"),
-        None => "write.tmp".to_string(),
+        Some(name) => format!("{name}.{pid}.{seq}.tmp"),
+        None => format!("write.{pid}.{seq}.tmp"),
     };
     let tmp_path = path.with_file_name(tmp_name);
     let write_res = (|| -> Result<(), std::io::Error> {
@@ -343,4 +348,55 @@ pub fn build_launch_command(
     }
 
     cmd
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_atomic;
+    use std::fs;
+    use std::sync::Arc;
+    use std::thread;
+
+    #[test]
+    fn write_atomic_uses_unique_temp_files_under_concurrency() {
+        let dir = std::env::temp_dir().join(format!(
+            "maapetit_write_atomic_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let target = Arc::new(dir.join("config.json"));
+        let mut handles = Vec::new();
+        for idx in 0..8usize {
+            let path = Arc::clone(&target);
+            handles.push(thread::spawn(move || {
+                let payload = format!(r#"{{"worker":{idx},"data":"{}"}}"#, "x".repeat(256));
+                for _ in 0..5 {
+                    let _ = write_atomic(&path, &payload);
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        // 最后再串行写一次，确认最终状态完整且无残留 .tmp 文件
+        write_atomic(&target, br#"{"final":true}"#).unwrap();
+        let content = fs::read_to_string(&*target).unwrap();
+        assert_eq!(content, r#"{"final":true}"#);
+
+        let leftover_tmp: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(
+            leftover_tmp.is_empty(),
+            "unexpected leftover temp files: {:?}",
+            leftover_tmp
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

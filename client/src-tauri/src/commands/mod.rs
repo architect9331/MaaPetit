@@ -28,9 +28,7 @@ mod library_diagnostics;
 pub mod maa_agent;
 pub mod maa_core;
 pub mod maa_library;
-pub mod pearpal;
 pub mod project_patch;
-pub mod resonance;
 pub mod state;
 pub mod system;
 mod task_diagnostics;
@@ -38,8 +36,6 @@ pub mod telemetry;
 pub mod tray;
 pub mod update;
 mod update_mirrors;
-pub mod user_routes;
-pub mod wardrobe_scoring;
 
 // 重新导出类型（供 lib.rs 使用）
 pub use app_config::AppConfigState;

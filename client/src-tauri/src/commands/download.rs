@@ -385,6 +385,24 @@ fn build_github_routes(
     routes
 }
 
+fn is_valid_github_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment.len() <= 100
+        && segment != "."
+        && segment != ".."
+        && !segment.contains("..")
+        && segment
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn validate_github_owner_repo(owner: &str, repo: &str) -> Result<(), String> {
+    if !is_valid_github_segment(owner) || !is_valid_github_segment(repo) {
+        return Err("无效的 GitHub 仓库 owner/repo 参数".to_string());
+    }
+    Ok(())
+}
+
 /// 获取 GitHub Release 列表，支持可选的 PAT、手动代理、自动系统代理和镜像站。
 #[tauri::command]
 pub async fn get_github_releases(
@@ -395,6 +413,7 @@ pub async fn get_github_releases(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Vec<GitHubRelease>, String> {
+    validate_github_owner_repo(&owner, &repo)?;
     let url = format!(
         "https://api.github.com/repos/{}/{}/releases?per_page=20",
         owner, repo
@@ -617,6 +636,7 @@ pub async fn get_github_release_by_version(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Option<GitHubRelease>, String> {
+    validate_github_owner_repo(&owner, &repo)?;
     let normalize = |v: &str| {
         v.trim_start_matches(|c| c == 'v' || c == 'V')
             .to_lowercase()
@@ -1136,12 +1156,19 @@ async fn download_file_attempt(
     let (write_tx, write_rx) = tokio::sync::mpsc::channel::<bytes::Bytes>(64);
 
     let temp_path_for_writer = temp_path.clone();
-    let write_handle = tokio::task::spawn_blocking(move || -> Result<(), String> {
+    let compute_sha256 = expected.is_some();
+    let write_handle = tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
+        use sha2::{Digest, Sha256};
+
         let file = std::fs::File::create(&temp_path_for_writer)
             .map_err(|e| format!("无法创建文件: {}", e))?;
         let mut writer = std::io::BufWriter::with_capacity(512 * 1024, file);
+        let mut hasher = compute_sha256.then(Sha256::new);
         let mut write_rx = write_rx;
         while let Some(chunk) = write_rx.blocking_recv() {
+            if let Some(h) = hasher.as_mut() {
+                h.update(&chunk);
+            }
             writer
                 .write_all(&chunk)
                 .map_err(|e| format!("写入文件失败: {}", e))?;
@@ -1153,7 +1180,7 @@ async fn download_file_attempt(
             .get_ref()
             .sync_all()
             .map_err(|e| format!("同步文件失败: {}", e))?;
-        Ok(())
+        Ok(hasher.map(|h| format!("{:x}", h.finalize())))
     });
 
     // 共享下载字节计数，用于独立的进度上报任务
@@ -1314,37 +1341,17 @@ async fn download_file_attempt(
         }
         return Err(err);
     }
-    write_thread_result?;
+    let computed_sha256 = write_thread_result?;
 
     if total > 0 && downloaded != total {
         return Err(format!("下载大小不符: 预期 {total}，实际 {downloaded}"));
     }
     if let Some(expected) = expected {
-        let path = temp_path.clone();
-        let actual = tokio::task::spawn_blocking(move || -> Result<String, String> {
-            use sha2::{Digest, Sha256};
-            use std::io::Read;
-            let mut file =
-                std::fs::File::open(path).map_err(|e| format!("无法创建校验读取: {e}"))?;
-            let mut hasher = Sha256::new();
-            let mut buffer = vec![0u8; 512 * 1024];
-            loop {
-                let read = file
-                    .read(&mut buffer)
-                    .map_err(|e| format!("磁盘读取失败: {e}"))?;
-                if read == 0 {
-                    break;
-                }
-                hasher.update(&buffer[..read]);
-            }
-            Ok(format!("{:x}", hasher.finalize()))
-        })
-        .await
-        .map_err(|e| format!("磁盘校验任务失败: {e}"))??;
+        let actual = computed_sha256.ok_or_else(|| "下载校验值缺失".to_string())?;
         if actual != expected.sha256 {
             return Err("下载包 SHA-256 不符".into());
         }
-        info!("[下载] SHA-256 校验通过");
+        info!("[下载] SHA-256 流式校验通过");
     }
     if is_download_cancelled(session_id) {
         return Err("下载已取消".into());
@@ -1365,7 +1372,8 @@ async fn download_file_attempt(
 
     // 将可能存在的旧文件移动到 old 文件夹
     if actual_save_path_obj.exists() {
-        let _ = move_to_old_folder(actual_save_path_obj);
+        let old_path = actual_save_path_obj.to_path_buf();
+        let _ = tokio::task::spawn_blocking(move || move_to_old_folder(&old_path)).await;
     }
 
     // 重命名临时文件（使用异步版本避免阻塞 runtime 线程）
@@ -1397,16 +1405,48 @@ pub fn cancel_download(save_path: String) -> Result<(), String> {
     // 设置取消标志，让下载循环退出
     DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
 
-    // 同时尝试删除临时文件（如果已经创建）
-    let temp_path = format!("{}.downloading", save_path);
-    let path = std::path::Path::new(&temp_path);
+    // 清理旧格式 `<save_path>.downloading` 以及带 session_id 的 `<save_path>.<session_id>.downloading` 临时文件
+    let legacy_temp = PathBuf::from(format!("{}.downloading", save_path));
+    if legacy_temp.exists() {
+        match std::fs::remove_file(&legacy_temp) {
+            Ok(()) => info!("cancel_download: removed {}", legacy_temp.display()),
+            Err(e) => warn!(
+                "cancel_download: failed to remove {}: {}",
+                legacy_temp.display(),
+                e
+            ),
+        }
+    }
 
-    if path.exists() {
-        if let Err(e) = std::fs::remove_file(path) {
-            // 文件可能正在被写入，记录警告但不报错
-            warn!("cancel_download: failed to remove {}: {}", temp_path, e);
-        } else {
-            info!("cancel_download: removed {}", temp_path);
+    let save_path_obj = std::path::Path::new(&save_path);
+    if let (Some(parent), Some(base_name)) = (
+        save_path_obj.parent(),
+        save_path_obj.file_name().and_then(|n| n.to_str()),
+    ) {
+        let prefix = format!("{base_name}.");
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if let Some(middle) = name
+                    .strip_prefix(&prefix)
+                    .and_then(|rest| rest.strip_suffix(".downloading"))
+                {
+                    if !middle.is_empty() && middle.bytes().all(|b| b.is_ascii_digit()) {
+                        match std::fs::remove_file(&path) {
+                            Ok(()) => info!("cancel_download: removed {}", path.display()),
+                            Err(e) => {
+                                warn!("cancel_download: failed to remove {}: {}", path.display(), e)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1453,32 +1493,78 @@ fn extract_filename_from_response(response: &reqwest::Response) -> Option<String
     None
 }
 
-/// 清理文件名，防止目录遍历攻击
-///
-/// - 移除路径分隔符（/ 和 \）
-/// - 移除 .. 片段
-/// - 只保留文件名部分
+fn is_windows_reserved_device_name(stem: &str) -> bool {
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// 清理文件名，防止目录遍历、控制字符及 Windows 保留字符/设备名问题
 fn sanitize_filename(filename: &str) -> Option<String> {
     // 获取最后一个路径分隔符后的部分（处理 path/to/file.exe 或 path\to\file.exe）
     let name = filename
-        .rsplit(|c| c == '/' || c == '\\')
+        .rsplit(['/', '\\'])
         .next()
-        .unwrap_or(filename);
+        .unwrap_or(filename)
+        .trim();
 
-    // 过滤掉 .. 和空文件名
-    if name.is_empty() || name == "." || name == ".." || name.starts_with("..") {
+    // 过滤空文件名、相对路径片段、尾部点/空格
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains("..")
+        || name.ends_with(['.', ' '])
+    {
         return None;
     }
 
-    // 确保有扩展名
-    if !name.contains('.') {
+    // 禁止控制字符及 Windows 文件名保留字符
+    if name
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
+    {
+        return None;
+    }
+
+    // 确保有非空主名与非空扩展名
+    let (stem, ext) = name.rsplit_once('.')?;
+    if stem.is_empty() || ext.is_empty() {
+        return None;
+    }
+
+    // 禁止 Windows 设备保留名（检查首个 '.' 之前的主体，例如 CON.txt / nul.tar.gz）
+    let primary_stem = name.split('.').next().unwrap_or("");
+    if primary_stem.is_empty() || is_windows_reserved_device_name(primary_stem) {
         return None;
     }
 
     Some(name.to_string())
 }
 
-/// 解析 Content-Disposition header 提取文件名（大小写不敏感）
+/// 解析 Content-Disposition header 提取文件名（ASCII 大小写不敏感，避免 Unicode 字节偏移 panic）
 ///
 /// 支持格式：
 /// - attachment; filename="example.exe"
@@ -1486,7 +1572,8 @@ fn sanitize_filename(filename: &str) -> Option<String> {
 /// - attachment; filename*=UTF-8''%E4%B8%AD%E6%96%87.exe
 /// - Attachment; Filename="example.exe" (大小写变体)
 fn parse_content_disposition(header: &str) -> Option<String> {
-    let header_lower = header.to_lowercase();
+    // 使用 to_ascii_lowercase() 保证字节长度与 UTF-8 字符边界与原始 header 完全一致
+    let header_lower = header.to_ascii_lowercase();
 
     // 首先尝试 filename*=（RFC 5987 编码，优先级更高）
     if let Some(start) = header_lower.find("filename*=") {
@@ -1588,5 +1675,53 @@ mod tests {
             describe_proxy("socks5h://127.0.0.1:10808"),
             "socks5h://127.0.0.1:10808"
         );
+    }
+
+    #[test]
+    fn parse_content_disposition_handles_unicode_without_panic() {
+        // 'İ' (U+0130, 2 UTF-8 bytes) expands to "i\u{307}" (3 UTF-8 bytes) under to_lowercase(),
+        // which used to panic when slicing `header` with byte offsets from `to_lowercase()`.
+        let hdr = "attachment; note=\"İİİ\"; Filename=\"MaaPetit-0.1.18.zip\"";
+        assert_eq!(
+            parse_content_disposition(hdr).as_deref(),
+            Some("MaaPetit-0.1.18.zip")
+        );
+
+        let rfc5987 = "attachment; title=\"İ\"; FILENAME*=UTF-8''%E6%B5%8B%E8%AF%95.zip";
+        assert_eq!(
+            parse_content_disposition(rfc5987).as_deref(),
+            Some("测试.zip")
+        );
+    }
+
+    #[test]
+    fn sanitize_filename_blocks_traversal_and_windows_reserved_names() {
+        assert_eq!(
+            sanitize_filename("dir/sub/MaaPetit-0.1.18.zip").as_deref(),
+            Some("MaaPetit-0.1.18.zip")
+        );
+        assert_eq!(sanitize_filename("../evil.zip"), Some("evil.zip".to_string()));
+        assert_eq!(sanitize_filename(".."), None);
+        assert_eq!(sanitize_filename("a..b.zip"), None);
+        assert_eq!(sanitize_filename("bad<name>.zip"), None);
+        assert_eq!(sanitize_filename("bad:name.zip"), None);
+        assert_eq!(sanitize_filename("bad|name.zip"), None);
+        assert_eq!(sanitize_filename("CON.zip"), None);
+        assert_eq!(sanitize_filename("nul.tar.gz"), None);
+        assert_eq!(sanitize_filename("COM1.exe"), None);
+        assert_eq!(sanitize_filename("lpt9.zip"), None);
+        assert_eq!(sanitize_filename("trailing.zip."), None);
+        assert_eq!(sanitize_filename("noext"), None);
+        assert_eq!(sanitize_filename("ctrl\x07.zip"), None);
+    }
+
+    #[test]
+    fn validates_github_owner_and_repo_segments() {
+        assert!(validate_github_owner_repo("architect9331", "MaaPetit").is_ok());
+        assert!(validate_github_owner_repo("owner-1", "repo.v2_test").is_ok());
+        assert!(validate_github_owner_repo("", "MaaPetit").is_err());
+        assert!(validate_github_owner_repo("../evil", "MaaPetit").is_err());
+        assert!(validate_github_owner_repo("a/b", "MaaPetit").is_err());
+        assert!(validate_github_owner_repo("owner", "repo?foo=1").is_err());
     }
 }

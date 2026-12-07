@@ -251,16 +251,20 @@ pub async fn run_and_wait(file_path: String) -> Result<i32, String> {
 
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        use std::process::Command;
-        let status = Command::new(&file_path)
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-            .map_err(|e| format!("Failed to run file: {}", e))?;
+        tokio::task::spawn_blocking(move || {
+            use std::os::windows::process::CommandExt;
+            use std::process::Command;
+            let status = Command::new(&file_path)
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map_err(|e| format!("Failed to run file: {}", e))?;
 
-        let exit_code = status.code().unwrap_or(-1);
-        info!("run_and_wait finished with exit code: {}", exit_code);
-        Ok(exit_code)
+            let exit_code = status.code().unwrap_or(-1);
+            info!("run_and_wait finished with exit code: {}", exit_code);
+            Ok(exit_code)
+        })
+        .await
+        .map_err(|e| format!("Failed to join run_and_wait task: {}", e))?
     }
 
     #[cfg(not(windows))]
@@ -937,8 +941,19 @@ pub fn get_system_info() -> SystemInfo {
     let os = std::env::consts::OS.to_string();
 
     // 获取操作系统版本
-    let info = os_info::get();
-    let os_version = format!("{} {}", info.os_type(), info.version());
+    let os_version = sysinfo::System::long_os_version().unwrap_or_else(|| {
+        let fallback = format!(
+            "{} {}",
+            sysinfo::System::name().unwrap_or_default(),
+            sysinfo::System::os_version().unwrap_or_default()
+        );
+        let trimmed = fallback.trim();
+        if trimmed.is_empty() {
+            os.clone()
+        } else {
+            trimmed.to_string()
+        }
+    });
 
     // 获取系统架构
     let arch = detect_host_arch();
@@ -952,6 +967,12 @@ pub fn get_system_info() -> SystemInfo {
         arch,
         tauri_version,
     }
+}
+
+/// 获取本次进程会话的 Web 服务器鉴权 Token（256-bit 随机十六进制字符串）
+#[tauri::command]
+pub fn get_web_server_token() -> String {
+    crate::web_server::get_web_server_token().to_string()
 }
 
 /// 获取 Web 服务器实际监听端口

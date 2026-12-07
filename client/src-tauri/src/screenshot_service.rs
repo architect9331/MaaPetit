@@ -66,7 +66,10 @@ impl ScreenshotService {
         handle: tokio::runtime::Handle,
     ) {
         let stream = {
-            let mut streams = self.streams.lock().unwrap();
+            let mut streams = self
+                .streams
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             streams
                 .entry(instance_id.clone())
                 .or_insert_with(|| {
@@ -79,7 +82,10 @@ impl ScreenshotService {
         };
 
         {
-            let mut subs = stream.subscribers.lock().unwrap();
+            let mut subs = stream
+                .subscribers
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             subs.insert(
                 subscriber_id,
                 ScreenshotSubscriber {
@@ -101,9 +107,16 @@ impl ScreenshotService {
 
     /// 取消订阅。截图循环将在下次迭代检测到无订阅者时自动退出。
     pub fn unsubscribe(&self, instance_id: &str, subscriber_id: &str) {
-        let streams = self.streams.lock().unwrap();
+        let streams = self
+            .streams
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(stream) = streams.get(instance_id) {
-            stream.subscribers.lock().unwrap().remove(subscriber_id);
+            stream
+                .subscribers
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(subscriber_id);
         }
     }
 
@@ -111,9 +124,15 @@ impl ScreenshotService {
     ///
     /// Web UI 可在每次 GET /screenshot 时调用，也可不调用（依赖显式 unsubscribe）。
     pub fn touch(&self, instance_id: &str, subscriber_id: &str) {
-        let streams = self.streams.lock().unwrap();
+        let streams = self
+            .streams
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(stream) = streams.get(instance_id) {
-            let mut subs = stream.subscribers.lock().unwrap();
+            let mut subs = stream
+                .subscribers
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Some(sub) = subs.get_mut(subscriber_id) {
                 sub.last_active = Instant::now();
             }
@@ -137,11 +156,16 @@ fn capture_loop(
     async move {
         log::debug!("[screenshot] capture_loop started: {}", instance_id);
 
+        let mut exited_due_to_disconnect = false;
+
         loop {
             // 1. 清理超时订阅者，计算当前最小间隔
             //    MutexGuard 在块末尾 drop，不跨越 .await
             let min_interval_ms: u64 = {
-                let mut subs = stream.subscribers.lock().unwrap();
+                let mut subs = stream
+                    .subscribers
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 let now = Instant::now();
                 subs.retain(|_, sub| {
                     now.duration_since(sub.last_active).as_secs() < SUBSCRIBER_TIMEOUT_SECS
@@ -156,30 +180,35 @@ fn capture_loop(
                     .max(MIN_INTERVAL_MS)
             };
 
-            // 2. 检查实例状态，获取截图决策（仅用 bool 传递，不持有 Controller）
-            //    MutexGuard 在块末尾 drop，不跨越 .await
-            let (should_exit, should_screencap): (bool, bool) = {
-                match maa_state.instances.lock() {
-                    Err(_) => (true, false),
-                    Ok(instances) => match instances.get(&instance_id) {
+            // 2. 单次加锁检查实例状态并在需要截图时克隆 Controller，随后立即释放锁
+            let (should_exit, controller_to_capture) = {
+                let instances = maa_state
+                    .instances
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                match instances.get(&instance_id) {
+                    None => {
+                        log::debug!(
+                            "[screenshot] instance {} destroyed, stopping",
+                            instance_id
+                        );
+                        (true, None)
+                    }
+                    Some(inst) => match inst.controller.as_ref() {
                         None => {
                             log::debug!(
-                                "[screenshot] instance {} destroyed, stopping",
+                                "[screenshot] controller not connected for {}, stopping",
                                 instance_id
                             );
-                            (true, false)
+                            (true, None)
                         }
-                        Some(inst) => {
-                            if inst.controller.is_none() {
-                                log::debug!(
-                                    "[screenshot] controller not connected for {}, stopping",
-                                    instance_id
-                                );
-                                (true, false)
+                        Some(ctrl) => {
+                            let is_running = inst.tasker.as_ref().is_some_and(|t| t.running());
+                            // 任务运行中，管线自动更新缓存，跳过主动截图
+                            if is_running {
+                                (false, None)
                             } else {
-                                let is_running = inst.tasker.as_ref().is_some_and(|t| t.running());
-                                // 任务运行中，管线自动更新缓存，跳过主动截图
-                                (false, !is_running)
+                                (false, Some(ctrl.clone()))
                             }
                         }
                     },
@@ -187,19 +216,19 @@ fn capture_loop(
             };
 
             if should_exit {
+                // 清空失效实例/断连控制器的残留订阅者并跳过重启，彻底消除零延迟自旋重拉循环
+                stream
+                    .subscribers
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clear();
+                exited_due_to_disconnect = true;
                 break;
             }
 
-            // 3. 需要截图时，重新加锁获取 Controller 引用并调用 post_screencap
-            //    MutexGuard 及 Controller 引用均在块末尾 drop，不跨越 .await
-            if should_screencap {
-                if let Ok(instances) = maa_state.instances.lock() {
-                    if let Some(inst) = instances.get(&instance_id) {
-                        if let Some(ctrl) = inst.controller.as_ref() {
-                            let _ = ctrl.post_screencap();
-                        }
-                    }
-                }
+            // 3. 在 instances 锁外调用 post_screencap，避免 FFI 阻塞其他实例操作
+            if let Some(ctrl) = controller_to_capture {
+                let _ = ctrl.post_screencap();
             }
 
             // 4. 等待下一帧（此处 Future 状态机仅持有 Arc<...> 和 String，均为 Send）
@@ -209,18 +238,79 @@ fn capture_loop(
         // 标记循环已结束
         stream.capture_running.store(false, Ordering::SeqCst);
 
-        // 竞态处理：若在「判断退出」与「写入 false」之间有新订阅者加入，
-        // 重新检查并在必要时重启循环，防止订阅者存在但无循环运行的窗口期。
-        let still_has_subs = !stream.subscribers.lock().unwrap().is_empty();
-        if still_has_subs
-            && stream
-                .capture_running
-                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok()
-        {
-            tokio::spawn(capture_loop(stream, maa_state, instance_id.clone()));
+        // 仅在因「无订阅者」正常退出时才处理退出竞态重拉；
+        // 实例缺失或控制器断连退出时不重拉，等待控制器重连后由新的 subscribe 触发。
+        if !exited_due_to_disconnect {
+            let still_has_subs = !stream
+                .subscribers
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_empty();
+            if still_has_subs
+                && stream
+                    .capture_running
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+            {
+                tokio::spawn(capture_loop(stream, maa_state, instance_id.clone()));
+            }
         }
 
         log::debug!("[screenshot] capture_loop ended: {}", instance_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::types::InstanceRuntime;
+
+    #[test]
+    fn capture_loop_exits_cleanly_without_respawn_when_instance_missing_or_disconnected() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let maa_state = Arc::new(MaaState::default());
+            // 1. 实例不存在
+            maa_state.screenshot_service.subscribe(
+                Arc::clone(&maa_state),
+                "missing-instance".to_string(),
+                "sub-1".to_string(),
+                100,
+                tokio::runtime::Handle::current(),
+            );
+
+            // 2. 实例存在但 controller 未连接
+            {
+                let mut instances = maa_state.instances.lock().unwrap();
+                instances.insert("disconnected-instance".to_string(), InstanceRuntime::default());
+            }
+            maa_state.screenshot_service.subscribe(
+                Arc::clone(&maa_state),
+                "disconnected-instance".to_string(),
+                "sub-2".to_string(),
+                100,
+                tokio::runtime::Handle::current(),
+            );
+
+            // 给 tokio 任务短暂执行窗口，确认两者都彻底退出且未进入自旋重拉循环
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+
+            let streams = maa_state.screenshot_service.streams.lock().unwrap();
+            for id in ["missing-instance", "disconnected-instance"] {
+                let stream = streams.get(id).expect("stream entry should exist");
+                assert!(
+                    !stream.capture_running.load(Ordering::SeqCst),
+                    "capture_loop for {id} must stop instead of respawning"
+                );
+                assert!(
+                    stream.subscribers.lock().unwrap().is_empty(),
+                    "subscribers for {id} must be cleared on disconnect exit"
+                );
+            }
+        });
     }
 }

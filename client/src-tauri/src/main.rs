@@ -4,6 +4,56 @@
 #[cfg(target_os = "windows")]
 mod webview2;
 
+#[cfg(target_os = "windows")]
+fn escape_windows_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.chars().any(|c| matches!(c, ' ' | '\t' | '"')) {
+        return arg.to_string();
+    }
+
+    let mut escaped = String::with_capacity(arg.len() + 2);
+    escaped.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else if ch == '"' {
+            for _ in 0..(backslashes * 2 + 1) {
+                escaped.push('\\');
+            }
+            escaped.push('"');
+            backslashes = 0;
+        } else {
+            for _ in 0..backslashes {
+                escaped.push('\\');
+            }
+            backslashes = 0;
+            escaped.push(ch);
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        escaped.push('\\');
+    }
+    escaped.push('"');
+    escaped
+}
+
+#[cfg(target_os = "windows")]
+fn format_windows_parameters<I, S>(args: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    let parts: Vec<String> = args
+        .into_iter()
+        .map(|a| escape_windows_arg(&a.as_ref().to_string_lossy()))
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" "))
+    }
+}
+
 fn main() {
     #[cfg(target_os = "windows")]
     if let Some(code) = mxu_lib::mouse_guard::maybe_run_cli() {
@@ -61,8 +111,10 @@ fn main() {
             use winsafe::co::{SEE_MASK, SW};
             use winsafe::{ShellExecuteEx, SHELLEXECUTEINFO};
 
+            let forwarded_params = format_windows_parameters(std::env::args_os().skip(1));
             let result = ShellExecuteEx(&SHELLEXECUTEINFO {
                 file: &exe_path.to_string_lossy(),
+                parameters: forwarded_params.as_deref(),
                 verb: Option::from("runas"),
                 show: SW::SHOWNORMAL,
                 mask: SEE_MASK::NOASYNC | SEE_MASK::FLAG_NO_UI,
@@ -77,4 +129,22 @@ fn main() {
     }
 
     mxu_lib::run()
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::format_windows_parameters;
+
+    #[test]
+    fn formats_windows_uac_forwarded_arguments() {
+        assert_eq!(format_windows_parameters(Vec::<&str>::new()), None);
+        assert_eq!(
+            format_windows_parameters(["--autostart", "--instance", "日常 任务", "--quit-after-run"]),
+            Some("--autostart --instance \"日常 任务\" --quit-after-run".to_string())
+        );
+        assert_eq!(
+            format_windows_parameters([r#"a"b"#, r#"C:\My Path\"#]),
+            Some(r#""a\"b" "C:\My Path\\""#.to_string())
+        );
+    }
 }
