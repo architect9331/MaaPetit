@@ -999,6 +999,46 @@ class TestManualStopSummary(unittest.TestCase):
             self.summaries, ["海岸巡逻自动钓鱼已停止：共抛竿 2 次，完成收竿 2 次；渔获统计：沙丁鱼 ×2。"]
         )
 
+    def test_coastal_patrol_dismisses_friend_summary_popup_even_when_tab_blurred_true(self) -> None:
+        fish = FishShadow(640.0, 300.0, 500, 40.0, (620, 285, 40, 30), 150.0)
+        no_sea = np.zeros((720, 1280), dtype=np.uint8)
+        popup_state = {"active": False, "dismissed": 0, "pitches": 0}
+        action = cf_mod.CoastalFishingAction()
+
+        def _pitch(*_a, **_kw) -> None:
+            popup_state["pitches"] += 1
+
+        def _finish(*args, harvest_counts, **kwargs):
+            res = self._finish_cast(*args, harvest_counts=harvest_counts, **kwargs)
+            if harvest_counts["沙丁鱼"] == 1 and popup_state["dismissed"] == 0:
+                popup_state["active"] = True
+            return res
+
+        def _dismiss(_rt, _frame=None):
+            popup_state["dismissed"] += 1
+            popup_state["active"] = False
+            return (True, self.frame)
+
+        action._pitch_to_top_down = _pitch
+        action._verify_fish_multi_angle = lambda *_a, **_kw: (fish, 0)
+        action._finish_cast_and_reel = _finish
+        # Note: `_run_until_stopped` stubs `is_tool_visible` -> True, proving `detect_friend_summary_popup`
+        # still intercepts and clears the modal even if backdrop-blurred Tab passes template threshold.
+        self._run_until_stopped(
+            cf_mod, action, {},
+            detect_friend_summary_popup=lambda _f: (1062, 123) if popup_state["active"] else None,
+            dismiss_fishing_blocking_popup=_dismiss,
+            segment_open_ocean=lambda *_a, **_kw: no_sea,
+            segment_coastal_scene=lambda *_a, **_kw: (no_sea, no_sea),
+            detect_ocean_side=lambda *_a, **_kw: "left",
+            detect_fish_shadows=lambda *_a, **_kw: [fish],
+            relative_camera=lambda *_a, **_kw: True,
+            aim_and_cast_reticle=lambda *_a, **_kw: cv_mod.AimResult("hit_cast", self.frame, (640, 300)),
+        )
+        self.assertEqual(popup_state["dismissed"], 1)
+        # Startup pitch + post-catch 1 pitch + post-popup recovery pitch + post-catch 2 pitch >= 4.
+        self.assertGreaterEqual(popup_state["pitches"], 4)
+
     def test_bazaar_stop_at_first_corner_keeps_its_catches(self) -> None:
         fish = FishShadow(640.0, 260.0, 500, 40.0, (620, 245, 40, 30), 130.0)
         pose = SimpleNamespace(x=-255.0, y=-210.0, yaw_deg=0.0, keyframe="test", inliers=40)

@@ -84,6 +84,7 @@ from fishing_vision import (
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
     REJECT_CAST_KEYWORDS,
+    detect_friend_summary_popup,
     detect_incoming_call_popup,
     dismiss_fishing_blocking_popup,
     ensure_fishing_rod_equipped,
@@ -942,6 +943,7 @@ class CoastalFishingAction(CustomAction):
         tab_return_streak = 0
         no_nearby_fish_streak = 0
         last_escape_check_at = bite_start
+        last_popup_check_at = bite_start
         frame = check_frame
 
         while task_time.monotonic() < bite_deadline and not runtime.stopped:
@@ -954,6 +956,17 @@ class CoastalFishingAction(CustomAction):
             if detector.detect(frame) is not None:
                 early_dialogue = True
                 break
+            if (now_b - last_popup_check_at) >= 1.2:
+                last_popup_check_at = now_b
+                if detect_friend_summary_popup(frame) is not None:
+                    pop_res = dismiss_fishing_blocking_popup(runtime, frame)
+                    cleared, after_pop = pop_res if isinstance(pop_res, tuple) else (bool(pop_res), None)
+                    if cleared:
+                        tab_return_streak = 0
+                        no_nearby_fish_streak = 0
+                        if after_pop is not None:
+                            frame = after_pop
+                        continue
             if vision.tool_tab_ready and (now_b - bite_start) >= 1.8:
                 if vision.is_tool_visible(frame):
                     tab_return_streak += 1
@@ -1037,6 +1050,11 @@ class CoastalFishingAction(CustomAction):
                 reel_timeout=reel_timeout,
                 allow_background=False,
                 red_line_bounds=COAST_RED_LINE_ROI,
+                dismiss_blocking_popup=lambda img: bool(
+                    (res := dismiss_fishing_blocking_popup(runtime, img))[0]
+                    if isinstance(res, tuple)
+                    else res
+                ),
             )
             reel_outcome = reel_result.outcome
             red_pauses = reel_result.red_events
@@ -3224,6 +3242,12 @@ class CoastalFishingAction(CustomAction):
                 return False
 
             init_frame = runtime.capture()
+            if detect_friend_summary_popup(init_frame) is not None:
+                pop_res = dismiss_fishing_blocking_popup(runtime, init_frame)
+                cleared_init = pop_res[0] if isinstance(pop_res, tuple) else bool(pop_res)
+                if cleared_init and not runtime.stopped:
+                    self._pitch_to_top_down(runtime, adapter, steps=3, dy_step=180)
+                    init_frame = runtime.capture()
             init_ocean = segment_open_ocean(init_frame, tracker=adaptive_tracker)
             ocean_side = detect_ocean_side(init_frame, ocean_mask=init_ocean)
             matched_startup_frame = init_frame
@@ -3376,11 +3400,13 @@ class CoastalFishingAction(CustomAction):
                                 frame = runtime.capture()
                         continue
 
-                # 4. Guard against blocking popups (06:00 monthly card / overeat confirm) or lingering cast line.
+                # 4. Guard against blocking popups (06:00 monthly card / friend summary / overeat confirm) or lingering cast line.
                 hud_checkable = bool(
                     fishing_vision.tool_tab_ready if patrol_only else (fishing_vision.tool_tab_ready or fishing_vision.rod_action_ready)
                 )
-                if hud_checkable and not is_idle_hud(fishing_vision, frame):
+                friend_popup_hint = detect_friend_summary_popup(frame) is not None
+                if (hud_checkable and not is_idle_hud(fishing_vision, frame)) or friend_popup_hint:
+                    _sync_sprint(frame, now, want=False)
                     if walking:
                         adapter._up(fwd_b)
                         walking = False
@@ -3389,23 +3415,33 @@ class CoastalFishingAction(CustomAction):
                     if not runtime.stopped and self._dismiss_stuck_map_overlay(runtime, rechk):
                         prev_motion_frame = None
                         stall_ticks = 0
+                        lost_coast_ticks = 0
                         fish_confirm_streak = 0
                         stall_grace_until = task_time.monotonic() + 2.0
                         continue
+                    rechk_friend_popup = detect_friend_summary_popup(rechk) is not None
                     if (
                         not runtime.stopped
                         and detector.detect(rechk) is None
-                        and not is_idle_hud(fishing_vision, rechk)
+                        and (not is_idle_hud(fishing_vision, rechk) or rechk_friend_popup)
                     ):
-                        cleared, _ = dismiss_fishing_blocking_popup(runtime, rechk)
+                        pop_res = dismiss_fishing_blocking_popup(runtime, rechk)
+                        cleared = pop_res[0] if isinstance(pop_res, tuple) else bool(pop_res)
                         if cleared:
+                            if not runtime.stopped:
+                                self._pitch_to_top_down(runtime, adapter, steps=2, dy_step=160)
                             retract_attempts = 0
+                            stall_ticks = 0
+                            lost_coast_ticks = 0
+                            turn_in_place_ticks = 0
+                            turn_in_place_yaw_accum = 0
+                            fish_confirm_streak = 0
                             prev_motion_frame = None
                             place_history.clear()
                             place_warned = False
                             stall_grace_until = task_time.monotonic() + 2.5
                             continue
-                        if patrol_only:
+                        if patrol_only or is_idle_hud(fishing_vision, rechk):
                             continue
                         # Only click LMB to retract when the shifted active-cast rod icon confirms
                         # the line is actually in the water; never click during eating/UI fade animations

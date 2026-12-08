@@ -53,6 +53,7 @@ from fishing_vision import (
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
     REJECT_CAST_KEYWORDS,
+    detect_friend_summary_popup,
     dismiss_fishing_blocking_popup,
     ensure_fishing_rod_equipped,
     extract_catch_name,
@@ -256,11 +257,14 @@ class FishingAction(CustomAction):
                         runtime.press_key("skip", post_delay=0.5)
                         pre_frame = runtime.capture()
 
-                # Clear daily-reset monthly card / item-reward / overeat modals blocking the HUD.
+                # Clear daily-reset monthly card / item-reward / friend-summary / overeat modals blocking the HUD.
                 if (
-                    vision.tool_tab_ready
-                    and not vision.is_tool_visible(pre_frame)
-                    and not vision.is_fishing_rod_active(pre_frame)
+                    (
+                        vision.tool_tab_ready
+                        and not vision.is_tool_visible(pre_frame)
+                        and not vision.is_fishing_rod_active(pre_frame)
+                    )
+                    or detect_friend_summary_popup(pre_frame) is not None
                 ):
                     cleared, refreshed = dismiss_fishing_blocking_popup(runtime, pre_frame)
                     if cleared and refreshed is not None:
@@ -525,10 +529,12 @@ class FishingAction(CustomAction):
                 cast_cancelled = False
                 cancelled_by_stamina = False
                 tab_return_streak = 0
+                last_popup_check_at = bite_start
                 frame = pre_frame
 
                 while task_time.monotonic() < bite_deadline and not runtime.stopped:
                     frame = runtime.capture()
+                    now_b = task_time.monotonic()
 
                     hit = vision.detect_bite(frame)
                     if hit is not None:
@@ -539,8 +545,18 @@ class FishingAction(CustomAction):
                         early_dialogue = True
                         break
 
+                    if (now_b - last_popup_check_at) >= 1.2:
+                        last_popup_check_at = now_b
+                        if detect_friend_summary_popup(frame) is not None:
+                            cleared, after_pop = dismiss_fishing_blocking_popup(runtime, frame)
+                            if cleared:
+                                tab_return_streak = 0
+                                if after_pop is not None:
+                                    frame = after_pop
+                                continue
+
                     # If Tab stays visible after cast settled, line was retracted/cancelled.
-                    if vision.tool_tab_ready and (task_time.monotonic() - bite_start) >= 1.8:
+                    if vision.tool_tab_ready and (now_b - bite_start) >= 1.8:
                         if vision.is_tool_visible(frame):
                             tab_return_streak += 1
                             if tab_return_streak >= 3:
@@ -621,6 +637,9 @@ class FishingAction(CustomAction):
                         ),
                         reel_timeout=reel_timeout,
                         allow_background=not adapter.capture_requires_foreground,
+                        dismiss_blocking_popup=lambda img: bool(
+                            dismiss_fishing_blocking_popup(runtime, img)[0]
+                        ),
                     )
                     reel_outcome = reel_result.outcome
                     red_pauses = reel_result.red_events

@@ -1118,7 +1118,12 @@ class Exploration(Runtime):
             return False
         if tab_visible is False:
             return False
-        from fishing_vision import detect_incoming_call_popup, is_cast_line_active, is_map_overlay_frame
+        from fishing_vision import (
+            detect_friend_summary_popup,
+            detect_incoming_call_popup,
+            is_cast_line_active,
+            is_map_overlay_frame,
+        )
 
         fv = getattr(self, "_fishing_vision", None)
         if fv is not None:
@@ -1128,7 +1133,11 @@ class Exploration(Runtime):
                 is_act = getattr(fv, "is_fishing_rod_active", None)
                 if callable(is_act) and is_act(frame):
                     return False
-        if is_map_overlay_frame(frame) or detect_incoming_call_popup(frame) is not None:
+        if (
+            is_map_overlay_frame(frame)
+            or detect_incoming_call_popup(frame) is not None
+            or detect_friend_summary_popup(frame) is not None
+        ):
             return False
         return True
 

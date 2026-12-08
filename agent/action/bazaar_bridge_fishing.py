@@ -73,6 +73,7 @@ from fishing_vision import (
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
     REJECT_CAST_KEYWORDS,
+    detect_friend_summary_popup,
     dismiss_fishing_blocking_popup,
     ensure_fishing_rod_equipped,
     extract_catch_name,
@@ -731,6 +732,7 @@ class BazaarBridgeFishingAction(CustomAction):
         min_fish_bobber_dist = 999.0
         prev_nearest_d: float | None = None
         last_escape_check_at = bite_start
+        last_popup_check_at = bite_start
         frame = check_frame
 
         while task_time.monotonic() < bite_deadline and not runtime.stopped:
@@ -743,6 +745,18 @@ class BazaarBridgeFishingAction(CustomAction):
             if detector.detect(frame) is not None:
                 early_dialogue = True
                 break
+            if (now_b - last_popup_check_at) >= 1.2:
+                last_popup_check_at = now_b
+                if detect_friend_summary_popup(frame) is not None:
+                    cleared, after_pop = dismiss_fishing_blocking_popup(runtime, frame)
+                    if cleared:
+                        tab_return_streak = 0
+                        never_close_streak = 0
+                        swimming_away_streak = 0
+                        late_empty_streak = 0
+                        if after_pop is not None:
+                            frame = after_pop
+                        continue
             if vision.tool_tab_ready and (now_b - bite_start) >= 1.8:
                 if vision.is_tool_visible(frame):
                     tab_return_streak += 1
@@ -855,6 +869,9 @@ class BazaarBridgeFishingAction(CustomAction):
                 reel_timeout=reel_timeout,
                 allow_background=False,
                 red_line_bounds=BAZAAR_RED_LINE_ROI,
+                dismiss_blocking_popup=lambda img: bool(
+                    dismiss_fishing_blocking_popup(runtime, img)[0]
+                ),
             )
             reel_outcome = reel_result.outcome
             red_pauses = reel_result.red_events
@@ -1062,7 +1079,10 @@ class BazaarBridgeFishingAction(CustomAction):
                 runtime.press_key("skip", post_delay=0.45)
                 continue
 
-            if fishing_vision.tool_tab_ready and not fishing_vision.is_tool_visible(frame):
+            if (
+                (fishing_vision.tool_tab_ready and not fishing_vision.is_tool_visible(frame))
+                or detect_friend_summary_popup(frame) is not None
+            ):
                 cleared, _ = dismiss_fishing_blocking_popup(runtime, frame)
                 if cleared:
                     continue

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 import unittest
 
+import cv2
 import numpy as np
 
 try:
@@ -13,9 +15,14 @@ except ImportError:
 
 ensure_paths()
 from fishing_vision import (
+    BLOCKING_DISMISS_POINT,
+    FRIEND_SUMMARY_TITLE_ROI,
     _matches_blocking_overlay_texts,
+    detect_friend_summary_popup,
     dismiss_fishing_blocking_popup,
     ensure_fishing_rod_equipped,
+    make_pre_eat_ready_fn,
+    run_reel_loop,
 )
 from food_vision import (
     FOOD_SLOT_ROI,
@@ -479,6 +486,243 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
         self.assertTrue(cleared)
         self.assertEqual(latest, "hud_rod")
         self.assertEqual(rt.clicked_boxes, [cancel_box])
+
+    @staticmethod
+    def _make_friend_summary_frame(
+        width: int = 1280,
+        height: int = 720,
+        *,
+        close_xy: tuple[int, int] = (1062, 123),
+    ) -> np.ndarray:
+        frame = np.full((720, 1280, 3), (120, 85, 18), dtype=np.uint8)
+        # Dark-navy book container, left blue page, right cream card, and top-right teal ribbon.
+        frame[90:635, 180:1100] = (78, 52, 28)
+        frame[210:580, 210:455] = (153, 117, 50)
+        frame[205:595, 480:1045] = (210, 230, 232)
+        frame[538:582, 690:910] = (46, 52, 58)  # "结成挚友" button inside bottom of cream card
+        frame[68:156, 1036:1088] = (118, 112, 38)
+        cx, cy = close_xy
+        cv2.circle(frame, (cx, cy), 17, (44, 48, 48), -1)
+        cv2.line(frame, (cx - 7, cy - 7), (cx + 7, cy + 7), (225, 245, 248), 4)
+        cv2.line(frame, (cx - 7, cy + 7), (cx + 7, cy - 7), (225, 245, 248), 4)
+        if (width, height) != (1280, 720):
+            return cv2.resize(frame, (width, height), interpolation=cv2.INTER_LINEAR)
+        return frame
+
+    def test_overlay_classifier_accepts_friend_summary_and_blocks_exit(self) -> None:
+        self.assertEqual(
+            _matches_blocking_overlay_texts(["好友互动总结", "你和好友，一起难忘的互动记录"]),
+            "friend_summary",
+        )
+        # Visiting friend's player nickname containing "前往" must not prevent closing the modal.
+        self.assertEqual(
+            _matches_blocking_overlay_texts(["好友互动总结", "前往星海", "最常拜访互动，拜访了5次", "结成挚友"]),
+            "friend_summary",
+        )
+        self.assertIsNone(
+            _matches_blocking_overlay_texts(["好友互动总结", "确定退出游戏吗？"])
+        )
+
+    def test_detect_friend_summary_popup_across_16x9_16x10_hdr_and_negatives(self) -> None:
+        f720 = self._make_friend_summary_frame(1280, 720)
+        pt720 = detect_friend_summary_popup(f720)
+        self.assertIsNotNone(pt720)
+        assert pt720 is not None
+        self.assertLessEqual(abs(pt720[0] - 1062), 2)
+        self.assertLessEqual(abs(pt720[1] - 123), 2)
+
+        pt1080 = detect_friend_summary_popup(self._make_friend_summary_frame(1920, 1080))
+        self.assertIsNotNone(pt1080)
+        assert pt1080 is not None
+        self.assertLessEqual(abs(pt1080[0] - 1062), 3)
+        self.assertLessEqual(abs(pt1080[1] - 123), 3)
+
+        # Simulate native 16:10 center-anchored UI normalized to 1280x720 (vertical_scale=0.9 -> y≈147).
+        ui_h = round(720 * 0.9)
+        ui_16x10 = cv2.resize(f720, (1152, ui_h), interpolation=cv2.INTER_AREA)
+        canvas = np.full((720, 1152, 3), (95, 70, 20), dtype=np.uint8)
+        y_off = (720 - ui_h) // 2
+        canvas[y_off : y_off + ui_h, :] = ui_16x10
+        norm_16x10 = cv2.resize(canvas, (1280, 720), interpolation=cv2.INTER_LINEAR)
+        pt_16x10 = detect_friend_summary_popup(norm_16x10)
+        self.assertIsNotNone(pt_16x10)
+        assert pt_16x10 is not None
+        self.assertLessEqual(abs(pt_16x10[0] - 1062), 3)
+        self.assertLessEqual(abs(pt_16x10[1] - 147), 3)
+
+        hdr = np.clip(f720.astype(np.float32) * 1.25, 0, 255).astype(np.uint8)
+        dim = np.clip(f720.astype(np.float32) * 0.75, 0, 255).astype(np.uint8)
+        self.assertIsNotNone(detect_friend_summary_popup(hdr))
+        self.assertIsNotNone(detect_friend_summary_popup(dim))
+
+        # Negatives: left ocean + right bright sand beach, dark frame, None, tiny frame.
+        beach = np.full((720, 1280, 3), (195, 222, 234), dtype=np.uint8)
+        beach[:, :460] = (140, 95, 25)
+        self.assertIsNone(detect_friend_summary_popup(beach))
+        self.assertIsNone(detect_friend_summary_popup(np.zeros((720, 1280, 3), dtype=np.uint8)))
+        self.assertIsNone(detect_friend_summary_popup(None))
+        self.assertIsNone(detect_friend_summary_popup(np.zeros((60, 80, 3), dtype=np.uint8)))
+
+    def test_dismiss_friend_summary_clicks_close_x_and_escalates_when_stuck(self) -> None:
+        popup_frame = self._make_friend_summary_frame(1280, 720)
+        clean_frame = np.full((720, 1280, 3), (120, 85, 18), dtype=np.uint8)
+        popup_rois: list[tuple[int, int, int, int]] = []
+
+        class _VisualAwareRuntime(_FakeRuntime):
+            def ocr(self, *, roi=None, frame=None):
+                if isinstance(frame, np.ndarray) and frame is popup_frame:
+                    popup_rois.append(tuple(roi))
+                    if tuple(roi) == FRIEND_SUMMARY_TITLE_ROI:
+                        return [
+                            _FakeOCRHit("好友互动总结", box=(216, 99, 180, 34)),
+                            _FakeOCRHit("你和好友，一起难忘的互动记录", box=(218, 140, 229, 20)),
+                        ]
+                return []
+
+        rt = _VisualAwareRuntime(frames=[clean_frame], ocr_by_frame={})
+        cleared, latest = dismiss_fishing_blocking_popup(rt, popup_frame)
+        self.assertTrue(cleared)
+        self.assertIs(latest, clean_frame)
+        # Visual pre-hit checks FRIEND_SUMMARY_TITLE_ROI directly (1 OCR call on popup_frame).
+        self.assertEqual(popup_rois, [FRIEND_SUMMARY_TITLE_ROI])
+        self.assertEqual(len(rt.clicks), 1)
+        self.assertNotEqual(rt.clicks[0], BLOCKING_DISMISS_POINT)
+        self.assertLessEqual(abs(rt.clicks[0][0] - 1062), 2)
+        self.assertLessEqual(abs(rt.clicks[0][1] - 123), 2)
+
+        # Escalation when modal stays open across retries: normal click -> Alt+click -> Esc.
+        actions: list[tuple] = []
+        seq = ["friend_popup", "friend_popup", "hud_rod"]
+
+        class _EscalatingRuntime:
+            stopped = False
+            capture_vertical_scale = 0.9
+
+            def capture(self):
+                return seq.pop(0) if seq else "hud_rod"
+
+            def ocr(self, *, roi=None, frame=None):
+                del roi
+                if frame == "friend_popup":
+                    return [_FakeOCRHit("好友互动总结", box=(216, 125, 180, 30))]
+                return []
+
+            def click(self, x: int, y: int, *, post_delay: float = 0.0, hold_alt: bool = False) -> bool:
+                del post_delay
+                actions.append(("click", x, y, hold_alt))
+                return True
+
+            def click_box(self, box, *, post_delay: float = 0.0) -> bool:
+                del post_delay
+                actions.append(("click_box", tuple(box)))
+                return True
+
+            def press_key(self, vk: int, *, post_delay: float = 0.0) -> bool:
+                del post_delay
+                actions.append(("key", vk))
+                return True
+
+            def log(self, text: str, *, detail: bool = False) -> None:
+                del text, detail
+
+        rt_esc = _EscalatingRuntime()
+        cleared_esc, latest_esc = dismiss_fishing_blocking_popup(rt_esc, "friend_popup", max_steps=4)
+        self.assertTrue(cleared_esc)
+        self.assertEqual(latest_esc, "hud_rod")
+        # Under 16:10 fallback (vertical_scale=0.9), close Y scales from 123 -> 147.
+        self.assertEqual(
+            actions,
+            [
+                ("click", 1062, 147, False),
+                ("click", 1062, 147, True),
+                ("key", VK_ESCAPE),
+            ],
+        )
+
+    def test_pre_eat_ready_and_reel_loop_recover_from_friend_summary_popup(self) -> None:
+        popup_frame = self._make_friend_summary_frame(1280, 720)
+        clean_frame = np.full((720, 1280, 3), (120, 85, 18), dtype=np.uint8)
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=True,
+            is_tool_visible=lambda _f: True,
+            is_fishing_rod_equipped=lambda _f: True,
+            is_fishing_rod_active=lambda _f: False,
+            detect_red_line=lambda *_a, **_kw: None,
+        )
+        ready_fn = make_pre_eat_ready_fn(vision)
+        self.assertIsNotNone(ready_fn)
+        assert ready_fn is not None
+        self.assertTrue(ready_fn(clean_frame))
+        self.assertFalse(ready_fn(popup_frame))
+
+        # Mid-reel friend summary popup: run_reel_loop releases LMB, invokes dismiss callback, and finishes catch.
+        clock = [0.0]
+        state = {"popup_open": True, "dismiss_calls": 0}
+        held_history: list[bool] = []
+
+        class _ReelAdapter:
+            def __init__(self):
+                self.buttons: set[int] = set()
+                self.controller = None
+
+            def window_alive(self) -> bool:
+                return True
+
+            def foreground(self) -> bool:
+                return True
+
+            def capturable(self) -> bool:
+                return True
+
+            def mouse_down(self, btn: int) -> bool:
+                self.buttons.add(btn)
+                held_history.append(True)
+                return True
+
+            def release_mouse(self, btn: int) -> bool:
+                self.buttons.discard(btn)
+                held_history.append(False)
+                return True
+
+        reel_vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=False,
+            is_tool_visible=lambda f: f is clean_frame and not state["popup_open"] and clock[0] >= 1.8,
+            detect_red_line=lambda *_a, **_kw: None,
+        )
+
+        def _cap():
+            return popup_frame if (clock[0] >= 1.2 and state["popup_open"]) else clean_frame
+
+        def _sleep(dt: float):
+            clock[0] += max(0.05, float(dt))
+            return True
+
+        def _dismiss(img) -> bool:
+            self.assertIs(img, popup_frame)
+            # LMB must already be released before clicking the popup close button.
+            self.assertNotIn(0, adapter.buttons)
+            state["dismiss_calls"] += 1
+            state["popup_open"] = False
+            return True
+
+        adapter = _ReelAdapter()
+        res = run_reel_loop(
+            adapter,
+            reel_vision,
+            capture_frame=_cap,
+            sleep_fn=_sleep,
+            is_stopped=lambda: False,
+            now_fn=lambda: clock[0],
+            reel_timeout=6.0,
+            allow_background=False,
+            hdr_guard=False,
+            dismiss_blocking_popup=_dismiss,
+        )
+        self.assertEqual(state["dismiss_calls"], 1)
+        self.assertEqual(res.outcome, "caught")
+        self.assertNotIn(0, adapter.buttons)
 
 
 if __name__ == "__main__":

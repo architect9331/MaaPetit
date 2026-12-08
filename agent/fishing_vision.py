@@ -42,11 +42,16 @@ BLOCKING_OVERLAY_TITLE_KEYWORDS = (
     "恭喜获得",
 )
 BLOCKING_OVERLAY_FORBID_KEYWORDS = ("购买", "续费", "充值", "前往", "退出游戏", "确定退出")
+BLOCKING_EXIT_FORBID_KEYWORDS = ("退出游戏", "确定退出")
+FRIEND_SUMMARY_KEYWORDS = ("好友互动总结", "难忘的互动记录", "更多卫星待解锁")
 
 CENTER_TOAST_ROI = (260, 110, 760, 250)
 BLOCKING_PROMPT_ROI = (360, 620, 560, 95)
-BLOCKING_MODAL_ROI = (280, 140, 720, 420)
+BLOCKING_MODAL_ROI = (200, 90, 800, 470)
 BLOCKING_DISMISS_POINT = (640, 675)
+FRIEND_SUMMARY_TITLE_ROI = (190, 80, 450, 155)
+FRIEND_SUMMARY_CLOSE_ROI = (1024, 78, 72, 130)
+FRIEND_SUMMARY_CLOSE_POINT = (1062, 123)
 # Left-side item gain toast (1280x720 verified on real catch recordings):
 # Circular fish icon sits at x=22..62, y=390..432; bold white fish name starts at x≈69, y≈400.
 CATCH_TOAST_ROI = (64, 386, 236, 52)
@@ -1322,7 +1327,10 @@ def make_pre_eat_ready_fn(
                     return False
         if check_map and is_map_overlay_frame(frame):
             return False
-        if check_call_popup and detect_incoming_call_popup(frame) is not None:
+        if check_call_popup and (
+            detect_incoming_call_popup(frame) is not None
+            or detect_friend_summary_popup(frame) is not None
+        ):
             return False
         if has_dialogue and detect_dialogue(frame) is not None:
             return False
@@ -1487,6 +1495,7 @@ def run_reel_loop(
     hdr_guard: bool | None = None,
     heartbeat_hold_s: float = HDR_HEARTBEAT_HOLD_S,
     heartbeat_release_s: float = HDR_HEARTBEAT_RELEASE_S,
+    dismiss_blocking_popup=None,
 ) -> ReelResult:
     """Shared reeling state machine for all fishing modes and resident assist.
 
@@ -1537,6 +1546,7 @@ def run_reel_loop(
     red_clear_streak = 0
     red_events = 0
     last_red_seen_at = -1e9
+    last_popup_check_at = -1e9
     used_background = False
     hold_started_at: float | None = None
     outcome = "timeout"
@@ -1683,6 +1693,22 @@ def run_reel_loop(
                         break
                 else:
                     tab_visible_streak = 0
+
+            # Priority 2.5: Blocking friend-visit summary modal occluding the water & bottom-right HUD.
+            if (
+                dismiss_blocking_popup is not None
+                and elapsed >= 0.60
+                and (now - last_popup_check_at) >= 1.0
+            ):
+                last_popup_check_at = now
+                if detect_friend_summary_popup(frame) is not None:
+                    _hold(False)
+                    if dismiss_blocking_popup(frame):
+                        tab_visible_streak = 0
+                        red_active = False
+                        red_clear_streak = 0
+                        line_lock.reset()
+                        continue
 
             # Priority 3: Initial hookset lift protection (unconditional hold, ignore early splash).
             # Across all 23 fish configs, minimum time to first danger state is 1.30s; any red-line
@@ -1876,6 +1902,120 @@ def detect_incoming_call_popup(bgr: np.ndarray | None) -> tuple[int, int] | None
     return (int(round(rcx)), int(round(rcy)))
 
 
+def locate_friend_summary_close_button(bgr: np.ndarray | None) -> tuple[int, int] | None:
+    """Locate the top-right dark-disc white `X` close button of the friend summary modal in 1280x720."""
+    if bgr is None or getattr(bgr, "ndim", 0) != 3 or bgr.size == 0 or bgr.shape[2] < 3:
+        return None
+    fh, fw = bgr.shape[:2]
+    if fh < 120 or fw < 160:
+        return None
+    rx, ry, rw, rh = FRIEND_SUMMARY_CLOSE_ROI
+    if fh == 720 and fw == 1280:
+        sub = bgr[ry : ry + rh, rx : rx + rw]
+    else:
+        sx = fw / 1280.0
+        sy = fh / 720.0
+        x0 = max(0, min(fw - 1, int(round(rx * sx))))
+        y0 = max(0, min(fh - 1, int(round(ry * sy))))
+        x1 = max(x0 + 1, min(fw, int(round((rx + rw) * sx))))
+        y1 = max(y0 + 1, min(fh, int(round((ry + rh) * sy))))
+        interp = cv2.INTER_AREA if (x1 - x0 >= rw and y1 - y0 >= rh) else cv2.INTER_LINEAR
+        sub = cv2.resize(bgr[y0:y1, x0:x1], (rw, rh), interpolation=interp)
+
+    hsv = cv2.cvtColor(sub, cv2.COLOR_BGR2HSV)
+    white_mask = ((hsv[:, :, 1] <= 85) & (hsv[:, :, 2] >= 155)).astype(np.uint8)
+    num_lbl, labels, stats, centroids = cv2.connectedComponentsWithStats(white_mask)
+    if num_lbl <= 1:
+        return None
+    gy, gx = np.indices((rh, rw))
+    best: tuple[float, int, int] | None = None
+    for idx in range(1, num_lbl):
+        _, _, w, h, area = (int(v) for v in stats[idx])
+        if not (10 <= w <= 38 and 10 <= h <= 38 and 60 <= area <= 850):
+            continue
+        aspect = w / float(max(1, h))
+        if not (0.58 <= aspect <= 1.72):
+            continue
+        cx, cy = float(centroids[idx][0]), float(centroids[idx][1])
+        span = max(w, h)
+        r_in = max(7.5, span * 0.52)
+        r_out = max(r_in + 3.5, span * 0.78)
+        if cx - r_out < -2 or cx + r_out > rw + 2 or cy - r_out < -2 or cy + r_out > rh + 2:
+            continue
+        dist = np.hypot(gx - cx, gy - cy)
+        ring = (dist >= r_in) & (dist <= r_out)
+        if int(np.count_nonzero(ring)) < 40:
+            continue
+        ring_v = hsv[:, :, 2][ring]
+        ring_med = float(np.median(ring_v))
+        ring_p75 = float(np.percentile(ring_v, 75))
+        glyph_med = float(np.median(hsv[:, :, 2][labels == idx]))
+        if ring_med > 120.0 or ring_p75 > 138.0 or (glyph_med - ring_med) < 75.0:
+            continue
+        score = glyph_med - ring_med
+        if best is None or score > best[0]:
+            best = (score, int(round(rx + cx)), int(round(ry + cy)))
+    return (best[1], best[2]) if best is not None else None
+
+
+def detect_friend_summary_popup(bgr: np.ndarray | None) -> tuple[int, int] | None:
+    """Fast (<0.15ms, zero-OCR) visual detector for the 「好友互动总结」 modal; returns 1280x720 close-button XY."""
+    if bgr is None or getattr(bgr, "ndim", 0) != 3 or bgr.size == 0 or bgr.shape[2] < 3:
+        return None
+    fh, fw = bgr.shape[:2]
+    if fh < 120 or fw < 160:
+        return None
+
+    def _crop_norm(rx: int, ry: int, rw: int, rh: int, *, step: int = 4) -> np.ndarray:
+        if fh == 720 and fw == 1280:
+            return bgr[ry : ry + rh : step, rx : rx + rw : step]
+        sx = fw / 1280.0
+        sy = fh / 720.0
+        x0 = max(0, min(fw - 1, int(round(rx * sx))))
+        y0 = max(0, min(fh - 1, int(round(ry * sy))))
+        x1 = max(x0 + 1, min(fw, int(round((rx + rw) * sx))))
+        y1 = max(y0 + 1, min(fh, int(round((ry + rh) * sy))))
+        st_x = max(1, int(round(step * sx)))
+        st_y = max(1, int(round(step * sy)))
+        return bgr[y0:y1:st_y, x0:x1:st_x]
+
+    # 1. Right warm-cream summary card interior (safe across 16:9 and 16:10 vertical scaling).
+    card = _crop_norm(500, 245, 515, 250, step=4)
+    if card.size == 0:
+        return None
+    card_hsv = cv2.cvtColor(card, cv2.COLOR_BGR2HSV)
+    if float(np.mean((card_hsv[:, :, 1] <= 75) & (card_hsv[:, :, 2] >= 150))) < 0.62:
+        return None
+
+    # 2. Dark navy-blue book header band above the cream card.
+    hdr = _crop_norm(460, 125, 490, 65, step=3)
+    if hdr.size == 0:
+        return None
+    hb = hdr[:, :, 0].astype(np.int16)
+    hr = hdr[:, :, 2].astype(np.int16)
+    hdr_hsv = cv2.cvtColor(hdr, cv2.COLOR_BGR2HSV)
+    navy_hdr = (
+        (hb - hr >= 12)
+        & (hdr_hsv[:, :, 1] >= 60)
+        & (hdr_hsv[:, :, 2] >= 20)
+        & (hdr_hsv[:, :, 2] <= 170)
+    )
+    if float(np.mean(navy_hdr)) < 0.55:
+        return None
+
+    # 3. Right dark navy-blue book border bounding the cream card (rejects open right-side beach sand).
+    rb = _crop_norm(1056, 245, 38, 250, step=3)
+    if rb.size == 0:
+        return None
+    rbb = rb[:, :, 0].astype(np.int16)
+    rbr = rb[:, :, 2].astype(np.int16)
+    rb_v = np.maximum(np.maximum(rb[:, :, 0], rb[:, :, 1]), rb[:, :, 2])
+    if float(np.mean((rbb - rbr >= 10) & (rb_v >= 18) & (rb_v <= 190))) < 0.55:
+        return None
+
+    return locate_friend_summary_close_button(bgr)
+
+
 def is_map_overlay_frame(bgr: np.ndarray) -> bool:
     """Detect whether `bgr` is the full-screen `M` world map overlay via its dark grey bottom bar."""
     if bgr is None or getattr(bgr, "ndim", 0) != 3 or bgr.size == 0:
@@ -1928,11 +2068,15 @@ def _is_map_blocking(runtime, frame) -> bool:
 
 
 def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
-    """Return overlay kind ('monthly_card' | 'reward_overlay') if OCR matches a safe AFK blocking popup."""
+    """Return overlay kind ('monthly_card' | 'reward_overlay' | 'friend_summary') if OCR matches a safe AFK blocking popup."""
     lines = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
     if not lines:
         return None
     joined = "".join(lines)
+    if any(bad in joined for bad in BLOCKING_EXIT_FORBID_KEYWORDS):
+        return None
+    if any(kw in joined for kw in FRIEND_SUMMARY_KEYWORDS):
+        return "friend_summary"
     if any(bad in joined for bad in BLOCKING_OVERLAY_FORBID_KEYWORDS):
         return None
     if any(kw in joined for kw in ("种星月卡每日福利", "种星月卡", "点击任意处领取奖励", "点击任意位置领取奖励", "点击任意处领取", "点击屏幕领取")):
@@ -1944,44 +2088,90 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
     return None
 
 
+def _default_friend_summary_close_xy(runtime) -> tuple[int, int]:
+    """Compute fallback 1280x720 close-button coordinates scaled for 16:9 / 16:10 viewports."""
+    raw_scale = getattr(runtime, "capture_vertical_scale", 1.0)
+    scale = float(raw_scale) if isinstance(raw_scale, (int, float)) and raw_scale > 0 else 1.0
+    v = max(0.5, min(1.5, scale))
+    cx, cy = FRIEND_SUMMARY_CLOSE_POINT
+    return (cx, int(round(360 + (cy - 360) * v)))
+
+
 def dismiss_fishing_blocking_popup(
     runtime,
     frame: np.ndarray | None = None,
     *,
     max_steps: int = 4,
 ) -> tuple[bool, np.ndarray | None]:
-    """Safely claim/dismiss daily-reset monthly card, item-reward, or overeat confirm popups.
+    """Safely claim/dismiss daily-reset monthly card, item-reward, friend-summary, or overeat popups.
 
-    Intended to be called only when the normal fishing HUD is missing/blocked (e.g. startup
-    or unexpected HUD/pose loss during 06:00 server reset), so normal gameplay incurs 0 OCR cost.
+    Intended to be called only when the normal fishing HUD is missing/blocked or when a fast visual
+    popup detector triggers, so normal gameplay incurs 0 OCR cost.
     """
-    from food_vision import dismiss_overeat_confirm
+    from food_vision import VK_ESCAPE, dismiss_overeat_confirm
 
     curr = runtime.capture() if frame is None else frame
     if curr is None:
         return (False, curr)
 
     dismissed_any = False
+    friend_summary_attempts = 0
     for _ in range(max(1, int(max_steps))):
         if getattr(runtime, "stopped", False) or curr is None:
             break
         if _is_map_blocking(runtime, curr):
             runtime.log("检测到当前处于 M 大地图界面，跳过弹窗点击避免误点地图。", detail=True)
             break
-        if dismiss_overeat_confirm(runtime, curr):
-            dismissed_any = True
-            curr = runtime.capture()
-            continue
 
-        prompt_hits = runtime.ocr(roi=BLOCKING_PROMPT_ROI, frame=curr)
-        prompt_texts = [getattr(h, "text", "") for h in prompt_hits]
-        kind = _matches_blocking_overlay_texts(prompt_texts)
+        visual_close_xy = detect_friend_summary_popup(curr) if isinstance(curr, np.ndarray) else None
+        kind: str | None = None
+        if visual_close_xy is not None:
+            title_hits = runtime.ocr(roi=FRIEND_SUMMARY_TITLE_ROI, frame=curr)
+            title_texts = [getattr(h, "text", "") for h in title_hits]
+            kind = _matches_blocking_overlay_texts(title_texts)
         if kind is None:
-            modal_hits = runtime.ocr(roi=BLOCKING_MODAL_ROI, frame=curr)
-            modal_texts = [getattr(h, "text", "") for h in modal_hits]
-            kind = _matches_blocking_overlay_texts((*prompt_texts, *modal_texts))
+            if dismiss_overeat_confirm(runtime, curr):
+                dismissed_any = True
+                curr = runtime.capture()
+                continue
+            prompt_hits = runtime.ocr(roi=BLOCKING_PROMPT_ROI, frame=curr)
+            prompt_texts = [getattr(h, "text", "") for h in prompt_hits]
+            kind = _matches_blocking_overlay_texts(prompt_texts)
+            if kind is None:
+                modal_hits = runtime.ocr(roi=BLOCKING_MODAL_ROI, frame=curr)
+                modal_texts = [getattr(h, "text", "") for h in modal_hits]
+                kind = _matches_blocking_overlay_texts((*prompt_texts, *modal_texts))
         if kind is None:
             break
+
+        if kind == "friend_summary":
+            close_xy = visual_close_xy
+            if close_xy is None and isinstance(curr, np.ndarray):
+                close_xy = locate_friend_summary_close_button(curr)
+            if close_xy is None:
+                close_xy = _default_friend_summary_close_xy(runtime)
+            if friend_summary_attempts == 0:
+                runtime.click(close_xy[0], close_xy[1], post_delay=0.55)
+            elif friend_summary_attempts == 1:
+                try:
+                    runtime.click(close_xy[0], close_xy[1], post_delay=0.55, hold_alt=True)
+                except TypeError:
+                    press_fn = getattr(runtime, "press_key", None)
+                    if callable(press_fn):
+                        press_fn(VK_ESCAPE, post_delay=0.55)
+                    else:
+                        runtime.click(close_xy[0], close_xy[1], post_delay=0.55)
+            else:
+                press_fn = getattr(runtime, "press_key", None)
+                if callable(press_fn):
+                    press_fn(VK_ESCAPE, post_delay=0.55)
+                else:
+                    runtime.click(close_xy[0], close_xy[1], post_delay=0.55)
+            friend_summary_attempts += 1
+            dismissed_any = True
+            runtime.log("检测到「好友互动总结」弹窗遮挡画面，已自动关闭并继续挂机。")
+            curr = runtime.capture()
+            continue
 
         runtime.click(*BLOCKING_DISMISS_POINT, post_delay=0.75)
         dismissed_any = True
