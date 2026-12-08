@@ -1738,6 +1738,7 @@ export default {
     },
     task: {
       selectHint: '选择左侧任务以查看或调整参数',
+      noOptions: '该任务无需额外配置参数',
       logsDrawer: '运行日志',
       expandLogs: '展开日志',
       collapseLogs: '收起日志',

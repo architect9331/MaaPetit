@@ -1750,6 +1750,7 @@ export default {
     },
     task: {
       selectHint: '左のタスクを選択して設定を確認・編集',
+      noOptions: 'このタスクには設定可能な項目がありません',
       logsDrawer: '実行ログ',
       expandLogs: 'ログを展開',
       collapseLogs: 'ログを折りたたむ',

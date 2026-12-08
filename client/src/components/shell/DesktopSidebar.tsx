@@ -358,6 +358,8 @@ export function DesktopSidebar() {
       reorderInstances,
       requestCloseTabs,
       showMenuAt,
+      isNarrowRail,
+      setSidebarExpandedOverlay,
     ],
   );
 
@@ -523,6 +525,17 @@ export function DesktopSidebar() {
             const isClosing = closingTabIds.includes(instance.id);
             const isEditing = editingId === instance.id && !isCollapsedRail;
 
+            const selectInstance = () => {
+              if (!isClosing) {
+                const alreadyActive =
+                  instance.id === activeInstanceId && currentPage === 'main';
+                setActiveInstance(instance.id);
+                if (!alreadyActive) {
+                  navigate('main');
+                }
+              }
+            };
+
             return (
               <div
                 key={instance.id}
@@ -531,16 +544,7 @@ export function DesktopSidebar() {
                   else itemRefs.current.delete(instance.id);
                 }}
                 onMouseDown={(e) => handleMouseDown(e, index)}
-                onClick={() => {
-                  if (!isClosing) {
-                    const alreadyActive =
-                      instance.id === activeInstanceId && currentPage === 'main';
-                    setActiveInstance(instance.id);
-                    if (!alreadyActive) {
-                      navigate('main');
-                    }
-                  }
-                }}
+                onClick={selectInstance}
                 onDoubleClick={(e) => {
                   if (isCollapsedRail) return;
                   e.stopPropagation();
@@ -567,12 +571,21 @@ export function DesktopSidebar() {
                 )}
               >
                 {isCollapsedRail ? (
-                  <span className="relative inline-flex items-center justify-center w-6 h-6 rounded-md text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      selectInstance();
+                    }}
+                    aria-label={instance.name}
+                    aria-current={isActive ? 'page' : undefined}
+                    className="relative inline-flex items-center justify-center w-full h-full rounded-[8px] text-xs font-semibold focus-visible:outline-2 focus-visible:outline-accent"
+                  >
                     {instance.name.slice(0, 1)}
                     {instance.isRunning && (
-                      <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-accent task-running-indicator" />
+                      <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-accent task-running-indicator" />
                     )}
-                  </span>
+                  </button>
                 ) : isEditing ? (
                   <div
                     className="flex-1 flex items-center gap-1 min-w-0"
@@ -623,15 +636,25 @@ export function DesktopSidebar() {
                         <GripVertical className="w-3 h-3" />
                       </span>
                     )}
-                    {instance.isRunning && (
-                      <span className="w-2 h-2 rounded-full bg-accent task-running-indicator shrink-0" />
-                    )}
-                    <span className="flex-1 min-w-0 truncate text-[14px]">{instance.name}</span>
-                    {instance.isRunning && (
-                      <span className="text-xs font-medium text-accent shrink-0 group-hover:hidden">
-                        {t('redesign.nav.running')}
-                      </span>
-                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectInstance();
+                      }}
+                      aria-current={isActive ? 'page' : undefined}
+                      className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left rounded-[6px] focus-visible:outline-2 focus-visible:outline-accent"
+                    >
+                      {instance.isRunning && (
+                        <span className="w-2 h-2 rounded-full bg-accent task-running-indicator shrink-0" />
+                      )}
+                      <span className="flex-1 min-w-0 truncate text-[14px]">{instance.name}</span>
+                      {instance.isRunning && (
+                        <span className="text-xs font-medium text-accent shrink-0 group-hover:hidden">
+                          {t('redesign.nav.running')}
+                        </span>
+                      )}
+                    </button>
                     {!isClosing && instances.length > 1 && (
                       <button
                         type="button"

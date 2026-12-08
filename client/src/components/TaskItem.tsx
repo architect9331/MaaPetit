@@ -1502,7 +1502,7 @@ export function TaskDetailPanel({
             </div>
           ) : (
             !hasDescription && (
-              <p className="text-sm text-text-muted">{t('redesign.task.selectHint')}</p>
+              <p className="text-sm text-text-muted">{t('redesign.task.noOptions')}</p>
             )
           )}
         </div>

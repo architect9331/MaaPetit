@@ -114,7 +114,7 @@ const registeredCustomAccentNames = new Set<AccentColor>();
  */
 const semanticColors = {
   light: {
-    success: '#059669',
+    success: '#047857',
     warning: '#d97706',
     error: '#dc2626',
     dangerCta: '#dc2626',

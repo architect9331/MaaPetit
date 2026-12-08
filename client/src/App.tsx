@@ -93,7 +93,6 @@ import {
   getWindowPosition,
   focusWindow,
   showWindow,
-  MIN_LEFT_PANEL_WIDTH,
 } from '@/utils/windowUtils';
 import { LoadingScreen } from './components/app';
 import { ConnectionLostOverlay } from './components/app/ConnectionLostOverlay';
@@ -375,66 +374,6 @@ function App() {
       setIsSettingsExiting(false);
     }, PAGE_TRANSITION_DURATION);
   }, [setCurrentPage]);
-
-  const isResizingRef = useRef(false);
-
-  // 调整右侧面板宽度
-  useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!isResizingRef.current) return;
-
-      const newWidth = document.body.clientWidth - e.clientX;
-      const store = useAppStore.getState();
-
-      if (newWidth < 160) {
-        // 如果宽度小于最小宽度的一半 (160px)，折叠
-        store.setRightPanelCollapsed(true);
-      } else {
-        // 否则展开，并更新宽度（限制在 320-最大可用宽度 之间）
-        // 最大宽度 = 窗口宽度 - 左侧最小宽度 - 分隔条宽度(约4px)
-        const maxWidth = Math.min(800, document.body.clientWidth - MIN_LEFT_PANEL_WIDTH - 4);
-        store.setRightPanelCollapsed(false);
-        const clampedWidth = Math.max(320, Math.min(maxWidth, newWidth));
-        store.setRightPanelWidth(clampedWidth);
-      }
-    };
-
-    const handleMouseUp = () => {
-      if (isResizingRef.current) {
-        isResizingRef.current = false;
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-      }
-    };
-
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
-
-    return () => {
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
-    };
-  }, []);
-
-  const _handleResizeStart = useCallback((e: React.MouseEvent) => {
-    e.preventDefault(); // 防止选中文本
-    isResizingRef.current = true;
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-  }, []);
-  void _handleResizeStart;
-
-  // 允许其他组件触发同一套分隔条拖拽逻辑（例如 AddTaskPanel 顶部也可拖拽）
-  useEffect(() => {
-    const onExternalResizeStart = () => {
-      isResizingRef.current = true;
-      document.body.style.cursor = 'col-resize';
-      document.body.style.userSelect = 'none';
-    };
-    document.addEventListener('mxu-resize-start', onExternalResizeStart as EventListener);
-    return () =>
-      document.removeEventListener('mxu-resize-start', onExternalResizeStart as EventListener);
-  }, []);
 
   const initialized = useRef(false);
   const downloadStartedRef = useRef(false);

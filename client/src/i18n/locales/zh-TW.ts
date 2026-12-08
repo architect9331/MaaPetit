@@ -1713,6 +1713,7 @@ export default {
     },
     task: {
       selectHint: '選擇左側任務以檢視或調整參數',
+      noOptions: '此任務無需額外設定參數',
       logsDrawer: '執行日誌',
       expandLogs: '展開日誌',
       collapseLogs: '收起日誌',

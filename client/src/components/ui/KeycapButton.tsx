@@ -51,6 +51,7 @@ export function KeycapButton({
         type="button"
         data-keycap-record-id={recordId}
         onClick={onStartRecord}
+        onAuxClick={(event) => event.preventDefault()}
         disabled={disabled}
         aria-label={ariaLabel}
         aria-pressed={recording}

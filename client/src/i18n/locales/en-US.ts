@@ -1796,6 +1796,7 @@ export default {
     },
     task: {
       selectHint: 'Select a task on the left to inspect or edit options',
+      noOptions: 'This task has no configurable options',
       logsDrawer: 'Execution Logs',
       expandLogs: 'Expand logs',
       collapseLogs: 'Collapse logs',

@@ -36,19 +36,19 @@ export function ConfirmDialog({
   const panelRef = useRef<HTMLDivElement>(null);
   const cancelBtnRef = useRef<HTMLButtonElement>(null);
 
-  useModalFocusTrap({
+  const isTopModal = useModalFocusTrap({
     active: open,
     containerRef: panelRef,
     initialFocusRef: cancelBtnRef,
     onEscape: onCancel,
   });
 
-  // ConfirmDialog 特有的 Enter 快捷确认；Escape 和 Tab 循环由通用模态 hook 处理。
+  // ConfirmDialog 特有的 Enter 快捷确认；Escape 和 Tab 循环由通用模态 hook 处理（仅栈顶响应）。
   useEffect(() => {
     if (!open) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Enter') return;
+      if (e.key !== 'Enter' || !isTopModal()) return;
 
       const active = document.activeElement as HTMLElement | null;
       const tag = active?.tagName;
@@ -70,6 +70,7 @@ export function ConfirmDialog({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [
     open,
+    isTopModal,
     onConfirm,
     confirmDisabled,
     secondaryConfirmText,
@@ -83,7 +84,7 @@ export function ConfirmDialog({
     <ModalPortal>
       <div
         data-mp-blocking-modal="true"
-        className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        className="fixed inset-0 z-[155] flex items-center justify-center p-4"
         style={{ backgroundColor: 'var(--color-backdrop, rgba(15, 23, 42, 0.36))' }}
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) onCancel();

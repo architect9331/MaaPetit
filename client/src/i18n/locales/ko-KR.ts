@@ -1736,6 +1736,7 @@ export default {
     },
     task: {
       selectHint: '왼쪽 작업을 선택해 옵션을 확인하거나 수정하세요',
+      noOptions: '이 작업에는 추가 설정 옵션이 없습니다',
       logsDrawer: '실행 로그',
       expandLogs: '로그 펼치기',
       collapseLogs: '로그 접기',

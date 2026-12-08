@@ -416,14 +416,16 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             {totalCatches > 0 && (() => {
               const goldCnt = Math.min(totalCatches, raritySummary.goldCount);
               const purpleCnt = Math.min(Math.max(0, totalCatches - goldCnt), raritySummary.purpleCount);
-              const remainder = Math.max(0, totalCatches - goldCnt - purpleCnt);
-              const unidentifiedCnt = Math.min(remainder, totals?.total_unidentified_catches ?? 0);
-              const normalCnt = Math.max(0, remainder - unidentifiedCnt);
+              const namedNormalCnt = allSpeciesRows.reduce(
+                (sum, row) => sum + (row.rarity === 'normal' ? row.count : 0),
+                0,
+              );
+              const normalCnt = Math.min(Math.max(0, totalCatches - goldCnt - purpleCnt), namedNormalCnt);
+              const unknownQualityCnt = Math.max(0, totalCatches - goldCnt - purpleCnt - normalCnt);
               const normalPct = Math.round((normalCnt / totalCatches) * 1000) / 10;
-              const unidentifiedPct = Math.round((unidentifiedCnt / totalCatches) * 1000) / 10;
+              const unknownPct = Math.round((unknownQualityCnt / totalCatches) * 1000) / 10;
               const purplePct = Math.round((purpleCnt / totalCatches) * 1000) / 10;
               const goldPct = Math.round((goldCnt / totalCatches) * 1000) / 10;
-              const hasUnnamedGap = namedTotal < totalCatches && unidentifiedCnt === 0;
               return (
                 <div className="rounded-xl border border-border bg-bg-secondary p-4 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -440,10 +442,10 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                         style={{ width: `${normalPct}%` }}
                       />
                     )}
-                    {unidentifiedPct > 0 && (
+                    {unknownPct > 0 && (
                       <span
                         className="block h-full bg-border-strong"
-                        style={{ width: `${unidentifiedPct}%` }}
+                        style={{ width: `${unknownPct}%` }}
                       />
                     )}
                     {purplePct > 0 && (
@@ -462,12 +464,12 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs tabular-nums text-text-secondary">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="h-2 w-2 rounded-full bg-text-muted/45" />
-                      {hasUnnamedGap ? '普通 / 品质未识别' : '普通'} {normalCnt.toLocaleString('zh-CN')} ({normalPct}%)
+                      普通 {normalCnt.toLocaleString('zh-CN')} ({normalPct}%)
                     </span>
-                    {unidentifiedCnt > 0 && (
+                    {unknownQualityCnt > 0 && (
                       <span className="inline-flex items-center gap-1.5">
                         <span className="h-2 w-2 rounded-full bg-border-strong" />
-                        未识别 {unidentifiedCnt.toLocaleString('zh-CN')} ({unidentifiedPct}%)
+                        品质未识别 {unknownQualityCnt.toLocaleString('zh-CN')} ({unknownPct}%)
                       </span>
                     )}
                     <span className="inline-flex items-center gap-1.5">

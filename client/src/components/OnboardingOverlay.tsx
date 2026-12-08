@@ -154,6 +154,15 @@ export function OnboardingOverlay() {
 
     try {
       const createDriver = await loadDriverFactory();
+      // 异步加载完成后复核用户仍停留在主页且未出现新模态框
+      if (
+        useAppStore.getState().currentPage !== 'main' ||
+        useAppStore.getState().onboardingCompleted ||
+        hasActiveModal()
+      ) {
+        startedRef.current = false;
+        return;
+      }
       const driverInstance = createDriver({
         steps,
         animate: true,
@@ -200,8 +209,12 @@ export function OnboardingOverlay() {
   useEffect(() => {
     if (onboardingCompleted || startedRef.current || currentPage !== 'main') return;
 
+    let cancelled = false;
+    let postModalDelay: ReturnType<typeof setTimeout> | null = null;
+
     // 先等一个初始延迟，让界面和可能的模态弹窗都渲染完成
     const initialDelay = setTimeout(() => {
+      if (cancelled) return;
       // 如果此时没有模态弹窗，直接启动
       if (!hasActiveModal()) {
         void startTour();
@@ -210,21 +223,29 @@ export function OnboardingOverlay() {
 
       // 否则轮询等待模态弹窗关闭
       pollTimerRef.current = setInterval(() => {
+        if (cancelled) return;
         if (!hasActiveModal()) {
           if (pollTimerRef.current) {
             clearInterval(pollTimerRef.current);
             pollTimerRef.current = null;
           }
           // 模态弹窗关闭后再延迟一小段时间，让退出动画完成
-          setTimeout(() => {
-            void startTour();
+          postModalDelay = setTimeout(() => {
+            if (!cancelled && useAppStore.getState().currentPage === 'main') {
+              void startTour();
+            }
           }, 300);
         }
       }, 200);
     }, 600);
 
     return () => {
+      cancelled = true;
       clearTimeout(initialDelay);
+      if (postModalDelay) {
+        clearTimeout(postModalDelay);
+        postModalDelay = null;
+      }
       if (pollTimerRef.current) {
         clearInterval(pollTimerRef.current);
         pollTimerRef.current = null;

@@ -1595,6 +1595,13 @@ export function ConnectionPanel({
     );
   };
 
+  useEffect(() => {
+    if (headless && !portalTarget) {
+      setShowDeviceDropdown(false);
+      setShowResourceDropdown(false);
+    }
+  }, [headless, portalTarget]);
+
   if (!projectInterface || controllers.length === 0) {
     return null;
   }
@@ -1841,7 +1848,7 @@ export function ConnectionPanel({
                       <div
                         ref={deviceMenuRef}
                         data-connection-dropdown="true"
-                        className="mxu-overlay-surface fixed z-[160] bg-bg-elevated border border-border-strong rounded-lg shadow-[var(--mp-shadow-popover)] max-h-48 overflow-y-auto"
+                        className="mxu-overlay-surface fixed z-[145] bg-bg-elevated border border-border-strong rounded-lg shadow-[var(--mp-shadow-popover)] max-h-48 overflow-y-auto"
                         style={
                           window.innerHeight - deviceDropdownPos.top < 140
                             ? {
@@ -2018,7 +2025,7 @@ export function ConnectionPanel({
                   <div
                     ref={resourceMenuRef}
                     data-connection-dropdown="true"
-                    className="mxu-overlay-surface fixed z-[160] bg-bg-elevated border border-border-strong rounded-lg shadow-[var(--mp-shadow-popover)] max-h-48 overflow-y-auto"
+                    className="mxu-overlay-surface fixed z-[145] bg-bg-elevated border border-border-strong rounded-lg shadow-[var(--mp-shadow-popover)] max-h-48 overflow-y-auto"
                     style={{
                       bottom: window.innerHeight - resourceDropdownPos.top + 4,
                       left: resourceDropdownPos.left,

@@ -362,7 +362,7 @@ export function ResidentAssistModal({
                 <button
                   type="button"
                   onClick={handleResetDefaults}
-                  className="mp-btn-sm inline-flex items-center gap-1.5"
+                  className="mp-btn mp-btn-sm"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   {t('residentAssist.resetDefaults')}
@@ -371,7 +371,7 @@ export function ResidentAssistModal({
                   type="button"
                   onClick={handleDisableAll}
                   disabled={selectedCount === 0}
-                  className="mp-btn-sm disabled:opacity-45"
+                  className="mp-btn mp-btn-sm"
                 >
                   {t('residentAssist.disableAll')}
                 </button>

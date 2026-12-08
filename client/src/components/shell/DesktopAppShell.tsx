@@ -138,8 +138,6 @@ export function DesktopAppShell({
         <TitleBar />
         <WebUIBetaBanner />
 
-        {globalModals}
-
         {/*
           Single persistent desktop hosts:
           - Toolbar keeps taskStartService, scheduleService, global hotkeys and preflight/permission modals alive across ALL pages.
@@ -194,6 +192,9 @@ export function DesktopAppShell({
         <StatusBar />
         <ConnectPopover />
       </div>
+
+      {/* Global blocking modals sit above ConnectPopover and z-[145] portaled connection menus, below z-[150] DialogFrame. */}
+      <div className="relative z-[148]">{globalModals}</div>
 
       {toaster}
     </div>
