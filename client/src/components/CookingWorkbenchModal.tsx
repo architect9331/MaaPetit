@@ -55,6 +55,7 @@ import {
   type PantryQualityMode,
   type RecipeSortMode,
 } from '@/utils/cuisineRecipes';
+import { ItemIcon } from './ui/ItemIcon';
 
 const OWNED_STORAGE_KEY = 'maapetit-cuisine-owned-v1';
 
@@ -163,6 +164,7 @@ function IngredientChip({
               : 'border-border/80 bg-bg-secondary text-text-primary',
       )}
     >
+      <ItemIcon name={slot.label} size={15} />
       <span>{getSlotLabel(slot)}</span>
       {slot.quality === 'purple' && (
         <span className="rounded bg-purple-500/20 px-1 py-0.5 text-[10px] font-bold leading-none text-purple-700 dark:text-purple-300">
@@ -202,6 +204,7 @@ function RecipeCard({
         <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
+              <ItemIcon name={recipe.name} size={22} />
               <h4 className="text-[15px] font-bold text-text-primary leading-snug">
                 {displayName}
               </h4>
@@ -304,10 +307,17 @@ function RecipeCard({
 interface CookingWorkbenchModalProps {
   open: boolean;
   onClose: () => void;
+  /** Desktop sidebar renders full-bleed PageShell; mobile keeps ModalShell. */
+  variant?: 'modal' | 'page';
 }
 
-export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalProps) {
+export function CookingWorkbenchModal({
+  open,
+  onClose,
+  variant = 'modal',
+}: CookingWorkbenchModalProps) {
   const { t } = useTranslation();
+  const isPage = variant === 'page';
   const [tab, setTab] = useState<'catalog' | 'pantry' | 'collection'>('catalog');
 
   // Tab 1: 食谱与 Buff 速查状态
@@ -337,13 +347,13 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
   const saveFailed = useSaveWorkbenchProgress(OWNED_STORAGE_KEY, owned, open);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || isPage) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, isPage, onClose]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -477,86 +487,97 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
 
   if (!open) return null;
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
-        {saveFailed && (
-          <p role="alert" className="border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-warning">
-            {t('common.workbenchSaveFailed')}
-          </p>
+  const content = (
+    <>
+      {saveFailed && (
+        <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-warning">
+          {t('common.workbenchSaveFailed')}
+        </p>
+      )}
+      {/* 顶部标题栏与页签切换 */}
+      <div
+        className={clsx(
+          'shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg-secondary',
+          isPage ? 'px-5 sm:px-7 py-3.5' : 'px-6 py-4',
         )}
-        {/* 顶部标题栏与页签切换 */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">
-          <div className="flex items-center gap-3.5 min-w-0">
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          {!isPage && (
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent/15 text-accent shrink-0 border border-accent/25">
               <ChefHat className="h-6 w-6" />
             </div>
-            <div className="min-w-0">
-              <h2 className="text-lg font-bold tracking-tight text-text-primary">
-                {t('cookingWorkbench.title')}
-              </h2>
-              <p className="mt-0.5 text-xs text-text-secondary truncate">
-                {t('cookingWorkbench.subtitle', { count: totalRecipes })}
-              </p>
-            </div>
+          )}
+          <div className="min-w-0">
+            <h2
+              className={clsx(
+                'tracking-tight text-text-primary',
+                isPage ? 'text-[16px] font-semibold' : 'text-lg font-bold',
+              )}
+            >
+              {t('cookingWorkbench.title')}
+            </h2>
+            <p className="mt-0.5 text-xs text-text-secondary truncate">
+              {t('cookingWorkbench.subtitle', { count: totalRecipes })}
+            </p>
           </div>
+        </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
-              {(
-                [
-                  { id: 'catalog', label: t('cookingWorkbench.tabCatalog'), icon: BookOpen },
-                  {
-                    id: 'pantry',
-                    label: t('cookingWorkbench.tabPantry'),
-                    badge: selectedPantry.size > 0 ? `${selectedPantry.size}` : undefined,
-                    icon: UtensilsCrossed,
-                  },
-                  {
-                    id: 'collection',
-                    label: t('cookingWorkbench.tabCollection'),
-                    badge: `${owned.size}/${totalRecipes}`,
-                    icon: Sparkles,
-                  },
-                ] as const
-              ).map((item) => {
-                const Icon = item.icon;
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setTab(item.id)}
-                    className={clsx(
-                      'inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-all',
-                      active
-                        ? 'bg-accent text-on-accent shadow-xs'
-                        : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span>{item.label}</span>
-                    {'badge' in item && item.badge && (
-                      <span
-                        className={clsx(
-                          'rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums',
-                          active
-                            ? 'bg-current/15 text-on-accent'
-                            : 'bg-bg-primary text-text-secondary',
-                        )}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+        <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
+            {(
+              [
+                { id: 'catalog', label: t('cookingWorkbench.tabCatalog'), icon: BookOpen },
+                {
+                  id: 'pantry',
+                  label: t('cookingWorkbench.tabPantry'),
+                  badge: selectedPantry.size > 0 ? `${selectedPantry.size}` : undefined,
+                  icon: UtensilsCrossed,
+                },
+                {
+                  id: 'collection',
+                  label: t('cookingWorkbench.tabCollection'),
+                  badge: `${owned.size}/${totalRecipes}`,
+                  icon: Sparkles,
+                },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={clsx(
+                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs sm:text-[13px] font-semibold transition-all',
+                    active
+                      ? isPage
+                        ? 'bg-bg-primary text-text-primary shadow-xs'
+                        : 'bg-accent text-on-accent shadow-xs'
+                      : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{item.label}</span>
+                  {'badge' in item && item.badge && (
+                    <span
+                      className={clsx(
+                        'rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums',
+                        active
+                          ? isPage
+                            ? 'bg-accent/12 text-accent'
+                            : 'bg-current/15 text-on-accent'
+                          : 'bg-bg-primary text-text-secondary',
+                      )}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {!isPage && (
             <button
               type="button"
               onClick={onClose}
@@ -565,11 +586,17 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
             >
               <X className="h-5 w-5" />
             </button>
-          </div>
+          )}
         </div>
+      </div>
 
-        {/* 主体滚动区 */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+      {/* 主体滚动区 */}
+      <div
+        className={clsx(
+          'flex-1 min-h-0 overflow-y-auto space-y-5',
+          isPage ? 'px-5 sm:px-7 py-5' : 'p-6',
+        )}
+      >
           {/* ── Tab 1: 食谱与 Buff 速查 ── */}
           {tab === 'catalog' && (
             <div className="space-y-5">
@@ -1012,7 +1039,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                                 type="button"
                                 onClick={() => togglePantryItem(opt.id)}
                                 className={clsx(
-                                  'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
+                                  'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
                                   active
                                     ? 'border-accent bg-accent text-on-accent font-semibold'
                                     : opt.isCategory
@@ -1021,6 +1048,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                                 )}
                               >
                                 {active && <Check className="h-3 w-3 shrink-0" />}
+                                <ItemIcon name={opt.label} size={16} />
                                 <span>{getPantryOptionLabel(opt)}</span>
                               </button>
                             );
@@ -1056,16 +1084,104 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                         {t('cookingWorkbench.pantryEmptyPrompt')}
                       </p>
                     ) : pantryResult.craftable.length > 0 ? (
-                      <div className="grid grid-cols-1 gap-3">
-                        {pantryResult.craftable.map((recipe) => (
-                          <RecipeCard
-                            key={recipe.id}
-                            recipe={recipe}
-                            isOwned={owned.has(recipe.id)}
-                            onToggleOwned={toggleOwned}
-                          />
-                        ))}
-                      </div>
+                      isPage ? (
+                        <div className="overflow-x-auto rounded-xl border border-border bg-bg-primary">
+                          <table className="w-full table-fixed border-collapse text-[13px]">
+                            <colgroup>
+                              <col style={{ width: '28%' }} />
+                              <col style={{ width: '14%' }} />
+                              <col style={{ width: '40%' }} />
+                              <col style={{ width: '18%' }} />
+                            </colgroup>
+                            <thead>
+                              <tr className="border-b border-border bg-bg-secondary/70 text-left text-[11.5px] font-semibold text-text-secondary">
+                                <th className="px-3 py-2">{t('redesign.cooking.colDish')}</th>
+                                <th className="px-2 py-2">{t('cookingWorkbench.appliance')}</th>
+                                <th className="px-2 py-2">{t('redesign.cooking.colEffect')}</th>
+                                <th className="px-3 py-2 text-right">{t('redesign.cooking.colPrice')}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/60">
+                              {pantryResult.craftable.map((recipe) => {
+                                const isOwned = owned.has(recipe.id);
+                                const effectText =
+                                  recipe.buffFamily === 'none'
+                                    ? t('cookingWorkbench.pureStamina')
+                                    : getRecipeBuffLabel(recipe);
+                                return (
+                                  <tr
+                                    key={recipe.id}
+                                    className="transition-colors hover:bg-bg-hover/60"
+                                  >
+                                    <td className="px-3 py-2 font-medium text-text-primary">
+                                      <span className="inline-flex max-w-full items-center gap-1.5">
+                                        <ItemIcon name={recipe.name} size={20} />
+                                        <span className="truncate" title={getRecipeName(recipe)}>
+                                          {getRecipeName(recipe)}
+                                        </span>
+                                      </span>
+                                    </td>
+                                    <td className="px-2 py-2 text-text-secondary truncate">
+                                      {getApplianceLabel(recipe.appliance)}
+                                    </td>
+                                    <td className="px-2 py-2 text-text-secondary truncate">
+                                      <span
+                                        title={`${effectText}${recipe.stamina !== null ? ` · +${recipe.stamina}` : ''}`}
+                                      >
+                                        {effectText}
+                                        {recipe.stamina !== null && (
+                                          <span className="ml-1.5 font-medium text-text-primary tabular-nums">
+                                            +{recipe.stamina}
+                                          </span>
+                                        )}
+                                      </span>
+                                    </td>
+                                    <td className="px-3 py-2 text-right tabular-nums">
+                                      <span className="inline-flex items-center justify-end gap-2">
+                                        <span className="font-medium text-text-primary">
+                                          {recipe.price}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleOwned(recipe.id)}
+                                          className={clsx(
+                                            'inline-flex h-6 w-6 items-center justify-center rounded-md border transition-colors',
+                                            isOwned
+                                              ? 'border-success/50 bg-success/15 text-success'
+                                              : 'border-border bg-bg-secondary text-text-muted hover:text-text-primary',
+                                          )}
+                                          aria-label={
+                                            isOwned
+                                              ? t('cookingWorkbench.unmarkOwnedAria', {
+                                                  name: getRecipeName(recipe),
+                                                })
+                                              : t('cookingWorkbench.markOwnedAria', {
+                                                  name: getRecipeName(recipe),
+                                                })
+                                          }
+                                        >
+                                          <Check className="h-3.5 w-3.5" />
+                                        </button>
+                                      </span>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-3">
+                          {pantryResult.craftable.map((recipe) => (
+                            <RecipeCard
+                              key={recipe.id}
+                              recipe={recipe}
+                              isOwned={owned.has(recipe.id)}
+                              onToggleOwned={toggleOwned}
+                            />
+                          ))}
+                        </div>
+                      )
                     ) : (
                       <p className="text-sm text-text-secondary">
                         {t('cookingWorkbench.pantryNoMatch')}
@@ -1102,17 +1218,102 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                         )}
                       </div>
 
-                      <div className="grid grid-cols-1 gap-3">
-                        {visibleAlmostReady.map(({ recipe, missingSlots }) => (
-                          <RecipeCard
-                            key={recipe.id}
-                            recipe={recipe}
-                            isOwned={owned.has(recipe.id)}
-                            onToggleOwned={toggleOwned}
-                            missingSlots={missingSlots}
-                          />
-                        ))}
-                      </div>
+                      {isPage ? (
+                        <div className="overflow-x-auto rounded-xl border border-border bg-bg-primary">
+                          <table className="w-full table-fixed border-collapse text-[13px]">
+                            <colgroup>
+                              <col style={{ width: '28%' }} />
+                              <col style={{ width: '14%' }} />
+                              <col style={{ width: '40%' }} />
+                              <col style={{ width: '18%' }} />
+                            </colgroup>
+                            <thead>
+                              <tr className="border-b border-border bg-bg-secondary/70 text-left text-[11.5px] font-semibold text-text-secondary">
+                                <th className="px-3 py-2">{t('redesign.cooking.colDish')}</th>
+                                <th className="px-2 py-2">{t('cookingWorkbench.appliance')}</th>
+                                <th className="px-2 py-2">{t('redesign.cooking.colMissing')}</th>
+                                <th className="px-3 py-2 text-right">{t('redesign.cooking.colPrice')}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/60">
+                              {visibleAlmostReady.map(({ recipe, missingSlots }) => {
+                                const isOwned = owned.has(recipe.id);
+                                return (
+                                  <tr
+                                    key={recipe.id}
+                                    className="transition-colors hover:bg-bg-hover/60"
+                                  >
+                                    <td className="px-3 py-2 font-medium text-text-primary">
+                                      <span className="inline-flex max-w-full items-center gap-1.5">
+                                        <ItemIcon name={recipe.name} size={20} />
+                                        <span className="truncate" title={getRecipeName(recipe)}>
+                                          {getRecipeName(recipe)}
+                                        </span>
+                                      </span>
+                                    </td>
+                                    <td className="px-2 py-2 text-text-secondary truncate">
+                                      {getApplianceLabel(recipe.appliance)}
+                                    </td>
+                                    <td className="px-2 py-2 font-medium text-warning">
+                                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                                        {missingSlots.map((slot, idx) => (
+                                          <span
+                                            key={`${recipe.id}-miss-${idx}`}
+                                            className="inline-flex items-center gap-1"
+                                          >
+                                            <ItemIcon name={slot.label} size={16} />
+                                            <span>{getSlotLabel(slot)}</span>
+                                          </span>
+                                        ))}
+                                      </span>
+                                    </td>
+                                    <td className="px-3 py-2 text-right tabular-nums">
+                                      <span className="inline-flex items-center justify-end gap-2">
+                                        <span className="font-medium text-text-primary">
+                                          {recipe.price}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleOwned(recipe.id)}
+                                          className={clsx(
+                                            'inline-flex h-6 w-6 items-center justify-center rounded-md border transition-colors',
+                                            isOwned
+                                              ? 'border-success/50 bg-success/15 text-success'
+                                              : 'border-border bg-bg-secondary text-text-muted hover:text-text-primary',
+                                          )}
+                                          aria-label={
+                                            isOwned
+                                              ? t('cookingWorkbench.unmarkOwnedAria', {
+                                                  name: getRecipeName(recipe),
+                                                })
+                                              : t('cookingWorkbench.markOwnedAria', {
+                                                  name: getRecipeName(recipe),
+                                                })
+                                          }
+                                        >
+                                          <Check className="h-3.5 w-3.5" />
+                                        </button>
+                                      </span>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-3">
+                          {visibleAlmostReady.map(({ recipe, missingSlots }) => (
+                            <RecipeCard
+                              key={recipe.id}
+                              recipe={recipe}
+                              isOwned={owned.has(recipe.id)}
+                              onToggleOwned={toggleOwned}
+                              missingSlots={missingSlots}
+                            />
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1333,6 +1534,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                                     recipe.quality === 'normal' && 'bg-emerald-400',
                                   )}
                                 />
+                                <ItemIcon name={recipe.name} size={16} />
                                 <span>{getRecipeName(recipe)}</span>
                                 <span className="text-[11px] text-text-muted">
                                   {getApplianceLabel(recipe.appliance)}
@@ -1353,7 +1555,27 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
               </div>
             </div>
           )}
-        </div>
+      </div>
+    </>
+  );
+
+  if (isPage) {
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-bg-canvas">
+        {content}
+      </div>
+    );
+  }
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
+        {content}
       </div>
     </div>,
     document.body,

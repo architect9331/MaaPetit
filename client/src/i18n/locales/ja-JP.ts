@@ -1758,5 +1758,11 @@ export default {
       recording: 'キーを押してください...',
       resetDefault: 'デフォルトに戻す',
     },
+    cooking: {
+      colDish: '料理名',
+      colEffect: 'バフ / 体力回復',
+      colMissing: '不足食材',
+      colPrice: '売値',
+    },
   },
 };

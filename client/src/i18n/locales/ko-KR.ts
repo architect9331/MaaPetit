@@ -1744,5 +1744,11 @@ export default {
       recording: '키를 누르세요...',
       resetDefault: '기본값으로 복원',
     },
+    cooking: {
+      colDish: '요리명',
+      colEffect: '버프 / 체력 회복',
+      colMissing: '부족한 재료',
+      colPrice: '판매가',
+    },
   },
 };

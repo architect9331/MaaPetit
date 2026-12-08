@@ -109,6 +109,8 @@ export function DesktopAppShell({
             onConsumeInitialTarget={clearFlowerJumpTarget}
           />
         );
+      case 'cooking':
+        return <CookingWorkbenchModal open variant="page" onClose={returnToMain} />;
       case 'assist':
         return isTauri() ? (
           <ResidentAssistModal
@@ -166,8 +168,6 @@ export function DesktopAppShell({
 
         <StatusBar />
         <ConnectPopover />
-
-        <CookingWorkbenchModal open={currentPage === 'cooking'} onClose={returnToMain} />
       </div>
 
       {toaster}

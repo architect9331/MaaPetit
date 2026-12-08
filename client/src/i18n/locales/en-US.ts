@@ -1804,5 +1804,11 @@ export default {
       recording: 'Press a key...',
       resetDefault: 'Reset to default',
     },
+    cooking: {
+      colDish: 'Dish',
+      colEffect: 'Buff / Stamina',
+      colMissing: 'Missing Ingredient',
+      colPrice: 'Price',
+    },
   },
 };

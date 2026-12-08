@@ -1746,5 +1746,11 @@ export default {
       recording: '请按下按键...',
       resetDefault: '恢复默认快捷键',
     },
+    cooking: {
+      colDish: '料理名称',
+      colEffect: '词条 / 恢复力气',
+      colMissing: '缺少食材',
+      colPrice: '售价（碎钱）',
+    },
   },
 };

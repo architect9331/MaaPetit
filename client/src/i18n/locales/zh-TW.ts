@@ -1721,5 +1721,11 @@ export default {
       recording: '請按下按鍵...',
       resetDefault: '恢復預設快捷鍵',
     },
+    cooking: {
+      colDish: '料理名稱',
+      colEffect: '詞條 / 恢復力氣',
+      colMissing: '缺少食材',
+      colPrice: '售價（碎錢）',
+    },
   },
 };
