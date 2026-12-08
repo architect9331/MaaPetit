@@ -1712,4 +1712,37 @@ export default {
     selectAllCategory: '분류 전체 선택',
     categoryCompleted: '이 분류의 레시피를 모두 해금했습니다!',
   },
+  redesign: {
+    nav: {
+      instances: '인스턴스',
+      planning: '플래닝',
+      community: '커뮤니티 및 도구',
+      crop: '작물 및 퇴비',
+      flower: '꽃 교배',
+      cooking: '요리 레시피',
+      aggregator: '커뮤니티 허브',
+      assist: '상주 보조',
+      statistics: '통계',
+      settings: '설정',
+      expandSidebar: '사이드바 펼치기',
+      collapseSidebar: '사이드바 접기',
+      running: '실행 중',
+    },
+    status: {
+      dailyReset: '06:00 일일 초기화까지 {{time}}',
+      assistSummary: '상주 보조 {{key}} · {{state}} ({{count}}/{{total}})',
+      on: '켜짐',
+      off: '꺼짐',
+    },
+    task: {
+      selectHint: '왼쪽 작업을 선택해 옵션을 확인하거나 수정하세요',
+      logsDrawer: '실행 로그',
+      expandLogs: '로그 펼치기',
+      collapseLogs: '로그 접기',
+    },
+    hotkey: {
+      recording: '키를 누르세요...',
+      resetDefault: '기본값으로 복원',
+    },
+  },
 };

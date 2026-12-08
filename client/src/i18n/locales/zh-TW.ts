@@ -1689,4 +1689,37 @@ export default {
     selectAllCategory: '全選本分類',
     categoryCompleted: '本分類已全部解鎖完成！',
   },
+  redesign: {
+    nav: {
+      instances: '實例',
+      planning: '規劃',
+      community: '社群與工具',
+      crop: '作物與堆肥',
+      flower: '花朵雜交',
+      cooking: '料理食譜',
+      aggregator: '聚合站',
+      assist: '常駐輔助',
+      statistics: '統計',
+      settings: '設定',
+      expandSidebar: '展開側邊欄',
+      collapseSidebar: '收起側邊欄',
+      running: '執行中',
+    },
+    status: {
+      dailyReset: '距 06:00 日切 {{time}}',
+      assistSummary: '常駐輔助 {{key}} · {{state}} ({{count}}/{{total}})',
+      on: '開',
+      off: '關',
+    },
+    task: {
+      selectHint: '選擇左側任務以檢視或調整參數',
+      logsDrawer: '執行日誌',
+      expandLogs: '展開日誌',
+      collapseLogs: '收起日誌',
+    },
+    hotkey: {
+      recording: '請按下按鍵...',
+      resetDefault: '恢復預設快捷鍵',
+    },
+  },
 };

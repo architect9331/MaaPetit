@@ -1772,4 +1772,37 @@ export default {
     selectAllCategory: 'Select All',
     categoryCompleted: 'All recipes in this category unlocked!',
   },
+  redesign: {
+    nav: {
+      instances: 'Instances',
+      planning: 'Planning',
+      community: 'Community & Tools',
+      crop: 'Crops & Compost',
+      flower: 'Flower Hybrid',
+      cooking: 'Cooking Recipes',
+      aggregator: 'Community Hub',
+      assist: 'Resident Assist',
+      statistics: 'Statistics',
+      settings: 'Settings',
+      expandSidebar: 'Expand sidebar',
+      collapseSidebar: 'Collapse sidebar',
+      running: 'Running',
+    },
+    status: {
+      dailyReset: 'Daily reset in {{time}}',
+      assistSummary: 'Assist {{key}} · {{state}} ({{count}}/{{total}})',
+      on: 'On',
+      off: 'Off',
+    },
+    task: {
+      selectHint: 'Select a task on the left to inspect or edit options',
+      logsDrawer: 'Execution Logs',
+      expandLogs: 'Expand logs',
+      collapseLogs: 'Collapse logs',
+    },
+    hotkey: {
+      recording: 'Press a key...',
+      resetDefault: 'Reset to default',
+    },
+  },
 };

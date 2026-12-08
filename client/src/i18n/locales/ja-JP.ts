@@ -1726,4 +1726,37 @@ export default {
     selectAllCategory: 'このカテゴリを全選択',
     categoryCompleted: 'このカテゴリのレシピはすべて解放済みです！',
   },
+  redesign: {
+    nav: {
+      instances: 'インスタンス',
+      planning: 'プランニング',
+      community: 'コミュニティ・ツール',
+      crop: '作物・堆肥',
+      flower: '花の交配',
+      cooking: '料理レシピ',
+      aggregator: 'コミュニティ',
+      assist: '常駐アシスト',
+      statistics: '統計',
+      settings: '設定',
+      expandSidebar: 'サイドバーを展開',
+      collapseSidebar: 'サイドバーを折りたたむ',
+      running: '実行中',
+    },
+    status: {
+      dailyReset: '06:00 リセットまで {{time}}',
+      assistSummary: '常駐アシスト {{key}} · {{state}} ({{count}}/{{total}})',
+      on: 'オン',
+      off: 'オフ',
+    },
+    task: {
+      selectHint: '左のタスクを選択して設定を確認・編集',
+      logsDrawer: '実行ログ',
+      expandLogs: 'ログを展開',
+      collapseLogs: 'ログを折りたたむ',
+    },
+    hotkey: {
+      recording: 'キーを押してください...',
+      resetDefault: 'デフォルトに戻す',
+    },
+  },
 };

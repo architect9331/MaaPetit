@@ -1714,4 +1714,37 @@ export default {
     selectAllCategory: '全选本分类',
     categoryCompleted: '本分类已全部解锁完成！',
   },
+  redesign: {
+    nav: {
+      instances: '实例',
+      planning: '规划',
+      community: '社区与工具',
+      crop: '作物与堆肥',
+      flower: '花朵杂交',
+      cooking: '料理食谱',
+      aggregator: '聚合站',
+      assist: '常驻辅助',
+      statistics: '统计',
+      settings: '设置',
+      expandSidebar: '展开侧边栏',
+      collapseSidebar: '收起侧边栏',
+      running: '运行中',
+    },
+    status: {
+      dailyReset: '距 06:00 日切 {{time}}',
+      assistSummary: '常驻辅助 {{key}} · {{state}} ({{count}}/{{total}})',
+      on: '开',
+      off: '关',
+    },
+    task: {
+      selectHint: '选择左侧任务以查看或调整参数',
+      logsDrawer: '运行日志',
+      expandLogs: '展开日志',
+      collapseLogs: '收起日志',
+    },
+    hotkey: {
+      recording: '请按下按键...',
+      resetDefault: '恢复默认快捷键',
+    },
+  },
 };
