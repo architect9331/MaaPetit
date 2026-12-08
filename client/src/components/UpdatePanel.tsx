@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   X,
@@ -19,6 +19,7 @@ import {
 } from '@/services/updateService';
 import { proxySettingsForUpdateDownload } from '@/services/proxyService';
 import { DownloadProgressBar, useOpenUpdateSettings } from './UpdateInfoCard';
+import { computeAnchoredPopoverStyle } from './shell/popoverPosition';
 import clsx from 'clsx';
 import { loggers } from '@/utils/logger';
 
@@ -30,7 +31,7 @@ interface UpdatePanelProps {
 export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
   const { t } = useTranslation();
   const panelRef = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ top: 0, right: 0 });
+  const [positionStyle, setPositionStyle] = useState<CSSProperties>({ top: 0, right: 0 });
 
   const {
     updateInfo,
@@ -137,15 +138,17 @@ export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
     onClose(); // 关闭气泡
   }, [openUpdateSettings, onClose]);
 
-  // 计算面板位置
+  // 计算面板位置（兼容左侧栏、底栏与右上角定位，自动防越界）
   useEffect(() => {
-    if (anchorRef.current) {
-      const rect = anchorRef.current.getBoundingClientRect();
-      setPosition({
-        top: rect.bottom + 8,
-        right: window.innerWidth - rect.right,
-      });
-    }
+    const updatePosition = () => {
+      if (anchorRef.current) {
+        const rect = anchorRef.current.getBoundingClientRect();
+        setPositionStyle(computeAnchoredPopoverStyle(rect, { panelWidth: 320, estimatedHeight: 360 }));
+      }
+    };
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    return () => window.removeEventListener('resize', updatePosition);
   }, [anchorRef]);
 
   // 点击外部关闭
@@ -231,11 +234,8 @@ export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
     return (
       <div
         ref={panelRef}
-        className="mxu-overlay-surface fixed z-50 w-80 bg-bg-secondary rounded-xl shadow-lg border border-border overflow-hidden animate-in"
-        style={{
-          top: position.top,
-          right: position.right,
-        }}
+        className="mxu-overlay-surface fixed z-50 w-80 bg-bg-elevated rounded-xl shadow-[var(--mp-shadow-popover)] border border-border-strong overflow-hidden animate-in"
+        style={positionStyle}
       >
         {/* 标题栏 */}
         <div className="flex items-center justify-between px-4 py-3 bg-bg-tertiary border-b border-border">
@@ -280,11 +280,8 @@ export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
   return (
     <div
       ref={panelRef}
-      className="mxu-overlay-surface fixed z-50 w-80 bg-bg-secondary rounded-xl shadow-lg border border-border overflow-hidden animate-in"
-      style={{
-        top: position.top,
-        right: position.right,
-      }}
+      className="mxu-overlay-surface fixed z-50 w-80 bg-bg-elevated rounded-xl shadow-[var(--mp-shadow-popover)] border border-border-strong overflow-hidden animate-in"
+      style={positionStyle}
     >
       {/* 标题栏 */}
       <div className="flex items-center justify-between px-4 py-3 bg-bg-tertiary border-b border-border">

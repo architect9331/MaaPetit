@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
   CheckSquare,
@@ -160,9 +161,22 @@ interface ToolbarProps {
   showAddPanel: boolean;
   onToggleAddPanel: () => void;
   className?: string;
+  /** Optional portal destination for rendering the bar while keeping one persistent host mounted. */
+  portalTarget?: HTMLElement | null;
+  /** When true and portalTarget is null, hides the bar while keeping services, hotkeys and modals live. */
+  headless?: boolean;
+  /** Desktop redesigned layout hides collapse-all (options live in the right detail pane). */
+  hideCollapseAll?: boolean;
 }
 
-export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarProps) {
+export function Toolbar({
+  showAddPanel,
+  onToggleAddPanel,
+  className,
+  portalTarget,
+  headless = false,
+  hideCollapseAll = false,
+}: ToolbarProps) {
   const { t } = useTranslation();
   const {
     instance,
@@ -1775,15 +1789,15 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
     return undefined;
   };
 
-  return (
+  const barContent = (
     <div
       className={clsx(
-        'flex items-center justify-between px-3 py-2 bg-bg-secondary border-t border-border',
+        'flex items-center justify-between gap-2 px-3 py-2 bg-bg-elevated border-t border-border',
         className,
       )}
     >
       {/* 左侧工具按钮 */}
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 min-w-0">
         {/* 全选/取消全选 */}
         <button
           onClick={handleSelectAll}
@@ -1803,26 +1817,28 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
         </button>
 
         {/* 展开/折叠 */}
-        <button
-          onClick={handleCollapseAll}
-          disabled={tasks.length === 0}
-          className={clsx(
-            'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm transition-colors',
-            tasks.length === 0
-              ? 'text-text-muted cursor-not-allowed'
-              : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-          )}
-          title={anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
-        >
-          {anyExpanded ? (
-            <ChevronsDownUp className="w-4 h-4" />
-          ) : (
-            <ChevronsUpDown className="w-4 h-4" />
-          )}
-          <span className="hidden sm:inline">
-            {anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
-          </span>
-        </button>
+        {!hideCollapseAll && (
+          <button
+            onClick={handleCollapseAll}
+            disabled={tasks.length === 0}
+            className={clsx(
+              'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm transition-colors',
+              tasks.length === 0
+                ? 'text-text-muted cursor-not-allowed'
+                : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+            )}
+            title={anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
+          >
+            {anyExpanded ? (
+              <ChevronsDownUp className="w-4 h-4" />
+            ) : (
+              <ChevronsUpDown className="w-4 h-4" />
+            )}
+            <span className="hidden sm:inline">
+              {anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
+            </span>
+          </button>
+        )}
 
         {/* 添加任务 */}
         <button
@@ -1842,7 +1858,7 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
       </div>
 
       {/* 右侧执行按钮组 */}
-      <div className="flex items-center gap-2 relative">
+      <div className="flex items-center gap-2 relative shrink-0">
         {/* 定时执行按钮和状态气泡 */}
         <ScheduleButton
           enabledCount={instance?.schedulePolicies?.filter((p) => p.enabled).length || 0}
@@ -1851,50 +1867,22 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
           onToggle={() => setShowSchedulePanel(!showSchedulePanel)}
         />
 
-        {/* 定时执行面板 */}
-        {showSchedulePanel && instance && (
-          <SchedulePanel instanceId={instance.id} onClose={() => setShowSchedulePanel(false)} />
-        )}
-
-        {/* 运行前检查 */}
-        {preflight && (
-          <PreflightDialog
-            issues={preflight}
-            onCancel={() => setPreflight(null)}
-            onContinue={() => {
-              for (const issue of preflight) {
-                if (issue.once) useAppStore.getState().acknowledgePreflight(issue.id);
-              }
-              setPreflight(null);
-              void handleStartStop(true);
-            }}
-          />
-        )}
-
-        {/* 权限提示弹窗 */}
-        <PermissionModal
-          isOpen={showPermissionModal}
-          isRestarting={isRestartingAsAdmin}
-          onCancel={() => setShowPermissionModal(false)}
-          onRestart={handleRestartAsAdmin}
-        />
-
         {/* 开始/停止按钮 */}
         <button
           data-role="start-stop-button"
           onClick={() => void handleStartStop()}
           disabled={isDisabled || isStopping || (isStarting && !isStartStopRunning)}
           className={clsx(
-            'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors',
+            'flex items-center gap-2 px-4 h-9 rounded-[8px] text-sm font-semibold transition-all',
             isStopping
               ? 'bg-warning text-white'
               : isStartStopRunning
-                ? 'bg-error hover:bg-error/90 text-white'
+                ? 'mp-btn-danger'
                 : isStarting
                   ? 'bg-success text-white'
                   : isDisabled
                     ? 'bg-bg-active text-text-tertiary cursor-not-allowed'
-                    : 'bg-accent hover:bg-accent-hover text-on-accent',
+                    : 'mp-btn-primary',
           )}
           title={getButtonTitle()}
         >
@@ -1922,5 +1910,44 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
         </button>
       </div>
     </div>
+  );
+
+  const modals = (
+    <>
+      {/* 定时执行面板 */}
+      {showSchedulePanel && instance && (
+        <SchedulePanel instanceId={instance.id} onClose={() => setShowSchedulePanel(false)} />
+      )}
+
+      {/* 运行前检查 */}
+      {preflight && (
+        <PreflightDialog
+          issues={preflight}
+          onCancel={() => setPreflight(null)}
+          onContinue={() => {
+            for (const issue of preflight) {
+              if (issue.once) useAppStore.getState().acknowledgePreflight(issue.id);
+            }
+            setPreflight(null);
+            void handleStartStop(true);
+          }}
+        />
+      )}
+
+      {/* 权限提示弹窗 */}
+      <PermissionModal
+        isOpen={showPermissionModal}
+        isRestarting={isRestartingAsAdmin}
+        onCancel={() => setShowPermissionModal(false)}
+        onRestart={handleRestartAsAdmin}
+      />
+    </>
+  );
+
+  return (
+    <>
+      {portalTarget ? createPortal(barContent, portalTarget) : headless ? null : barContent}
+      {modals}
+    </>
   );
 }

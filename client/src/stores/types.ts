@@ -43,7 +43,20 @@ export interface LogEntry {
 
 export type Theme = 'light' | 'dark' | 'system';
 export type Language = 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR';
-export type PageView = 'main' | 'settings' | 'statistics' | 'blessing' | 'exploration' | 'resonance' | 'wardrobe' | 'routes' | 'aggregator';
+export type PageView =
+  | 'main'
+  | 'settings'
+  | 'statistics'
+  | 'blessing'
+  | 'exploration'
+  | 'resonance'
+  | 'wardrobe'
+  | 'routes'
+  | 'aggregator'
+  | 'crop'
+  | 'flower'
+  | 'cooking'
+  | 'assist';
 
 // 定时执行状态信息
 export interface ScheduleExecutionInfo {

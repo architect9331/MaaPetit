@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
   ChevronDown,
@@ -51,7 +52,23 @@ function parseUinputDimension(value: string): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
-export function ConnectionPanel() {
+export interface ConnectionPanelProps {
+  /** Optional portal target so connection auto-reconnect stays mounted when popover closes. */
+  portalTarget?: HTMLElement | null;
+  /** When true and portalTarget is null, renders nothing while keeping lifecycle hooks alive. */
+  headless?: boolean;
+  /** Force body expanded (used inside desktop connection popover). */
+  forceExpanded?: boolean;
+  /** Override root id to avoid duplicate `#connection-panel` when trigger holds the anchor id. */
+  panelId?: string | null;
+}
+
+export function ConnectionPanel({
+  portalTarget,
+  headless = false,
+  forceExpanded = false,
+  panelId = 'connection-panel',
+}: ConnectionPanelProps = {}) {
   const { t } = useTranslation();
   const {
     projectInterface,
@@ -1582,45 +1599,56 @@ export function ConnectionPanel() {
     return null;
   }
 
-  return (
+  if (headless && !portalTarget) {
+    return null;
+  }
+
+  const isExpanded = forceExpanded || connectionPanelExpanded;
+
+  const panelContent = (
     <div
-      id="connection-panel"
-      className="bg-bg-secondary rounded-lg ring-1 ring-inset ring-border overflow-hidden"
+      id={panelId ?? undefined}
+      className={clsx(
+        'bg-bg-elevated rounded-lg overflow-hidden',
+        !forceExpanded && 'ring-1 ring-inset ring-border',
+      )}
     >
       {/* 标题栏（可点击折叠） */}
-      <button
-        onClick={() => setConnectionPanelExpanded(!connectionPanelExpanded)}
-        className={clsx(
-          'w-full flex items-center justify-between px-3 py-2 hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 outline-none',
-          connectionPanelExpanded ? 'rounded-t-lg' : 'rounded-lg',
-        )}
-        style={{
-          transition: `background-color 150ms, border-radius 0s${connectionPanelExpanded ? '' : ' 150ms'}`,
-        }}
-      >
-        <div className="flex items-center gap-2">
-          <Settings2 className="w-4 h-4 text-text-secondary" />
-          <span className="text-sm font-medium text-text-primary">{t('connection.title')}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <StatusIndicator />
-          <ChevronDown
-            className={clsx(
-              'w-4 h-4 text-text-muted transition-transform duration-150 ease-out',
-              connectionPanelExpanded && 'rotate-180',
-            )}
-          />
-        </div>
-      </button>
+      {!forceExpanded && (
+        <button
+          onClick={() => setConnectionPanelExpanded(!connectionPanelExpanded)}
+          className={clsx(
+            'w-full flex items-center justify-between px-3 py-2 hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 outline-none',
+            isExpanded ? 'rounded-t-lg' : 'rounded-lg',
+          )}
+          style={{
+            transition: `background-color 150ms, border-radius 0s${isExpanded ? '' : ' 150ms'}`,
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <Settings2 className="w-4 h-4 text-text-secondary" />
+            <span className="text-sm font-medium text-text-primary">{t('connection.title')}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <StatusIndicator />
+            <ChevronDown
+              className={clsx(
+                'w-4 h-4 text-text-muted transition-transform duration-150 ease-out',
+                isExpanded && 'rotate-180',
+              )}
+            />
+          </div>
+        </button>
+      )}
 
       {/* 可折叠内容 - 使用 grid 动画实现平滑展开/折叠 */}
       <div
         className="grid transition-[grid-template-rows] duration-150 ease-out"
-        style={{ gridTemplateRows: connectionPanelExpanded ? '1fr' : '0fr' }}
+        style={{ gridTemplateRows: isExpanded ? '1fr' : '0fr' }}
       >
         <div className="overflow-hidden min-h-0">
           {/* 分隔线放在 overflow-hidden 内部，避免展开瞬间闪烁 */}
-          <div className="border-t border-border" />
+          {!forceExpanded && <div className="border-t border-border" />}
           <div className="p-3 space-y-3">
             {/* 控制器选择 - 标题和按钮同一行 */}
             {controllers.length > 1 && (
@@ -2045,4 +2073,6 @@ export function ConnectionPanel() {
       </div>
     </div>
   );
+
+  return portalTarget ? createPortal(panelContent, portalTarget) : panelContent;
 }
