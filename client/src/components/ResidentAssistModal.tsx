@@ -86,20 +86,24 @@ export interface ResidentAssistModalProps {
   open: boolean;
   onClose: () => void;
   hotkeyLabel: string;
+  /** Desktop sidebar mounts this as a full-bleed page; mobile keeps modal overlay. */
+  variant?: 'modal' | 'page';
 }
 
 export function ResidentAssistModal({
   open,
   onClose,
   hotkeyLabel,
+  variant = 'modal',
 }: ResidentAssistModalProps) {
   const { t } = useTranslation();
   const explorationSettings = useAppStore((state) => state.explorationSettings);
   const { enabled: assistEnabled, status: assistStatus, error: assistError } =
     useExplorationStore();
+  const isPage = variant === 'page';
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || isPage) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
@@ -108,7 +112,7 @@ export function ResidentAssistModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, isPage, onClose]);
 
   const selectedCount = useMemo(
     () => ASSIST_ITEMS.filter((item) => !!explorationSettings[item.key]).length,
@@ -174,122 +178,207 @@ export function ResidentAssistModal({
     }
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('residentAssist.modalTitle')}
-        className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl"
-      >
-        {/* 顶栏：标题、总开关与状态（与侧栏常驻卡片风格统一） */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg-primary/60 px-5 py-3.5">
-          <div className="flex min-w-0 items-center gap-3">
-            <div
+  const headerContent = isPage ? (
+    <header className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg-secondary px-5 sm:px-7 py-3.5">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
+        <h1 className="text-[16px] font-semibold tracking-tight text-text-primary">
+          {t('residentAssist.modalTitle')}
+        </h1>
+        <span className="text-[12px] text-text-secondary tabular-nums">
+          {t('residentAssist.modalSubtitle', {
+            selected: selectedCount,
+            total: totalCount,
+          })}
+        </span>
+        <span
+          className={clsx(
+            'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium leading-none',
+            assistEnabled
+              ? assistStatus === 'running'
+                ? 'bg-accent/15 text-accent'
+                : assistStatus === 'error'
+                  ? 'bg-warning/15 text-warning'
+                  : 'bg-bg-tertiary text-text-secondary'
+              : 'bg-bg-tertiary text-text-secondary',
+          )}
+        >
+          <span
+            className={clsx(
+              'h-1.5 w-1.5 rounded-full',
+              assistEnabled
+                ? assistStatus === 'running'
+                  ? 'bg-accent animate-pulse'
+                  : assistStatus === 'error'
+                    ? 'bg-warning'
+                    : 'bg-text-secondary'
+                : 'bg-text-secondary/70',
+            )}
+          />
+          {getExplorationStatusLabel(assistStatus)}
+        </span>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-bg-primary px-2.5 text-[12px] text-text-secondary">
+          <span>{t('settings.hotkeys.toggleDialogue')}</span>
+          <span className="mp-kbd">{hotkeyLabel}</span>
+        </span>
+        <label
+          className={clsx(
+            'relative flex cursor-pointer items-center gap-2.5 text-[13px] font-medium text-text-primary',
+            selectedCount === 0 && !assistEnabled && 'opacity-50 cursor-not-allowed',
+          )}
+          title={t('residentAssist.masterTooltip')}
+        >
+          <span>{t('residentAssist.masterSwitchLabel')}</span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="peer sr-only"
+            disabled={selectedCount === 0 && !assistEnabled}
+            checked={assistEnabled}
+            onChange={(event) => handleToggleMaster(event.target.checked)}
+          />
+          <SwitchTrack checked={assistEnabled} />
+        </label>
+      </div>
+    </header>
+  ) : (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg-primary/60 px-5 py-3.5">
+      <div className="flex min-w-0 items-center gap-3">
+        <div
+          className={clsx(
+            'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors',
+            assistEnabled
+              ? assistStatus === 'error'
+                ? 'bg-warning/15 text-warning'
+                : 'bg-accent/15 text-accent'
+              : 'bg-bg-tertiary text-text-secondary',
+          )}
+        >
+          <Sparkles className="h-5 w-5" />
+        </div>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <h2 className="text-[15px] font-semibold tracking-tight text-text-primary">
+              {t('residentAssist.modalTitle')}
+            </h2>
+            <span className="mp-kbd">{hotkeyLabel}</span>
+            <span
               className={clsx(
-                'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors',
+                'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold leading-none',
                 assistEnabled
-                  ? assistStatus === 'error'
-                    ? 'bg-warning/15 text-warning'
-                    : 'bg-accent/15 text-accent'
+                  ? assistStatus === 'running'
+                    ? 'bg-accent/18 text-accent'
+                    : assistStatus === 'error'
+                      ? 'bg-warning/18 text-warning'
+                      : 'bg-bg-tertiary text-text-secondary'
                   : 'bg-bg-tertiary text-text-secondary',
               )}
             >
-              <Sparkles className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h2 className="text-[15px] font-semibold tracking-tight text-text-primary">
-                  {t('residentAssist.modalTitle')}
-                </h2>
-                <span className="rounded border border-border/70 bg-bg-tertiary px-1.5 py-0.5 font-mono text-xs font-medium leading-none text-text-primary/90">
-                  {hotkeyLabel}
-                </span>
-                <span
-                  className={clsx(
-                    'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold leading-none',
-                    assistEnabled
-                      ? assistStatus === 'running'
-                        ? 'bg-accent/18 text-accent'
-                        : assistStatus === 'error'
-                          ? 'bg-warning/18 text-warning'
-                          : 'bg-bg-tertiary text-text-secondary'
-                      : 'bg-bg-tertiary text-text-secondary',
-                  )}
-                >
-                  <span
-                    className={clsx(
-                      'h-1.5 w-1.5 rounded-full',
-                      assistEnabled
-                        ? assistStatus === 'running'
-                          ? 'bg-accent animate-pulse'
-                          : assistStatus === 'error'
-                            ? 'bg-warning'
-                            : 'bg-text-secondary'
-                        : 'bg-text-secondary/70',
-                    )}
-                  />
-                  {getExplorationStatusLabel(assistStatus)}
-                </span>
-              </div>
-              <p className="mt-1 text-xs text-text-secondary">
-                {t('residentAssist.modalSubtitle', {
-                  selected: selectedCount,
-                  total: totalCount,
-                })}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <label
-              className={clsx(
-                'relative flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors',
-                assistEnabled
-                  ? assistStatus === 'error'
-                    ? 'border-warning/45 bg-warning/12 text-warning'
-                    : 'border-accent/40 bg-accent/12 text-accent'
-                  : 'border-border/80 bg-bg-secondary text-text-primary hover:border-accent/35 hover:bg-bg-hover',
-                selectedCount === 0 && !assistEnabled && 'opacity-50 cursor-not-allowed',
-              )}
-              title={t('residentAssist.masterTooltip')}
-            >
-              <span>{t('residentAssist.masterSwitchLabel')}</span>
-              <input
-                type="checkbox"
-                role="switch"
-                className="peer sr-only"
-                disabled={selectedCount === 0 && !assistEnabled}
-                checked={assistEnabled}
-                onChange={(event) => handleToggleMaster(event.target.checked)}
+              <span
+                className={clsx(
+                  'h-1.5 w-1.5 rounded-full',
+                  assistEnabled
+                    ? assistStatus === 'running'
+                      ? 'bg-accent animate-pulse'
+                      : assistStatus === 'error'
+                        ? 'bg-warning'
+                        : 'bg-text-secondary'
+                    : 'bg-text-secondary/70',
+                )}
               />
-              <SwitchTrack checked={assistEnabled} />
-            </label>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl p-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary"
-              aria-label={t('residentAssist.closeConfig')}
-            >
-              <X className="h-5 w-5" />
-            </button>
+              {getExplorationStatusLabel(assistStatus)}
+            </span>
           </div>
+          <p className="mt-1 text-xs text-text-secondary">
+            {t('residentAssist.modalSubtitle', {
+              selected: selectedCount,
+              total: totalCount,
+            })}
+          </p>
         </div>
+      </div>
 
-        {/* 错误提示栏 */}
-        {assistError && (
-          <div className="border-b border-warning/30 bg-warning/10 px-5 py-2 text-xs text-warning">
-            {assistError}
-          </div>
+      <div className="flex items-center gap-2.5">
+        <label
+          className={clsx(
+            'relative flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors',
+            assistEnabled
+              ? assistStatus === 'error'
+                ? 'border-warning/45 bg-warning/12 text-warning'
+                : 'border-accent/40 bg-accent/12 text-accent'
+              : 'border-border/80 bg-bg-secondary text-text-primary hover:border-accent/35 hover:bg-bg-hover',
+            selectedCount === 0 && !assistEnabled && 'opacity-50 cursor-not-allowed',
+          )}
+          title={t('residentAssist.masterTooltip')}
+        >
+          <span>{t('residentAssist.masterSwitchLabel')}</span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="peer sr-only"
+            disabled={selectedCount === 0 && !assistEnabled}
+            checked={assistEnabled}
+            onChange={(event) => handleToggleMaster(event.target.checked)}
+          />
+          <SwitchTrack checked={assistEnabled} />
+        </label>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-xl p-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary"
+          aria-label={t('residentAssist.closeConfig')}
+        >
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+    </div>
+  );
+
+  const bodyContent = (
+    <>
+      {headerContent}
+
+      {/* 错误提示栏 */}
+      {assistError && (
+        <div className="shrink-0 border-b border-warning/30 bg-warning/10 px-5 sm:px-7 py-2 text-xs text-warning">
+          {assistError}
+        </div>
+      )}
+
+      {/* 主体：桌面端双列纯开关清单 / 移动端分组语义卡片 */}
+      <div
+        className={clsx(
+          'flex-1 min-h-0 overflow-y-auto',
+          isPage ? 'px-5 sm:px-7 py-4.5' : 'p-4 sm:p-5',
         )}
+      >
+        <div className={clsx(isPage ? 'max-w-[960px] space-y-4' : 'space-y-3.5')}>
+          {isPage && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-bg-secondary px-3.5 py-2.5 text-[12.5px] text-text-secondary">
+              <span className="min-w-0 flex-1">{t('residentAssist.expandedSaveHint')}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleResetDefaults}
+                  className="mp-btn-sm inline-flex items-center gap-1.5"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  {t('residentAssist.resetDefaults')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDisableAll}
+                  disabled={selectedCount === 0}
+                  className="mp-btn-sm disabled:opacity-45"
+                >
+                  {t('residentAssist.disableAll')}
+                </button>
+              </div>
+            </div>
+          )}
 
-        {/* 主体：按场景分组的语义色块卡片 */}
-        <div className="flex-1 space-y-3.5 overflow-y-auto p-4 sm:p-5">
           {CATEGORIES.map((category) => {
             const GroupIcon = category.icon;
             const items = ASSIST_ITEMS.filter((item) => item.category === category.id);
@@ -298,45 +387,58 @@ export function ResidentAssistModal({
             return (
               <section
                 key={category.id}
-                className="rounded-xl border border-border/70 bg-bg-primary/45 p-3.5 space-y-2.5"
+                className={clsx(
+                  isPage
+                    ? 'space-y-2'
+                    : 'rounded-xl border border-border/70 bg-bg-primary/45 p-3.5 space-y-2.5',
+                )}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      className={clsx(
-                        'flex h-6 w-6 shrink-0 items-center justify-center rounded-lg',
-                        category.badgeTone,
-                      )}
-                    >
-                      <GroupIcon className="h-3.5 w-3.5" />
-                    </span>
-                    <h3 className="text-[13px] font-semibold text-text-primary">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                  <div className="flex min-w-0 items-baseline gap-2.5">
+                    {!isPage && (
+                      <span
+                        className={clsx(
+                          'flex h-6 w-6 shrink-0 items-center justify-center rounded-lg self-center',
+                          category.badgeTone,
+                        )}
+                      >
+                        <GroupIcon className="h-3.5 w-3.5" />
+                      </span>
+                    )}
+                    <h2 className="text-[14px] font-semibold text-text-primary">
                       {t(`residentAssist.groups.${category.id}.title`)}
-                    </h3>
-                    <span
-                      className={clsx(
-                        'rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums leading-none',
-                        groupSelected > 0 ? category.countTone : 'bg-bg-tertiary text-text-secondary',
-                      )}
-                    >
-                      {groupSelected}/{items.length}
-                    </span>
-                    <span className="hidden truncate text-xs text-text-secondary sm:inline">
-                      · {t(`residentAssist.groups.${category.id}.desc`)}
+                    </h2>
+                    <span className="hidden truncate text-[12px] text-text-secondary sm:inline">
+                      {t(`residentAssist.groups.${category.id}.desc`)}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleCategory(category.id, !allOn)}
-                    className="rounded-lg border border-border/80 bg-bg-secondary/90 px-2.5 py-1 text-xs font-medium text-text-primary/90 transition-colors hover:border-accent/45 hover:text-accent"
-                  >
-                    {allOn
-                      ? t('residentAssist.disableGroup')
-                      : t('residentAssist.enableGroup')}
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={clsx(
+                        'text-[12px] font-medium tabular-nums',
+                        isPage
+                          ? 'text-text-secondary'
+                          : clsx(
+                              'rounded-md px-1.5 py-0.5 font-semibold leading-none',
+                              groupSelected > 0 ? category.countTone : 'bg-bg-tertiary text-text-secondary',
+                            ),
+                      )}
+                    >
+                      {groupSelected} / {items.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleCategory(category.id, !allOn)}
+                      className="rounded-lg border border-border bg-bg-primary px-2.5 py-1 text-[11.5px] font-medium text-text-secondary transition-colors hover:border-accent/45 hover:text-accent"
+                    >
+                      {allOn
+                        ? t('residentAssist.disableGroup')
+                        : t('residentAssist.enableGroup')}
+                    </button>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className={clsx('grid grid-cols-1 gap-2.5', isPage ? 'md:grid-cols-2' : 'sm:grid-cols-2')}>
                   {items.map((item) => {
                     const Icon = item.icon;
                     const checked = !!explorationSettings[item.key];
@@ -347,42 +449,62 @@ export function ResidentAssistModal({
                       <label
                         key={item.key}
                         className={clsx(
-                          'relative flex cursor-pointer items-start justify-between gap-3 rounded-xl border p-3 transition-colors',
+                          'relative flex cursor-pointer items-center justify-between gap-3.5 rounded-lg border transition-colors',
+                          isPage ? 'px-3.5 py-2.5' : 'items-start rounded-xl p-3',
                           checked
                             ? isLive && assistStatus === 'error'
                               ? 'border-warning/45 bg-warning/10'
                               : 'border-accent/40 bg-accent/8'
-                            : 'border-border/70 bg-bg-secondary/80 hover:border-border-strong hover:bg-bg-hover/65',
+                            : isPage
+                              ? 'border-border bg-bg-primary hover:border-border-strong hover:bg-bg-hover/65'
+                              : 'border-border/70 bg-bg-secondary/80 hover:border-border-strong hover:bg-bg-hover/65',
                         )}
                       >
-                        <div className="flex min-w-0 items-start gap-2.5">
-                          <div
-                            className={clsx(
-                              'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors',
-                              checked
-                                ? isLive && assistStatus === 'error'
-                                  ? 'bg-warning/18 text-warning'
-                                  : category.badgeTone
-                                : 'bg-bg-tertiary text-text-secondary',
-                            )}
-                          >
-                            <Icon className="h-4 w-4" />
-                          </div>
-                          <div className="min-w-0">
+                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                          {!isPage && (
+                            <div
+                              className={clsx(
+                                'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors',
+                                checked
+                                  ? isLive && assistStatus === 'error'
+                                    ? 'bg-warning/18 text-warning'
+                                    : category.badgeTone
+                                  : 'bg-bg-tertiary text-text-secondary',
+                              )}
+                            >
+                              <Icon className="h-4 w-4" />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[13px] font-semibold leading-tight text-text-primary">
+                              <span
+                                className={clsx(
+                                  'leading-tight text-text-primary',
+                                  isPage
+                                    ? checked
+                                      ? 'text-[13.5px] font-semibold'
+                                      : 'text-[13.5px] font-medium'
+                                    : 'text-[13px] font-semibold',
+                                )}
+                              >
                                 {itemLabel}
                               </span>
                               {isLive && assistStatus === 'running' && (
                                 <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
                               )}
                             </div>
-                            <p className="mt-1 text-xs leading-relaxed text-text-secondary">
+                            <p
+                              className={clsx(
+                                'mt-1 text-[12px] leading-snug text-text-secondary',
+                                isPage && 'line-clamp-2',
+                              )}
+                              title={itemHint}
+                            >
                               {itemHint}
                             </p>
                           </div>
                         </div>
-                        <div className="pt-0.5 shrink-0">
+                        <div className="shrink-0">
                           <input
                             type="checkbox"
                             role="switch"
@@ -402,8 +524,10 @@ export function ResidentAssistModal({
             );
           })}
         </div>
+      </div>
 
-        {/* 底栏：快捷操作与性能说明 */}
+      {/* 弹窗底栏（桌面独立页已将恢复默认/全部关闭放至顶部操作栏） */}
+      {!isPage && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-bg-primary/60 px-5 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -436,6 +560,32 @@ export function ResidentAssistModal({
             </button>
           </div>
         </div>
+      )}
+    </>
+  );
+
+  if (isPage) {
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-bg-canvas">
+        {bodyContent}
+      </div>
+    );
+  }
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('residentAssist.modalTitle')}
+        className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl"
+      >
+        {bodyContent}
       </div>
     </div>,
     document.body,

@@ -89,6 +89,17 @@ export function DesktopAppShell({
         return <Suspense fallback={null}>{statisticsView}</Suspense>;
       case 'settings':
         return <Suspense fallback={null}>{settingsView}</Suspense>;
+      case 'assist':
+        return isTauri() ? (
+          <ResidentAssistModal
+            open
+            variant="page"
+            onClose={returnToMain}
+            hotkeyLabel={dialogueHotkey}
+          />
+        ) : (
+          mainWorkspace
+        );
       default:
         return mainWorkspace;
     }
@@ -149,13 +160,6 @@ export function DesktopAppShell({
           initialTarget={flowerJumpTarget}
         />
         <CookingWorkbenchModal open={currentPage === 'cooking'} onClose={returnToMain} />
-        {isTauri() && (
-          <ResidentAssistModal
-            open={currentPage === 'assist'}
-            onClose={returnToMain}
-            hotkeyLabel={dialogueHotkey}
-          />
-        )}
       </div>
 
       {toaster}
