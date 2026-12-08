@@ -24,6 +24,10 @@ import { loggers } from '@/utils/logger';
 export function InstallConfirmModal() {
   const { t } = useTranslation();
   const [installStage, setInstallStage] = useState<string>('');
+  // 用于追踪是否已触发自动安装，避免重复执行（手动点击安装前也会先置位）
+  const autoInstallTriggered = useRef(false);
+  // 用于追踪是否已触发自动重启，避免重复执行
+  const autoRestartTriggered = useRef(false);
 
   const {
     updateInfo,
@@ -56,6 +60,11 @@ export function InstallConfirmModal() {
   const handleInstall = useCallback(async () => {
     if (!downloadSavePath || !basePath || !updateInfo) return;
 
+    // 手动点击「立即安装/重试」会先 setInstallStatus('installing')，从而触发下方
+    // `installStatus === 'installing'` 的自动安装 effect。此处同步置位自动安装标记，
+    // 确保该 effect 不会再把同一次安装重复交给 installUpdate（第二次会被全局
+    // isInstalling 保护拒绝，并把界面误标为「安装失败」）。
+    autoInstallTriggered.current = true;
     setInstallStatus('installing');
     setInstallError(null);
     setInstallStage('');
@@ -143,11 +152,6 @@ export function InstallConfirmModal() {
     openUpdateSettings();
     setShowInstallConfirmModal(false); // 否则弹窗会盖住设置页
   }, [openUpdateSettings, setShowInstallConfirmModal]);
-
-  // 用于追踪是否已触发自动安装，避免重复执行
-  const autoInstallTriggered = useRef(false);
-  // 用于追踪是否已触发自动重启，避免重复执行
-  const autoRestartTriggered = useRef(false);
 
   // 当模态框打开且 installStatus 为 'installing' 时自动开始安装
   useEffect(() => {
