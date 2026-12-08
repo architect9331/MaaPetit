@@ -30,6 +30,12 @@ export const STRUCTURED_ITEM_ALIASES: Readonly<Record<string, string>> = {
   '水果类': '草莓',
   '鲜花': '黄雏菊',
   '香槟雏菊': '淡粉雏菊',
+  '小丽花': '淡粉小丽花',
+  '风铃草': '淡蓝风铃草',
+  '美人蕉': '红美人蕉',
+  '大花马齿苋': '白大花马齿苋',
+  '百子莲': '紫百子莲',
+  '冰凌花': '浅蓝冰凌花',
 };
 const cache = new Map<string, readonly AggregatorItemIcon[]>();
 const normalize = (name: string) => name.normalize('NFKC').trim().replace(/\s+/g, ' ');
