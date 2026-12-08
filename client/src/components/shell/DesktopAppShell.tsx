@@ -1,0 +1,161 @@
+import { Suspense, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useAppStore } from '@/stores/appStore';
+import { BackgroundOverlay } from '@/components/BackgroundOverlay';
+import { ConnectionLostOverlay } from '@/components/app/ConnectionLostOverlay';
+import { WebUIBetaBanner } from '@/components/app/WebUIBetaBanner';
+import { TitleBar } from '@/components/TitleBar';
+import { Toolbar } from '@/components/Toolbar';
+import { ConnectionPanel } from '@/components/ConnectionPanel';
+import { CropWorkbenchModal } from '@/components/CropWorkbenchModal';
+import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
+import { CookingWorkbenchModal } from '@/components/CookingWorkbenchModal';
+import { ResidentAssistModal } from '@/components/ResidentAssistModal';
+import { DesktopSidebar } from './DesktopSidebar';
+import { StatusBar } from './StatusBar';
+import { ConnectPopover } from './ConnectPopover';
+import { useShell } from './ShellContext';
+
+export interface DesktopAppShellProps {
+  backgroundImageDataUrl?: string;
+  backgroundOpacity: number;
+  globalModals: ReactNode;
+  mainWorkspace: ReactNode;
+  aggregatorView: ReactNode;
+  statisticsView: ReactNode;
+  settingsView: ReactNode;
+  toaster: ReactNode;
+}
+
+export function DesktopAppShell({
+  backgroundImageDataUrl,
+  backgroundOpacity,
+  globalModals,
+  mainWorkspace,
+  aggregatorView,
+  statisticsView,
+  settingsView,
+  toaster,
+}: DesktopAppShellProps) {
+  const { t } = useTranslation();
+  const currentPage = useAppStore((s) => s.currentPage);
+  const setCurrentPage = useAppStore((s) => s.setCurrentPage);
+  const rawDialogueHotkey = useAppStore((s) => s.hotkeys?.toggleDialogue || 'F9');
+
+  const {
+    showAddTaskPanel,
+    toggleAddTaskPanel,
+    toolbarSlotEl,
+    connectionSlotEl,
+    cropInitialTab,
+    flowerJumpTarget,
+    openFlowerPage,
+    clearFlowerJumpTarget,
+  } = useShell();
+
+  const dialogueHotkey =
+    rawDialogueHotkey === 'MouseX1'
+      ? t('mouseKey.x1')
+      : rawDialogueHotkey === 'MouseX2'
+        ? t('mouseKey.x2')
+        : rawDialogueHotkey === 'MouseMiddle'
+          ? t('mouseKey.middle')
+          : rawDialogueHotkey;
+
+  const returnToMain = () => {
+    clearFlowerJumpTarget();
+    setCurrentPage('main');
+  };
+
+  const renderMainRoute = () => {
+    switch (currentPage) {
+      case 'aggregator':
+        return (
+          <Suspense
+            fallback={
+              <div
+                className="flex-1 min-h-0 flex items-center justify-center bg-bg-canvas text-text-secondary"
+                role="status"
+              >
+                {t('common.loading')}
+              </div>
+            }
+          >
+            {aggregatorView}
+          </Suspense>
+        );
+      case 'statistics':
+        return <Suspense fallback={null}>{statisticsView}</Suspense>;
+      case 'settings':
+        return <Suspense fallback={null}>{settingsView}</Suspense>;
+      default:
+        return mainWorkspace;
+    }
+  };
+
+  return (
+    <div
+      className={`h-full flex flex-col bg-bg-canvas relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
+    >
+      <BackgroundOverlay imageDataUrl={backgroundImageDataUrl} opacity={backgroundOpacity} />
+
+      <div className="relative z-10 h-full flex flex-col min-h-0">
+        <ConnectionLostOverlay />
+        <TitleBar />
+        <WebUIBetaBanner />
+
+        {globalModals}
+
+        {/*
+          Single persistent desktop hosts:
+          - Toolbar keeps taskStartService, scheduleService, global hotkeys and preflight/permission modals alive across ALL pages.
+          - ConnectionPanel keeps active-instance auto-reconnect alive even while ConnectPopover is closed.
+        */}
+        <Toolbar
+          headless
+          hideCollapseAll
+          showAddPanel={showAddTaskPanel}
+          onToggleAddPanel={toggleAddTaskPanel}
+          portalTarget={currentPage === 'main' ? toolbarSlotEl : null}
+        />
+        <ConnectionPanel
+          headless
+          forceExpanded
+          panelId={null}
+          portalTarget={connectionSlotEl}
+        />
+
+        <div className="flex-1 min-h-0 flex relative overflow-hidden">
+          <DesktopSidebar />
+          <main className="flex-1 min-w-0 flex flex-col bg-bg-canvas overflow-hidden relative">
+            {renderMainRoute()}
+          </main>
+        </div>
+
+        <StatusBar />
+        <ConnectPopover />
+
+        {/* Phase 2A keeps existing planning/assist overlays immediately reachable from sidebar; Phase 3/4 convert them into full PageShell views. */}
+        <CropWorkbenchModal
+          open={currentPage === 'crop'}
+          onClose={returnToMain}
+          initialTab={cropInitialTab}
+          onJumpToFlower={(family, color) => openFlowerPage({ family, color })}
+        />
+        <FlowerWorkbenchModal
+          open={currentPage === 'flower'}
+          onClose={returnToMain}
+          initialTarget={flowerJumpTarget}
+        />
+        <CookingWorkbenchModal open={currentPage === 'cooking'} onClose={returnToMain} />
+        <ResidentAssistModal
+          open={currentPage === 'assist'}
+          onClose={returnToMain}
+          hotkeyLabel={dialogueHotkey}
+        />
+      </div>
+
+      {toaster}
+    </div>
+  );
+}

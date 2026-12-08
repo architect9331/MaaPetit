@@ -121,7 +121,7 @@ export function TitleBar() {
   return (
     <div
       data-tauri-drag-region
-      className="h-8 flex items-center justify-between bg-bg-secondary border-b border-border select-none shrink-0"
+      className="h-8 flex items-center justify-between bg-bg-chrome border-b border-border-chrome select-none shrink-0"
     >
       {/* 左侧：窗口图标和标题 */}
       <div className="flex items-center h-full" data-tauri-drag-region>

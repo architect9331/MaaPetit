@@ -25,6 +25,9 @@ import {
   ConnectionPanel,
 } from '@/components';
 import { BackgroundOverlay } from '@/components/BackgroundOverlay';
+import { ShellProvider } from '@/components/shell/ShellContext';
+import { DesktopAppShell } from '@/components/shell/DesktopAppShell';
+import { DesktopMainWorkspace } from '@/components/shell/DesktopMainWorkspace';
 import type { BadPathType } from '@/components';
 import {
   autoLoadInterface,
@@ -219,7 +222,7 @@ function App() {
     projectInterface,
     interfaceTranslations,
     language,
-    sidePanelExpanded,
+    sidePanelExpanded: _sidePanelExpanded,
     setWindowSize: setWindowSizeStore,
     setWindowPosition: setWindowPositionStore,
     setUpdateInfo,
@@ -236,7 +239,7 @@ function App() {
     setShowUpdateDialog,
     showAddTaskPanel,
     setShowAddTaskPanel,
-    rightPanelWidth,
+    rightPanelWidth: _rightPanelWidth,
     rightPanelCollapsed,
     setRightPanelWidth: _setRightPanelWidth,
     setRightPanelCollapsed: _setRightPanelCollapsed,
@@ -413,12 +416,13 @@ function App() {
     };
   }, []);
 
-  const handleResizeStart = useCallback((e: React.MouseEvent) => {
+  const _handleResizeStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault(); // 防止选中文本
     isResizingRef.current = true;
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
   }, []);
+  void _handleResizeStart;
 
   // 允许其他组件触发同一套分隔条拖拽逻辑（例如 AddTaskPanel 顶部也可拖拽）
   useEffect(() => {
@@ -2025,7 +2029,140 @@ function App() {
     />
   );
 
-  // 运行统计与渔获日报页面
+  // 计算显示标题（根据 ProjectInterface V2 协议）
+  const getDisplayTitle = () => {
+    if (!projectInterface) return { title: 'MXU', subtitle: 'MaaFramework 下一代通用 GUI' };
+
+    const langKey = getInterfaceLangKey(language);
+    const translations = interfaceTranslations[langKey];
+
+    // 优先使用 title 字段（支持国际化），否则使用 name + version
+    // 注意：协议规定 title 默认为 name + version，不是 label + version
+    let title: string;
+    if (projectInterface.title) {
+      title = resolveI18nText(projectInterface.title, translations);
+    } else {
+      const version = projectInterface.version;
+      title = version ? `${projectInterface.name} ${version}` : projectInterface.name;
+    }
+
+    // 副标题：使用 description（支持国际化）或默认
+    const subtitle = projectInterface.description
+      ? resolveI18nText(projectInterface.description, translations)
+      : 'MaaFramework 下一代通用 GUI';
+
+    return { title, subtitle };
+  };
+
+  // 加载中或错误状态（设置/统计页仍允许直达，与原分支行为等价）
+  if (
+    (loadingState !== 'success' || !projectInterface) &&
+    currentPage !== 'settings' &&
+    currentPage !== 'statistics'
+  ) {
+    const { title: displayTitle, subtitle: displaySubtitle } = getDisplayTitle();
+
+    return (
+      <LoadingScreen
+        loadingState={loadingState}
+        errorMessage={errorMessage}
+        showBadPathModal={showBadPathModal}
+        badPathType={badPathType}
+        displayTitle={displayTitle}
+        displaySubtitle={displaySubtitle}
+        onRetry={loadInterface}
+      />
+    );
+  }
+
+  // 桌面端统一壳层：所有页面共享唯一常驻 Toolbar 与 ConnectionPanel 宿主
+  if (!isMobile) {
+    const globalModals = (
+      <>
+        {projectInterface?.welcome && (
+          <Suspense
+            fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}
+          >
+            <LazyAutoWelcomeDialog />
+          </Suspense>
+        )}
+
+        {projectInterface && setupVersion < SETUP_VERSION && (
+          <Suspense fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}>
+            <LazyFirstRunSetup />
+          </Suspense>
+        )}
+
+        {projectInterface && setupVersion >= SETUP_VERSION && !onboardingCompleted && (
+          <Suspense fallback={null}>
+            <LazyOnboardingOverlay />
+          </Suspense>
+        )}
+
+        {showInstallConfirmModal && (
+          <Suspense fallback={null}>
+            <LazyInstallConfirmModal />
+          </Suspense>
+        )}
+
+        {showVCRedistModal && (
+          <Suspense fallback={null}>
+            <LazyVCRedistModal
+              show={showVCRedistModal}
+              onClose={() => setShowVCRedistModal(false)}
+            />
+          </Suspense>
+        )}
+
+        {showBadPathModal && (
+          <Suspense fallback={null}>
+            <LazyBadPathModal show={showBadPathModal} type={badPathType} />
+          </Suspense>
+        )}
+
+        {versionWarning && (
+          <Suspense fallback={null}>
+            <LazyVersionWarningModal
+              current={versionWarning.current}
+              minimum={versionWarning.minimum}
+              onClose={() => setVersionWarning(null)}
+            />
+          </Suspense>
+        )}
+      </>
+    );
+
+    return (
+      <ShellProvider
+        showAddTaskPanel={showAddTaskPanel}
+        setShowAddTaskPanel={setShowAddTaskPanel}
+      >
+        <DesktopAppShell
+          backgroundImageDataUrl={backgroundImageDataUrl}
+          backgroundOpacity={backgroundOpacity}
+          globalModals={globalModals}
+          mainWorkspace={<DesktopMainWorkspace />}
+          aggregatorView={<LazyAggregatorPage />}
+          statisticsView={
+            <div key="statistics-page" className="flex-1 min-h-0 flex flex-col">
+              <LazyTaskStatsPage onClose={() => setCurrentPage('main')} />
+            </div>
+          }
+          settingsView={
+            <div
+              key="settings-page"
+              className={`flex-1 min-h-0 flex flex-col ${isSettingsExiting ? 'page-slide-right-exit' : ''}`}
+            >
+              <LazySettingsPage onClose={closeSettingsWithAnimation} />
+            </div>
+          }
+          toaster={toaster}
+        />
+      </ShellProvider>
+    );
+  }
+
+  // 移动端统计页
   if (currentPage === 'statistics') {
     return (
       <div
@@ -2058,7 +2195,7 @@ function App() {
     );
   }
 
-  // 设置页面
+  // 移动端设置页
   if (currentPage === 'settings') {
     return (
       <div
@@ -2069,7 +2206,6 @@ function App() {
           <ConnectionLostOverlay />
           <TitleBar />
           <WebUIBetaBanner />
-          {/* 安装确认模态框 - 在设置页面也需要能弹出 */}
           {showInstallConfirmModal && (
             <Suspense fallback={null}>
               <LazyInstallConfirmModal />
@@ -2083,11 +2219,6 @@ function App() {
               <LazySettingsPage onClose={closeSettingsWithAnimation} />
             </Suspense>
           </div>
-          {/*
-          让全局快捷键（开始/结束任务）在设置页也能触发：
-          Toolbar 内部监听 mxu-start-tasks / mxu-stop-tasks 并复用既有启动/停止逻辑。
-          这里不显示 Toolbar，仅用于挂载快捷键处理逻辑。
-        */}
           <div className="hidden">
             <Toolbar
               showAddPanel={showAddTaskPanel}
@@ -2100,66 +2231,18 @@ function App() {
     );
   }
 
-  // 计算显示标题（根据 ProjectInterface V2 协议）
-  const getDisplayTitle = () => {
-    if (!projectInterface) return { title: 'MXU', subtitle: 'MaaFramework 下一代通用 GUI' };
-
-    const langKey = getInterfaceLangKey(language);
-    const translations = interfaceTranslations[langKey];
-
-    // 优先使用 title 字段（支持国际化），否则使用 name + version
-    // 注意：协议规定 title 默认为 name + version，不是 label + version
-    let title: string;
-    if (projectInterface.title) {
-      title = resolveI18nText(projectInterface.title, translations);
-    } else {
-      const version = projectInterface.version;
-      title = version ? `${projectInterface.name} ${version}` : projectInterface.name;
-    }
-
-    // 副标题：使用 description（支持国际化）或默认
-    const subtitle = projectInterface.description
-      ? resolveI18nText(projectInterface.description, translations)
-      : 'MaaFramework 下一代通用 GUI';
-
-    return { title, subtitle };
-  };
-
-  // 加载中或错误状态
-  if (loadingState !== 'success' || !projectInterface) {
-    const { title: displayTitle, subtitle: displaySubtitle } = getDisplayTitle();
-
-    return (
-      <LoadingScreen
-        loadingState={loadingState}
-        errorMessage={errorMessage}
-        showBadPathModal={showBadPathModal}
-        badPathType={badPathType}
-        displayTitle={displayTitle}
-        displaySubtitle={displaySubtitle}
-        onRetry={loadInterface}
-      />
-    );
-  }
-
-  // 主页面
+  // 移动端主页面（<=767px，保留原有竖屏布局）
   return (
     <div
       className={`h-full flex flex-col bg-bg-primary relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
     >
       <BackgroundOverlay imageDataUrl={backgroundImageDataUrl} opacity={backgroundOpacity} />
       <div className="relative z-10 h-full flex flex-col">
-        {/* WebUI 模式下的连接断开覆盖层 */}
         <ConnectionLostOverlay />
-
-        {/* 自定义标题栏 */}
         <TitleBar />
-
-        {/* WebUI 测试版提示横幅 */}
         <WebUIBetaBanner />
 
-        {/* 欢迎弹窗 */}
-        {projectInterface.welcome && (
+        {projectInterface?.welcome && (
           <Suspense
             fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}
           >
@@ -2167,28 +2250,24 @@ function App() {
           </Suspense>
         )}
 
-        {/* 首次设置与使用须知 */}
         {setupVersion < SETUP_VERSION && (
           <Suspense fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}>
             <LazyFirstRunSetup />
           </Suspense>
         )}
 
-        {/* 新用户引导覆盖层 - 仅在右侧面板可见时显示 */}
         {setupVersion >= SETUP_VERSION && !onboardingCompleted && !rightPanelCollapsed && (
           <Suspense fallback={null}>
             <LazyOnboardingOverlay />
           </Suspense>
         )}
 
-        {/* 安装确认模态框 */}
         {showInstallConfirmModal && (
           <Suspense fallback={null}>
             <LazyInstallConfirmModal />
           </Suspense>
         )}
 
-        {/* VC++ 运行库缺失提示模态框 */}
         {showVCRedistModal && (
           <Suspense fallback={null}>
             <LazyVCRedistModal
@@ -2198,14 +2277,12 @@ function App() {
           </Suspense>
         )}
 
-        {/* 程序路径问题提示模态框 */}
         {showBadPathModal && (
           <Suspense fallback={null}>
             <LazyBadPathModal show={showBadPathModal} type={badPathType} />
           </Suspense>
         )}
 
-        {/* MaaFramework 版本警告弹窗 */}
         {versionWarning && (
           <Suspense fallback={null}>
             <LazyVersionWarningModal
@@ -2216,31 +2293,39 @@ function App() {
           </Suspense>
         )}
 
-        {/* 顶部标签栏 */}
         <TabBar />
 
         {currentPage === 'aggregator' ? (
           <>
-            <Suspense fallback={<div className="flex-1 min-h-0 flex items-center justify-center bg-bg-primary text-text-secondary" role="status">{t('common.loading')}</div>}>
+            <Suspense
+              fallback={
+                <div
+                  className="flex-1 min-h-0 flex items-center justify-center bg-bg-primary text-text-secondary"
+                  role="status"
+                >
+                  {t('common.loading')}
+                </div>
+              }
+            >
               <LazyAggregatorPage />
             </Suspense>
-            <div className="hidden"><Toolbar showAddPanel={showAddTaskPanel} onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)} /></div>
+            <div className="hidden">
+              <Toolbar
+                showAddPanel={showAddTaskPanel}
+                onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)}
+              />
+            </div>
           </>
-        ) : isMobile ? (
-          /* 移动端竖屏布局：单列纵向堆叠 */
+        ) : (
           <div key="main-view-mobile" className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            {/* 可滚动主内容区 */}
             <div className="flex-1 overflow-y-auto">
-              {/* 功能入口与连接设置 */}
               <div className="p-2 space-y-2">
                 <AccountStatusActions />
                 <ConnectionPanel />
               </div>
 
-              {/* 任务列表 */}
               <TaskList />
 
-              {/* 添加任务面板 */}
               <div
                 className="grid transition-[grid-template-rows] duration-150 ease-out"
                 style={{ gridTemplateRows: showAddTaskPanel ? '1fr' : '0fr' }}
@@ -2250,19 +2335,16 @@ function App() {
                 </div>
               </div>
 
-              {/* 工具栏（任务列表下方） */}
               <Toolbar
                 showAddPanel={showAddTaskPanel}
                 onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)}
               />
 
-              {/* 运行日志 */}
               <div className="p-2">
                 <LogsPanel />
               </div>
             </div>
 
-            {/* 浮动按钮：定位到运行日志 */}
             <button
               type="button"
               onClick={() =>
@@ -2274,77 +2356,6 @@ function App() {
             >
               <ScrollText className="w-5 h-5" />
             </button>
-          </div>
-        ) : (
-          /* 桌面端横向分栏布局 */
-          <div key="main-view" className="flex-1 flex overflow-hidden">
-            {/* 左侧任务列表区 */}
-            <div
-              className="flex-1 flex flex-col border-r border-border"
-              style={{ minWidth: MIN_LEFT_PANEL_WIDTH }}
-            >
-              {/* 任务列表 */}
-              <TaskList />
-
-              {/* 添加任务面板 - 使用 grid 动画实现平滑展开/折叠 */}
-              <div
-                className="grid transition-[grid-template-rows] duration-150 ease-out"
-                style={{ gridTemplateRows: showAddTaskPanel ? '1fr' : '0fr' }}
-              >
-                <div className="overflow-hidden min-h-0">
-                  <AddTaskPanel />
-                </div>
-              </div>
-
-              {/* 底部工具栏 */}
-              <Toolbar
-                showAddPanel={showAddTaskPanel}
-                onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)}
-              />
-            </div>
-
-            {/* 分隔条 Resizer */}
-            <div
-              className={`${rightPanelCollapsed ? 'w-4' : 'w-1'} hover:bg-accent/50 cursor-col-resize flex items-center justify-center group shrink-0 transition-all select-none bg-transparent`}
-              onMouseDown={handleResizeStart}
-              title={t('common.resizeOrCollapse', '拖动调整宽度，向右拖动到底可折叠')}
-            >
-              {/* 可视化把手 */}
-              <div className="w-[2px] h-8 rounded-full transition-colors bg-border group-hover:bg-accent" />
-            </div>
-
-            {/* 右侧信息面板 */}
-            {!rightPanelCollapsed && (
-              <div
-                className={`flex flex-col p-3 bg-bg-primary overflow-x-hidden border-l border-transparent ${sidePanelExpanded ? 'gap-3 overflow-y-auto' : 'overflow-hidden'}`}
-                style={{
-                  width: rightPanelWidth,
-                  minWidth: 240,
-                  // 允许收缩但保持最小宽度，确保窗口缩小时不被裁切
-                  flexShrink: 1,
-                }}
-              >
-                {/* 功能入口 */}
-                <div className={sidePanelExpanded ? '' : 'mb-3'}>
-                  <AccountStatusActions />
-                </div>
-
-                {/* 连接设置（可折叠）- 使用 grid 动画 */}
-                <div
-                  className="grid transition-[grid-template-rows] duration-150 ease-out"
-                  style={{ gridTemplateRows: sidePanelExpanded ? '1fr' : '0fr' }}
-                >
-                  <div className="overflow-hidden min-h-0 flex flex-col gap-3">
-                    {/* 连接设置（设备/资源选择） */}
-                    <ConnectionPanel />
-
-                  </div>
-                </div>
-
-                {/* 运行日志 */}
-                <LogsPanel />
-              </div>
-            )}
           </div>
         )}
       </div>
