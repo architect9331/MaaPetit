@@ -1024,8 +1024,13 @@ export function TaskItem({
           )}
         </div>
 
-        {/* 任务名称 + 展开区域容器 */}
-        <div className="flex-1 flex items-center min-w-0">
+        {/* 任务名称 + 展开/摘要区域容器 */}
+        <div
+          className={clsx(
+            'flex-1 min-w-0',
+            desktopMode ? 'flex flex-col justify-center gap-0.5' : 'flex items-center',
+          )}
+        >
           {isEditing ? (
             <InlineNameEditor
               value={editName}
@@ -1034,6 +1039,63 @@ export function TaskItem({
               onCancel={handleCancelEdit}
               placeholder={originalLabel}
             />
+          ) : desktopMode ? (
+            <>
+              <div
+                className="flex items-center gap-1.5 min-w-0 cursor-pointer"
+                onClick={handleNameClick}
+                title={isIncompatible ? incompatibleReason : displayName}
+              >
+                <span
+                  className={clsx(
+                    'min-w-0 text-sm font-medium truncate',
+                    completedPeriod || isIncompatible
+                      ? 'text-text-muted'
+                      : task.enabled
+                        ? 'text-text-primary'
+                        : task.runOnce
+                          ? 'text-accent'
+                          : 'text-text-muted',
+                  )}
+                >
+                  {displayName}
+                </span>
+                {periodLabel && (
+                  <span
+                    className="shrink-0 text-[11px] text-text-muted rounded-md bg-bg-panel px-1.5 py-0.5"
+                    title={
+                      accountError
+                        ? `账号状态读取失败：${accountError}`
+                        : completedPeriod
+                          ? '保留勾选，当前周期自动跳过；下个周期自动恢复。'
+                          : '执行前会再次读取账号状态。'
+                    }
+                  >
+                    {accountError ? '状态读取失败' : periodLabel}
+                  </span>
+                )}
+              </div>
+              {isIncompatible ? (
+                <span className="inline-flex items-center gap-1 text-xs text-warning truncate">
+                  <AlertCircle className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{incompatibleReason}</span>
+                </span>
+              ) : (
+                showOptionPreview &&
+                optionPreviews.length > 0 && (
+                  <p className="text-xs text-text-muted truncate">
+                    {optionPreviews
+                      .slice(0, 2)
+                      .map((p) =>
+                        p.type === 'switch'
+                          ? `${stripInlineRichText(p.label)}: ${p.value}`
+                          : `${stripInlineRichText(p.label)}: ${stripInlineRichText(p.value)}`,
+                      )
+                      .join(' · ')}
+                  </p>
+                )
+              )}
+            </>
           ) : (
             <>
               {/* 任务名称：桌面端单击聚焦右侧详情，移动端单击切换选中 */}

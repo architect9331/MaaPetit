@@ -1792,26 +1792,26 @@ export function Toolbar({
   const barContent = (
     <div
       className={clsx(
-        'flex items-center justify-between gap-2 px-3 py-2 bg-bg-elevated border-t border-border',
+        '@container flex items-center justify-between gap-2 px-3 py-2 bg-bg-elevated border-t border-border',
         className,
       )}
     >
       {/* 左侧工具按钮 */}
-      <div className="flex items-center gap-1 min-w-0">
+      <div className="flex items-center gap-1 min-w-0 shrink-0">
         {/* 全选/取消全选 */}
         <button
           onClick={handleSelectAll}
           disabled={tasks.length === 0}
           className={clsx(
-            'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm transition-colors',
+            'flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 transition-colors',
             tasks.length === 0
               ? 'text-text-muted cursor-not-allowed'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
           )}
           title={allEnabled ? t('taskList.deselectAll') : t('taskList.selectAll')}
         >
-          {allEnabled ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
-          <span className="hidden sm:inline">
+          {allEnabled ? <CheckSquare className="w-4 h-4 shrink-0" /> : <Square className="w-4 h-4 shrink-0" />}
+          <span className="hidden @[360px]:inline">
             {allEnabled ? t('taskList.deselectAll') : t('taskList.selectAll')}
           </span>
         </button>
@@ -1822,7 +1822,7 @@ export function Toolbar({
             onClick={handleCollapseAll}
             disabled={tasks.length === 0}
             className={clsx(
-              'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm transition-colors',
+              'flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 transition-colors',
               tasks.length === 0
                 ? 'text-text-muted cursor-not-allowed'
                 : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
@@ -1830,11 +1830,11 @@ export function Toolbar({
             title={anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
           >
             {anyExpanded ? (
-              <ChevronsDownUp className="w-4 h-4" />
+              <ChevronsDownUp className="w-4 h-4 shrink-0" />
             ) : (
-              <ChevronsUpDown className="w-4 h-4" />
+              <ChevronsUpDown className="w-4 h-4 shrink-0" />
             )}
-            <span className="hidden sm:inline">
+            <span className="hidden @[400px]:inline">
               {anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
             </span>
           </button>
@@ -1845,20 +1845,20 @@ export function Toolbar({
           id="add-task-button"
           onClick={onToggleAddPanel}
           className={clsx(
-            'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm transition-colors',
+            'flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 transition-colors',
             showAddPanel
               ? 'bg-accent/10 text-accent'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
           )}
           title={t('taskList.addTask')}
         >
-          <Plus className="w-4 h-4" />
-          <span className="hidden sm:inline">{t('taskList.addTask')}</span>
+          <Plus className="w-4 h-4 shrink-0" />
+          <span className="hidden @[360px]:inline">{t('taskList.addTask')}</span>
         </button>
       </div>
 
       {/* 右侧执行按钮组 */}
-      <div className="flex items-center gap-2 relative shrink-0">
+      <div className="flex items-center gap-1.5 relative shrink-0">
         {/* 定时执行按钮和状态气泡 */}
         <ScheduleButton
           enabledCount={instance?.schedulePolicies?.filter((p) => p.enabled).length || 0}
@@ -1873,7 +1873,7 @@ export function Toolbar({
           onClick={() => void handleStartStop()}
           disabled={isDisabled || isStopping || (isStarting && !isStartStopRunning)}
           className={clsx(
-            'flex items-center gap-2 px-4 h-9 rounded-[8px] text-sm font-semibold transition-all',
+            'flex items-center gap-1.5 px-3.5 h-9 rounded-[8px] text-sm font-semibold whitespace-nowrap shrink-0 transition-all',
             isStopping
               ? 'bg-warning text-white'
               : isStartStopRunning
