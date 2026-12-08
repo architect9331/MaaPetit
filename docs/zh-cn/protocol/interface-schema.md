@@ -130,8 +130,8 @@ MaaPetit 仅声明一个名为 `petit_windows` 的 Win32 控制器：
 | `claim_bazaar_daily` | 星空街市 · 每日交游领奖 | `tasks/Routine.json` | `routine` | `false` | 否 | `MaaPetit_ClaimBazaarDaily` | 无 |
 | `auto_navigate` | 自动寻路（前往星空街市 / 找友邻） | `tasks/Routine.json` | `routine` | `false` | 否 | `MaaPetit_AutoNavigate` | `Nav_Mode`, `Nav_CustomNpc` |
 | `redeem_codes` | 兑换码兑换 | `tasks/Routine.json` | `routine` | `false` | 否 | `MaaPetit_RedeemCodes` | `Redeem_UseBuiltin`, `Redeem_Codes` |
-| `fishing_spot` | 定点自动钓鱼 | `tasks/Fishing.json` | `periodic` | `true` | 否 | `MaaPetit_Fishing` | `Fishing_MaxCasts`, `Fishing_CastHold`, `Fishing_AutoAim`, `Fishing_TargetQuality`, `Fishing_AutoEat`, `Fishing_RecordHarvest` |
-| `fishing_coastal` | 海岸巡逻自动钓鱼 | `tasks/Fishing.json` | `periodic` | `false` | 否 | `MaaPetit_CoastalFishing` | `CoastalFishing_MaxCatches`, `CoastalFishing_TargetQuality`, `CoastalFishing_AutoEat`, `CoastalFishing_RecordHarvest` |
+| `fishing_spot` | 定点自动钓鱼 | `tasks/Fishing.json` | `periodic` | `true` | 否 | `MaaPetit_Fishing` | `Fishing_MaxCasts`, `Fishing_CustomStop`, `Fishing_CastHold`, `Fishing_AutoAim`, `Fishing_TargetQuality`, `Fishing_AutoEat`, `Fishing_RecordHarvest` |
+| `fishing_coastal` | 海岸巡逻自动钓鱼 | `tasks/Fishing.json` | `periodic` | `false` | 否 | `MaaPetit_CoastalFishing` | `CoastalFishing_MaxCatches`, `CoastalFishing_CustomStop`, `CoastalFishing_TargetQuality`, `CoastalFishing_AutoEat`, `CoastalFishing_RecordHarvest` |
 | `fishing_bazaar_bridge` | 星空街市绕桥自动钓鱼 | `tasks/Fishing.json` | `periodic` | `false` | 否 | `MaaPetit_BazaarBridgeFishing` | `BazaarFishing_MaxCatches`, `BazaarFishing_AvoidCompetition`, `BazaarFishing_AutoEat`, `BazaarFishing_RecordHarvest` |
 | `auto_cook` | 安全自动做菜 | `tasks/Cooking.json` | `periodic` | `false` | 否 | `MaaPetit_AutoCook` | `AutoCook_MaxRounds` |
 | `close_game` | 关闭游戏 | `tasks/CloseGame.json` | `game_control` | `false` | 否 | `MaaPetit_CloseGame` | `CloseGame_Mode` |
@@ -163,7 +163,7 @@ MaaPetit 仅声明一个名为 `petit_windows` 的 Win32 控制器：
 | `select` | `cases: [{name, label, pipeline_override, option?}]`, `default_case: "<name>"` | 命中单个 `case.name` 后注入其 `pipeline_override`；若该 `case` 含嵌套 `option` 数组则激活子选项 | `"gold_priority"` | `{"type": "select", "caseName": "gold_priority"}` |
 | `switch` | `cases: [{name: "Yes", ...}, {name: "No", ...}]`, `default_case: "Yes" \| "No"` | 清单层面采用 `Yes` / `No` 二元 `cases` 声明各自的 `pipeline_override`；界面渲染为布尔开关 | `true` 或 `false` | `{"type": "switch", "value": true}`（运行时由客户端映射回 `"Yes"` / `"No"` 分支） |
 | `checkbox` | `cases: [{name, label, pipeline_override}]`, `default_case: ["..."]` | 按勾选的多个 `case.name` 依次深度合并各自的 `pipeline_override`（常用于拼接 `modules` 布尔字典） | `["vip_card", "letter_box"]` | `{"type": "checkbox", "caseNames": ["vip_card", "letter_box"]}` |
-| `input` | `inputs: [{name, label?, default, input_type?, pipeline_type?, verify?, pattern_msg?}]`, `pipeline_override` | 将 `pipeline_override` 中的 `"{field_name}"` 占位符替换为用户输入文本；若声明 `pipeline_type: "int"` 则转为整数；`verify` 提供正则校验 | `{"seconds": "600"}` | `{"type": "input", "values": {"seconds": "600"}}` |
+| `input` | `inputs: [{name, label?, default, input_type?, pipeline_type?, verify?, pattern_msg?}]`, `min_filled?`, `min_filled_msg?`, `pipeline_override` | 将 `pipeline_override` 中的 `"{field_name}"` 占位符替换为用户输入文本；若声明 `pipeline_type: "int"` 则转为整数（空值回退 `0`）；`verify` 校验非空值，`min_filled` 要求至少填写指定数量字段 | `{"seconds": "600"}` | `{"type": "input", "values": {"seconds": "600"}}` |
 
 ### 全局选项与设置面板分组
 
@@ -175,7 +175,7 @@ MaaPetit 仅声明一个名为 `petit_windows` 的 Win32 控制器：
 | `runtime_behavior` | 运行行为 | `true` | `FocusLostBehavior`, `GameDisplayProfile` |
 | `pickup_assist` | 自动拾取过滤 | `false` | `AssistPickupAllowPick`, `AssistPickupAllowHarvest`, `AssistPickupAllowSnowball`, `AssistPickupWhitelist`, `AssistPickupBlacklist` |
 
-### 全量选项参考表（共 60 项）
+### 全量选项参考表（共 64 项）
 
 #### 1. 全局运行、游戏键位与对话辅助（10 项）
 
@@ -205,17 +205,21 @@ MaaPetit 仅声明一个名为 `petit_windows` 的 Win32 控制器：
 | `Nav_Mode` | 寻路目标 | `select` | `"bazaar"` | `bazaar`（星空街市入口）、`aisashani`（找艾莎莎尼）、`custom`（指定友邻） |
 | `Nav_CustomNpc` | 指定友邻名称 | `input` | `"艾莎莎尼"` | 字段 `npc_name` |
 
-#### 3. 自动钓鱼、自动做菜与开发采图（16 项）
+#### 3. 自动钓鱼、自动做菜与开发采图（20 项）
 
 | 选项键名 | 中文标签 | 类型 | 默认值 | 可选 `cases` 或 `inputs` 字段 |
 | --- | --- | --- | --- | --- |
 | `Fishing_MaxCasts` | 计划抛竿次数 | `select` | `"20"` | `10`, `20`, `50`, `100` |
+| `Fishing_CustomStop` | 自定义停止条件 | `switch` | `"No"` | `Yes`（激活 `Fishing_CustomStopLimits`）, `No` |
+| `Fishing_CustomStopLimits` | 停止条件数值（至少填一项） | `input` | `""` / `""` | 字段 `target_catches`, `max_duration_minutes`（均要求 `^[1-9][0-9]*$`，`min_filled: 1`） |
 | `Fishing_CastHold` | 抛竿蓄力时长 | `select` | `"normal"` | `short`（`0.2s`）、`normal`（`0.35s`）、`long`（`0.65s`） |
 | `Fishing_AutoAim` | 抛竿自动瞄准鱼影 | `switch` | `"Yes"` | `Yes`, `No` |
 | `Fishing_TargetQuality` | 鱼影目标策略 | `select` | `"all"` | `all`, `gold_priority` |
 | `Fishing_AutoEat` | 饥饿值为 0 时自动吃食物 | `switch` | `"Yes"` | `Yes`, `No` |
 | `Fishing_RecordHarvest` | 统计钓获鱼类名称 | `switch` | `"Yes"` | `Yes`, `No` |
 | `CoastalFishing_MaxCatches` | 计划钓获条数 | `select` | `"unlimited"` | `unlimited`（映射 `0`）、`20`, `50`, `100` |
+| `CoastalFishing_CustomStop` | 自定义停止条件 | `switch` | `"No"` | `Yes`（激活 `CoastalFishing_CustomStopLimits`）, `No` |
+| `CoastalFishing_CustomStopLimits` | 停止条件数值（至少填一项） | `input` | `""` / `""` | 字段 `target_catches`, `max_duration_minutes`（均要求 `^[1-9][0-9]*$`，`min_filled: 1`） |
 | `CoastalFishing_TargetQuality` | 鱼影目标策略 | `select` | `"all"` | `all`, `gold_priority`, `gold_only` |
 | `CoastalFishing_AutoEat` | 饥饿值为 0 时自动吃食物 | `switch` | `"Yes"` | `Yes`, `No` |
 | `CoastalFishing_RecordHarvest` | 统计钓获鱼类名称 | `switch` | `"Yes"` | `Yes`, `No` |

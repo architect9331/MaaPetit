@@ -23,6 +23,7 @@ from game_view import scale_bottom_anchored_roi
 BAG_FULL_KEYWORDS = ("背包已满", "背包空间不足", "背包满了", "鱼竿损坏", "工具耐久", "鱼饵不足", "没有鱼饵")
 NO_STAMINA_KEYWORDS = ("没有力气", "无法使用工具", "食用食物", "体力不足", "饱食度不足")
 REJECT_CAST_KEYWORDS = ("离水面近一点", "无法钓鱼", "不可钓鱼", "不能钓鱼", "太远")
+LINE_SNAP_KEYWORDS = ("鱼线断了", "鱼线崩断", "断线", "鱼跑了", "逃走了", "脱钩")
 BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
     "点击任意处领取奖励",
     "点击任意位置领取奖励",
@@ -572,6 +573,7 @@ class ReelResult:
     used_background: bool
     dialogue_frame: np.ndarray | None = None
     catch_toast_frames: tuple[np.ndarray, ...] = ()
+    toast_detected: bool = False
 
     @property
     def catch_toast_frame(self) -> np.ndarray | None:
@@ -1805,7 +1807,16 @@ def run_reel_loop(
         used_background=used_background,
         dialogue_frame=dialogue_frame,
         catch_toast_frames=_select_toast_frames(now_fn()) if outcome in ("caught", "new_catch") else (),
+        toast_detected=bool(toast_scored),
     )
+
+
+def is_line_snap_after_reel(runtime, *, toast_detected: bool) -> bool:
+    """Check center toast for line-snap/escape prompts when no real fish toast was seen."""
+    if toast_detected or not callable(getattr(runtime, "find_text", None)):
+        return False
+    snap_frame = runtime.capture()
+    return runtime.find_text(LINE_SNAP_KEYWORDS, roi=CENTER_TOAST_ROI, frame=snap_frame) is not None
 
 
 def _resolve_tool_ring_vk(runtime) -> int:

@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-TRANSLATABLE_FIELDS = {"welcome", "description", "contact", "label", "pattern_msg"}
+TRANSLATABLE_FIELDS = {"welcome", "description", "contact", "label", "pattern_msg", "min_filled_msg"}
 
 
 def _read_json(path: Path):

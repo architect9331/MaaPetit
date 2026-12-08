@@ -265,5 +265,16 @@
   "option.PierBypassTest_PostPassDistance.description": "How long to walk along the shoreline after clearing the pier before automatically turning 180 degrees for the return pass.",
   "option.PierBypassTest_PostPassDistance.case.short": "Short (1.8s)",
   "option.PierBypassTest_PostPassDistance.case.normal": "Standard (2.5s, recommended)",
-  "option.PierBypassTest_PostPassDistance.case.long": "Long (4.0s)"
+  "option.PierBypassTest_PostPassDistance.case.long": "Long (4.0s)",
+  "option.Fishing_CustomStop.label": "Custom Stop Condition",
+  "option.Fishing_CustomStop.description": "When enabled, stop when either the custom catch count or max duration below is reached first, overriding the planned cast limit above.",
+  "option.CoastalFishing_CustomStop.description": "When enabled, stop when either the custom catch count or max duration below is reached first, overriding the planned catch limit above.",
+  "option.Fishing_CustomStopLimits.label": "Stop Thresholds (Fill at Least One)",
+  "option.Fishing_CustomStopLimits.description": "Fill either field or both; when both are set, whichever is reached first ends the task.",
+  "option.Fishing_CustomStopLimits.min_filled_msg": "When Custom Stop Condition is enabled, enter at least one of Target Catches or Max Duration.",
+  "option.Fishing_CustomStopLimits.input.target_catches.label": "Target Catches",
+  "option.Fishing_CustomStopLimits.input.target_catches.description": "Counts only fish successfully caught in this task; empty casts and line snaps are excluded, and counting still works with fish-name logging disabled.",
+  "option.Fishing_CustomStopLimits.input.max_duration_minutes.label": "Max Duration (Minutes)",
+  "option.Fishing_CustomStopLimits.input.max_duration_minutes.description": "Timed from when this fishing task starts executing; patrolling, fish search, and bite waiting count, while queue waiting and focus-loss pauses do not.",
+  "option.Fishing_CustomStopLimits.input.positive_int.pattern_msg": "Enter a positive integer greater than 0 (leave blank to disable this limit)."
 }

@@ -36,6 +36,7 @@ Coastal Patrol is built for long AFK sessions across starter and expanded Level 
 | **Cast Charge Duration** | Spot Auto-Fishing | `Medium cast (0.35s, Recommended)` (default), `Short cast (0.20s)`, `Long cast (0.65s)` | Hold duration for Left Mouse Button when casting without shadow lock |
 | **Auto-Eat Food at 0 Stamina** | All 3 modes | `Enabled` (default), `Disabled` | Eats quick-slot food (`Z`) at `0` stamina before casting; stops safely when no food remains |
 | **Log Caught Fish Names** | All 3 modes | `Enabled` (default), `Disabled` | Recognizes caught species names and writes session totals to logs and the Fishing Report |
+| **Custom Stop Condition** | Coastal Patrol & Spot Auto-Fishing | `Disabled` (default), `Enabled` (Target Catches / Max Duration in minutes) | Enter one or both positive integers; whichever is reached first ends the task safely (focus-loss pause and queue wait are excluded from duration; empty casts and line snaps are excluded from catches) |
 
 ## Shared Protections
 

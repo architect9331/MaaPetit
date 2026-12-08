@@ -30,6 +30,12 @@ import {
 import i18n, { getInterfaceLangKey } from '@/i18n';
 import { findSwitchCase } from '@/utils/optionHelpers';
 import { getCheckboxMaxCount, getCheckboxMinCount } from '@/utils/checkboxOptionValidation';
+import {
+  countFilledInputs,
+  getInputFieldPatternError,
+  getInputMinFilled,
+  normalizeInputFieldValue,
+} from '@/utils/inputOptionValidation';
 import { stripInlineRichText } from '@/utils/richText';
 import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
 import { GameKeyInput } from './GameKeyInput';
@@ -289,6 +295,7 @@ function InputField({
   isMxuOption = false,
   isHotkey = false,
   labelContent,
+  forceError = false,
   t,
 }: {
   input: InputItem;
@@ -301,6 +308,7 @@ function InputField({
   isMxuOption?: boolean;
   isHotkey?: boolean;
   labelContent?: ReactNode;
+  forceError?: boolean;
   t?: (key: string) => string;
 }) {
   // 对于 MXU 内置选项，使用 t() 翻译
@@ -327,19 +335,12 @@ function InputField({
         : input.default || undefined
       : resolveI18nText(input.placeholder, langKey) || input.default || undefined;
 
-  // 验证输入
+  // 验证输入（忽略首尾空白；空值由选项级 min_filled 约束）
   const validationError = useMemo(() => {
-    if (!input.verify || !value) return null;
-    try {
-      const regex = new RegExp(input.verify);
-      if (!regex.test(value)) {
-        return patternMsg || i18n.t('taskRuntime.inputFormatError');
-      }
-    } catch {
-      // 正则无效，跳过验证
-    }
-    return null;
-  }, [input.verify, value, patternMsg]);
+    if (!getInputFieldPatternError(input, value)) return null;
+    return patternMsg || i18n.t('taskRuntime.inputFormatError');
+  }, [input, value, patternMsg]);
+  const useValidatedNumericText = input.pipeline_type === 'int' && Boolean(input.verify);
 
   const controlClassName = labelContent
     ? 'min-w-0 flex-1 basis-0'
@@ -392,12 +393,18 @@ function InputField({
             onChange={onChange}
             placeholder={inputPlaceholder}
             disabled={disabled}
-            hasError={!!validationError}
+            hasError={!!validationError || forceError}
             className={controlClassName}
-            type={input.password ? 'password' : input.pipeline_type === 'int' ? 'number' : 'text'}
+            type={
+              input.password
+                ? 'password'
+                : input.pipeline_type === 'int' && !useValidatedNumericText
+                  ? 'number'
+                  : 'text'
+            }
             inputMode={input.pipeline_type === 'int' ? 'numeric' : undefined}
-            step={input.pipeline_type === 'int' ? 1 : undefined}
-            integerOnly={input.pipeline_type === 'int'}
+            step={input.pipeline_type === 'int' && !useValidatedNumericText ? 1 : undefined}
+            integerOnly={input.pipeline_type === 'int' && !useValidatedNumericText}
           />
         )}
       </div>
@@ -780,6 +787,20 @@ export function OptionEditor({
       />
     );
 
+    const minFilled = optionDef.type === 'input' ? getInputMinFilled(optionDef) : 0;
+    const filledCount =
+      optionDef.type === 'input' ? countFilledInputs(optionDef, inputValues) : 0;
+    const isBelowMinFilled = minFilled > 0 && filledCount < minFilled;
+    const minFilledErrorText =
+      isBelowMinFilled && optionDef.type === 'input'
+        ? (isMxuOption
+            ? optionDef.min_filled_msg
+              ? t(optionDef.min_filled_msg)
+              : t('optionEditor.inputMinimumFilled', { min: minFilled })
+            : resolveI18nText(optionDef.min_filled_msg, langKey) ||
+              t('optionEditor.inputMinimumFilled', { min: minFilled }))
+        : null;
+
     return (
       <div
         className={clsx(
@@ -790,7 +811,8 @@ export function OptionEditor({
       >
         {!inline && <div className="max-w-[60%]">{labelContent}</div>}
         {fields.map((input) => {
-          const inputValue = inputValues[input.name] ?? input.default ?? '';
+          const rawVal = inputValues[input.name] ?? input.default ?? '';
+          const inputValue = typeof rawVal === 'string' ? rawVal : normalizeInputFieldValue(rawVal);
           const isHotkey = optionDef.type === 'hotkey';
 
           return (
@@ -800,6 +822,7 @@ export function OptionEditor({
               labelContent={inline ? labelContent : undefined}
               value={inputValue}
               isHotkey={isHotkey}
+              forceError={isBelowMinFilled}
               onChange={(newVal) => {
                 if (effectiveDisabled) return;
                 commitOptionValue({
@@ -816,6 +839,12 @@ export function OptionEditor({
             />
           );
         })}
+        {minFilledErrorText && (
+          <div className="flex items-center gap-1 text-xs text-error">
+            <AlertCircle className="w-3 h-3 flex-shrink-0" />
+            <span>{minFilledErrorText}</span>
+          </div>
+        )}
       </div>
     );
   }

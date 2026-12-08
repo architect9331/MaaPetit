@@ -26,6 +26,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { maaService } from '@/services/maaService';
 import { useResolvedContent } from '@/services/contentResolver';
 import { generateTaskPipelineOverride } from '@/utils';
+import { validateInstanceInputOptions } from '@/utils/inputOptionValidation';
 import { OptionEditor, SwitchGrid, switchHasNestedOptions } from './OptionEditor';
 import { ContextMenu, useContextMenu } from './ContextMenu';
 import { Tooltip } from './ui/Tooltip';
@@ -304,6 +305,21 @@ function OptionListRenderer({
           : optionResourceIncompatible
             ? 'resource'
             : undefined;
+        const customStopOverrideKey =
+          group.optionKey === 'Fishing_MaxCasts'
+            ? 'Fishing_CustomStop'
+            : group.optionKey === 'CoastalFishing_MaxCatches'
+              ? 'CoastalFishing_CustomStop'
+              : null;
+        const customStopVal = customStopOverrideKey ? optionValues[customStopOverrideKey] : undefined;
+        const isOverriddenByCustomStop =
+          customStopVal?.type === 'switch' && customStopVal.value === true;
+        const inactiveHint = isOverriddenByCustomStop
+          ? {
+              label: t('optionEditor.overriddenByCustomStopLabel'),
+              description: t('optionEditor.overriddenByCustomStopDesc'),
+            }
+          : undefined;
         return (
           <OptionEditor
             key={group.optionKey}
@@ -314,6 +330,7 @@ function OptionListRenderer({
             disabled={disabled || optionIncompatible}
             controllerIncompatible={optionIncompatible}
             parentIncompatibilityReason={parentIncompatibilityReason}
+            inactiveHint={inactiveHint}
           />
         );
       })}
@@ -526,6 +543,18 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
     // 获取对应的 maaTaskId
     const maaTaskId = findMaaTaskIdBySelectedTaskId(instanceId, task.id);
     if (maaTaskId === null) {
+      return;
+    }
+
+    const inputViolations = validateInstanceInputOptions(
+      [task],
+      projectInterface,
+      currentControllerName,
+      currentResourceName,
+      useAppStore.getState().globalOptionValues,
+    );
+    if (inputViolations.length > 0) {
+      loggers.task.warn('Skipped live pipeline override because input options are invalid:', inputViolations);
       return;
     }
 

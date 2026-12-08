@@ -43,6 +43,11 @@ from daily.exploration import DialogueDetector
 from daily.runtime import Runtime
 from game_view import DisplayProfile
 from fishing_stats import FishingSessionTracker
+from fishing_stop import (
+    FishingStopController,
+    format_stop_reason_tag,
+    parse_fishing_stop_policy,
+)
 from fishing_vision import (
     BAG_FULL_KEYWORDS,
     BiteHit,
@@ -59,6 +64,7 @@ from fishing_vision import (
     format_harvest_summary,
     inspect_catch_toast_rarity,
     is_cast_line_active,
+    is_line_snap_after_reel,
     make_idle_hud_ready_fn,
     make_pre_eat_ready_fn,
     recognize_catch_info,
@@ -181,7 +187,11 @@ class FishingAction(CustomAction):
         adapter = runtime._foreground_input()
 
         params = parse_custom_param(argv.custom_action_param)
-        max_casts = max(1, min(200, int(params.get("max_casts", 20))))
+        stop_policy = parse_fishing_stop_policy(params, mode="spot")
+        if stop_policy.is_invalid_custom:
+            runtime.log("已启用自定义停止条件，但未设置有效的钓获条数或最长执行时长，定点自动钓鱼安全停止。")
+            return False
+        max_casts = stop_policy.legacy_max_casts or 20
         cast_hold = max(0.08, min(1.5, float(params.get("cast_hold", 0.35))))
         bite_timeout = max(8.0, min(40.0, float(params.get("bite_timeout", 18.0))))
         reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
@@ -196,12 +206,15 @@ class FishingAction(CustomAction):
             runtime.log("缺少咬钩图标模板 resource/image/fishing/bite_icon.png，无法启动自动钓鱼。")
             return False
 
+        stop_ctrl = FishingStopController(stop_policy)
+        stop_ctrl.start()
+
         aim_enabled = auto_aim and coastal_vision.reticle_ready
         aim_suffix = "（优先金边）" if (aim_enabled and target_quality == "gold_priority") else ""
         aim_note = f" + 抛竿落点自动瞄准鱼影{aim_suffix}" if aim_enabled else ""
         eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
         runtime.log(
-            f"开始定点自动钓鱼（计划 {max_casts} 竿，抛竿蓄力 {cast_hold:.2f}s{aim_note}，咬钩图标 + 红线防断线{eat_note}）……"
+            f"开始定点自动钓鱼（{stop_policy.startup_target_note()}，抛竿蓄力 {cast_hold:.2f}s{aim_note}，咬钩图标 + 红线防断线{eat_note}）……"
         )
         casts = 0
         catches = 0
@@ -228,18 +241,31 @@ class FishingAction(CustomAction):
         loop_steps = 0
 
         def _summary(ending: str) -> str:
+            reason_tag = "" if ending == "已停止" else format_stop_reason_tag(stop_reason)
             eat_note_end = f"，自动进食 {eats} 次" if eats > 0 else ""
             harvest_summary = format_harvest_summary(harvest_counts, catches, fish_rarity=stats_tracker.fish_rarity)
             harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
-            return f"定点自动钓鱼{ending}：共抛竿 {casts} 次，完成收竿 {catches} 次{eat_note_end}{harvest_note}。"
+            return (
+                f"定点自动钓鱼{ending}{reason_tag}：共抛竿 {casts} 次，完成收竿 {catches} 次"
+                f"{eat_note_end}{harvest_note}。"
+            )
 
         try:
-            while casts < max_casts and loop_steps < max_loop_guards:
+            while (
+                (casts < max_casts and loop_steps < max_loop_guards)
+                if stop_policy.uses_legacy_cast_cap
+                else (not runtime.stopped)
+            ):
                 loop_steps += 1
                 idx = casts + 1
                 if runtime.stopped:
                     stop_reason = "手动停止"
                     return False
+                reached_reason = stop_ctrl.check(catches)
+                if reached_reason is not None:
+                    stop_reason = reached_reason
+                    runtime.log(f"已满足自定义停止条件（{reached_reason}），定点自动钓鱼安全收尾。")
+                    break
 
                 pre_frame = runtime.capture()
                 if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=pre_frame) is not None:
@@ -354,6 +380,13 @@ class FishingAction(CustomAction):
                     and is_cast_line_active(vision, pre_frame)
                     and not vision.is_tool_visible(pre_frame, runtime, allow_ocr=True)
                 )
+                reached_reason = stop_ctrl.check(catches)
+                if reached_reason is not None:
+                    if already_cast:
+                        retract_cast_and_wait(runtime, adapter, vision)
+                    stop_reason = reached_reason
+                    runtime.log(f"已满足自定义停止条件（{reached_reason}），定点自动钓鱼安全收尾。")
+                    break
                 if already_cast:
                     if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=pre_frame) is not None:
                         cont, ate_ok, exhausted_recoveries = self._try_fallback_eat(
@@ -399,9 +432,14 @@ class FishingAction(CustomAction):
                             target_quality=target_quality,
                             fish_detector=_detect_stationary_fish,
                             tracker=adaptive_tracker,
+                            abort_check=stop_ctrl.make_duration_abort_check(),
                         )
                         if aim_res.status == "stopped" or runtime.stopped:
                             return False
+                        if aim_res.status == "cancelled" and aim_res.cancel_reason == "duration_reached":
+                            stop_reason = stop_ctrl.duration_reason_label()
+                            runtime.log(f"已满足自定义停止条件（{stop_reason}），已取消本次抛竿并安全收尾。")
+                            break
                         if used_coastal_detector and aim_res.status != "stamina":
                             adapt_note = adaptive_tracker.record_aim_outcome(
                                 aim_res,
@@ -524,10 +562,14 @@ class FishingAction(CustomAction):
                 early_dialogue = False
                 cast_cancelled = False
                 cancelled_by_stamina = False
+                duration_expired_waiting = False
                 tab_return_streak = 0
                 frame = pre_frame
 
                 while task_time.monotonic() < bite_deadline and not runtime.stopped:
+                    if stop_ctrl.is_duration_reached():
+                        duration_expired_waiting = True
+                        break
                     frame = runtime.capture()
 
                     hit = vision.detect_bite(frame)
@@ -560,6 +602,10 @@ class FishingAction(CustomAction):
                     return False
 
                 if cast_cancelled:
+                    if duration_expired_waiting or stop_ctrl.is_duration_reached():
+                        stop_reason = stop_ctrl.duration_reason_label()
+                        runtime.log(f"已满足自定义停止条件（{stop_reason}），定点自动钓鱼安全收尾。")
+                        break
                     if cancelled_by_stamina:
                         casts = max(0, casts - 1)
                         cont, ate_ok, exhausted_recoveries = self._try_fallback_eat(
@@ -585,6 +631,12 @@ class FishingAction(CustomAction):
                     runtime.sleep(0.5)
                     continue
 
+                if duration_expired_waiting or (bite_hit is None and not early_dialogue and stop_ctrl.is_duration_reached()):
+                    stop_reason = stop_ctrl.duration_reason_label()
+                    runtime.log(f"已满足自定义停止条件（{stop_reason}），正在收竿并安全收尾。")
+                    retract_cast_and_wait(runtime, adapter, vision)
+                    break
+
                 if bite_hit is None and not early_dialogue:
                     exhausted_recoveries = 0
                     bite_timeouts += 1
@@ -601,6 +653,7 @@ class FishingAction(CustomAction):
                 red_pauses = 0
                 dialogue_catch_frame = frame if early_dialogue else None
                 toast_catch_frames: tuple = ()
+                reel_toast_detected = False
                 if bite_hit is not None:
                     runtime.log(
                         f"第 {idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}, cc={bite_hit.cc_score:.2f}, sq={bite_hit.sq_score:.2f}），按住左键收线。",
@@ -627,6 +680,7 @@ class FishingAction(CustomAction):
                     if reel_result.dialogue_frame is not None:
                         dialogue_catch_frame = reel_result.dialogue_frame
                     toast_catch_frames = reel_result.catch_toast_frames
+                    reel_toast_detected = bool(getattr(reel_result, "toast_detected", False))
 
                 if runtime.stopped or reel_outcome == "stopped":
                     stop_reason = "手动停止"
@@ -697,41 +751,46 @@ class FishingAction(CustomAction):
                         timeouts=bite_timeouts + reel_failures,
                     )
                 elif reel_outcome == "caught":
-                    catches += 1
-                    if cast_is_gold:
-                        gold_catches += 1
-                    caught_radiant = False
-                    if record_harvest:
-                        if not toast_catch_frames:
-                            runtime.sleep(0.25)
-                        catch_info = self._record_catch_info(
-                            runtime,
-                            harvest_counts,
-                            toast_frames=toast_catch_frames,
-                            live_fallback=not bool(toast_catch_frames),
+                    if is_line_snap_after_reel(runtime, toast_detected=reel_toast_detected):
+                        _flush_cast_samples("snapped")
+                        reel_failures += 1
+                        runtime.log(f"第 {idx} 竿检测到断线/脱钩提示，不计入钓获条数。", detail=True)
+                    else:
+                        catches += 1
+                        if cast_is_gold:
+                            gold_catches += 1
+                        caught_radiant = False
+                        if record_harvest:
+                            if not toast_catch_frames:
+                                runtime.sleep(0.25)
+                            catch_info = self._record_catch_info(
+                                runtime,
+                                harvest_counts,
+                                toast_frames=toast_catch_frames,
+                                live_fallback=not bool(toast_catch_frames),
+                            )
+                            caught_name = catch_info.name
+                            caught_radiant = catch_info.is_radiant
+                        _flush_cast_samples(
+                            "caught",
+                            catch_name=caught_name,
+                            catch_rarity=catch_rarity,
+                            catch_badge_bgr=catch_badge_bgr,
                         )
-                        caught_name = catch_info.name
-                        caught_radiant = catch_info.is_radiant
-                    _flush_cast_samples(
-                        "caught",
-                        catch_name=caught_name,
-                        catch_rarity=catch_rarity,
-                        catch_badge_bgr=catch_badge_bgr,
-                    )
-                    name_tag = f"（{caught_name}）" if caught_name else ""
-                    radiant_tag = "【焕彩】" if caught_radiant else ""
-                    runtime.log(f"第 {idx} 竿成功收竿{name_tag}{radiant_tag}（红线控线 {red_pauses} 次）。", detail=True)
-                    stats_tracker.record_catch(
-                        caught_name,
-                        is_gold=cast_is_gold,
-                        rarity=catch_rarity,
-                        is_radiant=caught_radiant,
-                        is_new=False,
-                        red_pauses=red_pauses,
-                        casts=casts,
-                        eats=eats,
-                        timeouts=bite_timeouts + reel_failures,
-                    )
+                        name_tag = f"（{caught_name}）" if caught_name else ""
+                        radiant_tag = "【焕彩】" if caught_radiant else ""
+                        runtime.log(f"第 {idx} 竿成功收竿{name_tag}{radiant_tag}（红线控线 {red_pauses} 次）。", detail=True)
+                        stats_tracker.record_catch(
+                            caught_name,
+                            is_gold=cast_is_gold,
+                            rarity=catch_rarity,
+                            is_radiant=caught_radiant,
+                            is_new=False,
+                            red_pauses=red_pauses,
+                            casts=casts,
+                            eats=eats,
+                            timeouts=bite_timeouts + reel_failures,
+                        )
                 elif reel_outcome == "focus_lost":
                     _flush_cast_samples(reel_outcome)
                     reel_failures += 1
@@ -742,8 +801,15 @@ class FishingAction(CustomAction):
                     runtime.log(f"第 {idx} 竿收线超过 {reel_timeout:.0f}s，已安全松开左键。", detail=True)
                     runtime.diagnostic("fishing_reel_timeout", f"第 {idx} 竿收线超时（红线控线 {red_pauses} 次）")
 
+                reached_reason = stop_ctrl.check(catches)
+                if reached_reason is not None:
+                    stop_reason = reached_reason
+                    runtime.log(f"已满足自定义停止条件（{reached_reason}），定点自动钓鱼安全收尾。")
+                    break
+
                 runtime.sleep(0.55 if (reel_outcome == "caught" and record_harvest) else 0.65)
         finally:
+            adapter.release()
             stats_tracker.finish(
                 status="stopped" if (runtime.stopped or stop_reason == "手动停止") else "completed",
                 stop_reason=stop_reason or ("手动停止" if runtime.stopped else ""),
@@ -757,6 +823,7 @@ class FishingAction(CustomAction):
                     "auto_aim": aim_enabled,
                     "target_quality": target_quality,
                     "gold_casts": gold_casts,
+                    **stop_ctrl.stats_meta(),
                 },
             )
             from telemetry import record_task_metrics
@@ -776,7 +843,6 @@ class FishingAction(CustomAction):
                 bite_timeouts=bite_timeouts,
                 reel_failures=reel_failures,
             )
-            adapter.release()
             if runtime.stopped and casts > 0:
                 runtime.log(_summary("已停止"), after_stop=True)
 

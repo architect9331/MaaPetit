@@ -375,6 +375,7 @@ export default {
       'Option "{{option}}" in {{scope}} requires at least {{min}} selections; currently {{count}}',
     checkboxMaximumExceeded:
       'Option "{{option}}" in {{scope}} allows at most {{max}} selections; currently {{count}}',
+    inputValidationFailed: 'Invalid setting for "{{option}}" in {{scope}}: {{reason}}',
     // Auto connect
     autoConnect: {
       searching: 'Searching devices...',
@@ -521,6 +522,9 @@ export default {
     checkboxSelectedCount: '{{count}} selected ({{constraint}})',
     checkboxMinimumRequired: 'Select at least {{min}} (currently {{count}})',
     checkboxMaximumReached: 'You can select at most {{max}}',
+    inputMinimumFilled: 'Fill at least {{min}} field(s)',
+    overriddenByCustomStopLabel: 'Overridden by custom stop',
+    overriddenByCustomStopDesc: 'Custom Stop Condition is enabled, so the task stops by your custom catch count or max duration instead.',
   },
 
   // Preset

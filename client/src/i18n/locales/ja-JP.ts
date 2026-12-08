@@ -369,6 +369,7 @@ export default {
       '{{scope}}のオプション「{{option}}」は少なくとも {{min}} 個必要です（現在 {{count}} 個）',
     checkboxMaximumExceeded:
       '{{scope}}のオプション「{{option}}」は最大 {{max}} 個までです（現在 {{count}} 個）',
+    inputValidationFailed: '{{scope}}の「{{option}}」の設定が無効です：{{reason}}',
     // 自動接続関連
     autoConnect: {
       searching: 'デバイスを検索中...',
@@ -520,6 +521,9 @@ export default {
     checkboxSelectedCount: '{{count}} 個選択中（{{constraint}}）',
     checkboxMinimumRequired: '少なくとも {{min}} 個選択してください（現在 {{count}} 個）',
     checkboxMaximumReached: '選択できるのは最大 {{max}} 個です',
+    inputMinimumFilled: '{{min}} 項目以上入力してください',
+    overriddenByCustomStopLabel: 'カスタム条件で上書き中',
+    overriddenByCustomStopDesc: 'カスタム停止条件が有効なため、設定した釣獲数または最大実行時間で終了します。',
   },
 
   // プリセット

@@ -364,6 +364,7 @@ export default {
       '{{scope}}的選項「{{option}}」至少需要選擇 {{min}} 項，目前選擇了 {{count}} 項',
     checkboxMaximumExceeded:
       '{{scope}}的選項「{{option}}」最多只能選擇 {{max}} 項，目前選擇了 {{count}} 項',
+    inputValidationFailed: '{{scope}}的選項「{{option}}」設定無效：{{reason}}',
     // 自動連接相关
     autoConnect: {
       searching: '搜尋裝置...',
@@ -511,6 +512,9 @@ export default {
     checkboxSelectedCount: '已選擇 {{count}} 項（{{constraint}}）',
     checkboxMinimumRequired: '至少選擇 {{min}} 項（目前 {{count}} 項）',
     checkboxMaximumReached: '最多只能選擇 {{max}} 項',
+    inputMinimumFilled: '請至少填寫 {{min}} 項',
+    overriddenByCustomStopLabel: '已由自訂條件接管',
+    overriddenByCustomStopDesc: '目前已啟用「自訂停止條件」，任務將依自訂的釣獲條數或最長執行時長結束。',
   },
 
   // 預設設定

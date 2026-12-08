@@ -85,6 +85,10 @@ import {
   formatCheckboxCountViolation,
   validateInstanceCheckboxCounts,
 } from '@/utils/checkboxOptionValidation';
+import {
+  formatInputOptionViolation,
+  validateInstanceInputOptions,
+} from '@/utils/inputOptionValidation';
 
 const log = loggers.task;
 const PRE_ACTION_CANCELLED_ERROR = 'MXU_PRE_ACTION_CANCELLED';
@@ -480,6 +484,28 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
       if (checkboxViolations.length > 0) {
         for (const violation of checkboxViolations) {
           const message = formatCheckboxCountViolation(
+            violation,
+            compatibleTasks,
+            projectInterface,
+            translations,
+            t,
+          );
+          log.warn(`实例 ${targetInstance.name}: ${message}`);
+          addLog(targetId, { type: 'error', message });
+        }
+        return false;
+      }
+
+      const inputViolations = validateInstanceInputOptions(
+        compatibleTasks,
+        projectInterface,
+        controllerName,
+        resourceName,
+        useAppStore.getState().globalOptionValues,
+      );
+      if (inputViolations.length > 0) {
+        for (const violation of inputViolations) {
+          const message = formatInputOptionViolation(
             violation,
             compatibleTasks,
             projectInterface,

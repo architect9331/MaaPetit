@@ -368,6 +368,7 @@ export default {
       '{{scope}}的选项「{{option}}」至少需要选择 {{min}} 项，当前选择了 {{count}} 项',
     checkboxMaximumExceeded:
       '{{scope}}的选项「{{option}}」最多只能选择 {{max}} 项，当前选择了 {{count}} 项',
+    inputValidationFailed: '{{scope}}的选项「{{option}}」配置无效：{{reason}}',
     // 自动连接相关
     autoConnect: {
       searching: '搜索设备...',
@@ -511,6 +512,9 @@ export default {
     checkboxSelectedCount: '已选择 {{count}} 项（{{constraint}}）',
     checkboxMinimumRequired: '至少选择 {{min}} 项（当前 {{count}} 项）',
     checkboxMaximumReached: '最多只能选择 {{max}} 项',
+    inputMinimumFilled: '请至少填写 {{min}} 项',
+    overriddenByCustomStopLabel: '已由自定义条件接管',
+    overriddenByCustomStopDesc: '当前已启用「自定义停止条件」，任务将按自定义的钓获条数或最长执行时长结束。',
   },
 
   // 预设配置

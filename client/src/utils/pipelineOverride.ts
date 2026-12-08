@@ -464,11 +464,13 @@ const collectOptionOverrides = (
       const placeholderRegex = new RegExp(escapedPlaceholder, 'g');
 
       if (pipelineType === 'int') {
+        const trimmed = String(inputVal ?? '').trim();
+        const intVal = /^-?\d+$/.test(trimmed) ? String(parseInt(trimmed, 10)) : '0';
         overrideStr = overrideStr.replace(
           new RegExp(`"${escapedPlaceholder}"`, 'g'),
-          inputVal || '0',
+          intVal,
         );
-        overrideStr = overrideStr.replace(placeholderRegex, inputVal || '0');
+        overrideStr = overrideStr.replace(placeholderRegex, intVal);
       } else if (pipelineType === 'bool') {
         const boolVal = ['true', '1', 'yes', 'y'].includes((inputVal || '').toLowerCase())
           ? 'true'

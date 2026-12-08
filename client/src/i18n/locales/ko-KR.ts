@@ -367,6 +367,7 @@ export default {
       '{{scope}}의 옵션 「{{option}}」은(는) 최소 {{min}}개가 필요합니다 (현재 {{count}}개)',
     checkboxMaximumExceeded:
       '{{scope}}의 옵션 「{{option}}」은(는) 최대 {{max}}개까지 가능합니다 (현재 {{count}}개)',
+    inputValidationFailed: '{{scope}}의 "{{option}}" 설정이 올바르지 않습니다: {{reason}}',
     // 자동 연결 관련
     autoConnect: {
       searching: '기기 검색 중...',
@@ -516,6 +517,9 @@ export default {
     checkboxSelectedCount: '{{count}}개 선택됨 ({{constraint}})',
     checkboxMinimumRequired: '최소 {{min}}개를 선택하세요 (현재 {{count}}개)',
     checkboxMaximumReached: '최대 {{max}}개까지 선택할 수 있습니다',
+    inputMinimumFilled: '최소 {{min}}개 항목을 입력하세요',
+    overriddenByCustomStopLabel: '사용자 지정 조건 적용 중',
+    overriddenByCustomStopDesc: '사용자 지정 중지 조건이 활성화되어 있어 지정한 낚시 마릿수 또는 최대 실행 시간으로 종료됩니다.',
   },
 
   // 프리셋

@@ -53,7 +53,7 @@ def load_interface():
         if isinstance(value, list):
             return [resolve(item) for item in value]
         if isinstance(value, dict):
-            return {k: (resolve(v) if k in ("label", "description", "pattern_msg") else v) for k, v in value.items()}
+            return {k: (resolve(v) if k in ("label", "description", "pattern_msg", "min_filled_msg") else v) for k, v in value.items()}
         return value
 
     def resolve_tree(obj):
@@ -61,7 +61,7 @@ def load_interface():
             return [resolve_tree(item) for item in obj]
         if isinstance(obj, dict):
             return {
-                k: (resolve(v) if k in ("label", "description", "pattern_msg") else resolve_tree(v))
+                k: (resolve(v) if k in ("label", "description", "pattern_msg", "min_filled_msg") else resolve_tree(v))
                 for k, v in obj.items()
             }
         return obj
@@ -122,6 +122,10 @@ def describe_option(key, definition):
         entries = definition.get("inputs" if kind == "input" else "hotkeys", [])
         result["fields"] = [{"name": item["name"], "label": item.get("label"), "default": item.get("default"),
                              "format": item.get("pattern_msg")} for item in entries]
+        if definition.get("min_filled"):
+            result["min_filled"] = definition["min_filled"]
+        if definition.get("min_filled_msg"):
+            result["min_filled_msg"] = definition["min_filled_msg"]
     return result
 
 
@@ -181,13 +185,22 @@ def checked_value(key, definition, value):
         if not isinstance(value, dict) or any(not isinstance(item, str) for item in value.values()):
             raise ToolError(f"选项 {key} 需要字段名到字符串的对象：{[item['name'] for item in entries]}")
         allowed = {item["name"]: item for item in entries}
+        min_filled = int(definition.get("min_filled") or 0)
+        normalized = {}
         for name, text in value.items():
             if name not in allowed:
                 raise ToolError(f"选项 {key} 没有字段 {name}。")
+            cleaned = text.strip()
             pattern = allowed[name].get("verify")
-            if pattern and not re.search(pattern, text):
+            if pattern and (cleaned or min_filled <= 0) and not re.search(pattern, cleaned):
                 raise ToolError(f"{key}.{name} 的值不符合要求：{allowed[name].get('pattern_msg') or pattern}")
-        return {"type": kind, "values": {**{item["name"]: item.get("default", "") for item in entries}, **value}}
+            normalized[name] = cleaned
+        merged = {**{item["name"]: item.get("default", "") for item in entries}, **normalized}
+        if min_filled > 0:
+            filled = sum(1 for item in entries if str(merged.get(item["name"], "")).strip())
+            if filled < min_filled:
+                raise ToolError(definition.get("min_filled_msg") or f"选项 {key} 至少需要填写 {min_filled} 项。")
+        return {"type": kind, "values": merged}
     raise ToolError(f"选项 {key} 的类型 {kind} 暂不支持修改。")
 
 

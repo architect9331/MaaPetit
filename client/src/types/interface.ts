@@ -337,6 +337,10 @@ export interface InputOption {
   controller?: string[];
   resource?: string[];
   inputs: InputItem[];
+  /** MXU 扩展：多字段输入时至少需要填写的字段数量，默认 0 */
+  min_filled?: number;
+  /** MXU 扩展：未满足 min_filled 时的提示文案（支持 $i18n_key） */
+  min_filled_msg?: string;
   pipeline_override?: Record<string, unknown>;
 }
 
