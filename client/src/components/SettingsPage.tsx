@@ -354,46 +354,54 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   }, [tocItems]);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-bg-primary">
+    <div className="flex-1 min-h-0 flex flex-col bg-bg-canvas">
       {/* 顶部导航 */}
-      <div className="flex items-center gap-3 px-4 py-3 bg-bg-secondary border-b border-border">
-        {/* 移动端：汉堡菜单按钮 */}
+      <div className="flex h-14 shrink-0 items-center gap-3 px-5 sm:px-7 bg-bg-secondary border-b border-border">
+        {/* 移动端：汉堡菜单按钮与返回按钮（桌面端由侧栏承担导航） */}
         {isMobile && (
-          <button
-            onClick={() => setDrawerOpen(true)}
-            className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
-            title={t('settings.openNav')}
-            aria-label={t('settings.openNav')}
-          >
-            <Menu className="w-5 h-5 text-text-secondary" />
-          </button>
+          <>
+            <button
+              onClick={() => setDrawerOpen(true)}
+              className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
+              title={t('settings.openNav')}
+              aria-label={t('settings.openNav')}
+            >
+              <Menu className="w-5 h-5 text-text-secondary" />
+            </button>
+            <button
+              onClick={onClose ?? (() => setCurrentPage('main'))}
+              className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
+            >
+              <ArrowLeft className="w-5 h-5 text-text-secondary" />
+            </button>
+          </>
         )}
-        <button
-          onClick={onClose ?? (() => setCurrentPage('main'))}
-          className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5 text-text-secondary" />
-        </button>
-        <h1 className="text-lg font-semibold text-text-primary">{t('settings.title')}</h1>
+        <h1 className="text-[16px] font-semibold tracking-tight text-text-primary">
+          {t('settings.title')}
+        </h1>
       </div>
 
       {/* 主体区域：左侧目录 + 右侧内容 */}
-      <div className="flex-1 flex overflow-hidden relative">
-        {/* 桌面端：左侧固定目录索引 */}
+      <div className="flex-1 min-h-0 flex overflow-hidden relative">
+        {/* 桌面端：左侧固定目录索引（常规 184px / 窄屏 148px） */}
         {!isMobile && (
-          <nav className="w-40 flex-shrink-0 bg-bg-secondary border-r border-border p-4 space-y-1">
+          <nav className="w-[184px] max-lg:w-[148px] flex-shrink-0 bg-bg-secondary/75 border-r border-border p-3 space-y-0.5 overflow-y-auto">
             {tocItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeSection === item.id;
               return (
                 <button
                   key={item.id}
-                  onClick={() => scrollToSection(item.id)}
+                  type="button"
+                  onClick={() => {
+                    setActiveSection(item.id);
+                    scrollToSection(item.id);
+                  }}
                   className={clsx(
-                    'w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors text-left',
+                    'w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] transition-colors text-left',
                     isActive
-                      ? 'bg-accent text-on-accent'
-                      : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                      ? 'bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                      : 'text-text-secondary font-medium hover:bg-bg-hover hover:text-text-primary',
                   )}
                 >
                   <Icon className="w-4 h-4 flex-shrink-0" />
