@@ -36,10 +36,12 @@ import {
   getAllBaseFlowerKeys,
   getColorName,
   getFamilyColorTiers,
+  getFamilyDef,
   getFamilyName,
   getFamilyRecipes,
   getFlowerCategoryLabel,
   getFlowerDisplayName,
+  getFlowerZhDisplayName,
   getNextUnlockableRecipes,
   getRecipeByproductColors,
   getWaterBonusPct,
@@ -55,6 +57,7 @@ import {
   type SolveObjective,
   type SpaceMode,
 } from '@/utils/flowerHybrid';
+import { ItemIcon } from './ui/ItemIcon';
 
 const OWNED_STORAGE_KEY = 'maapetit-flower-owned-v1';
 const MAX_COUNT_STORAGE_KEY = 'maapetit-flower-max-count-v1';
@@ -80,6 +83,10 @@ interface FlowerWorkbenchModalProps {
   open: boolean;
   onClose: () => void;
   initialTarget?: { family: FlowerFamilyId; color: FlowerColorId } | null;
+  /** Called once initialTarget is applied so subsequent tab switches don't re-apply stale jump targets. */
+  onConsumeInitialTarget?: () => void;
+  /** Desktop sidebar renders full-bleed PageShell; mobile keeps ModalShell. */
+  variant?: 'modal' | 'page';
 }
 
 function loadMaxFlowerCount(): number {
@@ -190,6 +197,7 @@ function ColorChip({
 }) {
   const sw = COLOR_SWATCHES[color];
   const label = showFamily ? getFlowerDisplayName(family, color) : getColorName(family, color);
+  const iconName = getFlowerZhDisplayName(family, color);
   return (
     <span
       className={clsx(
@@ -203,7 +211,12 @@ function ColorChip({
         color: sw.fg,
       }}
     >
-      {label}
+      <ItemIcon
+        name={iconName}
+        size={size === 'sm' ? 14 : 16}
+        className="rounded-sm bg-white/85 p-[1px]"
+      />
+      <span>{label}</span>
     </span>
   );
 }
@@ -292,8 +305,11 @@ export function FlowerWorkbenchModal({
   open,
   onClose,
   initialTarget = null,
+  onConsumeInitialTarget,
+  variant = 'modal',
 }: FlowerWorkbenchModalProps) {
   const { t } = useTranslation();
+  const isPage = variant === 'page';
   const [tab, setTab] = useState<WorkbenchTab>('recipes');
   const [category, setCategory] = useState<FlowerCategoryId | 'all'>('all');
   const [collectionCategory, setCollectionCategory] = useState<FlowerCategoryId | 'all'>('all');
@@ -306,8 +322,9 @@ export function FlowerWorkbenchModal({
       setSelectedFamily(initialTarget.family);
       setSelectedTargetColor(initialTarget.color);
       setTab('recipes');
+      onConsumeInitialTarget?.();
     }
-  }, [open, initialTarget]);
+  }, [open, initialTarget, onConsumeInitialTarget]);
 
   // 收集进度（本地持久化）
   const [owned, setOwned] = useState<Set<string>>(() => loadOwnedSet());
@@ -357,17 +374,23 @@ export function FlowerWorkbenchModal({
 
   useEffect(() => {
     if (!open) return;
+    const onMouseUp = () => setIsPainting(false);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || isPage) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
-    const onMouseUp = () => setIsPainting(false);
     document.addEventListener('keydown', onKeyDown);
-    window.addEventListener('mouseup', onMouseUp);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('mouseup', onMouseUp);
     };
-  }, [open, onClose]);
+  }, [open, isPage, onClose]);
 
   const filteredFamilies = useMemo(
     () =>
@@ -666,81 +689,92 @@ export function FlowerWorkbenchModal({
 
   if (!open) return null;
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
-        {saveFailed && (
-          <p role="alert" className="border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-warning">
-            {t('common.workbenchSaveFailed')}
-          </p>
+  const content = (
+    <>
+      {saveFailed && (
+        <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-warning">
+          {t('common.workbenchSaveFailed')}
+        </p>
+      )}
+      {/* 顶部标题栏与页签切换 */}
+      <div
+        className={clsx(
+          'shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg-secondary',
+          isPage ? 'px-5 sm:px-7 py-3.5' : 'px-6 py-4',
         )}
-        {/* 顶部标题栏与页签切换 */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">
-          <div className="flex items-center gap-3.5 min-w-0">
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          {!isPage && (
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent/15 text-accent shrink-0 border border-accent/25">
               <Flower2 className="h-6 w-6" />
             </div>
-            <div className="min-w-0">
-              <h2 className="text-lg font-bold tracking-tight text-text-primary">
-                {t('flowerWorkbench.title')}
-              </h2>
-              <p className="mt-0.5 text-xs text-text-secondary truncate">
-                {t('flowerWorkbench.subtitle')}
-              </p>
-            </div>
+          )}
+          <div className="min-w-0">
+            <h2
+              className={clsx(
+                'tracking-tight text-text-primary',
+                isPage ? 'text-[16px] font-semibold' : 'text-lg font-bold',
+              )}
+            >
+              {t('flowerWorkbench.title')}
+            </h2>
+            <p className="mt-0.5 text-xs text-text-secondary truncate">
+              {t('flowerWorkbench.subtitle')}
+            </p>
           </div>
+        </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
-              {(
-                [
-                  { id: 'recipes', label: t('flowerWorkbench.tabRecipes'), icon: BookOpen },
-                  { id: 'simulator', label: t('flowerWorkbench.tabSimulator'), icon: Grid3X3 },
-                  {
-                    id: 'collection',
-                    label: t('flowerWorkbench.tabCollection'),
-                    badge: `${owned.size}/${totalCatalogColors}`,
-                    icon: Sparkles,
-                  },
-                ] as const
-              ).map((item) => {
-                const Icon = item.icon;
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setTab(item.id)}
-                    className={clsx(
-                      'inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-all',
-                      active
-                        ? 'bg-accent text-on-accent shadow-xs'
-                        : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span>{item.label}</span>
-                    {'badge' in item && (
-                      <span
-                        className={clsx(
-                          'rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums',
-                          active
-                            ? 'bg-current/15 text-on-accent'
-                            : 'bg-bg-primary text-text-secondary',
-                        )}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+        <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
+            {(
+              [
+                { id: 'recipes', label: t('flowerWorkbench.tabRecipes'), icon: BookOpen },
+                { id: 'simulator', label: t('flowerWorkbench.tabSimulator'), icon: Grid3X3 },
+                {
+                  id: 'collection',
+                  label: t('flowerWorkbench.tabCollection'),
+                  badge: `${owned.size}/${totalCatalogColors}`,
+                  icon: Sparkles,
+                },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={clsx(
+                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs sm:text-[13px] font-semibold transition-all',
+                    active
+                      ? isPage
+                        ? 'bg-bg-primary text-text-primary shadow-xs'
+                        : 'bg-accent text-on-accent shadow-xs'
+                      : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{item.label}</span>
+                  {'badge' in item && (
+                    <span
+                      className={clsx(
+                        'rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums',
+                        active
+                          ? isPage
+                            ? 'bg-accent/12 text-accent'
+                            : 'bg-current/15 text-on-accent'
+                          : 'bg-bg-primary text-text-secondary',
+                      )}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {!isPage && (
             <button
               type="button"
               onClick={onClose}
@@ -749,11 +783,17 @@ export function FlowerWorkbenchModal({
             >
               <X className="h-5 w-5" />
             </button>
-          </div>
+          )}
         </div>
+      </div>
 
-        {/* 主体滚动区 */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+      {/* 主体滚动区 */}
+      <div
+        className={clsx(
+          'flex-1 min-h-0 overflow-y-auto space-y-5',
+          isPage ? 'px-5 sm:px-7 py-5' : 'p-6',
+        )}
+      >
           {/* ── Tab 1: 配方与目标反查 ── */}
           {tab === 'recipes' && (
             <div className="space-y-5">
@@ -808,6 +848,7 @@ export function FlowerWorkbenchModal({
                             : 'border-border bg-bg-secondary text-text-primary hover:border-accent/45 hover:bg-bg-hover',
                         )}
                       >
+                        <ItemIcon name={getFamilyDef(fam.id).name} size={18} />
                         <span>{getFamilyName(fam.id)}</span>
                         <span
                           className={clsx(
@@ -2348,7 +2389,8 @@ export function FlowerWorkbenchModal({
                         className="rounded-2xl border border-border bg-bg-primary p-4 space-y-3"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
+                          <div className="flex items-center gap-2">
+                            <ItemIcon name={getFamilyDef(fam.id).name} size={20} />
                             <span className="text-base font-semibold text-text-primary">
                               {getFamilyName(fam.id)}
                             </span>
@@ -2412,7 +2454,27 @@ export function FlowerWorkbenchModal({
               </div>
             </div>
           )}
-        </div>
+      </div>
+    </>
+  );
+
+  if (isPage) {
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-bg-canvas">
+        {content}
+      </div>
+    );
+  }
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
+        {content}
       </div>
     </div>,
     document.body,

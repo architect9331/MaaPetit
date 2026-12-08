@@ -89,6 +89,26 @@ export function DesktopAppShell({
         return <Suspense fallback={null}>{statisticsView}</Suspense>;
       case 'settings':
         return <Suspense fallback={null}>{settingsView}</Suspense>;
+      case 'crop':
+        return (
+          <CropWorkbenchModal
+            open
+            variant="page"
+            onClose={returnToMain}
+            initialTab={cropInitialTab}
+            onJumpToFlower={(family, color) => openFlowerPage({ family, color })}
+          />
+        );
+      case 'flower':
+        return (
+          <FlowerWorkbenchModal
+            open
+            variant="page"
+            onClose={returnToMain}
+            initialTarget={flowerJumpTarget}
+            onConsumeInitialTarget={clearFlowerJumpTarget}
+          />
+        );
       case 'assist':
         return isTauri() ? (
           <ResidentAssistModal
@@ -147,18 +167,6 @@ export function DesktopAppShell({
         <StatusBar />
         <ConnectPopover />
 
-        {/* Phase 2A keeps existing planning/assist overlays immediately reachable from sidebar; Phase 3/4 convert them into full PageShell views. */}
-        <CropWorkbenchModal
-          open={currentPage === 'crop'}
-          onClose={returnToMain}
-          initialTab={cropInitialTab}
-          onJumpToFlower={(family, color) => openFlowerPage({ family, color })}
-        />
-        <FlowerWorkbenchModal
-          open={currentPage === 'flower'}
-          onClose={returnToMain}
-          initialTarget={flowerJumpTarget}
-        />
         <CookingWorkbenchModal open={currentPage === 'cooking'} onClose={returnToMain} />
       </div>
 

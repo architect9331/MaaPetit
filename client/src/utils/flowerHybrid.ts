@@ -500,6 +500,15 @@ export function getFlowerDisplayName(family: FlowerFamilyId, color: FlowerColorI
   return `${getColorName(family, color)}${getFamilyDef(family).name}`;
 }
 
+/** Always returns the Chinese wiki-key flower name for exact ItemIcon lookup regardless of active UI locale. */
+export function getFlowerZhDisplayName(family: FlowerFamilyId, color: FlowerColorId): string {
+  if (family === 'violet' && color === 'purple') {
+    return getFamilyDef(family).name;
+  }
+  const colorZh = FAMILY_COLOR_NAMES[family]?.[color] ?? COLOR_NAMES[color];
+  return `${colorZh}${getFamilyDef(family).name}`;
+}
+
 export function getFamilyRecipes(family: FlowerFamilyId): FlowerRecipe[] {
   return FLOWER_RECIPES.filter((r) => r.family === family);
 }

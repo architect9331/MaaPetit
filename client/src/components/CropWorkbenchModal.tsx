@@ -46,9 +46,11 @@ import {
 } from '@/utils/cropPlanting';
 import {
   getFlowerDisplayName,
+  getFlowerZhDisplayName,
   type FlowerColorId,
   type FlowerFamilyId,
 } from '@/utils/flowerHybrid';
+import { ItemIcon } from './ui/ItemIcon';
 
 const CROP_OWNED_KEY = 'maapetit-crop-owned-v1';
 const CROP_META_KEY = 'maapetit-crop-meta-v1';
@@ -61,6 +63,8 @@ export interface CropWorkbenchModalProps {
   onClose: () => void;
   initialTab?: CropWorkbenchTab;
   onJumpToFlower?: (family: FlowerFamilyId, color: FlowerColorId) => void;
+  /** Desktop sidebar renders full-bleed PageShell; mobile keeps ModalShell. */
+  variant?: 'modal' | 'page';
 }
 
 interface StoredCropMeta {
@@ -118,9 +122,11 @@ export function CropWorkbenchModal({
   onClose,
   initialTab = 'radiant',
   onJumpToFlower,
+  variant = 'modal',
 }: CropWorkbenchModalProps) {
   const { t, i18n } = useTranslation();
   const isZh = (i18n.language || 'zh-CN').toLowerCase().startsWith('zh');
+  const isPage = variant === 'page';
 
   const [tab, setTab] = useState<CropWorkbenchTab>(initialTab);
   const [now, setNow] = useState(() => Date.now());
@@ -172,15 +178,21 @@ export function CropWorkbenchModal({
   useEffect(() => {
     if (!open) return;
     const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || isPage) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      window.clearInterval(timer);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, onClose]);
+  }, [open, isPage, onClose]);
 
   const saveFailed = useSaveWorkbenchProgress(CROP_OWNED_KEY, ownedFruits, open);
 
@@ -321,82 +333,93 @@ export function CropWorkbenchModal({
 
   const rankLabels = isZh ? ['普通', '良', '特优(紫)', '特等(金)'] : ['Normal', 'Good', 'Purple', 'Gold'];
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
-        {saveFailed && (
-          <p role="alert" className="border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-warning">
-            {t('common.workbenchSaveFailed')}
-          </p>
+  const content = (
+    <>
+      {saveFailed && (
+        <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-warning">
+          {t('common.workbenchSaveFailed')}
+        </p>
+      )}
+      {/* 顶部标题栏 + 页签切换 */}
+      <div
+        className={clsx(
+          'shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg-secondary',
+          isPage ? 'px-5 sm:px-7 py-3.5' : 'px-6 py-4',
         )}
-        {/* 顶部标题栏 + 页签切换 */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">
-          <div className="flex items-center gap-3.5 min-w-0">
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          {!isPage && (
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent/15 text-accent shrink-0 border border-accent/25">
               <Sprout className="h-6 w-6" />
             </div>
-            <div className="min-w-0">
-              <h2 className="text-lg font-bold tracking-tight text-text-primary">
-                {t('cropWorkbench.title')}
-              </h2>
-              <p className="mt-0.5 text-xs text-text-secondary truncate">
-                {t('cropWorkbench.subtitle')}
-              </p>
-            </div>
+          )}
+          <div className="min-w-0">
+            <h2
+              className={clsx(
+                'tracking-tight text-text-primary',
+                isPage ? 'text-[16px] font-semibold' : 'text-lg font-bold',
+              )}
+            >
+              {t('cropWorkbench.title')}
+            </h2>
+            <p className="mt-0.5 text-xs text-text-secondary truncate">
+              {t('cropWorkbench.subtitle')}
+            </p>
           </div>
+        </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
-              {(
-                [
-                  { id: 'radiant', label: t('cropWorkbench.tabRadiant'), icon: Sparkles },
-                  { id: 'fertilizer', label: t('cropWorkbench.tabFertilizer'), icon: FlaskConical },
-                  { id: 'market', label: t('cropWorkbench.tabMarket'), icon: Store },
-                  {
-                    id: 'progress',
-                    label: t('cropWorkbench.tabProgress'),
-                    badge: `${ownedFruits.size}/${totalFruitsCount}`,
-                    icon: Award,
-                  },
-                ] as const
-              ).map((item) => {
-                const Icon = item.icon;
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setTab(item.id)}
-                    className={clsx(
-                      'inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-semibold transition-all',
-                      active
-                        ? 'bg-accent text-on-accent shadow-xs'
-                        : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span>{item.label}</span>
-                    {'badge' in item && (
-                      <span
-                        className={clsx(
-                          'rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums',
-                          active
-                            ? 'bg-current/15 text-on-accent'
-                            : 'bg-bg-primary text-text-secondary',
-                        )}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+        <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
+            {(
+              [
+                { id: 'radiant', label: t('cropWorkbench.tabRadiant'), icon: Sparkles },
+                { id: 'fertilizer', label: t('cropWorkbench.tabFertilizer'), icon: FlaskConical },
+                { id: 'market', label: t('cropWorkbench.tabMarket'), icon: Store },
+                {
+                  id: 'progress',
+                  label: t('cropWorkbench.tabProgress'),
+                  badge: `${ownedFruits.size}/${totalFruitsCount}`,
+                  icon: Award,
+                },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={clsx(
+                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs sm:text-[13px] font-semibold transition-all',
+                    active
+                      ? isPage
+                        ? 'bg-bg-primary text-text-primary shadow-xs'
+                        : 'bg-accent text-on-accent shadow-xs'
+                      : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{item.label}</span>
+                  {'badge' in item && (
+                    <span
+                      className={clsx(
+                        'rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums',
+                        active
+                          ? isPage
+                            ? 'bg-accent/12 text-accent'
+                            : 'bg-current/15 text-on-accent'
+                          : 'bg-bg-primary text-text-secondary',
+                      )}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {!isPage && (
             <button
               type="button"
               onClick={onClose}
@@ -405,11 +428,17 @@ export function CropWorkbenchModal({
             >
               <X className="h-5 w-5" />
             </button>
-          </div>
+          )}
         </div>
+      </div>
 
-        {/* 主体内容区 */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+      {/* 主体内容区 */}
+      <div
+        className={clsx(
+          'flex-1 min-h-0 overflow-y-auto space-y-5',
+          isPage ? 'px-5 sm:px-7 py-5' : 'p-6',
+        )}
+      >
           {/* ── Tab 1: 农作物阵型 & 68 种焕彩果王诱变 ── */}
           {tab === 'radiant' && (
             <div className="space-y-5">
@@ -450,6 +479,7 @@ export function CropWorkbenchModal({
                             : 'border-border bg-bg-secondary text-text-primary hover:border-accent/45 hover:bg-bg-hover',
                         )}
                       >
+                        <ItemIcon name={crop.name} size={18} />
                         <span>{crop.name}</span>
                         <span
                           className={clsx(
@@ -557,6 +587,7 @@ export function CropWorkbenchModal({
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-1.5">
+                                  <ItemIcon name={entry.mutant.name} size={20} />
                                   <span className="text-sm font-bold text-text-primary">
                                     {entry.mutant.name}
                                   </span>
@@ -762,8 +793,12 @@ export function CropWorkbenchModal({
                                       key={`${link.family}-${link.color}`}
                                       type="button"
                                       onClick={() => onJumpToFlower?.(link.family, link.color)}
-                                      className="inline-flex items-center gap-1 rounded-lg border border-accent/35 bg-accent/10 px-2 py-1 text-xs font-medium text-accent hover:bg-accent/20 transition-colors"
+                                      className="inline-flex items-center gap-1.5 rounded-lg border border-accent/35 bg-accent/10 px-2 py-1 text-xs font-medium text-accent hover:bg-accent/20 transition-colors"
                                     >
+                                      <ItemIcon
+                                        name={getFlowerZhDisplayName(link.family, link.color)}
+                                        size={15}
+                                      />
                                       <span>{getFlowerDisplayName(link.family, link.color)}</span>
                                       <ArrowUpRight className="h-3 w-3" />
                                     </button>
@@ -958,13 +993,14 @@ export function CropWorkbenchModal({
                         type="button"
                         onClick={() => setTargetFertilizer(ft.id)}
                         className={clsx(
-                          'rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors',
+                          'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors',
                           targetFertilizer === ft.id
                             ? 'border-accent bg-accent text-on-accent'
                             : 'border-border bg-bg-secondary text-text-secondary hover:text-text-primary',
                         )}
                       >
-                        {isZh ? ft.zhName : ft.enName}
+                        <ItemIcon name={ft.zhName} size={16} />
+                        <span>{isZh ? ft.zhName : ft.enName}</span>
                       </button>
                     ))}
                   </div>
@@ -1106,8 +1142,9 @@ export function CropWorkbenchModal({
                         const boosted = blendEval.triggeredBonus === ft.id;
                         return (
                           <div key={ft.id} className="flex items-center gap-2.5 text-xs">
-                            <span className="w-24 shrink-0 font-semibold text-text-primary truncate">
-                              {isZh ? ft.zhName : ft.enName}
+                            <span className="inline-flex w-28 shrink-0 items-center gap-1.5 font-semibold text-text-primary truncate">
+                              <ItemIcon name={ft.zhName} size={16} />
+                              <span className="truncate">{isZh ? ft.zhName : ft.enName}</span>
                             </span>
                             <div className="h-3.5 flex-1 overflow-hidden rounded-md bg-bg-tertiary">
                               <div
@@ -1182,6 +1219,7 @@ export function CropWorkbenchModal({
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
+                                <ItemIcon name={mat.zhName} size={16} />
                                 <span className="text-xs font-semibold text-text-primary">
                                   {isZh ? mat.zhName : mat.enName}
                                 </span>
@@ -1317,8 +1355,9 @@ export function CropWorkbenchModal({
                         key={ft.id}
                         className="rounded-xl border border-border/75 bg-bg-secondary/65 p-3 space-y-1 text-xs"
                       >
-                        <div className="font-bold text-text-primary">
-                          {isZh ? ft.zhName : ft.enName}
+                        <div className="flex items-center gap-1.5 font-bold text-text-primary">
+                          <ItemIcon name={ft.zhName} size={16} />
+                          <span>{isZh ? ft.zhName : ft.enName}</span>
                         </div>
                         <p className="text-text-secondary">
                           {isZh ? ft.condSummaryZh : ft.condSummaryEn}
@@ -1376,13 +1415,14 @@ export function CropWorkbenchModal({
                           type="button"
                           onClick={() => setMarketSeedId(crop.seedId)}
                           className={clsx(
-                            'rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors',
+                            'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors',
                             crop.seedId === marketCrop.seedId
                               ? 'border-accent bg-accent text-on-accent'
                               : 'border-border bg-bg-secondary text-text-primary hover:border-accent/45',
                           )}
                         >
-                          {crop.name}
+                          <ItemIcon name={crop.name} size={18} />
+                          <span>{crop.name}</span>
                         </button>
                       ))}
                     </div>
@@ -1659,6 +1699,7 @@ export function CropWorkbenchModal({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
+                          <ItemIcon name={crop.name} size={20} />
                           <span className="text-sm font-bold text-text-primary">{crop.name}</span>
                           <span className="rounded-full bg-bg-tertiary px-2 py-0.5 text-xs font-mono text-text-secondary">
                             {cnt}/{crop.fruits.length}
@@ -1693,6 +1734,7 @@ export function CropWorkbenchModal({
                               )}
                             >
                               {checked && <Check className="h-3 w-3" />}
+                              <ItemIcon name={f.name} size={14} />
                               <span>{f.name}</span>
                             </button>
                           );
@@ -1704,7 +1746,27 @@ export function CropWorkbenchModal({
               </div>
             </div>
           )}
-        </div>
+      </div>
+    </>
+  );
+
+  if (isPage) {
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-bg-canvas">
+        {content}
+      </div>
+    );
+  }
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
+        {content}
       </div>
     </div>,
     document.body,
