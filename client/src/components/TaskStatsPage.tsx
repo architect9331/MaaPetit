@@ -37,6 +37,7 @@ import {
   type FishRarity,
 } from '@/utils/fishRarity';
 import { Segmented } from './ui/FeaturePage';
+import { ItemIcon } from './ui/ItemIcon';
 
 const MODE_ORDER: readonly FishingMode[] = ['coastal', 'bazaar_bridge', 'spot', 'assist'];
 type SpeciesRarityFilter = 'all' | 'rare' | 'gold' | 'purple' | 'radiant';
@@ -244,20 +245,22 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   }, [modeRarityTotals, totals?.by_mode]);
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-bg-primary text-text-primary">
+    <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-bg-canvas text-text-primary">
       {/* 页面顶栏 */}
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-bg-secondary px-4">
-        <div className="flex items-center gap-3">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-bg-secondary px-5 sm:px-7">
+        <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={onClose}
             aria-label="返回主界面"
-            className="rounded-lg p-1.5 hover:bg-bg-hover"
+            className="rounded-lg p-1.5 hover:bg-bg-hover md:hidden"
           >
             <ArrowLeft className="h-5 w-5 text-text-secondary" />
           </button>
-          <BarChart3 className="h-5 w-5 text-accent" />
-          <h1 className="text-base font-semibold text-text-primary">运行统计与渔获日报</h1>
+          <BarChart3 className="h-5 w-5 text-accent md:hidden" />
+          <h1 className="text-[16px] font-semibold tracking-tight text-text-primary truncate">
+            运行统计与渔获日报
+          </h1>
           {liveActive && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
@@ -291,7 +294,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       </div>
 
       {/* 主滚动区域 */}
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-7">
         {activeTab === 'daily' ? (
           <div className="mx-auto max-w-5xl">
             <FishingReportPanel
@@ -305,8 +308,8 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
           </div>
         ) : (
           <div className="mx-auto max-w-5xl space-y-5">
-            {/* 累计里程碑卡片 */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {/* 累计里程碑卡片（窄屏 2×2，中性数值色） */}
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <div className="rounded-xl border border-border bg-bg-secondary p-4">
                 <div className="flex items-center gap-2 text-xs text-text-muted">
                   <Fish className="h-4 w-4 text-accent" />
@@ -409,6 +412,61 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               </div>
             </div>
 
+            {/* 鱼种固有品质分布条 */}
+            {totalCatches > 0 && (() => {
+              const goldCnt = Math.min(totalCatches, raritySummary.goldCount);
+              const purpleCnt = Math.min(Math.max(0, totalCatches - goldCnt), raritySummary.purpleCount);
+              const normalCnt = Math.max(0, totalCatches - goldCnt - purpleCnt);
+              const normalPct = Math.round((normalCnt / totalCatches) * 1000) / 10;
+              const purplePct = Math.round((purpleCnt / totalCatches) * 1000) / 10;
+              const goldPct = Math.round((goldCnt / totalCatches) * 1000) / 10;
+              return (
+                <div className="rounded-xl border border-border bg-bg-secondary p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-text-primary">鱼种固有品质分布</h2>
+                    <span className="text-xs tabular-nums text-text-muted">
+                      共 {totalCatches.toLocaleString('zh-CN')} 条
+                      {totalRadiant > 0 ? ` · 其中焕彩个体 ${totalRadiant.toLocaleString('zh-CN')} 条` : ''}
+                    </span>
+                  </div>
+                  <div className="flex h-2.5 overflow-hidden rounded-full bg-bg-tertiary gap-0.5">
+                    {normalPct > 0 && (
+                      <span
+                        className="block h-full bg-text-muted/35"
+                        style={{ width: `${normalPct}%` }}
+                      />
+                    )}
+                    {purplePct > 0 && (
+                      <span
+                        className="block h-full bg-purple-500"
+                        style={{ width: `${purplePct}%` }}
+                      />
+                    )}
+                    {goldPct > 0 && (
+                      <span
+                        className="block h-full bg-amber-500"
+                        style={{ width: `${goldPct}%` }}
+                      />
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs tabular-nums text-text-secondary">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-text-muted/45" />
+                      普通 {normalCnt.toLocaleString('zh-CN')} ({normalPct}%)
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-purple-500" />
+                      紫色品质 {purpleCnt.toLocaleString('zh-CN')} ({purplePct}%)
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-amber-500" />
+                      金色品质 {goldCnt.toLocaleString('zh-CN')} ({goldPct}%)
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* 鱼种累计排行榜 */}
             <div className="rounded-xl border border-border bg-bg-secondary p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -486,6 +544,9 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                             <span className="w-6 text-xs font-semibold tabular-nums text-text-muted">
                               #{idx + 1}
                             </span>
+                            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-bg-primary">
+                              <ItemIcon name={row.name} size={20} />
+                            </span>
                             <FishRarityBadge rarity={row.rarity} verbose />
                             <span
                               className={clsx(
@@ -501,7 +562,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                             <span>
                               <strong
                                 className={
-                                  rareMeta ? rareMeta.countClass : 'font-semibold text-accent'
+                                  rareMeta ? rareMeta.countClass : 'font-semibold text-text-primary'
                                 }
                               >
                                 {row.count.toLocaleString('zh-CN')}
@@ -567,7 +628,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-text-secondary">
                         <span>
                           钓获{' '}
-                          <strong className="font-semibold text-accent">
+                          <strong className="font-semibold text-text-primary">
                             {record.catches.toLocaleString('zh-CN')}
                           </strong>{' '}
                           条
