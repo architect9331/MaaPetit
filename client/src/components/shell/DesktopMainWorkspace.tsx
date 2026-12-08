@@ -126,10 +126,13 @@ export function DesktopMainWorkspace() {
           />
 
           <div
-            className="grid transition-[grid-template-rows] duration-150 ease-out shrink-0"
+            className={clsx(
+              'grid transition-[grid-template-rows] duration-150 ease-out shrink-0',
+              showAddTaskPanel && 'max-h-[52%]',
+            )}
             style={{ gridTemplateRows: showAddTaskPanel ? '1fr' : '0fr' }}
           >
-            <div className="overflow-hidden min-h-0">
+            <div className="overflow-y-auto min-h-0">
               <AddTaskPanel />
             </div>
           </div>

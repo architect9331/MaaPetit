@@ -176,11 +176,11 @@ function WelcomeDialogView({ html, isLoading = false, onClose, title }: WelcomeD
           </div>
 
           {!isLoading && (
-            <div className="px-6 py-4 border-t border-border">
+            <div className="flex justify-end px-5 py-3 border-t border-border bg-bg-panel/60">
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full px-4 py-2.5 bg-accent hover:bg-accent-hover text-on-accent rounded-lg font-medium transition-colors"
+                className="mp-btn mp-btn-sm mp-btn-primary"
               >
                 {t('welcome.dismiss')}
               </button>

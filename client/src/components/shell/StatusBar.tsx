@@ -92,6 +92,7 @@ export function StatusBar() {
           id="connection-panel"
           ref={connectAnchorRef}
           type="button"
+          data-connect-trigger="true"
           onClick={toggleConnectPopover}
           aria-expanded={connectPopoverOpen}
           className={clsx(
