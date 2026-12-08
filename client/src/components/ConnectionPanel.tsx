@@ -1834,17 +1834,28 @@ export function ConnectionPanel({
                     />
                   </button>
 
-                  {/* 下拉菜单 - 使用 fixed 定位避免被父容器裁剪 */}
-                  {showDeviceDropdown && deviceDropdownPos && (
-                    <div
-                      ref={deviceMenuRef}
-                      className="mxu-overlay-surface fixed z-[100] bg-bg-secondary border border-border rounded-lg shadow-lg max-h-48 overflow-y-auto"
-                      style={{
-                        top: deviceDropdownPos.top,
-                        left: deviceDropdownPos.left,
-                        width: deviceDropdownPos.width,
-                      }}
-                    >
+                  {/* 下拉菜单 - Portal 到 body 以确保视口坐标不受浮层 transform/backdrop-filter 影响 */}
+                  {showDeviceDropdown && deviceDropdownPos &&
+                    typeof document !== 'undefined' &&
+                    createPortal(
+                      <div
+                        ref={deviceMenuRef}
+                        data-connection-dropdown="true"
+                        className="mxu-overlay-surface fixed z-[160] bg-bg-elevated border border-border-strong rounded-lg shadow-[var(--mp-shadow-popover)] max-h-48 overflow-y-auto"
+                        style={
+                          window.innerHeight - deviceDropdownPos.top < 140
+                            ? {
+                                bottom: window.innerHeight - deviceDropdownPos.top + 38,
+                                left: deviceDropdownPos.left,
+                                width: deviceDropdownPos.width,
+                              }
+                            : {
+                                top: deviceDropdownPos.top,
+                                left: deviceDropdownPos.left,
+                                width: deviceDropdownPos.width,
+                              }
+                        }
+                      >
                       {deviceList.length > 0 ? (
                         deviceList.map((item) => (
                           <button
@@ -1891,8 +1902,9 @@ export function ConnectionPanel({
                                 : t('controller.noDevices')}
                         </div>
                       )}
-                    </div>
-                  )}
+                      </div>,
+                      document.body,
+                    )}
                 </div>
 
                 {/* 刷新按钮 - 与加载资源按钮保持一致的尺寸 */}
@@ -1999,17 +2011,20 @@ export function ConnectionPanel({
                 );
               })()}
 
-              {/* 资源下拉菜单 - 使用 fixed 定位向上展开 */}
-              {showResourceDropdown && resourceDropdownPos && (
-                <div
-                  ref={resourceMenuRef}
-                  className="mxu-overlay-surface fixed z-[100] bg-bg-secondary border border-border rounded-lg shadow-lg max-h-48 overflow-y-auto"
-                  style={{
-                    bottom: window.innerHeight - resourceDropdownPos.top + 4,
-                    left: resourceDropdownPos.left,
-                    width: resourceDropdownPos.width,
-                  }}
-                >
+              {/* 资源下拉菜单 - Portal 到 body 以确保视口坐标不受浮层 transform/backdrop-filter 影响 */}
+              {showResourceDropdown && resourceDropdownPos &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                  <div
+                    ref={resourceMenuRef}
+                    data-connection-dropdown="true"
+                    className="mxu-overlay-surface fixed z-[160] bg-bg-elevated border border-border-strong rounded-lg shadow-[var(--mp-shadow-popover)] max-h-48 overflow-y-auto"
+                    style={{
+                      bottom: window.innerHeight - resourceDropdownPos.top + 4,
+                      left: resourceDropdownPos.left,
+                      width: resourceDropdownPos.width,
+                    }}
+                  >
                   {allResources.map((resource) => {
                     const { isIncompatible, reason } = getResourceCompatibility(resource);
                     const isSelected = currentResourceName === resource.name;
@@ -2057,8 +2072,9 @@ export function ConnectionPanel({
                       </button>
                     );
                   })}
-                </div>
-              )}
+                  </div>,
+                  document.body,
+                )}
             </div>
 
             {/* 资源错误提示 */}

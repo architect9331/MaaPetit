@@ -913,16 +913,20 @@ export function TaskItem({
     }
   };
 
-  // 紧凑模式：只显示最简化的任务项
+  // 紧凑模式：只显示最简化的任务项（桌面模式仍支持点击与键盘选择右侧详情）
   if (isCompact) {
     return (
       <div
         ref={setRefs}
         style={style}
+        onClick={desktopMode ? () => onSelect?.() : undefined}
         onContextMenu={handleContextMenu}
         className={clsx(
-          'group bg-bg-secondary/50 rounded-xl border border-border/50 overflow-hidden',
-          'transition-all duration-200',
+          'group rounded-xl border overflow-hidden transition-all duration-200',
+          desktopMode && isSelected
+            ? 'mp-row-selected border-transparent'
+            : 'bg-bg-secondary/50 border-border/50',
+          desktopMode && 'cursor-pointer',
           isDragging && 'shadow-lg opacity-50',
           completedPeriod && 'opacity-60',
           isAnimating && 'animate-task-slide-in',
@@ -930,7 +934,10 @@ export function TaskItem({
       >
         <div className="flex items-center gap-2 px-3 py-1.5">
           {/* 复选框 - 紧凑模式下禁用 */}
-          <label className="flex items-center cursor-not-allowed opacity-40">
+          <label
+            onClick={(e) => e.stopPropagation()}
+            className="flex items-center cursor-not-allowed opacity-40"
+          >
             <input
               type="checkbox"
               checked={false}
@@ -940,8 +947,21 @@ export function TaskItem({
           </label>
 
           {/* 任务名称 - 紧凑显示 */}
-          <span className="text-xs text-text-muted/70 truncate">{displayName}</span>
-          {periodLabel && <span className="ml-auto text-[11px] text-text-muted">{periodLabel}</span>}
+          {desktopMode ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect?.();
+              }}
+              className="flex-1 min-w-0 text-left text-xs text-text-muted/80 hover:text-text-primary truncate"
+            >
+              {displayName}
+            </button>
+          ) : (
+            <span className="text-xs text-text-muted/70 truncate">{displayName}</span>
+          )}
+          {periodLabel && <span className="ml-auto text-[11px] text-text-muted shrink-0">{periodLabel}</span>}
         </div>
 
         {/* 右键菜单 */}
@@ -1041,14 +1061,13 @@ export function TaskItem({
             />
           ) : desktopMode ? (
             <>
-              <div
-                className="flex items-center gap-1.5 min-w-0 cursor-pointer"
-                onClick={handleNameClick}
-                title={isIncompatible ? incompatibleReason : displayName}
-              >
-                <span
+              <div className="flex items-center gap-1.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={handleNameClick}
+                  title={isIncompatible ? incompatibleReason : displayName}
                   className={clsx(
-                    'min-w-0 text-sm font-medium truncate',
+                    'min-w-0 text-left text-sm font-medium truncate rounded focus-visible:outline-2 focus-visible:outline-accent',
                     completedPeriod || isIncompatible
                       ? 'text-text-muted'
                       : task.enabled
@@ -1059,7 +1078,7 @@ export function TaskItem({
                   )}
                 >
                   {displayName}
-                </span>
+                </button>
                 {periodLabel && (
                   <span
                     className="shrink-0 text-[11px] text-text-muted rounded-md bg-bg-panel px-1.5 py-0.5"

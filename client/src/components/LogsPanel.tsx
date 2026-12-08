@@ -94,12 +94,13 @@ export function LogsPanel({
   }, [activeInstanceId]);
 
   useLayoutEffect(() => {
+    if (drawerMode && !drawerOpen) return;
     if (!isFollowingTailRef.current) return;
 
     // scrollIntoView would also scroll the page holding this panel.
     const el = logsContainerRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [logs.length, visibleLogLimit]);
+  }, [logs.length, visibleLogLimit, drawerMode, drawerOpen]);
 
   const handleLogsScroll = useCallback(() => {
     const el = logsContainerRef.current;
@@ -251,26 +252,81 @@ export function LogsPanel({
           (instanceId ? 'h-full min-h-0' : isMobile ? 'h-[calc(100dvh-3rem)]' : 'flex-1 min-h-50'),
       )}
     >
-      {/* 标题栏（抽屉模式为 40px 齐平底栏；桌面旧栏可折叠；移动端仅显示标题） */}
-      <div
-        role={drawerMode ? 'button' : isMobile || instanceId ? undefined : 'button'}
-        tabIndex={drawerMode ? 0 : isMobile || instanceId ? undefined : 0}
-        onClick={
-          drawerMode
-            ? onToggleDrawer
-            : isMobile || instanceId
-              ? undefined
-              : toggleSidePanelExpanded
-        }
-        onKeyDown={
-          drawerMode
-            ? (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onToggleDrawer?.();
-                }
-              }
-            : isMobile || instanceId
+      {/* 标题栏（抽屉模式：折叠开关与导出/清空按钮同级，避免按键误折叠；旧模式保持原交互） */}
+      {drawerMode ? (
+        <div
+          className={clsx(
+            'h-10 px-4 flex items-center justify-between gap-3 shrink-0 select-none',
+            drawerOpen && 'border-b border-border',
+          )}
+        >
+          <button
+            type="button"
+            onClick={onToggleDrawer}
+            aria-expanded={drawerOpen}
+            className="flex-1 min-w-0 h-full flex items-center gap-2 text-left hover:text-text-primary transition-colors"
+          >
+            <span className="text-xs font-semibold text-text-primary shrink-0">
+              {t('logs.title')}
+            </span>
+            {visibleLogs.length > 0 && (
+              <span className="text-[11px] tabular-nums text-text-muted shrink-0">
+                {visibleLogs.length}
+              </span>
+            )}
+            {!drawerOpen && latestLog && (
+              <span className="text-xs font-mono text-text-muted truncate">
+                [{formatLogTime(latestLog.timestamp, i18n.language)}] {latestLog.message}
+              </span>
+            )}
+          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportLogs}
+              disabled={!isTauri() || (exportModal.show && exportModal.status === 'exporting')}
+              className={clsx(
+                'p-1 rounded-lg transition-colors',
+                !isTauri()
+                  ? 'text-text-muted cursor-not-allowed'
+                  : 'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
+              )}
+              title={t('debug.exportLogs')}
+            >
+              <Archive className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleClear}
+              disabled={!isTauri() && logs.length === 0}
+              className={clsx(
+                'p-1 rounded-lg transition-colors',
+                !isTauri() && logs.length === 0
+                  ? 'text-text-muted cursor-not-allowed'
+                  : 'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
+              )}
+              title={t('logs.clear')}
+            >
+              <Eraser className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleDrawer}
+              aria-label={drawerOpen ? t('redesign.task.collapseLogs') : t('redesign.task.expandLogs')}
+              title={drawerOpen ? t('redesign.task.collapseLogs') : t('redesign.task.expandLogs')}
+              className="p-1 rounded-lg text-text-secondary hover:bg-bg-tertiary hover:text-text-primary transition-colors"
+            >
+              {drawerOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div
+          role={isMobile || instanceId ? undefined : 'button'}
+          tabIndex={isMobile || instanceId ? undefined : 0}
+          onClick={isMobile || instanceId ? undefined : toggleSidePanelExpanded}
+          onKeyDown={
+            isMobile || instanceId
               ? undefined
               : (e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
@@ -278,77 +334,49 @@ export function LogsPanel({
                     toggleSidePanelExpanded();
                   }
                 }
-        }
-        className={clsx(
-          'flex items-center justify-between gap-3 transition-colors shrink-0',
-          drawerMode
-            ? 'h-10 px-4 hover:bg-bg-hover cursor-pointer select-none'
-            : 'px-3 py-2 border-b border-border rounded-t-lg',
-          drawerMode && drawerOpen && 'border-b border-border',
-          !drawerMode &&
+          }
+          className={clsx(
+            'flex items-center justify-between gap-3 px-3 py-2 border-b border-border rounded-t-lg transition-colors shrink-0',
             !isMobile &&
-            !instanceId &&
-            'hover:bg-bg-hover cursor-pointer focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 outline-none',
-        )}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-xs font-semibold text-text-primary shrink-0">
-            {t('logs.title')}
-          </span>
-          {visibleLogs.length > 0 && (
-            <span className="text-[11px] tabular-nums text-text-muted shrink-0">
-              {visibleLogs.length}
-            </span>
+              !instanceId &&
+              'hover:bg-bg-hover cursor-pointer focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 outline-none',
           )}
-          {drawerMode && !drawerOpen && latestLog && (
-            <span className="text-xs font-mono text-text-muted truncate">
-              [{formatLogTime(latestLog.timestamp, i18n.language)}] {latestLog.message}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              handleExportLogs();
-            }}
-            disabled={!isTauri() || (exportModal.show && exportModal.status === 'exporting')}
-            className={clsx(
-              'p-1 rounded-lg transition-colors',
-              !isTauri()
-                ? 'text-text-muted cursor-not-allowed'
-                : 'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
-            )}
-            title={t('debug.exportLogs')}
-          >
-            <Archive className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              handleClear();
-            }}
-            disabled={!isTauri() && logs.length === 0}
-            className={clsx(
-              'p-1 rounded-lg transition-colors',
-              !isTauri() && logs.length === 0
-                ? 'text-text-muted cursor-not-allowed'
-                : 'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
-            )}
-            title={t('logs.clear')}
-          >
-            <Eraser className="w-3.5 h-3.5" />
-          </button>
-          {drawerMode ? (
-            <span
-              className="p-0.5 rounded-lg text-text-secondary"
-              title={drawerOpen ? t('redesign.task.collapseLogs') : t('redesign.task.expandLogs')}
+        >
+          <span className="text-sm font-medium text-text-primary">{t('logs.title')}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                handleExportLogs();
+              }}
+              disabled={!isTauri() || (exportModal.show && exportModal.status === 'exporting')}
+              className={clsx(
+                'p-1 rounded-lg transition-colors',
+                !isTauri()
+                  ? 'text-text-muted cursor-not-allowed'
+                  : 'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
+              )}
+              title={t('debug.exportLogs')}
             >
-              {drawerOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
-            </span>
-          ) : (
-            !isMobile &&
-            !instanceId && (
+              <Archive className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                handleClear();
+              }}
+              disabled={!isTauri() && logs.length === 0}
+              className={clsx(
+                'p-1 rounded-lg transition-colors',
+                !isTauri() && logs.length === 0
+                  ? 'text-text-muted cursor-not-allowed'
+                  : 'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
+              )}
+              title={t('logs.clear')}
+            >
+              <Eraser className="w-3.5 h-3.5" />
+            </button>
+            {!isMobile && !instanceId && (
               <span
                 className={clsx(
                   'p-0.5 rounded-lg transition-colors',
@@ -362,24 +390,24 @@ export function LogsPanel({
                   )}
                 />
               </span>
-            )
-          )}
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* 日志内容 */}
-      {(!drawerMode || drawerOpen) && (
-        <div
-          ref={logsContainerRef}
-          className={clsx(
-            'min-h-0 overflow-y-auto p-2.5 font-mono text-[12px] leading-4',
-            drawerMode
-              ? 'h-[var(--mp-log-height)] bg-[var(--color-log-bg,var(--color-bg-panel))]'
-              : 'flex-1 bg-bg-tertiary dark:bg-bg-secondary',
-          )}
-          onScroll={handleLogsScroll}
-          onContextMenu={handleContextMenu}
-        >
+      {/* 日志内容（抽屉折叠时保留滚动容器，展开即恢复原位/尾部跟随） */}
+      <div
+        ref={logsContainerRef}
+        className={clsx(
+          'min-h-0 overflow-y-auto p-2.5 font-mono text-[12px] leading-4',
+          drawerMode
+            ? 'h-[var(--mp-log-height)] bg-[var(--color-log-bg,var(--color-bg-panel))]'
+            : 'flex-1 bg-bg-tertiary dark:bg-bg-secondary',
+          drawerMode && !drawerOpen && 'hidden',
+        )}
+        onScroll={handleLogsScroll}
+        onContextMenu={handleContextMenu}
+      >
         {visibleLogs.length === 0 ? (
           <div className="h-full flex items-center justify-center text-text-muted">
             {t('logs.noLogs')}
@@ -444,8 +472,7 @@ export function LogsPanel({
             <div ref={logsEndRef} aria-hidden="true" />
           </>
         )}
-        </div>
-      )}
+      </div>
 
       {/* 右键菜单 */}
       {menuState.isOpen && (

@@ -31,7 +31,7 @@ interface UpdatePanelProps {
 export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
   const { t } = useTranslation();
   const panelRef = useRef<HTMLDivElement>(null);
-  const [positionStyle, setPositionStyle] = useState<CSSProperties>({ top: 0, right: 0 });
+  const [positionStyle, setPositionStyle] = useState<CSSProperties>({ top: 48, right: 16 });
 
   const {
     updateInfo,
@@ -151,14 +151,13 @@ export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
     return () => window.removeEventListener('resize', updatePosition);
   }, [anchorRef]);
 
-  // 点击外部关闭
+  // 点击外部关闭（允许锚点在折叠/重排时为空）
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (
         panelRef.current &&
         !panelRef.current.contains(e.target as Node) &&
-        anchorRef.current &&
-        !anchorRef.current.contains(e.target as Node)
+        (!anchorRef.current || !anchorRef.current.contains(e.target as Node))
       ) {
         onClose();
       }

@@ -11,6 +11,7 @@ import { CropWorkbenchModal } from '@/components/CropWorkbenchModal';
 import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
 import { CookingWorkbenchModal } from '@/components/CookingWorkbenchModal';
 import { ResidentAssistModal } from '@/components/ResidentAssistModal';
+import { isTauri } from '@/utils/paths';
 import { DesktopSidebar } from './DesktopSidebar';
 import { StatusBar } from './StatusBar';
 import { ConnectPopover } from './ConnectPopover';
@@ -148,11 +149,13 @@ export function DesktopAppShell({
           initialTarget={flowerJumpTarget}
         />
         <CookingWorkbenchModal open={currentPage === 'cooking'} onClose={returnToMain} />
-        <ResidentAssistModal
-          open={currentPage === 'assist'}
-          onClose={returnToMain}
-          hotkeyLabel={dialogueHotkey}
-        />
+        {isTauri() && (
+          <ResidentAssistModal
+            open={currentPage === 'assist'}
+            onClose={returnToMain}
+            hotkeyLabel={dialogueHotkey}
+          />
+        )}
       </div>
 
       {toaster}

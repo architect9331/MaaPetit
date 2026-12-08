@@ -131,14 +131,13 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
     return () => window.removeEventListener('resize', updatePosition);
   }, [anchorRef]);
 
-  // 点击外部关闭
+  // 点击外部关闭（允许锚点在折叠/重排时为空）
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (
         panelRef.current &&
         !panelRef.current.contains(e.target as Node) &&
-        anchorRef.current &&
-        !anchorRef.current.contains(e.target as Node)
+        (!anchorRef.current || !anchorRef.current.contains(e.target as Node))
       ) {
         onClose();
       }

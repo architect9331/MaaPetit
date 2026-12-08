@@ -69,7 +69,7 @@ export function DialogFrame({
         data-mp-blocking-modal="true"
         data-testid={testId}
         className={clsx(
-          'fixed inset-0 z-50 flex items-center justify-center p-4',
+          'fixed inset-0 z-[150] flex items-center justify-center p-4',
           surfaceClassName,
         )}
         style={{ backgroundColor: 'var(--color-backdrop, rgba(15, 23, 42, 0.36))' }}

@@ -38,22 +38,28 @@ async function loadDriverFactory(): Promise<DriverFactory> {
  * BadPathModal、VersionWarningModal 等所有全局遮罩。
  */
 function hasActiveModal(): boolean {
-  // 优先识别新 DialogFrame 的显式阻塞标记，同时兼容旧版 fixed inset-0 z-50 遮罩
-  const overlays = document.querySelectorAll('[data-mp-blocking-modal="true"], .fixed.inset-0.z-50');
+  // 优先识别新 DialogFrame 的显式阻塞标记，同时兼容旧版 fixed inset-0 z-50 及工作台 z-[130] 遮罩
+  const overlays = document.querySelectorAll(
+    '[data-mp-blocking-modal="true"], .fixed.inset-0.z-50, .fixed.inset-0.z-\\[130\\], .fixed.inset-0.z-\\[150\\]',
+  );
   return overlays.length > 0;
 }
 
-function waitForElementVisible(selector: string, timeoutMs = 600): Promise<void> {
+function waitForElementVisible(selector: string, timeoutMs = 600): Promise<boolean> {
   return new Promise((resolve) => {
     const start = performance.now();
     const check = () => {
       const el = document.querySelector<HTMLElement>(selector);
-      if (el && el.getBoundingClientRect().height > 16) {
-        resolve();
+      const clipAncestor = el?.closest<HTMLElement>('[data-add-task-clip="true"]');
+      const visibleHeight = clipAncestor
+        ? clipAncestor.getBoundingClientRect().height
+        : (el?.getBoundingClientRect().height ?? 0);
+      if (el && el.getBoundingClientRect().height > 16 && visibleHeight > 16) {
+        resolve(true);
         return;
       }
       if (performance.now() - start >= timeoutMs) {
-        resolve();
+        resolve(false);
         return;
       }
       window.setTimeout(check, 50);
@@ -71,8 +77,13 @@ export function OnboardingOverlay() {
   const { t } = useTranslation();
   const shell = useOptionalShell();
   const isDesktopShell = Boolean(shell);
-  const { onboardingCompleted, setOnboardingCompleted, setShowAddTaskPanel, projectInterface } =
-    useAppStore();
+  const {
+    onboardingCompleted,
+    setOnboardingCompleted,
+    setShowAddTaskPanel,
+    projectInterface,
+    currentPage,
+  } = useAppStore();
 
   const isDevMode = useMemo(
     () => import.meta.env.DEV || isDebugVersion(projectInterface?.version),
@@ -85,9 +96,9 @@ export function OnboardingOverlay() {
   // 仅合法完成路径置 true；组件卸载触发的 destroy 走 false 分支，下次重新弹出
   const tourFinishedRef = useRef(false);
 
-  // 启动 driver.js 引导
+  // 启动 driver.js 引导（仅在主页执行）
   const startTour = useCallback(async () => {
-    if (startedRef.current || onboardingCompleted) return;
+    if (startedRef.current || onboardingCompleted || currentPage !== 'main') return;
 
     const element = document.getElementById('connection-panel');
     if (!element) return;
@@ -115,10 +126,12 @@ export function OnboardingOverlay() {
           align: 'start',
           showButtons: ['next'],
           nextBtnText: t('onboarding.next'),
-          // 进入"添加任务"步骤前，先打开面板并等待目标实际可见再推进
+          // 进入"添加任务"步骤前，先打开面板并等待裁切容器实际可见再推进
           onNextClick: (_el, _step, { driver: d }) => {
             setShowAddTaskPanel(true);
-            void waitForElementVisible('#add-task-panel').then(() => d.moveNext());
+            void waitForElementVisible('#add-task-panel').then((visible) => {
+              if (visible) d.moveNext();
+            });
           },
         },
       },
@@ -181,11 +194,11 @@ export function OnboardingOverlay() {
       startedRef.current = false;
       log.warn('Failed to load onboarding driver:', err);
     }
-  }, [onboardingCompleted, t, setOnboardingCompleted, setShowAddTaskPanel, isDevMode, isDesktopShell]);
+  }, [onboardingCompleted, currentPage, t, setOnboardingCompleted, setShowAddTaskPanel, isDevMode, isDesktopShell]);
 
-  // 等待所有模态弹窗关闭后再启动引导
+  // 等待所有模态弹窗关闭且位于主页后再启动引导
   useEffect(() => {
-    if (onboardingCompleted || startedRef.current) return;
+    if (onboardingCompleted || startedRef.current || currentPage !== 'main') return;
 
     // 先等一个初始延迟，让界面和可能的模态弹窗都渲染完成
     const initialDelay = setTimeout(() => {
@@ -220,7 +233,7 @@ export function OnboardingOverlay() {
         driverRef.current.destroy();
       }
     };
-  }, [onboardingCompleted, startTour]);
+  }, [onboardingCompleted, currentPage, startTour]);
 
   // driver.js 自己管理 DOM，这个组件不需要渲染任何内容
   return null;

@@ -436,14 +436,18 @@ export function TaskList({
                 icon: hasEnabledTasks ? Square : CheckSquare,
                 onClick: () => selectAllTasks(instance.id, !hasEnabledTasks),
               },
-              {
-                id: 'collapse-all',
-                label: hasExpandedTasks
-                  ? t('contextMenu.collapseAllTasks')
-                  : t('contextMenu.expandAllTasks'),
-                icon: hasExpandedTasks ? ChevronUp : ChevronDown,
-                onClick: () => collapseAllTasks(instance.id, !hasExpandedTasks),
-              },
+              ...(!desktopMode
+                ? [
+                    {
+                      id: 'collapse-all',
+                      label: hasExpandedTasks
+                        ? t('contextMenu.collapseAllTasks')
+                        : t('contextMenu.expandAllTasks'),
+                      icon: hasExpandedTasks ? ChevronUp : ChevronDown,
+                      onClick: () => collapseAllTasks(instance.id, !hasExpandedTasks),
+                    },
+                  ]
+                : []),
             ]
           : []),
         { id: 'divider-export', label: '', divider: true },

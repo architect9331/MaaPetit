@@ -6,6 +6,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '@/stores/appStore';
 import { TaskList, AddTaskPanel, LogsPanel } from '@/components';
 import { TaskDetailPanel } from '@/components/TaskItem';
+import { isTaskAvailable } from '@/utils/developerTasks';
 import { useShell } from './ShellContext';
 
 export function DesktopMainWorkspace() {
@@ -21,22 +22,39 @@ export function DesktopMainWorkspace() {
     toggleConnectPopover,
   } = useShell();
 
-  const { activeInstanceId, instances, instanceConnectionStatus, instanceTaskRunStatus } =
-    useAppStore(
-      useShallow((state) => ({
-        activeInstanceId: state.activeInstanceId,
-        instances: state.instances,
-        instanceConnectionStatus: state.instanceConnectionStatus,
-        instanceTaskRunStatus: state.instanceTaskRunStatus,
-      })),
-    );
+  const {
+    activeInstanceId,
+    instances,
+    instanceConnectionStatus,
+    instanceTaskRunStatus,
+    projectInterface,
+    devMode,
+  } = useAppStore(
+    useShallow((state) => ({
+      activeInstanceId: state.activeInstanceId,
+      instances: state.instances,
+      instanceConnectionStatus: state.instanceConnectionStatus,
+      instanceTaskRunStatus: state.instanceTaskRunStatus,
+      projectInterface: state.projectInterface,
+      devMode: state.devMode,
+    })),
+  );
 
   const activeInstance = useMemo(
     () => instances.find((i) => i.id === activeInstanceId) ?? instances[0] ?? null,
     [instances, activeInstanceId],
   );
 
-  const tasks = activeInstance?.selectedTasks ?? [];
+  const tasks = useMemo(
+    () =>
+      (activeInstance?.selectedTasks ?? []).filter((task) =>
+        isTaskAvailable(
+          projectInterface?.task.find((def) => def.name === task.taskName),
+          devMode,
+        ),
+      ),
+    [activeInstance?.selectedTasks, projectInterface, devMode],
+  );
   const storedSelectedId = getSelectedTaskId(activeInstance?.id);
 
   // Resolve and validate desktop focus per instance; fall back to running task or first task
@@ -126,6 +144,9 @@ export function DesktopMainWorkspace() {
           />
 
           <div
+            data-add-task-clip="true"
+            aria-hidden={!showAddTaskPanel}
+            inert={!showAddTaskPanel || undefined}
             className={clsx(
               'grid transition-[grid-template-rows] duration-150 ease-out shrink-0',
               showAddTaskPanel && 'max-h-[52%]',

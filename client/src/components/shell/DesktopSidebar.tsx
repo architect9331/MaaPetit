@@ -37,6 +37,7 @@ import { ContextMenu, useContextMenu, type MenuItem } from '@/components/Context
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ItemIcon } from '@/components/ui/ItemIcon';
 import { exportFileWithToast, exportWithToast } from '@/utils/tabExportImport';
+import { isTauri } from '@/utils/paths';
 import { useShell } from './ShellContext';
 
 type CloseConfirmData =
@@ -71,8 +72,10 @@ export function DesktopSidebar() {
   }>({ isDragging: false, draggedIndex: -1, dragOverIndex: null });
   const [showRecentlyClosedPanel, setShowRecentlyClosedPanel] = useState(false);
 
+  const instanceListRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const bellButtonRef = useRef<HTMLButtonElement>(null);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const recentlyClosedButtonRef = useRef<HTMLButtonElement>(null);
 
   const {
@@ -277,6 +280,7 @@ export function DesktopSidebar() {
           label: t('contextMenu.renameTab'),
           icon: Edit3,
           onClick: () => {
+            if (isNarrowRail) setSidebarExpandedOverlay(true);
             setEditingId(instanceId);
             setEditName(instanceName);
           },
@@ -357,8 +361,9 @@ export function DesktopSidebar() {
     ],
   );
 
-  // Vertical mouse drag-and-drop for sidebar instances (uses clientY, compatible with Tauri WebView)
+  // Vertical mouse drag-and-drop for sidebar instances (uses clientY + horizontal list bounds)
   const handleMouseDown = useCallback((e: React.MouseEvent, index: number) => {
+    if (e.button !== 0) return;
     if (!(e.target as HTMLElement).closest('.drag-handle')) return;
     e.preventDefault();
     setDragState({ isDragging: true, draggedIndex: index, dragOverIndex: null });
@@ -367,10 +372,23 @@ export function DesktopSidebar() {
   const handleMouseMove = useCallback(
     (e: MouseEvent) => {
       if (!dragState.isDragging) return;
+      const listRect = instanceListRef.current?.getBoundingClientRect();
+      if (listRect && (e.clientX < listRect.left - 24 || e.clientX > listRect.right + 24)) {
+        if (dragState.dragOverIndex !== null) {
+          setDragState((prev) => ({ ...prev, dragOverIndex: null }));
+        }
+        return;
+      }
+
       let newDragOverIndex: number | null = null;
       itemRefs.current.forEach((el, id) => {
         const rect = el.getBoundingClientRect();
-        if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+        if (
+          e.clientX >= rect.left - 24 &&
+          e.clientX <= rect.right + 24 &&
+          e.clientY >= rect.top &&
+          e.clientY <= rect.bottom
+        ) {
           const idx = instances.findIndex((inst) => inst.id === id);
           if (idx !== -1 && idx !== dragState.draggedIndex) {
             newDragOverIndex = idx;
@@ -454,7 +472,7 @@ export function DesktopSidebar() {
         )}
 
         {/* Group 1: Instances (preserves #tab-bar-area onboarding anchor) */}
-        <div id="tab-bar-area" className="flex flex-col gap-0.5">
+        <div id="tab-bar-area" ref={instanceListRef} className="flex flex-col gap-0.5">
           {!isCollapsedRail ? (
             <div className="flex items-center justify-between px-2 h-[22px] text-xs font-semibold text-text-muted">
               <span>{t('redesign.nav.instances')}</span>
@@ -515,8 +533,12 @@ export function DesktopSidebar() {
                 onMouseDown={(e) => handleMouseDown(e, index)}
                 onClick={() => {
                   if (!isClosing) {
+                    const alreadyActive =
+                      instance.id === activeInstanceId && currentPage === 'main';
                     setActiveInstance(instance.id);
-                    navigate('main');
+                    if (!alreadyActive) {
+                      navigate('main');
+                    }
                   }
                 }}
                 onDoubleClick={(e) => {
@@ -692,18 +714,20 @@ export function DesktopSidebar() {
             </span>
             {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.aggregator')}</span>}
           </button>
-          <button
-            type="button"
-            onClick={() => navigate('assist')}
-            title={t('redesign.nav.assist')}
-            aria-current={currentPage === 'assist' ? 'page' : undefined}
-            className={navItemClass(currentPage === 'assist')}
-          >
-            <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
-              <Sparkles className="w-4 h-4" />
-            </span>
-            {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.assist')}</span>}
-          </button>
+          {isTauri() && (
+            <button
+              type="button"
+              onClick={() => navigate('assist')}
+              title={t('redesign.nav.assist')}
+              aria-current={currentPage === 'assist' ? 'page' : undefined}
+              className={navItemClass(currentPage === 'assist')}
+            >
+              <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
+                <Sparkles className="w-4 h-4" />
+              </span>
+              {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.assist')}</span>}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => navigate('statistics')}
@@ -727,6 +751,7 @@ export function DesktopSidebar() {
         )}
       >
         <button
+          ref={settingsButtonRef}
           type="button"
           onClick={() => navigate('settings')}
           title={t('redesign.nav.settings')}
@@ -816,7 +841,7 @@ export function DesktopSidebar() {
         <Suspense fallback={null}>
           <LazyUpdatePanel
             onClose={() => setShowUpdateDialog(false)}
-            anchorRef={bellButtonRef}
+            anchorRef={bellButtonRef.current ? bellButtonRef : settingsButtonRef}
           />
         </Suspense>
       )}

@@ -41,7 +41,9 @@ export function ConnectPopover() {
       const target = event.target as HTMLElement | null;
       if (target && panelRef.current?.contains(target)) return;
       if (target && connectAnchorRef.current?.contains(target)) return;
-      if (target?.closest?.('[data-connect-trigger="true"]')) return;
+      if (target?.closest?.('[data-connect-trigger="true"], [data-connection-dropdown="true"]')) {
+        return;
+      }
       setConnectPopoverOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
