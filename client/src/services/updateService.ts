@@ -24,8 +24,9 @@ let isDownloading = false;
 // 下载是否被用户主动取消
 let downloadCancelled = false;
 let downloadGeneration = 0;
-// 安装互斥锁，防止并发 installUpdate 导致目录竞争
-let isInstalling = false;
+// 安装互斥锁，防止并发 installUpdate 导致目录竞争。
+// 重复调用应等待同一个进行中的安装结果，而不是直接返回 false 让调用方误判为安装失败。
+let installPromise: Promise<boolean> | null = null;
 
 /**
  * 将文件移动到 cache/old 文件夹（调用 Rust 端统一实现）
@@ -1105,16 +1106,15 @@ export function isExecutableInstaller(filePath: string): boolean {
  * 7. 如果失败，尝试兜底：创建 v版本号 文件夹
  */
 export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {
-  if (isInstalling) {
-    log.warn('installUpdate: 已有安装正在进行，跳过重复调用');
-    return false;
+  if (installPromise) {
+    log.warn('installUpdate: 已有安装正在进行，等待同一安装任务完成');
+    return installPromise;
   }
-  isInstalling = true;
-
+  installPromise = installUpdatePackage(options);
   try {
-    return await installUpdatePackage(options);
+    return await installPromise;
   } finally {
-    isInstalling = false;
+    installPromise = null;
   }
 }
 
