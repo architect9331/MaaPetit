@@ -41,12 +41,25 @@ export function AggregatorItemVisual({
 
   const size =
     variant === 'list'
-      ? 'w-[44px] h-[36px] flex items-center justify-center'
+      ? count === 1
+        ? 'w-[44px] h-[36px] flex items-center justify-center'
+        : 'relative w-[44px] h-[36px]'
       : count === 1
         ? 'w-[72px] h-[72px] p-1.5 flex items-center justify-center'
         : count === 2
           ? 'w-[72px] h-[72px] p-1 grid grid-cols-2 items-center gap-1'
           : 'w-[72px] h-[72px] p-1 grid grid-cols-2 grid-rows-2 gap-1';
+
+  const getListOverlapClass = (index: number) => {
+    if (count === 1) return 'w-9 h-9';
+    if (shown.length === 2) {
+      return `absolute top-1 w-7 h-7 rounded-md bg-bg-elevated/95 ring-1 ring-border/70 ${
+        index === 0 ? 'left-0 z-[1]' : 'right-0 z-[2]'
+      }`;
+    }
+    const leftOffset = index === 0 ? 'left-0 z-[1]' : index === 1 ? 'left-[10px] z-[2]' : 'left-[20px] z-[3]';
+    return `absolute top-1.5 w-6 h-6 rounded-md bg-bg-elevated/95 ring-1 ring-border/70 ${leftOffset}`;
+  };
 
   return (
     <div
@@ -55,9 +68,7 @@ export function AggregatorItemVisual({
       className={`shrink-0 ${size} ${
         variant === 'card'
           ? 'rounded-xl border border-border/70 bg-bg-panel/60 overflow-hidden'
-          : count > 1
-            ? '-space-x-2'
-            : ''
+          : ''
       }`}
     >
       {shown.map((icon, index) => (
@@ -71,9 +82,7 @@ export function AggregatorItemVisual({
           referrerPolicy="no-referrer"
           className={`object-contain min-w-0 min-h-0 mp-sprite-shadow ${
             variant === 'list'
-              ? count === 1
-                ? 'w-9 h-9'
-                : 'w-7 h-7 rounded-md bg-bg-elevated/90 ring-1 ring-border/70'
+              ? getListOverlapClass(index)
               : `w-full h-full ${count === 3 && index === 2 ? '!w-[30px] col-span-2 justify-self-center' : ''}`
           }`}
           onError={async (event) => {
@@ -99,8 +108,10 @@ export function AggregatorItemVisual({
       ))}
       {remaining > 0 && (
         <span
-          className={`flex items-center justify-center rounded-md text-xs font-semibold tabular-nums text-text-secondary bg-bg-tertiary ${
-            variant === 'list' ? 'min-w-6 h-7 px-1 ml-1' : 'w-full h-full'
+          className={`flex items-center justify-center font-semibold tabular-nums ${
+            variant === 'list'
+              ? 'absolute -right-1 -bottom-0.5 z-[4] min-w-[18px] h-4 px-1 rounded-full border border-border bg-bg-elevated text-[10px] leading-none text-text-primary shadow-xs'
+              : 'w-full h-full rounded-md text-xs text-text-secondary bg-bg-tertiary'
           }`}
           title={title}
         >

@@ -81,6 +81,7 @@ export function DialogFrame({
           ref={containerRef}
           role="dialog"
           aria-modal="true"
+          aria-busy={busy || undefined}
           aria-labelledby={titleId}
           aria-describedby={description ? descriptionId : undefined}
           style={panelStyle}

@@ -687,7 +687,7 @@ export function FlowerWorkbenchModal({
   const nextUnlockables = useMemo(() => getNextUnlockableRecipes(owned), [owned]);
   const selectedTargetOwned = owned.has(flowerKey(selectedFamily, selectedTargetColor));
 
-  if (!open) return null;
+  if (!open && !isPage) return null;
 
   const content = (
     <>
@@ -2460,7 +2460,10 @@ export function FlowerWorkbenchModal({
 
   if (isPage) {
     return (
-      <div className="flex h-full min-h-0 flex-col bg-bg-canvas">
+      <div
+        className={clsx('flex h-full min-h-0 flex-col bg-bg-canvas', !open && 'hidden')}
+        aria-hidden={!open || undefined}
+      >
         {content}
       </div>
     );

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
@@ -168,12 +168,15 @@ export function CropWorkbenchModal({
   const [dailyUsed, setDailyUsed] = useState<number>(0);
   const [useKingUnit, setUseKingUnit] = useState<boolean>(false);
 
+  const prevInitialTabRef = useRef<CropWorkbenchTab>(initialTab);
   useEffect(() => {
-    if (open) {
+    if (!open) return;
+    setNow(Date.now());
+    if (!isPage || prevInitialTabRef.current !== initialTab) {
       setTab(initialTab);
-      setNow(Date.now());
+      prevInitialTabRef.current = initialTab;
     }
-  }, [open, initialTab]);
+  }, [open, initialTab, isPage]);
 
   useEffect(() => {
     if (!open) return;
@@ -329,7 +332,7 @@ export function CropWorkbenchModal({
     });
   };
 
-  if (!open) return null;
+  if (!open && !isPage) return null;
 
   const rankLabels = isZh ? ['普通', '良', '特优(紫)', '特等(金)'] : ['Normal', 'Good', 'Purple', 'Gold'];
 
@@ -1752,7 +1755,10 @@ export function CropWorkbenchModal({
 
   if (isPage) {
     return (
-      <div className="flex h-full min-h-0 flex-col bg-bg-canvas">
+      <div
+        className={clsx('flex h-full min-h-0 flex-col bg-bg-canvas', !open && 'hidden')}
+        aria-hidden={!open || undefined}
+      >
         {content}
       </div>
     );

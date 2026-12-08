@@ -156,7 +156,7 @@ function IngredientChip({
       className={clsx(
         'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium',
         missing
-          ? 'border-warning/55 bg-warning/15 text-warning font-semibold'
+          ? 'border-warning/60 bg-warning/12 text-amber-800 dark:text-amber-300 font-semibold'
           : slot.quality === 'gold'
             ? 'border-amber-500/40 bg-amber-500/10 text-text-primary'
             : slot.quality === 'purple'
@@ -485,7 +485,7 @@ export function CookingWorkbenchModal({
     ? pantryResult.almostReady
     : pantryResult.almostReady.slice(0, 8);
 
-  if (!open) return null;
+  if (!open && !isPage) return null;
 
   const content = (
     <>
@@ -1254,16 +1254,14 @@ export function CookingWorkbenchModal({
                                     <td className="px-2 py-2 text-text-secondary truncate">
                                       {getApplianceLabel(recipe.appliance)}
                                     </td>
-                                    <td className="px-2 py-2 font-medium text-warning">
+                                    <td className="px-2 py-2">
                                       <span className="inline-flex flex-wrap items-center gap-1.5">
                                         {missingSlots.map((slot, idx) => (
-                                          <span
+                                          <IngredientChip
                                             key={`${recipe.id}-miss-${idx}`}
-                                            className="inline-flex items-center gap-1"
-                                          >
-                                            <ItemIcon name={slot.label} size={16} />
-                                            <span>{getSlotLabel(slot)}</span>
-                                          </span>
+                                            slot={slot}
+                                            missing
+                                          />
                                         ))}
                                       </span>
                                     </td>
@@ -1561,7 +1559,10 @@ export function CookingWorkbenchModal({
 
   if (isPage) {
     return (
-      <div className="flex h-full min-h-0 flex-col bg-bg-canvas">
+      <div
+        className={clsx('flex h-full min-h-0 flex-col bg-bg-canvas', !open && 'hidden')}
+        aria-hidden={!open || undefined}
+      >
         {content}
       </div>
     );

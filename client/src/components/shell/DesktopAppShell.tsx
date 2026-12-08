@@ -1,4 +1,4 @@
-import { Suspense, type ReactNode } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
 import { BackgroundOverlay } from '@/components/BackgroundOverlay';
@@ -63,6 +63,24 @@ export function DesktopAppShell({
           ? t('mouseKey.middle')
           : rawDialogueHotkey;
 
+  const [visitedWorkbenches, setVisitedWorkbenches] = useState<{
+    crop: boolean;
+    flower: boolean;
+    cooking: boolean;
+  }>(() => ({
+    crop: currentPage === 'crop',
+    flower: currentPage === 'flower',
+    cooking: currentPage === 'cooking',
+  }));
+
+  useEffect(() => {
+    if (currentPage === 'crop' || currentPage === 'flower' || currentPage === 'cooking') {
+      setVisitedWorkbenches((prev) =>
+        prev[currentPage] ? prev : { ...prev, [currentPage]: true },
+      );
+    }
+  }, [currentPage]);
+
   const returnToMain = () => {
     clearFlowerJumpTarget();
     setCurrentPage('main');
@@ -90,27 +108,9 @@ export function DesktopAppShell({
       case 'settings':
         return <Suspense fallback={null}>{settingsView}</Suspense>;
       case 'crop':
-        return (
-          <CropWorkbenchModal
-            open
-            variant="page"
-            onClose={returnToMain}
-            initialTab={cropInitialTab}
-            onJumpToFlower={(family, color) => openFlowerPage({ family, color })}
-          />
-        );
       case 'flower':
-        return (
-          <FlowerWorkbenchModal
-            open
-            variant="page"
-            onClose={returnToMain}
-            initialTarget={flowerJumpTarget}
-            onConsumeInitialTarget={clearFlowerJumpTarget}
-          />
-        );
       case 'cooking':
-        return <CookingWorkbenchModal open variant="page" onClose={returnToMain} />;
+        return null;
       case 'assist':
         return isTauri() ? (
           <ResidentAssistModal
@@ -163,6 +163,31 @@ export function DesktopAppShell({
           <DesktopSidebar />
           <main className="flex-1 min-w-0 flex flex-col bg-bg-canvas overflow-hidden relative">
             {renderMainRoute()}
+            {visitedWorkbenches.crop && (
+              <CropWorkbenchModal
+                open={currentPage === 'crop'}
+                variant="page"
+                onClose={returnToMain}
+                initialTab={cropInitialTab}
+                onJumpToFlower={(family, color) => openFlowerPage({ family, color })}
+              />
+            )}
+            {visitedWorkbenches.flower && (
+              <FlowerWorkbenchModal
+                open={currentPage === 'flower'}
+                variant="page"
+                onClose={returnToMain}
+                initialTarget={flowerJumpTarget}
+                onConsumeInitialTarget={clearFlowerJumpTarget}
+              />
+            )}
+            {visitedWorkbenches.cooking && (
+              <CookingWorkbenchModal
+                open={currentPage === 'cooking'}
+                variant="page"
+                onClose={returnToMain}
+              />
+            )}
           </main>
         </div>
 
