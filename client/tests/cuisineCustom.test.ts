@@ -16,9 +16,11 @@ import {
   type CuisineRecipe,
 } from '@/utils/cuisineRecipes';
 import {
-  EMPTY_CUISINE_CUSTOM,
   applySlotSelection,
+  createEmptyCuisineCustom,
+  mergeCuisineCustom,
   sanitizeCuisineCustom,
+  type CuisineCustomData,
 } from '@/services/cuisineCustomService';
 
 function findRecipe(name: string): CuisineRecipe {
@@ -90,6 +92,19 @@ describe('slot selection pricing', () => {
     expect(Math.min(...pricing.map((m) => m.sellPrices[0]))).toBe(14);
   });
 
+  it('ignores selections whose material is not a valid candidate for the slot', () => {
+    const soup = findRecipe('时鱼汤');
+    const melon = getMaterialByName('甜瓜')!; // 不在鱼类槽候选内
+    expect(getSlotCandidateMaterials(soup.ingredients[0]).some((m) => m.id === melon.id)).toBe(
+      false,
+    );
+    // 脏数据不应影响计价：回退到该槽最低价
+    expect(getRecipeMaterialCost(soup, { '0': melon.id })).toBe(14 + 14);
+    const breakdown = getRecipeMaterialCostBreakdown(soup, { '0': melon.id });
+    expect(breakdown[0].price).toBe(14);
+    expect(breakdown[0].candidates.length).toBe(30);
+  });
+
   it('threads slot selections through filterRecipes and findCraftableRecipes sorting', () => {
     const soup = findRecipe('时鱼汤');
     const expensive = getSlotCandidateMaterials(soup.ingredients[0]).find(
@@ -122,7 +137,7 @@ describe('cuisine custom persistence model', () => {
   const laohuban = getMaterialByName('老虎斑')!.id;
 
   it('applySlotSelection adds, updates and prunes dish entries', () => {
-    let data = applySlotSelection(EMPTY_CUISINE_CUSTOM, '时鱼汤', 0, caoyu);
+    let data = applySlotSelection(createEmptyCuisineCustom(), '时鱼汤', 0, caoyu);
     expect(data.dishes['时鱼汤']).toEqual({ '0': caoyu });
 
     data = applySlotSelection(data, '时鱼汤', 1, laohuban);
@@ -144,6 +159,27 @@ describe('cuisine custom persistence model', () => {
     // 对未自定义菜品执行不指定是幂等的
     const same = applySlotSelection(data, '时鱼汤', 0, null);
     expect(same).toBe(data);
+  });
+
+  it('merges pre-load local edits over disk data by touched dish', () => {
+    const disk: CuisineCustomData = {
+      version: 1,
+      dishes: { 时鱼汤: { '0': caoyu }, 肉饼蒸蛋: { '0': 2000050 } },
+    };
+    const local: CuisineCustomData = { version: 1, dishes: { 时鱼汤: { '0': laohuban } } };
+
+    // 动过的菜：内存优先；没动过的菜：保留磁盘数据
+    const merged = mergeCuisineCustom(disk, local, ['时鱼汤']);
+    expect(merged.dishes['时鱼汤']).toEqual({ '0': laohuban });
+    expect(merged.dishes['肉饼蒸蛋']).toEqual({ '0': 2000050 });
+
+    // 动过且改回「不指定」：删除磁盘上的该项
+    const cleared = mergeCuisineCustom(disk, createEmptyCuisineCustom(), ['肉饼蒸蛋']);
+    expect(cleared.dishes['肉饼蒸蛋']).toBeUndefined();
+    expect(cleared.dishes['时鱼汤']).toEqual({ '0': caoyu });
+
+    // 无改动时与磁盘数据一致
+    expect(mergeCuisineCustom(disk, createEmptyCuisineCustom(), []).dishes).toEqual(disk.dishes);
   });
 
   it('sanitizeCuisineCustom drops stale entries', () => {

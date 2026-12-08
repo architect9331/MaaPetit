@@ -6,6 +6,13 @@
  * 非 Tauri 环境降级 localStorage；均失败时退化为内存态并打日志。
  *
  * 语义：只保存被自定义过的菜品；某菜品全部槽位回到「不指定」后即整项删除。
+ *
+ * 生命周期（与 appStore 的 configPersistenceReady 同一思路）：
+ * 1. 启动时由 cuisineCustomStore 调一次 loadCuisineCustom() 预热；
+ * 2. 加载完成前 markCuisineCustomSaveReady() 未调用，scheduleSaveCuisineCustom() 一律忽略，
+ *    避免空状态把磁盘上的自定义覆盖掉；
+ * 3. 加载完成后所有写盘都走本文件的调度器：300ms 防抖 + 离场 flush，
+ *    组件层不直接调用任何文件读写函数。
  */
 
 import { loggers } from '@/utils/logger';
@@ -29,7 +36,10 @@ export interface CuisineCustomData {
   dishes: RecipeSlotSelections;
 }
 
-export const EMPTY_CUISINE_CUSTOM: CuisineCustomData = { version: 1, dishes: {} };
+/** 始终返回全新对象：空数据的 dishes 引用不在调用方之间共享 */
+export function createEmptyCuisineCustom(): CuisineCustomData {
+  return { version: 1, dishes: {} };
+}
 
 const RECIPE_BY_ID = new Map(CUISINE_RECIPES.map((r) => [r.id, r]));
 const SLOT_CANDIDATE_IDS = new Map<string, Set<number>>();
@@ -72,6 +82,27 @@ export function applySlotSelection(
 }
 
 /**
+ * 合并磁盘数据与加载期间产生的内存改动：
+ * 未动过的菜品以磁盘为准；动过的菜品以内存为准（内存里没有该项表示用户改回了「不指定」）。
+ */
+export function mergeCuisineCustom(
+  diskData: CuisineCustomData,
+  localData: CuisineCustomData,
+  editedRecipeIds: Iterable<string>,
+): CuisineCustomData {
+  const dishes: RecipeSlotSelections = { ...diskData.dishes };
+  for (const recipeId of editedRecipeIds) {
+    const localSlots = localData.dishes[recipeId];
+    if (localSlots) {
+      dishes[recipeId] = localSlots;
+    } else {
+      delete dishes[recipeId];
+    }
+  }
+  return { version: 1, dishes };
+}
+
+/**
  * 加载后清理：剔除未知菜谱、无固定槽位菜谱、越界槽位下标、
  * 以及不在该槽候选集内的材料 id（数据版本更新后失效的自定义）。
  */
@@ -83,7 +114,7 @@ export function sanitizeCuisineCustom(data: CuisineCustomData | null | undefined
     !data.dishes ||
     typeof data.dishes !== 'object'
   ) {
-    return { ...EMPTY_CUISINE_CUSTOM };
+    return createEmptyCuisineCustom();
   }
   const dishes: RecipeSlotSelections = {};
   for (const [recipeId, slots] of Object.entries(data.dishes)) {
@@ -120,17 +151,18 @@ export async function loadCuisineCustom(): Promise<CuisineCustomData> {
     }
   } catch (err) {
     log.warn('读取料理自定义配置失败:', err);
-    return { ...EMPTY_CUISINE_CUSTOM };
+    return createEmptyCuisineCustom();
   }
-  if (!raw) return { ...EMPTY_CUISINE_CUSTOM };
+  if (!raw) return createEmptyCuisineCustom();
   try {
     return sanitizeCuisineCustom(JSON.parse(raw) as CuisineCustomData);
   } catch (err) {
     log.warn('解析料理自定义配置失败:', err);
-    return { ...EMPTY_CUISINE_CUSTOM };
+    return createEmptyCuisineCustom();
   }
 }
 
+/** 唯一的文件写入口：调用方只能经由 schedule/flush 间接触发 */
 async function writeCuisineCustom(data: CuisineCustomData): Promise<void> {
   if (isTauri()) {
     const { writeTextFile, mkdir } = await import('@tauri-apps/plugin-fs');
@@ -144,9 +176,22 @@ async function writeCuisineCustom(data: CuisineCustomData): Promise<void> {
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingSave: CuisineCustomData | null = null;
+// 初始读盘完成前禁止写盘：避免空状态把用户已有配置覆盖掉
+let saveReady = false;
+let saveHooksRegistered = false;
 
-/** 防抖落盘（300ms）；写失败仅打日志，不中断界面 */
+/**
+ * 初始加载完成后调用：打开写盘门控并注册离场 flush。
+ * 与 appStore 的 configPersistenceReady 同一思路，只允许调用一次。
+ */
+export function markCuisineCustomSaveReady(): void {
+  saveReady = true;
+  registerCuisineCustomSaveHooks();
+}
+
+/** 防抖落盘（300ms）；写盘门控未打开时忽略；写失败仅打日志，不中断界面 */
 export function scheduleSaveCuisineCustom(data: CuisineCustomData): void {
+  if (!saveReady) return;
   pendingSave = data;
   if (saveTimer !== null) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
@@ -160,11 +205,35 @@ export function scheduleSaveCuisineCustom(data: CuisineCustomData): void {
   }, SAVE_DEBOUNCE_MS);
 }
 
-/** 供测试与调试：清空防抖队列 */
-export function flushPendingSaveForTest(): void {
+/** 立刻写盘：防抖窗口内关窗 / 页面隐藏时调用，避免改动丢失 */
+export async function flushCuisineCustomSave(): Promise<void> {
   if (saveTimer !== null) {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
+  const snapshot = pendingSave;
   pendingSave = null;
+  if (!snapshot) return;
+  try {
+    await writeCuisineCustom(snapshot);
+  } catch (err) {
+    log.warn('保存料理自定义配置失败:', err);
+  }
+}
+
+/**
+ * 注册离场 flush（只注册一次）：
+ * visibilitychange/pagehide 覆盖正常关窗、切后台与页面卸载。
+ * Tauri 进程被强杀时异步写盘仍可能来不及完成，这是 plugin-fs 的固有限制。
+ */
+function registerCuisineCustomSaveHooks(): void {
+  if (saveHooksRegistered || typeof window === 'undefined') return;
+  saveHooksRegistered = true;
+  const flush = () => {
+    void flushCuisineCustomSave();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flush();
+  });
+  window.addEventListener('pagehide', flush);
 }

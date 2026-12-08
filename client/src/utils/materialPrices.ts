@@ -171,26 +171,39 @@ function filterByMinQuality(slot: IngredientSlot): readonly MaterialPriceEntry[]
   return matched;
 }
 
+// 槽位对象在菜谱数据中是稳定的模块常量，用 WeakMap 缓存计算结果，
+// 避免每张卡片每次渲染重复扫描可烹饪材料表。
+const SLOT_PRICING_CACHE = new WeakMap<IngredientSlot, readonly MaterialPriceEntry[]>();
+const SLOT_CANDIDATE_CACHE = new WeakMap<IngredientSlot, readonly MaterialPriceEntry[]>();
+
 /**
  * 槽位的默认计价候选（决定「不指定」时的最低价）：
  * - 普通档槽位取做菜可用食材表（多标签槽位取并集，采摘优先口径）；
  * - 紫/金槽位按材料目录取达到最低品质要求的成员（最低价仍落在紫档）。
  */
 export function getSlotPricingMaterials(slot: IngredientSlot): readonly MaterialPriceEntry[] {
+  const cached = SLOT_PRICING_CACHE.get(slot);
+  if (cached) return cached;
+
+  let result: readonly MaterialPriceEntry[];
   if (slot.quality !== 'normal') {
-    return filterByMinQuality(slot);
-  }
-  const merged: MaterialPriceEntry[] = [];
-  const seen = new Set<number>();
-  for (const id of slot.accepts) {
-    for (const entry of COOKING_SLOT_MATERIALS.get(id) ?? []) {
-      if (!seen.has(entry.id)) {
-        seen.add(entry.id);
-        merged.push(entry);
+    // 紫/金槽的计价候选与下拉候选是同一集合
+    result = getSlotCandidateMaterials(slot);
+  } else {
+    const merged: MaterialPriceEntry[] = [];
+    const seen = new Set<number>();
+    for (const id of slot.accepts) {
+      for (const entry of COOKING_SLOT_MATERIALS.get(id) ?? []) {
+        if (!seen.has(entry.id)) {
+          seen.add(entry.id);
+          merged.push(entry);
+        }
       }
     }
+    result = merged;
   }
-  return merged;
+  SLOT_PRICING_CACHE.set(slot, result);
+  return result;
 }
 
 /**
@@ -198,16 +211,23 @@ export function getSlotPricingMaterials(slot: IngredientSlot): readonly Material
  * 普通档槽位含所有品质档（含瘦小作物）；紫槽=特优及以上；金槽=顶级。
  */
 export function getSlotCandidateMaterials(slot: IngredientSlot): readonly MaterialPriceEntry[] {
+  const cached = SLOT_CANDIDATE_CACHE.get(slot);
+  if (cached) return cached;
+
+  let result: readonly MaterialPriceEntry[];
   if (slot.quality !== 'normal') {
-    return filterByMinQuality(slot);
-  }
-  const matched: MaterialPriceEntry[] = [];
-  for (const { entry, tags } of COOKABLE_MATERIALS) {
-    if (slot.accepts.some((id) => tags.has(id))) {
-      matched.push(entry);
+    result = filterByMinQuality(slot);
+  } else {
+    const matched: MaterialPriceEntry[] = [];
+    for (const { entry, tags } of COOKABLE_MATERIALS) {
+      if (slot.accepts.some((id) => tags.has(id))) {
+        matched.push(entry);
+      }
     }
+    result = matched;
   }
-  return matched;
+  SLOT_CANDIDATE_CACHE.set(slot, result);
+  return result;
 }
 
 /** 按中文名 / 全拼 / 拼音首字母（不区分大小写、包含匹配）过滤材料列表 */
@@ -225,6 +245,7 @@ export function searchMaterials(
 /**
  * 计算单个料理槽位的材料价明细：
  * - 指定 selectedId 时直接取该材料单价（候选即该材料，用于悬停列举）；
+ *   只接受该槽下拉候选内的材料，越界/错槽的脏数据回退为最低价；
  * - 未指定时取合规候选中的最低价。
  */
 export function getSlotMaterialPrice(
@@ -232,7 +253,7 @@ export function getSlotMaterialPrice(
   selectedId?: number | null,
 ): SlotPriceDetail {
   if (selectedId != null) {
-    const entry = MATERIAL_BY_ID.get(selectedId);
+    const entry = getSlotCandidateMaterials(slot).find((m) => m.id === selectedId);
     if (entry) {
       const value = getMaterialCookingCost(entry);
       return {

@@ -3,7 +3,7 @@
  *
  * 收录全量 165 道料理（简单菜 / 招牌菜 / 宴客菜 / 自由烹饪 / 秘制菜 / 奇迹盛宴 / 神秘料理），涵盖：
  * - 厨具分类：煮锅、烤箱、榨汁机及随原菜/特殊触发
- * - 恢复力气（体力）、按 1 星低品质材料均价之和计算的菜品材料价及力气/碎钱性价比
+ * - 恢复力气（体力）、按各槽位合规候选最低价之和计算的菜品材料价及力气/碎钱性价比
  * - 劳作与探索增益 Buff：钓鱼之力、轻盈潜行、大力敲伐、大力播洒、快速翻土、快乐传递及神秘的味道
  * - 手头食材反查（支持父类隐含匹配与普通/特优/顶级品质模式）
  */
@@ -6830,13 +6830,28 @@ export function getMaxIngredientQuality(recipe: CuisineRecipe): IngredientQualit
 
 export type { SlotPriceDetail, SlotSelections, RecipeSlotSelections } from './materialPrices';
 
+const RECIPE_COST_CACHE_LIMIT = 512;
 const recipeCostCache = new Map<string, ReturnType<typeof calculateRecipeMaterialCost>>();
 
+/** 规范化选择键：槽位下标升序，避免对象键顺序不同产生重复缓存项 */
+function selectionCacheKey(selections?: SlotSelections): string {
+  if (!selections) return '';
+  return Object.keys(selections)
+    .sort((a, b) => Number(a) - Number(b))
+    .map((slotIndex) => `${slotIndex}:${selections[slotIndex]}`)
+    .join(',');
+}
+
 function getRecipeMaterialCostResult(recipe: CuisineRecipe, selections?: SlotSelections) {
-  const cacheKey = `${recipe.id}|${selections ? JSON.stringify(selections) : ''}`;
+  const cacheKey = `${recipe.id}|${selectionCacheKey(selections)}`;
   let cached = recipeCostCache.get(cacheKey);
   if (!cached) {
     cached = calculateRecipeMaterialCost(recipe.ingredients, selections);
+    // 简单的 FIFO 上限：正常使用组合数远小于该值，防止极端交互下无限增长
+    if (recipeCostCache.size >= RECIPE_COST_CACHE_LIMIT) {
+      const oldestKey = recipeCostCache.keys().next().value;
+      if (oldestKey !== undefined) recipeCostCache.delete(oldestKey);
+    }
     recipeCostCache.set(cacheKey, cached);
   }
   return cached;

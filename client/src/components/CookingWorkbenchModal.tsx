@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
@@ -59,13 +59,7 @@ import {
   type PantryQualityMode,
   type RecipeSortMode,
 } from '@/utils/cuisineRecipes';
-import {
-  applySlotSelection,
-  loadCuisineCustom,
-  scheduleSaveCuisineCustom,
-  EMPTY_CUISINE_CUSTOM,
-  type CuisineCustomData,
-} from '@/services/cuisineCustomService';
+import { useCuisineCustomStore } from '@/stores/cuisineCustomStore';
 import {
   getMaterialCookingCost,
   getSlotCandidateMaterials,
@@ -364,35 +358,15 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
   const [collectionUnownedOnly, setCollectionUnownedOnly] = useState(false);
 
   // 用户自定义槽位材料（config/cuisine-custom.json，全 Tab 共享）
-  const [cuisineCustom, setCuisineCustom] = useState<CuisineCustomData>(EMPTY_CUISINE_CUSTOM);
-
-  const saveFailed = useSaveWorkbenchProgress(OWNED_STORAGE_KEY, owned, open);
+  // 应用启动后由常驻的模态预热一次，卡片渲染时同步取 store，不再异步读盘
+  const cuisineCustom = useCuisineCustomStore((state) => state.data);
+  const selectCuisineMaterial = useCuisineCustomStore((state) => state.selectMaterial);
 
   useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    loadCuisineCustom()
-      .then((data) => {
-        if (!cancelled) setCuisineCustom(data);
-      })
-      .catch(() => {
-        // 读取失败时保持空自定义，不影响默认计价
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open]);
+    void useCuisineCustomStore.getState().initialize();
+  }, []);
 
-  const handleSlotSelect = useCallback(
-    (recipeId: string, slotIndex: number, materialId: number | null) => {
-      setCuisineCustom((prev) => {
-        const next = applySlotSelection(prev, recipeId, slotIndex, materialId);
-        scheduleSaveCuisineCustom(next);
-        return next;
-      });
-    },
-    [],
-  );
+  const saveFailed = useSaveWorkbenchProgress(OWNED_STORAGE_KEY, owned, open);
 
   useEffect(() => {
     if (!open) return;
@@ -920,7 +894,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                       onToggleOwned={toggleOwned}
                       slotSelections={cuisineCustom.dishes[recipe.id] ?? {}}
                       onSlotSelect={(slotIndex, materialId) =>
-                        handleSlotSelect(recipe.id, slotIndex, materialId)
+                        selectCuisineMaterial(recipe.id, slotIndex, materialId)
                       }
                     />
                   ))}
@@ -1146,7 +1120,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                             onToggleOwned={toggleOwned}
                             slotSelections={cuisineCustom.dishes[recipe.id] ?? {}}
                             onSlotSelect={(slotIndex, materialId) =>
-                              handleSlotSelect(recipe.id, slotIndex, materialId)
+                              selectCuisineMaterial(recipe.id, slotIndex, materialId)
                             }
                           />
                         ))}
@@ -1197,7 +1171,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                             missingSlots={missingSlots}
                             slotSelections={cuisineCustom.dishes[recipe.id] ?? {}}
                             onSlotSelect={(slotIndex, materialId) =>
-                              handleSlotSelect(recipe.id, slotIndex, materialId)
+                              selectCuisineMaterial(recipe.id, slotIndex, materialId)
                             }
                           />
                         ))}
