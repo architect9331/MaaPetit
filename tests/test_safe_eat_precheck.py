@@ -358,7 +358,7 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
 class TestExplorationAutoEatGuard(unittest.TestCase):
     """4. exploration 常驻自动吃食物：tab_visible=False 跳过且不拉长到 8s 冷却；咬钩瞬间不吞 Z 丢鱼。"""
 
-    def _run_assist_case(self, *, tab_fn, bite_at_t=None, stop_at: float = 3.2):
+    def _run_assist_case(self, *, tab_fn, bite_at_t=None, stop_at: float = 3.2, food_fn=None):
         clock = [0.0]
 
         class _FakeClock:
@@ -369,6 +369,7 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
 
         keys_z: list[float] = []
         reels: list[float] = []
+        logs: list[str] = []
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
 
         exp = object.__new__(exp_mod.Exploration)
@@ -389,7 +390,7 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
         exp._bug_vision = exp._rhythm_vision = exp._cooking_vision = None
         exp._collection_vision = exp._tool_tab_tpl = exp._last_frame_size_error = None
         exp.frame_viewport = exp._viewport_generation = None
-        exp.log = lambda *_a, **_kw: None
+        exp.log = lambda msg, **_kw: logs.append(str(msg))
         exp._foreground_input = lambda: exp._input
         enabled = {"MaaPetit_Assist_AutoEat"} | ({"MaaPetit_Assist_Fishing"} if bite_at_t is not None else set())
         exp._feature_enabled = lambda node, default=True: node in enabled
@@ -399,8 +400,9 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
         exp._capture_assist = lambda: (setattr(exp.context.tasker, "stopping", True) if clock[0] >= stop_at else None) or frame
 
         fake_food_cls = lambda: SimpleNamespace(
-            ready=True, is_hud_visible=lambda _f: True,
-            inspect=lambda _f: FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True),
+            ready=True,
+            is_hud_visible=lambda _f: (food_fn(clock[0]) if food_fn else FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True)).hud_visible,
+            inspect=lambda _f: food_fn(clock[0]) if food_fn else FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True),
         )
         fake_fish_cls = lambda **_kw: SimpleNamespace(
             bite_ready=True, tool_tab_ready=False, rod_action_ready=False,
@@ -417,17 +419,17 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
             patch.object(fv_mod, "detect_incoming_call_popup", return_value=None),
         ):
             exp.run_assist()
-        return (keys_z, reels)
+        return (keys_z, reels, logs)
 
     def test_skips_z_when_tab_hidden_without_8s_backoff_and_reels_immediately_on_bite(self) -> None:
         # 0..2.5s tab_visible=False（用工具/开界面）-> 零按 Z；2.6s 恢复空闲 -> 立即按 Z（未落入 8.0s 冷却）！
-        keys_z, _ = self._run_assist_case(tab_fn=lambda t: t >= 2.6, stop_at=3.6)
+        keys_z, _, _ = self._run_assist_case(tab_fn=lambda t: t >= 2.6, stop_at=3.6)
         self.assertGreaterEqual(len(keys_z), 1)
         self.assertGreaterEqual(keys_z[0], 2.6)
         self.assertLess(keys_z[0], 3.6)
 
         # 鱼咬钩瞬间（即使 t=0.2s auto_eat 尚未到自身周期且 tab_visible=None）-> 直接提竿，不再调 _check_auto_eat 吞 Z 丢鱼。
-        keys_bite, reels = self._run_assist_case(tab_fn=lambda t: False if t < 0.15 else None, bite_at_t=0.2, stop_at=0.6)
+        keys_bite, reels, _ = self._run_assist_case(tab_fn=lambda t: False if t < 0.15 else None, bite_at_t=0.2, stop_at=0.6)
         self.assertEqual(keys_bite, [])
         self.assertEqual(len(reels), 1)
 
@@ -442,6 +444,38 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
             self.assertFalse(exp._is_auto_eat_hud_clear(blank, tab_visible=True))
         with patch.object(fv_mod, "is_map_overlay_frame", return_value=False), patch.object(fv_mod, "detect_incoming_call_popup", return_value=(1120, 134)):
             self.assertFalse(exp._is_auto_eat_hud_clear(blank, tab_visible=True))
+
+    def test_rejected_z_retries_within_two_seconds_instead_of_eight(self) -> None:
+        """Z 被「当前状态无法打开界面」拒绝后，应在约 1.7s 内再次尝试，而不是等 4.2s/8.0s。"""
+        zero = FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True)
+        keys_z, _, _ = self._run_assist_case(
+            tab_fn=lambda _t: True, food_fn=lambda _t: zero, stop_at=4.0,
+        )
+        self.assertGreaterEqual(len(keys_z), 3, f"rejected presses should retry quickly, got {keys_z}")
+        gaps = [round(b - a, 2) for a, b in zip(keys_z, keys_z[1:])]
+        self.assertTrue(all(gap <= 2.0 for gap in gaps), f"retry gaps too long: {gaps}")
+
+    def test_eat_count_is_logged_only_after_visual_confirmation(self) -> None:
+        """按 Z 后饥饿值归零消失才计入进食次数，避免把被拒绝的按键算成成功。"""
+        def _food(t: float) -> FoodStatus:
+            return FoodStatus(hud_visible=True, hunger_zero=(t < 1.2), food_configured=True)
+
+        keys_z, _, logs = self._run_assist_case(
+            tab_fn=lambda _t: True, food_fn=_food, stop_at=2.4,
+        )
+        self.assertEqual(len(keys_z), 1)
+        self.assertTrue(any("已确认进入进食" in line for line in logs), logs)
+
+    def test_reject_streak_backoff_caps_at_two_seconds_not_eight(self) -> None:
+        """连续被拒键时最多退避 2.0s，不再出现 8.0s 的长时间不重试。"""
+        zero = FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True)
+        keys_z, _, logs = self._run_assist_case(
+            tab_fn=lambda _t: True, food_fn=lambda _t: zero, stop_at=7.2,
+        )
+        self.assertGreaterEqual(len(keys_z), 4, f"expected several quick retries, got {keys_z}")
+        gaps = [round(b - a, 2) for a, b in zip(keys_z, keys_z[1:])]
+        self.assertTrue(all(gap <= 2.8 for gap in gaps), f"backoff too long: {gaps}")
+        self.assertTrue(any("连续 3 次" in line for line in logs), logs)
 
 
 if __name__ == "__main__":
