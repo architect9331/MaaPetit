@@ -38,6 +38,7 @@ import {
 } from '@/utils/fishRarity';
 import { Segmented } from './ui/FeaturePage';
 import { ItemIcon } from './ui/ItemIcon';
+import { resolveExactItemIcon } from './aggregator/aggregatorIcons';
 
 const MODE_ORDER: readonly FishingMode[] = ['coastal', 'bazaar_bridge', 'spot', 'assist'];
 type SpeciesRarityFilter = 'all' | 'rare' | 'gold' | 'purple' | 'radiant';
@@ -545,7 +546,11 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                               #{idx + 1}
                             </span>
                             <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-bg-primary">
-                              <ItemIcon name={row.name} size={20} />
+                              {resolveExactItemIcon(row.name) ? (
+                                <ItemIcon name={row.name} size={20} />
+                              ) : (
+                                <Fish className="h-3.5 w-3.5 text-text-muted/70" />
+                              )}
                             </span>
                             <FishRarityBadge rarity={row.rarity} verbose />
                             <span

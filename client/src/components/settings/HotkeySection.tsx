@@ -132,25 +132,12 @@ export function HotkeySection() {
 
       <DesktopOnlyWrapper>
         <div className="bg-bg-secondary rounded-xl p-4 border border-border space-y-4">
-          {/* 全局快捷键开关 */}
-          <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-border">
-            <div className="flex items-center gap-3 min-w-0">
-              <Globe className="w-4 h-4 text-accent shrink-0" />
-              <div className="min-w-0">
-                <span className="text-sm font-medium text-text-primary">
-                  {t('settings.hotkeysGlobal')}
-                </span>
-                <p className="text-xs text-text-muted mt-0.5">{t('settings.hotkeysGlobalHint')}</p>
-              </div>
-            </div>
-            <SwitchButton
-              value={hotkeys.globalEnabled ?? false}
-              onChange={(v) => setHotkeys({ ...hotkeys, globalEnabled: v })}
-            />
-          </div>
+          <p className="text-xs leading-relaxed text-text-muted pr-24">
+            {t('settings.hotkeysHint')}{t('residentAssist.hotkeyHintExtra')}
+          </p>
 
           {/* 键帽映射行 */}
-          <div className="divide-y divide-border/70">
+          <div className="divide-y divide-border/70 border-t border-border/70 pt-1">
             {rows.map(({ field, icon: Icon, label, value }) => {
               const defaultVal = DEFAULT_HOTKEYS[field];
               const isRecording = recordingField === field;
@@ -158,7 +145,7 @@ export function HotkeySection() {
               return (
                 <div
                   key={field}
-                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 last:pb-0"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Icon className="w-4 h-4 text-text-secondary shrink-0" />
@@ -184,10 +171,6 @@ export function HotkeySection() {
             })}
           </div>
 
-          <p className="rounded-lg border border-border/70 bg-bg-primary/60 px-3 py-2 text-xs leading-relaxed text-text-secondary">
-            {t('settings.hotkeysHint')}{t('residentAssist.hotkeyHintExtra')}
-          </p>
-
           {hasConflict && (
             <div className="flex items-center gap-2 text-xs text-warning">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
@@ -212,6 +195,23 @@ export function HotkeySection() {
               </span>
             </div>
           )}
+
+          {/* 全局快捷键开关 */}
+          <div className="flex items-center justify-between gap-3 pt-3.5 border-t border-border">
+            <div className="flex items-center gap-3 min-w-0">
+              <Globe className="w-4 h-4 text-accent shrink-0" />
+              <div className="min-w-0">
+                <span className="text-sm font-medium text-text-primary">
+                  {t('settings.hotkeysGlobal')}
+                </span>
+                <p className="text-xs text-text-muted mt-0.5">{t('settings.hotkeysGlobalHint')}</p>
+              </div>
+            </div>
+            <SwitchButton
+              value={hotkeys.globalEnabled ?? false}
+              onChange={(v) => setHotkeys({ ...hotkeys, globalEnabled: v })}
+            />
+          </div>
         </div>
       </DesktopOnlyWrapper>
     </section>
