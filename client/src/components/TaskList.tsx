@@ -296,7 +296,17 @@ function PresetSelector({ instanceId }: { instanceId: string }) {
   );
 }
 
-export function TaskList() {
+export interface TaskListProps {
+  desktopMode?: boolean;
+  selectedTaskId?: string | null;
+  onSelectTask?: (taskId: string) => void;
+}
+
+export function TaskList({
+  desktopMode = false,
+  selectedTaskId = null,
+  onSelectTask,
+}: TaskListProps = {}) {
   const { t } = useTranslation();
   const {
     instance,
@@ -642,7 +652,14 @@ export function TaskList() {
               >
                 <div className="space-y-2">
                   {pretaskTasks.map((task) => (
-                    <TaskItem key={task.id} instanceId={instance.id} task={task} />
+                    <TaskItem
+                      key={task.id}
+                      instanceId={instance.id}
+                      task={task}
+                      desktopMode={desktopMode}
+                      isSelected={desktopMode && selectedTaskId === task.id}
+                      onSelect={desktopMode ? () => onSelectTask?.(task.id) : undefined}
+                    />
                   ))}
                 </div>
               </SortableContext>
@@ -689,7 +706,14 @@ export function TaskList() {
             >
               <div className="space-y-2">
                 {normalTasks.map((task) => (
-                  <TaskItem key={task.id} instanceId={instance.id} task={task} />
+                  <TaskItem
+                    key={task.id}
+                    instanceId={instance.id}
+                    task={task}
+                    desktopMode={desktopMode}
+                    isSelected={desktopMode && selectedTaskId === task.id}
+                    onSelect={desktopMode ? () => onSelectTask?.(task.id) : undefined}
+                  />
                 ))}
               </div>
             </SortableContext>

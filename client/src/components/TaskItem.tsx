@@ -89,6 +89,10 @@ function OptionPreviewTag({
 interface TaskItemProps {
   instanceId: string;
   task: SelectedTask;
+  /** Desktop split workspace: clicking row focuses the right-side TaskDetailPanel instead of inline accordion. */
+  desktopMode?: boolean;
+  isSelected?: boolean;
+  onSelect?: () => void;
 }
 
 /** 描述内容组件：显示从文件/URL/直接文本解析的内容 */
@@ -321,7 +325,13 @@ function OptionListRenderer({
   );
 }
 
-export function TaskItem({ instanceId, task }: TaskItemProps) {
+export function TaskItem({
+  instanceId,
+  task,
+  desktopMode = false,
+  isSelected = false,
+  onSelect,
+}: TaskItemProps) {
   const account = useAccountStateStore((s) => s.data);
   const accountError = useAccountStateStore((s) => s.error);
   const crownTarget = crownTargetStars(task.optionValues);
@@ -771,6 +781,10 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
 
   const handleNameClick = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (desktopMode) {
+      onSelect?.();
+      return;
+    }
     if (isInstanceRunning || isIncompatible) return;
     toggleTaskEnabled(instanceId, task.id);
   };
@@ -942,9 +956,14 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
     <div
       ref={setRefs}
       style={style}
+      onClick={desktopMode ? () => onSelect?.() : undefined}
       onContextMenu={handleContextMenu}
       className={clsx(
-        'group bg-bg-secondary rounded-xl border border-border transition-shadow relative overflow-hidden',
+        'group rounded-xl border transition-all relative overflow-hidden',
+        desktopMode && isSelected
+          ? 'mp-row-selected border-transparent'
+          : 'bg-bg-elevated border-border hover:border-border-strong',
+        desktopMode && 'cursor-pointer',
         isDragging && 'shadow-lg opacity-50',
         (completedPeriod || isIncompatible) && 'opacity-55',
         taskRunStatus === 'running' && 'task-item-running',
@@ -980,6 +999,7 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
 
         {/* 启用复选框 - 运行时或不兼容时禁用 */}
         <div
+          onClick={(e) => e.stopPropagation()}
           className={clsx(
             'flex items-center relative',
             isInstanceRunning || isIncompatible ? 'opacity-50' : '',
@@ -1016,15 +1036,23 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
             />
           ) : (
             <>
-              {/* 任务名称：单击切换选中 */}
+              {/* 任务名称：桌面端单击聚焦右侧详情，移动端单击切换选中 */}
               <div
                 className={clsx(
                   'flex items-center gap-1 min-w-0 overflow-hidden',
-                  canExpand && 'max-w-[45%] shrink-0',
-                  isInstanceRunning || isIncompatible ? 'cursor-not-allowed' : 'cursor-pointer',
+                  canExpand && !desktopMode && 'max-w-[45%] shrink-0',
+                  !desktopMode && (isInstanceRunning || isIncompatible)
+                    ? 'cursor-not-allowed'
+                    : 'cursor-pointer',
                 )}
                 onClick={handleNameClick}
-                title={isIncompatible ? incompatibleReason : t('taskItem.clickToToggle')}
+                title={
+                  isIncompatible
+                    ? incompatibleReason
+                    : desktopMode
+                      ? displayName
+                      : t('taskItem.clickToToggle')
+                }
               >
                 <span
                   className={clsx(
@@ -1063,15 +1091,28 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
                 </div>
               )}
 
-              {/* 展开/折叠点击区域（包含选项预览） */}
+              {/* 展开/折叠点击区域（桌面端仅做摘要展示与选中引导，不展开行内手风琴） */}
               {canExpand && (
                 <div
-                  onClick={() => toggleTaskExpanded(instanceId, task.id)}
+                  onClick={(e) => {
+                    if (desktopMode) {
+                      e.stopPropagation();
+                      onSelect?.();
+                    } else {
+                      toggleTaskExpanded(instanceId, task.id);
+                    }
+                  }}
                   className="flex-1 min-w-0 flex items-center self-stretch min-h-[28px] cursor-pointer"
-                  title={task.expanded ? t('taskItem.collapse') : t('taskItem.expand')}
+                  title={
+                    desktopMode
+                      ? undefined
+                      : task.expanded
+                        ? t('taskItem.collapse')
+                        : t('taskItem.expand')
+                  }
                 >
-                  {/* 选项预览标签 - 未展开时显示：不兼容时显示警告，否则显示选项预览 */}
-                  {!task.expanded && (
+                  {/* 选项预览标签 */}
+                  {(desktopMode || !task.expanded) && (
                     <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-1 mx-2 py-0.5">
                       {isIncompatible ? (
                         <Tooltip content={supportedControllerHint || undefined}>
@@ -1083,7 +1124,7 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
                       ) : (
                         showOptionPreview &&
                         optionPreviews.length > 0 &&
-                        optionPreviews.map((preview) => (
+                        optionPreviews.slice(0, desktopMode ? 2 : optionPreviews.length).map((preview) => (
                           <OptionPreviewTag
                             key={preview.key}
                             label={preview.label}
@@ -1095,14 +1136,16 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
                     </div>
                   )}
                   {/* 展开/折叠箭头 */}
-                  <div className="flex shrink-0 items-center justify-end pl-2 ml-auto">
-                    <ChevronRight
-                      className={clsx(
-                        'w-4 h-4 text-text-secondary transition-transform duration-150 ease-out',
-                        task.expanded && 'rotate-90',
-                      )}
-                    />
-                  </div>
+                  {!desktopMode && (
+                    <div className="flex shrink-0 items-center justify-end pl-2 ml-auto">
+                      <ChevronRight
+                        className={clsx(
+                          'w-4 h-4 text-text-secondary transition-transform duration-150 ease-out',
+                          task.expanded && 'rotate-90',
+                        )}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </>
@@ -1126,7 +1169,8 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
         {/* 删除按钮 - hover 时显示，运行时隐藏 */}
         {!isEditing && canDelete && (
           <button
-            onClick={() => {
+            onClick={(e) => {
+              e.stopPropagation();
               if (!confirmBeforeDelete) {
                 removeTaskFromInstance(instanceId, task.id);
                 return;
@@ -1144,8 +1188,8 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
         )}
       </div>
 
-      {/* 展开面板（描述和/或选项）- 使用 grid 动画实现平滑展开/折叠 */}
-      {canExpand && (
+      {/* 展开面板（描述和/或选项）- 桌面分栏模式下移至右侧 TaskDetailPanel */}
+      {canExpand && !desktopMode && (
         <div
           className="grid transition-[grid-template-rows] duration-150 ease-out"
           style={{ gridTemplateRows: task.expanded ? '1fr' : '0fr' }}
@@ -1213,6 +1257,174 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
           removeTaskFromInstance(instanceId, task.id);
         }}
       />
+    </div>
+  );
+}
+
+/**
+ * 桌面端右侧内联任务详情面板（与 TaskItem 共用 OptionListRenderer / DescriptionContent，
+ * 而 pending 热更新监听仍稳定留在 TaskItem 行内，切换焦点不影响下发）。
+ */
+export function TaskDetailPanel({
+  instanceId,
+  task,
+}: {
+  instanceId: string;
+  task: SelectedTask | null;
+}) {
+  const { t } = useTranslation();
+  const {
+    projectInterface,
+    resolveI18nText,
+    language,
+    instanceTaskRunStatus,
+    instances,
+    basePath,
+    interfaceTranslations,
+    globalOptionValues,
+  } = useAppStore(
+    useShallow((state) => ({
+      projectInterface: state.projectInterface,
+      resolveI18nText: state.resolveI18nText,
+      language: state.language,
+      instanceTaskRunStatus: state.instanceTaskRunStatus,
+      instances: state.instances,
+      basePath: state.basePath,
+      interfaceTranslations: state.interfaceTranslations,
+      globalOptionValues: state.globalOptionValues,
+    })),
+  );
+
+  const langKey = getInterfaceLangKey(language);
+  const translations = interfaceTranslations[langKey];
+  const instance = instances.find((i) => i.id === instanceId);
+  const isInstanceRunning = instance?.isRunning || false;
+  const taskRunStatus: TaskRunStatus = task
+    ? instanceTaskRunStatus[instanceId]?.[task.id] || 'idle'
+    : 'idle';
+
+  const isMxuTask = task ? isMxuSpecialTask(task.taskName) : false;
+  const isPretask = task ? isPretaskName(task.taskName) : false;
+  const mxuSpecialTask = task && isMxuTask ? getMxuSpecialTask(task.taskName) : null;
+  const pretaskItem =
+    task && isPretask ? getPretaskItem(projectInterface, task.taskName) : undefined;
+  const taskDef = !task
+    ? undefined
+    : isMxuTask
+      ? mxuSpecialTask?.taskDef
+      : isPretask
+        ? pretaskItem
+          ? buildPretaskDef(pretaskItem)
+          : undefined
+        : projectInterface?.task.find((item) => item.name === task.taskName);
+
+  const rawDescription = isMxuTask
+    ? taskDef?.description
+      ? t(taskDef.description)
+      : undefined
+    : taskDef?.description;
+  const resolvedDescription = useResolvedContent(rawDescription, basePath, translations);
+
+  if (!task) {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-8 text-center text-text-muted">
+        <p className="text-sm">{t('redesign.task.selectHint')}</p>
+      </div>
+    );
+  }
+
+  const currentControllerName = instance?.controllerName || projectInterface?.controller[0]?.name;
+  const currentResourceName = instance?.resourceName || projectInterface?.resource[0]?.name;
+  const isControllerIncompatible = !isControllerAllowed(taskDef, currentControllerName, 'allow');
+  const isResourceIncompatible = !isResourceAllowed(taskDef, currentResourceName, 'allow');
+  const isBackgroundMode = isBackgroundModeEnabled(globalOptionValues, projectInterface);
+  const isBackgroundIncompatible = !isTaskBackgroundAllowed(task.taskName, isBackgroundMode);
+  const isIncompatible =
+    isControllerIncompatible || isResourceIncompatible || isBackgroundIncompatible;
+
+  const incompatibleReasons: string[] = [];
+  if (isControllerIncompatible) incompatibleReasons.push(t('taskItem.incompatibleController'));
+  if (isResourceIncompatible) incompatibleReasons.push(t('taskItem.incompatibleResource'));
+  if (isBackgroundIncompatible) incompatibleReasons.push(t('taskRuntime.foregroundOnly'));
+
+  const originalLabel = isMxuTask
+    ? t(taskDef?.label || task.taskName)
+    : resolveI18nText(taskDef?.label, langKey) || task.taskName;
+  const displayName = task.customName || originalLabel;
+  const hasOptions = Boolean(taskDef?.option && taskDef.option.length > 0);
+  const hasDescription = Boolean(rawDescription);
+  const canEditOptions =
+    !isInstanceRunning || taskRunStatus === 'idle' || taskRunStatus === 'pending';
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      <div className="px-6 py-4 border-b border-border bg-bg-canvas shrink-0 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-base font-semibold text-text-primary truncate">{displayName}</h2>
+            {task.customName && (
+              <span className="text-xs text-text-muted truncate">({originalLabel})</span>
+            )}
+          </div>
+        </div>
+        {taskRunStatus !== 'idle' && (
+          <span
+            className={clsx(
+              'px-2 py-0.5 rounded-full text-xs font-medium shrink-0',
+              taskRunStatus === 'running'
+                ? 'bg-[var(--mp-accent-soft)] text-accent'
+                : taskRunStatus === 'succeeded'
+                  ? 'bg-success/15 text-success'
+                  : taskRunStatus === 'failed'
+                    ? 'bg-error/15 text-error'
+                    : 'bg-bg-panel text-text-secondary',
+            )}
+          >
+            {t(`taskItem.status.${taskRunStatus}`)}
+          </span>
+        )}
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+        <div className="max-w-[640px] space-y-4">
+          {hasDescription && (
+            <div className="rounded-xl border border-border bg-bg-panel/50 px-4 py-3">
+              <DescriptionContent
+                html={resolvedDescription.html}
+                loading={resolvedDescription.loading}
+                type={resolvedDescription.type}
+                loaded={resolvedDescription.loaded}
+                error={resolvedDescription.error}
+              />
+            </div>
+          )}
+
+          {isIncompatible && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-warning/10 border border-warning/30 text-warning text-xs">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{incompatibleReasons.join(', ')}</span>
+            </div>
+          )}
+
+          {hasOptions ? (
+            <div className="[&_select]:max-w-full [&_input]:max-w-full">
+              <OptionListRenderer
+                instanceId={instanceId}
+                taskId={task.id}
+                optionKeys={taskDef?.option || []}
+                optionValues={task.optionValues}
+                disabled={!canEditOptions || isIncompatible}
+                currentControllerName={currentControllerName}
+                currentResourceName={currentResourceName}
+              />
+            </div>
+          ) : (
+            !hasDescription && (
+              <p className="text-sm text-text-muted">{t('redesign.task.selectHint')}</p>
+            )
+          )}
+        </div>
+      </div>
     </div>
   );
 }

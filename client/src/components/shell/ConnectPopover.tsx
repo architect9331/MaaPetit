@@ -38,9 +38,10 @@ export function ConnectPopover() {
     if (!connectPopoverOpen) return;
 
     const handleMouseDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (panelRef.current?.contains(target)) return;
-      if (connectAnchorRef.current?.contains(target)) return;
+      const target = event.target as HTMLElement | null;
+      if (target && panelRef.current?.contains(target)) return;
+      if (target && connectAnchorRef.current?.contains(target)) return;
+      if (target?.closest?.('[data-connect-trigger="true"]')) return;
       setConnectPopoverOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {

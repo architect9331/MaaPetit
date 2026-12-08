@@ -35,7 +35,20 @@ function formatLogTime(date: Date, locale?: string) {
   });
 }
 
-export function LogsPanel({ instanceId }: { instanceId?: string } = {}) {
+export interface LogsPanelProps {
+  instanceId?: string;
+  /** Desktop bottom collapsible drawer aligned with the 40px sidebar footer. */
+  drawerMode?: boolean;
+  drawerOpen?: boolean;
+  onToggleDrawer?: () => void;
+}
+
+export function LogsPanel({
+  instanceId,
+  drawerMode = false,
+  drawerOpen = true,
+  onToggleDrawer,
+}: LogsPanelProps = {}) {
   const { t, i18n } = useTranslation();
   const isMobile = useIsMobile();
   const logsContainerRef = useRef<HTMLDivElement>(null);
@@ -224,38 +237,76 @@ export function LogsPanel({ instanceId }: { instanceId?: string } = {}) {
     ],
   );
 
+  const latestLog = visibleLogs[visibleLogs.length - 1];
+
   return (
     <div
       id="logs-panel"
       className={clsx(
-        'flex flex-col bg-bg-secondary rounded-lg ring-1 ring-inset ring-border overflow-hidden',
-        // 3rem = TabBar h-12；若 TabBar 高度变更需同步更新
-        instanceId ? 'h-full min-h-0' : isMobile ? 'h-[calc(100dvh-3rem)]' : 'flex-1 min-h-50',
+        'flex flex-col overflow-hidden',
+        drawerMode
+          ? 'shrink-0 border-t border-border bg-bg-panel'
+          : 'bg-bg-secondary rounded-lg ring-1 ring-inset ring-border',
+        !drawerMode &&
+          (instanceId ? 'h-full min-h-0' : isMobile ? 'h-[calc(100dvh-3rem)]' : 'flex-1 min-h-50'),
       )}
     >
-      {/* 标题栏（桌面端可点击展开/折叠上方面板，移动端仅显示标题） */}
+      {/* 标题栏（抽屉模式为 40px 齐平底栏；桌面旧栏可折叠；移动端仅显示标题） */}
       <div
-        role={isMobile || instanceId ? undefined : 'button'}
-        tabIndex={isMobile || instanceId ? undefined : 0}
-        onClick={isMobile || instanceId ? undefined : toggleSidePanelExpanded}
+        role={drawerMode ? 'button' : isMobile || instanceId ? undefined : 'button'}
+        tabIndex={drawerMode ? 0 : isMobile || instanceId ? undefined : 0}
+        onClick={
+          drawerMode
+            ? onToggleDrawer
+            : isMobile || instanceId
+              ? undefined
+              : toggleSidePanelExpanded
+        }
         onKeyDown={
-          isMobile || instanceId
-            ? undefined
-            : (e) => {
+          drawerMode
+            ? (e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  toggleSidePanelExpanded();
+                  onToggleDrawer?.();
                 }
               }
+            : isMobile || instanceId
+              ? undefined
+              : (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    toggleSidePanelExpanded();
+                  }
+                }
         }
         className={clsx(
-          'flex items-center justify-between px-3 py-2 border-b border-border transition-colors shrink-0 rounded-t-lg',
-          !isMobile && !instanceId &&
+          'flex items-center justify-between gap-3 transition-colors shrink-0',
+          drawerMode
+            ? 'h-10 px-4 hover:bg-bg-hover cursor-pointer select-none'
+            : 'px-3 py-2 border-b border-border rounded-t-lg',
+          drawerMode && drawerOpen && 'border-b border-border',
+          !drawerMode &&
+            !isMobile &&
+            !instanceId &&
             'hover:bg-bg-hover cursor-pointer focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 outline-none',
         )}
       >
-        <span className="text-sm font-medium text-text-primary">{t('logs.title')}</span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-xs font-semibold text-text-primary shrink-0">
+            {t('logs.title')}
+          </span>
+          {visibleLogs.length > 0 && (
+            <span className="text-[11px] tabular-nums text-text-muted shrink-0">
+              {visibleLogs.length}
+            </span>
+          )}
+          {drawerMode && !drawerOpen && latestLog && (
+            <span className="text-xs font-mono text-text-muted truncate">
+              [{formatLogTime(latestLog.timestamp, i18n.language)}] {latestLog.message}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -288,31 +339,47 @@ export function LogsPanel({ instanceId }: { instanceId?: string } = {}) {
           >
             <Eraser className="w-3.5 h-3.5" />
           </button>
-          {!isMobile && !instanceId && (
+          {drawerMode ? (
             <span
-              className={clsx(
-                'p-0.5 rounded-lg transition-colors',
-                !sidePanelExpanded ? 'text-accent bg-accent-light' : 'text-text-muted',
-              )}
+              className="p-0.5 rounded-lg text-text-secondary"
+              title={drawerOpen ? t('redesign.task.collapseLogs') : t('redesign.task.expandLogs')}
             >
-              <ChevronDown
-                className={clsx(
-                  'w-4 h-4 transition-transform duration-150 ease-out',
-                  sidePanelExpanded && 'rotate-180',
-                )}
-              />
+              {drawerOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
             </span>
+          ) : (
+            !isMobile &&
+            !instanceId && (
+              <span
+                className={clsx(
+                  'p-0.5 rounded-lg transition-colors',
+                  !sidePanelExpanded ? 'text-accent bg-accent-light' : 'text-text-muted',
+                )}
+              >
+                <ChevronDown
+                  className={clsx(
+                    'w-4 h-4 transition-transform duration-150 ease-out',
+                    sidePanelExpanded && 'rotate-180',
+                  )}
+                />
+              </span>
+            )
           )}
         </div>
       </div>
 
       {/* 日志内容 */}
-      <div
-        ref={logsContainerRef}
-        className="flex-1 min-h-0 overflow-y-auto p-2.5 font-mono text-[12px] leading-4 bg-bg-tertiary dark:bg-bg-secondary"
-        onScroll={handleLogsScroll}
-        onContextMenu={handleContextMenu}
-      >
+      {(!drawerMode || drawerOpen) && (
+        <div
+          ref={logsContainerRef}
+          className={clsx(
+            'min-h-0 overflow-y-auto p-2.5 font-mono text-[12px] leading-4',
+            drawerMode
+              ? 'h-[var(--mp-log-height)] bg-[var(--color-log-bg,var(--color-bg-panel))]'
+              : 'flex-1 bg-bg-tertiary dark:bg-bg-secondary',
+          )}
+          onScroll={handleLogsScroll}
+          onContextMenu={handleContextMenu}
+        >
         {visibleLogs.length === 0 ? (
           <div className="h-full flex items-center justify-center text-text-muted">
             {t('logs.noLogs')}
@@ -377,7 +444,8 @@ export function LogsPanel({ instanceId }: { instanceId?: string } = {}) {
             <div ref={logsEndRef} aria-hidden="true" />
           </>
         )}
-      </div>
+        </div>
+      )}
 
       {/* 右键菜单 */}
       {menuState.isOpen && (
