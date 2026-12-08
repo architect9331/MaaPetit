@@ -1,4 +1,4 @@
-import { useId, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useId, useRef, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import clsx from 'clsx';
 import { X } from 'lucide-react';
 import { ModalPortal, useModalFocusTrap } from './Modal';
@@ -13,6 +13,10 @@ export interface DialogFrameProps {
   footer?: ReactNode;
   /** When true, blocks Escape, backdrop click and close button dismissal. */
   busy?: boolean;
+  /** Whether clicking directly on the backdrop dismisses the dialog. Defaults to true. */
+  closeOnBackdrop?: boolean;
+  /** Called when a backdrop click is blocked because closeOnBackdrop is false. */
+  onBackdropBlocked?: () => void;
   /** Target desktop dialog width in pixels (clamped automatically to calc(100vw - 32px)). */
   width?: number;
   /** Optional portal scope class such as `aggregator-surface`. */
@@ -33,6 +37,8 @@ export function DialogFrame({
   children,
   footer,
   busy = false,
+  closeOnBackdrop = true,
+  onBackdropBlocked,
   width = 480,
   surfaceClassName,
   className,
@@ -45,9 +51,22 @@ export function DialogFrame({
   const titleId = useId();
   const descriptionId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
+  const backdropMouseDownRef = useRef(false);
 
   const handleClose = () => {
     if (!busy) onClose();
+  };
+
+  const handleBackdropMouseDown = (event: MouseEvent<HTMLDivElement>) => {
+    backdropMouseDownRef.current = event.target === event.currentTarget;
+  };
+
+  const handleBackdropClick = (event: MouseEvent<HTMLDivElement>) => {
+    const beganOnBackdrop = backdropMouseDownRef.current;
+    backdropMouseDownRef.current = false;
+    if (!beganOnBackdrop || event.target !== event.currentTarget || busy) return;
+    if (closeOnBackdrop) onClose();
+    else onBackdropBlocked?.();
   };
 
   useModalFocusTrap({
@@ -73,9 +92,8 @@ export function DialogFrame({
           surfaceClassName,
         )}
         style={{ backgroundColor: 'var(--color-backdrop, rgba(15, 23, 42, 0.36))' }}
-        onMouseDown={(event) => {
-          if (event.target === event.currentTarget) handleClose();
-        }}
+        onMouseDown={handleBackdropMouseDown}
+        onClick={handleBackdropClick}
       >
         <div
           ref={containerRef}

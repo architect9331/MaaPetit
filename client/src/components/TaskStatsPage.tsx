@@ -38,7 +38,6 @@ import {
 } from '@/utils/fishRarity';
 import { Segmented } from './ui/FeaturePage';
 import { ItemIcon } from './ui/ItemIcon';
-import { resolveExactItemIcon } from './aggregator/aggregatorIcons';
 
 const MODE_ORDER: readonly FishingMode[] = ['coastal', 'bazaar_bridge', 'spot', 'assist'];
 type SpeciesRarityFilter = 'all' | 'rare' | 'gold' | 'purple' | 'radiant';
@@ -417,10 +416,14 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             {totalCatches > 0 && (() => {
               const goldCnt = Math.min(totalCatches, raritySummary.goldCount);
               const purpleCnt = Math.min(Math.max(0, totalCatches - goldCnt), raritySummary.purpleCount);
-              const normalCnt = Math.max(0, totalCatches - goldCnt - purpleCnt);
+              const remainder = Math.max(0, totalCatches - goldCnt - purpleCnt);
+              const unidentifiedCnt = Math.min(remainder, totals?.total_unidentified_catches ?? 0);
+              const normalCnt = Math.max(0, remainder - unidentifiedCnt);
               const normalPct = Math.round((normalCnt / totalCatches) * 1000) / 10;
+              const unidentifiedPct = Math.round((unidentifiedCnt / totalCatches) * 1000) / 10;
               const purplePct = Math.round((purpleCnt / totalCatches) * 1000) / 10;
               const goldPct = Math.round((goldCnt / totalCatches) * 1000) / 10;
+              const hasUnnamedGap = namedTotal < totalCatches && unidentifiedCnt === 0;
               return (
                 <div className="rounded-xl border border-border bg-bg-secondary p-4 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -435,6 +438,12 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                       <span
                         className="block h-full bg-text-muted/35"
                         style={{ width: `${normalPct}%` }}
+                      />
+                    )}
+                    {unidentifiedPct > 0 && (
+                      <span
+                        className="block h-full bg-border-strong"
+                        style={{ width: `${unidentifiedPct}%` }}
                       />
                     )}
                     {purplePct > 0 && (
@@ -453,8 +462,14 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs tabular-nums text-text-secondary">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="h-2 w-2 rounded-full bg-text-muted/45" />
-                      普通 {normalCnt.toLocaleString('zh-CN')} ({normalPct}%)
+                      {hasUnnamedGap ? '普通 / 品质未识别' : '普通'} {normalCnt.toLocaleString('zh-CN')} ({normalPct}%)
                     </span>
+                    {unidentifiedCnt > 0 && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2 w-2 rounded-full bg-border-strong" />
+                        未识别 {unidentifiedCnt.toLocaleString('zh-CN')} ({unidentifiedPct}%)
+                      </span>
+                    )}
                     <span className="inline-flex items-center gap-1.5">
                       <span className="h-2 w-2 rounded-full bg-purple-500" />
                       紫色品质 {purpleCnt.toLocaleString('zh-CN')} ({purplePct}%)
@@ -546,11 +561,11 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                               #{idx + 1}
                             </span>
                             <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-bg-primary">
-                              {resolveExactItemIcon(row.name) ? (
-                                <ItemIcon name={row.name} size={20} />
-                              ) : (
-                                <Fish className="h-3.5 w-3.5 text-text-muted/70" />
-                              )}
+                              <ItemIcon
+                                name={row.name}
+                                size={20}
+                                fallback={<Fish className="h-3.5 w-3.5 text-text-muted/70" />}
+                              />
                             </span>
                             <FishRarityBadge rarity={row.rarity} verbose />
                             <span

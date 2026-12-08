@@ -42,6 +42,8 @@ export function ItemIcon({
 
   return (
     <img
+      key={icon.url}
+      data-icon-url={icon.url}
       src={icon.url}
       alt={decorative ? '' : (title ?? name)}
       aria-hidden={decorative ? true : undefined}
@@ -59,9 +61,11 @@ export function ItemIcon({
       )}
       onError={async (event) => {
         const image = event.currentTarget;
+        const expectedUrl = icon.url;
         const markFailed = () => {
+          if (!image.isConnected || image.dataset?.iconUrl !== expectedUrl) return;
           image.hidden = true;
-          setFailedUrl(icon.url);
+          setFailedUrl(expectedUrl);
         };
         if (image.dataset?.fallbackAttempted) {
           markFailed();
@@ -72,10 +76,8 @@ export function ItemIcon({
         }
         try {
           const source = await aggregatorIconFallback(icon);
-          if (image.isConnected) {
+          if (image.isConnected && image.dataset?.iconUrl === expectedUrl) {
             image.src = source;
-          } else {
-            markFailed();
           }
         } catch {
           markFailed();

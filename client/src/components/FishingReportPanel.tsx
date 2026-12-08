@@ -261,6 +261,14 @@ function shiftMonth(monthKey: string, delta: number): string {
   return d.toISOString().slice(0, 7);
 }
 
+function clampDayToMonth(nextMonthKey: string, prevDay: string): string {
+  const [y, m] = nextMonthKey.split('-').map(Number);
+  const maxDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const parsedDay = Number(prevDay.slice(8, 10)) || 1;
+  const clamped = Math.max(1, Math.min(maxDay, parsedDay));
+  return `${nextMonthKey}-${String(clamped).padStart(2, '0')}`;
+}
+
 function formatMonthLabel(monthKey: string): string {
   const [y, m] = monthKey.split('-').map(Number);
   return `${y} 年 ${m} 月`;
@@ -525,7 +533,11 @@ export function FishingReportPanel({
           <div className="inline-flex items-center rounded-lg border border-border bg-bg-primary">
             <button
               type="button"
-              onClick={() => setMonthKey((prev) => shiftMonth(prev, -1))}
+              onClick={() => {
+                const nextMonth = shiftMonth(monthKey, -1);
+                setMonthKey(nextMonth);
+                setSelectedDay((prev) => clampDayToMonth(nextMonth, prev));
+              }}
               aria-label="上个月"
               className="rounded-l-lg p-1.5 text-text-secondary hover:bg-bg-hover"
             >
@@ -536,7 +548,11 @@ export function FishingReportPanel({
             </span>
             <button
               type="button"
-              onClick={() => setMonthKey((prev) => shiftMonth(prev, 1))}
+              onClick={() => {
+                const nextMonth = shiftMonth(monthKey, 1);
+                setMonthKey(nextMonth);
+                setSelectedDay((prev) => clampDayToMonth(nextMonth, prev));
+              }}
               aria-label="下个月"
               className="rounded-r-lg p-1.5 text-text-secondary hover:bg-bg-hover"
             >

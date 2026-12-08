@@ -64,35 +64,50 @@ export function HotkeySection() {
       finishRecording();
     };
 
+    const isTargetActiveKeycap = (target: EventTarget | null) =>
+      target instanceof Element &&
+      Boolean(target.closest(`[data-keycap-record-id="${recordingField}"]`));
+
     const onMouseDown = (e: MouseEvent) => {
-      const mouseName = MOUSE_BUTTON_NAMES[e.button];
-      if (mouseName) {
-        e.preventDefault();
-        e.stopPropagation();
-        const latest = useAppStore.getState().hotkeys;
-        setHotkeys({
-          ...latest,
-          [recordingField]: mouseName,
-        });
-        finishRecording();
+      const onActiveKeycap = isTargetActiveKeycap(e.target);
+      if (onActiveKeycap) {
+        const mouseName = MOUSE_BUTTON_NAMES[e.button];
+        if (mouseName) {
+          e.preventDefault();
+          e.stopPropagation();
+          const latest = useAppStore.getState().hotkeys;
+          setHotkeys({
+            ...latest,
+            [recordingField]: mouseName,
+          });
+          finishRecording();
+        }
+        // Left click on the active keycap itself is handled by onClick to cleanly toggle off.
         return;
       }
-      if (e.button === 0) {
-        finishRecording();
-      }
+      // Clicking outside cancels recording and lets the external interaction proceed.
+      finishRecording();
     };
 
     const onAuxClick = (e: MouseEvent) => {
-      e.preventDefault();
+      if (isTargetActiveKeycap(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    const onWindowBlur = () => {
+      finishRecording();
     };
 
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('mousedown', onMouseDown, true);
     window.addEventListener('auxclick', onAuxClick, true);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('mousedown', onMouseDown, true);
       window.removeEventListener('auxclick', onAuxClick, true);
+      window.removeEventListener('blur', onWindowBlur);
       document.documentElement.dataset.maapetitKeyCapture = String(Date.now() + 300);
     };
   }, [recordingField, setHotkeys]);
@@ -152,6 +167,7 @@ export function HotkeySection() {
                     <span className="text-sm font-medium text-text-primary">{label}</span>
                   </div>
                   <KeycapButton
+                    recordId={field}
                     value={formatHotkeyDisplay(value)}
                     recording={isRecording}
                     recordingLabel={t('redesign.hotkey.recording')}

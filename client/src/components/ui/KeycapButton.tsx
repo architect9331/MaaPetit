@@ -16,6 +16,8 @@ export interface KeycapButtonProps {
   resetTitle?: string;
   ariaLabel?: string;
   className?: string;
+  /** Optional identifier stamped on the record button for scoped mouse-button binding. */
+  recordId?: string;
 }
 
 export function KeycapButton({
@@ -29,6 +31,7 @@ export function KeycapButton({
   resetTitle = 'Reset to default',
   ariaLabel,
   className,
+  recordId,
 }: KeycapButtonProps) {
   return (
     <div className={clsx('inline-flex items-center gap-1.5', className)}>
@@ -46,6 +49,7 @@ export function KeycapButton({
       )}
       <button
         type="button"
+        data-keycap-record-id={recordId}
         onClick={onStartRecord}
         disabled={disabled}
         aria-label={ariaLabel}

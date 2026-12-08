@@ -20,7 +20,9 @@ export function DesktopOnlyWrapper({ children }: DesktopOnlyWrapperProps) {
 
   return (
     <div className="relative">
-      <div className="opacity-45 pointer-events-none select-none">{children}</div>
+      <div className="opacity-45 pointer-events-none select-none" inert>
+        {children}
+      </div>
       <div className="absolute top-3 right-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning/15 border border-warning/30 text-[11px] text-warning backdrop-blur-sm">
         <Monitor className="w-3 h-3" />
         <span>{t('common.desktopOnly')}</span>

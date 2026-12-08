@@ -167,12 +167,12 @@ function IngredientChip({
       <ItemIcon name={slot.label} size={15} />
       <span>{getSlotLabel(slot)}</span>
       {slot.quality === 'purple' && (
-        <span className="rounded bg-purple-500/20 px-1 py-0.5 text-[10px] font-bold leading-none text-purple-700 dark:text-purple-300">
+        <span className="rounded border border-[var(--color-chip-purple-border)] bg-[var(--color-chip-purple-bg)] px-1 py-0.5 text-[10px] font-bold leading-none text-[var(--color-chip-purple-text)]">
           {t('cookingWorkbench.purpleShort')}
         </span>
       )}
       {slot.quality === 'gold' && (
-        <span className="rounded bg-amber-500/25 px-1 py-0.5 text-[10px] font-bold leading-none text-amber-700 dark:text-amber-300">
+        <span className="rounded border border-[var(--color-chip-gold-border)] bg-[var(--color-chip-gold-bg)] px-1 py-0.5 text-[10px] font-bold leading-none text-[var(--color-chip-gold-text)]">
           {t('cookingWorkbench.goldShort')}
         </span>
       )}
