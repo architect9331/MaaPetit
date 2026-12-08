@@ -105,21 +105,31 @@ export function FirstRunSetup() {
   const blocked = step === 0 && !accepted;
 
   return <ModalPortal>
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-      <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="first-run-title"
-        className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl bg-bg-secondary shadow-2xl">
-        <div className="flex items-center gap-2 border-b border-border px-6 py-4">
-          <Sparkles className="h-5 w-5 text-accent" />
-          <h2 id="first-run-title" className="flex-1 text-lg font-semibold text-text-primary">{steps[step].title}</h2>
+    <div
+      data-mp-blocking-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ backgroundColor: 'var(--color-backdrop, rgba(15, 23, 42, 0.36))' }}
+    >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="first-run-title"
+        style={{ '--mp-dialog-width': '520px' } as React.CSSProperties}
+        className="mp-dialog-panel mxu-overlay-surface flex flex-col overflow-hidden"
+      >
+        <div className="flex items-center gap-2 border-b border-border px-5 pt-4 pb-3 shrink-0">
+          <Sparkles className="h-4 w-4 text-accent shrink-0" />
+          <h2 id="first-run-title" className="flex-1 text-base font-semibold text-text-primary">{steps[step].title}</h2>
           {steps.length > 1 && <span className="text-xs tabular-nums text-text-muted">{step + 1} / {steps.length}</span>}
         </div>
-        <div className="flex-1 overflow-y-auto px-6 py-4">{steps[step].body}</div>
-        <div className="flex gap-2 border-t border-border px-6 py-4">
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">{steps[step].body}</div>
+        <div className="flex items-center justify-end gap-2 border-t border-border bg-bg-panel/60 px-5 py-3 shrink-0">
           {step > 0 && <button type="button" onClick={() => setStep(step - 1)}
-            className="rounded-lg bg-bg-tertiary px-4 py-2.5 text-sm font-medium text-text-secondary hover:bg-bg-hover">{t('firstRun.prev')}</button>}
+            className="mp-btn mp-btn-sm">{t('firstRun.prev')}</button>}
           <button type="button" disabled={blocked} onClick={() => last ? finish() : setStep(step + 1)}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50">
-            {last ? t('firstRun.start') : <>{t('firstRun.next')}<ArrowRight className="h-4 w-4" /></>}
+            className="mp-btn mp-btn-sm mp-btn-primary">
+            {last ? t('firstRun.start') : <>{t('firstRun.next')}<ArrowRight className="h-3.5 w-3.5" /></>}
           </button>
         </div>
       </div>

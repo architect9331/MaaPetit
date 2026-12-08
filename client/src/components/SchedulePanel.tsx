@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Clock,
@@ -14,6 +14,7 @@ import { useAppStore } from '@/stores/appStore';
 import type { SchedulePolicy } from '@/types/interface';
 import clsx from 'clsx';
 import { ConfirmDialog } from './ConfirmDialog';
+import { DialogFrame } from './ui/DialogFrame';
 
 // 生成唯一 ID
 const generateId = () => Math.random().toString(36).substring(2, 9);
@@ -315,24 +316,12 @@ function PolicyCard({
 
 export function SchedulePanel({ instanceId, onClose }: SchedulePanelProps) {
   const { t } = useTranslation();
-  const panelRef = useRef<HTMLDivElement>(null);
   const { getActiveInstance, updateInstance } = useAppStore();
   const [expandedPolicyId, setExpandedPolicyId] = useState<string | null>(null);
 
   const instance = getActiveInstance();
   const policies = instance?.schedulePolicies || [];
   const anyEnabled = policies.some((p) => p.enabled);
-
-  // 点击外部关闭面板
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [onClose]);
 
   const handleAddPolicy = useCallback(() => {
     const newPolicy: SchedulePolicy = {
@@ -375,48 +364,46 @@ export function SchedulePanel({ instanceId, onClose }: SchedulePanelProps) {
   }, [anyEnabled, instanceId, policies, updateInstance]);
 
   return (
-    <div
-      ref={panelRef}
-      className={clsx(
-        'mxu-overlay-surface',
-        'absolute bottom-full right-0 mb-2 w-80',
-        'bg-bg-primary border border-border rounded-lg shadow-lg',
-        'z-50',
-      )}
-    >
-      {/* 头部 */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-        <div className="flex items-center gap-2">
-          <Clock className="w-4 h-4 text-accent" />
-          <span className="text-sm font-medium text-text-primary">{t('schedule.title')}</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          {/* 总开关：启用/禁用所有策略 */}
+    <DialogFrame
+      open
+      onClose={onClose}
+      width={520}
+      closeLabel={t('common.close')}
+      title={
+        <span className="inline-flex items-center gap-2">
+          <Clock className="w-4 h-4 text-accent shrink-0" />
+          <span>{t('schedule.title')}</span>
+        </span>
+      }
+      description={t('schedule.hint')}
+      footer={
+        <>
           <button
+            type="button"
             onClick={handleToggleAll}
             disabled={policies.length === 0}
-            className={clsx(
-              'p-1 rounded-lg hover:bg-bg-hover',
-              policies.length === 0 && 'opacity-50 cursor-not-allowed',
-            )}
-            title={anyEnabled ? t('schedule.disableAll') : t('schedule.enableAll')}
+            className="mp-btn mp-btn-sm mr-auto"
           >
             {anyEnabled ? (
-              <ToggleRight className="w-5 h-5 text-accent" />
+              <ToggleRight className="w-4 h-4 text-accent" />
             ) : (
-              <ToggleLeft className="w-5 h-5 text-text-muted" />
+              <ToggleLeft className="w-4 h-4 text-text-muted" />
             )}
+            <span>{anyEnabled ? t('schedule.disableAll') : t('schedule.enableAll')}</span>
           </button>
-          <button onClick={onClose} className="p-1 rounded-lg hover:bg-bg-hover">
-            <X className="w-4 h-4 text-text-muted" />
+          <button type="button" onClick={handleAddPolicy} className="mp-btn mp-btn-sm">
+            <Plus className="w-3.5 h-3.5" />
+            <span>{t('schedule.addPolicy')}</span>
           </button>
-        </div>
-      </div>
-
-      {/* 策略列表 */}
-      <div className="p-3 space-y-2 max-h-96 overflow-y-auto">
+          <button type="button" onClick={onClose} className="mp-btn mp-btn-sm mp-btn-primary">
+            {t('common.close')}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-2.5">
         {policies.length === 0 ? (
-          <div className="text-center py-6">
+          <div className="text-center py-8">
             <Clock className="w-8 h-8 text-text-muted mx-auto mb-2" />
             <p className="text-sm text-text-muted">{t('schedule.noPolicies')}</p>
             <p className="text-xs text-text-muted mt-1">{t('schedule.noPoliciesHint')}</p>
@@ -436,28 +423,6 @@ export function SchedulePanel({ instanceId, onClose }: SchedulePanelProps) {
           ))
         )}
       </div>
-
-      {/* 添加按钮 */}
-      <div className="px-3 pb-3">
-        <button
-          onClick={handleAddPolicy}
-          className={clsx(
-            'w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg',
-            'text-sm text-text-secondary',
-            'border border-dashed border-border',
-            'hover:bg-bg-hover hover:border-border-strong',
-            'transition-colors',
-          )}
-        >
-          <Plus className="w-4 h-4" />
-          <span>{t('schedule.addPolicy')}</span>
-        </button>
-      </div>
-
-      {/* 提示信息 */}
-      <div className="px-4 py-2 border-t border-border bg-bg-tertiary rounded-b-lg">
-        <p className="text-xs text-text-muted">{t('schedule.hint')}</p>
-      </div>
-    </div>
+    </DialogFrame>
   );
 }

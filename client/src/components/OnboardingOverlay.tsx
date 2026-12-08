@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
+import { useOptionalShell } from '@/components/shell/ShellContext';
 import { loggers } from '@/utils/logger';
 import { isDebugVersion } from '@/services/updateService';
 import type {
@@ -37,9 +38,28 @@ async function loadDriverFactory(): Promise<DriverFactory> {
  * BadPathModal、VersionWarningModal 等所有全局遮罩。
  */
 function hasActiveModal(): boolean {
-  // 所有模态弹窗都使用 fixed inset-0 z-50 的模式
-  const overlays = document.querySelectorAll('.fixed.inset-0.z-50');
+  // 优先识别新 DialogFrame 的显式阻塞标记，同时兼容旧版 fixed inset-0 z-50 遮罩
+  const overlays = document.querySelectorAll('[data-mp-blocking-modal="true"], .fixed.inset-0.z-50');
   return overlays.length > 0;
+}
+
+function waitForElementVisible(selector: string, timeoutMs = 600): Promise<void> {
+  return new Promise((resolve) => {
+    const start = performance.now();
+    const check = () => {
+      const el = document.querySelector<HTMLElement>(selector);
+      if (el && el.getBoundingClientRect().height > 16) {
+        resolve();
+        return;
+      }
+      if (performance.now() - start >= timeoutMs) {
+        resolve();
+        return;
+      }
+      window.setTimeout(check, 50);
+    };
+    check();
+  });
 }
 
 /**
@@ -49,6 +69,8 @@ function hasActiveModal(): boolean {
  */
 export function OnboardingOverlay() {
   const { t } = useTranslation();
+  const shell = useOptionalShell();
+  const isDesktopShell = Boolean(shell);
   const { onboardingCompleted, setOnboardingCompleted, setShowAddTaskPanel, projectInterface } =
     useAppStore();
 
@@ -78,7 +100,7 @@ export function OnboardingOverlay() {
         popover: {
           title: t('onboarding.title'),
           description: t('onboarding.message'),
-          side: 'left',
+          side: isDesktopShell ? 'top' : 'left',
           align: 'start',
           showButtons: ['next'],
           nextBtnText: t('onboarding.next'),
@@ -89,14 +111,14 @@ export function OnboardingOverlay() {
         popover: {
           title: t('onboarding.tabBarTitle'),
           description: t('onboarding.tabBarMessage'),
-          side: 'bottom',
+          side: isDesktopShell ? 'right' : 'bottom',
           align: 'start',
           showButtons: ['next'],
           nextBtnText: t('onboarding.next'),
-          // 进入"添加任务"步骤前，先打开面板再推进
+          // 进入"添加任务"步骤前，先打开面板并等待目标实际可见再推进
           onNextClick: (_el, _step, { driver: d }) => {
             setShowAddTaskPanel(true);
-            setTimeout(() => d.moveNext(), 150);
+            void waitForElementVisible('#add-task-panel').then(() => d.moveNext());
           },
         },
       },
@@ -159,7 +181,7 @@ export function OnboardingOverlay() {
       startedRef.current = false;
       log.warn('Failed to load onboarding driver:', err);
     }
-  }, [onboardingCompleted, t, setOnboardingCompleted, setShowAddTaskPanel, isDevMode]);
+  }, [onboardingCompleted, t, setOnboardingCompleted, setShowAddTaskPanel, isDevMode, isDesktopShell]);
 
   // 等待所有模态弹窗关闭后再启动引导
   useEffect(() => {

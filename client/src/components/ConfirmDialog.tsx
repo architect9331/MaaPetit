@@ -82,7 +82,9 @@ export function ConfirmDialog({
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
+        data-mp-blocking-modal="true"
+        className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        style={{ backgroundColor: 'var(--color-backdrop, rgba(15, 23, 42, 0.36))' }}
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) onCancel();
         }}
@@ -92,22 +94,23 @@ export function ConfirmDialog({
           role="dialog"
           aria-modal="true"
           aria-label={title}
-          className="w-full max-w-sm max-h-[85vh] bg-bg-secondary rounded-xl border border-border shadow-2xl overflow-hidden flex flex-col"
+          style={{ '--mp-dialog-width': '400px' } as React.CSSProperties}
+          className="mp-dialog-panel mxu-overlay-surface overflow-hidden flex flex-col"
           onMouseDown={(event) => event.stopPropagation()}
         >
-          <div className="px-5 py-4 border-b border-border flex-shrink-0">
-            <h3 className="text-sm font-semibold text-text-primary">{title}</h3>
-            {message && <p className="mt-2 text-sm text-text-secondary">{message}</p>}
+          <div className="px-5 pt-4 pb-3 border-b border-border flex-shrink-0">
+            <h3 className="text-[15px] font-semibold text-text-primary">{title}</h3>
+            {message && <p className="mt-1.5 text-sm text-text-secondary leading-5">{message}</p>}
           </div>
 
           {children && <div className="px-5 py-4 overflow-auto flex-1 min-h-0">{children}</div>}
 
-          <div className="px-5 py-4 flex justify-end gap-2 bg-bg-tertiary/30 flex-shrink-0">
+          <div className="px-5 py-3 flex justify-end gap-2 border-t border-border bg-bg-panel/60 flex-shrink-0">
             <button
               type="button"
               onClick={onCancel}
               ref={cancelBtnRef}
-              className="px-4 py-2 rounded-lg text-sm font-medium bg-bg-tertiary hover:bg-bg-hover text-text-secondary transition-colors"
+              className="mp-btn mp-btn-sm"
             >
               {cancelText}
             </button>
@@ -117,12 +120,8 @@ export function ConfirmDialog({
                 onClick={onSecondaryConfirm}
                 disabled={secondaryConfirmDisabled}
                 className={clsx(
-                  'px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-sm',
-                  secondaryConfirmDisabled
-                    ? 'bg-bg-active text-text-muted cursor-not-allowed shadow-none'
-                    : secondaryDestructive
-                      ? 'bg-error hover:bg-error/90 text-white'
-                      : 'bg-accent hover:bg-accent-hover text-on-accent',
+                  'mp-btn mp-btn-sm',
+                  secondaryDestructive ? 'mp-btn-danger' : 'mp-btn-primary',
                 )}
               >
                 {secondaryConfirmText}
@@ -133,12 +132,8 @@ export function ConfirmDialog({
               onClick={onConfirm}
               disabled={confirmDisabled}
               className={clsx(
-                'px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-sm',
-                confirmDisabled
-                  ? 'bg-bg-active text-text-muted cursor-not-allowed shadow-none'
-                  : destructive
-                    ? 'bg-error hover:bg-error/90 text-white'
-                    : 'bg-accent hover:bg-accent-hover text-on-accent',
+                'mp-btn mp-btn-sm',
+                destructive ? 'mp-btn-danger' : 'mp-btn-primary',
               )}
             >
               {confirmText}
