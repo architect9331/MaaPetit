@@ -101,9 +101,9 @@ class I18nIntegrityTests(unittest.TestCase):
             "All recipes should have confirmed stamina values",
         )
         self.assertEqual(
-            [r["name"] for r in recipes if not isinstance(r.get("price"), int) or r["price"] <= 0],
+            [r["name"] for r in recipes if "price" in r],
             [],
-            "All recipes should have positive base sell prices",
+            "Recipes should derive material cost dynamically instead of hardcoding static price",
         )
         self.assertEqual(
             [
@@ -115,6 +115,69 @@ class I18nIntegrityTests(unittest.TestCase):
             [],
             "Buff chances must be null or integer percentages between 1 and 100",
         )
+
+    def test_material_prices_dataset_integrity(self):
+        data = _read_json(ROOT / "resource/data/material_prices.json")
+        items = data.get("items")
+        self.assertIsInstance(items, list)
+        self.assertGreater(len(items), 500)
+
+        by_id = {}
+        for item in items:
+            iid = item["id"]
+            self.assertNotIn(iid, by_id, f"Duplicate material id: {iid}")
+            by_id[iid] = item
+            sell_prices = item["sellPrices"]
+            if item["category"] in ("aquatic", "coastal", "terrestrial"):
+                self.assertEqual(len(sell_prices), 3, f"Creature must have 3 star prices: {item['name']}")
+                self.assertTrue(0 < sell_prices[0] <= sell_prices[1] <= sell_prices[2])
+            else:
+                self.assertEqual(len(sell_prices), 1, f"Non-creature must have 1 base price: {item['name']}")
+                self.assertGreater(sell_prices[0], 0)
+
+        for shop_item_id in (2000050, 2000051, 2000052):
+            self.assertEqual(by_id[shop_item_id].get("buyPrice"), 10)
+
+        slots = _read_json(ROOT / "resource/data/cooking_ingredients.json")["slots"]
+        for item in items:
+            self.assertRegex(item.get("pinyin", ""), r"^[a-z]+$",
+                             f"Missing/invalid pinyin for {item['name']}")
+            self.assertRegex(item.get("pinyinInitials", ""), r"^[a-z]+$",
+                             f"Missing/invalid pinyin initials for {item['name']}")
+        self.assertEqual(len(slots), 49, "Cooking ingredient table must cover all 49 slot tags")
+        for tag, slot_def in slots.items():
+            ids = slot_def["materialIds"]
+            self.assertGreater(len(ids), 0, f"Empty cooking slot: {tag}")
+            for mid in ids:
+                self.assertIn(mid, by_id, f"Cooking slot {tag} references unknown material: {mid}")
+            min_cost = min(
+                by_id[mid].get("buyPrice", by_id[mid]["sellPrices"][0]) for mid in ids
+            )
+            self.assertGreater(min_cost, 0, f"Cooking slot {tag} has non-positive min cost")
+        for tag in ("any_fruit", "any_veg", "flower"):
+            categories = {by_id[mid]["category"] for mid in slots[tag]["materialIds"]}
+            self.assertNotIn("crop", categories, f"Cooking slot {tag} must not include grown crops")
+        for tag in ("wheat", "rice", "any_grain"):
+            categories = {by_id[mid]["category"] for mid in slots[tag]["materialIds"]}
+            self.assertEqual(categories, {"crop"}, f"Cooking slot {tag} must use normal crops")
+        self.assertEqual(slots["meat"]["materialIds"], [2000050])
+        self.assertEqual(slots["egg"]["materialIds"], [2000051])
+        self.assertEqual(slots["milk"]["materialIds"], [2000052])
+
+        crop_ts = (ROOT / "client/src/utils/cropPlantingData.ts").read_text(encoding="utf-8")
+        crop_matches = re.findall(
+            r'"(?:id|fruitId)":\s*(\d+),\s*\n\s*"name":\s*"([^"]+)"[\s\S]{0,260}?"price":\s*(\d+)',
+            crop_ts,
+        )
+        self.assertGreater(len(crop_matches), 200)
+        for sid, name, price in crop_matches:
+            iid, expected = int(sid), int(price)
+            self.assertIn(iid, by_id, f"Crop item missing in material_prices.json: {iid} {name}")
+            self.assertEqual(
+                by_id[iid]["sellPrices"][0],
+                expected,
+                f"Price mismatch for {iid} {name}",
+            )
 
 
 if __name__ == "__main__":
