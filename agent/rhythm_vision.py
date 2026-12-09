@@ -21,6 +21,14 @@ Design overview (100% vision-only, zero audio dependency, BPM-adaptive):
   exit-to-idle animations via local motion-valley arming plus a causal post-impulse
   recovery check: a genuine same-pose retrigger dips and snaps back up without falling
   into `IDLE` (even when a different pose follows immediately on Hard difficulty).
+
+Tunables (module constants)
+---------------------------
+- `DEFAULT_REPLAY_BIAS = -0.055 s` (visual pose onsets) and
+  `AUDIO_REPLAY_BIAS = -0.0175 s` (audio onsets; visual bias + ~37.5 ms pose lag).
+- `RHYTHM_KEY_HOLD_SEC = 0.022 s`, `PLAY_CAPTURE_LOCKOUT_SEC = 0.095 s`.
+- `BANNER_MATCH_THRESHOLD = 0.72`, `HOST_MIN_CONFIDENCE = 0.45`.
+- `POSE_RUN_MIN_PEAK_SCORE = 0.68`, `POSE_RUN_MIN_PEAK_MARGIN = 0.08`.
 """
 from __future__ import annotations
 
@@ -76,6 +84,11 @@ POSE_RUN_MIN_PEAK_MARGIN = 0.08
 # and key-down IPC + game input frame add ~35-45ms; -0.055s centers key-down inside
 # the PERFECT window across both 30 FPS and 60 FPS captures.
 DEFAULT_REPLAY_BIAS = -0.055
+
+# Audio onsets land on the musical beat; visual pose onsets cross the classifier
+# threshold ~30-45ms later. Shift the proven visual bias by that lag (37.5ms mid) so
+# both paths keep the same effective key-down timing.
+AUDIO_REPLAY_BIAS = DEFAULT_REPLAY_BIAS + 0.0375
 
 # Fast key hold duration for rhythm taps (~1.3 frames at 60 FPS, 3x faster than 65ms click_key).
 RHYTHM_KEY_HOLD_SEC = 0.022
@@ -308,6 +321,40 @@ class RhythmVision:
         """Classify host 阿莱's pose from a 140x180 crop into `IDLE | A | W | D`."""
         pose, score, _ = self.classify_host_crop_detail(crop)
         return (pose, score)
+
+
+def sanitize_bar_duration(
+    bar_dur: float,
+    history: list[float],
+    audio_beat_period: float | None = None,
+) -> tuple[float, bool]:
+    """Reject a single failed-bar interval and fall back to the stable bar.
+
+    A missed LISTEN/PLAY transition can turn one bar into 2-3 bars. The beat clock
+    (audio mode) or the recent bar median is the reference; the failed interval is
+    replaced instead of polluting ``bar_durations`` and the chart window.
+    """
+    reference = None
+    if audio_beat_period and audio_beat_period > 0.0:
+        reference = audio_beat_period * 4.0
+    elif history:
+        recent = sorted(history[-4:])
+        reference = recent[len(recent) // 2]
+    if reference and reference > 0.0:
+        if not (0.70 * reference <= bar_dur <= 1.40 * reference):
+            return reference, True
+    return bar_dur, False
+
+
+class AudioBannerVision:
+    """Minimal vision adapter for the audio-only session.
+
+    ``capture_frame`` returns ``{"phase": ...}`` from the whoosh clock, so the session
+    loop keeps its banner state machine without touching the screen.
+    """
+
+    def detect_banner_fast(self, frame) -> str | None:
+        return (frame or {}).get("phase")
 
 
 def parse_listen_notes(
@@ -636,9 +683,16 @@ def run_rhythm_session(
     initial_frame: np.ndarray | None = None,
     initial_ts: float | None = None,
     replay_bias: float = DEFAULT_REPLAY_BIAS,
+    audio=None,
+    audio_bias: float = AUDIO_REPLAY_BIAS,
     log_fn: Callable[[str], None] | None = None,
 ) -> RhythmSessionResult:
-    """Run one complete rhythm-challenge session until the song ends or user stops."""
+    """Run one complete rhythm-challenge session until the song ends or user stops.
+
+    When ``audio`` (a RhythmAudioRuntime) is available, the LISTEN chart is taken from
+    the detected demo sounds instead of the host poses; vision still drives the bar
+    boundaries and remains the per-round fallback.
+    """
     real_clock = now_fn is wall_time.monotonic
     phase = initial_phase
     now = float(initial_ts) if initial_ts is not None else now_fn()
@@ -647,14 +701,86 @@ def run_rhythm_session(
     phase_entered_at = now
     last_verified_banner_at = now
 
+    audio_active = False
+    if audio is not None:
+        try:
+            audio_active = bool(audio.begin_session())
+            if not audio_active and log_fn is not None:
+                log_fn("节奏挑战：音频采集暂不可用，本次使用视觉识别。")
+            elif log_fn is not None:
+                beat_period = getattr(audio, "beat_period", None)
+                if beat_period:
+                    log_fn(f"节奏挑战：3-2-1 锁定拍子 {beat_period * 1000:.0f}ms。")
+                else:
+                    log_fn("节奏挑战：未捕获 3-2-1，使用 bar/4 回退网格。")
+        except Exception as exc:
+            audio_active = False
+            if log_fn is not None:
+                log_fn(f"节奏挑战：音频采集启动失败（{exc}），本次使用视觉识别。")
+
+    def _finish(result: RhythmSessionResult) -> RhythmSessionResult:
+        if audio is not None:
+            try:
+                audio.end_session()
+            except Exception:
+                pass
+        return result
+
     listen_samples: list[HostSample] = []
     crop_history: deque[tuple[float, np.ndarray]] = deque(maxlen=24)
     pending_notes: list[RhythmNote] = []
     next_note_idx = 0
+    note_source = "视觉"
+    round_whoosh: float | None = None
+    round_bar: float | None = None
+    round_start: float | None = None
 
     rounds = 0
     notes_played = 0
     bar_durations: list[float] = []
+
+    def _append_audio_notes() -> None:
+        """Pick up listen notes detected after the PLAY transition.
+
+        The last LISTEN note is detected ~0.4s after it sounds, i.e. just after PLAY
+        starts. Keep appending the audio chart while PLAY runs; targets stay in
+        chronological order, so appending never disturbs the already-clicked prefix.
+        """
+        if not audio_active or note_source != "音频":
+            return
+        try:
+            if round_start is not None and round_bar is not None:
+                det_notes = audio.notes_for_session(round_start, round_bar)
+                whoosh_t = round_whoosh if round_whoosh is not None else round_start
+            elif round_whoosh is not None:
+                whoosh_t = round_whoosh
+                det_notes = audio.notes_for_whoosh(round_whoosh, bar=round_bar)
+            else:
+                whoosh_t, det_notes = audio.round_notes(t_listen, round_index=rounds, bar=round_bar)
+        except Exception:
+            return
+        if not det_notes:
+            return
+        shift = audio_bias - replay_bias
+        known = {(round(n.offset, 2), n.key) for n in pending_notes}
+        for n in det_notes:
+            offset = (n.t - whoosh_t) + shift
+            key = (round(offset, 2), n.key)
+            if key in known:
+                continue
+            # Weak notes (HPSS) can resolve after a later strong note, so insert by
+            # offset instead of blindly appending. Never insert behind the cursor.
+            pos = len(pending_notes)
+            while pos > 0 and pending_notes[pos - 1].offset > offset:
+                pos -= 1
+            if pos < next_note_idx:
+                continue
+            if pos > 0 and offset - pending_notes[pos - 1].offset < 0.09:
+                continue
+            if pos < len(pending_notes) and pending_notes[pos].offset - offset < 0.09:
+                continue
+            pending_notes.insert(pos, RhythmNote(offset=offset, key=n.key, kind="AUDIO"))
+            known.add(key)
     has_split_key = (
         hasattr(controller, "post_key_down")
         and hasattr(controller, "post_key_up")
@@ -698,7 +824,7 @@ def run_rhythm_session(
             return bool(adapter.click_window_key(vk, sleep_fn, seconds=RHYTHM_KEY_HOLD_SEC))
         return False
 
-    if phase == "LISTEN" and initial_frame is not None:
+    if not audio_active and phase == "LISTEN" and initial_frame is not None:
         _record_host(initial_frame, now)
 
     # After the final PLAY bar finishes, banners disappear for ~25s during celebration;
@@ -713,12 +839,15 @@ def run_rhythm_session(
 
     while not is_stopped():
         if not adapter.window_alive():
-            return RhythmSessionResult(
+            return _finish(RhythmSessionResult(
                 rounds=rounds,
                 notes_played=notes_played,
                 avg_bar_sec=(sum(bar_durations) / len(bar_durations)) if bar_durations else 0.0,
                 outcome="window_lost",
-            )
+            ))
+
+        if phase == "PLAY":
+            _append_audio_notes()
 
         # In PLAY phase, prioritize exact beat execution and lock out blocking screencaps
         # whenever a scheduled note is approaching (within PLAY_CAPTURE_LOCKOUT_SEC).
@@ -749,6 +878,9 @@ def run_rhythm_session(
             est_bar = bar_durations[-1] if bar_durations else 2.0
             if (now_fn() - t_play) < max(MIN_BAR_SWITCH_SEC, est_bar - 0.35):
                 wake_t = min(target_t, t_play + max(MIN_BAR_SWITCH_SEC, est_bar - 0.35))
+                # Audio-only sessions synthesize the banner; poll it even while waiting
+                # for a note, otherwise a long note gap can skip LISTEN/PLAY transitions.
+                wake_t = min(wake_t, now_fn() + 0.10)
                 if not _precision_wait(
                     wake_t,
                     now_fn=now_fn,
@@ -765,6 +897,17 @@ def run_rhythm_session(
         # Use capture midpoint on real clocks to halve FramePool capture-return timestamp lag.
         ts = (loop_start + cap_done) * 0.5 if real_clock else cap_done
         if frame is None:
+            # In audio-only sessions a missing synthesized frame usually means the
+            # phase clock has ended (celebration/lobby). Apply the same no-banner
+            # timeout here; otherwise a whoosh-detection dropout leaves the session
+            # polling silently instead of ending.
+            if audio_active and (now_fn() - last_verified_banner_at) >= NO_BANNER_EXIT_SEC:
+                return _finish(RhythmSessionResult(
+                    rounds=rounds,
+                    notes_played=notes_played,
+                    avg_bar_sec=(sum(bar_durations) / len(bar_durations)) if bar_durations else 0.0,
+                    outcome="completed",
+                ))
             if not sleep_fn(0.02):
                 break
             continue
@@ -782,18 +925,65 @@ def run_rhythm_session(
                     crop_history.clear()
                     pending_notes = []
                     next_note_idx = 0
+                    round_whoosh = None
+                    round_bar = None
                 elif fast_phase == "PLAY":
                     prev_phase = phase
                     phase = "PLAY"
                     t_play = ts
                     phase_entered_at = ts
                     if prev_phase == "LISTEN" and t_listen > 0.0:
-                        bar_dur = ts - t_listen
+                        raw_bar_dur = ts - t_listen
+                        bar_dur, corrected = sanitize_bar_duration(
+                            raw_bar_dur,
+                            bar_durations,
+                            getattr(audio, "beat_period", None) if audio_active else None,
+                        )
+                        if corrected:
+                            t_listen = ts - bar_dur
+                            if log_fn is not None:
+                                log_fn(
+                                    f"节奏挑战：小节间隔异常（{raw_bar_dur:.2f}s），"
+                                    f"按 {bar_dur:.2f}s 处理。"
+                                )
                         if 0.8 <= bar_dur <= 6.0:
                             bar_durations.append(bar_dur)
                         sample_count = len(listen_samples)
                         eff_fps = (sample_count / bar_dur) if bar_dur > 0.1 else 0.0
-                        pending_notes = parse_listen_notes(listen_samples, t_listen, t_play)
+                        audio_chart: list[RhythmNote] = []
+                        note_source = "视觉"
+                        round_whoosh = None
+                        round_bar = None
+                        round_start = None
+                        if audio_active:
+                            try:
+                                det_notes = audio.notes_for_session(t_listen, bar_dur)
+                                clock_offset = getattr(audio, "clock_offset", None)
+                                if det_notes and clock_offset is not None:
+                                    whoosh_t = t_listen - clock_offset
+                                    round_whoosh = whoosh_t
+                                    round_bar = bar_dur
+                                    round_start = t_listen
+                                    shift = audio_bias - replay_bias
+                                    audio_chart = [
+                                        RhythmNote(
+                                            offset=(n.t - whoosh_t) + shift,
+                                            key=n.key,
+                                            kind="AUDIO",
+                                        )
+                                        for n in det_notes
+                                    ]
+                            except Exception:
+                                audio_chart = []
+                        if audio_active:
+                            # Audio mode is exclusive: do not parse host poses or fall
+                            # back to the vision chart. Late notes can still be
+                            # appended while PLAY runs.
+                            pending_notes = audio_chart
+                            note_source = "音频"
+                        else:
+                            pending_notes = parse_listen_notes(listen_samples, t_listen, t_play)
+                            note_source = "视觉"
                         next_note_idx = 0
                         rounds += 1
                         if log_fn is not None:
@@ -803,10 +993,16 @@ def run_rhythm_session(
                                 for n in pending_notes
                             )
                             detail_suffix = f" [{offs}]" if offs else ""
-                            log_fn(
-                                f"节奏挑战第 {rounds} 轮：识别到 {seq}"
-                                f"（小节 {bar_dur:.2f}s，{eff_fps:.0f}fps{detail_suffix}）。"
-                            )
+                            if audio_active:
+                                log_fn(
+                                    f"节奏挑战第 {rounds} 轮：音频识别到 {seq}"
+                                    f"（小节 {bar_dur:.2f}s{detail_suffix}）。"
+                                )
+                            else:
+                                log_fn(
+                                    f"节奏挑战第 {rounds} 轮：视觉识别到 {seq}"
+                                    f"（小节 {bar_dur:.2f}s，{eff_fps:.0f}fps{detail_suffix}）。"
+                                )
                     else:
                         pending_notes = []
                         next_note_idx = 0
@@ -814,17 +1010,18 @@ def run_rhythm_session(
                     crop_history.clear()
         else:
             if (ts - last_verified_banner_at) >= NO_BANNER_EXIT_SEC:
-                return RhythmSessionResult(
+                return _finish(RhythmSessionResult(
                     rounds=rounds,
                     notes_played=notes_played,
                     avg_bar_sec=(sum(bar_durations) / len(bar_durations)) if bar_durations else 0.0,
                     outcome="completed",
-                )
+                ))
 
-        # CRITICAL: keep recording host poses throughout the ENTIRE LISTEN bar — even after
-        # the white banner fades out mid-bar — right up until the PLAY bar begins!
+        # In audio mode the chart comes exclusively from the detected sounds, so host
+        # pose recording is skipped. The banner is still used as the bar clock.
         if phase == "LISTEN":
-            _record_host(frame, ts)
+            if not audio_active:
+                _record_host(frame, ts)
             # Run at full capture speed (~50-60 FPS) during LISTEN; only yield if faster than 65 FPS.
             elapsed = now_fn() - loop_start
             if not real_clock:
@@ -866,9 +1063,9 @@ def run_rhythm_session(
             elif not sleep_fn(wait):
                 break
 
-    return RhythmSessionResult(
+    return _finish(RhythmSessionResult(
         rounds=rounds,
         notes_played=notes_played,
         avg_bar_sec=(sum(bar_durations) / len(bar_durations)) if bar_durations else 0.0,
         outcome="stopped",
-    )
+    ))
