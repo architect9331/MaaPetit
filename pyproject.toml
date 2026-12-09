@@ -21,3 +21,6 @@ dev = [
 
 [tool.uv]
 package = false
+
+[tool.ty.environment]
+root = [".", "agent", "scripts", "ai", "tests"]
