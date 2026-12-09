@@ -1383,7 +1383,7 @@ def relative_camera(controller, dx: int, dy: int, *, humanize: bool | str | None
             or abs(dx) > MAX_CAMERA_PIXELS or abs(dy) > 300):
         return False
     adapter = ForegroundInput(controller, lambda: False)
-    from maapetit.agent.task_control import active_session
+    from task_control import active_session
     session = active_session()
     if session is not None:
         adapter.check()
@@ -1403,7 +1403,11 @@ def relative_camera(controller, dx: int, dy: int, *, humanize: bool | str | None
             time.sleep(delay_s)
         if adapter.user32 is None:
             return False
-    return send_mouse(adapter.user32, 0x0001, dx=dx, dy=dy)
+        if not _send_relative_move_once(controller, adapter, step_dx, step_dy):
+            return False
+        if delay_s > 0:
+            time.sleep(delay_s)
+    return True
 
 
 def swipe_controller(
