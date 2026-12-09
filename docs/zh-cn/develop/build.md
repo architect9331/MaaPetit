@@ -92,7 +92,6 @@ pnpm --dir client run build:app
 | 参数 | 可选值 / 默认值 | 用途 |
 | --- | --- | --- |
 | `-Action` | `Package`（默认）、`Check`、`Runtime`、`Build`、`Local` | 指定要执行的构建阶段 |
-| `-Python` | 默认 `'python'` | 指定构建主机使用的 Python 3.11+ 可执行文件路径（例如已装好运行目录的 `F:/MaaPetit/python/python.exe`） |
 | `-ClientCache` | 默认空字符串 | `Package` 模式下若指定预编译客户端缓存目录且校验通过，则跳过前端与 Rust 编译直接组装运行包 |
 | `-SaveClientCache` | 默认空字符串 | `Package` 编译成功后将桌面客户端二进制与许可证元数据写入指定缓存目录 |
 | `-PnpmStore` | 默认空字符串 | 覆盖 `pnpm install --store-dir` 路径（相对路径基于仓库根目录解析，便于 CI 缓存） |
@@ -148,7 +147,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Build
 当你在本地解压了运行环境并直接在仓库根目录调试桌面程序时，运行：
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Local -Python F:/MaaPetit/python/python.exe
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Local
 ```
 
 `Local` 在完成客户端编译后会执行 `Update-LocalClient` 安全替换流程：

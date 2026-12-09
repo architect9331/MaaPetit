@@ -1,7 +1,6 @@
 param(
     [ValidateSet('Check', 'Runtime', 'Build', 'Local', 'Package')]
     [string]$Action = 'Package',
-    [string]$Python = 'python',
     [string]$ClientCache = '',
     [string]$SaveClientCache = '',
     [string]$PnpmStore = '',
@@ -75,33 +74,17 @@ function Update-LocalClient {
 
 Push-Location -LiteralPath $projectRoot
 try {
-    if ($Python -eq 'python') {
-        $pythonCmd = Get-Command $Python -ErrorAction SilentlyContinue
-        $hasRealPython = ($null -ne $pythonCmd -and $pythonCmd.Source -notlike '*\Microsoft\WindowsApps\*')
-        if (-not $hasRealPython) {
-            $venvPython = Join-Path $projectRoot '.venv/Scripts/python.exe'
-            if (Test-Path -LiteralPath $venvPython) {
-                $Python = $venvPython
-            } elseif (Get-Command 'uv' -ErrorAction SilentlyContinue) {
-                $uvPython = (& uv python find 2>$null | Select-Object -First 1)
-                if ($LASTEXITCODE -eq 0 -and $uvPython) {
-                    $Python = $uvPython.Trim()
-                }
-            }
-        }
-    }
-    Invoke-BuildStep $Python @('-c', 'import sys; assert sys.version_info >= (3, 11), "Python 3.11+ is required on the build host"')
-    Invoke-BuildStep $Python @('scripts/release.py', 'check')
+    Invoke-BuildStep 'uv' @('run', '--no-project', 'python', 'scripts/release.py', 'check')
     if ($Action -eq 'Check') { return }
     if ($Action -eq 'Runtime') {
         $runtimeOutput = '.build/runtime-' + [guid]::NewGuid().ToString('N')
-        Invoke-BuildStep $Python @('scripts/release.py', 'prepare', '--output', $runtimeOutput)
+        Invoke-BuildStep 'uv' @('run', '--no-project', 'python', 'scripts/release.py', 'prepare', '--output', $runtimeOutput)
         return
     }
     if ($Action -eq 'Package' -and $ClientCache) {
-        & $Python 'scripts/release.py' 'check-client-cache' '--dir' $ClientCache
+        & uv run --no-project python scripts/release.py check-client-cache --dir $ClientCache
         if ($LASTEXITCODE -eq 0) {
-            Invoke-BuildStep $Python @('scripts/release.py', 'package', '--client-cache', $ClientCache, '--installer', $InstallerMode.ToLowerInvariant())
+            Invoke-BuildStep 'uv' @('run', '--no-project', 'python', 'scripts/release.py', 'package', '--client-cache', $ClientCache, '--installer', $InstallerMode.ToLowerInvariant())
             return
         }
         Write-Host "Prebuilt client cache unavailable; building desktop client from source."
@@ -225,11 +208,11 @@ try {
         Update-LocalClient
     }
     if ($Action -eq 'Package') {
-        $packageArgs = @('scripts/release.py', 'package', '--installer', $InstallerMode.ToLowerInvariant())
+        $packageArgs = @('run', '--no-project', 'python', 'scripts/release.py', 'package', '--installer', $InstallerMode.ToLowerInvariant())
         if ($SaveClientCache) {
             $packageArgs += @('--save-client-cache', $SaveClientCache)
         }
-        Invoke-BuildStep $Python $packageArgs
+        Invoke-BuildStep 'uv' $packageArgs
     }
 } finally {
     $env:PATH = $originalPath

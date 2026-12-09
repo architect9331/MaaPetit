@@ -30,9 +30,6 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version-file: .python-version
       - uses: astral-sh/setup-uv@v6
       - name: Detect changed areas
         id: changes
@@ -43,7 +40,7 @@ jobs:
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
-          python - <<'PY'
+          uv run --no-project python - <<'PY'
           import os, re, subprocess
 
           def git_diff(spec: str) -> list[str] | None:
@@ -119,7 +116,7 @@ jobs:
                   fh.write(f"{k}={str(v).lower()}\n")
           PY
       - name: Verify source manifests & model hashes
-        run: python scripts/release.py check
+        run: uv run --no-project python scripts/release.py check
       - name: Validate .github YAML files
         if: steps.changes.outputs.github_yaml == 'true'
         run: |
@@ -141,7 +138,7 @@ jobs:
           fi
       - name: Run lightweight docs & MCP tests
         if: steps.changes.outputs.docs == 'true' && steps.changes.outputs.python != 'true'
-        run: python -m unittest discover -s tests -p "test_docs_and_mcp.py" -v
+        run: uv run --no-project python -m unittest discover -s tests -p "test_docs_and_mcp.py" -v
 
   python-checks:
     name: Python & Manifest Checks

@@ -109,12 +109,11 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Package
 | `python scripts/release.py check` (or `-Action Check`) | Fast static check of manifests, lockfiles, three client versions, OCR hashes, JSON, and Python syntax |
 | `pwsh -NoProfile -File scripts/build.ps1 -Action Runtime` | Prepares and verifies a standalone runtime under `.build/runtime-<guid>/` without compiling the Rust/React client |
 | `pwsh -NoProfile -File scripts/build.ps1 -Action Build` | Compiles `client/dist` and `client/src-tauri/target/release/mxu.exe` without assembling release zip archives |
-| `pwsh -NoProfile -File scripts/build.ps1 -Action Local -Python F:/MaaPetit/python/python.exe` | Compiles the desktop client, backs up root `MaaPetit.exe`, replaces it with `mxu.exe`, and verifies SHA-256 |
+| `pwsh -NoProfile -File scripts/build.ps1 -Action Local` | Compiles the desktop client, backs up root `MaaPetit.exe`, replaces it with `mxu.exe`, and verifies SHA-256 |
 | `pwsh -NoProfile -File scripts/build.ps1 -Action Package` | Full client build + runtime assembly + `artifacts/` zip and checksum packaging |
 
 Optional parameters on `scripts/build.ps1`:
 
-- `-Python <path>`: explicit Python `>= 3.11` interpreter on the build host (for example an existing runtime's `python/python.exe`).
 - `-ClientCache <dir>` and `-SaveClientCache <dir>`: reuse or save prebuilt desktop client outputs (`scripts/release.py check-client-cache`) when `client/`, `.node-version`, and `rust-toolchain.toml` have not changed.
 - `-PnpmStore <dir>`: override pnpm's content-addressable store directory (used by CI caching under `.build/pnpm-store`).
 
