@@ -3,7 +3,6 @@
     "FocusLostBehavior",
     "GameDisplayProfile",
     "MouseMotionSpeed",
-    "GameDisplayProfile",
     "NetworkReconnect"
   ],
   "setting": [
@@ -14,7 +13,6 @@
         "FocusLostBehavior",
         "GameDisplayProfile",
         "MouseMotionSpeed",
-        "GameDisplayProfile",
         "NetworkReconnect"
       ],
       "default_expand": true
