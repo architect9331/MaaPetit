@@ -75,6 +75,21 @@ function Update-LocalClient {
 
 Push-Location -LiteralPath $projectRoot
 try {
+    if ($Python -eq 'python') {
+        $pythonCmd = Get-Command $Python -ErrorAction SilentlyContinue
+        $hasRealPython = ($null -ne $pythonCmd -and $pythonCmd.Source -notlike '*\Microsoft\WindowsApps\*')
+        if (-not $hasRealPython) {
+            $venvPython = Join-Path $projectRoot '.venv/Scripts/python.exe'
+            if (Test-Path -LiteralPath $venvPython) {
+                $Python = $venvPython
+            } elseif (Get-Command 'uv' -ErrorAction SilentlyContinue) {
+                $uvPython = (& uv python find 2>$null | Select-Object -First 1)
+                if ($LASTEXITCODE -eq 0 -and $uvPython) {
+                    $Python = $uvPython.Trim()
+                }
+            }
+        }
+    }
     Invoke-BuildStep $Python @('-c', 'import sys; assert sys.version_info >= (3, 11), "Python 3.11+ is required on the build host"')
     Invoke-BuildStep $Python @('scripts/release.py', 'check')
     if ($Action -eq 'Check') { return }

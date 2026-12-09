@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".build" / "downloads"
 SOURCE_DIRS = ("agent", "ai", "client", "resource", "tasks", "options", "docs", "build", "scripts", "tests", "licenses", ".github")
 SOURCE_FILES = ("interface.json", ".gitignore", ".gitattributes", ".node-version",
-                "rust-toolchain.toml", "requirements.txt", "requirements.lock",
+                ".python-version", "rust-toolchain.toml", "pyproject.toml", "uv.lock",
                 "README.md", "README.en.md", "CHANGELOG.md",
                 "THIRD_PARTY_NOTICES.md", "LICENSE", "LICENSE.md")
 RUNTIME_DIRS = ("agent", "ai", "resource", "tasks", "options")
@@ -112,19 +112,52 @@ def source_files():
                     yield path
 
 
+def locked_runtime_packages() -> dict[str, str]:
+    """Return {package_name: version} for the runtime dependency closure in uv.lock."""
+    uv_lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    packages_by_name: dict[str, list[dict]] = {}
+    root_pkg = None
+    for pkg in uv_lock.get("package", []):
+        packages_by_name.setdefault(pkg["name"], []).append(pkg)
+        if pkg.get("source") == {"virtual": "."}:
+            root_pkg = pkg
+    if root_pkg is None:
+        raise ValueError("uv.lock is missing the root virtual project package")
+    resolved: dict[str, str] = {}
+    queue = [dep["name"] for dep in root_pkg.get("dependencies", [])]
+    while queue:
+        name = queue.pop()
+        if name in resolved:
+            continue
+        candidates = packages_by_name.get(name, [])
+        if not candidates:
+            raise ValueError(f"uv.lock is missing package entry for runtime dependency: {name}")
+        pkg = candidates[0]
+        resolved[name] = pkg["version"]
+        for dep in pkg.get("dependencies", []):
+            if dep["name"] not in resolved:
+                queue.append(dep["name"])
+    return resolved
+
+
 def verify_source():
     lock = read_json(ROOT / "build/runtime.lock.json")
-    requirements = [line.strip() for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
-                    if line.strip() and not line.startswith("#")]
-    expected = [f"{wheel['package']}=={wheel['version']}" for wheel in lock["wheels"]]
-    if sorted(requirements) != sorted(expected):
-        raise ValueError("requirements.txt and runtime.lock.json differ")
-    expected_hashes = [f"{wheel['package']}=={wheel['version']} --hash=sha256:{wheel['sha256']}"
-                       for wheel in lock["wheels"]]
-    locked_lines = [line.strip() for line in (ROOT / "requirements.lock").read_text(encoding="utf-8").splitlines()
-                    if line.strip() and not line.startswith("#")]
-    if sorted(locked_lines) != sorted(expected_hashes):
-        raise ValueError("requirements.lock and runtime.lock.json differ")
+    python_version = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+    if python_version != lock["python_version"]:
+        raise ValueError(f".python-version ({python_version}) and runtime.lock.json ({lock['python_version']}) differ")
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    declared_deps = pyproject.get("project", {}).get("dependencies", [])
+    if not declared_deps:
+        raise ValueError("pyproject.toml project.dependencies must not be empty")
+    runtime_packages = locked_runtime_packages()
+    if runtime_packages.get("maafw") != lock["maafw_version"]:
+        raise ValueError(
+            f"uv.lock maafw ({runtime_packages.get('maafw')}) and runtime.lock.json ({lock['maafw_version']}) differ"
+        )
+    if uv := shutil.which("uv"):
+        result = subprocess.run([uv, "lock", "--check", "--offline", "--no-cache"], cwd=ROOT)
+        if result.returncode:
+            raise ValueError("uv.lock is out of sync with pyproject.toml; run `uv lock`")
     versions = [read_json(ROOT / "client/package.json")["version"],
                 read_json(ROOT / "client/src-tauri/tauri.conf.json")["version"],
                 tomllib.loads((ROOT / "client/src-tauri/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]]
@@ -226,22 +259,7 @@ def prepare(output: Path, *, verify: bool = True) -> Path:
                                member.filename[len("share/MaaAgentBinary/"):])
             elif member.filename == "LICENSE.md":
                 extract_member(archive, member, output / "licenses", "MaaFramework-LGPL-3.0.md")
-    for wheel in lock["wheels"]:
-        with zipfile.ZipFile(download(wheel)) as archive:
-            for member in archive.infolist():
-                # The SDK supplies identical native DLLs in maafw/. Avoid a duplicate set.
-                if member.filename.startswith("maa/bin/"):
-                    continue
-                parts = PurePosixPath(member.filename).parts
-                if not parts:
-                    continue
-                if parts[0].endswith(".data"):
-                    if len(parts) < 3 or parts[1] not in ("purelib", "platlib"):
-                        continue  # Console entry points are not used by the embedded runtime.
-                    relative = "/".join(parts[2:])
-                else:
-                    relative = member.filename
-                extract_member(archive, member, output / "python/Lib/site-packages", relative)
+    install_runtime_wheels(output, lock)
     for directory in RUNTIME_DIRS:
         shutil.copytree(ROOT / directory, output / directory, ignore=runtime_ignored)
     shutil.copy2(ROOT / "interface.json", output / "interface.json")
@@ -268,12 +286,55 @@ def prepare(output: Path, *, verify: bool = True) -> Path:
     return output
 
 
+def install_runtime_wheels(output: Path, lock: dict):
+    uv = shutil.which("uv")
+    if uv is None:
+        raise FileNotFoundError("uv is required to install locked Python wheels; install uv from https://docs.astral.sh/uv/")
+    site_packages = output / "python/Lib/site-packages"
+    site_packages.mkdir(parents=True, exist_ok=True)
+    py_major_minor = ".".join(lock["python_version"].split(".")[:2])
+    with tempfile.TemporaryDirectory(prefix="maapetit-uv-export-") as temp:
+        exported = Path(temp) / "requirements.lock"
+        subprocess.run(
+            [
+                uv, "export", "--quiet", "--frozen", "--no-default-groups",
+                "--no-emit-project", "--no-annotate",
+                "--output-file", str(exported),
+            ],
+            cwd=ROOT, check=True,
+        )
+        subprocess.run(
+            [
+                uv, "pip", "install",
+                "--target", str(site_packages),
+                "--python-version", py_major_minor,
+                "--python-platform", "x86_64-pc-windows-msvc",
+                "--no-deps",
+                "--only-binary", ":all:",
+                "--require-hashes",
+                "--no-compile",
+                "-r", str(exported),
+            ],
+            cwd=ROOT, check=True,
+        )
+    # The SDK supplies identical native DLLs in maafw/. Avoid a duplicate set.
+    shutil.rmtree(site_packages / "maa/bin", ignore_errors=True)
+    # Console entry points (e.g. f2py.exe) and uv's target lock file are not needed in the runtime.
+    shutil.rmtree(site_packages / "bin", ignore_errors=True)
+    (site_packages / ".lock").unlink(missing_ok=True)
+
+
 def verify_runtime(output: Path):
     output = output.resolve()
     lock = read_json(ROOT / "build/runtime.lock.json")
+    expected_runtime = {
+        "python_version": lock["python_version"],
+        "maafw_version": lock["maafw_version"],
+        "packages": locked_runtime_packages(),
+    }
     # Importing main registers actions/recognitions; it does not start the socket server or control the game.
     check = """
-import importlib.metadata, json, pathlib, sys
+import importlib.metadata, importlib.util, json, pathlib, sys
 import cv2, numpy, scipy, strenum
 from maa.library import Library
 from maa.resource import Resource
@@ -281,9 +342,10 @@ from maa.tasker import Tasker
 root = pathlib.Path.cwd()
 expected = json.loads(sys.argv[1])
 assert '.'.join(map(str, sys.version_info[:3])) == expected['python_version']
-for package in expected['wheels']:
-    actual = importlib.metadata.version(package['package']).lstrip('v')
-    assert actual == package['version'], (package['package'], actual, package['version'])
+for name, version in expected['packages'].items():
+    actual = importlib.metadata.version(name).lstrip('v')
+    assert actual == version, (name, actual, version)
+assert importlib.util.find_spec('PIL') is None, 'Dev/release dependency Pillow leaked into shipped runtime'
 assert Library.version().lstrip('v') == expected['maafw_version'], Library.version()
 Tasker.set_log_dir(str(root / 'debug'))
 resource = Resource()
@@ -295,7 +357,7 @@ print('Runtime verified: pinned dependency versions, OCR and pipeline resource l
     env = os.environ.copy()
     env["MAAFW_BINARY_PATH"] = str(output / "maafw")
     env["PYTHONUTF8"] = "1"
-    checks = [(check, [json.dumps(lock)]),
+    checks = [(check, [json.dumps(expected_runtime)]),
               ("import runpy; runpy.run_path('agent/main.py', run_name='maapetit_import_check'); "
                "print('Agent imports and action/recognition registrations verified.')", [])]
     # Resource/client and agent/server bindings require separate native library contexts.
