@@ -15,16 +15,6 @@ import {
   flushSaveConfig,
   type DownloadProgress,
 } from '@/stores/appStore';
-import {
-  TitleBar,
-  TabBar,
-  TaskList,
-  AddTaskPanel,
-  Toolbar,
-  LogsPanel,
-  ConnectionPanel,
-} from '@/components';
-import { BackgroundOverlay } from '@/components/BackgroundOverlay';
 import { ShellProvider } from '@/components/shell/ShellContext';
 import { DesktopAppShell } from '@/components/shell/DesktopAppShell';
 import { DesktopMainWorkspace } from '@/components/shell/DesktopMainWorkspace';
@@ -95,17 +85,12 @@ import {
   showWindow,
 } from '@/utils/windowUtils';
 import { LoadingScreen } from './components/app';
-import { ConnectionLostOverlay } from './components/app/ConnectionLostOverlay';
-import { WebUIBetaBanner } from './components/app/WebUIBetaBanner';
-import { AccountStatusActions } from './components/AccountStatusActions';
 import { useRunResultNotifier } from '@/utils/useRunResultNotifier';
 
 /** Keep in step with SETUP_VERSION in FirstRunSetup, which stays lazily loaded. */
 const SETUP_VERSION = 1;
 const STARTUP_FREE_NOTICE_LOG_ID = 'maapetit-startup-free-notice';
 import { startGlobalCallbackListener } from './components/connection/callbackCache';
-import { useIsMobile } from '@/hooks/useIsMobile';
-import { ScrollText } from 'lucide-react';
 import { defaultConfig, defaultWindowSize, isValidMxuConfig } from '@/types/config';
 
 const log = loggers.app;
@@ -194,7 +179,6 @@ function App() {
   const [isSettingsExiting, setIsSettingsExiting] = useState(false);
 
   const { t } = useTranslation();
-  const isMobile = useIsMobile();
 
   // 启用 MAA 回调日志监听
   useMaaCallbackLogger();
@@ -239,7 +223,7 @@ function App() {
     showAddTaskPanel,
     setShowAddTaskPanel,
     rightPanelWidth: _rightPanelWidth,
-    rightPanelCollapsed,
+    rightPanelCollapsed: _rightPanelCollapsed,
     setRightPanelWidth: _setRightPanelWidth,
     setRightPanelCollapsed: _setRightPanelCollapsed,
     onboardingCompleted,
@@ -2023,295 +2007,90 @@ function App() {
     );
   }
 
-  // 桌面端统一壳层：所有页面共享唯一常驻 Toolbar 与 ConnectionPanel 宿主
-  if (!isMobile) {
-    const globalModals = (
-      <>
-        {projectInterface?.welcome && setupVersion >= SETUP_VERSION && (
-          <Suspense
-            fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}
-          >
-            <LazyAutoWelcomeDialog />
-          </Suspense>
-        )}
+  // 统一使用新版桌面壳层（<768px 时通过横向滚动保持完整 768px 布局，不再切回旧版 UI）
+  const globalModals = (
+    <>
+      {projectInterface?.welcome && setupVersion >= SETUP_VERSION && (
+        <Suspense
+          fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}
+        >
+          <LazyAutoWelcomeDialog />
+        </Suspense>
+      )}
 
-        {projectInterface && setupVersion < SETUP_VERSION && (
-          <Suspense fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}>
-            <LazyFirstRunSetup />
-          </Suspense>
-        )}
+      {projectInterface && setupVersion < SETUP_VERSION && (
+        <Suspense fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}>
+          <LazyFirstRunSetup />
+        </Suspense>
+      )}
 
-        {projectInterface && setupVersion >= SETUP_VERSION && !onboardingCompleted && (
-          <Suspense fallback={null}>
-            <LazyOnboardingOverlay />
-          </Suspense>
-        )}
+      {projectInterface && setupVersion >= SETUP_VERSION && !onboardingCompleted && (
+        <Suspense fallback={null}>
+          <LazyOnboardingOverlay />
+        </Suspense>
+      )}
 
-        {showInstallConfirmModal && (
-          <Suspense fallback={null}>
-            <LazyInstallConfirmModal />
-          </Suspense>
-        )}
+      {showInstallConfirmModal && (
+        <Suspense fallback={null}>
+          <LazyInstallConfirmModal />
+        </Suspense>
+      )}
 
-        {showVCRedistModal && (
-          <Suspense fallback={null}>
-            <LazyVCRedistModal
-              show={showVCRedistModal}
-              onClose={() => setShowVCRedistModal(false)}
-            />
-          </Suspense>
-        )}
+      {showVCRedistModal && (
+        <Suspense fallback={null}>
+          <LazyVCRedistModal
+            show={showVCRedistModal}
+            onClose={() => setShowVCRedistModal(false)}
+          />
+        </Suspense>
+      )}
 
-        {showBadPathModal && (
-          <Suspense fallback={null}>
-            <LazyBadPathModal show={showBadPathModal} type={badPathType} />
-          </Suspense>
-        )}
-      </>
-    );
+      {showBadPathModal && (
+        <Suspense fallback={null}>
+          <LazyBadPathModal show={showBadPathModal} type={badPathType} />
+        </Suspense>
+      )}
+    </>
+  );
 
-    const desktopTopBanner = versionWarning ? (
-      <Suspense fallback={null}>
-        <LazyVersionWarningModal
-          current={versionWarning.current}
-          minimum={versionWarning.minimum}
-          onClose={() => setVersionWarning(null)}
-        />
-      </Suspense>
-    ) : null;
+  const desktopTopBanner = versionWarning ? (
+    <Suspense fallback={null}>
+      <LazyVersionWarningModal
+        current={versionWarning.current}
+        minimum={versionWarning.minimum}
+        onClose={() => setVersionWarning(null)}
+      />
+    </Suspense>
+  ) : null;
 
-    return (
-      <ShellProvider
-        showAddTaskPanel={showAddTaskPanel}
-        setShowAddTaskPanel={setShowAddTaskPanel}
-      >
-        <DesktopAppShell
-          backgroundImageDataUrl={backgroundImageDataUrl}
-          backgroundOpacity={backgroundOpacity}
-          topBanner={desktopTopBanner}
-          globalModals={globalModals}
-          mainWorkspace={<DesktopMainWorkspace />}
-          aggregatorView={<LazyAggregatorPage />}
-          statisticsView={
-            <div key="statistics-page" className="flex-1 min-h-0 flex flex-col">
-              <LazyTaskStatsPage onClose={() => setCurrentPage('main')} />
-            </div>
-          }
-          settingsView={
-            <div
-              key="settings-page"
-              className={`flex-1 min-h-0 flex flex-col ${isSettingsExiting ? 'page-slide-right-exit' : ''}`}
-            >
-              <LazySettingsPage onClose={closeSettingsWithAnimation} />
-            </div>
-          }
-          toaster={toaster}
-        />
-      </ShellProvider>
-    );
-  }
-
-  // 移动端统计页
-  if (currentPage === 'statistics') {
-    return (
-      <div
-        className={`h-full flex flex-col bg-bg-primary relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
-      >
-        <BackgroundOverlay imageDataUrl={backgroundImageDataUrl} opacity={backgroundOpacity} />
-        <div className="relative z-10 h-full flex flex-col">
-          <ConnectionLostOverlay />
-          <TitleBar />
-          <WebUIBetaBanner />
-          {showInstallConfirmModal && (
-            <Suspense fallback={null}>
-              <LazyInstallConfirmModal />
-            </Suspense>
-          )}
-          <div key="statistics-page" className="flex-1 min-h-0 flex flex-col page-slide-right-enter">
-            <Suspense fallback={null}>
-              <LazyTaskStatsPage onClose={() => setCurrentPage('main')} />
-            </Suspense>
+  return (
+    <ShellProvider
+      showAddTaskPanel={showAddTaskPanel}
+      setShowAddTaskPanel={setShowAddTaskPanel}
+    >
+      <DesktopAppShell
+        backgroundImageDataUrl={backgroundImageDataUrl}
+        backgroundOpacity={backgroundOpacity}
+        topBanner={desktopTopBanner}
+        globalModals={globalModals}
+        mainWorkspace={<DesktopMainWorkspace />}
+        aggregatorView={<LazyAggregatorPage />}
+        statisticsView={
+          <div key="statistics-page" className="flex-1 min-h-0 flex flex-col">
+            <LazyTaskStatsPage onClose={() => setCurrentPage('main')} />
           </div>
-          <div className="hidden">
-            <Toolbar
-              showAddPanel={showAddTaskPanel}
-              onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)}
-            />
-          </div>
-        </div>
-        {toaster}
-      </div>
-    );
-  }
-
-  // 移动端设置页
-  if (currentPage === 'settings') {
-    return (
-      <div
-        className={`h-full flex flex-col bg-bg-primary relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
-      >
-        <BackgroundOverlay imageDataUrl={backgroundImageDataUrl} opacity={backgroundOpacity} />
-        <div className="relative z-10 h-full flex flex-col">
-          <ConnectionLostOverlay />
-          <TitleBar />
-          <WebUIBetaBanner />
-          {showInstallConfirmModal && (
-            <Suspense fallback={null}>
-              <LazyInstallConfirmModal />
-            </Suspense>
-          )}
+        }
+        settingsView={
           <div
             key="settings-page"
-            className={`flex-1 min-h-0 flex flex-col ${isSettingsExiting ? 'page-slide-right-exit' : 'page-slide-right-enter'}`}
+            className={`flex-1 min-h-0 flex flex-col ${isSettingsExiting ? 'page-slide-right-exit' : ''}`}
           >
-            <Suspense fallback={null}>
-              <LazySettingsPage onClose={closeSettingsWithAnimation} />
-            </Suspense>
+            <LazySettingsPage onClose={closeSettingsWithAnimation} />
           </div>
-          <div className="hidden">
-            <Toolbar
-              showAddPanel={showAddTaskPanel}
-              onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)}
-            />
-          </div>
-        </div>
-        {toaster}
-      </div>
-    );
-  }
-
-  // 移动端主页面（<=767px，保留原有竖屏布局）
-  return (
-    <div
-      className={`h-full flex flex-col bg-bg-primary relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
-    >
-      <BackgroundOverlay imageDataUrl={backgroundImageDataUrl} opacity={backgroundOpacity} />
-      <div className="relative z-10 h-full flex flex-col">
-        <ConnectionLostOverlay />
-        <TitleBar />
-        <WebUIBetaBanner />
-
-        {projectInterface?.welcome && setupVersion >= SETUP_VERSION && (
-          <Suspense
-            fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}
-          >
-            <LazyAutoWelcomeDialog />
-          </Suspense>
-        )}
-
-        {setupVersion < SETUP_VERSION && (
-          <Suspense fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}>
-            <LazyFirstRunSetup />
-          </Suspense>
-        )}
-
-        {setupVersion >= SETUP_VERSION && !onboardingCompleted && !rightPanelCollapsed && (
-          <Suspense fallback={null}>
-            <LazyOnboardingOverlay />
-          </Suspense>
-        )}
-
-        {showInstallConfirmModal && (
-          <Suspense fallback={null}>
-            <LazyInstallConfirmModal />
-          </Suspense>
-        )}
-
-        {showVCRedistModal && (
-          <Suspense fallback={null}>
-            <LazyVCRedistModal
-              show={showVCRedistModal}
-              onClose={() => setShowVCRedistModal(false)}
-            />
-          </Suspense>
-        )}
-
-        {showBadPathModal && (
-          <Suspense fallback={null}>
-            <LazyBadPathModal show={showBadPathModal} type={badPathType} />
-          </Suspense>
-        )}
-
-        {versionWarning && (
-          <Suspense fallback={null}>
-            <LazyVersionWarningModal
-              current={versionWarning.current}
-              minimum={versionWarning.minimum}
-              onClose={() => setVersionWarning(null)}
-            />
-          </Suspense>
-        )}
-
-        <TabBar />
-
-        {currentPage === 'aggregator' ? (
-          <>
-            <Suspense
-              fallback={
-                <div
-                  className="flex-1 min-h-0 flex items-center justify-center bg-bg-primary text-text-secondary"
-                  role="status"
-                >
-                  {t('common.loading')}
-                </div>
-              }
-            >
-              <LazyAggregatorPage />
-            </Suspense>
-            <div className="hidden">
-              <Toolbar
-                showAddPanel={showAddTaskPanel}
-                onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)}
-              />
-            </div>
-          </>
-        ) : (
-          <div key="main-view-mobile" className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            <div className="flex-1 overflow-y-auto">
-              <div className="p-2 space-y-2">
-                <AccountStatusActions />
-                <ConnectionPanel />
-              </div>
-
-              <div id="task-queue-area">
-                <TaskList />
-              </div>
-
-              <div
-                className="grid transition-[grid-template-rows] duration-150 ease-out"
-                style={{ gridTemplateRows: showAddTaskPanel ? '1fr' : '0fr' }}
-              >
-                <div className="overflow-hidden min-h-0">
-                  <AddTaskPanel />
-                </div>
-              </div>
-
-              <Toolbar
-                showAddPanel={showAddTaskPanel}
-                onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)}
-              />
-
-              <div className="p-2">
-                <LogsPanel />
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() =>
-                document.getElementById('logs-panel')?.scrollIntoView({ behavior: 'smooth' })
-              }
-              className="fixed bottom-4 right-4 z-50 p-3 rounded-full bg-accent text-on-accent shadow-lg active:bg-accent-hover transition-colors"
-              aria-label={t('logs.scrollToLogs')}
-              title={t('logs.scrollToLogs')}
-            >
-              <ScrollText className="w-5 h-5" />
-            </button>
-          </div>
-        )}
-      </div>
-      {toaster}
-    </div>
+        }
+        toaster={toaster}
+      />
+    </ShellProvider>
   );
 }
 

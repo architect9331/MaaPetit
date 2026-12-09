@@ -1,9 +1,8 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, Menu, X, ChevronRight, Search, Loader2 } from 'lucide-react';
+import { ChevronRight, Search, Loader2 } from 'lucide-react';
 import clsx from 'clsx';
 import { toast } from 'sonner';
-import { useIsMobile } from '@/hooks/useIsMobile';
 
 import { useAppStore } from '@/stores/appStore';
 import { initializeAllOptionValues } from '@/stores/helpers';
@@ -136,10 +135,9 @@ function ExtraTaskSettingsSection({
   );
 }
 
-export function SettingsPage({ onClose }: SettingsPageProps) {
+export function SettingsPage(_props: SettingsPageProps) {
   const { t } = useTranslation();
   const {
-    setCurrentPage,
     projectInterface,
     customAccents,
     addCustomAccent,
@@ -363,8 +361,6 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   const [activeSection, setActiveSection] = useState<SettingsGroupId>('game-env');
   const [searchQuery, setSearchQuery] = useState('');
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const isMobile = useIsMobile();
-  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const filteredNavItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -375,23 +371,6 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   }, [navItems, searchQuery]);
 
   useEffect(() => {
-    if (!isMobile) setDrawerOpen(false);
-  }, [isMobile]);
-
-  const scrollToSection = useCallback((sectionId: string) => {
-    const element = document.getElementById(`section-${sectionId}`);
-    if (element && scrollContainerRef.current) {
-      const container = scrollContainerRef.current;
-      const elementTop = element.offsetTop - container.offsetTop;
-      container.scrollTo({
-        top: elementTop - 16,
-        behavior: 'smooth',
-      });
-    }
-    setDrawerOpen(false);
-  }, []);
-
-  useEffect(() => {
     if (!settingsTargetSection) return;
     const rawTarget = settingsTargetSection;
     let mapped = mapLegacyTargetSection(rawTarget);
@@ -399,48 +378,15 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     setSearchQuery('');
     setActiveSection(mapped);
     const raf = requestAnimationFrame(() => {
-      if (isMobile) {
-        scrollToSection(mapped);
-      } else if (scrollContainerRef.current) {
+      if (scrollContainerRef.current) {
         scrollContainerRef.current.scrollTop = 0;
       }
       setSettingsTargetSection(null);
     });
     return () => cancelAnimationFrame(raf);
-  }, [settingsTargetSection, setSettingsTargetSection, scrollToSection, isMobile, hasUpdateSource]);
-
-  useEffect(() => {
-    if (!isMobile) return;
-    const container = scrollContainerRef.current;
-    if (!container) return;
-
-    const handleScroll = () => {
-      const sections = navItems
-        .map((item) => ({
-          id: item.id,
-          element: document.getElementById(`section-${item.id}`),
-        }))
-        .filter((s) => s.element);
-
-      const scrollTop = container.scrollTop;
-      for (let i = sections.length - 1; i >= 0; i--) {
-        const section = sections[i];
-        if (section.element) {
-          const sectionTop = section.element.offsetTop - container.offsetTop;
-          if (scrollTop >= sectionTop - 100) {
-            setActiveSection(section.id);
-            break;
-          }
-        }
-      }
-    };
-
-    container.addEventListener('scroll', handleScroll);
-    return () => container.removeEventListener('scroll', handleScroll);
-  }, [navItems, isMobile]);
+  }, [settingsTargetSection, setSettingsTargetSection, hasUpdateSource]);
 
   const showGroup = (id: SettingsGroupId) => {
-    if (isMobile) return true;
     if (searchQuery.trim()) {
       return filteredNavItems.some((item) => item.id === id);
     }
@@ -652,184 +598,99 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-bg-canvas">
       {/* Artideck 64px Page Header with contextual right action */}
-      <header
-        className={
-          isMobile
-            ? 'flex h-14 shrink-0 items-center justify-between gap-3 px-4 bg-bg-secondary border-b border-border'
-            : 'mp-page-header'
-        }
-      >
+      <header className="mp-page-header">
         <div className="mp-page-header-left">
-          {isMobile && (
-            <>
-              <button
-                onClick={() => setDrawerOpen(true)}
-                className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
-                title={t('settings.openNav')}
-                aria-label={t('settings.openNav')}
-              >
-                <Menu className="w-5 h-5 text-text-secondary" />
-              </button>
-              <button
-                onClick={onClose ?? (() => setCurrentPage('main'))}
-                className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
-              >
-                <ArrowLeft className="w-5 h-5 text-text-secondary" />
-              </button>
-            </>
-          )}
           <h1 className="mp-page-title">{t('settings.title')}</h1>
         </div>
 
-        {!isMobile && (
-          <div className="mp-page-header-right">
-            {!searchQuery.trim() && activeSection === 'hotkeys' ? (
-              <button type="button" onClick={handleResetActivePage} className="mp-btn mp-btn-sm">
-                {t('settings.resetAllHotkeys', '全部重置')}
-              </button>
-            ) : !searchQuery.trim() && activeSection === 'update' && hasUpdateSource ? (
-              <button
-                type="button"
-                disabled={isUpdateBusy}
-                onClick={() => {
-                  if (!isUpdateBusy) setUpdateCheckTrigger((n) => n + 1);
-                }}
-                className="mp-btn mp-btn-sm"
-              >
-                {updateCheckLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>
-                  {updateCheckLoading
-                    ? t('mirrorChyan.checking')
-                    : downloadStatus === 'downloading'
-                      ? t('mirrorChyan.downloading')
-                      : t('mirrorChyan.checkUpdate')}
-                </span>
-              </button>
-            ) : !searchQuery.trim() &&
-              activeSection !== 'appearance' &&
-              activeSection !== 'update' &&
-              activeSection !== 'about' ? (
-              <button type="button" onClick={handleResetActivePage} className="mp-btn mp-btn-sm">
-                {activeSection === 'general'
-                  ? t('settings.resetGeneralToggles', '恢复开关默认')
-                  : t('settings.resetPageDefault', '恢复本页默认')}
-              </button>
-            ) : null}
-          </div>
-        )}
+        <div className="mp-page-header-right">
+          {!searchQuery.trim() && activeSection === 'hotkeys' ? (
+            <button type="button" onClick={handleResetActivePage} className="mp-btn mp-btn-sm">
+              {t('settings.resetAllHotkeys', '全部重置')}
+            </button>
+          ) : !searchQuery.trim() && activeSection === 'update' && hasUpdateSource ? (
+            <button
+              type="button"
+              disabled={isUpdateBusy}
+              onClick={() => {
+                if (!isUpdateBusy) setUpdateCheckTrigger((n) => n + 1);
+              }}
+              className="mp-btn mp-btn-sm"
+            >
+              {updateCheckLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>
+                {updateCheckLoading
+                  ? t('mirrorChyan.checking')
+                  : downloadStatus === 'downloading'
+                    ? t('mirrorChyan.downloading')
+                    : t('mirrorChyan.checkUpdate')}
+              </span>
+            </button>
+          ) : !searchQuery.trim() &&
+            activeSection !== 'appearance' &&
+            activeSection !== 'update' &&
+            activeSection !== 'about' ? (
+            <button type="button" onClick={handleResetActivePage} className="mp-btn mp-btn-sm">
+              {activeSection === 'general'
+                ? t('settings.resetGeneralToggles', '恢复开关默认')
+                : t('settings.resetPageDefault', '恢复本页默认')}
+            </button>
+          ) : null}
+        </div>
       </header>
 
       {/* Main split: Artideck 204px / 164px iconless nav + single-section flat hairline form */}
       <div className="flex-1 min-h-0 flex overflow-hidden relative">
-        {!isMobile && (
-          <nav
-            aria-label={t('settings.navLabel', '设置分组')}
-            className="w-[204px] max-lg:w-[164px] flex-shrink-0 bg-bg-canvas border-r border-border p-3 flex flex-col gap-2.5 overflow-y-auto"
-          >
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t('settings.searchPlaceholder', '搜索设置项')}
-                className="mp-input w-full !h-8 pl-8 pr-2.5 text-[12px]"
-              />
-            </div>
-
-            <div className="flex flex-col gap-0.5">
-              {filteredNavItems.map((item) => {
-                const isActive = !searchQuery.trim() && activeSection === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setActiveSection(item.id);
-                      if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
-                    }}
-                    className={clsx(
-                      'w-full h-[34px] flex items-center justify-between gap-2 px-3 rounded-[8px] text-[13px] transition-colors text-left',
-                      isActive
-                        ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-accent font-semibold'
-                        : 'text-text-secondary font-medium hover:bg-bg-hover hover:text-text-primary',
-                    )}
-                  >
-                    <span className="truncate">{item.label}</span>
-                    {item.dot && <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />}
-                  </button>
-                );
-              })}
-              {filteredNavItems.length === 0 && (
-                <p className="px-2.5 py-4 text-xs text-text-muted text-center">
-                  {t('addTaskPanel.noResults')}
-                </p>
-              )}
-            </div>
-          </nav>
-        )}
-
-        {/* Mobile slide-over drawer */}
-        {isMobile && (
-          <>
-            <div
-              className={clsx(
-                'absolute inset-0 z-40 bg-black/40 transition-opacity duration-200',
-                drawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none',
-              )}
-              onClick={() => setDrawerOpen(false)}
+        <nav
+          aria-label={t('settings.navLabel', '设置分组')}
+          className="w-[204px] max-lg:w-[164px] flex-shrink-0 bg-bg-canvas border-r border-border p-3 flex flex-col gap-2.5 overflow-y-auto"
+        >
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t('settings.searchPlaceholder', '搜索设置项')}
+              className="mp-input w-full !h-8 pl-8 pr-2.5 text-[12px]"
             />
-            <nav
-              className={clsx(
-                'mxu-overlay-surface absolute left-0 top-0 bottom-0 z-50 w-48 bg-bg-secondary border-r border-border p-4 space-y-1',
-                'transform transition-transform duration-200 ease-out',
-                drawerOpen ? 'translate-x-0' : '-translate-x-full',
-              )}
-            >
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-sm font-semibold text-text-primary">
-                  {t('settings.title')}
-                </span>
+          </div>
+
+          <div className="flex flex-col gap-0.5">
+            {filteredNavItems.map((item) => {
+              const isActive = !searchQuery.trim() && activeSection === item.id;
+              return (
                 <button
-                  onClick={() => setDrawerOpen(false)}
-                  className="p-1 rounded-lg hover:bg-bg-hover transition-colors"
-                  title={t('settings.closeNav')}
-                  aria-label={t('settings.closeNav')}
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setActiveSection(item.id);
+                    if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+                  }}
+                  className={clsx(
+                    'w-full h-[34px] flex items-center justify-between gap-2 px-3 rounded-[8px] text-[13px] transition-colors text-left',
+                    isActive
+                      ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-accent font-semibold'
+                      : 'text-text-secondary font-medium hover:bg-bg-hover hover:text-text-primary',
+                  )}
                 >
-                  <X className="w-4 h-4 text-text-secondary" />
+                  <span className="truncate">{item.label}</span>
+                  {item.dot && <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />}
                 </button>
-              </div>
-              {navItems.map((item) => {
-                const isActive = activeSection === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => scrollToSection(item.id)}
-                    className={clsx(
-                      'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors text-left',
-                      isActive
-                        ? 'bg-accent text-on-accent'
-                        : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-                    )}
-                  >
-                    <span className="truncate">{item.label}</span>
-                    {item.dot && <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />}
-                  </button>
-                );
-              })}
-            </nav>
-          </>
-        )}
+              );
+            })}
+            {filteredNavItems.length === 0 && (
+              <p className="px-2.5 py-4 text-xs text-text-muted text-center">
+                {t('addTaskPanel.noResults')}
+              </p>
+            )}
+          </div>
+        </nav>
 
         {/* Right content pane: Artideck flat hairline form */}
         <div className="flex-1 min-w-0 overflow-y-auto bg-bg-canvas" ref={scrollContainerRef}>
-          <div
-            className={clsx(
-              'w-full space-y-7',
-              isMobile ? 'p-5' : 'mp-settings-flat px-6 py-6 lg:px-10 lg:py-7',
-            )}
-          >
+          <div className="w-full space-y-7 mp-settings-flat px-6 py-6 lg:px-10 lg:py-7">
             {/* 05a: 游戏环境 */}
             {showGroup('game-env') && (
               <section id="section-game-env" className="space-y-6 scroll-mt-4">

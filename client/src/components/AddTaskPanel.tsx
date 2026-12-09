@@ -862,7 +862,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
             'mp-btn mp-btn-sm shrink-0 transition-opacity',
             disabled
               ? 'opacity-0 pointer-events-none'
-              : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
+              : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(any-hover:none)]:opacity-100',
           )}
         >
           <Plus className="w-4 h-4 shrink-0" strokeWidth={1.75} />

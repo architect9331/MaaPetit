@@ -4,7 +4,6 @@ import { listen } from '@tauri-apps/api/event';
 import clsx from 'clsx';
 import { toast } from 'sonner';
 import {
-  ArrowLeft,
   Award,
   BarChart3,
   CalendarDays,
@@ -316,15 +315,6 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       {/* Artideck 64px Page Header with flush underline tabs + contextual controls (04a / 04b / 04c / 04d) */}
       <header className="mp-page-header">
         <div className="mp-page-header-left">
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="返回主界面"
-            className="rounded-lg p-1.5 hover:bg-bg-hover md:hidden"
-          >
-            <ArrowLeft className="h-5 w-5 text-text-secondary" />
-          </button>
-          <BarChart3 className="h-5 w-5 text-accent md:hidden" />
           <h1 className="mp-page-title">统计</h1>
           <nav className="mp-tabs" role="tablist" aria-label="统计视图">
             {(
@@ -409,7 +399,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
 
           {!isEmpty && activeTab === 'overview' && (
             <>
-              <div className="mp-segmented hidden md:inline-flex">
+              <div className="mp-segmented inline-flex">
                 {(
                   [
                     ['all', '全部'],
@@ -569,29 +559,6 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
           </div>
         ) : (
           <div className="w-full space-y-6">
-            {/* 窄屏/移动端品质筛选第二行，避免挤压顶栏页签 */}
-            <div className="md:hidden flex items-center gap-2 overflow-x-auto pb-1">
-              <div className="mp-segmented shrink-0">
-                {(
-                  [
-                    ['all', '全部'],
-                    ['rare', '紫·金'],
-                    ['gold', '金色'],
-                    ['purple', '紫色'],
-                    ['radiant', '焕彩'],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setSpeciesRarityFilter(id)}
-                    className={clsx('mp-seg-item', speciesRarityFilter === id && 'active')}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
 
             {/* Artideck 04b 无框四列 KPI 栏（窄屏自动 2×2） */}
             <div className="grid grid-cols-2 gap-x-6 gap-y-4 pb-5 border-b border-border lg:grid-cols-4">

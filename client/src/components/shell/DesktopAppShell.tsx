@@ -131,11 +131,11 @@ export function DesktopAppShell({
 
   return (
     <div
-      className={`h-full flex flex-col bg-bg-canvas relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
+      className={`h-full w-full overflow-x-auto overflow-y-hidden bg-bg-canvas relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
     >
       <BackgroundOverlay imageDataUrl={backgroundImageDataUrl} opacity={backgroundOpacity} />
 
-      <div className="relative z-10 h-full flex flex-col min-h-0">
+      <div className="relative z-10 h-full min-w-[768px] flex flex-col min-h-0">
         <ConnectionLostOverlay />
         <TitleBar />
         <WebUIBetaBanner />
