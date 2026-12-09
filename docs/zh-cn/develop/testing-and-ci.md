@@ -14,7 +14,7 @@ uv run --frozen python scripts/release.py check
 
 该脚本在数秒内完成 7 项完整性核对：
 
-1. `.python-version`、`pyproject.toml` 与 `uv.lock` 保持一致，且与 `build/runtime.lock.json` 中的 `python_version`、`maafw_version` 完全匹配。
+1. `uv.lock` 与 `pyproject.toml` 保持同步（`uv lock --check --offline --no-cache`）。
 2. `client/package.json`、`client/src-tauri/tauri.conf.json` 与 `client/src-tauri/Cargo.toml` 三处客户端版本号完全一致。
 3. `build/resource-models.lock.json` 中记录的 3 个 PP-OCRv6 small 文件（`det.onnx`、`rec.onnx`、`keys.txt`）字节大小与 SHA-256 均未篡改。
 4. `interface.json` 的全部 `import` 分片文件与 `languages` 语言包文件在磁盘上均存在。

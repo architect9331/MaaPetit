@@ -169,10 +169,10 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Local -P
 
 ### Python 与 MaaFramework 锁定（`build/runtime.lock.json` 与 `uv.lock`）
 
-`build/runtime.lock.json` 固定了 `windows-x86_64` 运行包所需的非 PyPI 二进制压缩包下载地址、精确版本与 SHA-256：
+`build/runtime.lock.json` 仅记录两个非 PyPI Windows x64 二进制压缩包的 SHA-256 校验值（版本号与下载地址分别由 `.python-version` 和 `uv.lock` 推导，避免重复声明版本号）：
 
-- CPython 嵌入式包：`python-3.12.10-embed-amd64.zip`（与根目录 `.python-version` 保持一致）
-- MaaFramework 原生 SDK：`MAA-win-x86_64-v5.14.2.zip`
+- CPython 嵌入式包（`python_embed_sha256`）：按 `.python-version` 推导 `python-{version}-embed-amd64.zip`
+- MaaFramework 原生 SDK（`maafw_sdk_sha256`）：按 `uv.lock` 中的 `maafw` 版本推导 `MAA-win-x86_64-v{version}.zip`
 
 根目录 `pyproject.toml` 与 `uv.lock` 作为 Python 依赖的单一真源（`[project].dependencies` 仅包含 6 个运行时依赖，`pillow` 等发版/开发辅助依赖隔离在 `[dependency-groups]` 中，不会进入运行包）：
 

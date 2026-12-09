@@ -136,10 +136,10 @@ When updating a local `MaaPetit.exe` at the repository root:
 
 ### `build/runtime.lock.json` & `uv.lock`
 
-`build/runtime.lock.json` locks the non-PyPI binary archives (URLs, versions, and SHA-256 hashes) for Windows x64:
+`build/runtime.lock.json` stores only the SHA-256 digests for the two non-PyPI Windows x64 archives (their versions and URLs are derived from `.python-version` and `uv.lock`, avoiding duplicate version declarations):
 
-- **Embedded CPython**: `python-3.12.10-embed-amd64.zip` (`3.12.10`, matching `.python-version`), configured with `python312._pth` enabling `Lib/site-packages` and `import site`.
-- **MaaFramework SDK**: `MAA-win-x86_64-v5.14.2.zip` (`5.14.2`), extracting `bin/*.dll` into `maafw/`, `share/MaaAgentBinary/*` into `maafw/MaaAgentBinary/`, and `LICENSE.md` to `licenses/MaaFramework-LGPL-3.0.md`.
+- **Embedded CPython** (`python_embed_sha256`): `python-{version}-embed-amd64.zip` from `.python-version`, configured with `python312._pth` enabling `Lib/site-packages` and `import site`.
+- **MaaFramework SDK** (`maafw_sdk_sha256`): `MAA-win-x86_64-v{version}.zip` from `uv.lock`'s `maafw` package, extracting `bin/*.dll` into `maafw/`, `share/MaaAgentBinary/*` into `maafw/MaaAgentBinary/`, and `LICENSE.md` to `licenses/MaaFramework-LGPL-3.0.md`.
 
 `pyproject.toml` and `uv.lock` are the single source of truth for Python dependencies (6 runtime packages under `[project].dependencies`; release/dev tools such as `pillow` stay isolated in `[dependency-groups]` and never enter the shipped runtime):
 

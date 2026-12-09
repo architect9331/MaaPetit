@@ -14,7 +14,7 @@ uv run --frozen python scripts/release.py check
 
 `verify_source()` validates all of the following in a couple of seconds:
 
-- `.python-version`, `pyproject.toml`, and `uv.lock` are in sync and match the `python_version` / `maafw_version` pinned in `build/runtime.lock.json`.
+- `uv.lock` is in sync with `pyproject.toml` (`uv lock --check --offline --no-cache`).
 - `client/package.json`, `client/src-tauri/tauri.conf.json`, and `client/src-tauri/Cargo.toml` share the exact same client version string.
 - Every OCR file in `build/resource-models.lock.json` (`det.onnx`, `rec.onnx`, `keys.txt`) matches its pinned byte size and SHA-256 hash.
 - Every fragment in `interface.json` `import` and every locale dictionary in `interface.json` `languages` exists on disk.
