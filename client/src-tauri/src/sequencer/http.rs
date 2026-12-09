@@ -380,5 +380,9 @@ mod tests {
         );
         let err = decode_midi_base64("!!!not-base64!!!").unwrap_err();
         assert_eq!(err.0, StatusCode::BAD_REQUEST);
+
+        let oversized = "A".repeat(MAX_MIDI_BYTES * 2 + 1);
+        let err = decode_midi_base64(&oversized).unwrap_err();
+        assert_eq!(err.0, StatusCode::PAYLOAD_TOO_LARGE);
     }
 }
