@@ -48,7 +48,11 @@ import {
   isDebugVersion,
 } from '@/services/updateService';
 import { checkForSilentUpdate, scheduleAutoUpdateChecks } from '@/services/silentUpdater';
-import { initTelemetry, isTelemetryBlockedByBuild } from '@/services/telemetryService';
+import {
+  flushPendingTelemetryToggle,
+  initTelemetry,
+  isTelemetryBlockedByBuild,
+} from '@/services/telemetryService';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { useShallow } from 'zustand/react/shallow';
@@ -1133,6 +1137,7 @@ function App() {
         if (hasPendingConfigSave()) {
           flushSaveConfig();
         }
+        void flushPendingTelemetryToggle();
       } else {
         // 浏览器环境：仅在存在未落盘防抖修改时才用 sendBeacon / keepalive 刷盘，
         // 避免单纯刷新或关闭网页用旧内存快照覆盖桌面端配置并触发全局广播

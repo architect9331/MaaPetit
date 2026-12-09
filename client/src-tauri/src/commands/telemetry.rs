@@ -45,6 +45,10 @@ static DIAGNOSTICS_CONSENT_EPOCH: AtomicU64 = AtomicU64::new(0);
 static ROUTE_TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(true);
 /// 匿名机器 ID（计算一次后复用，同时作为 Sentry user.id）。
 static MACHINE_ID: OnceLock<String> = OnceLock::new();
+/// 主机硬件摘要（CPU / 内存 / GPU / OS 进程期不变，采集一次后复用）。
+static HARDWARE_INFO: OnceLock<HardwareInfo> = OnceLock::new();
+/// 遥测启停生命周期协调器：串行化启停并按最新状态合并，避免主线程阻塞与连点竞态。
+static LIFECYCLE: OnceLock<LifecycleCoordinator> = OnceLock::new();
 /// 进行中的运行遥测状态，按 instance_id 索引。
 static RUNS: Mutex<BTreeMap<String, RunState>> = Mutex::new(BTreeMap::new());
 /// 每次有运行或任务开始时递增。失败截图补采只允许在创建快照的 epoch
@@ -284,12 +288,214 @@ pub struct TaskMeta {
 }
 
 /// 主机硬件摘要。
+#[derive(Debug, Clone)]
 struct HardwareInfo {
     cpu: String,
     cpu_cores: u32,
     memory_total_mb: u64,
     gpu: String,
     os: String,
+}
+
+#[derive(Debug, Clone, Default)]
+struct DesiredLifecycle {
+    target_active: bool,
+    config: Option<TelemetryInitConfig>,
+}
+
+struct LifecycleInner {
+    desired: DesiredLifecycle,
+    revision: u64,
+    worker_running: bool,
+    exiting: bool,
+}
+
+/// 串行化遥测客户端的初始化与关闭，并按「最新意图优先（latest-wins）」合并高频切换。
+///
+/// 锁顺序约定（严格单向，避免死锁）：
+/// `op_lock` → `state` → `FAILURE_EVENT_SEND_LOCK` → `TELEMETRY_GUARD` / `RUNS`。
+/// `state` 锁绝不跨越 `init` / `shutdown` 等耗时操作持有。
+struct LifecycleCoordinator {
+    state: Mutex<LifecycleInner>,
+    op_lock: Mutex<()>,
+}
+
+impl LifecycleCoordinator {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(LifecycleInner {
+                desired: DesiredLifecycle::default(),
+                revision: 0,
+                worker_running: false,
+                exiting: false,
+            }),
+            op_lock: Mutex::new(()),
+        }
+    }
+
+    fn seed_startup(&self, target_active: bool, config: Option<TelemetryInitConfig>) {
+        let mut inner = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        inner.desired = DesiredLifecycle {
+            target_active,
+            config,
+        };
+        inner.revision = inner.revision.wrapping_add(1);
+    }
+
+    /// 记录最新目标状态；仅当需要启动后台协调 worker 时返回 `true`。
+    ///
+    /// `is_active` 在 `state` 锁内求值，避免与刚结束的 worker 之间出现状态读取 TOCTOU 竞态。
+    fn submit(
+        &self,
+        target_active: bool,
+        config: Option<TelemetryInitConfig>,
+        is_active: impl FnOnce() -> bool,
+    ) -> bool {
+        let mut inner = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if inner.exiting {
+            return false;
+        }
+        inner.desired = DesiredLifecycle {
+            target_active,
+            config,
+        };
+        inner.revision = inner.revision.wrapping_add(1);
+        if inner.worker_running {
+            return false;
+        }
+        if target_active == is_active() {
+            return false;
+        }
+        inner.worker_running = true;
+        true
+    }
+
+    fn mark_exiting(&self) {
+        let mut inner = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        inner.exiting = true;
+        inner.desired.target_active = false;
+        inner.revision = inner.revision.wrapping_add(1);
+    }
+
+    fn lock_op(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.op_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// 在后台线程中收敛到最新目标状态，跳过被后续切换覆盖的中间状态。
+    fn reconcile_with<FActive, FCanInit, FInit, FShutdown>(
+        &self,
+        mut is_active: FActive,
+        mut can_init: FCanInit,
+        mut init: FInit,
+        mut shutdown: FShutdown,
+    ) where
+        FActive: FnMut() -> bool,
+        FCanInit: FnMut(&TelemetryInitConfig) -> bool,
+        FInit: FnMut(&TelemetryInitConfig),
+        FShutdown: FnMut(),
+    {
+        struct WorkerResetGuard<'a> {
+            state: &'a Mutex<LifecycleInner>,
+            disarmed: bool,
+        }
+        impl Drop for WorkerResetGuard<'_> {
+            fn drop(&mut self) {
+                if self.disarmed {
+                    return;
+                }
+                let mut inner = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                inner.worker_running = false;
+            }
+        }
+
+        let mut worker_reset = WorkerResetGuard {
+            state: &self.state,
+            disarmed: false,
+        };
+        let _op_guard = self.lock_op();
+        let mut handled_revision: Option<u64> = None;
+
+        loop {
+            enum Step {
+                Done,
+                Init(u64, TelemetryInitConfig),
+                Shutdown(u64),
+            }
+
+            let step = {
+                let mut inner = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let next = if inner.exiting || handled_revision == Some(inner.revision) {
+                    Step::Done
+                } else {
+                    let rev = inner.revision;
+                    let active = is_active();
+                    if inner.desired.target_active && !active {
+                        match inner.desired.config.as_ref() {
+                            Some(cfg) if can_init(cfg) => Step::Init(rev, cfg.clone()),
+                            _ => Step::Done,
+                        }
+                    } else if !inner.desired.target_active && active {
+                        Step::Shutdown(rev)
+                    } else {
+                        Step::Done
+                    }
+                };
+                if matches!(next, Step::Done) {
+                    // 在同一临界区内清除 worker_running 并解除异常兜底守卫，
+                    // 既消除退出瞬间与新 submit() 的唤醒丢失窗口，也避免 Drop 覆盖新 worker 的状态
+                    inner.worker_running = false;
+                    worker_reset.disarmed = true;
+                }
+                next
+            };
+
+            match step {
+                Step::Done => break,
+                Step::Init(rev, cfg) => {
+                    init(&cfg);
+                    handled_revision = Some(rev);
+                }
+                Step::Shutdown(rev) => {
+                    shutdown();
+                    handled_revision = Some(rev);
+                }
+            }
+        }
+    }
+}
+
+fn lifecycle() -> &'static LifecycleCoordinator {
+    LIFECYCLE.get_or_init(LifecycleCoordinator::new)
+}
+
+fn can_init_config(config: &TelemetryInitConfig) -> bool {
+    !config.dsn.trim().is_empty() && !is_blocked_by_build(&config.app_version)
+}
+
+fn reconcile_telemetry_lifecycle() {
+    lifecycle().reconcile_with(
+        is_active,
+        can_init_config,
+        do_init,
+        shutdown_telemetry_client,
+    );
 }
 
 const fn default_sample_rate() -> f32 {
@@ -371,6 +577,10 @@ pub fn capture_library_load_failure(
 /// 相比等前端 `telemetry_init`，这里能覆盖 WebView2 缺失、interface 解析失败等
 /// 启动即崩的场景；同时 Session 会挂在主线程 hub 上，退出时才能正确收尾。
 pub fn init_at_startup(app_config: &AppConfigState) {
+    // 在主线程尽早初始化进程主 Hub，确保后续后台线程经由 Hub::main() 启停客户端与 Session
+    // 对全进程一致生效。
+    let _ = sentry::Hub::main();
+
     // 无论是否启用都记录：用户反馈问题时可凭这行在 Sentry 后台按 user.id 定位
     log::info!(
         "[telemetry] 匿名机器 ID (Sentry user.id) = {}",
@@ -391,11 +601,14 @@ pub fn init_at_startup(app_config: &AppConfigState) {
     cache_config(config.clone());
 
     if !any_telemetry_enabled(&config) || config.dsn.trim().is_empty() {
+        lifecycle().seed_startup(false, Some(config));
         log::info!("[telemetry] 用户未开启，跳过初始化");
         return;
     }
 
+    let _op_guard = lifecycle().lock_op();
     do_init(&config);
+    lifecycle().seed_startup(is_active(), Some(config));
 }
 
 /// 从已加载的 interface + config 组装初始化参数；未声明 DSN 时返回 None。
@@ -527,92 +740,92 @@ fn cache_config(config: TelemetryInitConfig) {
 }
 
 /// 前端校正遥测配置；启动期已初始化时仅更新缓存与开关，不重复建客户端。
+///
+/// 声明为 `async` 并将耗时初始化/关闭放到阻塞线程池，避免阻塞 Tauri UI 主线程。
 #[tauri::command]
-pub fn telemetry_init(config: TelemetryInitConfig) {
-    // 二次 sentry::init 会建出第二个 client 与第二条 Session，因此这里只做校正
-    if is_active() {
-        sync_feature_flags(&config);
-        let should_keep = any_telemetry_enabled(&config);
-        cache_config(config);
-        if !should_keep {
-            shutdown_telemetry_client();
-        }
-        return;
-    }
-
+pub async fn telemetry_init(config: TelemetryInitConfig) {
     // 兜底：启动期初始化未成功（如 interface.json 读不到）时允许迟到初始化，
     // 闸门与启动期共用，避免调试版从这条路绕过
-    if is_blocked_by_build(&config.app_version) {
+    if !is_active() && is_blocked_by_build(&config.app_version) {
         log::info!("[telemetry] 调试 / 开发版本，跳过初始化（MXU_TELEMETRY_FORCE=1 可放行）");
         return;
     }
 
     sync_feature_flags(&config);
+    let target_active = any_telemetry_enabled(&config) && can_init_config(&config);
     cache_config(config.clone());
 
-    if !any_telemetry_enabled(&config) || config.dsn.trim().is_empty() {
+    if !target_active && !is_active() {
         log::info!("[telemetry] 未启用或缺少 DSN，跳过初始化");
-        return;
     }
 
-    do_init(&config);
+    if lifecycle().submit(target_active, Some(config), is_active) {
+        let _ = tauri::async_runtime::spawn_blocking(reconcile_telemetry_lifecycle).await;
+    }
 }
 
 /// 运行时切换遥测子开关（错误与运行诊断 / 路线与坐标调优）。
+///
+/// 声明为 `async` 并通过后台串行协调器按最新状态收敛：
+/// 1. 原子开关与配置缓存立即生效，确保在途诊断上传能立刻响应用户关闭意图；
+/// 2. Sentry 客户端重建与 1s 刷盘关闭在阻塞线程池执行，绝不阻塞 UI 主线程；
+/// 3. 高频连点自动合并为最终状态，避免反复销毁/重建堆积。
 #[tauri::command]
-pub fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
-    let mut cached = TELEMETRY_CONFIG.lock().ok().and_then(|c| c.clone());
-    let route_enabled = route_telemetry_enabled.unwrap_or_else(|| {
-        cached
-            .as_ref()
-            .map(|c| c.route_telemetry_enabled)
-            .unwrap_or(ROUTE_TELEMETRY_ENABLED.load(Ordering::Relaxed))
-    });
+pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
+    let (route_enabled, cached) = {
+        let mut slot = TELEMETRY_CONFIG
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let route_enabled = route_telemetry_enabled.unwrap_or_else(|| {
+            slot.as_ref()
+                .map(|c| c.route_telemetry_enabled)
+                .unwrap_or_else(|| ROUTE_TELEMETRY_ENABLED.load(Ordering::Relaxed))
+        });
+        if let Some(cfg) = slot.as_mut() {
+            cfg.enabled = enabled;
+            cfg.route_telemetry_enabled = route_enabled;
+        }
+        (route_enabled, slot.clone())
+    };
+
     let prev = DIAGNOSTICS_ENABLED.swap(enabled, Ordering::SeqCst);
     if prev != enabled {
         DIAGNOSTICS_CONSENT_EPOCH.fetch_add(1, Ordering::SeqCst);
     }
     ROUTE_TELEMETRY_ENABLED.store(route_enabled, Ordering::SeqCst);
-    if let Some(cfg) = cached.as_mut() {
-        cfg.enabled = enabled;
-        cfg.route_telemetry_enabled = route_enabled;
-        cache_config(cfg.clone());
-    }
 
-    if enabled || route_enabled {
-        // 已激活则无需重复初始化
-        if is_active() {
-            return;
-        }
-        if let Some(cfg) = cached {
-            if !cfg.dsn.trim().is_empty() && !is_blocked_by_build(&cfg.app_version) {
-                do_init(&cfg);
-            }
-        }
-        return;
-    }
+    let target_active = (enabled || route_enabled) && cached.as_ref().is_some_and(can_init_config);
 
-    shutdown_telemetry_client();
+    if lifecycle().submit(target_active, cached, is_active) {
+        let _ = tauri::async_runtime::spawn_blocking(reconcile_telemetry_lifecycle).await;
+    }
 }
 
 fn shutdown_telemetry_client() {
     FAILURE_WORKERS_CLOSING.store(true, Ordering::SeqCst);
-    let _send_guard = FAILURE_EVENT_SEND_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    // 用户主动关闭后不得再发送排队中的事件或附件。
-    pending_failure_workers().cancel_all();
-    // 先正常结束 Session，否则它会一直挂着并最终被判为 abnormal，拉低 crash-free 率
-    if is_active() {
-        sentry::end_session_with_status(sentry::protocol::SessionStatus::Exited);
-    }
-    // 关闭：丢弃守卫（close 会 flush 并使后续 capture 变为 no-op）
-    if let Ok(mut slot) = TELEMETRY_GUARD.lock() {
-        *slot = None;
-    }
+    let guard = {
+        let _send_guard = FAILURE_EVENT_SEND_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // 用户主动关闭后不得再发送排队中的事件或附件。
+        pending_failure_workers().cancel_all();
+        let guard = TELEMETRY_GUARD.lock().ok().and_then(|mut slot| slot.take());
+        // 先在主 Hub 上正常结束 Session 并解绑客户端，否则 Session 会挂起并被判为 abnormal
+        if guard.is_some() {
+            sentry::Hub::run(sentry::Hub::main(), || {
+                sentry::end_session_with_status(sentry::protocol::SessionStatus::Exited);
+                sentry::Hub::main().bind_client(None);
+            });
+        }
+        guard
+    };
     // 清理进行中的运行状态，避免悬挂事务
     if let Ok(mut runs) = RUNS.lock() {
         runs.clear();
+    }
+    // 在所有内部锁之外丢弃守卫（close 会 flush，上限为 shutdown_timeout），避免阻塞状态查询
+    if let Some(guard) = guard {
+        sentry::Hub::run(sentry::Hub::main(), || drop(guard));
     }
 }
 
@@ -620,6 +833,8 @@ fn shutdown_telemetry_client() {
 ///
 /// 由 `RunEvent::Exit` 调用。最小化到托盘不算退出，不在那里收尾。
 pub fn on_app_exit() {
+    lifecycle().mark_exiting();
+    let _op_guard = lifecycle().lock_op();
     if !is_active() {
         return;
     }
@@ -637,31 +852,38 @@ pub fn on_app_exit() {
 
     let workers = pending_failure_workers();
     let workers_completed = workers.wait_until_idle(FAILURE_WORKER_DRAIN_TIMEOUT);
-    let _send_guard = FAILURE_EVENT_SEND_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    // Worker 超时后保留 Error Event，日志与截图证据会明确标记为不可用。发送锁保证后台线程
-    // 无法在这里与 guard 释放交错，也不会产生重复事件。
-    let fallback_reports = workers.drain();
-    let fallback_count = fallback_reports.len();
-    for report in fallback_reports {
-        capture_failure_event(
-            report,
-            None,
-            FailureAttachmentOutcome::Omitted {
-                status: "shutdown_fallback",
-                detail: "evidence worker did not finish before telemetry shutdown".to_string(),
-                selected_raw_bytes: None,
-                bundle_bytes: None,
-            },
-        );
-    }
+    let (guard, fallback_count) = {
+        let _send_guard = FAILURE_EVENT_SEND_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Worker 超时后保留 Error Event，日志与截图证据会明确标记为不可用。发送锁保证后台线程
+        // 无法在这里与 guard 释放交错，也不会产生重复事件。
+        let fallback_reports = workers.drain();
+        let fallback_count = fallback_reports.len();
+        for report in fallback_reports {
+            capture_failure_event(
+                report,
+                None,
+                FailureAttachmentOutcome::Omitted {
+                    status: "shutdown_fallback",
+                    detail: "evidence worker did not finish before telemetry shutdown".to_string(),
+                    selected_raw_bytes: None,
+                    bundle_bytes: None,
+                },
+            );
+        }
 
-    sentry::end_session_with_status(sentry::protocol::SessionStatus::Exited);
+        let guard = TELEMETRY_GUARD.lock().ok().and_then(|mut slot| slot.take());
+        sentry::Hub::run(sentry::Hub::main(), || {
+            sentry::end_session_with_status(sentry::protocol::SessionStatus::Exited);
+            sentry::Hub::main().bind_client(None);
+        });
+        (guard, fallback_count)
+    };
 
-    // 丢弃守卫触发 flush（上限为 shutdown_timeout）
-    if let Ok(mut slot) = TELEMETRY_GUARD.lock() {
-        *slot = None;
+    // 在锁外丢弃守卫触发 flush（上限为 shutdown_timeout）
+    if let Some(guard) = guard {
+        sentry::Hub::run(sentry::Hub::main(), || drop(guard));
     }
     log::info!(
         "[telemetry] 已结束 Session 并 flush workers_completed={} fallback_events={}",
@@ -686,6 +908,7 @@ fn do_init(config: &TelemetryInitConfig) {
     pending_failure_workers().cancel_all();
     FAILURE_WORKERS_CLOSING.store(false, Ordering::SeqCst);
 
+    let hw = hardware_info();
     let options = sentry::ClientOptions::new()
         .dsn(&config.dsn)
         .release(config.release.clone())
@@ -703,20 +926,26 @@ fn do_init(config: &TelemetryInitConfig) {
         .session_mode(sentry::SessionMode::Application)
         // 网络差时退出不长时间阻塞（退出路径还要清理 agent 子进程）
         .shutdown_timeout(Duration::from_secs(1));
-    let guard = sentry::init(options);
 
-    if let Ok(mut slot) = TELEMETRY_GUARD.lock() {
-        *slot = Some(guard);
+    // 若已有旧守卫，先在主 Hub 上释放旧客户端与旧 Session，再绑定新客户端，
+    // 避免新 Session 启动后被旧 ClientInitGuard::drop 误调用 end_session() 关闭。
+    let prev_guard = TELEMETRY_GUARD.lock().ok().and_then(|mut slot| slot.take());
+    if let Some(prev) = prev_guard {
+        sentry::Hub::run(sentry::Hub::main(), || drop(prev));
     }
 
-    configure_scope(config);
+    sentry::Hub::run(sentry::Hub::main(), || {
+        let guard = sentry::init(options);
+        if let Ok(mut slot) = TELEMETRY_GUARD.lock() {
+            *slot = Some(guard);
+        }
+        configure_scope(config, hw);
+    });
     log::info!("[telemetry] 已初始化 (release={})", config.release);
 }
 
 /// 配置全局 scope：匿名用户、版本 tag、硬件 context。
-fn configure_scope(config: &TelemetryInitConfig) {
-    let hw = collect_hardware();
-
+fn configure_scope(config: &TelemetryInitConfig, hw: &HardwareInfo) {
     sentry::configure_scope(|scope| {
         scope.set_user(Some(sentry::User {
             id: Some(machine_id().to_string()),
@@ -756,9 +985,18 @@ fn hashed_machine_id() -> String {
     out
 }
 
-/// 采集主机硬件摘要（CPU / 内存 / GPU / OS）。
+/// 主机硬件摘要，首次采集后进程内复用。
+fn hardware_info() -> &'static HardwareInfo {
+    HARDWARE_INFO.get_or_init(collect_hardware)
+}
+
+/// 采集主机硬件摘要（仅按需读取 CPU 信息与物理内存总量，避免 `System::new_all()` 扫描全系统进程）。
 fn collect_hardware() -> HardwareInfo {
-    let sys = sysinfo::System::new_all();
+    let sys = sysinfo::System::new_with_specifics(
+        sysinfo::RefreshKind::new()
+            .with_cpu(sysinfo::CpuRefreshKind::new())
+            .with_memory(sysinfo::MemoryRefreshKind::new().with_ram()),
+    );
 
     let cpu = sys
         .cpus()
@@ -2445,4 +2683,159 @@ fn finish_run(instance_id: &str, forced_status: Option<SpanStatus>) {
         },
         || transaction.finish(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    fn sample_config(enabled: bool, route_enabled: bool, dsn: &str) -> TelemetryInitConfig {
+        TelemetryInitConfig {
+            dsn: dsn.to_string(),
+            enabled,
+            route_telemetry_enabled: route_enabled,
+            release: "MXU@2.7.1+MaaPetit@0.2.4".to_string(),
+            environment: "production".to_string(),
+            tracing: true,
+            traces_sample_rate: 1.0,
+            node_trace_sample_rate: 1.0,
+            failure_attachments_sample_rate: 1.0,
+            failure_upload_endpoint: String::new(),
+            app_name: "MaaPetit".to_string(),
+            app_version: "0.2.4".to_string(),
+            mxu_version: "2.7.1".to_string(),
+        }
+    }
+
+    #[test]
+    fn hardware_info_is_cached_and_populates_basic_fields() {
+        let first = hardware_info();
+        let second = hardware_info();
+        assert!(std::ptr::eq(first, second));
+        assert!(first.cpu_cores > 0);
+        assert!(first.memory_total_mb > 0);
+    }
+
+    #[test]
+    fn lifecycle_skips_worker_when_target_matches_current_state() {
+        let coord = LifecycleCoordinator::new();
+        let cfg = sample_config(true, false, "https://public@example.ingest.sentry.io/1");
+        assert!(!coord.submit(true, Some(cfg.clone()), || true));
+        assert!(!coord.submit(false, Some(cfg), || false));
+    }
+
+    #[test]
+    fn lifecycle_coalesces_rapid_toggles_to_latest_desired_state() {
+        let coord = Arc::new(LifecycleCoordinator::new());
+        let active = Arc::new(AtomicBool::new(true));
+        let init_count = Arc::new(AtomicUsize::new(0));
+        let shutdown_count = Arc::new(AtomicUsize::new(0));
+        let cfg = sample_config(false, true, "https://public@example.ingest.sentry.io/1");
+
+        // 首次切为关闭并启动单飞 worker
+        assert!(coord.submit(false, Some(cfg.clone()), || true));
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+        let coord_bg = Arc::clone(&coord);
+        let active_bg = Arc::clone(&active);
+        let init_bg = Arc::clone(&init_count);
+        let shutdown_bg = Arc::clone(&shutdown_count);
+        let handle = std::thread::spawn(move || {
+            coord_bg.reconcile_with(
+                || active_bg.load(Ordering::SeqCst),
+                |c| !c.dsn.is_empty(),
+                |_| {
+                    init_bg.fetch_add(1, Ordering::SeqCst);
+                    active_bg.store(true, Ordering::SeqCst);
+                },
+                || {
+                    shutdown_bg.fetch_add(1, Ordering::SeqCst);
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.recv();
+                    active_bg.store(false, Ordering::SeqCst);
+                },
+            );
+        });
+
+        // 等待后台进入 shutdown 阶段，期间模拟连续快速切换：开 -> 关 -> 开 -> 关 -> 开
+        entered_rx.recv().unwrap();
+        assert!(!coord.submit(true, Some(cfg.clone()), || true));
+        assert!(!coord.submit(false, Some(cfg.clone()), || true));
+        assert!(!coord.submit(true, Some(cfg.clone()), || true));
+        assert!(!coord.submit(false, Some(cfg.clone()), || true));
+        assert!(!coord.submit(true, Some(cfg.clone()), || true));
+
+        release_tx.send(()).unwrap();
+        handle.join().unwrap();
+
+        assert!(active.load(Ordering::SeqCst));
+        assert_eq!(shutdown_count.load(Ordering::SeqCst), 1);
+        assert_eq!(init_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn lifecycle_terminates_cleanly_when_init_fails() {
+        let coord = LifecycleCoordinator::new();
+        let cfg = sample_config(true, false, "invalid-dsn");
+        let attempts = AtomicUsize::new(0);
+
+        assert!(coord.submit(true, Some(cfg), || false));
+        coord.reconcile_with(
+            || false,
+            |_| true,
+            |_| {
+                attempts.fetch_add(1, Ordering::SeqCst);
+            },
+            || {},
+        );
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        // worker 正常退出后允许下一次请求再次启动
+        let cfg2 = sample_config(true, false, "https://public@example.ingest.sentry.io/1");
+        assert!(coord.submit(true, Some(cfg2), || false));
+    }
+
+    #[test]
+    fn lifecycle_stops_reinit_once_app_exiting() {
+        let coord = LifecycleCoordinator::new();
+        let cfg = sample_config(true, false, "https://public@example.ingest.sentry.io/1");
+        let init_count = AtomicUsize::new(0);
+
+        assert!(coord.submit(true, Some(cfg.clone()), || false));
+        coord.mark_exiting();
+        coord.reconcile_with(
+            || false,
+            |_| true,
+            |_| {
+                init_count.fetch_add(1, Ordering::SeqCst);
+            },
+            || {},
+        );
+
+        assert_eq!(init_count.load(Ordering::SeqCst), 0);
+        assert!(!coord.submit(true, Some(cfg), || false));
+    }
+
+    #[test]
+    fn lifecycle_recovers_worker_flag_after_panic() {
+        let coord = LifecycleCoordinator::new();
+        let cfg = sample_config(true, false, "https://public@example.ingest.sentry.io/1");
+        assert!(coord.submit(true, Some(cfg.clone()), || false));
+
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            coord.reconcile_with(
+                || false,
+                |_| true,
+                |_| panic!("simulated init panic"),
+                || {},
+            );
+        }));
+        assert!(panicked.is_err());
+
+        // 即使 worker 异常 unwind，worker_running 也必须复位，允许后续切换恢复
+        assert!(coord.submit(true, Some(cfg), || false));
+    }
 }

@@ -181,33 +181,110 @@ export interface TelemetryInitConfig {
   mxuVersion: string;
 }
 
+const TELEMETRY_TOGGLE_DEBOUNCE_MS = 180;
+
+interface PendingTelemetryToggle {
+  enabled: boolean;
+  routeTelemetryEnabled?: boolean;
+}
+
+let initChain: Promise<void> = Promise.resolve();
+let toggleTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingToggle: PendingTelemetryToggle | null = null;
+let pendingWaiters: Array<() => void> = [];
+let activeDrainPromise: Promise<void> | null = null;
+
+function resolveWaiters(waiters: Array<() => void>): void {
+  for (const resolve of waiters) {
+    resolve();
+  }
+}
+
+function drainPendingTelemetryToggle(): Promise<void> {
+  if (activeDrainPromise) return activeDrainPromise;
+  const run = (async () => {
+    try {
+      await initChain;
+      while (pendingToggle && !toggleTimer) {
+        const next = pendingToggle;
+        const waiters = pendingWaiters;
+        pendingToggle = null;
+        pendingWaiters = [];
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('telemetry_set_enabled', {
+            enabled: next.enabled,
+            routeTelemetryEnabled: next.routeTelemetryEnabled,
+          });
+        } catch (err) {
+          log.warn('telemetry_set_enabled 调用失败:', err);
+        } finally {
+          resolveWaiters(waiters);
+        }
+      }
+    } finally {
+      activeDrainPromise = null;
+      if (pendingToggle && !toggleTimer) {
+        void drainPendingTelemetryToggle();
+      }
+    }
+  })();
+  activeDrainPromise = run;
+  return run;
+}
+
+/**
+ * 立即派发防抖窗口内尚未发送的遥测开关变更（用于窗口关闭前保底同步）。
+ */
+export async function flushPendingTelemetryToggle(): Promise<void> {
+  if (toggleTimer) {
+    clearTimeout(toggleTimer);
+    toggleTimer = null;
+  }
+  while (activeDrainPromise || (pendingToggle && !toggleTimer)) {
+    await drainPendingTelemetryToggle();
+  }
+}
+
 /**
  * 初始化遥测（在前端拿到 interface + config 后调用一次）。
  * 仅在 Tauri 环境执行；失败仅记录警告，不影响主流程。
  */
 export async function initTelemetry(config: TelemetryInitConfig): Promise<void> {
   if (!isTauri()) return;
-  try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('telemetry_init', { config });
-  } catch (err) {
-    log.warn('telemetry_init 调用失败:', err);
-  }
+  const run = (async () => {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('telemetry_init', { config });
+    } catch (err) {
+      log.warn('telemetry_init 调用失败:', err);
+    }
+  })();
+  initChain = initChain.then(
+    () => run,
+    () => run,
+  );
+  await run;
 }
 
 /**
  * 运行时切换遥测开关（用户在设置里打开 / 关闭时调用）。
- * 关闭时后端会停止发送；开启时若尚未初始化则由后端按已缓存配置重新初始化。
+ * 对高频连点做短窗口防抖与单飞最新值合并，避免堆积多次 IPC 触发反复销毁/重建。
  */
-export async function setTelemetryEnabled(
+export function setTelemetryEnabled(
   enabled: boolean,
   routeTelemetryEnabled?: boolean,
 ): Promise<void> {
-  if (!isTauri()) return;
-  try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('telemetry_set_enabled', { enabled, routeTelemetryEnabled });
-  } catch (err) {
-    log.warn('telemetry_set_enabled 调用失败:', err);
-  }
+  if (!isTauri()) return Promise.resolve();
+  pendingToggle = { enabled, routeTelemetryEnabled };
+  return new Promise<void>((resolve) => {
+    pendingWaiters.push(resolve);
+    if (toggleTimer) {
+      clearTimeout(toggleTimer);
+    }
+    toggleTimer = setTimeout(() => {
+      toggleTimer = null;
+      void drainPendingTelemetryToggle();
+    }, TELEMETRY_TOGGLE_DEBOUNCE_MS);
+  });
 }

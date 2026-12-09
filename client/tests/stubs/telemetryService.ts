@@ -4,3 +4,5 @@ export function isTelemetryBlockedByBuild(_pi?: unknown): boolean {
 }
 
 export async function setTelemetryEnabled(_enabled: boolean, _route?: boolean): Promise<void> {}
+
+export async function flushPendingTelemetryToggle(): Promise<void> {}
