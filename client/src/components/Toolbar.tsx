@@ -76,7 +76,6 @@ import {
   type AutoConnectPhase,
 } from '@/services/taskStartService';
 import { reserveDailyWindow } from '@/services/explorationService';
-import { wardrobeBusy } from '@/services/wardrobeService';
 import { fishingBusy } from '@/services/fishingService';
 import { isTaskSelectedForRun, filterTasksForRun } from '@/utils/taskRunFilter';
 import { isTaskAvailable } from '@/utils/developerTasks';
@@ -402,7 +401,6 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
         return 'failed';
       };
 
-      if (wardrobeBusy()) return failStart(t('taskRuntime.wardrobeBusy'));
       if (fishingBusy()) return failStart(t('taskRuntime.fishingBusy'));
 
       // UID is confirmed inside the game task before consulting period state.
@@ -568,7 +566,6 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
 
       let releaseExploration: (() => void) | undefined;
       try {
-        if (wardrobeBusy()) throw new Error(t('taskRuntime.wardrobeBusy'));
         if (fishingBusy()) throw new Error(t('taskRuntime.fishingBusy'));
         releaseExploration = await reserveDailyWindow();
         let needsReconnect = false;

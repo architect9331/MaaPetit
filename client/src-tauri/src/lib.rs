@@ -13,24 +13,6 @@ use tauri::Manager;
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 use ws_broadcast::WsBroadcast;
 
-fn restrict_login_handler<F>(
-    handler: F,
-) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
-where
-    F: Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static,
-{
-    move |invoke| {
-        // Remote login content has access to one purpose-specific command.
-        if invoke.message.webview_ref().label() == "pearpal-login"
-            && invoke.message.command() != "pearpal_complete_login"
-        {
-            invoke.resolver.reject("登录窗口仅可提交美鸭梨登录信息。");
-            return true;
-        }
-        handler(invoke)
-    }
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 日志目录：exe 目录/debug/logs（与前端日志同目录）
@@ -135,7 +117,6 @@ pub fn run() {
                 .map_err(std::io::Error::other)?,
             );
             app.manage(aggregator.clone());
-            commands::resonance::start(app.handle());
 
             // 启动 HTTP Web 服务器（后台 tokio 任务，不阻塞 Tauri 启动）
             {
@@ -264,32 +245,18 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(restrict_login_handler(tauri::generate_handler![
+        .invoke_handler(tauri::generate_handler![
             commands::aggregator::aggregator_fetch,
             commands::aggregator::aggregator_mutate,
             commands::aggregator::aggregator_get_icon,
             commands::aggregator::aggregator_cache_status,
             commands::aggregator::aggregator_clear_cache,
-            commands::pearpal::pearpal_status,
-            commands::pearpal::pearpal_open_login,
-            commands::pearpal::pearpal_complete_login,
-            commands::pearpal::pearpal_logout,
-            commands::resonance::resonance_status,
-            commands::resonance::resonance_set_enabled,
-            commands::resonance::resonance_sync,
-            commands::resonance::resonance_history,
-            commands::resonance::resonance_export,
             commands::account_state::get_account_state,
             commands::fishing_stats::get_fishing_stats,
             commands::fishing_stats::clear_fishing_stats,
             commands::user_routes::list_routes,
             commands::user_routes::save_user_route,
             commands::user_routes::delete_user_route,
-            commands::wardrobe_scoring::get_wardrobe_scoring,
-            commands::wardrobe_scoring::save_wardrobe_scoring,
-            commands::wardrobe_scoring::save_material_plan,
-            commands::wardrobe_scoring::list_game_photos,
-            commands::wardrobe_scoring::read_game_photo_base64,
             // Maa 核心命令
             commands::maa_core::maa_init,
             commands::maa_core::maa_set_resource_dir,
@@ -409,7 +376,7 @@ pub fn run() {
             // 匿名遥测命令
             commands::telemetry::telemetry_init,
             commands::telemetry::telemetry_set_enabled,
-        ]))
+        ])
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;

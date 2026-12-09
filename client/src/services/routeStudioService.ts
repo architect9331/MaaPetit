@@ -15,7 +15,6 @@ import { maaService } from './maaService';
 import { dailyWindowReserved, reserveDailyWindow } from './explorationService';
 import { fishingBusy } from './fishingService';
 import { stopInstanceTasks } from './taskStopService';
-import { wardrobeBusy } from './wardrobeService';
 import type { Recording, RouteDocument } from './routeDocument';
 
 const INSTANCE_ID = 'maapetit-route';
@@ -89,7 +88,7 @@ async function run(status: Status, label: string, entry: string, params: Record<
     if (!isTauri()) throw new Error(`请在桌面客户端${label}。`);
     const state = useAppStore.getState();
     const busy = `请等待当前任务结束后再${label}。`;
-    if (wardrobeBusy() || fishingBusy() || dailyWindowReserved() || state.instances.some((instance) => instance.isRunning)) throw new Error(busy);
+    if (fishingBusy() || dailyWindowReserved() || state.instances.some((instance) => instance.isRunning)) throw new Error(busy);
     const pi = state.projectInterface;
     const controller = pi?.controller.find((item) => item.type === 'Win32');
     const resource = pi?.resource[0];

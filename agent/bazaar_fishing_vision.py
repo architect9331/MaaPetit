@@ -439,35 +439,19 @@ def detect_bazaar_canal_fish(
     bridge = segment_bazaar_bridge(bgr) if bridge_mask is None else bridge_mask
 
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    hh = hsv[:, :, 0].astype(np.float32)
-    ss = hsv[:, :, 1].astype(np.float32)
-    vv = hsv[:, :, 2].astype(np.float32)
-    b = bgr[:, :, 0].astype(np.float32)
-    g = bgr[:, :, 1].astype(np.float32)
-    r = bgr[:, :, 2].astype(np.float32)
+    h_u8 = hsv[:, :, 0]
+    v_u8 = hsv[:, :, 2]
 
     # Uncontaminated canal-floor water baseline (excludes bright cobalt vertical walls H>=104, V>=162).
     floor_water = (
         (water > 0)
-        & (vv >= 105.0)
-        & (vv <= 165.0)
-        & (hh >= 97.5)
-        & (hh <= 104.0)
+        & (v_u8 >= 105)
+        & (v_u8 <= 165)
+        & (h_u8 >= 98)
+        & (h_u8 <= 104)
     )
     if int(np.count_nonzero(floor_water)) < 2000:
         return []
-    water_h_med = float(np.median(hh[floor_water]))
-    water_v_med = float(np.median(vv[floor_water]))
-
-    w_f = floor_water.astype(np.float32)
-    den = cv2.GaussianBlur(w_f, (0, 0), sigmaX=28.0, sigmaY=28.0)
-    bg_v = np.where(
-        den > 0.05,
-        cv2.GaussianBlur(vv * w_f, (0, 0), sigmaX=28.0, sigmaY=28.0) / np.maximum(den, 1e-4),
-        water_v_med,
-    )
-    v_drop = bg_v - vv
-    h_teal = water_h_med - hh
 
     hud = build_bazaar_hud_mask(h, w)
     dist_water_edge = cv2.distanceTransform(water, cv2.DIST_L2, 5)
@@ -540,6 +524,26 @@ def detect_bazaar_canal_fish(
                 )
                 for d in ai_hits
             ]
+
+    hh = h_u8.astype(np.float32)
+    ss = hsv[:, :, 1].astype(np.float32)
+    vv = v_u8.astype(np.float32)
+    b = bgr[:, :, 0].astype(np.float32)
+    g = bgr[:, :, 1].astype(np.float32)
+    r = bgr[:, :, 2].astype(np.float32)
+
+    water_h_med = float(np.median(hh[floor_water]))
+    water_v_med = float(np.median(vv[floor_water]))
+
+    w_f = floor_water.astype(np.float32)
+    den = cv2.GaussianBlur(w_f, (0, 0), sigmaX=28.0, sigmaY=28.0)
+    bg_v = np.where(
+        den > 0.05,
+        cv2.GaussianBlur(vv * w_f, (0, 0), sigmaX=28.0, sigmaY=28.0) / np.maximum(den, 1e-4),
+        water_v_med,
+    )
+    v_drop = bg_v - vv
+    h_teal = water_h_med - hh
 
     search = search_u8 > 0
 

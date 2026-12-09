@@ -13,6 +13,7 @@ import {
   GripHorizontal,
 } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
+import { useShallow } from 'zustand/react/shallow';
 import { maaService } from '@/services/maaService';
 import { isDeveloperTask, isTaskAvailable } from '@/utils/developerTasks';
 import { useResolvedContent } from '@/services/contentResolver';
@@ -73,7 +74,12 @@ function TaskButton({
   onClick: () => void;
 }) {
   const { t } = useTranslation();
-  const { resolveI18nText, interfaceTranslations } = useAppStore();
+  const { resolveI18nText, interfaceTranslations } = useAppStore(
+    useShallow((state) => ({
+      resolveI18nText: state.resolveI18nText,
+      interfaceTranslations: state.interfaceTranslations,
+    })),
+  );
 
   // 获取翻译表
   const translations = interfaceTranslations[langKey];
@@ -178,7 +184,7 @@ export function AddTaskPanel() {
   const {
     projectInterface,
     devMode,
-    getActiveInstance,
+    activeInstance,
     addTaskToInstance,
     addMxuSpecialTask,
     resolveI18nText,
@@ -194,7 +200,27 @@ export function AddTaskPanel() {
     addTaskPanelHeight,
     setAddTaskPanelHeight,
     globalOptionValues,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((state) => ({
+      projectInterface: state.projectInterface,
+      devMode: state.devMode,
+      activeInstance: state.instances.find((i) => i.id === state.activeInstanceId) || null,
+      addTaskToInstance: state.addTaskToInstance,
+      addMxuSpecialTask: state.addMxuSpecialTask,
+      resolveI18nText: state.resolveI18nText,
+      interfaceTranslations: state.interfaceTranslations,
+      language: state.language,
+      basePath: state.basePath,
+      registerTaskIdName: state.registerTaskIdName,
+      newTaskNames: state.newTaskNames,
+      removeNewTaskName: state.removeNewTaskName,
+      addPreAction: state.addPreAction,
+      setShowAddTaskPanel: state.setShowAddTaskPanel,
+      addTaskPanelHeight: state.addTaskPanelHeight,
+      setAddTaskPanelHeight: state.setAddTaskPanelHeight,
+      globalOptionValues: state.globalOptionValues,
+    })),
+  );
 
   // Webhook 保留在注册表中以兼容已有任务，但不再提供新增入口。
   const specialTasks = useMemo(
@@ -204,7 +230,7 @@ export function AddTaskPanel() {
 
   const pretasks = useMemo(() => getPretaskItems(projectInterface), [projectInterface]);
 
-  const instance = getActiveInstance();
+  const instance = activeInstance;
   const langKey = getInterfaceLangKey(language);
 
   // 统计每个任务被添加的次数

@@ -19,6 +19,7 @@ import {
 import clsx from 'clsx';
 
 import { useAppStore } from '@/stores/appStore';
+import { useShallow } from 'zustand/react/shallow';
 import {
   checkAndPrepareDownload,
   openMirrorChyanWebsite,
@@ -66,7 +67,38 @@ export function UpdateSection() {
     installStatus,
     installError,
     installFallbackDir,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((state) => ({
+      projectInterface: state.projectInterface,
+      interfaceTranslations: state.interfaceTranslations,
+      language: state.language,
+      mirrorChyanSettings: state.mirrorChyanSettings,
+      credentialStatus: state.credentialStatus,
+      refreshCredentialStatus: state.refreshCredentialStatus,
+      saveMirrorChyanCdk: state.saveMirrorChyanCdk,
+      clearMirrorChyanCdk: state.clearMirrorChyanCdk,
+      saveMirrorChyanGithubPat: state.saveMirrorChyanGithubPat,
+      clearMirrorChyanGithubPat: state.clearMirrorChyanGithubPat,
+      setMirrorChyanChannel: state.setMirrorChyanChannel,
+      setMirrorChyanAutoUpdate: state.setMirrorChyanAutoUpdate,
+      setMirrorChyanAutoCheckInterval: state.setMirrorChyanAutoCheckInterval,
+      setMirrorChyanCustomMirrors: state.setMirrorChyanCustomMirrors,
+      setMirrorChyanCustomMirrorsOnly: state.setMirrorChyanCustomMirrorsOnly,
+      proxySettings: state.proxySettings,
+      setProxySettings: state.setProxySettings,
+      updateInfo: state.updateInfo,
+      updateCheckLoading: state.updateCheckLoading,
+      setUpdateInfo: state.setUpdateInfo,
+      setUpdateCheckLoading: state.setUpdateCheckLoading,
+      downloadStatus: state.downloadStatus,
+      downloadProgress: state.downloadProgress,
+      downloadError: state.downloadError,
+      resetDownloadState: state.resetDownloadState,
+      installStatus: state.installStatus,
+      installError: state.installError,
+      installFallbackDir: state.installFallbackDir,
+    })),
+  );
 
   const [showCdk, setShowCdk] = useState(false);
   const [showGithubPat, setShowGithubPat] = useState(false);

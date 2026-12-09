@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 
 import { useAppStore } from '@/stores/appStore';
+import { useShallow } from 'zustand/react/shallow';
 import { generateId } from '@/stores/helpers';
 import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
 import { isTauri } from '@/utils/paths';
@@ -38,7 +39,16 @@ export function NotificationSection() {
     updateExternalNotificationConfig,
     removeExternalNotificationConfig,
     lastNotificationDispatch,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((state) => ({
+      externalNotification: state.externalNotification,
+      setExternalNotificationDelivery: state.setExternalNotificationDelivery,
+      addExternalNotificationConfig: state.addExternalNotificationConfig,
+      updateExternalNotificationConfig: state.updateExternalNotificationConfig,
+      removeExternalNotificationConfig: state.removeExternalNotificationConfig,
+      lastNotificationDispatch: state.lastNotificationDispatch,
+    })),
+  );
   const { delivery, configs } = externalNotification;
   const [testStates, setTestStates] = useState<Record<string, TestState>>({});
   const [bindStates, setBindStates] = useState<Record<string, BindState>>({});

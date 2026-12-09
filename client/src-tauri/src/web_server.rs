@@ -704,10 +704,6 @@ pub async fn start_web_server(
         .route("/fishing-stats", get(handle_get_fishing_stats))
         .route("/fishing-stats/clear", post(handle_clear_fishing_stats))
         .route(
-            "/wardrobe-scoring",
-            get(handle_get_wardrobe_scoring).put(handle_save_wardrobe_scoring),
-        )
-        .route(
             "/config",
             get(handle_get_config)
                 .put(handle_put_config)
@@ -1800,23 +1796,6 @@ async fn handle_clear_fishing_stats(
         .await
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-async fn handle_get_wardrobe_scoring() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::wardrobe_scoring::get_wardrobe_scoring()
-        .await
-        .map(Json)
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))
-}
-
-async fn handle_save_wardrobe_scoring(
-    Json(body): Json<serde_json::Value>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let key = body["account_key"].as_str().unwrap_or("").to_owned();
-    crate::commands::wardrobe_scoring::save_wardrobe_scoring(key, body["settings"].clone())
-        .await
-        .map(|()| Json(serde_json::json!({"ok": true})))
-        .map_err(|error| (StatusCode::BAD_REQUEST, error))
 }
 
 fn aggregator_http_error(error: AggregatorError) -> axum::response::Response {

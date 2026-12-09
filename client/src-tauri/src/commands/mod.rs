@@ -33,9 +33,7 @@ pub mod maa_core;
 pub mod maa_library;
 pub mod mirrorchyan;
 pub mod notification;
-pub mod pearpal;
 pub mod project_patch;
-pub mod resonance;
 pub mod state;
 pub mod storage_cleanup;
 pub mod system;
@@ -45,7 +43,6 @@ pub mod tray;
 pub mod update;
 mod update_mirrors;
 pub mod user_routes;
-pub mod wardrobe_scoring;
 mod window_diagnostics;
 
 // 重新导出类型（供 lib.rs 使用）
