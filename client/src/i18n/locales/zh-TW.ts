@@ -180,7 +180,8 @@ export default {
       gameEnv: '遊戲環境',
       behavior: '任務行為',
       advanced: '進階',
-      about: '更新與關於',
+      update: '更新',
+      about: '關於',
     },
     resetAllHotkeys: '全部重設',
     resetPageDefault: '恢復本頁預設',
@@ -1399,6 +1400,10 @@ export default {
     hdrForceDesc: '已強制開啟 HDR 亮度補償，若畫面過亮可在「設定 › 遊戲環境」調整',
     hdrOffDesc: '目前未啟用 HDR 亮度補償；若系統開啟了 HDR，可在「設定 › 遊戲環境」調整',
     connectLater: '稍後連接',
+    stepSelectPresets: '選擇初始實例',
+    selectPresetsTitle: '選擇要建立的初始實例',
+    selectPresetsPrompt: '勾選想使用的預設方案，每個勾選項會建立一個獨立實例；之後可隨時在側欄「+」增刪或新建空白實例。',
+    selectPresetsBlankHint: '未勾選任何預設，完成後將為你建立 1 個空白實例。',
   },
 
   // 啟動前環境檢查

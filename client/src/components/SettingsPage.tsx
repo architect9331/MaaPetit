@@ -51,6 +51,7 @@ type SettingsGroupId =
   | 'hotkeys'
   | 'appearance'
   | 'advanced'
+  | 'update'
   | 'about';
 
 interface RenderSettingsSection extends InterfaceSettingSection {
@@ -88,8 +89,9 @@ function mapLegacyTargetSection(target: string): SettingsGroupId {
     case 'webserver':
     case 'debug':
       return 'advanced';
-    case 'about':
     case 'update':
+      return 'update';
+    case 'about':
       return 'about';
     default:
       return 'general';
@@ -304,11 +306,13 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     [settingsSections],
   );
 
-  // 7-group Artideck settings navigation (05a–05g)
+  const hasUpdateSource = Boolean(projectInterface?.mirrorchyan_rid || projectInterface?.github);
+
+  // Settings navigation groups (update & about separated)
   const navItems = useMemo<
     Array<{ id: SettingsGroupId; label: string; keywords: string; dot?: boolean }>
   >(() => {
-    return [
+    const items: Array<{ id: SettingsGroupId; label: string; keywords: string; dot?: boolean }> = [
       {
         id: 'game-env',
         label: t('settings.groups.gameEnv', '游戏环境'),
@@ -339,14 +343,22 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         label: t('settings.groups.advanced', '高级'),
         keywords: '高级 ai mcp web 控制台 端口 局域网 调试 日志 缓存 清理 存储 webview2 debug storage',
       },
-      {
-        id: 'about',
-        label: t('settings.groups.about', '更新与关于'),
-        keywords: '更新 cdk mirror github token 代理 镜像 关于 版本 协议 许可证 群 update about proxy',
-        dot: Boolean(updateInfo?.hasUpdate),
-      },
     ];
-  }, [t, updateInfo?.hasUpdate]);
+    if (hasUpdateSource) {
+      items.push({
+        id: 'update',
+        label: t('settings.groups.update', '更新'),
+        keywords: '更新 cdk mirror github token 代理 镜像 频道 版本 update proxy mirror',
+        dot: Boolean(updateInfo?.hasUpdate),
+      });
+    }
+    items.push({
+      id: 'about',
+      label: t('settings.groups.about', '关于'),
+      keywords: '关于 版本 协议 许可证 群 开源 欢迎 about version license',
+    });
+    return items;
+  }, [hasUpdateSource, t, updateInfo?.hasUpdate]);
 
   const [activeSection, setActiveSection] = useState<SettingsGroupId>('game-env');
   const [searchQuery, setSearchQuery] = useState('');
@@ -367,8 +379,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   }, [isMobile]);
 
   const scrollToSection = useCallback((sectionId: string) => {
-    const targetId = sectionId === 'about' ? 'section-about-group' : `section-${sectionId}`;
-    const element = document.getElementById(targetId) ?? document.getElementById(`section-${sectionId}`);
+    const element = document.getElementById(`section-${sectionId}`);
     if (element && scrollContainerRef.current) {
       const container = scrollContainerRef.current;
       const elementTop = element.offsetTop - container.offsetTop;
@@ -383,19 +394,20 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   useEffect(() => {
     if (!settingsTargetSection) return;
     const rawTarget = settingsTargetSection;
-    const mapped = mapLegacyTargetSection(rawTarget);
+    let mapped = mapLegacyTargetSection(rawTarget);
+    if (mapped === 'update' && !hasUpdateSource) mapped = 'about';
     setSearchQuery('');
     setActiveSection(mapped);
     const raf = requestAnimationFrame(() => {
       if (isMobile) {
-        scrollToSection(rawTarget === 'update' ? 'update' : mapped);
+        scrollToSection(mapped);
       } else if (scrollContainerRef.current) {
         scrollContainerRef.current.scrollTop = 0;
       }
       setSettingsTargetSection(null);
     });
     return () => cancelAnimationFrame(raf);
-  }, [settingsTargetSection, setSettingsTargetSection, scrollToSection, isMobile]);
+  }, [settingsTargetSection, setSettingsTargetSection, scrollToSection, isMobile, hasUpdateSource]);
 
   useEffect(() => {
     if (!isMobile) return;
@@ -406,10 +418,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       const sections = navItems
         .map((item) => ({
           id: item.id,
-          element:
-            document.getElementById(
-              item.id === 'about' ? 'section-about-group' : `section-${item.id}`,
-            ) ?? document.getElementById(`section-${item.id}`),
+          element: document.getElementById(`section-${item.id}`),
         }))
         .filter((s) => s.element);
 
@@ -638,7 +647,6 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     }
   };
 
-  const hasUpdateSource = Boolean(projectInterface?.mirrorchyan_rid || projectInterface?.github);
   const isUpdateBusy = updateCheckLoading || downloadStatus === 'downloading';
 
   return (
@@ -679,7 +687,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
               <button type="button" onClick={handleResetActivePage} className="mp-btn mp-btn-sm">
                 {t('settings.resetAllHotkeys', '全部重置')}
               </button>
-            ) : !searchQuery.trim() && activeSection === 'about' && hasUpdateSource ? (
+            ) : !searchQuery.trim() && activeSection === 'update' && hasUpdateSource ? (
               <button
                 type="button"
                 disabled={isUpdateBusy}
@@ -697,7 +705,10 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
                       : t('mirrorChyan.checkUpdate')}
                 </span>
               </button>
-            ) : !searchQuery.trim() && activeSection !== 'appearance' && activeSection !== 'about' ? (
+            ) : !searchQuery.trim() &&
+              activeSection !== 'appearance' &&
+              activeSection !== 'update' &&
+              activeSection !== 'about' ? (
               <button type="button" onClick={handleResetActivePage} className="mp-btn mp-btn-sm">
                 {activeSection === 'general'
                   ? t('settings.resetGeneralToggles', '恢复开关默认')
@@ -1121,13 +1132,13 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
               </section>
             )}
 
-            {/* 05g: 更新与关于 (merged UpdateSection + AboutSection) */}
-            {showGroup('about') && (
-              <div id="section-about-group" className="space-y-7 scroll-mt-4">
-                <UpdateSection checkTrigger={updateCheckTrigger} />
-                <AboutSection />
-              </div>
+            {/* 更新 */}
+            {hasUpdateSource && showGroup('update') && (
+              <UpdateSection checkTrigger={updateCheckTrigger} />
             )}
+
+            {/* 关于 */}
+            {showGroup('about') && <AboutSection />}
           </div>
         </div>
       </div>

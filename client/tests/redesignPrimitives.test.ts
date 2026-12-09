@@ -216,6 +216,7 @@ describe('five-locale redesign namespace completeness', () => {
       ['settings', 'groups', 'gameEnv'],
       ['settings', 'groups', 'behavior'],
       ['settings', 'groups', 'advanced'],
+      ['settings', 'groups', 'update'],
       ['settings', 'groups', 'about'],
       ['settings', 'resetAllHotkeys'],
       ['settings', 'resetPageDefault'],
@@ -243,6 +244,10 @@ describe('five-locale redesign namespace completeness', () => {
       ['firstRun', 'connectTitle'],
       ['firstRun', 'hdrAutoDesc'],
       ['firstRun', 'hdrOffDesc'],
+      ['firstRun', 'stepSelectPresets'],
+      ['firstRun', 'selectPresetsTitle'],
+      ['firstRun', 'selectPresetsPrompt'],
+      ['firstRun', 'selectPresetsBlankHint'],
       ['extraSettings', 'proxyAndMirrorsTitle'],
     ] as const;
 

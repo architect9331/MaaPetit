@@ -180,7 +180,8 @@ export default {
       gameEnv: '게임 환경',
       behavior: '작업 동작',
       advanced: '고급',
-      about: '업데이트 및 정보',
+      update: '업데이트',
+      about: '정보',
     },
     resetAllHotkeys: '모두 초기화',
     resetPageDefault: '이 페이지 기본값 복원',
@@ -1424,6 +1425,10 @@ export default {
     hdrForceDesc: 'HDR 밝기 보정이 강제 적용 중입니다. 너무 밝으면 「설정 › 게임 환경」에서 조정하세요.',
     hdrOffDesc: 'HDR 밝기 보정이 꺼져 있습니다. 시스템 HDR 사용 시 「설정 › 게임 환경」에서 켜세요.',
     connectLater: '나중에 연결',
+    stepSelectPresets: '초기 인스턴스 선택',
+    selectPresetsTitle: '생성할 초기 인스턴스 선택',
+    selectPresetsPrompt: '원하는 프리셋을 선택하면 각 항목이 독립 인스턴스로 생성됩니다. 이후 사이드바 "+"에서 언제든 추가하거나 빈 인스턴스를 만들 수 있습니다.',
+    selectPresetsBlankHint: '선택한 프리셋이 없으므로 완료 시 빈 인스턴스 1개가 생성됩니다.',
   },
 
   // 실행 전 환경 검사

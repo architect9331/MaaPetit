@@ -180,7 +180,8 @@ export default {
       gameEnv: 'Game Environment',
       behavior: 'Task Behavior',
       advanced: 'Advanced',
-      about: 'Updates & About',
+      update: 'Updates',
+      about: 'About',
     },
     resetAllHotkeys: 'Reset All',
     resetPageDefault: 'Reset Page Defaults',
@@ -1453,6 +1454,10 @@ export default {
     hdrForceDesc: 'Forced HDR brightness compensation is active; adjust under Settings > Game Environment if overly bright.',
     hdrOffDesc: 'HDR brightness compensation is off; enable under Settings > Game Environment if system HDR is active.',
     connectLater: 'Connect Later',
+    stepSelectPresets: 'Select Starter Instances',
+    selectPresetsTitle: 'Choose Starter Instances to Create',
+    selectPresetsPrompt: 'Check the preset workflows you want to start with—each creates its own instance. You can add presets or blank instances anytime from "+".',
+    selectPresetsBlankHint: 'No presets selected—1 blank instance will be created instead.',
   },
 
   // Preflight Check Dialog

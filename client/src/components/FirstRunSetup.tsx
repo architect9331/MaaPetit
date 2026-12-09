@@ -14,8 +14,8 @@ import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
 import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
-import { ItemIcon } from '@/components/ui/ItemIcon';
 import { GAME_ICONS } from '@/assets/gameIcons';
+import { getInterfaceLangKey } from '@/i18n';
 import { maaService } from '@/services/maaService';
 import { buildDesktopWindowControllerConfig } from '@/utils/controller';
 import {
@@ -24,75 +24,68 @@ import {
   waitForCtrlResult,
 } from './connection';
 import type { Win32Window } from '@/types/maa';
+import type { PresetItem } from '@/types/interface';
 
 /** Raise this and the copy in App.tsx when the notice changes materially. */
 const SETUP_VERSION = 1;
 const REPO_URL = 'https://github.com/architect9331/MaaPetit';
 const EMPTY_WINDOWS: Win32Window[] = [];
+const EMPTY_PRESETS: PresetItem[] = [];
 
-const TASK_GROUPS = [
-  {
-    id: 'daily',
-    titleKey: 'firstRun.groupDailyTitle',
-    detailKey: 'firstRun.groupDailyDetail',
-    tasks: ['daily_routine', 'claim_mail', 'claim_events', 'claim_footprints', 'claim_encyclopedia'],
-    primaryTask: 'daily_routine',
-    bundledIcon: GAME_ICONS.gift,
-    iconName: null as string | null,
-    recommended: true,
-  },
-  {
-    id: 'market',
-    titleKey: 'firstRun.groupMarketTitle',
-    detailKey: 'firstRun.groupMarketDetail',
-    tasks: ['crop_market_check'],
-    primaryTask: 'crop_market_check',
-    bundledIcon: GAME_ICONS.wheat,
-    iconName: '番茄' as string | null,
-    recommended: false,
-  },
-  {
-    id: 'fishing',
-    titleKey: 'firstRun.groupFishingTitle',
-    detailKey: 'firstRun.groupFishingDetail',
-    tasks: ['fishing_spot'],
-    primaryTask: 'fishing_spot',
-    bundledIcon: GAME_ICONS.fish,
-    iconName: null as string | null,
-    recommended: false,
-  },
-  {
-    id: 'cooking',
-    titleKey: 'firstRun.groupCookingTitle',
-    detailKey: 'firstRun.groupCookingDetail',
-    tasks: ['auto_cook'],
-    primaryTask: 'auto_cook',
-    bundledIcon: GAME_ICONS.dish,
-    iconName: null as string | null,
-    recommended: false,
-  },
-] as const;
+type WizardStep = 'notice' | 'presets' | 'connect';
+
+function resolvePresetBundledIcon(preset: PresetItem): string {
+  const name = preset.name.toLowerCase();
+  const icon = preset.icon?.toLowerCase();
+  if (name.includes('daily') || icon === 'gift') return GAME_ICONS.gift;
+  if (name.includes('bazaar') || name.includes('bridge')) return GAME_ICONS.starsea;
+  if (name.includes('fish') || icon === 'fish' || icon === 'compass') return GAME_ICONS.fish;
+  if (name.includes('cook')) return GAME_ICONS.dish;
+  if (name.includes('crop') || name.includes('market')) return GAME_ICONS.wheat;
+  if (name.includes('flower')) return GAME_ICONS.flower;
+  return GAME_ICONS.plan;
+}
+
+function isRecommendedPreset(preset: PresetItem, index: number): boolean {
+  return preset.name === 'DailyClaims' || index === 0;
+}
+
+export function buildInitialPresetSelection(presets: readonly PresetItem[]): Record<string, boolean> {
+  const selection: Record<string, boolean> = {};
+  const recommendedName = presets.find((p) => p.name === 'DailyClaims')?.name ?? presets[0]?.name;
+  for (const preset of presets) {
+    selection[preset.name] = preset.name === recommendedName;
+  }
+  return selection;
+}
 
 export function FirstRunSetup() {
   const { t } = useTranslation();
   const newUser = useAppStore((state) => !state.onboardingCompleted);
   const setSetupVersion = useAppStore((state) => state.setSetupVersion);
   const projectInterface = useAppStore((state) => state.projectInterface);
+  const language = useAppStore((state) => state.language);
+  const resolveI18nText = useAppStore((state) => state.resolveI18nText);
   const cachedWin32Windows = useAppStore((state) => state.cachedWin32Windows) ?? EMPTY_WINDOWS;
   const setCachedWin32Windows = useAppStore((state) => state.setCachedWin32Windows);
   const hdrCaptureMode = useAppStore((state) => state.hdrCaptureMode);
   const hdrBrightness = useAppStore((state) => state.hdrBrightness);
 
+  const presets = useMemo(() => projectInterface?.preset ?? EMPTY_PRESETS, [projectInterface]);
+  const langKey = getInterfaceLangKey(language);
+
+  const steps: WizardStep[] = useMemo(() => {
+    if (!newUser) return ['notice'];
+    return presets.length > 0 ? ['notice', 'presets', 'connect'] : ['notice', 'connect'];
+  }, [newUser, presets.length]);
+
   const panelRef = useRef<HTMLDivElement>(null);
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState<WizardStep>('notice');
   const [accepted, setAccepted] = useState(false);
-  const [groups, setGroups] = useState<Record<string, boolean>>({
-    daily: true,
-    market: true,
-    fishing: false,
-    cooking: false,
-  });
-  const [skipTaskSelection, setSkipTaskSelection] = useState(false);
+  const [selectedPresets, setSelectedPresets] = useState<Record<string, boolean>>(() =>
+    buildInitialPresetSelection(presets),
+  );
+  const [skipPresetSelection, setSkipPresetSelection] = useState(false);
   const [detectedWindows, setDetectedWindows] = useState<Win32Window[]>(() => cachedWin32Windows);
   const [selectedHandle, setSelectedHandle] = useState<number | null>(
     () => cachedWin32Windows[0]?.handle ?? null,
@@ -102,7 +95,20 @@ export function FirstRunSetup() {
   const [connectError, setConnectError] = useState<string | null>(null);
   const [logoError, setLogoError] = useState(false);
 
+  // Track instances created by this wizard so failed connect retries + step-2 changes reconcile cleanly
+  const wizardCreatedIdsRef = useRef<string[]>([]);
+  const appliedSelectionSigRef = useRef<string | null>(null);
+
   useModalFocusTrap({ containerRef: panelRef, onEscape: () => {} });
+
+  // Sync selection map if presets load after mount
+  useEffect(() => {
+    if (presets.length === 0) return;
+    setSelectedPresets((prev) => {
+      if (Object.keys(prev).length > 0) return prev;
+      return buildInitialPresetSelection(presets);
+    });
+  }, [presets]);
 
   const win32Controller = useMemo(
     () => projectInterface?.controller?.find((c) => c.type === 'Win32'),
@@ -112,6 +118,11 @@ export function FirstRunSetup() {
   const selectedWindow = useMemo(
     () => detectedWindows.find((w) => w.handle === selectedHandle) ?? null,
     [detectedWindows, selectedHandle],
+  );
+
+  const selectedPresetList = useMemo(
+    () => (skipPresetSelection ? [] : presets.filter((preset) => Boolean(selectedPresets[preset.name]))),
+    [presets, selectedPresets, skipPresetSelection],
   );
 
   const scanWindows = useCallback(async () => {
@@ -140,49 +151,84 @@ export function FirstRunSetup() {
   }, [setCachedWin32Windows, win32Controller]);
 
   useEffect(() => {
-    if (step === 2 && detectedWindows.length === 0) {
+    if (step === 'connect' && detectedWindows.length === 0) {
       void scanWindows();
     }
   }, [step, detectedWindows.length, scanWindows]);
 
+  /** Materialize the user's chosen starter preset instances (or 1 blank 0-task instance if none selected / skipped). */
+  const ensureStarterInstances = useCallback(() => {
+    const state = useAppStore.getState();
+    const wizardIds = wizardCreatedIdsRef.current;
+    const hasPreExistingInstances = state.instances.some((item) => !wizardIds.includes(item.id));
+
+    if (!newUser || hasPreExistingInstances) {
+      return state.instances.find((item) => item.id === state.activeInstanceId) ?? state.instances[0] ?? null;
+    }
+
+    const chosenPresets = skipPresetSelection
+      ? []
+      : presets.filter((preset) => Boolean(selectedPresets[preset.name]));
+    const selectionSig = chosenPresets.map((p) => p.name).join(',');
+
+    if (appliedSelectionSigRef.current === selectionSig && state.instances.length > 0) {
+      return state.instances.find((item) => item.id === state.activeInstanceId) ?? state.instances[0] ?? null;
+    }
+
+    // Replace any wizard-created temporary instances from an earlier failed connect attempt
+    if (wizardIds.length > 0) {
+      const staleSet = new Set(wizardIds);
+      for (const oldId of wizardIds) {
+        void maaService.destroyInstance(oldId).catch(() => {});
+      }
+      useAppStore.setState((s) => ({
+        instances: s.instances.filter((item) => !staleSet.has(item.id)),
+        activeInstanceId: null,
+        nextInstanceNumber: 1,
+      }));
+      wizardCreatedIdsRef.current = [];
+    }
+
+    const freshState = useAppStore.getState();
+    const createdIds: string[] = [];
+
+    if (chosenPresets.length > 0) {
+      for (const preset of chosenPresets) {
+        const label = freshState.resolveI18nText(preset.label, langKey) || preset.name;
+        const instanceId = freshState.createInstance(label, true, { blank: true });
+        freshState.applyPreset(instanceId, preset.name);
+        createdIds.push(instanceId);
+      }
+    } else {
+      // Unchecked all presets or clicked "Choose Later" -> create exactly 1 blank 0-task instance
+      const blankId = freshState.createInstance(t('instance.defaultName'), false, { blank: true });
+      createdIds.push(blankId);
+    }
+
+    if (createdIds[0]) {
+      freshState.setActiveInstance(createdIds[0]);
+    }
+    freshState.setPresetInitialized(true);
+    wizardCreatedIdsRef.current = createdIds;
+    appliedSelectionSigRef.current = selectionSig;
+
+    const afterState = useAppStore.getState();
+    return afterState.instances.find((item) => item.id === createdIds[0]) ?? afterState.instances[0] ?? null;
+  }, [langKey, newUser, presets, selectedPresets, skipPresetSelection, t]);
+
   const finish = useCallback(
-    (applyGoals = true) => {
-      const state = useAppStore.getState();
-      if (newUser && applyGoals && !skipTaskSelection) {
-        const instance =
-          state.instances.find((item) => item.id === state.activeInstanceId) ?? state.instances[0];
-        if (instance) {
-          for (const group of TASK_GROUPS) {
-            const wantEnabled = Boolean(groups[group.id]);
-            const existingMatches = instance.selectedTasks.filter((task) =>
-              (group.tasks as readonly string[]).includes(task.taskName),
-            );
-            if (existingMatches.length > 0) {
-              for (const task of existingMatches) {
-                if (task.enabled !== wantEnabled) {
-                  state.toggleTaskEnabled(instance.id, task.id);
-                }
-              }
-            } else if (wantEnabled) {
-              const taskDef = state.projectInterface?.task.find(
-                (item) => item.name === group.primaryTask,
-              );
-              if (taskDef) {
-                state.addTaskToInstance(instance.id, taskDef);
-              }
-            }
-          }
-        }
+    (applyPresets = true) => {
+      if (applyPresets) {
+        ensureStarterInstances();
       }
       setSetupVersion(SETUP_VERSION);
     },
-    [groups, newUser, setSetupVersion, skipTaskSelection],
+    [ensureStarterInstances, setSetupVersion],
   );
 
   const handleConnectAndStart = useCallback(async () => {
+    const instance = ensureStarterInstances();
     const state = useAppStore.getState();
-    const instance =
-      state.instances.find((item) => item.id === state.activeInstanceId) ?? state.instances[0];
 
     if (!selectedWindow || !instance || !win32Controller) {
       finish(true);
@@ -234,7 +280,7 @@ export function FirstRunSetup() {
     } finally {
       setConnecting(false);
     }
-  }, [finish, hdrBrightness, hdrCaptureMode, selectedWindow, t, win32Controller]);
+  }, [ensureStarterInstances, finish, hdrBrightness, hdrCaptureMode, selectedWindow, t, win32Controller]);
 
   const openRepo = () => {
     void import('@tauri-apps/plugin-opener')
@@ -244,13 +290,12 @@ export function FirstRunSetup() {
       });
   };
 
-  const stepLabels = newUser
-    ? [
-        t('firstRun.stepNotice'),
-        t('firstRun.stepSelectTasks', '选择日常任务'),
-        t('firstRun.stepConnectWindow', '检测并连接窗口'),
-      ]
-    : [t('firstRun.stepNotice')];
+  const stepLabels = steps.map((s) => {
+    if (s === 'notice') return t('firstRun.stepNotice');
+    if (s === 'presets') return t('firstRun.stepSelectPresets', '选择初始实例');
+    return t('firstRun.stepConnectWindow', '检测并连接窗口');
+  });
+  const currentStepIdx = Math.max(0, steps.indexOf(step));
 
   const hdrStatusLabel =
     hdrCaptureMode === 'off'
@@ -270,7 +315,7 @@ export function FirstRunSetup() {
     <ModalPortal>
       <div
         data-mp-blocking-modal="true"
-        className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center p-4 sm:p-8"
+        className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center p-3 sm:p-4 lg:p-6"
         style={{ backgroundColor: 'var(--color-bg-panel)' }}
       >
         <div
@@ -278,14 +323,17 @@ export function FirstRunSetup() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="first-run-title"
-          className="mxu-overlay-surface flex flex-col w-full max-w-[680px] max-h-[calc(100vh-var(--mp-titlebar-height,0px)-32px)] rounded-[20px] border border-border bg-bg-primary shadow-2xl overflow-hidden"
+          className="mxu-overlay-surface flex flex-col w-full max-w-[700px] max-h-[calc(100vh-var(--mp-titlebar-height,0px)-24px)] rounded-[18px] border border-border bg-bg-primary shadow-2xl overflow-hidden"
         >
-          <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 sm:px-[34px] sm:py-[28px] flex flex-col gap-[18px]">
+          <div
+            data-testid="first-run-scroll-body"
+            className="flex-1 min-h-0 overflow-y-auto px-5 pt-4 pb-3 sm:px-7 sm:pt-5 sm:pb-4 flex flex-col gap-3.5"
+          >
             {/* Top Stepper */}
-            <div className="flex items-center flex-wrap gap-x-3 gap-y-1.5 text-xs text-text-muted tabular-nums">
+            <div className="flex items-center flex-wrap gap-x-3 gap-y-1 text-xs text-text-muted tabular-nums">
               {stepLabels.map((label, idx) => {
-                const isDone = idx < step;
-                const isActive = idx === step;
+                const isDone = idx < currentStepIdx;
+                const isActive = idx === currentStepIdx;
                 return (
                   <div key={label} className="inline-flex items-center gap-3">
                     {idx > 0 && <ChevronRight className="w-3.5 h-3.5 text-text-muted/70" />}
@@ -316,17 +364,17 @@ export function FirstRunSetup() {
             </div>
 
             {/* Step 1: Welcome & Notice (01a) */}
-            {step === 0 && (
+            {step === 'notice' && (
               <>
                 <div
-                  className="flex items-center justify-between gap-4 rounded-[16px] px-[22px] py-[18px] border"
+                  className="flex items-center justify-between gap-4 rounded-[14px] px-4 py-3 sm:px-5 sm:py-3.5 border"
                   style={{
                     background: 'var(--mp-hero-bg)',
                     borderColor: 'var(--mp-hero-border)',
                   }}
                 >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-[54px] h-[54px] rounded-[14px] border-2 border-bg-secondary bg-bg-secondary shadow-sm overflow-hidden shrink-0 flex items-center justify-center">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-11 h-11 rounded-[12px] border border-bg-secondary bg-bg-secondary overflow-hidden shrink-0 flex items-center justify-center">
                       {!logoError ? (
                         <img
                           src="/favicon.png"
@@ -335,17 +383,17 @@ export function FirstRunSetup() {
                           onError={() => setLogoError(true)}
                         />
                       ) : (
-                        <Sparkles className="w-6 h-6 text-accent" />
+                        <Sparkles className="w-5 h-5 text-accent" />
                       )}
                     </div>
                     <div className="min-w-0">
                       <h1
                         id="first-run-title"
-                        className="text-[22px] leading-tight font-semibold text-text-primary"
+                        className="text-[19px] leading-tight font-semibold text-text-primary"
                       >
                         {t('firstRun.welcomeTitle', '欢迎使用 MaaPetit')}
                       </h1>
-                      <p className="text-[13px] text-text-secondary mt-1 max-w-[380px]">
+                      <p className="text-[12.5px] text-text-secondary mt-0.5 max-w-[420px]">
                         {t('firstRun.welcomeSubtitle', {
                           count: stepLabels.length,
                           defaultValue: `《星布谷地》桌面自动化与种植规划伴侣，完成 ${stepLabels.length} 步即可开始日常挂机。`,
@@ -357,13 +405,13 @@ export function FirstRunSetup() {
                     src={GAME_ICONS.homeWorld}
                     alt=""
                     aria-hidden="true"
-                    className="hidden sm:block w-[88px] h-[74px] object-contain shrink-0 select-none mp-sprite-shadow"
+                    className="hidden sm:block w-[68px] h-[56px] object-contain shrink-0 select-none"
                   />
                 </div>
 
-                <div className="rounded-[12px] border border-border bg-bg-secondary px-[18px] py-4 flex flex-col gap-2 text-[13px] leading-5 text-text-secondary">
-                  <div className="text-sm font-semibold text-text-primary flex items-center gap-2">
-                    <span className="text-warning text-base leading-none">✦</span>
+                <div className="rounded-[12px] border border-border bg-bg-secondary px-4 py-3 flex flex-col gap-1.5 text-[12.5px] leading-[19px] text-text-secondary">
+                  <div className="text-[13.5px] font-semibold text-text-primary flex items-center gap-1.5">
+                    <span className="text-warning text-sm leading-none">✦</span>
                     <span>
                       {t('firstRun.freeNoticeTitle')} · {t('firstRun.stepNotice')}
                     </span>
@@ -375,7 +423,7 @@ export function FirstRunSetup() {
                       {t('firstRun.disclaimerRisk')}
                     </strong>
                   </p>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-xs">
                     <button
                       type="button"
                       onClick={openRepo}
@@ -389,54 +437,43 @@ export function FirstRunSetup() {
                     </span>
                   </div>
                 </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-3.5 border-t border-border">
-                  <label className="inline-flex items-center gap-2.5 cursor-pointer text-[13px] text-text-primary select-none">
-                    <input
-                      type="checkbox"
-                      checked={accepted}
-                      onChange={(e) => setAccepted(e.target.checked)}
-                      className="h-4 w-4 rounded accent-[var(--color-accent)] cursor-pointer"
-                    />
-                    <span>{t('firstRun.acceptNotice')}</span>
-                  </label>
-                  <button
-                    type="button"
-                    disabled={!accepted}
-                    onClick={() => (newUser ? setStep(1) : finish(false))}
-                    className="mp-btn mp-btn-primary px-[22px] shrink-0"
-                  >
-                    {newUser ? t('firstRun.agreeContinue', '同意并继续') : t('firstRun.start')}
-                  </button>
-                </div>
               </>
             )}
 
-            {/* Step 2: Select Daily Tasks (01b) */}
-            {step === 1 && (
+            {/* Step 2: Select Starter Preset Instances (01b) */}
+            {step === 'presets' && (
               <>
                 <div>
                   <h1
                     id="first-run-title"
-                    className="text-[22px] leading-tight font-semibold text-text-primary"
+                    className="text-[19px] leading-tight font-semibold text-text-primary"
                   >
-                    {t('firstRun.createQueueTitle', '创建第一个任务队列')}
+                    {t('firstRun.selectPresetsTitle', '选择要创建的初始实例')}
                   </h1>
-                  <p className="text-[13px] text-text-secondary mt-1">
-                    {t('firstRun.goalsPrompt')}
+                  <p className="text-[12.5px] text-text-secondary mt-1">
+                    {t(
+                      'firstRun.selectPresetsPrompt',
+                      '勾选想使用的预设方案，每个勾选项会创建一个独立实例；之后可随时在侧栏「+」增删或新建空白实例。',
+                    )}
                   </p>
                 </div>
 
                 <div className="flex flex-col gap-2">
-                  {TASK_GROUPS.map((group) => {
-                    const checked = Boolean(groups[group.id]);
-                    const title = t(group.titleKey);
-                    const detail = t(group.detailKey);
+                  {presets.map((preset, idx) => {
+                    const checked = Boolean(selectedPresets[preset.name]);
+                    const title = resolveI18nText(preset.label, langKey) || preset.name;
+                    const detail = preset.description
+                      ? resolveI18nText(preset.description, langKey)
+                      : '';
+                    const recommended = isRecommendedPreset(preset, idx);
+                    const enabledCount = preset.task.filter((item) => item.enabled !== false).length;
+                    const totalCount = preset.task.length;
+                    const iconSrc = resolvePresetBundledIcon(preset);
                     return (
                       <label
-                        key={group.id}
+                        key={preset.name}
                         className={clsx(
-                          'flex items-center gap-3 rounded-[12px] border px-3.5 py-3 cursor-pointer transition-colors',
+                          'flex items-center gap-3 rounded-[10px] border px-3.5 py-2.5 cursor-pointer transition-colors',
                           checked
                             ? 'border-[var(--color-accent)] bg-accent/[0.08]'
                             : 'border-border bg-bg-secondary hover:bg-bg-hover',
@@ -446,10 +483,10 @@ export function FirstRunSetup() {
                           type="checkbox"
                           checked={checked}
                           onChange={(e) => {
-                            setSkipTaskSelection(false);
-                            setGroups((current) => ({
+                            setSkipPresetSelection(false);
+                            setSelectedPresets((current) => ({
                               ...current,
-                              [group.id]: e.target.checked,
+                              [preset.name]: e.target.checked,
                             }));
                           }}
                           className="h-4 w-4 rounded accent-[var(--color-accent)] shrink-0 cursor-pointer"
@@ -460,27 +497,12 @@ export function FirstRunSetup() {
                             checked && 'ring-1 ring-accent/30',
                           )}
                         >
-                          {group.iconName ? (
-                            <ItemIcon
-                              name={group.iconName}
-                              size={18}
-                              fallback={
-                                <img
-                                  src={group.bundledIcon}
-                                  alt=""
-                                  aria-hidden="true"
-                                  className="w-[18px] h-[18px] object-contain mp-sprite-shadow"
-                                />
-                              }
-                            />
-                          ) : (
-                            <img
-                              src={group.bundledIcon}
-                              alt=""
-                              aria-hidden="true"
-                              className="w-[18px] h-[18px] object-contain mp-sprite-shadow"
-                            />
-                          )}
+                          <img
+                            src={iconSrc}
+                            alt=""
+                            aria-hidden="true"
+                            className="w-[18px] h-[18px] object-contain"
+                          />
                         </span>
                         <div className="flex-1 min-w-0">
                           <div
@@ -491,65 +513,49 @@ export function FirstRunSetup() {
                           >
                             {title}
                           </div>
-                          <div className="text-xs text-text-muted mt-0.5 line-clamp-1">
-                            {detail}
-                          </div>
+                          {detail && (
+                            <div className="text-xs text-text-muted mt-0.5 line-clamp-1">
+                              {detail}
+                            </div>
+                          )}
                         </div>
-                        {group.recommended && (
-                          <span className="text-xs text-text-muted shrink-0">
-                            {t('firstRun.recommended', '推荐')}
+                        <div className="flex items-center gap-2 shrink-0">
+                          {recommended && (
+                            <span className="text-xs text-accent font-medium">
+                              {t('firstRun.recommended', '推荐')}
+                            </span>
+                          )}
+                          <span className="text-xs text-text-muted tabular-nums">
+                            {enabledCount}/{totalCount} {t('preset.taskCount')}
                           </span>
-                        )}
+                        </div>
                       </label>
                     );
                   })}
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-3.5 border-t border-border">
-                  <button
-                    type="button"
-                    onClick={() => setStep(0)}
-                    className="mp-btn mp-btn-ghost"
-                  >
-                    {t('firstRun.prev')}
-                  </button>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSkipTaskSelection(true);
-                        setStep(2);
-                      }}
-                      className="mp-btn mp-btn-ghost"
-                    >
-                      {t('firstRun.chooseLater', '稍后再选')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSkipTaskSelection(false);
-                        setStep(2);
-                      }}
-                      className="mp-btn mp-btn-primary px-[22px]"
-                    >
-                      {t('firstRun.next')}
-                    </button>
-                  </div>
-                </div>
+                {selectedPresetList.length === 0 && (
+                  <p className="text-xs text-text-muted">
+                    {t(
+                      'firstRun.selectPresetsBlankHint',
+                      '未勾选任何预设，完成后将为你创建 1 个空白实例。',
+                    )}
+                  </p>
+                )}
               </>
             )}
 
             {/* Step 3: Detect & Connect Window (01c) */}
-            {step === 2 && (
+            {step === 'connect' && (
               <>
                 <div>
                   <h1
                     id="first-run-title"
-                    className="text-[22px] leading-tight font-semibold text-text-primary"
+                    className="text-[19px] leading-tight font-semibold text-text-primary"
                   >
                     {t('firstRun.connectTitle', '连接《星布谷地》窗口')}
                   </h1>
-                  <p className="text-[13px] text-text-secondary mt-1">
+                  <p className="text-[12.5px] text-text-secondary mt-1">
                     {t('firstRun.connectSubtitle', '选择运行中的游戏窗口，进入主界面前核对权限与画面配置。')}
                   </p>
                 </div>
@@ -565,7 +571,7 @@ export function FirstRunSetup() {
                     )}
                     disabled={connecting || detectedWindows.length === 0}
                     className="flex-1 min-w-0"
-                    triggerClassName="!h-10 text-sm"
+                    triggerClassName="!h-9 text-[13px]"
                     minMenuWidth={280}
                     options={detectedWindows.map((win) => ({
                       value: String(win.handle),
@@ -592,24 +598,24 @@ export function FirstRunSetup() {
                     disabled={scanning || connecting}
                     title={t('firstRun.rescanWindows', '重新扫描窗口')}
                     aria-label={t('firstRun.rescanWindows', '重新扫描窗口')}
-                    className="mp-btn w-10 h-10 !px-0 shrink-0 justify-center"
+                    className="mp-btn w-9 h-9 !px-0 shrink-0 justify-center"
                   >
                     <RefreshCw className={clsx('w-4 h-4', scanning && 'animate-spin')} />
                   </button>
                 </div>
 
                 {connectError && (
-                  <div className="flex items-start gap-2 rounded-[10px] border border-error/30 bg-error/10 px-3.5 py-2.5 text-xs text-error">
+                  <div className="flex items-start gap-2 rounded-[10px] border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span className="leading-5">{connectError}</span>
                   </div>
                 )}
 
-                <div className="rounded-[12px] border border-border bg-bg-secondary px-4 py-1 divide-y divide-border">
-                  <div className="min-h-[54px] py-2.5 flex items-center gap-3">
+                <div className="rounded-[12px] border border-border bg-bg-secondary px-4 py-0.5 divide-y divide-border">
+                  <div className="min-h-[46px] py-2 flex items-center gap-3">
                     <Info className="w-4 h-4 text-text-muted shrink-0" />
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium text-text-primary">
+                      <div className="text-[13.5px] font-medium text-text-primary">
                         {t('firstRun.adminCheckTitle', '管理员权限')}
                       </div>
                       <div className="text-xs text-text-muted mt-0.5">
@@ -621,10 +627,10 @@ export function FirstRunSetup() {
                     </span>
                   </div>
 
-                  <div className="min-h-[54px] py-2.5 flex items-center gap-3">
+                  <div className="min-h-[46px] py-2 flex items-center gap-3">
                     <Info className="w-4 h-4 text-text-muted shrink-0" />
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium text-text-primary">
+                      <div className="text-[13.5px] font-medium text-text-primary">
                         {t('firstRun.aspectCheckTitle', '窗口画面比例')}
                       </div>
                       <div className="text-xs text-text-muted mt-0.5">
@@ -636,14 +642,14 @@ export function FirstRunSetup() {
                     </span>
                   </div>
 
-                  <div className="min-h-[54px] py-2.5 flex items-center gap-3">
+                  <div className="min-h-[46px] py-2 flex items-center gap-3">
                     {hdrIsWarn ? (
                       <span className="w-2 h-2 rounded-full bg-warning shrink-0 mx-1" />
                     ) : (
                       <Check className="w-4 h-4 text-success shrink-0" />
                     )}
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium text-text-primary">
+                      <div className="text-[13.5px] font-medium text-text-primary">
                         {t('firstRun.hdrCheckTitle', '系统 HDR 兼容')}
                       </div>
                       <div className="text-xs text-text-muted mt-0.5">{hdrDescription}</div>
@@ -658,43 +664,110 @@ export function FirstRunSetup() {
                     </span>
                   </div>
                 </div>
+              </>
+            )}
+          </div>
 
-                <div className="flex items-center justify-between gap-2 pt-3.5 border-t border-border">
+          {/* Pinned Footer (always visible without scrolling) */}
+          <div className="shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 border-t border-border bg-bg-primary">
+            {step === 'notice' && (
+              <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 cursor-pointer text-[13px] text-text-primary select-none min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={accepted}
+                    onChange={(e) => setAccepted(e.target.checked)}
+                    className="h-4 w-4 rounded accent-[var(--color-accent)] cursor-pointer shrink-0"
+                  />
+                  <span>{t('firstRun.acceptNotice')}</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={!accepted}
+                  onClick={() => {
+                    if (!newUser) {
+                      finish(false);
+                    } else {
+                      setStep(presets.length > 0 ? 'presets' : 'connect');
+                    }
+                  }}
+                  className="mp-btn mp-btn-primary px-[22px] shrink-0"
+                >
+                  {newUser ? t('firstRun.agreeContinue', '同意并继续') : t('firstRun.start')}
+                </button>
+              </div>
+            )}
+
+            {step === 'presets' && (
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setStep('notice')}
+                  className="mp-btn mp-btn-ghost"
+                >
+                  {t('firstRun.prev')}
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSkipPresetSelection(true);
+                      setStep('connect');
+                    }}
+                    className="mp-btn mp-btn-ghost"
+                  >
+                    {t('firstRun.chooseLater', '稍后再选')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSkipPresetSelection(false);
+                      setStep('connect');
+                    }}
+                    className="mp-btn mp-btn-primary px-[22px]"
+                  >
+                    {t('firstRun.next')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {step === 'connect' && (
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={connecting}
+                  onClick={() => setStep(presets.length > 0 ? 'presets' : 'notice')}
+                  className="mp-btn mp-btn-ghost"
+                >
+                  {t('firstRun.prev')}
+                </button>
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
                     disabled={connecting}
-                    onClick={() => setStep(1)}
+                    onClick={() => finish(true)}
                     className="mp-btn mp-btn-ghost"
                   >
-                    {t('firstRun.prev')}
+                    {t('firstRun.connectLater', '稍后连接')}
                   </button>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={connecting}
-                      onClick={() => finish(true)}
-                      className="mp-btn mp-btn-ghost"
-                    >
-                      {t('firstRun.connectLater', '稍后连接')}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={connecting}
-                      onClick={() => void handleConnectAndStart()}
-                      className="mp-btn mp-btn-primary px-[22px]"
-                    >
-                      {connecting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      <span>
-                        {connecting
-                          ? t('controller.connecting')
-                          : connectError
-                            ? t('vcredist.retry', '重试')
-                            : t('firstRun.start')}
-                      </span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={connecting}
+                    onClick={() => void handleConnectAndStart()}
+                    className="mp-btn mp-btn-primary px-[22px]"
+                  >
+                    {connecting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>
+                      {connecting
+                        ? t('controller.connecting')
+                        : connectError
+                          ? t('vcredist.retry', '重试')
+                          : t('firstRun.start')}
+                    </span>
+                  </button>
                 </div>
-              </>
+              </div>
             )}
           </div>
         </div>

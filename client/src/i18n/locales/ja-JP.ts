@@ -180,7 +180,8 @@ export default {
       gameEnv: 'ゲーム環境',
       behavior: 'タスク動作',
       advanced: '詳細設定',
-      about: '更新と情報',
+      update: 'アップデート',
+      about: 'このアプリについて',
     },
     resetAllHotkeys: 'すべてリセット',
     resetPageDefault: 'このページを初期化',
@@ -1438,6 +1439,10 @@ export default {
     hdrForceDesc: 'HDR 輝度補正を強制有効にしています。明るすぎる場合は「設定 › ゲーム環境」で調整してください。',
     hdrOffDesc: 'HDR 輝度補正は無効です。システム HDR が有効な場合は「設定 › ゲーム環境」で設定してください。',
     connectLater: '後で接続',
+    stepSelectPresets: '初期インスタンス選択',
+    selectPresetsTitle: '作成する初期インスタンスを選択',
+    selectPresetsPrompt: '使いたいプリセットを選ぶと、それぞれ独立したインスタンスとして作成されます。後からサイドバーの「+」でいつでも追加・削除できます。',
+    selectPresetsBlankHint: 'プリセット未選択のため、完了時に空のインスタンスを 1 つ作成します。',
   },
 
   // 起動前チェック
