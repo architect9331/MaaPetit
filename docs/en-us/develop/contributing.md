@@ -12,7 +12,7 @@ Contributions for bug fixes, game patch updates, UI fixes, and bilingual docs ar
 
 - **Do not bump release tags in feature PRs**: Leave `interface.json` `version` and release tags untouched in ordinary pull requests. Instead, add a concise user-facing summary bullet under `## [待发布]` at the top of `CHANGELOG.md`. Automated `workflow_dispatch` release runs handle version bumping and tag creation.
 - **Three-file client version parity**: Whenever client versions are updated, `client/package.json`, `client/src-tauri/Cargo.toml`, and `client/src-tauri/tauri.conf.json` must match identically (`python scripts/release.py check` enforces this).
-- **Zero unnecessary runtime bloat**: Do not add heavyweight Python packages (`onnxruntime`, `torch`, `pillow`, etc.) without maintainer discussion. Use `agent/ort_ctypes.py` against MaaFramework's bundled `onnxruntime_maa.dll` and OpenCV/NumPy primitives already locked in `build/runtime.lock.json`. If a dependency or OCR model change is approved, update `requirements.txt`, `requirements.lock`, `build/runtime.lock.json`, `build/resource-models.lock.json`, and `THIRD_PARTY_NOTICES.md` in the same commit.
+- **Zero unnecessary runtime bloat**: Do not add heavyweight Python packages (`onnxruntime`, `torch`, `pillow`, etc.) to `[project].dependencies` without maintainer discussion (dev/release-only tooling belongs in `[dependency-groups]`). Use `agent/ort_ctypes.py` against MaaFramework's bundled `onnxruntime_maa.dll` and OpenCV/NumPy primitives already locked in `pyproject.toml` / `uv.lock`. If a dependency or OCR model change is approved, update `pyproject.toml`, `uv.lock`, `.python-version` / `build/runtime.lock.json`, `build/resource-models.lock.json`, and `THIRD_PARTY_NOTICES.md` in the same commit.
 - **Bilingual parity**:
   - Any new or modified task/option label in `tasks/*.json` or `options/*.json` must update both `resource/i18n/zh_cn.json` and `resource/i18n/en_us.json`.
   - Any documentation change under `docs/zh-cn/` must be mirrored at the matching path under `docs/en-us/` (see [Documentation Guidelines](documentation-guidelines.md)).
@@ -23,8 +23,8 @@ Run all applicable automated checks locally before opening your pull request:
 
 ```powershell
 # Always run manifest, hash, i18n, docs, and unit tests
-python scripts/release.py check
-python -m unittest discover -s tests -p "test_*.py" -v
+uv run --frozen python scripts/release.py check
+uv run --frozen python -m unittest discover -s tests -p "test_*.py" -v
 
 # Run when modifying client/src/
 cd client && pnpm install --frozen-lockfile && pnpm run build

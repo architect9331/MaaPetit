@@ -10,7 +10,7 @@ This guide covers setting up a Windows x64 build machine, compiling the Tauri de
 - **Rust**: `1.99.0` on the `x86_64-pc-windows-msvc` toolchain (pinned in `rust-toolchain.toml`). Cargo builds use `client/src-tauri/Cargo.lock` with `--locked`. If a project-local toolchain exists at `.build/cargo/bin/cargo.exe`, `scripts/build.ps1` uses `.build/cargo` and `.build/rustup` temporarily without mutating your system `PATH`.
 - **Visual Studio C++ Tools**: Visual Studio 2022 or Build Tools for Visual Studio 2022 with the **Desktop development with C++** workload and Windows 10/11 SDK installed.
   - Note: The HDR D3D11 Compute Shader (`client/src-tauri/src/hdr/hdr_tonemap.hlsl`, `cs_5_0`) is compiled at runtime by dynamically loading Windows' built-in `d3dcompiler_47.dll`. Build hosts do **not** need external `fxc.exe` or `dxc.exe` binaries on `PATH`, and no shader-compiler crates are added to `Cargo.lock`.
-- **Python**: Python `3.11` or newer on the build host (standard library only). The packaged release downloads and embeds standalone CPython `3.12.10`.
+- **Python & uv**: [uv](https://docs.astral.sh/uv/) (automatically provisions CPython `3.12.10` from `.python-version` and installs locked wheels from `uv.lock`), or Python `>= 3.11` with `uv` on `PATH` when assembling runtimes. The packaged release embeds standalone CPython `3.12.10`.
 - **Shell & Network**: PowerShell (`pwsh` 7+ or Windows PowerShell) and HTTPS access to `npmjs.org`, `crates.io`, `pypi.org` (`files.pythonhosted.org`), `python.org`, and `github.com`.
 
 ## Linux Development Run (Phase 1)
@@ -93,7 +93,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Package
 
 1. Verifies host Python `>= 3.11` and runs `python scripts/release.py check` (lockfiles, three-file client version parity, OCR model byte sizes and SHA-256 hashes, `interface.json` imports/locales, JSON syntax, Python `compile()` syntax, and GitHub `< 100 MiB` file limit).
 2. Verifies Node `v24.13.0`, bootstraps `pnpm@10.28.0` into `.build/build-tools/`, runs `pnpm install --frozen-lockfile`, and compiles the frontend (`client/dist`) plus Tauri release executable (`client/src-tauri/target/release/mxu.exe`) via `pnpm build:app`.
-3. Downloads CPython `3.12.10`, MaaFramework SDK `5.14.2`, and all pinned Windows x64 wheels into `.build/downloads/`, checking every SHA-256 digest against `build/runtime.lock.json`.
+3. Downloads CPython `3.12.10` and MaaFramework SDK `5.14.2` into `.build/downloads/` (SHA-256 verified against `build/runtime.lock.json`) and installs the 6 locked Windows x64 wheels into the embedded runtime via `uv export --frozen --no-default-groups` + `uv pip install --target --require-hashes`.
 4. Assembles a clean runtime staging tree, generates `maafw/integrity.json`, collects third-party npm and Cargo dependency licenses, and runs two isolated embedded-Python verification subprocesses (MaaFramework CPU bundle load + `agent/main.py` custom action/recognition registration).
 5. Emits release archives, optional installer and checksums under `artifacts/` (where `{version}` comes from `interface.json`):
    - `artifacts/MaaPetit-v{version}-win-x86_64.zip`: portable Windows x64 runtime package.
@@ -134,21 +134,23 @@ When updating a local `MaaPetit.exe` at the repository root:
 
 ## Locked Runtime Dependencies & Models
 
-### `build/runtime.lock.json` & `requirements.lock`
+### `build/runtime.lock.json` & `uv.lock`
 
-`build/runtime.lock.json` locks the exact download URLs, versions, and SHA-256 hashes for Windows x64:
+`build/runtime.lock.json` locks the non-PyPI binary archives (URLs, versions, and SHA-256 hashes) for Windows x64:
 
-- **Embedded CPython**: `python-3.12.10-embed-amd64.zip` (`3.12.10`), configured with `python312._pth` enabling `Lib/site-packages` and `import site`.
+- **Embedded CPython**: `python-3.12.10-embed-amd64.zip` (`3.12.10`, matching `.python-version`), configured with `python312._pth` enabling `Lib/site-packages` and `import site`.
 - **MaaFramework SDK**: `MAA-win-x86_64-v5.14.2.zip` (`5.14.2`), extracting `bin/*.dll` into `maafw/`, `share/MaaAgentBinary/*` into `maafw/MaaAgentBinary/`, and `LICENSE.md` to `licenses/MaaFramework-LGPL-3.0.md`.
-- **Python Wheels** (6 locked packages matching `requirements.txt` and `requirements.lock`):
-  - `maafw==5.14.2` (duplicate `maa/bin/` DLLs skipped in favor of `maafw/`)
-  - `MaaAgentBinary==1.0.1`
-  - `numpy==1.26.4`
-  - `opencv-python==4.10.0.84`
-  - `scipy==1.13.1`
-  - `StrEnum==0.4.15`
 
-`scripts/release.py` extracts verified `.whl` archives directly into `python/Lib/site-packages` with path-traversal checks (`extract_member()`), so the embedded Python runtime never installs or runs `pip`. During staging, `prepare()` also writes `maafw/integrity.json` (recording sizes and SHA-256 hashes of all `maafw/*.dll` files for client-side load-failure diagnostics) and copies `build/runtime.lock.json` to `runtime-manifest.json`.
+`pyproject.toml` and `uv.lock` are the single source of truth for Python dependencies (6 runtime packages under `[project].dependencies`; release/dev tools such as `pillow` stay isolated in `[dependency-groups]` and never enter the shipped runtime):
+
+- `maafw==5.14.2` (duplicate `maa/bin/` DLLs removed in favor of `maafw/`)
+- `MaaAgentBinary==1.0.1`
+- `numpy==1.26.4`
+- `opencv-python==4.10.0.84`
+- `scipy==1.13.1`
+- `StrEnum==0.4.15`
+
+`scripts/release.py` exports the locked runtime dependencies with `uv export --frozen --no-default-groups` and installs verified binary wheels directly into `python/Lib/site-packages` with `uv pip install --target --require-hashes --only-binary :all:`, so the embedded Python runtime never installs or runs `pip`. During staging, `prepare()` also writes `maafw/integrity.json` (recording sizes and SHA-256 hashes of all `maafw/*.dll` files for client-side load-failure diagnostics) and copies `build/runtime.lock.json` to `runtime-manifest.json`.
 
 ### `build/resource-models.lock.json`
 
@@ -162,7 +164,7 @@ OCR assets in `resource/model/ocr/` (`det.onnx`, `rec.onnx`, `keys.txt`, PP-OCRv
 
 ## Public Source Scope & Licensing
 
-`SOURCE_DIRS` (`agent`, `ai`, `client`, `resource`, `tasks`, `options`, `docs`, `build`, `scripts`, `tests`, `licenses`, `.github`) and `SOURCE_FILES` (`interface.json`, `.gitignore`, `.gitattributes`, `.node-version`, `rust-toolchain.toml`, `requirements.txt`, `requirements.lock`, `README.md`, `README.en.md`, `CHANGELOG.md`, `THIRD_PARTY_NOTICES.md`, `LICENSE`, `LICENSE.md`) in `scripts/release.py` define the exact contents of `MaaPetit-v{version}-source.zip`.
+`SOURCE_DIRS` (`agent`, `ai`, `client`, `resource`, `tasks`, `options`, `docs`, `build`, `scripts`, `tests`, `licenses`, `.github`) and `SOURCE_FILES` (`interface.json`, `.gitignore`, `.gitattributes`, `.node-version`, `.python-version`, `rust-toolchain.toml`, `pyproject.toml`, `uv.lock`, `README.md`, `README.en.md`, `CHANGELOG.md`, `THIRD_PARTY_NOTICES.md`, `LICENSE`, `LICENSE.md`) in `scripts/release.py` define the exact contents of `MaaPetit-v{version}-source.zip`.
 
 Personal local AI editor files (such as `AGENTS*.md`, `CLAUDE*.md`, `GEMINI*.md`, `.claude/`, `.cursor/`, `.codex/`, `.mcp.json`) are stripped automatically by `is_local_helper()`, while `ai/` (the published user MCP assistant) is preserved.
 
