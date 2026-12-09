@@ -1,5 +1,6 @@
 /* Cosmetic and design-system tokens/utilities; no queue, settings, capture or input behavior changes. */
 :root {
+  --mp-titlebar-height: 0px;
   --radius-sm: 0.5rem;
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
@@ -16,44 +17,31 @@
   );
   --mp-hero-border: color-mix(in srgb, var(--color-accent) 26%, var(--color-border));
 
-  /* Tactile micro-craft (Cool Light) */
+  /* Flat visual tokens aligned with Artideck v00-palette / visual/themes.css (Cool Light) */
   --mp-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --mp-btn-bg: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
-  --mp-btn-border-bottom: #b6c3d6;
-  --mp-cta-bg-grad: linear-gradient(
-    180deg,
-    var(--color-cta-bg, var(--color-accent)) 0%,
-    color-mix(in srgb, var(--color-cta-bg, var(--color-accent)) 92%, #000000) 100%
-  );
-  --mp-danger-cta-grad: linear-gradient(
-    180deg,
-    var(--color-danger-cta, var(--color-error)) 0%,
-    color-mix(in srgb, var(--color-danger-cta, var(--color-error)) 92%, #000000) 100%
-  );
-  --mp-shadow-ctrl: 0 1px 2px rgb(15 23 42 / 0.05), 0 1px 1px rgb(15 23 42 / 0.025);
-  --mp-shadow-cta: 0 1px 2px color-mix(in srgb, var(--color-cta-bg, var(--color-accent)) 32%, transparent),
-    inset 0 1px 0 rgb(255 255 255 / 0.16);
-  --mp-shadow-danger-cta: 0 1px 2px color-mix(in srgb, var(--color-danger-cta, var(--color-error)) 30%, transparent),
-    inset 0 1px 0 rgb(255 255 255 / 0.14);
-  --mp-shadow-inset: inset 0 1px 2px rgb(15 23 42 / 0.06);
-  --mp-shadow-thumb: 0 1px 3px rgb(15 23 42 / 0.16), 0 0 0 1px rgb(15 23 42 / 0.04);
-  --mp-shadow-popover: 0 1px 2px rgb(15 23 42 / 0.06), 0 10px 28px -6px rgb(15 23 42 / 0.14);
+  --mp-btn-bg: var(--color-bg-elevated, #ffffff);
+  --mp-btn-border-bottom: var(--color-border-strong);
+  --mp-shadow-ctrl: 0 1px 2px rgb(15 23 42 / 0.04);
+  --mp-shadow-cta: none;
+  --mp-shadow-danger-cta: none;
+  --mp-shadow-inset: none;
+  --mp-shadow-thumb: 0 1px 2px rgb(15 23 42 / 0.06);
+  --mp-shadow-popover: 0 1px 3px rgb(15 23 42 / 0.06), 0 10px 28px -6px rgb(15 23 42 / 0.14);
   --mp-shadow-dialog: 0 2px 6px rgb(15 23 42 / 0.08), 0 20px 44px -10px rgb(15 23 42 / 0.2);
-  --mp-medallion-bg: linear-gradient(180deg, #f4f7fb 0%, #e7edf5 100%);
-  --mp-medallion-ring: inset 0 0 0 1px rgb(15 23 42 / 0.07);
-  --mp-medallion-bg-active: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
-  --mp-medallion-ring-active: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 22%, rgb(15 23 42 / 0.06)),
-    0 1px 2px rgb(15 23 42 / 0.06);
-  --mp-sprite-shadow: drop-shadow(0 1px 1.5px rgb(15 23 42 / 0.14));
+  --mp-medallion-bg: #eef2f7;
+  --mp-medallion-ring: none;
+  --mp-medallion-bg-active: #ffffff;
+  --mp-medallion-ring-active: none;
+  --mp-sprite-shadow: none;
 
   /* Artideck semantic surfaces (Cool Light) */
   --mp-warn-btn-bg: #fff8eb;
   --mp-warn-btn-border: #f0d7a8;
   --mp-warn-btn-text: #92400e;
   --mp-log-bg: #f1f5f9;
-  --mp-tile-grass: #e8f1eb;
+  --mp-tile-grass: #e9eff6;
   --mp-tile-planted-bg: #ffffff;
-  --mp-tile-planted-border: #b8c6d8;
+  --mp-tile-planted-border: #cbd5e1;
   --mp-chip-gold-bg: #fff8e6;
   --mp-chip-gold-border: #f3d796;
   --mp-chip-gold-text: #925c0b;
@@ -78,30 +66,30 @@ html.dark {
   );
   --mp-hero-border: color-mix(in srgb, var(--color-accent) 28%, var(--color-border));
 
-  /* Tactile micro-craft (Classic Dark Option B) */
-  --mp-btn-bg: linear-gradient(180deg, #282d38 0%, #222630 100%);
-  --mp-btn-border-bottom: #3b4252;
-  --mp-shadow-ctrl: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.28);
-  --mp-shadow-cta: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 1px 3px rgb(0 0 0 / 0.36);
-  --mp-shadow-danger-cta: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 1px 3px rgb(0 0 0 / 0.36);
-  --mp-shadow-inset: inset 0 1px 2px rgb(0 0 0 / 0.34);
-  --mp-shadow-thumb: 0 1px 3px rgb(0 0 0 / 0.42);
-  --mp-shadow-popover: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 12px 32px rgb(0 0 0 / 0.5);
-  --mp-shadow-dialog: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 20px 48px rgb(0 0 0 / 0.6);
-  --mp-medallion-bg: linear-gradient(180deg, #313847 0%, #252a36 100%);
-  --mp-medallion-ring: inset 0 0 0 1px rgb(255 255 255 / 0.06);
-  --mp-medallion-bg-active: linear-gradient(180deg, #384154 0%, #2b3242 100%);
-  --mp-medallion-ring-active: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 28%, rgb(255 255 255 / 0.08));
-  --mp-sprite-shadow: drop-shadow(0 1px 2px rgb(0 0 0 / 0.38));
+  /* Flat visual tokens aligned with Artideck v00-palette / visual/themes.css (Classic Dark) */
+  --mp-btn-bg: var(--color-bg-elevated, #242832);
+  --mp-btn-border-bottom: var(--color-border-strong);
+  --mp-shadow-ctrl: none;
+  --mp-shadow-cta: none;
+  --mp-shadow-danger-cta: none;
+  --mp-shadow-inset: none;
+  --mp-shadow-thumb: 0 1px 2px rgb(0 0 0 / 0.32);
+  --mp-shadow-popover: 0 12px 32px rgb(0 0 0 / 0.48);
+  --mp-shadow-dialog: 0 20px 48px rgb(0 0 0 / 0.58);
+  --mp-medallion-bg: #2b3140;
+  --mp-medallion-ring: none;
+  --mp-medallion-bg-active: #32394a;
+  --mp-medallion-ring-active: none;
+  --mp-sprite-shadow: none;
 
   /* Artideck semantic surfaces (Classic Dark) */
   --mp-warn-btn-bg: rgb(245 177 74 / 0.12);
   --mp-warn-btn-border: rgb(245 177 74 / 0.34);
   --mp-warn-btn-text: #f6c473;
-  --mp-log-bg: #111318;
-  --mp-tile-grass: #1c2420;
-  --mp-tile-planted-bg: #272d38;
-  --mp-tile-planted-border: #3d4657;
+  --mp-log-bg: #1b1e25;
+  --mp-tile-grass: #1f232c;
+  --mp-tile-planted-bg: #262b36;
+  --mp-tile-planted-border: #434a5a;
   --mp-chip-gold-bg: rgb(245 177 74 / 0.12);
   --mp-chip-gold-border: rgb(245 177 74 / 0.34);
   --mp-chip-gold-text: #f6c473;
@@ -125,7 +113,7 @@ html.dark {
 }
 
 body {
-  font-family: 'Noto Sans SC', 'Microsoft YaHei UI', 'PingFang SC', 'Yu Gothic UI', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: 'Noto Sans SC Variable', 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei UI', 'PingFang SC', 'Yu Gothic UI', -apple-system, BlinkMacSystemFont, sans-serif;
   font-feature-settings: 'tnum';
 }
 
@@ -170,10 +158,10 @@ html.dark .mp-btn:hover:not(:disabled) {
 }
 .mp-btn-primary {
   border: none;
-  background: var(--mp-cta-bg-grad);
+  background: var(--color-cta-bg, var(--color-accent));
   color: var(--color-cta-text, var(--color-on-accent));
   font-weight: 600;
-  box-shadow: var(--mp-shadow-cta);
+  box-shadow: none;
 }
 .mp-btn-primary:hover:not(:disabled) {
   background: var(--color-cta-hover, var(--color-accent-hover));
@@ -181,10 +169,13 @@ html.dark .mp-btn:hover:not(:disabled) {
 }
 .mp-btn-danger {
   border: none;
-  background: var(--mp-danger-cta-grad);
+  background: var(--color-danger-cta, var(--color-error));
   color: var(--color-danger-cta-text, #ffffff);
   font-weight: 600;
-  box-shadow: var(--mp-shadow-danger-cta);
+  box-shadow: none;
+}
+.mp-btn-danger:hover:not(:disabled) {
+  filter: brightness(0.94);
 }
 .mp-btn-ghost {
   border-color: transparent;
@@ -363,7 +354,7 @@ html.dark .mp-tab.active .mp-tab-count {
   }
 }
 
-/* Artideck recessed segmented control */
+/* Artideck flat segmented control */
 .mp-segmented {
   display: inline-flex;
   align-items: center;
@@ -371,7 +362,6 @@ html.dark .mp-tab.active .mp-tab-count {
   border-radius: 8px;
   background: var(--color-bg-panel, var(--color-bg-tertiary));
   border: 1px solid var(--color-border);
-  box-shadow: var(--mp-shadow-inset);
   gap: 2px;
 }
 .mp-seg-item {
@@ -397,6 +387,18 @@ html.dark .mp-tab.active .mp-tab-count {
   color: var(--color-text-primary);
   font-weight: 600;
   box-shadow: var(--mp-shadow-thumb);
+}
+html.dark .mp-segmented {
+  background: var(--color-bg-panel, #1e2128);
+  border-color: var(--color-border);
+}
+html.dark .mp-seg-item {
+  color: var(--color-text-muted);
+}
+html.dark .mp-seg-item.active {
+  background: #2f3544;
+  color: var(--color-text-primary);
+  box-shadow: inset 0 0 0 1px var(--color-border-strong);
 }
 
 /* Artideck recessed medallion badges */
@@ -506,6 +508,7 @@ table.mp-table.mp-table-compact td {
   color: var(--color-text-muted);
   line-height: 17px;
   margin-top: 2px;
+  max-width: 64ch;
 }
 .mp-s-ctrl {
   flex-shrink: 0;
@@ -536,6 +539,30 @@ table.mp-table.mp-table-compact td {
   outline: none;
 }
 
+/* Artideck tactile custom select trigger (shared by SelectDropdown & OptionEditor) */
+.mp-select-trigger {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border-strong);
+  border-bottom-color: var(--mp-btn-border-bottom);
+  background: var(--mp-btn-bg);
+  box-shadow: var(--mp-shadow-ctrl);
+  color: var(--color-text-primary);
+  font-size: 13px;
+}
+.mp-select-trigger:hover:not(:disabled) {
+  filter: brightness(0.985);
+}
+html.dark .mp-select-trigger:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.mp-select-trigger:focus-visible {
+  border-color: var(--color-accent);
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
 /* Artideck semantic rarity chips */
 .mp-chip-gold {
   background: var(--mp-chip-gold-bg);
@@ -548,6 +575,20 @@ table.mp-table.mp-table-compact td {
   color: var(--mp-chip-purple-text);
 }
 } /* end @layer components */
+
+/* Defensive custom chevron fallback if any native single-line <select> is rendered. */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 2.125rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 14px 14px;
+}
+html.dark select:not([multiple]):not([size]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
 
 /* Artideck 05a-05g flat hairline settings layout (intentionally unlayered to override legacy rounded-xl card utility classes inside desktop SettingsPage only) */
 .mp-settings-flat section[id^='section-'] > div.bg-bg-secondary.rounded-xl.border,
@@ -574,14 +615,13 @@ table.mp-table.mp-table-compact td {
   border-radius: 5px;
   background: var(--color-kbd-bg, var(--color-bg-elevated));
   border: 1px solid var(--color-kbd-border, var(--color-border-strong));
-  box-shadow: 0 1px 0 var(--color-kbd-border, var(--color-border-strong));
   color: var(--color-kbd-text, var(--color-text-secondary));
   font-variant-numeric: tabular-nums;
 }
 
 .mp-dialog-panel {
   width: min(var(--mp-dialog-width, 480px), calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  max-height: calc(100vh - var(--mp-titlebar-height, 0px) - 32px);
   border-radius: 16px;
   border: 1px solid var(--color-border-strong);
   background: var(--color-bg-canvas, var(--color-bg-primary));
@@ -613,10 +653,6 @@ html.dark #logs-panel .focus-content [color] {
   background-color: transparent !important;
 }
 
-/* Restrained satin surfaces; do not cover custom wallpapers or modal layers. */
-.bg-bg-secondary.rounded-lg, .bg-bg-secondary.rounded-xl {
-  box-shadow: var(--shadow-sm);
-}
 .task-item-running { border-radius: var(--radius-lg); }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--color-accent);

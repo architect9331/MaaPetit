@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Check, RotateCcw, Sparkles } from 'lucide-react';
 import clsx from 'clsx';
 import { ATTRIBUTES, HEART_GROUPS, type HeartSettings } from '@/services/scoring/types';
+import { SelectDropdown } from './ui/SelectDropdown';
 import {
   ALL_HEART_NODES,
   STARSEA_NODES,
@@ -140,15 +141,21 @@ export function WardrobeHeartEditor({ heart, onChange }: {
               <p className="mb-2 text-xs font-medium text-text-secondary">五维造型节点等级（每级 +10 固定属性，上限 +100）</p>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                 {ATTRIBUTES.map((name, index) => (
-                  <label key={name} className="space-y-1 text-xs text-text-secondary">
-                    <span>{name}</span>
-                    <select className={clsx(field, '!py-1.5 !text-xs tabular-nums')} value={inferred.flatLevels[index] ?? 0}
-                      onChange={(e) => setFlatLevel(index, Number(e.target.value))}>
-                      {Array.from({ length: 11 }, (_, lv) => (
-                        <option key={lv} value={lv}>{lv === 0 ? '未解锁 (0)' : `${lv} 级 (+${lv * 10})`}</option>
-                      ))}
-                    </select>
-                  </label>
+                  <div key={name} className="space-y-1 text-xs text-text-secondary">
+                    <span className="block">{name}</span>
+                    <SelectDropdown
+                      align="start"
+                      ariaLabel={name}
+                      value={String(inferred.flatLevels[index] ?? 0)}
+                      onChange={(val) => setFlatLevel(index, Number(val))}
+                      triggerClassName="!h-8 text-xs tabular-nums"
+                      minMenuWidth={132}
+                      options={Array.from({ length: 11 }, (_, lv) => ({
+                        value: String(lv),
+                        label: lv === 0 ? '未解锁 (0)' : `${lv} 级 (+${lv * 10})`,
+                      }))}
+                    />
+                  </div>
                 ))}
               </div>
             </div>

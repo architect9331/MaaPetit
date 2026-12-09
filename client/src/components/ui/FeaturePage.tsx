@@ -81,5 +81,5 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
   </div>;
 }
 
-export const primaryButton = 'inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-on-accent hover:bg-accent-hover disabled:opacity-40';
-export const secondaryButton = 'inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-bg-hover disabled:opacity-40';
+export const primaryButton = 'mp-btn mp-btn-sm mp-btn-primary';
+export const secondaryButton = 'mp-btn mp-btn-sm';

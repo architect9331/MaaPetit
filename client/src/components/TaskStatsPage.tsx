@@ -48,7 +48,6 @@ import {
   type FishRarity,
 } from '@/utils/fishRarity';
 import { Segmented } from './ui/FeaturePage';
-import { ItemIcon } from './ui/ItemIcon';
 
 const MODE_ORDER: readonly FishingMode[] = ['coastal', 'bazaar_bridge', 'spot', 'assist'];
 type SpeciesRarityFilter = 'all' | 'rare' | 'gold' | 'purple' | 'radiant';
@@ -551,7 +550,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             </button>
           </div>
         ) : activeTab === 'daily' ? (
-          <div className="max-w-[1080px] w-full">
+          <div className="w-full">
             <FishingReportPanel
               data={data}
               loading={loading}
@@ -569,7 +568,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             />
           </div>
         ) : (
-          <div className="max-w-[1080px] w-full space-y-6">
+          <div className="w-full space-y-6">
             {/* 窄屏/移动端品质筛选第二行，避免挤压顶栏页签 */}
             <div className="md:hidden flex items-center gap-2 overflow-x-auto pb-1">
               <div className="mp-segmented shrink-0">
@@ -845,13 +844,6 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                             </td>
                             <td>
                               <div className="flex items-center gap-2 min-w-0">
-                                <span className="mp-medallion mp-medallion-sm">
-                                  <ItemIcon
-                                    name={row.name}
-                                    size={18}
-                                    fallback={<Fish className="h-3.5 w-3.5 text-text-muted/70" />}
-                                  />
-                                </span>
                                 <span
                                   className={clsx(
                                     'font-medium truncate',

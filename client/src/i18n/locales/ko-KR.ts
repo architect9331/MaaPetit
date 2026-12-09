@@ -295,20 +295,20 @@ export default {
   // 특수 작업
   specialTask: {
     sleep: {
-      label: '⏳ 카운트다운',
+      label: '카운트다운',
       optionLabel: '카운트다운 설정',
       inputLabel: '대기 시간(초)',
       inputError: '양의 정수를 입력해 주세요',
     },
     waitUntil: {
-      label: '⏰ 시간까지 대기',
+      label: '시간까지 대기',
       optionLabel: '시간 설정',
       optionDescription:
         '지정된 시간까지 대기한 후 계속합니다. 24시간 이내만 지원됩니다. 대상 시간이 이미 지났으면 다음 날 해당 시간까지 대기합니다',
       inputLabel: '대상 시간',
     },
     launch: {
-      label: '▶️ 사용자 지정 프로그램',
+      label: '사용자 지정 프로그램',
       optionLabel: '프로그램 설정',
       programLabel: '프로그램 경로',
       programPlaceholder: '프로그램 경로를 입력하거나 오른쪽 찾아보기를 클릭...',
@@ -331,7 +331,7 @@ export default {
       cmdNo: '직접 서브프로세스로 실행',
     },
     notify: {
-      label: '💬 시스템 알림',
+      label: '시스템 알림',
       optionLabel: '알림 설정',
       titleLabel: '알림 제목',
       titlePlaceholder: '알림 제목을 입력하세요',
@@ -339,13 +339,13 @@ export default {
       bodyPlaceholder: '알림 내용을 입력하세요',
     },
     webhook: {
-      label: '🔔 Webhook',
+      label: 'Webhook',
       optionLabel: '요청 설정',
       urlLabel: '요청 URL',
       urlPlaceholder: '전체 URL을 입력하세요 (예: https://example.com/webhook?key=xxx)',
     },
     killProc: {
-      label: '⛔ 프로세스 종료',
+      label: '프로세스 종료',
       selfLabel: '자체 프로세스 종료',
       selfDescription:
         '활성화하면 이 프로그램 자체를 종료합니다. 비활성화하면 다른 프로세스 이름을 입력하여 종료할 수 있습니다',
@@ -356,7 +356,7 @@ export default {
       namePlaceholder: '종료할 프로세스 이름을 입력하세요 (예: notepad.exe)',
     },
     power: {
-      label: '⚡ PC 작업',
+      label: 'PC 작업',
       optionLabel: '작업 유형',
       shutdown: '종료',
       restart: '재시작',
@@ -471,7 +471,7 @@ export default {
   },
 
   action: {
-    preAction: '▶️ 전처리 프로그램',
+    preAction: '전처리 프로그램',
     program: '프로그램 경로',
     programPlaceholder: '프로그램 경로를 입력하거나 찾아보기...',
     args: '추가 인수',
@@ -510,7 +510,7 @@ export default {
     pretaskExitCode: '사전 작업 종료 코드: {{code}}',
     pretaskFailed: '사전 작업 실행 실패: {{error}}',
     preActionConnectDelay: '{{seconds}}초 후 연결합니다...',
-    autoPreActionName: '▶️ {{name}} 실행',
+    autoPreActionName: '{{name}} 실행',
     autoPreActionAdded: '전처리 프로그램 자동 추가: {{name}} (기본적으로 비활성화)',
     removeConfirmTitle: '전처리 프로그램 삭제',
     removeConfirmMessage: '이 전처리 프로그램을 삭제하시겠습니까?',
@@ -542,6 +542,12 @@ export default {
   preset: {
     title: '프리셋 선택',
     hint: '미리 정의된 작업 구성을 원클릭으로 적용하여 빠르게 시작하세요',
+    emptyTitle: '이 인스턴스에 아직 작업이 없습니다',
+    emptySubtitle: '직접 작업을 추가하거나 설정을 가져오고, 아래 프리셋을 바로 적용할 수 있습니다',
+    emptySubtitleNoPreset: '아래 버튼으로 작업을 추가하거나 기존 설정을 가져올 수 있습니다',
+    applyPresetDivider: '또는 프리셋 빠르게 적용',
+    queueEmptyHint: '오른쪽에서 작업 추가, 설정 가져오기 또는 프리셋 적용',
+    queueAddingHint: '오른쪽에서 작업을 클릭해 이 대기열에 추가',
     taskCount: '개 작업',
     skipToManual: '건너뛰고 수동으로 작업 추가',
     importConfig: '클립보드에서 설정 가져오기',
@@ -824,11 +830,20 @@ export default {
     title: '기기 연결',
     message:
       '오른쪽 "연결 설정" 패널에서 기기를 선택하고 리소스를 로드하면 작업을 실행할 준비가 완료됩니다.',
+    desktopMessage:
+      '오른쪽 상단의 "연결 설정" 버튼에서 게임 창과 리소스를 선택하세요. 하단 상태 표시줄에서도 언제든지 연결 상태를 확인하거나 전환할 수 있습니다.',
     addTaskTitle: '작업 추가',
     addTaskMessage: '여기를 클릭하여 사용 가능한 작업을 확인하고 필요한 작업을 목록에 추가하세요.',
+    desktopAddTaskMessage:
+      '여기에서 작업을 검색해 현재 인스턴스 대기열에 추가할 수 있습니다. "완료"를 누르면 세부 설정으로 돌아갑니다.',
     tabBarTitle: '여러 구성 관리',
     tabBarMessage:
       '상단 탭을 사용하여 구성을 새로 만들거나 전환할 수 있습니다. 예를 들어 하나는 일상 자동화용, 다른 하나는 실시간 유틸리티용으로 사용하며, 각 구성은 독립적인 작업과 기기 설정을 가집니다.',
+    desktopTabBarMessage:
+      '왼쪽 "인스턴스" 목록에서 구성을 새로 만들거나 순서를 바꾸고 전환할 수 있습니다. 각 인스턴스는 독립적인 작업 목록과 기기 설정을 유지합니다.',
+    taskListTitle: '인스턴스 작업 목록',
+    taskListMessage:
+      '실행할 작업을 선택하거나 드래그하여 순서를 바꿀 수 있습니다. 작업을 클릭하면 오른쪽 패널에서 세부 옵션을 설정할 수 있습니다.',
     next: '다음',
     prev: '이전',
     gotIt: '알겠습니다',
@@ -1716,7 +1731,7 @@ export default {
     tabCatalog: '레시피·버프 조회',
     tabPantry: '식재료 역조회',
     tabCollection: '도감 수집',
-    pureStamina: '순수 회복 · 추가 버프 없음',
+    pureStamina: '순수 회복',
     buffGuaranteed: '확정',
     priceLabel: '{{price}} 코인',
     purpleShort: '보라',

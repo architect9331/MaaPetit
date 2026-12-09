@@ -26,6 +26,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { OptionEditor } from './OptionEditor';
 import { SwitchButton } from './FormControls';
 import { DialogFrame } from './ui/DialogFrame';
+import { SelectDropdown } from './ui/SelectDropdown';
 import {
   AppearanceSection,
   HotkeySection,
@@ -814,8 +815,8 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         <div className="flex-1 min-w-0 overflow-y-auto bg-bg-canvas" ref={scrollContainerRef}>
           <div
             className={clsx(
-              'max-w-[700px] space-y-7',
-              isMobile ? 'mx-auto p-5' : 'mp-settings-flat px-6 py-6 lg:px-10 lg:py-7',
+              'w-full space-y-7',
+              isMobile ? 'p-5' : 'mp-settings-flat px-6 py-6 lg:px-10 lg:py-7',
             )}
           >
             {/* 05a: 游戏环境 */}
@@ -943,31 +944,35 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
                           </p>
                         </div>
                         <div className="mp-s-ctrl">
-                          <select
+                          <SelectDropdown
                             value={currentResValue}
-                            aria-label={t('settings.defaultResource', '默认资源包')}
+                            ariaLabel={t('settings.defaultResource', '默认资源包')}
                             disabled={
                               activeInstance.isRunning ||
                               isSwitchingResource ||
                               webuiHotSwitchBlocked
                             }
-                            onChange={(e) => void handleResourceChange(e.target.value)}
-                            className="mp-input !h-8 !py-0 min-w-[180px]"
-                          >
-                            {resources.map((res) => {
+                            className="min-w-[180px]"
+                            triggerClassName="!h-8"
+                            minMenuWidth={200}
+                            options={resources.map((res) => {
                               const incompatible = Boolean(
                                 res.controller &&
                                   res.controller.length > 0 &&
                                   currentCtrlName &&
                                   !res.controller.includes(currentCtrlName),
                               );
-                              return (
-                                <option key={res.name} value={res.name} disabled={incompatible}>
-                                  {resolveI18nText(res.label, langMap) || res.name}
-                                </option>
-                              );
+                              return {
+                                value: res.name,
+                                label: resolveI18nText(res.label, langMap) || res.name,
+                                disabled: incompatible,
+                                disabledReason: incompatible
+                                  ? t('resource.incompatibleController')
+                                  : undefined,
+                              };
                             })}
-                          </select>
+                            onChange={(nextName) => void handleResourceChange(nextName)}
+                          />
                         </div>
                       </div>
                     );
@@ -1217,7 +1222,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
           <button
             type="button"
             onClick={handleUndoDeleteAccent}
-            className="px-2.5 py-1 rounded-md bg-accent text-on-accent hover:bg-accent-hover text-xs font-medium transition-colors"
+            className="mp-btn mp-btn-sm mp-btn-primary"
           >
             {t('common.undo')}
           </button>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
+import { SelectDropdown } from './ui/SelectDropdown';
 import clsx from 'clsx';
 import {
   BookOpen,
@@ -105,7 +106,7 @@ function BuffBadge({ recipe }: { recipe: CuisineRecipe }) {
   const { t } = useTranslation();
   if (recipe.buffFamily === 'none') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-bg-tertiary/70 px-2 py-0.5 text-xs text-text-muted">
+      <span className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-bg-tertiary/70 px-2 py-0.5 text-xs text-text-muted whitespace-nowrap shrink-0">
         {t('cookingWorkbench.pureStamina')}
       </span>
     );
@@ -113,7 +114,7 @@ function BuffBadge({ recipe }: { recipe: CuisineRecipe }) {
   return (
     <span
       className={clsx(
-        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold',
+        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold whitespace-nowrap shrink-0',
         recipe.buffFamily === 'fishing' &&
           'border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300',
         recipe.buffFamily === 'stealth' &&
@@ -689,19 +690,22 @@ export function CookingWorkbenchModal({
               </div>
 
               <div className="space-y-2 pt-2 border-t border-border px-1">
-                <select
+                <SelectDropdown
+                  align="start"
                   value={quality}
-                  onChange={(e) => setQuality(e.target.value as DishQuality | 'all')}
-                  aria-label="品质"
-                  className="mp-input w-full !h-8 !py-0 px-2 text-[12px]"
-                >
-                  <option value="all">{t('cookingWorkbench.allQualities', '全部品质')}</option>
-                  {DISH_QUALITIES.map((q) => (
-                    <option key={q.id} value={q.id}>
-                      {getQualityLabel(q.id)}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setQuality(val as DishQuality | 'all')}
+                  ariaLabel="品质"
+                  className="w-full"
+                  triggerClassName="!h-8 text-[12px]"
+                  minMenuWidth={148}
+                  options={[
+                    { value: 'all', label: t('cookingWorkbench.allQualities', '全部品质') },
+                    ...DISH_QUALITIES.map((q) => ({
+                      value: q.id,
+                      label: getQualityLabel(q.id),
+                    })),
+                  ]}
+                />
                 <label className="flex items-center gap-2 text-[12px] text-text-secondary cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -750,17 +754,20 @@ export function CookingWorkbenchModal({
                     已筛选 {filteredRecipes.length} 道
                   </span>
                 </div>
-                <select
+                <SelectDropdown
                   value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as RecipeSortMode)}
-                  aria-label="排序方式"
-                  className="mp-input !h-8 !py-0 px-2.5 text-[12.5px] shrink-0"
-                >
-                  <option value="default">{t('cookingWorkbench.sortDefault')}</option>
-                  <option value="stamina_desc">{t('cookingWorkbench.sortStamina')}</option>
-                  <option value="efficiency_desc">{t('cookingWorkbench.sortEfficiency')}</option>
-                  <option value="price_desc">{t('cookingWorkbench.sortPrice')}</option>
-                </select>
+                  onChange={(val) => setSortBy(val as RecipeSortMode)}
+                  ariaLabel="排序方式"
+                  className="min-w-[136px] shrink-0"
+                  triggerClassName="!h-8 text-[12.5px]"
+                  minMenuWidth={152}
+                  options={[
+                    { value: 'default', label: t('cookingWorkbench.sortDefault') },
+                    { value: 'stamina_desc', label: t('cookingWorkbench.sortStamina') },
+                    { value: 'efficiency_desc', label: t('cookingWorkbench.sortEfficiency') },
+                    { value: 'price_desc', label: t('cookingWorkbench.sortPrice') },
+                  ]}
+                />
               </div>
 
               {selectedBuffDef && (
@@ -925,7 +932,7 @@ export function CookingWorkbenchModal({
 
             {/* Right selected dish detail pane (288px on >= 920px container, cleanly hidden on narrow to prevent squeeze) */}
             {selectedRecipe && (
-              <aside className="hidden @[900px]:flex w-[288px] shrink-0 border-l border-border p-5 flex-col gap-4 overflow-y-auto bg-bg-canvas">
+              <aside className="hidden @[900px]:flex w-[288px] shrink-0 border-l border-border p-4 flex-col gap-3.5 overflow-x-hidden overflow-y-auto bg-bg-canvas">
                 <div className="flex items-start gap-3">
                   <span className="mp-medallion mp-medallion-lg">
                     <ItemIcon name={selectedRecipe.name} size={26} />
@@ -943,30 +950,28 @@ export function CookingWorkbenchModal({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 py-3 border-y border-border">
-                  <div>
-                    <div className="text-[11px] text-text-muted">回复力气</div>
-                    <div className="text-[16px] font-semibold text-text-primary tabular-nums mt-0.5">
+                <div className="border-y border-border divide-y divide-border/60 text-[13px]">
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-text-muted shrink-0">回复力气</span>
+                    <span className="font-semibold text-text-primary tabular-nums">
                       {selectedRecipe.stamina !== null ? `+${selectedRecipe.stamina}` : '—'}
-                    </div>
+                    </span>
                   </div>
-                  <div>
-                    <div className="text-[11px] text-text-muted">单食材效率</div>
-                    <div className="text-[16px] font-semibold text-text-primary tabular-nums mt-0.5">
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-text-muted shrink-0">单食材效率</span>
+                    <span className="font-semibold text-text-primary tabular-nums">
                       {getStaminaPerIngredient(selectedRecipe) ?? '—'}
-                    </div>
+                    </span>
                   </div>
-                  <div>
-                    <div className="text-[11px] text-text-muted">参考售价</div>
-                    <div className="text-[14px] font-semibold text-text-primary tabular-nums mt-0.5">
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-text-muted shrink-0">参考售价</span>
+                    <span className="font-semibold text-text-primary tabular-nums">
                       {selectedRecipe.price}
-                    </div>
+                    </span>
                   </div>
-                  <div>
-                    <div className="text-[11px] text-text-muted">Buff 效果</div>
-                    <div className="mt-1">
-                      <BuffBadge recipe={selectedRecipe} />
-                    </div>
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-text-muted shrink-0">Buff 效果</span>
+                    <BuffBadge recipe={selectedRecipe} />
                   </div>
                 </div>
 
@@ -1033,24 +1038,22 @@ export function CookingWorkbenchModal({
           <div className="flex-1 min-h-0 flex overflow-hidden">
             <aside className="w-[320px] max-lg:w-[256px] shrink-0 border-r border-border flex flex-col overflow-hidden bg-bg-canvas">
               <div className="shrink-0 px-3.5 py-2.5 border-b border-border flex items-center gap-2">
-                <select
-                  defaultValue=""
-                  onChange={(e) => {
-                    if (e.target.value) applyPantryPreset(e.target.value);
-                    e.target.value = '';
+                <SelectDropdown
+                  align="start"
+                  value=""
+                  placeholder={t('cookingWorkbench.quickPresetLabel', '套用常用食材预设…')}
+                  onChange={(val) => {
+                    if (val) applyPantryPreset(val);
                   }}
-                  aria-label="快捷组合"
-                  className="mp-input flex-1 !h-8 !py-0 px-2 text-[12px]"
-                >
-                  <option value="" disabled>
-                    {t('cookingWorkbench.quickPresetLabel', '套用常用食材预设…')}
-                  </option>
-                  {QUICK_PANTRY_PRESETS.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {getPantryPresetLabel(preset)}
-                    </option>
-                  ))}
-                </select>
+                  ariaLabel="快捷组合"
+                  className="flex-1 min-w-0"
+                  triggerClassName="!h-8 text-[12px]"
+                  minMenuWidth={200}
+                  options={QUICK_PANTRY_PRESETS.map((preset) => ({
+                    value: preset.id,
+                    label: getPantryPresetLabel(preset),
+                  }))}
+                />
                 <span className="text-[12px] text-text-muted tabular-nums shrink-0">
                   {selectedPantry.size} 项
                 </span>
@@ -1095,39 +1098,50 @@ export function CookingWorkbenchModal({
 
             <section className="flex-1 min-w-0 flex flex-col overflow-hidden bg-bg-canvas">
               <div className="shrink-0 px-5 py-2.5 border-b border-border flex flex-wrap xl:flex-nowrap items-center gap-2">
-                <select
+                <SelectDropdown
+                  align="start"
                   value={pantryQualityMode}
-                  onChange={(e) => setPantryQualityMode(e.target.value as PantryQualityMode)}
-                  aria-label="食材品质"
-                  className="mp-input !h-8 !py-0 px-2.5 text-[12px] shrink-0"
-                >
-                  <option value="normal_only">{t('cookingWorkbench.qualityNormalOnly')}</option>
-                  <option value="up_to_purple">{t('cookingWorkbench.qualityUpToPurple')}</option>
-                  <option value="up_to_gold">{t('cookingWorkbench.qualityIgnore')}</option>
-                </select>
-                <select
+                  onChange={(val) => setPantryQualityMode(val as PantryQualityMode)}
+                  ariaLabel="食材品质"
+                  className="min-w-[128px] shrink-0"
+                  triggerClassName="!h-8 text-[12px]"
+                  minMenuWidth={152}
+                  options={[
+                    { value: 'normal_only', label: t('cookingWorkbench.qualityNormalOnly') },
+                    { value: 'up_to_purple', label: t('cookingWorkbench.qualityUpToPurple') },
+                    { value: 'up_to_gold', label: t('cookingWorkbench.qualityIgnore') },
+                  ]}
+                />
+                <SelectDropdown
+                  align="start"
                   value={pantryAppliance}
-                  onChange={(e) => setPantryAppliance(e.target.value as CookingApplianceId | 'all')}
-                  aria-label="厨具"
-                  className="mp-input !h-8 !py-0 px-2.5 text-[12px] shrink-0"
-                >
-                  <option value="all">{t('cookingWorkbench.allAppliances')}</option>
-                  {COOKING_APPLIANCES.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {getApplianceLabel(a.id)}
-                    </option>
-                  ))}
-                </select>
-                <select
+                  onChange={(val) => setPantryAppliance(val as CookingApplianceId | 'all')}
+                  ariaLabel="厨具"
+                  className="min-w-[108px] shrink-0"
+                  triggerClassName="!h-8 text-[12px]"
+                  minMenuWidth={136}
+                  options={[
+                    { value: 'all', label: t('cookingWorkbench.allAppliances') },
+                    ...COOKING_APPLIANCES.map((a) => ({
+                      value: a.id,
+                      label: getApplianceLabel(a.id),
+                    })),
+                  ]}
+                />
+                <SelectDropdown
+                  align="start"
                   value={pantrySort}
-                  onChange={(e) => setPantrySort(e.target.value as RecipeSortMode)}
-                  aria-label="排序"
-                  className="mp-input !h-8 !py-0 px-2.5 text-[12px] shrink-0"
-                >
-                  <option value="stamina_desc">{t('cookingWorkbench.sortStamina')}</option>
-                  <option value="efficiency_desc">{t('cookingWorkbench.sortEfficiency')}</option>
-                  <option value="price_desc">{t('cookingWorkbench.sortPrice')}</option>
-                </select>
+                  onChange={(val) => setPantrySort(val as RecipeSortMode)}
+                  ariaLabel="排序"
+                  className="min-w-[128px] shrink-0"
+                  triggerClassName="!h-8 text-[12px]"
+                  minMenuWidth={152}
+                  options={[
+                    { value: 'stamina_desc', label: t('cookingWorkbench.sortStamina') },
+                    { value: 'efficiency_desc', label: t('cookingWorkbench.sortEfficiency') },
+                    { value: 'price_desc', label: t('cookingWorkbench.sortPrice') },
+                  ]}
+                />
                 <span className="ml-auto text-[12px] text-text-muted tabular-nums whitespace-nowrap truncate">
                   {pantryResult.craftable.length} 可做 · {pantryResult.almostReady.length} 差 1 料
                 </span>
@@ -1268,19 +1282,22 @@ export function CookingWorkbenchModal({
                     {t('cookingWorkbench.unownedOnly')} {totalRecipes - owned.size}
                   </button>
                 </div>
-                <select
+                <SelectDropdown
+                  align="start"
                   value={collectionCategory}
-                  onChange={(e) => setCollectionCategory(e.target.value as DishCategoryId | 'all')}
-                  aria-label="分类筛选"
-                  className="mp-input !h-8 !py-0 px-2.5 text-[12px]"
-                >
-                  <option value="all">{t('cookingWorkbench.allCategories', '全部分类')}</option>
-                  {DISH_CATEGORIES.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {getCategoryLabel(c.id)}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setCollectionCategory(val as DishCategoryId | 'all')}
+                  ariaLabel="分类筛选"
+                  className="min-w-[120px]"
+                  triggerClassName="!h-8 text-[12px]"
+                  minMenuWidth={144}
+                  options={[
+                    { value: 'all', label: t('cookingWorkbench.allCategories', '全部分类') },
+                    ...DISH_CATEGORIES.map((c) => ({
+                      value: c.id,
+                      label: getCategoryLabel(c.id),
+                    })),
+                  ]}
+                />
               </div>
               <div className="relative w-[220px] max-w-full">
                 <Search className="w-3.5 h-3.5 text-text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2453,7 +2470,7 @@ export function CookingWorkbenchModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
+      className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

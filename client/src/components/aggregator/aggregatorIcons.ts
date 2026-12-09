@@ -22,7 +22,7 @@ const aliases: Readonly<Record<string, string>> = {
 export const STRUCTURED_ITEM_ALIASES: Readonly<Record<string, string>> = {
   '海鱼': '蓝鳍金枪鱼',
   '淡水鱼': '虹鳟',
-  '任意鱼类': '彩虹鲷',
+  '任意鱼类': '红月雷龙',
   '虾类': '天使红虾',
   '贝类': '油画海扇蛤',
   '龙虾': '波纹龙虾',

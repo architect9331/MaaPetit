@@ -190,7 +190,7 @@ export function VCRedistModal({ show, onClose }: VCRedistModalProps) {
   return (
     <div
       data-mp-blocking-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-bg-panel p-6 sm:p-10"
+      className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center bg-bg-panel p-6 sm:p-10"
     >
       <div className="w-full max-w-[480px] flex flex-col gap-4">
         <span className="text-xs font-semibold text-error">缺少运行库</span>

@@ -38,9 +38,9 @@ async function loadDriverFactory(): Promise<DriverFactory> {
  * BadPathModal、VersionWarningModal 等所有全局遮罩。
  */
 function hasActiveModal(): boolean {
-  // 优先识别新 DialogFrame 的显式阻塞标记，同时兼容旧版 fixed inset-0 z-50 及工作台 z-[130] 遮罩
+  // 优先识别显式阻塞标记，同时兼容旧版 fixed z-50 / z-[130] / z-[150] 遮罩
   const overlays = document.querySelectorAll(
-    '[data-mp-blocking-modal="true"], .fixed.inset-0.z-50, .fixed.inset-0.z-\\[130\\], .fixed.inset-0.z-\\[150\\]',
+    '[data-mp-blocking-modal="true"], .fixed.inset-0.z-50, .fixed.inset-x-0.z-50, .fixed.inset-0.z-\\[130\\], .fixed.inset-x-0.z-\\[130\\], .fixed.inset-0.z-\\[150\\], .fixed.inset-x-0.z-\\[150\\]',
   );
   return overlays.length > 0;
 }
@@ -100,19 +100,24 @@ export function OnboardingOverlay() {
   const startTour = useCallback(async () => {
     if (startedRef.current || onboardingCompleted || currentPage !== 'main') return;
 
-    const element = document.getElementById('connection-panel');
-    if (!element) return;
+    const connectAnchor =
+      isDesktopShell && document.getElementById('desktop-connect-trigger')
+        ? '#desktop-connect-trigger'
+        : '#connection-panel';
+    if (!document.querySelector(connectAnchor)) return;
 
     startedRef.current = true;
 
     const steps: DriveStep[] = [
       {
-        element: '#connection-panel',
+        element: connectAnchor,
         popover: {
           title: t('onboarding.title'),
-          description: t('onboarding.message'),
-          side: isDesktopShell ? 'top' : 'left',
-          align: 'start',
+          description: isDesktopShell
+            ? t('onboarding.desktopMessage')
+            : t('onboarding.message'),
+          side: isDesktopShell ? 'bottom' : 'left',
+          align: isDesktopShell ? 'end' : 'start',
           showButtons: ['next'],
           nextBtnText: t('onboarding.next'),
         },
@@ -121,10 +126,25 @@ export function OnboardingOverlay() {
         element: '#tab-bar-area',
         popover: {
           title: t('onboarding.tabBarTitle'),
-          description: t('onboarding.tabBarMessage'),
+          description: isDesktopShell
+            ? t('onboarding.desktopTabBarMessage')
+            : t('onboarding.tabBarMessage'),
           side: isDesktopShell ? 'right' : 'bottom',
           align: 'start',
-          showButtons: ['next'],
+          showButtons: ['previous', 'next'],
+          prevBtnText: t('onboarding.prev'),
+          nextBtnText: t('onboarding.next'),
+        },
+      },
+      {
+        element: '#task-queue-area',
+        popover: {
+          title: t('onboarding.taskListTitle'),
+          description: t('onboarding.taskListMessage'),
+          side: isDesktopShell ? 'right' : 'top',
+          align: isDesktopShell ? 'start' : 'center',
+          showButtons: ['previous', 'next'],
+          prevBtnText: t('onboarding.prev'),
           nextBtnText: t('onboarding.next'),
           // 进入"添加任务"步骤前，先打开面板并等待裁切容器实际可见再推进
           onNextClick: (_el, _step, { driver: d }) => {
@@ -139,11 +159,18 @@ export function OnboardingOverlay() {
         element: '#add-task-panel',
         popover: {
           title: t('onboarding.addTaskTitle'),
-          description: t('onboarding.addTaskMessage'),
-          side: 'top',
-          align: 'center',
-          showButtons: ['next'],
+          description: isDesktopShell
+            ? t('onboarding.desktopAddTaskMessage')
+            : t('onboarding.addTaskMessage'),
+          side: isDesktopShell ? 'left' : 'top',
+          align: isDesktopShell ? 'start' : 'center',
+          showButtons: ['previous', 'next'],
+          prevBtnText: t('onboarding.prev'),
           doneBtnText: t('onboarding.gotIt'),
+          onPrevClick: (_el, _step, { driver: d }) => {
+            setShowAddTaskPanel(false);
+            d.movePrevious();
+          },
           onNextClick: (_el, _step, { driver: d }) => {
             tourFinishedRef.current = true;
             d.moveNext();
@@ -166,10 +193,12 @@ export function OnboardingOverlay() {
       const driverInstance = createDriver({
         steps,
         animate: true,
-        overlayColor: 'black',
-        overlayOpacity: 0.4,
+        showProgress: true,
+        progressText: '{{current}} / {{total}}',
+        overlayColor: 'rgb(15, 23, 42)',
+        overlayOpacity: 0.42,
         stagePadding: 6,
-        stageRadius: 8,
+        stageRadius: 10,
         allowClose: false,
         popoverClass: 'mxu-onboarding-popover',
         onPopoverRender: (popover) => {

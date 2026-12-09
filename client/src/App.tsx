@@ -2264,7 +2264,9 @@ function App() {
                 <ConnectionPanel />
               </div>
 
-              <TaskList />
+              <div id="task-queue-area">
+                <TaskList />
+              </div>
 
               <div
                 className="grid transition-[grid-template-rows] duration-150 ease-out"

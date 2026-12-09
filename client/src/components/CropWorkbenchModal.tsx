@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
+import { SelectDropdown } from './ui/SelectDropdown';
 import clsx from 'clsx';
 import {
   AlertTriangle,
@@ -160,8 +161,8 @@ export function CropWorkbenchModal({
   const plantingLevel = meta.plantingLevel;
   const pityCount = meta.pityCount;
 
-  // Tab 1：作物阵型与焕彩果王诱变
-  const [selectedSeedId, setSelectedSeedId] = useState<number>(CROP_CATALOG[1]?.seedId ?? 30213);
+  // Tab 1：作物阵型与焕彩果王诱变（默认选中列表第一项小麦）
+  const [selectedSeedId, setSelectedSeedId] = useState<number>(CROP_CATALOG[0]?.seedId ?? 30212);
   const [cropSearch, setCropSearch] = useState('');
   const [radiantSubView, setRadiantSubView] = useState<'forms' | 'formations'>('forms');
   const [formFilter, setFormFilter] = useState<'all' | 'base' | 'radiant'>('all');
@@ -187,7 +188,7 @@ export function CropWorkbenchModal({
 
   // Tab 3：格连菜市行情与出货收益
   const marketCrops = useMemo(() => CROP_CATALOG.filter((c) => c.inCropMarket), []);
-  const [marketSeedId, setMarketSeedId] = useState<number>(marketCrops[1]?.seedId ?? 30213);
+  const [marketSeedId, setMarketSeedId] = useState<number>(marketCrops[0]?.seedId ?? 30212);
   const [marketQty, setMarketQty] = useState<number>(60);
   const [isCurrentPeriod, setIsCurrentPeriod] = useState<boolean>(true);
   const [ownPricePct, setOwnPricePct] = useState<number>(135);
@@ -468,23 +469,24 @@ export function CropWorkbenchModal({
             </nav>
           </div>
           <div className="mp-page-header-right">
-            <label className="inline-flex items-center gap-1.5 text-[12px] text-text-muted">
-              <span className="hidden md:inline">种植等级</span>
-              <select
-                value={plantingLevel}
-                onChange={(e) =>
-                  setMeta((prev) => ({ ...prev, plantingLevel: Number(e.target.value) }))
+            <div className="inline-flex items-center gap-1.5 text-[12px] text-text-muted">
+              <span className="hidden md:inline whitespace-nowrap">种植等级</span>
+              <SelectDropdown
+                value={String(plantingLevel)}
+                ariaLabel="种植等级"
+                className="w-[92px]"
+                triggerClassName="!h-8 text-[12px] tabular-nums font-medium"
+                minMenuWidth={132}
+                onChange={(val) =>
+                  setMeta((prev) => ({ ...prev, plantingLevel: Number(val) }))
                 }
-                aria-label="种植等级"
-                className="mp-input !h-8 !py-0 px-2 text-[12px] tabular-nums font-medium"
-              >
-                {PLANTING_LEVELS.map((lv) => (
-                  <option key={lv.level} value={lv.level}>
-                    Lv.{lv.level}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={PLANTING_LEVELS.map((lv) => ({
+                  value: String(lv.level),
+                  label: `Lv.${lv.level}`,
+                  description: `单桶上限 ${lv.maxFertilizerBags} 袋`,
+                }))}
+              />
+            </div>
           </div>
         </header>
 
@@ -660,7 +662,19 @@ export function CropWorkbenchModal({
                                       {mutant.colorTags.map((tg) => getColorTagDisplay(tg)).join('/')}
                                     </span>
                                   ) : (
-                                    <span className="text-text-muted">基础形态</span>
+                                    <span className="text-text-muted">
+                                      {fruit.name.startsWith('瘦小')
+                                        ? '缺水或未照顾收获'
+                                        : fruit.name.startsWith('奇异')
+                                          ? '精品提质肥提升概率'
+                                          : fruit.name.startsWith('丰硕')
+                                            ? '硕果累累肥对其无效（仅 1 颗）'
+                                            : fruit.name.startsWith('梦幻果王')
+                                              ? '2×2 保留丰硕 + 奇异合成'
+                                              : selectedCrop.singleDay
+                                                ? '常规单日成熟'
+                                                : `常规成熟（多茬 ${selectedCrop.rounds} 轮）`}
+                                    </span>
                                   )}
                                 </td>
                                 <td className="r tabular-nums font-medium">{fruit.price}</td>
@@ -777,6 +791,13 @@ export function CropWorkbenchModal({
                             <span>
                               {ownedFruits.has(selectedMutant.fruitId) ? '已收录图鉴' : '标记已收录'}
                             </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTab('fertilizer')}
+                            className="mp-btn mp-btn-sm"
+                          >
+                            <span>去配肥</span>
                           </button>
                         </div>
                       </div>
@@ -1172,19 +1193,28 @@ export function CropWorkbenchModal({
                     <Wand2 className="w-4 h-4" />
                     <span>套用此色诱变阵</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleOwnedFruit(selectedMutant.fruitId)}
-                    className={clsx(
-                      'mp-btn w-full',
-                      ownedFruits.has(selectedMutant.fruitId) && '!border-success/50 !text-success',
-                    )}
-                  >
-                    <Check className="w-4 h-4" />
-                    <span>
-                      {ownedFruits.has(selectedMutant.fruitId) ? '已收录图鉴' : '标记已收录'}
-                    </span>
-                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleOwnedFruit(selectedMutant.fruitId)}
+                      className={clsx(
+                        'mp-btn mp-btn-sm w-full',
+                        ownedFruits.has(selectedMutant.fruitId) && '!border-success/50 !text-success',
+                      )}
+                    >
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        {ownedFruits.has(selectedMutant.fruitId) ? '已收录图鉴' : '标记已收录'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTab('fertilizer')}
+                      className="mp-btn mp-btn-sm w-full"
+                    >
+                      <span>去配肥</span>
+                    </button>
+                  </div>
                 </div>
               </aside>
             )}
@@ -1208,20 +1238,22 @@ export function CropWorkbenchModal({
                   </button>
                 ))}
               </div>
-              <label className="inline-flex items-center gap-1.5 text-[12px] text-text-secondary">
-                <span>目标档位</span>
-                <select
-                  value={effectiveTargetBags}
-                  onChange={(e) => setTargetBags(Number(e.target.value))}
-                  className="mp-input !h-8 !py-0 px-2.5 text-[12px] tabular-nums"
-                >
-                  {fertilizerTiers.map((tier) => (
-                    <option key={tier.bags} value={tier.bags}>
-                      {tier.bags} 袋（需 {tier.scoreBar} 分 · {formatDuration(tier.minutes, isZh)}）
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div className="inline-flex items-center gap-1.5 text-[12px] text-text-secondary">
+                <span className="whitespace-nowrap">目标档位</span>
+                <SelectDropdown
+                  align="start"
+                  value={String(effectiveTargetBags)}
+                  ariaLabel="目标档位"
+                  className="min-w-[205px]"
+                  triggerClassName="!h-8 text-[12px] tabular-nums"
+                  minMenuWidth={230}
+                  onChange={(val) => setTargetBags(Number(val))}
+                  options={fertilizerTiers.map((tier) => ({
+                    value: String(tier.bags),
+                    label: `${tier.bags} 袋（需 ${tier.scoreBar} 分 · ${formatDuration(tier.minutes, isZh)}）`,
+                  }))}
+                />
+              </div>
               <button
                 type="button"
                 onClick={() => setBlendInputs([])}
@@ -1285,7 +1317,7 @@ export function CropWorkbenchModal({
                     return (
                       <div key={label} className="grid grid-cols-[112px_1fr_76px] items-center gap-3 text-[12.5px]">
                         <span className="text-text-secondary truncate">{label}</span>
-                        <div className="relative h-1.5 rounded-full bg-bg-panel border border-border shadow-[var(--mp-shadow-inset)]">
+                        <div className="relative h-1.5 rounded-full bg-bg-panel border border-border">
                           <div
                             className={clsx('h-full rounded-full transition-all', hit ? 'bg-success' : 'bg-accent')}
                             style={{ width: `${pct}%` }}
@@ -2549,19 +2581,21 @@ export function CropWorkbenchModal({
                     <span className="font-semibold text-text-primary">
                       {t('cropWorkbench.plantingLevelLabel')}
                     </span>
-                    <select
-                      value={plantingLevel}
-                      onChange={(e) =>
-                        setMeta((prev) => ({ ...prev, plantingLevel: Number(e.target.value) }))
+                    <SelectDropdown
+                      align="start"
+                      value={String(plantingLevel)}
+                      ariaLabel={t('cropWorkbench.plantingLevelLabel')}
+                      className="min-w-[160px]"
+                      triggerClassName="!h-8 text-xs font-semibold tabular-nums"
+                      minMenuWidth={180}
+                      onChange={(val) =>
+                        setMeta((prev) => ({ ...prev, plantingLevel: Number(val) }))
                       }
-                      className="rounded-lg border border-border bg-bg-secondary px-2.5 py-1.5 text-xs font-semibold text-text-primary"
-                    >
-                      {PLANTING_LEVELS.map((lv) => (
-                        <option key={lv.level} value={lv.level}>
-                          Lv.{lv.level} ({t('cropWorkbench.maxBagsCap', { bags: lv.maxFertilizerBags })})
-                        </option>
-                      ))}
-                    </select>
+                      options={PLANTING_LEVELS.map((lv) => ({
+                        value: String(lv.level),
+                        label: `Lv.${lv.level} (${t('cropWorkbench.maxBagsCap', { bags: lv.maxFertilizerBags })})`,
+                      }))}
+                    />
                   </div>
 
                   <div className="flex items-center gap-1.5">
@@ -2591,23 +2625,25 @@ export function CropWorkbenchModal({
                   <span className="font-semibold text-text-secondary">
                     {t('cropWorkbench.targetTierLabel')}
                   </span>
-                  <select
-                    value={effectiveTargetBags}
-                    onChange={(e) => setTargetBags(Number(e.target.value))}
-                    className="rounded-lg border border-border bg-bg-secondary px-2.5 py-1.5 text-xs font-semibold text-text-primary tabular-nums"
-                  >
-                    {fertilizerTiers
+                  <SelectDropdown
+                    align="start"
+                    value={String(effectiveTargetBags)}
+                    ariaLabel={t('cropWorkbench.targetTierLabel')}
+                    className="min-w-[205px]"
+                    triggerClassName="!h-8 text-xs font-semibold tabular-nums"
+                    minMenuWidth={230}
+                    onChange={(val) => setTargetBags(Number(val))}
+                    options={fertilizerTiers
                       .filter((tr) => tr.bags >= 10)
-                      .map((tr) => (
-                        <option key={tr.bags} value={tr.bags}>
-                          {t('cropWorkbench.tierOption', {
-                            bags: tr.bags,
-                            score: tr.scoreBar,
-                            time: formatDuration(tr.minutes, isZh),
-                          })}
-                        </option>
-                      ))}
-                  </select>
+                      .map((tr) => ({
+                        value: String(tr.bags),
+                        label: t('cropWorkbench.tierOption', {
+                          bags: tr.bags,
+                          score: tr.scoreBar,
+                          time: formatDuration(tr.minutes, isZh),
+                        }),
+                      }))}
+                  />
                 </div>
               </div>
 
@@ -3344,7 +3380,7 @@ export function CropWorkbenchModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
+      className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

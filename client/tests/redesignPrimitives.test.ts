@@ -12,7 +12,15 @@ import { ItemIcon } from '../src/components/ui/ItemIcon';
 import { DialogFrame } from '../src/components/ui/DialogFrame';
 import { Segmented } from '../src/components/ui/Segmented';
 import { KeycapButton } from '../src/components/ui/KeycapButton';
+import {
+  SelectDropdown,
+  computeDropdownPosition,
+  findNextEnabledOptionIndex,
+  isTargetInsideOwnedSelectMenu,
+  registerOwnedSelectMenu,
+} from '../src/components/ui/SelectDropdown';
 import { computeNextScheduleLabel } from '../src/components/Toolbar';
+import { shouldAutoRenameInstanceOnPreset } from '../src/components/TaskList';
 import {
   clearResourceDirty,
   isResourceDirty,
@@ -563,6 +571,215 @@ describe('verifyAndFinalizeResourceLoad', () => {
         });
       }
       vi.resetModules();
+    }
+  });
+});
+
+describe('syncAutoTruncateTitle', () => {
+  it('applies title only when overflowing, clears when wide enough, and preserves explicit titles', async () => {
+    const { syncAutoTruncateTitle } = await import('../src/utils/autoTruncateTitle');
+
+    const attrs = new Map<string, string>();
+    const dataset: Record<string, string> = {};
+    const makeEl = (opts: {
+      textContent: string;
+      scrollWidth: number;
+      clientWidth: number;
+      scrollHeight?: number;
+      clientHeight?: number;
+      initialTitle?: string;
+    }) => {
+      attrs.clear();
+      Object.keys(dataset).forEach((k) => delete dataset[k]);
+      if (opts.initialTitle !== undefined) attrs.set('title', opts.initialTitle);
+      return {
+        textContent: opts.textContent,
+        scrollWidth: opts.scrollWidth,
+        clientWidth: opts.clientWidth,
+        scrollHeight: opts.scrollHeight ?? 20,
+        clientHeight: opts.clientHeight ?? 20,
+        dataset,
+        hasAttribute: (k: string) => attrs.has(k),
+        getAttribute: (k: string) => attrs.get(k) ?? null,
+        setAttribute: (k: string, v: string) => {
+          attrs.set(k, v);
+        },
+        removeAttribute: (k: string) => {
+          attrs.delete(k);
+        },
+      } as unknown as HTMLElement;
+    };
+
+    // Overflowing -> sets title
+    const clipped = makeEl({ textContent: '  超长任务名称示例  ', scrollWidth: 220, clientWidth: 120 });
+    syncAutoTruncateTitle(clipped);
+    expect(attrs.get('title')).toBe('超长任务名称示例');
+    expect(dataset.mpAutoTitle).toBe('1');
+
+    // Widened -> clears auto-applied title
+    (clipped as unknown as { clientWidth: number }).clientWidth = 240;
+    syncAutoTruncateTitle(clipped);
+    expect(attrs.has('title')).toBe(false);
+    expect(dataset.mpAutoTitle).toBeUndefined();
+
+    // Explicit author title -> never overwritten or cleared
+    const explicit = makeEl({
+      textContent: '实例 1',
+      scrollWidth: 200,
+      clientWidth: 80,
+      initialTitle: '双击重命名',
+    });
+    syncAutoTruncateTitle(explicit);
+    expect(attrs.get('title')).toBe('双击重命名');
+    expect(dataset.mpAutoTitle).toBeUndefined();
+  });
+});
+
+describe('SelectDropdown helpers', () => {
+  it('computes viewport-safe dropdown position respecting titlebar offset without artificial 120px overflow', () => {
+    // Tight viewport where only 80px exists below and 40px above (below 32px titlebar)
+    const tight = computeDropdownPosition({
+      triggerRect: { top: 76, bottom: 108, left: 20, right: 200, width: 180 },
+      viewportWidth: 360,
+      viewportHeight: 200,
+      viewportTopOffset: 32,
+      minWidth: 180,
+    });
+    expect(tight).not.toBeNull();
+    expect(tight!.placement).toBe('bottom');
+    // spaceBelow = 200 - 108 - 4 - 8 = 80 (must NOT be forced up to 120)
+    expect(tight!.maxHeight).toBe(80);
+
+    // Near bottom -> flips above and respects titlebar inset (32 + 4 = 36)
+    const flipped = computeDropdownPosition({
+      triggerRect: { top: 460, bottom: 492, left: 600, right: 780, width: 180 },
+      viewportWidth: 850,
+      viewportHeight: 525,
+      viewportTopOffset: 32,
+      minWidth: 200,
+    });
+    expect(flipped).not.toBeNull();
+    expect(flipped!.placement).toBe('top');
+    expect(flipped!.maxHeight).toBeLessThanOrEqual(260);
+    expect(flipped!.left).toBe(580);
+
+    // Scrolled completely above titlebar -> returns null to auto-close
+    const offscreen = computeDropdownPosition({
+      triggerRect: { top: -10, bottom: 20, left: 20, right: 200, width: 180 },
+      viewportWidth: 850,
+      viewportHeight: 525,
+      viewportTopOffset: 32,
+    });
+    expect(offscreen).toBeNull();
+  });
+
+  it('skips disabled options in keyboard navigation and handles all-disabled lists', () => {
+    const opts = [
+      { disabled: true },
+      { disabled: false },
+      { disabled: true },
+      { disabled: false },
+    ];
+    expect(findNextEnabledOptionIndex(opts, 0, 1)).toBe(1);
+    expect(findNextEnabledOptionIndex(opts, 2, 1)).toBe(3);
+    expect(findNextEnabledOptionIndex(opts, 2, -1)).toBe(1);
+    expect(findNextEnabledOptionIndex([{ disabled: true }, { disabled: true }], 0, 1)).toBe(-1);
+    expect(findNextEnabledOptionIndex([], 0, 1)).toBe(-1);
+  });
+
+  it('scopes outside-click menu ownership strictly by ownerId', () => {
+    const childNode = {} as Node;
+    const menuEl = {
+      contains: (node: Node | null) => node === childNode,
+    } as unknown as HTMLElement;
+
+    const unregister = registerOwnedSelectMenu('connect-popover', menuEl);
+    expect(isTargetInsideOwnedSelectMenu('connect-popover', childNode)).toBe(true);
+    expect(isTargetInsideOwnedSelectMenu('other-popover', childNode)).toBe(false);
+    unregister();
+    expect(isTargetInsideOwnedSelectMenu('connect-popover', childNode)).toBe(false);
+  });
+
+  it('renders controlled value or placeholder without silently falling back to options[0]', () => {
+    const html = renderToStaticMarkup(
+      createElement(SelectDropdown, {
+        value: 'missing-id',
+        placeholder: '无',
+        ariaLabel: '自动启动实例',
+        options: [
+          { value: 'a', label: '日常领奖' },
+          { value: 'b', label: '定点钓鱼', disabled: true, disabledReason: '不兼容' },
+        ],
+        onChange: () => {},
+      }),
+    );
+    expect(html).toContain('无');
+    expect(html).not.toContain('日常领奖');
+    expect(html).toContain('aria-label="自动启动实例: 无"');
+
+    const incompatibleSelected = renderToStaticMarkup(
+      createElement(SelectDropdown, {
+        value: 'b',
+        ariaLabel: '资源包',
+        options: [
+          { value: 'a', label: '国服' },
+          { value: 'b', label: '国际服', disabled: true, disabledReason: '与当前控制器不兼容' },
+        ],
+        onChange: () => {},
+      }),
+    );
+    expect(incompatibleSelected).toContain('国际服');
+    expect(incompatibleSelected).toContain('title="与当前控制器不兼容"');
+  });
+});
+
+describe('EmptyInstanceGuide helpers and i18n', () => {
+  it('auto-renames only default generated instance names when target preset name is unused', () => {
+    const prefixes = ['配置', 'Config'];
+    expect(
+      shouldAutoRenameInstanceOnPreset({
+        currentName: '配置 1',
+        targetName: '日常领奖',
+        defaultPrefixes: prefixes,
+        otherInstanceNames: ['定点自动钓鱼'],
+      }),
+    ).toBe(true);
+
+    // Must not duplicate an existing tab name
+    expect(
+      shouldAutoRenameInstanceOnPreset({
+        currentName: '配置 2',
+        targetName: '日常领奖',
+        defaultPrefixes: prefixes,
+        otherInstanceNames: ['日常领奖', '定点自动钓鱼'],
+      }),
+    ).toBe(false);
+
+    // Must preserve custom user instance names
+    expect(
+      shouldAutoRenameInstanceOnPreset({
+        currentName: '我的小号',
+        targetName: '日常领奖',
+        defaultPrefixes: prefixes,
+        otherInstanceNames: [],
+      }),
+    ).toBe(false);
+  });
+
+  it('defines empty-instance guide keys across all 5 locales', () => {
+    const keys = [
+      'emptyTitle',
+      'emptySubtitle',
+      'emptySubtitleNoPreset',
+      'applyPresetDivider',
+      'queueEmptyHint',
+      'queueAddingHint',
+    ] as const;
+    for (const locale of [cn, tw, en, ja, ko]) {
+      for (const key of keys) {
+        expect(typeof locale.preset[key]).toBe('string');
+        expect(locale.preset[key].length).toBeGreaterThan(0);
+      }
     }
   });
 });

@@ -45,6 +45,7 @@ import {
   useResourceDirty,
   verifyAndFinalizeResourceLoad,
 } from '@/utils/resourceLoadGuard';
+import { SelectDropdown } from './ui/SelectDropdown';
 
 class DestroyInstanceError extends Error {
   constructor(cause: unknown, fallback: string) {
@@ -931,6 +932,13 @@ export function ConnectionPanel({
     if (isRunning) {
       // 任务运行中不允许切换资源
       setResourceError(t('resource.cannotSwitchWhileRunning'));
+      return;
+    }
+
+    // 复核资源包与当前控制器的兼容性，防止绕过禁选项
+    const { isIncompatible, reason } = getResourceCompatibility(resource);
+    if (isIncompatible) {
+      setResourceError(reason || t('resource.incompatibleController'));
       return;
     }
 
@@ -1923,11 +1931,12 @@ export function ConnectionPanel({
                 {allResources.length > 0 && (
                   <div className="pt-3 border-t border-border flex items-center justify-between gap-3">
                     <span className="text-[12.5px] font-medium text-text-secondary shrink-0">
-                      资源包
+                      {t('resource.title', '资源包')}
                     </span>
-                    <select
+                    <SelectDropdown
+                      ownerId="connect-popover"
                       value={currentResourceName || ''}
-                      aria-label={t('resource.selectResource')}
+                      ariaLabel={t('resource.selectResource')}
                       disabled={
                         isLoadingResource ||
                         activeInstance?.isRunning ||
@@ -1940,25 +1949,25 @@ export function ConnectionPanel({
                           ? t('resource.webuiHotSwitchUnsupported')
                           : undefined
                       }
-                      onChange={(e) => {
-                        const found = allResources.find((r) => r.name === e.target.value);
-                        if (found) handleResourceSelect(found);
-                      }}
-                      className="mp-input !h-8 !py-0 flex-1 min-w-0 text-[12.5px]"
-                    >
-                      {allResources.map((resource) => {
-                        const { isIncompatible } = getResourceCompatibility(resource);
-                        return (
-                          <option
-                            key={resource.name}
-                            value={resource.name}
-                            disabled={isIncompatible}
-                          >
-                            {getResourceDisplayName(resource)}
-                          </option>
-                        );
+                      className="flex-1 min-w-0"
+                      triggerClassName="!h-8 text-[12.5px]"
+                      minMenuWidth={200}
+                      options={allResources.map((resource) => {
+                        const { isIncompatible, reason } = getResourceCompatibility(resource);
+                        return {
+                          value: resource.name,
+                          label: getResourceDisplayName(resource),
+                          disabled: isIncompatible,
+                          disabledReason: isIncompatible
+                            ? reason || t('resource.incompatibleController')
+                            : undefined,
+                        };
                       })}
-                    </select>
+                      onChange={(nextName) => {
+                        const found = allResources.find((r) => r.name === nextName);
+                        if (found) void handleResourceSelect(found);
+                      }}
+                    />
                   </div>
                 )}
 

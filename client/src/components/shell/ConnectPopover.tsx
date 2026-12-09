@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
+import { isTargetInsideOwnedSelectMenu } from '@/components/ui/SelectDropdown';
 import { useShell } from './ShellContext';
 import { computeAnchoredPopoverStyle } from './popoverPosition';
 
@@ -54,12 +55,14 @@ export function ConnectPopover() {
       const target = event.target as HTMLElement | null;
       if (target && panelRef.current?.contains(target)) return;
       if (target && connectAnchorRef.current?.contains(target)) return;
+      if (isTargetInsideOwnedSelectMenu('connect-popover', target)) return;
       if (target?.closest?.('[data-connect-trigger="true"], [data-connection-dropdown="true"]')) {
         return;
       }
       setConnectPopoverOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if (event.key === 'Escape') setConnectPopoverOpen(false);
     };
 

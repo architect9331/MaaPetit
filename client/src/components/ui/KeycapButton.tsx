@@ -59,7 +59,7 @@ export function KeycapButton({
           'inline-flex h-8 min-w-[96px] items-center justify-center rounded-[8px] px-3 font-mono text-xs font-medium tabular-nums transition-all',
           recording
             ? 'border border-accent bg-[var(--mp-accent-soft)] text-accent ring-2 ring-accent/25'
-            : 'border border-border-strong border-b-[var(--mp-btn-border-bottom)] bg-[var(--color-kbd-bg,var(--color-bg-elevated))] text-[var(--color-kbd-text,var(--color-text-primary))] shadow-[0_1px_0_var(--color-kbd-border,var(--color-border-strong))] hover:border-accent/60',
+            : 'border border-border-strong bg-[var(--color-kbd-bg,var(--color-bg-elevated))] text-[var(--color-kbd-text,var(--color-text-primary))] hover:border-accent/60',
           disabled && 'opacity-50 cursor-not-allowed',
         )}
       >

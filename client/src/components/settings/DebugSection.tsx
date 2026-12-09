@@ -18,6 +18,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { isTauri, getDebugDir, getConfigDir, openDirectory } from '@/utils/paths';
 import { useExportLogs } from '@/utils/useExportLogs';
 import { SwitchButton } from '@/components/FormControls';
+import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { ExportLogsModal } from './ExportLogsModal';
 
 const RETENTION_DAY_OPTIONS = [7, 14, 30, 90] as const;
@@ -326,23 +327,25 @@ export function DebugSection() {
               <p className="mp-s-desc">{t('debug.logRetentionHint')}</p>
             </div>
             <div className="mp-s-ctrl flex-wrap">
-              <select
-                value={logRetentionDays}
-                aria-label={t('debug.logRetention')}
-                onChange={(event) => {
-                  const days = Number(event.target.value);
+              <SelectDropdown
+                value={String(logRetentionDays)}
+                ariaLabel={t('debug.logRetention')}
+                className="min-w-[132px]"
+                triggerClassName="!h-8"
+                minMenuWidth={160}
+                onChange={(val) => {
+                  const days = Number(val);
                   if (days === 0) setLogRetentionDays(0);
                   else setPendingRetentionDays(days);
                 }}
-                className="mp-input !h-8 !py-0"
-              >
-                <option value={0}>{t('debug.keepAllLogs')}</option>
-                {RETENTION_DAY_OPTIONS.map((days) => (
-                  <option key={days} value={days}>
-                    {t('debug.keepLogDays', { days })}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: '0', label: t('debug.keepAllLogs') },
+                  ...RETENTION_DAY_OPTIONS.map((days) => ({
+                    value: String(days),
+                    label: t('debug.keepLogDays', { days }),
+                  })),
+                ]}
+              />
               <button
                 type="button"
                 onClick={() => setConfirmClearLogs(true)}

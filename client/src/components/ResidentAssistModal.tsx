@@ -352,7 +352,7 @@ export function ResidentAssistModal({
           isPage ? 'px-5 lg:px-8 py-5' : 'p-4 sm:p-5',
         )}
       >
-        <div className={clsx(isPage ? 'max-w-[1040px] space-y-5' : 'space-y-3.5')}>
+        <div className={clsx(isPage ? 'w-full space-y-5' : 'space-y-3.5')}>
           {isPage && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border bg-bg-panel px-4 py-3 text-[13px] text-text-secondary">
               <span className="min-w-0 flex-1">{t('residentAssist.expandedSaveHint')}</span>
@@ -436,7 +436,7 @@ export function ResidentAssistModal({
                   </div>
                 </div>
 
-                <div className={clsx('grid grid-cols-1 gap-2.5', isPage ? 'md:grid-cols-2' : 'sm:grid-cols-2')}>
+                <div className={clsx('grid grid-cols-1 gap-2.5', isPage ? 'md:grid-cols-2 2xl:grid-cols-3' : 'sm:grid-cols-2')}>
                   {items.map((item) => {
                     const Icon = item.icon;
                     const checked = !!explorationSettings[item.key];
@@ -552,7 +552,7 @@ export function ResidentAssistModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl bg-accent px-4 py-1.5 text-xs font-semibold text-on-accent transition-colors hover:bg-accent-hover"
+              className="mp-btn mp-btn-sm mp-btn-primary"
             >
               {t('residentAssist.done')}
             </button>
@@ -572,7 +572,7 @@ export function ResidentAssistModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+      className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-[130] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}

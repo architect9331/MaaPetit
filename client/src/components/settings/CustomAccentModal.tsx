@@ -175,7 +175,7 @@ export function CustomAccentModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
+      className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -326,7 +326,7 @@ export function CustomAccentModal({
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  className="px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 shadow-sm"
+                  className="px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200"
                   style={{
                     backgroundColor: accentMainColor,
                     color: onAccentColor(accentMainColor),
@@ -366,16 +366,18 @@ export function CustomAccentModal({
         </div>
 
         {/* 底部操作按钮 */}
-        <div className="px-6 py-4 border-t border-border flex justify-end gap-3 bg-bg-tertiary/30">
+        <div className="px-6 py-4 border-t border-border flex justify-end gap-2.5 bg-bg-tertiary/30">
           <button
+            type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-lg text-sm font-medium bg-bg-tertiary hover:bg-bg-hover text-text-secondary transition-colors"
+            className="mp-btn"
           >
             {t('common.cancel')}
           </button>
           <button
+            type="button"
             onClick={handleSave}
-            className="px-4 py-2 rounded-lg text-sm font-medium bg-accent text-on-accent hover:bg-accent-hover transition-colors shadow-sm"
+            className="mp-btn mp-btn-primary"
           >
             {t('common.save')}
           </button>

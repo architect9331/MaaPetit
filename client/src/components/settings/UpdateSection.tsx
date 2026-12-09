@@ -32,6 +32,7 @@ import { isTauri } from '@/utils/paths';
 import { ReleaseNotes, DownloadProgressBar } from '../UpdateInfoCard';
 import { SwitchTrack } from '../ui/SwitchTrack';
 import { DialogFrame } from '../ui/DialogFrame';
+import { SelectDropdown } from '../ui/SelectDropdown';
 
 export function UpdateSection({ checkTrigger }: { checkTrigger?: number }) {
   const { t } = useTranslation();
@@ -721,17 +722,20 @@ export function UpdateSection({ checkTrigger }: { checkTrigger?: number }) {
               <p className="mp-s-desc">正式版优先可靠，公测版可提前体验新功能</p>
             </div>
             <div className="mp-s-ctrl">
-              <select
+              <SelectDropdown
                 value={mirrorChyanSettings.channel}
-                aria-label={t('mirrorChyan.channel')}
-                onChange={(e) =>
-                  setMirrorChyanChannel(e.target.value as 'stable' | 'beta')
+                ariaLabel={t('mirrorChyan.channel')}
+                className="w-36"
+                triggerClassName="!h-8"
+                minMenuWidth={150}
+                onChange={(val) =>
+                  setMirrorChyanChannel(val as 'stable' | 'beta')
                 }
-                className="mp-input !h-8 !py-0 w-36"
-              >
-                <option value="stable">{t('mirrorChyan.channelStable')}</option>
-                <option value="beta">{t('mirrorChyan.channelBeta')}</option>
-              </select>
+                options={[
+                  { value: 'stable', label: t('mirrorChyan.channelStable') },
+                  { value: 'beta', label: t('mirrorChyan.channelBeta') },
+                ]}
+              />
             </div>
           </div>
         )}
@@ -864,7 +868,7 @@ export function UpdateSection({ checkTrigger }: { checkTrigger?: number }) {
                   type="button"
                   onClick={() => void handleSaveGithubPat()}
                   disabled={!githubPatInput.trim() || savingGithubPat}
-                  className="mp-btn mp-btn-sm mp-btn-primary"
+                  className="mp-btn mp-btn-sm"
                 >
                   {savingGithubPat && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>{t('common.save')}</span>

@@ -8,6 +8,7 @@ import { defaultAddTaskPanelHeight, defaultWindowSize } from '@/types/config';
 import { isTauri } from '@/utils/paths';
 import { SwitchButton } from '@/components/FormControls';
 import { DesktopOnlyWrapper } from '@/components/ui/DesktopOnlyWrapper';
+import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import type { LanguagePreference } from '@/i18n';
 
 const LANGUAGE_OPTIONS: ReadonlyArray<{ value: LanguagePreference; label: string }> = [
@@ -135,18 +136,18 @@ export function GeneralSection() {
             <p className="mp-s-desc">支持跟随系统 / 简中 / 繁中 / English / 日本語 / 한국어</p>
           </div>
           <div className="mp-s-ctrl">
-            <select
+            <SelectDropdown
               value={language}
-              onChange={(e) => setLanguage(e.target.value as LanguagePreference)}
-              aria-label={t('settings.language')}
-              className="mp-input !h-8 !py-0 w-44"
-            >
-              {LANGUAGE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setLanguage(val as LanguagePreference)}
+              ariaLabel={t('settings.language')}
+              className="w-44"
+              triggerClassName="!h-8"
+              minMenuWidth={176}
+              options={LANGUAGE_OPTIONS.map((opt) => ({
+                value: opt.value,
+                label: opt.value === 'system' ? t('settings.languageSystem', opt.label) : opt.label,
+              }))}
+            />
           </div>
         </div>
 
@@ -193,19 +194,22 @@ export function GeneralSection() {
                 )}
               </div>
               <div className="mp-s-ctrl flex-wrap gap-2.5">
-                <select
+                <SelectDropdown
                   value={autoStartInstanceId ?? ''}
-                  onChange={(e) => setAutoStartInstanceId(e.target.value || undefined)}
-                  aria-label={t('settings.autoStartInstance')}
-                  className="mp-input !h-8 !py-0 min-w-[144px]"
-                >
-                  <option value="">{t('settings.autoStartInstanceNone')}</option>
-                  {instances.map((inst) => (
-                    <option key={inst.id} value={inst.id}>
-                      {inst.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setAutoStartInstanceId(val || undefined)}
+                  ariaLabel={t('settings.autoStartInstance')}
+                  placeholder={t('settings.autoStartInstanceNone')}
+                  className="min-w-[144px]"
+                  triggerClassName="!h-8"
+                  minMenuWidth={180}
+                  options={[
+                    { value: '', label: t('settings.autoStartInstanceNone') },
+                    ...instances.map((inst) => ({
+                      value: inst.id,
+                      label: inst.name,
+                    })),
+                  ]}
+                />
                 <span className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
                   <span>手动启动也执行</span>
                   <SwitchButton

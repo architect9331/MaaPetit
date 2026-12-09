@@ -294,20 +294,20 @@ export default {
   // 特殊任务
   specialTask: {
     sleep: {
-      label: '⏳ 倒计时',
+      label: '倒计时',
       optionLabel: '倒计时设置',
       inputLabel: '等待时间（秒）',
       inputError: '请输入正整数',
     },
     waitUntil: {
-      label: '⏰ 定时等待',
+      label: '定时等待',
       optionLabel: '时间设置',
       optionDescription:
         '等待到指定时间点后继续执行，仅支持 24 小时内。若目标时间已过则等待到次日该时间',
       inputLabel: '目标时间',
     },
     launch: {
-      label: '▶️ 自定义程序',
+      label: '自定义程序',
       optionLabel: '程序设置',
       programLabel: '程序路径',
       programPlaceholder: '输入程序路径或点击右侧浏览...',
@@ -328,7 +328,7 @@ export default {
       cmdNo: '直接启动子进程',
     },
     notify: {
-      label: '💬 系统通知',
+      label: '系统通知',
       optionLabel: '通知设置',
       titleLabel: '通知标题',
       titlePlaceholder: '输入通知标题',
@@ -336,13 +336,13 @@ export default {
       bodyPlaceholder: '输入通知内容',
     },
     webhook: {
-      label: '🔔 Webhook',
+      label: 'Webhook',
       optionLabel: '请求设置',
       urlLabel: '请求地址',
       urlPlaceholder: '输入完整的 URL（如 https://example.com/webhook?key=xxx）',
     },
     killProc: {
-      label: '⛔ 结束进程',
+      label: '结束进程',
       selfLabel: '结束自身进程',
       selfDescription: '开启时结束本程序自身进程；关闭后可输入其他进程名称来结束',
       selfYes: '结束自身',
@@ -352,7 +352,7 @@ export default {
       namePlaceholder: '输入要结束的进程名（如 notepad.exe）',
     },
     power: {
-      label: '⚡ 电脑操作',
+      label: '电脑操作',
       optionLabel: '操作类型',
       shutdown: '关机',
       restart: '重启',
@@ -466,7 +466,7 @@ export default {
   },
 
   action: {
-    preAction: '▶️ 前置程序',
+    preAction: '前置程序',
     program: '程序路径',
     programPlaceholder: '输入程序路径或点击右侧浏览...',
     args: '附加参数',
@@ -504,7 +504,7 @@ export default {
     pretaskExitCode: '预任务退出码: {{code}}',
     pretaskFailed: '预任务执行失败: {{error}}',
     preActionConnectDelay: '等待 {{seconds}} 秒后连接...',
-    autoPreActionName: '▶️ 启动 {{name}}',
+    autoPreActionName: '启动 {{name}}',
     autoPreActionAdded: '已自动添加前置程序: {{name}}（默认未启用）',
     removeConfirmTitle: '删除前置程序',
     removeConfirmMessage: '确定要删除这个前置程序吗？',
@@ -536,6 +536,12 @@ export default {
   preset: {
     title: '选择预设方案',
     hint: '一键应用预定义的任务配置，快速开始',
+    emptyTitle: '当前实例还没有任务',
+    emptySubtitle: '可手动添加任务、导入已有配置，或直接套用下方预设方案',
+    emptySubtitleNoPreset: '点击下方按钮添加任务，或直接导入已有配置',
+    applyPresetDivider: '或快速套用预设方案',
+    queueEmptyHint: '在右侧添加任务、导入配置或套用预设',
+    queueAddingHint: '在右侧点击任务即可加入此队列',
     taskCount: '个任务',
     skipToManual: '跳过，手动添加任务',
     importConfig: '从剪贴板导入配置',
@@ -814,11 +820,18 @@ export default {
   onboarding: {
     title: '连接设备',
     message: '在右侧「连接设置」面板中选择设备并加载资源，完成后即可开始运行任务。',
+    desktopMessage: '点击右上角「连接设置」选择游戏窗口并加载资源包，底部状态栏也可随时查看或切换连接。',
     addTaskTitle: '添加任务',
     addTaskMessage: '点击这里浏览可用任务，将需要执行的任务添加到列表中。',
+    desktopAddTaskMessage: '在这里搜索并添加更多任务到当前实例队列，完成后点击「完成」即可返回参数配置。',
     tabBarTitle: '管理多个配置',
     tabBarMessage:
       '通过顶部标签页可以新建或切换不同的配置——例如一个用于日常挂机，另一个用于实时小工具，各配置的任务和设备设置互相独立。',
+    desktopTabBarMessage:
+      '在左侧「实例」栏可以新建、排序或切换不同的实例配置——例如分别用于日常领奖与挂机钓鱼，各实例的任务和设备设置互相独立。',
+    taskListTitle: '管理实例任务列表',
+    taskListMessage:
+      '在这里勾选本次要执行的任务、拖拽调整执行顺序，点击任意任务即可在右侧面板配置详细参数。',
     next: '下一步',
     prev: '上一步',
     gotIt: '知道了',
@@ -1716,7 +1729,7 @@ export default {
     tabCatalog: '食谱与 Buff 速查',
     tabPantry: '食材反查',
     tabCollection: '图鉴收集',
-    pureStamina: '纯回体 · 无附加词条',
+    pureStamina: '纯回体',
     buffGuaranteed: '必出',
     priceLabel: '{{price}} 碎钱',
     purpleShort: '紫',

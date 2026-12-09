@@ -31,7 +31,7 @@ export function Segmented<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={clsx(
-        'inline-flex items-center gap-0.5 rounded-[8px] border border-border bg-bg-panel p-0.5 shadow-[var(--mp-shadow-inset)]',
+        'mp-segmented',
         className,
       )}
     >
@@ -49,11 +49,9 @@ export function Segmented<T extends string>({
               if (!option.disabled && !active) onChange(option.value);
             }}
             className={clsx(
-              'inline-flex items-center justify-center gap-1.5 rounded-[6px] whitespace-nowrap transition-all',
-              size === 'sm' ? 'h-6 px-2.5 text-xs' : 'h-7 px-3 text-[13px]',
-              active
-                ? 'bg-bg-elevated text-text-primary font-semibold shadow-[var(--mp-shadow-thumb)]'
-                : 'text-text-secondary hover:text-text-primary',
+              'mp-seg-item',
+              size === 'sm' ? '!h-6 !px-2.5 !text-xs' : '!h-7 !px-3 !text-[13px]',
+              active && 'active',
               option.disabled && 'opacity-45 cursor-not-allowed',
             )}
           >

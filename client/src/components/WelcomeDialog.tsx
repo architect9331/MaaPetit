@@ -121,7 +121,10 @@ function WelcomeDialogView({ html, isLoading = false, onClose, title }: WelcomeD
 
   return (
     <ModalPortal>
-      <div className="fixed inset-0 z-50 flex items-center justify-center">
+      <div
+        data-mp-blocking-modal="true"
+        className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center"
+      >
         <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
 
         <div

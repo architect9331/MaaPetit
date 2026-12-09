@@ -5,15 +5,19 @@
    portal dialogs opt into the same scope as the page. Native dark colors remain. */
 :is([data-testid='aggregator-page'], .aggregator-surface) {
   --aggregator-accent-text: color-mix(in srgb, var(--color-accent-hover) 88%, var(--color-text-primary));
-  --aggregator-accent-fill: var(--aggregator-accent-text);
-  --aggregator-accent-hover: color-mix(in srgb, var(--color-accent-hover) 78%, var(--color-text-primary));
-  --aggregator-on-accent: var(--color-bg-secondary);
+  --aggregator-accent-fill: var(--color-cta-bg, var(--color-accent));
+  --aggregator-accent-hover: var(--color-cta-hover, var(--color-accent-hover));
+  --aggregator-on-accent: var(--color-cta-text, var(--color-on-accent));
+}
+/* Quece Sky (#2563eb) already exceeds 4.5:1 AA on all light surfaces; keep exact Artideck blue. */
+html[data-maapetit-accent='quece']:not(.dark) :is([data-testid='aggregator-page'], .aggregator-surface) {
+  --aggregator-accent-text: var(--color-accent);
 }
 .dark :is([data-testid='aggregator-page'], .aggregator-surface) {
   --aggregator-accent-text: var(--color-accent);
-  --aggregator-accent-fill: var(--color-accent);
-  --aggregator-accent-hover: var(--color-accent-hover);
-  --aggregator-on-accent: var(--color-on-accent);
+  --aggregator-accent-fill: var(--color-cta-bg, var(--color-accent));
+  --aggregator-accent-hover: var(--color-cta-hover, var(--color-accent-hover));
+  --aggregator-on-accent: var(--color-cta-text, var(--color-on-accent));
 }
 :is([data-testid='aggregator-page'], .aggregator-surface) .text-accent,
 :is([data-testid='aggregator-page'], .aggregator-surface) .hover\:text-accent:hover {
@@ -29,11 +33,13 @@
   color: var(--aggregator-on-accent) !important;
 }
 :is([data-testid='aggregator-page'], .aggregator-surface) .aggregator-primary {
-  background-color: var(--aggregator-accent-fill) !important;
+  border: none !important;
+  background: var(--aggregator-accent-fill) !important;
   color: var(--aggregator-on-accent) !important;
+  box-shadow: none;
 }
-:is([data-testid='aggregator-page'], .aggregator-surface) .aggregator-primary:hover {
-  background-color: var(--aggregator-accent-hover) !important;
+:is([data-testid='aggregator-page'], .aggregator-surface) .aggregator-primary:hover:not(:disabled) {
+  background: var(--aggregator-accent-hover) !important;
 }
 
 /* A rare home discovery always uses gold, whichever theme is active. */
@@ -610,51 +616,138 @@ body {
   font-weight: 600;
 }
 
-/* driver.js 引导样式覆盖 - 匹配项目主题 */
+/* driver.js 引导样式覆盖 - 对齐新版 Cool Light / Classic Dark 浮层卡片体系 */
 .mxu-onboarding-popover.driver-popover {
-  background-color: var(--color-accent);
-  color: var(--color-on-accent);
+  background-color: var(--color-bg-elevated, var(--color-bg-secondary));
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 14px;
+  box-shadow: var(--mp-shadow-popover);
+  padding: 16px 18px 14px;
+  min-width: 280px;
+  max-width: 348px;
+  font-family: inherit;
 }
 
 .mxu-onboarding-popover .driver-popover-title {
-  color: var(--color-on-accent);
-  font-size: 0.875rem;
+  color: var(--color-text-primary);
+  font-family: inherit;
+  font-size: 15px;
   font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
 }
 
 .mxu-onboarding-popover .driver-popover-description {
-  color: color-mix(in srgb, var(--color-on-accent) 90%, transparent);
-  font-size: 0.75rem;
-  line-height: 1.5;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  margin-top: 6px;
 }
 
 .mxu-onboarding-popover .driver-popover-close-btn {
-  color: color-mix(in srgb, var(--color-on-accent) 80%, transparent);
+  color: var(--color-text-muted);
+  border-radius: 6px;
+  transition: color 120ms ease, background-color 120ms ease;
 }
 
 .mxu-onboarding-popover .driver-popover-close-btn:hover {
-  color: var(--color-on-accent);
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-hover);
+}
+
+.mxu-onboarding-popover .driver-popover-footer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mxu-onboarding-popover .driver-popover-progress-text {
+  color: var(--color-text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.mxu-onboarding-popover .driver-popover-navigation-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mxu-onboarding-popover .driver-popover-navigation-btns button {
+  font-family: inherit;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  text-shadow: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: filter 120ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.mxu-onboarding-popover .driver-popover-navigation-btns .driver-popover-prev-btn {
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-bg-elevated, var(--color-bg-secondary));
+  color: var(--color-text-primary);
+  box-shadow: var(--mp-shadow-ctrl);
+}
+
+.mxu-onboarding-popover .driver-popover-navigation-btns .driver-popover-prev-btn:hover {
+  filter: brightness(0.98);
+}
+
+.mxu-onboarding-popover .driver-popover-navigation-btns .driver-popover-next-btn {
+  border: none;
+  background: var(--color-cta-bg, var(--color-accent));
+  color: var(--color-cta-text, var(--color-on-accent));
+  box-shadow: none;
+}
+
+.mxu-onboarding-popover .driver-popover-navigation-btns .driver-popover-next-btn:hover {
+  background: var(--color-cta-hover, var(--color-accent-hover));
+  filter: none;
 }
 
 .mxu-onboarding-popover .driver-popover-arrow-side-left {
-  border-left-color: var(--color-accent);
+  border-left-color: var(--color-bg-elevated, var(--color-bg-secondary));
 }
 
 .mxu-onboarding-popover .driver-popover-arrow-side-right {
-  border-right-color: var(--color-accent);
+  border-right-color: var(--color-bg-elevated, var(--color-bg-secondary));
 }
 
 .mxu-onboarding-popover .driver-popover-arrow-side-top {
-  border-top-color: var(--color-accent);
+  border-top-color: var(--color-bg-elevated, var(--color-bg-secondary));
 }
 
 .mxu-onboarding-popover .driver-popover-arrow-side-bottom {
-  border-bottom-color: var(--color-accent);
+  border-bottom-color: var(--color-bg-elevated, var(--color-bg-secondary));
 }
 
 /* className 不能包含 "driver-popover"，否则会被 driver.js 的事件嗅探吞掉点击 */
 .mxu-onboarding-popover .mxu-onboarding-skip {
-  margin-right: auto;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-muted);
+  box-shadow: none;
+  padding: 0 8px;
+}
+
+.mxu-onboarding-popover .mxu-onboarding-skip:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 
 /* 背景图片模式下让UI元素背景半透明 */

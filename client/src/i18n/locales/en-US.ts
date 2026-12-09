@@ -298,20 +298,20 @@ export default {
   // Special tasks
   specialTask: {
     sleep: {
-      label: '⏳ Countdown',
+      label: 'Countdown',
       optionLabel: 'Countdown Settings',
       inputLabel: 'Wait Time (seconds)',
       inputError: 'Please enter a positive integer',
     },
     waitUntil: {
-      label: '⏰ Wait Until',
+      label: 'Wait Until',
       optionLabel: 'Time Settings',
       optionDescription:
         'Waits until the specified time before continuing. Only supports within 24 hours. If the target time has passed today, it will wait until that time tomorrow',
       inputLabel: 'Target Time',
     },
     launch: {
-      label: '▶️ Custom Program',
+      label: 'Custom Program',
       optionLabel: 'Program Settings',
       programLabel: 'Program Path',
       programPlaceholder: 'Enter program path or click browse...',
@@ -334,7 +334,7 @@ export default {
       cmdNo: 'Launch as direct subprocess',
     },
     notify: {
-      label: '💬 System Notification',
+      label: 'System Notification',
       optionLabel: 'Notification Settings',
       titleLabel: 'Title',
       titlePlaceholder: 'Enter notification title',
@@ -342,13 +342,13 @@ export default {
       bodyPlaceholder: 'Enter notification content',
     },
     webhook: {
-      label: '🔔 Webhook',
+      label: 'Webhook',
       optionLabel: 'Request Settings',
       urlLabel: 'Request URL',
       urlPlaceholder: 'Enter full URL (e.g. https://example.com/webhook?key=xxx)',
     },
     killProc: {
-      label: '⛔ Kill Process',
+      label: 'Kill Process',
       selfLabel: 'Kill Self',
       selfDescription:
         'When enabled, terminates this application itself; when disabled, you can enter another process name to kill',
@@ -359,7 +359,7 @@ export default {
       namePlaceholder: 'Enter process name (e.g. notepad.exe)',
     },
     power: {
-      label: '⚡ Power Action',
+      label: 'Power Action',
       optionLabel: 'Action Type',
       shutdown: 'Shutdown',
       restart: 'Restart',
@@ -475,7 +475,7 @@ export default {
   },
 
   action: {
-    preAction: '▶️ Pre-Program',
+    preAction: 'Pre-Program',
     program: 'Program Path',
     programPlaceholder: 'Enter program path or browse...',
     args: 'Arguments',
@@ -514,7 +514,7 @@ export default {
     pretaskExitCode: 'Pre-task exit code: {{code}}',
     pretaskFailed: 'Pre-task failed: {{error}}',
     preActionConnectDelay: 'Waiting {{seconds}} seconds before connecting...',
-    autoPreActionName: '▶️ Launch {{name}}',
+    autoPreActionName: 'Launch {{name}}',
     autoPreActionAdded: 'Auto-added pre-action: {{name}} (disabled by default)',
     removeConfirmTitle: 'Delete pre-action',
     removeConfirmMessage: 'Are you sure you want to delete this pre-action?',
@@ -546,6 +546,12 @@ export default {
   preset: {
     title: 'Choose a Preset',
     hint: 'Apply a predefined task configuration to get started quickly',
+    emptyTitle: 'No tasks in this instance yet',
+    emptySubtitle: 'Add tasks manually, import an existing config, or apply a preset below',
+    emptySubtitleNoPreset: 'Add tasks below or import an existing configuration',
+    applyPresetDivider: 'Or apply a preset',
+    queueEmptyHint: 'Add tasks, import a config, or pick a preset on the right',
+    queueAddingHint: 'Click tasks on the right to add them to this queue',
     taskCount: 'tasks',
     skipToManual: 'Skip, add tasks manually',
     importConfig: 'Import config from clipboard',
@@ -838,11 +844,20 @@ export default {
     title: 'Connect a Device',
     message:
       'Select a device and load resources in the "Connection Settings" panel on the right — once done, you\'re ready to run tasks.',
+    desktopMessage:
+      'Click "Connection" in the top-right header to choose a game window and load resources. You can also check or switch connections anytime from the bottom status bar.',
     addTaskTitle: 'Add Tasks',
     addTaskMessage: 'Click here to browse available tasks and add the ones you need to the list.',
+    desktopAddTaskMessage:
+      'Search and add more tasks to the current instance queue here, then click "Done" to return to task options.',
     tabBarTitle: 'Manage Configurations',
     tabBarMessage:
       'Use the tabs at the top to create or switch between configurations — for example, one for daily automation and another for real-time utilities. Each configuration maintains its own tasks and device settings independently.',
+    desktopTabBarMessage:
+      'Create, reorder, or switch instances in the left sidebar — each instance maintains its own task queue and device settings independently.',
+    taskListTitle: 'Instance Task Queue',
+    taskListMessage:
+      'Toggle tasks to run, drag to reorder execution priority, and select any task to configure its options in the right pane.',
     next: 'Next',
     prev: 'Previous',
     gotIt: 'Got it',
@@ -1770,7 +1785,7 @@ export default {
     tabCatalog: 'Recipes & Buffs',
     tabPantry: 'Pantry Matcher',
     tabCollection: 'Collection',
-    pureStamina: 'Stamina Only · No Buff',
+    pureStamina: 'Stamina Only',
     buffGuaranteed: '100%',
     priceLabel: '{{price}} Dough',
     purpleShort: 'P',

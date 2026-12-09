@@ -6,6 +6,7 @@ import { isTauri } from '@/utils/paths';
 import type { Match, OutfitResult, ScoringCatalog } from '@/services/scoring/types';
 import { ModalPortal, useModalFocusTrap } from './ui/Modal';
 import { primaryButton, secondaryButton } from './ui/FeaturePage';
+import { SelectDropdown } from './ui/SelectDropdown';
 
 interface GamePhotoItem {
   path: string;
@@ -194,7 +195,7 @@ export function WardrobePhotoCardModal({ open, onClose, outfit, match, catalog, 
 
   return (
     <ModalPortal>
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs" onClick={onClose}>
+      <div className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs" onClick={onClose}>
         <div ref={panelRef} role="dialog" aria-modal="true" aria-label="生成穿搭与相册分享卡"
           className="w-full max-w-3xl rounded-2xl border border-border bg-bg-secondary p-5 text-text-primary shadow-xl"
           onClick={(e) => e.stopPropagation()}>
@@ -207,20 +208,27 @@ export function WardrobePhotoCardModal({ open, onClose, outfit, match, catalog, 
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               {photos.length > 0 && (
-                <select aria-label="选择游戏本地相册照片" value={selectedPath}
-                  onChange={(e) => {
+                <SelectDropdown
+                  align="start"
+                  ariaLabel="选择游戏本地相册照片"
+                  value={selectedPath}
+                  onChange={(val) => {
                     initializedRef.current = true;
-                    const val = e.target.value;
                     setSelectedPath(val);
                     if (!val) setPhotoImg(null);
                     if (fileRef.current) fileRef.current.value = '';
                   }}
-                  className="max-w-xs rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-xs outline-none focus:border-accent">
-                  <option value="">不附带照片（仅纯文字卡片）</option>
-                  {photos.map((p) => (
-                    <option key={p.path} value={p.path}>[{p.source}] {p.filename}</option>
-                  ))}
-                </select>
+                  className="w-64 max-w-full"
+                  triggerClassName="!h-8 text-xs"
+                  minMenuWidth={240}
+                  options={[
+                    { value: '', label: '不附带照片（仅纯文字卡片）' },
+                    ...photos.map((p) => ({
+                      value: p.path,
+                      label: `[${p.source}] ${p.filename}`,
+                    })),
+                  ]}
+                />
               )}
               <button type="button" onClick={() => fileRef.current?.click()} className={secondaryButton}>
                 <FolderOpen className="h-3.5 w-3.5" />选择本地照片

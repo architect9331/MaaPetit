@@ -15,6 +15,7 @@ import { SortableContext, rectSortingStrategy } from '@dnd-kit/sortable';
 import { useAppStore } from '@/stores/appStore';
 import { getAccentInfoList, type AccentColor, type CustomAccent } from '@/themes';
 import { SortableAccentTile } from './SortableAccentTile';
+import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { isTauri } from '@/utils/windowUtils';
 
 interface AppearanceSectionProps {
@@ -94,7 +95,7 @@ export function AppearanceSection({
                 className={clsx(
                   'group text-left rounded-[12px] border p-2.5 transition-all bg-bg-elevated',
                   active
-                    ? 'border-accent ring-1 ring-accent/25 shadow-[var(--mp-shadow-ctrl)]'
+                    ? 'border-accent ring-1 ring-accent/25'
                     : 'border-border hover:border-border-strong',
                 )}
               >
@@ -155,23 +156,26 @@ export function AppearanceSection({
             {t('settings.languageSystem')} / 简体中文 / 繁體中文 / English / 日本語 / 한국어
           </div>
         </div>
-        <select
-          aria-label={t('settings.language')}
+        <SelectDropdown
+          ariaLabel={t('settings.language')}
           value={language}
-          onChange={(e) =>
+          onChange={(val) =>
             handleLanguageChange(
-              e.target.value as 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR',
+              val as 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR',
             )
           }
-          className="mp-input w-[200px] shrink-0 text-[13px]"
-        >
-          <option value="system">{t('settings.languageSystem')}</option>
-          <option value="zh-CN">简体中文</option>
-          <option value="zh-TW">繁體中文</option>
-          <option value="en-US">English</option>
-          <option value="ja-JP">日本語</option>
-          <option value="ko-KR">한국어</option>
-        </select>
+          className="w-[200px] shrink-0"
+          triggerClassName="text-[13px]"
+          minMenuWidth={200}
+          options={[
+            { value: 'system', label: t('settings.languageSystem') },
+            { value: 'zh-CN', label: '简体中文' },
+            { value: 'zh-TW', label: '繁體中文' },
+            { value: 'en-US', label: 'English' },
+            { value: 'ja-JP', label: '日本語' },
+            { value: 'ko-KR', label: '한국어' },
+          ]}
+        />
       </div>
 
       {/* 强调色 */}

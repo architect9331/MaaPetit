@@ -84,7 +84,7 @@ export function ConfirmDialog({
     <ModalPortal>
       <div
         data-mp-blocking-modal="true"
-        className="fixed inset-0 z-[155] flex items-center justify-center p-4"
+        className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-[155] flex items-center justify-center p-4"
         style={{ backgroundColor: 'var(--color-backdrop, rgba(15, 23, 42, 0.36))' }}
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) onCancel();

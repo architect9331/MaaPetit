@@ -3,6 +3,7 @@ import { Trophy } from 'lucide-react';
 import clsx from 'clsx';
 import type { Match } from '@/services/scoring/types';
 import { Segmented } from './ui/FeaturePage';
+import { SelectDropdown } from './ui/SelectDropdown';
 
 type Category = 'current' | 'past' | 'contest' | 'other';
 interface Series { group: string; label: string; region: string; date: string; stages: [string, Match][] }
@@ -76,15 +77,29 @@ export function WardrobeMatchPicker({ matches, value, onChange }: {
       {category === 'current' && latest && <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
         <Trophy className="h-4 w-4 shrink-0 text-accent-secondary" /><span className="truncate">{latest.label.replace(/\s*\(.*\)/, '')}</span>
         <span className="shrink-0 text-xs font-normal tabular-nums text-text-muted">{latest.date} 开始</span></p>}
-      {(category === 'contest' || category === 'other') && <select aria-label="选择比赛" value={series?.group ?? ''} onChange={(event) => {
-        const row = inCategory.find((item) => item.group === event.target.value);
-        if (row) onChange(row.stages[0][0]);
-      }} className="min-w-48 rounded-lg border border-border bg-bg-primary px-3 py-1.5 text-sm outline-none focus:border-accent">
-        {regions.length > 1
-          ? regions.map((region) => <optgroup key={region} label={region}>{inCategory.filter((row) => row.region === region)
-            .map((row) => <option key={row.group} value={row.group}>{row.label}</option>)}</optgroup>)
-          : inCategory.map((row) => <option key={row.group} value={row.group}>{row.label}</option>)}
-      </select>}
+      {(category === 'contest' || category === 'other') && (
+        <SelectDropdown
+          align="start"
+          ariaLabel="选择比赛"
+          value={series?.group ?? ''}
+          onChange={(val) => {
+            const row = inCategory.find((item) => item.group === val);
+            if (row) onChange(row.stages[0][0]);
+          }}
+          className="min-w-48"
+          triggerClassName="!h-8 text-sm"
+          minMenuWidth={240}
+          options={
+            regions.length > 1
+              ? regions.flatMap((region) =>
+                  inCategory
+                    .filter((row) => row.region === region)
+                    .map((row) => ({ value: row.group, label: row.label, description: region })),
+                )
+              : inCategory.map((row) => ({ value: row.group, label: row.label }))
+          }
+        />
+      )}
     </div>
     {category === 'current' && stale && <p className="mt-2 text-xs text-warning">资料还没有更新到最新一期，这里显示的是已收录的最近一期。</p>}
     {category === 'past'

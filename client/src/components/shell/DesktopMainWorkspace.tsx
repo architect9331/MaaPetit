@@ -10,6 +10,7 @@ import {
   isTaskCompatible,
 } from '@/stores/helpers';
 import { TaskList, AddTaskPanel, LogsPanel } from '@/components';
+import { EmptyInstanceGuide } from '@/components/TaskList';
 import { TaskDetailPanel } from '@/components/TaskItem';
 import { isTaskAvailable } from '@/utils/developerTasks';
 import { useShell } from './ShellContext';
@@ -262,6 +263,7 @@ export function DesktopMainWorkspace() {
         <div className="mp-page-header-right">
           {/* Game Window Connection trigger button (02a warn / 02b connected / 02f popover) */}
           <button
+            id="desktop-connect-trigger"
             type="button"
             data-connect-trigger="true"
             onClick={(e) => toggleConnectPopover(e.currentTarget)}
@@ -300,6 +302,7 @@ export function DesktopMainWorkspace() {
       {/* Split Workspace: Queue column (404 / 332 / 276px) + Fluid Right Pane (TaskDetailPanel or AddTaskPanel) */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <section
+          id="task-queue-area"
           aria-label={t('taskList.title', 'Task Queue')}
           className="w-[var(--mp-queue-width)] shrink-0 border-r border-border flex flex-col min-h-0 bg-bg-canvas overflow-hidden"
         >
@@ -372,11 +375,24 @@ export function DesktopMainWorkspace() {
         </section>
 
         <section
-          aria-label={showAddTaskPanel ? t('taskList.addTask') : t('taskItem.options', 'Task Options')}
+          aria-label={
+            showAddTaskPanel
+              ? t('taskList.addTask')
+              : tasks.length === 0
+                ? t('preset.emptyTitle')
+                : t('taskItem.options', 'Task Options')
+          }
           className="flex-1 min-w-0 flex flex-col min-h-0 bg-bg-canvas overflow-hidden"
         >
           {showAddTaskPanel ? (
             <AddTaskPanel desktopMode onDone={() => setShowAddTaskPanel(false)} />
+          ) : activeInstance && tasks.length === 0 ? (
+            <EmptyInstanceGuide
+              instanceId={activeInstance.id}
+              variant="pane"
+              disabled={isRunning}
+              onAddTask={() => setShowAddTaskPanel(true)}
+            />
           ) : (
             activeInstance && (
               <TaskDetailPanel

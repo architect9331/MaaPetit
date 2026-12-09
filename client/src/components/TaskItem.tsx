@@ -28,8 +28,14 @@ import {
   ChefHat,
   Sprout,
   Wrench,
+  Timer,
+  Clock,
+  MessageSquare,
+  Bell,
+  XCircle,
 } from 'lucide-react';
 import { ItemIcon } from './ui/ItemIcon';
+import { GAME_ICONS } from '@/assets/gameIcons';
 import { useAppStore, type TaskRunStatus } from '@/stores/appStore';
 import {
   isBackgroundModeEnabled,
@@ -58,8 +64,8 @@ import clsx from 'clsx';
 import { loggers } from '@/utils/logger';
 import { isPasswordInput } from '@/utils/passwordOptionValues';
 
-/** Artideck circular medallion / system icon badge for desktop queue rows and detail header */
-function TaskMedallion({
+/** Artideck circular medallion / system icon badge for desktop queue rows, add-task catalog, and detail header */
+export function TaskMedallion({
   taskName,
   size = 'sm',
   dimmed = false,
@@ -73,15 +79,58 @@ function TaskMedallion({
   const lucideCls = size === 'lg' ? 'w-5 h-5' : 'w-4 h-4';
   const isLg = size === 'lg';
 
-  if (
-    lower.includes('close_game') ||
-    lower.includes('killproc') ||
-    lower.includes('shutdown') ||
-    lower.includes('__mxu_')
-  ) {
+  if (lower.includes('close_game') || lower.includes('shutdown') || lower.includes('__mxu_power__')) {
     return (
       <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
         <Power className={lucideCls} />
+      </span>
+    );
+  }
+
+  if (lower.includes('killproc')) {
+    return (
+      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+        <XCircle className={lucideCls} />
+      </span>
+    );
+  }
+
+  if (lower.includes('__mxu_sleep__')) {
+    return (
+      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+        <Timer className={lucideCls} />
+      </span>
+    );
+  }
+
+  if (lower.includes('__mxu_waituntil__')) {
+    return (
+      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+        <Clock className={lucideCls} />
+      </span>
+    );
+  }
+
+  if (lower.includes('__mxu_notify__')) {
+    return (
+      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+        <MessageSquare className={lucideCls} />
+      </span>
+    );
+  }
+
+  if (lower.includes('__mxu_webhook__')) {
+    return (
+      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+        <Bell className={lucideCls} />
+      </span>
+    );
+  }
+
+  if (lower.includes('__pre_action__') || lower.includes('launch') || lower.includes('__mxu_')) {
+    return (
+      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+        <Play className={lucideCls} />
       </span>
     );
   }
@@ -94,44 +143,80 @@ function TaskMedallion({
     );
   }
 
+  let bundledIconSrc: string | null = null;
   let itemIconName: string | null = null;
   let fallback = <Sparkles className={clsx(lucideCls, 'text-accent')} />;
 
   if (lower.includes('fish')) {
-    itemIconName = '蓝鳍金枪鱼';
+    bundledIconSrc = GAME_ICONS.fish;
     fallback = <Fish className={clsx(lucideCls, 'text-accent')} />;
   } else if (lower.includes('cook')) {
-    itemIconName = '番茄龙虾汤';
+    bundledIconSrc = GAME_ICONS.dish;
     fallback = <ChefHat className={clsx(lucideCls, 'text-accent')} />;
-  } else if (lower.includes('crop') || lower.includes('market') || lower.includes('plant')) {
+  } else if (lower.includes('market')) {
     itemIconName = '番茄';
+    bundledIconSrc = GAME_ICONS.wheat;
+    fallback = <Sprout className={clsx(lucideCls, 'text-accent')} />;
+  } else if (lower.includes('crop') || lower.includes('plant')) {
+    bundledIconSrc = GAME_ICONS.wheat;
     fallback = <Sprout className={clsx(lucideCls, 'text-accent')} />;
   } else if (lower.includes('flower')) {
-    itemIconName = '粉月季';
+    bundledIconSrc = GAME_ICONS.flower;
     fallback = <Sparkles className={clsx(lucideCls, 'text-accent')} />;
   } else if (lower.includes('mail')) {
-    itemIconName = '友情惊喜礼盒';
+    bundledIconSrc = GAME_ICONS.gift;
     fallback = <Gift className={clsx(lucideCls, 'text-accent')} />;
   } else if (lower.includes('event') || lower.includes('daily') || lower.includes('sign')) {
-    itemIconName = '万象礼券';
+    bundledIconSrc = GAME_ICONS.trophy;
     fallback = <CalendarCheck className={clsx(lucideCls, 'text-accent')} />;
   } else if (lower.includes('bazaar') || lower.includes('shop')) {
-    itemIconName = '碎钱';
+    bundledIconSrc = GAME_ICONS.starsea;
     fallback = <Store className={clsx(lucideCls, 'text-accent')} />;
-  } else if (lower.includes('encyclopedia') || lower.includes('footprint')) {
-    itemIconName = '向日葵';
+  } else if (lower.includes('encyclopedia')) {
+    bundledIconSrc = GAME_ICONS.cards;
+    fallback = <BookOpen className={clsx(lucideCls, 'text-accent')} />;
+  } else if (lower.includes('footprint')) {
+    bundledIconSrc = GAME_ICONS.ticket;
     fallback = <BookOpen className={clsx(lucideCls, 'text-accent')} />;
   } else if (lower.includes('navigate')) {
     fallback = <Compass className={clsx(lucideCls, 'text-accent')} />;
   } else if (lower.includes('redeem')) {
-    itemIconName = '万象礼券';
+    bundledIconSrc = GAME_ICONS.ticket;
     fallback = <Ticket className={clsx(lucideCls, 'text-accent')} />;
   }
 
   return (
     <span className={clsx('mp-medallion', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
       {itemIconName ? (
-        <ItemIcon name={itemIconName} size={iconPx} fallback={fallback} />
+        <ItemIcon
+          name={itemIconName}
+          size={iconPx}
+          fallback={
+            bundledIconSrc ? (
+              <img
+                src={bundledIconSrc}
+                alt=""
+                aria-hidden="true"
+                width={iconPx}
+                height={iconPx}
+                style={{ width: iconPx, height: iconPx }}
+                className="inline-block shrink-0 object-contain select-none mp-sprite-shadow"
+              />
+            ) : (
+              fallback
+            )
+          }
+        />
+      ) : bundledIconSrc ? (
+        <img
+          src={bundledIconSrc}
+          alt=""
+          aria-hidden="true"
+          width={iconPx}
+          height={iconPx}
+          style={{ width: iconPx, height: iconPx }}
+          className="inline-block shrink-0 object-contain select-none mp-sprite-shadow"
+        />
       ) : (
         fallback
       )}
@@ -1737,13 +1822,12 @@ export function TaskDetailPanel({
       : undefined
     : taskDef?.description;
   const resolvedDescription = useResolvedContent(rawDescription, basePath, translations);
-  const briefDescription = useMemo(() => {
+  const plainDescription = useMemo(() => {
     if (!resolvedDescription.html) return '';
-    const plain = resolvedDescription.html
+    return resolvedDescription.html
       .replace(/<[^>]+>/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    return plain.length > 72 ? `${plain.slice(0, 72)}…` : plain;
   }, [resolvedDescription.html]);
   const latestLogMessage = useMemo(() => {
     const logs = instanceLogs[instanceId] || [];
@@ -1788,7 +1872,7 @@ export function TaskDetailPanel({
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 lg:px-8 lg:py-6 @container">
-      <div className="max-w-[680px] flex flex-col gap-5">
+      <div className="w-full flex flex-col gap-5">
         {/* Artideck 02a / 02b flat task header with 42px medallion + collapsible description */}
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
@@ -1815,10 +1899,10 @@ export function TaskDetailPanel({
                   </span>
                 )}
               </div>
-              <p className="text-[13px] text-text-secondary truncate mt-0.5">
+              <p className="text-[13px] text-text-secondary truncate mt-0.5 max-w-[64ch]">
                 {!canEditOptions
                   ? '运行期间参数只读，停止后可修改'
-                  : briefDescription ||
+                  : plainDescription ||
                     (task.customName
                       ? originalLabel
                       : hasOptions

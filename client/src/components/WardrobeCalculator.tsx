@@ -14,6 +14,7 @@ import { WardrobeHeartEditor } from './WardrobeHeartEditor';
 import { WardrobeMatchPicker } from './WardrobeMatchPicker';
 import { WardrobeBatchPlanView, WardrobeMaterialList } from './WardrobeMaterialActions';
 import { ImageIcon, WardrobePhotoCardModal } from './WardrobePhotoCardModal';
+import { SelectDropdown } from './ui/SelectDropdown';
 
 const field = 'w-full rounded-lg border border-border bg-bg-primary px-3 py-2 text-sm outline-none focus:border-accent';
 const card = 'rounded-xl border border-border bg-bg-secondary p-4';
@@ -874,21 +875,58 @@ export function WardrobeCalculator({ refreshToken, onOpenRead }: { refreshToken:
     <div className="grid items-start gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
     <aside className="space-y-3 lg:sticky lg:top-0">
       <section className={clsx(card, 'space-y-3')}>
-        <label className="block space-y-1.5 text-xs text-text-secondary"><span>计算目标</span>
-          <select className={field} value={goal} onChange={(event) => setGoal(event.target.value as typeof goal)}><option value="stars">优先满足星级条件</option><option value="score">最高评分</option></select></label>
+        <div className="space-y-1.5 text-xs text-text-secondary">
+          <span className="block">计算目标</span>
+          <SelectDropdown
+            align="start"
+            ariaLabel="计算目标"
+            value={goal}
+            onChange={(val) => setGoal(val as typeof goal)}
+            triggerClassName="!h-9 text-sm"
+            minMenuWidth={180}
+            options={[
+              { value: 'stars', label: '优先满足星级条件' },
+              { value: 'score', label: '最高评分' },
+            ]}
+          />
+        </div>
         {seriesMatchIds.length > 1 && (
-          <label className="block space-y-1.5 text-xs text-text-secondary"><span>规划范围</span>
-            <select className={field} value={planScope} onChange={(event) => setPlanScope(event.target.value as typeof planScope)}>
-              <option value="single">仅当前选中场次</option>
-              <option value="series">同系列整期合并规划（共 {seriesMatchIds.length} 场）</option>
-            </select>
-          </label>
+          <div className="space-y-1.5 text-xs text-text-secondary">
+            <span className="block">规划范围</span>
+            <SelectDropdown
+              align="start"
+              ariaLabel="规划范围"
+              value={planScope}
+              onChange={(val) => setPlanScope(val as typeof planScope)}
+              triggerClassName="!h-9 text-sm"
+              minMenuWidth={220}
+              options={[
+                { value: 'single', label: '仅当前选中场次' },
+                { value: 'series', label: `同系列整期合并规划（共 ${seriesMatchIds.length} 场）` },
+              ]}
+            />
+          </div>
         )}
-        {!!match?.choices.length && <label className="block space-y-1.5 text-xs text-text-secondary"><span>场地加成</span>
-          <select className={field} value={choice ?? ''} onChange={(event) => setChoice(event.target.value === '' ? null : Number(event.target.value))}>
-            <option value="">自动选择</option>
-            {match.choices.map((bonus, index) => <option value={index} key={index}>{bonusLabel(bonus)}</option>)}
-          </select></label>}
+        {!!match?.choices.length && (
+          <div className="space-y-1.5 text-xs text-text-secondary">
+            <span className="block">场地加成</span>
+            <SelectDropdown
+              align="start"
+              ariaLabel="场地加成"
+              value={choice === null ? '' : String(choice)}
+              onChange={(val) => setChoice(val === '' ? null : Number(val))}
+              triggerClassName="!h-9 text-sm"
+              minMenuWidth={200}
+              options={[
+                { value: '', label: '自动选择' },
+                ...match.choices.map((bonus, index) => ({
+                  value: String(index),
+                  label: bonusLabel(bonus),
+                })),
+              ]}
+            />
+          </div>
+        )}
         {!!ranksIn(match).length && <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs">
             <span className="text-text-secondary">评价分数门槛 <span className="text-text-muted">（已内置参考线，可覆盖）</span></span>

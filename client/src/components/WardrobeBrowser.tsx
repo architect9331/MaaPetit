@@ -8,6 +8,7 @@ import { buildOwnedProfile } from '@/services/scoring/profile';
 import { ATTRIBUTES, emptySettings, type Match, type OutfitResult, type ScoringPayload, type ScoringSettings } from '@/services/scoring/types';
 import { buildPieceEntries, buildSuitEntries, type SuitBrowserEntry } from '@/services/scoring/wardrobeBrowserData';
 import { Segmented, Stat } from './ui/FeaturePage';
+import { SelectDropdown } from './ui/SelectDropdown';
 import { ImageIcon, WardrobePhotoCardModal } from './WardrobePhotoCardModal';
 
 const field = 'rounded-lg border border-border bg-bg-primary px-3 py-1.5 text-xs outline-none focus:border-accent';
@@ -112,30 +113,41 @@ export function WardrobeBrowser({ refreshToken }: { refreshToken: number }) {
     <section className={clsx(card, 'space-y-3')}>
       <div className="flex flex-wrap items-center gap-2">
         <Segmented label="浏览视图" value={view} options={[['suits', '按套装查看'], ['pieces', '按散件查看']] as const} onChange={(v) => { setView(v); setStatusFilter('all'); }} />
-        <select aria-label="状态筛选" className={field} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-          {view === 'suits' ? <>
-            <option value="all">全部状态</option><option value="complete">已集齐</option><option value="near">差 1～2 件集齐</option><option value="incomplete">收集中</option><option value="unowned">暂未获得</option>
-          </> : <>
-            <option value="all">全部拥有状态</option><option value="owned">已拥有</option><option value="unowned">未拥有</option><option value="chest_missing">未收集的大世界宝箱散件</option><option value="refreshed">已焕新 (11级)</option><option value="unknown_lv">已拥有但等级未知</option>
-          </>}
-        </select>
-        <select aria-label="星级筛选" className={field} value={qualityFilter} onChange={(e) => setQualityFilter(e.target.value)}>
-          <option value="all">全部星级</option><option value="5">5 星</option><option value="4">4 星</option><option value="3">3 星</option>
-        </select>
-        <select aria-label="主属性筛选" className={field} value={majorFilter} onChange={(e) => setMajorFilter(e.target.value)}>
-          <option value="all">全部主属性</option>{ATTRIBUTES.map((name, idx) => <option key={name} value={idx}>{name}</option>)}
-        </select>
+        <SelectDropdown align="start" ariaLabel="状态筛选" value={statusFilter} onChange={setStatusFilter} className="min-w-[128px]" triggerClassName="!h-8 text-xs" minMenuWidth={184} options={view === 'suits' ? [
+          { value: 'all', label: '全部状态' },
+          { value: 'complete', label: '已集齐' },
+          { value: 'near', label: '差 1～2 件集齐' },
+          { value: 'incomplete', label: '收集中' },
+          { value: 'unowned', label: '暂未获得' },
+        ] : [
+          { value: 'all', label: '全部拥有状态' },
+          { value: 'owned', label: '已拥有' },
+          { value: 'unowned', label: '未拥有' },
+          { value: 'chest_missing', label: '未收集的大世界宝箱散件' },
+          { value: 'refreshed', label: '已焕新 (11级)' },
+          { value: 'unknown_lv', label: '已拥有但等级未知' },
+        ]} />
+        <SelectDropdown align="start" ariaLabel="星级筛选" value={qualityFilter} onChange={setQualityFilter} className="w-[104px]" triggerClassName="!h-8 text-xs" minMenuWidth={120} options={[
+          { value: 'all', label: '全部星级' },
+          { value: '5', label: '5 星' },
+          { value: '4', label: '4 星' },
+          { value: '3', label: '3 星' },
+        ]} />
+        <SelectDropdown align="start" ariaLabel="主属性筛选" value={majorFilter} onChange={setMajorFilter} className="w-[116px]" triggerClassName="!h-8 text-xs" minMenuWidth={136} options={[
+          { value: 'all', label: '全部主属性' },
+          ...ATTRIBUTES.map((name, idx) => ({ value: String(idx), label: name })),
+        ]} />
         {!!tagEntries.length && (
-          <select aria-label="标签筛选" className={field} value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}>
-            <option value="all">全部标签</option>
-            {tagEntries.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-          </select>
+          <SelectDropdown align="start" ariaLabel="标签筛选" value={tagFilter} onChange={setTagFilter} className="w-[124px]" triggerClassName="!h-8 text-xs" minMenuWidth={156} options={[
+            { value: 'all', label: '全部标签' },
+            ...tagEntries.map(([id, name]) => ({ value: String(id), label: name })),
+          ]} />
         )}
         {view === 'pieces' && (
-          <select aria-label="部位筛选" className={field} value={partFilter} onChange={(e) => setPartFilter(e.target.value)}>
-            <option value="all">全部部位</option>
-            {Object.entries(payload.catalog.part_names).filter(([k]) => Number(k) < 200).map(([k, name]) => <option key={k} value={k}>{name}</option>)}
-          </select>
+          <SelectDropdown align="start" ariaLabel="部位筛选" value={partFilter} onChange={setPartFilter} className="w-[116px]" triggerClassName="!h-8 text-xs" minMenuWidth={148} options={[
+            { value: 'all', label: '全部部位' },
+            ...Object.entries(payload.catalog.part_names).filter(([k]) => Number(k) < 200).map(([k, name]) => ({ value: k, label: name })),
+          ]} />
         )}
         <label className="flex min-w-44 flex-1 items-center gap-1.5"><Search className="h-3.5 w-3.5 text-text-muted" />
           <input className={clsx(field, 'w-full')} placeholder="搜索套装或部件名称" value={search} onChange={(e) => setSearch(e.target.value)} />

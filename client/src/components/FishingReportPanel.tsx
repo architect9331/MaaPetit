@@ -22,7 +22,7 @@ import {
 } from '@/utils/fishRarity';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Segmented, Stat } from './ui/FeaturePage';
-import { ItemIcon } from './ui/ItemIcon';
+import { SelectDropdown } from './ui/SelectDropdown';
 
 export type FishingMode = 'spot' | 'coastal' | 'bazaar_bridge' | 'assist';
 
@@ -998,7 +998,6 @@ export function FishingReportPanel({
             fishFilter === 'all' ? (
               monthTotals.topSpecies ? (
                 <span className="inline-flex items-center gap-1.5">
-                  <ItemIcon name={monthTotals.topSpecies[0]} size={18} />
                   <FishRarityBadge
                     rarity={getFishRarity(
                       monthTotals.topSpecies[0],
@@ -1015,7 +1014,6 @@ export function FishingReportPanel({
               )
             ) : (
               <span className="inline-flex items-center gap-1.5">
-                <ItemIcon name={fishFilter} size={18} />
                 <FishRarityBadge rarity={getFishRarity(fishFilter, knownFishRarity[fishFilter])} />
                 <span>{monthTotals.filteredFishTotal.toLocaleString('zh-CN')}</span>
                 <span className="text-xs font-normal text-text-secondary">条</span>
@@ -1036,24 +1034,25 @@ export function FishingReportPanel({
           <h2 className="text-[15px] font-semibold text-text-primary">{selectedDay} 渔获明细</h2>
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
-              <Filter className="h-3.5 w-3.5 text-text-muted" />
-              <select
-                aria-label="按鱼种筛选"
+              <Filter className="h-3.5 w-3.5 text-text-muted shrink-0" />
+              <SelectDropdown
+                ariaLabel="按鱼种筛选"
                 value={fishFilter}
-                onChange={(event) => {
-                  const val = event.target.value;
+                onChange={(val) => {
                   setFishFilter(val);
                   if (val !== 'all') setMetric('catches');
                 }}
-                className="mp-input !h-8 !py-0 max-w-44 px-2.5 text-xs"
-              >
-                <option value="all">全部鱼种</option>
-                {availableSpecies.map(([name, total]) => (
-                  <option key={name} value={name}>
-                    {formatFishSelectOption(name, total, knownFishRarity[name])}
-                  </option>
-                ))}
-              </select>
+                className="w-44"
+                triggerClassName="!h-8 text-xs"
+                minMenuWidth={184}
+                options={[
+                  { value: 'all', label: '全部鱼种' },
+                  ...availableSpecies.map(([name, total]) => ({
+                    value: name,
+                    label: formatFishSelectOption(name, total, knownFishRarity[name]),
+                  })),
+                ]}
+              />
             </div>
             {fishFilter !== 'all' && (
               <button
@@ -1159,7 +1158,6 @@ export function FishingReportPanel({
                             : 'border-border bg-bg-secondary text-text-primary hover:border-accent/50',
                       )}
                     >
-                      <ItemIcon name={name} size={18} />
                       <FishRarityBadge rarity={rarity} />
                       <span>{name}</span>
                       <RadiantBadge count={selectedDoc?.radiant_fish?.[name] ?? 0} />
@@ -1323,7 +1321,6 @@ export function FishingReportPanel({
                                   : 'border-border bg-bg-secondary text-text-secondary hover:border-accent/45 hover:text-text-primary',
                               )}
                             >
-                              <ItemIcon name={name} size={16} />
                               <FishRarityBadge rarity={rarity} />
                               <span>{name}</span>
                               <RadiantBadge count={session.radiant_fish?.[name] ?? 0} />

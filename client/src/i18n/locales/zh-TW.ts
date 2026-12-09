@@ -294,20 +294,20 @@ export default {
   // 特殊任務
   specialTask: {
     sleep: {
-      label: '⏳ 倒數計時',
+      label: '倒數計時',
       optionLabel: '倒數計時設定',
       inputLabel: '等待時間（秒）',
       inputError: '請輸入正整數',
     },
     waitUntil: {
-      label: '⏰ 定時等待',
+      label: '定時等待',
       optionLabel: '時間設定',
       optionDescription:
         '等待到指定時間點後繼續執行，僅支援 24 小時內。若目標時間已過則等待到隔日該時間',
       inputLabel: '目標時間',
     },
     launch: {
-      label: '▶️ 自定義程式',
+      label: '自定義程式',
       optionLabel: '程式設定',
       programLabel: '程式路徑',
       programPlaceholder: '輸入程式路徑或點擊右側瀏覽...',
@@ -329,7 +329,7 @@ export default {
       cmdNo: '直接啟動子行程',
     },
     notify: {
-      label: '💬 系統通知',
+      label: '系統通知',
       optionLabel: '通知設定',
       titleLabel: '通知標題',
       titlePlaceholder: '輸入通知標題',
@@ -337,13 +337,13 @@ export default {
       bodyPlaceholder: '輸入通知內容',
     },
     webhook: {
-      label: '🔔 Webhook',
+      label: 'Webhook',
       optionLabel: '請求設定',
       urlLabel: '請求地址',
       urlPlaceholder: '輸入完整的 URL（如 https://example.com/webhook?key=xxx）',
     },
     killProc: {
-      label: '⛔ 結束程序',
+      label: '結束程序',
       selfLabel: '結束自身程序',
       selfDescription: '開啟時結束本程式自身程序；關閉後可輸入其他程序名稱來結束',
       selfYes: '結束自身',
@@ -353,7 +353,7 @@ export default {
       namePlaceholder: '輸入要結束的程序名（如 notepad.exe）',
     },
     power: {
-      label: '⚡ 電腦操作',
+      label: '電腦操作',
       optionLabel: '操作類型',
       shutdown: '關機',
       restart: '重新啟動',
@@ -467,7 +467,7 @@ export default {
   },
 
   action: {
-    preAction: '▶️ 前置程式',
+    preAction: '前置程式',
     program: '程式路徑',
     programPlaceholder: '輸入程式路徑或點擊右側瀏覽...',
     args: '附加參數',
@@ -505,7 +505,7 @@ export default {
     pretaskExitCode: '預任務結束碼: {{code}}',
     pretaskFailed: '預任務執行失敗: {{error}}',
     preActionConnectDelay: '等待 {{seconds}} 秒後連線...',
-    autoPreActionName: '▶️ 啟動 {{name}}',
+    autoPreActionName: '啟動 {{name}}',
     autoPreActionAdded: '已自動新增前置程式: {{name}}（預設未啟用）',
     removeConfirmTitle: '刪除前置程式',
     removeConfirmMessage: '確定要刪除這個前置程式嗎？',
@@ -537,6 +537,12 @@ export default {
   preset: {
     title: '選擇預設方案',
     hint: '一鍵套用預定義的任務設定，快速開始',
+    emptyTitle: '目前實例還沒有任務',
+    emptySubtitle: '可手動新增任務、匯入既有設定，或直接套用下方預設方案',
+    emptySubtitleNoPreset: '點擊下方按鈕新增任務，或直接匯入既有設定',
+    applyPresetDivider: '或快速套用預設方案',
+    queueEmptyHint: '在右側新增任務、匯入設定或套用預設',
+    queueAddingHint: '在右側點擊任務即可加入此佇列',
     taskCount: '個任務',
     skipToManual: '跳過，手動新增任務',
     importConfig: '從剪貼簿匯入設定',
@@ -807,11 +813,18 @@ export default {
   onboarding: {
     title: '連接裝置',
     message: '在右側「連接設定」面板中選擇裝置並載入資源，完成後即可開始執行任務。',
+    desktopMessage: '點擊右上角「連接設定」選擇遊戲視窗並載入資源包，底部狀態列也可隨時查看或切換連接。',
     addTaskTitle: '新增任務',
     addTaskMessage: '點擊這裡瀏覽可用任務，將需要執行的任務新增到列表中。',
+    desktopAddTaskMessage: '在這裡搜尋並新增更多任務到目前實例佇列，完成後點擊「完成」即可返回參數設定。',
     tabBarTitle: '管理多個配置',
     tabBarMessage:
       '透過頂部標籤頁可以新建或切換不同的配置——例如一個用於日常掛機，另一個用於即時小工具，各配置的任務和裝置設定互相獨立。',
+    desktopTabBarMessage:
+      '在左側「實例」欄可以新建、排序或切換不同的實例配置——例如分別用於日常領獎與掛機釣魚，各實例的任務和裝置設定互相獨立。',
+    taskListTitle: '管理實例任務列表',
+    taskListMessage:
+      '在這裡勾選本次要執行的任務、拖曳調整執行順序，點擊任意任務即可在右側面板設定詳細參數。',
     next: '下一步',
     prev: '上一步',
     gotIt: '知道了',
@@ -1693,7 +1706,7 @@ export default {
     tabCatalog: '食譜與 Buff 速查',
     tabPantry: '食材反查',
     tabCollection: '圖鑑收集',
-    pureStamina: '純回體 · 無附加詞條',
+    pureStamina: '純回體',
     buffGuaranteed: '必出',
     priceLabel: '{{price}} 碎錢',
     purpleShort: '紫',

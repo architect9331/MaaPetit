@@ -20,6 +20,8 @@ export interface ItemIconProps {
   shadow?: boolean;
 }
 
+const failedIconUrls = new Set<string>();
+
 export function ItemIcon({
   name,
   size = 20,
@@ -30,13 +32,15 @@ export function ItemIcon({
   shadow = true,
 }: ItemIconProps) {
   const icon = useMemo(() => resolveExactItemIcon(name), [name]);
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [failedUrl, setFailedUrl] = useState<string | null>(() =>
+    icon && failedIconUrls.has(icon.url) ? icon.url : null,
+  );
 
   useEffect(() => {
-    setFailedUrl(null);
+    setFailedUrl(icon && failedIconUrls.has(icon.url) ? icon.url : null);
   }, [icon?.url]);
 
-  if (!icon || failedUrl === icon.url) {
+  if (!icon || failedUrl === icon.url || failedIconUrls.has(icon.url)) {
     return <>{fallback}</>;
   }
 
@@ -63,6 +67,7 @@ export function ItemIcon({
         const image = event.currentTarget;
         const expectedUrl = icon.url;
         const markFailed = () => {
+          failedIconUrls.add(expectedUrl);
           if (!image.isConnected || image.dataset?.iconUrl !== expectedUrl) return;
           image.hidden = true;
           setFailedUrl(expectedUrl);

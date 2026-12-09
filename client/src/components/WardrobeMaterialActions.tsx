@@ -103,7 +103,7 @@ export function WardrobeMaterialList({ cost, catalog, accountKey, materials, sou
           <span className="text-text-secondary">下发给独立任务「焕新材料筹备」（也可在任务栏手动改数量）：</span>
           <div className="flex flex-wrap gap-1.5">
             <button type="button" onClick={() => void applyGlowPrepPlan('replace')}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-xs font-medium text-on-accent hover:bg-accent-hover">
+              className="mp-btn mp-btn-sm mp-btn-primary shrink-0">
               <ListPlus className="h-3.5 w-3.5" />设为筹备目标
             </button>
             <button type="button" onClick={() => void applyGlowPrepPlan('add')}

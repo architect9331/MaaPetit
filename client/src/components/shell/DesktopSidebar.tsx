@@ -1,7 +1,24 @@
-import { useState, useCallback, useRef, useEffect, Suspense, lazy } from 'react';
+import { useState, useCallback, useRef, useEffect, Suspense, lazy, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type Modifier,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+  useSortable,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import {
   Plus,
   X,
@@ -23,12 +40,6 @@ import {
   History,
   Share2,
   FileText,
-  BarChart3,
-  Store,
-  Sprout,
-  Flower2,
-  ChefHat,
-  Sparkles,
   PanelLeftOpen,
   PanelLeftClose,
 } from 'lucide-react';
@@ -39,7 +50,7 @@ import { getInterfaceLangKey } from '@/i18n';
 import { resolveI18nText } from '@/services/contentResolver';
 import { ContextMenu, useContextMenu, type MenuItem } from '@/components/ContextMenu';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { ItemIcon } from '@/components/ui/ItemIcon';
+import { GAME_ICONS } from '@/assets/gameIcons';
 import { exportFileWithToast, exportWithToast } from '@/utils/tabExportImport';
 import { isTauri } from '@/utils/paths';
 import { useShell } from './ShellContext';
@@ -59,6 +70,198 @@ const LazyRecentlyClosedPanel = lazy(async () => {
   return { default: module.RecentlyClosedPanel };
 });
 
+const restrictToVerticalAxis: Modifier = ({ transform }) => ({ ...transform, x: 0 });
+
+interface SortableSidebarInstanceRowProps {
+  instanceId: string;
+  name: string;
+  isRunning: boolean;
+  isActive: boolean;
+  isAnimatingIn: boolean;
+  isClosing: boolean;
+  isEditing: boolean;
+  isCollapsedRail: boolean;
+  canReorder: boolean;
+  canClose: boolean;
+  editName: string;
+  onEditNameChange: (val: string) => void;
+  onSaveEdit: () => void;
+  onCancelEdit: () => void;
+  onSelect: () => void;
+  onStartEdit: () => void;
+  onContextMenu: (e: React.MouseEvent) => void;
+  onAnimationEnd: () => void;
+  onClose: (e: React.MouseEvent) => void;
+  dragHint: string;
+  runningLabel: string;
+  closeLabel: string;
+}
+
+function SortableSidebarInstanceRow({
+  instanceId,
+  name,
+  isRunning,
+  isActive,
+  isAnimatingIn,
+  isClosing,
+  isEditing,
+  isCollapsedRail,
+  canReorder,
+  canClose,
+  editName,
+  onEditNameChange,
+  onSaveEdit,
+  onCancelEdit,
+  onSelect,
+  onStartEdit,
+  onContextMenu,
+  onAnimationEnd,
+  onClose,
+  dragHint,
+  runningLabel,
+  closeLabel,
+}: SortableSidebarInstanceRowProps) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: instanceId,
+    disabled: !canReorder || isEditing || isCollapsedRail,
+  });
+
+  const style: CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      onClick={onSelect}
+      onDoubleClick={(e) => {
+        if (isCollapsedRail) return;
+        e.stopPropagation();
+        onStartEdit();
+      }}
+      onContextMenu={onContextMenu}
+      onAnimationEnd={onAnimationEnd}
+      title={isCollapsedRail ? name : undefined}
+      className={clsx(
+        'group relative h-[34px] rounded-[8px] flex items-center gap-1.5 cursor-pointer transition-colors',
+        isCollapsedRail ? 'justify-center px-0' : 'px-2',
+        isActive
+          ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-text-primary font-semibold'
+          : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+        isDragging && 'z-20 opacity-90 bg-bg-elevated shadow-md',
+        isAnimatingIn && 'tab-fade-in',
+        isClosing && 'tab-fade-out',
+      )}
+    >
+      {isCollapsedRail ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelect();
+          }}
+          aria-label={name}
+          aria-current={isActive ? 'page' : undefined}
+          className="relative inline-flex items-center justify-center w-full h-full rounded-[8px] text-xs font-semibold focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          {name.slice(0, 1)}
+          {isRunning && (
+            <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-accent task-running-indicator" />
+          )}
+        </button>
+      ) : isEditing ? (
+        <div
+          className="flex-1 flex items-center gap-1 min-w-0"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <input
+            type="text"
+            value={editName}
+            onChange={(e) => onEditNameChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') onSaveEdit();
+              else if (e.key === 'Escape') onCancelEdit();
+            }}
+            onBlur={onSaveEdit}
+            autoFocus
+            className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded-md border border-accent bg-bg-elevated text-text-primary focus:outline-none"
+          />
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onSaveEdit();
+            }}
+            className="p-0.5 rounded hover:bg-success/10 text-success"
+          >
+            <Check className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onCancelEdit();
+            }}
+            className="p-0.5 rounded hover:bg-error/10 text-error"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      ) : (
+        <>
+          {canReorder && (
+            <button
+              type="button"
+              {...attributes}
+              {...listeners}
+              onClick={(e) => e.stopPropagation()}
+              className="drag-handle -ml-1 w-3.5 h-5 inline-flex items-center justify-center cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 shrink-0 rounded"
+              title={dragHint}
+              aria-label={dragHint}
+            >
+              <GripVertical className="w-3 h-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect();
+            }}
+            aria-current={isActive ? 'page' : undefined}
+            className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left rounded-[6px] focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            {isRunning && (
+              <span className="w-2 h-2 rounded-full bg-accent task-running-indicator shrink-0" />
+            )}
+            <span className="flex-1 min-w-0 truncate text-[14px]">{name}</span>
+            {isRunning && (
+              <span className="text-xs font-medium text-accent shrink-0 group-hover:hidden">
+                {runningLabel}
+              </span>
+            )}
+          </button>
+          {!isClosing && canClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="hidden group-hover:inline-flex p-0.5 rounded text-text-muted hover:bg-error/10 hover:text-error shrink-0"
+              title={closeLabel}
+              aria-label={closeLabel}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function DesktopSidebar() {
   const { t } = useTranslation();
   const { sidebarExpandedOverlay, setSidebarExpandedOverlay } = useShell();
@@ -69,23 +272,21 @@ export function DesktopSidebar() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [closeConfirm, setCloseConfirm] = useState<CloseConfirmData>(null);
-  const [dragState, setDragState] = useState<{
-    isDragging: boolean;
-    draggedIndex: number;
-    dragOverIndex: number | null;
-  }>({ isDragging: false, draggedIndex: -1, dragOverIndex: null });
   const [showRecentlyClosedPanel, setShowRecentlyClosedPanel] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [addMenuSub, setAddMenuSub] = useState<'preset' | 'recent' | null>(null);
   const [addMenuPos, setAddMenuPos] = useState<{ top: number; left: number }>({ top: 56, left: 176 });
 
-  const instanceListRef = useRef<HTMLDivElement>(null);
-  const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const bellButtonRef = useRef<HTMLButtonElement>(null);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const recentlyClosedButtonRef = useRef<HTMLButtonElement>(null);
   const addMenuButtonRef = useRef<HTMLButtonElement>(null);
   const addMenuRef = useRef<HTMLDivElement>(null);
+
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   const {
     instances,
@@ -226,7 +427,7 @@ export function DesktopSidebar() {
 
   const handleNewInstance = () => {
     setCurrentPage('main');
-    createInstance(t('instance.defaultName'));
+    createInstance(t('instance.defaultName'), false, { blank: true });
   };
 
   const requestCloseTabs = useCallback(
@@ -293,7 +494,7 @@ export function DesktopSidebar() {
           icon: Plus,
           onClick: () => {
             setCurrentPage('main');
-            createInstance(t('instance.defaultName'));
+            createInstance(t('instance.defaultName'), false, { blank: true });
           },
         },
         {
@@ -424,64 +625,18 @@ export function DesktopSidebar() {
     ],
   );
 
-  // Vertical mouse drag-and-drop for sidebar instances (uses clientY + horizontal list bounds)
-  const handleMouseDown = useCallback((e: React.MouseEvent, index: number) => {
-    if (e.button !== 0) return;
-    if (!(e.target as HTMLElement).closest('.drag-handle')) return;
-    e.preventDefault();
-    setDragState({ isDragging: true, draggedIndex: index, dragOverIndex: null });
-  }, []);
-
-  const handleMouseMove = useCallback(
-    (e: MouseEvent) => {
-      if (!dragState.isDragging) return;
-      const listRect = instanceListRef.current?.getBoundingClientRect();
-      if (listRect && (e.clientX < listRect.left - 24 || e.clientX > listRect.right + 24)) {
-        if (dragState.dragOverIndex !== null) {
-          setDragState((prev) => ({ ...prev, dragOverIndex: null }));
-        }
-        return;
-      }
-
-      let newDragOverIndex: number | null = null;
-      itemRefs.current.forEach((el, id) => {
-        const rect = el.getBoundingClientRect();
-        if (
-          e.clientX >= rect.left - 24 &&
-          e.clientX <= rect.right + 24 &&
-          e.clientY >= rect.top &&
-          e.clientY <= rect.bottom
-        ) {
-          const idx = instances.findIndex((inst) => inst.id === id);
-          if (idx !== -1 && idx !== dragState.draggedIndex) {
-            newDragOverIndex = idx;
-          }
-        }
-      });
-      if (newDragOverIndex !== dragState.dragOverIndex) {
-        setDragState((prev) => ({ ...prev, dragOverIndex: newDragOverIndex }));
+  const handleInstanceDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      const { active, over } = event;
+      if (!over || active.id === over.id) return;
+      const oldIndex = instances.findIndex((inst) => inst.id === active.id);
+      const newIndex = instances.findIndex((inst) => inst.id === over.id);
+      if (oldIndex !== -1 && newIndex !== -1 && oldIndex !== newIndex) {
+        reorderInstances(oldIndex, newIndex);
       }
     },
-    [dragState.isDragging, dragState.draggedIndex, dragState.dragOverIndex, instances],
+    [instances, reorderInstances],
   );
-
-  const handleMouseUp = useCallback(() => {
-    if (!dragState.isDragging) return;
-    if (dragState.dragOverIndex !== null && dragState.draggedIndex !== dragState.dragOverIndex) {
-      reorderInstances(dragState.draggedIndex, dragState.dragOverIndex);
-    }
-    setDragState({ isDragging: false, draggedIndex: -1, dragOverIndex: null });
-  }, [dragState, reorderInstances]);
-
-  useEffect(() => {
-    if (!dragState.isDragging) return;
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-  }, [dragState.isDragging, handleMouseMove, handleMouseUp]);
 
   const hasUpdateBadge = Boolean(
     updateInfo?.hasUpdate || updateInfo?.errorCode || downloadStatus === 'downloading',
@@ -502,7 +657,7 @@ export function DesktopSidebar() {
       className={clsx(
         'h-full flex flex-col bg-bg-panel border-r border-border shrink-0 select-none',
         sidebarExpandedOverlay
-          ? 'fixed top-0 bottom-0 left-0 z-40 w-[216px] shadow-[var(--mp-shadow-popover)] mxu-overlay-surface'
+          ? 'fixed top-[var(--mp-titlebar-height,0px)] bottom-0 left-0 z-40 w-[216px] shadow-[var(--mp-shadow-popover)] mxu-overlay-surface'
           : 'w-[var(--mp-sidebar-width)]',
       )}
     >
@@ -535,7 +690,7 @@ export function DesktopSidebar() {
         )}
 
         {/* Group 1: Instances (preserves #tab-bar-area onboarding anchor) */}
-        <div id="tab-bar-area" ref={instanceListRef} className="flex flex-col gap-0.5">
+        <div id="tab-bar-area" className="flex flex-col gap-0.5">
           {!isCollapsedRail ? (
             <div className="flex items-center justify-between px-2 h-[22px] text-xs font-semibold text-text-muted">
               <span>{t('redesign.nav.instances')}</span>
@@ -591,158 +746,68 @@ export function DesktopSidebar() {
             </button>
           )}
 
-          {instances.map((instance, index) => {
-            const isActive = instance.id === activeInstanceId && currentPage === 'main';
-            const isAnimatingIn = animatingTabIds.includes(instance.id);
-            const isClosing = closingTabIds.includes(instance.id);
-            const isEditing = editingId === instance.id && !isCollapsedRail;
+          <DndContext
+            sensors={dndSensors}
+            collisionDetection={closestCenter}
+            modifiers={[restrictToVerticalAxis]}
+            onDragEnd={handleInstanceDragEnd}
+          >
+            <SortableContext
+              items={instances.map((i) => i.id)}
+              strategy={verticalListSortingStrategy}
+            >
+              {instances.map((instance) => {
+                const isActive = instance.id === activeInstanceId && currentPage === 'main';
+                const isAnimatingIn = animatingTabIds.includes(instance.id);
+                const isClosing = closingTabIds.includes(instance.id);
+                const isEditing = editingId === instance.id && !isCollapsedRail;
 
-            const selectInstance = () => {
-              if (!isClosing) {
-                const alreadyActive =
-                  instance.id === activeInstanceId && currentPage === 'main';
-                setActiveInstance(instance.id);
-                if (!alreadyActive) {
-                  navigate('main');
-                }
-              }
-            };
+                const selectInstance = () => {
+                  if (!isClosing) {
+                    const alreadyActive =
+                      instance.id === activeInstanceId && currentPage === 'main';
+                    setActiveInstance(instance.id);
+                    if (!alreadyActive) {
+                      navigate('main');
+                    }
+                  }
+                };
 
-            return (
-              <div
-                key={instance.id}
-                ref={(el) => {
-                  if (el) itemRefs.current.set(instance.id, el);
-                  else itemRefs.current.delete(instance.id);
-                }}
-                onMouseDown={(e) => handleMouseDown(e, index)}
-                onClick={selectInstance}
-                onDoubleClick={(e) => {
-                  if (isCollapsedRail) return;
-                  e.stopPropagation();
-                  setEditingId(instance.id);
-                  setEditName(instance.name);
-                }}
-                onContextMenu={(e) => handleInstanceContextMenu(e, instance.id, instance.name)}
-                onAnimationEnd={() => {
-                  if (isAnimatingIn) removeAnimatingTabId(instance.id);
-                }}
-                title={isCollapsedRail ? instance.name : undefined}
-                className={clsx(
-                  'group relative h-[34px] rounded-[8px] flex items-center gap-1.5 cursor-pointer transition-colors',
-                  isCollapsedRail ? 'justify-center px-0' : 'px-2',
-                  isActive
-                    ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-text-primary font-semibold'
-                    : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-                  dragState.isDragging && dragState.draggedIndex === index && 'opacity-50',
-                  dragState.isDragging &&
-                    dragState.dragOverIndex === index &&
-                    'border-t-2 border-t-accent',
-                  isAnimatingIn && 'tab-fade-in',
-                  isClosing && 'tab-fade-out',
-                )}
-              >
-                {isCollapsedRail ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      selectInstance();
+                return (
+                  <SortableSidebarInstanceRow
+                    key={instance.id}
+                    instanceId={instance.id}
+                    name={instance.name}
+                    isRunning={instance.isRunning}
+                    isActive={isActive}
+                    isAnimatingIn={isAnimatingIn}
+                    isClosing={isClosing}
+                    isEditing={isEditing}
+                    isCollapsedRail={isCollapsedRail}
+                    canReorder={instances.length > 1}
+                    canClose={instances.length > 1}
+                    editName={editName}
+                    onEditNameChange={setEditName}
+                    onSaveEdit={handleSaveEdit}
+                    onCancelEdit={handleCancelEdit}
+                    onSelect={selectInstance}
+                    onStartEdit={() => {
+                      setEditingId(instance.id);
+                      setEditName(instance.name);
                     }}
-                    aria-label={instance.name}
-                    aria-current={isActive ? 'page' : undefined}
-                    className="relative inline-flex items-center justify-center w-full h-full rounded-[8px] text-xs font-semibold focus-visible:outline-2 focus-visible:outline-accent"
-                  >
-                    {instance.name.slice(0, 1)}
-                    {instance.isRunning && (
-                      <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-accent task-running-indicator" />
-                    )}
-                  </button>
-                ) : isEditing ? (
-                  <div
-                    className="flex-1 flex items-center gap-1 min-w-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <input
-                      type="text"
-                      value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleSaveEdit();
-                        else if (e.key === 'Escape') handleCancelEdit();
-                      }}
-                      onBlur={handleSaveEdit}
-                      autoFocus
-                      className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded-md border border-accent bg-bg-elevated text-text-primary focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleSaveEdit();
-                      }}
-                      className="p-0.5 rounded hover:bg-success/10 text-success"
-                    >
-                      <Check className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleCancelEdit();
-                      }}
-                      className="p-0.5 rounded hover:bg-error/10 text-error"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    {instances.length > 1 && (
-                      <span
-                        className="drag-handle -ml-1 w-3.5 h-5 inline-flex items-center justify-center cursor-grab opacity-0 group-hover:opacity-60 hover:!opacity-100 shrink-0"
-                        title={t('titleBar.dragToReorder')}
-                      >
-                        <GripVertical className="w-3 h-3" />
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        selectInstance();
-                      }}
-                      aria-current={isActive ? 'page' : undefined}
-                      className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left rounded-[6px] focus-visible:outline-2 focus-visible:outline-accent"
-                    >
-                      {instance.isRunning && (
-                        <span className="w-2 h-2 rounded-full bg-accent task-running-indicator shrink-0" />
-                      )}
-                      <span className="flex-1 min-w-0 truncate text-[14px]">{instance.name}</span>
-                      {instance.isRunning && (
-                        <span className="text-xs font-medium text-accent shrink-0 group-hover:hidden">
-                          {t('redesign.nav.running')}
-                        </span>
-                      )}
-                    </button>
-                    {!isClosing && instances.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={(e) => handleCloseTab(e, instance.id)}
-                        className="hidden group-hover:inline-flex p-0.5 rounded text-text-muted hover:bg-error/10 hover:text-error shrink-0"
-                        title={t('titleBar.closeTab')}
-                        aria-label={t('titleBar.closeTab')}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            );
-          })}
+                    onContextMenu={(e) => handleInstanceContextMenu(e, instance.id, instance.name)}
+                    onAnimationEnd={() => {
+                      if (isAnimatingIn) removeAnimatingTabId(instance.id);
+                    }}
+                    onClose={(e) => handleCloseTab(e, instance.id)}
+                    dragHint={t('titleBar.dragToReorder')}
+                    runningLabel={t('redesign.nav.running')}
+                    closeLabel={t('titleBar.closeTab')}
+                  />
+                );
+              })}
+            </SortableContext>
+          </DndContext>
         </div>
 
         {/* Group 2: Planning */}
@@ -760,7 +825,7 @@ export function DesktopSidebar() {
             className={navItemClass(currentPage === 'crop')}
           >
             <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
-              <ItemIcon name="草莓" size={18} fallback={<Sprout className="w-4 h-4" />} />
+              <img src={GAME_ICONS.wheat} alt="" aria-hidden="true" className="w-5 h-5 object-contain mp-sprite-shadow" />
             </span>
             {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.crop')}</span>}
           </button>
@@ -772,7 +837,7 @@ export function DesktopSidebar() {
             className={navItemClass(currentPage === 'flower')}
           >
             <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
-              <ItemIcon name="粉月季" size={18} fallback={<Flower2 className="w-4 h-4" />} />
+              <img src={GAME_ICONS.flower} alt="" aria-hidden="true" className="w-5 h-5 object-contain mp-sprite-shadow" />
             </span>
             {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.flower')}</span>}
           </button>
@@ -784,7 +849,7 @@ export function DesktopSidebar() {
             className={navItemClass(currentPage === 'cooking')}
           >
             <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
-              <ItemIcon name="酥脆茄盒" size={18} fallback={<ChefHat className="w-4 h-4" />} />
+              <img src={GAME_ICONS.dish} alt="" aria-hidden="true" className="w-5 h-5 object-contain mp-sprite-shadow" />
             </span>
             {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.cooking')}</span>}
           </button>
@@ -805,7 +870,7 @@ export function DesktopSidebar() {
             className={navItemClass(currentPage === 'aggregator')}
           >
             <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
-              <Store className="w-4 h-4" />
+              <img src={GAME_ICONS.starsea} alt="" aria-hidden="true" className="w-5 h-5 object-contain mp-sprite-shadow" />
             </span>
             {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.aggregator')}</span>}
           </button>
@@ -818,7 +883,7 @@ export function DesktopSidebar() {
               className={navItemClass(currentPage === 'assist')}
             >
               <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
-                <Sparkles className="w-4 h-4" />
+                <img src={GAME_ICONS.plan} alt="" aria-hidden="true" className="w-5 h-5 object-contain mp-sprite-shadow" />
               </span>
               {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.assist')}</span>}
             </button>
@@ -831,7 +896,7 @@ export function DesktopSidebar() {
             className={navItemClass(currentPage === 'statistics')}
           >
             <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
-              <BarChart3 className="w-4 h-4" />
+              <img src={GAME_ICONS.cards} alt="" aria-hidden="true" className="w-5 h-5 object-contain mp-sprite-shadow" />
             </span>
             {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.statistics')}</span>}
           </button>
@@ -998,7 +1063,7 @@ export function DesktopSidebar() {
                       type="button"
                       role="menuitem"
                       onClick={() => {
-                        const newId = createInstance(presetLabel);
+                        const newId = createInstance(presetLabel, false, { blank: true });
                         applyPreset(newId, preset.name);
                         setActiveInstance(newId);
                         navigate('main');
@@ -1101,7 +1166,7 @@ export function DesktopSidebar() {
       <>
         <div className="w-[var(--mp-sidebar-width)] shrink-0" aria-hidden="true" />
         <div
-          className="fixed inset-0 z-30 bg-black/25"
+          className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-30 bg-black/25"
           onClick={() => setSidebarExpandedOverlay(false)}
         />
         {sidebarNode}

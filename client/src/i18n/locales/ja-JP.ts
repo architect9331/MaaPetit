@@ -297,20 +297,20 @@ export default {
   // 特殊タスク
   specialTask: {
     sleep: {
-      label: '⏳ カウントダウン',
+      label: 'カウントダウン',
       optionLabel: 'カウントダウン設定',
       inputLabel: '待機時間（秒）',
       inputError: '正の整数を入力してください',
     },
     waitUntil: {
-      label: '⏰ 時刻まで待機',
+      label: '時刻まで待機',
       optionLabel: '時刻設定',
       optionDescription:
         '指定した時刻まで待機してから続行します。24時間以内のみ対応。目標時刻が過ぎている場合は翌日のその時刻まで待機します',
       inputLabel: '目標時刻',
     },
     launch: {
-      label: '▶️ カスタムプログラム',
+      label: 'カスタムプログラム',
       optionLabel: 'プログラム設定',
       programLabel: 'プログラムパス',
       programPlaceholder: 'プログラムパスを入力するか右側の参照をクリック...',
@@ -333,7 +333,7 @@ export default {
       cmdNo: 'サブプロセスとして直接起動',
     },
     notify: {
-      label: '💬 システム通知',
+      label: 'システム通知',
       optionLabel: '通知設定',
       titleLabel: '通知タイトル',
       titlePlaceholder: '通知タイトルを入力',
@@ -341,13 +341,13 @@ export default {
       bodyPlaceholder: '通知内容を入力',
     },
     webhook: {
-      label: '🔔 Webhook',
+      label: 'Webhook',
       optionLabel: 'リクエスト設定',
       urlLabel: 'リクエストURL',
       urlPlaceholder: '完全なURLを入力（例：https://example.com/webhook?key=xxx）',
     },
     killProc: {
-      label: '⛔ プロセス終了',
+      label: 'プロセス終了',
       selfLabel: '自身のプロセスを終了',
       selfDescription:
         '有効にするとこのアプリ自体を終了します。無効にすると別のプロセス名を入力して終了できます',
@@ -358,7 +358,7 @@ export default {
       namePlaceholder: '終了するプロセス名を入力（例：notepad.exe）',
     },
     power: {
-      label: '⚡ PC操作',
+      label: 'PC操作',
       optionLabel: '操作タイプ',
       shutdown: 'シャットダウン',
       restart: '再起動',
@@ -475,7 +475,7 @@ export default {
   },
 
   action: {
-    preAction: '▶️ 前処理プログラム',
+    preAction: '前処理プログラム',
     program: 'プログラムパス',
     programPlaceholder: 'プログラムパスを入力または参照...',
     args: '追加引数',
@@ -514,7 +514,7 @@ export default {
     pretaskExitCode: '事前タスク終了コード: {{code}}',
     pretaskFailed: '事前タスクの実行に失敗しました: {{error}}',
     preActionConnectDelay: '{{seconds}} 秒後に接続します...',
-    autoPreActionName: '▶️ {{name}} を起動',
+    autoPreActionName: '{{name}} を起動',
     autoPreActionAdded: '前処理プログラムを自動追加しました: {{name}}（デフォルトでは無効）',
     removeConfirmTitle: '前処理プログラムを削除',
     removeConfirmMessage: 'この前処理プログラムを削除してもよろしいですか？',
@@ -546,6 +546,12 @@ export default {
   preset: {
     title: 'プリセットを選択',
     hint: 'ワンクリックでタスク構成を適用し、すぐに開始できます',
+    emptyTitle: 'このインスタンスにはまだタスクがありません',
+    emptySubtitle: '手動でタスクを追加するか、設定をインポート、または下のプリセットを適用できます',
+    emptySubtitleNoPreset: '下のボタンからタスクを追加するか、既存の設定をインポートできます',
+    applyPresetDivider: 'またはプリセットをすばやく適用',
+    queueEmptyHint: '右側でタスクを追加・インポート、またはプリセットを選択',
+    queueAddingHint: '右側のタスクをクリックしてこのキューに追加',
     taskCount: 'タスク',
     skipToManual: 'スキップして手動でタスクを追加',
     importConfig: 'クリップボードから設定をインポート',
@@ -833,12 +839,21 @@ export default {
     title: 'デバイスを接続',
     message:
       '右側の「接続設定」パネルでデバイスを選択し、リソースを読み込めば、タスクを実行する準備が整います。',
+    desktopMessage:
+      '右上の「接続設定」ボタンからゲームウィンドウとリソースを選択できます。下部のステータスバーからもいつでも接続状況を確認・切り替えできます。',
     addTaskTitle: 'タスクを追加',
     addTaskMessage:
       'ここをクリックして利用可能なタスクを確認し、必要なタスクをリストに追加しましょう。',
+    desktopAddTaskMessage:
+      'ここでタスクを検索して現在のインスタンスキューに追加できます。「完了」をクリックすると詳細設定に戻ります。',
     tabBarTitle: '複数の設定を管理',
     tabBarMessage:
       '上部のタブから設定を新規作成・切り替えできます。例えば、日常の自動化用とリアルタイムツール用など、それぞれ独立したタスクとデバイス設定を持てます。',
+    desktopTabBarMessage:
+      '左側の「インスタンス」欄で設定の新規作成・並び替え・切り替えができます。各インスタンスは独立したタスクキューと接続設定を保持します。',
+    taskListTitle: 'インスタンスのタスク一覧',
+    taskListMessage:
+      '実行するタスクのオン／オフやドラッグでの順序変更ができます。タスクを選択すると右側のパネルで詳細オプションを設定できます。',
     next: '次へ',
     prev: '前へ',
     gotIt: '了解しました',
@@ -1730,7 +1745,7 @@ export default {
     tabCatalog: 'レシピ・バフ一覧',
     tabPantry: '食材逆引き',
     tabCollection: '図鑑収集',
-    pureStamina: 'スタミナ回復のみ · 追加効果なし',
+    pureStamina: 'スタミナのみ',
     buffGuaranteed: '確定',
     priceLabel: '{{price}} コイン',
     purpleShort: '紫',

@@ -4,20 +4,18 @@ import {
   AlertCircle,
   ArrowUpRight,
   Check,
-  ChefHat,
   ChevronRight,
-  Fish,
-  Gift,
   Info,
   Loader2,
   RefreshCw,
   Sparkles,
-  Sprout,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
 import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
+import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { ItemIcon } from '@/components/ui/ItemIcon';
+import { GAME_ICONS } from '@/assets/gameIcons';
 import { maaService } from '@/services/maaService';
 import { buildDesktopWindowControllerConfig } from '@/utils/controller';
 import {
@@ -39,9 +37,9 @@ const TASK_GROUPS = [
     detailKey: 'firstRun.groupDailyDetail',
     tasks: ['daily_routine', 'claim_mail', 'claim_events', 'claim_footprints', 'claim_encyclopedia'],
     primaryTask: 'daily_routine',
-    iconName: '友情惊喜礼盒',
+    bundledIcon: GAME_ICONS.gift,
+    iconName: null as string | null,
     recommended: true,
-    fallback: 'gift',
   },
   {
     id: 'market',
@@ -49,9 +47,9 @@ const TASK_GROUPS = [
     detailKey: 'firstRun.groupMarketDetail',
     tasks: ['crop_market_check'],
     primaryTask: 'crop_market_check',
-    iconName: '番茄',
+    bundledIcon: GAME_ICONS.wheat,
+    iconName: '番茄' as string | null,
     recommended: false,
-    fallback: 'sprout',
   },
   {
     id: 'fishing',
@@ -59,9 +57,9 @@ const TASK_GROUPS = [
     detailKey: 'firstRun.groupFishingDetail',
     tasks: ['fishing_spot'],
     primaryTask: 'fishing_spot',
-    iconName: '蓝鳍金枪鱼',
+    bundledIcon: GAME_ICONS.fish,
+    iconName: null as string | null,
     recommended: false,
-    fallback: 'fish',
   },
   {
     id: 'cooking',
@@ -69,25 +67,11 @@ const TASK_GROUPS = [
     detailKey: 'firstRun.groupCookingDetail',
     tasks: ['auto_cook'],
     primaryTask: 'auto_cook',
-    iconName: '番茄龙虾汤',
+    bundledIcon: GAME_ICONS.dish,
+    iconName: null as string | null,
     recommended: false,
-    fallback: 'cook',
   },
 ] as const;
-
-function GroupFallbackIcon({ kind }: { kind: 'gift' | 'sprout' | 'fish' | 'cook' }) {
-  const cls = 'w-4 h-4 text-accent';
-  switch (kind) {
-    case 'gift':
-      return <Gift className={cls} />;
-    case 'sprout':
-      return <Sprout className={cls} />;
-    case 'fish':
-      return <Fish className={cls} />;
-    case 'cook':
-      return <ChefHat className={cls} />;
-  }
-}
 
 export function FirstRunSetup() {
   const { t } = useTranslation();
@@ -286,7 +270,7 @@ export function FirstRunSetup() {
     <ModalPortal>
       <div
         data-mp-blocking-modal="true"
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-8"
+        className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center p-4 sm:p-8"
         style={{ backgroundColor: 'var(--color-bg-panel)' }}
       >
         <div
@@ -294,7 +278,7 @@ export function FirstRunSetup() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="first-run-title"
-          className="mxu-overlay-surface flex flex-col w-full max-w-[680px] max-h-[calc(100vh-32px)] rounded-[20px] border border-border bg-bg-primary shadow-2xl overflow-hidden"
+          className="mxu-overlay-surface flex flex-col w-full max-w-[680px] max-h-[calc(100vh-var(--mp-titlebar-height,0px)-32px)] rounded-[20px] border border-border bg-bg-primary shadow-2xl overflow-hidden"
         >
           <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 sm:px-[34px] sm:py-[28px] flex flex-col gap-[18px]">
             {/* Top Stepper */}
@@ -369,13 +353,12 @@ export function FirstRunSetup() {
                       </p>
                     </div>
                   </div>
-                  <div className="hidden sm:flex w-[76px] h-[76px] rounded-full bg-bg-secondary/70 border border-border/60 items-center justify-center shrink-0 shadow-sm">
-                    <ItemIcon
-                      name="草莓"
-                      size={44}
-                      fallback={<Sparkles className="w-9 h-9 text-accent" />}
-                    />
-                  </div>
+                  <img
+                    src={GAME_ICONS.homeWorld}
+                    alt=""
+                    aria-hidden="true"
+                    className="hidden sm:block w-[88px] h-[74px] object-contain shrink-0 select-none mp-sprite-shadow"
+                  />
                 </div>
 
                 <div className="rounded-[12px] border border-border bg-bg-secondary px-[18px] py-4 flex flex-col gap-2 text-[13px] leading-5 text-text-secondary">
@@ -477,11 +460,27 @@ export function FirstRunSetup() {
                             checked && 'ring-1 ring-accent/30',
                           )}
                         >
-                          <ItemIcon
-                            name={group.iconName}
-                            size={18}
-                            fallback={<GroupFallbackIcon kind={group.fallback} />}
-                          />
+                          {group.iconName ? (
+                            <ItemIcon
+                              name={group.iconName}
+                              size={18}
+                              fallback={
+                                <img
+                                  src={group.bundledIcon}
+                                  alt=""
+                                  aria-hidden="true"
+                                  className="w-[18px] h-[18px] object-contain mp-sprite-shadow"
+                                />
+                              }
+                            />
+                          ) : (
+                            <img
+                              src={group.bundledIcon}
+                              alt=""
+                              aria-hidden="true"
+                              className="w-[18px] h-[18px] object-contain mp-sprite-shadow"
+                            />
+                          )}
                         </span>
                         <div className="flex-1 min-w-0">
                           <div
@@ -556,39 +555,37 @@ export function FirstRunSetup() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <div className="relative flex-1 min-w-0">
-                    {detectedWindows.length > 0 && (
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-success"
-                      />
+                  <SelectDropdown
+                    align="start"
+                    ariaLabel={t('controller.selectWindow')}
+                    value={selectedHandle !== null ? String(selectedHandle) : ''}
+                    placeholder={t(
+                      'firstRun.noWindowDetected',
+                      '未检测到运行中的游戏窗口（进入主界面后可随时连接）',
                     )}
-                    <select
-                      aria-label={t('controller.selectWindow')}
-                      value={selectedHandle ?? ''}
-                      disabled={connecting}
-                      onChange={(e) => {
-                        setSelectedHandle(e.target.value ? Number(e.target.value) : null);
-                        setConnectError(null);
-                      }}
-                      className={clsx(
-                        'mp-input w-full !h-10 text-sm cursor-pointer',
-                        detectedWindows.length > 0 && '!pl-7',
-                      )}
-                    >
-                      {detectedWindows.length === 0 ? (
-                        <option value="">
-                          {t('firstRun.noWindowDetected', '未检测到运行中的游戏窗口（进入主界面后可随时连接）')}
-                        </option>
-                      ) : (
-                        detectedWindows.map((win) => (
-                          <option key={win.handle} value={win.handle}>
-                            {win.window_name || win.class_name}（{win.class_name}）
-                          </option>
-                        ))
-                      )}
-                    </select>
-                  </div>
+                    disabled={connecting || detectedWindows.length === 0}
+                    className="flex-1 min-w-0"
+                    triggerClassName="!h-10 text-sm"
+                    minMenuWidth={280}
+                    options={detectedWindows.map((win) => ({
+                      value: String(win.handle),
+                      label: win.window_name
+                        ? `${win.window_name}（${win.class_name}）`
+                        : win.class_name,
+                      description: win.window_name ? win.class_name : undefined,
+                      leading: (
+                        <span
+                          aria-hidden="true"
+                          className="inline-block w-2 h-2 rounded-full bg-success"
+                        />
+                      ),
+                    }))}
+                    onChange={(val) => {
+                      const parsed = Number(val);
+                      setSelectedHandle(val && Number.isFinite(parsed) ? parsed : null);
+                      setConnectError(null);
+                    }}
+                  />
                   <button
                     type="button"
                     onClick={() => void scanWindows()}

@@ -24,6 +24,7 @@ import {
   addTaskPanelResizeStep,
 } from '@/types/config';
 import { Tooltip } from './ui/Tooltip';
+import { TaskMedallion } from './TaskItem';
 import type { TaskItem, ActionConfig, GroupItem, PretaskItem } from '@/types/interface';
 import type { MxuSpecialTaskDefinition } from '@/types/specialTasks';
 import {
@@ -806,6 +807,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
   if (desktopMode) {
     const renderDesktopRow = ({
       key,
+      taskName,
       label,
       desc,
       count,
@@ -815,6 +817,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
       onAdd,
     }: {
       key: string;
+      taskName: string;
       label: string;
       desc?: string;
       count: number;
@@ -831,6 +834,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
         )}
       >
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <TaskMedallion taskName={taskName} size="sm" dimmed={disabled} />
           <span className="text-[14px] font-medium text-text-primary whitespace-nowrap shrink-0">
             {label}
           </span>
@@ -872,6 +876,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
           const { isIncompatible, reason } = getTaskCompatibility(taskDef);
           return renderDesktopRow({
             key: pretaskItemId(item),
+            taskName,
             label,
             desc,
             count: taskCounts[taskName] || 0,
@@ -889,6 +894,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
           const { isIncompatible, reason } = getTaskCompatibility(task);
           return renderDesktopRow({
             key: task.name,
+            taskName: task.name,
             label,
             desc: plainDesc && !plainDesc.endsWith('.md') && !plainDesc.startsWith('http') ? plainDesc : undefined,
             count: taskCounts[task.name] || 0,
@@ -977,6 +983,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
               <div className="flex flex-col gap-0.5">
                 {renderDesktopRow({
                   key: '__pre_action__',
+                  taskName: '__pre_action__',
                   label: t('action.preAction'),
                   count: instance.preActions?.length || 0,
                   disabled: instance.isRunning,
@@ -989,6 +996,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
                 {specialTasks.map((specialTask) =>
                   renderDesktopRow({
                     key: specialTask.taskName,
+                    taskName: specialTask.taskName,
                     label: t(specialTask.taskDef.label || specialTask.taskName),
                     count: taskCounts[specialTask.taskName] || 0,
                     onAdd: () => void handleAddSpecialTask(specialTask),

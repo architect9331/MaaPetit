@@ -9,6 +9,7 @@ import { activeBanners, collectionOutfits, historyRows, resonanceSummary } from 
 import { isTauri } from '@/utils/paths';
 import { ResonanceControl } from './ResonanceControl';
 import { FeaturePage, primaryButton, secondaryButton, Segmented, StatusBar } from './ui/FeaturePage';
+import { SelectDropdown } from './ui/SelectDropdown';
 
 function timeLabel(value: number | null | undefined) {
   return value ? new Date(value * 1000).toLocaleString('zh-CN', { hour12: false }) : '尚未同步';
@@ -17,7 +18,6 @@ function pullTime(value: string) {
   if (/^\d+$/.test(value)) return timeLabel(Number(value) / (value.length > 10 ? 1000 : 1));
   return value;
 }
-const selectStyle = 'max-w-full rounded-lg border border-border bg-bg-secondary px-3 py-2 text-xs outline-none focus:border-accent';
 
 export function ResonancePage({ onClose }: { onClose: () => void }) {
   const { status, connectionError } = useResonanceStore();
@@ -120,10 +120,17 @@ export function ResonancePage({ onClose }: { onClose: () => void }) {
 
   const best = [...distribution].sort((a, b) => b.count - a.count)[0];
   return <FeaturePage icon={BookOpen} title="共鸣记录" onBack={onClose} actions={<>
-      <select value={accountKey} onChange={(event) => setSelected(event.target.value)} aria-label="记录账号" className={clsx(selectStyle, '!py-1.5')}>
-        {!status.accounts.length && <option value="">尚无账号记录</option>}
-        {status.accounts.map((item) => <option key={item.key} value={item.key}>UID {item.uid}</option>)}
-      </select>
+      <SelectDropdown
+        ariaLabel="记录账号"
+        value={accountKey}
+        placeholder="尚无账号记录"
+        disabled={!status.accounts.length}
+        onChange={setSelected}
+        className="w-[152px]"
+        triggerClassName="!h-8 text-xs tabular-nums"
+        minMenuWidth={168}
+        options={status.accounts.map((item) => ({ value: item.key, label: `UID ${item.uid}` }))}
+      />
       <button disabled={!current || action} onClick={() => void exportHistory()} title="导出 JSON" aria-label="导出 JSON" className="rounded-lg p-2 hover:bg-bg-hover disabled:opacity-40"><Download className="h-4 w-4" /></button>
       <ResonanceControl />
     </>}>
@@ -176,9 +183,9 @@ export function ResonancePage({ onClose }: { onClose: () => void }) {
         <section className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <Segmented label="记录视图" value={view} onChange={setView} options={[['outfits', '套装收藏'], ['records', '逐条记录']] as const} />
-            <select value={banner} onChange={(event) => setBanner(event.target.value)} aria-label="卡池" className={clsx(selectStyle, '!py-1.5 max-w-44')}><option value="all">全部卡池</option>{knownBanners.map((id) => <option key={id} value={id}>{banners.get(id)?.name || '共鸣 ' + id}</option>)}</select>
-            <select value={rarity} onChange={(event) => setRarity(event.target.value)} aria-label="星级" className={clsx(selectStyle, '!py-1.5')}><option value="all">全部星级</option><option value="5">五星</option><option value="4">四星</option>{view === 'records' && <option value="3">三星</option>}</select>
-            {view === 'outfits' && <select value={completion} onChange={(event) => setCompletion(event.target.value)} aria-label="套装进度" className={clsx(selectStyle, '!py-1.5')}><option value="all">全部进度</option><option value="incomplete">尚未集齐</option><option value="complete">已集齐</option></select>}
+            <SelectDropdown align="start" ariaLabel="卡池" value={banner} onChange={setBanner} className="w-44" triggerClassName="!h-8 text-xs" minMenuWidth={184} options={[{ value: 'all', label: '全部卡池' }, ...knownBanners.map((id) => ({ value: id, label: banners.get(id)?.name || '共鸣 ' + id }))]} />
+            <SelectDropdown align="start" ariaLabel="星级" value={rarity} onChange={setRarity} className="w-28" triggerClassName="!h-8 text-xs" minMenuWidth={120} options={[{ value: 'all', label: '全部星级' }, { value: '5', label: '五星' }, { value: '4', label: '四星' }, ...(view === 'records' ? [{ value: '3', label: '三星' }] : [])]} />
+            {view === 'outfits' && <SelectDropdown align="start" ariaLabel="套装进度" value={completion} onChange={setCompletion} className="w-28" triggerClassName="!h-8 text-xs" minMenuWidth={128} options={[{ value: 'all', label: '全部进度' }, { value: 'incomplete', label: '尚未集齐' }, { value: 'complete', label: '已集齐' }]} />}
             <label className="flex min-w-36 flex-1 items-center gap-2 rounded-lg border border-border bg-bg-secondary px-3 focus-within:border-accent"><Search className="h-3.5 w-3.5 text-text-muted" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={view === 'outfits' ? '搜索套装或部件' : '搜索物品或卡池'} aria-label="搜索记录" className="min-w-0 flex-1 bg-transparent py-1.5 text-xs outline-none" /></label>
           </div>
           {possibleGap && view === 'records' && <p className="rounded-lg bg-warning/5 px-3 py-2 text-xs text-warning">部分卡池的历史记录可能存在间隔。</p>}
