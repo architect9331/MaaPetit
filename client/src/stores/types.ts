@@ -51,6 +51,11 @@ export interface ScheduleExecutionInfo {
   startTime: number; // timestamp
 }
 
+export interface ImportConfigOptions {
+  /** 外部配置同步（如收到其他客户端触发的 config-changed）时保留本端当前选中的 Tab 与瞬态面板状态 */
+  preserveLocalState?: boolean;
+}
+
 // 更新信息类型
 export interface FullUpdatePackage {
   url: string;
@@ -296,7 +301,7 @@ export interface AppState {
   resolveI18nText: (text: string | undefined, lang: string) => string;
 
   // 配置导入
-  importConfig: (config: MxuConfig) => void;
+  importConfig: (config: MxuConfig, options?: ImportConfigOptions) => void;
 
   // MaaFramework 状态
   maaInitialized: boolean;

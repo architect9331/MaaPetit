@@ -9,8 +9,9 @@ import { explorationFeatures } from '@/types/exploration';
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import {
   useAppStore,
-  flushConfig,
+  flushPendingConfig,
   flushSaveConfig,
+  hasPendingConfigSave,
 } from '@/stores/appStore';
 import {
   TitleBar,
@@ -1108,16 +1109,19 @@ function App() {
     initApp();
   }, []);
 
-  // beforeunload：刷新或关闭前刷盘，保存防抖窗口内的日志与配置
+  // beforeunload：刷新或关闭前刷盘，仅保存防抖窗口内尚未落盘的日志与脏配置
   useEffect(() => {
     const handleBeforeUnload = () => {
       flushPersistedRuntimeLogs();
       if (isTauri()) {
-        // Tauri 环境：取消防抖、立即同步触发保存
-        flushSaveConfig();
+        // Tauri 环境：仅在存在防抖窗口内尚未落盘的修改时取消防抖并立即保存
+        if (hasPendingConfigSave()) {
+          flushSaveConfig();
+        }
       } else {
-        // 浏览器环境：优先用 sendBeacon，失败时回退 keepalive fetch
-        const config = flushConfig();
+        // 浏览器环境：仅在存在未落盘防抖修改时才用 sendBeacon / keepalive 刷盘，
+        // 避免单纯刷新或关闭网页用旧内存快照覆盖桌面端配置并触发全局广播
+        const config = flushPendingConfig();
         if (!config) return;
         const payload = JSON.stringify(config);
         const url = `${getApiBase()}/config`;
@@ -1166,24 +1170,27 @@ function App() {
         log.debug('跳过本客户端自身触发的 config-changed');
         return;
       }
+      if (hasPendingConfigSave()) {
+        log.debug('本端存在防抖窗口内尚未落盘的修改，跳过在途旧配置快照');
+        return;
+      }
       log.info('收到 config-changed（来自其他客户端），重新拉取配置...');
       try {
-        if (isTauri()) {
-          const pi = useAppStore.getState().projectInterface;
-          const dataPath = useAppStore.getState().dataPath;
-          const config = await loadConfig(dataPath, pi?.name);
-          if (config) {
-            useAppStore.getState().importConfig(config);
-            log.info('配置已从磁盘重新同步');
-          }
-        } else {
-          const config = await apiGet<import('@/types/config').MxuConfig>('/config');
-          if (config) {
-            useAppStore.getState().importConfig(config);
-            log.info('配置已从后端重新同步');
-          }
+        const config = isTauri()
+          ? await loadConfig(
+              useAppStore.getState().dataPath,
+              useAppStore.getState().projectInterface?.name,
+            )
+          : await apiGet<import('@/types/config').MxuConfig>('/config');
+        if (hasPendingConfigSave()) {
+          log.debug('拉取配置期间本端产生新的未落盘修改，跳过旧快照导入');
+          return;
         }
-        // importConfig 会重置 isRunning，需立即从后端刷新真实状态
+        if (config) {
+          useAppStore.getState().importConfig(config, { preserveLocalState: true });
+          log.info(isTauri() ? '配置已从磁盘重新同步' : '配置已从后端重新同步');
+        }
+        // importConfig 后立即从后端刷新真实运行时状态
         await refreshBackendStates(true);
       } catch (err) {
         log.warn('重新拉取配置失败:', err);
