@@ -87,7 +87,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .build/client-cache
-          key: client-prebuilt-v1-${{ runner.os }}-${{ hashFiles('client/**', '.node-version', 'rust-toolchain.toml') }}
+          key: client-prebuilt-v2-${{ runner.os }}-${{ hashFiles('client/**', '.node-version', 'rust-toolchain.toml', 'build/update-mirrors.json', 'resource/data/diagnostic_images.json') }}
       - name: Verify prebuilt desktop client cache
         id: verify-client-cache
         shell: pwsh

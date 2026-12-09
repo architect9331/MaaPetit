@@ -293,6 +293,13 @@ def replace_once(path: Path, old: str, new: str):
     path.write_bytes(updated.encode("utf-8"))
 
 
+CLIENT_CHANGE_PATHS = (
+    "client",
+    "build/update-mirrors.json",
+    "resource/data/diagnostic_images.json",
+)
+
+
 def maybe_bump_client_version(last_published: str | None):
     if not last_published:
         return
@@ -304,7 +311,7 @@ def maybe_bump_client_version(last_published: str | None):
     if verify_tag.returncode != 0:
         return
     diff = subprocess.run(
-        ["git", "diff", "--quiet", f"refs/tags/{last_tag}..HEAD", "--", "client"],
+        ["git", "diff", "--quiet", f"refs/tags/{last_tag}..HEAD", "--", *CLIENT_CHANGE_PATHS],
         cwd=ROOT,
     )
     if diff.returncode == 0:
