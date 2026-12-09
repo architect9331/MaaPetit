@@ -235,6 +235,8 @@ pub fn run() {
                 .find(|w| w.label == "main")
                 .cloned()
             {
+                // Windows 分支会改写 builder；Linux 上只读取配置，那里不需要 mut。
+                #[cfg_attr(target_os = "linux", allow(unused_mut))]
                 let mut builder =
                     tauri::WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?;
                 #[cfg(target_os = "windows")]
@@ -246,6 +248,12 @@ pub fn run() {
                     // Windows 下移除系统标题栏（使用自定义标题栏）
                     builder = builder.decorations(false);
                 }
+                // WebKitGTK 在映射之前不会运行页面脚本，而前端首屏流程又要自己调用 show()，
+                // 于是 Linux 上窗口会永远停在隐藏状态。这里建窗后直接显示；Windows 仍由前端控制，
+                // 保持原有的防闪烁行为。
+                #[cfg(target_os = "linux")]
+                builder.build()?.show()?;
+                #[cfg(not(target_os = "linux"))]
                 builder.build()?;
             }
 

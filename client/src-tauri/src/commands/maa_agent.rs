@@ -371,12 +371,29 @@ fn effective_connect_timeout(configured: Option<i64>) -> i64 {
 }
 
 /// 只有内置 Python（`python.exe` / `python3.12.exe`）才做运行时自检，自定义 `child_exec` 不干预。
+#[cfg(windows)]
 fn is_python_executable(exec_path: &Path) -> bool {
     let Some(name) = exec_path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
     let lower = name.to_ascii_lowercase();
     lower.starts_with("python") && lower.ends_with(".exe")
+}
+
+/// Python 解释器（Windows 便携包或 Unix 系统解释器）才做运行时自检。
+///
+/// Unix 上接受 `python` / `python3` / `python3.12`，拒绝 `python3.so`、`python3.dll`
+/// 这类同名库文件与 `python3.12-config` 这类脚本。
+#[cfg(not(windows))]
+fn is_python_executable(exec_path: &Path) -> bool {
+    let Some(name) = exec_path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("python")
+        && lower["python".len()..]
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || ch == '.')
 }
 
 /// 按字符数截断，避免把整段堆栈写进错误提示或日志。
@@ -566,14 +583,19 @@ fn classify_runtime_probe(
     let stdout = stdout.trim();
     let stderr = stderr.trim();
 
-    // 零输出 + 非 0 退出码 = 典型的 DLL 加载失败，读不到任何 Python 层报错。
+    // 零输出 + 非 0 退出码 = 典型的依赖库加载失败，读不到任何 Python 层报错。
     if stdout.is_empty() && stderr.is_empty() {
+        let hint = if cfg!(windows) {
+            "常见原因是解压不完整或依赖 DLL 被安全软件隔离"
+        } else {
+            "请确认解释器可执行，且依赖的 .so 库可被动态链接器找到"
+        };
         return Err(match exit_code {
             Some(code) => format!(
-                "内置 Python 运行时无法启动（退出码 {}，十六进制 0x{:08X}），常见原因是解压不完整或依赖 DLL 被安全软件隔离",
-                code, code as u32
+                "Python 解释器无法启动（退出码 {}，十六进制 0x{:08X}）：{}",
+                code, code as u32, hint
             ),
-            None => "内置 Python 运行时无法启动，且没有任何输出".to_string(),
+            None => format!("Python 解释器无法启动且没有任何输出：{}", hint),
         });
     }
 
@@ -649,10 +671,12 @@ async fn start_single_agent(
         if is_python_executable(&exec_path) {
             if let Err(detail) = probe_agent_runtime(&exec_path, &cwd) {
                 write_runtime_probe_log(agent_index, &exec_path, &cwd, &detail);
-                return Err(format!(
-                    "启动任务失败：{}。请重新解压完整安装包（不要用增量包覆盖），并确认安全软件没有隔离 python 目录。",
-                    detail
-                ));
+                let guidance = if cfg!(windows) {
+                    "请重新解压完整安装包（不要用增量包覆盖），并确认安全软件没有隔离 python 目录。"
+                } else {
+                    "请确认 child_exec 指向可执行的 Python 解释器，且已安装 agent 所需的 Python 依赖。"
+                };
+                return Err(format!("启动任务失败：{}。{}", detail, guidance));
             }
             debug!(
                 "[agent#{}] Built-in Python runtime probe passed",
@@ -1464,6 +1488,7 @@ mod agent_runtime_tests {
         assert_eq!(effective_connect_timeout(Some(5_000)), 5_000);
     }
 
+    #[cfg(windows)]
     #[test]
     fn probes_only_python_executables() {
         assert!(is_python_executable(Path::new(
@@ -1474,11 +1499,31 @@ mod agent_runtime_tests {
         assert!(!is_python_executable(Path::new("./node/node.exe")));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn probes_only_python_executables_on_unix() {
+        assert!(is_python_executable(Path::new("python")));
+        assert!(is_python_executable(Path::new("python3")));
+        assert!(is_python_executable(Path::new("/usr/bin/python3.12")));
+        assert!(!is_python_executable(Path::new("python3.so")));
+        assert!(!is_python_executable(Path::new("python3.12-config")));
+        assert!(!is_python_executable(Path::new("./node")));
+    }
+
+    #[cfg(windows)]
     #[test]
     fn missing_dll_exit_code_becomes_readable_error() {
         let error = classify_runtime_probe(Some(-1073741515), false, "", "").unwrap_err();
         assert!(error.contains("0xC0000135"), "unexpected: {error}");
         assert!(error.contains("解压不完整"));
+    }
+
+    #[test]
+    fn zero_output_with_exit_code_names_the_exit_code() {
+        let error = classify_runtime_probe(Some(7), false, "", "").unwrap_err();
+        assert!(error.contains("退出码 7"));
+        assert!(error.contains("0x00000007"));
+        assert!(error.contains("无法启动"));
     }
 
     #[test]

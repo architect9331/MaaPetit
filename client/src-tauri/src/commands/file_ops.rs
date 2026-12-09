@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use super::utils::{get_app_data_dir, get_exe_directory, normalize_path};
+use super::utils::{get_app_data_dir, get_exe_directory, maa_library_filename, normalize_path};
 
 /// 导出 zip 的大小上限（字节）。GitHub issue 附件上限为 25 MB，余量用于导出时仍在增长的日志。
 const MAX_ARCHIVE_BYTES: u64 = 24_500_000;
@@ -846,6 +846,7 @@ pub fn get_cwd() -> Result<String, String> {
 }
 
 /// 检查目录中是否存在增量更新包标记文件 `changes.json`
+#[cfg(windows)]
 #[allow(dead_code)]
 fn has_incremental_patch_manifest(exe_dir: &Path) -> bool {
     let changes_path = exe_dir.join("changes.json");
@@ -870,6 +871,7 @@ fn has_incremental_patch_manifest(exe_dir: &Path) -> bool {
 /// 只有 `python.exe` 而没有解释器 DLL，是「解压不完整 / 被安全软件隔离」的典型半残状态：
 /// 此时 `python.exe` 会被 `CreateProcess` 成功创建，但随即以 `0xC0000135` 退出且零输出，
 /// 任务只会永久卡在 Agent 连接阶段，所以必须在这里提前判定。
+#[cfg(windows)]
 fn has_python_interpreter_dll(python_dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(python_dir) else {
         return false;
@@ -900,15 +902,16 @@ fn has_python_interpreter_dll(python_dir: &Path) -> bool {
 /// - `Some("patch")`: 存在 `changes.json` 且缺少框架或 Python 运行时（直接解压了 `.patch.zip`）
 /// - `Some("incomplete")`: 缺少框架、Python 运行时或解释器 DLL（解压不完整或被安全软件删除）
 /// - `Some("patch_overlay")`: 运行时齐全但残留 `changes.json`（手动覆盖解压了增量包）
+#[cfg(windows)]
 #[allow(dead_code)]
 fn check_install_integrity(exe_dir: &Path) -> Option<&'static str> {
     let has_patch = has_incremental_patch_manifest(exe_dir);
-    let has_maafw = exe_dir.join("maafw").join("MaaFramework.dll").is_file()
-        || exe_dir.join("MaaFramework.dll").is_file();
+    let library = maa_library_filename();
+    let has_maafw =
+        exe_dir.join("maafw").join(library).is_file() || exe_dir.join(library).is_file();
     let python_dir = exe_dir.join("python");
     let has_python = python_dir.join("python.exe").is_file();
-    let runtime_missing =
-        !has_maafw || !has_python || !has_python_interpreter_dll(&python_dir);
+    let runtime_missing = !has_maafw || !has_python || !has_python_interpreter_dll(&python_dir);
 
     if has_patch && runtime_missing {
         return Some("patch");
@@ -920,6 +923,15 @@ fn check_install_integrity(exe_dir: &Path) -> Option<&'static str> {
         return Some("patch_overlay");
     }
     None
+}
+
+/// Linux 没有便携 Python 与增量包，只校验框架库是否存在。
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+fn check_install_integrity(exe_dir: &Path) -> Option<&'static str> {
+    let library = maa_library_filename();
+    let present = exe_dir.join("maafw").join(library).is_file() || exe_dir.join(library).is_file();
+    (!present).then_some("incomplete")
 }
 
 /// 检查 exe 路径及运行目录完整性是否存在问题
@@ -1016,7 +1028,7 @@ pub fn check_exe_path() -> Option<String> {
         }
     }
 
-    #[cfg(all(target_os = "windows", not(debug_assertions)))]
+    #[cfg(all(not(debug_assertions), any(target_os = "windows", target_os = "linux")))]
     if let Some(issue) = check_install_integrity(&exe_dir) {
         return Some(issue.to_string());
     }
@@ -1385,7 +1397,7 @@ fn parse_export_timestamp(dir_name: &str) -> Option<String> {
     Some(std::str::from_utf8(tail).ok()?.to_string())
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(windows, target_os = "linux")))]
 mod install_integrity_tests {
     use super::check_install_integrity;
     use std::fs;
@@ -1402,6 +1414,7 @@ mod install_integrity_tests {
         dir
     }
 
+    #[cfg(windows)]
     #[test]
     fn detects_extracted_incremental_patch() {
         let dir = make_temp_dir("patch");
@@ -1414,6 +1427,7 @@ mod install_integrity_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)]
     #[test]
     fn detects_incomplete_runtime_without_patch_manifest() {
         let dir = make_temp_dir("incomplete");
@@ -1424,6 +1438,7 @@ mod install_integrity_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)]
     #[test]
     fn detects_python_launcher_without_interpreter_dll() {
         let dir = make_temp_dir("no_interpreter_dll");
@@ -1440,6 +1455,7 @@ mod install_integrity_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)]
     #[test]
     fn detects_patch_overlay_and_healthy_install() {
         let dir = make_temp_dir("healthy");
@@ -1456,6 +1472,22 @@ mod install_integrity_tests {
         )
         .unwrap();
         assert_eq!(check_install_integrity(&dir), Some("patch_overlay"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_requires_framework_library_only() {
+        let dir = make_temp_dir("linux_incomplete");
+        assert_eq!(check_install_integrity(&dir), Some("incomplete"));
+
+        fs::create_dir_all(dir.join("maafw")).unwrap();
+        fs::write(dir.join("maafw").join("libMaaFramework.so"), b"").unwrap();
+        assert_eq!(check_install_integrity(&dir), None);
+
+        fs::remove_file(dir.join("maafw").join("libMaaFramework.so")).unwrap();
+        fs::write(dir.join("libMaaFramework.so"), b"").unwrap();
+        assert_eq!(check_install_integrity(&dir), None);
         let _ = fs::remove_dir_all(&dir);
     }
 }

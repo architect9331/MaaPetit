@@ -15,6 +15,74 @@
 > [!TIP]
 > HDR 截图模块的 `hdr_tonemap.hlsl`（`cs_5_0`）采用运行时通过 `libloading` 动态加载系统 `d3dcompiler_47.dll` 编译的方案，零新增 Rust crate，构建主机无需额外配置离线 `fxc.exe` 路径。
 
+## Linux 开发运行（阶段 1）
+
+阶段 1 只验证桌面客户端（Tauri 2 + WebKitGTK）在 Linux 上可编译、可启动：主窗口、`interface.json`/配置读写、离线工作台与窗口/托盘行为。Linux 控制器与 Python Agent 的跨平台支持属于阶段 2；当前 `interface.json` 的 `petit_windows` 会被前端按后端 OS 过滤，Linux 上连接面板没有可用控制器，任务启动也不可用。
+
+### 系统依赖
+
+Fedora：
+
+```bash
+sudo dnf install webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel \
+  librsvg2-devel openssl-devel libsoup3-devel libxdo-devel \
+  pkgconf-pkg-config gcc gcc-c++ make perl
+```
+
+Debian/Ubuntu：
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+  libssl-dev libsoup-3.0-dev build-essential pkg-config
+```
+
+Arch：
+
+```bash
+sudo pacman -S webkit2gtk-4.1 libappindicator-gtk3 librsvg openssl libsoup3 base-devel
+```
+
+- Rust `1.99.0` 由根目录 `rust-toolchain.toml` 锁定；首次执行 `cargo` 时会按文件中的 `targets` 额外安装 Windows target，属正常现象。
+- Node.js `24.13.0`（`.node-version`）与 pnpm `10.28.0`（`client/package.json` 的 `packageManager`）。`scripts/linux-dev.sh` 把 pnpm 安装到 `.build/build-tools/`，不修改全局环境；其他 Node 版本可用于本地调试，发版构建必须使用锁定版本。
+- MaaFramework `5.14.2` Linux x86_64：
+  `https://github.com/MaaXYZ/MaaFramework/releases/download/v5.14.2/MAA-linux-x86_64-v5.14.2.zip`
+  SHA-256：`638d61b914861f9cb7b500fe3fcc3232f552421fe5f0f65d7e88352c929a7706`。解压后把目录路径传给 `MAAFW_LINUX_DIR`。
+
+### 命令
+
+```bash
+# 编译检查：前端 tsc/vite + Rust cargo check
+scripts/linux-dev.sh check
+
+# 编译 debug 客户端（client/src-tauri/target/debug/mxu）
+scripts/linux-dev.sh build
+
+# 组装 .build/linux-dev/ 运行目录并启动
+MAAFW_LINUX_DIR=/path/to/MAA-linux-x86_64-v5.14.2 scripts/linux-dev.sh run
+```
+
+`run` 会把客户端二进制复制到 `.build/linux-dev/mxu`，把 `libMaaFramework.so*` 复制到 `.build/linux-dev/maafw/`，并以符号链接挂载仓库的 `interface.json`、`options/`、`tasks/`、`resource/`、`agent/`、`ai/`。配置与日志写入 `.build/linux-dev/config/` 与 `.build/linux-dev/debug/`，不污染仓库根目录。
+
+发布级 Tauri 构建（不生成安装器）与 Windows 使用同一入口：
+
+```bash
+# 首次先运行 scripts/linux-dev.sh check，确保 .build/build-tools 中有 pnpm 10.28.0
+export PATH="$PWD/.build/build-tools/node_modules/.bin:$PATH"
+pnpm --dir client install --frozen-lockfile
+pnpm --dir client run build:app
+```
+
+输出为 `client/src-tauri/target/release/mxu`。阶段 1 不生成 Linux 发行包，也不修改 `scripts/build.ps1`。
+
+### 已知限制与排错
+
+- Linux 控制器条目与 `agent.child_exec` 的跨平台写法属于阶段 2；当前版本在 Linux 上只能打开界面，不能连接游戏或启动任务。
+- GNOME 默认不显示托盘图标时，安装并启用 AppIndicator/KStatusNotifierItem 扩展；托盘初始化失败只记录日志，不影响主窗口。
+- Wayland 下若 WebKitGTK 出现空白窗口，可用 `WEBKIT_DISABLE_DMABUF_RENDERER=1 MAAFW_LINUX_DIR=... scripts/linux-dev.sh run` 重试。
+- 若日志显示 `libMaaFramework.so` 加载失败，先确认 `MAAFW_LINUX_DIR` 解压完整；界面本身仍可打开。
+- 只运行 `cargo build --release` 得到的是仍指向 Vite dev server 的调试版前端（窗口里显示 `Could not connect to localhost:1420`）；发布级构建必须走 `pnpm --dir client run build:app`（即 `tauri build --no-bundle`）。
+- Fedora 45 起系统 OpenSSL 升到 4.0，而 `Cargo.lock` 锁定的 `openssl-sys 0.9.111`（经 `native-tls` 引入）只支持到 OpenSSL 3.x，`cargo check` 会在该依赖的 build script 直接中止。请用 OpenSSL 3.x 的发行版构建（Fedora 44、Debian 13 等已验证），升级该依赖留待阶段 2 决定。
+
 ## 使用 `scripts/build.ps1` 构建
 
 所有构建操作均在仓库根目录通过 `scripts/build.ps1` 驱动。

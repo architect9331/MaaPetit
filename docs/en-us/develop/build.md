@@ -13,6 +13,74 @@ This guide covers setting up a Windows x64 build machine, compiling the Tauri de
 - **Python**: Python `3.11` or newer on the build host (standard library only). The packaged release downloads and embeds standalone CPython `3.12.10`.
 - **Shell & Network**: PowerShell (`pwsh` 7+ or Windows PowerShell) and HTTPS access to `npmjs.org`, `crates.io`, `pypi.org` (`files.pythonhosted.org`), `python.org`, and `github.com`.
 
+## Linux Development Run (Phase 1)
+
+Phase 1 only covers compiling and launching the desktop client (Tauri 2 + WebKitGTK) on Linux: the main window, reading/writing `interface.json` and configuration, the offline workbenches, and window/tray behavior. Linux controllers and cross-platform Python Agent support belong to Phase 2; the frontend filters `interface.json`'s `petit_windows` by backend OS, so on Linux the connection panel has no usable controller and starting tasks does not work either.
+
+### System dependencies
+
+Fedora:
+
+```bash
+sudo dnf install webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel \
+  librsvg2-devel openssl-devel libsoup3-devel libxdo-devel \
+  pkgconf-pkg-config gcc gcc-c++ make perl
+```
+
+Debian/Ubuntu:
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+  libssl-dev libsoup-3.0-dev build-essential pkg-config
+```
+
+Arch:
+
+```bash
+sudo pacman -S webkit2gtk-4.1 libappindicator-gtk3 librsvg openssl libsoup3 base-devel
+```
+
+- Rust `1.99.0` is pinned by the root `rust-toolchain.toml`; the first `cargo` invocation also installs the Windows target listed under `targets`, which is expected.
+- Node.js `24.13.0` (`.node-version`) and pnpm `10.28.0` (`packageManager` in `client/package.json`). `scripts/linux-dev.sh` installs pnpm into `.build/build-tools/` without touching your global environment; other Node versions work for local debugging, but release builds must use the pinned version.
+- MaaFramework `5.14.2` Linux x86_64:
+  `https://github.com/MaaXYZ/MaaFramework/releases/download/v5.14.2/MAA-linux-x86_64-v5.14.2.zip`
+  SHA-256: `638d61b914861f9cb7b500fe3fcc3232f552421fe5f0f65d7e88352c929a7706`. Point `MAAFW_LINUX_DIR` at the directory you extracted it to.
+
+### Commands
+
+```bash
+# Compile check: frontend tsc/vite + Rust cargo check
+scripts/linux-dev.sh check
+
+# Compile the debug client (client/src-tauri/target/debug/mxu)
+scripts/linux-dev.sh build
+
+# Assemble the .build/linux-dev/ run directory and launch
+MAAFW_LINUX_DIR=/path/to/MAA-linux-x86_64-v5.14.2 scripts/linux-dev.sh run
+```
+
+`run` copies the client binary to `.build/linux-dev/mxu`, copies `libMaaFramework.so*` into `.build/linux-dev/maafw/`, and symlinks the repository's `interface.json`, `options/`, `tasks/`, `resource/`, `agent/`, and `ai/`. Configuration and logs go to `.build/linux-dev/config/` and `.build/linux-dev/debug/`, so the repository root stays clean.
+
+A release-grade Tauri build (without an installer) uses the same entry point as Windows:
+
+```bash
+# Run scripts/linux-dev.sh check first so pnpm 10.28.0 exists in .build/build-tools
+export PATH="$PWD/.build/build-tools/node_modules/.bin:$PATH"
+pnpm --dir client install --frozen-lockfile
+pnpm --dir client run build:app
+```
+
+The output is `client/src-tauri/target/release/mxu`. Phase 1 produces no Linux release package and does not change `scripts/build.ps1`.
+
+### Known limitations and troubleshooting
+
+- Linux controller entries and a cross-platform `agent.child_exec` belong to Phase 2; this build can open the UI on Linux but cannot connect to the game or start tasks.
+- GNOME hides tray icons by default; install and enable the AppIndicator/KStatusNotifierItem extension. A failed tray init is only logged and does not affect the main window.
+- If WebKitGTK shows a blank window under Wayland, retry with `WEBKIT_DISABLE_DMABUF_RENDERER=1 MAAFW_LINUX_DIR=... scripts/linux-dev.sh run`.
+- If the logs report that `libMaaFramework.so` failed to load, verify the `MAAFW_LINUX_DIR` extraction is complete; the UI itself still opens.
+- A bare `cargo build --release` still points the webview at the Vite dev server (the window shows `Could not connect to localhost:1420`); a release-grade build must go through `pnpm --dir client run build:app` (i.e. `tauri build --no-bundle`).
+- Fedora 45 and newer ship OpenSSL 4.0, while `openssl-sys 0.9.111` (pulled in through `native-tls` and pinned by `Cargo.lock`) only supports up to OpenSSL 3.x, so `cargo check` aborts inside that dependency's build script. Build on a distribution with OpenSSL 3.x (Fedora 44 and Debian 13 are verified); bumping that dependency is left to Phase 2.
+
 ## Building From a Clean Checkout
 
 Run `scripts/build.ps1` from the repository root:
