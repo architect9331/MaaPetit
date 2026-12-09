@@ -292,6 +292,10 @@ struct HardwareInfo {
     os: String,
 }
 
+/// 硬件信息在进程生命周期内不变：采集一次后复用，避免每次重新开启遥测时
+/// 用 `sysinfo::System::new_all()` 同步扫描全系统进程导致主线程卡顿。
+static HARDWARE_INFO: OnceLock<HardwareInfo> = OnceLock::new();
+
 const fn default_sample_rate() -> f32 {
     1.0
 }
@@ -558,9 +562,19 @@ pub fn telemetry_init(config: TelemetryInitConfig) {
     do_init(&config);
 }
 
+/// 串行化运行时遥测开关切换，避免快速连点时多个异步任务并发销毁/重建 Sentry 客户端。
+static TELEMETRY_SWITCH_LOCK: Mutex<()> = Mutex::new(());
+
 /// 运行时切换遥测子开关（错误与运行诊断 / 路线与坐标调优）。
+///
+/// 保持为 async：Tauri 的同步命令在窗口主线程执行，而关闭 Sentry 客户端最长等待 1 秒，
+/// 首次初始化还要采集硬件信息；用户快速连点时会阻塞主线程并触发 Windows「未响应」。
+/// async 命令会调度到异步运行时线程，界面线程可继续响应。
 #[tauri::command]
-pub fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
+pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
+    let _switch_guard = TELEMETRY_SWITCH_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut cached = TELEMETRY_CONFIG.lock().ok().and_then(|c| c.clone());
     let route_enabled = route_telemetry_enabled.unwrap_or_else(|| {
         cached
@@ -579,11 +593,14 @@ pub fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool
         cache_config(cfg.clone());
     }
 
-    if enabled || route_enabled {
-        // 已激活则无需重复初始化
-        if is_active() {
-            return;
-        }
+    let desired_active = enabled || route_enabled;
+    if desired_active == is_active() {
+        // 例如两个子开关都关闭时反复点击其中一个：状态没改变客户端生命周期，
+        // 不再重复销毁/重建 Sentry 客户端。
+        return;
+    }
+
+    if desired_active {
         if let Some(cfg) = cached {
             if !cfg.dsn.trim().is_empty() && !is_blocked_by_build(&cfg.app_version) {
                 do_init(&cfg);
@@ -715,7 +732,7 @@ fn do_init(config: &TelemetryInitConfig) {
 
 /// 配置全局 scope：匿名用户、版本 tag、硬件 context。
 fn configure_scope(config: &TelemetryInitConfig) {
-    let hw = collect_hardware();
+    let hw = hardware_info();
 
     sentry::configure_scope(|scope| {
         scope.set_user(Some(sentry::User {
@@ -754,6 +771,11 @@ fn hashed_machine_id() -> String {
         out.push_str(&format!("{byte:02x}"));
     }
     out
+}
+
+/// 返回进程级缓存的硬件摘要；首次调用时才真正扫描系统。
+fn hardware_info() -> &'static HardwareInfo {
+    HARDWARE_INFO.get_or_init(collect_hardware)
 }
 
 /// 采集主机硬件摘要（CPU / 内存 / GPU / OS）。
