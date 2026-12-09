@@ -1159,6 +1159,8 @@ export default {
     incompleteTitle: 'Missing core framework or runtime files',
     incompleteDescription:
       'The core framework (maafw) or bundled Python runtime is missing from this folder. This usually happens if the archive was only partially extracted, the exe was moved out alone, or antivirus quarantined files. Please download and extract the full package to a dedicated folder.',
+    linuxIncompleteDescription:
+      'MaaFramework library (maafw/libMaaFramework.so) was not found in the application directory. Verify MAAFW_LINUX_DIR or place the Linux MaaFramework libraries in the maafw directory and retry.',
     packageGuideTitle: 'Choose the right download file:',
     packageFullLine: '✅ Full package: MaaPetit-vX.X.X-win-x86_64.zip (use this for fresh install)',
     packagePatchLine: '❌ Patch file: *-from-v*.patch.zip (for built-in auto-updater only)',

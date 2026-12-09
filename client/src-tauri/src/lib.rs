@@ -235,8 +235,8 @@ pub fn run() {
                 .find(|w| w.label == "main")
                 .cloned()
             {
-                // Windows 分支会改写 builder；Linux 上只读取配置，那里不需要 mut。
-                #[cfg_attr(target_os = "linux", allow(unused_mut))]
+                // 仅 Windows 分支会改写 builder；非 Windows（Linux/macOS）只读取配置，不需要 mut。
+                #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
                 let mut builder =
                     tauri::WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?;
                 #[cfg(target_os = "windows")]

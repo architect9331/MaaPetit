@@ -1166,6 +1166,8 @@ export default {
     incompleteTitle: 'コアフレームワークまたはランタイムが見つかりません',
     incompleteDescription:
       'maafw または同梱 Python ランタイムが不足しています。解凍不足、実行ファイルの単独移動、またはセキュリティソフトによる隔離の可能性があります。フルパッケージを再ダウンロードしてください。',
+    linuxIncompleteDescription:
+      'アプリケーションディレクトリに MaaFramework ライブラリ（maafw/libMaaFramework.so）が見つかりません。MAAFW_LINUX_DIR の設定を確認するか、Linux 版 MaaFramework ライブラリを maafw ディレクトリに配置してから再試行してください。',
     packageGuideTitle: '正しいファイル名をご確認ください：',
     packageFullLine: '✅ フルパッケージ：MaaPetit-vX.X.X-win-x86_64.zip',
     packagePatchLine: '❌ 差分パッチ：*-from-v*.patch.zip（アプリ内自動更新専用）',

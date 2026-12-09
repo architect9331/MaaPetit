@@ -23,7 +23,7 @@ Fedora:
 
 ```bash
 sudo dnf install webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel \
-  librsvg2-devel openssl-devel libsoup3-devel libxdo-devel \
+  librsvg2-devel openssl-devel libsoup3-devel \
   pkgconf-pkg-config gcc gcc-c++ make perl
 ```
 
@@ -52,14 +52,14 @@ sudo pacman -S webkit2gtk-4.1 libappindicator-gtk3 librsvg openssl libsoup3 base
 # Compile check: frontend tsc/vite + Rust cargo check
 scripts/linux-dev.sh check
 
-# Compile the debug client (client/src-tauri/target/debug/mxu)
+# Compile the debug client (client/src-tauri/target/debug/mxu, with embedded frontend dist)
 scripts/linux-dev.sh build
 
-# Assemble the .build/linux-dev/ run directory and launch
+# Assemble the .build/linux-dev/ run directory and launch (picks newer of debug/release, or pass debug|release)
 MAAFW_LINUX_DIR=/path/to/MAA-linux-x86_64-v5.14.2 scripts/linux-dev.sh run
 ```
 
-`run` copies the client binary to `.build/linux-dev/mxu`, copies `libMaaFramework.so*` into `.build/linux-dev/maafw/`, and symlinks the repository's `interface.json`, `options/`, `tasks/`, `resource/`, `agent/`, and `ai/`. Configuration and logs go to `.build/linux-dev/config/` and `.build/linux-dev/debug/`, so the repository root stays clean.
+`run` does not require Node.js or pnpm: it copies the selected client binary to `.build/linux-dev/mxu`, copies all `.so*` files from `libMaaFramework.so`'s directory (including `libMaaToolkit.so`, `libMaaAgentClient.so`, and runtime dependencies) into `.build/linux-dev/maafw/`, and symlinks the repository's `interface.json`, `options/`, `tasks/`, `resource/`, `agent/`, and `ai/`. Configuration and logs go to `.build/linux-dev/config/` and `.build/linux-dev/debug/`, so the repository root stays clean.
 
 A release-grade Tauri build (without an installer) uses the same entry point as Windows:
 
@@ -77,8 +77,8 @@ The output is `client/src-tauri/target/release/mxu`. Phase 1 produces no Linux r
 - Linux controller entries and a cross-platform `agent.child_exec` belong to Phase 2; this build can open the UI on Linux but cannot connect to the game or start tasks.
 - GNOME hides tray icons by default; install and enable the AppIndicator/KStatusNotifierItem extension. A failed tray init is only logged and does not affect the main window.
 - If WebKitGTK shows a blank window under Wayland, retry with `WEBKIT_DISABLE_DMABUF_RENDERER=1 MAAFW_LINUX_DIR=... scripts/linux-dev.sh run`.
-- If the logs report that `libMaaFramework.so` failed to load, verify the `MAAFW_LINUX_DIR` extraction is complete; the UI itself still opens.
-- A bare `cargo build --release` still points the webview at the Vite dev server (the window shows `Could not connect to localhost:1420`); a release-grade build must go through `pnpm --dir client run build:app` (i.e. `tauri build --no-bundle`).
+- If `libMaaFramework.so` is present on disk but fails to load (`dlopen`), verify the `MAAFW_LINUX_DIR` extraction is complete; the UI itself still opens. However, in release builds, if `libMaaFramework.so` is missing altogether, the install-integrity check displays a blocking modal.
+- A bare `cargo build --release` or `cargo build` still points the webview at the Vite dev server (the window shows `Could not connect to localhost:1420`); use `scripts/linux-dev.sh build` (which runs `tauri build --no-bundle --debug`) or `pnpm --dir client run build:app` (`tauri build --no-bundle`) for release builds.
 - Fedora 45 and newer ship OpenSSL 4.0, while `openssl-sys 0.9.111` (pulled in through `native-tls` and pinned by `Cargo.lock`) only supports up to OpenSSL 3.x, so `cargo check` aborts inside that dependency's build script. Build on a distribution with OpenSSL 3.x (Fedora 44 and Debian 13 are verified); bumping that dependency is left to Phase 2.
 
 ## Building From a Clean Checkout

@@ -390,10 +390,13 @@ fn is_python_executable(exec_path: &Path) -> bool {
         return false;
     };
     let lower = name.to_ascii_lowercase();
-    lower.starts_with("python")
-        && lower["python".len()..]
-            .chars()
-            .all(|ch| ch.is_ascii_digit() || ch == '.')
+    let Some(rest) = lower.strip_prefix("python") else {
+        return false;
+    };
+    rest.is_empty()
+        || rest
+            .split('.')
+            .all(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit()))
 }
 
 /// 按字符数截断，避免把整段堆栈写进错误提示或日志。
@@ -500,10 +503,18 @@ fn probe_agent_runtime(exec_path: &Path, cwd: &str) -> Result<(), String> {
                     let _ = child.wait();
                     let _ = stdout_reader.join();
                     let _ = stderr_reader.join();
-                    return Err(format!(
-                        "内置 Python 自检超时（{} 秒无响应），可能被安全软件拦截",
-                        AGENT_RUNTIME_PROBE_TIMEOUT.as_secs()
-                    ));
+                    let timeout_msg = if cfg!(windows) {
+                        format!(
+                            "内置 Python 自检超时（{} 秒无响应），可能被安全软件拦截",
+                            AGENT_RUNTIME_PROBE_TIMEOUT.as_secs()
+                        )
+                    } else {
+                        format!(
+                            "Python 解释器自检超时（{} 秒无响应）",
+                            AGENT_RUNTIME_PROBE_TIMEOUT.as_secs()
+                        )
+                    };
+                    return Err(timeout_msg);
                 }
                 thread::sleep(Duration::from_millis(10));
             }
@@ -512,7 +523,7 @@ fn probe_agent_runtime(exec_path: &Path, cwd: &str) -> Result<(), String> {
                 let _ = child.wait();
                 let _ = stdout_reader.join();
                 let _ = stderr_reader.join();
-                return Err(format!("内置 Python 自检失败：{}", err));
+                return Err(format!("Python 解释器自检失败：{}", err));
             }
         }
     };
@@ -601,8 +612,14 @@ fn classify_runtime_probe(
 
     if !success {
         let detail = summarize_probe_stderr(stderr, stdout);
+        let label = if cfg!(windows) {
+            "内置 Python 运行时自检失败"
+        } else {
+            "Python 解释器自检失败"
+        };
         return Err(format!(
-            "内置 Python 运行时自检失败（退出码 {}）：{}",
+            "{}（退出码 {}）：{}",
+            label,
             describe_exit_code(exit_code),
             truncate_for_log(&detail, 300)
         ));
@@ -1505,6 +1522,9 @@ mod agent_runtime_tests {
         assert!(is_python_executable(Path::new("python")));
         assert!(is_python_executable(Path::new("python3")));
         assert!(is_python_executable(Path::new("/usr/bin/python3.12")));
+        assert!(!is_python_executable(Path::new("python.")));
+        assert!(!is_python_executable(Path::new("python3.")));
+        assert!(!is_python_executable(Path::new("python.3")));
         assert!(!is_python_executable(Path::new("python3.so")));
         assert!(!is_python_executable(Path::new("python3.12-config")));
         assert!(!is_python_executable(Path::new("./node")));

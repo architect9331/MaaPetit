@@ -1015,16 +1015,12 @@ pub fn check_exe_path() -> Option<String> {
     }
 
     // 检查系统临时目录
-    if let Ok(temp_dir) = std::env::var("TEMP") {
-        let temp_lower = temp_dir.to_lowercase();
-        if path_str.starts_with(&temp_lower) {
-            return Some("temp".to_string());
-        }
-    }
-    if let Ok(tmp_dir) = std::env::var("TMP") {
-        let tmp_lower = tmp_dir.to_lowercase();
-        if path_str.starts_with(&tmp_lower) {
-            return Some("temp".to_string());
+    for var in ["TEMP", "TMP", "TMPDIR"] {
+        if let Ok(temp_dir) = std::env::var(var) {
+            let temp_lower = temp_dir.to_lowercase();
+            if !temp_lower.is_empty() && path_str.starts_with(&temp_lower) {
+                return Some("temp".to_string());
+            }
         }
     }
 

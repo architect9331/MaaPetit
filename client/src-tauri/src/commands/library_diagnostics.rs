@@ -22,6 +22,7 @@ pub struct LoadFailure {
 }
 
 /// Read `(MajorLinkerVersion, MinorLinkerVersion)` from a Windows PE binary's optional header.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn parse_pe_linker_version(bytes: &[u8]) -> Option<(u16, u16)> {
     if bytes.len() < 0x40 || &bytes[0..2] != b"MZ" {
         return None;
@@ -38,6 +39,7 @@ fn parse_pe_linker_version(bytes: &[u8]) -> Option<(u16, u16)> {
     Some((bytes[opt_offset + 2] as u16, bytes[opt_offset + 3] as u16))
 }
 
+#[cfg(windows)]
 fn pe_linker_version(path: &Path) -> Option<(u16, u16)> {
     let mut file = std::fs::File::open(path).ok()?;
     let mut header = [0u8; 4096];
@@ -59,15 +61,18 @@ fn is_framework_library_name(name: &str) -> bool {
     }
     let lower = name.to_ascii_lowercase();
     #[cfg(windows)]
-    return lower.ends_with(".dll");
+    return lower.strip_suffix(".dll").is_some_and(|stem| !stem.is_empty());
     #[cfg(target_os = "macos")]
-    return lower.ends_with(".dylib");
+    return lower
+        .strip_suffix(".dylib")
+        .is_some_and(|stem| !stem.is_empty());
     #[cfg(target_os = "linux")]
-    return lower.ends_with(".so")
-        || lower.rsplit_once(".so.").is_some_and(|(_, version)| {
-            version
-                .split('.')
-                .all(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit()))
+    return lower.strip_suffix(".so").is_some_and(|stem| !stem.is_empty())
+        || lower.rsplit_once(".so.").is_some_and(|(stem, version)| {
+            !stem.is_empty()
+                && version
+                    .split('.')
+                    .all(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit()))
         });
 }
 
@@ -364,12 +369,12 @@ pub fn diagnose(path: Option<&Path>, error: &str) -> LoadFailure {
             category = "files_unreadable";
             message = "框架文件读取失败，请检查目录权限和安全软件隔离记录后重试。";
         } else {
-            let required_msvc = pe_linker_version(path);
-            if let Some((maj, min)) = required_msvc {
-                details["pe_linker_version"] = json!(format!("{}.{}", maj, min));
-            }
             #[cfg(windows)]
             {
+                let required_msvc = pe_linker_version(path);
+                if let Some((maj, min)) = required_msvc {
+                    details["pe_linker_version"] = json!(format!("{}.{}", maj, min));
+                }
                 let probe = native_probe(
                     &path.canonicalize().unwrap_or_else(|_| path.to_path_buf()),
                     0x8,
@@ -475,12 +480,15 @@ mod tests {
         #[cfg(windows)]
         {
             assert!(is_framework_library_name("MaaUtils.dll"));
+            assert!(!is_framework_library_name(".dll"));
             assert!(!is_framework_library_name("libMaaFramework.so"));
         }
         #[cfg(target_os = "linux")]
         {
             assert!(is_framework_library_name("libMaaFramework.so.5"));
             assert!(is_framework_library_name("libMaaUtils.so.5.14.2"));
+            assert!(!is_framework_library_name(".so"));
+            assert!(!is_framework_library_name(".so.1"));
             assert!(!is_framework_library_name("libMaaFramework.so.txt"));
             assert!(!is_framework_library_name("MaaFramework.dll"));
         }

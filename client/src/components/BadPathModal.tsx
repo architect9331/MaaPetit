@@ -28,7 +28,12 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
 
   if (!show) return null;
 
+  const isLinux =
+    typeof navigator !== 'undefined' &&
+    /linux/i.test(navigator.userAgent) &&
+    !/windows|win32|win64/i.test(navigator.userAgent);
   const isPackageIssue = type === 'patch' || type === 'incomplete';
+  const showWindowsPackageGuide = isPackageIssue && !(type === 'incomplete' && isLinux);
 
   const headerTitle =
     type === 'patch'
@@ -62,10 +67,15 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
               'badPath.patchDescription',
               '增量包（.patch.zip）只包含版本差异文件，缺少核心框架和 Python 运行环境，直接解压会出现无法连接游戏窗口等问题。请重新下载完整包并完整解压后再运行。',
             )
-          : t(
-              'badPath.incompleteDescription',
-              '未在程序目录找到完整的核心框架（maafw）或内置 Python 运行环境，可能是只解压了一部分、单独拖出了主程序，或被安全软件误删隔离。请重新下载完整包解压到独立文件夹。',
-            );
+          : type === 'incomplete' && isLinux
+            ? t(
+                'badPath.linuxIncompleteDescription',
+                '未在程序目录找到 MaaFramework 动态库（maafw/libMaaFramework.so）。请确认已正确配置 MAAFW_LINUX_DIR 或将 Linux 版 MaaFramework 动态库放入 maafw 目录后重试。',
+              )
+            : t(
+                'badPath.incompleteDescription',
+                '未在程序目录找到完整的核心框架（maafw）或内置 Python 运行环境，可能是只解压了一部分、单独拖出了主程序，或被安全软件误删隔离。请重新下载完整包解压到独立文件夹。',
+              );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
@@ -96,7 +106,7 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
           </div>
 
           {/* 提示区 */}
-          {isPackageIssue ? (
+          {showWindowsPackageGuide ? (
             <div className="p-3 bg-bg-tertiary rounded-lg space-y-1.5 text-xs">
               <p className="font-medium text-text-primary">
                 {t('badPath.packageGuideTitle', '请认准正确的文件名：')}
@@ -108,7 +118,7 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
                 {t('badPath.packagePatchLine', '❌ 增量包：*-from-v*.patch.zip（仅供软件内自动更新，无需手动下载）')}
               </p>
             </div>
-          ) : (
+          ) : !isPackageIssue ? (
             <div className="p-3 bg-bg-tertiary rounded-lg">
               <p className="text-xs text-text-muted">
                 {t(
@@ -117,12 +127,12 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
                 )}
               </p>
             </div>
-          )}
+          ) : null}
         </div>
 
         {/* 底部按钮 */}
         <div className="flex items-center justify-end gap-2 px-4 py-3 bg-bg-tertiary border-t border-border">
-          {isPackageIssue && (
+          {showWindowsPackageGuide && (
             <button
               onClick={handleOpenReleases}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-accent text-on-accent hover:bg-accent-hover rounded-lg transition-colors"
@@ -134,7 +144,7 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
           <button
             onClick={handleExit}
             className={
-              isPackageIssue
+              showWindowsPackageGuide
                 ? 'px-4 py-2 text-sm bg-bg-secondary text-text-primary border border-border hover:bg-bg-hover rounded-lg transition-colors'
                 : 'px-4 py-2 text-sm bg-accent text-on-accent hover:bg-accent-hover rounded-lg transition-colors'
             }

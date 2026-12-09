@@ -1152,6 +1152,8 @@ export default {
     incompleteTitle: '핵심 프레임워크 또는 런타임 파일이 누락되었습니다',
     incompleteDescription:
       '프로그램 폴더에서 maafw 또는 내장 Python 런타임을 찾을 수 없습니다. 압축이 일부만 풀렸거나 실행 파일만 옮겼거나 백신에 격리되었을 수 있습니다. 전체 패키지를 다시 다운로드하세요.',
+    linuxIncompleteDescription:
+      '프로그램 디렉터리에서 MaaFramework 라이브러리(maafw/libMaaFramework.so)를 찾지 못했습니다. MAAFW_LINUX_DIR 설정을 확인하거나 Linux용 MaaFramework 라이브러리를 maafw 디렉터리에 배치한 뒤 다시 시도해 주세요.',
     packageGuideTitle: '올바른 파일 이름을 확인하세요:',
     packageFullLine: '✅ 전체 패키지: MaaPetit-vX.X.X-win-x86_64.zip',
     packagePatchLine: '❌ 증분 패치: *-from-v*.patch.zip (앱 내 자동 업데이트 전용)',

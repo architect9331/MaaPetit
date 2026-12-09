@@ -25,7 +25,7 @@ Fedora：
 
 ```bash
 sudo dnf install webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel \
-  librsvg2-devel openssl-devel libsoup3-devel libxdo-devel \
+  librsvg2-devel openssl-devel libsoup3-devel \
   pkgconf-pkg-config gcc gcc-c++ make perl
 ```
 
@@ -54,14 +54,14 @@ sudo pacman -S webkit2gtk-4.1 libappindicator-gtk3 librsvg openssl libsoup3 base
 # 编译检查：前端 tsc/vite + Rust cargo check
 scripts/linux-dev.sh check
 
-# 编译 debug 客户端（client/src-tauri/target/debug/mxu）
+# 编译 debug 客户端（client/src-tauri/target/debug/mxu，内嵌前端静态资源）
 scripts/linux-dev.sh build
 
-# 组装 .build/linux-dev/ 运行目录并启动
+# 组装 .build/linux-dev/ 运行目录并启动（默认选用较新的 debug/release 产物，也可传 debug 或 release）
 MAAFW_LINUX_DIR=/path/to/MAA-linux-x86_64-v5.14.2 scripts/linux-dev.sh run
 ```
 
-`run` 会把客户端二进制复制到 `.build/linux-dev/mxu`，把 `libMaaFramework.so*` 复制到 `.build/linux-dev/maafw/`，并以符号链接挂载仓库的 `interface.json`、`options/`、`tasks/`、`resource/`、`agent/`、`ai/`。配置与日志写入 `.build/linux-dev/config/` 与 `.build/linux-dev/debug/`，不污染仓库根目录。
+`run` 不依赖 Node.js/pnpm，会把选定的客户端二进制复制到 `.build/linux-dev/mxu`，把 `libMaaFramework.so` 所在目录的全部 `.so*`（含 `libMaaToolkit.so`、`libMaaAgentClient.so` 及运行依赖）复制到 `.build/linux-dev/maafw/`，并以符号链接挂载仓库的 `interface.json`、`options/`、`tasks/`、`resource/`、`agent/`、`ai/`。配置与日志写入 `.build/linux-dev/config/` 与 `.build/linux-dev/debug/`，不污染仓库根目录。
 
 发布级 Tauri 构建（不生成安装器）与 Windows 使用同一入口：
 
@@ -79,8 +79,8 @@ pnpm --dir client run build:app
 - Linux 控制器条目与 `agent.child_exec` 的跨平台写法属于阶段 2；当前版本在 Linux 上只能打开界面，不能连接游戏或启动任务。
 - GNOME 默认不显示托盘图标时，安装并启用 AppIndicator/KStatusNotifierItem 扩展；托盘初始化失败只记录日志，不影响主窗口。
 - Wayland 下若 WebKitGTK 出现空白窗口，可用 `WEBKIT_DISABLE_DMABUF_RENDERER=1 MAAFW_LINUX_DIR=... scripts/linux-dev.sh run` 重试。
-- 若日志显示 `libMaaFramework.so` 加载失败，先确认 `MAAFW_LINUX_DIR` 解压完整；界面本身仍可打开。
-- 只运行 `cargo build --release` 得到的是仍指向 Vite dev server 的调试版前端（窗口里显示 `Could not connect to localhost:1420`）；发布级构建必须走 `pnpm --dir client run build:app`（即 `tauri build --no-bundle`）。
+- 若 `libMaaFramework.so` 文件存在但日志显示 `dlopen` 加载失败，先确认 `MAAFW_LINUX_DIR` 解压完整；界面本身仍可打开。但在 release 构建下若缺失 `.build/linux-dev/maafw/libMaaFramework.so` 文件，启动完整性校验会弹出提示并阻止继续加载。
+- 只运行 `cargo build --release` 或 `cargo build` 得到的是仍指向 Vite dev server 的调试版前端（窗口里显示 `Could not connect to localhost:1420`）；请使用 `scripts/linux-dev.sh build`（内部调用 `tauri build --no-bundle --debug`）或发布级构建 `pnpm --dir client run build:app`（即 `tauri build --no-bundle`）。
 - Fedora 45 起系统 OpenSSL 升到 4.0，而 `Cargo.lock` 锁定的 `openssl-sys 0.9.111`（经 `native-tls` 引入）只支持到 OpenSSL 3.x，`cargo check` 会在该依赖的 build script 直接中止。请用 OpenSSL 3.x 的发行版构建（Fedora 44、Debian 13 等已验证），升级该依赖留待阶段 2 决定。
 
 ## 使用 `scripts/build.ps1` 构建

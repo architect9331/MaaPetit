@@ -1129,6 +1129,8 @@ export default {
     incompleteTitle: '缺少核心框架或執行環境檔案',
     incompleteDescription:
       '未在程式目錄找到完整的核心框架（maafw）或內建 Python 執行環境，可能是只解壓了一部分、單獨移出了主程式，或被防毒軟體誤刪隔離。請重新下載完整包解壓至獨立資料夾。',
+    linuxIncompleteDescription:
+      '未在程式目錄找到 MaaFramework 動態函式庫（maafw/libMaaFramework.so）。請確認已正確設定 MAAFW_LINUX_DIR 或將 Linux 版 MaaFramework 動態函式庫放入 maafw 目錄後重試。',
     packageGuideTitle: '請認準正確的檔案名稱：',
     packageFullLine: '✅ 完整包：MaaPetit-vX.X.X-win-x86_64.zip（首次或重裝請下載這個）',
     packagePatchLine: '❌ 增量包：*-from-v*.patch.zip（僅供軟體內自動更新，無需手動下載）',

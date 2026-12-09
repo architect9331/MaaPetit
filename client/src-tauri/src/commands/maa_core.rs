@@ -30,12 +30,6 @@ const MIN_MAAFW_VERSION: &str = "5.12.1";
 #[cfg(target_os = "linux")]
 const MIN_LINUX_MAAFW_VERSION: &str = "5.13.0-beta.3";
 
-/// Linux 的 toolkit 符号位于独立的 `libMaaToolkit.so`，阶段 1 只加载 `libMaaFramework.so`；
-/// 调用未绑定符号会让进程 abort，因此阶段 1 里 toolkit 相关能力统一返回可读错误，
-/// 等阶段 2 负责加载 toolkit 后再启用。
-#[cfg(target_os = "linux")]
-const LINUX_TOOLKIT_UNAVAILABLE: &str = "Linux 阶段暂不可用：需要 libMaaToolkit（阶段 2 提供）";
-
 #[cfg(any(target_os = "macos", test))]
 const MIN_MACOS_MAAFW_VERSION: &str = "5.10.0-beta.1";
 
@@ -447,20 +441,18 @@ pub fn maa_init(state: State<Arc<MaaState>>, lib_dir: Option<String>) -> Result<
         .map(std::path::PathBuf::from);
     let version = super::maa_library::load(&state, lib_path)?;
 
-    // 初始化 Toolkit 配置，user_path 指向应用数据目录。
-    // Linux 的 toolkit 在独立的 libMaaToolkit.so 里（阶段 1 未加载），调用其符号会 abort，
-    // 因此阶段 1 跳过该初始化；阶段 2 接管 toolkit 加载后恢复。
-    #[cfg(not(target_os = "linux"))]
-    {
-        let data_dir = crate::commands::utils::get_app_data_dir()
-            .unwrap_or_else(|_| std::path::PathBuf::from("."));
-        let user_path_str = data_dir.to_string_lossy();
-        // 确保数据目录存在
-        let _ = std::fs::create_dir_all(&data_dir);
+    // 初始化 Toolkit 配置，user_path 指向应用数据目录
+    let data_dir = crate::commands::utils::get_app_data_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let user_path_str = data_dir.to_string_lossy();
+    // 确保数据目录存在
+    let _ = std::fs::create_dir_all(&data_dir);
 
-        if let Err(e) = Toolkit::init_option(&user_path_str, "{}") {
-            warn!("Failed to init toolkit option: {}", e);
-        }
+    // 若同目录未附带 libMaaToolkit，底层动态绑定会 panic；捕获后只记日志，不阻断启动。
+    match std::panic::catch_unwind(|| Toolkit::init_option(&user_path_str, "{}")) {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => warn!("Failed to init toolkit option: {}", e),
+        Err(_) => warn!("Failed to init toolkit option: MaaToolkit unavailable"),
     }
 
     info!("maa_init success, version: {}", version);
@@ -524,13 +516,6 @@ pub fn maa_check_version(state: State<Arc<MaaState>>) -> Result<VersionCheckResu
 pub async fn find_adb_devices_impl(state: Arc<MaaState>) -> Result<Vec<AdbDevice>, String> {
     super::maa_library::ensure_loaded(&state)?;
 
-    #[cfg(target_os = "linux")]
-    {
-        let _ = state;
-        Err(LINUX_TOOLKIT_UNAVAILABLE.to_string())
-    }
-
-    #[cfg(not(target_os = "linux"))]
     tokio::task::spawn_blocking(move || {
         let devices = Toolkit::find_adb_devices().map_err(|e| e.to_string())?;
 
@@ -565,7 +550,7 @@ pub async fn maa_find_adb_devices(
     find_adb_devices_impl(state.inner().clone()).await
 }
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #[derive(Debug, Clone)]
 struct DesktopWindowCandidate {
     handle: u64,
@@ -581,7 +566,6 @@ struct DesktopWindowCandidate {
     from_enum_windows: bool,
 }
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn select_matching_desktop_windows<'a>(
     candidates: &'a [DesktopWindowCandidate],
     class_re: Option<&regex::Regex>,
@@ -626,7 +610,7 @@ fn select_matching_desktop_windows<'a>(
     matched
 }
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn collect_near_miss_windows<'a>(
     candidates: &'a [DesktopWindowCandidate],
     class_re: Option<&regex::Regex>,
@@ -649,7 +633,7 @@ fn collect_near_miss_windows<'a>(
         .collect()
 }
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn merge_window_candidates(
     primary: Vec<DesktopWindowCandidate>,
     fallback_toolkit: Vec<DesktopWindowCandidate>,
@@ -964,13 +948,6 @@ pub async fn find_win32_windows_impl(
     class_regex: Option<String>,
     window_regex: Option<String>,
 ) -> Result<Vec<Win32Window>, String> {
-    #[cfg(target_os = "linux")]
-    {
-        let _ = (state, class_regex, window_regex);
-        Err(LINUX_TOOLKIT_UNAVAILABLE.to_string())
-    }
-
-    #[cfg(not(target_os = "linux"))]
     discover_desktop_windows(state, class_regex, window_regex, false)
         .await
         .map(|(windows, _)| windows)
@@ -981,19 +958,11 @@ pub async fn diagnose_win32_windows_impl(
     class_regex: Option<String>,
     window_regex: Option<String>,
 ) -> Result<&'static str, String> {
-    #[cfg(target_os = "linux")]
-    {
-        let _ = (state, class_regex, window_regex);
-        Err(LINUX_TOOLKIT_UNAVAILABLE.to_string())
-    }
-
-    #[cfg(not(target_os = "linux"))]
     discover_desktop_windows(state, class_regex, window_regex, true)
         .await
         .map(|(_, reason)| reason)
 }
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 async fn discover_desktop_windows(
     state: Arc<MaaState>,
     class_regex: Option<String>,
@@ -1189,13 +1158,6 @@ async fn discover_desktop_windows(
 pub async fn find_wlroots_sockets_impl(state: Arc<MaaState>) -> Result<Vec<String>, String> {
     super::maa_library::ensure_loaded(&state)?;
 
-    #[cfg(target_os = "linux")]
-    {
-        let _ = state;
-        Err(LINUX_TOOLKIT_UNAVAILABLE.to_string())
-    }
-
-    #[cfg(not(target_os = "linux"))]
     tokio::task::spawn_blocking(move || {
         // Linux 平台上，Toolkit::find_desktop_windows 返回项中的 window_name
         // 即为可用的 wayland socket 名称。
@@ -1263,13 +1225,6 @@ pub async fn find_gamescope_instances_impl(
 ) -> Result<Vec<GamescopeInstance>, String> {
     super::maa_library::ensure_loaded(&state)?;
 
-    #[cfg(target_os = "linux")]
-    {
-        let _ = state;
-        Err(LINUX_TOOLKIT_UNAVAILABLE.to_string())
-    }
-
-    #[cfg(not(target_os = "linux"))]
     tokio::task::spawn_blocking(move || {
         ensure_linux_maafw_version()?;
         let instances = Toolkit::find_gamescope_instances().map_err(|e| e.to_string())?;
