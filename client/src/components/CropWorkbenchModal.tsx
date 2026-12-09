@@ -15,7 +15,9 @@ import {
   Grid3X3,
   Info,
   Minus,
+  Package,
   Plus,
+  Search,
   Sparkles,
   Sprout,
   Store,
@@ -71,6 +73,27 @@ interface StoredCropMeta {
   plantingLevel: number;
   pityCount: number;
 }
+
+const FERTILIZER_MATERIAL_ICONS: Record<string, string> = {
+  crop_fruit: '草莓',
+  wood_flower_ore: '碎木',
+  grass: '杂草',
+  fish_bug_sea: '小黄鱼',
+  beach_shell: '贝壳',
+  mushroom: '蘑菇',
+  bush: '灌木',
+  tree: '树',
+  resin: '树胶',
+};
+
+const PLANTING_LEVEL_ICONS: Record<number, readonly string[]> = {
+  1: ['水稻', '辣椒'],
+  2: ['硕果累累肥', '小麦', '番茄'],
+  3: ['精品提质肥', '土豆', '胡萝卜', '菠萝'],
+  4: ['甜瓜', '玉米'],
+  5: ['速生促根肥', '卷心菜', '茄子'],
+  6: ['黄瓜', '草莓'],
+};
 
 function loadOwnedFruits(): Set<number> {
   try {
@@ -139,6 +162,10 @@ export function CropWorkbenchModal({
 
   // Tab 1：作物阵型与焕彩果王诱变
   const [selectedSeedId, setSelectedSeedId] = useState<number>(CROP_CATALOG[1]?.seedId ?? 30213);
+  const [cropSearch, setCropSearch] = useState('');
+  const [radiantSubView, setRadiantSubView] = useState<'forms' | 'formations'>('forms');
+  const [formFilter, setFormFilter] = useState<'all' | 'base' | 'radiant'>('all');
+  const [progressFilter, setProgressFilter] = useState<'all' | 'incomplete' | 'radiant'>('all');
   const [formationId, setFormationId] = useState<FormationId>('radiant');
   const [selectedMutantIdx, setSelectedMutantIdx] = useState<number>(0);
   const [surroundingTags, setSurroundingTags] = useState<Record<MutantColorTag, number>>({
@@ -335,6 +362,1557 @@ export function CropWorkbenchModal({
   if (!open && !isPage) return null;
 
   const rankLabels = isZh ? ['普通', '良', '特优(紫)', '特等(金)'] : ['Normal', 'Good', 'Purple', 'Gold'];
+
+  if (isPage) {
+    const cropQuery = cropSearch.trim().toLowerCase();
+    const filteredCrops = cropQuery
+      ? CROP_CATALOG.filter((c) => c.name.toLowerCase().includes(cropQuery))
+      : CROP_CATALOG;
+    const totalSurrounding = Object.values(surroundingTags).reduce((a, b) => a + b, 0);
+    const activeMutantEval = radiantEval.entries[selectedMutantIdx] ?? radiantEval.entries[0];
+    const activeColorTagInfo = selectedMutant?.colorTags[0]
+      ? getColorTagInfo(selectedMutant.colorTags[0])
+      : null;
+
+    const formationCells: Array<{ label: string; sub: string; tone: string }> =
+      formationId === 'giant'
+        ? [
+            { label: '同种', sub: '相邻', tone: 'bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' },
+            { label: '同种', sub: '相邻', tone: 'bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' },
+            { label: '空/他', sub: '可选', tone: 'bg-bg-panel border-border text-text-muted' },
+            { label: '同种', sub: '相邻', tone: 'bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' },
+            { label: '丰硕', sub: '目标', tone: 'bg-[var(--mp-accent-soft)] border-accent text-accent' },
+            { label: '同种', sub: '相邻', tone: 'bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' },
+            { label: '空/他', sub: '可选', tone: 'bg-bg-panel border-border text-text-muted' },
+            { label: '同种', sub: '相邻', tone: 'bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' },
+            { label: '同种', sub: '相邻', tone: 'bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' },
+          ]
+        : formationId === 'alien'
+          ? [
+              { label: '异种', sub: '混种', tone: 'bg-amber-500/12 border-amber-500/40 text-amber-700 dark:text-amber-300' },
+              { label: '异种', sub: '混种', tone: 'bg-amber-500/12 border-amber-500/40 text-amber-700 dark:text-amber-300' },
+              { label: '异种', sub: '混种', tone: 'bg-amber-500/12 border-amber-500/40 text-amber-700 dark:text-amber-300' },
+              { label: '异种', sub: '混种', tone: 'bg-amber-500/12 border-amber-500/40 text-amber-700 dark:text-amber-300' },
+              { label: '奇异', sub: '中心', tone: 'bg-[var(--mp-accent-soft)] border-accent text-accent' },
+              { label: '异种', sub: '混种', tone: 'bg-amber-500/12 border-amber-500/40 text-amber-700 dark:text-amber-300' },
+              { label: '异种', sub: '混种', tone: 'bg-amber-500/12 border-amber-500/40 text-amber-700 dark:text-amber-300' },
+              { label: '异种', sub: '混种', tone: 'bg-amber-500/12 border-amber-500/40 text-amber-700 dark:text-amber-300' },
+              { label: '异种', sub: '混种', tone: 'bg-amber-500/12 border-amber-500/40 text-amber-700 dark:text-amber-300' },
+            ]
+          : formationId === 'king'
+            ? [
+                { label: '空', sub: '外围', tone: 'bg-bg-panel border-border text-text-muted' },
+                { label: '空', sub: '外围', tone: 'bg-bg-panel border-border text-text-muted' },
+                { label: '空', sub: '外围', tone: 'bg-bg-panel border-border text-text-muted' },
+                { label: '空', sub: '外围', tone: 'bg-bg-panel border-border text-text-muted' },
+                { label: '果王', sub: '2×2 核', tone: 'bg-[var(--mp-accent-soft)] border-accent text-accent' },
+                { label: '丰硕', sub: '保留', tone: 'bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' },
+                { label: '空', sub: '外围', tone: 'bg-bg-panel border-border text-text-muted' },
+                { label: '奇异', sub: '保留', tone: 'bg-amber-500/12 border-amber-500/40 text-amber-700 dark:text-amber-300' },
+                { label: '同种', sub: '2×2', tone: 'bg-bg-elevated border-border-strong text-text-primary' },
+              ]
+            : [
+                { label: '诱变', sub: '周围 1 格', tone: 'bg-rose-500/12 border-rose-500/40 text-rose-700 dark:text-rose-300' },
+                { label: '诱变', sub: '周围 1 格', tone: 'bg-rose-500/12 border-rose-500/40 text-rose-700 dark:text-rose-300' },
+                { label: '诱变', sub: '周围 1 格', tone: 'bg-rose-500/12 border-rose-500/40 text-rose-700 dark:text-rose-300' },
+                { label: '诱变', sub: '周围 1 格', tone: 'bg-rose-500/12 border-rose-500/40 text-rose-700 dark:text-rose-300' },
+                { label: '王', sub: '中心目标', tone: 'bg-[var(--mp-accent-soft)] border-accent text-accent' },
+                { label: '丰', sub: '保留不收', tone: 'bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' },
+                { label: '诱变', sub: '周围 1 格', tone: 'bg-rose-500/12 border-rose-500/40 text-rose-700 dark:text-rose-300' },
+                { label: '奇', sub: '保留不收', tone: 'bg-amber-500/12 border-amber-500/40 text-amber-700 dark:text-amber-300' },
+                { label: '诱变', sub: '周围 1 格', tone: 'bg-rose-500/12 border-rose-500/40 text-rose-700 dark:text-rose-300' },
+              ];
+
+    return (
+      <div
+        className={clsx('@container flex h-full min-h-0 flex-col bg-bg-canvas overflow-hidden', !open && 'hidden')}
+        aria-hidden={!open || undefined}
+      >
+        {saveFailed && (
+          <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-warning">
+            {t('common.workbenchSaveFailed')}
+          </p>
+        )}
+
+        {/* Artideck 64px Page Header with 4 flush underline tabs (03b / 03b2 / 03c / 03d / 03e) */}
+        <header className="mp-page-header">
+          <div className="mp-page-header-left">
+            <h1 className="mp-page-title">{t('redesign.nav.crop')}</h1>
+            <nav className="mp-tabs" role="tablist">
+              {(
+                [
+                  { id: 'radiant', label: t('cropWorkbench.tabRadiant') },
+                  { id: 'fertilizer', label: t('cropWorkbench.tabFertilizer') },
+                  { id: 'market', label: t('cropWorkbench.tabMarket') },
+                  {
+                    id: 'progress',
+                    label: t('cropWorkbench.tabProgress'),
+                    badge: `${ownedFruits.size}/${totalFruitsCount}`,
+                  },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === item.id}
+                  onClick={() => setTab(item.id)}
+                  className={clsx('mp-tab', tab === item.id && 'active')}
+                >
+                  <span>{item.label}</span>
+                  {'badge' in item && item.badge && (
+                    <span className="mp-tab-count">{item.badge}</span>
+                  )}
+                </button>
+              ))}
+            </nav>
+          </div>
+          <div className="mp-page-header-right">
+            <label className="inline-flex items-center gap-1.5 text-[12px] text-text-muted">
+              <span className="hidden md:inline">种植等级</span>
+              <select
+                value={plantingLevel}
+                onChange={(e) =>
+                  setMeta((prev) => ({ ...prev, plantingLevel: Number(e.target.value) }))
+                }
+                aria-label="种植等级"
+                className="mp-input !h-8 !py-0 px-2 text-[12px] tabular-nums font-medium"
+              >
+                {PLANTING_LEVELS.map((lv) => (
+                  <option key={lv.level} value={lv.level}>
+                    Lv.{lv.level}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </header>
+
+        {/* Tab 1: Artideck 03b / 03b2 (196px searchable 17-crop list + fluid table/formations + 320px detail guide) */}
+        {tab === 'radiant' && (
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {/* Left 196px / 160px crop nav */}
+            <aside className="w-[196px] max-lg:w-[160px] shrink-0 border-r border-border p-3 flex flex-col gap-2 overflow-hidden bg-bg-canvas">
+              <div className="relative shrink-0">
+                <Search className="w-3.5 h-3.5 text-text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={cropSearch}
+                  onChange={(e) => setCropSearch(e.target.value)}
+                  placeholder="搜索 17 种作物"
+                  className="mp-input w-full !h-8 pl-8 pr-2.5 text-[12px]"
+                />
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-0.5 pr-0.5">
+                {filteredCrops.map((crop) => {
+                  const active = crop.seedId === selectedCrop.seedId;
+                  return (
+                    <button
+                      key={crop.seedId}
+                      type="button"
+                      onClick={() => {
+                        setSelectedSeedId(crop.seedId);
+                        setSelectedMutantIdx(0);
+                      }}
+                      className={clsx(
+                        'w-full h-8 px-2 rounded-[6px] flex items-center justify-between gap-2 text-[13px] transition-colors',
+                        active
+                          ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-accent font-semibold'
+                          : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                      )}
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <ItemIcon name={crop.name} size={18} />
+                        <span className="truncate">{crop.name}</span>
+                      </span>
+                      <span className="text-[11px] text-text-muted shrink-0">
+                        {crop.singleDay ? '单日' : '多茬'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </aside>
+
+            {/* Middle fluid pane */}
+            <section
+              className={clsx(
+                'flex-1 min-w-0 overflow-y-auto bg-bg-canvas',
+                radiantSubView === 'formations' ? 'p-4 space-y-3' : 'p-5 space-y-5',
+              )}
+            >
+              <div
+                className={clsx(
+                  'flex flex-wrap items-center justify-between gap-3 border-b border-border',
+                  radiantSubView === 'formations' ? 'pb-3' : 'pb-4',
+                )}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ItemIcon name={selectedCrop.name} size={26} />
+                  <div className="min-w-0">
+                    <h2 className="text-[17px] font-semibold text-text-primary truncate">
+                      {selectedCrop.name}
+                    </h2>
+                    <p className="text-[12px] text-text-muted tabular-nums">
+                      {selectedCrop.singleDay ? '单日收成' : `多茬 · ${selectedCrop.rounds} 轮`} · 普通{' '}
+                      {selectedCrop.basePrice} / 果王 {selectedCrop.kingPrice} / 稀有材质{' '}
+                      {selectedCrop.materialPrice} 碎钱
+                    </p>
+                  </div>
+                </div>
+                <div className="mp-segmented shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setRadiantSubView('forms')}
+                    className={clsx('mp-seg-item', radiantSubView === 'forms' && 'active')}
+                  >
+                    9 种形态与保底
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRadiantSubView('formations')}
+                    className={clsx('mp-seg-item', radiantSubView === 'formations' && 'active')}
+                  >
+                    4 种摆法与九宫格模拟
+                  </button>
+                </div>
+              </div>
+
+              {radiantSubView === 'forms' ? (
+                <>
+                  {/* 9-form flush table (03b) */}
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[13px] font-semibold text-text-primary">
+                        果实形态与售价
+                      </span>
+                      <div className="mp-segmented">
+                        {(
+                          [
+                            ['all', `全部 ${selectedCrop.fruits.length}`],
+                            ['base', '基础 5'],
+                            ['radiant', '焕彩 4'],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setFormFilter(id)}
+                            className={clsx('mp-seg-item', formFilter === id && 'active')}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <table className="mp-table">
+                      <thead>
+                        <tr>
+                          <th>果实名称</th>
+                          <th>形态 / 诱变条件</th>
+                          <th className="r">售价</th>
+                          <th className="r w-20">图鉴</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedCrop.fruits
+                          .filter((f) => {
+                            const isRad = selectedCrop.mutants.some((m) => m.fruitId === f.id);
+                            if (formFilter === 'base') return !isRad;
+                            if (formFilter === 'radiant') return isRad;
+                            return true;
+                          })
+                          .map((fruit) => {
+                            const mutantIdx = selectedCrop.mutants.findIndex(
+                              (m) => m.fruitId === fruit.id,
+                            );
+                            const mutant =
+                              mutantIdx >= 0 ? selectedCrop.mutants[mutantIdx] : null;
+                            const isSelected = mutantIdx >= 0 && mutantIdx === selectedMutantIdx;
+                            const isOwned = ownedFruits.has(fruit.id);
+                            return (
+                              <tr
+                                key={fruit.id}
+                                onClick={() => {
+                                  if (mutantIdx >= 0) setSelectedMutantIdx(mutantIdx);
+                                }}
+                                className={clsx(
+                                  mutantIdx >= 0 && 'cursor-pointer',
+                                  isSelected && 'mp-tr-selected',
+                                )}
+                              >
+                                <td>
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <ItemIcon name={fruit.name} size={20} />
+                                    <span className="font-medium truncate">{fruit.name}</span>
+                                    {mutant?.isMaterial && (
+                                      <span className="mp-chip-gold px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0">
+                                        稀有材质
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="text-xs text-text-secondary">
+                                  {mutant ? (
+                                    <span>
+                                      周围 ≥{mutant.tagThreshold} 株{' '}
+                                      {mutant.colorTags.map((tg) => getColorTagDisplay(tg)).join('/')}
+                                    </span>
+                                  ) : (
+                                    <span className="text-text-muted">基础形态</span>
+                                  )}
+                                </td>
+                                <td className="r tabular-nums font-medium">{fruit.price}</td>
+                                <td className="r">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleOwnedFruit(fruit.id);
+                                    }}
+                                    className={clsx(
+                                      'h-6 px-2 rounded-[6px] border text-[11px] font-medium transition-colors',
+                                      isOwned
+                                        ? 'border-success/40 bg-success/12 text-success'
+                                        : 'border-border bg-bg-elevated text-text-muted hover:text-text-primary',
+                                    )}
+                                  >
+                                    {isOwned ? '已收集' : '未收集'}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Pity streak strip */}
+                  <div className="pt-3 border-t border-border space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-semibold text-text-primary">
+                        {t('cropWorkbench.pityTitle')}
+                      </span>
+                      <span className="text-[13px] font-semibold text-accent tabular-nums">
+                        下次焕彩概率 {Math.round(radiantEval.radiantTriggerProb * 100)}%
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-2">
+                      {RADIANT_PITY_TABLE.map((row) => {
+                        const active = pityCount === row.commonCount;
+                        return (
+                          <button
+                            key={row.commonCount}
+                            type="button"
+                            onClick={() =>
+                              setMeta((prev) => ({ ...prev, pityCount: row.commonCount }))
+                            }
+                            className={clsx(
+                              'py-2 px-2 rounded-[8px] border text-center transition-colors',
+                              active
+                                ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                                : 'border-border bg-bg-elevated text-text-secondary hover:border-border-strong',
+                            )}
+                          >
+                            <div className="text-[11px]">连出 {row.commonCount} 普王</div>
+                            <div className="text-[14px] font-semibold tabular-nums mt-0.5">
+                              {row.radiantPct}%
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Compact inline induction guide & flower jump card when container < 940px (e.g. 1000×618 / 850×525 desktop) */}
+                  {selectedMutant && activeMutantEval && (
+                    <div className="@[940px]:hidden rounded-[12px] border border-border bg-bg-panel/50 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="mp-medallion shrink-0">
+                            <ItemIcon name={selectedMutant.name} size={20} />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[14px] font-semibold text-text-primary">
+                                {selectedMutant.name}
+                              </span>
+                              {selectedMutant.isMaterial && (
+                                <span className="mp-chip-gold px-1.5 py-0.5 rounded-full text-[10px] font-semibold">
+                                  稀有材质
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11.5px] text-text-muted tabular-nums">
+                              ≥{selectedMutant.tagThreshold} 株{' '}
+                              {selectedMutant.colorTags.map((tg) => getColorTagDisplay(tg)).join('/')}{' '}
+                              · 焕彩池 {(activeMutantEval.shareWhenRadiant * 100).toFixed(1)}% · 单次{' '}
+                              {(activeMutantEval.overallProb * 100).toFixed(1)}%
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              applyOptimalSurroundingForMutant(selectedMutantIdx);
+                              setRadiantSubView('formations');
+                            }}
+                            className="mp-btn mp-btn-sm mp-btn-primary"
+                          >
+                            <Wand2 className="w-3.5 h-3.5" />
+                            <span>套用此色诱变阵</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleOwnedFruit(selectedMutant.fruitId)}
+                            className={clsx(
+                              'mp-btn mp-btn-sm',
+                              ownedFruits.has(selectedMutant.fruitId) &&
+                                '!border-success/50 !text-success',
+                            )}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>
+                              {ownedFruits.has(selectedMutant.fruitId) ? '已收录图鉴' : '标记已收录'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {activeColorTagInfo && (
+                        <div className="space-y-2 border-l-2 border-accent/40 pl-3 text-[12px]">
+                          <div className="text-text-secondary leading-5">
+                            <strong className="text-text-primary">树木/灌木：</strong>
+                            {activeColorTagInfo.treesAndBushes.join('、') || '—'}
+                            <span className="mx-1.5 text-text-muted">·</span>
+                            <strong className="text-text-primary">作物植株：</strong>
+                            {activeColorTagInfo.crops.join('、') || '—'}
+                          </div>
+                          {activeColorTagInfo.flowerLinks.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-text-primary text-[11.5px]">
+                                可用杂交花色：
+                              </span>
+                              {activeColorTagInfo.flowerLinks.slice(0, 6).map((fl) => (
+                                <button
+                                  key={`${fl.family}:${fl.color}`}
+                                  type="button"
+                                  onClick={() => onJumpToFlower?.(fl.family, fl.color)}
+                                  className="h-6 px-2 rounded-[6px] border border-border bg-bg-elevated hover:border-accent text-[11px] inline-flex items-center gap-1 text-text-primary"
+                                >
+                                  <ItemIcon
+                                    name={getFlowerZhDisplayName(fl.family, fl.color)}
+                                    size={14}
+                                  />
+                                  <span>{getFlowerDisplayName(fl.family, fl.color)}</span>
+                                  {onJumpToFlower && <ArrowUpRight className="w-3 h-3 text-accent" />}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : (
+                /* 03b2: 4 formations diagram + 4 radiant probability cards + 6-color steppers (2-pane wide layout) */
+                <div className="space-y-4">
+                  <div className="rounded-[12px] border border-border bg-bg-elevated p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-text-primary">
+                          <ItemIcon name={selectedCrop.name} size={18} />
+                          <span>4 种核心农作物摆法图解 · {selectedCrop.name}</span>
+                        </div>
+                        <p className="text-[11.5px] text-text-muted mt-0.5">
+                          种植 12 级解锁：冲果王的中心格九宫格周围 1 格内，摆出对应颜色标签植株即可拉满诱变门槛
+                        </p>
+                      </div>
+                      <div className="mp-segmented shrink-0">
+                        {(
+                          [
+                            ['giant', '丰硕（同种巨大化）'],
+                            ['alien', '奇异（混种防虫）'],
+                            ['king', '2×2 梦幻果王'],
+                            ['radiant', '焕彩果王诱变阵'],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setFormationId(id)}
+                            className={clsx('mp-seg-item', formationId === id && 'active')}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap lg:flex-nowrap items-stretch gap-4">
+                      <div className="grid grid-cols-3 gap-1.5 p-2 rounded-[10px] border border-border bg-bg-panel shrink-0 self-center">
+                        {formationCells.map((cell, idx) => (
+                          <div
+                            key={idx}
+                            className={clsx(
+                              'w-[54px] h-[50px] rounded-[8px] border flex flex-col items-center justify-center text-[11px] font-semibold',
+                              cell.tone,
+                            )}
+                          >
+                            <span>{cell.label}</span>
+                            <span className="text-[9.5px] font-normal opacity-80">{cell.sub}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex-1 min-w-[240px] flex flex-col justify-between gap-2 text-[12px] text-text-secondary leading-5">
+                        <div className="rounded-[8px] bg-bg-panel px-3 py-2">
+                          <strong className="text-text-primary">中心「王」位站法：</strong>
+                          目标冲果王格居中，右侧保留 1 株成熟「丰硕」、下方保留 1 株成熟「奇异」，其余外圈 6 格摆放对应颜色标签植株，即可在 8 邻域内拉满诱变门槛。
+                        </div>
+                        {activeColorTagInfo && (
+                          <div className="rounded-[8px] bg-bg-panel px-3 py-2">
+                            <strong className="text-text-primary">
+                              {getColorTagDisplay(activeColorTagInfo.tag)}可用植株速查：
+                            </strong>
+                            树木/灌木（{activeColorTagInfo.treesAndBushes.slice(0, 4).join('、') || '—'}）；作物植株（
+                            {activeColorTagInfo.crops.slice(0, 6).join('、') || '—'}）。
+                          </div>
+                        )}
+                        <div className="rounded-[8px] bg-bg-panel px-3 py-2">
+                          <strong className="text-text-primary">保底机制：</strong>
+                          连续收获 0~4 次普通果王后，下次触发焕彩果王概率依次升至{' '}
+                          <span className="font-semibold text-text-primary tabular-nums">
+                            10% → 20% → 50% → 60% → 100%
+                          </span>
+                          。
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 4 Radiant mutant probability simulator cards + 6 color steppers */}
+                  <div className="rounded-[12px] border border-border bg-bg-elevated p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-text-primary">
+                          <ItemIcon name={selectedCrop.name} size={18} />
+                          <span>{selectedCrop.name} · 4 种焕彩果王诱变条件与九宫格模拟（最多 8 格）</span>
+                        </div>
+                        <p className="text-[11.5px] text-text-muted mt-0.5">
+                          点卡片「模拟诱变」自动套用对应颜色门槛，或直接调节下方 6 色株数
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span className="text-[12px] text-text-secondary tabular-nums">
+                          已布置 {totalSurrounding} / 8 格
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSurroundingTags({
+                              变异红: 0,
+                              变异黄: 0,
+                              变异绿: 0,
+                              变异青: 0,
+                              变异蓝: 0,
+                              变异紫: 0,
+                            })
+                          }
+                          className="mp-btn mp-btn-sm"
+                        >
+                          全部归零
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {radiantEval.entries.map((entry, idx) => (
+                        <div
+                          key={entry.mutant.fruitId}
+                          onClick={() => setSelectedMutantIdx(idx)}
+                          className={clsx(
+                            'cursor-pointer rounded-[10px] border p-3 space-y-2 transition-colors',
+                            entry.boosted
+                              ? 'border-[var(--mp-selected-border)] bg-bg-canvas shadow-[var(--mp-shadow-ctrl)]'
+                              : 'border-border bg-bg-canvas hover:border-border-strong',
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <ItemIcon name={entry.mutant.name} size={22} />
+                              <span className="text-[13px] font-semibold text-text-primary truncate">
+                                {entry.mutant.name}
+                              </span>
+                              {entry.mutant.isMaterial && (
+                                <span className="mp-chip-gold px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0">
+                                  稀有材质
+                                </span>
+                              )}
+                              <span className="text-[11.5px] text-text-muted tabular-nums shrink-0">
+                                {entry.mutant.price} 碎钱
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                applyOptimalSurroundingForMutant(idx);
+                              }}
+                              className="h-6 px-2 rounded-[6px] border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-[11px] font-medium text-accent shrink-0"
+                            >
+                              模拟诱变
+                            </button>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[11.5px] text-text-secondary tabular-nums">
+                            <span className="inline-flex items-center gap-1 flex-wrap">
+                              <span>周围 1 格需 ≥{entry.mutant.tagThreshold} 株</span>
+                              {entry.mutant.colorTags.map((tg) => {
+                                const info = getColorTagInfo(tg);
+                                return (
+                                  <span
+                                    key={tg}
+                                    className="px-1.5 py-0.2 rounded-full text-[10.5px] font-semibold leading-4"
+                                    style={{ backgroundColor: info.bg, color: info.fg }}
+                                  >
+                                    {getColorTagDisplay(tg)}
+                                  </span>
+                                );
+                              })}
+                            </span>
+                            <span
+                              className={clsx(
+                                'px-1.5 py-0.5 rounded-full text-[11px] font-medium shrink-0',
+                                entry.boosted
+                                  ? 'bg-success/12 text-success font-semibold'
+                                  : 'bg-bg-panel text-text-muted',
+                              )}
+                            >
+                              {entry.matchedCount}/{entry.mutant.tagThreshold}{' '}
+                              {entry.boosted ? '已达门槛' : '未达门槛'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[11.5px] tabular-nums">
+                            <span className="text-text-muted">焕彩池内占比</span>
+                            <span className="font-semibold text-text-primary">
+                              {(entry.shareWhenRadiant * 100).toFixed(1)}%{' '}
+                              <span className="text-text-muted font-normal">
+                                （综合 {(entry.overallProb * 100).toFixed(1)}%）
+                              </span>
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-bg-panel overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-accent transition-all"
+                              style={{ width: `${Math.round(entry.shareWhenRadiant * 100)}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* 6 color steppers */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1">
+                      {MUTANT_COLOR_TAGS.map((info) => {
+                        const count = surroundingTags[info.tag] ?? 0;
+                        return (
+                          <div
+                            key={info.tag}
+                            className={clsx(
+                              'h-9 px-2 rounded-[8px] border flex items-center justify-between gap-1 text-[11.5px]',
+                              count > 0
+                                ? 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)]'
+                                : 'border-border bg-bg-canvas',
+                            )}
+                          >
+                            <span
+                              className="px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold leading-none shrink-0"
+                              style={{ backgroundColor: info.bg, color: info.fg }}
+                            >
+                              {getColorTagDisplay(info.tag)}
+                            </span>
+                            <span className="inline-flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={count <= 0}
+                                onClick={() =>
+                                  setSurroundingTags((prev) => ({
+                                    ...prev,
+                                    [info.tag]: Math.max(0, (prev[info.tag] ?? 0) - 1),
+                                  }))
+                                }
+                                className="w-5 h-5 rounded border border-border-strong bg-bg-elevated inline-flex items-center justify-center disabled:opacity-40"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span className="w-4 text-center font-semibold tabular-nums">
+                                {count}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={totalSurrounding >= 8}
+                                onClick={() =>
+                                  setSurroundingTags((prev) => ({
+                                    ...prev,
+                                    [info.tag]: (prev[info.tag] ?? 0) + 1,
+                                  }))
+                                }
+                                className="w-5 h-5 rounded border border-border-strong bg-bg-elevated inline-flex items-center justify-center disabled:opacity-40"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* Right 320px detail & induction guide pane (03b forms sub-view only; collapsed in 03b2 formations) */}
+            {radiantSubView === 'forms' && selectedMutant && activeMutantEval && (
+              <aside className="hidden @[940px]:flex w-[320px] shrink-0 border-l border-border p-5 flex-col gap-4 overflow-y-auto bg-bg-canvas">
+                <div className="flex items-start gap-3">
+                  <span className="mp-medallion mp-medallion-lg">
+                    <ItemIcon name={selectedMutant.name} size={26} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h3 className="text-[16px] font-semibold text-text-primary leading-snug">
+                        {selectedMutant.name}
+                      </h3>
+                      {selectedMutant.isMaterial && (
+                        <span className="mp-chip-gold px-1.5 py-0.5 rounded-full text-[10px] font-semibold">
+                          稀有材质
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[12px] text-text-muted tabular-nums mt-0.5">
+                      售价 {selectedMutant.price} 碎钱 · 种植 12 级解锁
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 py-3 border-y border-border">
+                  <div>
+                    <div className="text-[11px] text-text-muted">诱变门槛</div>
+                    <div className="text-[13px] font-semibold text-text-primary mt-0.5">
+                      ≥{selectedMutant.tagThreshold} 株{' '}
+                      {selectedMutant.colorTags.map((tg) => getColorTagDisplay(tg)).join('/')}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-text-muted">焕彩池占比</div>
+                    <div className="text-[15px] font-semibold text-accent tabular-nums mt-0.5">
+                      {(activeMutantEval.shareWhenRadiant * 100).toFixed(1)}%
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-text-muted">综合单次概率</div>
+                    <div className="text-[15px] font-semibold text-text-primary tabular-nums mt-0.5">
+                      {(activeMutantEval.overallProb * 100).toFixed(1)}%
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-text-muted">当前保底档位</div>
+                    <div className="text-[13px] font-semibold text-text-primary tabular-nums mt-0.5">
+                      连出 {pityCount} 普王 ({Math.round(radiantEval.radiantTriggerProb * 100)}%)
+                    </div>
+                  </div>
+                </div>
+
+                {activeColorTagInfo && (
+                  <div className="space-y-3 border-l-2 border-accent/40 pl-3 text-[12px]">
+                    <div>
+                      <div className="font-semibold text-text-primary">可用树木 / 灌木</div>
+                      <p className="text-text-secondary mt-0.5 leading-5">
+                        {activeColorTagInfo.treesAndBushes.join('、') || '—'}
+                      </p>
+                    </div>
+                    <div>
+                      <div className="font-semibold text-text-primary">可用作物植株</div>
+                      <p className="text-text-secondary mt-0.5 leading-5">
+                        {activeColorTagInfo.crops.join('、') || '—'}
+                      </p>
+                    </div>
+                    {activeColorTagInfo.flowerLinks.length > 0 && (
+                      <div>
+                        <div className="font-semibold text-text-primary mb-1">可用杂交花色</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {activeColorTagInfo.flowerLinks.slice(0, 6).map((fl) => (
+                            <button
+                              key={`${fl.family}:${fl.color}`}
+                              type="button"
+                              onClick={() => onJumpToFlower?.(fl.family, fl.color)}
+                              className="h-6 px-2 rounded-[6px] border border-border bg-bg-elevated hover:border-accent text-[11px] inline-flex items-center gap-1 text-text-primary"
+                            >
+                              <ItemIcon name={getFlowerZhDisplayName(fl.family, fl.color)} size={14} />
+                              <span>{getFlowerDisplayName(fl.family, fl.color)}</span>
+                              {onJumpToFlower && <ArrowUpRight className="w-3 h-3 text-accent" />}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="mt-auto pt-2 flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      applyOptimalSurroundingForMutant(selectedMutantIdx);
+                      setRadiantSubView('formations');
+                    }}
+                    className="mp-btn mp-btn-primary w-full"
+                  >
+                    <Wand2 className="w-4 h-4" />
+                    <span>套用此色诱变阵</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleOwnedFruit(selectedMutant.fruitId)}
+                    className={clsx(
+                      'mp-btn w-full',
+                      ownedFruits.has(selectedMutant.fruitId) && '!border-success/50 !text-success',
+                    )}
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>
+                      {ownedFruits.has(selectedMutant.fruitId) ? '已收录图鉴' : '标记已收录'}
+                    </span>
+                  </button>
+                </div>
+              </aside>
+            )}
+          </div>
+        )}
+
+        {/* Tab 2: Artideck 03c Fertilizer N-P-K (52px param bar + 2-column split) */}
+        {tab === 'fertilizer' && (
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div className="min-h-[52px] shrink-0 px-5 py-2 border-b border-border bg-bg-canvas flex flex-wrap items-center gap-3">
+              <div className="mp-segmented">
+                {FERTILIZER_TYPES.map((ft) => (
+                  <button
+                    key={ft.id}
+                    type="button"
+                    onClick={() => setTargetFertilizer(ft.id)}
+                    className={clsx('mp-seg-item', targetFertilizer === ft.id && 'active')}
+                  >
+                    <ItemIcon name={ft.zhName} size={16} />
+                    <span>{isZh ? ft.zhName : ft.enName}</span>
+                  </button>
+                ))}
+              </div>
+              <label className="inline-flex items-center gap-1.5 text-[12px] text-text-secondary">
+                <span>目标档位</span>
+                <select
+                  value={effectiveTargetBags}
+                  onChange={(e) => setTargetBags(Number(e.target.value))}
+                  className="mp-input !h-8 !py-0 px-2.5 text-[12px] tabular-nums"
+                >
+                  {fertilizerTiers.map((tier) => (
+                    <option key={tier.bags} value={tier.bags}>
+                      {tier.bags} 袋（需 {tier.scoreBar} 分 · {formatDuration(tier.minutes, isZh)}）
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={() => setBlendInputs([])}
+                disabled={blendInputs.length === 0}
+                className="mp-btn mp-btn-sm ml-auto"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>清空原料</span>
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 flex overflow-hidden">
+              <section className="flex-1 min-w-0 p-5 overflow-y-auto space-y-5 bg-bg-canvas">
+                {/* 4 borderless KPIs */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pb-4 border-b border-border">
+                  <div>
+                    <div className="text-[11px] text-text-muted">预计产出</div>
+                    <div className="text-[20px] font-semibold text-text-primary tabular-nums mt-0.5">
+                      {blendEval.outputBags} <span className="text-xs font-normal text-text-secondary">袋</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-text-muted">发酵耗时</div>
+                    <div className="text-[20px] font-semibold text-text-primary tabular-nums mt-0.5">
+                      {formatDuration(blendEval.fermentMinutes, isZh)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-text-muted">数量分 / 溢出</div>
+                    <div className="text-[20px] font-semibold text-text-primary tabular-nums mt-0.5">
+                      {blendEval.totalScore}
+                      <span className="text-xs font-normal text-text-muted ml-1">
+                        {blendEval.overflowScore > 0 ? `(溢 ${blendEval.overflowScore})` : '(零浪费)'}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-text-muted">N-P-K 触发</div>
+                    <div className="text-[15px] font-semibold text-accent mt-1">
+                      {blendEval.triggeredBonus === 'SUPERIOR'
+                        ? '精品提质 +2000'
+                        : blendEval.triggeredBonus === 'FASTER'
+                          ? '速生促根 +2000'
+                          : '无定向加成'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* N-P-K threshold bars (03c horizontal row layout with threshold ticks) */}
+                <div className="space-y-2 pb-3 border-b border-border">
+                  {(
+                    [
+                      ['氮 N（提质≥8）', blendEval.totalN, 8, 20],
+                      ['磷 P（速生≥6）', blendEval.totalP, 6, 15],
+                      ['钾 K（通用≥2）', blendEval.totalK, 2, 10],
+                    ] as const
+                  ).map(([label, val, threshold, scaleMax]) => {
+                    const hit = val >= threshold;
+                    const pct = Math.min(100, Math.round((val / scaleMax) * 100));
+                    const tickPct = Math.round((threshold / scaleMax) * 100);
+                    return (
+                      <div key={label} className="grid grid-cols-[112px_1fr_76px] items-center gap-3 text-[12.5px]">
+                        <span className="text-text-secondary truncate">{label}</span>
+                        <div className="relative h-1.5 rounded-full bg-bg-panel border border-border shadow-[var(--mp-shadow-inset)]">
+                          <div
+                            className={clsx('h-full rounded-full transition-all', hit ? 'bg-success' : 'bg-accent')}
+                            style={{ width: `${pct}%` }}
+                          />
+                          <span
+                            className="absolute -top-[3px] -bottom-[3px] w-[2px] bg-text-secondary/80 rounded-full"
+                            style={{ left: `${tickPct}%` }}
+                          />
+                        </div>
+                        <span
+                          className={clsx(
+                            'text-right tabular-nums font-medium',
+                            hit ? 'text-text-primary' : 'text-text-secondary',
+                          )}
+                        >
+                          {val.toFixed(1)} / {threshold}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 py-1 text-[12.5px] tabular-nums">
+                  {FERTILIZER_TYPES.map((ft) => {
+                    const isBonus = blendEval.triggeredBonus === ft.id;
+                    return (
+                      <span key={ft.id} className="inline-flex items-center gap-1.5">
+                        <span
+                          className={clsx(
+                            'w-2 h-2 rounded-full shrink-0',
+                            isBonus ? 'bg-success' : 'bg-border-strong',
+                          )}
+                        />
+                        <ItemIcon name={ft.zhName} size={18} />
+                        <span className={isBonus ? 'font-semibold text-text-primary' : 'text-text-secondary'}>
+                          {ft.zhName}
+                        </span>
+                        <strong className={isBonus ? 'text-text-primary font-semibold' : 'text-text-secondary font-medium'}>
+                          {((blendEval.probabilities[ft.id] ?? 0) * 100).toFixed(1)}%
+                        </strong>
+                        {isBonus && (
+                          <span className="text-[11px] text-text-muted">已触发 +2000 权重</span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+
+                {/* Compact materials table with icons + 普通/特优 dual stepper columns (03c) */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[14px] font-semibold text-text-primary">
+                      自选背包原料（普通品质基准）
+                    </h3>
+                    <span className="text-[11.5px] text-text-muted">普通 = 0 星 · 特优 = 紫色品质</span>
+                  </div>
+                  <table className="mp-table mp-table-compact">
+                    <thead>
+                      <tr>
+                        <th>原料品类</th>
+                        <th className="r hidden sm:table-cell w-10">N</th>
+                        <th className="r hidden sm:table-cell w-10">P</th>
+                        <th className="r hidden sm:table-cell w-10">K</th>
+                        <th className="r hidden sm:table-cell w-12">分/份</th>
+                        <th className="r w-24">普通</th>
+                        <th className="r w-24">特优</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {FERTILIZER_MATERIALS.map((mat) => {
+                        const qtyNormal =
+                          blendInputs.find((it) => it.materialId === mat.id && it.rank === 0)
+                            ?.count ?? 0;
+                        const qtySuperior =
+                          blendInputs.find((it) => it.materialId === mat.id && it.rank === 2)
+                            ?.count ?? 0;
+                        const iconName = FERTILIZER_MATERIAL_ICONS[mat.id];
+                        return (
+                          <tr key={mat.id}>
+                            <td>
+                              <div className="inline-flex items-center gap-2 min-w-0">
+                                {iconName ? (
+                                  <ItemIcon
+                                    name={iconName}
+                                    size={18}
+                                    fallback={
+                                      <Package className="w-4 h-4 text-text-muted opacity-65 shrink-0" />
+                                    }
+                                  />
+                                ) : (
+                                  <Package className="w-4 h-4 text-text-muted opacity-65 shrink-0" />
+                                )}
+                                <span
+                                  className="font-medium text-text-primary truncate"
+                                  title={isZh ? mat.examplesZh : mat.examplesEn}
+                                >
+                                  {isZh ? mat.zhName : mat.enName}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="r tabular-nums text-[12.5px] text-text-secondary hidden sm:table-cell">
+                              {mat.nByRank[0]}
+                            </td>
+                            <td className="r tabular-nums text-[12.5px] text-text-secondary hidden sm:table-cell">
+                              {mat.pByRank[0]}
+                            </td>
+                            <td className="r tabular-nums text-[12.5px] text-text-secondary hidden sm:table-cell">
+                              {mat.kByRank[0]}
+                            </td>
+                            <td className="r tabular-nums text-[12.5px] text-text-primary font-medium hidden sm:table-cell">
+                              {mat.scoreByRank[0]}
+                            </td>
+                            <td className="r">
+                              <span className="inline-flex items-center h-[26px] rounded-[6px] border border-border-strong bg-bg-elevated overflow-hidden">
+                                <button
+                                  type="button"
+                                  disabled={qtyNormal <= 0}
+                                  aria-label={`减少普通${mat.zhName}`}
+                                  onClick={() => updateBlendMaterial(mat.id, 0, -1)}
+                                  className="w-6 h-full inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover disabled:opacity-40"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <span className="w-7 text-center text-[12px] font-semibold tabular-nums border-x border-border">
+                                  {qtyNormal}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label={`增加普通${mat.zhName}`}
+                                  onClick={() => updateBlendMaterial(mat.id, 0, 1)}
+                                  className="w-6 h-full inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </span>
+                            </td>
+                            <td className="r">
+                              <span className="inline-flex items-center h-[26px] rounded-[6px] border border-border-strong bg-bg-elevated overflow-hidden">
+                                <button
+                                  type="button"
+                                  disabled={qtySuperior <= 0}
+                                  aria-label={`减少特优${mat.zhName}`}
+                                  onClick={() => updateBlendMaterial(mat.id, 2, -1)}
+                                  className="w-6 h-full inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover disabled:opacity-40"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <span className="w-7 text-center text-[12px] font-semibold tabular-nums border-x border-border">
+                                  {qtySuperior}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label={`增加特优${mat.zhName}`}
+                                  onClick={() => updateBlendMaterial(mat.id, 2, 1)}
+                                  className="w-6 h-full inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* Right 340px / 280px recommended combos */}
+              <aside className="w-[340px] max-lg:w-[272px] shrink-0 border-l border-border p-5 overflow-y-auto space-y-4 bg-bg-canvas">
+                <div className="text-[14px] font-semibold text-text-primary">
+                  零浪费推荐配肥方案
+                </div>
+                <div className="divide-y divide-border">
+                  {recommendedCombos.map((combo) => (
+                    <div key={combo.id} className="py-3 first:pt-0 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-semibold text-text-primary">
+                            {isZh ? combo.titleZh : combo.titleEn}
+                          </div>
+                          <p className="text-[11.5px] text-text-muted mt-0.5 leading-4">
+                            {isZh ? combo.noteZh : combo.noteEn}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setBlendInputs(combo.items.map((it) => ({ ...it })))}
+                          className="mp-btn mp-btn-sm !h-7 !px-2.5 !text-[11.5px] shrink-0"
+                        >
+                          套用
+                        </button>
+                      </div>
+                      <div className="text-[11.5px] text-text-secondary tabular-nums">
+                        产出 {combo.evalResult.outputBags} 袋 · N{combo.evalResult.totalN} / P
+                        {combo.evalResult.totalP} / K{combo.evalResult.totalK}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="rounded-[10px] border border-border bg-bg-panel p-3 text-[12px] text-text-secondary leading-5">
+                  <strong className="text-text-primary block mb-1">避坑提示</strong>
+                  {isZh
+                    ? FERTILIZER_TYPES.find((f) => f.id === targetFertilizer)?.pitfallZh
+                    : FERTILIZER_TYPES.find((f) => f.id === targetFertilizer)?.pitfallEn}
+                </div>
+              </aside>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 3: Artideck 03d Market (3-column split: 196px 14-crop list + 312px inputs + fluid result hero & batch table) */}
+        {tab === 'market' && (
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            <aside className="w-[196px] max-lg:w-[160px] shrink-0 border-r border-border p-3 overflow-y-auto space-y-0.5 bg-bg-canvas">
+              <div className="px-2 py-1 text-[11px] font-semibold text-text-muted">
+                菜市可售作物 ({marketCrops.length})
+              </div>
+              {marketCrops.map((crop) => {
+                const active = crop.seedId === marketCrop.seedId;
+                return (
+                  <button
+                    key={crop.seedId}
+                    type="button"
+                    onClick={() => setMarketSeedId(crop.seedId)}
+                    className={clsx(
+                      'w-full h-8 px-2 rounded-[6px] flex items-center justify-between gap-2 text-[13px] transition-colors',
+                      active
+                        ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-accent font-semibold'
+                        : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                    )}
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <ItemIcon name={crop.name} size={18} />
+                      <span className="truncate">{crop.name}</span>
+                    </span>
+                    <span className="text-[11px] text-text-muted tabular-nums shrink-0">
+                      {crop.basePrice}
+                    </span>
+                  </button>
+                );
+              })}
+            </aside>
+
+            <section className="w-[312px] max-lg:w-[268px] shrink-0 border-r border-border p-5 overflow-y-auto space-y-4 bg-bg-canvas">
+              <div className="rounded-[8px] border border-border bg-bg-panel px-3 py-2 text-xs flex items-center justify-between">
+                <span className="text-text-secondary inline-flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-accent" />
+                  {marketWindow.label}
+                </span>
+                <span className="font-mono font-semibold text-text-primary tabular-nums">
+                  {marketWindow.countdown}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-text-secondary">计划出售数量</span>
+                  <div className="inline-flex gap-1">
+                    {[50, 100, 200].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setMarketQty(n)}
+                        className="h-6 px-2 rounded border border-border bg-bg-elevated text-[11px] tabular-nums hover:border-accent"
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  max={999}
+                  value={marketQty}
+                  onChange={(e) => setMarketQty(Math.max(0, Number(e.target.value) || 0))}
+                  className="mp-input w-full tabular-nums"
+                />
+              </div>
+
+              <div className="space-y-1.5 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-text-secondary">今日已用总限额</span>
+                  <span className="font-semibold tabular-nums text-text-primary">
+                    {dailyUsed} / {CROP_MARKET_CONSTANTS.dailyTotalLimit}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={CROP_MARKET_CONSTANTS.dailyTotalLimit}
+                  value={dailyUsed}
+                  onChange={(e) => setDailyUsed(Number(e.target.value))}
+                  className="w-full accent-accent"
+                />
+              </div>
+
+              <div className="space-y-1.5 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-text-secondary">本星收购价比例</span>
+                  <span className="font-semibold tabular-nums text-text-primary">{ownPricePct}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={50}
+                  max={300}
+                  value={ownPricePct}
+                  onChange={(e) => setOwnPricePct(Number(e.target.value))}
+                  className="w-full accent-accent"
+                />
+              </div>
+
+              <div className="space-y-1.5 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-text-secondary">好友星收购价比例</span>
+                  <span className="font-semibold tabular-nums text-accent">{friendPricePct}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={50}
+                  max={300}
+                  value={friendPricePct}
+                  onChange={(e) => setFriendPricePct(Number(e.target.value))}
+                  className="w-full accent-accent"
+                />
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-border text-xs">
+                <label className="flex items-center gap-2 text-text-secondary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isCurrentPeriod}
+                    onChange={(e) => setIsCurrentPeriod(e.target.checked)}
+                    className="accent-accent"
+                  />
+                  <span>当期菜市热门作物（非当期 5 折）</span>
+                </label>
+                <label className="flex items-center gap-2 text-text-secondary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={useKingUnit}
+                    onChange={(e) => setUseKingUnit(e.target.checked)}
+                    className="accent-accent"
+                  />
+                  <span>按梦幻果王基价折算</span>
+                </label>
+              </div>
+            </section>
+
+            <section className="flex-1 min-w-0 p-5 overflow-y-auto space-y-5 bg-bg-canvas">
+              <div className="pb-4 border-b border-border">
+                <div className="text-[12px] text-text-muted">{marketCrop.name} · 预计总收益</div>
+                <div className="mt-1 flex items-baseline gap-3 flex-wrap">
+                  <span className="text-[28px] font-semibold text-text-primary tabular-nums leading-9">
+                    {marketPlan.totalRevenue.toLocaleString('zh-CN')}
+                  </span>
+                  <span className="text-[13px] text-text-secondary">碎钱</span>
+                  {marketPlan.friendExtraGain > 0 && (
+                    <span className="text-[13px] font-semibold text-success tabular-nums">
+                      比全卖本星多赚 +{marketPlan.friendExtraGain.toLocaleString('zh-CN')}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 pb-4 border-b border-border">
+                <div>
+                  <div className="text-[11px] text-text-muted">本星单价</div>
+                  <div className="text-[16px] font-semibold text-text-primary tabular-nums mt-0.5">
+                    {marketPlan.ownUnitPrice} 碎钱
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-text-muted">好友星单价</div>
+                  <div className="text-[16px] font-semibold text-accent tabular-nums mt-0.5">
+                    {marketPlan.friendUnitPrice} 碎钱
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-text-muted">好友星分配</div>
+                  <div className="text-[16px] font-semibold text-text-primary tabular-nums mt-0.5">
+                    {marketPlan.sellFriendCount} 份
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-text-muted">本星分配 / 留仓</div>
+                  <div className="text-[16px] font-semibold text-text-primary tabular-nums mt-0.5">
+                    {marketPlan.sellOwnCount} / {marketPlan.remainingCount} 份
+                  </div>
+                </div>
+              </div>
+
+              <table className="mp-table">
+                <thead>
+                  <tr>
+                    <th>出货渠道</th>
+                    <th className="r">单价</th>
+                    <th className="r">数量</th>
+                    <th className="r">小计</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="font-medium">好友星 / 星空街市高价摊</td>
+                    <td className="r tabular-nums">{marketPlan.friendUnitPrice}</td>
+                    <td className="r tabular-nums">{marketPlan.sellFriendCount}</td>
+                    <td className="r tabular-nums font-semibold text-accent">
+                      {(marketPlan.friendUnitPrice * marketPlan.sellFriendCount).toLocaleString('zh-CN')}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="font-medium">本星格连菜摊</td>
+                    <td className="r tabular-nums">{marketPlan.ownUnitPrice}</td>
+                    <td className="r tabular-nums">{marketPlan.sellOwnCount}</td>
+                    <td className="r tabular-nums font-semibold">
+                      {(marketPlan.ownUnitPrice * marketPlan.sellOwnCount).toLocaleString('zh-CN')}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="text-text-muted">留仓待下期高价</td>
+                    <td className="r text-text-muted">—</td>
+                    <td className="r tabular-nums text-text-muted">{marketPlan.remainingCount}</td>
+                    <td className="r text-text-muted">—</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div
+                className={clsx(
+                  'rounded-[10px] border px-4 py-3 text-xs leading-5',
+                  marketPlan.adviceTone === 'warning'
+                    ? 'border-warning/35 bg-warning/10 text-warning'
+                    : marketPlan.adviceTone === 'success'
+                      ? 'border-success/35 bg-success/10 text-success'
+                      : 'border-border bg-bg-panel text-text-secondary',
+                )}
+              >
+                {isZh ? marketPlan.adviceZh : marketPlan.adviceEn}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* Tab 4: Artideck 03e (416px Lv.1-12 roadmap with unlock icons + 3-col 17-crop collection grid) */}
+        {tab === 'progress' && (
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            <aside className="w-[416px] max-lg:w-[308px] shrink-0 border-r border-border px-5 py-4 overflow-y-auto space-y-2.5 bg-bg-canvas">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[15px] font-semibold text-text-primary">
+                  种植能力 1~12 级路线
+                </h2>
+                <span className="text-[12px] text-text-muted tabular-nums">
+                  当前 Lv.{plantingLevel} / 12
+                </span>
+              </div>
+              <div className="divide-y divide-border">
+                {PLANTING_LEVELS.map((lv) => {
+                  const state =
+                    lv.level < plantingLevel
+                      ? 'done'
+                      : lv.level === plantingLevel
+                        ? 'cur'
+                        : 'next';
+                  const unlockIcons = PLANTING_LEVEL_ICONS[lv.level] ?? [];
+                  const reqText = (isZh ? lv.requirements : lv.enRequirements)
+                    .map((r) => r.replace(/^累计收获作物\s*/, '收获 ').replace(/^收获(奇异|丰硕)作物\s*/, '$1 '))
+                    .join(' + ');
+                  const unlockText = (isZh ? lv.unlocks : lv.enUnlocks)
+                    .map((u) => u.replace(/^单次堆肥上限\s*/, '上限 ').replace(/^解锁/, ''))
+                    .join(' · ');
+                  return (
+                    <button
+                      key={lv.level}
+                      type="button"
+                      onClick={() => setMeta((prev) => ({ ...prev, plantingLevel: lv.level }))}
+                      className={clsx(
+                        'w-full min-h-[46px] px-2.5 py-1.5 text-left flex items-center gap-2.5 rounded-[6px] transition-colors',
+                        state === 'cur'
+                          ? 'mp-row-selected'
+                          : state === 'done'
+                            ? 'text-text-muted hover:bg-bg-hover'
+                            : 'hover:bg-bg-hover',
+                      )}
+                    >
+                      <span className="w-10 text-[13px] font-semibold tabular-nums shrink-0">
+                        Lv.{lv.level}
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <span className="text-[13px] truncate">{reqText}</span>
+                          {unlockIcons.length > 0 && (
+                            <span
+                              className={clsx(
+                                'inline-flex items-center gap-0.5 shrink-0',
+                                state === 'done' && 'opacity-80',
+                              )}
+                            >
+                              {unlockIcons.map((iconName) => (
+                                <ItemIcon key={iconName} name={iconName} size={17} />
+                              ))}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-text-muted truncate mt-0.5" title={unlockText}>
+                          {unlockText}
+                        </div>
+                      </div>
+                      <span className="w-8 text-right shrink-0 text-[11.5px]">
+                        {state === 'done' ? (
+                          <Check className="w-4 h-4 text-success inline" />
+                        ) : state === 'cur' ? (
+                          <span className="text-accent font-semibold">当前</span>
+                        ) : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </aside>
+
+            <section className="flex-1 min-w-0 px-5 py-4 overflow-y-auto space-y-3 bg-bg-canvas">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="text-[13px] text-text-secondary tabular-nums">
+                  <strong className="text-text-primary">
+                    全农作物图鉴 {ownedFruits.size} / {totalFruitsCount}（{ownedPct}%）
+                  </strong>{' '}
+                  · 焕彩果王 {ownedRadiantCount} / {totalRadiantCount}
+                </div>
+                <div className="mp-segmented">
+                  {(
+                    [
+                      ['all', `全部 ${CROP_CATALOG.length}`],
+                      ['incomplete', '未集齐'],
+                      ['radiant', '焕彩'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setProgressFilter(id)}
+                      className={clsx('mp-seg-item', progressFilter === id && 'active')}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+                {CROP_CATALOG.filter((crop) => {
+                  const ownedCount = crop.fruits.filter((f) => ownedFruits.has(f.id)).length;
+                  const radOwned = crop.mutants.filter((m) => ownedFruits.has(m.fruitId)).length;
+                  if (progressFilter === 'incomplete') return ownedCount < crop.fruits.length;
+                  if (progressFilter === 'radiant') return radOwned < crop.mutants.length;
+                  return true;
+                }).map((crop) => {
+                  const ownedCount = crop.fruits.filter((f) => ownedFruits.has(f.id)).length;
+                  const radOwned = crop.mutants.filter((m) => ownedFruits.has(m.fruitId)).length;
+                  const baseFruits = crop.fruits.slice(0, 5);
+                  const shortTags = ['瘦', '普', '奇', '丰', '王'];
+                  return (
+                    <div
+                      key={crop.seedId}
+                      className={clsx(
+                        'rounded-[8px] border p-2.5 flex flex-col gap-2 transition-colors',
+                        ownedCount > 0
+                          ? 'border-border bg-bg-elevated'
+                          : 'border-border/60 bg-bg-panel opacity-80',
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedSeedId(crop.seedId);
+                            setTab('radiant');
+                          }}
+                          className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-text-primary hover:text-accent truncate"
+                        >
+                          <ItemIcon name={crop.name} size={20} />
+                          <span className="truncate">{crop.name}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            toggleWholeCropOwned(crop.seedId, ownedCount < crop.fruits.length)
+                          }
+                          className="text-[11px] text-text-muted hover:text-accent tabular-nums shrink-0"
+                        >
+                          {ownedCount}/{crop.fruits.length}
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {baseFruits.map((f, idx) => {
+                          const on = ownedFruits.has(f.id);
+                          return (
+                            <button
+                              key={f.id}
+                              type="button"
+                              title={f.name}
+                              onClick={() => toggleOwnedFruit(f.id)}
+                              className={clsx(
+                                'w-5 h-5 rounded-[4px] border text-[10px] inline-flex items-center justify-center transition-colors',
+                                on
+                                  ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                                  : 'border-border-strong bg-bg-canvas text-text-muted',
+                              )}
+                            >
+                              {shortTags[idx] ?? '·'}
+                            </button>
+                          );
+                        })}
+                        <span className="ml-auto text-[11px] text-text-muted tabular-nums">
+                          焕 {radOwned}/{crop.mutants.length}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   const content = (
     <>

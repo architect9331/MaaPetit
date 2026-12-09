@@ -301,6 +301,94 @@ function BreedingTreeView({
   );
 }
 
+/** Artideck 03f flat hairline recursive breeding tree (zero nested rounded boxes). */
+function FlatBreedingTree({
+  node,
+  owned,
+  onSimulateRecipe,
+  depth = 0,
+}: {
+  node: BreedingTreeNode;
+  owned: ReadonlySet<string>;
+  onSimulateRecipe: (recipe: FlowerRecipe) => void;
+  depth?: number;
+}) {
+  const { t } = useTranslation();
+  const isOwned = owned.has(flowerKey(node.family, node.color));
+  return (
+    <div className={clsx('space-y-2', depth > 0 && 'ml-4 pl-3.5 border-l border-border')}>
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        <ItemIcon name={getFlowerZhDisplayName(node.family, node.color)} size={20} />
+        <span className="font-semibold text-text-primary">
+          {depth === 0
+            ? getFlowerDisplayName(node.family, node.color)
+            : getColorName(node.family, node.color)}
+        </span>
+        <span className="text-[11px] px-1.5 py-0.5 rounded bg-bg-panel text-text-muted">
+          {node.isBase ? t('flowerWorkbench.baseSeed') : t('flowerWorkbench.hybridColor')}
+        </span>
+        {isOwned && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success">
+            <Check className="w-3 h-3" />
+            {t('flowerWorkbench.owned')}
+          </span>
+        )}
+      </div>
+
+      {node.recipes.map(({ recipe, parentA, parentB }) => (
+        <div key={recipe.id} className="space-y-2 pl-2">
+          <div className="min-h-[38px] px-2.5 py-1.5 rounded-[8px] border border-border bg-bg-elevated flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+            <div className="inline-flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1 font-medium text-text-primary">
+                <ItemIcon name={getFlowerZhDisplayName(recipe.family, recipe.parentA)} size={18} />
+                {getColorName(recipe.family, recipe.parentA)}
+              </span>
+              <span className="text-text-muted">+</span>
+              <span className="inline-flex items-center gap-1 font-medium text-text-primary">
+                <ItemIcon name={getFlowerZhDisplayName(recipe.family, recipe.parentB)} size={18} />
+                {getColorName(recipe.family, recipe.parentB)}
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 text-text-muted" />
+              <span className="inline-flex items-center gap-1 font-semibold text-accent">
+                <ItemIcon name={getFlowerZhDisplayName(recipe.family, recipe.result)} size={18} />
+                {getColorName(recipe.family, recipe.result)}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSimulateRecipe(recipe)}
+              className="mp-btn mp-btn-sm !h-7 !px-2.5 !text-[12px]"
+            >
+              <Wand2 className="w-3 h-3" />
+              <span>{t('flowerWorkbench.oneClickLayout')}</span>
+            </button>
+          </div>
+          {(!parentA.isBase || !parentB.isBase) && (
+            <div className="space-y-2">
+              {!parentA.isBase && (
+                <FlatBreedingTree
+                  node={parentA}
+                  owned={owned}
+                  onSimulateRecipe={onSimulateRecipe}
+                  depth={depth + 1}
+                />
+              )}
+              {!parentB.isBase && parentB.color !== parentA.color && (
+                <FlatBreedingTree
+                  node={parentB}
+                  owned={owned}
+                  onSimulateRecipe={onSimulateRecipe}
+                  depth={depth + 1}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function FlowerWorkbenchModal({
   open,
   onClose,
@@ -313,6 +401,7 @@ export function FlowerWorkbenchModal({
   const [tab, setTab] = useState<WorkbenchTab>('recipes');
   const [category, setCategory] = useState<FlowerCategoryId | 'all'>('all');
   const [collectionCategory, setCollectionCategory] = useState<FlowerCategoryId | 'all'>('all');
+  const [collectionFilter, setCollectionFilter] = useState<'all' | 'unowned' | 'hybrid'>('all');
   const [selectedFamily, setSelectedFamily] = useState<FlowerFamilyId>('moon_rose');
   const [selectedTargetColor, setSelectedTargetColor] = useState<FlowerColorId>('black_velvet');
 
@@ -688,6 +777,1183 @@ export function FlowerWorkbenchModal({
   const selectedTargetOwned = owned.has(flowerKey(selectedFamily, selectedTargetColor));
 
   if (!open && !isPage) return null;
+
+  if (isPage) {
+    const nonAllCategories = FLOWER_CATEGORIES.filter((c) => c.id !== 'all');
+    const waterBonus =
+      getWaterBonusPct('guest', guestWaterCount) + getWaterBonusPct('npc', npcWaterCount);
+    const tilePx = displayCols >= 11 ? 38 : displayCols >= 8 ? 44 : spaceMode === 'unbounded' ? 54 : 46;
+
+    return (
+      <div
+        className={clsx('@container flex h-full min-h-0 flex-col bg-bg-canvas overflow-hidden', !open && 'hidden')}
+        aria-hidden={!open || undefined}
+      >
+        {saveFailed && (
+          <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-warning">
+            {t('common.workbenchSaveFailed')}
+          </p>
+        )}
+
+        {/* Artideck 64px Page Header with flush underline tabs (03f / 03g / 03g2 / 03h) */}
+        <header className="mp-page-header">
+          <div className="mp-page-header-left">
+            <h1 className="mp-page-title">{t('redesign.nav.flower')}</h1>
+            <nav className="mp-tabs" role="tablist">
+              {(
+                [
+                  { id: 'recipes', label: t('flowerWorkbench.tabRecipes') },
+                  { id: 'simulator', label: t('flowerWorkbench.tabSimulator') },
+                  {
+                    id: 'collection',
+                    label: t('flowerWorkbench.tabCollection'),
+                    badge: `${owned.size}/${totalCatalogColors}`,
+                  },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === item.id}
+                  onClick={() => setTab(item.id)}
+                  className={clsx('mp-tab', tab === item.id && 'active')}
+                >
+                  <span>{item.label}</span>
+                  {'badge' in item && item.badge && (
+                    <span className="mp-tab-count">{item.badge}</span>
+                  )}
+                </button>
+              ))}
+            </nav>
+          </div>
+          <div className="mp-page-header-right">
+            {tab === 'simulator' && spaceMode === 'unbounded' && (
+              <button
+                type="button"
+                onClick={handleEnterCustomFromSolved}
+                className="mp-btn mp-btn-sm"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>{t('flowerWorkbench.enterCustomBtn', '转入自由圈定微调')}</span>
+              </button>
+            )}
+            {tab === 'simulator' && spaceMode === 'custom' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomObstacles(new Array<boolean>(customRows * customCols).fill(false));
+                    setManualCells(null);
+                  }}
+                  className="mp-btn mp-btn-sm"
+                >
+                  {t('flowerWorkbench.clearObstacles', '清空障碍')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setManualCells(new Array<FlowerPlantCell | null>(customRows * customCols).fill(null))
+                  }
+                  className="mp-btn mp-btn-sm"
+                >
+                  {t('flowerWorkbench.clearFlowers', '清空花朵')}
+                </button>
+                {isManualOverride && (
+                  <button
+                    type="button"
+                    onClick={() => setManualCells(null)}
+                    className="mp-btn mp-btn-sm mp-btn-primary"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{t('flowerWorkbench.resolveAuto', '按地形重算')}</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </header>
+
+        {/* Tab 1: Artideck 03f 3-column edge-to-edge split (196px grouped families + 320px color tiles/recipes + fluid breeding tree) */}
+        {tab === 'recipes' && (
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {/* Left grouped 13-family sidebar */}
+            <aside className="w-[196px] max-lg:w-[164px] shrink-0 border-r border-border p-3 overflow-y-auto space-y-3 bg-bg-canvas">
+              {nonAllCategories.map((cat) => {
+                const fams = FLOWER_FAMILIES.filter((f) => f.category === cat.id);
+                if (fams.length === 0) return null;
+                return (
+                  <div key={cat.id} className="space-y-0.5">
+                    <div className="px-2 py-1 flex items-center justify-between text-[11px] font-semibold text-text-muted">
+                      <span>{getFlowerCategoryLabel(cat.id)}</span>
+                      <span className="tabular-nums">{fams.length}</span>
+                    </div>
+                    {fams.map((fam) => {
+                      const tiers = getFamilyColorTiers(fam.id);
+                      const famOwned = tiers.filter((tr) =>
+                        owned.has(flowerKey(fam.id, tr.color)),
+                      ).length;
+                      const active = fam.id === selectedFamily;
+                      const firstColor = tiers[0]?.color;
+                      return (
+                        <button
+                          key={fam.id}
+                          type="button"
+                          onClick={() => handleSelectFamily(fam.id)}
+                          className={clsx(
+                            'w-full h-8 px-2 rounded-[6px] flex items-center justify-between gap-2 text-[13px] transition-colors',
+                            active
+                              ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-accent font-semibold'
+                              : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                          )}
+                        >
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            {firstColor && (
+                              <ItemIcon name={getFlowerZhDisplayName(fam.id, firstColor)} size={18} />
+                            )}
+                            <span className="truncate">{getFamilyName(fam.id)}</span>
+                          </span>
+                          <span className="text-[11px] text-text-muted tabular-nums shrink-0">
+                            {famOwned}/{tiers.length}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </aside>
+
+            {/* Middle color grid + flat recipes */}
+            <section className="w-[320px] max-lg:w-[264px] shrink-0 border-r border-border p-4 overflow-y-auto space-y-5 bg-bg-canvas">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-[15px] font-semibold text-text-primary">
+                    {getFamilyName(selectedFamily)}
+                  </h2>
+                  <span className="text-[12px] text-text-muted tabular-nums">
+                    {familyTiers.length} 色
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {familyTiers.map((tier) => {
+                    const active = tier.color === selectedTargetColor;
+                    const isOwned = owned.has(flowerKey(selectedFamily, tier.color));
+                    return (
+                      <button
+                        key={tier.color}
+                        type="button"
+                        onClick={() => setSelectedTargetColor(tier.color)}
+                        className={clsx(
+                          'h-[38px] px-2 rounded-[8px] border text-[12px] flex items-center justify-between gap-1 min-w-0 transition-colors',
+                          active
+                            ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                            : 'border-border bg-bg-elevated text-text-primary hover:border-border-strong',
+                        )}
+                      >
+                        <span className="inline-flex items-center gap-1 min-w-0">
+                          <ItemIcon
+                            name={getFlowerZhDisplayName(selectedFamily, tier.color)}
+                            size={16}
+                          />
+                          <span className="truncate">{getColorName(selectedFamily, tier.color)}</span>
+                        </span>
+                        {isOwned && <Check className="w-3 h-3 text-success shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-3 border-t border-border">
+                <div className="text-[12px] font-semibold text-text-muted">
+                  {t('flowerWorkbench.familyRecipesTitle', '全系杂交配方')}（{familyRecipes.length}）
+                </div>
+                <div className="divide-y divide-border">
+                  {familyRecipes.map((rec) => {
+                    const isTarget = rec.result === selectedTargetColor;
+                    return (
+                      <div
+                        key={rec.id}
+                        className={clsx(
+                          'py-2 flex items-center justify-between gap-2 text-[12px]',
+                          isTarget && 'text-accent font-medium',
+                        )}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedTargetColor(rec.result)}
+                          className="inline-flex items-center gap-1 min-w-0 flex-wrap text-left"
+                        >
+                          <ItemIcon name={getFlowerZhDisplayName(rec.family, rec.parentA)} size={16} />
+                          <span>{getColorName(rec.family, rec.parentA)}</span>
+                          <span className="text-text-muted">+</span>
+                          <ItemIcon name={getFlowerZhDisplayName(rec.family, rec.parentB)} size={16} />
+                          <span>{getColorName(rec.family, rec.parentB)}</span>
+                          <span className="text-text-muted">→</span>
+                          <ItemIcon name={getFlowerZhDisplayName(rec.family, rec.result)} size={16} />
+                          <span className="font-semibold text-text-primary">
+                            {getColorName(rec.family, rec.result)}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSimulateRecipe(rec)}
+                          className="text-[11px] font-medium text-accent hover:underline shrink-0"
+                        >
+                          排阵
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+
+            {/* Right recursive breeding tree + watering reference */}
+            <section className="flex-1 min-w-0 p-5 overflow-y-auto flex flex-col gap-5 bg-bg-canvas">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-border">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="mp-medallion mp-medallion-lg">
+                    <ItemIcon
+                      name={getFlowerZhDisplayName(selectedFamily, selectedTargetColor)}
+                      size={26}
+                    />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="text-[18px] font-semibold text-text-primary truncate">
+                      {getFlowerDisplayName(selectedFamily, selectedTargetColor)}
+                    </h2>
+                    <p className="text-[12px] text-text-muted mt-0.5">
+                      {breedingTree.isBase
+                        ? t('flowerWorkbench.baseSeed')
+                        : `${t('flowerWorkbench.hybridColor')} · ${breedingTree.recipes.length} 条可用配方`}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => toggleOwned(selectedFamily, selectedTargetColor)}
+                  className={clsx(
+                    'mp-btn mp-btn-sm',
+                    selectedTargetOwned && '!border-success/50 !text-success',
+                  )}
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>
+                    {selectedTargetOwned
+                      ? t('flowerWorkbench.owned')
+                      : t('flowerWorkbench.markOwned', '标记已收集')}
+                  </span>
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div className="text-[12px] font-semibold text-text-muted">
+                  {t('flowerWorkbench.breedingPathTitle', '溯源培育路径')}
+                </div>
+                <FlatBreedingTree
+                  node={breedingTree}
+                  owned={owned}
+                  onSimulateRecipe={handleSimulateRecipe}
+                />
+              </div>
+
+              {nextUnlockables.length > 0 && (
+                <div className="pt-4 border-t border-border space-y-2">
+                  <div className="text-[12px] font-semibold text-text-muted">
+                    当前手头已拥有亲本可冲刺的新色（{nextUnlockables.length}）
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {nextUnlockables.slice(0, 8).map((rec) => (
+                      <button
+                        key={rec.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedFamily(rec.family);
+                          setSelectedTargetColor(rec.result);
+                        }}
+                        className="h-7 px-2.5 rounded-[7px] border border-border bg-bg-elevated hover:border-accent text-xs inline-flex items-center gap-1.5"
+                      >
+                        <ItemIcon name={getFlowerZhDisplayName(rec.family, rec.result)} size={16} />
+                        <span>{getFlowerDisplayName(rec.family, rec.result)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-auto rounded-[10px] border border-border bg-bg-panel px-4 py-3 text-[12px] text-text-secondary flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-medium text-text-primary">
+                  <Droplets className="w-3.5 h-3.5 text-accent" />
+                  浇水加成速览
+                </span>
+                <span className="text-text-muted">
+                  好友互浇最高 +{WATER_BONUS_INFO.guest[3].percent}% · NPC 浇水最高 +
+                  {WATER_BONUS_INFO.npc[3].percent}%
+                </span>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* Tab 2: Artideck 03g / 03g2 Dual-Constraint Simulator */}
+        {tab === 'simulator' && (
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {/* Left 336px / 280px solver controls */}
+            <aside className="w-[336px] max-lg:w-[276px] shrink-0 border-r border-border p-4 overflow-y-auto flex flex-col gap-3.5 bg-bg-canvas">
+              {/* Family + Recipe selector */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-semibold text-text-muted">目标杂交配方</span>
+                  <select
+                    value={simFamily}
+                    onChange={(e) => {
+                      const nextFam = e.target.value as FlowerFamilyId;
+                      setSimFamily(nextFam);
+                      const firstRec = getFamilyRecipes(nextFam)[0];
+                      if (firstRec) {
+                        setActiveRecipeId(firstRec.id);
+                        setBrushColor(firstRec.parentA);
+                      }
+                      setManualCells(null);
+                    }}
+                    aria-label="选择花系"
+                    className="mp-input !h-7 !py-0 px-2 text-[12px]"
+                  >
+                    {FLOWER_FAMILIES.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {getFamilyName(f.id)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1 max-h-[140px] overflow-y-auto pr-0.5">
+                  {simRecipes.map((rec) => {
+                    const active = activeRecipe?.id === rec.id;
+                    return (
+                      <button
+                        key={rec.id}
+                        type="button"
+                        onClick={() => handleSelectSimRecipe(rec)}
+                        className={clsx(
+                          'w-full h-8 px-2.5 rounded-[7px] border text-[12px] flex items-center justify-between gap-2 transition-colors',
+                          active
+                            ? 'border-accent bg-[var(--mp-accent-soft)] text-text-primary font-semibold'
+                            : 'border-border bg-bg-elevated text-text-secondary hover:border-border-strong',
+                        )}
+                      >
+                        <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                          <ItemIcon name={getFlowerZhDisplayName(rec.family, rec.parentA)} size={15} />
+                          <span>{getColorName(rec.family, rec.parentA)}</span>
+                          <span className="text-text-muted">+</span>
+                          <ItemIcon name={getFlowerZhDisplayName(rec.family, rec.parentB)} size={15} />
+                          <span>{getColorName(rec.family, rec.parentB)}</span>
+                          <span className="text-text-muted">→</span>
+                          <ItemIcon name={getFlowerZhDisplayName(rec.family, rec.result)} size={15} />
+                          <span className="text-text-primary">{getColorName(rec.family, rec.result)}</span>
+                        </span>
+                        {active && <Check className="w-3.5 h-3.5 text-accent shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Space Mode */}
+              <div className="space-y-1.5">
+                <div className="text-[12px] font-semibold text-text-muted">空间模式</div>
+                <div className="mp-segmented w-full grid grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => setSpaceMode('unbounded')}
+                    className={clsx('mp-seg-item', spaceMode === 'unbounded' && 'active')}
+                  >
+                    不限空间
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSpaceMode('custom')}
+                    className={clsx('mp-seg-item', spaceMode === 'custom' && 'active')}
+                  >
+                    自由圈定地形
+                  </button>
+                </div>
+              </div>
+
+              {/* Custom terrain controls (03g2) */}
+              {spaceMode === 'custom' && (
+                <div className="space-y-2.5 pt-2 border-t border-border">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-semibold text-text-muted">画布尺寸</span>
+                    <span className="text-[11px] text-text-muted tabular-nums">
+                      可用 {evaluation.playableCount} / {customRows * customCols} 格
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {GARDEN_SIZE_PRESETS.map((p) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => handleResizeCustomGarden(p.rows, p.cols)}
+                        className={clsx(
+                          'h-7 px-2 rounded-[6px] border text-[12px] tabular-nums',
+                          customRows === p.rows && customCols === p.cols
+                            ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                            : 'border-border bg-bg-elevated text-text-secondary',
+                        )}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                    <div className="ml-auto inline-flex items-center gap-1 text-xs">
+                      <select
+                        value={customRows}
+                        onChange={(e) => handleResizeCustomGarden(Number(e.target.value), customCols)}
+                        className="mp-input !h-7 !py-0 px-1.5 text-[12px]"
+                        aria-label="行数"
+                      >
+                        {CUSTOM_GARDEN_SIZE_OPTIONS.map((n) => (
+                          <option key={n} value={n}>
+                            {n}行
+                          </option>
+                        ))}
+                      </select>
+                      <span className="text-text-muted">×</span>
+                      <select
+                        value={customCols}
+                        onChange={(e) => handleResizeCustomGarden(customRows, Number(e.target.value))}
+                        className="mp-input !h-7 !py-0 px-1.5 text-[12px]"
+                        aria-label="列数"
+                      >
+                        {CUSTOM_GARDEN_SIZE_OPTIONS.map((n) => (
+                          <option key={n} value={n}>
+                            {n}列
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="mp-segmented w-full grid grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setBoundaryMode('open_grass')}
+                      className={clsx('mp-seg-item', boundaryMode === 'open_grass' && 'active')}
+                    >
+                      开放草地边界
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBoundaryMode('walled')}
+                      className={clsx('mp-seg-item', boundaryMode === 'walled' && 'active')}
+                    >
+                      封闭围墙边界
+                    </button>
+                  </div>
+                  <div className="mp-segmented w-full grid grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setCustomTool('obstacle')}
+                      className={clsx('mp-seg-item', customTool === 'obstacle' && 'active')}
+                    >
+                      涂抹障碍 ({evaluation.obstacleCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCustomTool('plant')}
+                      className={clsx('mp-seg-item', customTool === 'plant' && 'active')}
+                    >
+                      手动摆花
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Quantity & Solver constraints */}
+              <div className="space-y-2 pt-2 border-t border-border">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-semibold text-text-muted">数量与求解约束</span>
+                  <label className="inline-flex items-center gap-1 text-[11px] text-text-muted">
+                    上限
+                    <input
+                      type="number"
+                      min={MIN_MAX_FLOWER_COUNT}
+                      max={MAX_MAX_FLOWER_COUNT}
+                      value={maxCountDraft}
+                      onChange={(e) => setMaxCountDraft(e.target.value)}
+                      onBlur={() => commitMaxFlowerCount(maxCountDraft)}
+                      className="w-12 h-6 px-1.5 rounded border border-border-strong bg-bg-elevated text-right font-mono text-[11px] text-text-primary"
+                    />
+                  </label>
+                </div>
+
+                <div
+                  className={clsx(
+                    'mp-segmented w-full grid',
+                    spaceMode === 'custom' ? 'grid-cols-3' : 'grid-cols-2',
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setQuantityMode('fixed_pair')}
+                    className={clsx('mp-seg-item', effectiveQuantityMode === 'fixed_pair' && 'active')}
+                  >
+                    指定数量
+                  </button>
+                  {!isSelfCross && (
+                    <button
+                      type="button"
+                      onClick={() => setQuantityMode('auto_split')}
+                      className={clsx('mp-seg-item', effectiveQuantityMode === 'auto_split' && 'active')}
+                    >
+                      自动配比
+                    </button>
+                  )}
+                  {spaceMode === 'custom' && (
+                    <button
+                      type="button"
+                      onClick={() => setQuantityMode('unlimited')}
+                      className={clsx('mp-seg-item', effectiveQuantityMode === 'unlimited' && 'active')}
+                    >
+                      不限填满
+                    </button>
+                  )}
+                </div>
+
+                {effectiveQuantityMode === 'fixed_pair' && activeRecipe && (
+                  <div className="space-y-2 rounded-[8px] border border-border bg-bg-elevated p-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5">
+                        <ItemIcon name={getFlowerZhDisplayName(activeRecipe.family, activeRecipe.parentA)} size={16} />
+                        {getColorName(activeRecipe.family, activeRecipe.parentA)}
+                      </span>
+                      <QuantityNumberInput
+                        value={effCountA}
+                        min={isSelfCross ? 2 : 1}
+                        max={maxFlowerCount}
+                        onCommit={setCountA}
+                        ariaLabel="亲本 A 数量"
+                      />
+                    </div>
+                    <input
+                      type="range"
+                      min={isSelfCross ? 2 : 1}
+                      max={maxFlowerCount}
+                      value={effCountA}
+                      onChange={(e) => setCountA(Number(e.target.value))}
+                      className="w-full accent-accent"
+                    />
+                    {!isSelfCross && (
+                      <>
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <span className="inline-flex items-center gap-1.5">
+                            <ItemIcon name={getFlowerZhDisplayName(activeRecipe.family, activeRecipe.parentB)} size={16} />
+                            {getColorName(activeRecipe.family, activeRecipe.parentB)}
+                          </span>
+                          <QuantityNumberInput
+                            value={effCountB}
+                            min={1}
+                            max={maxFlowerCount}
+                            onCommit={setCountB}
+                            ariaLabel="亲本 B 数量"
+                          />
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={maxFlowerCount}
+                          value={effCountB}
+                          onChange={(e) => setCountB(Number(e.target.value))}
+                          className="w-full accent-accent"
+                        />
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {effectiveQuantityMode === 'auto_split' && activeRecipe && (
+                  <div className="space-y-2 rounded-[8px] border border-border bg-bg-elevated p-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-text-secondary">总亲本株数</span>
+                      <QuantityNumberInput
+                        value={effTotalCount}
+                        min={2}
+                        max={maxFlowerCount}
+                        onCommit={setTotalCount}
+                        ariaLabel="总株数"
+                      />
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={maxFlowerCount}
+                      value={effTotalCount}
+                      onChange={(e) => setTotalCount(Number(e.target.value))}
+                      className="w-full accent-accent"
+                    />
+                    <div className="rounded-[6px] bg-[var(--mp-accent-soft)] px-2.5 py-1.5 flex items-center justify-between text-[12px]">
+                      <span className="font-medium text-accent">最优配比</span>
+                      <span className="font-semibold text-text-primary tabular-nums">
+                        {getColorName(activeRecipe.family, activeRecipe.parentA)} {solvedLayout.usedA} +{' '}
+                        {getColorName(activeRecipe.family, activeRecipe.parentB)} {solvedLayout.usedB}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mp-segmented w-full grid grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => setObjective('max_judgments')}
+                    className={clsx('mp-seg-item', objective === 'max_judgments' && 'active')}
+                  >
+                    最高目标判定
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setObjective('max_expected')}
+                    className={clsx('mp-seg-item', objective === 'max_expected' && 'active')}
+                  >
+                    最高期望产出
+                  </button>
+                </div>
+
+                {byproductRiskColors.length > 0 && (
+                  <label className="flex items-center justify-between gap-2 text-[12px] text-text-secondary cursor-pointer select-none pt-0.5">
+                    <span>严格防串色（禁副产物）</span>
+                    <input
+                      type="checkbox"
+                      checked={strictNoByproduct}
+                      onChange={(e) => setStrictNoByproduct(e.target.checked)}
+                      className="accent-accent"
+                    />
+                  </label>
+                )}
+              </div>
+
+              {/* Bottom block: 2x2 KPIs in unbounded mode (03g), manual brush palette in custom terrain mode (03g2) */}
+              {spaceMode === 'custom' ? (
+                <div className="pt-2.5 border-t border-border mt-auto space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-semibold text-text-muted">手动微调画笔</span>
+                    <span className="text-[11px] text-text-muted truncate">
+                      {getFamilyName(simFamily)}全 {simTiers.length} 色 · 切至「手动摆花」可用
+                    </span>
+                  </div>
+                  <div className="rounded-[8px] border border-border bg-bg-elevated p-2 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomTool('plant');
+                        setBrushColor(null);
+                      }}
+                      className={clsx(
+                        'h-6 px-2 rounded-full border text-[11px] inline-flex items-center gap-1 transition-colors',
+                        customTool === 'plant' && brushColor === null
+                          ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                          : 'border-border-strong bg-bg-panel text-text-secondary hover:text-text-primary',
+                      )}
+                    >
+                      <Eraser className="w-3 h-3" />
+                      空位橡皮
+                    </button>
+                    {simTiers.map((tr) => {
+                      const selected = customTool === 'plant' && brushColor === tr.color;
+                      return (
+                        <button
+                          key={tr.color}
+                          type="button"
+                          onClick={() => {
+                            setCustomTool('plant');
+                            setBrushColor(tr.color);
+                          }}
+                          className={clsx(
+                            'h-6 px-2 rounded-full border text-[11px] inline-flex items-center gap-1 transition-colors',
+                            selected
+                              ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                              : 'border-border bg-bg-canvas text-text-primary hover:border-border-strong',
+                          )}
+                        >
+                          <ItemIcon name={getFlowerZhDisplayName(simFamily, tr.color)} size={15} />
+                          <span>{getColorName(simFamily, tr.color)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2 pt-3 border-t border-border mt-auto">
+                  <div>
+                    <div className="text-[11px] text-text-muted">目标杂交判定</div>
+                    <div className="text-[16px] font-semibold text-text-primary tabular-nums">
+                      {evaluation.targetJudgments} 对
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-text-muted">串色副产物判定</div>
+                    <div className="text-[16px] font-semibold text-text-primary tabular-nums">
+                      {evaluation.byproductJudgments} 对
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-text-muted">已种 / 有效空位</div>
+                    <div className="text-[15px] font-semibold text-text-primary tabular-nums">
+                      {evaluation.plantedCount} 株 / {evaluation.activeSpawnSlots} 格
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-text-muted">包围地块</div>
+                    <div className="text-[15px] font-semibold text-text-primary tabular-nums">
+                      {evaluation.boundingBoxCols} × {evaluation.boundingBoxRows}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </aside>
+
+            {/* Right fluid garden stage + yield table + watering box */}
+            <section className="flex-1 min-w-0 p-4 lg:p-5 overflow-y-auto flex flex-col gap-3.5 bg-bg-canvas">
+              {activeRecipe && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ItemIcon
+                      name={getFlowerZhDisplayName(activeRecipe.family, activeRecipe.result)}
+                      size={26}
+                    />
+                    <div className="min-w-0">
+                      <h2 className="text-[16px] font-semibold text-text-primary truncate">
+                        {spaceMode === 'unbounded'
+                          ? '不限空间最优阵'
+                          : `${customRows}×${customCols} 自由圈定地形`} ·{' '}
+                        {getFlowerDisplayName(activeRecipe.family, activeRecipe.result)}
+                      </h2>
+                      <p className="text-[12px] text-text-muted truncate">
+                        {spaceMode === 'unbounded'
+                          ? '外圈虚线提示保留 1 格空草地；点击右上角可带入自定义地形微调'
+                          : `已绕开 ${evaluation.obstacleCount} 处障碍格，自动在剩余 ${evaluation.playableCount} 格内求得最优排布`}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[12px] text-text-muted tabular-nums shrink-0">
+                    {spaceMode === 'custom'
+                      ? `${boundaryMode === 'open_grass' ? '开放草地边界' : '封闭围墙边界'} · ${strictNoByproduct ? '严格防串色' : '允许副产物'}`
+                      : `有效单次率 ${(effectiveRate * 100).toFixed(1)}%`}
+                  </span>
+                </div>
+              )}
+
+              {/* Interactive Garden Stage (03g stacked vs 03g2 side-by-side canvas + KPI/yield pane) */}
+              <div
+                className={clsx(
+                  spaceMode === 'custom'
+                    ? 'flex flex-col xl:flex-row items-start gap-5'
+                    : 'flex flex-col gap-3.5',
+                )}
+              >
+                <div
+                  className={clsx(
+                    'shrink-0 rounded-[12px] border border-border bg-bg-panel flex flex-col items-center gap-3 overflow-x-auto max-w-full',
+                    spaceMode === 'custom' ? 'p-3' : 'w-full p-4',
+                  )}
+                >
+                  <div
+                    className={clsx(
+                      'rounded-[10px] border border-dashed border-border-strong bg-bg-canvas select-none',
+                      spaceMode === 'custom' ? 'p-2.5' : 'p-3',
+                    )}
+                    onContextMenu={(e) => {
+                      if (spaceMode === 'custom') e.preventDefault();
+                    }}
+                  >
+                    <div
+                      className={clsx('grid', spaceMode === 'custom' ? 'gap-1' : 'gap-1.5')}
+                      style={{
+                        gridTemplateColumns: `repeat(${displayCols}, ${tilePx}px)`,
+                        gridTemplateRows: `repeat(${displayRows}, ${tilePx}px)`,
+                      }}
+                    >
+                      {displayCells.map((cell, idx) => {
+                        const isObs = Boolean(displayObstacles[idx]);
+                        const cellEval = evaluation.perCell[idx];
+                        const isTargetSpawn =
+                          !cell && !isObs && cellEval && cellEval.targetJudgments > 0;
+                        return (
+                          <div
+                            key={idx}
+                            onMouseDown={(e) => {
+                              if (spaceMode !== 'custom') return;
+                              e.preventDefault();
+                              setIsPainting(true);
+                              applyCustomCellAction(idx, e.button === 2);
+                            }}
+                            onMouseEnter={(e) => {
+                              if (spaceMode === 'custom' && isPainting) {
+                                applyCustomCellAction(idx, e.buttons === 2);
+                              }
+                            }}
+                            style={{ width: tilePx, height: tilePx }}
+                            className={clsx(
+                              'relative rounded-[8px] flex flex-col items-center justify-center text-center transition-colors',
+                              spaceMode === 'custom' && 'cursor-pointer',
+                              isObs
+                                ? 'border border-border-strong bg-bg-hover text-[10px] font-medium text-text-muted'
+                                : cell
+                                  ? 'border border-[var(--mp-tile-planted-border)] bg-[var(--mp-tile-planted-bg)] shadow-[var(--mp-shadow-ctrl)]'
+                                  : isTargetSpawn
+                                    ? 'border border-dashed border-accent bg-[var(--mp-accent-soft)] text-accent'
+                                    : 'bg-[var(--mp-tile-grass)] border border-border/50',
+                            )}
+                          >
+                            {isObs ? (
+                              <span>障碍</span>
+                            ) : cell ? (
+                              <>
+                                {cellEval && cellEval.targetJudgments > 0 && (
+                                  <span className="absolute top-0.5 right-0.5 px-1 rounded bg-bg-panel border border-border text-[9px] font-semibold text-text-secondary tabular-nums leading-[14px]">
+                                    ×{cellEval.targetJudgments}
+                                  </span>
+                                )}
+                                <ItemIcon
+                                  name={getFlowerZhDisplayName(cell.family, cell.color)}
+                                  size={Math.max(20, Math.round(tilePx * 0.48))}
+                                />
+                                {tilePx >= 46 && (
+                                  <span className="text-[9.5px] font-semibold text-text-primary truncate max-w-full px-0.5 leading-tight">
+                                    {getColorName(cell.family, cell.color)}
+                                  </span>
+                                )}
+                              </>
+                            ) : isTargetSpawn ? (
+                              <>
+                                <span className="text-[10px] font-semibold tabular-nums leading-tight">
+                                  {cellEval.targetJudgments}对
+                                </span>
+                                {tilePx >= 48 && (
+                                  <span className="text-[9px] opacity-80 leading-tight">空位</span>
+                                )}
+                              </>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {spaceMode === 'custom' && (
+                  <div className="flex-1 min-w-[240px] w-full flex flex-col gap-3.5">
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-[10px] border border-border bg-bg-elevated px-3.5 py-3">
+                      <div>
+                        <div className="text-[11px] text-text-muted">目标杂交判定</div>
+                        <div className="text-[18px] font-semibold text-text-primary tabular-nums mt-0.5">
+                          {evaluation.targetJudgments} 对
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-text-muted">串色副产物判定</div>
+                        <div className="text-[18px] font-semibold text-text-primary tabular-nums mt-0.5">
+                          {evaluation.byproductJudgments} 对
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-text-muted">已种 / 有效空位</div>
+                        <div className="text-[15px] font-semibold text-text-primary tabular-nums mt-0.5">
+                          {evaluation.plantedCount} 株 / {evaluation.activeSpawnSlots} 格
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-text-muted">受阻花株</div>
+                        <div
+                          className={clsx(
+                            'text-[15px] font-semibold tabular-nums mt-0.5',
+                            evaluation.blockedCount > 0 ? 'text-error' : 'text-text-primary',
+                          )}
+                        >
+                          {evaluation.blockedCount} 株
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="text-[14px] font-semibold text-text-primary">本阵型杂交产出分布</div>
+                      <table className="mp-table mp-table-compact">
+                        <thead>
+                          <tr>
+                            <th>触发子代</th>
+                            <th className="r">判定对数</th>
+                            <th className="r">占比</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {evaluation.outcomeCounts.length === 0 ? (
+                            <tr>
+                              <td colSpan={3} className="text-center text-xs text-text-muted py-3">
+                                当前排阵暂无有效杂交判定
+                              </td>
+                            </tr>
+                          ) : (
+                            evaluation.outcomeCounts.map((o) => {
+                              const share =
+                                evaluation.totalJudgments > 0
+                                  ? Math.round((o.judgments / evaluation.totalJudgments) * 100)
+                                  : 0;
+                              return (
+                                <tr key={`${o.family}:${o.color}`}>
+                                  <td className={o.isTarget ? 'font-semibold' : 'text-text-secondary'}>
+                                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                                      <ItemIcon name={getFlowerZhDisplayName(o.family, o.color)} size={18} />
+                                      <span>{getFlowerDisplayName(o.family, o.color)}</span>
+                                    </span>
+                                  </td>
+                                  <td className="r tabular-nums whitespace-nowrap">{o.judgments} 对</td>
+                                  <td className="r tabular-nums font-semibold whitespace-nowrap">{share}%</td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <p className="text-[12px] text-text-muted leading-5">
+                      {customTool === 'obstacle'
+                        ? `提示：当前处于「涂抹障碍」模式，拖动鼠标可在 ${customRows}×${customCols} 地块中连续标记河流/围栏（右键擦除）；切至「手动摆花」即可用左下花色画笔逐格微调。`
+                        : '提示：当前处于「手动摆花」模式，点击或拖动鼠标用左下所选花色逐格摆花（右键清空花株）。'}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Bottom split: yield table + watering bonus box (unbounded mode 03g) */}
+              {spaceMode === 'unbounded' && (
+              <div className="grid grid-cols-1 @[760px]:grid-cols-12 gap-5 items-start">
+                <div className="@[760px]:col-span-7 space-y-2">
+                  <div className="text-[14px] font-semibold text-text-primary">本阵型杂交产出期望</div>
+                  <table className="mp-table">
+                    <thead>
+                      <tr>
+                        <th>触发子代</th>
+                        <th className="r">判定对数</th>
+                        <th className="r">占比</th>
+                        <th className="r">单日期望</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {evaluation.outcomeCounts.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="text-center text-xs text-text-muted py-4">
+                            当前排阵暂无有效杂交判定
+                          </td>
+                        </tr>
+                      ) : (
+                        evaluation.outcomeCounts.map((o) => {
+                          const share =
+                            evaluation.totalJudgments > 0
+                              ? Math.round((o.judgments / evaluation.totalJudgments) * 100)
+                              : 0;
+                          return (
+                            <tr key={`${o.family}:${o.color}`}>
+                              <td className={o.isTarget ? 'font-semibold' : 'text-text-secondary'}>
+                                <span className="inline-flex items-center gap-1.5">
+                                  <ItemIcon name={getFlowerZhDisplayName(o.family, o.color)} size={18} />
+                                  <span>{getFlowerDisplayName(o.family, o.color)}</span>
+                                </span>
+                              </td>
+                              <td className="r tabular-nums">{o.judgments} 对</td>
+                              <td className="r tabular-nums font-medium">{share}%</td>
+                              <td className="r tabular-nums font-semibold">
+                                {o.isTarget ? `${yieldEstimate.expectedTargetYield.toFixed(2)} 株` : '—'}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="@[760px]:col-span-5 rounded-[10px] border border-border bg-bg-elevated p-4 space-y-3">
+                  <div className="flex items-center justify-between text-[13px]">
+                    <span className="font-semibold text-text-primary">浇水加成档位</span>
+                    <span className="text-text-secondary font-semibold tabular-nums">
+                      +{waterBonus}% · 至少出 1 株 {(yieldEstimate.atLeastOneProb * 100).toFixed(0)}%
+                    </span>
+                  </div>
+                  <div className="space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between text-text-secondary">
+                      <span>好友互浇次数</span>
+                      <span className="tabular-nums font-medium text-text-primary">{guestWaterCount} 次</span>
+                    </div>
+                    <div className="mp-segmented w-full grid grid-cols-5">
+                      {[0, 1, 2, 3, 4].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setGuestWaterCount(n)}
+                          className={clsx('mp-seg-item !px-0', guestWaterCount === n && 'active')}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between text-text-secondary">
+                      <span>NPC 浇水次数</span>
+                      <span className="tabular-nums font-medium text-text-primary">{npcWaterCount} 次</span>
+                    </div>
+                    <div className="mp-segmented w-full grid grid-cols-5">
+                      {[0, 1, 2, 3, 4].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setNpcWaterCount(n)}
+                          className={clsx('mp-seg-item !px-0', npcWaterCount === n && 'active')}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-xs pt-1 border-t border-border">
+                    <span className="text-text-muted">单对基础率（参考）</span>
+                    <div className="inline-flex items-center gap-1.5">
+                      <input
+                        type="range"
+                        min={2}
+                        max={25}
+                        value={baseRatePct}
+                        onChange={(e) => setBaseRatePct(Number(e.target.value))}
+                        className="w-20 accent-accent"
+                      />
+                      <span className="tabular-nums font-medium text-text-primary w-8 text-right">
+                        {baseRatePct}%
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* Tab 3: Artideck 03h flat collection tile grid (NO solid pill wall, NO .sw squares) */}
+        {tab === 'collection' && (
+          <div className="flex-1 min-h-0 overflow-y-auto px-5 lg:px-8 py-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-border">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-[15px] font-semibold text-text-primary tabular-nums">
+                  已收集 {owned.size} / {totalCatalogColors}（{ownedPercent}%）
+                </span>
+                <div className="mp-segmented">
+                  {(
+                    [
+                      ['all', '全部'],
+                      ['unowned', '未收集'],
+                      ['hybrid', '杂交色'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setCollectionFilter(id)}
+                      className={clsx('mp-seg-item', collectionFilter === id && 'active')}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <select
+                value={collectionCategory}
+                onChange={(e) => setCollectionCategory(e.target.value as FlowerCategoryId | 'all')}
+                aria-label="分类筛选"
+                className="mp-input !h-8 !py-0 px-2.5 text-[12px]"
+              >
+                {FLOWER_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {getFlowerCategoryLabel(c.id)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {collectionFamilies.map((fam) => {
+              const tiers = getFamilyColorTiers(fam.id);
+              const famOwned = tiers.filter((tr) => owned.has(flowerKey(fam.id, tr.color))).length;
+              const allOwned = famOwned === tiers.length;
+              const visibleTiers = tiers.filter((tr) => {
+                const isOwned = owned.has(flowerKey(fam.id, tr.color));
+                if (collectionFilter === 'unowned' && isOwned) return false;
+                if (collectionFilter === 'hybrid' && tr.generation === 0) return false;
+                return true;
+              });
+              if (visibleTiers.length === 0) return null;
+
+              return (
+                <section key={fam.id} className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-[14px] font-semibold text-text-primary">
+                        {getFamilyName(fam.id)}
+                      </h3>
+                      <span className="text-[12px] text-text-muted tabular-nums">
+                        {famOwned} / {tiers.length}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFamilyOwnedAll(fam.id, !allOwned)}
+                      className="text-xs font-medium text-accent hover:underline"
+                    >
+                      {allOwned ? '仅保留基础色' : '全选本系'}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-2">
+                    {visibleTiers.map((tr) => {
+                      const isOwned = owned.has(flowerKey(fam.id, tr.color));
+                      return (
+                        <button
+                          key={tr.color}
+                          type="button"
+                          onClick={() => toggleOwned(fam.id, tr.color)}
+                          className={clsx(
+                            'h-[60px] px-3 py-2 rounded-[8px] border text-left flex flex-col justify-between transition-colors',
+                            isOwned
+                              ? 'border-border bg-bg-elevated hover:border-border-strong'
+                              : 'border-transparent bg-bg-panel text-text-muted hover:border-border',
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-1.5 min-w-0">
+                            <span className="inline-flex items-center gap-1.5 min-w-0 text-[13px] font-medium">
+                              <ItemIcon
+                                name={getFlowerZhDisplayName(fam.id, tr.color)}
+                                size={18}
+                                className={!isOwned ? 'opacity-70' : undefined}
+                              />
+                              <span className={clsx('truncate', isOwned ? 'text-text-primary' : 'text-text-secondary')}>
+                                {getColorName(fam.id, tr.color)}
+                              </span>
+                            </span>
+                            {isOwned && <Check className="w-3.5 h-3.5 text-success shrink-0" />}
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-text-muted">
+                            <span>{tr.generation === 0 ? '基础种' : `${tr.generation} 代杂交`}</span>
+                            {!isOwned && <span>未收集</span>}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   const content = (
     <>

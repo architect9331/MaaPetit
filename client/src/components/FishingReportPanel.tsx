@@ -7,7 +7,6 @@ import {
   Download,
   Filter,
   Fish,
-  Flame,
   RefreshCw,
   Sparkles,
   Trash2,
@@ -22,7 +21,7 @@ import {
   type FishRarity,
 } from '@/utils/fishRarity';
 import { ConfirmDialog } from './ConfirmDialog';
-import { Card, Segmented, Stat } from './ui/FeaturePage';
+import { Segmented, Stat } from './ui/FeaturePage';
 import { ItemIcon } from './ui/ItemIcon';
 
 export type FishingMode = 'spot' | 'coastal' | 'bazaar_bridge' | 'assist';
@@ -255,13 +254,13 @@ function monthDaysList(monthKey: string): string[] {
   return Array.from({ length: total }, (_, idx) => `${monthKey}-${String(idx + 1).padStart(2, '0')}`);
 }
 
-function shiftMonth(monthKey: string, delta: number): string {
+export function shiftMonth(monthKey: string, delta: number): string {
   const [y, m] = monthKey.split('-').map(Number);
   const d = new Date(Date.UTC(y, (m || 1) - 1 + delta, 1));
   return d.toISOString().slice(0, 7);
 }
 
-function clampDayToMonth(nextMonthKey: string, prevDay: string): string {
+export function clampDayToMonth(nextMonthKey: string, prevDay: string): string {
   const [y, m] = nextMonthKey.split('-').map(Number);
   const maxDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const parsedDay = Number(prevDay.slice(8, 10)) || 1;
@@ -269,7 +268,7 @@ function clampDayToMonth(nextMonthKey: string, prevDay: string): string {
   return `${nextMonthKey}-${String(clamped).padStart(2, '0')}`;
 }
 
-function formatMonthLabel(monthKey: string): string {
+export function formatMonthLabel(monthKey: string): string {
   const [y, m] = monthKey.split('-').map(Number);
   return `${y} 年 ${m} 月`;
 }
@@ -320,6 +319,13 @@ export function FishingReportPanel({
   onRefresh,
   onClear,
   clearing,
+  monthKey: controlledMonthKey,
+  onMonthKeyChange,
+  selectedDay: controlledSelectedDay,
+  onSelectedDayChange,
+  showCalendar: controlledShowCalendar,
+  onShowCalendarChange,
+  hideTopBar = false,
 }: {
   data: FishingStatsResponse | null;
   loading: boolean;
@@ -327,19 +333,44 @@ export function FishingReportPanel({
   onRefresh: () => void;
   onClear: () => Promise<void>;
   clearing: boolean;
+  monthKey?: string;
+  onMonthKeyChange?: (next: string) => void;
+  selectedDay?: string;
+  onSelectedDayChange?: (next: string) => void;
+  showCalendar?: boolean;
+  onShowCalendarChange?: (next: boolean) => void;
+  hideTopBar?: boolean;
 }) {
   const todayKey = petitServerDayKey();
   const daysMap = data?.stats?.days ?? {};
   const availableDayKeys = useMemo(() => Object.keys(daysMap).sort(), [daysMap]);
 
-  const [monthKey, setMonthKey] = useState<string>(() => todayKey.slice(0, 7));
-  const [selectedDay, setSelectedDay] = useState<string>(todayKey);
+  const [internalMonthKey, setInternalMonthKey] = useState<string>(() => todayKey.slice(0, 7));
+  const [internalSelectedDay, setInternalSelectedDay] = useState<string>(todayKey);
   const [metric, setMetric] = useState<ChartMetric>('catches');
   const [fishFilter, setFishFilter] = useState<string>('all');
   const [modeFilter, setModeFilter] = useState<ModeFilter>('all');
   const [hoverDay, setHoverDay] = useState<string | null>(null);
-  const [showCalendar, setShowCalendar] = useState(false);
+  const [internalShowCalendar, setInternalShowCalendar] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+
+  const monthKey = controlledMonthKey ?? internalMonthKey;
+  const setMonthKey = (next: string) => {
+    setInternalMonthKey(next);
+    onMonthKeyChange?.(next);
+  };
+  const selectedDay = controlledSelectedDay ?? internalSelectedDay;
+  const setSelectedDay = (next: string | ((prev: string) => string)) => {
+    const resolved = typeof next === 'function' ? next(selectedDay) : next;
+    setInternalSelectedDay(resolved);
+    onSelectedDayChange?.(resolved);
+  };
+  const showCalendar = controlledShowCalendar ?? internalShowCalendar;
+  const setShowCalendar = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(showCalendar) : next;
+    setInternalShowCalendar(resolved);
+    onShowCalendarChange?.(resolved);
+  };
 
   const monthDays = useMemo(() => monthDaysList(monthKey), [monthKey]);
   const leadingEmptyCells = useMemo(() => {
@@ -519,18 +550,18 @@ export function FishingReportPanel({
   const latestRecordedDay = availableDayKeys[availableDayKeys.length - 1];
 
   return (
-    <div className="space-y-4">
-      {/* 顶部控制条：月份导航 + 导出/清空/刷新 */}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-bg-secondary px-4 py-3">
-        <div className="flex items-center gap-2">
-          <CalendarDays className="h-4 w-4 text-accent" />
-          <span className="text-sm font-semibold text-text-primary">渔获日报</span>
-          <span className="hidden text-xs text-text-muted sm:inline">
+    <div className="space-y-5">
+      {/* Artideck 04a 顶部平面控制条（当顶栏未承载时作为 fallback 显示） */}
+      {!hideTopBar && (
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-border">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-[14px] font-semibold text-text-primary">渔获日报</span>
+          <span className="hidden text-[12px] text-text-muted sm:inline">
             按游戏日（06:00 刷新）按天汇总钓鱼效率与鱼种产出
           </span>
         </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center rounded-lg border border-border bg-bg-primary">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center h-8 rounded-[8px] border border-border-strong bg-bg-elevated shadow-[var(--mp-shadow-ctrl)]">
             <button
               type="button"
               onClick={() => {
@@ -539,11 +570,11 @@ export function FishingReportPanel({
                 setSelectedDay((prev) => clampDayToMonth(nextMonth, prev));
               }}
               aria-label="上个月"
-              className="rounded-l-lg p-1.5 text-text-secondary hover:bg-bg-hover"
+              className="h-full px-2 rounded-l-[7px] text-text-secondary hover:bg-bg-hover hover:text-text-primary"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            <span className="min-w-24 px-2 text-center text-xs font-medium tabular-nums text-text-primary">
+            <span className="min-w-24 px-2 text-center text-[12px] font-medium tabular-nums text-text-primary">
               {formatMonthLabel(monthKey)}
             </span>
             <button
@@ -554,7 +585,7 @@ export function FishingReportPanel({
                 setSelectedDay((prev) => clampDayToMonth(nextMonth, prev));
               }}
               aria-label="下个月"
-              className="rounded-r-lg p-1.5 text-text-secondary hover:bg-bg-hover"
+              className="h-full px-2 rounded-r-[7px] text-text-secondary hover:bg-bg-hover hover:text-text-primary"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
@@ -565,7 +596,7 @@ export function FishingReportPanel({
               setMonthKey(todayKey.slice(0, 7));
               setSelectedDay(todayKey);
             }}
-            className="rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-xs text-text-secondary hover:bg-bg-hover"
+            className="mp-btn mp-btn-sm"
           >
             今天
           </button>
@@ -576,7 +607,7 @@ export function FishingReportPanel({
                 setMonthKey(latestRecordedDay.slice(0, 7));
                 setSelectedDay(latestRecordedDay);
               }}
-              className="rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-xs text-text-secondary hover:bg-bg-hover"
+              className="mp-btn mp-btn-sm"
             >
               最近记录
             </button>
@@ -586,10 +617,8 @@ export function FishingReportPanel({
             onClick={() => setShowCalendar((v) => !v)}
             aria-pressed={showCalendar}
             className={clsx(
-              'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs transition-colors',
-              showCalendar
-                ? 'border-accent/45 bg-accent/12 font-medium text-accent'
-                : 'border-border bg-bg-primary text-text-secondary hover:bg-bg-hover',
+              'mp-btn mp-btn-sm',
+              showCalendar && '!border-accent !bg-[var(--mp-accent-soft)] !text-accent',
             )}
           >
             <CalendarDays className="h-3.5 w-3.5" />
@@ -600,17 +629,17 @@ export function FishingReportPanel({
             onClick={handleExportJson}
             disabled={!availableDayKeys.length}
             title="导出本地钓鱼统计 JSON"
-            className="inline-flex items-center gap-1 rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-40"
+            className="mp-btn mp-btn-sm"
           >
             <Download className="h-3.5 w-3.5" />
-            <span>导出</span>
+            <span>导出 JSON</span>
           </button>
           <button
             type="button"
             onClick={() => setClearConfirmOpen(true)}
             disabled={clearing || !availableDayKeys.length}
             title="清空本地钓鱼统计"
-            className="inline-flex items-center gap-1 rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-xs text-text-secondary hover:border-error/40 hover:text-error disabled:opacity-40"
+            className="mp-btn mp-btn-sm mp-btn-ghost hover:!text-error"
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>清空</span>
@@ -619,29 +648,32 @@ export function FishingReportPanel({
             type="button"
             onClick={onRefresh}
             disabled={loading}
-            className="inline-flex items-center gap-1 rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50"
+            className="mp-icon-btn"
+            title="刷新"
+            aria-label="刷新"
           >
             <RefreshCw className={clsx('h-3.5 w-3.5', loading && 'animate-spin')} />
-            <span>刷新</span>
           </button>
         </div>
       </div>
+      )}
 
       {error && (
-        <div className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning">
+        <div className="rounded-[10px] border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning">
           渔获统计读取失败：{error}
         </div>
       )}
 
-      {/* 1. 全宽 31 天 4 指标趋势柱图（单页纵向滚动顶部核心视图） */}
-      <Card
-        icon={Flame}
-        title={
-          fishFilter !== 'all' && metric === 'catches'
-            ? `${selectedDay} · 每日「${fishFilter}」产出`
-            : `${selectedDay} · 每日钓获与效率趋势`
-        }
-        aside={
+      {/* 1. Artideck 04a 平面无外框 31 天趋势柱图 */}
+      <section className="pb-5 border-b border-border space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-[14px] font-semibold text-text-primary">
+              {fishFilter !== 'all' && metric === 'catches'
+                ? `${selectedDay} · 每日「${fishFilter}」产出`
+                : `${selectedDay} · 每日钓获与效率趋势`}
+            </h2>
+          </div>
           <Segmented
             label="图表指标"
             value={metric}
@@ -655,9 +687,8 @@ export function FishingReportPanel({
               ] as const
             }
           />
-        }
-      >
-        <div className="flex flex-col justify-between p-4">
+        </div>
+        <div className="flex flex-col justify-between">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
             <span className="tabular-nums font-medium text-text-primary">{activeHoverDay}</span>
             <div className="flex flex-wrap items-center gap-3 tabular-nums">
@@ -779,16 +810,18 @@ export function FishingReportPanel({
             })}
           </div>
         </div>
-      </Card>
+      </section>
 
       {/* 可选展开：月历热力图 */}
       {showCalendar && (
-        <Card
-          icon={CalendarDays}
-          title={`${formatMonthLabel(monthKey)} 每日渔获`}
-          aside={<span className="text-xs text-text-muted">点击日期查看当日流水</span>}
-        >
-          <div className="p-3">
+        <section className="pb-5 border-b border-border space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[14px] font-semibold text-text-primary">
+              {formatMonthLabel(monthKey)} 每日渔获
+            </h2>
+            <span className="text-xs text-text-muted">点击日期查看当日流水</span>
+          </div>
+          <div>
             <div className="mb-1.5 grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-text-muted">
               {WEEKDAYS.map((wd) => (
                 <div key={wd} className="py-1">
@@ -891,11 +924,11 @@ export function FishingReportPanel({
               })}
             </div>
           </div>
-        </Card>
+        </section>
       )}
 
-      {/* 2. 四张中性数值核心指标卡（窄屏自动 2×2） */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {/* 2. Artideck 04a 四列无框核心指标（窄屏自动 2×2） */}
+      <div className="grid grid-cols-2 gap-x-6 gap-y-4 pb-5 border-b border-border lg:grid-cols-4 [&>*]:!border-0 [&>*]:!bg-transparent [&>*]:!p-0 [&>*]:!shadow-none">
         <Stat
           label="本月钓获总数"
           value={
@@ -997,11 +1030,10 @@ export function FishingReportPanel({
         />
       </div>
 
-      {/* 选中日渔获明细与流水 */}
-      <Card
-        icon={Fish}
-        title={`${selectedDay} 渔获明细`}
-        aside={
+      {/* 选中日渔获明细与流水（Artideck 04a 平面分区） */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-[15px] font-semibold text-text-primary">{selectedDay} 渔获明细</h2>
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
               <Filter className="h-3.5 w-3.5 text-text-muted" />
@@ -1013,7 +1045,7 @@ export function FishingReportPanel({
                   setFishFilter(val);
                   if (val !== 'all') setMetric('catches');
                 }}
-                className="max-w-44 rounded-lg border border-border bg-bg-primary px-2.5 py-1 text-xs text-text-primary outline-none focus:border-accent"
+                className="mp-input !h-8 !py-0 max-w-44 px-2.5 text-xs"
               >
                 <option value="all">全部鱼种</option>
                 {availableSpecies.map(([name, total]) => (
@@ -1027,15 +1059,14 @@ export function FishingReportPanel({
               <button
                 type="button"
                 onClick={() => setFishFilter('all')}
-                className="rounded-lg border border-border bg-bg-primary px-2 py-1 text-xs text-text-secondary hover:bg-bg-hover"
+                className="mp-btn mp-btn-sm"
               >
                 清除鱼种筛选
               </button>
             )}
           </div>
-        }
-      >
-        <div className="space-y-4 p-4">
+        </div>
+        <div className="space-y-4">
           {/* 模式筛选胶囊 */}
           <div className="flex flex-wrap items-center gap-1.5">
             {(
@@ -1319,7 +1350,7 @@ export function FishingReportPanel({
             口径说明：按《星布谷地》每日 06:00 游戏日切分，统一记录定点钓鱼、海岸巡逻、星空街市绕桥与常驻辅助自动提竿的实时渔获进度；长挂机会话随钓随存，中途手动停止或异常退出均保留已钓记录。
           </p>
         </div>
-      </Card>
+      </section>
 
       <ConfirmDialog
         open={clearConfirmOpen}

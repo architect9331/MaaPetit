@@ -93,7 +93,7 @@ export function StatusBar() {
           ref={connectAnchorRef}
           type="button"
           data-connect-trigger="true"
-          onClick={toggleConnectPopover}
+          onClick={(e) => toggleConnectPopover(e.currentTarget)}
           aria-expanded={connectPopoverOpen}
           className={clsx(
             'inline-flex items-center gap-1.5 h-6 px-2 -ml-2 rounded-md transition-colors truncate',

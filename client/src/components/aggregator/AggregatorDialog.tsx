@@ -25,14 +25,16 @@ export function AggregatorDialog({
   busy = false,
   closeOnBackdrop = true,
   onBackdropBlocked,
+  width = 620,
 }: {
-  title: string;
+  title: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   onClose: () => void;
   busy?: boolean;
   closeOnBackdrop?: boolean;
   onBackdropBlocked?: () => void;
+  width?: number;
 }) {
   const { t } = useTranslation();
   return (
@@ -42,7 +44,7 @@ export function AggregatorDialog({
       busy={busy}
       closeOnBackdrop={closeOnBackdrop}
       onBackdropBlocked={onBackdropBlocked}
-      width={680}
+      width={width}
       title={title}
       closeLabel={t('common.close')}
       surfaceClassName="aggregator-surface"

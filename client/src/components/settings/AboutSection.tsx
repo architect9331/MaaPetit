@@ -81,19 +81,19 @@ export function AboutSection() {
 
   return (
     <section id="section-about" className="space-y-4 scroll-mt-4">
-      <h2 className="text-sm font-semibold text-text-primary uppercase tracking-wider flex items-center gap-2">
-        <Info className="w-4 h-4" />
+      <h2 className="text-[14px] font-semibold text-text-primary flex items-center gap-2">
+        <Info className="w-4 h-4 text-text-muted md:hidden" />
         {t('about.title')}
       </h2>
 
-      <div className="bg-bg-secondary rounded-xl p-6 border border-border">
-        {/* Logo 和名称 */}
-        <div className="text-center mb-6">
+      <div className="bg-bg-secondary rounded-xl p-5 border border-border">
+        {/* Compact Artideck 05g header row */}
+        <div className="flex items-center gap-3.5 pb-4 border-b border-border">
           {resolvedContent.iconPath ? (
             <img
               src={resolvedContent.iconPath}
               alt={projectName}
-              className="w-20 h-20 mx-auto mb-4 rounded-2xl shadow-lg object-contain"
+              className="w-11 h-11 rounded-[10px] object-contain shrink-0"
               onError={(e) => {
                 e.currentTarget.style.display = 'none';
                 e.currentTarget.nextElementSibling?.classList.remove('hidden');
@@ -102,18 +102,53 @@ export function AboutSection() {
           ) : null}
           <div
             className={clsx(
-              'w-20 h-20 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-accent to-accent-hover flex items-center justify-center shadow-lg',
+              'w-11 h-11 rounded-[10px] bg-gradient-to-br from-accent to-accent-hover flex items-center justify-center shrink-0',
               resolvedContent.iconPath && 'hidden',
             )}
           >
-            <span className="text-3xl font-bold text-on-accent">
+            <span className="text-lg font-bold text-on-accent">
               {projectName.charAt(0).toUpperCase()}
             </span>
           </div>
-          <h3 className="text-xl font-bold text-text-primary">{projectName}</h3>
-          {/* <p className="text-sm text-text-secondary mt-1">
-            {t('about.version')}: {version}
-          </p> */}
+          <div className="min-w-0 flex-1">
+            <h3 className="text-[16px] font-semibold text-text-primary">{projectName}</h3>
+            {resolvedContent.description && (
+              <div className="mt-0.5 text-[12.5px] text-text-secondary">
+                {renderMarkdown(resolvedContent.description)}
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={repositoryUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={t('about.supportProjectHint', { projectName })}
+              onClick={(event) => {
+                if (isTauri()) {
+                  event.preventDefault();
+                  void openUrl(repositoryUrl).catch((error) => {
+                    loggers.ui.error('打开项目仓库失败:', error);
+                  });
+                }
+              }}
+              className="mp-btn mp-btn-sm"
+            >
+              <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500/15" aria-hidden="true" />
+              <span>{t('about.supportProject')}</span>
+              <ExternalLink className="w-3 h-3 text-text-muted" aria-hidden="true" />
+            </a>
+            {projectInterface?.welcome && (
+              <button
+                type="button"
+                onClick={() => setShowWelcomeDialog(true)}
+                className="mp-btn mp-btn-sm"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-accent" />
+                <span>{t('welcome.viewAgain')}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 内容加载中 */}
@@ -122,111 +157,67 @@ export function AboutSection() {
             <Loader2 className="w-5 h-5 animate-spin text-accent" />
           </div>
         ) : (
-          <>
-            {/* 描述 */}
-            {resolvedContent.description && (
-              <div className="mb-6 text-center">{renderMarkdown(resolvedContent.description)}</div>
+          <div className="divide-y divide-border">
+            {/* 联系方式 */}
+            {resolvedContent.contact && (
+              <div className="py-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                <div className="flex items-center gap-2 text-[13.5px] font-medium text-text-primary shrink-0">
+                  <Mail className="w-4 h-4 text-text-muted" />
+                  <span>{t('about.contact')}</span>
+                </div>
+                <div className="sm:text-right">{renderMarkdown(resolvedContent.contact)}</div>
+              </div>
+            )}
+
+            {/* 许可证 */}
+            {resolvedContent.license && (
+              <div className="py-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                <div className="flex items-center gap-2 text-[13.5px] font-medium text-text-primary shrink-0">
+                  <FileText className="w-4 h-4 text-text-muted" />
+                  <span>{t('about.license')}</span>
+                </div>
+                <div className="sm:text-right">{renderMarkdown(resolvedContent.license)}</div>
+              </div>
             )}
 
             {/* 免费开源防骗声明（内置于客户端，避免配置文件被篡改抹去） */}
-            <div className="mb-4 rounded-xl border border-error/30 bg-error/5 p-4 text-sm leading-6">
-              <div className="flex items-start gap-2.5">
-                <ShieldCheck className="mt-1 h-4 w-4 shrink-0 text-error" aria-hidden="true" />
-                <div className="min-w-0 space-y-1.5">
-                  <p className="font-semibold text-error">{t('about.freeNoticeTitle')}</p>
-                  <p className="text-text-primary">{t('about.freeNoticeBody')}</p>
-                  <p className="text-xs leading-5 text-text-secondary">
-                    {t('about.freeNoticeChannels')}{' '}
-                    <a
-                      href={officialRepositoryUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={(event) => {
-                        if (isTauri()) {
-                          event.preventDefault();
-                          void openUrl(officialRepositoryUrl).catch((error) => {
-                            loggers.ui.error('打开项目仓库失败:', error);
-                          });
-                        }
-                      }}
-                      className="text-accent hover:underline break-all"
-                    >
-                      {officialRepositoryUrl}
-                    </a>
-                  </p>
-                  <p className="text-xs leading-5 text-text-muted">
-                    {t('about.freeNoticeMirrorNote')}
-                  </p>
+            <div className="pt-4">
+              <div className="rounded-[10px] border border-border bg-bg-panel p-3.5 text-[12.5px] leading-relaxed">
+                <div className="flex items-start gap-2.5">
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-error" aria-hidden="true" />
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-semibold text-error">{t('about.freeNoticeTitle')}</p>
+                    <p className="text-text-primary">{t('about.freeNoticeBody')}</p>
+                    <p className="text-xs text-text-secondary">
+                      {t('about.freeNoticeChannels')}{' '}
+                      <a
+                        href={officialRepositoryUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(event) => {
+                          if (isTauri()) {
+                            event.preventDefault();
+                            void openUrl(officialRepositoryUrl).catch((error) => {
+                              loggers.ui.error('打开项目仓库失败:', error);
+                            });
+                          }
+                        }}
+                        className="text-accent hover:underline break-all"
+                      >
+                        {officialRepositoryUrl}
+                      </a>
+                    </p>
+                    <p className="text-xs text-text-muted">{t('about.freeNoticeMirrorNote')}</p>
+                  </div>
                 </div>
               </div>
             </div>
-
-            {/* 信息列表 */}
-            <div className="space-y-2">
-              <a
-                href={repositoryUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={t('about.supportProjectHint', { projectName })}
-                onClick={(event) => {
-                  if (isTauri()) {
-                    event.preventDefault();
-                    void openUrl(repositoryUrl).catch((error) => {
-                      loggers.ui.error('打开项目仓库失败:', error);
-                    });
-                  }
-                }}
-                className="w-full px-4 py-3 rounded-lg bg-bg-tertiary hover:bg-bg-hover text-sm font-medium text-text-primary transition-colors flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              >
-                <Star className="w-5 h-5 text-amber-500 fill-amber-500/15" aria-hidden="true" />
-                {t('about.supportProject')}
-                <ExternalLink className="w-3.5 h-3.5 text-text-muted" aria-hidden="true" />
-              </a>
-
-              {/* 欢迎信息 */}
-              {projectInterface?.welcome && (
-                <button
-                  type="button"
-                  onClick={() => setShowWelcomeDialog(true)}
-                  className="w-full px-4 py-3 rounded-lg bg-bg-tertiary hover:bg-bg-hover text-sm font-medium text-text-primary transition-colors flex items-center justify-center gap-2"
-                >
-                  <Sparkles className="w-5 h-5 text-accent" />
-                  {t('welcome.viewAgain')}
-                </button>
-              )}
-
-              {/* 联系方式 */}
-              {resolvedContent.contact && (
-                <div className="px-4 py-3 rounded-lg bg-bg-tertiary">
-                  <div className="flex items-center gap-3 mb-2">
-                    <Mail className="w-5 h-5 text-text-muted flex-shrink-0" />
-                    <span className="text-sm font-medium text-text-primary">
-                      {t('about.contact')}
-                    </span>
-                  </div>
-                  <div className="ml-8">{renderMarkdown(resolvedContent.contact)}</div>
-                </div>
-              )}
-
-              {/* 许可证 */}
-              {resolvedContent.license && (
-                <div className="px-4 py-3 rounded-lg bg-bg-tertiary">
-                  <div className="flex items-center gap-3 mb-2">
-                    <FileText className="w-5 h-5 text-text-muted flex-shrink-0" />
-                    <span className="text-sm font-medium text-text-primary">
-                      {t('about.license')}
-                    </span>
-                  </div>
-                  <div className="ml-8">{renderMarkdown(resolvedContent.license)}</div>
-                </div>
-              )}
-            </div>
-          </>
+          </div>
         )}
 
         {/* 底部信息 */}
-        <div className="text-center pt-4 mt-4 border-t border-border">
-          <p className="text-xs text-text-muted">
+        <div className="pt-4 mt-4 border-t border-border flex items-center justify-between text-xs text-text-muted">
+          <p>
             Powered by{' '}
             <a
               href="https://maafw.xyz"

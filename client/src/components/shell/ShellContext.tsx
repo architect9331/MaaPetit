@@ -31,8 +31,9 @@ export interface ShellContextValue {
   /** Desktop connection popover visibility (lifecycle stays mounted persistently). */
   connectPopoverOpen: boolean;
   setConnectPopoverOpen: (open: boolean) => void;
-  toggleConnectPopover: () => void;
+  toggleConnectPopover: (anchor?: HTMLElement | null) => void;
   connectAnchorRef: RefObject<HTMLButtonElement | null>;
+  activeConnectAnchorEl: HTMLElement | null;
 
   /** Narrow desktop (850-959px) temporary expanded sidebar overlay. */
   sidebarExpandedOverlay: boolean;
@@ -75,8 +76,9 @@ export function ShellProvider({
   const [selectedTaskByInstance, setSelectedTaskByInstance] = useState<
     Record<string, string | null>
   >({});
-  const [logsOpen, setLogsOpen] = useState(true);
+  const [logsOpen, setLogsOpen] = useState(false);
   const [connectPopoverOpen, setConnectPopoverOpen] = useState(false);
+  const [activeConnectAnchorEl, setActiveConnectAnchorEl] = useState<HTMLElement | null>(null);
   const [sidebarExpandedOverlay, setSidebarExpandedOverlay] = useState(false);
   const [cropInitialTab, setCropInitialTab] = useState<CropWorkbenchTab>('radiant');
   const [flowerJumpTarget, setFlowerJumpTarget] = useState<FlowerJumpTarget | null>(null);
@@ -99,7 +101,17 @@ export function ShellProvider({
   }, []);
 
   const toggleLogs = useCallback(() => setLogsOpen((prev) => !prev), []);
-  const toggleConnectPopover = useCallback(() => setConnectPopoverOpen((prev) => !prev), []);
+  const toggleConnectPopover = useCallback((anchor?: HTMLElement | null) => {
+    setConnectPopoverOpen((prev) => {
+      const next = !prev;
+      if (next && anchor) {
+        setActiveConnectAnchorEl(anchor);
+      } else if (next) {
+        setActiveConnectAnchorEl(null);
+      }
+      return next;
+    });
+  }, []);
   const toggleAddTaskPanel = useCallback(
     () => setShowAddTaskPanel(!showAddTaskPanel),
     [showAddTaskPanel, setShowAddTaskPanel],
@@ -135,6 +147,7 @@ export function ShellProvider({
       setConnectPopoverOpen,
       toggleConnectPopover,
       connectAnchorRef,
+      activeConnectAnchorEl,
       sidebarExpandedOverlay,
       setSidebarExpandedOverlay,
       showAddTaskPanel,
@@ -158,6 +171,7 @@ export function ShellProvider({
       toggleLogs,
       connectPopoverOpen,
       toggleConnectPopover,
+      activeConnectAnchorEl,
       sidebarExpandedOverlay,
       showAddTaskPanel,
       setShowAddTaskPanel,

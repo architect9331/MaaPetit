@@ -329,6 +329,8 @@ export function CookingWorkbenchModal({
   const [zeroRareOnly, setZeroRareOnly] = useState(false);
   const [unownedOnly, setUnownedOnly] = useState(false);
   const [sortBy, setSortBy] = useState<RecipeSortMode>('default');
+  const [selectedRecipeId, setSelectedRecipeId] = useState<string>(CUISINE_RECIPES[0]?.id ?? '');
+  const [collectionSearch, setCollectionSearch] = useState('');
 
   // Tab 2: 手头食材反查状态
   const [selectedPantry, setSelectedPantry] = useState<Set<IngredientId>>(
@@ -359,6 +361,14 @@ export function CookingWorkbenchModal({
     const counts: Record<string, number> = {};
     for (const r of CUISINE_RECIPES) {
       counts[r.category] = (counts[r.category] ?? 0) + 1;
+    }
+    return counts;
+  }, []);
+
+  const buffCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const r of CUISINE_RECIPES) {
+      counts[r.buffFamily] = (counts[r.buffFamily] ?? 0) + 1;
     }
     return counts;
   }, []);
@@ -485,7 +495,880 @@ export function CookingWorkbenchModal({
     ? pantryResult.almostReady
     : pantryResult.almostReady.slice(0, 8);
 
+  const selectedRecipe = useMemo(() => {
+    const exact = filteredRecipes.find((r) => r.id === selectedRecipeId);
+    return exact ?? filteredRecipes[0] ?? CUISINE_RECIPES[0] ?? null;
+  }, [filteredRecipes, selectedRecipeId]);
+
   if (!open && !isPage) return null;
+
+  if (isPage) {
+    const collQuery = collectionSearch.trim().toLowerCase();
+    return (
+      <div
+        className={clsx('@container flex h-full min-h-0 flex-col bg-bg-canvas overflow-hidden', !open && 'hidden')}
+        aria-hidden={!open || undefined}
+      >
+        {saveFailed && (
+          <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-warning">
+            {t('common.workbenchSaveFailed')}
+          </p>
+        )}
+
+        {/* Artideck 64px Page Header with flush underline tabs (03i / 03j / 03j2) */}
+        <header className="mp-page-header">
+          <div className="mp-page-header-left">
+            <h1 className="mp-page-title">{t('redesign.nav.cooking')}</h1>
+            <nav className="mp-tabs" role="tablist">
+              {(
+                [
+                  { id: 'catalog', label: t('cookingWorkbench.tabCatalog'), badge: `${totalRecipes}` },
+                  {
+                    id: 'pantry',
+                    label: t('cookingWorkbench.tabPantry'),
+                    badge: selectedPantry.size > 0 ? `${selectedPantry.size}` : undefined,
+                  },
+                  {
+                    id: 'collection',
+                    label: t('cookingWorkbench.tabCollection'),
+                    badge: `${owned.size}/${totalRecipes}`,
+                  },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === item.id}
+                  onClick={() => setTab(item.id)}
+                  className={clsx('mp-tab', tab === item.id && 'active')}
+                >
+                  <span>{item.label}</span>
+                  {'badge' in item && item.badge && (
+                    <span className="mp-tab-count">{item.badge}</span>
+                  )}
+                </button>
+              ))}
+            </nav>
+          </div>
+          <div className="mp-page-header-right">
+            {tab === 'catalog' && hasActiveCatalogFilter && (
+              <button type="button" onClick={resetCatalogFilters} className="mp-btn mp-btn-sm">
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{t('cookingWorkbench.reset')}</span>
+              </button>
+            )}
+            {tab === 'pantry' && selectedPantry.size > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedPantry(new Set())}
+                className="mp-btn mp-btn-sm"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{t('cookingWorkbench.clearSelected', { count: selectedPantry.size })}</span>
+              </button>
+            )}
+            {tab === 'collection' && (
+              <button type="button" onClick={markZeroRareOwned} className="mp-btn mp-btn-sm">
+                <Check className="w-3.5 h-3.5" />
+                <span>{t('cookingWorkbench.selectZeroRare')}</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Tab 1: Artideck 03i 3-column edge-to-edge split (Filter sidebar + Clean table + Detail pane) */}
+        {tab === 'catalog' && (
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {/* Left filter sidebar (204px / 172px narrow) */}
+            <aside className="w-[204px] max-lg:w-[172px] shrink-0 border-r border-border p-3 overflow-y-auto space-y-4 bg-bg-canvas">
+              <div className="space-y-1">
+                <div className="px-2 text-[11px] font-semibold text-text-muted uppercase tracking-wider">
+                  {t('cookingWorkbench.categoryLabel', '分类')}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCategory('all')}
+                  className={clsx(
+                    'w-full h-7 px-2 rounded-[6px] flex items-center justify-between text-[12.5px] transition-colors',
+                    category === 'all'
+                      ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-accent font-semibold'
+                      : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                  )}
+                >
+                  <span className="truncate">{t('cookingWorkbench.allCategories', '全部')}</span>
+                  <span className="text-[11px] text-text-muted tabular-nums">{totalRecipes}</span>
+                </button>
+                {DISH_CATEGORIES.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setCategory(c.id)}
+                    className={clsx(
+                      'w-full h-7 px-2 rounded-[6px] flex items-center justify-between text-[12.5px] transition-colors',
+                      category === c.id
+                        ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-accent font-semibold'
+                        : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                    )}
+                  >
+                    <span className="truncate">{getCategoryLabel(c.id)}</span>
+                    <span className="text-[11px] text-text-muted tabular-nums">
+                      {categoryCounts[c.id] ?? 0}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-1 pt-2 border-t border-border">
+                <div className="px-2 text-[11px] font-semibold text-text-muted uppercase tracking-wider">
+                  Buff
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBuffFamily('all')}
+                  className={clsx(
+                    'w-full h-7 px-2 rounded-[6px] flex items-center justify-between text-[12.5px] transition-colors',
+                    buffFamily === 'all'
+                      ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-accent font-semibold'
+                      : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                  )}
+                >
+                  <span className="truncate">{t('cookingWorkbench.allBuffs', '全部')}</span>
+                </button>
+                {BUFF_FAMILIES.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => setBuffFamily(b.id)}
+                    className={clsx(
+                      'w-full h-7 px-2 rounded-[6px] flex items-center justify-between text-[12.5px] transition-colors',
+                      buffFamily === b.id
+                        ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-accent font-semibold'
+                        : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                    )}
+                  >
+                    <span className="truncate">{getBuffFamilyLabel(b.id)}</span>
+                    <span className="text-[11px] text-text-muted tabular-nums shrink-0">
+                      {buffCounts[b.id] ?? 0}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-1 pt-2 border-t border-border">
+                <div className="px-2 text-[11px] font-semibold text-text-muted uppercase tracking-wider">
+                  {t('cookingWorkbench.applianceLabel', '厨具')}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAppliance('all')}
+                  className={clsx(
+                    'w-full h-7 px-2 rounded-[6px] flex items-center justify-between text-[12.5px] transition-colors',
+                    appliance === 'all'
+                      ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-accent font-semibold'
+                      : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                  )}
+                >
+                  <span className="truncate">{t('cookingWorkbench.allAppliances', '全部')}</span>
+                </button>
+                {COOKING_APPLIANCES.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => setAppliance(a.id)}
+                    className={clsx(
+                      'w-full h-7 px-2 rounded-[6px] flex items-center justify-between text-[12.5px] transition-colors',
+                      appliance === a.id
+                        ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-accent font-semibold'
+                        : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                    )}
+                  >
+                    <span className="truncate">{getApplianceLabel(a.id)}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-border px-1">
+                <select
+                  value={quality}
+                  onChange={(e) => setQuality(e.target.value as DishQuality | 'all')}
+                  aria-label="品质"
+                  className="mp-input w-full !h-8 !py-0 px-2 text-[12px]"
+                >
+                  <option value="all">{t('cookingWorkbench.allQualities', '全部品质')}</option>
+                  {DISH_QUALITIES.map((q) => (
+                    <option key={q.id} value={q.id}>
+                      {getQualityLabel(q.id)}
+                    </option>
+                  ))}
+                </select>
+                <label className="flex items-center gap-2 text-[12px] text-text-secondary cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={zeroRareOnly}
+                    onChange={(e) => setZeroRareOnly(e.target.checked)}
+                    className="accent-accent"
+                  />
+                  <span>{t('cookingWorkbench.zeroRareOnly')}</span>
+                </label>
+                <label className="flex items-center gap-2 text-[12px] text-text-secondary cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={unownedOnly}
+                    onChange={(e) => setUnownedOnly(e.target.checked)}
+                    className="accent-accent"
+                  />
+                  <span>{t('cookingWorkbench.unownedOnly')}</span>
+                </label>
+              </div>
+            </aside>
+
+            {/* Middle table list */}
+            <section className="flex-1 min-w-0 flex flex-col overflow-hidden bg-bg-canvas">
+              <div className="shrink-0 px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-3 flex-1 min-w-[200px]">
+                  <div className="relative flex-1 max-w-[260px]">
+                    <Search className="w-3.5 h-3.5 text-text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder={t('cookingWorkbench.searchPlaceholder')}
+                      className="mp-input w-full !h-8 pl-8 pr-7 text-[12.5px]"
+                    />
+                    {query && (
+                      <button
+                        type="button"
+                        onClick={() => setQuery('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <span className="text-[12px] text-text-muted tabular-nums whitespace-nowrap shrink-0">
+                    已筛选 {filteredRecipes.length} 道
+                  </span>
+                </div>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as RecipeSortMode)}
+                  aria-label="排序方式"
+                  className="mp-input !h-8 !py-0 px-2.5 text-[12.5px] shrink-0"
+                >
+                  <option value="default">{t('cookingWorkbench.sortDefault')}</option>
+                  <option value="stamina_desc">{t('cookingWorkbench.sortStamina')}</option>
+                  <option value="efficiency_desc">{t('cookingWorkbench.sortEfficiency')}</option>
+                  <option value="price_desc">{t('cookingWorkbench.sortPrice')}</option>
+                </select>
+              </div>
+
+              {selectedBuffDef && (
+                <div className="shrink-0 px-4 py-1.5 border-b border-border bg-bg-panel/60 text-[12px] text-text-secondary">
+                  {getBuffFamilySummary(selectedBuffDef.id)}
+                </div>
+              )}
+
+              <div className="flex-1 min-h-0 overflow-y-auto px-4">
+                {filteredRecipes.length === 0 ? (
+                  <div className="py-12 text-center text-sm text-text-muted">
+                    {t('cookingWorkbench.noMatch')}
+                  </div>
+                ) : (
+                  <table className="mp-table">
+                    <thead>
+                      <tr>
+                        <th>{t('cookingWorkbench.dishHeader', '料理名称')}</th>
+                        <th className="w-16 hidden sm:table-cell">{t('cookingWorkbench.applianceLabel', '厨具')}</th>
+                        <th className="r w-16">{t('cookingWorkbench.staminaHeader', '力气')}</th>
+                        <th className="hidden md:table-cell">Buff</th>
+                        <th className="r w-16 hidden lg:table-cell">{t('cookingWorkbench.priceHeader', '售价')}</th>
+                        <th className="r w-12">收集</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredRecipes.map((recipe) => {
+                        const active = selectedRecipe?.id === recipe.id;
+                        const isOwned = owned.has(recipe.id);
+                        return (
+                          <tr
+                            key={recipe.id}
+                            onClick={() => setSelectedRecipeId(recipe.id)}
+                            className={clsx('cursor-pointer', active && 'mp-tr-selected')}
+                          >
+                            <td>
+                              <div className="flex items-center gap-2 min-w-0">
+                                <ItemIcon name={recipe.name} size={20} />
+                                <span className="font-medium truncate">{getRecipeName(recipe)}</span>
+                                <QualityBadge quality={recipe.quality} />
+                              </div>
+                            </td>
+                            <td className="text-xs text-text-secondary hidden sm:table-cell whitespace-nowrap">
+                              {getApplianceLabel(recipe.appliance)}
+                            </td>
+                            <td className="r tabular-nums font-semibold text-accent whitespace-nowrap">
+                              {recipe.stamina !== null ? `+${recipe.stamina}` : '—'}
+                            </td>
+                            <td className="hidden md:table-cell whitespace-nowrap">
+                              {recipe.buffFamily === 'none' ? (
+                                <span className="text-xs text-text-muted">—</span>
+                              ) : (
+                                <BuffBadge recipe={recipe} />
+                              )}
+                            </td>
+                            <td className="r tabular-nums text-xs text-text-secondary hidden lg:table-cell whitespace-nowrap">
+                              {recipe.price}
+                            </td>
+                            <td className="r">
+                              <button
+                                type="button"
+                                aria-label={isOwned ? '取消已收集' : '标记已收集'}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleOwned(recipe.id);
+                                }}
+                                className={clsx(
+                                  'w-6 h-6 rounded-[6px] inline-flex items-center justify-center transition-colors hover:bg-bg-hover',
+                                  isOwned ? 'text-success' : 'text-border-strong hover:text-text-muted',
+                                )}
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+
+              {/* Compact inline selected-dish detail panel when container < 900px (e.g. 1000×618 / 850×525 desktop) */}
+              {selectedRecipe && (
+                <div className="@[900px]:hidden shrink-0 border-t border-border bg-bg-panel/60 px-4 py-3 max-h-[220px] overflow-y-auto space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="mp-medallion shrink-0">
+                        <ItemIcon name={selectedRecipe.name} size={20} />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[14px] font-semibold text-text-primary truncate">
+                            {getRecipeName(selectedRecipe)}
+                          </span>
+                          <QualityBadge quality={selectedRecipe.quality} />
+                          <BuffBadge recipe={selectedRecipe} />
+                        </div>
+                        <p className="text-[11.5px] text-text-muted tabular-nums">
+                          {getCategoryLabel(selectedRecipe.category)} ·{' '}
+                          {getApplianceLabel(selectedRecipe.appliance)} ·{' '}
+                          {selectedRecipe.stamina !== null ? `+${selectedRecipe.stamina}` : '—'} ·{' '}
+                          {selectedRecipe.price}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleOwned(selectedRecipe.id)}
+                      className={clsx(
+                        'mp-btn mp-btn-sm shrink-0',
+                        owned.has(selectedRecipe.id) && '!border-success/50 !text-success',
+                      )}
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>
+                        {owned.has(selectedRecipe.id)
+                          ? t('cookingWorkbench.ownedTooltip')
+                          : t('cookingWorkbench.markOwnedTooltip')}
+                      </span>
+                    </button>
+                  </div>
+
+                  {selectedRecipe.ingredients.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {selectedRecipe.ingredients.map((slot, idx) => (
+                        <span
+                          key={idx}
+                          className="inline-flex items-center gap-1.5 rounded-[6px] border border-border bg-bg-elevated px-2 py-1 text-[12px] text-text-primary"
+                        >
+                          <ItemIcon name={slot.label} size={15} />
+                          <span>{getSlotLabel(slot)}</span>
+                          {slot.quality !== 'normal' && (
+                            <span
+                              className={clsx(
+                                'text-[10px] font-semibold px-1 py-0.5 rounded',
+                                slot.quality === 'gold' ? 'mp-chip-gold' : 'mp-chip-purple',
+                              )}
+                            >
+                              {slot.quality === 'gold'
+                                ? t('cookingWorkbench.goldShort')
+                                : t('cookingWorkbench.purpleShort')}
+                            </span>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-text-muted">
+                      {t('cookingWorkbench.noFixedIngredients')}
+                    </p>
+                  )}
+
+                  {getRecipeNote(selectedRecipe) && (
+                    <p className="text-xs text-text-secondary leading-relaxed">
+                      {getRecipeNote(selectedRecipe)}
+                    </p>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Right selected dish detail pane (288px on >= 920px container, cleanly hidden on narrow to prevent squeeze) */}
+            {selectedRecipe && (
+              <aside className="hidden @[900px]:flex w-[288px] shrink-0 border-l border-border p-5 flex-col gap-4 overflow-y-auto bg-bg-canvas">
+                <div className="flex items-start gap-3">
+                  <span className="mp-medallion mp-medallion-lg">
+                    <ItemIcon name={selectedRecipe.name} size={26} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h3 className="text-[16px] font-semibold text-text-primary leading-snug">
+                        {getRecipeName(selectedRecipe)}
+                      </h3>
+                      <QualityBadge quality={selectedRecipe.quality} />
+                    </div>
+                    <p className="text-[12px] text-text-muted mt-0.5">
+                      {getCategoryLabel(selectedRecipe.category)} · {getApplianceLabel(selectedRecipe.appliance)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 py-3 border-y border-border">
+                  <div>
+                    <div className="text-[11px] text-text-muted">回复力气</div>
+                    <div className="text-[16px] font-semibold text-text-primary tabular-nums mt-0.5">
+                      {selectedRecipe.stamina !== null ? `+${selectedRecipe.stamina}` : '—'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-text-muted">单食材效率</div>
+                    <div className="text-[16px] font-semibold text-text-primary tabular-nums mt-0.5">
+                      {getStaminaPerIngredient(selectedRecipe) ?? '—'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-text-muted">参考售价</div>
+                    <div className="text-[14px] font-semibold text-text-primary tabular-nums mt-0.5">
+                      {selectedRecipe.price}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-text-muted">Buff 效果</div>
+                    <div className="mt-1">
+                      <BuffBadge recipe={selectedRecipe} />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-[12px] font-semibold text-text-muted">所需食材</div>
+                  {selectedRecipe.ingredients.length > 0 ? (
+                    <div className="divide-y divide-border">
+                      {selectedRecipe.ingredients.map((slot, idx) => (
+                        <div key={idx} className="py-2 flex items-center justify-between gap-2 text-[13px]">
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            <ItemIcon name={slot.label} size={18} />
+                            <span className="truncate">{getSlotLabel(slot)}</span>
+                          </span>
+                          {slot.quality !== 'normal' && (
+                            <span
+                              className={clsx(
+                                'text-[10px] font-semibold px-1.5 py-0.5 rounded',
+                                slot.quality === 'gold' ? 'mp-chip-gold' : 'mp-chip-purple',
+                              )}
+                            >
+                              {slot.quality === 'gold'
+                                ? t('cookingWorkbench.goldShort')
+                                : t('cookingWorkbench.purpleShort')}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-text-muted">{t('cookingWorkbench.noFixedIngredients')}</p>
+                  )}
+                </div>
+
+                {getRecipeNote(selectedRecipe) && (
+                  <p className="text-xs text-text-secondary leading-relaxed rounded-[8px] bg-bg-panel px-3 py-2">
+                    {getRecipeNote(selectedRecipe)}
+                  </p>
+                )}
+
+                <div className="mt-auto pt-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleOwned(selectedRecipe.id)}
+                    className={clsx(
+                      'mp-btn w-full',
+                      owned.has(selectedRecipe.id) && '!border-success/50 !text-success',
+                    )}
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>
+                      {owned.has(selectedRecipe.id)
+                        ? t('cookingWorkbench.ownedTooltip')
+                        : t('cookingWorkbench.markOwnedTooltip')}
+                    </span>
+                  </button>
+                </div>
+              </aside>
+            )}
+          </div>
+        )}
+
+        {/* Tab 2: Artideck 03j 2-column edge-to-edge split (320px pantry icon grid + fixed-column dual tables) */}
+        {tab === 'pantry' && (
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            <aside className="w-[320px] max-lg:w-[256px] shrink-0 border-r border-border flex flex-col overflow-hidden bg-bg-canvas">
+              <div className="shrink-0 px-3.5 py-2.5 border-b border-border flex items-center gap-2">
+                <select
+                  defaultValue=""
+                  onChange={(e) => {
+                    if (e.target.value) applyPantryPreset(e.target.value);
+                    e.target.value = '';
+                  }}
+                  aria-label="快捷组合"
+                  className="mp-input flex-1 !h-8 !py-0 px-2 text-[12px]"
+                >
+                  <option value="" disabled>
+                    {t('cookingWorkbench.quickPresetLabel', '套用常用食材预设…')}
+                  </option>
+                  {QUICK_PANTRY_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {getPantryPresetLabel(preset)}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-[12px] text-text-muted tabular-nums shrink-0">
+                  {selectedPantry.size} 项
+                </span>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-4">
+                {PANTRY_GROUPS.map((group) => {
+                  const groupItems = PANTRY_OPTIONS.filter((opt) => opt.group === group.id);
+                  if (groupItems.length === 0) return null;
+                  return (
+                    <div key={group.id} className="space-y-1.5">
+                      <div className="text-[11px] font-semibold text-text-muted">
+                        {getPantryGroupLabel(group.id)}
+                      </div>
+                      <div className="grid grid-cols-2 lg:grid-cols-3 gap-1.5">
+                        {groupItems.map((opt) => {
+                          const active = selectedPantry.has(opt.id);
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => togglePantryItem(opt.id)}
+                              title={getPantryOptionLabel(opt)}
+                              className={clsx(
+                                'h-[30px] px-2 rounded-[7px] border text-[12px] flex items-center gap-1.5 min-w-0 transition-colors',
+                                active
+                                  ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                                  : 'border-border bg-bg-elevated text-text-secondary hover:border-border-strong hover:text-text-primary',
+                              )}
+                            >
+                              <ItemIcon name={opt.label} size={15} />
+                              <span className="truncate">{getPantryOptionLabel(opt)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </aside>
+
+            <section className="flex-1 min-w-0 flex flex-col overflow-hidden bg-bg-canvas">
+              <div className="shrink-0 px-5 py-2.5 border-b border-border flex flex-wrap xl:flex-nowrap items-center gap-2">
+                <select
+                  value={pantryQualityMode}
+                  onChange={(e) => setPantryQualityMode(e.target.value as PantryQualityMode)}
+                  aria-label="食材品质"
+                  className="mp-input !h-8 !py-0 px-2.5 text-[12px] shrink-0"
+                >
+                  <option value="normal_only">{t('cookingWorkbench.qualityNormalOnly')}</option>
+                  <option value="up_to_purple">{t('cookingWorkbench.qualityUpToPurple')}</option>
+                  <option value="up_to_gold">{t('cookingWorkbench.qualityIgnore')}</option>
+                </select>
+                <select
+                  value={pantryAppliance}
+                  onChange={(e) => setPantryAppliance(e.target.value as CookingApplianceId | 'all')}
+                  aria-label="厨具"
+                  className="mp-input !h-8 !py-0 px-2.5 text-[12px] shrink-0"
+                >
+                  <option value="all">{t('cookingWorkbench.allAppliances')}</option>
+                  {COOKING_APPLIANCES.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {getApplianceLabel(a.id)}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={pantrySort}
+                  onChange={(e) => setPantrySort(e.target.value as RecipeSortMode)}
+                  aria-label="排序"
+                  className="mp-input !h-8 !py-0 px-2.5 text-[12px] shrink-0"
+                >
+                  <option value="stamina_desc">{t('cookingWorkbench.sortStamina')}</option>
+                  <option value="efficiency_desc">{t('cookingWorkbench.sortEfficiency')}</option>
+                  <option value="price_desc">{t('cookingWorkbench.sortPrice')}</option>
+                </select>
+                <span className="ml-auto text-[12px] text-text-muted tabular-nums whitespace-nowrap truncate">
+                  {pantryResult.craftable.length} 可做 · {pantryResult.almostReady.length} 差 1 料
+                </span>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-6">
+                <section className="space-y-2">
+                  <h3 className="text-[14px] font-semibold text-text-primary">
+                    {t('cookingWorkbench.craftableTitle', { count: pantryResult.craftable.length })}
+                  </h3>
+                  {pantryResult.craftable.length === 0 ? (
+                    <p className="text-xs text-text-muted py-4">{t('cookingWorkbench.pantryNoMatch')}</p>
+                  ) : (
+                    <table className="mp-table table-fixed">
+                      <thead>
+                        <tr>
+                          <th className="w-[28%]">料理</th>
+                          <th className="r w-[14%]">力气</th>
+                          <th className="w-[40%]">所需食材</th>
+                          <th className="r w-[18%]">Buff</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pantryResult.craftable.map((recipe) => (
+                          <tr key={recipe.id}>
+                            <td className="truncate">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <ItemIcon name={recipe.name} size={18} />
+                                <span className="font-medium truncate">{getRecipeName(recipe)}</span>
+                              </div>
+                            </td>
+                            <td className="r tabular-nums font-semibold text-accent">
+                              {recipe.stamina !== null ? `+${recipe.stamina}` : '—'}
+                            </td>
+                            <td className="text-xs text-text-secondary truncate">
+                              {recipe.ingredients.map((s) => getSlotLabel(s)).join(' + ')}
+                            </td>
+                            <td className="r whitespace-nowrap">
+                              {recipe.buffFamily === 'none' ? (
+                                <span className="text-xs text-text-muted">—</span>
+                              ) : (
+                                <BuffBadge recipe={recipe} />
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </section>
+
+                {pantryResult.almostReady.length > 0 && (
+                  <section className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-[14px] font-semibold text-text-primary">
+                        {t('cookingWorkbench.almostReadyTitle', { count: pantryResult.almostReady.length })}
+                      </h3>
+                      {pantryResult.almostReady.length > 8 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllAlmostReady((v) => !v)}
+                          className="text-xs text-accent hover:underline"
+                        >
+                          {showAllAlmostReady
+                            ? t('cookingWorkbench.collapsePartial')
+                            : t('cookingWorkbench.expandAllCount', {
+                                count: pantryResult.almostReady.length,
+                              })}
+                        </button>
+                      )}
+                    </div>
+                    <table className="mp-table table-fixed">
+                      <thead>
+                        <tr>
+                          <th className="w-[28%]">料理</th>
+                          <th className="r w-[14%]">力气</th>
+                          <th className="w-[40%]">食材与缺口</th>
+                          <th className="r w-[18%]">Buff</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleAlmostReady.map(({ recipe, missingSlots }) => (
+                          <tr key={recipe.id}>
+                            <td className="truncate">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <ItemIcon name={recipe.name} size={18} />
+                                <span className="font-medium truncate">{getRecipeName(recipe)}</span>
+                              </div>
+                            </td>
+                            <td className="r tabular-nums font-semibold text-accent">
+                              {recipe.stamina !== null ? `+${recipe.stamina}` : '—'}
+                            </td>
+                            <td className="text-xs truncate">
+                              <span className="text-warning font-medium">
+                                缺 {missingSlots.map((s) => getSlotLabel(s)).join(' / ')}
+                              </span>
+                            </td>
+                            <td className="r whitespace-nowrap">
+                              {recipe.buffFamily === 'none' ? (
+                                <span className="text-xs text-text-muted">—</span>
+                              ) : (
+                                <BuffBadge recipe={recipe} />
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </section>
+                )}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* Tab 3: Artideck 03j2 flat collection tile grid */}
+        {tab === 'collection' && (
+          <div className="flex-1 min-h-0 overflow-y-auto px-5 lg:px-8 py-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-border">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-[15px] font-semibold text-text-primary tabular-nums">
+                  {t('cookingWorkbench.collectionTitle')} {owned.size} / {totalRecipes}{' '}
+                  <span className="text-[13px] font-normal text-text-secondary">({ownedPercent}%)</span>
+                </span>
+                <div className="mp-segmented">
+                  <button
+                    type="button"
+                    onClick={() => setCollectionUnownedOnly(false)}
+                    className={clsx('mp-seg-item', !collectionUnownedOnly && 'active')}
+                  >
+                    {t('cookingWorkbench.allCategories', '全部')} {totalRecipes}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCollectionUnownedOnly(true)}
+                    className={clsx('mp-seg-item', collectionUnownedOnly && 'active')}
+                  >
+                    {t('cookingWorkbench.unownedOnly')} {totalRecipes - owned.size}
+                  </button>
+                </div>
+                <select
+                  value={collectionCategory}
+                  onChange={(e) => setCollectionCategory(e.target.value as DishCategoryId | 'all')}
+                  aria-label="分类筛选"
+                  className="mp-input !h-8 !py-0 px-2.5 text-[12px]"
+                >
+                  <option value="all">{t('cookingWorkbench.allCategories', '全部分类')}</option>
+                  {DISH_CATEGORIES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {getCategoryLabel(c.id)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="relative w-[220px] max-w-full">
+                <Search className="w-3.5 h-3.5 text-text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={collectionSearch}
+                  onChange={(e) => setCollectionSearch(e.target.value)}
+                  placeholder={t('cookingWorkbench.searchPlaceholder')}
+                  className="mp-input w-full !h-8 pl-8 pr-3 text-[12.5px]"
+                />
+              </div>
+            </div>
+
+            {collectionCategories.map((cat) => {
+              const list = CUISINE_RECIPES.filter((r) => r.category === cat.id);
+              const catOwned = list.filter((r) => owned.has(r.id)).length;
+              const allOwned = catOwned === list.length;
+              const visibleList = list.filter((r) => {
+                if (collectionUnownedOnly && owned.has(r.id)) return false;
+                if (collQuery && !getRecipeName(r).toLowerCase().includes(collQuery)) return false;
+                return true;
+              });
+              if (visibleList.length === 0 && collQuery) return null;
+
+              return (
+                <section key={cat.id} className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-[14px] font-semibold text-text-primary">
+                        {getCategoryLabel(cat.id)}
+                      </h3>
+                      <span className="text-[12px] text-text-muted tabular-nums">
+                        {catOwned} / {list.length}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCategoryOwnedAll(cat.id, !allOwned)}
+                      className="text-xs font-medium text-accent hover:underline"
+                    >
+                      {allOwned
+                        ? t('cookingWorkbench.unselectAll')
+                        : t('cookingWorkbench.selectAllCategory')}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2.5">
+                    {visibleList.map((recipe) => {
+                      const isOwned = owned.has(recipe.id);
+                      return (
+                        <button
+                          key={recipe.id}
+                          type="button"
+                          onClick={() => toggleOwned(recipe.id)}
+                          className={clsx(
+                            'h-[64px] px-3 py-2 rounded-[8px] border text-left flex flex-col justify-between transition-colors',
+                            isOwned
+                              ? 'border-border bg-bg-elevated hover:border-border-strong'
+                              : 'border-transparent bg-bg-panel text-text-muted hover:border-border',
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-1.5 min-w-0">
+                            <span className="inline-flex items-center gap-1.5 min-w-0 text-[13px] font-medium">
+                              <ItemIcon name={recipe.name} size={18} className={!isOwned ? 'opacity-70' : undefined} />
+                              <span className={clsx('truncate', isOwned ? 'text-text-primary' : 'text-text-secondary')}>
+                                {getRecipeName(recipe)}
+                              </span>
+                            </span>
+                            {isOwned && <Check className="w-3.5 h-3.5 text-success shrink-0" />}
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-text-muted tabular-nums">
+                            <span className="truncate">
+                              {getApplianceLabel(recipe.appliance)}
+                              {recipe.stamina !== null ? ` · +${recipe.stamina}` : ''}
+                            </span>
+                            {!isOwned && <span className="shrink-0">未收集</span>}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   const content = (
     <>

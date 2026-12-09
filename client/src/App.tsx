@@ -2058,18 +2058,18 @@ function App() {
             <LazyBadPathModal show={showBadPathModal} type={badPathType} />
           </Suspense>
         )}
-
-        {versionWarning && (
-          <Suspense fallback={null}>
-            <LazyVersionWarningModal
-              current={versionWarning.current}
-              minimum={versionWarning.minimum}
-              onClose={() => setVersionWarning(null)}
-            />
-          </Suspense>
-        )}
       </>
     );
+
+    const desktopTopBanner = versionWarning ? (
+      <Suspense fallback={null}>
+        <LazyVersionWarningModal
+          current={versionWarning.current}
+          minimum={versionWarning.minimum}
+          onClose={() => setVersionWarning(null)}
+        />
+      </Suspense>
+    ) : null;
 
     return (
       <ShellProvider
@@ -2079,6 +2079,7 @@ function App() {
         <DesktopAppShell
           backgroundImageDataUrl={backgroundImageDataUrl}
           backgroundOpacity={backgroundOpacity}
+          topBanner={desktopTopBanner}
           globalModals={globalModals}
           mainWorkspace={<DesktopMainWorkspace />}
           aggregatorView={<LazyAggregatorPage />}

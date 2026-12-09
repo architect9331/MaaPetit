@@ -12,6 +12,14 @@ import { ItemIcon } from '../src/components/ui/ItemIcon';
 import { DialogFrame } from '../src/components/ui/DialogFrame';
 import { Segmented } from '../src/components/ui/Segmented';
 import { KeycapButton } from '../src/components/ui/KeycapButton';
+import { computeNextScheduleLabel } from '../src/components/Toolbar';
+import {
+  clearResourceDirty,
+  isResourceDirty,
+  markResourceDirty,
+  releaseResourceSafely,
+  verifyAndFinalizeResourceLoad,
+} from '../src/utils/resourceLoadGuard';
 import { onAccentColor, resolveCtaColors, type AccentTheme } from '../src/themes';
 import cn from '../src/i18n/locales/zh-CN';
 import tw from '../src/i18n/locales/zh-TW';
@@ -191,6 +199,370 @@ describe('five-locale redesign namespace completeness', () => {
           (expected[key].match(/\{\{\w+\}\}/g) ?? []).sort(),
         );
       }
+    }
+  });
+
+  it('keeps workbenchSaveFailed and newly added redesign keys present across all five locales', () => {
+    const requiredKeys = [
+      ['common', 'workbenchSaveFailed'],
+      ['settings', 'groups', 'gameEnv'],
+      ['settings', 'groups', 'behavior'],
+      ['settings', 'groups', 'advanced'],
+      ['settings', 'groups', 'about'],
+      ['settings', 'resetAllHotkeys'],
+      ['settings', 'resetPageDefault'],
+      ['settings', 'resetGeneralToggles'],
+      ['settings', 'resetGeneralTogglesDone'],
+      ['settings', 'searchPlaceholder'],
+      ['settings', 'navLabel'],
+      ['settings', 'defaultResource'],
+      ['resource', 'incompatibleController'],
+      ['resource', 'webuiHotSwitchUnsupported'],
+      ['mirrorChyan', 'downloadAndInstall'],
+      ['mirrorChyan', 'installUpdateTitle'],
+      ['mirrorChyan', 'installUpdateDesc'],
+      ['mirrorChyan', 'installLater'],
+      ['mirrorChyan', 'installAndRestart'],
+      ['mirrorChyan', 'sourceMirror'],
+      ['mirrorChyan', 'sourceGithub'],
+      ['mirrorChyan', 'viewReleaseNotes'],
+      ['mirrorChyan', 'hideReleaseNotes'],
+      ['webserver', 'restartHintShort'],
+      ['versionWarning', 'downloadFullPackage'],
+      ['versionWarning', 'dismiss'],
+      ['vcredist', 'manualDownload'],
+      ['firstRun', 'groupCookingTitle'],
+      ['firstRun', 'connectTitle'],
+      ['firstRun', 'hdrAutoDesc'],
+      ['firstRun', 'hdrOffDesc'],
+      ['extraSettings', 'proxyAndMirrorsTitle'],
+    ] as const;
+
+    for (const locale of [cn, tw, en, ja, ko]) {
+      for (const pathParts of requiredKeys) {
+        let cur: unknown = locale;
+        for (const p of pathParts) {
+          cur = (cur as Record<string, unknown>)[p];
+        }
+        expect(typeof cur, pathParts.join('.')).toBe('string');
+        expect((cur as string).trim(), pathParts.join('.')).not.toBe('');
+      }
+    }
+  });
+});
+
+describe('computeNextScheduleLabel', () => {
+  it('picks the next upcoming trigger respecting local weekday and current time', () => {
+    // 2026-12-09 is Wednesday (getDay() === 3), 10:00 local time
+    const wed10am = new Date(2026, 11, 9, 10, 0, 0, 0);
+
+    // 08:00 already passed today, so 18:00 today must be selected
+    expect(
+      computeNextScheduleLabel(
+        [{ enabled: true, weekdays: [3], times: ['08:00', '18:00'] }],
+        wed10am,
+      ),
+    ).toBe('18:00');
+
+    // Policy A on Friday (5) 15:00 vs Policy B on Wed (3) & Thu (4) 08:00 -> Thu 08:00 must beat Fri 15:00
+    expect(
+      computeNextScheduleLabel(
+        [
+          { enabled: true, weekdays: [5], times: ['15:00'] },
+          { enabled: true, weekdays: [3, 4], times: ['08:00'] },
+        ],
+        wed10am,
+      ),
+    ).toBe('08:00');
+
+    // Policy on Friday (5) vs Policy on Thursday (4) -> Thursday 09:30 comes sooner than Friday 06:00
+    expect(
+      computeNextScheduleLabel(
+        [
+          { enabled: true, weekdays: [5], times: ['06:00'] },
+          { enabled: true, weekdays: [4], times: ['09:30'] },
+        ],
+        wed10am,
+      ),
+    ).toBe('09:30');
+
+    // Disabled or empty policies return null
+    expect(
+      computeNextScheduleLabel([{ enabled: false, weekdays: [3], times: ['12:00'] }], wed10am),
+    ).toBeNull();
+    expect(computeNextScheduleLabel([], wed10am)).toBeNull();
+  });
+});
+
+describe('verifyAndFinalizeResourceLoad', () => {
+  it('marks instance dirty on WebUI partial load (1/2 IDs) so subsequent package mixing is blocked', async () => {
+    const id = 'test-webui-partial';
+    clearResourceDirty(id);
+    const destroy = vi.fn().mockResolvedValue(undefined);
+    const outcome = await verifyAndFinalizeResourceLoad({
+      instanceId: id,
+      requestedPathCount: 2,
+      resIds: [101],
+      waitForResult: async () => 'succeeded',
+      isDesktopRuntime: false,
+      destroyResource: destroy,
+    });
+    expect(outcome).toEqual({ ok: false, dirty: true });
+    expect(isResourceDirty(id)).toBe(true);
+    expect(destroy).not.toHaveBeenCalled();
+    clearResourceDirty(id);
+  });
+
+  it('rejects 0/2 and 1/2 IDs on unloaded start and keeps dirty when desktop destroy fails', async () => {
+    const idZero = 'test-zero-ids';
+    clearResourceDirty(idZero);
+    const zeroOutcome = await verifyAndFinalizeResourceLoad({
+      instanceId: idZero,
+      requestedPathCount: 2,
+      resIds: [],
+      waitForResult: async () => 'succeeded',
+      isDesktopRuntime: true,
+      destroyResource: vi.fn(),
+    });
+    expect(zeroOutcome).toEqual({ ok: false, dirty: false });
+
+    const idFailDestroy = 'test-desktop-destroy-fail';
+    clearResourceDirty(idFailDestroy);
+    const failDestroyOutcome = await verifyAndFinalizeResourceLoad({
+      instanceId: idFailDestroy,
+      requestedPathCount: 2,
+      resIds: [201],
+      waitForResult: async () => 'succeeded',
+      isDesktopRuntime: true,
+      destroyResource: vi.fn().mockRejectedValue(new Error('destroy failed')),
+    });
+    expect(failDestroyOutcome).toEqual({ ok: false, dirty: true });
+    expect(isResourceDirty(idFailDestroy)).toBe(true);
+    clearResourceDirty(idFailDestroy);
+
+    const idClean = 'test-desktop-clean-release';
+    clearResourceDirty(idClean);
+    const cleanDestroy = vi.fn().mockResolvedValue(undefined);
+    const cleanOutcome = await verifyAndFinalizeResourceLoad({
+      instanceId: idClean,
+      requestedPathCount: 2,
+      resIds: [301, 302],
+      waitForResult: async (rid) => (rid === 301 ? 'succeeded' : 'failed'),
+      isDesktopRuntime: true,
+      destroyResource: cleanDestroy,
+    });
+    expect(cleanOutcome).toEqual({ ok: false, dirty: false });
+    expect(cleanDestroy).toHaveBeenCalledWith(idClean);
+    expect(isResourceDirty(idClean)).toBe(false);
+
+    const okOutcome = await verifyAndFinalizeResourceLoad({
+      instanceId: idClean,
+      requestedPathCount: 2,
+      resIds: [401, 402],
+      waitForResult: async () => 'succeeded',
+      isDesktopRuntime: true,
+      destroyResource: vi.fn(),
+    });
+    expect(okOutcome).toEqual({ ok: true, dirty: false });
+  });
+
+  it('isolates per-instance locks across multiple tabs and preserves A when B is locked and released', async () => {
+    const store = new Map<string, string>();
+    const prevStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      },
+    });
+    try {
+      // Tab 1 locks A via WebUI partial load
+      await verifyAndFinalizeResourceLoad({
+        instanceId: 'inst-A',
+        requestedPathCount: 2,
+        resIds: [501],
+        waitForResult: async () => 'succeeded',
+        isDesktopRuntime: false,
+        destroyResource: vi.fn(),
+      });
+      expect(isResourceDirty('inst-A')).toBe(true);
+
+      // Tab 2 locks B independently; A must NOT be overwritten
+      markResourceDirty('inst-B');
+      expect(isResourceDirty('inst-A')).toBe(true);
+      expect(isResourceDirty('inst-B')).toBe(true);
+
+      // Tab 2 releases B; A must remain protected
+      await releaseResourceSafely('inst-B', async () => undefined);
+      expect(isResourceDirty('inst-B')).toBe(false);
+      expect(isResourceDirty('inst-A')).toBe(true);
+
+      // Failed destroy on A keeps A locked and throws so caller aborts createInstance
+      const createMock = vi.fn();
+      let failed = false;
+      try {
+        await releaseResourceSafely('inst-A', async () => {
+          throw new Error('destroy A failed');
+        });
+        createMock();
+      } catch {
+        failed = true;
+      }
+      expect(failed).toBe(true);
+      expect(createMock).not.toHaveBeenCalled();
+      expect(isResourceDirty('inst-A')).toBe(true);
+
+      // Confirmed release unlocks A
+      await releaseResourceSafely('inst-A', async () => undefined);
+      expect(isResourceDirty('inst-A')).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: prevStorage,
+      });
+    }
+  });
+
+  it('keeps local dirty lock when localStorage.getItem works but setItem throws QuotaExceededError', async () => {
+    const store = new Map<string, string>();
+    const prevStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: () => {
+          throw new Error('QuotaExceededError');
+        },
+        removeItem: (k: string) => store.delete(k),
+      },
+    });
+    try {
+      const id = 'inst-quota';
+      clearResourceDirty(id);
+      await expect(
+        releaseResourceSafely(id, async () => {
+          throw new Error('destroy failed');
+        }),
+      ).rejects.toThrow('destroy failed');
+      expect(isResourceDirty(id)).toBe(true);
+
+      await releaseResourceSafely(id, async () => undefined);
+      expect(isResourceDirty(id)).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: prevStorage,
+      });
+    }
+  });
+
+  it('preserves persisted dirty lock when subsequent localStorage.getItem throws SecurityError, and syncs cross-tab clear', async () => {
+    const store = new Map<string, string>();
+    let blockRead = false;
+    const prevStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => {
+          if (blockRead) throw new Error('SecurityError');
+          return store.get(k) ?? null;
+        },
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      },
+    });
+    try {
+      const id = 'inst-read-error';
+      clearResourceDirty(id);
+      markResourceDirty(id);
+      expect(isResourceDirty(id)).toBe(true);
+
+      // Subsequent storage read failure must NOT silently unlock a known dirty instance
+      blockRead = true;
+      expect(isResourceDirty(id)).toBe(true);
+
+      // Another tab clears the lock while storage is readable again; cache updates to false
+      blockRead = false;
+      store.delete(`maapetit.dirtyResource.${id}`);
+      expect(isResourceDirty(id)).toBe(false);
+
+      // Subsequent read error after confirmed clear stays false
+      blockRead = true;
+      expect(isResourceDirty(id)).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: prevStorage,
+      });
+    }
+  });
+
+  it('ignores stale cross-tab storage clear events after a newer local lock, even when reads later fail', async () => {
+    const store = new Map<string, string>();
+    let blockRead = false;
+    const storageListeners: Array<(event: Partial<StorageEvent>) => void> = [];
+    const prevStorage = globalThis.localStorage;
+    const prevWindow = (globalThis as { window?: unknown }).window;
+
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => {
+          if (blockRead) throw new Error('SecurityError');
+          return store.get(k) ?? null;
+        },
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      },
+    });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        addEventListener: (type: string, cb: (event: Partial<StorageEvent>) => void) => {
+          if (type === 'storage') storageListeners.push(cb);
+        },
+      },
+    });
+
+    try {
+      vi.resetModules();
+      const guard = await import('../src/utils/resourceLoadGuard');
+      const id = 'inst-stale-event';
+      const key = `maapetit.dirtyResource.${id}`;
+
+      // 1. Remote tab clears lock (event delayed), then local tab writes a fresh lock
+      store.delete(key);
+      guard.markResourceDirty(id);
+      expect(store.get(key)).toBe('1');
+      expect(guard.isResourceDirty(id)).toBe(true);
+
+      // 2. Delayed stale clear event arrives while storage is readable -> re-reads live '1'
+      expect(storageListeners.length).toBeGreaterThan(0);
+      storageListeners.forEach((fn) => fn({ key, newValue: null }));
+
+      // 3. Subsequent read failure must still keep instance locked
+      blockRead = true;
+      expect(guard.isResourceDirty(id)).toBe(true);
+
+      // 4. Even if another stale clear event arrives during read failure, keep locked
+      storageListeners.forEach((fn) => fn({ key, newValue: null }));
+      expect(guard.isResourceDirty(id)).toBe(true);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: prevStorage,
+      });
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        Object.defineProperty(globalThis, 'window', {
+          configurable: true,
+          value: prevWindow,
+        });
+      }
+      vi.resetModules();
     }
   });
 });

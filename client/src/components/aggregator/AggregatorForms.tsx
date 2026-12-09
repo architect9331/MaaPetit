@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Info, Plus, Trash2, UserRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { aggregatorMutate, getAggregatorIdentity, setAggregatorIdentity, getAggregatorClientToken, normalizeStarCode, setAggregatorOwnerToken } from '@/services/aggregatorService';
@@ -22,7 +22,7 @@ export function IdentityDialog({ onClose }: { onClose: () => void }) {
     if (issue) { setError(t(`aggregator.validation.${issue.code}`)); return; }
     try { setAggregatorIdentity(identity); toast.success(t('aggregator.identitySaved')); onClose(); } catch { setError(t('aggregator.validation.invalid_star_code')); }
   };
-  return <AggregatorDialog title={t('aggregator.identityTitle')} onClose={onClose} footer={<><button className={buttonClass} onClick={onClose}>{t('common.cancel')}</button><button className={primaryClass} onClick={save}>{t('common.save')}</button></>}>
+  return <AggregatorDialog width={580} title={<span className="inline-flex items-center gap-2"><UserRound className="w-4 h-4 text-accent" /><span>{t('aggregator.identityTitle')}</span></span>} onClose={onClose} footer={<><button className={buttonClass} onClick={onClose}>{t('common.cancel')}</button><button className={primaryClass} onClick={save}>{t('common.save')}</button></>}>
     <p className="text-sm text-text-secondary">{t('aggregator.identityHint')}</p><IdentityFields value={identity} onChange={setIdentity} />{error && <p role="alert" className="text-error text-sm">{error}</p>}
   </AggregatorDialog>;
 }
@@ -65,7 +65,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
       setError(`${completed ? `${t('aggregator.partialPublished', { count: completed })} ` : ''}${cause instanceof Error ? cause.message : String(cause)}`);
     } finally { lock.current = false; setBusy(false); }
   };
-  return <AggregatorDialog title={`${t('aggregator.publish')} · ${t(`aggregator.channels.${channel}`)}`} busy={busy} onClose={onClose} footer={<><button className={buttonClass} disabled={busy} onClick={onClose}>{t('common.cancel')}</button><button className={primaryClass} disabled={busy} type="submit" form={id}>{busy ? t('common.loading') : t('aggregator.publish')}</button></>}>
+  return <AggregatorDialog width={620} title={`${t('aggregator.publish')} · ${t(`aggregator.channels.${channel}`)}`} busy={busy} onClose={onClose} footer={<><span className="mr-auto text-xs text-text-muted hidden sm:inline">{t('aggregator.identityFooterHint')}</span><button className={buttonClass} disabled={busy} onClick={onClose}>{t('common.cancel')}</button><button className={primaryClass} disabled={busy} type="submit" form={id}>{busy ? t('common.loading') : t('aggregator.publish')}</button></>}>
     <form id={id} onSubmit={event => { event.preventDefault(); void publish(); }}>
       <fieldset disabled={busy} className="space-y-4 min-w-0">
         <p className="text-sm text-text-secondary">{t('aggregator.publishHint')}</p>
@@ -90,7 +90,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
           {consignments.map((row, i) => <div key={i} className="flex items-end gap-2"><div className="flex-1 grid grid-cols-[minmax(0,1fr)_100px] gap-3"><Field label={t('aggregator.itemName')}><input className={inputClass} value={row.itemName} onChange={e => setConsignments(rows => rows.map((r, n) => n === i ? { ...r, itemName: e.target.value } : r))} /></Field><Field label={t('aggregator.quantity')}><input className={inputClass} type="number" min="1" step="1" value={row.itemCount} onChange={e => setConsignments(rows => rows.map((r, n) => n === i ? { ...r, itemCount: e.target.value } : r))} /></Field></div><button type="button" className={buttonClass} disabled={consignments.length === 1} aria-label={t('aggregator.removeRow')} onClick={() => setConsignments(rows => rows.filter((_, n) => n !== i))}><Trash2 className="w-4 h-4" /></button></div>)}
           <button type="button" className={buttonClass} disabled={consignments.length >= 50} onClick={() => setConsignments(rows => [...rows, { itemName: '', itemCount: '1' }])}><Plus className="w-4 h-4" />{t('aggregator.addRow')}</button>
         </>}
-        {channel === 'wanted' && <><div className="grid grid-cols-[minmax(0,1fr)_100px] gap-3"><Field label={t('aggregator.itemName')}><input className={inputClass} value={itemName} onChange={e => setItemName(e.target.value)} /></Field><Field label={t('aggregator.quantity')}><input className={inputClass} type="number" min="1" value={itemCount} onChange={e => setItemCount(e.target.value)} /></Field></div><Field label={t('aggregator.communityPost')}><input className={inputClass} value={post} maxLength={2048} onChange={e => setPost(e.target.value)} /></Field><p className="text-xs text-text-muted">{t('aggregator.matchHint')}</p></>}
+        {channel === 'wanted' && <><div className="grid grid-cols-[minmax(0,1fr)_100px] gap-3"><Field label={t('aggregator.itemName')}><input className={inputClass} value={itemName} onChange={e => setItemName(e.target.value)} /></Field><Field label={t('aggregator.quantity')}><input className={inputClass} type="number" min="1" value={itemCount} onChange={e => setItemCount(e.target.value)} /></Field></div><Field label={t('aggregator.communityPost')}><input className={inputClass} value={post} maxLength={2048} onChange={e => setPost(e.target.value)} /></Field><div className="rounded-[8px] border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] px-3 py-2.5 text-xs text-text-primary flex items-center gap-2"><Info className="w-4 h-4 text-accent shrink-0" /><span>{t('aggregator.matchHint')}</span></div></>}
         {error && <p role="alert" className="text-error text-sm whitespace-pre-wrap">{error}</p>}
       </fieldset>
     </form>

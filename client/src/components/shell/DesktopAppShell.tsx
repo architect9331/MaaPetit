@@ -20,6 +20,7 @@ import { useShell } from './ShellContext';
 export interface DesktopAppShellProps {
   backgroundImageDataUrl?: string;
   backgroundOpacity: number;
+  topBanner?: ReactNode;
   globalModals: ReactNode;
   mainWorkspace: ReactNode;
   aggregatorView: ReactNode;
@@ -31,6 +32,7 @@ export interface DesktopAppShellProps {
 export function DesktopAppShell({
   backgroundImageDataUrl,
   backgroundOpacity,
+  topBanner,
   globalModals,
   mainWorkspace,
   aggregatorView,
@@ -137,6 +139,7 @@ export function DesktopAppShell({
         <ConnectionLostOverlay />
         <TitleBar />
         <WebUIBetaBanner />
+        {topBanner}
 
         {/*
           Single persistent desktop hosts:
@@ -146,6 +149,7 @@ export function DesktopAppShell({
         <Toolbar
           headless
           hideCollapseAll
+          desktopHeaderMode
           showAddPanel={showAddTaskPanel}
           onToggleAddPanel={toggleAddTaskPanel}
           portalTarget={currentPage === 'main' ? toolbarSlotEl : null}

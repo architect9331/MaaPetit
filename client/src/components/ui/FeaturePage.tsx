@@ -75,9 +75,9 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
   onChange: (value: T) => void;
   label: string;
 }) {
-  return <div role="group" aria-label={label} className="inline-flex shrink-0 rounded-lg border border-border bg-bg-secondary p-0.5">
+  return <div role="group" aria-label={label} className="mp-segmented shrink-0">
     {options.map(([id, text]) => <button key={id} type="button" onClick={() => onChange(id)} aria-pressed={value === id}
-      className={clsx('rounded-md px-3 py-1 text-xs transition-colors', value === id ? 'bg-accent/10 font-medium text-accent' : 'text-text-secondary hover:bg-bg-hover')}>{text}</button>)}
+      className={clsx('mp-seg-item', value === id && 'active')}>{text}</button>)}
   </div>;
 }
 

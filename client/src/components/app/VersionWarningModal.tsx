@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import { AlertCircle } from 'lucide-react';
-import { DialogFrame } from '@/components/ui/DialogFrame';
+
+const RELEASES_URL = 'https://github.com/architect9331/MaaPetit/releases';
 
 interface VersionWarningModalProps {
   current: string;
@@ -11,33 +11,52 @@ interface VersionWarningModalProps {
 export function VersionWarningModal({ current, minimum, onClose }: VersionWarningModalProps) {
   const { t } = useTranslation();
 
+  const handleOpenReleases = () => {
+    void import('@tauri-apps/plugin-opener')
+      .then(({ openUrl }) => openUrl(RELEASES_URL))
+      .catch(() => {
+        window.open(RELEASES_URL, '_blank', 'noopener,noreferrer');
+      });
+  };
+
   return (
-    <DialogFrame
-      open
-      onClose={onClose}
-      width={440}
-      closeLabel={t('common.close')}
-      title={
-        <span className="inline-flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 text-warning shrink-0" />
-          <span>{t('versionWarning.title')}</span>
-        </span>
-      }
-      footer={
-        <button type="button" onClick={onClose} className="mp-btn mp-btn-sm mp-btn-primary">
-          {t('versionWarning.understand')}
-        </button>
-      }
+    <div
+      role="status"
+      aria-live="polite"
+      className="shrink-0 min-h-[40px] px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b text-[13px] bg-bg-primary"
+      style={{
+        backgroundImage: 'linear-gradient(var(--mp-warn-btn-bg), var(--mp-warn-btn-bg))',
+        borderColor: 'var(--mp-warn-btn-border)',
+        color: 'var(--mp-warn-btn-text)',
+      }}
     >
-      <div className="space-y-3">
-        <p className="text-sm text-text-secondary">
+      <div className="flex items-start sm:items-center gap-2 min-w-0 flex-1 tabular-nums">
+        <span className="w-2 h-2 rounded-full bg-warning shrink-0 mt-1.5 sm:mt-0" />
+        <span className="leading-5 break-words">
           {t('versionWarning.message', {
             current,
             minimum,
           })}
-        </p>
-        <p className="text-xs text-text-muted">{t('versionWarning.suggestion')}</p>
+        </span>
       </div>
-    </DialogFrame>
+      <div className="flex items-center gap-4 shrink-0">
+        <button
+          type="button"
+          onClick={handleOpenReleases}
+          className="font-semibold hover:underline whitespace-nowrap"
+          style={{ color: 'var(--mp-warn-btn-text)' }}
+        >
+          {t('versionWarning.downloadFullPackage', '下载完整运行包')}
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="text-xs opacity-75 hover:opacity-100 transition-opacity whitespace-nowrap"
+          style={{ color: 'var(--mp-warn-btn-text)' }}
+        >
+          {t('versionWarning.dismiss', '忽略')}
+        </button>
+      </div>
+    </div>
   );
 }

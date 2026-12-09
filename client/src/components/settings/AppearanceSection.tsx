@@ -1,6 +1,6 @@
 import { useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Globe, Palette, Image } from 'lucide-react';
+import { Check, Palette } from 'lucide-react';
 import clsx from 'clsx';
 import {
   DndContext,
@@ -73,83 +73,117 @@ export function AppearanceSection({
   };
 
   return (
-    <section id="section-appearance" className="space-y-4 scroll-mt-4">
-      <h2 className="text-sm font-semibold text-text-primary uppercase tracking-wider flex items-center gap-2">
-        <Palette className="w-4 h-4" />
+    <section id="section-appearance" className="space-y-6 scroll-mt-4">
+      <h2 className="text-[14px] font-semibold text-text-primary flex items-center gap-2">
+        <Palette className="w-4 h-4 text-text-muted md:hidden" />
         {t('settings.appearance')}
       </h2>
 
-      {/* 语言 */}
-      <div className="bg-bg-secondary rounded-xl p-4 border border-border">
-        <div className="flex items-center gap-3 mb-3">
-          <Globe className="w-5 h-5 text-accent" />
-          <span className="font-medium text-text-primary">{t('settings.language')}</span>
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          {(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR'] as const).map((lang) => (
-            <button
-              key={lang}
-              onClick={() => handleLanguageChange(lang)}
-              className={clsx(
-                'px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
-                language === lang
-                  ? 'bg-accent text-on-accent'
-                  : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover',
-              )}
-            >
-              {lang === 'system'
-                ? t('settings.languageSystem')
-                : lang === 'zh-CN'
-                  ? '简体中文'
-                  : lang === 'zh-TW'
-                    ? '繁體中文'
-                    : lang === 'en-US'
-                      ? 'English'
-                      : lang === 'ja-JP'
-                        ? '日本語'
-                        : '한국어'}
-            </button>
-          ))}
+      {/* 主题模式 (Artideck 05e 3-card visual preview) */}
+      <div className="space-y-2.5">
+        <div className="text-[13.5px] font-medium text-text-primary">{t('settings.theme')}</div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {(['system', 'light', 'dark'] as const).map((t_) => {
+            const active = theme === t_;
+            return (
+              <button
+                key={t_}
+                type="button"
+                onClick={() => setTheme(t_)}
+                aria-pressed={active}
+                className={clsx(
+                  'group text-left rounded-[12px] border p-2.5 transition-all bg-bg-elevated',
+                  active
+                    ? 'border-accent ring-1 ring-accent/25 shadow-[var(--mp-shadow-ctrl)]'
+                    : 'border-border hover:border-border-strong',
+                )}
+              >
+                {/* Mini window preview matching Artideck 05e */}
+                <div className="h-[58px] rounded-[7px] border border-border overflow-hidden flex mb-2.5">
+                  {t_ === 'system' ? (
+                    <>
+                      <div className="w-1/2 bg-[#FFFFFF] flex flex-col justify-between p-1.5 border-r border-border">
+                        <div className="h-1.5 w-8 rounded-full bg-[#CBD5E1]" />
+                        <div className="h-2.5 w-6 rounded-[4px] bg-accent" />
+                      </div>
+                      <div className="w-1/2 bg-[#0F141D] flex flex-col justify-between p-1.5">
+                        <div className="h-1.5 w-8 rounded-full bg-[#334155]" />
+                        <div className="h-2.5 w-6 rounded-[4px] bg-accent self-end" />
+                      </div>
+                    </>
+                  ) : t_ === 'light' ? (
+                    <>
+                      <div className="w-[30%] bg-[#F1F5F9] border-r border-[#E2E8F0] p-1.5 space-y-1">
+                        <div className="h-1.5 w-full rounded-full bg-[#CBD5E1]" />
+                        <div className="h-1.5 w-2/3 rounded-full bg-[#E2E8F0]" />
+                      </div>
+                      <div className="flex-1 bg-[#FFFFFF] p-1.5 flex flex-col justify-between">
+                        <div className="h-1.5 w-1/2 rounded-full bg-[#E2E8F0]" />
+                        <div className="h-2.5 w-8 rounded-[4px] bg-accent self-end" />
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="w-[30%] bg-[#161B26] border-r border-[#263042] p-1.5 space-y-1">
+                        <div className="h-1.5 w-full rounded-full bg-[#334155]" />
+                        <div className="h-1.5 w-2/3 rounded-full bg-[#1E293B]" />
+                      </div>
+                      <div className="flex-1 bg-[#0F141D] p-1.5 flex flex-col justify-between">
+                        <div className="h-1.5 w-1/2 rounded-full bg-[#263042]" />
+                        <div className="h-2.5 w-8 rounded-[4px] bg-accent self-end" />
+                      </div>
+                    </>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <span className="text-[13px] font-medium text-text-primary">
+                    {t(`settings.theme${t_.charAt(0).toUpperCase() + t_.slice(1)}`)}
+                  </span>
+                  {active && <Check className="w-3.5 h-3.5 text-accent shrink-0" />}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* 主题 */}
-      <div className="bg-bg-secondary rounded-xl p-4 border border-border">
-        <div className="flex items-center gap-3 mb-3">
-          <Palette className="w-5 h-5 text-accent" />
-          <span className="font-medium text-text-primary">{t('settings.theme')}</span>
+      {/* 界面语言 (Artideck 05c hairline select row) */}
+      <div className="mp-s-row border-t border-border">
+        <div className="min-w-0">
+          <div className="text-[13.5px] font-medium text-text-primary">{t('settings.language')}</div>
+          <div className="text-[12px] text-text-secondary mt-0.5">
+            {t('settings.languageSystem')} / 简体中文 / 繁體中文 / English / 日本語 / 한국어
+          </div>
         </div>
-        <div className="flex gap-2">
-          {(['system', 'light', 'dark'] as const).map((t_) => (
-            <button
-              key={t_}
-              onClick={() => setTheme(t_)}
-              className={clsx(
-                'flex-1 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
-                theme === t_
-                  ? 'bg-accent text-on-accent'
-                  : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover',
-              )}
-            >
-              {t(`settings.theme${t_.charAt(0).toUpperCase() + t_.slice(1)}`)}
-            </button>
-          ))}
-        </div>
+        <select
+          aria-label={t('settings.language')}
+          value={language}
+          onChange={(e) =>
+            handleLanguageChange(
+              e.target.value as 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR',
+            )
+          }
+          className="mp-input w-[200px] shrink-0 text-[13px]"
+        >
+          <option value="system">{t('settings.languageSystem')}</option>
+          <option value="zh-CN">简体中文</option>
+          <option value="zh-TW">繁體中文</option>
+          <option value="en-US">English</option>
+          <option value="ja-JP">日本語</option>
+          <option value="ko-KR">한국어</option>
+        </select>
       </div>
 
       {/* 强调色 */}
-      <div className="bg-bg-secondary rounded-xl p-4 border border-border space-y-4">
-        <div className="flex items-center gap-3 mb-3">
-          <Palette className="w-5 h-5 text-accent" />
-          <span className="font-medium text-text-primary">{t('settings.accentColor')}</span>
-        </div>
+      <div className="py-3.5 border-b border-border space-y-3">
+        <div className="text-[13.5px] font-medium text-text-primary">{t('settings.accentColor')}</div>
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
           onDragEnd={handleAccentDragEnd}
         >
           <SortableContext items={customAccentIds} strategy={rectSortingStrategy}>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
               {accentColors.map((accent) => {
                 const isSelected = accentColor === accent.name;
                 if (accent.isCustom) {
@@ -171,20 +205,21 @@ export function AppearanceSection({
                 return (
                   <button
                     key={accent.name}
+                    type="button"
                     onClick={() => setAccentColor(accent.name as AccentColor)}
                     className={clsx(
-                      'relative flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors bg-bg-secondary border',
+                      'relative flex items-center gap-2 px-3 py-2 rounded-[8px] text-[13px] font-medium transition-colors bg-bg-elevated border',
                       isSelected
-                        ? 'border-accent bg-accent/10'
-                        : 'border-border hover:bg-bg-hover',
+                        ? 'border-accent bg-[var(--mp-accent-soft)] text-accent'
+                        : 'border-border text-text-secondary hover:border-border-strong hover:text-text-primary',
                     )}
                     aria-pressed={isSelected}
                   >
                     <span
-                      className="w-5 h-5 rounded-full flex-shrink-0 border border-border"
+                      className="w-4 h-4 rounded-full flex-shrink-0 border border-border"
                       style={{ background: `linear-gradient(135deg, ${accent.color} 50%, ${accent.secondary ?? accent.color} 50%)` }}
                     />
-                    <span className="truncate text-text-secondary">{accent.label}</span>
+                    <span className="truncate">{accent.label}</span>
                   </button>
                 );
               })}
@@ -193,7 +228,7 @@ export function AppearanceSection({
               <button
                 type="button"
                 onClick={onOpenCreateAccentModal}
-                className="flex items-center justify-center px-3 py-2 rounded-lg text-sm font-medium bg-bg-tertiary border-2 border-dashed border-border hover:bg-bg-hover text-text-muted transition-colors"
+                className="flex items-center justify-center px-3 py-2 rounded-[8px] text-sm font-medium bg-bg-panel border border-dashed border-border-strong hover:border-accent hover:text-accent text-text-muted transition-colors"
                 title={t('settings.addCustomAccent')}
               >
                 <span className="text-sm">+</span>
@@ -204,14 +239,19 @@ export function AppearanceSection({
       </div>
 
       {/* 背景图片 */}
-      <div className="bg-bg-secondary rounded-xl p-4 border border-border space-y-4">
-        <div className="flex items-center gap-3 mb-3">
-          <Image className="w-5 h-5 text-accent" />
-          <span className="font-medium text-text-primary">{t('settings.backgroundImage')}</span>
-        </div>
-        <div className="space-y-3">
-          <div className="flex gap-2">
+      <div className="space-y-3">
+        <div className="mp-s-row !border-b-0 !py-1">
+          <div className="min-w-0">
+            <div className="text-[13.5px] font-medium text-text-primary">
+              {t('settings.backgroundImage')}
+            </div>
+            {backgroundImage && (
+              <div className="text-[12px] text-text-muted truncate mt-0.5">{backgroundImage}</div>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={async () => {
                 if (!isTauri()) return;
                 try {
@@ -230,38 +270,36 @@ export function AppearanceSection({
                 }
               }}
               disabled={!isTauri()}
-              className="flex-1 px-4 py-2.5 rounded-lg text-sm font-medium bg-bg-tertiary text-text-secondary hover:bg-bg-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="mp-btn mp-btn-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {t('settings.selectBackgroundImage')}
             </button>
             {backgroundImage && (
               <button
+                type="button"
                 onClick={() => setBackgroundImage(undefined)}
-                className="px-4 py-2.5 rounded-lg text-sm font-medium bg-bg-tertiary text-text-secondary hover:bg-bg-hover transition-colors"
+                className="mp-btn mp-btn-sm"
               >
                 {t('settings.removeBackgroundImage')}
               </button>
             )}
           </div>
-          {backgroundImage && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-text-secondary">
-                  {t('settings.backgroundOpacity')}
-                </span>
-                <span className="text-sm text-text-primary font-medium">{backgroundOpacity}%</span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                value={backgroundOpacity}
-                onChange={(e) => setBackgroundOpacity(Number(e.target.value))}
-                className="w-full"
-              />
-            </div>
-          )}
         </div>
+        {backgroundImage && (
+          <div className="mp-s-row border-t border-border">
+            <span className="text-[13px] text-text-secondary">
+              {t('settings.backgroundOpacity')} ({backgroundOpacity}%)
+            </span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={backgroundOpacity}
+              onChange={(e) => setBackgroundOpacity(Number(e.target.value))}
+              className="w-[200px] accent-accent"
+            />
+          </div>
+        )}
       </div>
     </section>
   );

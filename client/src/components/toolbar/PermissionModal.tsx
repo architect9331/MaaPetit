@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { ShieldAlert, Loader2 } from 'lucide-react';
+import { ShieldAlert, Loader2, Info } from 'lucide-react';
 import { DialogFrame } from '@/components/ui/DialogFrame';
 
 interface PermissionModalProps {
@@ -22,14 +22,17 @@ export function PermissionModal({
       open={isOpen}
       onClose={onCancel}
       busy={isRestarting}
-      width={440}
+      width={460}
       closeLabel={t('common.close')}
       title={
-        <span className="inline-flex items-center gap-2">
-          <ShieldAlert className="w-4 h-4 text-warning shrink-0" />
+        <span className="inline-flex items-center gap-2.5">
+          <span className="w-7 h-7 rounded-[8px] border border-warning/35 bg-warning/10 text-warning inline-flex items-center justify-center shrink-0">
+            <ShieldAlert className="w-4 h-4" />
+          </span>
           <span>{t('permission.title')}</span>
         </span>
       }
+      description="所选控制器需管理员权限以截图及发送键鼠输入"
       footer={
         <>
           <button
@@ -52,17 +55,19 @@ export function PermissionModal({
                 <span>{t('permission.restarting')}</span>
               </>
             ) : (
-              <>
-                <ShieldAlert className="w-3.5 h-3.5" />
-                <span>{t('permission.restart')}</span>
-              </>
+              <span>{t('permission.restart')}</span>
             )}
           </button>
         </>
       }
     >
-      <p className="text-text-secondary text-sm leading-relaxed">{t('permission.message')}</p>
-      <p className="text-text-muted text-xs mt-3">{t('permission.hint')}</p>
+      <div className="space-y-3.5">
+        <p className="text-text-primary text-sm leading-relaxed">{t('permission.message')}</p>
+        <div className="flex items-start gap-2 rounded-[8px] border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] px-3 py-2.5 text-xs leading-5 text-text-primary">
+          <Info className="w-4 h-4 text-accent shrink-0 mt-0.5" />
+          <span>{t('permission.hint')}</span>
+        </div>
+      </div>
     </DialogFrame>
   );
 }

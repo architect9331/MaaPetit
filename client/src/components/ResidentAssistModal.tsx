@@ -179,12 +179,10 @@ export function ResidentAssistModal({
   };
 
   const headerContent = isPage ? (
-    <header className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg-secondary px-5 sm:px-7 py-3.5">
-      <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
-        <h1 className="text-[16px] font-semibold tracking-tight text-text-primary">
-          {t('residentAssist.modalTitle')}
-        </h1>
-        <span className="text-[12px] text-text-secondary tabular-nums">
+    <header className="mp-page-header">
+      <div className="mp-page-header-left">
+        <h1 className="mp-page-title">{t('redesign.nav.assist')}</h1>
+        <span className="hidden sm:inline text-[13px] text-text-secondary tabular-nums truncate">
           {t('residentAssist.modalSubtitle', {
             selected: selectedCount,
             total: totalCount,
@@ -192,14 +190,14 @@ export function ResidentAssistModal({
         </span>
         <span
           className={clsx(
-            'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium leading-none',
+            'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium leading-none shrink-0',
             assistEnabled
               ? assistStatus === 'running'
-                ? 'bg-accent/15 text-accent'
+                ? 'bg-[var(--mp-accent-soft)] text-accent'
                 : assistStatus === 'error'
                   ? 'bg-warning/15 text-warning'
-                  : 'bg-bg-tertiary text-text-secondary'
-              : 'bg-bg-tertiary text-text-secondary',
+                  : 'bg-bg-panel text-text-secondary'
+              : 'bg-bg-panel text-text-secondary',
           )}
         >
           <span
@@ -218,14 +216,14 @@ export function ResidentAssistModal({
         </span>
       </div>
 
-      <div className="flex items-center gap-3">
-        <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-bg-primary px-2.5 text-[12px] text-text-secondary">
-          <span>{t('settings.hotkeys.toggleDialogue')}</span>
+      <div className="mp-page-header-right">
+        <span className="hidden md:inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border bg-bg-panel px-2.5 text-[12px] text-text-secondary">
+          <span>{t('settings.hotkeys')}</span>
           <span className="mp-kbd">{hotkeyLabel}</span>
         </span>
         <label
           className={clsx(
-            'relative flex cursor-pointer items-center gap-2.5 text-[13px] font-medium text-text-primary',
+            'relative flex cursor-pointer items-center gap-2.5 text-[13px] font-medium text-text-primary whitespace-nowrap',
             selectedCount === 0 && !assistEnabled && 'opacity-50 cursor-not-allowed',
           )}
           title={t('residentAssist.masterTooltip')}
@@ -351,12 +349,12 @@ export function ResidentAssistModal({
       <div
         className={clsx(
           'flex-1 min-h-0 overflow-y-auto',
-          isPage ? 'px-5 sm:px-7 py-4.5' : 'p-4 sm:p-5',
+          isPage ? 'px-5 lg:px-8 py-5' : 'p-4 sm:p-5',
         )}
       >
-        <div className={clsx(isPage ? 'max-w-[960px] space-y-4' : 'space-y-3.5')}>
+        <div className={clsx(isPage ? 'max-w-[1040px] space-y-5' : 'space-y-3.5')}>
           {isPage && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-bg-secondary px-3.5 py-2.5 text-[12.5px] text-text-secondary">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border bg-bg-panel px-4 py-3 text-[13px] text-text-secondary">
               <span className="min-w-0 flex-1">{t('residentAssist.expandedSaveHint')}</span>
               <div className="flex items-center gap-2 shrink-0">
                 <button

@@ -1,8 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  Download,
-  Key,
   ExternalLink,
   Eye,
   EyeOff,
@@ -12,9 +10,6 @@ import {
   RefreshCw,
   PackageCheck,
   Bug,
-  Network,
-  Globe,
-  Github,
 } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -36,8 +31,9 @@ import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
 import { ReleaseNotes, DownloadProgressBar } from '../UpdateInfoCard';
 import { SwitchTrack } from '../ui/SwitchTrack';
+import { DialogFrame } from '../ui/DialogFrame';
 
-export function UpdateSection() {
+export function UpdateSection({ checkTrigger }: { checkTrigger?: number }) {
   const { t } = useTranslation();
   const {
     projectInterface,
@@ -81,6 +77,8 @@ export function UpdateSection() {
   const [savingCdk, setSavingCdk] = useState(false);
   const [savingGithubPat, setSavingGithubPat] = useState(false);
   const [credentialError, setCredentialError] = useState<string | null>(null);
+  const [proxyModalOpen, setProxyModalOpen] = useState(false);
+  const [showReleaseNotes, setShowReleaseNotes] = useState(false);
   const [proxyInput, setProxyInput] = useState(proxySettings?.url || '');
   const [proxyError, setProxyError] = useState(false);
   const [mirrorsInput, setMirrorsInput] = useState(
@@ -88,11 +86,7 @@ export function UpdateSection() {
   );
   const [mirrorsError, setMirrorsError] = useState<string | null>(null);
   const [checkFailed, setCheckFailed] = useState(false);
-  const [, setDebugLog] = useState<string[]>([]);
-
-  const addDebugLog = useCallback((msg: string) => {
-    setDebugLog((prev) => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`]);
-  }, []);
+  const lastTriggerRef = useRef(checkTrigger ?? 0);
 
   const langKey = getInterfaceLangKey(language);
   const translations = interfaceTranslations[langKey];
@@ -108,70 +102,73 @@ export function UpdateSection() {
   const githubPatLast4 = credentialStatus?.githubPatLast4 ?? mirrorChyanSettings.githubPatLast4;
   const credentialStoreUnavailable = credentialStatus ? !credentialStatus.available : false;
 
-  // 从操作系统凭据库读取“是否已配置 / 末四位”；不会读取完整凭据。
   useEffect(() => {
     if (!isDesktop) return;
     void refreshCredentialStatus();
   }, [isDesktop, refreshCredentialStatus, projectInterface?.name]);
 
-  // Mirror酱下载直连；回退 GitHub 后仍可配置代理。
   const isProxyDisabled = useMemo(() => {
     return downloadStatus === 'downloading' && updateInfo?.downloadSource === 'mirrorchyan';
   }, [downloadStatus, updateInfo?.downloadSource]);
 
-  // 判断是否为调试版本（interface 调试版本，或 MXU 自身开发模式）
   const isDebugMode = useMemo(() => {
     return import.meta.env.DEV || isDebugVersion(projectInterface?.version);
   }, [projectInterface?.version]);
 
-  // 处理代理输入框失焦事件
-  const handleProxyBlur = useCallback(() => {
-    const trimmed = proxyInput.trim();
-
-    if (trimmed === '') {
-      setProxySettings(undefined);
-      setProxyError(false);
-      return;
-    }
-
-    const settings = createProxySettings(trimmed);
-
-    if (settings) {
-      setProxySettings(settings);
-      setProxyInput(settings.url);
-      setProxyError(false);
-    } else {
-      setProxyError(true);
-    }
-  }, [proxyInput, setProxySettings]);
-
-  // 同步 proxySettings 到 proxyInput
   useEffect(() => {
     if (proxySettings?.url && proxySettings.url !== proxyInput) {
       setProxyInput(proxySettings.url);
     }
-  }, [proxySettings]);
+  }, [proxySettings?.url]);
 
-  // 同步已保存的自定义镜像站到输入框
   useEffect(() => {
     const joined = (mirrorChyanSettings.customMirrors || []).join('\n');
     setMirrorsInput((prev) => (prev.trim() === joined.trim() ? prev : joined));
   }, [mirrorChyanSettings.customMirrors]);
 
-  // 处理自定义镜像站失焦校验与保存
-  const handleMirrorsBlur = useCallback(() => {
+  const [customMirrorsOnlyDraft, setCustomMirrorsOnlyDraft] = useState(
+    Boolean(mirrorChyanSettings.customMirrorsOnly),
+  );
+  const checkInFlightRef = useRef(false);
+
+  const openProxyModal = useCallback(() => {
+    setProxyInput(proxySettings?.url || '');
+    setProxyError(false);
+    setMirrorsInput((mirrorChyanSettings.customMirrors || []).join('\n'));
+    setMirrorsError(null);
+    setCustomMirrorsOnlyDraft(Boolean(mirrorChyanSettings.customMirrorsOnly));
+    setProxyModalOpen(true);
+  }, [proxySettings?.url, mirrorChyanSettings.customMirrors, mirrorChyanSettings.customMirrorsOnly]);
+
+  const closeProxyModal = useCallback(() => {
+    setProxyModalOpen(false);
+    setProxyError(false);
+    setMirrorsError(null);
+    setProxyInput(proxySettings?.url || '');
+    setMirrorsInput((mirrorChyanSettings.customMirrors || []).join('\n'));
+    setCustomMirrorsOnlyDraft(Boolean(mirrorChyanSettings.customMirrorsOnly));
+  }, [proxySettings?.url, mirrorChyanSettings.customMirrors, mirrorChyanSettings.customMirrorsOnly]);
+
+  const saveProxyAndMirrors = useCallback(() => {
+    // 1. Validate proxy draft first without mutating store
+    const trimmedProxy = proxyInput.trim();
+    let nextProxySettings: ReturnType<typeof createProxySettings> | undefined = undefined;
+    if (trimmedProxy !== '') {
+      const parsedProxy = createProxySettings(trimmedProxy);
+      if (!parsedProxy) {
+        setProxyError(true);
+        return;
+      }
+      nextProxySettings = parsedProxy;
+    }
+
+    // 2. Validate custom mirrors draft without mutating store
     const rawTokens = mirrorsInput
       .split(/[\r\n,;\s]+/)
       .map((item) => item.trim())
       .filter(Boolean);
-    if (rawTokens.length === 0) {
-      setMirrorChyanCustomMirrors([]);
-      setMirrorsInput('');
-      setMirrorsError(null);
-      return;
-    }
-    const valid: string[] = [];
-    const invalid: string[] = [];
+    const validMirrors: string[] = [];
+    const invalidMirrors: string[] = [];
     for (const token of rawTokens) {
       const normalized = token.replace(/\/+$/, '');
       try {
@@ -182,24 +179,38 @@ export function UpdateSection() {
           !parsed.search &&
           !parsed.hash
         ) {
-          if (!valid.includes(normalized)) valid.push(normalized);
+          if (!validMirrors.includes(normalized)) validMirrors.push(normalized);
         } else {
-          invalid.push(token);
+          invalidMirrors.push(token);
         }
       } catch {
-        invalid.push(token);
+        invalidMirrors.push(token);
       }
     }
-    if (invalid.length > 0) {
-      setMirrorsError(t('extraSettings.customMirrorsInvalid', { url: invalid[0] }));
+    if (invalidMirrors.length > 0) {
+      setMirrorsError(t('extraSettings.customMirrorsInvalid', { url: invalidMirrors[0] }));
       return;
     }
-    setMirrorChyanCustomMirrors(valid);
-    setMirrorsInput(valid.join('\n'));
-    setMirrorsError(null);
-  }, [mirrorsInput, setMirrorChyanCustomMirrors]);
 
-  // 开始下载
+    // 3. All validations passed -> commit all 3 fields atomically
+    setProxyError(false);
+    setMirrorsError(null);
+    setProxySettings(nextProxySettings);
+    setProxyInput(nextProxySettings ? nextProxySettings.url : '');
+    setMirrorChyanCustomMirrors(validMirrors);
+    setMirrorsInput(validMirrors.join('\n'));
+    setMirrorChyanCustomMirrorsOnly(customMirrorsOnlyDraft);
+    setProxyModalOpen(false);
+  }, [
+    proxyInput,
+    mirrorsInput,
+    customMirrorsOnlyDraft,
+    setProxySettings,
+    setMirrorChyanCustomMirrors,
+    setMirrorChyanCustomMirrorsOnly,
+    t,
+  ]);
+
   const startDownload = useCallback(
     async (targetUpdateInfo?: typeof updateInfo) => {
       const info = targetUpdateInfo || updateInfo;
@@ -235,7 +246,6 @@ export function UpdateSection() {
         });
 
         if (result.success) {
-          // 使用实际保存路径（可能与请求路径不同，如果从 302 重定向检测到正确文件名）
           setDownloadSavePath(result.actualSavePath);
           setDownloadError(null);
           setDownloadStatus('completed');
@@ -270,7 +280,6 @@ export function UpdateSection() {
     ],
   );
 
-  // CDK 首次写入系统凭据库后，沿用原有逻辑尝试切换到 Mirror酱下载。
   const tryMirrorChyanAfterCdkSaved = useCallback(async () => {
     const isDownloadingFromGitHub =
       downloadStatus === 'downloading' && updateInfo?.downloadSource === 'github';
@@ -294,20 +303,9 @@ export function UpdateSection() {
     if (!shouldTryMirrorChyan) return;
 
     if (isDownloadingFromGitHub) {
-      addDebugLog('检测到新 CDK，正在停止 GitHub 下载并切换到 Mirror酱...');
       await cancelDownload();
-    } else if (isDownloadFailed) {
-      addDebugLog('检测到新 CDK，下载之前失败，尝试使用 Mirror酱 重新下载...');
-    } else if (isPendingGitHubDownload) {
-      addDebugLog('检测到新 CDK，GitHub 下载等待中，切换到 Mirror酱...');
-    } else if (noUpdateInfoYet) {
-      addDebugLog('检测到新 CDK，尚未获取到更新信息，使用 Mirror酱 检查更新...');
-    } else {
-      addDebugLog('检测到新 CDK，尝试获取 Mirror酱 下载链接...');
     }
-
     resetDownloadState();
-
     setUpdateCheckLoading(true);
     try {
       const result = await checkAndPrepareDownload({
@@ -322,18 +320,12 @@ export function UpdateSection() {
 
       if (result) {
         setUpdateInfo(result);
-        if (result.hasUpdate && result.downloadUrl && result.downloadSource === 'mirrorchyan') {
-          addDebugLog(`已切换到 Mirror酱 下载: ${result.versionName}`);
+        if (result.hasUpdate && result.downloadUrl) {
           await startDownload(result);
-        } else if (result.hasUpdate && result.downloadUrl) {
-          addDebugLog(`CDK 无效或不匹配，继续使用 ${result.downloadSource} 下载`);
-          await startDownload(result);
-        } else {
-          addDebugLog('无法获取 Mirror酱 下载链接，请检查 CDK');
         }
       }
-    } catch (err) {
-      addDebugLog(`切换下载源失败: ${err}`);
+    } catch {
+      // ignore
     } finally {
       setUpdateCheckLoading(false);
     }
@@ -347,21 +339,17 @@ export function UpdateSection() {
     setUpdateCheckLoading,
     setUpdateInfo,
     startDownload,
-    addDebugLog,
   ]);
 
   const credentialErrorMessage = useCallback((error: unknown) => {
     return error instanceof Error ? error.message : String(error);
   }, []);
 
-  // 保存新 CDK：完整值只发送给 Rust，由操作系统凭据库接管。
   const handleSaveCdk = useCallback(async () => {
     const value = cdkInput.trim();
     if (!value) return;
-
     const wasConfigured =
       credentialStatus?.cdkConfigured ?? mirrorChyanSettings.cdkConfigured ?? false;
-
     setSavingCdk(true);
     setCredentialError(null);
     try {
@@ -371,7 +359,9 @@ export function UpdateSection() {
         await tryMirrorChyanAfterCdkSaved();
       }
     } catch (error) {
-      setCredentialError(t('mirrorChyan.credentialSaveFailed', { error: credentialErrorMessage(error) }));
+      setCredentialError(
+        t('mirrorChyan.credentialSaveFailed', { error: credentialErrorMessage(error) }),
+      );
     } finally {
       setSavingCdk(false);
     }
@@ -392,7 +382,9 @@ export function UpdateSection() {
       await clearMirrorChyanCdk();
       setCdkInput('');
     } catch (error) {
-      setCredentialError(t('mirrorChyan.credentialSaveFailed', { error: credentialErrorMessage(error) }));
+      setCredentialError(
+        t('mirrorChyan.credentialSaveFailed', { error: credentialErrorMessage(error) }),
+      );
     } finally {
       setSavingCdk(false);
     }
@@ -401,14 +393,15 @@ export function UpdateSection() {
   const handleSaveGithubPat = useCallback(async () => {
     const value = githubPatInput.trim();
     if (!value) return;
-
     setSavingGithubPat(true);
     setCredentialError(null);
     try {
       await saveMirrorChyanGithubPat(value);
       setGithubPatInput('');
     } catch (error) {
-      setCredentialError(t('mirrorChyan.credentialSaveFailed', { error: credentialErrorMessage(error) }));
+      setCredentialError(
+        t('mirrorChyan.credentialSaveFailed', { error: credentialErrorMessage(error) }),
+      );
     } finally {
       setSavingGithubPat(false);
     }
@@ -421,44 +414,32 @@ export function UpdateSection() {
       await clearMirrorChyanGithubPat();
       setGithubPatInput('');
     } catch (error) {
-      setCredentialError(t('mirrorChyan.credentialSaveFailed', { error: credentialErrorMessage(error) }));
+      setCredentialError(
+        t('mirrorChyan.credentialSaveFailed', { error: credentialErrorMessage(error) }),
+      );
     } finally {
       setSavingGithubPat(false);
     }
   }, [clearMirrorChyanGithubPat, t, credentialErrorMessage]);
 
-  // 打开模态框并自动开始安装
   const handleInstallNow = useCallback(() => {
     setShowInstallConfirmModal(true);
     setInstallStatus('installing');
   }, [setShowInstallConfirmModal, setInstallStatus]);
 
-  // 慢速下载引导：本身已在更新分区内，把 CDK 输入框滚进视野即可，不抢焦点
   const handleScrollToCdkInput = useCallback(() => {
     cdkInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, []);
 
-  // 获取错误码对应的翻译文本
   const errorText = useMemo(() => {
     if (!updateInfo?.errorCode) return null;
     const code = updateInfo.errorCode;
-
-    if (code < 0) {
-      return t('mirrorChyan.errors.negative');
-    }
-
+    if (code < 0) return t('mirrorChyan.errors.negative');
     const knownCodes = [1001, 7001, 7002, 7003, 7004, 7005, 8001, 8002, 8003, 8004, 1];
-    if (knownCodes.includes(code)) {
-      return t(`mirrorChyan.errors.${code}`);
-    }
-
-    return t('mirrorChyan.errors.unknown', {
-      code,
-      message: updateInfo.errorMessage || '',
-    });
+    if (knownCodes.includes(code)) return t(`mirrorChyan.errors.${code}`);
+    return t('mirrorChyan.errors.unknown', { code, message: updateInfo.errorMessage || '' });
   }, [updateInfo?.errorCode, updateInfo?.errorMessage, t]);
 
-  // 判断是否为 CDK 相关错误
   const isCdkError = useMemo(() => {
     if (!updateInfo?.errorCode) return false;
     const cdkErrorCodes: number[] = [
@@ -478,22 +459,21 @@ export function UpdateSection() {
     return null;
   }, [updateInfo?.githubError?.code, t]);
 
-  // 检查更新
-  const handleCheckUpdate = async () => {
+  const handleCheckUpdate = useCallback(async () => {
+    if (
+      checkInFlightRef.current ||
+      updateCheckLoading ||
+      downloadStatus === 'downloading'
+    ) {
+      return;
+    }
     if (!(projectInterface?.mirrorchyan_rid || projectInterface?.github) || !projectInterface?.version) {
-      addDebugLog('未配置更新来源或 version，无法检查更新');
       return;
     }
-
-    if (import.meta.env.DEV) {
-      addDebugLog('MXU 开发模式，跳过检查更新');
-      return;
-    }
-
+    if (import.meta.env.DEV) return;
+    checkInFlightRef.current = true;
     setCheckFailed(false);
     setUpdateCheckLoading(true);
-    addDebugLog(`开始检查更新... (频道: ${mirrorChyanSettings.channel})`);
-
     try {
       const result = await checkAndPrepareDownload({
         resourceId: projectInterface.mirrorchyan_rid || '',
@@ -508,546 +488,546 @@ export function UpdateSection() {
       if (result) {
         setUpdateInfo(result);
         if (result.hasUpdate) {
-          addDebugLog(`发现新版本: ${result.versionName}`);
-          if (result.downloadUrl) {
-            addDebugLog(
-              `下载来源: ${result.downloadSource === 'github' ? 'GitHub' : 'Mirror酱 CDN'}`,
-            );
-            startDownload(result);
-          } else {
-            addDebugLog('无可用下载链接');
+          if (result.downloadUrl && useAppStore.getState().downloadStatus !== 'downloading') {
+            void startDownload(result);
           }
           setShowUpdateDialog(true);
-        } else if (
-          result.githubError?.code === 'rate_limited' ||
-          result.githubError?.code === 'unauthorized'
-        ) {
-          addDebugLog(`GitHub 更新检查失败: ${result.githubError.code}`);
-        } else {
-          addDebugLog(`当前已是最新版本: ${result.versionName}`);
         }
       } else {
-        addDebugLog('检查更新失败');
         setCheckFailed(true);
       }
-    } catch (err) {
-      addDebugLog(`检查更新出错: ${err}`);
+    } catch {
       setCheckFailed(true);
     } finally {
+      checkInFlightRef.current = false;
       setUpdateCheckLoading(false);
     }
-  };
+  }, [
+    updateCheckLoading,
+    downloadStatus,
+    projectInterface,
+    mirrorChyanSettings.channel,
+    proxySettings?.url,
+    setUpdateCheckLoading,
+    setUpdateInfo,
+    setShowUpdateDialog,
+    startDownload,
+  ]);
+
+  useEffect(() => {
+    if (checkTrigger && checkTrigger !== lastTriggerRef.current) {
+      lastTriggerRef.current = checkTrigger;
+      void handleCheckUpdate();
+    }
+  }, [checkTrigger, handleCheckUpdate]);
 
   if (!(projectInterface?.mirrorchyan_rid || projectInterface?.github)) {
     return null;
   }
 
+  const customMirrorCount = mirrorChyanSettings.customMirrors?.length ?? 0;
+  const proxySummary = [
+    proxySettings?.url ? `代理: ${proxySettings.url}` : '未配置代理',
+    customMirrorCount > 0 ? `已启用 ${customMirrorCount} 个自定义镜像` : '未配置自定义镜像',
+    `仅用自定义镜像: ${mirrorChyanSettings.customMirrorsOnly ? '开' : '关'}`,
+  ].join(' · ');
+
   return (
-    <section id="section-update" className="space-y-4 scroll-mt-4">
-      <h2 className="text-sm font-semibold text-text-primary uppercase tracking-wider flex items-center gap-2">
-        <Download className="w-4 h-4" />
-        {t('mirrorChyan.title')}
-      </h2>
-
-      <div className="bg-bg-secondary rounded-xl p-4 border border-border space-y-5">
-        {/* 凭据存储错误：不可用时明确报错，绝不回退到配置文件明文/弱加密 */}
-        {credentialError && (
-          <div className="flex items-start gap-2 text-xs text-error">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{credentialError}</span>
-          </div>
-        )}
-        {credentialStoreUnavailable && (
-          <div className="flex items-start gap-2 text-xs text-error">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>
-              {t('mirrorChyan.credentialStoreUnavailable', {
-                error: credentialStatus?.error || t('common.error'),
-              })}
-            </span>
-          </div>
-        )}
-        {credentialStatus?.legacyPending && (
-          <div className="flex items-start gap-2 text-xs text-warning">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{t('mirrorChyan.credentialLegacyPending')}</span>
-          </div>
-        )}
-
-        {/* 调试模式提示 */}
-        {isDebugMode ? (
-          <div className="flex items-center gap-3 py-2 text-text-muted">
-            <Bug className="w-5 h-5 text-warning" />
-            <span className="text-sm">{t('mirrorChyan.debugModeNotice')}</span>
-          </div>
-        ) : (
-          <>
-            {/* 更新频道 */}
-            {hasMirrorChyan && (
-              <>
-                <div>
-                  <div className="flex items-center gap-3 mb-3">
-                    <Download className="w-5 h-5 text-accent" />
-                    <span className="font-medium text-text-primary">{t('mirrorChyan.channel')}</span>
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => setMirrorChyanChannel('stable')}
-                      className={clsx(
-                        'flex-1 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
-                        mirrorChyanSettings.channel === 'stable'
-                          ? 'bg-accent text-on-accent'
-                          : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover',
-                      )}
-                    >
-                      {t('mirrorChyan.channelStable')}
-                    </button>
-                    <button
-                      onClick={() => setMirrorChyanChannel('beta')}
-                      className={clsx(
-                        'flex-1 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
-                        mirrorChyanSettings.channel === 'beta'
-                          ? 'bg-accent text-on-accent'
-                          : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover',
-                      )}
-                    >
-                      {t('mirrorChyan.channelBeta')}
-                    </button>
-                  </div>
-                </div>
-
-                {/* CDK 输入 */}
-                <div className="pt-4 border-t border-border">
-                  <div className="flex items-center gap-3 mb-3">
-                    <Key className="w-5 h-5 text-accent" />
-                    <span className="font-medium text-text-primary">{t('mirrorChyan.cdk')}</span>
-                    <button
-                      onClick={() => openMirrorChyanWebsite('maapetit_settings')}
-                      className="ml-auto text-xs text-accent hover:underline flex items-center gap-1"
-                    >
-                      {t('mirrorChyan.getCdk')}
-                      <ExternalLink className="w-3 h-3" />
-                    </button>
-                  </div>
-                  {isDesktop ? (
-                    <>
-                      <div className="relative">
-                        <input
-                          ref={cdkInputRef}
-                          type={showCdk ? 'text' : 'password'}
-                          value={cdkInput}
-                          onChange={(e) => setCdkInput(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') void handleSaveCdk();
-                          }}
-                          placeholder={t('mirrorChyan.cdkPlaceholder')}
-                          autoComplete="off"
-                          spellCheck={false}
-                          className="w-full px-3 py-2.5 pr-10 rounded-lg bg-bg-tertiary border border-border text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent/50"
-                        />
-                        <button
-                          onClick={() => setShowCdk(!showCdk)}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-text-muted hover:text-text-secondary transition-colors"
-                        >
-                          {showCdk ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                      <div className="mt-2 flex items-center gap-2">
-                        <button
-                          onClick={() => void handleSaveCdk()}
-                          disabled={!cdkInput.trim() || savingCdk}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-accent text-on-accent disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          {savingCdk && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                          {t('common.save')}
-                        </button>
-                        {cdkConfigured && (
-                          <button
-                            onClick={() => void handleClearCdk()}
-                            disabled={savingCdk}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-bg-tertiary text-text-secondary hover:bg-bg-hover disabled:opacity-50"
-                          >
-                            {t('common.delete')}
-                          </button>
-                        )}
-                        <span className="ml-auto text-xs text-text-muted">
-                          {cdkConfigured
-                            ? cdkLast4
-                              ? t('mirrorChyan.cdkSaved', { last4: cdkLast4 })
-                              : t('mirrorChyan.credentialConfigured')
-                            : t('mirrorChyan.credentialNotConfigured')}
-                        </span>
-                      </div>
-                    </>
-                  ) : (
-                    <p className="text-xs text-text-muted">
-                      {t('mirrorChyan.credentialDesktopOnly')}
-                    </p>
-                  )}
-                  <div className="mt-3 text-xs text-text-muted leading-relaxed">
-                    <p>
-                      <button
-                        onClick={() => openMirrorChyanWebsite('maapetit_settings_hint')}
-                        className="text-accent hover:underline"
-                      >
-                        {t('mirrorChyan.serviceName')}
-                      </button>
-                      {t('mirrorChyan.cdkHintAfterLink', { projectName })}
-                    </p>
-                  </div>
-                </div>
-
-              </>
+    <section id="section-update" className="space-y-3 scroll-mt-4">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-[15px] font-semibold text-text-primary">软件更新与系统凭据</h2>
+        {!updateInfo?.hasUpdate && !isDebugMode && (
+          <button
+            type="button"
+            onClick={() => void handleCheckUpdate()}
+            disabled={updateCheckLoading || downloadStatus === 'downloading'}
+            className="mp-btn mp-btn-sm md:hidden"
+          >
+            {updateCheckLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
             )}
+            <span>{updateCheckLoading ? t('mirrorChyan.checking') : t('mirrorChyan.checkUpdate')}</span>
+          </button>
+        )}
+      </div>
 
-            {/* GitHub Token 输入（GitHub 免费线路限流时可提升配额） */}
-            <div className="pt-4 border-t border-border">
-              <div className="flex items-center gap-3 mb-3">
-                <Github className="w-5 h-5 text-accent" />
-                <span className="font-medium text-text-primary">{t('mirrorChyan.githubToken')}</span>
+      {/* Alerts */}
+      {credentialError && (
+        <div className="flex items-start gap-2 rounded-[8px] border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{credentialError}</span>
+        </div>
+      )}
+      {credentialStoreUnavailable && (
+        <div className="flex items-start gap-2 rounded-[8px] border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>
+            {t('mirrorChyan.credentialStoreUnavailable', {
+              error: credentialStatus?.error || t('common.error'),
+            })}
+          </span>
+        </div>
+      )}
+      {credentialStatus?.legacyPending && (
+        <div className="flex items-start gap-2 rounded-[8px] border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{t('mirrorChyan.credentialLegacyPending')}</span>
+        </div>
+      )}
+
+      {/* Soft blue update available banner (05g) */}
+      {updateInfo?.hasUpdate && (
+        <div className="rounded-[10px] border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] px-4 py-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-[14px] font-semibold text-text-primary">
+                <span>{t('mirrorChyan.newVersion')}</span>
+                <span className="font-mono text-accent">{updateInfo.versionName}</span>
+                {updateInfo.channel && updateInfo.channel !== 'stable' && (
+                  <span className="rounded px-1.5 py-0.5 bg-warning/20 text-warning text-[11px] font-medium">
+                    {updateInfo.channel}
+                  </span>
+                )}
               </div>
+              <p className="text-xs text-text-secondary mt-0.5">
+                {t('mirrorChyan.currentVersion')} {projectInterface?.version || '—'} ·{' '}
+                {updateInfo.downloadSource === 'mirrorchyan'
+                  ? t('mirrorChyan.sourceMirror', 'Mirror酱高速线路')
+                  : t('mirrorChyan.sourceGithub', 'GitHub 线路')}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {updateInfo.releaseNote && (
+                <button
+                  type="button"
+                  onClick={() => setShowReleaseNotes((v) => !v)}
+                  className="mp-btn mp-btn-sm"
+                >
+                  {showReleaseNotes
+                    ? t('mirrorChyan.hideReleaseNotes', '收起更新日志')
+                    : t('mirrorChyan.viewReleaseNotes', '查看更新日志')}
+                </button>
+              )}
+              {downloadStatus === 'completed' && installStatus === 'idle' ? (
+                <button
+                  type="button"
+                  onClick={handleInstallNow}
+                  className="mp-btn mp-btn-sm mp-btn-primary"
+                >
+                  <PackageCheck className="w-3.5 h-3.5" />
+                  <span>{t('mirrorChyan.installNow')}</span>
+                </button>
+              ) : downloadStatus === 'downloading' ? (
+                <span className="mp-btn mp-btn-sm opacity-75">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>{t('mirrorChyan.downloading')}</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!updateInfo.downloadUrl}
+                  onClick={() => void startDownload()}
+                  className="mp-btn mp-btn-sm mp-btn-primary"
+                >
+                  {t('mirrorChyan.downloadAndInstall', '下载并安装')}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {showReleaseNotes && updateInfo.releaseNote && (
+            <ReleaseNotes
+              releaseNote={updateInfo.releaseNote}
+              collapsibleTitle={false}
+              maxHeightClass="max-h-36"
+              bgClass="bg-bg-elevated"
+              textSizeClass="text-xs"
+            />
+          )}
+
+          {updateInfo.downloadUrl && downloadStatus !== 'idle' && (
+            <DownloadProgressBar
+              downloadStatus={downloadStatus}
+              downloadProgress={downloadProgress}
+              downloadError={downloadError}
+              fileSize={updateInfo.fileSize}
+              downloadSource={updateInfo.downloadSource}
+              onInstallClick={handleInstallNow}
+              onRetryClick={() => {
+                resetDownloadState();
+                void startDownload();
+              }}
+              progressBgClass="bg-bg-elevated"
+              onSlowDownloadHintClick={handleScrollToCdkInput}
+            />
+          )}
+
+          {updateInfo.errorCode && errorText && (
+            <div
+              className={clsx(
+                'flex items-start gap-2 rounded-[8px] px-2.5 py-2 text-xs',
+                isCdkError ? 'bg-warning/10 text-warning' : 'bg-error/10 text-error',
+              )}
+            >
+              <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+              <span>{errorText}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {isDebugMode && !updateInfo?.hasUpdate && (
+        <div className="flex items-center gap-2 rounded-[8px] border border-border bg-bg-panel px-3 py-2 text-xs text-text-muted">
+          <Bug className="w-3.5 h-3.5 text-warning shrink-0" />
+          <span>{t('mirrorChyan.debugModeNotice')}</span>
+        </div>
+      )}
+
+      {!updateCheckLoading &&
+        updateInfo &&
+        !updateInfo.hasUpdate &&
+        !updateInfo.errorCode &&
+        !githubErrorText && (
+          <p className="text-xs text-text-muted">
+            {t('mirrorChyan.upToDate', { version: updateInfo.versionName })}
+          </p>
+        )}
+
+      {checkFailed && !updateCheckLoading && (
+        <div className="flex items-start gap-2 rounded-[8px] border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+          <div>
+            <p>{t('mirrorChyan.checkFailed')}</p>
+            <p className="opacity-80 mt-0.5">{t('mirrorChyan.checkFailedHint')}</p>
+          </div>
+        </div>
+      )}
+
+      {updateInfo && !updateInfo.hasUpdate && (errorText || githubErrorText) && (
+        <div className="flex items-start gap-2 rounded-[8px] border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+          <span>{errorText || githubErrorText}</span>
+        </div>
+      )}
+
+      {/* Hairline settings rows (05g) */}
+      <div>
+        {hasMirrorChyan && (
+          <div className="mp-s-row">
+            <div className="min-w-0">
+              <div className="mp-s-label">{t('mirrorChyan.channel')}</div>
+              <p className="mp-s-desc">正式版优先可靠，公测版可提前体验新功能</p>
+            </div>
+            <div className="mp-s-ctrl">
+              <select
+                value={mirrorChyanSettings.channel}
+                aria-label={t('mirrorChyan.channel')}
+                onChange={(e) =>
+                  setMirrorChyanChannel(e.target.value as 'stable' | 'beta')
+                }
+                className="mp-input !h-8 !py-0 w-36"
+              >
+                <option value="stable">{t('mirrorChyan.channelStable')}</option>
+                <option value="beta">{t('mirrorChyan.channelBeta')}</option>
+              </select>
+            </div>
+          </div>
+        )}
+
+        {hasMirrorChyan && (
+          <div className="mp-s-row">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="mp-s-label">{t('mirrorChyan.cdk')}</span>
+                {cdkConfigured && (
+                  <span className="rounded-full bg-[var(--mp-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-accent tabular-nums">
+                    {cdkLast4
+                      ? t('mirrorChyan.cdkSaved', { last4: cdkLast4 })
+                      : t('mirrorChyan.credentialConfigured')}
+                  </span>
+                )}
+              </div>
+              <p className="mp-s-desc">
+                {t('mirrorChyan.cdkHintAfterLink', { projectName })}
+              </p>
+              <button
+                type="button"
+                onClick={() => openMirrorChyanWebsite('maapetit_settings')}
+                className="mt-1 inline-flex items-center gap-1 text-xs text-accent hover:underline"
+              >
+                <span>{t('mirrorChyan.getCdk')}</span>
+                <ExternalLink className="w-3 h-3" />
+              </button>
+            </div>
+            <div className="mp-s-ctrl flex-wrap">
               {isDesktop ? (
                 <>
                   <div className="relative">
                     <input
-                      type={showGithubPat ? 'text' : 'password'}
-                      value={githubPatInput}
-                      onChange={(e) => setGithubPatInput(e.target.value)}
+                      ref={cdkInputRef}
+                      type={showCdk ? 'text' : 'password'}
+                      value={cdkInput}
+                      onChange={(e) => setCdkInput(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') void handleSaveGithubPat();
+                        if (e.key === 'Enter') void handleSaveCdk();
                       }}
-                      placeholder={t('mirrorChyan.githubTokenPlaceholder')}
+                      placeholder={t('mirrorChyan.cdkPlaceholder')}
                       autoComplete="off"
                       spellCheck={false}
-                      className="w-full px-3 py-2.5 pr-10 rounded-lg bg-bg-tertiary border border-border text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent/50"
+                      className="mp-input !h-8 w-44 pr-8 text-xs"
                     />
                     <button
-                      onClick={() => setShowGithubPat(!showGithubPat)}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-text-muted hover:text-text-secondary transition-colors"
+                      type="button"
+                      onClick={() => setShowCdk((v) => !v)}
+                      aria-label={showCdk ? '隐藏 CDK' : '显示 CDK'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
                     >
-                      {showGithubPat ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {showCdk ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
                   </div>
-                  <div className="mt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveCdk()}
+                    disabled={!cdkInput.trim() || savingCdk}
+                    className="mp-btn mp-btn-sm"
+                  >
+                    {savingCdk && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{t('common.save')}</span>
+                  </button>
+                  {cdkConfigured && (
                     <button
-                      onClick={() => void handleSaveGithubPat()}
-                      disabled={!githubPatInput.trim() || savingGithubPat}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-accent text-on-accent disabled:opacity-50 disabled:cursor-not-allowed"
+                      type="button"
+                      onClick={() => void handleClearCdk()}
+                      disabled={savingCdk}
+                      className="mp-btn mp-btn-sm mp-btn-ghost !text-error"
                     >
-                      {savingGithubPat && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      {t('common.save')}
+                      {t('common.delete')}
                     </button>
-                    {githubPatConfigured && (
-                      <button
-                        onClick={() => void handleClearGithubPat()}
-                        disabled={savingGithubPat}
-                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-bg-tertiary text-text-secondary hover:bg-bg-hover disabled:opacity-50"
-                      >
-                        {t('common.delete')}
-                      </button>
-                    )}
-                    <span className="ml-auto text-xs text-text-muted">
-                      {githubPatConfigured
-                        ? githubPatLast4
-                          ? t('mirrorChyan.githubTokenSaved', { last4: githubPatLast4 })
-                          : t('mirrorChyan.credentialConfigured')
-                        : t('mirrorChyan.credentialNotConfigured')}
-                    </span>
-                  </div>
+                  )}
                 </>
               ) : (
-                <p className="text-xs text-text-muted">{t('mirrorChyan.credentialDesktopOnly')}</p>
+                <span className="text-xs text-text-muted">
+                  {t('mirrorChyan.credentialDesktopOnly')}
+                </span>
               )}
-              <div className="mt-3 text-xs text-text-muted leading-relaxed space-y-1">
-                <p>{t('mirrorChyan.githubTokenHint')}</p>
-              </div>
             </div>
+          </div>
+        )}
 
-            {/* 代理设置 */}
-            {!isProxyDisabled && (
-              <div className="pt-4 border-t border-border">
-                <div className="flex items-center gap-3 mb-3">
-                  <Network className="w-5 h-5 text-accent" />
-                  <span className="font-medium text-text-primary">{t('proxy.title')}</span>
-                </div>
+        {/* GitHub Token */}
+        <div className="mp-s-row">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mp-s-label">{t('mirrorChyan.githubToken')}</span>
+              {githubPatConfigured && (
+                <span className="rounded-full bg-[var(--mp-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-accent tabular-nums">
+                  {githubPatLast4
+                    ? t('mirrorChyan.githubTokenSaved', { last4: githubPatLast4 })
+                    : t('mirrorChyan.credentialConfigured')}
+                </span>
+              )}
+            </div>
+            <p className="mp-s-desc">{t('mirrorChyan.githubTokenHint')}</p>
+          </div>
+          <div className="mp-s-ctrl flex-wrap">
+            {isDesktop ? (
+              <>
                 <div className="relative">
                   <input
-                    type="text"
-                    value={proxyInput}
-                    onChange={(e) => {
-                      setProxyInput(e.target.value);
-                      setProxyError(false);
+                    type={showGithubPat ? 'text' : 'password'}
+                    value={githubPatInput}
+                    onChange={(e) => setGithubPatInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleSaveGithubPat();
                     }}
-                    onBlur={handleProxyBlur}
-                    placeholder={t('proxy.urlPlaceholder')}
-                    className={clsx(
-                      'w-full px-3 py-2.5 rounded-lg bg-bg-tertiary border text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent/50',
-                      proxyError ? 'border-error' : 'border-border',
-                    )}
+                    placeholder={t('mirrorChyan.githubTokenPlaceholder')}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="mp-input !h-8 w-44 pr-8 text-xs"
                   />
-                </div>
-                {proxyError && (
-                  <p className="mt-2 text-xs text-error flex items-center gap-1">
-                    <AlertCircle className="w-3 h-3" />
-                    {t('proxy.invalid')}
-                  </p>
-                )}
-                <div className="mt-3 text-xs text-text-muted leading-relaxed space-y-1">
-                  <p>{t('proxy.urlHint')}</p>
-                </div>
-              </div>
-            )}
-
-            {/* 自定义 GitHub 镜像加速（持久化在用户配置，更新不被覆盖） */}
-            {!isProxyDisabled && (
-              <div className="pt-4 border-t border-border">
-                <div className="flex items-center gap-3 mb-3">
-                  <Globe className="w-5 h-5 text-accent" />
-                  <span className="font-medium text-text-primary">
-                    {t('extraSettings.customMirrorsTitle')}
-                  </span>
-                  {(mirrorChyanSettings.customMirrors?.length ?? 0) > 0 && (
-                    <span className="ml-auto text-xs text-accent">
-                      {t('extraSettings.customMirrorsCount', {
-                        count: mirrorChyanSettings.customMirrors!.length,
-                      })}
-                    </span>
-                  )}
-                </div>
-                <textarea
-                  rows={2}
-                  value={mirrorsInput}
-                  onChange={(e) => {
-                    setMirrorsInput(e.target.value);
-                    setMirrorsError(null);
-                  }}
-                  onBlur={handleMirrorsBlur}
-                  placeholder={t('extraSettings.customMirrorsPlaceholder')}
-                  className={clsx(
-                    'w-full px-3 py-2 rounded-lg bg-bg-tertiary border text-sm font-mono text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 resize-y',
-                    mirrorsError ? 'border-error' : 'border-border',
-                  )}
-                />
-                {mirrorsError && (
-                  <p className="mt-2 text-xs text-error flex items-center gap-1">
-                    <AlertCircle className="w-3 h-3 shrink-0" />
-                    <span>{mirrorsError}</span>
-                  </p>
-                )}
-                <label className="relative mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-bg-tertiary/60 px-3 py-2">
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-text-primary">
-                      {t('extraSettings.customMirrorsOnly')}
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-text-muted leading-relaxed">
-                      {t('extraSettings.customMirrorsOnlyHint')}
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    className="peer sr-only"
-                    checked={!!mirrorChyanSettings.customMirrorsOnly}
-                    onChange={(e) => setMirrorChyanCustomMirrorsOnly(e.target.checked)}
-                  />
-                  <SwitchTrack checked={!!mirrorChyanSettings.customMirrorsOnly} />
-                </label>
-                {mirrorChyanSettings.customMirrorsOnly &&
-                  (mirrorChyanSettings.customMirrors?.length ?? 0) === 0 && (
-                    <p className="mt-1.5 text-xs text-warning flex items-center gap-1">
-                      <AlertTriangle className="w-3 h-3 shrink-0" />
-                      <span>{t('extraSettings.customMirrorsEmptyWarn')}</span>
-                    </p>
-                  )}
-                <div className="mt-2.5 text-xs text-text-muted leading-relaxed">
-                  <p>{t('extraSettings.customMirrorsHint')}</p>
-                </div>
-              </div>
-            )}
-
-            {/* 检查更新按钮 */}
-            <div className="pt-4 border-t border-border space-y-4">
-              {downloadStatus === 'downloading' ? (
-                <div className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium bg-bg-tertiary text-text-muted">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  {t('mirrorChyan.downloading')}
-                </div>
-              ) : downloadStatus === 'completed' && installStatus === 'idle' ? (
-                <button
-                  onClick={handleInstallNow}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium bg-accent text-on-accent hover:bg-accent-hover transition-colors"
-                >
-                  <PackageCheck className="w-4 h-4" />
-                  {t('mirrorChyan.installNow')}
-                </button>
-              ) : (
-                <button
-                  onClick={handleCheckUpdate}
-                  disabled={updateCheckLoading}
-                  className={clsx(
-                    'w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
-                    updateCheckLoading
-                      ? 'bg-bg-tertiary text-text-muted cursor-not-allowed'
-                      : 'bg-accent text-on-accent hover:bg-accent-hover',
-                  )}
-                >
-                  {updateCheckLoading ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      {t('mirrorChyan.checking')}
-                    </>
-                  ) : (
-                    <>
-                      <RefreshCw className="w-4 h-4" />
-                      {t('mirrorChyan.checkUpdate')}
-                    </>
-                  )}
-                </button>
-              )}
-
-              {/* 更新状态显示 */}
-              {!updateCheckLoading && updateInfo && !updateInfo.hasUpdate && !updateInfo.errorCode && !githubErrorText && (
-                <p className="text-xs text-center text-text-muted">
-                  {t('mirrorChyan.upToDate', { version: updateInfo.versionName })}
-                </p>
-              )}
-
-              {/* 网络异常导致检查失败 */}
-              {checkFailed && !updateCheckLoading && (
-                <div className="flex items-start gap-2 p-3 rounded-lg text-sm bg-error/10 text-error border border-error/30">
-                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-                  <div className="space-y-1">
-                    <p>{t('mirrorChyan.checkFailed')}</p>
-                    <p className="text-xs opacity-80">{t('mirrorChyan.checkFailedHint')}</p>
-                  </div>
-                </div>
-              )}
-
-              {/* 有更新时显示更新内容和下载进度 */}
-              {updateInfo?.hasUpdate && (
-                <div className="space-y-4 p-4 bg-bg-tertiary rounded-lg border border-border">
-                  {/* 新版本标题 */}
-                  <div className="flex items-center gap-2">
-                    <Download className="w-4 h-4 text-accent" />
-                    <span className="text-sm font-medium text-text-primary">
-                      {t('mirrorChyan.newVersion')}
-                    </span>
-                    <span className="font-mono text-sm text-accent font-semibold">
-                      {updateInfo.versionName}
-                    </span>
-                    {updateInfo.channel && updateInfo.channel !== 'stable' && (
-                      <span className="px-1.5 py-0.5 bg-warning/20 text-warning text-xs rounded-lg font-medium">
-                        {updateInfo.channel}
-                      </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowGithubPat((v) => !v)}
+                    aria-label={showGithubPat ? '隐藏 Token' : '显示 Token'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
+                  >
+                    {showGithubPat ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
                     )}
-                  </div>
-
-                  {/* 更新日志 */}
-                  {updateInfo.releaseNote && (
-                    <ReleaseNotes
-                      releaseNote={updateInfo.releaseNote}
-                      collapsibleTitle
-                      maxHeightClass="max-h-32"
-                      bgClass="bg-bg-secondary"
-                      textSizeClass="text-xs"
-                    />
-                  )}
-
-                  {/* API 错误提示 */}
-                  {updateInfo.errorCode && errorText && (
-                    <div
-                      className={clsx(
-                        'flex items-start gap-2 p-2 rounded-lg text-xs',
-                        isCdkError ? 'bg-warning/10 text-warning' : 'bg-error/10 text-error',
-                      )}
-                    >
-                      <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                      <span>{errorText}</span>
-                    </div>
-                  )}
-
-                  {/* 没有下载链接的提示 */}
-                  {!updateInfo.downloadUrl && !updateInfo.errorCode && (
-                    <div
-                      className={clsx(
-                        'flex items-start gap-2 text-xs',
-                        updateInfo.githubError?.code === 'rate_limited' ||
-                          updateInfo.githubError?.code === 'unauthorized'
-                          ? 'text-warning'
-                          : 'text-text-muted',
-                      )}
-                    >
-                      <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                      <span>
-                        {updateInfo.githubError?.code === 'rate_limited'
-                          ? t('mirrorChyan.githubRateLimited')
-                          : updateInfo.githubError?.code === 'unauthorized'
-                            ? t('mirrorChyan.githubTokenInvalid')
-                            : t('mirrorChyan.noDownloadUrl')}
-                      </span>
-                    </div>
-                  )}
-
-                  {/* 下载进度 */}
-                  {updateInfo.downloadUrl && downloadStatus !== 'idle' && (
-                    <DownloadProgressBar
-                      downloadStatus={downloadStatus}
-                      downloadProgress={downloadProgress}
-                      downloadError={downloadError}
-                      fileSize={updateInfo.fileSize}
-                      downloadSource={updateInfo.downloadSource}
-                      onInstallClick={handleInstallNow}
-                      onRetryClick={() => {
-                        resetDownloadState();
-                        startDownload();
-                      }}
-                      progressBgClass="bg-bg-secondary"
-                      onSlowDownloadHintClick={handleScrollToCdkInput}
-                    />
-                  )}
-
-                  {/* 等待下载 */}
-                  {updateInfo.downloadUrl && downloadStatus === 'idle' && (
-                    <div className="flex items-center gap-2 text-xs text-text-muted">
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>{t('mirrorChyan.preparingDownload')}</span>
-                    </div>
-                  )}
+                  </button>
                 </div>
-              )}
-
-              {/* 只有错误没有更新时显示错误 */}
-              {updateInfo && !updateInfo.hasUpdate && updateInfo.errorCode && errorText && (
-                <div
-                  className={clsx(
-                    'flex items-start gap-2 p-3 rounded-lg text-sm',
-                    isCdkError
-                      ? 'bg-warning/10 text-warning border border-warning/30'
-                      : 'bg-error/10 text-error border border-error/30',
-                  )}
+                <button
+                  type="button"
+                  onClick={() => void handleSaveGithubPat()}
+                  disabled={!githubPatInput.trim() || savingGithubPat}
+                  className="mp-btn mp-btn-sm mp-btn-primary"
                 >
-                  <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
-                  <div className="space-y-1">
-                    <p>{errorText}</p>
-                    {isCdkError && <p className="text-xs opacity-80">{t('mirrorChyan.cdkHint')}</p>}
-                  </div>
-                </div>
-              )}
+                  {savingGithubPat && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{t('common.save')}</span>
+                </button>
+                {githubPatConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearGithubPat()}
+                    disabled={savingGithubPat}
+                    className="mp-btn mp-btn-sm mp-btn-ghost !text-error"
+                  >
+                    {t('common.delete')}
+                  </button>
+                )}
+              </>
+            ) : (
+              <span className="text-xs text-text-muted">
+                {t('mirrorChyan.credentialDesktopOnly')}
+              </span>
+            )}
+          </div>
+        </div>
 
-              {/* 没有更新、但 GitHub 检查本身失败（限流/Token 无效） */}
-              {updateInfo && !updateInfo.hasUpdate && githubErrorText && (
-                <div className="flex items-start gap-2 p-3 rounded-lg text-sm bg-warning/10 text-warning border border-warning/30">
-                  <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
-                  <div className="space-y-1">
-                    <p>{githubErrorText}</p>
-                    <p className="text-xs opacity-80">{t('mirrorChyan.checkFailedHint')}</p>
-                  </div>
-                </div>
-              )}
+        {/* Proxy & Custom Mirrors modal trigger row (05g -> 05h) */}
+        {!isProxyDisabled && (
+          <div className="mp-s-row">
+            <div className="min-w-0">
+              <div className="mp-s-label">网络代理与自定义 GitHub 镜像</div>
+              <p className="mp-s-desc truncate">{proxySummary}</p>
             </div>
-          </>
+            <div className="mp-s-ctrl">
+              <button
+                type="button"
+                onClick={openProxyModal}
+                className="mp-btn mp-btn-sm"
+              >
+                {t('extraSettings.configureProxyMirrors', '配置代理与镜像')}
+              </button>
+            </div>
+          </div>
         )}
       </div>
+
+      {/* Proxy & Custom GitHub Mirrors DialogFrame Modal (05h) */}
+      <DialogFrame
+        open={proxyModalOpen}
+        onClose={closeProxyModal}
+        width={520}
+        title={t('extraSettings.proxyAndMirrorsTitle', '网络代理与自定义 GitHub 镜像')}
+        description={t('extraSettings.proxyAndMirrorsDesc', '来自「设置 › 更新与关于」（保存时自动校验 URL 格式）')}
+        closeLabel={t('common.close')}
+        bodyClassName="space-y-4"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={closeProxyModal}
+              className="mp-btn mp-btn-sm"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="button"
+              onClick={saveProxyAndMirrors}
+              className="mp-btn mp-btn-sm mp-btn-primary"
+            >
+              {t('common.save')}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-text-primary">{t('proxy.title')}</span>
+            <span className="text-text-muted">留空则直连或跟随系统</span>
+          </div>
+          <input
+            type="text"
+            value={proxyInput}
+            onChange={(e) => {
+              setProxyInput(e.target.value);
+              setProxyError(false);
+            }}
+            placeholder={t('proxy.urlPlaceholder')}
+            className={clsx('mp-input w-full', proxyError && '!border-error')}
+          />
+          {proxyError ? (
+            <p className="text-xs text-error flex items-center gap-1">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{t('proxy.invalid')}</span>
+            </p>
+          ) : (
+            <p className="text-[11px] text-text-muted leading-4">{t('proxy.urlHint')}</p>
+          )}
+        </div>
+
+        <div className="space-y-1.5 pt-2 border-t border-border">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-text-primary">
+              {t('extraSettings.customMirrorsTitle')}
+            </span>
+            {customMirrorCount > 0 && (
+              <span className="text-text-muted tabular-nums">
+                {t('extraSettings.customMirrorsCount', { count: customMirrorCount })}
+              </span>
+            )}
+          </div>
+          <textarea
+            rows={3}
+            value={mirrorsInput}
+            onChange={(e) => {
+              setMirrorsInput(e.target.value);
+              setMirrorsError(null);
+            }}
+            placeholder={t('extraSettings.customMirrorsPlaceholder')}
+            className={clsx(
+              'mp-input !h-auto w-full py-2 font-mono text-xs resize-y leading-5',
+              mirrorsError && '!border-error',
+            )}
+          />
+          {mirrorsError ? (
+            <p className="text-xs text-error flex items-center gap-1">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{mirrorsError}</span>
+            </p>
+          ) : (
+            <p className="text-[11px] text-text-muted leading-4">
+              {t('extraSettings.customMirrorsHint')}
+            </p>
+          )}
+        </div>
+
+        <div className="pt-2 border-t border-border">
+          <label className="flex cursor-pointer items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[13px] font-medium text-text-primary">
+                {t('extraSettings.customMirrorsOnly')}
+              </div>
+              <p className="text-[11.5px] text-text-muted mt-0.5 leading-4">
+                {t('extraSettings.customMirrorsOnlyHint')}
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              role="switch"
+              className="peer sr-only"
+              checked={customMirrorsOnlyDraft}
+              onChange={(e) => setCustomMirrorsOnlyDraft(e.target.checked)}
+            />
+            <SwitchTrack checked={customMirrorsOnlyDraft} />
+          </label>
+          {customMirrorsOnlyDraft &&
+            mirrorsInput
+              .split(/[\r\n,;\s]+/)
+              .map((item) => item.trim())
+              .filter(Boolean).length === 0 && (
+              <p className="mt-1.5 text-xs text-warning flex items-center gap-1">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>{t('extraSettings.customMirrorsEmptyWarn')}</span>
+              </p>
+            )}
+        </div>
+      </DialogFrame>
     </section>
   );
 }

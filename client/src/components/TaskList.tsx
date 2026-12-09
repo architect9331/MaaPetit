@@ -637,11 +637,14 @@ export function TaskList({
     <>
       <div
         ref={scrollContainerRef}
-        className="flex-1 overflow-y-auto overflow-x-hidden p-3"
-        onClick={() => showAddTaskPanel && setShowAddTaskPanel(false)}
+        className={clsx(
+          'flex-1 overflow-y-auto overflow-x-hidden',
+          desktopMode ? 'p-2.5' : 'p-3',
+        )}
+        onClick={() => !desktopMode && showAddTaskPanel && setShowAddTaskPanel(false)}
         onContextMenu={handleListContextMenu}
       >
-        <div className="space-y-2">
+        <div className={desktopMode ? 'space-y-1' : 'space-y-2'}>
           {/* 前置任务（pretask）卡片：位于前置程序之上 */}
           {pretaskTasks.length > 0 && (
             <DndContext
@@ -654,7 +657,7 @@ export function TaskList({
                 items={pretaskTasks.map((t) => t.id)}
                 strategy={verticalListSortingStrategy}
               >
-                <div className="space-y-2">
+                <div className={desktopMode ? 'space-y-1' : 'space-y-2'}>
                   {pretaskTasks.map((task) => (
                     <TaskItem
                       key={task.id}
@@ -708,7 +711,7 @@ export function TaskList({
               items={normalTasks.map((t) => t.id)}
               strategy={verticalListSortingStrategy}
             >
-              <div className="space-y-2">
+              <div className={desktopMode ? 'space-y-1' : 'space-y-2'}>
                 {normalTasks.map((task) => (
                   <TaskItem
                     key={task.id}

@@ -30,6 +30,10 @@ import {
   computeResourcePaths,
   requiresUnlockedWorkstation,
 } from '@/utils';
+import {
+  isResourceDirty,
+  verifyAndFinalizeResourceLoad,
+} from '@/utils/resourceLoadGuard';
 import { getMxuSpecialTask } from '@/types/specialTasks';
 import {
   isPretaskName,
@@ -49,7 +53,7 @@ import {
   getLinuxDiscoveryNeeds,
   isDesktopWindowControllerType,
 } from '@/utils/controller';
-import { SchedulePanel } from './SchedulePanel';
+import { SchedulePanel, ScheduleQuickPopover } from './SchedulePanel';
 import type {
   Instance,
   TaskItem,
@@ -167,6 +171,50 @@ interface ToolbarProps {
   headless?: boolean;
   /** Desktop redesigned layout hides collapse-all (options live in the right detail pane). */
   hideCollapseAll?: boolean;
+  /** Desktop Artideck 64px page-header action cluster (Schedule + Start/Stop only). */
+  desktopHeaderMode?: boolean;
+}
+
+/** Compute the earliest upcoming HH:MM trigger across enabled schedule policies using local weekday & time. */
+export function computeNextScheduleLabel(
+  policies: Array<{ enabled: boolean; weekdays: number[]; times?: string[] }> | undefined,
+  now: Date = new Date(),
+): string | null {
+  if (!policies || policies.length === 0) return null;
+  let bestTimeMs = Number.POSITIVE_INFINITY;
+  let bestLabel: string | null = null;
+  const nowMs = now.getTime();
+
+  for (const policy of policies) {
+    if (!policy.enabled || !policy.weekdays?.length || !policy.times?.length) continue;
+    for (let dayOffset = 0; dayOffset <= 7; dayOffset++) {
+      const candidateDay = (now.getDay() + dayOffset) % 7;
+      if (!policy.weekdays.includes(candidateDay)) continue;
+      for (const rawTime of policy.times) {
+        const match = /^(\d{1,2}):(\d{2})$/.exec(rawTime.trim());
+        if (!match) continue;
+        const hours = Number(match[1]);
+        const minutes = Number(match[2]);
+        if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) continue;
+        const candidate = new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate() + dayOffset,
+          hours,
+          minutes,
+          0,
+          0,
+        );
+        const ms = candidate.getTime();
+        if (ms > nowMs && ms < bestTimeMs) {
+          bestTimeMs = ms;
+          bestLabel = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+        }
+      }
+    }
+  }
+
+  return bestLabel;
 }
 
 export function Toolbar({
@@ -176,6 +224,7 @@ export function Toolbar({
   portalTarget,
   headless = false,
   hideCollapseAll = false,
+  desktopHeaderMode = false,
 }: ToolbarProps) {
   const { t } = useTranslation();
   const {
@@ -255,6 +304,8 @@ export function Toolbar({
   const [isStarting, setIsStarting] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [showSchedulePanel, setShowSchedulePanel] = useState(false);
+  const [showSchedulePopover, setShowSchedulePopover] = useState(false);
+  const [editingSchedulePolicyId, setEditingSchedulePolicyId] = useState<string | 'new' | null>(null);
 
   // 自动连接状态
   const [autoConnectPhase, setAutoConnectPhase] = useState<AutoConnectPhase>('idle');
@@ -544,6 +595,11 @@ export function Toolbar({
 
       if (!canStartTask) {
         return failStart(t('taskList.autoConnect.needConfig'));
+      }
+
+      // 若后端存在未确认释放的部分资源，在任何前置任务/前置程序启动前立即拦截
+      if (isResourceDirty(targetId)) {
+        return failStart(t('taskList.autoConnect.resourceFailed'));
       }
 
       let releaseExploration: (() => void) | undefined;
@@ -1207,6 +1263,11 @@ export function Toolbar({
           ? backendState.resourceLoaded
           : (instanceResourceLoaded[targetId] ?? false);
 
+        // 若后端存在上次部分加载失败且未确认释放的资源，禁止直接启动任务
+        if (isResourceDirty(targetId)) {
+          return failStart(t('taskList.autoConnect.resourceFailed'));
+        }
+
         // 如果资源未加载，尝试自动加载
         if (!isResourceReallyLoaded && resource) {
           log.info(`实例 ${targetInstance.name}: 加载资源...`);
@@ -1224,14 +1285,18 @@ export function Toolbar({
             registerResIdName(resId, resDisplayName);
           });
 
-          // 等待资源加载完成（通过 callbackCache 缓存机制，避免竞态丢失回调）
-          const results = await Promise.all(resIds.map((resId) => waitForResResult(resId, 60000)));
-          const loadResult = results.every((r) => r === 'succeeded');
-          if (loadResult) {
-            setInstanceResourceLoaded(targetId, true);
-          }
+          // 与手动切包共用同一成功条件（路径非空、返回 ID 数与路径数相等、所有回调成功）与清理流程
+          const loadOutcome = await verifyAndFinalizeResourceLoad({
+            instanceId: targetId,
+            requestedPathCount: resourcePaths.length,
+            resIds,
+            waitForResult: (resId) => waitForResResult(resId, 60000),
+            isDesktopRuntime: isTauri(),
+            destroyResource: (id) => maaService.destroyResource(id),
+          });
+          setInstanceResourceLoaded(targetId, loadOutcome.ok);
 
-          if (!loadResult) {
+          if (!loadOutcome.ok) {
             return failStart(t('taskList.autoConnect.resourceFailed'));
           }
         }
@@ -1789,7 +1854,97 @@ export function Toolbar({
     return undefined;
   };
 
-  const barContent = (
+  const enabledPolicies = instance?.schedulePolicies?.filter((p) => p.enabled) || [];
+  const [scheduleClockTick, setScheduleClockTick] = useState(0);
+  useEffect(() => {
+    if (enabledPolicies.length === 0) return;
+    const timer = window.setInterval(() => setScheduleClockTick((n) => n + 1), 30_000);
+    return () => window.clearInterval(timer);
+  }, [enabledPolicies.length]);
+  const nextScheduleLabel = useMemo(
+    () => computeNextScheduleLabel(enabledPolicies, new Date()),
+    [enabledPolicies, scheduleClockTick],
+  );
+
+  const startStopButton = (
+    <button
+      type="button"
+      data-role="start-stop-button"
+      onClick={() => void handleStartStop()}
+      disabled={isDisabled || isStopping || (isStarting && !isStartStopRunning)}
+      className={clsx(
+        desktopHeaderMode
+          ? 'mp-btn mp-btn-sm whitespace-nowrap shrink-0'
+          : 'flex items-center gap-1.5 px-3.5 h-9 rounded-[8px] text-sm font-semibold whitespace-nowrap shrink-0 transition-all',
+        isStopping
+          ? '!bg-warning !text-white !border-transparent'
+          : isStartStopRunning
+            ? 'mp-btn-danger'
+            : isStarting
+              ? '!bg-success !text-white !border-transparent'
+              : isDisabled
+                ? desktopHeaderMode
+                  ? 'opacity-50 cursor-not-allowed'
+                  : 'bg-bg-active text-text-tertiary cursor-not-allowed'
+                : 'mp-btn-primary',
+      )}
+      title={getButtonTitle()}
+    >
+      {isStopping ? (
+        <>
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <span>{t('taskList.stoppingTasks')}</span>
+        </>
+      ) : isStartStopRunning ? (
+        <>
+          <StopCircle className="w-3.5 h-3.5" />
+          <span>{t('taskList.stopTasks')}</span>
+        </>
+      ) : isStarting ? (
+        <>
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <span>{getStartButtonText()}</span>
+        </>
+      ) : (
+        <>
+          <Play className="w-3.5 h-3.5" />
+          <span>{t('taskList.startTasks')}</span>
+        </>
+      )}
+    </button>
+  );
+
+  const barContent = desktopHeaderMode ? (
+    <div className={clsx('inline-flex items-center gap-2 shrink-0', className)}>
+      <div className="relative">
+        <ScheduleButton
+          desktopHeaderMode
+          nextScheduleLabel={nextScheduleLabel}
+          enabledCount={enabledPolicies.length}
+          scheduleExecution={instance ? scheduleExecutions[instance.id] : null}
+          showPanel={showSchedulePopover || showSchedulePanel}
+          onToggle={() => setShowSchedulePopover((v) => !v)}
+        />
+        {showSchedulePopover && instance && (
+          <ScheduleQuickPopover
+            instanceId={instance.id}
+            onClose={() => setShowSchedulePopover(false)}
+            onEditPolicy={(policyId) => {
+              setShowSchedulePopover(false);
+              setEditingSchedulePolicyId(policyId);
+              setShowSchedulePanel(true);
+            }}
+            onAddPolicy={() => {
+              setShowSchedulePopover(false);
+              setEditingSchedulePolicyId('new');
+              setShowSchedulePanel(true);
+            }}
+          />
+        )}
+      </div>
+      {startStopButton}
+    </div>
+  ) : (
     <div
       className={clsx(
         '@container flex items-center justify-between gap-2 px-3 py-2 bg-bg-elevated border-t border-border',
@@ -1861,53 +2016,14 @@ export function Toolbar({
       <div className="flex items-center gap-1.5 relative shrink-0">
         {/* 定时执行按钮和状态气泡 */}
         <ScheduleButton
-          enabledCount={instance?.schedulePolicies?.filter((p) => p.enabled).length || 0}
+          enabledCount={enabledPolicies.length}
           scheduleExecution={instance ? scheduleExecutions[instance.id] : null}
           showPanel={showSchedulePanel}
           onToggle={() => setShowSchedulePanel(!showSchedulePanel)}
         />
 
         {/* 开始/停止按钮 */}
-        <button
-          data-role="start-stop-button"
-          onClick={() => void handleStartStop()}
-          disabled={isDisabled || isStopping || (isStarting && !isStartStopRunning)}
-          className={clsx(
-            'flex items-center gap-1.5 px-3.5 h-9 rounded-[8px] text-sm font-semibold whitespace-nowrap shrink-0 transition-all',
-            isStopping
-              ? 'bg-warning text-white'
-              : isStartStopRunning
-                ? 'mp-btn-danger'
-                : isStarting
-                  ? 'bg-success text-white'
-                  : isDisabled
-                    ? 'bg-bg-active text-text-tertiary cursor-not-allowed'
-                    : 'mp-btn-primary',
-          )}
-          title={getButtonTitle()}
-        >
-          {isStopping ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>{t('taskList.stoppingTasks')}</span>
-            </>
-          ) : isStartStopRunning ? (
-            <>
-              <StopCircle className="w-4 h-4" />
-              <span>{t('taskList.stopTasks')}</span>
-            </>
-          ) : isStarting ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>{getStartButtonText()}</span>
-            </>
-          ) : (
-            <>
-              <Play className="w-4 h-4" />
-              <span>{t('taskList.startTasks')}</span>
-            </>
-          )}
-        </button>
+        {startStopButton}
       </div>
     </div>
   );
@@ -1916,7 +2032,14 @@ export function Toolbar({
     <>
       {/* 定时执行面板 */}
       {showSchedulePanel && instance && (
-        <SchedulePanel instanceId={instance.id} onClose={() => setShowSchedulePanel(false)} />
+        <SchedulePanel
+          instanceId={instance.id}
+          editingPolicyId={editingSchedulePolicyId}
+          onClose={() => {
+            setShowSchedulePanel(false);
+            setEditingSchedulePolicyId(null);
+          }}
+        />
       )}
 
       {/* 运行前检查 */}

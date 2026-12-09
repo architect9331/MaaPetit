@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect, Suspense, lazy } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
@@ -14,6 +15,7 @@ import {
   GripVertical,
   ChevronUp,
   ChevronDown,
+  ChevronRight,
   ChevronsUp,
   ChevronsDown,
   PanelRightClose,
@@ -33,6 +35,8 @@ import {
 import { resolveThemeMode } from '@/themes';
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
+import { getInterfaceLangKey } from '@/i18n';
+import { resolveI18nText } from '@/services/contentResolver';
 import { ContextMenu, useContextMenu, type MenuItem } from '@/components/ContextMenu';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ItemIcon } from '@/components/ui/ItemIcon';
@@ -71,17 +75,24 @@ export function DesktopSidebar() {
     dragOverIndex: number | null;
   }>({ isDragging: false, draggedIndex: -1, dragOverIndex: null });
   const [showRecentlyClosedPanel, setShowRecentlyClosedPanel] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [addMenuSub, setAddMenuSub] = useState<'preset' | 'recent' | null>(null);
+  const [addMenuPos, setAddMenuPos] = useState<{ top: number; left: number }>({ top: 56, left: 176 });
 
   const instanceListRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const bellButtonRef = useRef<HTMLButtonElement>(null);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const recentlyClosedButtonRef = useRef<HTMLButtonElement>(null);
+  const addMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const addMenuRef = useRef<HTMLDivElement>(null);
 
   const {
     instances,
     activeInstanceId,
     createInstance,
+    applyPreset,
+    reopenRecentlyClosed,
     setActiveInstance,
     renameInstance,
     reorderInstances,
@@ -91,6 +102,8 @@ export function DesktopSidebar() {
     setCurrentPage,
     currentPage,
     projectInterface,
+    interfaceTranslations,
+    language,
     updateInfo,
     recentlyClosed,
     downloadStatus,
@@ -106,6 +119,8 @@ export function DesktopSidebar() {
       instances: state.instances,
       activeInstanceId: state.activeInstanceId,
       createInstance: state.createInstance,
+      applyPreset: state.applyPreset,
+      reopenRecentlyClosed: state.reopenRecentlyClosed,
       setActiveInstance: state.setActiveInstance,
       renameInstance: state.renameInstance,
       reorderInstances: state.reorderInstances,
@@ -115,6 +130,8 @@ export function DesktopSidebar() {
       setCurrentPage: state.setCurrentPage,
       currentPage: state.currentPage,
       projectInterface: state.projectInterface,
+      interfaceTranslations: state.interfaceTranslations,
+      language: state.language,
       updateInfo: state.updateInfo,
       recentlyClosed: state.recentlyClosed,
       downloadStatus: state.downloadStatus,
@@ -126,6 +143,50 @@ export function DesktopSidebar() {
       startTabCloseAnimation: state.startTabCloseAnimation,
       confirmBeforeDelete: state.confirmBeforeDelete,
     })),
+  );
+
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (target && (addMenuRef.current?.contains(target) || addMenuButtonRef.current?.contains(target))) {
+        return;
+      }
+      setAddMenuOpen(false);
+      setAddMenuSub(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAddMenuOpen(false);
+        setAddMenuSub(null);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [addMenuOpen]);
+
+  const langKey = getInterfaceLangKey(language);
+  const langTranslations = interfaceTranslations[langKey];
+  const presets = projectInterface?.preset || [];
+
+  const toggleAddMenu = useCallback(
+    (anchorEl?: HTMLButtonElement | null) => {
+      const el = anchorEl ?? addMenuButtonRef.current;
+      if (!addMenuOpen && el) {
+        const rect = el.getBoundingClientRect();
+        setAddMenuPos({
+          top: Math.min(rect.bottom + 4, window.innerHeight - 160),
+          left: Math.min(rect.left, window.innerWidth - 220),
+        });
+      }
+      setAddMenuOpen((prev) => !prev);
+      setAddMenuSub(null);
+    },
+    [addMenuOpen],
   );
 
   const { state: menuState, showAt: showMenuAt, hide: hideMenu } = useContextMenu();
@@ -497,9 +558,17 @@ export function DesktopSidebar() {
                   </button>
                 )}
                 <button
+                  ref={addMenuButtonRef}
                   type="button"
-                  onClick={handleNewInstance}
-                  className="w-6 h-6 rounded-[6px] inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
+                  data-add-instance-trigger="true"
+                  onClick={(e) => toggleAddMenu(e.currentTarget)}
+                  aria-expanded={addMenuOpen}
+                  className={clsx(
+                    'w-6 h-6 rounded-[6px] inline-flex items-center justify-center transition-colors',
+                    addMenuOpen
+                      ? 'bg-[var(--mp-selected-bg)] text-accent'
+                      : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                  )}
                   title={t('titleBar.newTab')}
                   aria-label={t('titleBar.newTab')}
                 >
@@ -509,8 +578,11 @@ export function DesktopSidebar() {
             </div>
           ) : (
             <button
+              ref={addMenuButtonRef}
               type="button"
-              onClick={handleNewInstance}
+              data-add-instance-trigger="true"
+              onClick={(e) => toggleAddMenu(e.currentTarget)}
+              aria-expanded={addMenuOpen}
               className="w-full h-8 rounded-[8px] inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
               title={t('titleBar.newTab')}
               aria-label={t('titleBar.newTab')}
@@ -856,6 +928,126 @@ export function DesktopSidebar() {
         )}
       </div>
 
+      {addMenuOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={addMenuRef}
+            role="menu"
+            aria-label={t('titleBar.newTab')}
+            style={{ top: addMenuPos.top, left: addMenuPos.left }}
+            className="mxu-overlay-surface fixed z-50 flex items-start gap-1"
+          >
+            <div className="w-[172px] rounded-[12px] border border-border-strong bg-bg-elevated p-1.5 shadow-[var(--mp-shadow-popover)]">
+              <button
+                type="button"
+                role="menuitem"
+                onMouseEnter={() => setAddMenuSub(null)}
+                onClick={() => {
+                  setAddMenuOpen(false);
+                  setAddMenuSub(null);
+                  handleNewInstance();
+                }}
+                className="w-full h-8 px-2.5 rounded-[7px] text-left text-[13px] text-text-primary hover:bg-bg-hover flex items-center justify-between transition-colors"
+              >
+                <span>新建空白实例</span>
+              </button>
+              {presets.length > 0 && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={() => setAddMenuSub('preset')}
+                  onClick={() => setAddMenuSub((prev) => (prev === 'preset' ? null : 'preset'))}
+                  className={clsx(
+                    'w-full h-8 px-2.5 rounded-[7px] text-left text-[13px] flex items-center justify-between transition-colors',
+                    addMenuSub === 'preset'
+                      ? 'bg-bg-hover text-text-primary font-medium'
+                      : 'text-text-primary hover:bg-bg-hover',
+                  )}
+                >
+                  <span>从预设创建</span>
+                  <ChevronRight className="w-3.5 h-3.5 text-text-muted shrink-0" />
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onMouseEnter={() => setAddMenuSub('recent')}
+                onClick={() => setAddMenuSub((prev) => (prev === 'recent' ? null : 'recent'))}
+                className={clsx(
+                  'w-full h-8 px-2.5 rounded-[7px] text-left text-[13px] flex items-center justify-between transition-colors',
+                  addMenuSub === 'recent'
+                    ? 'bg-bg-hover text-text-primary font-medium'
+                    : 'text-text-primary hover:bg-bg-hover',
+                )}
+              >
+                <span>最近关闭</span>
+                <ChevronRight className="w-3.5 h-3.5 text-text-muted shrink-0" />
+              </button>
+            </div>
+
+            {addMenuSub === 'preset' && presets.length > 0 && (
+              <div className="w-[216px] rounded-[12px] border border-border-strong bg-bg-elevated p-1.5 shadow-[var(--mp-shadow-popover)] max-h-[260px] overflow-y-auto">
+                {presets.map((preset) => {
+                  const presetLabel =
+                    resolveI18nText(preset.label, langTranslations) || preset.name;
+                  const taskCount = preset.task?.length ?? 0;
+                  return (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const newId = createInstance(presetLabel);
+                        applyPreset(newId, preset.name);
+                        setActiveInstance(newId);
+                        navigate('main');
+                        setAddMenuOpen(false);
+                        setAddMenuSub(null);
+                      }}
+                      className="w-full h-8 px-2.5 rounded-[7px] text-left text-[13px] text-text-primary hover:bg-bg-hover flex items-center justify-between gap-2 transition-colors"
+                    >
+                      <span className="truncate">{presetLabel}</span>
+                      <span className="text-[11.5px] text-text-muted tabular-nums shrink-0">
+                        {taskCount} 任务
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {addMenuSub === 'recent' && (
+              <div className="w-[216px] rounded-[12px] border border-border-strong bg-bg-elevated p-1.5 shadow-[var(--mp-shadow-popover)] max-h-[260px] overflow-y-auto">
+                {recentlyClosed.length === 0 ? (
+                  <div className="px-2.5 py-2 text-xs text-text-muted">暂无最近关闭的实例</div>
+                ) : (
+                  recentlyClosed.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        reopenRecentlyClosed(item.id);
+                        navigate('main');
+                        setAddMenuOpen(false);
+                        setAddMenuSub(null);
+                      }}
+                      className="w-full h-8 px-2.5 rounded-[7px] text-left text-[13px] text-text-primary hover:bg-bg-hover flex items-center justify-between gap-2 transition-colors"
+                    >
+                      <span className="truncate">{item.name}</span>
+                      <span className="text-[11.5px] text-text-muted tabular-nums shrink-0">
+                        {item.tasks.length} 任务
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
+
       {menuState.isOpen && (
         <ContextMenu items={menuState.items} position={menuState.position} onClose={hideMenu} />
       )}
@@ -880,11 +1072,15 @@ export function DesktopSidebar() {
 
       <ConfirmDialog
         open={closeConfirm !== null}
-        title={t('confirm.closeTabTitle')}
+        title={
+          closeConfirm?.type === 'multi'
+            ? t('titleBar.closeMultiTabConfirmTitle')
+            : t('titleBar.closeTabConfirmTitle')
+        }
         message={
           closeConfirm?.type === 'single'
-            ? t('confirm.closeTabMessage', { name: closeConfirm.name })
-            : t('confirm.closeMultipleTabsMessage', { count: closeConfirm?.ids.length || 0 })
+            ? t('titleBar.closeTabConfirmMessage', { name: closeConfirm.name })
+            : t('titleBar.closeMultiTabConfirmMessage', { count: closeConfirm?.ids.length || 0 })
         }
         confirmText={t('common.close')}
         cancelText={t('common.cancel')}

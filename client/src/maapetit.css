@@ -46,10 +46,25 @@
     0 1px 2px rgb(15 23 42 / 0.06);
   --mp-sprite-shadow: drop-shadow(0 1px 1.5px rgb(15 23 42 / 0.14));
 
+  /* Artideck semantic surfaces (Cool Light) */
+  --mp-warn-btn-bg: #fff8eb;
+  --mp-warn-btn-border: #f0d7a8;
+  --mp-warn-btn-text: #92400e;
+  --mp-log-bg: #f1f5f9;
+  --mp-tile-grass: #e8f1eb;
+  --mp-tile-planted-bg: #ffffff;
+  --mp-tile-planted-border: #b8c6d8;
+  --mp-chip-gold-bg: #fff8e6;
+  --mp-chip-gold-border: #f3d796;
+  --mp-chip-gold-text: #925c0b;
+  --mp-chip-purple-bg: #f5effe;
+  --mp-chip-purple-border: #decdf9;
+  --mp-chip-purple-text: #6d31c8;
+
   /* Responsive desktop shell dimensions (>= 1180px default) */
-  --mp-sidebar-width: 216px;
+  --mp-sidebar-width: 208px;
   --mp-queue-width: 404px;
-  --mp-log-height: clamp(120px, 26vh, 200px);
+  --mp-log-height: clamp(140px, 26vh, 200px);
 }
 
 html.dark {
@@ -78,19 +93,34 @@ html.dark {
   --mp-medallion-bg-active: linear-gradient(180deg, #384154 0%, #2b3242 100%);
   --mp-medallion-ring-active: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 28%, rgb(255 255 255 / 0.08));
   --mp-sprite-shadow: drop-shadow(0 1px 2px rgb(0 0 0 / 0.38));
+
+  /* Artideck semantic surfaces (Classic Dark) */
+  --mp-warn-btn-bg: rgb(245 177 74 / 0.12);
+  --mp-warn-btn-border: rgb(245 177 74 / 0.34);
+  --mp-warn-btn-text: #f6c473;
+  --mp-log-bg: #111318;
+  --mp-tile-grass: #1c2420;
+  --mp-tile-planted-bg: #272d38;
+  --mp-tile-planted-border: #3d4657;
+  --mp-chip-gold-bg: rgb(245 177 74 / 0.12);
+  --mp-chip-gold-border: rgb(245 177 74 / 0.34);
+  --mp-chip-gold-text: #f6c473;
+  --mp-chip-purple-bg: rgb(168 122 255 / 0.14);
+  --mp-chip-purple-border: rgb(168 122 255 / 0.34);
+  --mp-chip-purple-text: #c9abff;
 }
 
 @media (max-width: 1179px) {
   :root {
-    --mp-sidebar-width: 188px;
-    --mp-queue-width: 340px;
+    --mp-sidebar-width: 184px;
+    --mp-queue-width: 332px;
   }
 }
 
 @media (max-width: 959px) {
   :root {
     --mp-sidebar-width: 56px;
-    --mp-queue-width: 310px;
+    --mp-queue-width: 276px;
   }
 }
 
@@ -102,7 +132,8 @@ body {
 button, input, select, textarea { font-family: inherit; }
 ::selection { background: var(--color-accent-light); color: var(--color-text-primary); }
 
-/* Shared tactile control primitives */
+/* Shared tactile control primitives (inside @layer components so Tailwind utilities like pl-8 / grid always win) */
+@layer components {
 .mp-btn {
   display: inline-flex;
   align-items: center;
@@ -165,6 +196,371 @@ html.dark .mp-btn:hover:not(:disabled) {
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
   filter: none;
+}
+.mp-btn-warn {
+  border-color: var(--mp-warn-btn-border);
+  border-bottom-color: var(--mp-warn-btn-border);
+  background: var(--mp-warn-btn-bg);
+  color: var(--mp-warn-btn-text);
+  box-shadow: none;
+}
+.mp-btn-warn:hover:not(:disabled) {
+  filter: brightness(0.97);
+}
+html.dark .mp-btn-warn:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.mp-icon-btn {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 8px;
+  border: 1px solid var(--color-border-strong);
+  border-bottom-color: var(--mp-btn-border-bottom);
+  background: var(--mp-btn-bg);
+  color: var(--color-text-secondary);
+  box-shadow: var(--mp-shadow-ctrl);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 120ms var(--mp-ease), color 120ms var(--mp-ease), border-color 120ms var(--mp-ease);
+}
+.mp-icon-btn:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  filter: brightness(0.985);
+}
+html.dark .mp-icon-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.mp-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Artideck 64px unified page header & flush underline tabs */
+.mp-page-header {
+  height: 64px;
+  flex-shrink: 0;
+  padding: 0 32px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg-elevated, var(--color-bg-secondary));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+html.dark .mp-page-header {
+  background: var(--color-bg-canvas, var(--color-bg-primary));
+}
+.mp-page-header-left {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.mp-page-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.mp-page-title {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 28px;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.mp-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 22px;
+  height: 64px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mp-tabs::-webkit-scrollbar {
+  display: none;
+}
+.mp-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  padding: 0 2px;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color 120ms var(--mp-ease), border-color 120ms var(--mp-ease);
+}
+.mp-tab:hover {
+  color: var(--color-text-primary);
+}
+.mp-tab.active {
+  color: var(--color-accent-hover);
+  border-bottom-color: var(--color-accent);
+  font-weight: 600;
+}
+html.dark .mp-tab.active {
+  color: var(--color-accent);
+}
+.mp-tab-count {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--color-bg-panel, var(--color-bg-tertiary));
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.mp-tab.active .mp-tab-count {
+  background: var(--mp-accent-soft);
+  color: var(--color-accent-hover);
+}
+html.dark .mp-tab.active .mp-tab-count {
+  color: var(--color-accent);
+}
+
+@media (max-width: 1179px) {
+  .mp-page-header {
+    padding: 0 20px;
+    gap: 12px;
+  }
+  .mp-page-header-left {
+    gap: 16px;
+  }
+  .mp-page-title {
+    font-size: 18px;
+  }
+  .mp-tabs {
+    gap: 14px;
+  }
+}
+@media (max-width: 959px) {
+  .mp-page-header {
+    padding: 0 16px;
+    gap: 10px;
+  }
+  .mp-page-header-left {
+    gap: 12px;
+  }
+  .mp-page-title {
+    font-size: 16px;
+  }
+  .mp-tabs {
+    gap: 12px;
+  }
+  .mp-tab {
+    font-size: 13px;
+  }
+}
+
+/* Artideck recessed segmented control */
+.mp-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--color-bg-panel, var(--color-bg-tertiary));
+  border: 1px solid var(--color-border);
+  box-shadow: var(--mp-shadow-inset);
+  gap: 2px;
+}
+.mp-seg-item {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms var(--mp-ease), color 120ms var(--mp-ease), box-shadow 120ms var(--mp-ease);
+}
+.mp-seg-item:hover:not(.active) {
+  color: var(--color-text-primary);
+}
+.mp-seg-item.active {
+  background: var(--color-bg-elevated, var(--color-bg-secondary));
+  color: var(--color-text-primary);
+  font-weight: 600;
+  box-shadow: var(--mp-shadow-thumb);
+}
+
+/* Artideck recessed medallion badges */
+.mp-medallion {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--mp-medallion-bg);
+  box-shadow: var(--mp-medallion-ring);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.mp-medallion-sm {
+  width: 28px;
+  height: 28px;
+}
+.mp-medallion-lg {
+  width: 42px;
+  height: 42px;
+}
+.mp-row-selected .mp-medallion {
+  background: var(--mp-medallion-bg-active);
+  box-shadow: var(--mp-medallion-ring-active);
+}
+.mp-sys-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--mp-medallion-bg);
+  box-shadow: var(--mp-medallion-ring);
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Artideck flush hairline table */
+table.mp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+table.mp-table th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+table.mp-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+  vertical-align: middle;
+}
+table.mp-table th:first-child,
+table.mp-table td:first-child {
+  padding-left: 0;
+}
+table.mp-table th:last-child,
+table.mp-table td:last-child {
+  padding-right: 0;
+}
+table.mp-table th.r,
+table.mp-table td.r {
+  text-align: right;
+}
+table.mp-table tbody tr:hover td {
+  background: var(--color-bg-hover);
+}
+table.mp-table tbody tr.mp-tr-selected td {
+  background: var(--mp-selected-bg);
+}
+table.mp-table.mp-table-compact th {
+  padding: 6px 8px;
+}
+table.mp-table.mp-table-compact td {
+  padding: 6px 8px;
+}
+
+/* Artideck hairline horizontal form rows */
+.mp-s-row {
+  min-height: 48px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.mp-s-row:last-child {
+  border-bottom: none;
+}
+.mp-s-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+  line-height: 20px;
+}
+.mp-s-desc {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  line-height: 17px;
+  margin-top: 2px;
+}
+.mp-s-ctrl {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 959px) {
+  .mp-s-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}
+
+/* Artideck recessed input & select box */
+.mp-input {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-bg-elevated, var(--color-bg-secondary));
+  box-shadow: var(--mp-shadow-inset);
+  color: var(--color-text-primary);
+  font-size: 13px;
+}
+.mp-input:focus {
+  border-color: var(--color-accent);
+  outline: none;
+}
+
+/* Artideck semantic rarity chips */
+.mp-chip-gold {
+  background: var(--mp-chip-gold-bg);
+  border: 1px solid var(--mp-chip-gold-border);
+  color: var(--mp-chip-gold-text);
+}
+.mp-chip-purple {
+  background: var(--mp-chip-purple-bg);
+  border: 1px solid var(--mp-chip-purple-border);
+  color: var(--mp-chip-purple-text);
+}
+} /* end @layer components */
+
+/* Artideck 05a-05g flat hairline settings layout (intentionally unlayered to override legacy rounded-xl card utility classes inside desktop SettingsPage only) */
+.mp-settings-flat section[id^='section-'] > div.bg-bg-secondary.rounded-xl.border,
+.mp-settings-flat section[id^='section-'] > div > div.bg-bg-secondary.rounded-xl.border,
+.mp-settings-flat section[id^='section-'] > .space-y-4 > div.bg-bg-secondary.rounded-xl.border,
+.mp-settings-flat section[id^='section-'] > .space-y-3 > div.bg-bg-secondary.rounded-xl.border {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 0;
+  padding-left: 0;
+  padding-right: 0;
+  box-shadow: none;
 }
 
 .mp-kbd {

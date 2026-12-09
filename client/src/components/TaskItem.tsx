@@ -6,6 +6,7 @@ import { CSS } from '@dnd-kit/utilities';
 import {
   GripVertical,
   ChevronRight,
+  ChevronDown,
   X,
   Loader2,
   FileText,
@@ -14,7 +15,21 @@ import {
   Play,
   ChevronsDown,
   CircleDot,
+  Check,
+  Gift,
+  CalendarCheck,
+  Compass,
+  BookOpen,
+  Store,
+  Ticket,
+  Sparkles,
+  Power,
+  Fish,
+  ChefHat,
+  Sprout,
+  Wrench,
 } from 'lucide-react';
+import { ItemIcon } from './ui/ItemIcon';
 import { useAppStore, type TaskRunStatus } from '@/stores/appStore';
 import {
   isBackgroundModeEnabled,
@@ -42,6 +57,87 @@ import { stripInlineRichText } from '@/utils/richText';
 import clsx from 'clsx';
 import { loggers } from '@/utils/logger';
 import { isPasswordInput } from '@/utils/passwordOptionValues';
+
+/** Artideck circular medallion / system icon badge for desktop queue rows and detail header */
+function TaskMedallion({
+  taskName,
+  size = 'sm',
+  dimmed = false,
+}: {
+  taskName: string;
+  size?: 'sm' | 'lg';
+  dimmed?: boolean;
+}) {
+  const lower = taskName.toLowerCase();
+  const iconPx = size === 'lg' ? 24 : 18;
+  const lucideCls = size === 'lg' ? 'w-5 h-5' : 'w-4 h-4';
+  const isLg = size === 'lg';
+
+  if (
+    lower.includes('close_game') ||
+    lower.includes('killproc') ||
+    lower.includes('shutdown') ||
+    lower.includes('__mxu_')
+  ) {
+    return (
+      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+        <Power className={lucideCls} />
+      </span>
+    );
+  }
+
+  if (lower.includes('inspect') || lower.includes('test') || lower.includes('dev')) {
+    return (
+      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+        <Wrench className={lucideCls} />
+      </span>
+    );
+  }
+
+  let itemIconName: string | null = null;
+  let fallback = <Sparkles className={clsx(lucideCls, 'text-accent')} />;
+
+  if (lower.includes('fish')) {
+    itemIconName = '蓝鳍金枪鱼';
+    fallback = <Fish className={clsx(lucideCls, 'text-accent')} />;
+  } else if (lower.includes('cook')) {
+    itemIconName = '番茄龙虾汤';
+    fallback = <ChefHat className={clsx(lucideCls, 'text-accent')} />;
+  } else if (lower.includes('crop') || lower.includes('market') || lower.includes('plant')) {
+    itemIconName = '番茄';
+    fallback = <Sprout className={clsx(lucideCls, 'text-accent')} />;
+  } else if (lower.includes('flower')) {
+    itemIconName = '粉月季';
+    fallback = <Sparkles className={clsx(lucideCls, 'text-accent')} />;
+  } else if (lower.includes('mail')) {
+    itemIconName = '友情惊喜礼盒';
+    fallback = <Gift className={clsx(lucideCls, 'text-accent')} />;
+  } else if (lower.includes('event') || lower.includes('daily') || lower.includes('sign')) {
+    itemIconName = '万象礼券';
+    fallback = <CalendarCheck className={clsx(lucideCls, 'text-accent')} />;
+  } else if (lower.includes('bazaar') || lower.includes('shop')) {
+    itemIconName = '碎钱';
+    fallback = <Store className={clsx(lucideCls, 'text-accent')} />;
+  } else if (lower.includes('encyclopedia') || lower.includes('footprint')) {
+    itemIconName = '向日葵';
+    fallback = <BookOpen className={clsx(lucideCls, 'text-accent')} />;
+  } else if (lower.includes('navigate')) {
+    fallback = <Compass className={clsx(lucideCls, 'text-accent')} />;
+  } else if (lower.includes('redeem')) {
+    itemIconName = '万象礼券';
+    fallback = <Ticket className={clsx(lucideCls, 'text-accent')} />;
+  }
+
+  return (
+    <span className={clsx('mp-medallion', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+      {itemIconName ? (
+        <ItemIcon name={itemIconName} size={iconPx} fallback={fallback} />
+      ) : (
+        fallback
+      )}
+    </span>
+  );
+}
 
 /** 选项预览标签组件 */
 function OptionPreviewTag({
@@ -973,6 +1069,229 @@ export function TaskItem({
     );
   }
 
+  // Desktop Artideck flat borderless .q-row (02a-idle / 02b-running)
+  if (desktopMode) {
+    const isDimmed = !task.enabled && !task.runOnce && taskRunStatus === 'idle';
+    const desktopSummary = optionPreviews
+      .slice(0, 3)
+      .map((p) =>
+        p.type === 'switch'
+          ? `${stripInlineRichText(p.label)}: ${p.value}`
+          : stripInlineRichText(p.value),
+      )
+      .join(' · ');
+
+    return (
+      <div
+        ref={setRefs}
+        style={style}
+        onClick={() => onSelect?.()}
+        onContextMenu={handleContextMenu}
+        className={clsx(
+          'group relative min-h-[56px] px-2.5 py-2 rounded-[8px] flex items-center gap-2.5 cursor-pointer transition-colors select-none',
+          isSelected ? 'mp-row-selected' : 'hover:bg-bg-hover',
+          isDragging && 'shadow-lg opacity-50 bg-bg-elevated',
+          (completedPeriod || isIncompatible) && 'opacity-60',
+          isAnimating && 'animate-task-slide-in',
+        )}
+      >
+        {canReorder && (
+          <div
+            {...attributes}
+            {...listeners}
+            onClick={(e) => e.stopPropagation()}
+            className="w-3 -ml-1.5 flex items-center justify-center cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity shrink-0"
+            title={t('taskList.dragToReorder')}
+          >
+            <GripVertical className="w-3.5 h-3.5 text-text-muted" />
+          </div>
+        )}
+
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={clsx(
+            'flex items-center relative shrink-0',
+            (isInstanceRunning || isIncompatible) && 'opacity-55',
+          )}
+          title={
+            isIncompatible
+              ? incompatibleReason
+              : checkboxState === 'once'
+                ? t('taskItem.runOnceHint')
+                : undefined
+          }
+        >
+          {taskRunStatus === 'running' ? (
+            <span className="w-4 h-4 inline-flex items-center justify-center">
+              <span className="w-2.5 h-2.5 rounded-full bg-accent task-running-indicator" />
+            </span>
+          ) : taskRunStatus === 'succeeded' ? (
+            <span className="w-4 h-4 rounded-full bg-success/15 text-success inline-flex items-center justify-center">
+              <Check className="w-3 h-3 stroke-[2.5]" />
+            </span>
+          ) : (
+            <TriStateCheckbox
+              state={checkboxState}
+              disabled={isInstanceRunning || isIncompatible}
+              onClick={handleCheckboxClick}
+              onContextMenu={handleCheckboxContextMenu}
+            />
+          )}
+          {isIncompatible && (
+            <AlertCircle className="w-3 h-3 text-warning absolute -top-1 -right-1 pointer-events-none" />
+          )}
+        </div>
+
+        <TaskMedallion taskName={task.taskName} size="sm" dimmed={isDimmed} />
+
+        <div className={clsx('flex-1 min-w-0 flex flex-col justify-center', isDimmed && 'opacity-65')}>
+          {isEditing ? (
+            <div onClick={(e) => e.stopPropagation()}>
+              <InlineNameEditor
+                value={editName}
+                onChange={setEditName}
+                onSave={handleSaveEdit}
+                onCancel={handleCancelEdit}
+                placeholder={originalLabel}
+              />
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={handleNameClick}
+                  title={isIncompatible ? incompatibleReason : displayName}
+                  className={clsx(
+                    'min-w-0 text-left text-[14px] leading-5 truncate rounded focus-visible:outline-2 focus-visible:outline-accent',
+                    isSelected ? 'font-semibold text-text-primary' : 'font-medium',
+                    completedPeriod || isIncompatible
+                      ? 'text-text-muted'
+                      : task.enabled
+                        ? 'text-text-primary'
+                        : task.runOnce
+                          ? 'text-accent'
+                          : 'text-text-secondary font-normal',
+                  )}
+                >
+                  {displayName}
+                </button>
+                {periodLabel && (
+                  <span
+                    className="shrink-0 text-[11px] text-text-muted rounded-md bg-bg-panel px-1.5 py-0.5"
+                    title={
+                      accountError
+                        ? `账号状态读取失败：${accountError}`
+                        : completedPeriod
+                          ? '保留勾选，当前周期自动跳过；下个周期自动恢复。'
+                          : '执行前会再次读取账号状态。'
+                    }
+                  >
+                    {accountError ? '状态读取失败' : periodLabel}
+                  </span>
+                )}
+              </div>
+              {isIncompatible ? (
+                <span className="inline-flex items-center gap-1 text-[12px] text-warning truncate mt-0.5">
+                  <AlertCircle className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{incompatibleReason}</span>
+                </span>
+              ) : (
+                showOptionPreview &&
+                desktopSummary && (
+                  <p className="text-[12px] leading-4 text-text-muted truncate mt-0.5">
+                    {desktopSummary}
+                  </p>
+                )
+              )}
+            </>
+          )}
+        </div>
+
+        {!isEditing && (
+          <div className="shrink-0 flex items-center gap-0.5">
+            {taskRunStatus !== 'idle' ? (
+              <span
+                className={clsx(
+                  'text-[12px] font-medium whitespace-nowrap group-hover:hidden',
+                  taskRunStatus === 'running'
+                    ? 'text-accent font-semibold'
+                    : taskRunStatus === 'succeeded'
+                      ? 'text-success'
+                      : taskRunStatus === 'failed'
+                        ? 'text-error'
+                        : 'text-text-muted',
+                )}
+              >
+                {t(`taskItem.status.${taskRunStatus}`)}
+              </span>
+            ) : (
+              !task.enabled &&
+              !task.runOnce && (
+                <span className="text-[12px] text-text-muted/80 whitespace-nowrap group-hover:hidden">
+                  未启用
+                </span>
+              )
+            )}
+            <div className="hidden group-hover:flex items-center gap-0.5">
+              {([[Play, t('contextMenu.runSingleTask'), handleRunSingle], [ChevronsDown, t('contextMenu.runFromHere'), handleRunFromHere]] as const).map(([Icon, label, run]) => (
+                <Tooltip key={label} content={label}>
+                  <button
+                    type="button"
+                    aria-label={label}
+                    disabled={isInstanceRunning || isIncompatible}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void run();
+                    }}
+                    className="rounded-md p-1 text-text-muted transition-colors hover:bg-accent/10 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
+              ))}
+              {canDelete && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!confirmBeforeDelete) {
+                      removeTaskFromInstance(instanceId, task.id);
+                      return;
+                    }
+                    setShowDeleteConfirm(true);
+                  }}
+                  className="p-1 rounded-md text-text-muted hover:bg-error/10 hover:text-error transition-colors"
+                  title={t('taskItem.remove')}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {menuState.isOpen && (
+          <ContextMenu items={menuState.items} position={menuState.position} onClose={hideMenu} />
+        )}
+
+        <ConfirmDialog
+          open={showDeleteConfirm}
+          title={t('taskItem.removeConfirmTitle')}
+          message={t('taskItem.removeConfirmMessage')}
+          cancelText={t('common.cancel')}
+          confirmText={t('common.delete')}
+          destructive
+          onCancel={() => setShowDeleteConfirm(false)}
+          onConfirm={() => {
+            setShowDeleteConfirm(false);
+            removeTaskFromInstance(instanceId, task.id);
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       ref={setRefs}
@@ -1350,11 +1669,16 @@ export function TaskItem({
 export function TaskDetailPanel({
   instanceId,
   task,
+  runElapsedSec = 0,
+  runProgress = null,
 }: {
   instanceId: string;
   task: SelectedTask | null;
+  runElapsedSec?: number;
+  runProgress?: { currentIndex: number; completed: number; total: number } | null;
 }) {
   const { t } = useTranslation();
+  const [descOpen, setDescOpen] = useState(false);
   const {
     projectInterface,
     resolveI18nText,
@@ -1364,6 +1688,7 @@ export function TaskDetailPanel({
     basePath,
     interfaceTranslations,
     globalOptionValues,
+    instanceLogs,
   } = useAppStore(
     useShallow((state) => ({
       projectInterface: state.projectInterface,
@@ -1374,8 +1699,14 @@ export function TaskDetailPanel({
       basePath: state.basePath,
       interfaceTranslations: state.interfaceTranslations,
       globalOptionValues: state.globalOptionValues,
+      instanceLogs: state.instanceLogs,
     })),
   );
+
+  // Reset inline description disclosure when switching focused task
+  useEffect(() => {
+    setDescOpen(false);
+  }, [task?.id]);
 
   const langKey = getInterfaceLangKey(language);
   const translations = interfaceTranslations[langKey];
@@ -1406,6 +1737,22 @@ export function TaskDetailPanel({
       : undefined
     : taskDef?.description;
   const resolvedDescription = useResolvedContent(rawDescription, basePath, translations);
+  const briefDescription = useMemo(() => {
+    if (!resolvedDescription.html) return '';
+    const plain = resolvedDescription.html
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return plain.length > 72 ? `${plain.slice(0, 72)}…` : plain;
+  }, [resolvedDescription.html]);
+  const latestLogMessage = useMemo(() => {
+    const logs = instanceLogs[instanceId] || [];
+    for (let i = logs.length - 1; i >= 0; i--) {
+      const msg = logs[i]?.message?.trim();
+      if (msg) return msg;
+    }
+    return '';
+  }, [instanceLogs, instanceId]);
 
   if (!task) {
     return (
@@ -1437,75 +1784,133 @@ export function TaskDetailPanel({
   const hasDescription = Boolean(rawDescription);
   const canEditOptions =
     !isInstanceRunning || taskRunStatus === 'idle' || taskRunStatus === 'pending';
+  const elapsedLabel = `${String(Math.floor(runElapsedSec / 60)).padStart(2, '0')}:${String(runElapsedSec % 60).padStart(2, '0')}`;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      <div className="px-6 py-4 border-b border-border bg-bg-canvas shrink-0 flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <h2 className="text-base font-semibold text-text-primary truncate">{displayName}</h2>
-            {task.customName && (
-              <span className="text-xs text-text-muted truncate">({originalLabel})</span>
-            )}
+    <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 lg:px-8 lg:py-6 @container">
+      <div className="max-w-[680px] flex flex-col gap-5">
+        {/* Artideck 02a / 02b flat task header with 42px medallion + collapsible description */}
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <TaskMedallion taskName={task.taskName} size="lg" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-[18px] font-semibold leading-6 tracking-[-0.01em] text-text-primary truncate">
+                  {displayName}
+                </h2>
+                {taskRunStatus !== 'idle' && (
+                  <span
+                    className={clsx(
+                      'px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0',
+                      taskRunStatus === 'running'
+                        ? 'bg-[var(--mp-accent-soft)] text-accent'
+                        : taskRunStatus === 'succeeded'
+                          ? 'bg-success/15 text-success'
+                          : taskRunStatus === 'failed'
+                            ? 'bg-error/15 text-error'
+                            : 'bg-bg-panel text-text-secondary',
+                    )}
+                  >
+                    {t(`taskItem.status.${taskRunStatus}`)}
+                  </span>
+                )}
+              </div>
+              <p className="text-[13px] text-text-secondary truncate mt-0.5">
+                {!canEditOptions
+                  ? '运行期间参数只读，停止后可修改'
+                  : briefDescription ||
+                    (task.customName
+                      ? originalLabel
+                      : hasOptions
+                        ? t('taskItem.options', '任务参数')
+                        : t('redesign.task.noOptions'))}
+              </p>
+            </div>
           </div>
-        </div>
-        {taskRunStatus !== 'idle' && (
-          <span
-            className={clsx(
-              'px-2 py-0.5 rounded-full text-xs font-medium shrink-0',
-              taskRunStatus === 'running'
-                ? 'bg-[var(--mp-accent-soft)] text-accent'
-                : taskRunStatus === 'succeeded'
-                  ? 'bg-success/15 text-success'
-                  : taskRunStatus === 'failed'
-                    ? 'bg-error/15 text-error'
-                    : 'bg-bg-panel text-text-secondary',
-            )}
-          >
-            {t(`taskItem.status.${taskRunStatus}`)}
-          </span>
-        )}
-      </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
-        <div className="max-w-[640px] space-y-4">
           {hasDescription && (
-            <div className="rounded-xl border border-border bg-bg-panel/50 px-4 py-3">
-              <DescriptionContent
-                html={resolvedDescription.html}
-                loading={resolvedDescription.loading}
-                type={resolvedDescription.type}
-                loaded={resolvedDescription.loaded}
-                error={resolvedDescription.error}
+            <button
+              type="button"
+              onClick={() => setDescOpen((prev) => !prev)}
+              aria-expanded={descOpen}
+              className="shrink-0 inline-flex items-center gap-1 text-[13px] font-medium text-text-secondary hover:text-text-primary px-2 py-1 rounded-[6px] hover:bg-bg-hover transition-colors"
+            >
+              <span>{t('common.description', '说明')}</span>
+              <ChevronDown
+                className={clsx(
+                  'w-3.5 h-3.5 transition-transform duration-150',
+                  descOpen && 'rotate-180',
+                )}
               />
-            </div>
-          )}
-
-          {isIncompatible && (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-warning/10 border border-warning/30 text-warning text-xs">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{incompatibleReasons.join(', ')}</span>
-            </div>
-          )}
-
-          {hasOptions ? (
-            <div className="[&_select]:max-w-full [&_input]:max-w-full">
-              <OptionListRenderer
-                instanceId={instanceId}
-                taskId={task.id}
-                optionKeys={taskDef?.option || []}
-                optionValues={task.optionValues}
-                disabled={!canEditOptions || isIncompatible}
-                currentControllerName={currentControllerName}
-                currentResourceName={currentResourceName}
-              />
-            </div>
-          ) : (
-            !hasDescription && (
-              <p className="text-sm text-text-muted">{t('redesign.task.noOptions')}</p>
-            )
+            </button>
           )}
         </div>
+
+        {/* Collapsible description disclosure */}
+        {hasDescription && descOpen && (
+          <div className="rounded-[10px] border border-border bg-bg-panel/70 px-4 py-3">
+            <DescriptionContent
+              html={resolvedDescription.html}
+              loading={resolvedDescription.loading}
+              type={resolvedDescription.type}
+              loaded={resolvedDescription.loaded}
+              error={resolvedDescription.error}
+            />
+          </div>
+        )}
+
+        {/* Artideck 02b live running telemetry strip between hairlines */}
+        {isInstanceRunning && runProgress && (
+          <div className="grid grid-cols-2 @[440px]:grid-cols-3 gap-4 py-3.5 border-y border-border">
+            <div className="min-w-0">
+              <div className="text-[12px] text-text-muted">当前环节</div>
+              <div className="text-[14px] font-semibold text-text-primary truncate mt-1">
+                {latestLogMessage ||
+                  (taskRunStatus !== 'idle' ? t(`taskItem.status.${taskRunStatus}`) : displayName)}
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[12px] text-text-muted">队列进度</div>
+              <div className="text-[15px] font-semibold text-text-primary tabular-nums mt-1">
+                第 {runProgress.currentIndex} / {runProgress.total} 项
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[12px] text-text-muted">已运行时长</div>
+              <div className="text-[15px] font-semibold font-mono text-text-primary tabular-nums mt-1">
+                {elapsedLabel}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {isIncompatible && (
+          <div className="flex items-center gap-2 px-3 py-2 rounded-[8px] bg-warning/10 border border-warning/30 text-warning text-xs">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{incompatibleReasons.join(', ')}</span>
+          </div>
+        )}
+
+        {/* Hairline-separated options directly on flat canvas */}
+        {hasOptions ? (
+          <div className="border-t border-border pt-1 [&_select]:max-w-full [&_input]:max-w-full">
+            <OptionListRenderer
+              instanceId={instanceId}
+              taskId={task.id}
+              optionKeys={taskDef?.option || []}
+              optionValues={task.optionValues}
+              disabled={!canEditOptions || isIncompatible}
+              currentControllerName={currentControllerName}
+              currentResourceName={currentResourceName}
+            />
+          </div>
+        ) : (
+          !hasDescription && (
+            <p className="text-sm text-text-muted border-t border-border pt-4">
+              {t('redesign.task.noOptions')}
+            </p>
+          )
+        )}
       </div>
     </div>
   );

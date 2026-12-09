@@ -1,12 +1,11 @@
 import { useTranslation } from 'react-i18next';
-import { Globe, Server, EthernetPort, ExternalLink } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { isTauri, loggers } from '@/utils';
 import { useAppStore } from '@/stores/appStore.ts';
 import { SwitchButton } from '@/components/FormControls.tsx';
-import clsx from 'clsx';
 
-export function WebServerSection() {
+export function WebServerSection({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation();
   const {
     allowLanAccess,
@@ -38,32 +37,32 @@ export function WebServerSection() {
           setLanIp(localIp);
         } catch {}
       } else {
-        // 浏览器环境：从当前 URL 推导端口
         const port = parseInt(window.location.port, 10);
         if (port) setWebServerPort(port);
       }
     };
-    loadWebServerInfo();
+    void loadWebServerInfo();
   }, []);
 
-  const webServerAddress = (() => {
+  const listeningAddress = (() => {
     if (window.location.host && !isTauri()) {
       return window.location.origin;
     }
-
-    // Tauri 桌面端直连后端
     if (!webServerPort) return null;
-
-    const host = allowLanAccess ? lanIp || 'localhost' : 'localhost';
+    const host = allowLanAccess ? lanIp || '127.0.0.1' : '127.0.0.1';
     return `http://${host}:${webServerPort}`;
+  })();
+
+  const configuredAddress = (() => {
+    if (listeningAddress || !configuredPort) return null;
+    const host = allowLanAccess ? lanIp || '127.0.0.1' : '127.0.0.1';
+    return `http://${host}:${configuredPort}`;
   })();
 
   const handleLanAccessToggle = useCallback(
     (v: boolean) => {
       setAllowLanAccess(v);
-      if (isTauri()) {
-        setShowRestartPrompt(true);
-      }
+      if (isTauri()) setShowRestartPrompt(true);
     },
     [setAllowLanAccess],
   );
@@ -71,9 +70,7 @@ export function WebServerSection() {
   const handleWebServerToggle = useCallback(
     (v: boolean) => {
       setWebServerEnabled(v);
-      if (isTauri()) {
-        setShowRestartPrompt(true);
-      }
+      if (isTauri()) setShowRestartPrompt(true);
     },
     [setWebServerEnabled],
   );
@@ -86,9 +83,7 @@ export function WebServerSection() {
     }
     if (parsed !== configuredPort) {
       setConfiguredPort(parsed);
-      if (isTauri()) {
-        setShowRestartPrompt(true);
-      }
+      if (isTauri()) setShowRestartPrompt(true);
     }
   }, [portInput, configuredPort, setConfiguredPort]);
 
@@ -102,114 +97,95 @@ export function WebServerSection() {
   }, []);
 
   const handleOpenWebServer = useCallback(async () => {
-    if (!webServerAddress) return;
+    if (!listeningAddress) return;
     if (isTauri()) {
       const { openUrl } = await import('@tauri-apps/plugin-opener');
-      await openUrl(webServerAddress);
+      await openUrl(listeningAddress);
     } else {
-      window.open(webServerAddress, '_blank');
+      window.open(listeningAddress, '_blank');
     }
-  }, [webServerAddress]);
+  }, [listeningAddress]);
 
   return (
-    <section id="section-webserver" className="space-y-4 scroll-mt-4">
-      <h2 className="text-sm font-semibold text-text-primary uppercase tracking-wider flex items-center gap-2">
-        <Globe className="w-4 h-4" />
-        {t('webserver.title')}
-      </h2>
-      <div className="bg-bg-secondary rounded-xl p-4 border border-border space-y-4">
-        {webServerAddress && (
-          <div className="text-sm text-text-secondary space-y-1">
-            <p>
-              {t('webserver.address')}:{' '}
+    <section id="section-webserver" className="scroll-mt-4">
+      {!compact && (
+        <h2 className="text-[15px] font-semibold text-text-primary pb-1">
+          {t('webserver.title')}
+        </h2>
+      )}
+      <div className="py-2.5 border-b border-border space-y-2.5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex-1 min-w-0">
+            <div className="mp-s-label">{t('webserver.enabled')}</div>
+            <div className="mp-s-desc flex flex-wrap items-center gap-1.5">
+              {listeningAddress ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleOpenWebServer}
+                    className="inline-flex items-center gap-1 font-mono text-accent hover:underline"
+                  >
+                    <span>{listeningAddress}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </button>
+                  <span>·</span>
+                </>
+              ) : configuredAddress ? (
+                <>
+                  <span className="font-mono text-text-muted">{configuredAddress}</span>
+                  <span>·</span>
+                </>
+              ) : null}
+              <span>{t('webserver.restartHintShort', '修改端口或启停后需重启生效')}</span>
+            </div>
+          </div>
+
+          <div className="mp-s-ctrl shrink-0">
+            <input
+              type="number"
+              min={1}
+              max={65535}
+              value={portInput}
+              aria-label={t('webserver.port')}
+              onChange={(e) => setPortInput(e.target.value)}
+              onBlur={handlePortBlur}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur();
+              }}
+              className="mp-input !h-8 w-20 font-mono text-right tabular-nums"
+            />
+            <span className="inline-flex items-center gap-1.5 text-xs text-text-secondary pl-1">
+              <span>局域网</span>
+              <SwitchButton value={allowLanAccess} onChange={handleLanAccessToggle} />
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-xs text-text-secondary pl-1">
+              <span>启用</span>
+              <SwitchButton value={webServerEnabled} onChange={handleWebServerToggle} />
+            </span>
+          </div>
+        </div>
+
+        {showRestartPrompt && (
+          <div className="flex items-center justify-between gap-3 rounded-[8px] border border-border bg-bg-panel px-3 py-2 text-xs">
+            <span className="text-text-secondary">{t('webserver.restartMessage')}</span>
+            <div className="flex items-center gap-2 shrink-0">
               <button
-                onClick={handleOpenWebServer}
-                className="inline-flex items-center gap-1 font-mono text-accent hover:text-accent/80 hover:underline transition-colors"
+                type="button"
+                onClick={() => setShowRestartPrompt(false)}
+                className="mp-btn mp-btn-sm mp-btn-ghost !h-7"
               >
-                {webServerAddress}
-                <ExternalLink className="w-3 h-3" />
+                {t('webserver.restartLater')}
               </button>
-            </p>
+              <button
+                type="button"
+                onClick={handleRestart}
+                className="mp-btn mp-btn-sm mp-btn-primary !h-7"
+              >
+                {t('webserver.restartNow')}
+              </button>
+            </div>
           </div>
         )}
-
-        {/* 启用 Web 服务器 */}
-        <div
-          className={clsx('flex items-center justify-between', {
-            'pt-4 border-t border-border': webServerAddress,
-          })}
-        >
-          <div className="flex items-center gap-3">
-            <Server className="w-5 h-5 text-accent" />
-            <div>
-              <span className="font-medium text-text-primary">{t('webserver.enabled')}</span>
-              <p className="text-xs text-text-muted mt-0.5">{t('webserver.enabledHint')}</p>
-            </div>
-          </div>
-          <SwitchButton value={webServerEnabled} onChange={handleWebServerToggle} />
-        </div>
-
-        {/* Web 服务器端口 */}
-        <div className="flex items-center justify-between pt-4 border-t border-border">
-          <div className="flex items-center gap-3">
-            <EthernetPort className="w-5 h-5 text-accent" />
-            <div>
-              <span className="font-medium text-text-primary">{t('webserver.port')}</span>
-              <p className="text-xs text-text-muted mt-0.5">{t('webserver.portHint')}</p>
-            </div>
-          </div>
-          <input
-            type="number"
-            min={1}
-            max={65535}
-            value={portInput}
-            onChange={(e) => setPortInput(e.target.value)}
-            onBlur={handlePortBlur}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur();
-            }}
-            className="w-24 px-2.5 py-1.5 text-sm font-mono text-right bg-bg-tertiary border border-border rounded-lg text-text-primary focus:outline-none focus:ring-1 focus:ring-accent"
-          />
-        </div>
-
-        {/* 允许局域网访问 */}
-        <div className="pt-4 border-t border-border space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <Globe className="w-5 h-5 text-accent" />
-              <div>
-                <span className="font-medium text-text-primary">
-                  {t('webserver.allowLanAccess')}
-                </span>
-                <p className="text-xs text-text-muted mt-0.5">
-                  {t('webserver.allowLanAccessHint')}
-                </p>
-              </div>
-            </div>
-            <SwitchButton value={allowLanAccess} onChange={handleLanAccessToggle} />
-          </div>
-
-          {/* 重启提示 */}
-          {showRestartPrompt && (
-            <div className="flex items-center justify-between ml-8 p-2.5 bg-bg-tertiary rounded-lg text-sm">
-              <span className="text-text-secondary">{t('webserver.restartMessage')}</span>
-              <div className="flex items-center gap-2 ml-4 shrink-0">
-                <button
-                  onClick={() => setShowRestartPrompt(false)}
-                  className="px-3 py-1 text-text-muted hover:text-text-primary rounded-lg transition-colors"
-                >
-                  {t('webserver.restartLater')}
-                </button>
-                <button
-                  onClick={handleRestart}
-                  className="px-3 py-1 bg-accent text-on-accent rounded-lg hover:bg-accent/90 transition-colors"
-                >
-                  {t('webserver.restartNow')}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
       </div>
     </section>
   );

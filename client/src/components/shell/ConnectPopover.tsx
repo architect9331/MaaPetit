@@ -1,19 +1,31 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
-import { X } from 'lucide-react';
+import { useAppStore } from '@/stores/appStore';
 import { useShell } from './ShellContext';
 import { computeAnchoredPopoverStyle } from './popoverPosition';
 
 export function ConnectPopover() {
   const { t } = useTranslation();
+  const currentPage = useAppStore((s) => s.currentPage);
   const {
     connectPopoverOpen,
     setConnectPopoverOpen,
     connectAnchorRef,
+    activeConnectAnchorEl,
     setConnectionSlotEl,
   } = useShell();
   const panelRef = useRef<HTMLDivElement>(null);
+  const prevPageRef = useRef(currentPage);
   const [positionStyle, setPositionStyle] = useState<CSSProperties>({ bottom: 40, left: 16 });
+
+  useEffect(() => {
+    if (prevPageRef.current !== currentPage) {
+      prevPageRef.current = currentPage;
+      if (connectPopoverOpen) {
+        setConnectPopoverOpen(false);
+      }
+    }
+  }, [currentPage, connectPopoverOpen, setConnectPopoverOpen]);
 
   useEffect(() => {
     if (!connectPopoverOpen) {
@@ -22,17 +34,18 @@ export function ConnectPopover() {
     }
 
     const updatePosition = () => {
-      if (connectAnchorRef.current) {
-        const rect = connectAnchorRef.current.getBoundingClientRect();
+      const anchor = activeConnectAnchorEl ?? connectAnchorRef.current;
+      if (anchor) {
+        const rect = anchor.getBoundingClientRect();
         setPositionStyle(
-          computeAnchoredPopoverStyle(rect, { panelWidth: 380, estimatedHeight: 360 }),
+          computeAnchoredPopoverStyle(rect, { panelWidth: 360, estimatedHeight: 360 }),
         );
       }
     };
     updatePosition();
     window.addEventListener('resize', updatePosition);
     return () => window.removeEventListener('resize', updatePosition);
-  }, [connectPopoverOpen, connectAnchorRef, setConnectionSlotEl]);
+  }, [connectPopoverOpen, activeConnectAnchorEl, connectAnchorRef, setConnectionSlotEl]);
 
   useEffect(() => {
     if (!connectPopoverOpen) return;
@@ -66,20 +79,9 @@ export function ConnectPopover() {
       role="dialog"
       aria-label={t('connection.title')}
       style={positionStyle}
-      className="mxu-overlay-surface fixed z-40 w-[min(380px,calc(100vw-24px))] rounded-[12px] border border-border-strong bg-bg-elevated shadow-[var(--mp-shadow-popover)] overflow-hidden animate-in"
+      className="mxu-overlay-surface fixed z-40 w-[min(360px,calc(100vw-24px))] rounded-[12px] border border-border-strong bg-bg-elevated shadow-[var(--mp-shadow-popover)] overflow-hidden animate-in"
     >
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-border bg-bg-panel/60">
-        <span className="text-sm font-semibold text-text-primary">{t('connection.title')}</span>
-        <button
-          type="button"
-          onClick={() => setConnectPopoverOpen(false)}
-          aria-label={t('common.close')}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover hover:text-text-primary transition-colors"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      </div>
-      <div ref={setConnectionSlotEl} className="max-h-[min(460px,calc(100vh-110px))] overflow-y-auto" />
+      <div ref={setConnectionSlotEl} className="max-h-[min(480px,calc(100vh-110px))] overflow-y-auto" />
     </div>
   );
 }
