@@ -350,14 +350,14 @@ export function DesktopMainWorkspace() {
                   type="button"
                   onClick={toggleAddTaskPanel}
                   className={clsx(
-                    'inline-flex items-center gap-1 text-[13px] font-semibold px-2 py-1 -mr-2 rounded-[6px] transition-colors whitespace-nowrap',
+                    'inline-flex items-center gap-[5px] text-[13px] leading-5 font-semibold px-2 py-[3px] rounded-[6px] transition-colors whitespace-nowrap',
                     showAddTaskPanel
                       ? 'bg-[var(--mp-selected-bg)] text-text-primary'
                       : 'text-accent hover:bg-bg-hover',
                   )}
                   title={t('taskList.addTask')}
                 >
-                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <Plus className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                   <span>{t('taskList.addTask')}</span>
                 </button>
               </>

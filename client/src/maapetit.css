@@ -100,15 +100,15 @@ html.dark {
 
 @media (max-width: 1179px) {
   :root {
-    --mp-sidebar-width: 184px;
-    --mp-queue-width: 332px;
+    --mp-sidebar-width: 176px;
+    --mp-queue-width: 324px;
   }
 }
 
 @media (max-width: 959px) {
   :root {
-    --mp-sidebar-width: 56px;
-    --mp-queue-width: 276px;
+    --mp-sidebar-width: 164px;
+    --mp-queue-width: 256px;
   }
 }
 
@@ -541,6 +541,10 @@ table.mp-table.mp-table-compact td {
 
 /* Artideck tactile custom select trigger (shared by SelectDropdown & OptionEditor) */
 .mp-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   height: 36px;
   padding: 0 12px;
   border-radius: 8px;
@@ -550,6 +554,7 @@ table.mp-table.mp-table-compact td {
   box-shadow: var(--mp-shadow-ctrl);
   color: var(--color-text-primary);
   font-size: 13px;
+  text-align: left;
 }
 .mp-select-trigger:hover:not(:disabled) {
   filter: brightness(0.985);

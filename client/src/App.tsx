@@ -2027,7 +2027,7 @@ function App() {
   if (!isMobile) {
     const globalModals = (
       <>
-        {projectInterface?.welcome && (
+        {projectInterface?.welcome && setupVersion >= SETUP_VERSION && (
           <Suspense
             fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}
           >
@@ -2191,7 +2191,7 @@ function App() {
         <TitleBar />
         <WebUIBetaBanner />
 
-        {projectInterface?.welcome && (
+        {projectInterface?.welcome && setupVersion >= SETUP_VERSION && (
           <Suspense
             fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}
           >

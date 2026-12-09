@@ -1201,7 +1201,7 @@ function OptionSelectComboBox({
                   className={clsx(
                     'w-full px-2.5 py-1.5 rounded-[7px] text-left text-[13px] flex items-center justify-between gap-2 transition-colors',
                     isSelected
-                      ? 'bg-[var(--mp-accent-soft)] text-accent font-medium'
+                      ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-text-primary font-semibold'
                       : isActive
                         ? 'bg-bg-hover text-text-primary'
                         : 'text-text-primary hover:bg-bg-hover',
@@ -1210,7 +1210,7 @@ function OptionSelectComboBox({
                   aria-selected={isSelected}
                   title={stripInlineRichText(opt.label)}
                 >
-                  <span className="flex items-center gap-1.5 truncate">
+                  <span className="flex items-center gap-2 min-w-0 flex-1">
                     {opt.icon && (
                       <AsyncIcon
                         icon={opt.icon}
@@ -1218,7 +1218,9 @@ function OptionSelectComboBox({
                         className="w-4 h-4 object-contain flex-shrink-0"
                       />
                     )}
-                    <RichLabel text={opt.label} />
+                    <span className="min-w-0 flex-1 truncate">
+                      <RichLabel text={opt.label} />
+                    </span>
                   </span>
                   {isSelected && <Check className="w-3.5 h-3.5 text-accent flex-shrink-0" />}
                 </button>
@@ -1237,8 +1239,8 @@ function OptionSelectComboBox({
         ref={triggerRef}
         disabled={isDisabled}
         className={clsx(
-          'mp-select-trigger w-full',
-          isDisabled && 'cursor-not-allowed opacity-55',
+          'mp-select-trigger w-full min-w-0 flex items-center justify-between gap-2 text-left transition-colors',
+          isDisabled ? 'cursor-not-allowed opacity-55' : 'cursor-pointer',
         )}
         onClick={() => {
           if (isDisabled) return;
@@ -1253,7 +1255,7 @@ function OptionSelectComboBox({
         aria-label={triggerAriaLabel}
         title={selectedPlainLabel || undefined}
       >
-        <span className="flex items-center gap-1.5 truncate">
+        <span className="flex items-center gap-2 min-w-0 flex-1">
           {selectedOption?.icon && (
             <AsyncIcon
               icon={selectedOption.icon}
@@ -1261,11 +1263,13 @@ function OptionSelectComboBox({
               className="w-4 h-4 object-contain flex-shrink-0"
             />
           )}
-          <RichLabel text={selectedOption?.label ?? value} />
+          <span className="min-w-0 flex-1 truncate">
+            <RichLabel text={selectedOption?.label ?? value} />
+          </span>
         </span>
         <ChevronDown
           className={clsx(
-            'w-3.5 h-3.5 text-text-muted flex-shrink-0 transition-transform duration-150',
+            'w-3.5 h-3.5 text-text-secondary flex-shrink-0 transition-transform duration-150',
             open && 'rotate-180',
           )}
         />

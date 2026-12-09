@@ -72,7 +72,7 @@ export function DialogFrame({
   useModalFocusTrap({
     active: open,
     containerRef,
-    initialFocusRef,
+    initialFocusRef: initialFocusRef ?? containerRef,
     onEscape: handleClose,
   });
 
@@ -97,6 +97,7 @@ export function DialogFrame({
       >
         <div
           ref={containerRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-busy={busy || undefined}
@@ -104,7 +105,7 @@ export function DialogFrame({
           aria-describedby={description ? descriptionId : undefined}
           style={panelStyle}
           className={clsx(
-            'mp-dialog-panel mxu-overlay-surface flex flex-col overflow-hidden',
+            'mp-dialog-panel mxu-overlay-surface flex flex-col overflow-hidden outline-none focus:outline-none',
             className,
           )}
         >

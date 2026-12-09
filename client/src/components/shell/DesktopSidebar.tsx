@@ -40,8 +40,6 @@ import {
   History,
   Share2,
   FileText,
-  PanelLeftOpen,
-  PanelLeftClose,
 } from 'lucide-react';
 import { resolveThemeMode } from '@/themes';
 import { useAppStore } from '@/stores/appStore';
@@ -53,7 +51,6 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { exportFileWithToast, exportWithToast } from '@/utils/tabExportImport';
 import { isTauri } from '@/utils/paths';
-import { useShell } from './ShellContext';
 
 type CloseConfirmData =
   | { type: 'single'; ids: string[]; name: string }
@@ -80,7 +77,6 @@ interface SortableSidebarInstanceRowProps {
   isAnimatingIn: boolean;
   isClosing: boolean;
   isEditing: boolean;
-  isCollapsedRail: boolean;
   canReorder: boolean;
   canClose: boolean;
   editName: string;
@@ -105,7 +101,6 @@ function SortableSidebarInstanceRow({
   isAnimatingIn,
   isClosing,
   isEditing,
-  isCollapsedRail,
   canReorder,
   canClose,
   editName,
@@ -123,7 +118,7 @@ function SortableSidebarInstanceRow({
 }: SortableSidebarInstanceRowProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: instanceId,
-    disabled: !canReorder || isEditing || isCollapsedRail,
+    disabled: !canReorder || isEditing,
   });
 
   const style: CSSProperties = {
@@ -137,16 +132,13 @@ function SortableSidebarInstanceRow({
       style={style}
       onClick={onSelect}
       onDoubleClick={(e) => {
-        if (isCollapsedRail) return;
         e.stopPropagation();
         onStartEdit();
       }}
       onContextMenu={onContextMenu}
       onAnimationEnd={onAnimationEnd}
-      title={isCollapsedRail ? name : undefined}
       className={clsx(
-        'group relative h-[34px] rounded-[8px] flex items-center gap-1.5 cursor-pointer transition-colors',
-        isCollapsedRail ? 'justify-center px-0' : 'px-2',
+        'group relative h-[34px] rounded-[8px] flex items-center gap-1.5 px-2 cursor-pointer transition-colors',
         isActive
           ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-text-primary font-semibold'
           : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
@@ -155,23 +147,7 @@ function SortableSidebarInstanceRow({
         isClosing && 'tab-fade-out',
       )}
     >
-      {isCollapsedRail ? (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelect();
-          }}
-          aria-label={name}
-          aria-current={isActive ? 'page' : undefined}
-          className="relative inline-flex items-center justify-center w-full h-full rounded-[8px] text-xs font-semibold focus-visible:outline-2 focus-visible:outline-accent"
-        >
-          {name.slice(0, 1)}
-          {isRunning && (
-            <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-accent task-running-indicator" />
-          )}
-        </button>
-      ) : isEditing ? (
+      {isEditing ? (
         <div
           className="flex-1 flex items-center gap-1 min-w-0"
           onClick={(e) => e.stopPropagation()}
@@ -264,11 +240,7 @@ function SortableSidebarInstanceRow({
 
 export function DesktopSidebar() {
   const { t } = useTranslation();
-  const { sidebarExpandedOverlay, setSidebarExpandedOverlay } = useShell();
 
-  const [isNarrowRail, setIsNarrowRail] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(max-width: 959px)').matches : false,
-  );
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [closeConfirm, setCloseConfirm] = useState<CloseConfirmData>(null);
@@ -393,36 +365,13 @@ export function DesktopSidebar() {
   const { state: menuState, showAt: showMenuAt, hide: hideMenu } = useContextMenu();
 
   useEffect(() => {
-    const mq = window.matchMedia('(max-width: 959px)');
-    const handleChange = () => {
-      setIsNarrowRail(mq.matches);
-      if (!mq.matches) setSidebarExpandedOverlay(false);
-    };
-    handleChange();
-    mq.addEventListener('change', handleChange);
-    return () => mq.removeEventListener('change', handleChange);
-  }, [setSidebarExpandedOverlay]);
-
-  useEffect(() => {
     if (recentlyClosed.length === 0) {
       setShowRecentlyClosedPanel(false);
     }
   }, [recentlyClosed.length]);
 
-  useEffect(() => {
-    if (!sidebarExpandedOverlay) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSidebarExpandedOverlay(false);
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [sidebarExpandedOverlay, setSidebarExpandedOverlay]);
-
-  const isCollapsedRail = isNarrowRail && !sidebarExpandedOverlay;
-
   const navigate = (page: Parameters<typeof setCurrentPage>[0]) => {
     setCurrentPage(page);
-    if (sidebarExpandedOverlay) setSidebarExpandedOverlay(false);
   };
 
   const handleNewInstance = () => {
@@ -542,7 +491,6 @@ export function DesktopSidebar() {
           label: t('contextMenu.renameTab'),
           icon: Edit3,
           onClick: () => {
-            if (isNarrowRail) setSidebarExpandedOverlay(true);
             setEditingId(instanceId);
             setEditName(instanceName);
           },
@@ -620,8 +568,6 @@ export function DesktopSidebar() {
       reorderInstances,
       requestCloseTabs,
       showMenuAt,
-      isNarrowRail,
-      setSidebarExpandedOverlay,
     ],
   );
 
@@ -644,107 +590,59 @@ export function DesktopSidebar() {
 
   const navItemClass = (active: boolean) =>
     clsx(
-      'w-full h-[34px] rounded-[8px] flex items-center gap-2 text-[14px] transition-colors select-none whitespace-nowrap',
-      isCollapsedRail ? 'justify-center px-0' : 'px-2',
+      'w-full h-[34px] rounded-[8px] flex items-center gap-2 px-2 text-[14px] transition-colors select-none whitespace-nowrap',
       active
         ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-text-primary font-semibold'
         : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-normal',
     );
 
-  const sidebarNode = (
+  return (
     <aside
       aria-label="Primary navigation"
-      className={clsx(
-        'h-full flex flex-col bg-bg-panel border-r border-border shrink-0 select-none',
-        sidebarExpandedOverlay
-          ? 'fixed top-[var(--mp-titlebar-height,0px)] bottom-0 left-0 z-40 w-[216px] shadow-[var(--mp-shadow-popover)] mxu-overlay-surface'
-          : 'w-[var(--mp-sidebar-width)]',
-      )}
+      className="h-full flex flex-col bg-bg-panel border-r border-border shrink-0 select-none w-[var(--mp-sidebar-width)]"
     >
-      <div className={clsx('flex-1 min-h-0 overflow-y-auto flex flex-col gap-4', isCollapsedRail ? 'px-2 py-3' : 'px-3 py-3.5')}>
-        {/* Narrow viewport expand/collapse toggle */}
-        {isNarrowRail && (
-          <div className={clsx('flex items-center', isCollapsedRail ? 'justify-center' : 'justify-end')}>
-            <button
-              type="button"
-              onClick={() => setSidebarExpandedOverlay(!sidebarExpandedOverlay)}
-              className="w-7 h-7 rounded-md inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
-              title={
-                sidebarExpandedOverlay
-                  ? t('redesign.nav.collapseSidebar')
-                  : t('redesign.nav.expandSidebar')
-              }
-              aria-label={
-                sidebarExpandedOverlay
-                  ? t('redesign.nav.collapseSidebar')
-                  : t('redesign.nav.expandSidebar')
-              }
-            >
-              {sidebarExpandedOverlay ? (
-                <PanelLeftClose className="w-4 h-4" />
-              ) : (
-                <PanelLeftOpen className="w-4 h-4" />
-              )}
-            </button>
-          </div>
-        )}
-
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-4 px-3 py-3.5">
         {/* Group 1: Instances (preserves #tab-bar-area onboarding anchor) */}
         <div id="tab-bar-area" className="flex flex-col gap-0.5">
-          {!isCollapsedRail ? (
-            <div className="flex items-center justify-between px-2 h-[22px] text-xs font-semibold text-text-muted">
-              <span>{t('redesign.nav.instances')}</span>
-              <div className="flex items-center gap-0.5">
-                {recentlyClosed.length > 0 && (
-                  <button
-                    ref={recentlyClosedButtonRef}
-                    type="button"
-                    onClick={() => setShowRecentlyClosedPanel((prev) => !prev)}
-                    className={clsx(
-                      'w-6 h-6 rounded-[6px] inline-flex items-center justify-center transition-colors',
-                      showRecentlyClosedPanel
-                        ? 'bg-[var(--mp-selected-bg)] text-accent'
-                        : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-                    )}
-                    title={t('recentlyClosed.title')}
-                    aria-label={t('recentlyClosed.title')}
-                  >
-                    <History className="w-3.5 h-3.5" />
-                  </button>
-                )}
+          <div className="flex items-center justify-between px-2 h-[22px] text-xs font-semibold text-text-muted">
+            <span>{t('redesign.nav.instances')}</span>
+            <div className="flex items-center gap-0.5">
+              {recentlyClosed.length > 0 && (
                 <button
-                  ref={addMenuButtonRef}
+                  ref={recentlyClosedButtonRef}
                   type="button"
-                  data-add-instance-trigger="true"
-                  onClick={(e) => toggleAddMenu(e.currentTarget)}
-                  aria-expanded={addMenuOpen}
+                  onClick={() => setShowRecentlyClosedPanel((prev) => !prev)}
                   className={clsx(
                     'w-6 h-6 rounded-[6px] inline-flex items-center justify-center transition-colors',
-                    addMenuOpen
+                    showRecentlyClosedPanel
                       ? 'bg-[var(--mp-selected-bg)] text-accent'
                       : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
                   )}
-                  title={t('titleBar.newTab')}
-                  aria-label={t('titleBar.newTab')}
+                  title={t('recentlyClosed.title')}
+                  aria-label={t('recentlyClosed.title')}
                 >
-                  <Plus className="w-4 h-4" />
+                  <History className="w-3.5 h-3.5" />
                 </button>
-              </div>
+              )}
+              <button
+                ref={addMenuButtonRef}
+                type="button"
+                data-add-instance-trigger="true"
+                onClick={(e) => toggleAddMenu(e.currentTarget)}
+                aria-expanded={addMenuOpen}
+                className={clsx(
+                  'w-6 h-6 rounded-[6px] inline-flex items-center justify-center transition-colors',
+                  addMenuOpen
+                    ? 'bg-[var(--mp-selected-bg)] text-accent'
+                    : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                )}
+                title={t('titleBar.newTab')}
+                aria-label={t('titleBar.newTab')}
+              >
+                <Plus className="w-4 h-4" />
+              </button>
             </div>
-          ) : (
-            <button
-              ref={addMenuButtonRef}
-              type="button"
-              data-add-instance-trigger="true"
-              onClick={(e) => toggleAddMenu(e.currentTarget)}
-              aria-expanded={addMenuOpen}
-              className="w-full h-8 rounded-[8px] inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
-              title={t('titleBar.newTab')}
-              aria-label={t('titleBar.newTab')}
-            >
-              <Plus className="w-4 h-4" />
-            </button>
-          )}
+          </div>
 
           <DndContext
             sensors={dndSensors}
@@ -760,7 +658,7 @@ export function DesktopSidebar() {
                 const isActive = instance.id === activeInstanceId && currentPage === 'main';
                 const isAnimatingIn = animatingTabIds.includes(instance.id);
                 const isClosing = closingTabIds.includes(instance.id);
-                const isEditing = editingId === instance.id && !isCollapsedRail;
+                const isEditing = editingId === instance.id;
 
                 const selectInstance = () => {
                   if (!isClosing) {
@@ -783,7 +681,6 @@ export function DesktopSidebar() {
                     isAnimatingIn={isAnimatingIn}
                     isClosing={isClosing}
                     isEditing={isEditing}
-                    isCollapsedRail={isCollapsedRail}
                     canReorder={instances.length > 1}
                     canClose={instances.length > 1}
                     editName={editName}
@@ -812,11 +709,9 @@ export function DesktopSidebar() {
 
         {/* Group 2: Planning */}
         <div className="flex flex-col gap-0.5">
-          {!isCollapsedRail && (
-            <div className="px-2 h-[22px] flex items-center text-xs font-semibold text-text-muted">
-              {t('redesign.nav.planning')}
-            </div>
-          )}
+          <div className="px-2 h-[22px] flex items-center text-xs font-semibold text-text-muted">
+            {t('redesign.nav.planning')}
+          </div>
           <button
             type="button"
             onClick={() => navigate('crop')}
@@ -827,7 +722,7 @@ export function DesktopSidebar() {
             <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
               <img src={GAME_ICONS.wheat} alt="" aria-hidden="true" className="w-5 h-5 object-contain mp-sprite-shadow" />
             </span>
-            {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.crop')}</span>}
+            <span className="flex-1 truncate text-left">{t('redesign.nav.crop')}</span>
           </button>
           <button
             type="button"
@@ -839,7 +734,7 @@ export function DesktopSidebar() {
             <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
               <img src={GAME_ICONS.flower} alt="" aria-hidden="true" className="w-5 h-5 object-contain mp-sprite-shadow" />
             </span>
-            {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.flower')}</span>}
+            <span className="flex-1 truncate text-left">{t('redesign.nav.flower')}</span>
           </button>
           <button
             type="button"
@@ -851,17 +746,15 @@ export function DesktopSidebar() {
             <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
               <img src={GAME_ICONS.dish} alt="" aria-hidden="true" className="w-5 h-5 object-contain mp-sprite-shadow" />
             </span>
-            {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.cooking')}</span>}
+            <span className="flex-1 truncate text-left">{t('redesign.nav.cooking')}</span>
           </button>
         </div>
 
         {/* Group 3: Community & Tools */}
         <div className="flex flex-col gap-0.5">
-          {!isCollapsedRail && (
-            <div className="px-2 h-[22px] flex items-center text-xs font-semibold text-text-muted">
-              {t('redesign.nav.community')}
-            </div>
-          )}
+          <div className="px-2 h-[22px] flex items-center text-xs font-semibold text-text-muted">
+            {t('redesign.nav.community')}
+          </div>
           <button
             type="button"
             onClick={() => navigate('aggregator')}
@@ -872,7 +765,7 @@ export function DesktopSidebar() {
             <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
               <img src={GAME_ICONS.starsea} alt="" aria-hidden="true" className="w-5 h-5 object-contain mp-sprite-shadow" />
             </span>
-            {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.aggregator')}</span>}
+            <span className="flex-1 truncate text-left">{t('redesign.nav.aggregator')}</span>
           </button>
           {isTauri() && (
             <button
@@ -885,7 +778,7 @@ export function DesktopSidebar() {
               <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
                 <img src={GAME_ICONS.plan} alt="" aria-hidden="true" className="w-5 h-5 object-contain mp-sprite-shadow" />
               </span>
-              {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.assist')}</span>}
+              <span className="flex-1 truncate text-left">{t('redesign.nav.assist')}</span>
             </button>
           )}
           <button
@@ -898,18 +791,13 @@ export function DesktopSidebar() {
             <span className="w-5 h-5 inline-flex items-center justify-center shrink-0">
               <img src={GAME_ICONS.cards} alt="" aria-hidden="true" className="w-5 h-5 object-contain mp-sprite-shadow" />
             </span>
-            {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.statistics')}</span>}
+            <span className="flex-1 truncate text-left">{t('redesign.nav.statistics')}</span>
           </button>
         </div>
       </div>
 
       {/* Flush 40px footer aligned with bottom log drawer bar */}
-      <div
-        className={clsx(
-          'h-10 shrink-0 border-t border-border flex items-center gap-1',
-          isCollapsedRail ? 'justify-center px-1.5' : 'px-3',
-        )}
-      >
+      <div className="h-10 shrink-0 border-t border-border flex items-center gap-1 px-3">
         <button
           ref={settingsButtonRef}
           type="button"
@@ -917,8 +805,7 @@ export function DesktopSidebar() {
           title={t('redesign.nav.settings')}
           aria-current={currentPage === 'settings' ? 'page' : undefined}
           className={clsx(
-            'h-8 rounded-[8px] flex items-center gap-2 text-[14px] transition-colors',
-            isCollapsedRail ? 'w-8 justify-center px-0' : 'flex-1 min-w-0 px-2',
+            'h-8 rounded-[8px] flex items-center gap-2 text-[14px] transition-colors flex-1 min-w-0 px-2',
             currentPage === 'settings'
               ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-text-primary font-semibold'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
@@ -930,11 +817,9 @@ export function DesktopSidebar() {
               <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-accent" />
             )}
           </span>
-          {!isCollapsedRail && <span className="flex-1 truncate text-left">{t('redesign.nav.settings')}</span>}
+          <span className="flex-1 truncate text-left">{t('redesign.nav.settings')}</span>
         </button>
 
-        {!isCollapsedRail && (
-          <>
             {hasUpdateBadge && (
               <button
                 ref={bellButtonRef}
@@ -989,8 +874,6 @@ export function DesktopSidebar() {
                 <Sun className="w-4 h-4" />
               )}
             </button>
-          </>
-        )}
       </div>
 
       {addMenuOpen &&
@@ -1160,19 +1043,4 @@ export function DesktopSidebar() {
       />
     </aside>
   );
-
-  if (sidebarExpandedOverlay) {
-    return (
-      <>
-        <div className="w-[var(--mp-sidebar-width)] shrink-0" aria-hidden="true" />
-        <div
-          className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-30 bg-black/25"
-          onClick={() => setSidebarExpandedOverlay(false)}
-        />
-        {sidebarNode}
-      </>
-    );
-  }
-
-  return sidebarNode;
 }

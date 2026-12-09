@@ -99,7 +99,7 @@ export function FirstRunSetup() {
   const wizardCreatedIdsRef = useRef<string[]>([]);
   const appliedSelectionSigRef = useRef<string | null>(null);
 
-  useModalFocusTrap({ containerRef: panelRef, onEscape: () => {} });
+  useModalFocusTrap({ containerRef: panelRef, initialFocusRef: panelRef, onEscape: () => {} });
 
   // Sync selection map if presets load after mount
   useEffect(() => {
@@ -320,10 +320,11 @@ export function FirstRunSetup() {
       >
         <div
           ref={panelRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-labelledby="first-run-title"
-          className="mxu-overlay-surface flex flex-col w-full max-w-[700px] max-h-[calc(100vh-var(--mp-titlebar-height,0px)-24px)] rounded-[18px] border border-border bg-bg-primary shadow-2xl overflow-hidden"
+          className="mxu-overlay-surface flex flex-col w-full max-w-[700px] max-h-[calc(100vh-var(--mp-titlebar-height,0px)-24px)] rounded-[18px] border border-border bg-bg-primary shadow-2xl overflow-hidden outline-none focus:outline-none"
         >
           <div
             data-testid="first-run-scroll-body"

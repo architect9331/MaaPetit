@@ -858,9 +858,14 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
           type="button"
           disabled={disabled}
           onClick={() => !disabled && onAdd()}
-          className="mp-btn mp-btn-sm shrink-0 opacity-85 group-hover:opacity-100"
+          className={clsx(
+            'mp-btn mp-btn-sm shrink-0 transition-opacity',
+            disabled
+              ? 'opacity-0 pointer-events-none'
+              : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
+          )}
         >
-          <Plus className="w-3.5 h-3.5" />
+          <Plus className="w-4 h-4 shrink-0" strokeWidth={1.75} />
           <span>{t('common.add', '添加')}</span>
         </button>
       </div>
@@ -924,7 +929,6 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t('addTaskPanel.searchPlaceholder')}
               className="mp-input w-full pl-9 pr-3"
-              autoFocus
             />
           </div>
           <button

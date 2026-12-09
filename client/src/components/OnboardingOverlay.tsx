@@ -223,6 +223,13 @@ export function OnboardingOverlay() {
           } else {
             startedRef.current = false;
           }
+          // driver.js 会在 onDestroyed 返回后同步把焦点还原到 __activeOnDestroyed，
+          // 延后一个微任务清除，避免引导结束后搜索框或其他控件意外获得焦点
+          queueMicrotask(() => {
+            if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+              document.activeElement.blur();
+            }
+          });
         },
       });
 
