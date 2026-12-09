@@ -296,65 +296,18 @@ pub fn apply_incremental_update(
     Ok(())
 }
 
-/// 应用全量更新：将与新包根目录同名的文件夹/文件移动到 old 文件夹，然后复制新文件
-/// 即使移动旧文件失败，也会继续复制新文件，确保程序可用
+/// 暂存完整更新包，再替换目标文件。替换失败时恢复原安装。
 #[tauri::command]
 pub fn apply_full_update(extract_dir: String, target_dir: String) -> Result<(), String> {
     info!("apply_full_update called");
-    info!("extract_dir: {}, target_dir: {}", extract_dir, target_dir);
-
-    let extract_path = std::path::Path::new(&extract_dir);
-    let target_path = std::path::Path::new(&target_dir);
-    let mut move_errors: Vec<String> = Vec::new();
-
-    // 1. 获取解压目录中的根级条目
-    let entries: Vec<_> = std::fs::read_dir(extract_path)
-        .map_err(|e| format!("无法读取解压目录: {}", e))?
-        .filter_map(|e| e.ok())
-        .collect();
-
-    // 2. 尝试将目标目录中与新包同名的文件/文件夹移动到 old 文件夹（失败不阻断）
-    for entry in &entries {
-        let name = entry.file_name();
-        let target_item = target_path.join(&name);
-
-        // 跳过 changes.json
-        if name == "changes.json" {
-            continue;
-        }
-
-        if target_item.exists() {
-            if let Err(e) = move_to_old_folder(&target_item) {
-                warn!("移动旧文件失败（将继续更新）: {}", e);
-                move_errors.push(e);
-                // 兜底：全量更新若无法备份旧目录，直接删除后再复制，避免残留已移除文件
-                if let Err(remove_err) = remove_path(&target_item) {
-                    warn!(
-                        "全量更新兜底删除失败（可能残留旧文件）: {} -> {}",
-                        target_item.display(),
-                        remove_err
-                    );
-                } else {
-                    info!("全量更新已兜底删除旧条目: {}", target_item.display());
-                }
-            }
-        }
+    let source = std::path::Path::new(&extract_dir);
+    let target = std::path::Path::new(&target_dir);
+    if let Some(warning) = super::full_update::apply(source, target)? {
+        warn!("{warning}");
     }
-
-    // 3. 复制新包内容到目标目录 - 这一步必须执行
-    copy_dir_contents(&extract_dir, &target_dir, Some(&["changes.json"]))?;
-
-    if !move_errors.is_empty() {
-        info!(
-            "apply_full_update completed with {} move warnings",
-            move_errors.len()
-        );
-    } else {
-        info!("apply_full_update success");
-    }
-    if let Ok(content) = std::fs::read_to_string(target_path.join("interface.json")) {
+    if let Ok(content) = std::fs::read_to_string(target.join("interface.json")) {
         if let Some(version) = installed_interface_version(&content) {
-            if let Err(error) = sync_windows_uninstall_version(target_path, &version) {
+            if let Err(error) = sync_windows_uninstall_version(target, &version) {
                 warn!("Unable to synchronize installer version: {error}");
             }
         }
