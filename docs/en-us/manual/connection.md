@@ -95,3 +95,17 @@ gamescope -W 1280 -H 720 -w 1280 -h 720 --expose-wayland -- flatpak run moe.laun
 | **`petit_linux_gamescope` (PipeWire + `libei`)** | **Discovery API verified; full game run pending** | Verified `maa_find_gamescope_instances` calls and unit tests; full in-game session verification pending |
 | **KDE Plasma / wlroots (Sway / Hyprland) / X11 / SteamOS / `TwintailLauncher` / Steam, Heroic & Lutris native Proton** | **Not live-tested** | Not yet verified on these desktop compositors or launcher setups |
 | **`Start Game` and `Close Game` on Linux** | **Unsupported (hidden by design)** | Rely on Windows launcher paths and Win32 window/process APIs; hidden from Linux task lists |
+
+## Mouse/Camera Motion Style
+
+Every simulated camera turn and mouse correction (coastline steering, 180-degree turnarounds, reticle aiming, beacon tracking) is paced by **Settings -> Task Settings -> Runtime Behavior -> Mouse/Camera Motion Style**:
+
+| Style | Pacing | Notes |
+| --- | --- | --- |
+| `Instant (original speed, no smoothing)` | Sends every move in one single step | Identical speed to builds before this feature existed; fastest option |
+| `Brisk` | A light eased burst of smaller steps | Noticeably quicker than `Natural`, still smoother than `Instant` |
+| `Natural (Recommended)` (default) | A smoothly eased burst of smaller steps with slight timing variance | Reads as continuous motion instead of mechanical jumps |
+| `Relaxed` | More steps and more pronounced easing | Smoothest motion; each move takes a little longer |
+
+> [!TIP]
+> Picking `Instant` restores the exact same movement speed MaaPetit used before humanized motion was added -- useful if you want the fastest possible patrol/aim cycle, or if you're troubleshooting and want to rule out motion pacing as a variable.
