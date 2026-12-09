@@ -438,7 +438,7 @@ export function CropWorkbenchModal({
         {/* Artideck 64px Page Header with 4 flush underline tabs (03b / 03b2 / 03c / 03d / 03e) */}
         <header className="mp-page-header">
           <div className="mp-page-header-left">
-            <h1 className="mp-page-title">{t('redesign.nav.crop')}</h1>
+            <h1 className="mp-page-title hidden lg:block">{t('redesign.nav.crop')}</h1>
             <nav className="mp-tabs" role="tablist">
               {(
                 [
@@ -1564,10 +1564,7 @@ export function CropWorkbenchModal({
 
             <section className="w-[312px] max-lg:w-[268px] shrink-0 border-r border-border p-5 overflow-y-auto space-y-4 bg-bg-canvas">
               <div className="rounded-[8px] border border-border bg-bg-panel px-3 py-2 text-xs flex items-center justify-between">
-                <span className="text-text-secondary inline-flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-accent" />
-                  {marketWindow.label}
-                </span>
+                <span className="text-text-secondary">{marketWindow.label}</span>
                 <span className="font-mono font-semibold text-text-primary tabular-nums">
                   {marketWindow.countdown}
                 </span>

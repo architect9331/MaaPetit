@@ -835,7 +835,10 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
       >
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <TaskMedallion taskName={taskName} size="sm" dimmed={disabled} />
-          <span className="text-[14px] font-medium text-text-primary whitespace-nowrap shrink-0">
+          <span
+            className="text-[14px] font-medium text-text-primary min-w-0 truncate"
+            title={label}
+          >
             {label}
           </span>
           {isNew && !disabled && (
@@ -849,9 +852,13 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
             </span>
           )}
           {disabled && incompatibleReason ? (
-            <span className="text-[12px] text-warning truncate">{incompatibleReason}</span>
+            <span className="text-[12px] text-warning flex-1 min-w-0 truncate" title={incompatibleReason}>
+              {incompatibleReason}
+            </span>
           ) : desc ? (
-            <span className="text-[12px] text-text-muted truncate">{desc}</span>
+            <span className="text-[12px] text-text-muted flex-1 min-w-0 truncate" title={desc}>
+              {desc}
+            </span>
           ) : null}
         </div>
         <button

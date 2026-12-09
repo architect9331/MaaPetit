@@ -4,19 +4,15 @@ import { listen } from '@tauri-apps/api/event';
 import clsx from 'clsx';
 import { toast } from 'sonner';
 import {
-  Award,
   BarChart3,
   CalendarDays,
-  CalendarHeart,
   ChevronLeft,
   ChevronRight,
   Clock,
   Download,
-  Fish,
   MoreHorizontal,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
@@ -563,10 +559,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             {/* Artideck 04b 无框四列 KPI 栏（窄屏自动 2×2） */}
             <div className="grid grid-cols-2 gap-x-6 gap-y-4 pb-5 border-b border-border lg:grid-cols-4">
               <div>
-                <div className="flex items-center gap-1.5 text-[12px] text-text-muted">
-                  <Fish className="h-3.5 w-3.5 text-text-muted" />
-                  <span>累计钓获总数</span>
-                </div>
+                <div className="text-[12px] text-text-muted">累计钓获总数</div>
                 <div className="mt-1.5 text-[22px] font-semibold leading-7 tabular-nums text-text-primary">
                   {totalCatches.toLocaleString('zh-CN')}{' '}
                   <span className="text-[13px] font-normal text-text-secondary">条</span>
@@ -605,10 +598,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               </div>
 
               <div>
-                <div className="flex items-center gap-1.5 text-[12px] text-text-muted">
-                  <Clock className="h-3.5 w-3.5 text-text-muted" />
-                  <span>累计垂钓时长与效率</span>
-                </div>
+                <div className="text-[12px] text-text-muted">累计垂钓时长与效率</div>
                 <div className="mt-1.5 text-[22px] font-semibold leading-7 tabular-nums text-text-primary">
                   {formatDuration(totalDuration)}
                 </div>
@@ -620,10 +610,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               </div>
 
               <div>
-                <div className="flex items-center gap-1.5 text-[12px] text-text-muted">
-                  <CalendarHeart className="h-3.5 w-3.5 text-text-muted" />
-                  <span>相伴与垂钓场次</span>
-                </div>
+                <div className="text-[12px] text-text-muted">相伴与垂钓场次</div>
                 <div className="mt-1.5 text-[22px] font-semibold leading-7 tabular-nums text-text-primary">
                   {totalSessions.toLocaleString('zh-CN')}{' '}
                   <span className="text-[13px] font-normal text-text-secondary">次垂钓</span>
@@ -636,10 +623,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               </div>
 
               <div>
-                <div className="flex items-center gap-1.5 text-[12px] text-text-muted">
-                  <Award className="h-3.5 w-3.5 text-text-muted" />
-                  <span>已识别鱼种收藏</span>
-                </div>
+                <div className="text-[12px] text-text-muted">已识别鱼种收藏</div>
                 <div className="mt-1.5 text-[22px] font-semibold leading-7 tabular-nums text-text-primary">
                   {Object.keys(totals?.fish ?? {}).length}{' '}
                   <span className="text-[13px] font-normal text-text-secondary">种</span>
@@ -776,7 +760,6 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 <div className="py-10 text-center text-sm text-text-muted">正在读取统计数据…</div>
               ) : speciesRows.length === 0 ? (
                 <div className="py-8 text-center text-xs text-text-muted">
-                  <Sparkles className="mx-auto mb-2 h-6 w-6 text-text-muted/60" />
                   <p>
                     {speciesQuery || speciesRarityFilter !== 'all'
                       ? '当前搜索或品质筛选条件下暂无匹配的鱼种记录。'

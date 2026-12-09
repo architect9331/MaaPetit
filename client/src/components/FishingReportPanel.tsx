@@ -6,9 +6,7 @@ import {
   ChevronRight,
   Download,
   Filter,
-  Fish,
   RefreshCw,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { petitServerDayKey } from '@/stores/accountStateStore';
@@ -1097,10 +1095,7 @@ export function FishingReportPanel({
           {(selectedDayFish.length > 0 || (selectedDoc?.summary?.unidentified_catches ?? 0) > 0) && (
             <div className="rounded-lg border border-border/80 bg-bg-primary/60 p-3">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-text-secondary">
-                <div className="flex items-center gap-1.5">
-                  <Fish className="h-3.5 w-3.5 text-accent" />
-                  <span>当日钓获鱼种汇总（点击可筛选趋势）</span>
-                </div>
+                <span>当日钓获鱼种汇总（点击可筛选趋势）</span>
                 {(selectedDayRarityCounts.gold > 0 ||
                   selectedDayRarityCounts.purple > 0 ||
                   (selectedDoc?.summary?.radiant_catches ?? 0) > 0) && (
@@ -1182,7 +1177,6 @@ export function FishingReportPanel({
             <div className="py-10 text-center text-xs text-text-muted">正在加载渔获统计…</div>
           ) : filteredSessions.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border bg-bg-primary/40 px-4 py-8 text-center text-xs text-text-muted">
-              <Sparkles className="mx-auto mb-2 h-6 w-6 text-text-muted/60" />
               <p>
                 {selectedDoc?.sessions?.length
                   ? '当前筛选条件下没有匹配的钓鱼会话，请切换模式或鱼种筛选。'

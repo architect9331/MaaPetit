@@ -243,11 +243,14 @@ export function DesktopMainWorkspace() {
       {/* Artideck 64px Page Header (02a-idle / 02b-running / 02c-add-task) */}
       <header className="mp-page-header">
         <div className="mp-page-header-left">
-          <h1 className="mp-page-title truncate">
+          <h1
+            className="mp-page-title !shrink min-w-0 truncate"
+            title={activeInstance?.name ?? t('instance.defaultName')}
+          >
             {activeInstance?.name ?? t('instance.defaultName')}
           </h1>
           {isRunning && runProgress && (
-            <div className="hidden sm:inline-flex items-center gap-2 text-[13px] text-text-secondary tabular-nums truncate">
+            <div className="hidden lg:inline-flex items-center gap-2 text-[13px] text-text-secondary tabular-nums truncate">
               <span className="w-2 h-2 rounded-full bg-accent task-running-indicator shrink-0" />
               <span className="font-semibold text-accent">{t('redesign.nav.running')}</span>
               <span className="text-text-muted">·</span>
@@ -269,7 +272,7 @@ export function DesktopMainWorkspace() {
             onClick={(e) => toggleConnectPopover(e.currentTarget)}
             aria-expanded={connectPopoverOpen}
             className={clsx(
-              'mp-btn mp-btn-sm max-w-[200px]',
+              'mp-btn mp-btn-sm max-w-[148px] lg:max-w-[200px]',
               !isConnected && !isConnecting && 'mp-btn-warn',
               connectPopoverOpen && '!border-accent !bg-[var(--mp-accent-soft)] !text-accent',
             )}

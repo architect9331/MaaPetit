@@ -114,7 +114,7 @@ function BuffBadge({ recipe }: { recipe: CuisineRecipe }) {
   return (
     <span
       className={clsx(
-        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold whitespace-nowrap shrink-0',
+        'inline-flex items-center gap-1 max-w-full overflow-hidden rounded-md border px-2 py-0.5 text-xs font-semibold whitespace-nowrap shrink-0',
         recipe.buffFamily === 'fishing' &&
           'border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300',
         recipe.buffFamily === 'stealth' &&
@@ -782,15 +782,15 @@ export function CookingWorkbenchModal({
                     {t('cookingWorkbench.noMatch')}
                   </div>
                 ) : (
-                  <table className="mp-table">
+                  <table className="mp-table table-fixed w-full">
                     <thead>
                       <tr>
                         <th>{t('cookingWorkbench.dishHeader', '料理名称')}</th>
                         <th className="w-16 hidden sm:table-cell">{t('cookingWorkbench.applianceLabel', '厨具')}</th>
-                        <th className="r w-16">{t('cookingWorkbench.staminaHeader', '力气')}</th>
-                        <th className="hidden md:table-cell">Buff</th>
+                        <th className="r w-14">{t('cookingWorkbench.staminaHeader', '力气')}</th>
+                        <th className="w-[30%] hidden md:table-cell">Buff</th>
                         <th className="r w-16 hidden lg:table-cell">{t('cookingWorkbench.priceHeader', '售价')}</th>
-                        <th className="r w-12">收集</th>
+                        <th className="r w-11">收集</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -810,17 +810,19 @@ export function CookingWorkbenchModal({
                                 <QualityBadge quality={recipe.quality} />
                               </div>
                             </td>
-                            <td className="text-xs text-text-secondary hidden sm:table-cell whitespace-nowrap">
+                            <td className="text-xs text-text-secondary hidden sm:table-cell whitespace-nowrap truncate">
                               {getApplianceLabel(recipe.appliance)}
                             </td>
                             <td className="r tabular-nums font-semibold text-accent whitespace-nowrap">
                               {recipe.stamina !== null ? `+${recipe.stamina}` : '—'}
                             </td>
-                            <td className="hidden md:table-cell whitespace-nowrap">
+                            <td className="hidden md:table-cell overflow-hidden">
                               {recipe.buffFamily === 'none' ? (
                                 <span className="text-xs text-text-muted">—</span>
                               ) : (
-                                <BuffBadge recipe={recipe} />
+                                <div className="max-w-full overflow-hidden">
+                                  <BuffBadge recipe={recipe} />
+                                </div>
                               )}
                             </td>
                             <td className="r tabular-nums text-xs text-text-secondary hidden lg:table-cell whitespace-nowrap">
