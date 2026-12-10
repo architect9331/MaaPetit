@@ -1,11 +1,12 @@
 import { useModalFocusTrap } from './ui/Modal';
+import { DialogFrame } from './ui/DialogFrame';
 import { FlowerFormula, FlowerHandbookDetail } from './handbook/FlowerHandbookDetail';
 import { HandbookBack, HandbookCard, HandbookChoice, HandbookLayoutToggle, HandbookSearch, HandbookSection,
   handbookControl, handbookGrid, handbookSelected, type HandbookLayout, type ProgressFilter } from './handbook/HandbookUI';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { flowerPinyin, getFlowerDetails } from '@/utils/handbookFlowers';
 import { matchesHandbookQuery, matchesProgress } from '@/utils/handbook';
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
@@ -87,6 +88,8 @@ type CustomTool = 'obstacle' | 'plant';
 interface FlowerWorkbenchModalProps {
   open: boolean;
   onClose: () => void;
+  variant?: 'modal' | 'page';
+  backBanner?: ReactNode;
   initialTarget?: { family: FlowerFamilyId; color: FlowerColorId; openDetail?: boolean } | null;
   onJumpToNeighbor?: (id: string) => void;
   onJumpToStarsea?: (id: string) => void;
@@ -302,11 +305,14 @@ function BreedingTreeView({
 export function FlowerWorkbenchModal({
   open,
   onClose,
+  variant = 'modal',
+  backBanner,
   initialTarget = null,
   onJumpToNeighbor,
   onJumpToStarsea,
 }: FlowerWorkbenchModalProps) {
   const { t } = useTranslation();
+  const isPage = variant === 'page';
   const [tab, setTab] = useState<WorkbenchTab>('recipes');
   const [category, setCategory] = useState<FlowerCategoryId | 'all'>('all');
   const [collectionCategory, setCollectionCategory] = useState<FlowerCategoryId | 'all'>('all');
@@ -332,7 +338,7 @@ export function FlowerWorkbenchModal({
     }
   }, [open, initialTarget]);
 
-  useModalFocusTrap({ active: open, containerRef: dialog, onEscape: detailColor ? () => setDetailColor(null) : onClose });
+  useModalFocusTrap({ active: open && !isPage, containerRef: dialog, onEscape: detailColor ? () => setDetailColor(null) : onClose });
 
   // 收集进度（本地持久化）
   const [owned, setOwned] = useState<Set<string>>(() => loadOwnedSet());
@@ -687,20 +693,52 @@ export function FlowerWorkbenchModal({
 
   if (!open) return null;
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div ref={dialog} role="dialog" aria-modal="true" aria-label={t('flowerWorkbench.title')} tabIndex={-1} className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
-        {(saveFailed || maxCountSaveFailed) && (
-          <p role="alert" className="border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-text-primary">
-            {t('common.workbenchSaveFailed')}
-          </p>
-        )}
-        {/* 顶部标题栏与页签切换 */}
+  const flowerTabs = [
+    { id: 'recipes', label: t('flowerWorkbench.tabRecipes'), icon: BookOpen },
+    { id: 'simulator', label: t('flowerWorkbench.tabSimulator'), icon: Grid3X3 },
+    {
+      id: 'collection',
+      label: t('flowerWorkbench.tabCollection'),
+      badge: `${owned.size}/${totalCatalogColors}`,
+      icon: Sparkles,
+    },
+  ] as const;
+
+  const workbenchContent = (
+    <>
+      {(saveFailed || maxCountSaveFailed) && (
+        <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-text-primary">
+          {t('common.workbenchSaveFailed')}
+        </p>
+      )}
+      {isPage ? (
+        <header className="mp-page-header">
+          <div className="mp-page-header-left">
+            {backBanner}
+            <h1 className="mp-page-title">{t('flowerWorkbench.title')}</h1>
+            <div role="tablist" className="mp-tabs">
+              {flowerTabs.map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => { setDetailColor(null); setTab(item.id); }}
+                    className={clsx('mp-tab', active && 'active')}
+                  >
+                    <span>{item.label}</span>
+                    {'badge' in item && (
+                      <span className="ml-1.5 text-xs tabular-nums opacity-75">{item.badge}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </header>
+      ) : (
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent/15 text-accent shrink-0 border border-accent/25">
@@ -718,18 +756,7 @@ export function FlowerWorkbenchModal({
 
           <div className="flex items-center gap-2.5">
             <div className="flex items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
-              {(
-                [
-                  { id: 'recipes', label: t('flowerWorkbench.tabRecipes'), icon: BookOpen },
-                  { id: 'simulator', label: t('flowerWorkbench.tabSimulator'), icon: Grid3X3 },
-                  {
-                    id: 'collection',
-                    label: t('flowerWorkbench.tabCollection'),
-                    badge: `${owned.size}/${totalCatalogColors}`,
-                    icon: Sparkles,
-                  },
-                ] as const
-              ).map((item) => {
+              {flowerTabs.map((item) => {
                 const Icon = item.icon;
                 const active = tab === item.id;
                 return (
@@ -772,19 +799,20 @@ export function FlowerWorkbenchModal({
             </button>
           </div>
         </div>
+      )}
 
-        {/* 主体滚动区 */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
-          {detailColor ? <div key={flowerKey(selectedFamily, detailColor)} className="space-y-4">
-            <HandbookBack onBack={() => setDetailColor(null)} />
-            <FlowerHandbookDetail family={selectedFamily} color={detailColor}
-              owned={owned.has(flowerKey(selectedFamily, detailColor))} onToggle={() => toggleOwned(selectedFamily, detailColor)}
-              onFlower={setDetailColor} onSimulate={handleSimulateRecipe}
-              onNeighbor={onJumpToNeighbor} onStarsea={onJumpToStarsea} />
-            <HandbookSection title={t('flowerWorkbench.breedingTreeTitle')}>
-              <BreedingTreeView node={buildBreedingTree(selectedFamily, detailColor)} owned={owned} onSimulateRecipe={handleSimulateRecipe} />
-            </HandbookSection>
-          </div> : <>
+      {/* 主体滚动区 */}
+      <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        {!isPage && detailColor ? <div key={flowerKey(selectedFamily, detailColor)} className="space-y-4">
+          <HandbookBack onBack={() => setDetailColor(null)} />
+          <FlowerHandbookDetail family={selectedFamily} color={detailColor}
+            owned={owned.has(flowerKey(selectedFamily, detailColor))} onToggle={() => toggleOwned(selectedFamily, detailColor)}
+            onFlower={setDetailColor} onSimulate={handleSimulateRecipe}
+            onNeighbor={onJumpToNeighbor} onStarsea={onJumpToStarsea} />
+          <HandbookSection title={t('flowerWorkbench.breedingTreeTitle')}>
+            <BreedingTreeView node={buildBreedingTree(selectedFamily, detailColor)} owned={owned} onSimulateRecipe={handleSimulateRecipe} />
+          </HandbookSection>
+        </div> : <>
 
           {/* ── Tab 1: 配方与目标反查 ── */}
           {tab === 'recipes' && (
@@ -2489,7 +2517,55 @@ export function FlowerWorkbenchModal({
             </div>
           )}
           </>}
-        </div>
+      </div>
+      {isPage && detailColor && (
+        <DialogFrame
+          open
+          onClose={() => setDetailColor(null)}
+          title={getFlowerDisplayName(selectedFamily, detailColor)}
+          width={780}
+          closeLabel={t('common.close')}
+          bodyClassName="space-y-4"
+        >
+          <FlowerHandbookDetail
+            family={selectedFamily}
+            color={detailColor}
+            owned={owned.has(flowerKey(selectedFamily, detailColor))}
+            onToggle={() => toggleOwned(selectedFamily, detailColor)}
+            onFlower={setDetailColor}
+            onSimulate={handleSimulateRecipe}
+            onNeighbor={onJumpToNeighbor}
+            onStarsea={onJumpToStarsea}
+          />
+          <HandbookSection title={t('flowerWorkbench.breedingTreeTitle')}>
+            <BreedingTreeView
+              node={buildBreedingTree(selectedFamily, detailColor)}
+              owned={owned}
+              onSimulateRecipe={handleSimulateRecipe}
+            />
+          </HandbookSection>
+        </DialogFrame>
+      )}
+    </>
+  );
+
+  if (isPage) {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col bg-bg-canvas text-text-primary overflow-hidden">
+        {workbenchContent}
+      </div>
+    );
+  }
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div ref={dialog} role="dialog" aria-modal="true" aria-label={t('flowerWorkbench.title')} tabIndex={-1} className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
+        {workbenchContent}
       </div>
     </div>,
     document.body,

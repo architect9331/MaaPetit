@@ -13,6 +13,7 @@ import { DesktopSidebar } from './DesktopSidebar';
 import { StatusBar } from './StatusBar';
 import { ConnectPopover } from './ConnectPopover';
 import { useShell } from './ShellContext';
+import { WorkbenchBackPill } from '@/components/handbook/HandbookUI';
 
 const CropWorkbenchModal = lazy(() =>
   import('@/components/CropWorkbenchModal').then((m) => ({ default: m.CropWorkbenchModal })),
@@ -90,6 +91,8 @@ export function DesktopAppShell({
     starseaJumpTarget,
     openStarseaPage,
     clearStarseaJumpTarget,
+    backStack,
+    popBackEntry,
     clearBackStack,
   } = useShell();
 
@@ -138,6 +141,11 @@ export function DesktopAppShell({
     setCurrentPage('main');
   };
 
+  const backTop = backStack[backStack.length - 1] ?? null;
+  const backBanner = backTop ? (
+    <WorkbenchBackPill label={backTop.label} onClick={popBackEntry} />
+  ) : null;
+
   const renderMainRoute = () => {
     switch (currentPage) {
       case 'aggregator':
@@ -159,6 +167,10 @@ export function DesktopAppShell({
         return <Suspense fallback={null}>{statisticsView}</Suspense>;
       case 'settings':
         return <Suspense fallback={null}>{settingsView}</Suspense>;
+      case 'crop':
+      case 'flower':
+      case 'cooking':
+        return null;
       case 'assist':
         return isTauri() ? (
           <ResidentAssistModal
@@ -229,12 +241,22 @@ export function DesktopAppShell({
                 {visitedWorkbenches.crop && (
                   <CropWorkbenchModal
                     open={currentPage === 'crop'}
+                    variant="page"
+                    backBanner={currentPage === 'crop' ? backBanner : null}
                     onClose={returnToMain}
                     initialTab={cropInitialTab}
                     onJumpToFlower={(family, color) =>
-                      openFlowerPage({ family, color, openDetail: true })
+                      openFlowerPage(
+                        { family, color, openDetail: true },
+                        { fromPage: 'crop', label: t('quickAssist.cropTileTitle', '作物与堆肥') },
+                      )
                     }
-                    onJumpToRecipe={(id) => openCookingPage(id)}
+                    onJumpToRecipe={(id) =>
+                      openCookingPage(id, {
+                        fromPage: 'crop',
+                        label: t('quickAssist.cropTileTitle', '作物与堆肥'),
+                      })
+                    }
                   />
                 )}
               </Suspense>
@@ -242,10 +264,22 @@ export function DesktopAppShell({
                 {visitedWorkbenches.flower && (
                   <FlowerWorkbenchModal
                     open={currentPage === 'flower'}
+                    variant="page"
+                    backBanner={currentPage === 'flower' ? backBanner : null}
                     onClose={returnToMain}
                     initialTarget={flowerJumpTarget}
-                    onJumpToNeighbor={(id) => openNeighborPage(id)}
-                    onJumpToStarsea={(id) => openStarseaPage({ id })}
+                    onJumpToNeighbor={(id) =>
+                      openNeighborPage(id, {
+                        fromPage: 'flower',
+                        label: t('quickAssist.flowerTileTitle', '花朵杂交'),
+                      })
+                    }
+                    onJumpToStarsea={(id) =>
+                      openStarseaPage(
+                        { id },
+                        { fromPage: 'flower', label: t('quickAssist.flowerTileTitle', '花朵杂交') },
+                      )
+                    }
                   />
                 )}
               </Suspense>
@@ -253,9 +287,16 @@ export function DesktopAppShell({
                 {visitedWorkbenches.cooking && (
                   <CookingWorkbenchModal
                     open={currentPage === 'cooking'}
+                    variant="page"
+                    backBanner={currentPage === 'cooking' ? backBanner : null}
                     onClose={returnToMain}
                     initialRecipeId={cookingJumpRecipeId}
-                    onJumpToNeighbor={(id) => openNeighborPage(id)}
+                    onJumpToNeighbor={(id) =>
+                      openNeighborPage(id, {
+                        fromPage: 'cooking',
+                        label: t('quickAssist.cookingTileTitle', '料理食谱'),
+                      })
+                    }
                   />
                 )}
               </Suspense>

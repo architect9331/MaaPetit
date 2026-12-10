@@ -1,10 +1,10 @@
-import { useRef } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useModalFocusTrap } from './ui/Modal';
+import { DialogFrame } from './ui/DialogFrame';
 import { CookingHandbookDetail } from './handbook/CookingHandbookDetail';
 import { HandbookBack, HandbookCard, HandbookLayoutToggle, handbookControl, handbookGrid, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { cookingDetails, cookingItems, cuisineById, recipeUsesItem } from '@/utils/handbookCooking';
-import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
@@ -335,12 +335,22 @@ function RecipeCard({
 interface CookingWorkbenchModalProps {
   open: boolean;
   onClose: () => void;
+  variant?: 'modal' | 'page';
+  backBanner?: ReactNode;
   initialRecipeId?: string | null;
   onJumpToNeighbor?: (id: string) => void;
 }
 
-export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpToNeighbor }: CookingWorkbenchModalProps) {
+export function CookingWorkbenchModal({
+  open,
+  onClose,
+  variant = 'modal',
+  backBanner,
+  initialRecipeId,
+  onJumpToNeighbor,
+}: CookingWorkbenchModalProps) {
   const { t } = useTranslation();
+  const isPage = variant === 'page';
   const [tab, setTab] = useState<'catalog' | 'pantry' | 'collection'>('catalog');
 
   const dialog = useRef<HTMLDivElement>(null);
@@ -357,6 +367,7 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
   const [quality, setQuality] = useState<DishQuality | 'all'>('all');
   const [zeroRareOnly, setZeroRareOnly] = useState(false);
   const [unownedOnly, setUnownedOnly] = useState(false);
+  const [customOnly, setCustomOnly] = useState(false);
   const [sortBy, setSortBy] = useState<RecipeSortMode>('default');
 
   // Tab 2: 手头食材反查状态
@@ -391,7 +402,35 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
     }
   }, [open, initialRecipeId]);
 
-  useModalFocusTrap({ active: open, containerRef: dialog, onEscape: detailRecipe ? () => setDetailId(null) : onClose });
+  useModalFocusTrap({ active: open && !isPage, containerRef: dialog, onEscape: detailRecipe ? () => setDetailId(null) : onClose });
+
+  const customDishIds = useMemo(
+    () =>
+      new Set(
+        Object.entries(cuisineCustom.dishes)
+          .filter(([, slots]) => slots && Object.keys(slots).length > 0)
+          .map(([id]) => id),
+      ),
+    [cuisineCustom.dishes],
+  );
+
+  const resetDishCustomSlots = (recipeId: string) => {
+    const slots = cuisineCustom.dishes[recipeId];
+    if (!slots) return;
+    for (const slotKey of Object.keys(slots)) {
+      selectCuisineMaterial(recipeId, Number(slotKey), null);
+    }
+  };
+
+  const resetAllCustomSlots = () => {
+    for (const [recipeId, slots] of Object.entries(cuisineCustom.dishes)) {
+      if (!slots) continue;
+      for (const slotKey of Object.keys(slots)) {
+        selectCuisineMaterial(recipeId, Number(slotKey), null);
+      }
+    }
+    setCustomOnly(false);
+  };
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -412,7 +451,12 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
       sortBy,
       slotSelections: cuisineCustom.dishes,
     });
-    return base.filter((recipe) => (!unownedOnly || !owned.has(recipe.id)) && (!itemId || recipeUsesItem(recipe, itemId)));
+    return base.filter(
+      (recipe) =>
+        (!unownedOnly || !owned.has(recipe.id)) &&
+        (!customOnly || customDishIds.has(recipe.id)) &&
+        (!itemId || recipeUsesItem(recipe, itemId)),
+    );
   }, [
     query,
     appliance,
@@ -421,6 +465,8 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
     quality,
     zeroRareOnly,
     unownedOnly,
+    customOnly,
+    customDishIds,
     sortBy,
     owned,
     itemId,
@@ -436,6 +482,7 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
     quality !== 'all' ||
     zeroRareOnly ||
     unownedOnly ||
+    customOnly ||
     sortBy !== 'default';
 
   const resetCatalogFilters = () => {
@@ -443,6 +490,7 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
     setItemId(null);
     setAppliance('all');
     setCategory('all');
+    setCustomOnly(false);
     setBuffFamily('all');
     setQuality('all');
     setZeroRareOnly(false);
@@ -547,20 +595,57 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
 
   if (!open) return null;
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div ref={dialog} role="dialog" aria-modal="true" aria-label={t('cookingWorkbench.title')} tabIndex={-1} className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
-        {saveFailed && (
-          <p role="alert" className="border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-text-primary">
-            {t('common.workbenchSaveFailed')}
-          </p>
-        )}
-        {/* 顶部标题栏与页签切换 */}
+  const cookingTabs = [
+    { id: 'catalog', label: t('cookingWorkbench.tabCatalog'), icon: BookOpen },
+    {
+      id: 'pantry',
+      label: t('cookingWorkbench.tabPantry'),
+      badge: selectedPantry.size > 0 ? `${selectedPantry.size}` : undefined,
+      icon: UtensilsCrossed,
+    },
+    {
+      id: 'collection',
+      label: t('cookingWorkbench.tabCollection'),
+      badge: `${owned.size}/${totalRecipes}`,
+      icon: Sparkles,
+    },
+  ] as const;
+
+  const workbenchContent = (
+    <>
+      {saveFailed && (
+        <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-text-primary">
+          {t('common.workbenchSaveFailed')}
+        </p>
+      )}
+      {isPage ? (
+        <header className="mp-page-header">
+          <div className="mp-page-header-left">
+            {backBanner}
+            <h1 className="mp-page-title">{t('cookingWorkbench.title')}</h1>
+            <div role="tablist" className="mp-tabs">
+              {cookingTabs.map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => { setDetailId(null); setTab(item.id); }}
+                    className={clsx('mp-tab', active && 'active')}
+                  >
+                    <span>{item.label}</span>
+                    {'badge' in item && item.badge && (
+                      <span className="ml-1.5 text-xs tabular-nums opacity-75">{item.badge}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </header>
+      ) : (
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent/15 text-accent shrink-0 border border-accent/25">
@@ -578,23 +663,7 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
 
           <div className="flex items-center gap-2.5">
             <div className="flex items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
-              {(
-                [
-                  { id: 'catalog', label: t('cookingWorkbench.tabCatalog'), icon: BookOpen },
-                  {
-                    id: 'pantry',
-                    label: t('cookingWorkbench.tabPantry'),
-                    badge: selectedPantry.size > 0 ? `${selectedPantry.size}` : undefined,
-                    icon: UtensilsCrossed,
-                  },
-                  {
-                    id: 'collection',
-                    label: t('cookingWorkbench.tabCollection'),
-                    badge: `${owned.size}/${totalRecipes}`,
-                    icon: Sparkles,
-                  },
-                ] as const
-              ).map((item) => {
+              {cookingTabs.map((item) => {
                 const Icon = item.icon;
                 const active = tab === item.id;
                 return (
@@ -637,25 +706,28 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
             </button>
           </div>
         </div>
+      )}
 
-        {/* 主体滚动区 */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
-          {detailRecipe ? <div key={detailRecipe.id}>
-            <HandbookBack onBack={() => setDetailId(null)} />
-            <CookingHandbookDetail recipe={detailRecipe} owned={owned} buff={<BuffBadge recipe={detailRecipe} />}
-              slotSelections={cuisineCustom.dishes[detailRecipe.id]}
-              onToggleOwned={() => toggleOwned(detailRecipe.id)} onRecipe={setDetailId} onNeighbor={onJumpToNeighbor}
-              onIngredient={(id) => {
-                resetCatalogFilters();
-                setItemId(id);
-                setTab('catalog');
-                setDetailId(null);
-              }} />
-          </div> : <>
+      {/* 主体滚动区 */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-y-auto px-6 py-5 space-y-5">
+        {!isPage && detailRecipe ? <div key={detailRecipe.id}>
+          <HandbookBack onBack={() => setDetailId(null)} />
+          <CookingHandbookDetail recipe={detailRecipe} owned={owned} buff={<BuffBadge recipe={detailRecipe} />}
+            slotSelections={cuisineCustom.dishes[detailRecipe.id]}
+            onSelectSlot={(slotIndex, materialId) => selectCuisineMaterial(detailRecipe.id, slotIndex, materialId)}
+            onResetSlots={() => resetDishCustomSlots(detailRecipe.id)}
+            onToggleOwned={() => toggleOwned(detailRecipe.id)} onRecipe={setDetailId} onNeighbor={onJumpToNeighbor}
+            onIngredient={(id) => {
+              resetCatalogFilters();
+              setItemId(id);
+              setTab('catalog');
+              setDetailId(null);
+            }} />
+        </div> : <>
 
-          {/* ── Tab 1: 食谱与 Buff 速查 ── */}
-          {tab === 'catalog' && (
-            <div className="space-y-5">
+        {/* ── Tab 1: 食谱与 Buff 速查 ── */}
+        {tab === 'catalog' && (
+          <div className="flex-1 flex flex-col gap-5">
               {/* 筛选条件卡片 */}
               <div className="rounded-2xl border border-border bg-bg-primary p-4 space-y-3.5">
                 {/* 搜索框 + 排序 + 零稀有材料开关 */}
@@ -915,12 +987,36 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
                 </span>
               </div>
 
-              {/* 菜谱网格 */}
-              <div className="flex flex-wrap items-center gap-2">
-                <HandbookLayoutToggle value={layout} onChange={setLayout} />
-                {itemId && <button type="button" onClick={() => setItemId(null)} className={handbookControl}>
-                  {cookingItems[itemId]?.name} ×
-                </button>}
+              {/* 菜谱网格与共享自定义筛选条（网格与列表共用） */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <HandbookLayoutToggle value={layout} onChange={setLayout} />
+                  {itemId && (
+                    <button type="button" onClick={() => setItemId(null)} className={handbookControl}>
+                      {cookingItems[itemId]?.name} ×
+                    </button>
+                  )}
+                </div>
+                {customDishIds.size > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={customOnly}
+                      onClick={() => setCustomOnly((prev) => !prev)}
+                      className={clsx(handbookControl, customOnly && handbookSelected)}
+                    >
+                      仅看已自定义 ({customDishIds.size})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={resetAllCustomSlots}
+                      className={clsx(handbookControl, 'inline-flex items-center gap-1.5')}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      重置全部自定义
+                    </button>
+                  </div>
+                )}
               </div>
               {filteredRecipes.length > 0 ? (
                 <div className={layout === 'grid' ? handbookGrid : 'grid grid-cols-1 gap-3.5 md:grid-cols-2'}>
@@ -953,7 +1049,7 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
                   })}
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-bg-primary py-12 text-center">
+                <div className="flex-1 min-h-[220px] flex flex-col items-center justify-center gap-3 rounded-[8px] border border-dashed border-border bg-bg-elevated p-8 text-center">
                   <p className="text-sm font-medium text-text-secondary">
                     {t('cookingWorkbench.noMatch')}
                   </p>
@@ -1472,7 +1568,56 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
             </div>
           )}
           </>}
-        </div>
+      </div>
+      {isPage && detailRecipe && (
+        <DialogFrame
+          open
+          onClose={() => setDetailId(null)}
+          title={getRecipeName(detailRecipe)}
+          width={780}
+          closeLabel={t('common.close')}
+        >
+          <CookingHandbookDetail
+            recipe={detailRecipe}
+            owned={owned}
+            buff={<BuffBadge recipe={detailRecipe} />}
+            slotSelections={cuisineCustom.dishes[detailRecipe.id]}
+            onSelectSlot={(slotIndex, materialId) =>
+              selectCuisineMaterial(detailRecipe.id, slotIndex, materialId)
+            }
+            onResetSlots={() => resetDishCustomSlots(detailRecipe.id)}
+            onToggleOwned={() => toggleOwned(detailRecipe.id)}
+            onRecipe={setDetailId}
+            onNeighbor={onJumpToNeighbor}
+            onIngredient={(id) => {
+              resetCatalogFilters();
+              setItemId(id);
+              setTab('catalog');
+              setDetailId(null);
+            }}
+          />
+        </DialogFrame>
+      )}
+    </>
+  );
+
+  if (isPage) {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col bg-bg-canvas text-text-primary overflow-hidden">
+        {workbenchContent}
+      </div>
+    );
+  }
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div ref={dialog} role="dialog" aria-modal="true" aria-label={t('cookingWorkbench.title')} tabIndex={-1} className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
+        {workbenchContent}
       </div>
     </div>,
     document.body,

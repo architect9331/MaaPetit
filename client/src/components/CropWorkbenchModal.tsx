@@ -1,11 +1,12 @@
 import { useModalFocusTrap } from './ui/Modal';
+import { DialogFrame } from './ui/DialogFrame';
 import { CropHandbookDetail } from './handbook/CropHandbookDetail';
 import { HandbookBack, HandbookCard, HandbookChoice, HandbookLayoutToggle, HandbookSearch,
   handbookControl, handbookGrid, handbookSelected, type HandbookLayout, type ProgressFilter } from './handbook/HandbookUI';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { cropDetails } from '@/utils/handbookCrops';
 import { matchesHandbookQuery, matchesProgress, readKnownProgress } from '@/utils/handbook';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
@@ -66,6 +67,8 @@ type FormationId = 'giant' | 'alien' | 'king' | 'radiant';
 export interface CropWorkbenchModalProps {
   open: boolean;
   onClose: () => void;
+  variant?: 'modal' | 'page';
+  backBanner?: ReactNode;
   initialTab?: CropWorkbenchTab;
   initialCropSeedId?: number | null;
   onJumpToRecipe?: (id: string) => void;
@@ -113,6 +116,8 @@ function formatDuration(minutes: number, isZh: boolean): string {
 export function CropWorkbenchModal({
   open,
   onClose,
+  variant = 'modal',
+  backBanner,
   initialTab = 'radiant',
   initialCropSeedId,
   onJumpToFlower,
@@ -120,6 +125,7 @@ export function CropWorkbenchModal({
 }: CropWorkbenchModalProps) {
   const { t, i18n } = useTranslation();
   const isZh = (i18n.language || 'zh-CN').toLowerCase().startsWith('zh');
+  const isPage = variant === 'page';
 
   const dialog = useRef<HTMLDivElement>(null);
   const [detailSeed, setDetailSeed] = useState(initialCropSeedId ?? null);
@@ -127,7 +133,7 @@ export function CropWorkbenchModal({
   const [layout, setLayout] = useState<HandbookLayout>('grid');
   const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
   const detailCrop = detailSeed == null ? undefined : CROP_BY_SEED.get(detailSeed);
-  useModalFocusTrap({ active: open, containerRef: dialog, onEscape: detailCrop ? () => setDetailSeed(null) : onClose });
+  useModalFocusTrap({ active: open && !isPage, containerRef: dialog, onEscape: detailCrop ? () => setDetailSeed(null) : onClose });
   const [tab, setTab] = useState<CropWorkbenchTab>(initialTab);
   const [now, setNow] = useState(() => Date.now());
 
@@ -320,20 +326,54 @@ export function CropWorkbenchModal({
 
   const rankLabels = isZh ? ['普通', '良', '特优(紫)', '特等(金)'] : ['Normal', 'Good', 'Purple', 'Gold'];
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div ref={dialog} role="dialog" aria-modal="true" aria-label={t('cropWorkbench.title')} tabIndex={-1} className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
-        {(saveFailed || metaSaveFailed) && (
-          <p role="alert" className="border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-text-primary">
-            {t('common.workbenchSaveFailed')}
-          </p>
-        )}
-        {/* 顶部标题栏 + 页签切换 */}
+  const cropTabs = [
+    { id: 'handbook', label: t('handbook.crops'), icon: Sprout },
+    { id: 'radiant', label: t('cropWorkbench.tabRadiant'), icon: Sparkles },
+    { id: 'fertilizer', label: t('cropWorkbench.tabFertilizer'), icon: FlaskConical },
+    { id: 'market', label: t('cropWorkbench.tabMarket'), icon: Store },
+    {
+      id: 'progress',
+      label: t('cropWorkbench.tabProgress'),
+      badge: `${ownedFruits.size}/${totalFruitsCount}`,
+      icon: Award,
+    },
+  ] as const;
+
+  const workbenchContent = (
+    <>
+      {(saveFailed || metaSaveFailed) && (
+        <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-text-primary">
+          {t('common.workbenchSaveFailed')}
+        </p>
+      )}
+      {isPage ? (
+        <header className="mp-page-header">
+          <div className="mp-page-header-left">
+            {backBanner}
+            <h1 className="mp-page-title">{t('cropWorkbench.title')}</h1>
+            <div role="tablist" className="mp-tabs">
+              {cropTabs.map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => { setDetailSeed(null); setTab(item.id); }}
+                    className={clsx('mp-tab', active && 'active')}
+                  >
+                    <span>{item.label}</span>
+                    {'badge' in item && (
+                      <span className="ml-1.5 text-xs tabular-nums opacity-75">{item.badge}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </header>
+      ) : (
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent/15 text-accent shrink-0 border border-accent/25">
@@ -351,20 +391,7 @@ export function CropWorkbenchModal({
 
           <div className="flex items-center gap-2.5">
             <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
-              {(
-                [
-                  { id: 'handbook', label: t('handbook.crops'), icon: Sprout },
-                  { id: 'radiant', label: t('cropWorkbench.tabRadiant'), icon: Sparkles },
-                  { id: 'fertilizer', label: t('cropWorkbench.tabFertilizer'), icon: FlaskConical },
-                  { id: 'market', label: t('cropWorkbench.tabMarket'), icon: Store },
-                  {
-                    id: 'progress',
-                    label: t('cropWorkbench.tabProgress'),
-                    badge: `${ownedFruits.size}/${totalFruitsCount}`,
-                    icon: Award,
-                  },
-                ] as const
-              ).map((item) => {
+              {cropTabs.map((item) => {
                 const Icon = item.icon;
                 const active = tab === item.id;
                 return (
@@ -407,19 +434,20 @@ export function CropWorkbenchModal({
             </button>
           </div>
         </div>
+      )}
 
-        {/* 主体内容区 */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
-          {detailCrop ? <div key={detailCrop.seedId}>
-            <HandbookBack onBack={() => setDetailSeed(null)} />
-            <CropHandbookDetail crop={detailCrop} owned={ownedFruits} onToggle={toggleOwnedFruit} onRecipe={onJumpToRecipe}
-              onRadiant={() => {
-                setSelectedSeedId(detailCrop.seedId);
-                setSelectedMutantIdx(0);
-                setDetailSeed(null);
-                setTab('radiant');
-              }} />
-          </div> : <>
+      {/* 主体内容区 */}
+      <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        {!isPage && detailCrop ? <div key={detailCrop.seedId}>
+          <HandbookBack onBack={() => setDetailSeed(null)} />
+          <CropHandbookDetail crop={detailCrop} owned={ownedFruits} onToggle={toggleOwnedFruit} onRecipe={onJumpToRecipe}
+            onRadiant={() => {
+              setSelectedSeedId(detailCrop.seedId);
+              setSelectedMutantIdx(0);
+              setDetailSeed(null);
+              setTab('radiant');
+            }} />
+        </div> : <>
           {tab === 'handbook' && <div className="space-y-4">
             <div className="flex flex-wrap gap-2">
               <HandbookSearch value={query} onChange={setQuery} />
@@ -1741,7 +1769,49 @@ export function CropWorkbenchModal({
             </div>
           )}
           </>}
-        </div>
+      </div>
+      {isPage && detailCrop && (
+        <DialogFrame
+          open
+          onClose={() => setDetailSeed(null)}
+          title={detailCrop.name}
+          width={760}
+          closeLabel={t('common.close')}
+        >
+          <CropHandbookDetail
+            crop={detailCrop}
+            owned={ownedFruits}
+            onToggle={toggleOwnedFruit}
+            onRecipe={onJumpToRecipe}
+            onRadiant={() => {
+              setSelectedSeedId(detailCrop.seedId);
+              setSelectedMutantIdx(0);
+              setDetailSeed(null);
+              setTab('radiant');
+            }}
+          />
+        </DialogFrame>
+      )}
+    </>
+  );
+
+  if (isPage) {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col bg-bg-canvas text-text-primary overflow-hidden">
+        {workbenchContent}
+      </div>
+    );
+  }
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div ref={dialog} role="dialog" aria-modal="true" aria-label={t('cropWorkbench.title')} tabIndex={-1} className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
+        {workbenchContent}
       </div>
     </div>,
     document.body,
