@@ -10,8 +10,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$originalPath = $env:PATH
-$originalCorepackPrompt = $env:COREPACK_ENABLE_DOWNLOAD_PROMPT
 
 function Invoke-BuildStep {
     param([string]$Program, [string[]]$Arguments)
@@ -87,20 +85,10 @@ try {
         Write-Warning "Node.js $actualNode differs from pinned $expectedNode (.node-version); continuing local build."
     }
 
-    # rustup reads rust-toolchain.toml automatically.
+    # rustup reads rust-toolchain.toml and pnpm reads client/package.json `packageManager`.
     Invoke-BuildStep 'cargo' @('--version')
-
-    # Prefer pnpm already on PATH (e.g. CI pnpm/action-setup); otherwise enable via Corepack.
-    $pnpmCommand = if (Get-Command 'pnpm' -ErrorAction SilentlyContinue) {
-        'pnpm'
-    } else {
-        $env:COREPACK_ENABLE_DOWNLOAD_PROMPT = '0'
-        $pnpmBin = Join-Path $projectRoot '.build/bin'
-        New-Item -ItemType Directory -Path $pnpmBin -Force | Out-Null
-        Invoke-BuildStep 'corepack' @('enable', 'pnpm', '--install-directory', $pnpmBin)
-        # Tauri's beforeBuildCommand also needs pnpm on its inherited PATH.
-        $env:PATH = $pnpmBin + ';' + $env:PATH
-        Join-Path $pnpmBin 'pnpm.cmd'
+    if (-not (Get-Command 'pnpm' -ErrorAction SilentlyContinue)) {
+        throw "pnpm is required (declared in client/package.json packageManager). Install pnpm or run 'corepack enable pnpm'."
     }
     Push-Location -LiteralPath (Join-Path $projectRoot 'client')
     try {
@@ -113,8 +101,8 @@ try {
             }
             $pnpmInstallArgs += @('--store-dir', $resolvedPnpmStore)
         }
-        Invoke-BuildStep $pnpmCommand $pnpmInstallArgs
-        Invoke-BuildStep $pnpmCommand @('build:app')
+        Invoke-BuildStep 'pnpm' $pnpmInstallArgs
+        Invoke-BuildStep 'pnpm' @('build:app')
     } finally {
         Pop-Location
     }
@@ -129,7 +117,5 @@ try {
         Invoke-BuildStep 'uv' $packageArgs
     }
 } finally {
-    $env:PATH = $originalPath
-    $env:COREPACK_ENABLE_DOWNLOAD_PROMPT = $originalCorepackPrompt
     Pop-Location
 }

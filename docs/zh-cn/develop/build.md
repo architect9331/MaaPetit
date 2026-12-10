@@ -6,7 +6,7 @@
 
 - **操作系统**：Windows 10 / 11 x64。
 - **Node.js**：固定为 **`24.13.0`**，版本记录在根目录 `.node-version` 中（`scripts/build.ps1` 会在编译前严格比对 `node --version`）。
-- **pnpm**：固定为 **`10.28.0`**，由 `client/package.json` 的 `packageManager` 字段（含 SHA-512 校验串）锁定。CI 使用官方 `pnpm/action-setup`，本地若未安装 `pnpm`，构建脚本自动通过 Node 内置 Corepack 在 `.build/bin/` 生成 shim；前端依赖安装强制启用 `--frozen-lockfile`（冻结 `client/pnpm-lock.yaml`）。
+- **pnpm**：固定为 **`10.28.0`**，由 `client/package.json` 的 `packageManager` 字段（含 SHA-512 校验串）锁定。CI 使用官方 `pnpm/action-setup`，本地安装 `pnpm`（或运行一次 `corepack enable pnpm`）后会自动按 `packageManager` 使用锁定版本；前端依赖安装强制启用 `--frozen-lockfile`（冻结 `client/pnpm-lock.yaml`）。
 - **Rust**：固定为 **`1.99.0`**，由根目录 `rust-toolchain.toml` 锁定（`rustup` 会自动切换至该版本）。安装 Rust 时须选择 `x86_64-pc-windows-msvc` 工具链；构建桌面端时强制使用 `Cargo.lock` 与 `--locked`。
 - **C++ 编译工具链**：Visual Studio 2022 或 Visual Studio Build Tools 2022，勾选「使用 C++ 的桌面开发」工作负载及 Windows 10/11 SDK。
 - **Python 与 uv**：推荐安装 [uv](https://docs.astral.sh/uv/)（自动按 `.python-version` 准备 CPython **`3.12.10`** 并按 `uv.lock` 安装锁定依赖；组装运行包时由 `scripts/release.py` 调用 `uv` 安装 wheels）；打包产出的便携运行包自带独立下载的嵌入式 Python **`3.12.10`**。
@@ -48,7 +48,7 @@ sudo pacman -S webkit2gtk-4.1 libappindicator-gtk3 librsvg openssl libsoup3 base
 
 - **Linux 控制器系统库**：PipeWire（`libpipewire-0.3`）、`libei`（Gamescope 输入）与 `dbus`（`xdg-desktop-portal` ScreenCast）；若使用 `Portal + UInput` 模式，当前用户还需具备 `/dev/uinput` 读写权限。
 - **Rust**：`1.99.0`（由根目录 `rust-toolchain.toml` 锁定；首次执行 `cargo` 时会按文件中的 `targets` 额外安装 Windows target，属正常现象）。
-- **Node.js / pnpm**：Node.js `24.13.0`（`.node-version`）与 pnpm `10.28.0`（`client/package.json` 的 `packageManager`）。`scripts/linux-dev.sh` 优先复用 PATH 中的 `pnpm`，缺省通过 Corepack 在 `.build/bin/` 启用，不修改全局环境；其他 Node 版本可用于本地调试，发版构建必须使用锁定版本。
+- **Node.js / pnpm**：Node.js `24.13.0`（`.node-version`）与 pnpm `10.28.0`（`client/package.json` 的 `packageManager`）；其他 Node 版本可用于本地调试，发版构建必须使用锁定版本。
 - **Python 运行环境（推荐 `uv`）**：在仓库根目录运行 `uv sync`（按 `.python-version` `3.12.10` 与 `uv.lock` 创建 `.venv/` 并安装锁定依赖）。
 - **MaaFramework `5.14.2` Linux x86_64**：
   `https://github.com/MaaXYZ/MaaFramework/releases/download/v5.14.2/MAA-linux-x86_64-v5.14.2.zip`
@@ -79,8 +79,6 @@ MAAFW_LINUX_DIR=/path/to/MAA-linux-x86_64-v5.14.2 scripts/linux-dev.sh run
 发布级 Tauri 构建（不生成安装器）与 Windows 使用同一入口：
 
 ```bash
-# 若未全局安装 pnpm，先运行 scripts/linux-dev.sh check 通过 Corepack 在 .build/bin/ 生成 shim
-export PATH="$PWD/.build/bin:$PATH"
 pnpm --dir client install --frozen-lockfile
 pnpm --dir client run build:app
 ```

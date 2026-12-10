@@ -6,7 +6,7 @@ This guide covers setting up a Windows x64 build machine, compiling the Tauri de
 
 - **Operating System**: Windows 10 or Windows 11 x64.
 - **Node.js**: `24.13.0` (pinned in `.node-version`; `scripts/build.ps1` aborts on version mismatch).
-- **pnpm**: `10.28.0` (pinned in `client/package.json` under `packageManager`). CI uses `pnpm/action-setup`; locally, if `pnpm` is not on `PATH`, `scripts/build.ps1` enables it via Node's built-in Corepack in `.build/bin/`. Frontend installs run with `--frozen-lockfile` against `client/pnpm-lock.yaml`.
+- **pnpm**: `10.28.0` (pinned in `client/package.json` under `packageManager`). CI uses `pnpm/action-setup`; locally, install `pnpm` (or run `corepack enable pnpm` once) and pnpm automatically selects the pinned version. Frontend installs run with `--frozen-lockfile` against `client/pnpm-lock.yaml`.
 - **Rust**: `1.99.0` on the `x86_64-pc-windows-msvc` toolchain (pinned in `rust-toolchain.toml`, selected automatically by `rustup`). Cargo builds use `client/src-tauri/Cargo.lock` with `--locked`.
 - **Visual Studio C++ Tools**: Visual Studio 2022 or Build Tools for Visual Studio 2022 with the **Desktop development with C++** workload and Windows 10/11 SDK installed.
   - Note: The HDR D3D11 Compute Shader (`client/src-tauri/src/hdr/hdr_tonemap.hlsl`, `cs_5_0`) is compiled at runtime by dynamically loading Windows' built-in `d3dcompiler_47.dll`. Build hosts do **not** need external `fxc.exe` or `dxc.exe` binaries on `PATH`, and no shader-compiler crates are added to `Cargo.lock`.
@@ -46,7 +46,7 @@ Runtime dependencies and tools:
 
 - **Linux controller libraries**: PipeWire (`libpipewire-0.3`), `libei` (Gamescope input), and `dbus` (`xdg-desktop-portal` ScreenCast). For `Portal + UInput`, the current user also needs read/write access to `/dev/uinput`.
 - **Rust**: `1.99.0` pinned by root `rust-toolchain.toml`; the first `cargo` invocation also installs the Windows target listed under `targets`, which is expected.
-- **Node.js / pnpm**: Node.js `24.13.0` (`.node-version`) and pnpm `10.28.0` (`packageManager` in `client/package.json`). `scripts/linux-dev.sh` uses `pnpm` from `PATH` when available, or enables it via Corepack under `.build/bin/` without touching your global environment; other Node versions work for local debugging, but release builds must use the pinned version.
+- **Node.js / pnpm**: Node.js `24.13.0` (`.node-version`) and pnpm `10.28.0` (`packageManager` in `client/package.json`); other Node versions work for local debugging, but release builds must use the pinned version.
 - **Python runtime (recommended: `uv`)**: Run `uv sync` at the repository root to create `.venv/` with CPython `3.12.10` (`.python-version`) and locked dependencies (`uv.lock`).
 - **MaaFramework `5.14.2` Linux x86_64**:
   `https://github.com/MaaXYZ/MaaFramework/releases/download/v5.14.2/MAA-linux-x86_64-v5.14.2.zip`
@@ -77,8 +77,6 @@ MAAFW_LINUX_DIR=/path/to/MAA-linux-x86_64-v5.14.2 scripts/linux-dev.sh run
 A release-grade Tauri build (without an installer) uses the same entry point as Windows:
 
 ```bash
-# If pnpm is not installed globally, run scripts/linux-dev.sh check first to create the Corepack shim under .build/bin
-export PATH="$PWD/.build/bin:$PATH"
 pnpm --dir client install --frozen-lockfile
 pnpm --dir client run build:app
 ```
@@ -171,7 +169,7 @@ OCR assets in `resource/model/ocr/` (`det.onnx`, `rec.onnx`, `keys.txt`, PP-OCRv
 
 ## Build Caches, Licenses & Clean-Machine Prerequisites
 
-- **Ignored build workspaces**: `.build/` (including `.build/downloads/`, `.build/runtime/`, `.build/bin/`, `.build/client-backups/`) and `artifacts/` are excluded by `.gitignore`. Packaging staging directories are removed automatically on completion, and `-Action Local` retains at most 3 client backups.
+- **Ignored build workspaces**: `.build/` (including `.build/downloads/`, `.build/runtime/`, `.build/client-backups/`) and `artifacts/` are excluded by `.gitignore`. Packaging staging directories are removed automatically on completion, and `-Action Local` retains at most 3 client backups.
 - **Third-party license collection**: `collect_dependency_licenses()` walks installed packages under `client/node_modules/.pnpm` and compiled registry crates from `client/src-tauri/Cargo.lock` (via `CARGO_HOME/registry`), copying all `LICENSE*`, `LICENCE*`, `NOTICE*`, `COPYRIGHT*`, and `COPYING*` files into `licenses/dependencies/{npm,cargo}/` alongside Python, wheel, and MaaFramework notices.
 - **Target user machine prerequisites**: Windows WebView2 uses the system-installed runtime (the client prompts and bootstraps installation if missing). End-user systems also require the Microsoft Visual C++ Redistributable (`vcruntime140` / `msvcp140`); final startup verification should be tested on a clean Windows environment, and actual task behavior must be verified inside the game.
 

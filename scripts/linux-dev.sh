@@ -7,8 +7,6 @@ CLIENT_DIR="$ROOT/client"
 TAURI_DIR="$CLIENT_DIR/src-tauri"
 RUN_DIR="$ROOT/.build/linux-dev"
 ACTION="${1:-check}"
-PNPM_BIN="$ROOT/.build/bin"
-PNPM="$PNPM_BIN/pnpm"
 
 fail() {
     printf 'error: %s\n' "$*" >&2
@@ -17,6 +15,7 @@ fail() {
 
 ensure_pnpm() {
     command -v node >/dev/null 2>&1 || fail "未找到 Node.js；请安装 .node-version 中的版本"
+    command -v pnpm >/dev/null 2>&1 || fail "未找到 pnpm；请先安装 pnpm（或运行 corepack enable pnpm）"
 
     local expected_node actual_node
     expected_node="$(tr -d '[:space:]' < "$ROOT/.node-version")"
@@ -25,20 +24,10 @@ ensure_pnpm() {
         printf 'warning: Node %s 与锁定的 v%s 不一致；本地调试可继续，发版构建必须使用锁定版本\n' \
             "$actual_node" "$expected_node" >&2
     fi
-
-    if command -v pnpm >/dev/null 2>&1; then
-        PNPM="$(command -v pnpm)"
-        return
-    fi
-    command -v corepack >/dev/null 2>&1 || fail "未找到 pnpm 或 corepack"
-    export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-    mkdir -p "$PNPM_BIN"
-    corepack enable pnpm --install-directory "$PNPM_BIN"
-    export PATH="$PNPM_BIN:$PATH"
 }
 
 run_pnpm() {
-    (cd "$CLIENT_DIR" && "$PNPM" "$@")
+    (cd "$CLIENT_DIR" && pnpm "$@")
 }
 
 check_system_libs() {
