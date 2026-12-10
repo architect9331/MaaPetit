@@ -24,7 +24,7 @@ pnpm run dev:app
 ## 构建环境要求
 
 - **操作系统**：Windows 10 / 11 x64。
-- **Node.js**：固定为 **`24.13.0`**，版本记录在根目录 `.node-version` 中（`scripts/build.ps1` 会在编译前严格比对 `node --version`）。
+- **Node.js**：固定为 **`24.13.0`**，版本记录在根目录 `.node-version` 中（`scripts/build.ps1 -Action Package` 会在编译前严格比对 `node --version`；`-Action Build` 本地编译仅发出警告）。
 - **pnpm**：固定为 **`10.28.0`**，由 `client/package.json` 的 `packageManager` 字段（含 SHA-512 校验串）锁定。CI 使用官方 `pnpm/action-setup`，本地安装 `pnpm`（或运行一次 `corepack enable pnpm`）后会自动按 `packageManager` 使用锁定版本；前端依赖安装强制启用 `--frozen-lockfile`（冻结 `client/pnpm-lock.yaml`）。
 - **Rust**：固定为 **`1.99.0`**，由根目录 `rust-toolchain.toml` 锁定（`rustup` 会自动切换至该版本）。安装 Rust 时须选择 `x86_64-pc-windows-msvc` 工具链；构建桌面端时强制使用 `Cargo.lock` 与 `--locked`。
 - **C++ 编译工具链**：Visual Studio 2022 或 Visual Studio Build Tools 2022，勾选「使用 C++ 的桌面开发」工作负载及 Windows 10/11 SDK。
@@ -110,7 +110,7 @@ pnpm run build:app                                      # release: client/src-ta
 | `-Action` | `Package`（默认）、`Check`、`Runtime`、`Build` | 指定要执行的构建阶段 |
 | `-ClientCache` | 默认空字符串 | `Package` 模式下若指定预编译客户端缓存目录且校验通过，则跳过前端与 Rust 编译直接组装运行包 |
 | `-SaveClientCache` | 默认空字符串 | `Package` 编译成功后将桌面客户端二进制与许可证元数据写入指定缓存目录 |
-| `-PnpmStore` | 默认空字符串 | 覆盖 `pnpm install --store-dir` 路径（相对路径基于仓库根目录解析，便于 CI 缓存） |
+| `-PnpmStore` | 默认空字符串 | 覆盖 `pnpm install --store-dir` 路径（相对路径基于仓库根目录解析） |
 
 ### 1. 从干净源码完整打包（`-Action Package`）
 

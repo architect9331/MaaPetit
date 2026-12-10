@@ -5,7 +5,7 @@ This guide covers setting up a Windows x64 build machine, compiling the Tauri de
 ## Build Environment Requirements
 
 - **Operating System**: Windows 10 or Windows 11 x64.
-- **Node.js**: `24.13.0` (pinned in `.node-version`; `scripts/build.ps1` aborts on version mismatch).
+- **Node.js**: `24.13.0` (pinned in `.node-version`; `scripts/build.ps1 -Action Package` aborts on version mismatch, while `-Action Build` warns and continues).
 - **pnpm**: `10.28.0` (pinned in `client/package.json` under `packageManager`). CI uses `pnpm/action-setup`; locally, install `pnpm` (or run `corepack enable pnpm` once) and pnpm automatically selects the pinned version. Frontend installs run with `--frozen-lockfile` against `client/pnpm-lock.yaml`.
 - **Rust**: `1.99.0` on the `x86_64-pc-windows-msvc` toolchain (pinned in `rust-toolchain.toml`, selected automatically by `rustup`). Cargo builds use `client/src-tauri/Cargo.lock` with `--locked`.
 - **Visual Studio C++ Tools**: Visual Studio 2022 or Build Tools for Visual Studio 2022 with the **Desktop development with C++** workload and Windows 10/11 SDK installed.
