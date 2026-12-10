@@ -557,12 +557,18 @@ def find_makensis() -> Path | None:
     return next((Path(p).resolve() for p in candidates if p and Path(p).is_file()), None)
 
 
-def installer_files(stage_dir: Path) -> list[Path]:
-    return sorted(p for p in stage_dir.rglob("*") if p.is_file() and not p.is_symlink()
-                  and p.relative_to(stage_dir).parts[0].lower() not in {"debug", "cache", "config", "logs"}
-                  and "__pycache__" not in p.relative_to(stage_dir).parts
-                  and p.resolve().is_relative_to(stage_dir.resolve())
-                  and p.suffix.lower() not in GENERATED_SUFFIXES and not is_local_helper(p, root=stage_dir))
+def staged_release_files(stage_dir: Path) -> list[Path]:
+    stage_root = stage_dir.resolve()
+    return sorted(
+        p for p in stage_root.rglob("*")
+        if p.is_file()
+        and not p.is_symlink()
+        and p.relative_to(stage_root).parts[0].lower() not in {"debug", "cache", "config", "logs"}
+        and "__pycache__" not in p.relative_to(stage_root).parts
+        and p.resolve().is_relative_to(stage_root)
+        and p.suffix.lower() not in GENERATED_SUFFIXES
+        and not is_local_helper(p, root=stage_root)
+    )
 
 
 def nsis_string(value: str) -> str:
@@ -583,21 +589,17 @@ def build_installer(stage_dir: Path, version: str, output_exe: Path, *, makensis
     output_exe = output_exe.resolve()
     output_exe.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="maapetit-installer-") as temp:
-        clean = Path(temp) / "runtime"
-        files = installer_files(stage_dir)
+        files = staged_release_files(stage_dir)
         install_lines, uninstall_lines, directories = [], [], set()
         previous_parent = None
         for source in files:
             rel = source.relative_to(stage_dir)
-            destination = clean / rel
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination)
             parent = "" if rel.parent == Path(".") else str(rel.parent).replace("/", "\\")
             if parent != previous_parent:
                 output_path = "$INSTDIR" + ("\\" + nsis_string(parent) if parent else "")
                 install_lines.append(f'SetOutPath "{output_path}"')
                 previous_parent = parent
-            install_lines.append(f'File "/oname={nsis_string(rel.name)}" "{nsis_string(str(destination))}"')
+            install_lines.append(f'File "/oname={nsis_string(rel.name)}" "{nsis_string(str(source))}"')
             uninstall_lines.append(f'Delete "$INSTDIR\\{nsis_string(str(rel).replace(chr(47), chr(92)))}"')
             directories.update(p for p in rel.parents if p != Path("."))
         uninstall_lines.extend(f'RMDir "$INSTDIR\\{nsis_string(str(p).replace(chr(47), chr(92)))}"'
@@ -672,9 +674,7 @@ def package(executable: Path, *, client_cache: Path | None = None, save_cache: P
                 save_client_cache(save_cache, executable, stage / "licenses/dependencies")
                 print(f"Saved prebuilt desktop client cache: {save_cache}", flush=True)
         # Runtime checks produce logs; only selected release files enter the archive.
-        release_files = [path for path in stage.rglob("*") if path.is_file()
-                         and path.relative_to(stage).parts[0] not in ("debug", "cache", "config", "logs")
-                         and "__pycache__" not in path.parts and path.suffix not in GENERATED_SUFFIXES]
+        release_files = staged_release_files(stage)
         out = ROOT / "artifacts"
         binary_zip = out / f"MaaPetit-v{version}-win-x86_64.zip"
         source_zip = out / f"MaaPetit-v{version}-source.zip"
