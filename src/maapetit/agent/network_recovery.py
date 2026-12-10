@@ -11,6 +11,7 @@ reconnect button to re-enter the 3D world, and fails cleanly when:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Callable, Iterable, Sequence
 
 import numpy as np
@@ -57,11 +58,17 @@ NETWORK_DISCONNECT_TEXT_KEYWORDS = (
     "重新登录(",
     "请检查网络",
 )
-NETWORK_RECONNECT_BUTTON_KEYWORDS = (
+NETWORK_EXPLICIT_RECONNECT_BUTTON_KEYWORDS = (
     "重新连接",
-    "重新登录",
     "重连",
+)
+NETWORK_GENERIC_RECONNECT_BUTTON_KEYWORDS = (
+    "重新登录",
     "重试",
+)
+NETWORK_RECONNECT_BUTTON_KEYWORDS = (
+    *NETWORK_EXPLICIT_RECONNECT_BUTTON_KEYWORDS,
+    *NETWORK_GENERIC_RECONNECT_BUTTON_KEYWORDS,
 )
 NETWORK_CONFIRM_FALLBACK_KEYWORDS = ("确定", "确认")
 NETWORK_BUTTON_FORBID_KEYWORDS = (
@@ -167,9 +174,11 @@ def _coerce_bool(value, default: bool) -> bool:
 
 
 def _coerce_int(value, default: int, *, low: int, high: int) -> int:
+    if isinstance(value, bool):
+        return default
     try:
         parsed = int(str(value).strip()) if isinstance(value, str) else int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     if parsed <= 0:
         return default
@@ -177,11 +186,13 @@ def _coerce_int(value, default: int, *, low: int, high: int) -> int:
 
 
 def _coerce_float(value, default: float, *, low: float, high: float) -> float:
+    if isinstance(value, bool):
+        return default
     try:
         parsed = float(str(value).strip()) if isinstance(value, str) else float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
-    if parsed <= 0:
+    if not math.isfinite(parsed) or parsed <= 0:
         return default
     return max(low, min(high, parsed))
 
@@ -450,33 +461,45 @@ def classify_network_disconnect_hits(
             return False
         return True
 
+    has_network_body = any(kw in joined for kw in NETWORK_DISCONNECT_TEXT_KEYWORDS)
+    is_pure_exit = any(kw in joined for kw in PURE_EXIT_MODAL_KEYWORDS)
+    has_payment_body = any(bad in joined for bad in ("购买", "充值", "支付", "续费", "付款"))
+    has_manual_login = any(kw in joined for kw in MANUAL_LOGIN_KEYWORDS)
+    # Never click any button on exit-confirmation, payment/recharge, or manual-login/CAPTCHA modals.
+    if is_pure_exit or has_payment_body or has_manual_login:
+        return None
+
     # Primary search: explicit reconnect button in the bottom button band.
-    reconnect_btn: tuple[str, tuple[int, int]] | None = None
+    # Generic buttons ("重试" / "重新登录") are only eligible when body text confirms a network error.
+    explicit_btn: tuple[str, tuple[int, int]] | None = None
+    generic_btn: tuple[str, tuple[int, int]] | None = None
     for text, center in parsed:
         if center is None or center[1] < button_min_y:
             continue
         if any(bad in text for bad in NETWORK_BUTTON_FORBID_KEYWORDS):
             continue
-        if any(kw in text for kw in NETWORK_RECONNECT_BUTTON_KEYWORDS):
-            if not _safe_from_forbidden(center):
-                continue
-            reconnect_btn = (text, center)
-            break
+        if any(kw in text for kw in NETWORK_EXPLICIT_RECONNECT_BUTTON_KEYWORDS):
+            if _safe_from_forbidden(center):
+                explicit_btn = (text, center)
+                break
+        elif generic_btn is None and any(kw in text for kw in NETWORK_GENERIC_RECONNECT_BUTTON_KEYWORDS):
+            if _safe_from_forbidden(center):
+                generic_btn = (text, center)
 
-    has_network_body = any(kw in joined for kw in NETWORK_DISCONNECT_TEXT_KEYWORDS)
-    is_pure_exit = any(kw in joined for kw in PURE_EXIT_MODAL_KEYWORDS)
-    has_payment_body = any(bad in joined for bad in ("购买", "充值", "支付", "续费", "付款"))
-    if is_pure_exit and reconnect_btn is None:
-        return None
-    if has_payment_body and reconnect_btn is None:
-        return None
-    if not has_network_body and reconnect_btn is None:
-        return None
-
-    if reconnect_btn is not None:
+    if explicit_btn is not None:
         return NetworkModalMatch(
             kind="network_disconnect",
-            click_xy=reconnect_btn[1],
+            click_xy=explicit_btn[1],
+            text=joined[:120],
+        )
+
+    if not has_network_body:
+        return None
+
+    if generic_btn is not None:
+        return NetworkModalMatch(
+            kind="network_disconnect",
+            click_xy=generic_btn[1],
             text=joined[:120],
         )
 
