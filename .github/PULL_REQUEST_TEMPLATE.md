@@ -62,5 +62,5 @@
 - [ ] **🌐 双语与文档同步 / Bilingual Parity**：新增/修改任务 `$` 文案已同步 `resource/i18n/zh_cn.json` 与 `en_us.json`；前端文案已同步 `client/src/i18n/locales/`；文档已同步 `docs/zh-cn/`、`docs/en-us/` 及 `docs/nav.json`。
 - [ ] **📄 编码与换行 / Encoding & EOL**：文本文件均为 **UTF-8 无 BOM**，保持既有文件换行约定（如 `.github/` 使用 LF、`CHANGELOG.md` 保持 CRLF）。
 - [ ] **⚖️ 许可与署名 / Licensing**：引入第三方组件或素材时已在 `licenses/` 保存许可原文并在 `THIRD_PARTY_NOTICES.md` 署名；提交内容兼容 `AGPL-3.0-only`。
-- [ ] **📋 更新日志 / Changelog**：如为用户可见变更，已在 `CHANGELOG.md` 顶部 `## [待发布]` 下按玩家视角补充简明条目并附 `@你的GitHubID`（纯内部重构、测试或模板调整可不写）。
+- [ ] **📋 更新日志 / Changelog**：如为用户可见变更，已在 `changelog.d/` 下新增独立碎片文件（`<简短标识>.<feat|opt|fix|docs>.md`，每行以 `- ` 开头并附 `@你的GitHubID`，详见 `changelog.d/README.md`，避免直接修改 `CHANGELOG.md` 造成多 PR 合并冲突；纯内部重构、测试或模板调整可不写）。
 - [ ] **🔑 提交签名 / Signed Commits**（推荐）：提交已附 GPG / SSH 签名（`git commit -S`）。

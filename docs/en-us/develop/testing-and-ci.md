@@ -18,6 +18,7 @@ uv run --frozen python scripts/release.py check
 - `client/package.json`, `client/src-tauri/tauri.conf.json`, and `client/src-tauri/Cargo.toml` share the exact same client version string.
 - Every OCR file in `build/resource-models.lock.json` (`det.onnx`, `rec.onnx`, `keys.txt`) matches its pinned byte size and SHA-256 hash.
 - Every fragment in `interface.json` `import` and every locale dictionary in `interface.json` `languages` exists on disk.
+- Every changelog fragment in `changelog.d/` matches `<short-slug>.<feat|opt|fix|docs>.md` and contains valid single-level `- ` bullet entries.
 - Every tracked `.json` file (excluding JSONC `tsconfig*.json`) parses cleanly, every `.py` file passes `compile()`, and no tracked source file reaches GitHub's `100 MiB` limit.
 
 ### 2. Python Unit Test Suite (`pytest`)
@@ -56,7 +57,8 @@ Pop-Location
 
 | Workflow File | Trigger | Runner(s) | Purpose |
 | --- | --- | --- | --- |
-| `ci.yml` | `push` & `pull_request` on `main` | `windows-2022`, `ubuntu-24.04` | Runs `scripts/release.py check` + `pytest` (`python-checks`) and `pnpm install --frozen-lockfile` + `pnpm run build` (`client-checks`) |
+| `ci.yml` | `push` & `pull_request` on `main` | `ubuntu-24.04`, `windows-2022` | Runs `preflight`, path-filtered `python-checks` / `client-checks` / `rust-checks`, and aggregates them into the single required `CI Gate` check |
+| `pr-automerge.yml` | Maintainer `Approve`, `/merge` / `/cancel-merge` comment, `CI` completion, or PR `synchronize` | `ubuntu-24.04` | Merges immediately when `CI` is already green, or arms the `automerge` label pinned to the reviewed head commit so `CI` completion automatically merges the PR; revokes auto-merge automatically if an external contributor pushes new unreviewed commits |
 | `build-windows.yml` | `workflow_dispatch` on `main` | `ubuntu-24.04`, `windows-2022` | Finalizes `CHANGELOG.md` & versions (`prepare`), builds Windows x64 packages (`build`), creates tag/delta patches/GitHub Release (`publish`), and calls mirror sync (`mirrors`) |
 | `sync-update-mirrors.yml` | `workflow_call` or `workflow_dispatch` | `ubuntu-24.04` | Uploads full zip, `.patch.zip` files, checksums, and `releases.json` to SourceForge when `sourceforge_project` is configured |
 | `mirrorchyan_release.yml` | `workflow_dispatch` (triggered by `publish`) | `ubuntu-latest` | Uploads `MaaPetit-v*-win-x86_64.zip` to MirrorChyan (`rid: MaaPetit`) on `architect9331/MaaPetit` |
@@ -64,7 +66,7 @@ Pop-Location
 
 ## Release Automation & `CHANGELOG.md`
 
-Ordinary commits and pull requests only sync source code and run `ci.yml`; they never build release installers. During day-to-day development, record user-facing changes under `## [待发布]` at the top of `CHANGELOG.md`.
+Ordinary commits and pull requests only sync source code and run `ci.yml`; they never build release installers. During day-to-day development, record user-facing changes as individual fragment files under `changelog.d/` (existing entries under `## [待发布]` in `CHANGELOG.md` remain supported and are merged automatically).
 
 When ready to cut a release on `main`, trigger `Build Windows x64`:
 
@@ -76,9 +78,9 @@ gh workflow run build-windows.yml --ref main -f version=minor
 
 ### How `scripts/publish_release.py` Manages Versions
 
-1. **No-op guard**: If `CHANGELOG.md` has no entries under `## [待发布]` and the top versioned heading is already published on GitHub Releases, `prepare` sets `should_build=false` and skips compilation.
-2. **Automatic version bump**: When `## [待发布]` has entries, `prepare` increments the patch version in `interface.json` (for example `0.9.5` -> `0.9.6`), bumps the three client version files (`client/package.json`, `client/src-tauri/Cargo.toml`, `client/src-tauri/tauri.conf.json`) if `client/` changed since the previous release, replaces `## [待发布]` with `## [<version>] - YYYY-MM-DD`, and commits and pushes to `main`.
-3. **Retry merging**: If a previous run finalized a version heading on `main` but failed during compilation or upload, the next run merges any new `## [待发布]` bullets by category into that unpublished version heading instead of creating duplicate version numbers.
+1. **No-op guard**: If `changelog.d/` has no fragments, `CHANGELOG.md` has no entries under `## [待发布]`, and the top versioned heading is already published on GitHub Releases, `prepare` sets `should_build=false` and skips compilation.
+2. **Fragment assembly & automatic version bump**: When `changelog.d/` fragments or `## [待发布]` entries exist, `prepare` merges them by category into `CHANGELOG.md` (inserting a new `## [<version>] - YYYY-MM-DD` section above the latest published version when needed), deletes consumed fragments, increments the patch version in `interface.json` (for example `0.9.5` -> `0.9.6`), bumps the three client version files (`client/package.json`, `client/src-tauri/Cargo.toml`, `client/src-tauri/tauri.conf.json`) if `client/` changed since the previous release, and commits and pushes to `main`.
+3. **Retry merging**: If a previous run finalized a version heading on `main` but failed during compilation or upload, the next run merges any new `changelog.d/` fragments or `## [待发布]` bullets by category into that unpublished version heading instead of creating duplicate version numbers.
 4. **Major/minor releases**: Either rename the top `CHANGELOG.md` heading to `## [0.10.0]` beforehand or pass `-f version=minor` / `-f version=0.10.0` to `workflow_dispatch`.
 5. **Tagging & integrity verification**: After `build` succeeds on `windows-2022`, `publish` creates tag `v{version}` pointing to the exact prepared commit SHA, rewrites relative `docs/...` links in release notes to GitHub blob URLs, uploads all archives and SHA-256 manifests, verifies remote asset hashes on GitHub, marks the release as pre-release, and triggers MirrorChyan and update-mirror sync.
 6. **Failure safety**: If `publish` fails midway, the incomplete GitHub Release stays in **draft** state. You can re-run the failed `publish` job on the same workflow run to resume uploading from the identical commit. If an existing tag or draft belongs to a different commit SHA, `publish` halts rather than moving tags or mixing artifacts across commits.
