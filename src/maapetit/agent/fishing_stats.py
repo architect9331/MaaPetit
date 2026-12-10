@@ -932,9 +932,9 @@ class FishingSessionTracker:
         if casts is not None:
             self.casts = max(0, int(casts))
         if catches is not None:
-            new_catches = max(0, int(catches))
-            delta_catches = new_catches - self.catches
-            self.catches = new_catches
+            updated_catches = max(0, int(catches))
+            delta_catches = updated_catches - self.catches
+            self.catches = updated_catches
             if delta_catches > 0:
                 cur_dt = self._advance_hourly_time()
                 self._hourly_catches[f"{cur_dt.hour:02d}"] += delta_catches
