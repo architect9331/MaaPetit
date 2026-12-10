@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 import math
 from pathlib import Path
+from typing import Protocol
 
 import cv2
 import numpy as np
@@ -136,7 +137,19 @@ def is_overeat_confirm_texts(texts: Iterable[str]) -> bool:
     return _matches_ocr_lines(texts, OVEREAT_CONFIRM_KEYWORDS)
 
 
-def _find_cancel_hit(hits: Iterable[object]) -> object | None:
+class _OcrHit(Protocol):
+    text: str
+    box: tuple[int, int, int, int]
+
+
+class _CooldownElapsed:
+    pass
+
+
+_COOLDOWN_ELAPSED = _CooldownElapsed()
+
+
+def _find_cancel_hit(hits: Iterable[_OcrHit]) -> _OcrHit | None:
     return next(
         (
             h
@@ -148,7 +161,7 @@ def _find_cancel_hit(hits: Iterable[object]) -> object | None:
     )
 
 
-def _find_miracle_confirm_hit(hits: Iterable[object]) -> object | None:
+def _find_miracle_confirm_hit(hits: Iterable[_OcrHit]) -> _OcrHit | None:
     """Find the positive button (`确定` / `继续食用` / `Confirm` / `Eat More`), ignoring prompt sentences."""
     for h in hits:
         if not getattr(h, "box", None):
@@ -168,7 +181,7 @@ def _detect_overeat_confirm(
     image: np.ndarray,
     *,
     inspect_bubble: bool = False,
-) -> tuple[bool, object | None, bool]:
+) -> tuple[bool, _OcrHit | None, bool]:
     """Check whether an eating confirmation prompt is visible.
 
     Returns `(confirmed, cancel_hit, is_miracle_dish)`.
@@ -209,9 +222,9 @@ def _click_cancel_box(runtime, box: tuple[int, int, int, int], *, post_delay: fl
 
 def _settle_choice_hit(
     runtime,
-    hit: object | None,
-    finder: Callable[[Iterable[object]], object | None],
-) -> object | None:
+    hit: _OcrHit | None,
+    finder: Callable[[Iterable[_OcrHit]], _OcrHit | None],
+) -> _OcrHit | None:
     """Wait briefly when a right-side choice capsule is still sliding leftward into position."""
     if hit is None or getattr(runtime, "stopped", False):
         return hit
@@ -247,7 +260,7 @@ def _settle_choice_hit(
     return best_hit
 
 
-def _settle_cancel_hit(runtime, cancel_hit: object | None) -> object | None:
+def _settle_cancel_hit(runtime, cancel_hit: _OcrHit | None) -> _OcrHit | None:
     return _settle_choice_hit(runtime, cancel_hit, _find_cancel_hit)
 
 
@@ -454,7 +467,9 @@ def perform_safe_eat(
                 return retried
         return retried
 
-    def _poll_after_dismiss_once(*, was_miracle: bool) -> tuple[bool, int, np.ndarray | None] | None:
+    def _poll_after_dismiss_once(
+        *, was_miracle: bool
+    ) -> tuple[bool, int, np.ndarray | None] | None | _CooldownElapsed:
         nonlocal latest
         if latest is None:
             return (False, 0, None)
@@ -492,20 +507,20 @@ def perform_safe_eat(
                 return (True, 0, latest)
             if polled_st.hunger_zero:
                 return None
-        return False  # sentinel: cooldown elapsed without HUD returning
+        return _COOLDOWN_ELAPSED
 
     def _after_overeat_dismiss(*, was_miracle: bool = False) -> tuple[bool, int, np.ndarray | None] | None:
         """Verify state after cancelling an overeat prompt without re-pressing `Z` on full stamina."""
         nonlocal latest
         latest = runtime.capture()
         first = _poll_after_dismiss_once(was_miracle=was_miracle)
-        if first is not False:
+        if not isinstance(first, _CooldownElapsed):
             return first
 
         # First cancel click may have landed mid-slide or been swallowed without Alt cursor mode.
         if _retry_close_stuck_overeat_modal():
             second = _poll_after_dismiss_once(was_miracle=was_miracle)
-            if second is not False:
+            if not isinstance(second, _CooldownElapsed):
                 return second
 
         if was_miracle:
@@ -615,6 +630,8 @@ def perform_safe_eat(
             if runtime.stopped:
                 return (False, 0, latest)
             latest = runtime.capture()
+            if latest is None:
+                return (False, 0, None)
             z_hud_up = food_vision.is_hud_visible(latest)
             hud_up = _is_gameplay_hud_visible(latest, z_hud_visible=z_hud_up)
             st = food_vision.inspect(latest)

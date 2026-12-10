@@ -1047,9 +1047,7 @@ def _segment_open_ocean_static(
         if num_t > 1:
             teal_ocean = np.zeros_like(teal_seed)
             vv_hf: np.ndarray | None = None
-            wet_sand_all: np.ndarray | None = None
-            white_foam_all: np.ndarray | None = None
-            hud_t: np.ndarray | None = None
+            beach_masks: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
             for lbl in range(1, num_t):
                 if st_t[lbl, cv2.CC_STAT_AREA] < 18000:
                     continue
@@ -1063,10 +1061,13 @@ def _segment_open_ocean_static(
                     vv_f_t = vv.astype(np.float32)
                     vv_hf = np.abs(vv_f_t - cv2.GaussianBlur(vv_f_t, (0, 0), 2.0))
                 med_hf = float(np.median(vv_hf[cm]))
-                if wet_sand_all is None:
-                    wet_sand_all = (hh >= 6.0) & (hh <= 35.0) & (vv >= 55.0) & ((r - b) >= 15.0)
-                    white_foam_all = (ss <= 55.0) & (vv >= 160.0)
-                    hud_t = build_hud_mask(fh, fw)
+                if beach_masks is None:
+                    beach_masks = (
+                        (hh >= 6.0) & (hh <= 35.0) & (vv >= 55.0) & ((r - b) >= 15.0),
+                        (ss <= 55.0) & (vv >= 160.0),
+                        build_hud_mask(fh, fw),
+                    )
+                wet_sand_all, white_foam_all, hud_t = beach_masks
                 cm_u8 = cm.astype(np.uint8) * 255
                 border_raw = (
                     cv2.dilate(cm_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))) > 0
@@ -3724,9 +3725,10 @@ def aim_and_cast_reticle(
                             vel_samples = 0
                             last_fish_at = now_t
                         else:
+                            tx, ty = target_x, target_y
                             nearest = min(
                                 fishes,
-                                key=lambda f: math.hypot(f.cx - target_x, f.cy - target_y),
+                                key=lambda f: math.hypot(f.cx - tx, f.cy - ty),
                             )
                             dt_f = now_t - last_fish_at
                             max_jump = _fish_tracking_radius(dt_f)
@@ -3785,9 +3787,10 @@ def aim_and_cast_reticle(
                     # Keep tight continuity tracking (<= 75 px) on an already-confirmed gold fish
                     # if its golden rim momentarily flickers out for a single frame, without jumping
                     # to unrelated ordinary fish elsewhere in the ocean.
+                    tx, ty = target_x, target_y
                     nearest_any = min(
                         all_fishes,
-                        key=lambda f: math.hypot(f.cx - target_x, f.cy - target_y),
+                        key=lambda f: math.hypot(f.cx - tx, f.cy - ty),
                     )
                     if math.hypot(nearest_any.cx - target_x, nearest_any.cy - target_y) <= 75.0:
                         dt_f = now_t - last_fish_at

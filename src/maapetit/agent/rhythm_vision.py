@@ -225,9 +225,9 @@ class RhythmVision:
             cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST),
         )
 
-    def detect_banner_fast(self, frame: np.ndarray | None) -> str | None:
+    def detect_banner_fast(self, frame: np.ndarray) -> str | None:
         """Read the phase color after session entry or before strict template matching."""
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+        if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         scale = self._vertical_scale()
         bx, by, bw, bh = self._banner_roi(BANNER_COLOR_ROI, scale)
@@ -243,7 +243,7 @@ class RhythmVision:
             return "LISTEN"
         return None
 
-    def detect_banner(self, frame: np.ndarray | None) -> BannerHit | None:
+    def detect_banner(self, frame: np.ndarray) -> BannerHit | None:
         """Confirm a rhythm-challenge banner with the phase's masked template."""
         fast = self.detect_banner_fast(frame)
         if fast is None:

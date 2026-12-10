@@ -1557,7 +1557,7 @@ class FishingVision:
             ),
             reverse=True,
         )
-        ignored = tuple(ignore_segments) if ignore_segments else ()
+        ignored = tuple(ignore_segments) if ignore_segments is not None else ()
 
         # Continuous redness map R - max(G, B): a glowing 1D fishing line forms a sharp two-sided
         # ridge above BOTH perpendicular flanks, whereas smooth sunset sand isocontours and step
@@ -1770,11 +1770,11 @@ def make_pre_eat_ready_fn(
         vision is not None
         and (getattr(vision, "tool_tab_ready", False) or getattr(vision, "rod_action_ready", False))
     )
-    detect_dialogue = getattr(dialogue_detector, "detect", None) if dialogue_detector is not None else None
-    has_dialogue = callable(detect_dialogue)
-    if vision is None and not has_dialogue:
+    raw_detect_dialogue = getattr(dialogue_detector, "detect", None) if dialogue_detector is not None else None
+    detect_dialogue = raw_detect_dialogue if callable(raw_detect_dialogue) else None
+    if vision is None and detect_dialogue is None:
         return None
-    if not (has_hud_tpl or has_dialogue or check_map or check_call_popup):
+    if not (has_hud_tpl or detect_dialogue is not None or check_map or check_call_popup):
         return None
 
     def _ready(frame: np.ndarray | None) -> bool:
@@ -1797,7 +1797,7 @@ def make_pre_eat_ready_fn(
             or has_fishing_social_popup(frame)
         ):
             return False
-        if has_dialogue and detect_dialogue(frame) is not None:
+        if detect_dialogue is not None and detect_dialogue(frame) is not None:
             return False
         return True
 

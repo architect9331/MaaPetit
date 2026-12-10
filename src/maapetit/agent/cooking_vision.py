@@ -184,19 +184,29 @@ class HighQualityWarningHit:
     structural_match: bool
 
 
+@dataclass(frozen=True)
+class _SkipTemplates:
+    esc_bgr: np.ndarray
+    esc_mask3: np.ndarray
+    icon_gray: np.ndarray
+    icon_alpha: np.ndarray
+    icon_fill_mask: np.ndarray | None
+    icon_outline_mask: np.ndarray | None
+
+
+@dataclass(frozen=True)
+class _RewardTitleTemplates:
+    title_gray: np.ndarray
+    char_slices: tuple[tuple[int, np.ndarray], ...]
+
+
 class CookingVision:
     """Fast (<1ms) background-invariant detector for cooking screens & safety guards."""
 
     def __init__(self, image_root: Path = RESOURCE / "image" / "exploration"):
         self._image_root = image_root
-        self._esc_bgr: np.ndarray | None = None
-        self._esc_mask3: np.ndarray | None = None
-        self._icon_gray: np.ndarray | None = None
-        self._icon_alpha: np.ndarray | None = None
-        self._icon_fill_mask: np.ndarray | None = None
-        self._icon_outline_mask: np.ndarray | None = None
-        self._title_gray: np.ndarray | None = None
-        self._title_char_slices: list[tuple[int, np.ndarray]] = []
+        self._skip: _SkipTemplates | None = None
+        self._reward_title: _RewardTitleTemplates | None = None
         self._continue_gray: np.ndarray | None = None
         self._showcase_gray: np.ndarray | None = None
         self._start_btn_gray: np.ndarray | None = None
@@ -216,36 +226,48 @@ class CookingVision:
 
     def _load_templates(self) -> None:
         esc_raw = self._load_image("cook_skip_esc.png", cv2.IMREAD_UNCHANGED)
-        if esc_raw is not None and esc_raw.ndim == 3 and esc_raw.shape[2] == 4:
-            self._esc_bgr = np.ascontiguousarray(esc_raw[:, :, :3])
-            alpha = np.ascontiguousarray(esc_raw[:, :, 3])
-            self._esc_mask3 = np.ascontiguousarray(cv2.merge([alpha, alpha, alpha]))
-
         ico_raw = self._load_image("cook_skip_icon.png", cv2.IMREAD_UNCHANGED)
-        if ico_raw is not None and ico_raw.ndim == 3 and ico_raw.shape[2] == 4:
+        if (
+            esc_raw is not None
+            and esc_raw.ndim == 3
+            and esc_raw.shape[2] == 4
+            and ico_raw is not None
+            and ico_raw.ndim == 3
+            and ico_raw.shape[2] == 4
+        ):
+            esc_bgr = np.ascontiguousarray(esc_raw[:, :, :3])
+            esc_alpha = np.ascontiguousarray(esc_raw[:, :, 3])
+            esc_mask3 = np.ascontiguousarray(cv2.merge([esc_alpha, esc_alpha, esc_alpha]))
             bgr = np.ascontiguousarray(ico_raw[:, :, :3])
             alpha = np.ascontiguousarray(ico_raw[:, :, 3])
-            self._icon_gray = np.ascontiguousarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY))
-            self._icon_alpha = alpha
+            icon_gray = np.ascontiguousarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY))
             # Separate bright cream interior of ⏭ from its darker outline for contrast verification.
             fill = (alpha > 0) & (bgr[:, :, 2] > 180) & (bgr[:, :, 1] > 190) & (bgr[:, :, 0] > 160)
             outline = (alpha > 0) & (~fill)
-            if int(fill.sum()) >= 30 and int(outline.sum()) >= 20:
-                self._icon_fill_mask = fill
-                self._icon_outline_mask = outline
+            fill_mask = fill if int(fill.sum()) >= 30 and int(outline.sum()) >= 20 else None
+            outline_mask = outline if fill_mask is not None else None
+            self._skip = _SkipTemplates(
+                esc_bgr=esc_bgr,
+                esc_mask3=esc_mask3,
+                icon_gray=icon_gray,
+                icon_alpha=alpha,
+                icon_fill_mask=fill_mask,
+                icon_outline_mask=outline_mask,
+            )
 
         title_raw = self._load_image("cook_reward_title.png", cv2.IMREAD_COLOR)
         if title_raw is not None and title_raw.ndim == 3 and title_raw.shape[1] >= 60:
-            self._title_gray = np.ascontiguousarray(cv2.cvtColor(title_raw, cv2.COLOR_BGR2GRAY))
+            title_gray = np.ascontiguousarray(cv2.cvtColor(title_raw, cv2.COLOR_BGR2GRAY))
             # Split the 3 clean characters ('得', '物', '品') so a sparkle over any 1 char still matches.
-            w = self._title_gray.shape[1]
+            w = title_gray.shape[1]
             c1 = w // 3
             c2 = (2 * w) // 3
-            self._title_char_slices = [
-                (0, np.ascontiguousarray(self._title_gray[:, 0 : min(w, c1 + 1)])),
-                (max(0, c1 - 1), np.ascontiguousarray(self._title_gray[:, max(0, c1 - 1) : min(w, c2 + 1)])),
-                (max(0, c2 - 1), np.ascontiguousarray(self._title_gray[:, max(0, c2 - 1) : w])),
-            ]
+            char_slices = (
+                (0, np.ascontiguousarray(title_gray[:, 0 : min(w, c1 + 1)])),
+                (max(0, c1 - 1), np.ascontiguousarray(title_gray[:, max(0, c1 - 1) : min(w, c2 + 1)])),
+                (max(0, c2 - 1), np.ascontiguousarray(title_gray[:, max(0, c2 - 1) : w])),
+            )
+            self._reward_title = _RewardTitleTemplates(title_gray=title_gray, char_slices=char_slices)
 
         cont_raw = self._load_image("cook_reward_continue.png", cv2.IMREAD_COLOR)
         if cont_raw is not None and cont_raw.ndim == 3:
@@ -281,16 +303,11 @@ class CookingVision:
 
     @property
     def skip_ready(self) -> bool:
-        return (
-            self._esc_bgr is not None
-            and self._esc_mask3 is not None
-            and self._icon_gray is not None
-            and self._icon_alpha is not None
-        )
+        return self._skip is not None
 
     @property
     def reward_ready(self) -> bool:
-        return self._title_gray is not None and self._continue_gray is not None
+        return self._reward_title is not None and self._continue_gray is not None
 
     @property
     def showcase_ready(self) -> bool:
@@ -334,26 +351,27 @@ class CookingVision:
 
     def detect_skip(self, frame: np.ndarray | None) -> CookingHit | None:
         """Detect top-right `[Esc] 跳过 ⏭` on the cooking cutscene."""
-        if not self.skip_ready or frame is None or frame.ndim != 3:
+        skip = self._skip
+        if skip is None or frame is None or frame.ndim != 3:
             return None
         rx, ry, rw, rh = SKIP_ROI
         if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
             return None
 
         crop_bgr = frame[ry : ry + rh, rx : rx + rw]
-        esc_cc, ex, ey = self._safe_match_max(crop_bgr, self._esc_bgr, self._esc_mask3)
+        esc_cc, ex, ey = self._safe_match_max(crop_bgr, skip.esc_bgr, skip.esc_mask3)
         if esc_cc < SKIP_ESC_CC_THRESHOLD:
             return None
 
-        eh, ew = self._esc_bgr.shape[:2]
+        eh, ew = skip.esc_bgr.shape[:2]
         esc_patch = crop_bgr[ey : ey + eh, ex : ex + ew]
-        sq_res = cv2.matchTemplate(esc_patch, self._esc_bgr, cv2.TM_SQDIFF_NORMED, mask=self._esc_mask3)
+        sq_res = cv2.matchTemplate(esc_patch, skip.esc_bgr, cv2.TM_SQDIFF_NORMED, mask=skip.esc_mask3)
         esc_sq = 1.0 - float(np.nan_to_num(sq_res[0, 0], nan=1.0, posinf=1.0, neginf=1.0))
         if esc_sq < SKIP_ESC_SQ_THRESHOLD:
             return None
 
         crop_gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
-        ico_cc, ix, iy = self._safe_match_max(crop_gray, self._icon_gray, self._icon_alpha)
+        ico_cc, ix, iy = self._safe_match_max(crop_gray, skip.icon_gray, skip.icon_alpha)
         if ico_cc < SKIP_ICON_CC_THRESHOLD:
             return None
 
@@ -362,11 +380,11 @@ class CookingVision:
         if not (SKIP_DX_MIN <= dx <= SKIP_DX_MAX and dy <= SKIP_DY_MAX):
             return None
 
-        ih, iw = self._icon_gray.shape[:2]
+        ih, iw = skip.icon_gray.shape[:2]
         ico_patch = crop_gray[iy : iy + ih, ix : ix + iw]
-        if self._icon_fill_mask is not None and self._icon_outline_mask is not None:
-            fill_mean = float(ico_patch[self._icon_fill_mask].mean())
-            outline_mean = float(ico_patch[self._icon_outline_mask].mean())
+        if skip.icon_fill_mask is not None and skip.icon_outline_mask is not None:
+            fill_mean = float(ico_patch[skip.icon_fill_mask].mean())
+            outline_mean = float(ico_patch[skip.icon_outline_mask].mean())
             if (fill_mean - outline_mean) < SKIP_ICON_CONTRAST_MIN:
                 return None
 
@@ -399,10 +417,14 @@ class CookingVision:
         )
         return float(gold.mean()) >= REWARD_TITLE_GOLD_MIN_RATIO
 
-    def _match_reward_title(self, crop_bgr: np.ndarray) -> tuple[float, tuple[int, int, int, int]] | None:
+    def _match_reward_title(
+        self,
+        crop_bgr: np.ndarray,
+        title_tpl: _RewardTitleTemplates,
+    ) -> tuple[float, tuple[int, int, int, int]] | None:
         crop_gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
-        th, tw = self._title_gray.shape[:2]
-        full_cc, fx, fy = self._safe_match_max(crop_gray, self._title_gray)
+        th, tw = title_tpl.title_gray.shape[:2]
+        full_cc, fx, fy = self._safe_match_max(crop_gray, title_tpl.title_gray)
         if full_cc >= REWARD_TITLE_CC_THRESHOLD:
             patch = crop_bgr[fy : fy + th, fx : fx + tw]
             if self._has_gold_title_ink(patch):
@@ -410,9 +432,9 @@ class CookingVision:
 
         # Sparkle fallback: if a bright sparkle overlaps 1 character of '得物品',
         # verify at least 2 of the 3 character slices match at their expected horizontal offsets.
-        if len(self._title_char_slices) == 3:
+        if len(title_tpl.char_slices) == 3:
             hits: list[tuple[int, float, int, int]] = []
-            for offset_x, ch_tpl in self._title_char_slices:
+            for offset_x, ch_tpl in title_tpl.char_slices:
                 ch_cc, cx, cy = self._safe_match_max(crop_gray, ch_tpl)
                 if ch_cc >= REWARD_TITLE_CHAR_CC_THRESHOLD:
                     hits.append((offset_x, ch_cc, cx, cy))
@@ -431,17 +453,20 @@ class CookingVision:
 
     def detect_reward_title(self, frame: np.ndarray | None) -> float | None:
         """Detect the golden `获得物品` banner alone (e.g., while `点击屏幕继续` is fading in)."""
-        if self._title_gray is None or frame is None or frame.ndim != 3:
+        title_tpl = self._reward_title
+        if title_tpl is None or frame is None or frame.ndim != 3:
             return None
         tx0, ty0, tw, th = REWARD_TITLE_ROI
         if frame.shape[0] < ty0 + th or frame.shape[1] < tx0 + tw:
             return None
-        title_match = self._match_reward_title(frame[ty0 : ty0 + th, tx0 : tx0 + tw])
+        title_match = self._match_reward_title(frame[ty0 : ty0 + th, tx0 : tx0 + tw], title_tpl)
         return title_match[0] if title_match is not None else None
 
     def detect_reward(self, frame: np.ndarray | None) -> CookingHit | None:
         """Detect `获得物品` + `点击屏幕继续` cooking result screen."""
-        if not self.reward_ready or frame is None or frame.ndim != 3:
+        title_tpl = self._reward_title
+        continue_gray = self._continue_gray
+        if title_tpl is None or continue_gray is None or frame is None or frame.ndim != 3:
             return None
         cx0, cy0, cw, ch = REWARD_CONTINUE_ROI
         tx0, ty0, tw, th = REWARD_TITLE_ROI
@@ -449,17 +474,17 @@ class CookingVision:
             return None
 
         cont_gray = cv2.cvtColor(frame[cy0 : cy0 + ch, cx0 : cx0 + cw], cv2.COLOR_BGR2GRAY)
-        cont_cc, lx, ly = self._safe_match_max(cont_gray, self._continue_gray)
+        cont_cc, lx, ly = self._safe_match_max(cont_gray, continue_gray)
         if cont_cc < REWARD_CONTINUE_CC_THRESHOLD:
             return None
 
         title_bgr = frame[ty0 : ty0 + th, tx0 : tx0 + tw]
-        title_match = self._match_reward_title(title_bgr)
+        title_match = self._match_reward_title(title_bgr, title_tpl)
         if title_match is None:
             return None
         title_cc, _ = title_match
 
-        tpl_h, tpl_w = self._continue_gray.shape[:2]
+        tpl_h, tpl_w = continue_gray.shape[:2]
         abs_cx = cx0 + lx
         abs_cy = cy0 + ly
         click_x = abs_cx + tpl_w // 2
@@ -474,18 +499,19 @@ class CookingVision:
 
     def detect_showcase(self, frame: np.ndarray | None) -> CookingHit | None:
         """Detect bottom-left leaf vignette of the dish-showcase & proficiency screen."""
-        if not self.showcase_ready or frame is None or frame.ndim != 3:
+        showcase_gray = self._showcase_gray
+        if showcase_gray is None or frame is None or frame.ndim != 3:
             return None
         rx, ry, rw, rh = SHOWCASE_LEAVES_ROI
         if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
             return None
 
         crop_gray = cv2.cvtColor(frame[ry : ry + rh, rx : rx + rw], cv2.COLOR_BGR2GRAY)
-        cc, lx, ly = self._safe_match_max(crop_gray, self._showcase_gray)
+        cc, lx, ly = self._safe_match_max(crop_gray, showcase_gray)
         if cc < SHOWCASE_LEAVES_CC_THRESHOLD:
             return None
 
-        th, tw = self._showcase_gray.shape[:2]
+        th, tw = showcase_gray.shape[:2]
         patch = crop_gray[ly : ly + th, lx : lx + tw]
         if float(patch.std()) < SHOWCASE_LEAVES_MIN_STD:
             return None
