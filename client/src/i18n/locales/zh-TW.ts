@@ -1524,6 +1524,11 @@ export default {
         shortLabel: '做菜',
         hint: '做菜時自動按 Esc 跳過過場動畫並關閉獲得物品頁，不搶滑鼠',
       },
+      AssistCrafting: {
+        label: '輔助製作',
+        shortLabel: '製作',
+        hint: '手工製作確認後自動按 Esc 跳過動畫並點「繼續製作」回到列表，不誤傷其他過場',
+      },
       AssistFootprints: {
         label: '足跡手冊自動領取',
         shortLabel: '足跡',

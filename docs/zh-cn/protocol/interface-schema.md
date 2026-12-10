@@ -240,6 +240,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `AssistAutoBug` | 自动捕虫 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistRhythm` | 自动节奏挑战 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistCooking` | 辅助做菜 | `switch` | `"No"` | `Yes`, `No` |
+| `AssistCrafting` | 辅助制作 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistFootprints` | 足迹手册自动领取 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistEncyclopedia` | 万象收藏自动领取 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistPickupAllowPick` | 常规拾取（[F] 拾取） | `switch` | `"Yes"` | `Yes`, `No` |

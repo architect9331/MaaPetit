@@ -1547,6 +1547,11 @@ export default {
         shortLabel: '요리',
         hint: '요리 중 마우스를 움직이지 않고 Esc를 눌러 컷신을 건너뛰고 아이템 획득 창을 닫습니다',
       },
+      AssistCrafting: {
+        label: '제작 어시스트',
+        shortLabel: '제작',
+        hint: '공예 작업대에서 제작 시작 후 Esc로 애니메이션을 건너뛰고 계속 제작을 눌러 목록으로 돌아갑니다 (다른 컷신 간섭 없음)',
+      },
       AssistFootprints: {
         label: '발자취 수첩 자동 수령',
         shortLabel: '발자취',

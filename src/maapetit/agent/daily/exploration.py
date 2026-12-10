@@ -969,6 +969,13 @@ class Exploration(Runtime):
     COOKING_STAGE2_BG_COOLDOWN = 0.25
     COOKING_MENU_ARM_WINDOW = 8.0
     COOKING_POST_SKIP_WINDOW = 10.0
+    CRAFTING_INTERVAL = 0.20
+    CRAFTING_MENU_INTERVAL = 0.10
+    CRAFTING_ARMED_INTERVAL = 0.08
+    CRAFTING_COOLDOWN = 0.40
+    CRAFTING_SKIP_COOLDOWN = 0.18
+    CRAFTING_MENU_ARM_WINDOW = 10.0
+    CRAFTING_POST_SKIP_WINDOW = 8.0
     FOOTPRINTS_INTERVAL = 0.60
     FOOTPRINTS_COOLDOWN = 1.60
     ENCYCLOPEDIA_INTERVAL = 0.60
@@ -1000,6 +1007,7 @@ class Exploration(Runtime):
         self._bug_vision = None
         self._rhythm_vision = None
         self._cooking_vision = None
+        self._crafting_vision = None
         self._collection_vision = None
         self._tool_tab_tpl: np.ndarray | None = None
         self._last_frame_size_error: str | None = None
@@ -1505,6 +1513,7 @@ class Exploration(Runtime):
         auto_bug_on = self._feature_enabled("MaaPetit_Assist_AutoBug", False)
         rhythm_on = self._feature_enabled("MaaPetit_Assist_Rhythm", False)
         cooking_on = self._feature_enabled("MaaPetit_Assist_Cooking", False)
+        crafting_on = self._feature_enabled("MaaPetit_Assist_Crafting", False)
         footprints_on = self._feature_enabled("MaaPetit_Assist_Footprints", False)
         encyclopedia_on = self._feature_enabled("MaaPetit_Assist_Encyclopedia", False)
         if not any((
@@ -1518,6 +1527,7 @@ class Exploration(Runtime):
             auto_bug_on,
             rhythm_on,
             cooking_on,
+            crafting_on,
             footprints_on,
             encyclopedia_on,
         )):
@@ -1604,6 +1614,22 @@ class Exploration(Runtime):
                     stage2_bg_cooldown=self.COOKING_STAGE2_BG_COOLDOWN,
                     reward_cooldown=self.COOKING_COOLDOWN,
                 )
+        craft_ctrl = None
+        if crafting_on:
+            from maapetit.agent.crafting_vision import CraftingSkipController, CraftingVision
+            self._crafting_vision = CraftingVision(skip_vision=self._cooking_vision)
+            if not self._crafting_vision.ready:
+                self.log("缺少辅助制作识别模板（resource/image/exploration/craft_*.png），辅助制作将跳过。")
+                crafting_on = False
+            else:
+                craft_ctrl = CraftingSkipController(
+                    self._crafting_vision,
+                    require_menu_gate=True,
+                    craft_menu_arm_window=self.CRAFTING_MENU_ARM_WINDOW,
+                    post_skip_window=self.CRAFTING_POST_SKIP_WINDOW,
+                    skip_cooldown=self.CRAFTING_SKIP_COOLDOWN,
+                    continue_cooldown=self.CRAFTING_COOLDOWN,
+                )
         claim_helpers = None
         if footprints_on or encyclopedia_on:
             from maapetit.agent import claim_assist as claim_helpers
@@ -1612,7 +1638,7 @@ class Exploration(Runtime):
                 self.log("缺少橙色礼物角标模板（resource/image/ui/gift_badge.png），足迹手册/万象收藏自动领取将跳过。")
                 footprints_on = False
                 encyclopedia_on = False
-        if (auto_eat_on or cooking_on or footprints_on or encyclopedia_on) and not fishing_on:
+        if (auto_eat_on or cooking_on or crafting_on or footprints_on or encyclopedia_on) and not fishing_on:
             self._load_tool_tab_template()
         if not any((
             dialogue_on,
@@ -1625,6 +1651,7 @@ class Exploration(Runtime):
             auto_bug_on,
             rhythm_on,
             cooking_on,
+            crafting_on,
             footprints_on,
             encyclopedia_on,
         )):
@@ -1693,6 +1720,8 @@ class Exploration(Runtime):
             enabled_desc.append("自动节奏挑战（阿莱舞台对局中纯视觉识别动作并按节拍按键）")
         if cooking_on:
             enabled_desc.append("辅助做菜（过场按 Esc 跳过，展示与获得物品页点击安全空白处并自动归位鼠标，防误按 Esc 退界面）")
+        if crafting_on:
+            enabled_desc.append("辅助制作（识别手工制作页后按 Esc 跳过制作动画并点击「继续制作」回到列表，不误伤其他过场）")
         if footprints_on:
             enabled_desc.append("足迹手册自动领取（打开足迹手册时自动领取常驻与每日绕圈奖励）")
         if encyclopedia_on:
@@ -1733,6 +1762,9 @@ class Exploration(Runtime):
         if cooking_on:
             intervals["cooking"] = self.COOKING_INTERVAL
             cooldowns["cooking"] = self.COOKING_COOLDOWN
+        if crafting_on:
+            intervals["crafting"] = self.CRAFTING_INTERVAL
+            cooldowns["crafting"] = self.CRAFTING_COOLDOWN
         if footprints_on:
             intervals["footprints"] = self.FOOTPRINTS_INTERVAL
             cooldowns["footprints"] = self.FOOTPRINTS_COOLDOWN
@@ -1755,6 +1787,7 @@ class Exploration(Runtime):
         bugs = 0
         rhythm_runs = 0
         cooking_clicks = 0
+        crafting_clicks = 0
         footprints_claims = 0
         encyclopedia_claims = 0
         assist_started = wall_time.monotonic()
@@ -1780,7 +1813,7 @@ class Exploration(Runtime):
         fp_stalled_sig: np.ndarray | None = None
         enc_reject_sig: np.ndarray | None = None
         enc_stalled_sig: np.ndarray | None = None
-        bg_capable_names = frozenset({"dialogue", "fishing", "rhythm", "cooking"})
+        bg_capable_names = frozenset({"dialogue", "fishing", "rhythm", "cooking", "crafting"})
         choice_cache: dict[str, object] = {
             "sig": None,
             "matched": None,
@@ -1797,7 +1830,7 @@ class Exploration(Runtime):
             choice_cache["settle_boxes"] = None
 
         def _loop() -> bool:
-            nonlocal advances, choice_blocks, pickups, reels, eats, jumps, sprints, catches, bugs, rhythm_runs, cooking_clicks
+            nonlocal advances, choice_blocks, pickups, reels, eats, jumps, sprints, catches, bugs, rhythm_runs, cooking_clicks, crafting_clicks
             nonlocal assist_bg_reels, assist_fishing_timeouts, assist_fishing_tracker
             nonlocal footprints_claims, encyclopedia_claims
             nonlocal eat_stall_streak, eat_pending_verify, eat_started_from_zero
@@ -1815,6 +1848,8 @@ class Exploration(Runtime):
                     dialogue_miss_since = None
                     if cook_ctrl is not None:
                         cook_ctrl.reset()
+                    if craft_ctrl is not None:
+                        craft_ctrl.reset()
                     if not self._assist_pause(0.25):
                         break
                     continue
@@ -1860,6 +1895,16 @@ class Exploration(Runtime):
                         cook_fg_interval = self.COOKING_INTERVAL
                     schedule.intervals["cooking"] = (
                         cook_fg_interval if foreground else (0.50 if can_bg_capture else 1.00)
+                    )
+                if crafting_on:
+                    if craft_ctrl is not None and craft_ctrl.active:
+                        craft_fg_interval = self.CRAFTING_ARMED_INTERVAL
+                    elif craft_ctrl is not None and craft_ctrl.is_menu_armed(now):
+                        craft_fg_interval = self.CRAFTING_MENU_INTERVAL
+                    else:
+                        craft_fg_interval = self.CRAFTING_INTERVAL
+                    schedule.intervals["crafting"] = (
+                        craft_fg_interval if foreground else (0.50 if can_bg_capture else 1.00)
                     )
                 if footprints_on:
                     schedule.intervals["footprints"] = self.FOOTPRINTS_INTERVAL if foreground else 1.00
@@ -2546,6 +2591,49 @@ class Exploration(Runtime):
                                     )
                     schedule.checked("cooking", wall_time.monotonic(), acted=cook_acted)
 
+                if "crafting" in due and craft_ctrl is not None:
+                    craft_acted = False
+                    can_craft_now = adapter.foreground() or (
+                        not adapter.capture_requires_foreground and adapter.capturable()
+                    )
+                    if frame is not None and can_craft_now and not self.stopped:
+                        is_fg = adapter.foreground()
+                        decision = craft_ctrl.step(
+                            frame,
+                            wall_time.monotonic(),
+                            tab_visible=(_get_tab_visible() is True),
+                            dialogue_active=dialogue_active_now,
+                        )
+                        if decision.action != "none" and not self.stopped and adapter.window_alive():
+                            if decision.action == "esc":
+                                craft_acted = self._press_escape(adapter, is_fg)
+                            elif decision.action == "click" and decision.click_point is not None:
+                                # Bounded UI button (`继续制作`): avoid instant SetCursorPos snap-back
+                                # right after LBUTTONUP, which makes Unity EventSystem cancel OnPointerClick
+                                # as a pointer-exit drag-out.
+                                craft_acted = self._click_point(
+                                    adapter,
+                                    decision.click_point,
+                                    is_fg,
+                                    seconds=0.06,
+                                )
+                            if craft_acted:
+                                crafting_clicks += 1
+                                now_done = wall_time.monotonic()
+                                craft_ctrl.on_acted(decision, now_done)
+                                schedule.cooldowns["crafting"] = decision.cooldown
+                                if crafting_clicks == 1 or crafting_clicks % 10 == 0:
+                                    stage_labels = {
+                                        "skip": "按 Esc 跳过制作动画",
+                                        "continue": "点击「继续制作」返回图桌列表",
+                                    }
+                                    stage = stage_labels.get(decision.kind, decision.kind)
+                                    self.log(
+                                        f"辅助制作已触发 {crafting_clicks} 次（最近状态：{stage}，score={decision.primary_score:.2f}/{decision.secondary_score:.2f}）。",
+                                        detail=True,
+                                    )
+                    schedule.checked("crafting", wall_time.monotonic(), acted=craft_acted)
+
                 # Share one orange gift-badge scan across Footprints & Encyclopedia (only when Tab HUD is hidden).
                 ui_claim_due = (
                     self._collection_vision is not None
@@ -2789,6 +2877,7 @@ class Exploration(Runtime):
                     "catches": catches,
                     "bugs": bugs,
                     "cooking_clicks": cooking_clicks,
+                    "crafting_clicks": crafting_clicks,
                     "rhythm_runs": rhythm_runs,
                     "footprints_claims": footprints_claims,
                     "encyclopedia_claims": encyclopedia_claims,

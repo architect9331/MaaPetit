@@ -1561,6 +1561,11 @@ export default {
         shortLabel: '料理',
         hint: '料理中に Esc を押して演出スキップとアイテム獲得画面を閉じます（マウス操作を奪いません）',
       },
+      AssistCrafting: {
+        label: 'クラフトアシスト',
+        shortLabel: 'クラフト',
+        hint: '工作台で制作開始後に Esc で演出をスキップし「続けて制作」を押して一覧へ戻ります（他の演出には干渉しません）',
+      },
       AssistFootprints: {
         label: '足跡手帳 自動受取',
         shortLabel: '足跡',

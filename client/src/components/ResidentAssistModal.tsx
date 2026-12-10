@@ -11,6 +11,7 @@ import {
   Fish,
   Footprints,
   Gift,
+  Hammer,
   Hand,
   MessageSquareMore,
   Music,
@@ -55,6 +56,7 @@ export const ASSIST_ITEMS: readonly AssistItemMeta[] = [
   { key: 'AssistAutoBug', category: 'activity', icon: Bug },
   { key: 'AssistRhythm', category: 'activity', icon: Music },
   { key: 'AssistCooking', category: 'activity', icon: CookingPot },
+  { key: 'AssistCrafting', category: 'activity', icon: Hammer },
   { key: 'AssistFootprints', category: 'claim', icon: Footprints },
   { key: 'AssistEncyclopedia', category: 'claim', icon: BookOpen },
 ];
