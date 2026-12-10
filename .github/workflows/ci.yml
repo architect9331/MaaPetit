@@ -160,6 +160,8 @@ jobs:
         run: uv sync --frozen
       - name: Verify source manifests & model hashes
         run: uv run --frozen python scripts/release.py check
+      - name: Run ty type check
+        run: uv run --frozen ty check
       - name: Run Python unit tests
         run: uv run --frozen pytest -v
 
