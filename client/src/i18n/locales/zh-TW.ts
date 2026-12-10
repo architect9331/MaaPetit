@@ -1086,6 +1086,7 @@ export default {
     next: '下一步',
     prev: '上一步',
     gotIt: '知道了',
+    skip: '跳過引導',
     skipDev: '跳過（DEV）',
   },
 
@@ -2119,6 +2120,7 @@ export default {
     nav: {
       instances: '實例',
       planning: '規劃',
+      communityAndTools: '社群與工具',
       community: '社群與工具',
       crop: '作物與堆肥',
       flower: '花朵雜交',

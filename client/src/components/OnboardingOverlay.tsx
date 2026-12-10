@@ -1,10 +1,9 @@
-import { useEffect, useRef, useCallback, useMemo } from 'react';
+import { useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useOptionalShell } from '@/components/shell/ShellContext';
 import { loggers } from '@/utils/logger';
-import { isDebugVersion } from '@/services/updateService';
 import type {
   Driver as DriverInstance,
   DriverConfig as DriverFactoryOptions,
@@ -82,21 +81,14 @@ export function OnboardingOverlay() {
     onboardingCompleted,
     setOnboardingCompleted,
     setShowAddTaskPanel,
-    projectInterface,
     currentPage,
   } = useAppStore(
     useShallow((state) => ({
       onboardingCompleted: state.onboardingCompleted,
       setOnboardingCompleted: state.setOnboardingCompleted,
       setShowAddTaskPanel: state.setShowAddTaskPanel,
-      projectInterface: state.projectInterface,
       currentPage: state.currentPage,
     })),
-  );
-
-  const isDevMode = useMemo(
-    () => import.meta.env.DEV || isDebugVersion(projectInterface?.version),
-    [projectInterface?.version],
   );
 
   const driverRef = useRef<DriverInstance | null>(null);
@@ -211,21 +203,22 @@ export function OnboardingOverlay() {
         allowClose: false,
         popoverClass: 'mxu-onboarding-popover',
         onPopoverRender: (popover) => {
-          if (!isDevMode) return;
           const footer = popover.footerButtons;
           if (!footer || footer.querySelector('.mxu-onboarding-skip')) return;
           const btn = document.createElement('button');
           // className 不能包含 "driver-popover"，否则会被 driver.js 的事件嗅探吞掉点击
           btn.className = 'mxu-onboarding-skip';
           btn.type = 'button';
-          btn.textContent = t('onboarding.skipDev');
+          btn.textContent = t('onboarding.skip', '跳过引导');
           btn.addEventListener('click', () => {
             tourFinishedRef.current = true;
+            setShowAddTaskPanel(false);
             driverRef.current?.destroy();
           });
           footer.insertBefore(btn, footer.firstChild);
         },
         onDestroyed: () => {
+          setShowAddTaskPanel(false);
           // 唯一的 completed 写入口；中途关闭（含关软件）走 false 分支，下次重新弹
           if (tourFinishedRef.current) {
             setOnboardingCompleted(true);
@@ -248,7 +241,7 @@ export function OnboardingOverlay() {
       startedRef.current = false;
       log.warn('Failed to load onboarding driver:', err);
     }
-  }, [onboardingCompleted, currentPage, t, setOnboardingCompleted, setShowAddTaskPanel, isDevMode, isDesktopShell]);
+  }, [onboardingCompleted, currentPage, t, setOnboardingCompleted, setShowAddTaskPanel, isDesktopShell]);
 
   // 等待所有模态弹窗关闭且位于主页后再启动引导
   useEffect(() => {

@@ -374,8 +374,8 @@ export default {
     settings: '设置',
     statistics: '运行统计与渔获日报',
     about: '关于',
-    renameInstance: '重命名实例',
-    instanceName: '实例名称',
+    renameInstance: '重命名自动流',
+    instanceName: '自动流名称',
     dragToReorder: '拖拽以重新排序',
     closeTabConfirmTitle: '关闭配置',
     closeTabConfirmMessage: '确定要关闭「{{name}}」吗？',
@@ -460,7 +460,7 @@ export default {
     hotkeysStartTasks: '开始任务快捷键',
     hotkeysStopTasks: '结束任务快捷键',
     hotkeysHint:
-      '仅在主界面中生效，用于开始 / 结束当前实例的任务。支持组合键（如 Ctrl+F10、Ctrl+Shift+F11），纯 F5/F12 仍保留为系统/浏览器快捷键。',
+      '仅在主界面中生效，用于开始 / 结束当前自动流的任务。支持组合键（如 Ctrl+F10、Ctrl+Shift+F11），纯 F5/F12 仍保留为系统/浏览器快捷键。',
     hotkeysConflict: '开始和结束快捷键不应相同，请选择不同的按键',
     hotkeysGlobal: '全局快捷键',
     hotkeysGlobalHint: '开启后窗口失焦时也能使用快捷键',
@@ -498,7 +498,7 @@ export default {
     helpImproveBlessingStatsHint:
       '匿名上报满级颜色次数和刷噗灵产出，帮助确认彩色概率与优化推荐策略，不含 UID 或设备信息。',
     helpImproveSoftwareDisabledHint: '当前为调试 / 开发版本，已禁用匿名数据上报',
-    maxLogsPerInstance: '每个实例保留的日志上限',
+    maxLogsPerInstance: '每个自动流保留的日志上限',
     maxLogsPerInstanceHint: '超过上限会自动丢弃最旧的日志（建议 500～2000）',
     resetWindowLayout: '重置窗口布局',
     resetWindowLayoutHint: '将窗口大小恢复为默认值，并居中显示',
@@ -785,7 +785,7 @@ export default {
   preset: {
     title: '选择预设方案',
     hint: '一键应用预定义的任务配置，快速开始',
-    emptyTitle: '当前实例还没有任务',
+    emptyTitle: '当前自动流还没有任务',
     emptySubtitle: '可手动添加任务、导入已有配置，或直接套用下方预设方案',
     emptySubtitleNoPreset: '点击下方按钮添加任务，或直接导入已有配置',
     applyPresetDivider: '或快速套用预设方案',
@@ -1073,18 +1073,19 @@ export default {
     desktopMessage: '点击右上角「连接设置」选择游戏窗口并加载资源包，底部状态栏也可随时查看或切换连接。',
     addTaskTitle: '添加任务',
     addTaskMessage: '点击这里浏览可用任务，将需要执行的任务添加到列表中。',
-    desktopAddTaskMessage: '在这里搜索并添加更多任务到当前实例队列，完成后点击「完成」即可返回参数配置。',
+    desktopAddTaskMessage: '在这里搜索并添加更多任务到当前自动流队列，完成后点击「完成」即可返回参数配置。',
     tabBarTitle: '管理多个配置',
     tabBarMessage:
       '通过顶部标签页可以新建或切换不同的配置——例如一个用于日常挂机，另一个用于实时小工具，各配置的任务和设备设置互相独立。',
     desktopTabBarMessage:
-      '在左侧「实例」栏可以新建、排序或切换不同的实例配置——例如分别用于日常领奖与挂机钓鱼，各实例的任务和设备设置互相独立。',
-    taskListTitle: '管理实例任务列表',
+      '在顶部自动流栏可以新建、切换或重命名不同的自动流配置——例如分别用于日常领奖与挂机钓鱼，各自动流的任务和设备设置互相独立。',
+    taskListTitle: '管理自动流任务列表',
     taskListMessage:
       '在这里勾选本次要执行的任务、拖拽调整执行顺序，点击任意任务即可在右侧面板配置详细参数。',
     next: '下一步',
     prev: '上一步',
     gotIt: '知道了',
+    skip: '跳过引导',
     skipDev: '跳过（DEV）',
   },
 
@@ -1672,10 +1673,10 @@ export default {
     hdrForceDesc: '已强制开启 HDR 亮度补偿，若画面过亮可在「设置 › 游戏环境」调整',
     hdrOffDesc: '当前未启用 HDR 亮度补偿；若系统开启了 HDR，可在「设置 › 游戏环境」调整',
     connectLater: '稍后连接',
-    stepSelectPresets: '选择初始实例',
-    selectPresetsTitle: '选择要创建的初始实例',
-    selectPresetsPrompt: '勾选想使用的预设方案，每个勾选项会创建一个独立实例；之后可随时在侧栏「+」增删或新建空白实例。',
-    selectPresetsBlankHint: '未勾选任何预设，完成后将为你创建 1 个空白实例。',
+    stepSelectPresets: '选择初始自动流',
+    selectPresetsTitle: '选择要创建的初始自动流',
+    selectPresetsPrompt: '勾选想使用的预设方案，每个勾选项会创建一个独立自动流；之后可随时在顶部「+」增删或新建空白自动流。',
+    selectPresetsBlankHint: '未勾选任何预设，完成后将为你创建 1 个空白自动流。',
   },
 
   // 运行前检查
@@ -2133,8 +2134,9 @@ export default {
   },
   redesign: {
     nav: {
-      instances: '实例',
+      instances: '自动流',
       planning: '规划',
+      communityAndTools: '社区与工具',
       community: '社区与工具',
       crop: '作物与堆肥',
       flower: '花朵杂交',

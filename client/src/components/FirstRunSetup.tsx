@@ -292,7 +292,7 @@ export function FirstRunSetup() {
 
   const stepLabels = steps.map((s) => {
     if (s === 'notice') return t('firstRun.stepNotice');
-    if (s === 'presets') return t('firstRun.stepSelectPresets', '选择初始实例');
+    if (s === 'presets') return t('firstRun.stepSelectPresets', '选择初始自动流');
     return t('firstRun.stepConnectWindow', '检测并连接窗口');
   });
   const currentStepIdx = Math.max(0, steps.indexOf(step));
@@ -449,17 +449,17 @@ export function FirstRunSetup() {
                     id="first-run-title"
                     className="text-[19px] leading-tight font-semibold text-text-primary"
                   >
-                    {t('firstRun.selectPresetsTitle', '选择要创建的初始实例')}
+                    {t('firstRun.selectPresetsTitle', '选择要创建的初始自动流')}
                   </h1>
                   <p className="text-[12.5px] text-text-secondary mt-1">
                     {t(
                       'firstRun.selectPresetsPrompt',
-                      '勾选想使用的预设方案，每个勾选项会创建一个独立实例；之后可随时在侧栏「+」增删或新建空白实例。',
+                      '勾选想使用的预设方案，每个勾选项会创建一个独立自动流；之后可随时在顶部「+」增删或新建空白自动流。',
                     )}
                   </p>
                 </div>
 
-                <div className="flex flex-col gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {presets.map((preset, idx) => {
                     const checked = Boolean(selectedPresets[preset.name]);
                     const title = resolveI18nText(preset.label, langKey) || preset.name;
@@ -474,7 +474,7 @@ export function FirstRunSetup() {
                       <label
                         key={preset.name}
                         className={clsx(
-                          'flex items-center gap-3 rounded-[10px] border px-3.5 py-2.5 cursor-pointer transition-colors',
+                          'flex items-start gap-3 rounded-[10px] border px-3.5 py-3 cursor-pointer transition-colors',
                           checked
                             ? 'border-[var(--color-accent)] bg-accent/[0.08]'
                             : 'border-border bg-bg-secondary hover:bg-bg-hover',
@@ -490,7 +490,7 @@ export function FirstRunSetup() {
                               [preset.name]: e.target.checked,
                             }));
                           }}
-                          className="h-4 w-4 rounded accent-[var(--color-accent)] shrink-0 cursor-pointer"
+                          className="h-4 w-4 mt-0.5 rounded accent-[var(--color-accent)] shrink-0 cursor-pointer"
                         />
                         <span
                           className={clsx(
@@ -506,29 +506,29 @@ export function FirstRunSetup() {
                           />
                         </span>
                         <div className="flex-1 min-w-0">
-                          <div
-                            className={clsx(
-                              'text-sm text-text-primary truncate',
-                              checked ? 'font-semibold' : 'font-medium',
+                          <div className="flex items-center justify-between gap-1.5 min-w-0">
+                            <span
+                              className={clsx(
+                                'text-sm text-text-primary truncate',
+                                checked ? 'font-semibold' : 'font-medium',
+                              )}
+                            >
+                              {title}
+                            </span>
+                            {recommended && (
+                              <span className="text-xs text-accent font-medium shrink-0">
+                                {t('firstRun.recommended', '推荐')}
+                              </span>
                             )}
-                          >
-                            {title}
                           </div>
                           {detail && (
-                            <div className="text-xs text-text-muted mt-0.5 line-clamp-1">
+                            <div className="text-xs text-text-muted mt-0.5 line-clamp-2">
                               {detail}
                             </div>
                           )}
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          {recommended && (
-                            <span className="text-xs text-accent font-medium">
-                              {t('firstRun.recommended', '推荐')}
-                            </span>
-                          )}
-                          <span className="text-xs text-text-muted tabular-nums">
+                          <div className="text-xs text-text-muted mt-1.5 tabular-nums">
                             {enabledCount}/{totalCount} {t('preset.taskCount')}
-                          </span>
+                          </div>
                         </div>
                       </label>
                     );
@@ -539,7 +539,7 @@ export function FirstRunSetup() {
                   <p className="text-xs text-text-muted">
                     {t(
                       'firstRun.selectPresetsBlankHint',
-                      '未勾选任何预设，完成后将为你创建 1 个空白实例。',
+                      '未勾选任何预设，完成后将为你创建 1 个空白自动流。',
                     )}
                   </p>
                 )}

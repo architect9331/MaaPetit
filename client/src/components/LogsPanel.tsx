@@ -123,6 +123,8 @@ export interface LogsPanelProps {
   drawerMode?: boolean;
   drawerOpen?: boolean;
   onToggleDrawer?: () => void;
+  drawerHeight?: number;
+  onResizeDrawerPointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
 }
 
 export function LogsPanel({
@@ -130,6 +132,8 @@ export function LogsPanel({
   drawerMode = false,
   drawerOpen = true,
   onToggleDrawer,
+  drawerHeight,
+  onResizeDrawerPointerDown,
 }: LogsPanelProps = {}) {
   const { t, i18n } = useTranslation();
   const isMobile = useIsMobile();
@@ -309,12 +313,21 @@ export function LogsPanel({
       className={clsx(
         'flex flex-col overflow-hidden',
         drawerMode
-          ? 'shrink-0 border-t border-border bg-bg-panel'
+          ? 'relative shrink-0 border-t border-border bg-[var(--mp-log-bg)]'
           : 'bg-bg-secondary rounded-lg ring-1 ring-inset ring-border',
         !drawerMode &&
           (instanceId ? 'h-full min-h-0' : isMobile ? 'h-[calc(100dvh-3rem)]' : 'flex-1 min-h-50'),
       )}
     >
+      {drawerMode && drawerOpen && onResizeDrawerPointerDown && (
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label={t('logs.title')}
+          onPointerDown={onResizeDrawerPointerDown}
+          className="absolute inset-x-0 -top-[3px] h-[6px] cursor-row-resize z-20 hover:bg-accent/35 active:bg-accent/50 transition-colors"
+        />
+      )}
       {/* 标题栏（抽屉模式：折叠开关与导出/清空按钮同级，避免按键误折叠；旧模式保持原交互） */}
       {drawerMode ? (
         <div
@@ -461,10 +474,11 @@ export function LogsPanel({
       {/* 日志内容（抽屉折叠时保留滚动容器，展开即恢复原位/尾部跟随） */}
       <div
         ref={logsContainerRef}
+        style={drawerMode && drawerOpen && drawerHeight ? { height: `${drawerHeight}px` } : undefined}
         className={clsx(
           'min-h-0 overflow-y-auto p-2.5 font-mono text-[12px] leading-4',
           drawerMode
-            ? 'h-[var(--mp-log-height)] bg-[var(--color-log-bg,var(--color-bg-panel))]'
+            ? clsx(!drawerHeight && 'h-[var(--mp-log-height)]', 'bg-[var(--mp-log-bg)]')
             : 'flex-1 bg-bg-tertiary dark:bg-bg-secondary',
           drawerMode && !drawerOpen && 'hidden',
         )}

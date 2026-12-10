@@ -1199,30 +1199,22 @@ export function TaskItem({
       <div
         ref={setRefs}
         style={style}
+        {...(canReorder && !isEditing ? attributes : {})}
+        {...(canReorder && !isEditing ? listeners : {})}
         onClick={() => onSelect?.()}
         onContextMenu={handleContextMenu}
         className={clsx(
-          'group relative min-h-[56px] px-2.5 py-2 rounded-[8px] flex items-center gap-2.5 cursor-pointer transition-colors select-none',
+          'group relative min-h-[56px] px-2.5 py-2 rounded-[8px] flex items-center gap-2.5 transition-colors select-none',
+          canReorder && !isEditing ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
           isSelected ? 'mp-row-selected' : 'hover:bg-bg-hover',
           isDragging && 'shadow-lg opacity-50 bg-bg-elevated',
           (completedPeriod || isIncompatible) && 'opacity-60',
           isAnimating && 'animate-task-slide-in',
         )}
       >
-        {canReorder && (
-          <div
-            {...attributes}
-            {...listeners}
-            onClick={(e) => e.stopPropagation()}
-            className="w-3 -ml-1.5 flex items-center justify-center cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity shrink-0"
-            title={t('taskList.dragToReorder')}
-          >
-            <GripVertical className="w-3.5 h-3.5 text-text-muted" />
-          </div>
-        )}
-
         <div
           onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
           className={clsx(
             'flex items-center relative shrink-0',
             (isInstanceRunning || isIncompatible) && 'opacity-55',
@@ -1323,7 +1315,10 @@ export function TaskItem({
         </div>
 
         {!isEditing && (
-          <div className="shrink-0 flex items-center gap-0.5">
+          <div
+            className="shrink-0 flex items-center gap-0.5"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
             {taskRunStatus !== 'idle' ? (
               <span
                 className={clsx(

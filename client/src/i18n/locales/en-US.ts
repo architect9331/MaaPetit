@@ -1111,6 +1111,7 @@ export default {
     next: 'Next',
     prev: 'Previous',
     gotIt: 'Got it',
+    skip: 'Skip tour',
     skipDev: 'Skip (DEV)',
   },
 
@@ -2195,6 +2196,7 @@ export default {
     nav: {
       instances: 'Instances',
       planning: 'Planning',
+      communityAndTools: 'Community & Tools',
       community: 'Community & Tools',
       crop: 'Crops & Compost',
       flower: 'Flower Hybrid',

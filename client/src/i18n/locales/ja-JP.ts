@@ -1115,6 +1115,7 @@ export default {
     next: '次へ',
     prev: '前へ',
     gotIt: '了解しました',
+    skip: 'ガイドをスキップ',
     skipDev: 'スキップ (DEV)',
   },
 
@@ -2158,6 +2159,7 @@ export default {
     nav: {
       instances: 'インスタンス',
       planning: 'プランニング',
+      communityAndTools: 'コミュニティ＆ツール',
       community: 'コミュニティ・ツール',
       crop: '作物・堆肥',
       flower: '花の交配',

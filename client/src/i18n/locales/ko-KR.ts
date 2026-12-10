@@ -1105,6 +1105,7 @@ export default {
     next: '다음',
     prev: '이전',
     gotIt: '알겠습니다',
+    skip: '안내 건너뛰기',
     skipDev: '건너뛰기 (DEV)',
   },
 
@@ -2144,6 +2145,7 @@ export default {
     nav: {
       instances: '인스턴스',
       planning: '플래닝',
+      communityAndTools: '커뮤니티 및 도구',
       community: '커뮤니티 및 도구',
       crop: '작물 및 퇴비',
       flower: '꽃 교배',

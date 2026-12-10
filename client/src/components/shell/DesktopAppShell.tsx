@@ -217,8 +217,8 @@ export function DesktopAppShell({
         portalTarget={connectionSlotEl}
       />
 
-      <div className="relative z-10 flex-1 min-h-0 w-full overflow-x-auto overflow-y-hidden">
-        <div className="h-full min-w-[768px] flex flex-col min-h-0">
+      <div className="relative z-10 flex-1 min-h-0 w-full overflow-hidden">
+        <div className="h-full min-w-0 flex flex-col min-h-0">
           <div className="flex-1 min-h-0 flex relative overflow-hidden">
             <DesktopSidebar />
             <main className="flex-1 min-w-0 flex flex-col bg-bg-canvas overflow-hidden relative">
