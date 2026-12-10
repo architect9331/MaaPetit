@@ -41,6 +41,9 @@ POST_CLICK_POLL_INTERVAL_SEC = 0.10
 STAGE2_POLL_INTERVAL_SEC = 0.05
 POST_CLICK_MODAL_WAIT_SEC = 4.5
 POST_CLICK_RETRY_AFTER_SEC = 1.8
+# 高品质确认弹窗关闭后的过渡帧可能仍显示被禁用的「开始烹饪」按钮；
+# 连续少量帧确认后才真正判为食材耗尽，避免刚确认完高品质弹窗就误停机。
+COOK_START_DISABLED_CONFIRM_STREAK = 3
 HQ_CONFIRM_RETRY_SEC = 0.50
 HQ_CONFIRM_MAX_ATTEMPTS = 2
 ROUND_CLEAR_TIMEOUT_SEC = 22.0
@@ -297,6 +300,7 @@ def run_auto_cook_loop(
         next_esc_at = 0.0
         round_finished = False
         aborted = False
+        disabled_streak = 0
 
         while not runtime.stopped:
             now = task_time.monotonic()
@@ -356,6 +360,7 @@ def run_auto_cook_loop(
 
             # Stage 1 skip -> Stage 2 unconditional rapid Esc -> Stage 3 single-close reward.
             if btn is None:
+                disabled_streak = 0
                 left_main_screen = True
                 decision = skip_ctrl.step(
                     frame,
@@ -402,10 +407,16 @@ def run_auto_cook_loop(
             else:
                 # Still sitting on the main screen without leaving.
                 if not btn.enabled:
+                    disabled_streak += 1
+                    if disabled_streak < COOK_START_DISABLED_CONFIRM_STREAK:
+                        # 高品质弹窗确认后的过渡帧可能短暂显示禁用按钮，先观察再判定。
+                        runtime.sleep(poll_sec)
+                        continue
                     stop_reason = "ingredients_exhausted"
                     runtime.log(f"「开始烹饪」按钮变为不可用（已完成 {rounds} 轮），自动做菜安全停止。")
                     aborted = True
                     break
+                disabled_streak = 0
                 if now - click_started >= retry_after_sec:
                     if click_retries < 1:
                         # Re-verify slots are still within `max_quality` before retrying the click!

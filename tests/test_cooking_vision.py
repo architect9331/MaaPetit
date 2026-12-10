@@ -574,6 +574,38 @@ class TestCookingVision(unittest.TestCase):
         self.assertEqual((d_ins.action, d_ins.kind), ("none", "done"))
         self.assertFalse(ctrl.active)
 
+    def test_auto_cook_ignores_transient_disabled_start_button_after_hq_confirm(self) -> None:
+        """高品质弹窗确认后的过渡帧不应被误判为食材耗尽而提前停机。"""
+        normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        f_purple = self._make_main_screen([normal_bgr, purple_bgr])
+        f_modal = np.zeros((720, 1280, 3), dtype=np.uint8)
+        _draw_hq_modal(f_modal, self.hq_title_bgr, self.hq_cancel_bgr)
+        # One transient disabled frame right after the modal closes, then the normal
+        # cooking overlay / reward flow and the main screen of the next round.
+        f_transient_disabled = self._make_main_screen([], enabled=False, button_variant="insufficient")
+        f_skip = self._make_skip_screen()
+        f_reward = self._make_reward_screen()
+
+        rt = _FakeAutoCookRuntime([
+            f_purple, f_purple, f_purple,
+            f_modal, f_transient_disabled, f_skip, f_reward, f_purple,
+        ])
+        res = run_auto_cook_loop(
+            rt,
+            self.vision,
+            max_rounds=1,
+            max_quality="purple",
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+            hq_confirm_retry_sec=0.0,
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 1)
+        self.assertEqual(res.stop_reason, "max_rounds_reached")
+        self.assertEqual(res.hq_confirms, 1)
+
     def test_auto_cook_task_config_and_pipeline_wired(self) -> None:
         interface = json.loads((ROOT / "interface.json").read_text(encoding="utf-8-sig"))
         cooking_cfg = json.loads((ROOT / "tasks" / "Cooking.json").read_text(encoding="utf-8-sig"))
