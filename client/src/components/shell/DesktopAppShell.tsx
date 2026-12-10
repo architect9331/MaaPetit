@@ -170,6 +170,9 @@ export function DesktopAppShell({
       case 'crop':
       case 'flower':
       case 'cooking':
+      case 'neighbor':
+      case 'creature':
+      case 'starsea':
         return null;
       case 'assist':
         return isTauri() ? (
@@ -301,38 +304,72 @@ export function DesktopAppShell({
                 )}
               </Suspense>
               <Suspense fallback={currentPage === 'neighbor' ? loadingFallback : null}>
-                {currentPage === 'neighbor' && (
+                {visitedWorkbenches.neighbor && (
                   <NeighborWorkbenchModal
-                    open
+                    open={currentPage === 'neighbor'}
+                    variant="page"
+                    backBanner={currentPage === 'neighbor' ? backBanner : null}
                     onClose={returnToMain}
                     initialNeighborId={neighborJumpId}
-                    onJumpToRecipe={(id) => openCookingPage(id)}
-                    onJumpToStarsea={(id) => openStarseaPage({ id })}
+                    onJumpToRecipe={(id) =>
+                      openCookingPage(id, {
+                        fromPage: 'neighbor',
+                        label: t('handbook.neighbors', '友邻手册'),
+                      })
+                    }
+                    onJumpToStarsea={(id) =>
+                      openStarseaPage(
+                        { id },
+                        { fromPage: 'neighbor', label: t('handbook.neighbors', '友邻手册') },
+                      )
+                    }
                   />
                 )}
               </Suspense>
               <Suspense fallback={currentPage === 'creature' ? loadingFallback : null}>
-                {currentPage === 'creature' && (
+                {visitedWorkbenches.creature && (
                   <CreatureWorkbenchModal
-                    open
+                    open={currentPage === 'creature'}
+                    variant="page"
+                    backBanner={currentPage === 'creature' ? backBanner : null}
                     onClose={returnToMain}
                     initialCreatureId={creatureJumpId}
-                    onJumpToStarsea={(id, highlight) => openStarseaPage({ id, highlight })}
+                    onJumpToStarsea={(id, highlight) =>
+                      openStarseaPage(
+                        { id, highlight },
+                        { fromPage: 'creature', label: t('handbook.creatures', '生物手册') },
+                      )
+                    }
                   />
                 )}
               </Suspense>
               <Suspense fallback={currentPage === 'starsea' ? loadingFallback : null}>
-                {currentPage === 'starsea' && (
+                {visitedWorkbenches.starsea && (
                   <StarseaWorkbenchModal
-                    open
+                    open={currentPage === 'starsea'}
+                    variant="page"
+                    backBanner={currentPage === 'starsea' ? backBanner : null}
                     onClose={returnToMain}
                     initialIsletId={starseaJumpTarget?.id}
                     initialHighlightCreatureId={starseaJumpTarget?.highlight}
-                    onJumpToCreature={(id) => openCreaturePage(id)}
-                    onJumpToFlower={(family, color) =>
-                      openFlowerPage({ family, color, openDetail: true })
+                    onJumpToCreature={(id) =>
+                      openCreaturePage(id, {
+                        fromPage: 'starsea',
+                        label: t('handbook.starsea', '星海探索'),
+                      })
                     }
-                    onJumpToNeighbor={(id) => openNeighborPage(id)}
+                    onJumpToFlower={(family, color) =>
+                      openFlowerPage(
+                        { family, color, openDetail: true },
+                        { fromPage: 'starsea', label: t('handbook.starsea', '星海探索') },
+                      )
+                    }
+                    onJumpToNeighbor={(id) =>
+                      openNeighborPage(id, {
+                        fromPage: 'starsea',
+                        label: t('handbook.starsea', '星海探索'),
+                      })
+                    }
                   />
                 )}
               </Suspense>
