@@ -259,7 +259,8 @@ export function FishingOverlayApp() {
   );
 
   const bgAlpha = Math.max(0.45, Math.min(0.95, config.opacity > 1 ? config.opacity / 100 : config.opacity));
-  const isLive = config.fishingActive || vm.isLiveSession;
+  // 以主窗口实时下发的挂机态为准，避免旧账本异常退出残留的 status="running" 让抬头一直卡在「挂机中」
+  const isLive = config.fishingActive;
 
   // 鱼种双栏（列优先，使左栏自然排布金/紫稀有鱼、右栏排布普通鱼）
   const maxShownSpecies = 16;
