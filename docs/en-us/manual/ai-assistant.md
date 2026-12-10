@@ -5,7 +5,7 @@ MaaPetit does not bundle an LLM, call external AI APIs, or upload your local con
 ## Quick Connection Steps
 
 1. Launch `MaaPetit.exe` at least once and accept the first-run notice so `config/mxu-MaaPetit.json` is initialized.
-2. Open **Settings -> AI Assistant** in the desktop client. The page automatically fills in the exact command using your bundled `python\python.exe -m maapetit.mcp`.
+2. Open **Settings -> AI Assistant** in the desktop client. The page automatically fills in the exact command using your bundled `python\python.exe -m maapetit.mcp` (or `python/bin/python3 -m maapetit.mcp` on Linux).
 3. Leave **Allow AI to Edit Config** off for read-only inspection, or turn it on to append `--allow-write` to the generated setup snippet.
 4. Register the server in your AI client (replace `D:\Apps\MaaPetit` below with your actual folder, or click **Copy** directly inside **Settings -> AI Assistant**):
 
@@ -54,7 +54,7 @@ Neither mode can start or stop tasks, send mouse/keyboard input to *Petit Planet
 
 When `--allow-write` is enabled, three local safeguards protect `config/mxu-MaaPetit.json`:
 
-- **Closed-App Requirement**: Writes are rejected whenever `MaaPetit.exe` is running, because the desktop client holds configuration state in memory and would overwrite external edits on save. Close MaaPetit before asking your AI tool to apply changes.
+- **Closed-App Requirement**: Writes are rejected whenever the client (`MaaPetit.exe` on Windows, `MaaPetit` / `mxu` on Linux) is running, because the desktop client holds configuration state in memory and would overwrite external edits on save. Close MaaPetit before asking your AI tool to apply changes.
 - **Automatic Rolling Backups**: Every write copies the existing config to `config/ai-backups/mxu-MaaPetit-YYYYMMDD-HHMMSS-*.json` (retaining the latest **20** backups) and replaces `config/mxu-MaaPetit.json` atomically. To roll back, close MaaPetit and copy a backup file back over `config/mxu-MaaPetit.json`.
 - **Schema Validation**: Every task name, option key, case identifier, and input pattern is validated against `interface.json` before touching disk.
 

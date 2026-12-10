@@ -6,6 +6,23 @@ import { useAppStore } from '@/stores/appStore';
 import { SwitchButton } from '@/components/FormControls';
 import { isTauri } from '@/utils/paths';
 
+export function buildAiAssistantPaths(
+  basePath: string,
+  userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+) {
+  const isPosix =
+    basePath.startsWith('/') ||
+    (!/windows|win32|win64/i.test(userAgent) && /linux|mac/i.test(userAgent));
+  const root = isPosix
+    ? basePath.replace(/\/+$/, '')
+    : basePath.replace(/[\\/]+$/, '').replace(/\//g, '\\');
+  const python = isPosix ? `${root}/python/bin/python3` : `${root}\\python\\python.exe`;
+  const skillPath = isPosix
+    ? `${root}/ai/skills/maapetit-setup`
+    : `${root}\\ai\\skills\\maapetit-setup`;
+  return { isPosix, root, python, skillPath };
+}
+
 function CopyBlock({ title, text }: { title: string; text: string }) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
@@ -32,8 +49,7 @@ export function AiAssistantSection() {
   const [allowWrite, setAllowWrite] = useState(false);
   if (!isTauri()) return null;
 
-  const root = basePath.replace(/[\\/]+$/, '').replace(/\//g, '\\');
-  const python = `${root}\\python\\python.exe`;
+  const { python, skillPath } = buildAiAssistantPaths(basePath);
   const flag = allowWrite ? ' --allow-write' : '';
   const toml = (value: string) => value.replace(/\\/g, '\\\\');
   const codex = [`[mcp_servers.maapetit]`, `command = "${toml(python)}"`,
@@ -56,7 +72,7 @@ export function AiAssistantSection() {
       </div>
       <CopyBlock title="Claude Code" text={`claude mcp add maapetit -- "${python}" -m maapetit.mcp${flag}`} />
       <CopyBlock title={t('aiAssistantSection.codexTitle')} text={codex} />
-      <CopyBlock title={t('aiAssistantSection.skillTitle')} text={`${root}\\ai\\skills\\maapetit-setup`} />
+      <CopyBlock title={t('aiAssistantSection.skillTitle')} text={skillPath} />
       <CopyBlock title={t('aiAssistantSection.promptTitle')} text={t('aiAssistantSection.promptSample')} />
     </div>
   </section>;

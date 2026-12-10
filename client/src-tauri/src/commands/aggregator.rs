@@ -154,6 +154,17 @@ impl AggregatorError {
             status: if status == 429 { 429 } else { 502 },
         }
     }
+    fn rejected(status: u16) -> Self {
+        if status == 429 || status >= 500 {
+            return Self::upstream(status, 0);
+        }
+        Self {
+            code: "MUTATION_REJECTED".into(),
+            message: format!("Operation rejected ({status})"),
+            retry_after_ms: 0,
+            status: if (400..500).contains(&status) { status } else { 502 },
+        }
+    }
 }
 
 struct Normalized {
@@ -1151,16 +1162,7 @@ impl AggregatorState {
             .map_err(|_| AggregatorError::upstream(503, 0))?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
-            return Err(AggregatorError {
-                code: "MUTATION_REJECTED".into(),
-                message: format!("Operation rejected ({status})"),
-                retry_after_ms: 0,
-                status: if (400..500).contains(&status) {
-                    status
-                } else {
-                    502
-                },
-            });
+            return Err(AggregatorError::rejected(status));
         }
         let bytes = read_bounded_body(response).await?;
         let mut body = if bytes.is_empty() {
@@ -1170,7 +1172,7 @@ impl AggregatorState {
                 .map_err(|_| AggregatorError::upstream(502, 0))?
         };
         if body.get("success").and_then(Value::as_bool) == Some(false) {
-            return Err(AggregatorError::invalid("Operation rejected by upstream"));
+            return Err(AggregatorError::rejected(400));
         }
         sanitize_write(&mut body, mutation.allow_owner_token);
         let owner_token = body
@@ -1533,10 +1535,8 @@ pub async fn aggregator_fetch(
 pub async fn aggregator_mutate(
     state: tauri::State<'_, Arc<AggregatorState>>,
     request: AggregatorMutateRequest,
-) -> Result<AggregatorMutateResponse, String> {
-    state.mutate(request).await.map_err(|e| {
-        serde_json::to_string(&json!({"error":e})).unwrap_or_else(|_| "Aggregator error".into())
-    })
+) -> Result<AggregatorMutateResponse, AggregatorError> {
+    state.mutate(request).await
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2132,6 +2132,32 @@ mod tests {
                 "/api/shop/shop/items/hot/track",
             ),
         ]
+    }
+    #[test]
+    fn mutation_errors_preserve_categories_without_retrying_or_leaking_details() {
+        runtime(async {
+            for (status, code, expected_status) in [
+                (400, "MUTATION_REJECTED", 400),
+                (403, "MUTATION_REJECTED", 403),
+                (429, "RATE_LIMITED", 429),
+                (500, "UPSTREAM_UNAVAILABLE", 502),
+                (503, "UPSTREAM_UNAVAILABLE", 502),
+                (200, "MUTATION_REJECTED", 400),
+            ] {
+                let (s, m) = fixture(None).await;
+                m.status.store(status, Ordering::Relaxed);
+                *m.body.lock().unwrap() = json!({"success":false,"message":"private-token"});
+                let error = s.mutate(AggregatorMutateRequest {
+                    action: AggregatorAction::CreateShopItemsBatch,
+                    id: None,
+                    data: mutation_cases()[0].1.clone(),
+                }).await.unwrap_err();
+                assert_eq!(error.code, code, "status {status}");
+                assert_eq!(error.status, expected_status, "status {status}");
+                assert!(!serde_json::to_string(&error).unwrap().contains("private-token"));
+                assert_eq!(m.calls.load(Ordering::Relaxed), 1);
+            }
+        });
     }
     #[test]
     fn all_fifteen_mutations_are_loopback_only_validated_and_invalidate_precisely() {

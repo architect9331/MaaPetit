@@ -107,13 +107,13 @@ Any UI text field (`label`, `description`, `welcome`, `contact`, or `pattern_msg
 | `daily` | Daily Placeholders | `Calendar` | Development placeholders (`tasks/Daily.json`) |
 | `developer` | Developer Diagnostics | `Wrench` | Hidden (`HIDDEN_GROUPS`) |
 
-Both the client task picker and `ai/mcp_server.py` exclude tasks whose `group` intersects:
+Both the client task picker and `src/maapetit/mcp.py` exclude tasks marked `developer_only: true`, `entry == "MaaPetit_RouteTest"`, or whose `group` intersects:
 
 ```python
 HIDDEN_GROUPS = {"developer", "developer_zhaoxi", "developer_xinghai"}
 ```
 
-Tasks in `HIDDEN_GROUPS` exist for developer testing and manual UI snapshot calibration (such as `coastal_patrol_test` and `inspect_daily_ui`) and are omitted from `list_tasks` and `add_task`.
+Hidden/developer tasks exist for developer testing and manual UI snapshot calibration (such as `coastal_patrol_test`, `inspect_daily_ui`, and in-development `tasks/Daily.json` entries) and are excluded from `get_setup_status`, `list_tasks`, `get_task_options`, `add_task`, `set_task_enabled`, and `set_task_option`.
 
 ## Fragment Merge Order
 

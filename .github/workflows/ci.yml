@@ -82,6 +82,7 @@ jobs:
               - 'CHANGELOG.md'
               - 'LICENSE'
               - 'THIRD_PARTY_NOTICES.md'
+              - 'src/maapetit/mcp.py'
               - 'tests/test_docs_and_mcp.py'
               - '.github/workflows/ci.yml'
             github_yaml:
@@ -106,7 +107,7 @@ jobs:
               print(f"YAML OK: {p}")
           PY
       - name: Run lightweight docs & MCP tests
-        if: steps.changes.outputs.docs == 'true' && steps.changes.outputs.python != 'true'
+        if: steps.changes.outputs.docs == 'true'
         run: PYTHONPATH=src uv run --no-project --with pytest pytest tests/test_docs_and_mcp.py -v
 
   python-checks:

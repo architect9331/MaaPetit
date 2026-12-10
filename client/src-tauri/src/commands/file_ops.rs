@@ -22,6 +22,10 @@ const MIN_LOG_TAIL_BYTES: u64 = 256 * 1024;
 const MANIFEST_RESERVE_BYTES: u64 = 128 * 1024;
 /// 清单里最多列出的被舍弃文件数。
 const MAX_MANIFEST_OMITTED_ROWS: usize = 500;
+/// 前端诊断快照最多写入的行数。
+const MAX_MANIFEST_SUMMARY_LINES: usize = 200;
+/// 清单单个字段的最大字符数（防止畸形输入污染清单格式）。
+const MAX_MANIFEST_FIELD_CHARS: usize = 512;
 /// EOCD 记录（zip 末尾）固定大小。
 const ZIP_EOCD_BYTES: u64 = 22;
 /// 中央目录每条记录的固定字段大小（不含文件名）。
@@ -1098,6 +1102,19 @@ fn collect_debug_images(dir: &Path, archive_prefix: &str) -> Vec<ExportEntry> {
     entries
 }
 
+/// 前端采集的白名单客户端上下文（不含任何凭据或本地路径）。
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportClientContext {
+    pub client_version: Option<String>,
+    pub maafw_version: Option<String>,
+    pub current_log_file: Option<String>,
+    pub locale: Option<String>,
+    pub timezone: Option<String>,
+    pub file_logger_status: Option<String>,
+    pub summary_lines: Option<Vec<String>>,
+}
+
 /// 导出日志文件为单个 zip，体积不超过 `MAX_ARCHIVE_BYTES`，返回 zip 路径。
 ///
 /// 超出部分按时间从旧到新舍弃，被舍弃的文件列在包内的 `export-manifest.txt`。
@@ -1108,10 +1125,13 @@ fn collect_debug_images(dir: &Path, archive_prefix: &str) -> Vec<ExportEntry> {
 pub async fn export_logs(
     project_name: Option<String>,
     project_version: Option<String>,
+    client_context: Option<ExportClientContext>,
 ) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || export_logs_blocking(project_name, project_version))
-        .await
-        .map_err(|e| format!("导出任务执行失败: {}", e))?
+    tokio::task::spawn_blocking(move || {
+        export_logs_blocking(project_name, project_version, client_context)
+    })
+    .await
+    .map_err(|e| format!("导出任务执行失败: {}", e))?
 }
 
 fn is_maafw_log_path(path: &Path) -> bool {
@@ -1125,6 +1145,7 @@ fn is_maafw_log_path(path: &Path) -> bool {
 fn export_logs_blocking(
     project_name: Option<String>,
     project_version: Option<String>,
+    client_context: Option<ExportClientContext>,
 ) -> Result<String, String> {
     use std::fs::File;
 
@@ -1138,6 +1159,8 @@ fn export_logs_blocking(
 
     let now = chrono::Local::now();
     let date_str = now.format("%Y%m%d-%H%M%S");
+    // 自启动计划任务按项目名后缀创建（MXU-<project>），导出环境需查询同一任务。
+    let autostart_suffix = project_name.clone();
     let name = project_name.unwrap_or_else(|| "mxu".to_string());
     let version = project_version.unwrap_or_default();
     let dir_name = if version.is_empty() {
@@ -1294,7 +1317,15 @@ fn export_logs_blocking(
     sort_newest_first(&mut omitted);
 
     let added = archive.added;
-    let manifest = build_export_manifest(&now, added, &archive.truncated, &omitted);
+    let environment = collect_export_environment(autostart_suffix.as_deref());
+    let manifest = build_export_manifest(
+        &now,
+        added,
+        &archive.truncated,
+        &omitted,
+        &environment,
+        client_context.as_ref(),
+    );
     archive
         .finish(&manifest)
         .map_err(|e| format!("完成压缩失败 [{}]: {}", archive_path.display(), e))?;
@@ -1313,11 +1344,64 @@ fn export_logs_blocking(
     Ok(archive_path.to_string_lossy().to_string())
 }
 
+/// Rust 侧采集的可信运行环境（不含本地路径）。
+#[derive(Debug, Clone, Default)]
+struct ExportEnvironment {
+    os: String,
+    os_version: String,
+    arch: String,
+    tauri_version: String,
+    client_version: String,
+    elevated: bool,
+    webview2_mode: String,
+    autostart_enabled: bool,
+    launched_by_autostart: bool,
+    quit_after_run: bool,
+}
+
+/// 压成单行并限制长度，避免换行或超长输入破坏清单结构。
+fn sanitize_manifest_field(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+        .take(MAX_MANIFEST_FIELD_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// 采集系统/客户端环境。WebView2 只保留 `system` / `bundled`（非 Windows 为 `n/a`），绝不写入目录路径。
+fn collect_export_environment(project_name: Option<&str>) -> ExportEnvironment {
+    let system = super::system::get_system_info();
+    #[cfg(windows)]
+    let webview2_mode = if super::system::get_webview2_dir().system {
+        "system".to_string()
+    } else {
+        "bundled".to_string()
+    };
+    #[cfg(not(windows))]
+    let webview2_mode = "n/a".to_string();
+    ExportEnvironment {
+        os: sanitize_manifest_field(&system.os),
+        os_version: sanitize_manifest_field(&system.os_version),
+        arch: sanitize_manifest_field(&system.arch),
+        tauri_version: sanitize_manifest_field(&system.tauri_version),
+        client_version: env!("CARGO_PKG_VERSION").to_string(),
+        elevated: super::system::is_elevated(),
+        webview2_mode,
+        autostart_enabled: super::system::autostart_is_enabled(project_name.map(str::to_string)),
+        launched_by_autostart: super::system::is_autostart(),
+        quit_after_run: super::system::has_quit_after_run_flag(),
+    }
+}
+
 fn build_export_manifest(
     now: &chrono::DateTime<chrono::Local>,
     added: usize,
     truncated: &[String],
     omitted: &[ExportEntry],
+    environment: &ExportEnvironment,
+    client_context: Option<&ExportClientContext>,
 ) -> String {
     use std::fmt::Write as _;
 
@@ -1327,9 +1411,58 @@ fn build_export_manifest(
         .map(|metadata| metadata.len())
         .sum();
     let mut text = format!(
-        "Exported: {}\nIncluded files: {}\nOmitted files: {} ({:.1} MB before compression)\n\
-         Archive limit: {:.1} MB; newest logs and failure evidence are kept first.\n",
+        "Exported: {}\n\n[Environment]\n  OS: {} {}\n  Arch: {}\n  Tauri: {}\n  Client: {}\n  \
+         Elevated: {}\n  WebView2: {}\n  Autostart enabled: {}\n  Launched by autostart: {}\n  Quit after run: {}\n",
         now.format("%Y-%m-%d %H:%M:%S %z"),
+        environment.os,
+        environment.os_version,
+        environment.arch,
+        environment.tauri_version,
+        environment.client_version,
+        environment.elevated,
+        environment.webview2_mode,
+        environment.autostart_enabled,
+        environment.launched_by_autostart,
+        environment.quit_after_run,
+    );
+
+    if let Some(context) = client_context {
+        text.push_str("\n[Client context]\n");
+        for (label, value) in [
+            ("Client version", &context.client_version),
+            ("MaaFW version", &context.maafw_version),
+            ("Current log file", &context.current_log_file),
+            ("Locale", &context.locale),
+            ("Timezone", &context.timezone),
+            ("File logger", &context.file_logger_status),
+        ] {
+            if let Some(value) = value {
+                let cleaned = sanitize_manifest_field(value);
+                if !cleaned.is_empty() {
+                    let _ = writeln!(text, "  {}: {}", label, cleaned);
+                }
+            }
+        }
+        if let Some(lines) = &context.summary_lines {
+            let cleaned: Vec<String> = lines
+                .iter()
+                .map(|line| sanitize_manifest_field(line))
+                .filter(|line| !line.is_empty())
+                .take(MAX_MANIFEST_SUMMARY_LINES)
+                .collect();
+            if !cleaned.is_empty() {
+                text.push_str("  Snapshot:\n");
+                for line in cleaned {
+                    let _ = writeln!(text, "    {}", line);
+                }
+            }
+        }
+    }
+
+    let _ = write!(
+        text,
+        "\nIncluded files: {}\nOmitted files: {} ({:.1} MB before compression)\n  \
+         Archive limit: {:.1} MB; newest logs and failure evidence are kept first.\n",
         added,
         omitted.len(),
         omitted_bytes as f64 / 1e6,
@@ -1364,6 +1497,107 @@ fn build_export_manifest(
         );
     }
     text
+}
+
+#[cfg(test)]
+mod export_manifest_tests {
+    use super::*;
+
+    fn sample_environment() -> ExportEnvironment {
+        ExportEnvironment {
+            os: "windows".to_string(),
+            os_version: "Windows 11".to_string(),
+            arch: "x86_64".to_string(),
+            tauri_version: "2.0.0".to_string(),
+            client_version: "2.7.1-maapetit.22".to_string(),
+            elevated: true,
+            webview2_mode: "system".to_string(),
+            autostart_enabled: false,
+            launched_by_autostart: true,
+            quit_after_run: false,
+        }
+    }
+
+    fn sample_context() -> ExportClientContext {
+        ExportClientContext {
+            client_version: Some("0.2.2".to_string()),
+            maafw_version: Some("4.5.0".to_string()),
+            current_log_file: Some("2026-12-10-1.log".to_string()),
+            locale: Some("zh-CN".to_string()),
+            timezone: Some("Asia/Shanghai".to_string()),
+            file_logger_status: Some("state=ready writtenLines=42".to_string()),
+            summary_lines: Some(vec![
+                "clientVersion: 0.2.2".to_string(),
+                "os: windows".to_string(),
+            ]),
+        }
+    }
+
+    #[test]
+    fn manifest_puts_environment_and_client_context_before_file_lists() {
+        let text = build_export_manifest(
+            &chrono::Local::now(),
+            3,
+            &[],
+            &[],
+            &sample_environment(),
+            Some(&sample_context()),
+        );
+
+        assert!(text.contains("OS: windows Windows 11"));
+        assert!(text.contains("Client: 2.7.1-maapetit.22"));
+        assert!(text.contains("WebView2: system"));
+        assert!(text.contains("Launched by autostart: true"));
+        assert!(text.contains("Client version: 0.2.2"));
+        assert!(text.contains("Snapshot:\n    clientVersion: 0.2.2"));
+        assert!(text.contains("Included files: 3"));
+
+        let environment = text.find("[Environment]").unwrap();
+        let client = text.find("[Client context]").unwrap();
+        let files = text.find("Included files").unwrap();
+        assert!(environment < client && client < files);
+    }
+
+    #[test]
+    fn manifest_stays_backward_compatible_without_client_context() {
+        let text = build_export_manifest(
+            &chrono::Local::now(),
+            1,
+            &[],
+            &[],
+            &sample_environment(),
+            None,
+        );
+
+        assert!(!text.contains("[Client context]"));
+        assert!(text.contains("Included files: 1"));
+        assert!(text.contains("Omitted files: 0"));
+        assert!(!text.contains("Snapshot:"));
+    }
+
+    #[test]
+    fn manifest_flattens_newlines_and_limits_client_field_length() {
+        let long = "x".repeat(MAX_MANIFEST_FIELD_CHARS + 50);
+        let context = ExportClientContext {
+            locale: Some("zh-CN\nIncluded files: 999".to_string()),
+            summary_lines: Some(vec!["line one\nline two".to_string(), long]),
+            ..Default::default()
+        };
+        let text = build_export_manifest(
+            &chrono::Local::now(),
+            1,
+            &[],
+            &[],
+            &sample_environment(),
+            Some(&context),
+        );
+
+        assert!(text.contains("Locale: zh-CN Included files: 999"));
+        assert!(text.contains("line one line two"));
+        assert!(!text.contains("zh-CN\nIncluded files"));
+        let longest = text.lines().map(|line| line.chars().count()).max().unwrap_or(0);
+        assert!(longest <= MAX_MANIFEST_FIELD_CHARS + 20);
+    }
 }
 
 /// 扫描 `exports_root` 下子目录，按目录名里的时间戳新→旧排序，

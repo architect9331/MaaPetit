@@ -1,5 +1,6 @@
 {
   "global_option": [
+    "AssistPickupMode",
     "AssistPickupAllowPick",
     "AssistPickupAllowHarvest",
     "AssistPickupAllowSnowball",
@@ -12,6 +13,7 @@
       "label": "$setting.pickup_assist.label",
       "description": "$setting.pickup_assist.description",
       "option": [
+        "AssistPickupMode",
         "AssistPickupAllowPick",
         "AssistPickupAllowHarvest",
         "AssistPickupAllowSnowball",
@@ -22,6 +24,47 @@
     }
   ],
   "option": {
+    "AssistPickupMode": {
+      "type": "select",
+      "label": "$option.AssistPickupMode.label",
+      "description": "$option.AssistPickupMode.description",
+      "default_case": "tap",
+      "cases": [
+        {
+          "name": "tap",
+          "label": "$option.AssistPickupMode.case.tap",
+          "pipeline_override": {
+            "MaaPetit_Assist_PickupFilter": {
+              "custom_action_param": {
+                "mode": "tap"
+              }
+            }
+          }
+        },
+        {
+          "name": "hold",
+          "label": "$option.AssistPickupMode.case.hold",
+          "pipeline_override": {
+            "MaaPetit_Assist_PickupFilter": {
+              "custom_action_param": {
+                "mode": "hold"
+              }
+            }
+          }
+        },
+        {
+          "name": "step_forward",
+          "label": "$option.AssistPickupMode.case.step_forward",
+          "pipeline_override": {
+            "MaaPetit_Assist_PickupFilter": {
+              "custom_action_param": {
+                "mode": "step_forward"
+              }
+            }
+          }
+        }
+      ]
+    },
     "AssistPickupAllowPick": {
       "type": "switch",
       "label": "$option.AssistPickupAllowPick.label",

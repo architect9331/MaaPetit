@@ -47,7 +47,7 @@ from maapetit.agent.coastal_vision import (
 from maapetit.agent.daily.exploration import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import DisplayProfile
-from maapetit.agent.fishing_stats import FishingSessionTracker
+from maapetit.agent.fishing_stats import FishingSessionTracker, try_bind_tracker_account
 from maapetit.agent.network_recovery import NetworkReconnectGuard
 from maapetit.agent.fishing_stop import (
     FishingStopController,
@@ -65,7 +65,7 @@ from maapetit.agent.fishing_vision import (
     NO_STAMINA_KEYWORDS,
     REJECT_CAST_KEYWORDS,
     dismiss_fishing_blocking_popup,
-    has_fishing_social_popup,
+    has_fishing_blocking_popup_cue,
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
@@ -257,6 +257,7 @@ class FishingAction(CustomAction):
             meta={"auto_aim": aim_enabled, "target_quality": target_quality},
             clock=active_clock(),
         )
+        try_bind_tracker_account(stats_tracker, runtime)
         max_loop_guards = max_casts * 2 + 8
         loop_steps = 0
         post_eat_hunger_grace_until = -1e9
@@ -332,7 +333,7 @@ class FishingAction(CustomAction):
                         and not is_idle_hud(vision, pre_frame)
                         and not is_cast_line_active(vision, pre_frame)
                     )
-                    or has_fishing_social_popup(pre_frame)
+                    or has_fishing_blocking_popup_cue(pre_frame)
                 ):
                     cleared, refreshed = dismiss_fishing_blocking_popup(runtime, pre_frame)
                     if cleared and refreshed is not None:
@@ -668,10 +669,10 @@ class FishingAction(CustomAction):
 
                     if (now_b - last_popup_check_at) >= 1.2:
                         last_popup_check_at = now_b
-                        friend_hit = has_fishing_social_popup(frame)
+                        popup_hit = has_fishing_blocking_popup_cue(frame)
                         rod_occluded = False
                         if (
-                            not friend_hit
+                            not popup_hit
                             and getattr(vision, "rod_action_ready", False)
                             and not is_idle_hud(vision, frame)
                             and not is_cast_line_active(vision, frame)
@@ -680,7 +681,7 @@ class FishingAction(CustomAction):
                             rod_occluded = occluded_hud_streak >= 2
                         else:
                             occluded_hud_streak = 0
-                        if friend_hit or rod_occluded:
+                        if popup_hit or rod_occluded:
                             cleared, after_pop = dismiss_fishing_blocking_popup(runtime, frame)
                             occluded_hud_streak = 0
                             if cleared:
@@ -898,6 +899,11 @@ class FishingAction(CustomAction):
                         catch_rarity=catch_rarity,
                         catch_badge_bgr=catch_badge_bgr,
                     )
+                    try_bind_tracker_account(
+                        stats_tracker,
+                        runtime,
+                        frame=toast_catch_frames[0] if toast_catch_frames else dialogue_catch_frame,
+                    )
                     stats_tracker.record_catch(
                         caught_name,
                         is_gold=cast_is_gold,
@@ -939,6 +945,11 @@ class FishingAction(CustomAction):
                         name_tag = f"（{caught_name}）" if caught_name else ""
                         radiant_tag = "【焕彩】" if caught_radiant else ""
                         runtime.log(f"第 {idx} 竿成功收竿{name_tag}{radiant_tag}（红线控线 {red_pauses} 次）。", detail=True)
+                        try_bind_tracker_account(
+                            stats_tracker,
+                            runtime,
+                            frame=toast_catch_frames[0] if toast_catch_frames else None,
+                        )
                         stats_tracker.record_catch(
                             caught_name,
                             is_gold=cast_is_gold,

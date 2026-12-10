@@ -123,7 +123,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Package
 
 Optional parameters on `scripts/build.ps1`:
 
-- `-ClientCache <dir>` and `-SaveClientCache <dir>`: reuse or save prebuilt desktop client outputs (`mxu.exe` + `licenses/dependencies/` + `version.txt`) when `client/`, `.node-version`, and `rust-toolchain.toml` have not changed.
+- `-ClientCache <dir>` and `-SaveClientCache <dir>`: reuse or save prebuilt desktop client outputs (`mxu.exe` + `licenses/dependencies/` + `meta.json`) when `client/`, `.node-version`, `rust-toolchain.toml`, and compile-time embedded inputs have not changed.
 - `-PnpmStore <dir>`: override pnpm's content-addressable store directory.
 
 ### Version Alignment Rules

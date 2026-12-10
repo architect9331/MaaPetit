@@ -485,22 +485,41 @@ def collect_dependency_licenses(output: Path):
     print(f"Preserved license files for {len(index)} installed JS/Rust dependencies.", flush=True)
 
 
+# Repo files outside client/ embedded into mxu.exe via Rust include_str!() at build time.
+CLIENT_EMBEDDED_INPUTS = (
+    "build/update-mirrors.json",
+    "resource/data/diagnostic_images.json",
+)
+
+
 def expected_client_version() -> str:
     return read_json(ROOT / "client/package.json")["version"]
+
+
+def client_embedded_input_hashes() -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for rel in CLIENT_EMBEDDED_INPUTS:
+        path = ROOT / rel
+        if not path.is_file():
+            raise ValueError(f"Missing compile-time embedded client input: {rel}")
+        hashes[rel] = sha256(path)
+    return hashes
 
 
 def validate_client_cache(cache_dir: Path) -> tuple[Path, Path]:
     cache_dir = cache_dir.resolve()
     exe_path = cache_dir / "mxu.exe"
     licenses_dir = cache_dir / "licenses/dependencies"
-    version_path = cache_dir / "version.txt"
-    for required in (exe_path, licenses_dir / "index.json", version_path):
+    meta_path = cache_dir / "meta.json"
+    for required in (exe_path, licenses_dir / "index.json", meta_path):
         if not required.is_file():
             raise ValueError(f"Client cache missing {required.name}: {required}")
-    cached_version = version_path.read_text(encoding="utf-8").strip()
+    meta = read_json(meta_path)
     expected_version = expected_client_version()
-    if cached_version != expected_version:
-        raise ValueError(f"Client cache version mismatch: cached {cached_version} != {expected_version}")
+    if meta.get("client_version") != expected_version:
+        raise ValueError(f"Client cache version mismatch: cached {meta.get('client_version')} != {expected_version}")
+    if meta.get("embedded_inputs") != client_embedded_input_hashes():
+        raise ValueError("Client cache embedded input SHA-256 mismatch")
     return exe_path, licenses_dir
 
 
@@ -511,7 +530,11 @@ def save_client_cache(cache_dir: Path, executable: Path, licenses_dir: Path) -> 
     cache_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(executable, cache_dir / "mxu.exe")
     shutil.copytree(licenses_dir, cache_dir / "licenses/dependencies")
-    (cache_dir / "version.txt").write_text(expected_client_version() + "\n", encoding="utf-8")
+    meta = {
+        "client_version": expected_client_version(),
+        "embedded_inputs": client_embedded_input_hashes(),
+    }
+    (cache_dir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def find_makensis() -> Path | None:

@@ -29,11 +29,11 @@ try {
     }
     if ($Action -eq 'Package' -and $ClientCache) {
         $expectedClientVer = (Get-Content -LiteralPath 'client/package.json' -Raw | ConvertFrom-Json).version
-        $cachedVerPath = Join-Path $ClientCache 'version.txt'
+        $cachedMetaPath = Join-Path $ClientCache 'meta.json'
         if ((Test-Path -LiteralPath (Join-Path $ClientCache 'mxu.exe')) -and
             (Test-Path -LiteralPath (Join-Path $ClientCache 'licenses/dependencies/index.json')) -and
-            (Test-Path -LiteralPath $cachedVerPath) -and
-            ((Get-Content -LiteralPath $cachedVerPath -Raw).Trim() -eq $expectedClientVer)) {
+            (Test-Path -LiteralPath $cachedMetaPath) -and
+            ((Get-Content -LiteralPath $cachedMetaPath -Raw | ConvertFrom-Json).client_version -eq $expectedClientVer)) {
             Invoke-BuildStep 'uv' @('run', '--no-project', 'python', 'scripts/release.py', 'package', '--client-cache', $ClientCache, '--installer', $InstallerMode.ToLowerInvariant())
             return
         }

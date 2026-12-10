@@ -7,6 +7,7 @@ import type { AggregatorChannel, AggregatorIdentity, AggregatorItem, AggregatorM
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './AggregatorDialog';
 import { CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, DEFAULT_VEGETABLE_CROPS, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, buildVegetableTitle, buildVegetableContent, getCropPriceRange, type VegetableRowInput } from './aggregatorUtils';
 import { buildPublishDraftIfDirty, clearPublishDraft, hasUnsavedPublishDraft, loadPublishDraft, resolvePublishDraftIdentity, retainUnsentVegetableRows, savePublishDraft, type PublishDraft } from './aggregatorDraft';
+import { getAggregatorErrorKey } from './aggregatorUtils';
 
 export function IdentityFields({ value, onChange }: { value: AggregatorIdentity; onChange: (next: AggregatorIdentity) => void }) {
   const { t } = useTranslation();
@@ -89,7 +90,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
     } catch (cause) {
       // Retain only unsent/failed rows so a retry cannot duplicate successful friends.
       if (channel === 'vegetable_price' && completed) setVegetables(rows => retainUnsentVegetableRows(rows, completed));
-      setError(`${completed ? `${t('aggregator.partialPublished', { count: completed })} ` : ''}${cause instanceof Error ? cause.message : String(cause)}`);
+      setError(`${completed ? `${t('aggregator.partialPublished', { count: completed })} ` : ''}${t(getAggregatorErrorKey(cause))}`);
     } finally { lock.current = false; setBusy(false); }
   };
   return <AggregatorDialog title={`${t('aggregator.publish')} · ${t(`aggregator.channels.${channel}`)}`} busy={busy} onClose={onClose}

@@ -5,7 +5,7 @@ import type { DownloadProgress, UpdateInfo } from '@/stores/appStore';
 import type { FullUpdatePackage, GitHubFetchError } from '@/stores/types';
 import { useAppStore } from '@/stores/appStore';
 import type { ProxySettings, UpdateChannel } from '@/types/config';
-import { loggers } from '@/utils/logger';
+import { flushFileLogs, loggers } from '@/utils/logger';
 import { getCacheDir, joinPath } from '@/utils/paths';
 import { invoke } from '@tauri-apps/api/core';
 import { dirname } from '@tauri-apps/api/path';
@@ -1549,6 +1549,9 @@ export async function restartApp({ afterUpdate = false } = {}): Promise<void> {
   } catch (error) {
     log.warn('重启前同步保存配置失败（继续重启）:', error);
   }
+
+  // 重启会终止当前进程，先把防抖窗口内的文件日志刷盘。
+  await flushFileLogs(1500);
 
   try {
     const { invoke } = await import('@tauri-apps/api/core');

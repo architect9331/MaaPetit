@@ -27,7 +27,7 @@ import numpy as np
 from maapetit.agent.client_config import node_action_params
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
 from maapetit.agent.game_view import DisplayProfile, GameFrameSizeError, require_game_frame, scale_bottom_anchored_roi
-from maapetit.agent.mouse_guard import has_unmodified_key_down
+from maapetit.agent.mouse_guard import has_unmodified_key_down, is_any_key_down
 from maapetit.agent.navigation.beacon_nav import VK_LSHIFT, sprint_button_state
 from maapetit.agent.navigation.controller import ForegroundInput, scroll_controller, swipe_controller
 from maapetit.agent.navigation.models import GameWindowClosed
@@ -980,6 +980,15 @@ class Exploration(Runtime):
     SAME_CHOICE_RETRY_GUARD = 0.48
     CLOSING_LINE_GUARD = 1.0
     TYPING_RETRY_GUARD = 1.2
+    PICKUP_MODES = ("tap", "hold", "step_forward")
+    PICKUP_MODE_LABELS = {
+        "tap": "点按拾取",
+        "hold": "长按拾取",
+        "step_forward": "向前一步拾取",
+    }
+    PICKUP_HOLD_SECONDS = 0.65
+    PICKUP_STEP_FORWARD_SECONDS = 0.22
+    PICKUP_STEP_SETTLE_SECONDS = 0.06
 
     def __init__(self, context):
         super().__init__(context)
@@ -1365,14 +1374,77 @@ class Exploration(Runtime):
             self._assist_pause(post_delay)
         return ok
 
-    def _trigger_pickup(self, adapter: ForegroundInput, foreground: bool) -> bool:
+    def _tap_binding(self, adapter: ForegroundInput, binding) -> bool:
+        if binding.kind == "mouse":
+            return adapter.click_mouse(binding.code, seconds=0.04)
+        return bool(self.controller.post_click_key(binding.code).wait().succeeded)
+
+    def _hold_binding_interruptible(
+        self,
+        adapter: ForegroundInput,
+        binding,
+        seconds: float,
+    ) -> bool:
+        if binding.kind == "mouse":
+            return adapter.click_mouse(binding.code, seconds=min(max(float(seconds), 0.01), 1.0))
+        post_down = getattr(self.controller, "post_key_down", None)
+        post_up = getattr(self.controller, "post_key_up", None)
+        if not (callable(post_down) and callable(post_up)):
+            return bool(self.controller.post_click_key(binding.code).wait().succeeded)
+        code = binding.code
+        if code in adapter.held:
+            return False
+        adapter.held.add(code)
+        pressed = False
+        try:
+            pressed = bool(post_down(code).wait().succeeded)
+            if not pressed:
+                return False
+            deadline = wall_time.monotonic() + max(0.0, float(seconds))
+            while not self.stopped and adapter.foreground():
+                remaining = deadline - wall_time.monotonic()
+                if remaining <= 0:
+                    break
+                self._assist_pause(min(0.05, remaining))
+        finally:
+            adapter.release_key(code, strict=True)
+        return pressed
+
+    def _pickup_mode(self) -> str:
+        params = node_action_params(self.context, "MaaPetit_Assist_PickupFilter")
+        mode = str(params.get("mode", "tap")).strip().lower()
+        return mode if mode in self.PICKUP_MODES else "tap"
+
+    def _trigger_pickup(
+        self,
+        adapter: ForegroundInput,
+        foreground: bool,
+        mode: str = "tap",
+    ) -> bool:
         # 3D world interact (`F`) requires foreground focus in 《星布谷地》.
         if not foreground:
             return False
         binding = self.game_keys.get("interact")
-        if binding.kind == "mouse":
-            return adapter.click_mouse(binding.code, seconds=0.04)
-        return bool(self.controller.post_click_key(binding.code).wait().succeeded)
+        if mode == "hold":
+            return self._hold_binding_interruptible(adapter, binding, self.PICKUP_HOLD_SECONDS)
+        if mode == "step_forward":
+            acted = self._hold_binding_interruptible(adapter, binding, self.PICKUP_HOLD_SECONDS)
+            if not acted or self.stopped or not adapter.foreground():
+                return acted
+            forward = self.game_keys.get("forward")
+            can_step_forward = (
+                is_any_key_down((forward.code,)) is False
+                if forward.kind == "key"
+                else True
+            )
+            if can_step_forward:
+                self._hold_binding_interruptible(adapter, forward, self.PICKUP_STEP_FORWARD_SECONDS)
+            if not self.stopped and adapter.foreground():
+                self._assist_pause(self.PICKUP_STEP_SETTLE_SECONDS)
+                if not self.stopped and adapter.foreground():
+                    self._hold_binding_interruptible(adapter, binding, self.PICKUP_HOLD_SECONDS)
+            return True
+        return self._tap_binding(adapter, binding)
 
     def _run_auto_reel(self, adapter: ForegroundInput, vision):
         """Reel a hooked fish with initial lift hold, red-line pulsing, and background support."""
@@ -1454,11 +1526,13 @@ class Exploration(Runtime):
         if dialogue_on and not self._detector.ready:
             self.log("缺少自动对话识别模板（resource/image/dialogue/），自动对话将跳过。")
             dialogue_on = False
+        pickup_mode = "tap"
         if pickup_on:
             if not self._pickup.ready:
                 self.log("缺少自动拾取识别模板（resource/image/exploration/），自动拾取将跳过。")
                 pickup_on = False
             else:
+                pickup_mode = self._pickup_mode()
                 exact_labels, blacklist, extra_whitelist = self._pickup_filter_config()
                 self._pickup.configure_filter(
                     exact_labels=exact_labels,
@@ -1586,7 +1660,7 @@ class Exploration(Runtime):
                     choice_notes.append(f"自定义排除：{preview}")
             enabled_desc.append(f"自动对话（推进键 {key_hint}，{'，'.join(choice_notes)}）")
         if pickup_on:
-            filter_notes: list[str] = []
+            filter_notes: list[str] = [self.PICKUP_MODE_LABELS.get(pickup_mode, pickup_mode)]
             if self._pickup.exact_labels:
                 filter_notes.append(f"[F] {'/'.join(self._pickup.exact_labels)}")
             else:
@@ -2266,12 +2340,37 @@ class Exploration(Runtime):
                                     caught_radiant = catch_info.is_radiant
                                 except Exception:
                                     caught_name = None
-                                if assist_fishing_tracker is None:
-                                    from maapetit.agent.fishing_stats import FishingSessionTracker
+                                from maapetit.agent.fishing_stats import (
+                                    FishingSessionTracker,
+                                    detect_account_key,
+                                )
 
+                                uid_probe_frame = (
+                                    result.catch_toast_frames[0]
+                                    if result.catch_toast_frames
+                                    else (result.dialogue_frame if result.dialogue_frame is not None else frame)
+                                )
+                                detected_account_key = detect_account_key(self, frame=uid_probe_frame)
+                                if assist_fishing_tracker is not None and detected_account_key is not None:
+                                    current_key = str(getattr(assist_fishing_tracker, "account_key", "default") or "default")
+                                    if current_key == "default":
+                                        bind_fn = getattr(assist_fishing_tracker, "bind_account_key", None)
+                                        if callable(bind_fn) and bind_fn(detected_account_key):
+                                            current_key = detected_account_key
+                                    if current_key != detected_account_key:
+                                        assist_fishing_tracker.finish(
+                                            status="completed",
+                                            stop_reason="切换账号",
+                                        )
+                                        assist_fishing_tracker = None
+                                        reels = 1
+                                        assist_fishing_timeouts = 0
+                                        assist_bg_reels = 1 if result.used_background else 0
+                                if assist_fishing_tracker is None:
                                     assist_fishing_tracker = FishingSessionTracker(
                                         "assist",
                                         record_harvest=True,
+                                        account_key=detected_account_key or "default",
                                     )
                                 assist_fishing_tracker.record_catch(
                                     caught_name,
@@ -2312,7 +2411,7 @@ class Exploration(Runtime):
                         else:
                             p_hit = self._pickup.detect(frame, runtime=self)
                             if p_hit is not None and adapter.foreground() and not self.stopped:
-                                pickup_acted = self._trigger_pickup(adapter, True)
+                                pickup_acted = self._trigger_pickup(adapter, True, mode=pickup_mode)
                                 if pickup_acted:
                                     pickups += 1
                                     if pickups == 1 or pickups % 20 == 0:

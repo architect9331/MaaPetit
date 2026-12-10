@@ -63,7 +63,7 @@ from maapetit.agent.daily.exploration import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.network_recovery import NetworkReconnectGuard
-from maapetit.agent.fishing_stats import FishingSessionTracker
+from maapetit.agent.fishing_stats import FishingSessionTracker, try_bind_tracker_account
 from maapetit.agent.fishing_vision import (
     BAG_FULL_KEYWORDS,
     BiteHit,
@@ -75,7 +75,7 @@ from maapetit.agent.fishing_vision import (
     NO_STAMINA_KEYWORDS,
     REJECT_CAST_KEYWORDS,
     dismiss_fishing_blocking_popup,
-    has_fishing_social_popup,
+    has_fishing_blocking_popup_cue,
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
@@ -775,10 +775,10 @@ class BazaarBridgeFishingAction(CustomAction):
                 break
             if (now_b - last_popup_check_at) >= 1.2:
                 last_popup_check_at = now_b
-                friend_hit = has_fishing_social_popup(frame)
+                popup_hit = has_fishing_blocking_popup_cue(frame)
                 rod_occluded = False
                 if (
-                    not friend_hit
+                    not popup_hit
                     and getattr(vision, "rod_action_ready", False)
                     and not is_idle_hud(vision, frame)
                     and not is_cast_line_active(vision, frame)
@@ -787,7 +787,7 @@ class BazaarBridgeFishingAction(CustomAction):
                     rod_occluded = occluded_hud_streak >= 2
                 else:
                     occluded_hud_streak = 0
-                if friend_hit or rod_occluded:
+                if popup_hit or rod_occluded:
                     cleared, after_pop = dismiss_fishing_blocking_popup(runtime, frame)
                     occluded_hud_streak = 0
                     if cleared:
@@ -1187,7 +1187,7 @@ class BazaarBridgeFishingAction(CustomAction):
 
             if (
                 (fishing_vision.tool_tab_ready and not fishing_vision.is_tool_visible(frame))
-                or has_fishing_social_popup(frame)
+                or has_fishing_blocking_popup_cue(frame)
             ):
                 cleared, _ = dismiss_fishing_blocking_popup(runtime, frame)
                 if cleared:
@@ -1479,11 +1479,19 @@ class BazaarBridgeFishingAction(CustomAction):
                     if target.is_gold:
                         stats["gold_catches"] += 1
                 if stats_tracker is not None:
+                    try_bind_tracker_account(stats_tracker, runtime)
                     stats_tracker.note_catch_rarity(c_name, c_rarity)
-                    if getattr(self, "_last_catch_radiant", False):
+                    is_radiant_catch = bool(getattr(self, "_last_catch_radiant", False))
+                    if is_radiant_catch:
                         stats_tracker.note_catch_radiant(c_name)
                     if getattr(self, "_last_catch_new", False):
                         stats_tracker.new_catches += 1
+                    stats_tracker.note_last_catch(
+                        c_name,
+                        rarity=c_rarity,
+                        is_radiant=is_radiant_catch,
+                        cast_no=casts + casts_added,
+                    )
                     stats_tracker.sync(
                         casts=casts + casts_added,
                         catches=catches + catches_added,
@@ -1754,9 +1762,11 @@ class BazaarBridgeFishingAction(CustomAction):
             )
 
         try:
+            startup_frame = runtime.capture()
+            try_bind_tracker_account(stats_tracker, runtime, frame=startup_frame)
             startup_net = network_guard.check_and_recover(
                 runtime,
-                runtime.capture(),
+                startup_frame,
                 fishing_vision=fishing_vision,
                 adapter=adapter,
                 require_visual_hint=True,
