@@ -61,11 +61,12 @@ cargo test --locked
 
 ## GitHub Actions 工作流一览
 
-`.github/workflows/` 下共定义 5 个工作流：
+`.github/workflows/` 下的核心工作流如下：
 
 | 工作流文件 | 名称 | 触发条件 | 运行环境与职责 |
 | --- | --- | --- | --- |
-| `ci.yml` | `CI` | 针对 `main` 的 `push` 与 `pull_request` | 并行执行 `python-checks`（`windows-2022`，跑 `release.py check` 与全量 `pytest`）和 `client-checks`（`ubuntu-24.04`，跑 `pnpm install --frozen-lockfile` 与 `pnpm run build`）。普通推送和 PR 仅运行此检查，不触发安装包编译。 |
+| `ci.yml` | `CI` | 针对 `main` 的 `push` 与 `pull_request` | 执行 `preflight` 并按改动范围并行运行 `python-checks`、`client-checks`、`rust-checks`，最终由 `CI Gate` 汇总门禁结果。普通推送和 PR 仅运行此检查，不触发安装包编译。 |
+| `pr-automerge.yml` | `PR Auto-Merge` | 维护者 `Approve`、评论 `/merge`（或 `/cancel-merge`），以及 PR 新提交安全防护 | 维护者批准或评论 `/merge`（默认 Squash，支持 `/merge rebase`、`/merge merge`）后，锁定当前审核提交开启 GitHub 原生自动合并（若 `CI Gate` 已通过则立即合入）；外部贡献者推送新提交时自动取消待合并状态等待复审。 |
 | `build-windows.yml` | `Build Windows x64` | 默认分支手动 `workflow_dispatch`（可选 `version` 参数） | 执行 `prepare`（定稿版本号与 `CHANGELOG.md`）-> `build`（`windows-2022` 带四层缓存运行 `scripts/build.ps1 -Action Package`）-> `publish`（校验哈希、生成增量包、创建 Git 标签并公开 GitHub Release）。 |
 | `sync-update-mirrors.yml` | `Sync update mirrors` | `workflow_call` 或手动 `workflow_dispatch`（可选 `tag` 参数） | 读取 `build/update-mirrors.json`，在启用 `sourceforge_project` 时通过 SSH 同步完整包、增量包、校验文件与 `releases.json`。 |
 | `mirrorchyan_release.yml` | `mirrorchyan_release` | 发版成功后自动触发或手动 `workflow_dispatch` | 在官方仓库 `architect9331/MaaPetit` 下将最新 `MaaPetit-v*-win-x86_64.zip` 上传至 Mirror酱分发节点。 |

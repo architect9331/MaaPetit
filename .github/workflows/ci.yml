@@ -238,3 +238,31 @@ jobs:
         run: cargo check --manifest-path client/src-tauri/Cargo.toml --locked
       - name: Run Rust library unit tests (locked)
         run: cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked
+
+  ci-gate:
+    name: CI Gate
+    needs: [preflight, python-checks, client-checks, rust-checks]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify all required CI jobs passed
+        env:
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          PYTHON_RESULT: ${{ needs.python-checks.result }}
+          CLIENT_RESULT: ${{ needs.client-checks.result }}
+          RUST_RESULT: ${{ needs.rust-checks.result }}
+        run: |
+          echo "preflight=$PREFLIGHT_RESULT python=$PYTHON_RESULT client=$CLIENT_RESULT rust=$RUST_RESULT"
+          if [ "$PREFLIGHT_RESULT" != "success" ]; then
+            echo "::error::Preflight & Manifest Checks did not succeed ($PREFLIGHT_RESULT)"
+            exit 1
+          fi
+          for pair in "python-checks:$PYTHON_RESULT" "client-checks:$CLIENT_RESULT" "rust-checks:$RUST_RESULT"; do
+            name="${pair%%:*}"
+            res="${pair#*:}"
+            if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
+              echo "::error::Job $name ended with result '$res'"
+              exit 1
+            fi
+          done
