@@ -73,6 +73,7 @@ from maapetit.agent.coastal_vision import (
     match_shore_progress,
     normalize_fish_target_quality,
     plan_coastal_contour_2d,
+    resolve_coastal_cast_strategy,
     segment_coastal_scene,
     segment_open_ocean,
     select_fish_shadows,
@@ -3446,6 +3447,7 @@ class CoastalFishingAction(CustomAction):
         footprints_vision = CollectionAssistVision() if auto_claim_footprints else None
         footprints_state = HudFootprintsClaimState()
         target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
+        cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
         desired_offset_px = max(-40.0, min(260.0, float(params.get("coast_offset_px", 45.0))))
         allow_start_map_return = False if legacy_steering else bool(params.get("allow_start_map_return", False))
 
@@ -3483,7 +3485,9 @@ class CoastalFishingAction(CustomAction):
             )
             eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
             fp_note = " + 自动领足迹" if (auto_claim_footprints and footprints_vision is not None and footprints_vision.ready) else ""
-            runtime.log(f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 落点闭环瞄准{quality_note}{eat_note}{fp_note}）……")
+            runtime.log(
+                f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 抛竿策略：{cast_strategy.label_zh}{quality_note}{eat_note}{fp_note}）……"
+            )
 
         fwd_b = adapter.bindings.get("forward")
 
@@ -3516,7 +3520,7 @@ class CoastalFishingAction(CustomAction):
             else FishingSessionTracker(
                 "coastal",
                 record_harvest=record_harvest,
-                meta={"target_quality": target_quality},
+                meta={"target_quality": target_quality, "cast_strategy": cast_strategy.key},
                 clock=active_clock(),
             )
         )
@@ -4139,8 +4143,8 @@ class CoastalFishingAction(CustomAction):
                                     target_quality=target_quality,
                                     tracker=adaptive_tracker,
                                     abort_check=stop_ctrl.make_duration_abort_check(),
-                                    verify_fish_before_release=True,
-                                    predictive_lead=False,
+                                    verify_fish_before_release=cast_strategy.verify_fish_before_release,
+                                    predictive_lead=cast_strategy.predictive_lead,
                                 )
                                 if aim_res.status == "stopped" or runtime.stopped:
                                     return False

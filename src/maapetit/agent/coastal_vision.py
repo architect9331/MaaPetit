@@ -138,6 +138,45 @@ _COASTAL_CAST_CENTER_RECHECK_HEADROOM_S = 0.18
 _CAST_AIM_STEP_SETTLE_S = 0.065
 
 
+@dataclass(frozen=True)
+class CoastalCastStrategySpec:
+    """Behavior parameters for a selectable coastal patrol casting strategy."""
+
+    key: str
+    label_zh: str
+    verify_fish_before_release: bool
+    predictive_lead: bool
+
+
+DEFAULT_COASTAL_CAST_STRATEGY = "center_recheck"
+COASTAL_CAST_STRATEGY_SPECS: dict[str, CoastalCastStrategySpec] = {
+    "center_recheck": CoastalCastStrategySpec(
+        key="center_recheck",
+        label_zh="落点复核微调",
+        verify_fish_before_release=True,
+        predictive_lead=False,
+    ),
+    "classic": CoastalCastStrategySpec(
+        key="classic",
+        label_zh="经典预判（原版）",
+        verify_fish_before_release=False,
+        predictive_lead=True,
+    ),
+}
+COASTAL_CAST_STRATEGIES = tuple(COASTAL_CAST_STRATEGY_SPECS.keys())
+
+
+def normalize_coastal_cast_strategy(raw: object) -> str:
+    """Normalize coastal casting strategy to a registered strategy key."""
+    val = str(raw or DEFAULT_COASTAL_CAST_STRATEGY).strip().lower()
+    return val if val in COASTAL_CAST_STRATEGY_SPECS else DEFAULT_COASTAL_CAST_STRATEGY
+
+
+def resolve_coastal_cast_strategy(raw: object) -> CoastalCastStrategySpec:
+    """Resolve a coastal casting strategy key into its behavior specification."""
+    return COASTAL_CAST_STRATEGY_SPECS[normalize_coastal_cast_strategy(raw)]
+
+
 def normalize_fish_target_quality(raw: object) -> str:
     """Normalize fish quality policy to `"all" | "gold_priority" | "gold_only"`."""
     val = str(raw or "all").strip().lower()

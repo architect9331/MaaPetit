@@ -11,9 +11,14 @@ import numpy as np
 from maapetit.agent.action import coastal_fishing as cf_mod
 from maapetit.agent import coastal_vision as cv_mod
 from maapetit.agent.coastal_vision import (
+    COASTAL_CAST_STRATEGIES,
+    COASTAL_CAST_STRATEGY_SPECS,
+    DEFAULT_COASTAL_CAST_STRATEGY,
     CastReticle,
     FishShadow,
+    normalize_coastal_cast_strategy,
     normalize_fish_target_quality,
+    resolve_coastal_cast_strategy,
     select_fish_shadows,
 )
 from maapetit.agent import fishing_vision as fv_mod
@@ -426,6 +431,67 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
             self.assertTrue(matches, f"{rel} missing BAG_FULL_KEYWORDS find_text call")
             for call in matches:
                 self.assertIn("roi=CENTER_TOAST_ROI", call, f"{rel}: {call}")
+
+
+class TestCoastalCastStrategyOption(unittest.TestCase):
+    def test_normalize_and_resolve_cast_strategy(self) -> None:
+        self.assertEqual(DEFAULT_COASTAL_CAST_STRATEGY, "center_recheck")
+        self.assertIn("center_recheck", COASTAL_CAST_STRATEGIES)
+        self.assertIn("classic", COASTAL_CAST_STRATEGIES)
+
+        self.assertEqual(normalize_coastal_cast_strategy(None), "center_recheck")
+        self.assertEqual(normalize_coastal_cast_strategy(""), "center_recheck")
+        self.assertEqual(normalize_coastal_cast_strategy("unknown"), "center_recheck")
+        self.assertEqual(normalize_coastal_cast_strategy(" CLASSIC "), "classic")
+        self.assertEqual(normalize_coastal_cast_strategy("Center_Recheck"), "center_recheck")
+
+        recheck = resolve_coastal_cast_strategy("center_recheck")
+        self.assertTrue(recheck.verify_fish_before_release)
+        self.assertFalse(recheck.predictive_lead)
+
+        classic = resolve_coastal_cast_strategy("classic")
+        self.assertFalse(classic.verify_fish_before_release)
+        self.assertTrue(classic.predictive_lead)
+
+        fallback = resolve_coastal_cast_strategy("future_removed_strategy")
+        self.assertEqual(fallback, recheck)
+
+    def test_coastal_cast_strategy_config_pipeline_and_i18n_wired(self) -> None:
+        import json
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        fishing_cfg = json.loads((root / "tasks" / "Fishing.json").read_text(encoding="utf-8"))
+        pipeline_cfg = json.loads((root / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8"))
+        zh_i18n = json.loads((root / "resource" / "i18n" / "zh_cn.json").read_text(encoding="utf-8"))
+        en_i18n = json.loads((root / "resource" / "i18n" / "en_us.json").read_text(encoding="utf-8"))
+
+        opt = fishing_cfg["option"]["CoastalFishing_CastStrategy"]
+        self.assertEqual(opt["type"], "select")
+        self.assertEqual(opt["default_case"], DEFAULT_COASTAL_CAST_STRATEGY)
+
+        tasks_by_name = {task["name"]: task for task in fishing_cfg["task"]}
+        self.assertIn("CoastalFishing_CastStrategy", tasks_by_name["fishing_coastal"]["option"])
+
+        case_names: list[str] = []
+        i18n_refs = [opt["label"], opt["description"]]
+        for case in opt["cases"]:
+            name = case["name"]
+            case_names.append(name)
+            self.assertIn(name, COASTAL_CAST_STRATEGY_SPECS)
+            override = case["pipeline_override"]["MaaPetit_CoastalFishing"]["custom_action_param"]
+            self.assertEqual(override["cast_strategy"], name)
+            i18n_refs.append(case["label"])
+        self.assertEqual(case_names, list(COASTAL_CAST_STRATEGIES))
+
+        for ref in i18n_refs:
+            self.assertTrue(ref.startswith("$"), ref)
+            key = ref[1:]
+            self.assertTrue(zh_i18n.get(key), f"Missing zh_cn i18n key: {key}")
+            self.assertTrue(en_i18n.get(key), f"Missing en_us i18n key: {key}")
+
+        default_param = pipeline_cfg["MaaPetit_CoastalFishing"]["custom_action_param"]
+        self.assertEqual(default_param["cast_strategy"], DEFAULT_COASTAL_CAST_STRATEGY)
 
 
 class TestGoldFishTargetFiltering(unittest.TestCase):
