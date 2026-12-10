@@ -30,9 +30,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12.10'
+      - uses: astral-sh/setup-uv@v6
       - name: Detect changed areas
         id: changes
         env:
@@ -42,7 +40,7 @@ jobs:
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
-          python - <<'PY'
+          uv run --no-project python - <<'PY'
           import os, re, subprocess
 
           def git_diff(spec: str) -> list[str] | None:
@@ -82,7 +80,7 @@ jobs:
           run_all = files is None or ".github/workflows/ci.yml" in files
           py_re = re.compile(
               r"^(agent|tests|scripts|tasks|options|resource|ai|build)/"
-              r"|^(interface\.json|requirements\.txt|requirements\.lock|CHANGELOG\.md)$"
+              r"|^(interface\.json|\.python-version|pyproject\.toml|uv\.lock|CHANGELOG\.md)$"
               r"|^client/src/utils/cuisineRecipes(En)?\.ts$"
               r"|^client/src-tauri/(Cargo\.toml|tauri\.conf\.json)$"
           )
@@ -118,7 +116,7 @@ jobs:
                   fh.write(f"{k}={str(v).lower()}\n")
           PY
       - name: Verify source manifests & model hashes
-        run: python scripts/release.py check
+        run: uv run --no-project python scripts/release.py check
       - name: Validate .github YAML files
         if: steps.changes.outputs.github_yaml == 'true'
         run: |
@@ -140,7 +138,7 @@ jobs:
           fi
       - name: Run lightweight docs & MCP tests
         if: steps.changes.outputs.docs == 'true' && steps.changes.outputs.python != 'true'
-        run: python -m unittest discover -s tests -p "test_docs_and_mcp.py" -v
+        run: uv run --no-project --with pytest pytest tests/test_docs_and_mcp.py -v
 
   python-checks:
     name: Python & Manifest Checks
@@ -154,22 +152,16 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: astral-sh/setup-uv@v6
         with:
-          python-version: '3.12.10'
-          cache: pip
-          cache-dependency-path: requirements.txt
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Sync locked Python environment
+        run: uv sync --frozen
       - name: Verify source manifests & model hashes
-        run: python scripts/release.py check
-      - name: Install pinned test vision dependencies
-        shell: pwsh
-        run: |
-          $req = Get-Content requirements.txt | Where-Object { $_ -match '^(numpy|opencv-python)==' }
-          $pkgs = $req | ForEach-Object { $_ -replace '^opencv-python==', 'opencv-python-headless==' }
-          if (-not $pkgs) { throw 'Failed to parse numpy/opencv-python versions from requirements.txt' }
-          python -m pip install --disable-pip-version-check @pkgs
+        run: uv run --frozen python scripts/release.py check
       - name: Run Python unit tests
-        run: python -m unittest discover -s tests -p "test_*.py" -v
+        run: uv run --frozen pytest -v
 
   client-checks:
     name: Client Typecheck & Build

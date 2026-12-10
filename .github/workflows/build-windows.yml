@@ -35,19 +35,17 @@ jobs:
           ref: ${{ github.ref }}
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12.10'
+      - uses: astral-sh/setup-uv@v6
       - name: Prepare release version and changelog
         id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.version || '' }}
-        run: python scripts/publish_release.py prepare
+        run: uv run --no-project python scripts/publish_release.py prepare
       - name: Check mirror sync configuration
         id: mirror-cfg
         run: |
-          python - <<'PY'
+          uv run --no-project python - <<'PY'
           import json, os
           cfg = json.load(open("build/update-mirrors.json", encoding="utf-8"))
           enabled = bool(cfg.get("sourceforge_project"))
@@ -79,9 +77,10 @@ jobs:
           } catch {
             Write-Warning "Skipping Windows Defender exclusion: $_"
           }
-      - uses: actions/setup-python@v6
+      - uses: astral-sh/setup-uv@v6
         with:
-          python-version: '3.12.10'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - name: Restore prebuilt desktop client cache
         id: client-cache
         uses: actions/cache@v5
@@ -93,7 +92,7 @@ jobs:
         shell: pwsh
         run: |
           $valid = 'false'
-          python scripts/release.py check-client-cache --dir .build/client-cache
+          uv run --no-project python scripts/release.py check-client-cache --dir .build/client-cache
           if ($LASTEXITCODE -eq 0) {
             $valid = 'true'
           }
@@ -148,7 +147,7 @@ jobs:
         env:
           CARGO_INCREMENTAL: '0'
         run: |
-          $compiler = python -c "import sys; sys.path.insert(0, 'scripts'); import release; print(release.find_makensis() or '')"
+          $compiler = uv run --no-project python -c "import sys; sys.path.insert(0, 'scripts'); import release; print(release.find_makensis() or '')"
           if ($compiler) {
             & $compiler /VERSION
             if ($LASTEXITCODE -ne 0) { throw 'NSIS compiler verification failed' }
@@ -188,9 +187,10 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: astral-sh/setup-uv@v6
         with:
-          python-version: '3.12.10'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - uses: actions/download-artifact@v7
         with:
           name: MaaPetit-Windows-x64
@@ -199,21 +199,20 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-          python -m pip install --quiet pillow
-          version=$(python -c 'import json; print(json.load(open("interface.json", encoding="utf-8-sig"))["version"])')
-          python scripts/render_release_card.py --version "$version" --output "artifacts/MaaPetit-v${version}-release-card.png"
+          version=$(uv run --no-project python -c 'import json; print(json.load(open("interface.json", encoding="utf-8-sig"))["version"])')
+          uv run --frozen --only-group release python scripts/render_release_card.py --version "$version" --output "artifacts/MaaPetit-v${version}-release-card.png"
       - name: Publish a new project version
         id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
-        run: python scripts/publish_release.py publish
+        run: uv run --no-project python scripts/publish_release.py publish
       - name: Trigger MirrorChyanUploading
         if: steps.publish.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=$(python -c 'import json; print("v" + json.load(open("interface.json", encoding="utf-8-sig"))["version"])')
+          tag=$(uv run --no-project python -c 'import json; print("v" + json.load(open("interface.json", encoding="utf-8-sig"))["version"])')
           gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release.yml -f "tag=$tag"
           gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release_note.yml -f "tag=$tag"
 

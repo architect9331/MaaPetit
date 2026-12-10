@@ -88,10 +88,10 @@
             {
               "slug": "manual/features/resident-assist",
               "file": "manual/features/resident-assist.md",
-              "title": { "zh-cn": "常驻辅助（11 项）", "en-us": "Resident Assist (11 Items)" },
+              "title": { "zh-cn": "常驻辅助（12 项）", "en-us": "Resident Assist (12 Items)" },
               "description": {
-                "zh-cn": "手操探索期间的 11 项常驻辅助开关、热键、自动对话避让与拾取黑白名单。",
-                "en-us": "All 11 background exploration helpers, hotkeys, dialogue safeguards, and pickup filters."
+                "zh-cn": "手操探索期间的 12 项常驻辅助开关、热键、自动对话避让与拾取黑白名单。",
+                "en-us": "All 12 background exploration helpers, hotkeys, dialogue safeguards, and pickup filters."
               }
             },
             {
@@ -221,7 +221,7 @@
           "file": "develop/testing-and-ci.md",
           "title": { "zh-cn": "测试、CI 与发布", "en-us": "Testing, CI & Release" },
           "description": {
-            "zh-cn": "unittest 套件、release.py check、GitHub Actions、增量补丁与镜像测速同步。",
+            "zh-cn": "pytest 套件、release.py check、GitHub Actions、增量补丁与镜像测速同步。",
             "en-us": "Unittest suite, release.py check, GitHub Actions workflows, delta patches, and mirror sync."
           }
         },

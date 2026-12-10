@@ -3,19 +3,14 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
-AGENT_DIR = Path(__file__).resolve().parents[1] / "agent"
-if str(AGENT_DIR) not in sys.path:
-    sys.path.insert(0, str(AGENT_DIR))
-
-import telemetry as tm  # noqa: E402
-from diagnostics import diagnostic_image  # noqa: E402
+import telemetry as tm
+from diagnostics import diagnostic_image
 
 
 class TestDiagnosticUidMask(unittest.TestCase):
@@ -80,6 +75,43 @@ class TestStructuredTelemetry(unittest.TestCase):
         self.assertEqual(len(clean["long_str"]), 64)
         self.assertNotIn("nan_val", clean)
         self.assertEqual(clean["metrics"]["ratio"], 0.751)
+
+    def test_sanitization_redacts_long_paths_posix_paths_and_path_objects(self) -> None:
+        raw = {
+            "long_win_path": r"C:\Users\very_long_username_account\AppData\Local\Programs\MaaPetit\logs\agent.log",
+            "long_fwd_win_path": "D:/Users/very_long_username_account/Games/PetitPlanet/screenshots/capture.png",
+            "long_unc_path": r"\\internal-fileserver\shared-folder\very_long_username\MaaPetit\config.json",
+            "linux_home_path": "/home/very_long_username_account/.local/share/MaaPetit/logs/runtime.log",
+            "macos_long_path": "/Users/very_long_username_account/Library/Application Support/MaaPetit/app.log",
+            "tilde_path": "~/Documents/MaaPetit/very_long_private_diagnostics_archive.zip",
+            "embedded_err": r"PermissionError: cannot open C:\Users\alice\AppData\Local\Temp\debug.json",
+            "file_uri": "file:///home/alice/MaaPetit/config.json",
+            "path_obj": Path(r"C:\Users\alice\Desktop\secret.png"),
+            "rel_path_obj": Path("config/mxu-MaaPetit.json"),
+            "exc_obj": RuntimeError(r"failed reading C:\Users\alice\secret.txt"),
+            "safe_label": "cancel:no_reticle",
+            "safe_aspect": "16:9",
+            "safe_long": "a" * 80,
+        }
+        clean = tm._sanitize_value(raw)
+        for key in (
+            "long_win_path",
+            "long_fwd_win_path",
+            "long_unc_path",
+            "linux_home_path",
+            "macos_long_path",
+            "tilde_path",
+            "embedded_err",
+            "file_uri",
+            "path_obj",
+            "rel_path_obj",
+            "exc_obj",
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(clean[key], "<redacted>")
+        self.assertEqual(clean["safe_label"], "cancel:no_reticle")
+        self.assertEqual(clean["safe_aspect"], "16:9")
+        self.assertEqual(clean["safe_long"], "a" * 64)
 
     def test_aspect_classification_and_perf_summary(self) -> None:
         self.assertEqual(tm._classify_aspect(1280, 720), "16:9")

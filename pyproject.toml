@@ -1,0 +1,31 @@
+[project]
+name = "maapetit"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = [
+    "maaagentbinary==1.0.1",
+    "maafw==5.14.2",
+    "numpy==1.26.4",
+    "opencv-python==4.10.0.84",
+    "scipy==1.13.1",
+    "strenum==0.4.15",
+]
+
+[dependency-groups]
+release = [
+    "pillow>=11.0.0",
+]
+dev = [
+    { include-group = "release" },
+    "pytest>=8.0.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["agent", "scripts", "ai"]
+
+[tool.ty.environment]
+root = [".", "agent", "scripts", "ai"]

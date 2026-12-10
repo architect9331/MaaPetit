@@ -36,6 +36,16 @@ def active_session():
     return _ACTIVE.get()
 
 
+def _adapter_window_alive(adapter) -> bool:
+    """Query adapter liveness, falling back to the legacy Win32 handle check."""
+    window_alive = getattr(adapter, "window_alive", None)
+    if callable(window_alive):
+        return bool(window_alive())
+    user32 = getattr(adapter, "user32", None)
+    hwnd = getattr(adapter, "hwnd", None)
+    return bool(user32 is not None and user32.IsWindow(hwnd))
+
+
 def active_clock():
     """Return a non-blocking pause-adjusted clock for live telemetry.
 
@@ -235,7 +245,7 @@ class ForegroundSession:
                 from navigation.controller import ForegroundInput
                 self.adapter = ForegroundInput(self.controller, self.stopped)
             adapter = self.adapter
-        if not adapter.user32.IsWindow(adapter.hwnd):
+        if not _adapter_window_alive(adapter):
             self.window_closed()
         bg_capable = bool(
             (allow_background or self._allow_background)
@@ -271,7 +281,7 @@ class ForegroundSession:
                 while adapter.minimized():
                     if self.stopped() or adapter.stopped():
                         raise TaskStopped("任务已停止。")
-                    if not adapter.user32.IsWindow(adapter.hwnd):
+                    if not _adapter_window_alive(adapter):
                         self.window_closed()
                     wall_time.sleep(0.08)
                 self.generation += 1
@@ -306,7 +316,7 @@ class ForegroundSession:
             while True:
                 if self.stopped() or adapter.stopped():
                     raise TaskStopped("任务已停止。")
-                if not adapter.user32.IsWindow(adapter.hwnd):
+                if not _adapter_window_alive(adapter):
                     self.window_closed()
                 now = wall_time.monotonic()
                 if adapter.foreground():

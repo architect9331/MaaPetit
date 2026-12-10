@@ -60,6 +60,8 @@ def startup_step(record, stage):
 
 def focus_window(hwnd):
     """Activate once at startup, then verify without repeatedly stealing focus."""
+    if os.name != "nt":
+        return False
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     user32.IsWindow.argtypes = [wintypes.HWND]
@@ -118,6 +120,8 @@ def focus_window(hwnd):
 
 
 def game_window():
+    if os.name != "nt":
+        return None
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
