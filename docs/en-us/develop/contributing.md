@@ -32,7 +32,7 @@ Run all applicable automated checks locally before opening your pull request:
 ```powershell
 # Always run manifest, hash, i18n, docs, and unit tests
 uv run --frozen python scripts/release.py check
-uv run --frozen python -m unittest discover -s tests -p "test_*.py" -v
+uv run --frozen pytest
 
 # Run when modifying client/src/
 cd client && pnpm install --frozen-lockfile && pnpm run build
