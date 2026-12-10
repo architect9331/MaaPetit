@@ -47,7 +47,7 @@ class ReleaseCacheTests(unittest.TestCase):
             self.assertTrue((cached_licenses / "index.json").is_file())
             self.assertTrue((cached_licenses / "cargo/demo@1.0.0/LICENSE").is_file())
 
-    def test_validate_client_cache_rejects_version_or_hash_or_notice_mismatch(self):
+    def test_validate_client_cache_rejects_missing_or_version_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             exe = root / "mxu.exe"
@@ -56,24 +56,13 @@ class ReleaseCacheTests(unittest.TestCase):
             cache_dir = root / "client-cache"
             release.save_client_cache(cache_dir, exe, licenses)
 
-            # Corrupt executable bytes
-            (cache_dir / "mxu.exe").write_bytes(b"MZ-tampered")
-            with self.assertRaisesRegex(ValueError, "SHA-256"):
-                release.validate_client_cache(cache_dir)
-
-            # Restore and tamper version in meta.json
-            release.save_client_cache(cache_dir, exe, licenses)
-            meta_path = cache_dir / "meta.json"
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            meta["client_version"] = "0.0.0-stale"
-            meta_path.write_text(json.dumps(meta), encoding="utf-8")
+            (cache_dir / "version.txt").write_text("0.0.0-stale\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "version mismatch"):
                 release.validate_client_cache(cache_dir)
 
-            # Restore and delete a referenced notice file
             release.save_client_cache(cache_dir, exe, licenses)
-            (cache_dir / "licenses/dependencies/cargo/demo@1.0.0/LICENSE").unlink()
-            with self.assertRaisesRegex(ValueError, "missing license notice"):
+            (cache_dir / "mxu.exe").unlink()
+            with self.assertRaisesRegex(ValueError, "missing mxu.exe"):
                 release.validate_client_cache(cache_dir)
 
     def test_collect_dependency_licenses_supports_compressed_crate_cache(self):

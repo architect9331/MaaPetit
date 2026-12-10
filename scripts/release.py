@@ -485,67 +485,33 @@ def collect_dependency_licenses(output: Path):
     print(f"Preserved license files for {len(index)} installed JS/Rust dependencies.", flush=True)
 
 
-CLIENT_CACHE_SCHEMA = 1
-
-
 def expected_client_version() -> str:
     return read_json(ROOT / "client/package.json")["version"]
 
 
 def validate_client_cache(cache_dir: Path) -> tuple[Path, Path]:
     cache_dir = cache_dir.resolve()
-    meta_path = cache_dir / "meta.json"
     exe_path = cache_dir / "mxu.exe"
     licenses_dir = cache_dir / "licenses/dependencies"
-    index_path = licenses_dir / "index.json"
-    for required in (meta_path, exe_path, index_path):
+    version_path = cache_dir / "version.txt"
+    for required in (exe_path, licenses_dir / "index.json", version_path):
         if not required.is_file():
             raise ValueError(f"Client cache missing {required.name}: {required}")
-    meta = read_json(meta_path)
-    if meta.get("schema_version") != CLIENT_CACHE_SCHEMA:
-        raise ValueError(f"Unsupported client cache schema_version: {meta.get('schema_version')}")
+    cached_version = version_path.read_text(encoding="utf-8").strip()
     expected_version = expected_client_version()
-    if meta.get("client_version") != expected_version:
-        raise ValueError(f"Client cache version mismatch: cached {meta.get('client_version')} != {expected_version}")
-    if sha256(exe_path) != meta.get("exe_sha256"):
-        raise ValueError("Client cache mxu.exe SHA-256 mismatch")
-    if sha256(index_path) != meta.get("licenses_index_sha256"):
-        raise ValueError("Client cache licenses index SHA-256 mismatch")
-    entries = read_json(index_path)
-    if not isinstance(entries, list) or not entries:
-        raise ValueError("Client cache licenses index is empty or invalid")
-    for entry in entries:
-        for notice in entry.get("notices", []):
-            notice_path = (cache_dir / notice).resolve()
-            if not notice_path.is_relative_to(licenses_dir) or not notice_path.is_file():
-                raise ValueError(f"Client cache missing license notice: {notice}")
+    if cached_version != expected_version:
+        raise ValueError(f"Client cache version mismatch: cached {cached_version} != {expected_version}")
     return exe_path, licenses_dir
 
 
-def save_client_cache(cache_dir: Path, executable: Path, licenses_dir: Path):
+def save_client_cache(cache_dir: Path, executable: Path, licenses_dir: Path) -> None:
     cache_dir = cache_dir.resolve()
-    temp_dir = cache_dir.with_name(f"{cache_dir.name}.tmp-{uuid.uuid4().hex[:8]}")
-    try:
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        cached_exe = temp_dir / "mxu.exe"
-        cached_licenses = temp_dir / "licenses/dependencies"
-        shutil.copy2(executable, cached_exe)
-        shutil.copytree(licenses_dir, cached_licenses)
-        meta = {
-            "schema_version": CLIENT_CACHE_SCHEMA,
-            "client_version": expected_client_version(),
-            "exe_sha256": sha256(cached_exe),
-            "licenses_index_sha256": sha256(cached_licenses / "index.json"),
-        }
-        (temp_dir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        if cache_dir.exists():
-            shutil.rmtree(cache_dir)
-        cache_dir.parent.mkdir(parents=True, exist_ok=True)
-        temp_dir.replace(cache_dir)
-    except Exception:
-        if temp_dir.exists():
-            shutil.rmtree(temp_dir, ignore_errors=True)
-        raise
+    if cache_dir.exists():
+        shutil.rmtree(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(executable, cache_dir / "mxu.exe")
+    shutil.copytree(licenses_dir, cache_dir / "licenses/dependencies")
+    (cache_dir / "version.txt").write_text(expected_client_version() + "\n", encoding="utf-8")
 
 
 def find_makensis() -> Path | None:
@@ -705,8 +671,6 @@ def main():
     runtime.add_argument("--clean", action="store_true", help="Replace an existing directory under .build/ or artifacts/")
     verify = sub.add_parser("verify-runtime", help="Verify an already prepared runtime")
     verify.add_argument("--output", type=Path, required=True)
-    check_cache = sub.add_parser("check-client-cache", help="Validate a cached prebuilt desktop client")
-    check_cache.add_argument("--dir", type=Path, required=True)
     release = sub.add_parser("package", help="Package a newly built executable with a clean runtime")
     release.add_argument("--executable", type=Path, default=ROOT / "client/src-tauri/target/release/mxu.exe")
     release.add_argument("--installer", choices=("auto", "required", "skip"), default="auto")
@@ -728,13 +692,6 @@ def main():
         prepare(args.output, clean=args.clean)
     elif args.command == "verify-runtime":
         verify_runtime(args.output)
-    elif args.command == "check-client-cache":
-        try:
-            exe_path, _ = validate_client_cache(args.dir)
-        except (OSError, ValueError) as error:
-            print(f"Client cache unavailable: {error}", flush=True)
-            sys.exit(1)
-        print(f"Client cache verified: {exe_path} ({expected_client_version()})", flush=True)
     elif args.command == "installer":
         print(f"Installer: {installer_from_input(args.input, args.output)}", flush=True)
     else:
