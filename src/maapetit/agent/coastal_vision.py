@@ -227,16 +227,16 @@ class CastReticle:
 @dataclass(frozen=True)
 class AimResult:
     status: str  # "hit_cast" | "fallback_cast" | "cancelled" | "stamina" | "stopped"
-    frame: object
+    frame: np.ndarray | None
     drop_xy: tuple[int, int] | None = None
     cancel_reason: str | None = None  # e.g. "on_target_miss", "out_of_range", "no_reticle", "target_lost"
     target_source: str | None = None
     rejected_sources: tuple[str, ...] = ()
-    aim_frame: object = None
+    aim_frame: np.ndarray | None = None
     ring_diag: tuple[float, int, int] | None = None
-    miss_frame: object = None
+    miss_frame: np.ndarray | None = None
     miss_xy: tuple[int, int] | None = None
-    red_frame: object = None
+    red_frame: np.ndarray | None = None
     red_xy: tuple[int, int] | None = None
     target_box: tuple[int, int, int, int] | None = None
     target_conf: float | None = None

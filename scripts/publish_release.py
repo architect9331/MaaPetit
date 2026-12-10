@@ -110,15 +110,14 @@ def previous_baselines(version: str) -> list[dict]:
         snapshots = [validate_snapshot(manifest),
                      *(validate_snapshot(item) for item in manifest.get("baselines", []))]
         unique = {
-            item["version"]: item
+            item["version"]: (key, item)
             for item in snapshots
             if (key := parse_semver_key(item["version"])) is not None and key < current
         }
-        return sorted(
-            unique.values(),
-            key=lambda item: parse_semver_key(item["version"]),
-            reverse=True,
-        )[:HISTORY_LIMIT]
+        return [
+            item
+            for _, item in sorted(unique.values(), key=lambda pair: pair[0], reverse=True)
+        ][:HISTORY_LIMIT]
     return [{"version": tag.removeprefix("v"), "files": archive_files(downloaded)}]
 
 

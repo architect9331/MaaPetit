@@ -698,12 +698,12 @@ class CoastalFishingAction(CustomAction):
         runtime: Runtime,
         adapter: ForegroundInput,
         food_vision: FoodVision,
-        frame,
+        frame: np.ndarray,
         *,
         auto_eat: bool,
         fishing_vision: FishingVision | None = None,
         dialogue_detector=None,
-    ) -> tuple[bool, int, object]:
+    ) -> tuple[bool, int, np.ndarray]:
         """Ensure character is not at 0 hunger before continuing.
 
         Returns `(can_continue, eats_added, latest_frame)`.
@@ -733,12 +733,13 @@ class CoastalFishingAction(CustomAction):
             pre_eat_ready_fn=make_pre_eat_ready_fn(fishing_vision, dialogue_detector=dialogue_detector),
             pre_eat_settle_s=0.12,
         )
+        final_frame = latest if latest is not None else frame
         if ate_ok:
             if eaten_now > 0:
                 runtime.log("检测到饥饿值为 0，已自动按 Z 补充食物。", detail=True)
-            return (True, eaten_now, latest)
+            return (True, eaten_now, final_frame)
         runtime.log("连续 2 次按 Z 后饥饿值仍为 0（餐食已耗尽或处于冷却），海岸巡逻钓鱼安全停止。")
-        return (False, 0, latest)
+        return (False, 0, final_frame)
 
     def _try_fallback_eat(
         self,

@@ -129,7 +129,7 @@ class NetworkModalMatch:
 @dataclass(frozen=True)
 class NetworkRecoveryResult:
     status: str
-    frame: object | None = None
+    frame: np.ndarray | None = None
     message: str = ""
     retries_in_window: int = 0
 
@@ -650,7 +650,7 @@ class NetworkReconnectGuard:
         adapter=None,
         require_visual_hint: bool = False,
         force_ocr: bool = False,
-        dismiss_overlay_fn: Callable[[object], bool] | None = None,
+        dismiss_overlay_fn: Callable[[np.ndarray], bool] | None = None,
         max_wait_override: float | None = None,
         handback_on_update: bool = False,
     ) -> NetworkRecoveryResult:

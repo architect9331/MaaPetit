@@ -25,7 +25,7 @@ class ForegroundChanged(RuntimeError):
     """A guarded input was cancelled before submission after a focus pause."""
 
 
-_ACTIVE = ContextVar("foreground_task", default=None)
+_ACTIVE: ContextVar[ForegroundSession | None] = ContextVar("foreground_task", default=None)
 REFOCUS_INTERVAL = 3
 DEFAULT_STOP_POLL_INTERVAL = 0.1
 _SESSIONS = OrderedDict()
