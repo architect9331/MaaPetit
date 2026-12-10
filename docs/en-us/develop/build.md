@@ -103,7 +103,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Package
 
 1. Verifies host Python `>= 3.11` and runs `python scripts/release.py check` (lockfiles, three-file client version parity, OCR model byte sizes and SHA-256 hashes, `interface.json` imports/locales, JSON syntax, Python `compile()` syntax, and GitHub `< 100 MiB` file limit).
 2. Verifies Node `v24.13.0` and `pnpm@10.28.0`, runs `pnpm install --frozen-lockfile`, and compiles the frontend (`client/dist`) plus Tauri release executable (`client/src-tauri/target/release/mxu.exe`) via `pnpm build:app`.
-3. Downloads CPython `3.12.10` and MaaFramework SDK `5.14.2` into `.build/downloads/` (SHA-256 verified against `build/runtime.lock.json`) and installs the 6 locked Windows x64 wheels into the embedded runtime via `uv export --frozen --no-default-groups` + `uv pip install --target --require-hashes`.
+3. Downloads CPython `3.12.10` into `.build/downloads/` (SHA-256 verified against `build/runtime.lock.json`), installs the 6 locked Windows x64 wheels via `uv export --frozen --no-default-groups` + `uv pip install --target --require-hashes`, and moves MaaFramework native libraries and `MaaAgentBinary` directly from the installed wheels into `maafw/`.
 4. Assembles a clean runtime staging tree, generates `maafw/integrity.json`, collects third-party npm and Cargo dependency licenses, and runs two isolated embedded-Python verification subprocesses (MaaFramework CPU bundle load + `agent/main.py` custom action/recognition registration).
 5. Emits release archives, optional installer and checksums under `artifacts/` (where `{version}` comes from `interface.json`):
    - `artifacts/MaaPetit-v{version}-win-x86_64.zip`: portable Windows x64 runtime package.
@@ -135,21 +135,20 @@ Optional parameters on `scripts/build.ps1`:
 
 ### `build/runtime.lock.json` & `uv.lock`
 
-`build/runtime.lock.json` stores only the SHA-256 digests for the two non-PyPI Windows x64 archives (their versions and URLs are derived from `.python-version` and `uv.lock`, avoiding duplicate version declarations):
+`build/runtime.lock.json` stores only the SHA-256 digest for the non-PyPI Windows x64 embedded CPython archive (version and URL are derived from `.python-version`):
 
 - **Embedded CPython** (`python_embed_sha256`): `python-{version}-embed-amd64.zip` from `.python-version`, configured with `python312._pth` enabling `Lib/site-packages` and `import site`.
-- **MaaFramework SDK** (`maafw_sdk_sha256`): `MAA-win-x86_64-v{version}.zip` from `uv.lock`'s `maafw` package, extracting `bin/*.dll` into `maafw/`, `share/MaaAgentBinary/*` into `maafw/MaaAgentBinary/`, and `LICENSE.md` to `licenses/MaaFramework-LGPL-3.0.md`.
 
-`pyproject.toml` and `uv.lock` are the single source of truth for Python dependencies (6 runtime packages under `[project].dependencies`; release/dev tools such as `pillow` stay isolated in `[dependency-groups]` and never enter the shipped runtime):
+`pyproject.toml` and `uv.lock` are the single source of truth for Python dependencies and MaaFramework native libraries (6 runtime packages under `[project].dependencies`; release/dev tools such as `pillow` stay isolated in `[dependency-groups]` and never enter the shipped runtime):
 
-- `maafw==5.14.2` (duplicate `maa/bin/` DLLs removed in favor of `maafw/`)
-- `MaaAgentBinary==1.0.1`
+- `maafw==5.14.2` (`maa/bin/` native libraries moved directly into `maafw/`)
+- `MaaAgentBinary==1.0.1` (moved into `maafw/MaaAgentBinary/`)
 - `numpy==1.26.4`
 - `opencv-python==4.10.0.84`
 - `scipy==1.13.1`
 - `StrEnum==0.4.15`
 
-`scripts/release.py` exports the locked runtime dependencies with `uv export --frozen --no-default-groups` and installs verified binary wheels plus the local `maapetit` package (`src/maapetit/`) directly into `python/Lib/site-packages` with `uv pip install --target`, so the embedded Python runtime never installs or runs `pip`. During staging, `prepare()` also writes `maafw/integrity.json` (recording sizes and SHA-256 hashes of all `maafw/*.dll` files for client-side load-failure diagnostics) and copies `build/runtime.lock.json` to `runtime-manifest.json`.
+`scripts/release.py` (Windows) and `scripts/package_linux.py` (Linux) export the locked runtime dependencies with `uv export --frozen --no-default-groups`, install verified binary wheels plus `maapetit` (`src/maapetit/`) via `uv pip install --target --require-hashes`, and promote `site-packages/maa/bin` and `MaaAgentBinary` into `maafw/` with `maafw/integrity.json` and `licenses/MaaFramework-LGPL-3.0.md` — no separate SDK archive download is needed.
 
 ### `build/resource-models.lock.json`
 

@@ -124,7 +124,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Package
 
 1. 验证主机 Python 版本 `>= 3.11`，调用 `python scripts/release.py check` 核对源码清单、三端版本号、JSON/Python 语法与 OCR 模型 SHA-256。
 2. 核对 Node.js `v24.13.0` 与 pnpm `10.28.0`，在 `client/` 下执行 `pnpm install --frozen-lockfile` 与 `pnpm build:app`（调用 `tauri build --no-bundle -- --locked`）。
-3. 按 `build/runtime.lock.json` 从锁定地址下载嵌入式 Python `3.12.10` 与 MaaFramework SDK `5.14.2`（核对 SHA-256，缓存在 `.build/downloads/`），再通过 `uv export --frozen --no-default-groups` 与 `uv pip install --target --require-hashes` 将 6 个锁定 Windows x64 Python wheels 安装进嵌入式运行环境。
+3. 按 `build/runtime.lock.json` 从锁定地址下载嵌入式 Python `3.12.10`（核对 SHA-256，缓存在 `.build/downloads/`），再通过 `uv export --frozen --no-default-groups` 与 `uv pip install --target --require-hashes` 安装 6 个锁定 Windows x64 Python wheels，并将 `maafw` / `MaaAgentBinary` wheel 中的原生库直接移至 `maafw/`。
 4. 在临时 staging 目录组装运行环境，在真实内嵌 Python 下执行 Agent 模块导入与 MaaFramework 资源加载自检（`verify-runtime`），收集第三方依赖许可证，打包完成后自动清理 staging 目录。
 5. 在 `artifacts/` 下产出运行包、源码包、可选传统安装包与校验清单：
    - `artifacts/MaaPetit-v<interface版本>-win-x86_64.zip`：开箱即用的 Windows x64 便携运行包。
@@ -167,16 +167,15 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Build
 
 ### Python 与 MaaFramework 锁定（`build/runtime.lock.json` 与 `uv.lock`）
 
-`build/runtime.lock.json` 仅记录两个非 PyPI Windows x64 二进制压缩包的 SHA-256 校验值（版本号与下载地址分别由 `.python-version` 和 `uv.lock` 推导，避免重复声明版本号）：
+`build/runtime.lock.json` 仅记录非 PyPI 的 Windows x64 嵌入式 CPython 压缩包的 SHA-256 校验值（版本号与下载地址由 `.python-version` 推导）：
 
 - CPython 嵌入式包（`python_embed_sha256`）：按 `.python-version` 推导 `python-{version}-embed-amd64.zip`
-- MaaFramework 原生 SDK（`maafw_sdk_sha256`）：按 `uv.lock` 中的 `maafw` 版本推导 `MAA-win-x86_64-v{version}.zip`
 
-根目录 `pyproject.toml` 与 `uv.lock` 作为 Python 依赖的单一真源（`[project].dependencies` 仅包含 6 个运行时依赖，`pillow` 等发版/开发辅助依赖隔离在 `[dependency-groups]` 中，不会进入运行包）：
+根目录 `pyproject.toml` 与 `uv.lock` 作为全部 Python 依赖及 MaaFramework 原生动态库的单一真源（`[project].dependencies` 仅包含 6 个运行时依赖，`pillow` 等发版/开发辅助依赖隔离在 `[dependency-groups]` 中，不会进入运行包）：
 
 - `maafw==5.14.2`、`MaaAgentBinary==1.0.1`、`numpy==1.26.4`、`opencv-python==4.10.0.84`、`scipy==1.13.1`、`StrEnum==0.4.15`
 
-`scripts/release.py` 在打包时执行 `uv export --frozen --no-default-groups` 并通过 `uv pip install --target --require-hashes --only-binary :all:` 将锁定 wheel 以及本地 `maapetit` 包（`src/maapetit/`）直接写入嵌入式 `python/Lib/site-packages`（同时移除与 `maafw/` 重复的 `maa/bin/` DLL），运行包内无需安装 `pip`，也无需在用户机器上联网拉取依赖。更新 Python 依赖时只需更新 `pyproject.toml` 并执行 `uv lock`；若升级 `maafw` 或 Python 版本，须同步更新 `.python-version` 与 `build/runtime.lock.json`。
+`scripts/release.py`（Windows）与 `scripts/package_linux.py`（Linux）在打包时执行 `uv export --frozen --no-default-groups` 并通过 `uv pip install --target --require-hashes --only-binary :all:` 安装锁定 wheel 与本地 `maapetit` 包，随后将 `site-packages/maa/bin` 与 `MaaAgentBinary` 直接移至运行包根目录的 `maafw/`（零重复下载、零重复副本）。升级 `maafw` 等依赖只需更新 `pyproject.toml` 并执行 `uv lock`；仅升级嵌入式 CPython 版本时需同步更新 `.python-version` 与 `build/runtime.lock.json`。
 
 ### OCR 模型锁定（`build/resource-models.lock.json`）
 
