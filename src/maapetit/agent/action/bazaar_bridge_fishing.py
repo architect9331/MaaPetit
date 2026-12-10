@@ -75,7 +75,7 @@ from maapetit.agent.fishing_vision import (
     NO_STAMINA_KEYWORDS,
     REJECT_CAST_KEYWORDS,
     dismiss_fishing_blocking_popup,
-    has_fishing_social_popup,
+    has_fishing_blocking_popup_cue,
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
@@ -775,10 +775,10 @@ class BazaarBridgeFishingAction(CustomAction):
                 break
             if (now_b - last_popup_check_at) >= 1.2:
                 last_popup_check_at = now_b
-                friend_hit = has_fishing_social_popup(frame)
+                popup_hit = has_fishing_blocking_popup_cue(frame)
                 rod_occluded = False
                 if (
-                    not friend_hit
+                    not popup_hit
                     and getattr(vision, "rod_action_ready", False)
                     and not is_idle_hud(vision, frame)
                     and not is_cast_line_active(vision, frame)
@@ -787,7 +787,7 @@ class BazaarBridgeFishingAction(CustomAction):
                     rod_occluded = occluded_hud_streak >= 2
                 else:
                     occluded_hud_streak = 0
-                if friend_hit or rod_occluded:
+                if popup_hit or rod_occluded:
                     cleared, after_pop = dismiss_fishing_blocking_popup(runtime, frame)
                     occluded_hud_streak = 0
                     if cleared:
@@ -1187,7 +1187,7 @@ class BazaarBridgeFishingAction(CustomAction):
 
             if (
                 (fishing_vision.tool_tab_ready and not fishing_vision.is_tool_visible(frame))
-                or has_fishing_social_popup(frame)
+                or has_fishing_blocking_popup_cue(frame)
             ):
                 cleared, _ = dismiss_fishing_blocking_popup(runtime, frame)
                 if cleared:

@@ -1181,7 +1181,7 @@ class TestManualStopSummary(unittest.TestCase):
         # still intercepts and clears the modal even if backdrop-blurred Tab passes template threshold.
         self._run_until_stopped(
             cf_mod, action, {},
-            has_fishing_social_popup=lambda _f: popup_state["active"],
+            has_fishing_blocking_popup_cue=lambda _f: popup_state["active"],
             dismiss_fishing_blocking_popup=_dismiss,
             segment_open_ocean=lambda *_a, **_kw: no_sea,
             segment_coastal_scene=lambda *_a, **_kw: (no_sea, no_sea),

@@ -65,7 +65,7 @@ from maapetit.agent.fishing_vision import (
     NO_STAMINA_KEYWORDS,
     REJECT_CAST_KEYWORDS,
     dismiss_fishing_blocking_popup,
-    has_fishing_social_popup,
+    has_fishing_blocking_popup_cue,
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
@@ -332,7 +332,7 @@ class FishingAction(CustomAction):
                         and not is_idle_hud(vision, pre_frame)
                         and not is_cast_line_active(vision, pre_frame)
                     )
-                    or has_fishing_social_popup(pre_frame)
+                    or has_fishing_blocking_popup_cue(pre_frame)
                 ):
                     cleared, refreshed = dismiss_fishing_blocking_popup(runtime, pre_frame)
                     if cleared and refreshed is not None:
@@ -668,10 +668,10 @@ class FishingAction(CustomAction):
 
                     if (now_b - last_popup_check_at) >= 1.2:
                         last_popup_check_at = now_b
-                        friend_hit = has_fishing_social_popup(frame)
+                        popup_hit = has_fishing_blocking_popup_cue(frame)
                         rod_occluded = False
                         if (
-                            not friend_hit
+                            not popup_hit
                             and getattr(vision, "rod_action_ready", False)
                             and not is_idle_hud(vision, frame)
                             and not is_cast_line_active(vision, frame)
@@ -680,7 +680,7 @@ class FishingAction(CustomAction):
                             rod_occluded = occluded_hud_streak >= 2
                         else:
                             occluded_hud_streak = 0
-                        if friend_hit or rod_occluded:
+                        if popup_hit or rod_occluded:
                             cleared, after_pop = dismiss_fishing_blocking_popup(runtime, frame)
                             occluded_hud_streak = 0
                             if cleared:

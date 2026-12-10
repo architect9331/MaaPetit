@@ -111,6 +111,21 @@ PHONE_MENU_APP_KEYWORDS = (
     "小街角",
 )
 QUICK_FOOD_PANEL_KEYWORDS = ("力气耗尽时可依次食用",)
+# Feature-guide dialogs (e.g. 「什么是「印象灯塔」？」) end in a single safe acknowledgement pill.
+# Matched as a whole OCR line (never as a substring) so ordinary body text can never trigger it.
+GUIDE_CONFIRM_BUTTON_KEYWORDS = (
+    "学会了",
+    "知道了",
+    "我知道了",
+    "明白了",
+    "好的",
+    "gotit",
+)
+# Any of these next to an acknowledgement pill means the dialog is not a read-only guide.
+GUIDE_CONFIRM_FORBID_KEYWORDS = (
+    "购买", "续费", "充值", "支付", "前往", "退出游戏", "确定退出",
+    "取消", "消耗", "分解", "删除", "放弃",
+)
 
 CENTER_TOAST_ROI = (260, 110, 760, 250)
 BLOCKING_PROMPT_ROI = (300, 540, 680, 175)
@@ -123,6 +138,9 @@ FRIEND_SUMMARY_CLOSE_POINT = (1062, 123)
 FRIENDSHIP_STARS_ROI = (530, 120, 220, 136)
 FRIENDSHIP_TITLE_ROI = (386, 309, 508, 104)
 FRIENDSHIP_PROMPT_ROI = (365, 550, 550, 148)
+# Centered feature-guide acknowledgement pill (1280x720): measured at x 535..746, y 565..615.
+GUIDE_CONFIRM_ROI = (440, 500, 400, 160)
+GUIDE_CONFIRM_BUTTON_POINT = (640, 590)
 # Left-side item gain toast (1280x720 verified on real catch recordings):
 # Circular fish icon sits at x=22..62, y=390..432; bold white fish name starts at x≈69, y≈400.
 # Long English names extend farther right than the original Chinese crop.
@@ -1835,7 +1853,7 @@ def make_pre_eat_ready_fn(
             return False
         if check_call_popup and (
             detect_incoming_call_popup(frame) is not None
-            or has_fishing_social_popup(frame)
+            or has_fishing_blocking_popup_cue(frame)
         ):
             return False
         if has_dialogue and detect_dialogue(frame) is not None:
@@ -2263,7 +2281,7 @@ def run_reel_loop(
                 else:
                     tab_visible_streak = 0
 
-            # Priority 2.5: Blocking social modal occluding the water during reeling.
+            # Priority 2.5: Blocking social/guide modal occluding the water during reeling.
             # Note: the game hides both the idle Tab badge and active cast-rod icon during
             # side-view reeling, so HUD absence must NEVER be treated as popup occlusion here.
             if (
@@ -2272,7 +2290,7 @@ def run_reel_loop(
                 and now >= next_popup_check_at
             ):
                 next_popup_check_at = now + 1.0
-                if has_fishing_social_popup(frame):
+                if has_fishing_blocking_popup_cue(frame):
                     _hold(False)
                     if dismiss_blocking_popup(frame):
                         tab_visible_streak = 0
@@ -2657,8 +2675,24 @@ def _is_map_blocking(runtime, frame) -> bool:
     return True
 
 
+def _normalize_guide_button_line(text: str) -> str:
+    """Strip OCR punctuation/space noise so an acknowledgement pill reads as one comparable token."""
+    return re.sub(r"[\s·・.,，。！!？?「」『』【】()（）\-—_~]", "", str(text)).casefold()
+
+
+def _matches_guide_confirm_lines(texts: Iterable[str]) -> bool:
+    """Return True when a whole OCR line is a safe read-only acknowledgement pill label."""
+    lines = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
+    if not lines:
+        return False
+    joined = "".join(lines)
+    if any(bad in joined for bad in GUIDE_CONFIRM_FORBID_KEYWORDS):
+        return False
+    return any(_normalize_guide_button_line(line) in GUIDE_CONFIRM_BUTTON_KEYWORDS for line in lines)
+
+
 def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
-    """Return overlay kind ('monthly_card' | 'reward_overlay' | 'friend_summary' | 'phone_menu' | 'quick_food_panel') if OCR matches a safe AFK blocking popup."""
+    """Return overlay kind ('monthly_card' | 'reward_overlay' | 'friend_summary' | 'phone_menu' | 'quick_food_panel' | 'guide_confirm') if OCR matches a safe AFK blocking popup."""
     lines = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
     if not lines:
         return None
@@ -2671,6 +2705,8 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
         return "phone_menu"
     if any(kw in joined for kw in QUICK_FOOD_PANEL_KEYWORDS):
         return "quick_food_panel"
+    if _matches_guide_confirm_lines(lines):
+        return "guide_confirm"
     if any(bad in joined for bad in BLOCKING_PURCHASE_FORBID_KEYWORDS):
         return None
     # Explicit daily-claim cues (e.g. 种星月卡每日福利 / 点击空白处领取奖励) stay claimable
@@ -2721,6 +2757,98 @@ def _has_friendship_completion_cue(frame: np.ndarray | None) -> bool:
 def has_fishing_social_popup(frame: np.ndarray | None) -> bool:
     """Gate OCR for the two social popups that can cover the fishing HUD."""
     return detect_friend_summary_popup(frame) is not None or _has_friendship_completion_cue(frame)
+
+
+def detect_guide_confirm_popup(bgr: np.ndarray | None) -> tuple[int, int] | None:
+    """Fast (<0.3ms, zero-OCR) detector for a centered feature-guide dialog; returns its 1280x720 pill XY.
+
+    Only reports the bright cream acknowledgement pill sitting on a dimmed modal backdrop, so open
+    scenery, reeling water and ordinary HUD toasts never trigger the OCR pass. Callers must still
+    confirm the pill text through OCR before clicking anything.
+    """
+    if bgr is None or not isinstance(bgr, np.ndarray) or bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
+        return None
+    fh, fw = bgr.shape[:2]
+    if fh < 120 or fw < 160:
+        return None
+
+    def _crop_norm(rx: int, ry: int, rw: int, rh: int) -> np.ndarray:
+        if fh == 720 and fw == 1280:
+            return bgr[ry : ry + rh, rx : rx + rw]
+        sx = fw / 1280.0
+        sy = fh / 720.0
+        x0 = max(0, min(fw - 1, int(round(rx * sx))))
+        y0 = max(0, min(fh - 1, int(round(ry * sy))))
+        x1 = max(x0 + 1, min(fw, int(round((rx + rw) * sx))))
+        y1 = max(y0 + 1, min(fh, int(round((ry + rh) * sy))))
+        crop = bgr[y0:y1, x0:x1]
+        interp = cv2.INTER_AREA if (x1 - x0 >= rw and y1 - y0 >= rh) else cv2.INTER_LINEAR
+        return cv2.resize(crop, (rw, rh), interpolation=interp)
+
+    rx, ry, rw, rh = GUIDE_CONFIRM_ROI
+    win = _crop_norm(rx, ry, rw, rh)
+    if win.size == 0:
+        return None
+    win_hsv = cv2.cvtColor(win, cv2.COLOR_BGR2HSV)
+    cream = ((win_hsv[:, :, 1] <= 60) & (win_hsv[:, :, 2] >= 200)).astype(np.uint8)
+    num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(cream)
+    if num_lbl <= 1:
+        return None
+
+    best: tuple[float, int, int] | None = None
+    for idx in range(1, num_lbl):
+        bx, by, bw, bh, area = (int(v) for v in stats[idx])
+        if not (140 <= bw <= 300 and 28 <= bh <= 80 and area >= 5000):
+            continue
+        aspect = bw / float(max(1, bh))
+        if not (2.2 <= aspect <= 7.0):
+            continue
+        cx = rx + bx + bw // 2
+        cy = ry + by + bh // 2
+        # The pill is horizontally centered; reject off-center bright panels.
+        if abs(cx - 640) > 70:
+            continue
+        # The pill interior must be uniformly bright (a flat capsule, not a bright scenery patch).
+        pill_v = win_hsv[by : by + bh, bx : bx + bw, 2]
+        if float(np.median(pill_v)) < 200.0:
+            continue
+        # Every side of the pill must be a dimmed modal backdrop, never bright open scenery.
+        px0, py0 = rx + bx, ry + by
+        px1, py1 = px0 + bw, py0 + bh
+        surrounds = (
+            _crop_norm(px0 - 110, py0, 90, bh),      # left
+            _crop_norm(px1 + 20, py0, 90, bh),       # right
+            _crop_norm(px0, py0 - 70, bw, 55),       # above
+            _crop_norm(px0, py1 + 15, bw, 55),       # below
+        )
+        dimmed = True
+        for band in surrounds:
+            if band.size == 0:
+                dimmed = False
+                break
+            if float(np.median(cv2.cvtColor(band, cv2.COLOR_BGR2HSV)[:, :, 2])) > 115.0:
+                dimmed = False
+                break
+        if not dimmed:
+            continue
+        score = float(area) * float(np.median(pill_v))
+        if best is None or score > best[0]:
+            best = (score, cx, cy)
+    return (best[1], best[2]) if best is not None else None
+
+
+def has_fishing_guide_popup(frame: np.ndarray | None) -> bool:
+    """Gate OCR for the centered feature-guide dialogs that can cover the fishing HUD."""
+    return detect_guide_confirm_popup(frame) is not None
+
+
+def has_fishing_blocking_popup_cue(frame: np.ndarray | None) -> bool:
+    """Zero-OCR gate for every popup kind that can cover the fishing HUD.
+
+    Used by the cast / bite-wait / reel loops to decide when the OCR-backed
+    `dismiss_fishing_blocking_popup(...)` pass is worth its cost.
+    """
+    return has_fishing_social_popup(frame) or has_fishing_guide_popup(frame)
 
 
 def _matches_friendship_completion(runtime, frame: np.ndarray) -> bool:
@@ -2783,6 +2911,25 @@ def _find_safe_prompt_click_xy(hits: Sequence[object]) -> tuple[int, int] | None
     return None
 
 
+def _find_guide_confirm_click_xy(hits: Sequence[object]) -> tuple[int, int] | None:
+    """Return the center of an acknowledgement pill OCR hit inside `BLOCKING_PROMPT_ROI`, if any."""
+    px0, py0, pw, ph = BLOCKING_PROMPT_ROI
+    for hit in hits:
+        text = str(getattr(hit, "text", "") or "").strip()
+        box = getattr(hit, "box", None)
+        if not text or not box or len(box) != 4:
+            continue
+        if _normalize_guide_button_line(text) not in GUIDE_CONFIRM_BUTTON_KEYWORDS:
+            continue
+        bx, by, bw, bh = (int(v) for v in box)
+        if bw <= 0 or bh <= 0:
+            continue
+        cx, cy = bx + bw // 2, by + bh // 2
+        if px0 <= cx <= (px0 + pw) and py0 <= cy <= (py0 + ph):
+            return (cx, cy)
+    return None
+
+
 def _default_friend_summary_close_xy(runtime) -> tuple[int, int]:
     """Compute fallback 1280x720 close-button coordinates scaled for 16:9 / 16:10 viewports."""
     raw_scale = getattr(runtime, "capture_vertical_scale", 1.0)
@@ -2798,7 +2945,7 @@ def dismiss_fishing_blocking_popup(
     *,
     max_steps: int = 6,
 ) -> tuple[bool, np.ndarray | None]:
-    """Safely claim/dismiss daily-reset monthly card, item-reward, friend-summary, overeat, phone-menu, or quick-food popups.
+    """Safely claim/dismiss daily-reset monthly card, item-reward, friend-summary, overeat, phone-menu, quick-food, or feature-guide popups.
 
     Intended to be called only when the normal fishing HUD is missing/blocked or when a fast visual
     popup detector triggers, so normal gameplay incurs 0 OCR cost.
@@ -2811,6 +2958,8 @@ def dismiss_fishing_blocking_popup(
 
     dismissed_any = False
     friend_summary_attempts = 0
+    guide_attempts = 0
+    guide_hint_logged = False
     prev_overlay_kind: str | None = None
     same_overlay_attempts = 0
     steps = max(1, int(max_steps))
@@ -2833,6 +2982,7 @@ def dismiss_fishing_blocking_popup(
         visual_close_xy = detect_friend_summary_popup(curr) if isinstance(curr, np.ndarray) else None
         kind: str | None = None
         prompt_click_xy: tuple[int, int] | None = None
+        guide_click_xy: tuple[int, int] | None = None
         if visual_close_xy is not None:
             title_hits = runtime.ocr(roi=FRIEND_SUMMARY_TITLE_ROI, frame=curr)
             title_texts = [getattr(h, "text", "") for h in title_hits]
@@ -2850,6 +3000,8 @@ def dismiss_fishing_blocking_popup(
             modal_texts = [getattr(h, "text", "") for h in modal_hits]
             kind = _matches_blocking_overlay_texts((*prompt_texts, *modal_texts))
             prompt_click_xy = _find_safe_prompt_click_xy(prompt_hits)
+            if kind == "guide_confirm":
+                guide_click_xy = _find_guide_confirm_click_xy((*prompt_hits, *modal_hits))
             if kind == "phone_menu":
                 left_joined = "".join(
                     getattr(h, "text", "")
@@ -2859,7 +3011,46 @@ def dismiss_fishing_blocking_popup(
                 if sum(1 for kw in PHONE_MENU_APP_KEYWORDS if kw in left_joined) < 2:
                     kind = None
         if kind is None:
+            # A pill was seen but no safe acknowledgement label was read: never click blindly.
+            if (
+                not guide_hint_logged
+                and isinstance(curr, np.ndarray)
+                and detect_guide_confirm_popup(curr) is not None
+            ):
+                guide_hint_logged = True
+                runtime.log("检测到疑似功能引导弹窗，但未识别到安全的确认按钮文字，暂不点击。", detail=True)
             break
+
+        if kind == "guide_confirm":
+            prev_overlay_kind = None
+            same_overlay_attempts = 0
+            target_xy = guide_click_xy if guide_click_xy is not None else GUIDE_CONFIRM_BUTTON_POINT
+            if guide_attempts == 0:
+                runtime.click(target_xy[0], target_xy[1], post_delay=0.60)
+            elif guide_attempts == 1:
+                try:
+                    runtime.click(target_xy[0], target_xy[1], post_delay=0.60, hold_alt=True)
+                except TypeError:
+                    runtime.click(target_xy[0], target_xy[1], post_delay=0.60)
+            else:
+                press_fn = getattr(runtime, "press_key", None)
+                if callable(press_fn):
+                    press_fn(VK_ESCAPE, post_delay=0.60)
+                else:
+                    runtime.click(target_xy[0], target_xy[1], post_delay=0.60)
+            guide_attempts += 1
+            after_guide = runtime.capture()
+            if after_guide is None:
+                break
+            curr = after_guide
+            # Only report a dismissal once the dialog is really gone, so callers keep retrying otherwise.
+            if _matches_guide_confirm_lines(
+                [getattr(h, "text", "") for h in runtime.ocr(roi=BLOCKING_PROMPT_ROI, frame=curr)]
+            ):
+                continue
+            dismissed_any = True
+            runtime.log("检测到功能引导弹窗遮挡画面，已自动点击确认按钮并继续挂机。", detail=True)
+            continue
 
         if kind in ("phone_menu", "quick_food_panel"):
             prev_overlay_kind = None
