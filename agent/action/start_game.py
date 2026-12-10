@@ -70,7 +70,7 @@ def _is_in_game_ready(runtime: Runtime, frame) -> bool:
 
 def _is_hwnd_alive(runtime: Runtime) -> bool:
     if os.name != "nt":
-        return True
+        return bool(getattr(runtime.controller, "connected", True))
     try:
         info = runtime.controller.info
     except Exception:

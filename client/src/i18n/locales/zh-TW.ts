@@ -767,6 +767,7 @@ export default {
     portal: 'Portal',
     uinputWidth: '寬 (px)',
     uinputHeight: '高 (px)',
+    uinputSizeRequired: 'UInput 需要填寫螢幕寬高（像素），例如 1920 × 1080。',
     playcover: 'PlayCover (macOS)',
     macos: 'macOS 視窗',
     macosPermissionsRequired:

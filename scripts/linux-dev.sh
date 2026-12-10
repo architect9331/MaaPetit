@@ -134,7 +134,12 @@ case "$ACTION" in
         done
 
         export MAAPETIT_DEV_HOME="$RUN_DIR"
+        export MAAFW_BINARY_PATH="$RUN_DIR/maafw"
         export LD_LIBRARY_PATH="$RUN_DIR/maafw${SO_DIRS:+:$SO_DIRS}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        if [[ -z "${MAAPETIT_PYTHON:-}" ]] && [[ -x "$ROOT/.venv/bin/python3" ]]; then
+            export MAAPETIT_PYTHON="$ROOT/.venv/bin/python3"
+        fi
+        printf 'info: agent Python: %s\n' "${MAAPETIT_PYTHON:-python3 (PATH)}" >&2
         cd "$RUN_DIR"
         exec "$RUN_DIR/mxu"
         ;;

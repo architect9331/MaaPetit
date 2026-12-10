@@ -773,6 +773,7 @@ export default {
     portal: 'Portal',
     uinputWidth: '너비 (px)',
     uinputHeight: '높이 (px)',
+    uinputSizeRequired: 'UInput에는 화면 너비와 높이(픽셀, 예: 1920 × 1080)가 필요합니다.',
     playcover: 'PlayCover (macOS)',
     macos: 'macOS 창',
     macosPermissionsRequired:

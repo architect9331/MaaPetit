@@ -33,7 +33,8 @@
   "auto_update_maafw": true,
   "icon": "resource/icon.png",
   "agent_OS": [
-    "win"
+    "win",
+    "linux"
   ],
   "controller": [
     {
@@ -55,6 +56,32 @@
         "mouse": "Seize",
         "keyboard": "Seize"
       }
+    },
+    {
+      "name": "petit_linux_gamescope",
+      "label": "$controller.petit_linux_gamescope.label",
+      "description": "$controller.petit_linux_gamescope.description",
+      "type": "Linux",
+      "display_short_side": 720,
+      "linux": {
+        "screencap": "PipeWire",
+        "pipewire_source": "Gamescope",
+        "input": "Libei",
+        "use_win32_vk_code": true
+      }
+    },
+    {
+      "name": "petit_linux_portal",
+      "label": "$controller.petit_linux_portal.label",
+      "description": "$controller.petit_linux_portal.description",
+      "type": "Linux",
+      "display_short_side": 720,
+      "linux": {
+        "screencap": "PipeWire",
+        "pipewire_source": "Portal",
+        "input": "UInput",
+        "use_win32_vk_code": true
+      }
     }
   ],
   "resource": [
@@ -66,7 +93,9 @@
         "./resource"
       ],
       "controller": [
-        "petit_windows"
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal"
       ]
     }
   ],

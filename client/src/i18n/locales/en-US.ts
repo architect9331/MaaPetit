@@ -777,6 +777,7 @@ export default {
     portal: 'Portal',
     uinputWidth: 'Width (px)',
     uinputHeight: 'Height (px)',
+    uinputSizeRequired: 'UInput needs the screen width and height in pixels (for example 1920 × 1080).',
     playcover: 'PlayCover (macOS)',
     macos: 'macOS Window',
     macosPermissionsRequired:
