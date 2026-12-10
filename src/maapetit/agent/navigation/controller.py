@@ -62,16 +62,24 @@ def send_mouse(user32, flags, *, dx=0, dy=0, data=0):
     return user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(event)) == 1
 
 
-def is_win32_controller_info(info: object) -> bool:
-    """Return True if `controller.info` points to a valid Win32 window (native or HDR CustomController proxy)."""
+def _parse_win32_controller_info(info: object) -> tuple[int, int] | None:
+    """Parse `(hwnd, screencap_method)` from a valid Win32 or HDR CustomController `info` dict."""
     if not isinstance(info, dict):
-        return False
+        return None
     hwnd = info.get("hwnd")
     if type(hwnd) is not int or not 0 < hwnd < 2 ** (ctypes.sizeof(ctypes.c_void_p) * 8):
-        return False
+        return None
     # MaaFramework `MaaControllerGetInfo` forces `type="custom"` on CustomController proxies even
     # when `get_info()` forwards a real Win32 `hwnd` (e.g. Rust HDR WGC tonemap proxy).
-    return info.get("type") in ("win32", "custom")
+    if info.get("type") not in ("win32", "custom"):
+        return None
+    capture_method = info.get("screencap_method", 0)
+    return (hwnd, capture_method if type(capture_method) is int else 0)
+
+
+def is_win32_controller_info(info: object) -> bool:
+    """Return True if `controller.info` points to a valid Win32 window (native or HDR CustomController proxy)."""
+    return _parse_win32_controller_info(info) is not None
 
 
 def is_linux_controller_info(info: object) -> bool:
@@ -83,50 +91,501 @@ def is_linux_controller_info(info: object) -> bool:
 
 class ForegroundInput:
     """Bounded Maa key pulses. Stop/focus loss always releases held keys."""
+
+    platform_mode: str
+    supports_background_window_messages: bool
+    capture_requires_foreground: bool
+
+    def __new__(cls, *args, **kwargs):
+        if cls is ForegroundInput:
+            target = Win32ForegroundInput if os.name == "nt" else LinuxForegroundInput
+            return super().__new__(target)
+        return super().__new__(cls)
+
     def __init__(self, controller, stopped, ready=lambda: True, bindings=None):
         self.controller = controller
         self.stopped = stopped
         self.ready = ready
-        self.held = set()
-        self.buttons = set()
+        self.held: set[int] = set()
+        self.buttons: set[int] = set()
         self._bg_left_held = False
         self._bg_left_lparam = 0
         self.bindings = bindings or GameKeys()
+
+    def _register_active_session(self) -> None:
+        from maapetit.agent.task_control import active_session
+        session = active_session()
+        if session is not None:
+            session.register(self)
+
+    def window_alive(self) -> bool:
+        raise NotImplementedError
+
+    def minimized(self) -> bool:
+        raise NotImplementedError
+
+    def foreground(self) -> bool:
+        raise NotImplementedError
+
+    def check(self) -> None:
+        raise NotImplementedError
+
+    def capturable(self) -> bool:
+        raise NotImplementedError
+
+    def pulse_key_brief_focus(self, key: int) -> bool:
+        raise NotImplementedError
+
+    def click_window_key(self, key, pause=None, seconds=.05):
+        raise NotImplementedError
+
+    def click_window_pos(
+        self,
+        x,
+        y,
+        pause=None,
+        seconds=.06,
+        *,
+        with_cursor_pos: bool = True,
+        hold_alt: bool = False,
+        ref_size: tuple[int, int] = (1280, 720),
+    ):
+        raise NotImplementedError
+
+    def swipe_window_pos(
+        self,
+        begin: tuple[int, int],
+        end: tuple[int, int],
+        duration_ms: int = 160,
+        *,
+        end_hold_ms: int = 0,
+        ref_size: tuple[int, int] = (1280, 720),
+    ) -> bool:
+        raise NotImplementedError
+
+    def scroll_window_pos(
+        self,
+        x: int,
+        y: int,
+        dx: int,
+        dy: int,
+        *,
+        steps: int = 1,
+        step_interval: float = 0.025,
+        ref_size: tuple[int, int] = (1280, 720),
+    ) -> bool:
+        raise NotImplementedError
+
+    @property
+    def generation(self):
+        from maapetit.agent.task_control import active_session
+        session = active_session()
+        return session.generation if session else 0
+
+    def bg_left_down(self) -> bool:
+        raise NotImplementedError
+
+    def bg_left_up(self) -> bool:
+        raise NotImplementedError
+
+    def release(self):
+        # Maa Seize's key_up can refocus the game. Direct ups on focus loss avoid
+        # stealing focus while still preventing globally stuck movement keys.
+        for key in list(self.held):
+            self.release_key(key)
+        for button in list(self.buttons):
+            self.release_mouse(button)
+        self.bg_left_up()
+
+    def face_camera(self):
+        """Align the character to the camera with a brief Ctrl+forward pulse."""
+        forward = self.bindings.get("forward")
+        control = Binding("key", 17)
+        if forward.kind != "key" or forward.code in {17, 162, 163}:
+            raise NavigationError("朝向对齐需要前进键为 Ctrl 以外的键盘按键。")
+        self.check()
+        if not self.ready():
+            raise NavigationError("当前不是可移动的主界面，未调整角色朝向。")
+        self.release()
+        generation = self.generation
+        hold, settle = .08, .4
+        try:
+            self._down(control)
+            if self.generation != generation:
+                raise NavigationError("调整朝向时游戏前台发生变化，请重新确认朝向。")
+            started = time.monotonic()
+            self._down(forward)
+            # Count key-down submission time within the short pulse. Never
+            # restore a held W after focus loss or perform OCR while holding it.
+            self.wait(max(0, hold-(time.monotonic()-started)), restore=False)
+        finally:
+            # Release W before Ctrl so cleanup cannot leave ordinary forward
+            # movement held. These releases also work after Stop/focus loss.
+            try:
+                self.release_key(forward.code)
+                released_at = time.monotonic()
+            finally:
+                self.release_key(control.code)
+        self.wait(settle, restore=False)
+        if self.generation != generation:
+            raise NavigationError("调整朝向时游戏前台发生变化，请重新确认朝向。")
+        return {"hold_seconds": hold, "settle_seconds": settle,
+                "forward_input_seconds": released_at-started}
+
+    def release_key(self, key):
+        raise NotImplementedError
+
+    def release_mouse(self, button):
+        raise NotImplementedError
+
+    def force_release_mouse(self, button: int = 0) -> None:
+        raise NotImplementedError
+
+    def click_mouse(self, button, seconds=.05):
+        """Pulse a scene button without moving the cursor or releasing movement."""
+        if button not in (0, 1, 2, 3, 4) or not .01 <= seconds <= 1:
+            raise NavigationError("鼠标点击参数无效。")
+        self.check()
+        if button in self.buttons:
+            raise NavigationError("该鼠标按键正在按住，不能重复点击。")
+        try:
+            self.mouse_down(button)
+            self.wait(seconds, restore=False)
+            self.check()
+            return True
+        finally:
+            self.release_mouse(button)
+
+    def force_key_up(self, key):
+        raise NotImplementedError
+
+    def force_mouse_up(self, button):
+        raise NotImplementedError
+
+    def hold(self, key, seconds):
+        """Press any registered game action, for route-authored key steps."""
+        binding = self.bindings.get(key)
+        self._down(binding)
+        try:
+            self.wait(seconds)
+        finally:
+            self._up(binding)
+
+    def key_down(self, key):
+        if key not in MACRO_KEYS:
+            raise NavigationError("宏按键未登记。")
+        self.check()
+        self._down(self.bindings.get(key))
+
+    def _down(self, binding):
+        self.check()
+        if binding.kind == "key" and binding.code in self.held:
+            return
+        if binding.kind == "mouse":
+            if binding.code in self.buttons:
+                return
+            self.mouse_down(binding.code)
+            return
+        self.held.add(binding.code)
+        if not self.controller.post_key_down(binding.code).wait().succeeded:
+            raise NavigationError("宏按键输入失败。")
+
+    def key_up(self, key):
+        if key not in MACRO_KEYS:
+            raise NavigationError("宏按键未登记。")
+        self.check()
+        binding = self.bindings.get(key)
+        if binding.kind == "mouse":
+            if binding.code in self.buttons:
+                self.mouse_up(binding.code)
+            return
+        if binding.code not in self.held:
+            return
+        if not self.controller.post_key_up(binding.code).wait().succeeded:
+            raise NavigationError("宏按键释放失败。")
+        self.held.discard(binding.code)
+
+    def _up(self, binding):
+        self.check()
+        if binding.kind == "mouse":
+            if binding.code in self.buttons:
+                self.mouse_up(binding.code)
+        elif binding.code in self.held:
+            if not self.controller.post_key_up(binding.code).wait().succeeded:
+                raise NavigationError("按键释放失败。")
+            self.held.discard(binding.code)
+
+    def mouse_down(self, button=0):
+        raise NotImplementedError
+
+    def mouse_up(self, button=0):
+        if button not in self.buttons:
+            raise NavigationError("鼠标按键尚未按下。")
+        self.check()
+        if not self.controller.post_touch_up(button).wait().succeeded:
+            raise NavigationError("鼠标动作释放失败。")
+        self.buttons.discard(button)
+
+    def wait(self, seconds, *, restore=True):
+        if not 0 <= seconds <= 8:
+            raise NavigationError("动作等待时间超出限制。")
+        keys, buttons = set(self.held), set(self.buttons)
+        generation = self.generation
+        deadline = time.monotonic()+seconds
+        while time.monotonic() < deadline:
+            self.check()
+            if restore and self.generation != generation:
+                generation = self.generation
+                # A bounded macro/ability hold resumes only its remaining
+                # active duration. Navigation movement replans separately.
+                from maapetit.agent.game_keys import Binding
+                for key in keys:
+                    self._down(Binding("key", key))
+                for button in buttons:
+                    self.mouse_down(button)
+            time.sleep(min(.05, max(0, deadline-time.monotonic())))
+
+    def _relative_move_fallback(self, dx: int, dy: int) -> bool:
+        return False
+
+
+class LinuxForegroundInput(ForegroundInput):
+    """Linux/Wayland backend: tracks liveness via `controller.connected`, no Win32 handles."""
+
+    hwnd: None = None
+    user32: None = None
+    kernel32: None = None
+
+    def __init__(self, controller, stopped, ready=lambda: True, bindings=None):
+        super().__init__(controller, stopped, ready=ready, bindings=bindings)
+        try:
+            info = controller.info
+        except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+            info = {}
+        # Wayland 不允许外部进程查询全局前景窗口；Linux 以 controller.connected 判定存活。
+        if not is_linux_controller_info(info):
+            raise NavigationError("前台导航仅支持 Windows 游戏窗口或 Linux 控制器。")
+        self.platform_mode = "linux"
+        self.supports_background_window_messages = False
+        self.capture_requires_foreground = False
+        self._register_active_session()
+
+    def window_alive(self) -> bool:
+        try:
+            return bool(getattr(self.controller, "connected", True))
+        except (OSError, RuntimeError, ValueError, AttributeError):
+            return False
+
+    def minimized(self) -> bool:
+        return False
+
+    def foreground(self) -> bool:
+        return self.window_alive()
+
+    def check(self) -> None:
+        if self.stopped():
+            raise NavigationError("已停止导航。")
+        from maapetit.agent.task_control import active_session
+        session = active_session()
+        if session is not None:
+            session.wait(self, require_foreground=True)
+        elif not self.foreground():
+            self.release()
+            raise GameWindowClosed("连接的游戏窗口已经关闭，请重新连接。")
+
+    def capturable(self) -> bool:
+        return self.window_alive()
+
+    def pulse_key_brief_focus(self, key: int) -> bool:
+        if type(key) is not int or not 0 < key < 256:
+            raise NavigationError("按键参数无效。")
+        if self.stopped() or not self.capturable():
+            return False
+        return bool(self.controller.post_click_key(key).wait().succeeded)
+
+    def click_window_key(self, key, pause=None, seconds=.05):
+        if type(key) is not int or not 0 < key < 256 or not .01 <= seconds <= 1:
+            raise NavigationError("后台按键参数无效。")
+        if self.stopped() or not self.capturable():
+            return False
+        if not self.controller.post_key_down(key).wait().succeeded:
+            raise NavigationError("宏按键输入失败。")
+        try:
+            if pause is not None:
+                return bool(pause(seconds))
+            wall_time.sleep(seconds)
+            return not self.stopped()
+        finally:
+            try:
+                self.controller.post_key_up(key).wait()
+            except (OSError, RuntimeError, ValueError):
+                pass
+
+    def click_window_pos(
+        self,
+        x,
+        y,
+        pause=None,
+        seconds=.06,
+        *,
+        with_cursor_pos: bool = True,
+        hold_alt: bool = False,
+        ref_size: tuple[int, int] = (1280, 720),
+    ):
+        if not .01 <= seconds <= 1:
+            raise NavigationError("后台点击时长参数无效。")
+        if self.stopped() or not self.capturable():
+            return False
+        alt = 18 if hold_alt else None
+        try:
+            if alt is not None and not self.controller.post_key_down(alt).wait().succeeded:
+                return False
+            succeeded = bool(self.controller.post_click(int(round(x)), int(round(y))).wait().succeeded)
+            if not succeeded:
+                return False
+            if pause is not None:
+                pressed = bool(pause(seconds))
+            else:
+                wall_time.sleep(seconds)
+                pressed = not self.stopped()
+            return pressed and not self.stopped()
+        finally:
+            if alt is not None:
+                try:
+                    self.controller.post_key_up(alt).wait()
+                except (OSError, RuntimeError, ValueError):
+                    pass
+
+    def swipe_window_pos(
+        self,
+        begin: tuple[int, int],
+        end: tuple[int, int],
+        duration_ms: int = 160,
+        *,
+        end_hold_ms: int = 0,
+        ref_size: tuple[int, int] = (1280, 720),
+    ) -> bool:
+        if self.stopped() or not self.capturable():
+            return False
+        return swipe_controller(
+            self.controller,
+            begin,
+            end,
+            duration_ms=duration_ms,
+            end_hold_ms=end_hold_ms,
+            stopped=self.stopped,
+            ready=self.capturable,
+        )
+
+    def scroll_window_pos(
+        self,
+        x: int,
+        y: int,
+        dx: int,
+        dy: int,
+        *,
+        steps: int = 1,
+        step_interval: float = 0.025,
+        ref_size: tuple[int, int] = (1280, 720),
+    ) -> bool:
+        if self.stopped() or not self.capturable():
+            return False
+        return scroll_controller(
+            self.controller,
+            x,
+            y,
+            dx,
+            dy,
+            steps=steps,
+            step_interval=step_interval,
+            stopped=self.stopped,
+            ready=self.capturable,
+        )
+
+    def bg_left_down(self) -> bool:
+        # Linux 没有窗口消息级后台按住语义，由前台 touch 接口负责。
+        return False
+
+    def bg_left_up(self) -> bool:
+        return True
+
+    def release_key(self, key):
+        if key not in self.held:
+            return
+        try:
+            try:
+                self.controller.post_key_up(key).wait()
+            except (OSError, RuntimeError, ValueError):
+                pass
+        finally:
+            self.held.discard(key)
+
+    def release_mouse(self, button):
+        if button not in self.buttons:
+            return
+        try:
+            try:
+                self.controller.post_touch_up(button).wait()
+            except (OSError, RuntimeError, ValueError):
+                pass
+        finally:
+            self.buttons.discard(button)
+
+    def force_release_mouse(self, button: int = 0) -> None:
+        self.force_mouse_up(button)
+
+    def force_key_up(self, key):
+        try:
+            self.controller.post_key_up(key).wait()
+        except (OSError, RuntimeError, ValueError):
+            pass
+
+    def force_mouse_up(self, button):
+        try:
+            self.controller.post_touch_up(button).wait()
+        except (OSError, RuntimeError, ValueError):
+            pass
+
+    def mouse_down(self, button=0):
+        if button not in (0, 1, 2, 3, 4):
+            raise NavigationError("鼠标按键未登记。")
+        if button in (3, 4):
+            # MaaFramework 5.14.2 UInput 把 X1/X2 映射成 BTN_LEFT，静默降级会误触发主键。
+            raise NavigationError("Linux 输入不支持鼠标侧键。")
+        self.check()
+        self.buttons.add(button)
+        # Linux 控制器没有独立的鼠标按下接口；用屏幕中心 touch_down 保持与 mouse_up 配对。
+        if not self.controller.post_touch_down(640, 360, button).wait().succeeded:
+            raise NavigationError("鼠标动作输入失败。")
+
+
+class Win32ForegroundInput(ForegroundInput):
+    """Win32 backend bound to a validated game HWND, `user32`, and `kernel32`."""
+
+    hwnd: int
+    user32: ctypes.WinDLL
+    kernel32: ctypes.WinDLL
+
+    def __init__(self, controller, stopped, ready=lambda: True, bindings=None):
+        super().__init__(controller, stopped, ready=ready, bindings=bindings)
         # Controller.info is forwarded by MaaAgentServer; Toolkit enumeration
         # is not. Bind to the client's actual HWND, never an independently found
         # window or the current foreground window.
         try:
             info = controller.info
         except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as error:
-            if os.name == "nt":
-                raise NavigationError("无法读取当前连接的游戏窗口，请重新连接后再试。") from error
-            info = {}
-        if os.name != "nt":
-            # Wayland 不允许外部进程查询全局前景窗口；Linux 以 controller.connected 判定存活。
-            if not is_linux_controller_info(info):
-                raise NavigationError("前台导航仅支持 Windows 游戏窗口或 Linux 控制器。")
-            self.platform_mode = "linux"
-            self.supports_background_window_messages = False
-            self.hwnd = None
-            self.user32 = None
-            self.kernel32 = None
-            self.capture_requires_foreground = False
-            from maapetit.agent.task_control import active_session
-            session = active_session()
-            if session is not None:
-                session.register(self)
-            return
+            raise NavigationError("无法读取当前连接的游戏窗口，请重新连接后再试。") from error
         self.platform_mode = "win32"
         self.supports_background_window_messages = True
-        if not is_win32_controller_info(info):
+        parsed = _parse_win32_controller_info(info)
+        if parsed is None:
             raise NavigationError("当前连接没有有效的 Windows 游戏窗口，导航已停止。")
-        self.hwnd = info["hwnd"]
+        hwnd, capture_method = parsed
+        self.hwnd = hwnd
         from maa.define import MaaWin32ScreencapMethodEnum
-        capture_method = info.get("screencap_method", 0)
         screen_methods = int(MaaWin32ScreencapMethodEnum.Foreground
                              | MaaWin32ScreencapMethodEnum.DXGI_DesktopDup)
-        self.capture_requires_foreground = bool(type(capture_method) is int
-                                                and capture_method & screen_methods)
+        self.capture_requires_foreground = bool(capture_method & screen_methods)
         self.user32 = ctypes.WinDLL("user32", use_last_error=True)
         self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         self.kernel32.GetCurrentThreadId.argtypes = []
@@ -197,44 +656,22 @@ class ForegroundInput:
         if (not self.user32.GetWindowTextW(self.hwnd, title, len(title))
                 or not re.fullmatch(r"\s*(Petit\s*Planet|星布谷地)\s*", title.value)):
             raise NavigationError("当前连接的窗口不是星布谷地，导航已停止，请检查连接对象。")
-        from maapetit.agent.task_control import active_session
-        session = active_session()
-        if session is not None:
-            session.register(self)
+        self._register_active_session()
 
-    def _linux(self):
-        return getattr(self, "platform_mode", "win32") == "linux"
-
-    def window_alive(self):
-        if self._linux():
-            try:
-                return bool(getattr(self.controller, "connected", True))
-            except (OSError, RuntimeError, ValueError, AttributeError):
-                return False
+    def window_alive(self) -> bool:
         return bool(self.user32.IsWindow(self.hwnd))
 
-    def minimized(self):
-        if self._linux():
-            return False
+    def minimized(self) -> bool:
         return bool(self.user32.IsIconic(self.hwnd))
 
-    def foreground(self):
-        if self._linux():
-            return self.window_alive()
+    def foreground(self) -> bool:
         return bool(self.user32.IsWindow(self.hwnd) and self.user32.GetForegroundWindow() == self.hwnd)
 
-    def check(self):
+    def check(self) -> None:
         if self.stopped():
             raise NavigationError("已停止导航。")
         from maapetit.agent.task_control import active_session
         session = active_session()
-        if self._linux():
-            if session is not None:
-                session.wait(self, require_foreground=True)
-            elif not self.foreground():
-                self.release()
-                raise GameWindowClosed("连接的游戏窗口已经关闭，请重新连接。")
-            return
         if session is not None:
             session.wait(self, require_foreground=True)
         elif not self.foreground():
@@ -246,9 +683,7 @@ class ForegroundInput:
                     raise GameWindowClosed("连接的游戏窗口已经关闭，请重新连接。")
                 time.sleep(.05)
 
-    def capturable(self):
-        if self._linux():
-            return self.window_alive()
+    def capturable(self) -> bool:
         return bool(
             self.user32.IsWindow(self.hwnd)
             and not self.user32.IsIconic(self.hwnd)
@@ -499,10 +934,6 @@ class ForegroundInput:
         """Wait for a natural keyboard/mouse pause, briefly focus (~0.3s) to send a 3D hotkey, then restore focus."""
         if type(key) is not int or not 0 < key < 256:
             raise NavigationError("按键参数无效。")
-        if self._linux():
-            if self.stopped() or not self.capturable():
-                return False
-            return bool(self.controller.post_click_key(key).wait().succeeded)
         if self.stopped() or not self.user32.IsWindow(self.hwnd) or self.user32.IsIconic(self.hwnd):
             return False
         if self.foreground():
@@ -546,21 +977,6 @@ class ForegroundInput:
         """Post an atomic window-scoped key pulse (back-to-back PostMessageW, zero gap)."""
         if type(key) is not int or not 0 < key < 256 or not .01 <= seconds <= 1:
             raise NavigationError("后台按键参数无效。")
-        if self._linux():
-            if self.stopped() or not self.capturable():
-                return False
-            if not self.controller.post_key_down(key).wait().succeeded:
-                raise NavigationError("宏按键输入失败。")
-            try:
-                if pause is not None:
-                    return bool(pause(seconds))
-                wall_time.sleep(seconds)
-                return not self.stopped()
-            finally:
-                try:
-                    self.controller.post_key_up(key).wait()
-                except (OSError, RuntimeError, ValueError):
-                    pass
         if self.stopped() or not self.user32.IsWindow(self.hwnd) or self.user32.IsIconic(self.hwnd):
             return False
         # Queue WM_ACTIVATE + WM_SETFOCUS + WM_KEYDOWN back-to-back in the same Win32
@@ -600,26 +1016,6 @@ class ForegroundInput:
             raise NavigationError("后台点击时长参数无效。")
         if self.stopped() or not self.capturable():
             return False
-        if self._linux():
-            alt = 18 if hold_alt else None
-            try:
-                if alt is not None and not self.controller.post_key_down(alt).wait().succeeded:
-                    return False
-                succeeded = bool(self.controller.post_click(int(round(x)), int(round(y))).wait().succeeded)
-                if not succeeded:
-                    return False
-                if pause is not None:
-                    pressed = bool(pause(seconds))
-                else:
-                    wall_time.sleep(seconds)
-                    pressed = not self.stopped()
-                return pressed and not self.stopped()
-            finally:
-                if alt is not None:
-                    try:
-                        self.controller.post_key_up(alt).wait()
-                    except (OSError, RuntimeError, ValueError):
-                        pass
         coords = self._window_point_coords(x, y, ref_size=ref_size, check_work_area=bool(with_cursor_pos))
         if coords is None:
             return False
@@ -678,16 +1074,6 @@ class ForegroundInput:
         """Send a synchronous bounded drag between two points in background by briefly borrowing the cursor."""
         if self.stopped() or not self.capturable():
             return False
-        if self._linux():
-            return swipe_controller(
-                self.controller,
-                begin,
-                end,
-                duration_ms=duration_ms,
-                end_hold_ms=end_hold_ms,
-                stopped=self.stopped,
-                ready=self.capturable,
-            )
         c0 = self._window_point_coords(begin[0], begin[1], ref_size=ref_size, check_work_area=True)
         c1 = self._window_point_coords(end[0], end[1], ref_size=ref_size, check_work_area=True)
         if c0 is None or c1 is None:
@@ -804,18 +1190,6 @@ class ForegroundInput:
         """Send synchronous WM_MOUSEWHEEL in background by briefly borrowing the cursor."""
         if self.stopped() or not self.capturable():
             return False
-        if self._linux():
-            return scroll_controller(
-                self.controller,
-                x,
-                y,
-                dx,
-                dy,
-                steps=steps,
-                step_interval=step_interval,
-                stopped=self.stopped,
-                ready=self.capturable,
-            )
         coords = self._window_point_coords(x, y, ref_size=ref_size, check_work_area=True)
         if coords is None:
             return False
@@ -850,21 +1224,12 @@ class ForegroundInput:
             wall_time.sleep(0.03)
         return not self.stopped()
 
-    @property
-    def generation(self):
-        from maapetit.agent.task_control import active_session
-        session = active_session()
-        return session.generation if session else 0
-
     def bg_left_down(self) -> bool:
         """Hold Left Mouse via window message without stealing focus or moving the cursor.
 
         Used by background fishing reel where Unity reads button state directly without
         requiring screen cursor positioning.
         """
-        if self._linux():
-            # Linux 没有窗口消息级后台按住语义，由前台 touch 接口负责。
-            return False
         if self.stopped() or not self.capturable():
             return False
         if self._bg_left_held:
@@ -911,67 +1276,12 @@ class ForegroundInput:
 
     def bg_left_up(self) -> bool:
         """Release any background Left Mouse hold posted by `bg_left_down`."""
-        if self._linux():
-            return True
         if not self._bg_left_held:
             return True
         return self._post_bg_left_up(self._bg_left_lparam)
 
-    def release(self):
-        # Maa Seize's key_up can refocus the game. Direct ups on focus loss avoid
-        # stealing focus while still preventing globally stuck movement keys.
-        for key in list(self.held):
-            self.release_key(key)
-        for button in list(self.buttons):
-            self.release_mouse(button)
-        self.bg_left_up()
-
-    def face_camera(self):
-        """Align the character to the camera with a brief Ctrl+forward pulse."""
-        forward = self.bindings.get("forward")
-        control = Binding("key", 17)
-        if forward.kind != "key" or forward.code in {17, 162, 163}:
-            raise NavigationError("朝向对齐需要前进键为 Ctrl 以外的键盘按键。")
-        self.check()
-        if not self.ready():
-            raise NavigationError("当前不是可移动的主界面，未调整角色朝向。")
-        self.release()
-        generation = self.generation
-        hold, settle = .08, .4
-        try:
-            self._down(control)
-            if self.generation != generation:
-                raise NavigationError("调整朝向时游戏前台发生变化，请重新确认朝向。")
-            started = time.monotonic()
-            self._down(forward)
-            # Count key-down submission time within the short pulse. Never
-            # restore a held W after focus loss or perform OCR while holding it.
-            self.wait(max(0, hold-(time.monotonic()-started)), restore=False)
-        finally:
-            # Release W before Ctrl so cleanup cannot leave ordinary forward
-            # movement held. These releases also work after Stop/focus loss.
-            try:
-                self.release_key(forward.code)
-                released_at = time.monotonic()
-            finally:
-                self.release_key(control.code)
-        self.wait(settle, restore=False)
-        if self.generation != generation:
-            raise NavigationError("调整朝向时游戏前台发生变化，请重新确认朝向。")
-        return {"hold_seconds": hold, "settle_seconds": settle,
-                "forward_input_seconds": released_at-started}
-
     def release_key(self, key):
         if key not in self.held:
-            return
-        if self._linux():
-            try:
-                try:
-                    self.controller.post_key_up(key).wait()
-                except (OSError, RuntimeError, ValueError):
-                    pass
-            finally:
-                self.held.discard(key)
             return
         try:
             if self.foreground():
@@ -989,15 +1299,6 @@ class ForegroundInput:
     def release_mouse(self, button):
         if button not in self.buttons:
             return
-        if self._linux():
-            try:
-                try:
-                    self.controller.post_touch_up(button).wait()
-                except (OSError, RuntimeError, ValueError):
-                    pass
-            finally:
-                self.buttons.discard(button)
-            return
         try:
             if self.foreground():
                 try:
@@ -1013,9 +1314,6 @@ class ForegroundInput:
 
     def force_release_mouse(self, button: int = 0) -> None:
         """Release a mouse button without refocusing the game window, also clearing game-side LMB state."""
-        if self._linux():
-            self.force_mouse_up(button)
-            return
         self.force_mouse_up(button)
         # SendInput only delivers WM_LBUTTONUP to the currently focused window;
         # post WM_LBUTTONUP directly to the backgrounded game HWND as well so
@@ -1023,147 +1321,35 @@ class ForegroundInput:
         if button == 0 and self.user32.IsWindow(self.hwnd):
             lparam = self._bg_left_lparam
             if not lparam:
-                rect = ctypes.wintypes.RECT()
+                rect = wintypes.RECT()
                 if self.user32.GetClientRect(self.hwnd, ctypes.byref(rect)):
                     cx = max(1, (rect.right - rect.left) // 2)
                     cy = max(1, (rect.bottom - rect.top) // 2)
                     lparam = ((cy & 0xFFFF) << 16) | (cx & 0xFFFF)
             self.user32.PostMessageW(self.hwnd, _WM_LBUTTONUP, 0, lparam)
 
-    def click_mouse(self, button, seconds=.05):
-        """Pulse a scene button without moving the cursor or releasing movement."""
-        if button not in (0, 1, 2, 3, 4) or not .01 <= seconds <= 1:
-            raise NavigationError("鼠标点击参数无效。")
-        self.check()
-        if button in self.buttons:
-            raise NavigationError("该鼠标按键正在按住，不能重复点击。")
-        try:
-            self.mouse_down(button)
-            self.wait(seconds, restore=False)
-            self.check()
-            return True
-        finally:
-            self.release_mouse(button)
-
     def force_key_up(self, key):
         # Cleanup only: do not require a working Agent channel or refocus.
-        if self._linux():
-            try:
-                self.controller.post_key_up(key).wait()
-            except (OSError, RuntimeError, ValueError):
-                pass
-            return
         extended = key in {33, 34, 35, 36, 37, 38, 39, 40, 45, 46, 163, 165}
         self.user32.keybd_event(key, 0, 0x0002 | (0x0001 if extended else 0), 0)
 
     def force_mouse_up(self, button):
-        if self._linux():
-            try:
-                self.controller.post_touch_up(button).wait()
-            except (OSError, RuntimeError, ValueError):
-                pass
-            return
         self.user32.mouse_event({0: 0x0004, 1: 0x0010, 2: 0x0040, 3: 0x0100, 4: 0x0100}[button],
                                 0, 0, button-2 if button >= 3 else 0, 0)
-
-    def hold(self, key, seconds):
-        """Press any registered game action, for route-authored key steps."""
-        binding = self.bindings.get(key)
-        self._down(binding)
-        try:
-            self.wait(seconds)
-        finally:
-            self._up(binding)
-
-    def key_down(self, key):
-        if key not in MACRO_KEYS:
-            raise NavigationError("宏按键未登记。")
-        self.check()
-        self._down(self.bindings.get(key))
-
-    def _down(self, binding):
-        self.check()
-        if binding.kind == "key" and binding.code in self.held:
-            return
-        if binding.kind == "mouse":
-            if binding.code in self.buttons:
-                return
-            self.mouse_down(binding.code)
-            return
-        self.held.add(binding.code)
-        if not self.controller.post_key_down(binding.code).wait().succeeded:
-            raise NavigationError("宏按键输入失败。")
-
-    def key_up(self, key):
-        if key not in MACRO_KEYS:
-            raise NavigationError("宏按键未登记。")
-        self.check()
-        binding = self.bindings.get(key)
-        if binding.kind == "mouse":
-            if binding.code in self.buttons:
-                self.mouse_up(binding.code)
-            return
-        if binding.code not in self.held:
-            return
-        if not self.controller.post_key_up(binding.code).wait().succeeded:
-            raise NavigationError("宏按键释放失败。")
-        self.held.discard(binding.code)
-
-    def _up(self, binding):
-        self.check()
-        if binding.kind == "mouse":
-            if binding.code in self.buttons:
-                self.mouse_up(binding.code)
-        elif binding.code in self.held:
-            if not self.controller.post_key_up(binding.code).wait().succeeded:
-                raise NavigationError("按键释放失败。")
-            self.held.discard(binding.code)
 
     def mouse_down(self, button=0):
         if button not in (0, 1, 2, 3, 4):
             raise NavigationError("鼠标按键未登记。")
-        if self._linux() and button in (3, 4):
-            # MaaFramework 5.14.2 UInput 把 X1/X2 映射成 BTN_LEFT，静默降级会误触发主键。
-            raise NavigationError("Linux 输入不支持鼠标侧键。")
         self.check()
         self.buttons.add(button)
-        if self._linux():
-            # Linux 控制器没有独立的鼠标按下接口；用屏幕中心 touch_down 保持与 mouse_up 配对。
-            if not self.controller.post_touch_down(640, 360, button).wait().succeeded:
-                raise NavigationError("鼠标动作输入失败。")
-            return
         # Maa Seize touch_down relocates the cursor before pressing. Scene
         # buttons must only press, otherwise that warp can turn the camera.
         flags = {0: 0x0002, 1: 0x0008, 2: 0x0020, 3: 0x0080, 4: 0x0080}[button]
         if not send_mouse(self.user32, flags, data=button-2 if button >= 3 else 0):
             raise NavigationError("鼠标动作输入失败。")
 
-    def mouse_up(self, button=0):
-        if button not in self.buttons:
-            raise NavigationError("鼠标按键尚未按下。")
-        self.check()
-        if not self.controller.post_touch_up(button).wait().succeeded:
-            raise NavigationError("鼠标动作释放失败。")
-        self.buttons.discard(button)
-
-    def wait(self, seconds, *, restore=True):
-        if not 0 <= seconds <= 8:
-            raise NavigationError("动作等待时间超出限制。")
-        keys, buttons = set(self.held), set(self.buttons)
-        generation = self.generation
-        deadline = time.monotonic()+seconds
-        while time.monotonic() < deadline:
-            self.check()
-            if restore and self.generation != generation:
-                generation = self.generation
-                # A bounded macro/ability hold resumes only its remaining
-                # active duration. Navigation movement replans separately.
-                from maapetit.agent.game_keys import Binding
-                for key in keys:
-                    self._down(Binding("key", key))
-                for button in buttons:
-                    self.mouse_down(button)
-            time.sleep(min(.05, max(0, deadline-time.monotonic())))
+    def _relative_move_fallback(self, dx: int, dy: int) -> bool:
+        return send_mouse(self.user32, 0x0001, dx=dx, dy=dy)
 
 
 def relative_camera(controller, dx: int, dy: int) -> bool:
@@ -1187,9 +1373,7 @@ def relative_camera(controller, dx: int, dy: int) -> bool:
         adapter.check()
     if not adapter.foreground():
         return False
-    if adapter.user32 is None:
-        return False
-    return send_mouse(adapter.user32, 0x0001, dx=dx, dy=dy)
+    return adapter._relative_move_fallback(dx, dy)
 
 
 def swipe_controller(

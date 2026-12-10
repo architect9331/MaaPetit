@@ -36,7 +36,7 @@ from maapetit.agent import food_vision as food_mod
 from maapetit.agent.food_vision import FoodStatus, VK_Z, perform_safe_eat
 from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.navigation.beacon_nav import MAP_CLOSE_PT, VK_M
-from maapetit.agent.navigation.controller import ForegroundInput, swipe_controller
+from maapetit.agent.navigation.controller import Win32ForegroundInput, swipe_controller
 from maapetit.agent.task_control import TaskStopped
 
 
@@ -622,7 +622,7 @@ class TestInputEatAndCompetitionHardening(unittest.TestCase):
 
     def test_bg_left_up_retry_and_retention(self) -> None:
         results = iter([0, 1])
-        fi = ForegroundInput.__new__(ForegroundInput)
+        fi = Win32ForegroundInput.__new__(Win32ForegroundInput)
         fi.hwnd = 1234
         fi._bg_left_held = True
         fi._bg_left_lparam = 0x00100020

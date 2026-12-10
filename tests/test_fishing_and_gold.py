@@ -990,11 +990,11 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         self.assertEqual(clicks, [0])
 
     def test_unfocused_release_mouse_posts_background_left_up(self) -> None:
-        from maapetit.agent.navigation.controller import ForegroundInput, _WM_LBUTTONUP
+        from maapetit.agent.navigation.controller import Win32ForegroundInput, _WM_LBUTTONUP
 
         posted: list[tuple[int, int, int, int]] = []
         forced: list[int] = []
-        fi = object.__new__(ForegroundInput)
+        fi = object.__new__(Win32ForegroundInput)
         fi.buttons = {0}
         fi.hwnd = 12345
         fi._bg_left_lparam = (360 << 16) | 640
