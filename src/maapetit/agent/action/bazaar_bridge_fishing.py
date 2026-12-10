@@ -81,7 +81,6 @@ from maapetit.agent.fishing_vision import (
     inspect_catch_toast_rarity,
     is_cast_line_active,
     is_idle_hud,
-    is_line_snap_after_reel,
     make_idle_hud_ready_fn,
     make_pre_eat_ready_fn,
     finish_catch_dialogue,
@@ -916,7 +915,6 @@ class BazaarBridgeFishingAction(CustomAction):
         red_pauses = 0
         dialogue_catch_frame = frame if early_dialogue else None
         toast_catch_frames: tuple = ()
-        reel_toast_detected = False
         if bite_hit is not None:
             runtime.log(
                 f"第 {cast_idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}），自动收线。",
@@ -964,7 +962,6 @@ class BazaarBridgeFishingAction(CustomAction):
             if reel_result.dialogue_frame is not None:
                 dialogue_catch_frame = reel_result.dialogue_frame
             toast_catch_frames = reel_result.catch_toast_frames
-            reel_toast_detected = bool(getattr(reel_result, "toast_detected", False))
 
         if runtime.stopped or reel_outcome == "stopped":
             return ("stopped", None)
@@ -998,9 +995,6 @@ class BazaarBridgeFishingAction(CustomAction):
             return ("caught", None)
 
         if reel_outcome == "caught":
-            if is_line_snap_after_reel(runtime, toast_detected=reel_toast_detected):
-                runtime.log(f"第 {cast_idx} 竿检测到断线/脱钩提示，记为脱钩。", detail=True)
-                return ("escaped", None)
             catch_rarity, catch_badge_bgr = inspect_catch_toast_rarity(toast_catch_frames)
             caught_name = None
             caught_radiant = False

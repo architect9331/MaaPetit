@@ -71,7 +71,6 @@ from maapetit.agent.fishing_vision import (
     inspect_catch_toast_rarity,
     is_cast_line_active,
     is_idle_hud,
-    is_line_snap_after_reel,
     make_idle_hud_ready_fn,
     make_pre_eat_ready_fn,
     finish_catch_dialogue,
@@ -797,7 +796,6 @@ class FishingAction(CustomAction):
                 red_pauses = 0
                 dialogue_catch_frame = frame if early_dialogue else None
                 toast_catch_frames: tuple = ()
-                reel_toast_detected = False
                 if bite_hit is not None:
                     runtime.log(
                         f"第 {idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}, cc={bite_hit.cc_score:.2f}, sq={bite_hit.sq_score:.2f}），按住左键收线。",
@@ -848,7 +846,6 @@ class FishingAction(CustomAction):
                     if reel_result.dialogue_frame is not None:
                         dialogue_catch_frame = reel_result.dialogue_frame
                     toast_catch_frames = reel_result.catch_toast_frames
-                    reel_toast_detected = bool(getattr(reel_result, "toast_detected", False))
 
                 if runtime.stopped or reel_outcome == "stopped":
                     stop_reason = "手动停止"
@@ -912,51 +909,46 @@ class FishingAction(CustomAction):
                         timeouts=bite_timeouts + reel_failures,
                     )
                 elif reel_outcome == "caught":
-                    if is_line_snap_after_reel(runtime, toast_detected=reel_toast_detected):
-                        _flush_cast_samples("snapped")
-                        reel_failures += 1
-                        runtime.log(f"第 {idx} 竿检测到断线/脱钩提示，不计入钓获条数。", detail=True)
-                    else:
-                        catches += 1
-                        if cast_is_gold:
-                            gold_catches += 1
-                        caught_radiant = False
-                        if record_harvest:
-                            if not toast_catch_frames:
-                                runtime.sleep(0.25)
-                            catch_info = self._record_catch_info(
-                                runtime,
-                                harvest_counts,
-                                toast_frames=toast_catch_frames,
-                                live_fallback=not bool(toast_catch_frames),
-                            )
-                            caught_name = catch_info.name
-                            caught_radiant = catch_info.is_radiant
-                        _flush_cast_samples(
-                            "caught",
-                            catch_name=caught_name,
-                            catch_rarity=catch_rarity,
-                            catch_badge_bgr=catch_badge_bgr,
-                        )
-                        name_tag = f"（{caught_name}）" if caught_name else ""
-                        radiant_tag = "【焕彩】" if caught_radiant else ""
-                        runtime.log(f"第 {idx} 竿成功收竿{name_tag}{radiant_tag}（红线控线 {red_pauses} 次）。", detail=True)
-                        try_bind_tracker_account(
-                            stats_tracker,
+                    catches += 1
+                    if cast_is_gold:
+                        gold_catches += 1
+                    caught_radiant = False
+                    if record_harvest:
+                        if not toast_catch_frames:
+                            runtime.sleep(0.25)
+                        catch_info = self._record_catch_info(
                             runtime,
-                            frame=toast_catch_frames[0] if toast_catch_frames else None,
+                            harvest_counts,
+                            toast_frames=toast_catch_frames,
+                            live_fallback=not bool(toast_catch_frames),
                         )
-                        stats_tracker.record_catch(
-                            caught_name,
-                            is_gold=cast_is_gold,
-                            rarity=catch_rarity,
-                            is_radiant=caught_radiant,
-                            is_new=False,
-                            red_pauses=red_pauses,
-                            casts=casts,
-                            eats=eats,
-                            timeouts=bite_timeouts + reel_failures,
-                        )
+                        caught_name = catch_info.name
+                        caught_radiant = catch_info.is_radiant
+                    _flush_cast_samples(
+                        "caught",
+                        catch_name=caught_name,
+                        catch_rarity=catch_rarity,
+                        catch_badge_bgr=catch_badge_bgr,
+                    )
+                    name_tag = f"（{caught_name}）" if caught_name else ""
+                    radiant_tag = "【焕彩】" if caught_radiant else ""
+                    runtime.log(f"第 {idx} 竿成功收竿{name_tag}{radiant_tag}（红线控线 {red_pauses} 次）。", detail=True)
+                    try_bind_tracker_account(
+                        stats_tracker,
+                        runtime,
+                        frame=toast_catch_frames[0] if toast_catch_frames else None,
+                    )
+                    stats_tracker.record_catch(
+                        caught_name,
+                        is_gold=cast_is_gold,
+                        rarity=catch_rarity,
+                        is_radiant=caught_radiant,
+                        is_new=False,
+                        red_pauses=red_pauses,
+                        casts=casts,
+                        eats=eats,
+                        timeouts=bite_timeouts + reel_failures,
+                    )
                 elif reel_outcome == "focus_lost":
                     _flush_cast_samples(reel_outcome)
                     reel_failures += 1
