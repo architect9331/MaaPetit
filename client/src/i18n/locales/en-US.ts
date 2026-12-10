@@ -212,6 +212,18 @@ export default {
       "updated": "Updated to {{version}}",
       "gotIt": "Got it"
   },
+  changelog: {
+      "viewButton": "View changelog",
+      "title": "Changelog",
+      "currentTab": "Current version",
+      "historyTab": "Version history ({{count}})",
+      "currentBadge": "Current",
+      "versionCount": "{{count}} releases recorded",
+      "unmatchedVersionHint": "No dedicated changelog entry was found for {{version}}; showing the latest release instead.",
+      "loadFailed": "Unable to read the local changelog file (CHANGELOG.md).",
+      "empty": "No changelog entries available.",
+      "retry": "Reload"
+  },
   aggregator: {
     "tabTitle": "Community market",
     "channelsLabel": "Market channels",

@@ -15,6 +15,7 @@ import {
   Network,
   Globe,
   Github,
+  ScrollText,
 } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -33,6 +34,7 @@ import { resolveI18nText } from '@/services/contentResolver';
 import { getInterfaceLangKey } from '@/i18n';
 import { isTauri } from '@/utils/paths';
 import { InstallErrorAlert, ReleaseNotes, DownloadProgressBar } from '../UpdateInfoCard';
+import { ChangelogModal } from '../ChangelogModal';
 import {
   startUpdateDownload,
   applyUpdateAndRestart,
@@ -116,6 +118,8 @@ export function UpdateSection() {
   );
   const [mirrorsError, setMirrorsError] = useState<string | null>(null);
   const [checkFailed, setCheckFailed] = useState(false);
+  const [showChangelogModal, setShowChangelogModal] = useState(false);
+  const closeChangelogModal = useCallback(() => setShowChangelogModal(false), []);
   const [, setDebugLog] = useState<string[]>([]);
 
   const addDebugLog = useCallback((msg: string) => {
@@ -529,8 +533,21 @@ export function UpdateSection() {
 
       <div className="bg-bg-secondary rounded-xl p-4 border border-border space-y-5">
         <div className="pb-4 border-b border-border space-y-1.5">
-          <div className="text-sm font-medium text-text-primary">{t('silentUpdate.autoUpdate')}</div>
-          <p className="text-xs text-text-muted leading-relaxed">{t('silentUpdate.autoUpdateHint')}</p>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <div className="text-sm font-medium text-text-primary">{t('silentUpdate.autoUpdate')}</div>
+              <p className="text-xs text-text-muted leading-relaxed">{t('silentUpdate.autoUpdateHint')}</p>
+            </div>
+            <button
+              type="button"
+              data-testid="open-changelog-from-update"
+              onClick={() => setShowChangelogModal(true)}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-bg-tertiary hover:bg-bg-hover text-xs font-medium text-text-primary transition-colors"
+            >
+              <ScrollText className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
+              {t('changelog.viewButton')}
+            </button>
+          </div>
           <p className="text-xs text-text-secondary pt-1" role="status">
             {t(updateStatusTranslationKey(installStatus, downloadStatus, updateInfo), {
               version: updateInfo?.versionName ?? '',
@@ -1049,6 +1066,7 @@ export function UpdateSection() {
           </>
         )}
       </div>
+      {showChangelogModal && <ChangelogModal onClose={closeChangelogModal} />}
     </section>
   );
 }

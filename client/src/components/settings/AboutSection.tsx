@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Info, Mail, FileText, Loader2, Sparkles, Star, ExternalLink, ShieldCheck } from 'lucide-react';
+import { Info, Mail, FileText, Loader2, Sparkles, Star, ExternalLink, ShieldCheck, ScrollText } from 'lucide-react';
 import clsx from 'clsx';
 import { openUrl } from '@tauri-apps/plugin-opener';
 
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { ManualWelcomeDialog } from '@/components/WelcomeDialog';
+import { ChangelogModal } from '@/components/ChangelogModal';
 import { getInterfaceLangKey } from '@/i18n';
 import { isTauri, loggers } from '@/utils';
 import {
@@ -43,6 +44,8 @@ export function AboutSection() {
   const [isLoading, setIsLoading] = useState(true);
   const [showWelcomeDialog, setShowWelcomeDialog] = useState(false);
   const closeWelcomeDialog = useCallback(() => setShowWelcomeDialog(false), []);
+  const [showChangelogModal, setShowChangelogModal] = useState(false);
+  const closeChangelogModal = useCallback(() => setShowChangelogModal(false), []);
 
   const langKey = getInterfaceLangKey(language);
   const translations = interfaceTranslations[langKey];
@@ -203,6 +206,17 @@ export function AboutSection() {
                 </button>
               )}
 
+              {/* 更新日志 */}
+              <button
+                type="button"
+                data-testid="open-changelog-from-about"
+                onClick={() => setShowChangelogModal(true)}
+                className="w-full px-4 py-3 rounded-lg bg-bg-tertiary hover:bg-bg-hover text-sm font-medium text-text-primary transition-colors flex items-center justify-center gap-2"
+              >
+                <ScrollText className="w-5 h-5 text-accent" aria-hidden="true" />
+                {t('changelog.viewButton')}
+              </button>
+
               {/* 联系方式 */}
               {resolvedContent.contact && (
                 <div className="px-4 py-3 rounded-lg bg-bg-tertiary">
@@ -260,6 +274,7 @@ export function AboutSection() {
       {showWelcomeDialog && projectInterface?.welcome && (
         <ManualWelcomeDialog onClose={closeWelcomeDialog} />
       )}
+      {showChangelogModal && <ChangelogModal onClose={closeChangelogModal} />}
     </section>
   );
 }
