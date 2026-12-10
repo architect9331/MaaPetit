@@ -13,24 +13,11 @@ class ModuleResult:
     actions: int = 0
 
 
-# Global refresh clocks (BRefreshPolicyCfg, slot 583)
-DAILY_RESET_HOUR = 6
-INTRADAY_REFRESH_HOURS = (0, 6, 10, 16, 18, 22)
-
-# Daily Footprints Ring milestones (BFootStepConstCfg, slot 247)
-FOOTSTEP_MILESTONES = (1500, 3500, 5000)
-
-# Store IDs & daily limits (BStoreGoodsPriceCfg slot 676, slot 672, etc.)
-STORE_ID_FREE_WHEEL_TICKET = 8101   # 0:0, 1:2, 2:2, 3:4, 4:4, 5:8 (first ticket free daily)
-STORE_ID_STAR_ANCHOR = 2            # 0:100, 1:200, 2:200 (item 30200, daily limit 3)
+# Daily limits & price reset clocks (BStoreGoodsPriceCfg, BCropTradingLimitCfg, etc.)
 STAR_ANCHOR_DAILY_LIMIT = 3
 CROP_MARKET_DAILY_LIMIT = 200       # BCropTradingLimitCfg (slot 154)
 CROP_MARKET_PRICE_RESET_HOURS = (12, 20)  # CROP_MARKET_CONST_TYPE_DAILY_PRICE_RESET_TIME (slot 155)
-CROP_MARKET_PROFIT_THRESHOLD_PCT = 200    # CROP_MARKET_CONST_TYPE_PROFIT_RANK_THRESHOLD (200%)
 REBEL_OPEN_STONE_DAILY_LIMIT = 3    # 热贝尔开石每日 3 块
-NPC_WATER_FLOWER_DAILY_TOTAL = 40   # BNpcWaterFlowerCountCfg (slot 523)
-SCARECROW_DELEGATE_DAILY_LIMIT = 3  # slot 632 NPC_SPECIAL_ACTIVITY_TYPE_WATERING / PLANTING
-MESSAGE_BOARD_DAILY_LIMIT = 3       # BMessageBoardCfg (slot 393)
 
 # All 14 Crop Market crops (slot 153): name -> (item_id, normal_pct, max_pct)
 CROP_MARKET_CROPS: dict[str, tuple[int, int, int]] = {
@@ -65,40 +52,6 @@ STAR_EXPRESS_NPCS: tuple[str, ...] = (
     "鹤玉",
 )
 STAR_EXPRESS_DAILY_LOCAL_LIMIT = 3
-STAR_EXPRESS_DAILY_UNIVERSE_LIMIT = 4
-
-# PlantGarden / Scarecrow administrator seat perks (slot 555, slot 618)
-SCARECROW_SEAT_NPCS: dict[str, str] = {
-    "云果": "自动浇水 + 作物巨大化概率提高30%",
-    "绵朵莉": "自动浇水 + 作物无虫害风险",
-}
-
-# Simple starter dishes (slot 127) useful for daily cooking missions & StarExpress
-SIMPLE_COOKING_DISHES: tuple[str, ...] = (
-    "时鱼汤",
-    "蒸海鲜",
-    "炒鲜蔬",
-    "谷物粥",
-    "果蔬沙拉",
-    "乡野粥",
-    "炒蟹贝",
-    "海鲜粥",
-    "和煦花果茶",
-)
-
-# Galactic Bazaar daily tasks that require no other live players (BMarketTaskCfg, slot 388)
-GALACTIC_BAZAAR_SOLO_TASKS: tuple[str, ...] = (
-    "抵达星空街市",
-    "星空转转盘",
-    "礼帽魔术大转盘",
-    "野咖啡",
-    "篝火区",
-    "和西薇自拍",
-    "和阿莱自拍",
-    "和谷多曼自拍",
-    "谷多曼",
-    "阿莱",
-)
 
 # Verified resident gift preferences (slots 502 & 505) for low-cost NPC gifting
 NPC_GIFT_PREFERENCES: dict[str, dict[str, tuple[str, ...]]] = {
