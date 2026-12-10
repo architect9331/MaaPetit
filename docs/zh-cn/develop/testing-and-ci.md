@@ -12,15 +12,16 @@
 uv run --frozen python scripts/release.py check
 ```
 
-该脚本在数秒内完成 7 项完整性核对：
+该脚本在数秒内完成 8 项完整性核对：
 
 1. `uv.lock` 与 `pyproject.toml` 保持同步（`uv lock --check --offline --no-cache`）。
 2. `client/package.json`、`client/src-tauri/tauri.conf.json` 与 `client/src-tauri/Cargo.toml` 三处客户端版本号完全一致。
 3. `build/resource-models.lock.json` 中记录的 3 个 PP-OCRv6 small 文件（`det.onnx`、`rec.onnx`、`keys.txt`）字节大小与 SHA-256 均未篡改。
 4. `interface.json` 的全部 `import` 分片文件与 `languages` 语言包文件在磁盘上均存在。
-5. 纳入公开源码范围的所有 `.json` 文件（排除采用 JSONC 语法的 `tsconfig*.json`）均可被严格解析。
-6. 所有 `.py` 源文件均可通过 `compile()` 语法编译检查。
-7. 单个公开源文件体积均小于 GitHub `100 MiB` 限制，并将最终公开文件列表写入 `.build/source-files.txt`。
+5. `changelog.d/` 目录下的全部更新日志碎片文件名符合 `<简短标识>.<feat|opt|fix|docs>.md` 且仅包含非空单级 `- ` 条目。
+6. 纳入公开源码范围的所有 `.json` 文件（排除采用 JSONC 语法的 `tsconfig*.json`）均可被严格解析。
+7. 所有 `.py` 源文件均可通过 `compile()` 语法编译检查。
+8. 单个公开源文件体积均小于 GitHub `100 MiB` 限制，并将最终公开文件列表写入 `.build/source-files.txt`。
 
 ### 2. Python 单元测试套件（`pytest`）
 
@@ -72,7 +73,7 @@ cargo test --locked
 
 ## GitHub 发布流程与版本定稿规则
 
-日常开发提交与合并只同步源码，不自动发版。开发者将用户可见的改动持续累积在 `CHANGELOG.md` 顶部的 `## [待发布]` 章节下。需要发布新版本时，在 `main` 分支手动触发 `Build Windows x64` 工作流：
+日常开发提交与合并只同步源码，不自动发版。开发者将用户可见的改动作为独立碎片文件累积在 `changelog.d/` 目录下（同时兼容历史上已写入 `CHANGELOG.md` 顶部 `## [待发布]` 的条目）。需要发布新版本时，在 `main` 分支手动触发 `Build Windows x64` 工作流：
 
 ```powershell
 # 自动按小版本号递增（如 0.9.5 -> 0.9.6）
@@ -84,9 +85,9 @@ gh workflow run build-windows.yml --ref main -f version=minor
 
 若希望发布大版本（如 `0.10.0`），除了传 `-f version=...` 外，也可以提前把 `CHANGELOG.md` 顶部的章节标题改为 `## [0.10.0]`。`scripts/publish_release.py` 按以下规则处理版本与异常恢复：
 
-1. **空发版短路**：若 `CHANGELOG.md` 没有 `## [待发布]` 内容且顶部版本已在 GitHub Releases 公开，`prepare` 任务直接输出 `should_build=false` 并跳过后续构建。
-2. **双轨版本号联动递增**：存在待发布内容时，`prepare` 自动递增 `interface.json` 的项目版本号；同时检查自上一版本以来 `client/` 目录是否有代码变更，若有变更则同步递增 `client/package.json`、`client/src-tauri/Cargo.toml` 和 `client/src-tauri/tauri.conf.json` 的客户端版本号，将 `## [待发布]` 替换为带当天日期的正式版本标题，提交并推送到 `main`。
-3. **未公开版本续接**：若上一次运行已完成版本定稿提交，但后续 Windows 编译或上传失败导致该版本尚未公开，下次触发工作流时会把新补充的 `## [待发布]` 条目按分类并入该未公开版本，不会在 `CHANGELOG.md` 中产生重复的版本标题。
+1. **空发版短路**：若 `changelog.d/` 无待发布碎片、`CHANGELOG.md` 没有 `## [待发布]` 内容且顶部版本已在 GitHub Releases 公开，`prepare` 任务直接输出 `should_build=false` 并跳过后续构建。
+2. **碎片汇总与双轨版本号联动递增**：存在 `changelog.d/` 碎片或 `## [待发布]` 内容时，`prepare` 自动将碎片按分类汇总进 `CHANGELOG.md`（若原顶部已有已发布版本则自动插入新版本章节）并删除已消费的碎片文件，自动递增 `interface.json` 的项目版本号；同时检查自上一版本以来 `client/` 目录是否有代码变更，若有变更则同步递增 `client/package.json`、`client/src-tauri/Cargo.toml` 和 `client/src-tauri/tauri.conf.json` 的客户端版本号，提交并推送到 `main`。
+3. **未公开版本续接**：若上一次运行已完成版本定稿提交，但后续 Windows 编译或上传失败导致该版本尚未公开，下次触发工作流时会把新补充的 `changelog.d/` 碎片或 `## [待发布]` 条目按分类并入该未公开版本，不会在 `CHANGELOG.md` 中产生重复的版本标题。
 4. **哈希核验与草稿保护**：`publish` 阶段将更新说明里的 `docs/...` 相对路径重写为 GitHub blob 绝对链接，创建指向本次构建提交的 `v<版本号>` 标签，上传所有产物到草稿 Release，逐个比对 GitHub 远端附件哈希无误后才将 Release 公开（默认标为预发布）。
 5. **失败重跑边界**：若上传中途网络中断，附件不完整的 Release 会保留为草稿（Draft），维护者可直接在原工作流运行页重跑失败的 `publish` 任务以同一提交恢复上传。若同名标签或草稿已归属其他提交，发布脚本会立即拒绝覆盖，防止移动已存在的标签或混拼不同提交的二进制附件；此时应重跑原构建或递增版本号发布新提交。同一版本已公开时保留原有标签与附件。
 

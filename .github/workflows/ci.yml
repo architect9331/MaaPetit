@@ -79,7 +79,7 @@ jobs:
           # Fail open when diff range cannot be determined or ci.yml itself changes.
           run_all = files is None or ".github/workflows/ci.yml" in files
           py_re = re.compile(
-              r"^(src|tests|scripts|tasks|options|resource|ai|build)/"
+              r"^(src|tests|scripts|tasks|options|resource|ai|build|changelog\.d)/"
               r"|^(interface\.json|\.python-version|pyproject\.toml|uv\.lock|CHANGELOG\.md)$"
               r"|^client/src/utils/cuisineRecipes(En)?\.ts$"
               r"|^client/src-tauri/(Cargo\.toml|tauri\.conf\.json)$"
@@ -95,7 +95,7 @@ jobs:
               r"|^client/src/data/aggregatorWikiIcons\.json$"
           )
           docs_re = re.compile(
-              r"^(docs|ai|licenses)/"
+              r"^(docs|ai|licenses|changelog\.d)/"
               r"|^(README(\.en)?\.md|CHANGELOG\.md|LICENSE|THIRD_PARTY_NOTICES\.md)$"
               r"|^tests/test_docs_and_mcp\.py$"
           )

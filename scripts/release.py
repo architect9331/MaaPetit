@@ -23,9 +23,11 @@ import uuid
 import zipfile
 from typing import Literal
 
+from changelog_fragments import validate_fragments
+
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".build" / "downloads"
-SOURCE_DIRS = ("src", "ai", "client", "resource", "tasks", "options", "docs", "build", "scripts", "tests", "licenses", ".github")
+SOURCE_DIRS = ("src", "ai", "client", "resource", "tasks", "options", "docs", "build", "scripts", "tests", "licenses", "changelog.d", ".github")
 SOURCE_FILES = ("interface.json", ".gitignore", ".gitattributes", ".node-version",
                 ".python-version", "rust-toolchain.toml", "pyproject.toml", "uv.lock",
                 "README.md", "README.en.md", "CHANGELOG.md",
@@ -145,6 +147,7 @@ def verify_source():
     for lang, lang_path in interface.get("languages", {}).items():
         if not (ROOT / lang_path).is_file():
             raise ValueError(f"Missing interface language file [{lang}]: {lang_path}")
+    validate_fragments(ROOT)
     files = list(source_files())
     for path in files:
         # TypeScript config files use JSONC and are checked by the frontend build.
