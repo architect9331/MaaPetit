@@ -111,7 +111,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 | 名称 | 中文标签 | 定义文件 | 分组 | 默认勾选 | 入口节点 `entry` | 执行脚本与特殊属性 | 关联选项 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `start_game` | 启动游戏 | `tasks/StartGame.json` | `game_control` | `true` | `MaaPetit_StartGame` | `./python/python.exe ./agent/start_game.py`；`required: true`, `cancel_on_stop: true` | `StartGameProgram`, `StartGameTimeout` |
+| `start_game` | 启动游戏 | `tasks/StartGame.json` | `game_control` | `true` | `MaaPetit_StartGame` | `./python/python.exe -m maapetit.agent.start_game`；`required: true`, `cancel_on_stop: true` | `StartGameProgram`, `StartGameTimeout` |
 
 ### 正式任务与开发任务（`task`）
 
