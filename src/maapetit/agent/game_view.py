@@ -97,9 +97,9 @@ def _dark_bar(band: np.ndarray) -> bool:
     return np.count_nonzero(np.any(sample > 16, axis=2)) <= sample.shape[0] * sample.shape[1] // 100
 
 
-def require_game_frame(
+def parse_game_frame(
     frame: np.ndarray | None, profile: DisplayProfile = DisplayProfile.WINDOWED,
-) -> GameViewport:
+) -> tuple[GameViewport, np.ndarray]:
     if frame is None or frame.size == 0:
         raise NavigationError("未获取到游戏画面。")
     if frame.ndim != 3 or frame.shape[2] < 3:
@@ -107,15 +107,15 @@ def require_game_frame(
     height, width = frame.shape[:2]
     size = (width, height)
     if size == REFERENCE_SIZE:
-        return REFERENCE_VIEWPORT
+        return (REFERENCE_VIEWPORT, frame)
     is_fullscreen_ratio = width * 10 == height * 16
     if profile == DisplayProfile.FULLSCREEN and is_fullscreen_ratio:
         inner_height = round(width * 9 / 16)
         top = (height - inner_height) // 2
         bottom = top + inner_height
         if top >= 2 and bottom + 1 < height and _dark_bar(frame[:top - 1]) and _dark_bar(frame[bottom + 1:]):
-            return GameViewport(size, top, inner_height)
-        return GameViewport(size, 0, height)
+            return (GameViewport(size, top, inner_height), frame)
+        return (GameViewport(size, 0, height), frame)
     if is_fullscreen_ratio:
         hint = "请在 MaaPetit 的设置 → 任务设置 → 运行行为 → 游戏画面配置中选择「16:10 全屏」。"
     elif profile == DisplayProfile.FULLSCREEN:
@@ -123,3 +123,9 @@ def require_game_frame(
     else:
         hint = "请将游戏设为 16:9 窗口模式（推荐 1920×1080 或 1280×720）。"
     raise GameFrameSizeError(f"当前游戏截图为 {width}×{height}，与所选画面配置不符。{hint}")
+
+
+def require_game_frame(
+    frame: np.ndarray | None, profile: DisplayProfile = DisplayProfile.WINDOWED,
+) -> GameViewport:
+    return parse_game_frame(frame, profile)[0]

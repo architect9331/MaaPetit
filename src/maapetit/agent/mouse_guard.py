@@ -554,50 +554,51 @@ class _NativeMouseGuard:
         self._connected = True
         return True
 
-    def _next_seq(self) -> int:
-        nxt = (max(self._last_seq, int(self._shm.cmd_seq)) + 1) & 0xFFFFFFFF
+    def _next_seq(self, shm: _SharedState) -> int:
+        nxt = (max(self._last_seq, int(shm.cmd_seq)) + 1) & 0xFFFFFFFF
         if nxt == 0:
             nxt = 1
         self._last_seq = nxt
         return nxt
 
-    def _send(self, command: int, *, lease_ms: int = _DEFAULT_LEASE_MS, timeout_ms: int = 80) -> bool:
+    def _send(self, command: int, *, lease_ms: int = _DEFAULT_LEASE_MS, timeout_ms: int = 80) -> int | None:
         if not self._ensure_connected():
-            return False
+            return None
         pair = _apis()
-        if pair is None or self._shm is None:
-            return False
+        shm = self._shm
+        if pair is None or shm is None:
+            return None
         _, k32 = pair
 
         with self._lock:
             if not self._connected:
-                return False
-            seq = self._next_seq()
+                return None
+            seq = self._next_seq(shm)
             k32.ResetEvent(self._ack_event)
-            self._shm.command = int(command)
-            self._shm.lease_ms = int(lease_ms)
-            self._shm.owner_pid = int(os.getpid())
-            self._shm.cmd_seq = seq
+            shm.command = int(command)
+            shm.lease_ms = int(lease_ms)
+            shm.owner_pid = int(os.getpid())
+            shm.cmd_seq = seq
             k32.SetEvent(self._wake_event)
 
             deadline = wall_time.monotonic() + (timeout_ms / 1000.0)
-            while int(self._shm.ack_seq) != seq:
+            while int(shm.ack_seq) != seq:
                 rem_ms = int((deadline - wall_time.monotonic()) * 1000.0)
                 if rem_ms <= 0:
-                    return False
+                    return None
                 wait_res = k32.WaitForSingleObject(self._ack_event, max(1, min(rem_ms, 20)))
-                if int(self._shm.ack_seq) == seq:
+                if int(shm.ack_seq) == seq:
                     break
                 if wait_res == _WAIT_OBJECT_0:
                     continue
-            return True
+            return int(shm.state)
 
     def arm(self, lease_ms: int = _DEFAULT_LEASE_MS) -> str:
         with self._lock:
-            if not self._send(_CMD_ARM, lease_ms=lease_ms, timeout_ms=80):
+            state = self._send(_CMD_ARM, lease_ms=lease_ms, timeout_ms=80)
+            if state is None:
                 self._armed = False
                 return "unavailable"
-            state = int(self._shm.state)
             if state == _STATE_ARMED:
                 self._armed = True
                 return "armed"
@@ -610,9 +611,10 @@ class _NativeMouseGuard:
         with self._lock:
             if not self._armed or not self._connected:
                 return False
-            if not self._send(_CMD_RENEW, lease_ms=lease_ms, timeout_ms=30):
+            state = self._send(_CMD_RENEW, lease_ms=lease_ms, timeout_ms=30)
+            if state is None:
                 return False
-            self._armed = int(self._shm.state) == _STATE_ARMED
+            self._armed = state == _STATE_ARMED
             return self._armed
 
     def read_accum_delta(self) -> tuple[int, int]:
@@ -628,7 +630,7 @@ class _NativeMouseGuard:
             self._armed = False
             if not self._connected:
                 return
-            if not self._send(_CMD_DISARM, lease_ms=0, timeout_ms=100) and was_armed:
+            if self._send(_CMD_DISARM, lease_ms=0, timeout_ms=100) is None and was_armed:
                 self._send(_CMD_DISARM, lease_ms=0, timeout_ms=60)
 
     def close(self) -> None:

@@ -8,7 +8,7 @@ from typing import Iterable, Sequence
 
 from maapetit.agent.diagnostics import FailureEvidence
 from maapetit.agent.game_keys import DEFAULTS, GameKeys, parse_key
-from maapetit.agent.game_view import DisplayProfile, GameViewport, REFERENCE_VIEWPORT, display_profile, require_game_frame
+from maapetit.agent.game_view import DisplayProfile, GameViewport, REFERENCE_VIEWPORT, display_profile, parse_game_frame
 from maapetit.agent.message_log import write_message
 from maapetit.agent.navigation.controller import ForegroundInput, scroll_controller, swipe_controller
 from maapetit.agent.task_control import active_session, task_time
@@ -173,10 +173,10 @@ class Runtime:
         frame = self.controller.cached_image if job.succeeded else None
         elapsed_ms = (_wall_time.perf_counter() - t0) * 1000.0
         if session is not None and stop_on_bad_frame:
-            viewport = session.validate_frame(frame)
+            viewport, valid_frame = session.parse_frame(frame)
         else:
-            viewport = require_game_frame(frame, self.display_profile)
-        normalized = viewport.normalize(frame)
+            viewport, valid_frame = parse_game_frame(frame, self.display_profile)
+        normalized = viewport.normalize(valid_frame)
         generation = session.generation if session is not None else None
         if session is not None:
             session.evidence.remember_frame(normalized, generation)

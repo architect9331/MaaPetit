@@ -564,36 +564,6 @@ def locate_player_on_map_4way(
     def _record_edge(direction: str) -> None:
         bounds[direction] = off_x if direction in ("west", "east") else off_y
 
-    def _step_and_scan(direction: str) -> tuple[str, tuple[float, float] | None, str | None]:
-        nonlocal cur, off_x, off_y, name, map_still_open
-        if getattr(runtime, "stopped", False):
-            return ("stopped", None, None)
-        if len(swipes) >= limit:
-            return ("budget", None, None)
-        if cur is None or not _bn._is_map_open(runtime, cur):
-            map_still_open = False
-            return ("map_closed", None, None)
-        x1, y1, x2, y2 = _SWIPE_BY_DIR[direction]
-        swipe_fn(x1, y1, x2, y2, duration_ms=320, post_delay=0.28)
-        swipes.append(direction)
-        if getattr(runtime, "stopped", False):
-            return ("stopped", None, None)
-        nxt = runtime.capture()
-        if nxt is None or not _bn._is_map_open(runtime, nxt):
-            map_still_open = False
-            return ("map_closed", None, None)
-        moved = _viewport_mad(cur, nxt) >= VIEWPORT_MOVE_MAD_MIN
-        cur = nxt
-        if moved:
-            off_x += _DIR_DELTA[direction][0]
-            off_y += _DIR_DELTA[direction][1]
-        else:
-            _record_edge(direction)
-        hit_xy, hit_mode, name = _scan_map_player(runtime, nxt, cached_name=name)
-        if hit_xy is not None:
-            return ("found", hit_xy, hit_mode)
-        return ("ok" if moved else "edge", None, None)
-
     try:
         cur = pre if already_open else runtime.capture()
         if cur is None or not _bn._is_map_open(runtime, cur):
@@ -604,6 +574,36 @@ def locate_player_on_map_4way(
             return _res(True, "ok", xy, mode, name, swipes, frame=cur, map_open=not close_on_finish)
         if not callable(swipe_fn) or limit <= 0:
             return _res(False, "not_found", None, None, name, swipes, frame=cur, map_open=not close_on_finish)
+
+        def _step_and_scan(direction: str) -> tuple[str, tuple[float, float] | None, str | None]:
+            nonlocal cur, off_x, off_y, name, map_still_open
+            if getattr(runtime, "stopped", False):
+                return ("stopped", None, None)
+            if len(swipes) >= limit:
+                return ("budget", None, None)
+            if cur is None or not _bn._is_map_open(runtime, cur):
+                map_still_open = False
+                return ("map_closed", None, None)
+            x1, y1, x2, y2 = _SWIPE_BY_DIR[direction]
+            swipe_fn(x1, y1, x2, y2, duration_ms=320, post_delay=0.28)
+            swipes.append(direction)
+            if getattr(runtime, "stopped", False):
+                return ("stopped", None, None)
+            nxt = runtime.capture()
+            if nxt is None or not _bn._is_map_open(runtime, nxt):
+                map_still_open = False
+                return ("map_closed", None, None)
+            moved = _viewport_mad(cur, nxt) >= VIEWPORT_MOVE_MAD_MIN
+            cur = nxt
+            if moved:
+                off_x += _DIR_DELTA[direction][0]
+                off_y += _DIR_DELTA[direction][1]
+            else:
+                _record_edge(direction)
+            hit_xy, hit_mode, name = _scan_map_player(runtime, nxt, cached_name=name)
+            if hit_xy is not None:
+                return ("found", hit_xy, hit_mode)
+            return ("ok" if moved else "edge", None, None)
 
         # Phase A：四向边缘离屏方向标签优先滑行（最多 3 步覆盖扩建大岛，撞边即停）。
         hint_dir = detect_offscreen_player_dir(runtime, cur, player_name=name)

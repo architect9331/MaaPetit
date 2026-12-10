@@ -7,11 +7,15 @@ from contextvars import ContextVar
 import threading
 import time as wall_time
 import traceback
+from typing import TYPE_CHECKING
 from weakref import WeakSet
+
+if TYPE_CHECKING:
+    import numpy as np
 
 from maapetit.agent.client_config import node_action_params
 from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
-from maapetit.agent.game_view import GameFrameSizeError, display_profile, require_game_frame
+from maapetit.agent.game_view import GameFrameSizeError, GameViewport, display_profile, parse_game_frame
 from maapetit.agent.message_log import write_message
 from maapetit.agent.diagnostics import FailureEvidence
 from maapetit.agent.performance import count
@@ -132,12 +136,12 @@ class ForegroundSession:
                 paused += now - self._pause_started_at
         return now - paused
 
-    def validate_frame(self, frame):
+    def parse_frame(self, frame) -> tuple[GameViewport, np.ndarray]:
         """Reject incompatible coordinates once, before any recovery can click."""
         if self._frame_failure:
             raise TaskStopped(self._frame_failure)
         try:
-            viewport = require_game_frame(frame, self.display_profile)
+            viewport, valid_frame = parse_game_frame(frame, self.display_profile)
         except GameFrameSizeError as error:
             self.evidence.save("frame_size", str(error), image=frame, generation=self.generation)
             message = f"任务已停止：{error}"
@@ -159,7 +163,10 @@ class ForegroundSession:
                     traceback.print_exc()
             raise TaskStopped(message) from error
         self.frame_validated = True
-        return viewport
+        return (viewport, valid_frame)
+
+    def validate_frame(self, frame) -> GameViewport:
+        return self.parse_frame(frame)[0]
 
     def _focus_lost_mode(self):
         try:

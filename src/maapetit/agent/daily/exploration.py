@@ -283,7 +283,7 @@ def choice_menu_roi(
     pad: int = 6,
 ) -> tuple[int, int, int, int]:
     """Build a tight 1280x720 OCR ROI spanning all detected choice capsules."""
-    boxes = [b for b in choice_boxes if b and len(b) == 4 and b[2] > 0 and b[3] > 0]
+    boxes = [b for b in choice_boxes if b[2] > 0 and b[3] > 0]
     if not boxes:
         return fallback
     x0 = max(0, min(b[0] for b in boxes) - pad)
@@ -293,6 +293,22 @@ def choice_menu_roi(
     if x1 <= x0 or y1 <= y0:
         return fallback
     return (int(x0), int(y0), int(x1 - x0), int(y1 - y0))
+
+
+@dataclass
+class _ChoiceMenuCache:
+    sig: np.ndarray | None = None
+    matched: str | None = None
+    empty_streak: int = 0
+    logged_kw: str | None = None
+    settle_boxes: tuple[tuple[int, int, int, int], ...] | None = None
+
+    def reset(self) -> None:
+        self.sig = None
+        self.matched = None
+        self.empty_streak = 0
+        self.logged_kw = None
+        self.settle_boxes = None
 
 
 @dataclass(frozen=True)
@@ -1099,7 +1115,7 @@ class Exploration(Runtime):
         frame: np.ndarray,
         hit: DialogueHit,
         blacklist: tuple[str, ...],
-        cache: dict[str, object],
+        cache: _ChoiceMenuCache,
     ) -> tuple[bool, str | None]:
         """Pause auto-selection when any visible dialogue choice hits the blacklist.
 
@@ -1111,16 +1127,15 @@ class Exploration(Runtime):
         boxes = hit.choice_boxes if hit.choice_boxes else ((hit.box,) if hit.box is not None else ())
         menu_roi = choice_menu_roi(boxes)
         sig = self._choice_menu_sig(frame, menu_roi)
-        cached_sig = cache.get("sig")
-        empty_streak = int(cache.get("empty_streak", 0))
+        cached_sig = cache.sig
+        empty_streak = cache.empty_streak
         if (
             sig is not None
             and cached_sig is not None
             and empty_streak == 0
             and not self._sig_changed(cached_sig, sig)
         ):
-            matched_cached = cache.get("matched")
-            return (matched_cached is not None, matched_cached if isinstance(matched_cached, str) else None)
+            return (cache.matched is not None, cache.matched)
 
         ocr_hits = self.ocr(roi=menu_roi, frame=frame)
         texts = [h.text for h in ocr_hits if isinstance(h.text, str) and h.text.strip()]
@@ -1128,17 +1143,17 @@ class Exploration(Runtime):
             next_empty = empty_streak + 1
             if next_empty < 2:
                 # Choice capsules can appear 1 tick before text finishes fading in; wait 1 poll.
-                cache["empty_streak"] = next_empty
+                cache.empty_streak = next_empty
                 return (True, None)
-            cache["sig"] = sig
-            cache["matched"] = None
-            cache["empty_streak"] = 0
+            cache.sig = sig
+            cache.matched = None
+            cache.empty_streak = 0
             return (False, None)
 
         matched = match_dialogue_choice_blacklist(texts, blacklist)
-        cache["sig"] = sig
-        cache["matched"] = matched
-        cache["empty_streak"] = 0
+        cache.sig = sig
+        cache.matched = matched
+        cache.empty_streak = 0
         return (matched is not None, matched)
 
     def _assist_pause(self, seconds: float) -> bool:
@@ -1380,14 +1395,18 @@ class Exploration(Runtime):
         from maapetit.agent.fishing_vision import run_reel_loop
 
         detect_reticle = None
-        if getattr(self, "_coastal_reticle_vision", None) is None:
+        if not getattr(self, "_coastal_reticle_checked", False):
+            self._coastal_reticle_checked = True
+            self._coastal_reticle_vision: CoastalVision | None = None
             try:
                 cv_inst = CoastalVision()
-                self._coastal_reticle_vision = cv_inst if cv_inst.reticle_ready else False
+                if cv_inst.reticle_ready:
+                    self._coastal_reticle_vision = cv_inst
             except Exception:
-                self._coastal_reticle_vision = False
-        if self._coastal_reticle_vision:
-            detect_reticle = lambda frame: detect_runtime_reticle(self._coastal_reticle_vision, self, frame)
+                self._coastal_reticle_vision = None
+        reticle_vision: CoastalVision | None = getattr(self, "_coastal_reticle_vision", None)
+        if reticle_vision is not None:
+            detect_reticle = lambda frame, v=reticle_vision: detect_runtime_reticle(v, self, frame)
 
         return run_reel_loop(
             adapter,
@@ -1707,20 +1726,10 @@ class Exploration(Runtime):
         enc_reject_sig: np.ndarray | None = None
         enc_stalled_sig: np.ndarray | None = None
         bg_capable_names = frozenset({"dialogue", "fishing", "rhythm", "cooking"})
-        choice_cache: dict[str, object] = {
-            "sig": None,
-            "matched": None,
-            "empty_streak": 0,
-            "logged_kw": None,
-            "settle_boxes": None,
-        }
+        choice_cache = _ChoiceMenuCache()
 
         def _reset_choice_cache() -> None:
-            choice_cache["sig"] = None
-            choice_cache["matched"] = None
-            choice_cache["empty_streak"] = 0
-            choice_cache["logged_kw"] = None
-            choice_cache["settle_boxes"] = None
+            choice_cache.reset()
 
         def _loop() -> bool:
             nonlocal advances, choice_blocks, pickups, reels, eats, jumps, sprints, catches, bugs, rhythm_runs, cooking_clicks
@@ -1944,14 +1953,14 @@ class Exploration(Runtime):
                                 )
                                 if should_pick and hit.box is not None:
                                     if not is_same_choice:
-                                        if not self._choice_boxes_settled(choice_cache.get("settle_boxes"), boxes):
+                                        if not self._choice_boxes_settled(choice_cache.settle_boxes, boxes):
                                             # Choice capsules slide in from the right and stagger vertically;
                                             # wait until two consecutive polls show stable pill count & bounds
                                             # before running blacklist OCR or clicking.
-                                            choice_cache["settle_boxes"] = boxes
-                                            choice_cache["sig"] = None
-                                            choice_cache["matched"] = None
-                                            choice_cache["empty_streak"] = 0
+                                            choice_cache.settle_boxes = boxes
+                                            choice_cache.sig = None
+                                            choice_cache.matched = None
+                                            choice_cache.empty_streak = 0
                                             dialogue_burst_active = True
                                         else:
                                             blocked, matched_kw = self._should_skip_choice_menu(
@@ -1960,13 +1969,13 @@ class Exploration(Runtime):
                                             if blocked:
                                                 if (
                                                     matched_kw is None
-                                                    and int(choice_cache.get("empty_streak", 0)) > 0
+                                                    and choice_cache.empty_streak > 0
                                                 ):
                                                     dialogue_burst_active = True
                                                 else:
                                                     dialogue_burst_active = False
-                                                    if matched_kw and choice_cache.get("logged_kw") != matched_kw:
-                                                        choice_cache["logged_kw"] = matched_kw
+                                                    if matched_kw and choice_cache.logged_kw != matched_kw:
+                                                        choice_cache.logged_kw = matched_kw
                                                         choice_blocks += 1
                                                         self.log(
                                                             f"检测到友邻/受保护对话选项（命中「{matched_kw}」），已暂停自动选择等待手动操作。",
@@ -1980,13 +1989,13 @@ class Exploration(Runtime):
                                                     last_choice_at = action_ts
                                                     last_teardrop_sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
                                                     last_teardrop_at = action_ts
-                                                    choice_cache["settle_boxes"] = None
+                                                    choice_cache.settle_boxes = None
                                                     schedule.cooldowns["dialogue"] = self.CHOICE_COOLDOWN
                                                 else:
                                                     last_teardrop_sig = None
                                                     last_teardrop_at = 0.0
                                 else:
-                                    choice_cache["settle_boxes"] = None
+                                    choice_cache.settle_boxes = None
                                     dialogue_burst_active = False
                                     last_teardrop_sig = None
                                     last_teardrop_at = 0.0
