@@ -55,22 +55,15 @@ jobs:
           uv python install --managed-python "$py_ver"
           uv python find --managed-python "$py_ver"
 
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: client/package.json
+
       - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
-
-      - name: Enable pinned pnpm via Corepack
-        env:
-          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
-        run: corepack enable pnpm
-
-      - name: Restore pnpm store cache
-        uses: actions/cache@v5
-        with:
-          path: .build/pnpm-store
-          key: pnpm-store-v2-${{ runner.os }}-${{ hashFiles('client/pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-v2-${{ runner.os }}-
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
 
       - name: Install pinned Rust toolchain
         run: rustup show
@@ -92,7 +85,7 @@ jobs:
         env:
           CARGO_INCREMENTAL: '0'
         run: |
-          pnpm --dir client install --frozen-lockfile --store-dir "$PWD/.build/pnpm-store"
+          pnpm --dir client install --frozen-lockfile
           pnpm --dir client run build:app
           ls -lh client/src-tauri/target/release/mxu
 

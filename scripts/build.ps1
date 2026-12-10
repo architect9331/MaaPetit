@@ -90,14 +90,18 @@ try {
     # rustup reads rust-toolchain.toml automatically.
     Invoke-BuildStep 'cargo' @('--version')
 
-    # Corepack reads client/package.json's `packageManager` field (with SHA-512 verification).
-    $env:COREPACK_ENABLE_DOWNLOAD_PROMPT = '0'
-    $pnpmBin = Join-Path $projectRoot '.build/bin'
-    New-Item -ItemType Directory -Path $pnpmBin -Force | Out-Null
-    Invoke-BuildStep 'corepack' @('enable', 'pnpm', '--install-directory', $pnpmBin)
-    # Tauri's beforeBuildCommand also needs the Corepack pnpm shim on its inherited PATH.
-    $env:PATH = $pnpmBin + ';' + $env:PATH
-    $pnpmCommand = Join-Path $pnpmBin 'pnpm.cmd'
+    # Prefer pnpm already on PATH (e.g. CI pnpm/action-setup); otherwise enable via Corepack.
+    $pnpmCommand = if (Get-Command 'pnpm' -ErrorAction SilentlyContinue) {
+        'pnpm'
+    } else {
+        $env:COREPACK_ENABLE_DOWNLOAD_PROMPT = '0'
+        $pnpmBin = Join-Path $projectRoot '.build/bin'
+        New-Item -ItemType Directory -Path $pnpmBin -Force | Out-Null
+        Invoke-BuildStep 'corepack' @('enable', 'pnpm', '--install-directory', $pnpmBin)
+        # Tauri's beforeBuildCommand also needs pnpm on its inherited PATH.
+        $env:PATH = $pnpmBin + ';' + $env:PATH
+        Join-Path $pnpmBin 'pnpm.cmd'
+    }
     Push-Location -LiteralPath (Join-Path $projectRoot 'client')
     try {
         $pnpmInstallArgs = @('install', '--frozen-lockfile')

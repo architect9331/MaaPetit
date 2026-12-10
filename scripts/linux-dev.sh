@@ -17,7 +17,6 @@ fail() {
 
 ensure_pnpm() {
     command -v node >/dev/null 2>&1 || fail "未找到 Node.js；请安装 .node-version 中的版本"
-    command -v corepack >/dev/null 2>&1 || fail "未找到 corepack"
 
     local expected_node actual_node
     expected_node="$(tr -d '[:space:]' < "$ROOT/.node-version")"
@@ -27,6 +26,11 @@ ensure_pnpm() {
             "$actual_node" "$expected_node" >&2
     fi
 
+    if command -v pnpm >/dev/null 2>&1; then
+        PNPM="$(command -v pnpm)"
+        return
+    fi
+    command -v corepack >/dev/null 2>&1 || fail "未找到 pnpm 或 corepack"
     export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
     mkdir -p "$PNPM_BIN"
     corepack enable pnpm --install-directory "$PNPM_BIN"
