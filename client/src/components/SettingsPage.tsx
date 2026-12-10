@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useOptionalShell } from '@/components/shell/ShellContext';
 
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -153,6 +154,8 @@ function TaskSettingsSection({
 
 export function SettingsPage({ onClose }: SettingsPageProps) {
   const { t } = useTranslation();
+  const isDesktopShell = Boolean(useOptionalShell());
+  const tauriRuntime = isTauri();
   const {
     setCurrentPage,
     projectInterface,
@@ -281,21 +284,22 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     }));
   }, [projectInterface?.setting, interfaceTranslations, langKey]);
 
-  // 目录索引配置
+  // 目录索引配置（Web UI 严格隐藏通知、AI 助手与更新分区，避免搜索或外部跳转到空组）
   const tocItems = useMemo(() => {
     const items = [{ id: 'appearance', icon: Paintbrush, labelKey: 'settings.appearance' }];
     if (settingsSections.length > 0) {
       items.push({ id: 'task-settings', icon: LayoutGrid, labelKey: 'settings.taskSettings' });
     }
     items.push({ id: 'general', icon: Settings2, labelKey: 'settings.general' });
-    // 通知发送依赖桌面端命令，Web UI 下不显示分区与导航项
-    if (isTauri()) {
+    if (tauriRuntime) {
       items.push({ id: 'notification', icon: Bell, labelKey: 'notification.title' });
     }
     items.push({ id: 'hotkeys', icon: Keyboard, labelKey: 'settings.hotkeys' });
-    items.push({ id: 'ai-assistant', icon: Bot, labelKey: 'settings.aiAssistant' });
+    if (tauriRuntime) {
+      items.push({ id: 'ai-assistant', icon: Bot, labelKey: 'settings.aiAssistant' });
+    }
     items.push({ id: 'webserver', icon: Globe, labelKey: 'webserver.title' });
-    if (projectInterface?.mirrorchyan_rid || projectInterface?.github) {
+    if (tauriRuntime && (projectInterface?.mirrorchyan_rid || projectInterface?.github)) {
       items.push({ id: 'update', icon: Download, labelKey: 'mirrorChyan.title' });
     }
     items.push(
@@ -303,7 +307,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       { id: 'about', icon: Info, labelKey: 'about.title' },
     );
     return items;
-  }, [projectInterface?.mirrorchyan_rid, projectInterface?.github, settingsSections.length]);
+  }, [projectInterface?.mirrorchyan_rid, projectInterface?.github, settingsSections.length, tauriRuntime]);
 
   // 当前高亮的 section
   const [activeSection, setActiveSection] = useState('appearance');
@@ -332,6 +336,10 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   // 由外部（如更新气泡里的加速下载入口）指定的目标分区，进入设置页后自动滚过去
   useEffect(() => {
     if (!settingsTargetSection) return;
+    if (!tocItems.some((item) => item.id === settingsTargetSection)) {
+      setSettingsTargetSection(null);
+      return;
+    }
 
     const target = settingsTargetSection;
     setActiveSection(target);
@@ -342,7 +350,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       setSettingsTargetSection(null);
     });
     return () => cancelAnimationFrame(raf);
-  }, [settingsTargetSection, setSettingsTargetSection, scrollToSection]);
+  }, [settingsTargetSection, setSettingsTargetSection, scrollToSection, tocItems]);
 
   // 监听滚动，更新当前高亮的 section
   useEffect(() => {
@@ -376,34 +384,38 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   }, [tocItems]);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-bg-primary">
+    <div className="flex-1 min-h-0 flex flex-col bg-bg-canvas">
       {/* 顶部导航 */}
-      <div className="flex items-center gap-3 px-4 py-3 bg-bg-secondary border-b border-border">
-        {/* 移动端：汉堡菜单按钮 */}
-        {isMobile && (
-          <button
-            onClick={() => setDrawerOpen(true)}
-            className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
-            title={t('settings.openNav')}
-            aria-label={t('settings.openNav')}
-          >
-            <Menu className="w-5 h-5 text-text-secondary" />
-          </button>
-        )}
-        <button
-          onClick={onClose ?? (() => setCurrentPage('main'))}
-          className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5 text-text-secondary" />
-        </button>
-        <h1 className="text-lg font-semibold text-text-primary">{t('settings.title')}</h1>
-      </div>
+      <header className="mp-page-header">
+        <div className="mp-page-header-left">
+          {/* 移动端：汉堡菜单按钮 */}
+          {isMobile && (
+            <button
+              onClick={() => setDrawerOpen(true)}
+              className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
+              title={t('settings.openNav')}
+              aria-label={t('settings.openNav')}
+            >
+              <Menu className="w-5 h-5 text-text-secondary" />
+            </button>
+          )}
+          {!isDesktopShell && (
+            <button
+              onClick={onClose ?? (() => setCurrentPage('main'))}
+              className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
+            >
+              <ArrowLeft className="w-5 h-5 text-text-secondary" />
+            </button>
+          )}
+          <h1 className="mp-page-title">{t('settings.title')}</h1>
+        </div>
+      </header>
 
-      {/* 主体区域：左侧目录 + 右侧内容 */}
-      <div className="flex-1 flex overflow-hidden relative">
+      {/* 主体区域：左侧目录 + 右侧全宽内容 */}
+      <div className="flex-1 min-h-0 flex overflow-hidden relative">
         {/* 桌面端：左侧固定目录索引 */}
         {!isMobile && (
-          <nav className="w-40 flex-shrink-0 bg-bg-secondary border-r border-border p-4 space-y-1">
+          <nav className="w-[180px] flex-shrink-0 bg-bg-canvas border-r border-border p-3 space-y-0.5 overflow-y-auto">
             {tocItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeSection === item.id;
@@ -412,13 +424,13 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
                   key={item.id}
                   onClick={() => scrollToSection(item.id)}
                   className={clsx(
-                    'w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors text-left',
+                    'w-full h-8 flex items-center gap-2.5 px-2.5 rounded-[8px] text-[13px] transition-colors text-left',
                     isActive
-                      ? 'bg-accent text-on-accent'
+                      ? 'bg-[var(--mp-selected-bg)] text-accent font-semibold'
                       : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
                   )}
                 >
-                  <Icon className="w-4 h-4 flex-shrink-0" />
+                  <Icon className="w-4 h-4 flex-shrink-0" strokeWidth={1.75} />
                   <span className="truncate">{t(item.labelKey)}</span>
                 </button>
               );
@@ -481,9 +493,9 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
           </>
         )}
 
-        {/* 右侧设置内容 */}
-        <div className="flex-1 overflow-y-auto" ref={scrollContainerRef}>
-          <div className="max-w-3xl mx-auto p-6 space-y-8">
+        {/* 右侧设置内容（全宽铺展，不人为截断 660px） */}
+        <div className="flex-1 min-w-0 overflow-y-auto" ref={scrollContainerRef}>
+          <div className="w-full px-6 py-6 space-y-8">
             {/* 外观设置 */}
             <AppearanceSection
               onOpenCreateAccentModal={openCreateAccentModal}
@@ -515,20 +527,20 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
             {/* 通用设置 */}
             <GeneralSection />
 
-            {/* 外部通知设置 */}
-            <NotificationSection />
+            {/* 外部通知设置（仅桌面端） */}
+            {tauriRuntime && <NotificationSection />}
 
             {/* 快捷键设置 */}
             <HotkeySection />
 
-            {/* AI 助手接入 */}
-            <AiAssistantSection />
+            {/* AI 助手接入（仅桌面端） */}
+            {tauriRuntime && <AiAssistantSection />}
 
             {/* Web 服务设置 */}
             <WebServerSection />
 
-            {/* MirrorChyan 更新设置 */}
-            <UpdateSection />
+            {/* MirrorChyan 更新设置（仅桌面端） */}
+            {tauriRuntime && <UpdateSection />}
 
             {/* 调试 */}
             <DebugSection />

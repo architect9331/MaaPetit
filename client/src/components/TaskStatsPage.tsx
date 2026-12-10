@@ -6,16 +6,15 @@ import { toast } from 'sonner';
 import {
   ArrowLeft,
   Award,
-  BarChart3,
   CalendarHeart,
   Clock,
   Fish,
   RefreshCw,
   Search,
-  Sparkles,
   User,
 } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
+import { useOptionalShell } from '@/components/shell/ShellContext';
 import { useExplorationStore } from '@/services/explorationService';
 import { apiGet, apiPost } from '@/utils/backendApi';
 import { isTauri } from '@/utils/paths';
@@ -57,6 +56,7 @@ function companionDays(firstIso?: string | null, activeDaysCount = 0): number {
 }
 
 export function TaskStatsPage({ onClose }: { onClose: () => void }) {
+  const isDesktopShell = Boolean(useOptionalShell());
   const anyTaskRunning = useAppStore((state) => state.instances.some((inst) => inst.isRunning));
   const assistRunning = useExplorationStore((state) => state.enabled && state.status === 'running');
   const liveActive = anyTaskRunning || assistRunning;
@@ -65,6 +65,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const [data, setData] = useState<FishingStatsResponse | null>(null);
   const [selectedAccountKey, setSelectedAccountKey] = useState<string | null>(null);
   const selectedAccountKeyRef = useRef<string | null>(null);
+  const requestSeqRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState('');
@@ -80,11 +81,13 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
 
   const loadStats = useCallback(
     async (silent = false, targetAccountKey?: string | null) => {
+      const seq = ++requestSeqRef.current;
       if (!silent) setLoading(true);
       try {
         const requestedKey =
           targetAccountKey !== undefined ? targetAccountKey : selectedAccountKeyRef.current;
         let res = await fetchStatsByKey(requestedKey);
+        if (seq !== requestSeqRef.current) return;
         const preferredKey = resolvePreferredAccountKey(
           res.accounts ?? [],
           requestedKey,
@@ -92,15 +95,17 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         );
         if (preferredKey !== res.selected_key) {
           res = await fetchStatsByKey(preferredKey);
+          if (seq !== requestSeqRef.current) return;
         }
         selectedAccountKeyRef.current = res.selected_key;
         setSelectedAccountKey(res.selected_key);
         setData(res);
         setError('');
       } catch (err) {
+        if (seq !== requestSeqRef.current) return;
         setError(String(err));
       } finally {
-        if (!silent) setLoading(false);
+        if (!silent && seq === requestSeqRef.current) setLoading(false);
       }
     },
     [fetchStatsByKey],
@@ -115,33 +120,38 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     [loadStats],
   );
 
-  const handleClear = useCallback(async () => {
-    setClearing(true);
-    try {
-      const activeKey = selectedAccountKeyRef.current ?? data?.selected_key ?? null;
-      const activeLabel = data?.accounts.find((acc) => acc.key === activeKey)?.label;
-      const hasMultipleAccounts = (data?.accounts.length ?? 0) > 1;
-      const res = isTauri()
-        ? await invoke<FishingStatsResponse>('clear_fishing_stats', { accountKey: activeKey })
-        : await apiPost<FishingStatsResponse>(
-            buildFishingStatsApiPath('/fishing-stats/clear', activeKey),
-            {},
-          );
-      selectedAccountKeyRef.current = res.selected_key;
-      setSelectedAccountKey(res.selected_key);
-      setData(res);
-      setError('');
-      toast.success(
-        activeLabel && (hasMultipleAccounts || activeKey !== 'default')
-          ? `已清空「${activeLabel}」的本地钓鱼统计`
-          : '已清空本地钓鱼统计',
-      );
-    } catch (err) {
-      toast.error(`清空失败：${String(err)}`);
-    } finally {
-      setClearing(false);
-    }
-  }, [data?.accounts, data?.selected_key]);
+  const handleClear = useCallback(
+    async (lockedAccountKey: string, lockedAccountLabel?: string) => {
+      const seq = ++requestSeqRef.current;
+      setClearing(true);
+      try {
+        const hasMultipleAccounts = (data?.accounts.length ?? 0) > 1;
+        const res = isTauri()
+          ? await invoke<FishingStatsResponse>('clear_fishing_stats', {
+              accountKey: lockedAccountKey,
+            })
+          : await apiPost<FishingStatsResponse>(
+              buildFishingStatsApiPath('/fishing-stats/clear', lockedAccountKey),
+              {},
+            );
+        if (seq !== requestSeqRef.current) return;
+        selectedAccountKeyRef.current = res.selected_key;
+        setSelectedAccountKey(res.selected_key);
+        setData(res);
+        setError('');
+        toast.success(
+          lockedAccountLabel && (hasMultipleAccounts || lockedAccountKey !== 'default')
+            ? `已清空「${lockedAccountLabel}」的本地钓鱼统计`
+            : '已清空本地钓鱼统计',
+        );
+      } catch (err) {
+        toast.error(`清空失败：${String(err)}`);
+      } finally {
+        setClearing(false);
+      }
+    },
+    [data?.accounts.length],
+  );
 
   useEffect(() => {
     void loadStats();
@@ -303,30 +313,31 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-bg-primary text-text-primary">
+    <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-bg-canvas text-text-primary">
       {/* 页面顶栏 */}
-      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-bg-secondary px-4 py-1.5">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="返回主界面"
-            className="rounded-lg p-1.5 hover:bg-bg-hover"
-          >
-            <ArrowLeft className="h-5 w-5 text-text-secondary" />
-          </button>
-          <BarChart3 className="h-5 w-5 text-accent" />
-          <h1 className="text-base font-semibold text-text-primary">运行统计与渔获日报</h1>
+      <header className="mp-page-header">
+        <div className="mp-page-header-left">
+          {!isDesktopShell && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="返回主界面"
+              className="rounded-lg p-1.5 hover:bg-bg-hover"
+            >
+              <ArrowLeft className="h-5 w-5 text-text-secondary" />
+            </button>
+          )}
+          <h1 className="mp-page-title">运行统计与渔获日报</h1>
           {liveActive && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--mp-accent-soft)] px-2.5 py-0.5 text-[12px] font-medium text-accent">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
               实时同步中
             </span>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="mp-page-header-right">
           {sortedAccounts.length > 1 ? (
-            <label className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg-primary px-2 py-1 text-xs text-text-secondary">
+            <label className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border bg-bg-elevated px-2.5 text-xs text-text-secondary">
               <User className="h-3.5 w-3.5 shrink-0 text-accent" />
               <select
                 aria-label="切换统计账号"
@@ -335,7 +346,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 className="bg-transparent text-xs font-medium text-text-primary outline-none"
               >
                 {sortedAccounts.map((acc) => (
-                  <option key={acc.key} value={acc.key} className="bg-bg-secondary text-text-primary">
+                  <option key={acc.key} value={acc.key} className="bg-bg-elevated text-text-primary">
                     {formatFishingAccountOption(acc)}
                   </option>
                 ))}
@@ -343,7 +354,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             </label>
           ) : (
             activeAccount?.uid && (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg-primary px-2.5 py-1 text-xs font-medium text-text-secondary">
+              <span className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border bg-bg-elevated px-2.5 text-xs font-medium text-text-secondary">
                 <User className="h-3.5 w-3.5 text-accent" />
                 <span>{activeAccount.label}</span>
               </span>
@@ -364,22 +375,23 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               onClick={() => void loadStats()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg-primary px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-hover"
+              className="mp-btn mp-btn-sm"
             >
               <RefreshCw className={clsx('h-3.5 w-3.5', loading && 'animate-spin')} />
               <span>刷新</span>
             </button>
           )}
         </div>
-      </div>
+      </header>
 
       {/* 主滚动区域 */}
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 overflow-y-auto px-6 py-5">
         {activeTab === 'daily' ? (
-          <div className="mx-auto max-w-5xl">
+          <div className="w-full">
             <FishingReportPanel
               key={activeAccountKey}
               data={data}
+              expectedAccountKey={activeAccountKey}
               loading={loading}
               error={error}
               onRefresh={() => void loadStats()}
@@ -388,7 +400,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             />
           </div>
         ) : (
-          <div className="mx-auto max-w-5xl space-y-5">
+          <div className="w-full space-y-5">
             {/* 累计里程碑卡片 */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-xl border border-border bg-bg-secondary p-4">
@@ -541,8 +553,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               {loading && !data ? (
                 <div className="py-10 text-center text-sm text-text-muted">正在读取统计数据…</div>
               ) : speciesRows.length === 0 ? (
-                <div className="mt-4 rounded-lg border border-dashed border-border bg-bg-primary/40 p-6 text-center text-xs text-text-muted">
-                  <Sparkles className="mx-auto mb-2 h-6 w-6 text-text-muted/60" />
+                <div className="mt-4 rounded-lg border border-dashed border-border bg-bg-canvas p-6 text-center text-xs text-text-muted">
                   <p>
                     {speciesQuery || speciesRarityFilter !== 'all'
                       ? '当前搜索或品质筛选条件下暂无匹配的鱼种记录。'

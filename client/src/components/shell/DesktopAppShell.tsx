@@ -160,13 +160,15 @@ export function DesktopAppShell({
       case 'settings':
         return <Suspense fallback={null}>{settingsView}</Suspense>;
       case 'assist':
-        return (
-          <>
-            {mainWorkspace}
-            {isTauri() && (
-              <ResidentAssistModal open onClose={returnToMain} hotkeyLabel={dialogueHotkey} />
-            )}
-          </>
+        return isTauri() ? (
+          <ResidentAssistModal
+            open
+            variant="page"
+            onClose={returnToMain}
+            hotkeyLabel={dialogueHotkey}
+          />
+        ) : (
+          mainWorkspace
         );
       default:
         return mainWorkspace;
