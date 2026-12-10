@@ -214,41 +214,12 @@ def build_output(path: Path, *, clean: bool = False) -> Path:
     return path
 
 
-def prepare(output: Path, *, verify: bool = True, clean: bool = False) -> Path:
-    if platform.system() != "Windows" or platform.machine().lower() not in ("amd64", "x86_64"):
-        raise RuntimeError("This runtime targets Windows x64 only")
-    if verify:
-        verify_source()
-    output = build_output(output, clean=clean)
-    lock = read_json(ROOT / "build/runtime.lock.json")
-    py_ver = pinned_python_version()
-    maafw_ver = locked_maafw_version()
-    py_tag = "".join(py_ver.split(".")[:2])
-    python_archive = {
-        "name": f"python-{py_ver}-embed-amd64.zip",
-        "url": f"https://www.python.org/ftp/python/{py_ver}/python-{py_ver}-embed-amd64.zip",
-        "sha256": lock["python_embed_sha256"],
-    }
-    maafw_archive = {
-        "name": f"MAA-win-x86_64-v{maafw_ver}.zip",
-        "url": f"https://github.com/MaaXYZ/MaaFramework/releases/download/v{maafw_ver}/MAA-win-x86_64-v{maafw_ver}.zip",
-        "sha256": lock["maafw_sdk_sha256"],
-    }
-    with zipfile.ZipFile(download(python_archive)) as archive:
-        for member in archive.infolist():
-            extract_member(archive, member, output / "python", member.filename)
-    (output / f"python/python{py_tag}._pth").write_text(
-        f"python{py_tag}.zip\n.\nLib/site-packages\nimport site\n", encoding="utf-8")
-    with zipfile.ZipFile(download(maafw_archive)) as archive:
-        for member in archive.infolist():
-            if member.filename.startswith("bin/") and member.filename.endswith(".dll"):
-                extract_member(archive, member, output / "maafw", member.filename[4:])
-            elif member.filename.startswith("share/MaaAgentBinary/") and not member.is_dir():
-                extract_member(archive, member, output / "maafw/MaaAgentBinary",
-                               member.filename[len("share/MaaAgentBinary/"):])
-            elif member.filename == "LICENSE.md":
-                extract_member(archive, member, output / "licenses", "MaaFramework-LGPL-3.0.md")
-    install_runtime_wheels(output, py_ver)
+def _is_native_library(path: Path) -> bool:
+    name = path.name
+    return name.endswith(".dll") or name.endswith(".so") or ".so." in name
+
+
+def copy_runtime_assets(output: Path) -> None:
     for directory in RUNTIME_DIRS:
         shutil.copytree(ROOT / directory, output / directory, ignore=runtime_ignored)
     shutil.copy2(ROOT / "interface.json", output / "interface.json")
@@ -260,26 +231,12 @@ def prepare(output: Path, *, verify: bool = True, clean: bool = False) -> Path:
         if (ROOT / name).is_file():
             (output / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, output / name)
-    shutil.copy2(ROOT / "build/runtime.lock.json", output / "runtime-manifest.json")
-    # This inventory is read only after a client-side DLL load failure.
-    # Keeping it beside the DLLs also lets incremental updates replace it.
-    framework_files = {
-        path.name: {"size": path.stat().st_size, "sha256": sha256(path)}
-        for path in sorted((output / "maafw").glob("*.dll"))
-    }
-    (output / "maafw/integrity.json").write_text(json.dumps({
-        "schema_version": 1, "maafw_version": maafw_ver, "files": framework_files,
-    }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    verify_runtime(output)
-    print(f"Runtime prepared: {output}", flush=True)
-    return output
 
 
-def install_runtime_wheels(output: Path, python_version: str):
+def install_locked_wheels(site_packages: Path, python_version: str, platform_tag: str) -> None:
     uv = shutil.which("uv")
     if uv is None:
         raise FileNotFoundError("uv is required to install locked Python wheels; install uv from https://docs.astral.sh/uv/")
-    site_packages = output / "python/Lib/site-packages"
     site_packages.mkdir(parents=True, exist_ok=True)
     py_major_minor = ".".join(python_version.split(".")[:2])
     with tempfile.TemporaryDirectory(prefix="maapetit-uv-export-") as temp:
@@ -297,7 +254,7 @@ def install_runtime_wheels(output: Path, python_version: str):
                 uv, "pip", "install",
                 "--target", str(site_packages),
                 "--python-version", py_major_minor,
-                "--python-platform", "x86_64-pc-windows-msvc",
+                "--python-platform", platform_tag,
                 "--no-deps",
                 "--only-binary", ":all:",
                 "--require-hashes",
@@ -311,18 +268,80 @@ def install_runtime_wheels(output: Path, python_version: str):
             uv, "pip", "install",
             "--target", str(site_packages),
             "--python-version", py_major_minor,
-            "--python-platform", "x86_64-pc-windows-msvc",
+            "--python-platform", platform_tag,
             "--no-deps",
             "--no-compile",
             str(ROOT),
         ],
         cwd=ROOT, check=True,
     )
-    # The SDK supplies identical native DLLs in maafw/. Avoid a duplicate set.
-    shutil.rmtree(site_packages / "maa/bin", ignore_errors=True)
     # Console entry points (e.g. f2py.exe) and uv's target lock file are not needed in the runtime.
     shutil.rmtree(site_packages / "bin", ignore_errors=True)
     (site_packages / ".lock").unlink(missing_ok=True)
+
+
+def stage_maafw_from_wheels(site_packages: Path, output: Path, maafw_ver: str) -> None:
+    """Move MaaFramework native libs and MaaAgentBinary from locked wheels into output/maafw/."""
+    wheel_bin = site_packages / "maa" / "bin"
+    if not wheel_bin.is_dir():
+        raise FileNotFoundError(f"Expected MaaFramework libraries in installed wheel: {wheel_bin}")
+    maafw_dir = output / "maafw"
+    if maafw_dir.exists():
+        shutil.rmtree(maafw_dir)
+    shutil.move(str(wheel_bin), str(maafw_dir))
+
+    agent_binary = site_packages / "MaaAgentBinary"
+    if agent_binary.is_dir():
+        shutil.move(str(agent_binary), str(maafw_dir / "MaaAgentBinary"))
+
+    for license_path in sorted(site_packages.glob("maafw-*.dist-info/licenses/LICENSE.md")):
+        dest = output / "licenses" / "MaaFramework-LGPL-3.0.md"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(license_path, dest)
+        break
+
+    # This inventory is read only after a client-side library load failure.
+    # Keeping it beside the native libraries also lets incremental updates replace it.
+    framework_files = {
+        path.name: {"size": path.stat().st_size, "sha256": sha256(path)}
+        for path in sorted(maafw_dir.iterdir())
+        if path.is_file() and not path.is_symlink() and _is_native_library(path)
+    }
+    if not framework_files:
+        raise ValueError(f"No MaaFramework native libraries found in {maafw_dir}")
+    (maafw_dir / "integrity.json").write_text(json.dumps({
+        "schema_version": 1, "maafw_version": maafw_ver, "files": framework_files,
+    }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def prepare(output: Path, *, verify: bool = True, clean: bool = False) -> Path:
+    if platform.system() != "Windows" or platform.machine().lower() not in ("amd64", "x86_64"):
+        raise RuntimeError("This runtime targets Windows x64 only")
+    if verify:
+        verify_source()
+    output = build_output(output, clean=clean)
+    lock = read_json(ROOT / "build/runtime.lock.json")
+    py_ver = pinned_python_version()
+    maafw_ver = locked_maafw_version()
+    py_tag = "".join(py_ver.split(".")[:2])
+    python_archive = {
+        "name": f"python-{py_ver}-embed-amd64.zip",
+        "url": f"https://www.python.org/ftp/python/{py_ver}/python-{py_ver}-embed-amd64.zip",
+        "sha256": lock["python_embed_sha256"],
+    }
+    with zipfile.ZipFile(download(python_archive)) as archive:
+        for member in archive.infolist():
+            extract_member(archive, member, output / "python", member.filename)
+    (output / f"python/python{py_tag}._pth").write_text(
+        f"python{py_tag}.zip\n.\nLib/site-packages\nimport site\n", encoding="utf-8")
+    site_packages = output / "python/Lib/site-packages"
+    install_locked_wheels(site_packages, py_ver, "x86_64-pc-windows-msvc")
+    stage_maafw_from_wheels(site_packages, output, maafw_ver)
+    copy_runtime_assets(output)
+    shutil.copy2(ROOT / "build/runtime.lock.json", output / "runtime-manifest.json")
+    verify_runtime(output)
+    print(f"Runtime prepared: {output}", flush=True)
+    return output
 
 
 def verify_runtime(output: Path):
