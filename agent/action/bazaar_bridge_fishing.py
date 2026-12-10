@@ -1144,6 +1144,7 @@ class BazaarBridgeFishingAction(CustomAction):
         skip_zones: list[tuple[float, float, float]] = []
         consecutive_misses = 0
         last_net_check_at = 0.0
+        post_eat_hunger_grace_until = -1e9
 
         while not runtime.stopped:
             if max_catches > 0 and (catches + catches_added) >= max_catches:
@@ -1192,20 +1193,23 @@ class BazaarBridgeFishingAction(CustomAction):
                 if cleared:
                     continue
 
-            can_cont, eat_inc, frame = self._ensure_stamina(
-                runtime,
-                adapter,
-                food_vision,
-                frame,
-                auto_eat=auto_eat,
-                fishing_vision=fishing_vision,
-                dialogue_detector=detector,
-            )
-            eats_added += eat_inc
-            if stats is not None:
-                stats["eats"] += eat_inc
-            if not can_cont:
-                return ("stop", catches_added, casts_added, eats_added)
+            if task_time.monotonic() >= post_eat_hunger_grace_until:
+                can_cont, eat_inc, frame = self._ensure_stamina(
+                    runtime,
+                    adapter,
+                    food_vision,
+                    frame,
+                    auto_eat=auto_eat,
+                    fishing_vision=fishing_vision,
+                    dialogue_detector=detector,
+                )
+                eats_added += eat_inc
+                if stats is not None:
+                    stats["eats"] += eat_inc
+                if not can_cont:
+                    return ("stop", catches_added, casts_added, eats_added)
+                if eat_inc > 0:
+                    post_eat_hunger_grace_until = task_time.monotonic() + 5.0
 
             if avoid_competition:
                 other_hit = self._confirm_other_player_cast(

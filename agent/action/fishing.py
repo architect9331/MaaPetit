@@ -259,6 +259,7 @@ class FishingAction(CustomAction):
         )
         max_loop_guards = max_casts * 2 + 8
         loop_steps = 0
+        post_eat_hunger_grace_until = -1e9
 
         def _summary(ending: str) -> str:
             reason_tag = "" if ending == "已停止" else format_stop_reason_tag(stop_reason)
@@ -355,7 +356,7 @@ class FishingAction(CustomAction):
                             pre_frame = runtime.capture()
 
                 # Pre-cast zero-hunger check via FoodVision: auto-eat if configured, else stop safely.
-                if food_vision.ready:
+                if food_vision.ready and task_time.monotonic() >= post_eat_hunger_grace_until:
                     food_st = food_vision.inspect(pre_frame)
                     if food_st.hud_visible and food_st.hunger_zero:
                         if not auto_eat:
@@ -378,6 +379,7 @@ class FishingAction(CustomAction):
                             if after_eat is not None:
                                 pre_frame = after_eat
                             if ate_ok:
+                                post_eat_hunger_grace_until = task_time.monotonic() + 5.0
                                 if eaten_now > 0:
                                     eats += eaten_now
                                     runtime.log(f"检测到饥饿值为 0，已自动按 Z 吃食物（累计 {eats} 次）。", detail=True)

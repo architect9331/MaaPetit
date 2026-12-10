@@ -36,6 +36,7 @@ from food_vision import (
     VK_ESCAPE,
     VK_Z,
     dismiss_overeat_confirm,
+    is_miracle_food_confirm_texts,
     is_overeat_confirm_texts,
     perform_safe_eat,
 )
@@ -486,6 +487,158 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
         self.assertEqual(latest, "idle_full_hidden_z")
         self.assertEqual(rt.keys, [VK_Z])
         self.assertEqual(rt.clicked_boxes, [cancel_box])
+
+    def test_unpacked_cn_en_overeat_and_miracle_dish_texts(self) -> None:
+        # Game TextMap 4692 / 4695 / 4698 / 4700 / 4701 (CN + EN, including line wraps)
+        self.assertTrue(is_overeat_confirm_texts(["It seems I'm still full.", "Eating more won't increase my strength."]))
+        self.assertTrue(is_overeat_confirm_texts(["You don't seem very", "hungry right now.", "Still want to eat?"]))
+        self.assertTrue(is_overeat_confirm_texts(["Still digesting my last meal, better wait until I need some strength."]))
+        self.assertTrue(is_overeat_confirm_texts(["Eat More", "Cancel"]))
+        self.assertTrue(is_overeat_confirm_texts(["难得烹饪出的海鲜汤，", "奇迹般的美味，确定食用吗？"]))
+        self.assertTrue(is_miracle_food_confirm_texts(["难得烹饪出的海鲜汤，", "奇迹般的美味，确定食用吗？"]))
+        self.assertTrue(
+            is_miracle_food_confirm_texts(
+                ["This exceptionally prepared dish is a", "miracle of flavor. Are you sure you want to consume it?"]
+            )
+        )
+        self.assertFalse(is_miracle_food_confirm_texts(["似乎还是很饱，", "即便再吃也无法增加力气。"]))
+        self.assertFalse(is_miracle_food_confirm_texts(["现在似乎还不是很饿，", "需要吃饭吗？"]))
+
+    def test_dismiss_overeat_confirm_waits_for_sliding_cancel_capsule_to_settle(self) -> None:
+        sliding_box = (1030, 412, 52, 28)
+        settled_box = (881, 418, 47, 29)
+        rt = _FakeRuntime(
+            frames=["settled"],
+            ocr_by_frame={
+                "sliding": [
+                    _FakeOCRHit("继续食用", box=(1010, 360, 80, 24)),
+                    _FakeOCRHit("取消", box=sliding_box),
+                ],
+                "settled": [
+                    _FakeOCRHit("继续食用", box=(883, 364, 80, 24)),
+                    _FakeOCRHit("取消", box=settled_box),
+                ],
+            },
+        )
+        self.assertTrue(dismiss_overeat_confirm(rt, "sliding"))
+        self.assertEqual(rt.clicked_boxes, [settled_box])
+        self.assertEqual(rt.keys, [])
+
+    def test_perform_safe_eat_retries_when_first_cancel_click_is_swallowed(self) -> None:
+        cancel_box = (881, 418, 47, 29)
+        alt_clicks: list[tuple[int, int, bool]] = []
+
+        class _AltTrackingRuntime(_FakeRuntime):
+            def click(self, x: int, y: int, *, post_delay: float = 0.0, hold_alt: bool = False) -> bool:
+                del post_delay
+                alt_clicks.append((x, y, hold_alt))
+                self.clicks.append((x, y))
+                return True
+
+        # First click leaves `"modal_stuck"` visible throughout cooldown; retry Alt+click closes it.
+        rt = _AltTrackingRuntime(
+            frames=[
+                "modal",
+                "modal_stuck",
+                "modal_stuck",
+                "modal_stuck",
+                "modal_stuck",
+                "modal_stuck",
+                "modal_stuck",
+                "modal_stuck",
+                "modal_stuck",
+                "modal_stuck",
+                "idle_full_hidden_z",
+            ],
+            ocr_by_frame={
+                "modal": [
+                    _FakeOCRHit("似乎还是很饱，"),
+                    _FakeOCRHit("继续食用", box=(883, 364, 80, 24)),
+                    _FakeOCRHit("取消", box=cancel_box),
+                ],
+                "modal_stuck": [
+                    _FakeOCRHit("似乎还是很饱，"),
+                    _FakeOCRHit("继续食用", box=(883, 364, 80, 24)),
+                    _FakeOCRHit("取消", box=cancel_box),
+                ],
+                "idle_full_hidden_z": [],
+            },
+        )
+        fv = _FakeFoodVision({
+            "zero": (True, True, True),
+            "modal": (False, False, False),
+            "modal_stuck": (False, False, False),
+            "idle_full_hidden_z": (False, False, False),
+        })
+        ok, eaten, latest = perform_safe_eat(
+            rt,
+            fv,
+            "zero",
+            max_attempts=2,
+            settle_timeout_s=1.0,
+            poll_interval_s=0.15,
+            idle_hud_ready_fn=lambda f: str(f) == "idle_full_hidden_z",
+        )
+        self.assertTrue(ok)
+        self.assertEqual(eaten, 0)
+        self.assertEqual(latest, "idle_full_hidden_z")
+        self.assertEqual(rt.keys, [VK_Z])
+        self.assertEqual(rt.clicked_boxes, [cancel_box])
+        self.assertTrue(any(hold_alt for _, _, hold_alt in alt_clicks))
+
+    def test_perform_safe_eat_confirms_miracle_dish_and_completes_eating(self) -> None:
+        # Both dialogue-choice (`继续食用`) and center-modal (`确定`) layouts must confirm eating
+        # rather than cancelling when the player explicitly placed a miracle dish in `[Z]`.
+        for mode, prompt_hits, expected_box in (
+            (
+                "dialogue_choice",
+                [
+                    _FakeOCRHit("难得烹饪出的奇迹鱼汤，奇迹般的美味，确定食用吗？", box=(480, 560, 300, 60)),
+                    _FakeOCRHit("继续食用", box=(883, 364, 80, 24)),
+                    _FakeOCRHit("取消", box=(881, 418, 47, 29)),
+                ],
+                (883, 364, 80, 24),
+            ),
+            (
+                "center_modal",
+                [
+                    _FakeOCRHit("难得烹饪出的奇迹鱼汤，奇迹般的美味，确定食用吗？", box=(420, 310, 440, 64)),
+                    _FakeOCRHit("取消", box=(460, 448, 84, 34)),
+                    _FakeOCRHit("确定", box=(732, 448, 84, 34)),
+                ],
+                (732, 448, 84, 34),
+            ),
+        ):
+            with self.subTest(mode=mode):
+                rt = _FakeRuntime(
+                    frames=["miracle_modal", "eating", "idle_full_hidden_z"],
+                    ocr_by_frame={
+                        "miracle_modal": prompt_hits,
+                        "eating": [],
+                        "idle_full_hidden_z": [],
+                    },
+                )
+                fv = _FakeFoodVision({
+                    "zero": (True, True, True),
+                    "miracle_modal": (False, False, False),
+                    "eating": (False, False, False),
+                    "idle_full_hidden_z": (False, False, False),
+                })
+                ok, eaten, latest = perform_safe_eat(
+                    rt,
+                    fv,
+                    "zero",
+                    max_attempts=2,
+                    settle_timeout_s=1.0,
+                    poll_interval_s=0.01,
+                    idle_hud_ready_fn=lambda f: str(f) == "idle_full_hidden_z",
+                )
+                self.assertTrue(ok)
+                self.assertEqual(eaten, 1)
+                self.assertEqual(latest, "idle_full_hidden_z")
+                self.assertEqual(rt.keys, [VK_Z])
+                self.assertEqual(rt.clicked_boxes, [expected_box])
+                self.assertTrue(any("已自动确认食用" in msg for msg in rt.logs))
 
 
 class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):

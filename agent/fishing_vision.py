@@ -2430,14 +2430,19 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
 
 
 def _has_friendship_completion_cue(frame: np.ndarray | None) -> bool:
-    """Find the paired yellow stars above the friendship completion heading."""
+    """Find the paired golden-yellow stars on the dimmed friendship completion overlay."""
     if (frame is None or getattr(frame, "ndim", 0) != 3
             or frame.shape[:2] != (720, 1280) or frame.shape[2] < 3):
         return False
     x, y, w, h = FRIENDSHIP_STARS_ROI
     hsv = cv2.cvtColor(frame[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)
-    yellow = cv2.inRange(hsv, (17, 110, 175), (44, 255, 255))
+    # Keep hue strictly inside golden yellow (<= 34) so sunlit yellow-green grass slopes
+    # (H≈36..44) never match, and require a dimmed modal surround behind the stars.
+    yellow = cv2.inRange(hsv, (16, 140, 180), (34, 255, 255))
     if cv2.countNonZero(yellow) < 1800:
+        return False
+    bg_mask = yellow == 0
+    if not np.any(bg_mask) or float(np.median(hsv[:, :, 2][bg_mask])) > 135.0:
         return False
     _, _, components, _ = cv2.connectedComponentsWithStats(yellow)
     return any(
