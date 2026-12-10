@@ -238,9 +238,10 @@ pub fn get_exe_directory() -> Result<PathBuf, String> {
     {
         // Lets a debug build run against a separate home, such as sample data for screenshots.
         if let Some(home) = std::env::var_os("MAAPETIT_DEV_HOME") {
-            return Ok(PathBuf::from(home));
+            return Ok(normalize_path(&PathBuf::from(home).to_string_lossy()));
         }
-        Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        Ok(normalize_path(&repo_root.to_string_lossy()))
     }
     #[cfg(not(debug_assertions))]
     {
