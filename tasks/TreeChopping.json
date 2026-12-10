@@ -1,0 +1,166 @@
+{
+  "option": {
+    "TreeChopping_PathTile": {
+      "type": "select",
+      "label": "$option.TreeChopping_PathTile.label",
+      "description": "$option.TreeChopping_PathTile.description",
+      "default_case": "fan_stone",
+      "cases": [
+        {
+          "name": "fan_stone",
+          "label": "$option.TreeChopping_PathTile.case.fan_stone",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "path_tile": "fan_stone"
+              }
+            }
+          }
+        },
+        {
+          "name": "custom",
+          "label": "$option.TreeChopping_Tile.case.custom",
+          "option": [
+            "TreeChopping_PathTileCustomHsv"
+          ],
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "path_tile": "custom"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "TreeChopping_PathTileCustomHsv": {
+      "type": "input",
+      "label": "$option.TreeChopping_PathTileCustomHsv.label",
+      "description": "$option.TreeChopping_CustomHsv.description",
+      "inputs": [
+        {
+          "name": "hsv",
+          "label": "$option.TreeChopping_CustomHsv.input.hsv.label",
+          "default": "20-122, 6-74, 78-230",
+          "placeholder": "20-122, 6-74, 78-230",
+          "verify": "^\\s*\\d{1,3}\\s*-\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*-\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*-\\s*\\d{1,3}(\\s*;\\s*\\d{1,3}\\s*-\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*-\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*-\\s*\\d{1,3})*\\s*$",
+          "pattern_msg": "$option.TreeChopping_CustomHsv.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_TreeChopping": {
+          "custom_action_param": {
+            "custom_path_hsv": "{hsv}"
+          }
+        }
+      }
+    },
+    "TreeChopping_ChopTile": {
+      "type": "select",
+      "label": "$option.TreeChopping_ChopTile.label",
+      "description": "$option.TreeChopping_ChopTile.description",
+      "default_case": "tan_square",
+      "cases": [
+        {
+          "name": "tan_square",
+          "label": "$option.TreeChopping_ChopTile.case.tan_square",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "chop_tile": "tan_square"
+              }
+            }
+          }
+        },
+        {
+          "name": "custom",
+          "label": "$option.TreeChopping_Tile.case.custom",
+          "option": [
+            "TreeChopping_ChopTileCustomHsv"
+          ],
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "chop_tile": "custom"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "TreeChopping_ChopTileCustomHsv": {
+      "type": "input",
+      "label": "$option.TreeChopping_ChopTileCustomHsv.label",
+      "description": "$option.TreeChopping_CustomHsv.description",
+      "inputs": [
+        {
+          "name": "hsv",
+          "label": "$option.TreeChopping_CustomHsv.input.hsv.label",
+          "default": "15-25, 105-232, 88-238",
+          "placeholder": "15-25, 105-232, 88-238",
+          "verify": "^\\s*\\d{1,3}\\s*-\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*-\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*-\\s*\\d{1,3}(\\s*;\\s*\\d{1,3}\\s*-\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*-\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*-\\s*\\d{1,3})*\\s*$",
+          "pattern_msg": "$option.TreeChopping_CustomHsv.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_TreeChopping": {
+          "custom_action_param": {
+            "custom_chop_hsv": "{hsv}"
+          }
+        }
+      }
+    },
+    "TreeChopping_AutoEat": {
+      "type": "switch",
+      "label": "$option.Fishing_AutoEat.label",
+      "description": "$option.TreeChopping_AutoEat.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on_recommended",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "task": [
+    {
+      "name": "tree_chopping",
+      "label": "$task.tree_chopping.label",
+      "description": "$task.tree_chopping.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_TreeChopping",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal"
+      ],
+      "option": [
+        "TreeChopping_PathTile",
+        "TreeChopping_ChopTile",
+        "TreeChopping_AutoEat"
+      ]
+    }
+  ]
+}
