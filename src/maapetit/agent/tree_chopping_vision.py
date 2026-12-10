@@ -1013,8 +1013,12 @@ def analyze_tile_grid(
         preset=preset,
         calibration=calibration,
     )
-    union_mask = cv2.bitwise_or(path_mask, chop_mask)
     ox, oy = int(origin_xy[0]), int(origin_xy[1])
+    # The held axe blade beside the sprite must not read as a road tile north of the feet either.
+    path_kept = drop_sprite_debris(path_mask > 0, (ox, oy))
+    if np.count_nonzero(path_kept) != np.count_nonzero(path_mask):
+        path_mask = np.where(path_kept, path_mask, 0).astype(path_mask.dtype)
+    union_mask = cv2.bitwise_or(path_mask, chop_mask)
     h, w = union_mask.shape[:2]
 
     center_obs = _observe_cell(
@@ -1398,6 +1402,49 @@ FORWARD_TILE_MAX_DY: float = 95.0
 AHEAD_ROW_TOP_DY: int = 130
 AHEAD_ROW_BOTTOM_DY: int = 68
 AHEAD_STRONG_PX: int = 1200  # A real road tile filling the next row reads >= ~1600 px beside the sprite.
+# Held-tool debris: the blue-grey axe blade beside the sprite (left hand x 585-602, right hand x 679-695,
+# y 321-371) segments as road. Real road pixels there always connect beyond this box (to the road under
+# the feet / further ahead), so an isolated small blob entirely inside it is the character's own tool.
+SPRITE_DEBRIS_HALF_W: int = 75
+SPRITE_DEBRIS_TOP_DY: int = 160
+SPRITE_DEBRIS_BOTTOM_DY: int = 50
+SPRITE_DEBRIS_MAX_AREA: int = 1400
+
+
+def drop_sprite_debris(path_free: np.ndarray, origin_xy: tuple[int, int] = PLAYER_TILE_CENTER_XY) -> np.ndarray:
+    """Return `path_free` without isolated small road-colored blobs hugging the character sprite.
+
+    Live 23:48 run: at the route end the axe blade flickered in and out of the "road ahead" window
+    (0 / ~250 px every other frame), so the character walked four tiles past the last road tile.
+    """
+    h, w = path_free.shape[:2]
+    ox, oy = int(origin_xy[0]), int(origin_xy[1])
+    bx0, bx1 = max(0, ox - SPRITE_DEBRIS_HALF_W), min(w, ox + SPRITE_DEBRIS_HALF_W)
+    by0, by1 = max(0, oy - SPRITE_DEBRIS_TOP_DY), min(h, oy - SPRITE_DEBRIS_BOTTOM_DY)
+    if bx1 <= bx0 or by1 <= by0 or not np.any(path_free[by0:by1, bx0:bx1]):
+        return path_free
+    # Label a region well beyond the box, so a component reaching outside it is visibly not debris.
+    rx0, rx1 = max(0, bx0 - 60), min(w, bx1 + 60)
+    ry0, ry1 = max(0, by0 - 60), min(h, by1 + 90)
+    region = path_free[ry0:ry1, rx0:rx1].astype(np.uint8)
+    # Bridge 1-2 px gaps so a thin real road sliver beside the sprite is not split into "isolated" bits.
+    bridged = cv2.dilate(region, np.ones((3, 3), np.uint8))
+    num, labels, stats, _ = cv2.connectedComponentsWithStats(bridged, connectivity=8)
+    out = path_free
+    for lbl in range(1, num):
+        x0 = rx0 + int(stats[lbl, cv2.CC_STAT_LEFT])
+        y0 = ry0 + int(stats[lbl, cv2.CC_STAT_TOP])
+        x1 = x0 + int(stats[lbl, cv2.CC_STAT_WIDTH])
+        y1 = y0 + int(stats[lbl, cv2.CC_STAT_HEIGHT])
+        if x0 < bx0 or x1 > bx1 or y0 < by0 or y1 > by1:
+            continue
+        blob = (labels == lbl) & (region > 0)
+        if int(np.count_nonzero(blob)) > SPRITE_DEBRIS_MAX_AREA:
+            continue
+        if out is path_free:
+            out = path_free.copy()
+        out[ry0:ry1, rx0:rx1][blob] = False
+    return out
 
 
 @dataclass(frozen=True)
@@ -1451,7 +1498,7 @@ def observe_forward_view(
     h, w = path_mask.shape[:2]
     ox, oy = int(origin_xy[0]), int(origin_xy[1])
     sprite = build_player_sprite_mask(h, w) > 0
-    path_free = (path_mask > 0) & (~sprite)
+    path_free = drop_sprite_debris((path_mask > 0) & (~sprite), (ox, oy))
 
     # 1. Road column from unoccluded rows: per row, take the path run nearest the player column
     #    (skipping rows where a corner/side branch widens the run beyond one tile), then the median.

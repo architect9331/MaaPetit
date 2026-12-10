@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -88,6 +89,10 @@ class _OkJob:
         return self
 
 
+_MOVE_CODES = (ord("W"), ord("A"), ord("S"), ord("D"))
+_OPPOSITE_KEY = {ord("W"): ord("S"), ord("S"): ord("W"), ord("A"): ord("D"), ord("D"): ord("A")}
+
+
 class _VirtualTileWorld:
     """2D continuous top-down world simulator for closed-loop `run_tree_chopping_loop` tests."""
 
@@ -103,8 +108,38 @@ class _VirtualTileWorld:
         enable_camera_yaw: bool = False,
         pickup_walks_onto_spur: bool = False,
         slide_after_pickups: tuple[int, float] | None = None,
+        speed_cells_s: float = 2.15,
+        key_dead_s: float = 0.0,
+        lateral_gain: float = 1.0,
+        axe_blob_flicker: bool = False,
+        turn_dead_s: float = 0.0,
+        pickup_drift_y: float = 0.0,
+        lateral_glide_cells: float = 0.0,
+        pickup_walk_fraction: float = 1.0,
     ):
         self.cells = dict(cells)
+        # Live 23:48 run: ~300 px/s (4 cells/s), the first ~0.08 s of every key press moves nothing, and
+        # standing `A`/`D` pulses traveled far more than the nominal model (overshooting the road column).
+        self.speed_cells_s = float(speed_cells_s)
+        self.key_dead_s = float(key_dead_s)
+        self.lateral_gain = float(lateral_gain)
+        self._key_elapsed: dict[int, float] = {}
+        # A movement key pointing away from the current facing first turns the character in place
+        # (`turn_dead_s` per 90 deg). After a pickup the facing is neutral.
+        self.turn_dead_s = float(turn_dead_s)
+        self._facing: int | None = ord("W")
+        self._key_dead: dict[int, float] = {}
+        # Live 00:19 run: a standing `A`/`D` tap keeps sliding ~25 px after release (0.09 s -> 54 px).
+        self.lateral_glide_cells = float(lateral_glide_cells)
+        self._key_glide: dict[int, float] = {}
+        self.stand_lateral: list[int] = []  # Standing `A`/`D` presses, with `F` holds as separators.
+        # The pickup auto-walk heads toward the dropped log: `fraction` of the way onto the spur, stopping
+        # a little off the spur's row (world `y`, cells).
+        self.pickup_drift_y = float(pickup_drift_y)
+        self.pickup_walk_fraction = float(pickup_walk_fraction)
+        # Live 23:48 run: the blue-grey axe blade beside the sprite segments as road on every other frame.
+        self.axe_blob_flicker = bool(axe_blob_flicker)
+        self._captures = 0
         # Live game: `W` into a trunk slides the character sideways once (screen-lateral grid units).
         self.slide_after_pickups = slide_after_pickups
         self._slide_armed: float | None = None
@@ -198,32 +233,59 @@ class _VirtualTileWorld:
         self.held.discard(vk)
 
     def _down(self, binding: Binding) -> None:
-        self._active_key_codes.add(binding.code)
+        code = binding.code
+        moving = [c for c in self._active_key_codes if c in _MOVE_CODES]
+        self._active_key_codes.add(code)
+        self._key_elapsed[code] = 0.0
+        self._key_glide[code] = 0.0
+        if code == ord("F"):
+            self.stand_lateral.append(code)
+        if code not in _MOVE_CODES:
+            return
+        if moving:  # Steering while already walking never turns in place and does not glide.
+            self._key_dead[code] = 0.0
+            return
+        turn = 0.0
+        if self._facing is not None and self._facing != code:
+            turn = 2.0 * self.turn_dead_s if _OPPOSITE_KEY[code] == self._facing else self.turn_dead_s
+        self._key_dead[code] = turn + (self.key_dead_s if code in (ord("W"), ord("S")) else 0.0)
+        self._facing = code
+        if code in (ord("A"), ord("D")):
+            self.stand_lateral.append(code)
+            self._key_glide[code] = self.lateral_glide_cells
 
     def _up(self, binding: Binding) -> None:
-        self._active_key_codes.discard(binding.code)
+        code = binding.code
+        self._active_key_codes.discard(code)
+        glide = self._key_glide.pop(code, 0.0)
+        if glide > 0.0 and self._key_elapsed.get(code, 0.0) > self._key_dead.get(code, 0.0):
+            self._move(-glide if code == ord("A") else glide, 0.0)
 
     def wait(self, seconds: float, restore: bool = False) -> None:
         del restore
         dur = float(seconds)
         # Speed: ~2.1 grid tiles per second in calm walking mode -> 0.22s moves ~0.46 tiles.
-        speed = 2.15
+        speed = self.speed_cells_s
         rad = math.radians(self.camera_yaw_deg) if self.enable_camera_yaw else 0.0
         cos_g, sin_g = math.cos(rad), math.sin(rad)
         for code in list(self._active_key_codes):
             self.key_holds.append((code, dur))
+            start = self._key_elapsed.get(code, 0.0)
+            self._key_elapsed[code] = start + dur
+            dead = self._key_dead.get(code, self.key_dead_s)
+            eff = max(0.0, start + dur - max(start, dead)) if dead > 0.0 else dur
             dxs, dys = 0.0, 0.0
             if code == ord("W"):
                 if self._slide_armed is not None:
                     dxs, self._slide_armed = self._slide_armed, None
-                elif dur >= 0.075:
-                    dys = -dur * speed
+                elif dead > 0.0 or dur >= 0.075:
+                    dys = -eff * speed
             elif code == ord("S"):
-                dys = dur * speed
+                dys = eff * speed
             elif code == ord("A"):
-                dxs = -dur * speed
+                dxs = -eff * speed * self.lateral_gain
             elif code == ord("D"):
-                dxs = dur * speed
+                dxs = eff * speed * self.lateral_gain
             elif code == ord("F"):
                 self.interact_holds.append(dur)
                 if (
@@ -235,14 +297,22 @@ class _VirtualTileWorld:
                     self._slide_armed = float(self.slide_after_pickups[1])
                 if self.pickup_walks_onto_spur:
                     self._walk_onto_adjacent_spur()
+                self._facing = None
                 continue
-            if dxs != 0.0 or dys != 0.0:
-                nx = self.wx + (dxs * cos_g - dys * sin_g)
-                ny = self.wy + (dxs * sin_g + dys * cos_g)
-                # Solid tree-trunk collision backstop (`r <= 0.85` grid units from trunk center).
-                blocked = any(math.hypot(nx - tx, ny - ty) < 0.86 for tx, ty in self.tree_cells)
-                if not blocked:
-                    self.wx, self.wy = nx, ny
+            self._move(dxs, dys)
+
+    def _move(self, dxs: float, dys: float) -> None:
+        """Move by screen-aligned grid units (camera yaw applied), unless a tree trunk blocks it."""
+        if dxs == 0.0 and dys == 0.0:
+            return
+        rad = math.radians(self.camera_yaw_deg) if self.enable_camera_yaw else 0.0
+        cos_g, sin_g = math.cos(rad), math.sin(rad)
+        nx = self.wx + (dxs * cos_g - dys * sin_g)
+        ny = self.wy + (dxs * sin_g + dys * cos_g)
+        # Solid tree-trunk collision backstop (`r <= 0.85` grid units from trunk center).
+        blocked = any(math.hypot(nx - tx, ny - ty) < 0.86 for tx, ty in self.tree_cells)
+        if not blocked:
+            self.wx, self.wy = nx, ny
 
     def _walk_onto_adjacent_spur(self) -> None:
         here = (round(self.wx), round(self.wy))
@@ -255,7 +325,9 @@ class _VirtualTileWorld:
         ]
         if spurs:
             tx, ty = min(spurs, key=lambda c: math.hypot(c[0] - self.wx, c[1] - self.wy))
-            self.wx, self.wy = float(tx), float(ty)
+            f = self.pickup_walk_fraction
+            self.wx = self.wx + f * (float(tx) - self.wx)
+            self.wy = self.wy + f * (float(ty) - self.wy) + self.pickup_drift_y
 
     def click_mouse(self, button: int, seconds: float = 0.05) -> bool:
         del seconds
@@ -337,6 +409,10 @@ class _VirtualTileWorld:
             # Emerald canopy foliage: BGR (62, 122, 75) -> HSV ~(53, 126, 122)
             frame[y0:y1, x0:x1] = (62, 122, 75)
 
+        self._captures += 1
+        if self.axe_blob_flicker and self._captures % 2 == 0:
+            frame[321:371, 680:696] = (176, 192, 173)  # Axe blade held in the right hand.
+
         if self.axe_equipped:
             _stamp_axe_hud(frame)
         return frame
@@ -364,10 +440,14 @@ def _install_swing_recorder(world: "_VirtualTileWorld") -> list[tuple[float, flo
 def _assert_each_spur_chopped_once_facing_it(
     test: unittest.TestCase,
     records: list[tuple[float, float, float, int | None]],
-    spurs: list[tuple[int, int]],
+    spur_to_tree: dict[tuple[int, int], tuple[int, int]],
     chop_hits: int = 3,
 ) -> None:
-    """Each tree chopped once from the road: spur on the player's row, beside it, last tap toward it."""
+    """Each tree chopped once "进站": standing on its task tile, on the trunk's row, last move toward the trunk.
+
+    Live 00:35 run: swung from the road next to the task tile, the axe fell short of the big trunks.
+    """
+    spurs = list(spur_to_tree)
     hit: list[tuple[int, int]] = []
     for idx in range(0, len(records), chop_hits):
         wx, wy, yaw, code = records[idx]
@@ -375,14 +455,15 @@ def _assert_each_spur_chopped_once_facing_it(
         right = (math.cos(rad), math.sin(rad))
         down = (-math.sin(rad), math.cos(rad))
         best = min(spurs, key=lambda c: math.hypot(c[0] - wx, c[1] - wy))
-        rel = (best[0] - wx, best[1] - wy)
-        side_dot = rel[0] * right[0] + rel[1] * right[1]
-        along = rel[0] * down[0] + rel[1] * down[1]
-        where = f"swing group #{idx // chop_hits + 1} at ({wx:.2f},{wy:.2f}) spur={best}"
-        test.assertGreaterEqual(abs(side_dot), 0.55, where)
-        test.assertLessEqual(abs(side_dot), 1.35, where)
-        test.assertLessEqual(abs(along), 0.4, where)
-        test.assertEqual(code, ord("D") if side_dot > 0 else ord("A"), f"wrong facing: {where}")
+        tree = spur_to_tree[best]
+        on_tile = math.hypot(best[0] - wx, best[1] - wy)
+        rel_tree = (tree[0] - wx, tree[1] - wy)
+        tree_side = rel_tree[0] * right[0] + rel_tree[1] * right[1]
+        tree_along = rel_tree[0] * down[0] + rel_tree[1] * down[1]
+        where = f"swing group #{idx // chop_hits + 1} at ({wx:.2f},{wy:.2f}) spur={best} tree={tree}"
+        test.assertLessEqual(on_tile, 0.5, f"not standing on the task tile: {where}")
+        test.assertLessEqual(abs(tree_along), 0.5, where)
+        test.assertEqual(code, ord("D") if tree_side > 0 else ord("A"), f"not facing the trunk: {where}")
         hit.append(best)
     test.assertEqual(len(set(hit)), len(hit), f"duplicate chop: {hit}")
 
@@ -428,9 +509,29 @@ class TreeChoppingVisionTests(unittest.TestCase):
         frame[340:360, 584:604] = (225, 150, 76)  # Axe head held beside the sprite mask (x 585..602).
         grid = analyze_tile_grid(frame, preset="fan_stone_tan")
         view = observe_forward_view(frame, preset="fan_stone_tan")
-        self.assertGreaterEqual(view.ahead_path_px, 300)
+        # The isolated blade blob is dropped at the source...
+        self.assertLess(view.ahead_path_px, 200)
         self.assertNotEqual(grid.neighbors["north"].kind, "path")
         self.assertEqual(choose_forward_quarter_turns(grid, view), -1)
+        # ...and a few hundred stray "ahead" px beside a side road still never cancel the turn.
+        self.assertEqual(choose_forward_quarter_turns(grid, dataclasses.replace(view, ahead_path_px=378)), -1)
+
+    def test_axe_blade_beside_sprite_at_road_end_is_not_road_ahead(self) -> None:
+        # Live 23:48 run: on the last road tile the axe blade in the right hand (x 680-695, y 321-371) read
+        # ~250 "road ahead" px every other frame, and the character walked four tiles past the road end.
+        ox, oy = PLAYER_TILE_CENTER_XY
+        frame = np.full((720, 1280, 3), (32, 146, 120), dtype=np.uint8)
+        frame[oy - 34 : 720, ox - 40 : ox + 40] = (225, 150, 76)  # Road column ending at the feet tile.
+        frame[321:371, 680:696] = (225, 150, 76)
+        view = observe_forward_view(frame, preset="fan_stone_tan")
+        self.assertIsNotNone(view.rail_x)
+        self.assertEqual(view.ahead_path_px, 0)
+        self.assertEqual(view.far_ahead_path_px, 0)
+        # The same blade over a road that does continue up is part of the road and changes nothing.
+        frame[0:720, ox - 40 : ox + 40] = (225, 150, 76)
+        view = observe_forward_view(frame, preset="fan_stone_tan")
+        self.assertGreaterEqual(view.ahead_path_px, 200)
+        self.assertGreaterEqual(view.far_ahead_path_px, 400)
 
     def test_chop_memories_follow_road_column_unless_tiles_disagree(self) -> None:
         def _tile(dx: float, dy: float) -> ForwardChopTile:
@@ -956,7 +1057,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertEqual(res.trees_chopped, 5)
         self.assertEqual(world.swings, 15)
         # Every tree is chopped once, from the road, on the spur's row, facing the spur's side (A/D tap).
-        _assert_each_spur_chopped_once_facing_it(self, swing_records, list(spur_to_tree.keys()))
+        _assert_each_spur_chopped_once_facing_it(self, swing_records, spur_to_tree)
 
     def test_spurs_on_both_sides_including_same_row_pair_are_each_chopped_exactly_once(self) -> None:
         # Straight road running world-north from (0,0) to (0,-9); spurs on BOTH sides (A and D), including a
@@ -1004,7 +1105,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertEqual(res.stop_reason, "route_end")
         self.assertEqual(res.trees_chopped, 5)
         self.assertEqual(world.swings, 15)
-        _assert_each_spur_chopped_once_facing_it(self, swing_records, list(spur_to_tree.keys()))
+        _assert_each_spur_chopped_once_facing_it(self, swing_records, spur_to_tree)
         self.assertLessEqual(abs(world.wy - (-9.0)), 0.6)
 
     def test_low_stamina_mid_chop_recovers_via_safe_eat_or_stops_when_disabled(self) -> None:
@@ -1106,7 +1207,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertEqual(res.stop_reason, "route_end", world.logs[-6:])
         self.assertEqual(res.trees_chopped, 4)
         self.assertEqual(world.swings, 12)
-        _assert_each_spur_chopped_once_facing_it(self, swing_records, list(spur_to_tree.keys()))
+        _assert_each_spur_chopped_once_facing_it(self, swing_records, spur_to_tree)
         # Turned right once (+90 deg), never left onto open ground.
         self.assertAlmostEqual(world.camera_yaw_deg, 90.0, delta=6.0)
         self.assertLessEqual(abs(world.wy - (-8.0)), 0.6)
@@ -1149,7 +1250,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
 
         self.assertEqual(res.stop_reason, "route_end", world.logs[-6:])
         self.assertEqual(res.trees_chopped, 3)
-        _assert_each_spur_chopped_once_facing_it(self, swing_records, list(spur_to_tree.keys()))
+        _assert_each_spur_chopped_once_facing_it(self, swing_records, spur_to_tree)
         # Startup rotated -90 deg (west runs up) before any step, the right-hand corner +90 deg; never a
         # late "left corner" taken after walking `W` off the start tile.
         self.assertAlmostEqual(world.camera_yaw_deg, 0.0, delta=6.0)
@@ -1182,7 +1283,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertTrue(world._slide_done and world._slide_armed is None, "slide never happened")
         self.assertEqual(res.stop_reason, "route_end", world.logs[-6:])
         self.assertEqual(res.trees_chopped, 2, [x for x in world.logs if "砍树点" in x])
-        _assert_each_spur_chopped_once_facing_it(self, swing_records, list(spur_to_tree.keys()))
+        _assert_each_spur_chopped_once_facing_it(self, swing_records, spur_to_tree)
         self.assertLessEqual(abs(world.wx), 0.35)
 
     def test_walk_trim_steers_back_onto_road_column(self) -> None:
@@ -1196,6 +1297,69 @@ class TreeChoppingLoopTests(unittest.TestCase):
         lateral = [dur for code, dur in world.key_holds if code in (ord("A"), ord("D"))]
         self.assertTrue(lateral, "no trim at all")
         self.assertTrue(all(d >= 0.08 for d in lateral), lateral)
+
+    def test_axe_blob_flicker_at_route_end_stops_on_last_tile(self) -> None:
+        # Live 23:48 run: the axe blade flickered in the "road ahead" window, and every end check took one
+        # more step: the character ended four tiles past the last road tile.
+        cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -6, -1)}
+        world = _VirtualTileWorld(cells, start_xy=(0.0, 0.0), axe_equipped=True, enable_camera_yaw=True, axe_blob_flicker=True)
+        with _patched_camera(world):
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=60)
+        self.assertEqual(res.stop_reason, "route_end", world.logs[-6:])
+        self.assertGreaterEqual(world.wy, -5.6)
+
+    def test_fast_walker_chops_both_side_pairs_without_backward_taps_or_side_to_side_swings(self) -> None:
+        # Live 23:48 run (spur pairs on both sides of every row): walking ~300 px/s with a ~0.08 s dead start
+        # per key, not the assumed 160 px/s. Approach steps overshot the spur rows, and 0.08-0.14 s `S` taps
+        # (mostly a turn in place) were repeated three times before 4 of the 20 chops.
+        # Live 00:19 run: standing `A`/`D` taps glide ~25 px past release and a reversal tap mostly turns in
+        # place, so a closed-loop recenter swung D -> A -> A -> D after every chop and parked the character
+        # on the spur. The pickup only walks part of the way toward the log.
+        cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -10, -1)}
+        spur_to_tree: dict[tuple[int, int], tuple[int, int]] = {}
+        for row in (-2, -5, -8):
+            spur_to_tree[(-1, row)] = (-2, row)
+            spur_to_tree[(1, row)] = (2, row)
+        for sp in spur_to_tree:
+            cells[sp] = "chop"
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            tree_cells=set(spur_to_tree.values()),
+            enable_camera_yaw=True,
+            pickup_walks_onto_spur=True,
+            speed_cells_s=4.0,
+            key_dead_s=0.08,
+            lateral_gain=0.75,
+            turn_dead_s=0.07,
+            pickup_drift_y=-0.2,
+            lateral_glide_cells=0.25,
+            pickup_walk_fraction=0.4,
+        )
+        swing_records = _install_swing_recorder(world)
+        with _patched_camera(world):
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=120)
+
+        self.assertEqual(res.stop_reason, "route_end", world.logs[-6:])
+        self.assertEqual(res.trees_chopped, 6, [x for x in world.logs if "砍树点" in x])
+        _assert_each_spur_chopped_once_facing_it(self, swing_records, spur_to_tree)
+        backward = [dur for code, dur in world.key_holds if code == ord("S")]
+        self.assertLessEqual(len(backward), 1, backward)
+        # Between two pickups the character never taps one way and then back the other way.
+        segment: list[str] = []
+        for code in world.stand_lateral + [ord("F")]:
+            if code == ord("F"):
+                self.assertLessEqual(len(set(segment)), 1, (segment, world.stand_lateral))
+                segment = []
+            else:
+                segment.append(chr(code))
+        # "进站" + walk back per tree, plus at most one extra same-direction tap per row.
+        self.assertLessEqual(len([c for c in world.stand_lateral if c != ord("F")]), 2 * 6 + 3, world.stand_lateral)
+        self.assertLessEqual(abs(world.wx), 0.2)
+        self.assertLessEqual(abs(world.wy - (-9.0)), 0.6)
+        speeds = [float(x.split("速度=")[1].split()[0]) for x in world.logs if "速度=" in x]
+        self.assertGreater(speeds[-1], 250.0, speeds)
 
     def test_bag_full_after_pickup_stops_cleanly(self) -> None:
         world = _VirtualTileWorld(

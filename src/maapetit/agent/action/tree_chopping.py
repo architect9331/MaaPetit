@@ -53,6 +53,7 @@ from maapetit.agent.tree_chopping_vision import (
     DEFAULT_TILE_PRESET_NAME,
     DIR_TO_KEY_NAME,
     ForwardChopTile,
+    ForwardView,
     PLAYER_TILE_CENTER_XY,
     TileGridSnapshot,
     TileLabCalibration,
@@ -777,14 +778,63 @@ def _execute_chop_and_pickup(
 
 FORWARD_PX_PER_S: float = 160.0  # On-screen vertical ground speed while walking (75 px/cell * ~2.15 cell/s).
 LATERAL_S_PER_PX: float = 0.0047  # Horizontal walking speed ~213 px/s.
+# Forward walk model: a `W` hold of `t` s moves the ground `v * (t - dead)` px on screen. Live 23:48 run:
+# `v` ~300 px/s, ~0.08 s dead time while already walking, ~0.2 s from a sideways stance (turn in place);
+# 0.45 s cruise steps moved 107-124 px, not the 72 px that `FORWARD_PX_PER_S` assumed. `v` is
+# re-measured on the fly from chop tiles tracked across consecutive cruise steps (zoom / buffs vary).
+WALK_SPEED_INIT_PX_S: float = 260.0
+WALK_SPEED_MIN_PX_S: float = 110.0
+WALK_SPEED_MAX_PX_S: float = 360.0
+WALK_SPEED_EMA: float = 0.5
+WALK_DEAD_S: float = 0.08
+WALK_DEAD_FROM_REST_S: float = 0.14
+SPEED_SAMPLE_MIN_STEP_S: float = 0.30
+# Row alignment before a side chop. Standing taps are coarse: any `W` tap moves ~35 px (live 00:35 run:
+# 0.11 s -> 37 px, 0.12 s -> 38 px) and `S` from a north-facing stance first turns around (0.15 s -> 4 px,
+# 0.16 s -> 7 px). The sideways step onto the task tile still meets the trunk ~0.4 tile off its row, so
+# only clearly-off rows are corrected.
+ROW_ALIGN_AHEAD_TOL_PX: float = 20.0
+ROW_ALIGN_BEHIND_TOL_PX: float = 30.0
+STAND_W_TAP_MIN_PX: float = 33.0
+BACKWARD_TURN_S: float = 0.135
+# "进站挥斧": the task tile sits between the road and the trunk, and the axe only reaches the trunk from the
+# tile (live 00:35 run, from the road: no wood from the first 9 big trees, and each whiff's ~1.1 s stumble
+# swallowed the next swing). Step sideways onto it: the trunk right behind the tile stops the walk, so the
+# hold carries a margin, and walking that way also turns the character to the tree.
+SPUR_TILE_OFFSET_PX: float = 88.0
+SPUR_ON_TILE_MIN_PX: float = 58.0
+SPUR_STEP_MARGIN_S: float = 0.08
+SPUR_STEP_MIN_S: float = 0.12
+SPUR_STEP_MAX_S: float = 0.70
+SPUR_STEP_SETTLE_S: float = 0.12
+# A standing tap against the current facing first turns in place (~0.10 s for 180 deg).
+REVERSE_TURN_S: float = 0.10
+# Let the character finish moving (pickup auto-walk, key-release glide) before measuring its offset:
+# a capture 50 ms after release still showed it ~20 px short of where it stopped.
+SETTLE_POLL_S: float = 0.07
+SETTLE_STILL_PX: float = 4.0
+# Standing `A`/`D` taps are coarse (live 00:19 run): any tap moves ~50 px (0.09 s -> 54 px), longer ones
+# ~25 px + 300 px/s, while a reversal right after another tap mostly turns in place (0.11-0.14 s ->
+# ~10 px). A closed loop on that oscillated D -> A -> A -> D after every chop. So: no standing pulse
+# below `RECENTER_MIN_OFFSET_PX` (the walking trim fixes those for free) and never a reversal tap.
+RECENTER_MIN_OFFSET_PX: float = 45.0
+STAND_LATERAL_GLIDE_PX: float = 25.0
+STAND_LATERAL_PX_PER_S: float = 300.0
+# The loop frame after a walk step is taken mid-glide: the feet still slide ~20 px further, so aim the
+# approach step to read ~10 px short of the spur row.
+APPROACH_AIM_DY_PX: float = -10.0
 SIDE_READY_DY_PX: float = 24.0
 SIDE_READY_BEHIND_DY_PX: float = 70.0
 RAIL_CENTER_TOL_X: float = 10.0
 RAIL_OFF_ROAD_PX: float = 34.0  # Standing on the road reads |rail_dx| <= ~26 px; on a spur ~40-100 px.
 SIDE_APPROACH_DY_PX: float = 170.0
 CRUISE_STEP_S: float = 0.45
-# Steering trim while walking: `A`/`D` held together with `W` moves sideways at ~150-210 px/s right away.
-LATERAL_STEER_PX_PER_S: float = 160.0
+# Steering trim while walking: `A`/`D` held together with `W` (live runs: ~150-360 px/s sideways; at the
+# old 160 px/s model a 58 px offset was trimmed 90 px to the other side). No trim within `TRIM_DEADBAND_PX`.
+LATERAL_STEER_PX_PER_S: float = 300.0
+TRIM_DEADBAND_PX: float = 14.0
+# A stalled walk (a trunk corner catching the body) trims toward the road column from this offset on.
+STALL_TRIM_MIN_PX: float = 4.0
 LATERAL_TRIM_GAIN: float = 0.8
 LATERAL_TRIM_MAX_S: float = 0.26
 LATERAL_TRIM_MIN_S: float = 0.08
@@ -863,49 +913,122 @@ def _rotate_chop_memories(memories: list[_ChopMemory], quarter_turns: int) -> No
     memories[:] = out
 
 
+def _capture_settled_view(
+    runtime: Runtime,
+    preset: TilePreset,
+    calibration: TileLabCalibration | None,
+    *,
+    max_polls: int = 3,
+) -> tuple[np.ndarray, ForwardView] | None:
+    """Capture until the road column stops moving on screen; returns `(frame, view)`.
+
+    Right after a pickup the game may still be auto-walking the character toward the dropped log, and a
+    key release keeps it gliding for ~0.1 s: an offset measured mid-motion is stale by ~20-50 px.
+    """
+    frame = runtime.capture()
+    if frame is None:
+        return None
+    view = observe_forward_view(frame, preset=preset, calibration=calibration)
+    for _ in range(max(0, int(max_polls) - 1)):
+        if view.rail_x is None or runtime.stopped:
+            break
+        runtime.sleep(SETTLE_POLL_S)
+        nxt = runtime.capture()
+        if nxt is None:
+            break
+        nview = observe_forward_view(nxt, preset=preset, calibration=calibration)
+        if nview.rail_x is None:
+            break
+        still = abs(nview.rail_x - view.rail_x) <= SETTLE_STILL_PX
+        frame, view = nxt, nview
+        if still:
+            break
+    return (frame, view)
+
+
 def _recenter_on_rail(
     runtime: Runtime,
     adapter: ForegroundInput,
     preset: TilePreset,
     calibration: TileLabCalibration | None,
     *,
-    tol_px: float = RAIL_CENTER_TOL_X,
-    max_pulses: int = 4,
-) -> float | None:
-    """Closed-loop `A`/`D` pulses until the feet sit on the road column (`rail_x`).
+    min_offset_px: float = RECENTER_MIN_OFFSET_PX,
+    max_pulses: int = 2,
+    first_turn_s: float = 0.0,
+    log_tag: str | None = None,
+) -> tuple[float | None, str | None]:
+    """Bring the feet back next to the road column only when clearly off it, with coarse standing taps.
+
+    A tap of `t` s moves ~`25 + 300 t` px (see `STAND_LATERAL_GLIDE_PX`); `first_turn_s` is added to the
+    first tap when the character is known to face away from the road (e.g. right after a side chop). At
+    most `max_pulses` taps, all in the same direction: once past the column it stops (a reversal tap mostly
+    turns in place, which made the old closed loop oscillate). Offsets up to `min_offset_px` are left to
+    the walking trim.
 
     Returns the last measured `rail_x` (`None` if the road column was never seen), so callers can measure
-    how far the ground moved on screen and keep chopped-tile memories aligned.
+    how far the ground moved on screen and keep chopped-tile memories aligned, and the side the taps
+    walked toward (`'west'` / `'east'`, `None` without a tap), i.e. the facing afterwards.
     """
     ox, _ = PLAYER_TILE_CENTER_XY
-    last_rail: float | None = None
-    prev_err: float | None = None
-    pulses = max(1, int(max_pulses))
-    for idx in range(pulses + 1):
+    settled = _capture_settled_view(runtime, preset, calibration, max_polls=2)
+    if settled is None or settled[1].rail_x is None:
+        return (None, None)
+    rail = float(settled[1].rail_x)
+    trail = [f"{rail - float(ox):+.0f}"]
+    first_right: bool | None = None
+    for _ in range(max(1, int(max_pulses))):
         if runtime.stopped:
             break
-        latest = runtime.capture()
-        if latest is None:
+        rdx = rail - float(ox)
+        if abs(rdx) <= float(min_offset_px):
             break
-        view = observe_forward_view(latest, preset=preset, calibration=calibration)
-        if view.rail_x is None:
+        if first_right is not None and (rdx > 0.0) != first_right:
+            break  # Overshot past the column: never chase it with a reversal tap.
+        turn = float(first_turn_s) if first_right is None else 0.0
+        first_right = rdx > 0.0
+        key = "right" if first_right else "left"
+        dur = turn + max(0.05, min(0.25, (abs(rdx) - STAND_LATERAL_GLIDE_PX) / STAND_LATERAL_PX_PER_S))
+        _hold_binding_timed(adapter, key, dur)
+        trail.append(f"{'D' if first_right else 'A'}{dur:.2f}")
+        runtime.sleep(0.10)
+        settled = _capture_settled_view(runtime, preset, calibration, max_polls=2)
+        if settled is None or settled[1].rail_x is None:
             break
-        last_rail = view.rail_x
-        rdx = view.rail_x - float(ox)
-        if abs(rdx) <= tol_px or idx >= pulses:
-            break
-        # Walking toward a real road column always closes the gap; if it does not, the "road" is a mirage.
-        if prev_err is not None and abs(rdx) > prev_err * 0.8:
-            break
-        prev_err = abs(rdx)
-        turn_s = 0.05 if idx == 0 else 0.0
-        _hold_binding_timed(
-            adapter,
-            "right" if rdx > 0.0 else "left",
-            max(0.04, min(0.30, turn_s + abs(rdx) * LATERAL_S_PER_PX)),
-        )
-        runtime.sleep(0.05)
-    return last_rail
+        rail = float(settled[1].rail_x)
+        trail.append(f"{rail - float(ox):+.0f}")
+    if log_tag and len(trail) > 1:
+        runtime.log(f"{log_tag}回正 rail: {' → '.join(trail)}", detail=True)
+    moved = None if first_right is None else ("east" if first_right else "west")
+    return (rail, moved)
+
+
+def _measure_forward_progress(
+    prev_tiles: tuple[ForwardChopTile, ...] | list[ForwardChopTile],
+    tiles: list[ForwardChopTile],
+    rail_shift_dx: float,
+    expect_px: float,
+) -> float | None:
+    """Median on-screen forward travel of chop tiles seen both before and after one walk step.
+
+    Tile rows are >= ~150 px apart on screen, so a match within `0.35x..2.4x` of the expected travel
+    (same column after the road-column shift) is the same tile.
+    """
+    lo, hi = 0.35 * float(expect_px), 2.4 * float(expect_px) + 20.0
+    used: set[int] = set()
+    moves: list[float] = []
+    for pt in prev_tiles:
+        best_idx: int | None = None
+        best_err = math.inf
+        for idx, tile in enumerate(tiles):
+            if idx in used or abs((tile.dx - pt.dx) - float(rail_shift_dx)) > 25.0:
+                continue
+            moved = tile.dy - pt.dy
+            if lo <= moved <= hi and abs(moved - expect_px) < best_err:
+                best_idx, best_err = idx, abs(moved - expect_px)
+        if best_idx is not None:
+            used.add(best_idx)
+            moves.append(tiles[best_idx].dy - pt.dy)
+    return float(np.median(moves)) if moves else None
 
 
 def _shift_chop_memories(memories: list[_ChopMemory], shift_dx: float, shift_dy: float = 0.0) -> None:
@@ -1020,11 +1143,16 @@ def _execute_side_spur_chop_transaction(
     chop_interval_s: float,
     pickup_hold_s: float,
     auto_eat: bool,
+    walk_speed_px_s: float = WALK_SPEED_INIT_PX_S,
+    refresh_first: bool = False,
+    facing_side: str | None = None,
 ) -> tuple[str, int, float, float]:
-    """Side-spur transaction: align the row (`y`) -> tap `A`/`D` to face the tree -> chop + hold `F`.
+    """Side-spur transaction ("进站挥斧"): align the row (`y`) -> step onto the task tile toward the trunk
+    (`A`/`D`) -> chop + hold `F`. The caller walks back onto the road afterwards.
 
-    The character starts on the road, but the game may auto-walk it onto the spur while swinging / picking
-    up; the caller snaps it back onto the road column afterwards.
+    `refresh_first`: the loop frame came right after a walk step (mid-glide), so re-locate the spur once
+    the feet have stopped before deciding on any row correction. `facing_side`: the side the last standing
+    `A`/`D` walked toward (`None` after walking `W`): a step the other way first turns in place.
 
     Returns `(outcome, food_eaten_delta, chopped_tile_dx, chopped_tile_dy)` measured before chopping.
     """
@@ -1032,37 +1160,83 @@ def _execute_side_spur_chop_transaction(
     side = initial_tile.side
     tile = initial_tile
     curr = initial_frame
+    view = observe_forward_view(curr, preset=preset, calibration=calibration)
+    if refresh_first:
+        runtime.sleep(0.08)
+        settled = _capture_settled_view(runtime, preset, calibration, max_polls=2)
+        if settled is not None:
+            cands = [t for t in settled[1].side_tiles() if t.side == side and abs(t.dy - tile.dy) <= 60.0]
+            if cands:
+                curr, view = settled
+                tile = min(cands, key=lambda t: abs(t.dy - initial_tile.dy))
 
-    # 1. Align the row (`y`) with the side spur using short `W` (or `S` if slightly past it) pulses.
+    # 1. Align the row (`y`) with the side spur: a short `W` if it is still ahead, a longer `S` (it starts
+    #    with a turn in place) only if the spur is clearly behind the feet. Measure after the glide stops.
+    walk_v = max(WALK_SPEED_MIN_PX_S, float(walk_speed_px_s))
+    align_trail: list[str] = []
     for _ in range(3):
         if runtime.stopped:
             return ("stopped", 0, tile.dx, tile.dy)
-        if abs(tile.dy) <= 10.0:
+        align_trail.append(f"{tile.dy:+.0f}")
+        if -ROW_ALIGN_AHEAD_TOL_PX <= tile.dy <= ROW_ALIGN_BEHIND_TOL_PX:
             break
         if tile.dy < 0.0:
-            dur = max(0.08, min(0.16, abs(tile.dy) / FORWARD_PX_PER_S))
+            dur = max(0.08, min(0.22, WALK_DEAD_S + max(0.0, abs(tile.dy) - STAND_W_TAP_MIN_PX) / walk_v))
             _hold_binding_timed(adapter, "forward", dur)
-            expect_dy = tile.dy + dur * FORWARD_PX_PER_S
+            expect_dy = tile.dy + STAND_W_TAP_MIN_PX + walk_v * max(0.0, dur - WALK_DEAD_S)
+            align_trail.append(f"W{dur:.2f}")
+            facing_side = None
         else:
-            dur = max(0.05, min(0.36, abs(tile.dy) / FORWARD_PX_PER_S))
+            dur = max(0.14, min(0.45, BACKWARD_TURN_S + (tile.dy - 6.0) / walk_v))
             _hold_binding_timed(adapter, "backward", dur)
-            expect_dy = tile.dy - dur * FORWARD_PX_PER_S
-        runtime.sleep(0.06)
-        nxt = runtime.capture()
-        if nxt is None:
+            expect_dy = tile.dy - walk_v * max(0.0, dur - BACKWARD_TURN_S)
+            align_trail.append(f"S{dur:.2f}")
+            facing_side = None
+        runtime.sleep(0.05)
+        settled = _capture_settled_view(runtime, preset, calibration)
+        if settled is None:
             break
-        curr = nxt
-        view = observe_forward_view(curr, preset=preset, calibration=calibration)
+        curr, view = settled
         cands = [t for t in view.side_tiles() if t.side == side and abs(t.dy - expect_dy) <= 60.0]
         if not cands:
             break
         tile = min(cands, key=lambda t: abs(t.dy - expect_dy))
+    if len(align_trail) > 1:
+        runtime.log(f"砍树前对行 dy: {' → '.join(align_trail)}", detail=True)
 
     chopped_dx, chopped_dy = tile.dx, tile.dy
     _save_trace_snapshot("02_last_chop", curr)
 
-    # 2. Stay on the road: one short `A` / `D` tap turns the character toward the tree, which is already
-    #    within axe reach from the road. Then swing + hold `F`.
+    # 2. "进站": walk sideways onto the task tile, toward the trunk (which stops the walk and is faced
+    #    afterwards). The tile center is `|tile.dx|` px away; a tap moves ~25 px + 300 px/s.
+    key = DIR_TO_KEY_NAME[side]
+    key_zh = "A" if side == "west" else "D"
+    turn = REVERSE_TURN_S if facing_side in ("west", "east") and facing_side != side else 0.0
+    dur = turn + max(0.0, abs(tile.dx) - STAND_LATERAL_GLIDE_PX) / STAND_LATERAL_PX_PER_S + SPUR_STEP_MARGIN_S
+    dur = max(SPUR_STEP_MIN_S, min(SPUR_STEP_MAX_S, dur))
+    step_trail = [f"{key_zh}{dur:.2f}"]
+    _hold_binding_timed(adapter, key, dur)
+    for attempt in range(2):
+        if runtime.stopped:
+            return ("stopped", 0, tile.dx, tile.dy)
+        runtime.sleep(SPUR_STEP_SETTLE_S)
+        stepped = runtime.capture()
+        if stepped is None:
+            break
+        curr = stepped
+        sv = observe_forward_view(stepped, preset=preset, calibration=calibration)
+        if sv.rail_x is None:
+            break
+        # Feet offset from the road column toward the tree; ~`SPUR_TILE_OFFSET_PX` on the tile.
+        off = (sv.rail_x - float(ox)) if side == "west" else (float(ox) - sv.rail_x)
+        step_trail.append(f"离路{off:.0f}px")
+        if off >= SPUR_ON_TILE_MIN_PX or attempt == 1:
+            break
+        extra = (SPUR_TILE_OFFSET_PX - off - STAND_LATERAL_GLIDE_PX) / STAND_LATERAL_PX_PER_S + 0.06
+        extra = max(0.06, min(0.25, extra))
+        _hold_binding_timed(adapter, key, extra)
+        step_trail.append(f"{key_zh}{extra:.2f}")
+    runtime.log(f"进站 {key_zh}: 砖 dx {tile.dx:+.0f} dy {tile.dy:+.0f} → {' → '.join(step_trail)}", detail=True)
     on_grid = analyze_tile_grid(curr, preset=preset, calibration=calibration)
     outcome, eaten_delta, _ = _execute_chop_and_pickup(
         runtime,
@@ -1075,7 +1249,7 @@ def _execute_side_spur_chop_transaction(
         grid=on_grid,
         preset=preset,
         forced_tree_dir=side,
-        already_facing_tree=False,
+        already_facing_tree=True,
         chop_hits=chop_hits,
         chop_interval_s=chop_interval_s,
         pickup_hold_s=pickup_hold_s,
@@ -1200,6 +1374,11 @@ def run_tree_chopping_loop(
         off_road_recoveries = 0
         prev_rail_x: float | None = None
         prev_walk_frame: np.ndarray | None = None
+        # Forward walk speed `v` (see `WALK_DEAD_S`), re-measured from tiles across consecutive cruise steps.
+        fwd_speed = WALK_SPEED_INIT_PX_S
+        speed_probe: tuple[float, tuple[ForwardChopTile, ...], float | None] | None = None
+        walk_chain = 0
+        lateral_facing: str | None = None  # Side the last standing `A`/`D` walked toward.
         ox, oy = PLAYER_TILE_CENTER_XY
         step_cap = max(1, int(max_grid_steps))
         tree_cap = max(0, int(max_trees))
@@ -1214,6 +1393,9 @@ def run_tree_chopping_loop(
 
         while grid_steps < step_cap and not runtime.stopped:
             t_loop = time.perf_counter()
+            # Only a walk step (branch C) re-arms these; every other action breaks the walking chain.
+            probe, speed_probe = speed_probe, None
+            chain_before, walk_chain = walk_chain, 0
             frame = runtime.capture()
             if frame is None:
                 return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "empty_frame")
@@ -1288,6 +1470,16 @@ def run_tree_chopping_loop(
 
             grid = analyze_tile_grid(frame, preset=preset, calibration=calibration)
             view = observe_forward_view(frame, preset=preset, calibration=calibration)
+            # Re-measure the walk speed from chop tiles seen before and after the last cruise step.
+            if probe is not None and stall_streak == 0:
+                p_dur, p_tiles, p_rail = probe
+                p_shift = view.rail_x - p_rail if view.rail_x is not None and p_rail is not None else 0.0
+                moved = _measure_forward_progress(p_tiles, list(view.tiles), p_shift, pending_progress_px)
+                if moved is not None:
+                    sample = moved / max(0.05, p_dur - WALK_DEAD_S)
+                    sample = max(WALK_SPEED_MIN_PX_S, min(WALK_SPEED_MAX_PX_S, sample))
+                    fwd_speed = (1.0 - WALK_SPEED_EMA) * fwd_speed + WALK_SPEED_EMA * sample
+                    pending_progress_px = moved
             # The road column moves on screen exactly as far as the character slid sideways since the last
             # loop frame (trim, trunk collision slide, ...): carry the chopped-tile memories along with it.
             rail_reliable = view.rail_x is not None and progress_since_corner >= 40.0
@@ -1313,7 +1505,8 @@ def run_tree_chopping_loop(
                 f"rail={'-' if view.rail_x is None else f'{view.rail_x - float(ox):+.0f}'} "
                 f"ahead={view.ahead_path_px} far={view.far_ahead_path_px} 转角后={progress_since_corner:.0f} "
                 f"新砖={[(t.side, round(t.dx), round(t.dy)) for t in fresh_tiles]} 记忆={len(memories)} "
-                f"cal={'-' if calibration is None else (calibration.l_ref, calibration.a_ref, calibration.b_ref)}"
+                f"cal={'-' if calibration is None else (calibration.l_ref, calibration.a_ref, calibration.b_ref)} "
+                f"速度={fwd_speed:.0f}"
                 f"{f' 记忆随路平移={rail_followed:+.0f}' if rail_followed else ''} "
                 f"感知={(time.perf_counter() - t_loop) * 1000.0:.0f}ms",
                 detail=True,
@@ -1354,7 +1547,10 @@ def run_tree_chopping_loop(
                     f"检测到角色偏离主路 {view.rail_x - float(ox):+.0f}px，先横移回到主路再继续。",
                     detail=True,
                 )
-                final_rail = _recenter_on_rail(runtime, adapter, preset, calibration)
+                final_rail, moved_side = _recenter_on_rail(
+                    runtime, adapter, preset, calibration, min_offset_px=RAIL_OFF_ROAD_PX, log_tag="偏离主路后"
+                )
+                lateral_facing = moved_side or lateral_facing
                 if final_rail is not None:
                     _shift_chop_memories(memories, final_rail - view.rail_x)
                 prev_rail_x = final_rail
@@ -1410,7 +1606,7 @@ def run_tree_chopping_loop(
                     return finished
                 continue
 
-            # B. Never-chopped side spur on the current row -> tap `A`/`D` to face it and chop from the road.
+            # B. Never-chopped side spur on the current row -> step onto it toward the trunk, chop, walk back.
             ready_tile, approach_dy = _select_ready_side_tile(fresh_tiles)
             approaching = approach_dy is not None
             if ready_tile is not None:
@@ -1431,6 +1627,9 @@ def run_tree_chopping_loop(
                     chop_interval_s=chop_interval_s,
                     pickup_hold_s=pickup_hold_s,
                     auto_eat=auto_eat,
+                    walk_speed_px_s=fwd_speed,
+                    refresh_first=chain_before >= 1,
+                    facing_side=None if chain_before >= 1 else lateral_facing,
                 )
                 food_eaten += eaten_spur
                 if outcome == "no_stamina":
@@ -1440,9 +1639,13 @@ def run_tree_chopping_loop(
                 if outcome == "stopped":
                     break
                 trees_chopped += 1
-                # Swinging / `F` pickup can auto-walk the character onto the spur: snap back onto the road
-                # column first, then remember the spur at its live offset so it is never chopped again.
-                final_rail = _recenter_on_rail(runtime, adapter, preset, calibration)
+                # Walk back from the task tile onto the road column (the character faces the trunk, so the
+                # first tap turns around first), then remember the spur at its live offset so it is never
+                # chopped again.
+                final_rail, moved_side = _recenter_on_rail(
+                    runtime, adapter, preset, calibration, first_turn_s=REVERSE_TURN_S, log_tag="砍树后"
+                )
+                lateral_facing = moved_side or ready_tile.side
                 rail_shift = (
                     final_rail - view.rail_x if final_rail is not None and view.rail_x is not None else 0.0
                 )
@@ -1461,7 +1664,7 @@ def run_tree_chopping_loop(
                 grid_steps += 1
                 side_zh = "左侧 A" if ready_tile.side == "west" else "右侧 D"
                 runtime.log(
-                    f"已完成第 {trees_chopped} 处砍树点（{side_zh} 转向挥斧 {max(1, int(chop_hits))} 次 + 长按拾取）。"
+                    f"已完成第 {trees_chopped} 处砍树点（{side_zh} 进站挥斧 {max(1, int(chop_hits))} 次 + 长按拾取）。"
                 )
                 finished = _finish_tree(outcome)
                 if finished is not None:
@@ -1499,21 +1702,27 @@ def run_tree_chopping_loop(
                 # Lateral trim onto the road column, steered while walking (see `_walk_forward_with_trim`).
                 trim_key: str | None = None
                 trim_s = 0.0
+                stalled = stall_streak >= 1
                 if (
                     view.rail_x is not None
                     and progress_since_corner >= 40.0
-                    and abs(view.rail_x - float(ox)) > 9.0
+                    and abs(view.rail_x - float(ox)) > (STALL_TRIM_MIN_PX if stalled else TRIM_DEADBAND_PX)
                 ):
                     rail_dx = view.rail_x - float(ox)
                     trim_key = "right" if rail_dx > 0.0 else "left"
                     trim_s = min(LATERAL_TRIM_MAX_S, LATERAL_TRIM_GAIN * abs(rail_dx) / LATERAL_STEER_PX_PER_S)
+                    if stalled:
+                        trim_s = max(trim_s, LATERAL_TRIM_MIN_S)
 
-                # Step sizing: land exactly on the next spur's row, otherwise cruise ~1 cell per step.
+                # Step sizing: land on the next spur's row (aim a little short: the feet still glide on after
+                # the step, and a spur slightly behind the feet is chopped as is), else cruise ~1 cell/step.
+                # A first step from a sideways stance (just after a chop) starts with a turn in place.
+                dead_s = WALK_DEAD_S if chain_before >= 1 else WALK_DEAD_FROM_REST_S
                 if approach_dy is not None:
-                    travel = (-approach_dy - 40.0) if approach_dy < -90.0 else (-approach_dy - 6.0)
-                    step_dur = max(0.08, min(CRUISE_STEP_S, travel / FORWARD_PX_PER_S))
+                    travel = (-approach_dy - 40.0) if approach_dy < -90.0 else (APPROACH_AIM_DY_PX - approach_dy)
+                    step_dur = max(0.08, min(CRUISE_STEP_S, dead_s + travel / fwd_speed))
                 elif ahead_inline and ahead_target_dy is not None:
-                    step_dur = max(0.08, min(0.30, (-ahead_target_dy - 4.0) / FORWARD_PX_PER_S))
+                    step_dur = max(0.08, min(0.30, dead_s + (-ahead_target_dy - 4.0) / fwd_speed))
                 elif view.far_ahead_path_px >= 400:
                     step_dur = max(float(walk_step_s), CRUISE_STEP_S)
                 else:
@@ -1521,7 +1730,7 @@ def run_tree_chopping_loop(
 
                 if stall_streak >= 3 and view.rail_x is not None:
                     rail_dx = view.rail_x - float(ox)
-                    if abs(rail_dx) > 6.0:
+                    if abs(rail_dx) > TRIM_DEADBAND_PX:
                         _hold_binding_timed(
                             adapter,
                             "right" if rail_dx > 0.0 else "left",
@@ -1530,9 +1739,12 @@ def run_tree_chopping_loop(
                     stall_streak = 0
 
                 prev_walk_frame = frame
+                walk_chain = chain_before + 1
+                if chain_before >= 1 and step_dur >= SPEED_SAMPLE_MIN_STEP_S:
+                    speed_probe = (step_dur, view.tiles, view.rail_x)
                 _walk_forward_with_trim(adapter, step_dur, trim_key, trim_s)
                 runtime.sleep(0.05)
-                pending_progress_px += step_dur * FORWARD_PX_PER_S
+                pending_progress_px += fwd_speed * max(0.0, step_dur - dead_s)
                 grid_steps += 1
                 if align_camera and grid_steps % 10 == 0:
                     _pitch_to_top_down(runtime, adapter, steps=1, dy_step=140)
@@ -1587,7 +1799,7 @@ def run_tree_chopping_loop(
                 prev_walk_frame = frame
                 _hold_binding_timed(adapter, "forward", float(walk_step_s))
                 runtime.sleep(0.06)
-                pending_progress_px += float(walk_step_s) * FORWARD_PX_PER_S
+                pending_progress_px += fwd_speed * max(0.0, float(walk_step_s) - WALK_DEAD_S)
                 grid_steps += 1
                 continue
 
