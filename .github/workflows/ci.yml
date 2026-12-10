@@ -79,7 +79,7 @@ jobs:
           # Fail open when diff range cannot be determined or ci.yml itself changes.
           run_all = files is None or ".github/workflows/ci.yml" in files
           py_re = re.compile(
-              r"^(agent|tests|scripts|tasks|options|resource|ai|build)/"
+              r"^(src|tests|scripts|tasks|options|resource|ai|build)/"
               r"|^(interface\.json|\.python-version|pyproject\.toml|uv\.lock|CHANGELOG\.md)$"
               r"|^client/src/utils/cuisineRecipes(En)?\.ts$"
               r"|^client/src-tauri/(Cargo\.toml|tauri\.conf\.json)$"
@@ -138,7 +138,7 @@ jobs:
           fi
       - name: Run lightweight docs & MCP tests
         if: steps.changes.outputs.docs == 'true' && steps.changes.outputs.python != 'true'
-        run: uv run --no-project --with pytest pytest tests/test_docs_and_mcp.py -v
+        run: PYTHONPATH=src uv run --no-project --with pytest pytest tests/test_docs_and_mcp.py -v
 
   python-checks:
     name: Python & Manifest Checks

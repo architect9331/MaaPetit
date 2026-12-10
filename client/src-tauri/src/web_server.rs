@@ -2138,7 +2138,7 @@ mod security_hardening_tests {
         let pi = serde_json::json!({
             "agent": {
                 "child_exec": "./python/python.exe",
-                "child_args": ["-u", "./agent/main.py"]
+                "child_args": ["-u", "-m", "maapetit.agent"]
             }
         });
 
@@ -2151,7 +2151,7 @@ mod security_hardening_tests {
 
         let legitimate = AgentConfig {
             child_exec: "./python/python.exe".to_string(),
-            child_args: Some(vec!["-u".to_string(), "./agent/main.py".to_string()]),
+            child_args: Some(vec!["-u".to_string(), "-m".to_string(), "maapetit.agent".to_string()]),
             identifier: None,
             timeout: None,
         };

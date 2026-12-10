@@ -132,7 +132,7 @@ describe('randomUUID non-secure context compatibility', () => {
     const taskIds = await maaService.startTasks(
       'inst-lan',
       [{ entry: 'MaaPetit_CoastalFishing', pipeline_override: '{}' }],
-      [{ child_exec: './python/python.exe', child_args: ['-u', './agent/main.py'] }],
+      [{ child_exec: './python/python.exe', child_args: ['-u', '-m', 'maapetit.agent'] }],
       'D:\\MaaPetit',
     );
 

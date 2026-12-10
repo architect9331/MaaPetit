@@ -289,6 +289,19 @@ def install_linux_wheels(output: Path, python_version: str) -> None:
             cwd=ROOT,
             check=True,
         )
+    subprocess.run(
+        [
+            uv, "pip", "install",
+            "--target", str(site_packages),
+            "--python-version", py_major_minor,
+            "--python-platform", "x86_64-unknown-linux-gnu",
+            "--no-deps",
+            "--no-compile",
+            str(ROOT),
+        ],
+        cwd=ROOT,
+        check=True,
+    )
     # The SDK supplies identical native .so files in maafw/. Avoid a duplicate set.
     shutil.rmtree(site_packages / "maa/bin", ignore_errors=True)
     shutil.rmtree(site_packages / "bin", ignore_errors=True)
@@ -307,7 +320,7 @@ import pathlib
 import cv2, numpy, scipy, strenum
 from maa.resource import Resource
 from maa.tasker import Tasker
-from agent.ort_ctypes import find_onnxruntime_dll
+from maapetit.agent.ort_ctypes import find_onnxruntime_dll
 root = pathlib.Path.cwd()
 ort = find_onnxruntime_dll()
 assert ort is not None and ort.exists(), f'ONNX Runtime shared library not found in {root / "maafw"}'
@@ -328,7 +341,7 @@ print(f'Linux runtime verified: native imports, ORT ({ort.name}), OCR and pipeli
     checks = [check_core]
     if check_agent:
         checks.append(
-            "import runpy; runpy.run_path('agent/main.py', run_name='maapetit_import_check'); "
+            "import maapetit.agent.main, maapetit.mcp; "
             "print('Linux agent imports and action/recognition registrations verified.')"
         )
     for code in checks:

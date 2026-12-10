@@ -127,7 +127,7 @@ case "$ACTION" in
         printf 'info: launching %s\n' "$BINARY" >&2
         cp -f "$BINARY" "$RUN_DIR/mxu"
         chmod +x "$RUN_DIR/mxu"
-        for entry in interface.json options tasks resource agent ai; do
+        for entry in interface.json options tasks resource ai; do
             if [[ -e "$ROOT/$entry" ]]; then
                 ln -sfn "$ROOT/$entry" "$RUN_DIR/$entry"
             fi

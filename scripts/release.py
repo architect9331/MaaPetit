@@ -25,12 +25,12 @@ from typing import Literal
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".build" / "downloads"
-SOURCE_DIRS = ("agent", "ai", "client", "resource", "tasks", "options", "docs", "build", "scripts", "tests", "licenses", ".github")
+SOURCE_DIRS = ("src", "ai", "client", "resource", "tasks", "options", "docs", "build", "scripts", "tests", "licenses", ".github")
 SOURCE_FILES = ("interface.json", ".gitignore", ".gitattributes", ".node-version",
                 ".python-version", "rust-toolchain.toml", "pyproject.toml", "uv.lock",
                 "README.md", "README.en.md", "CHANGELOG.md",
                 "THIRD_PARTY_NOTICES.md", "LICENSE", "LICENSE.md")
-RUNTIME_DIRS = ("agent", "ai", "resource", "tasks", "options")
+RUNTIME_DIRS = ("ai", "resource", "tasks", "options")
 GENERATED_DIRS = {"node_modules", "target", "dist", "__pycache__", ".git", "schemas", ".cloudflare", ".wrangler"}
 GENERATED_SUFFIXES = {".pyc", ".pyo", ".pdb"}
 LOCAL_HELPER_PATTERNS = (
@@ -300,6 +300,18 @@ def install_runtime_wheels(output: Path, python_version: str):
             ],
             cwd=ROOT, check=True,
         )
+    subprocess.run(
+        [
+            uv, "pip", "install",
+            "--target", str(site_packages),
+            "--python-version", py_major_minor,
+            "--python-platform", "x86_64-pc-windows-msvc",
+            "--no-deps",
+            "--no-compile",
+            str(ROOT),
+        ],
+        cwd=ROOT, check=True,
+    )
     # The SDK supplies identical native DLLs in maafw/. Avoid a duplicate set.
     shutil.rmtree(site_packages / "maa/bin", ignore_errors=True)
     # Console entry points (e.g. f2py.exe) and uv's target lock file are not needed in the runtime.
@@ -327,7 +339,7 @@ print('Runtime verified: native imports, OCR and pipeline resource loading.')
     env["MAAFW_BINARY_PATH"] = str(output / "maafw")
     env["PYTHONUTF8"] = "1"
     checks = [check,
-              "import runpy; runpy.run_path('agent/main.py', run_name='maapetit_import_check'); "
+              "import maapetit.agent.main, maapetit.mcp; "
               "print('Agent imports and action/recognition registrations verified.')"]
     # Resource/client and agent/server bindings require separate native library contexts.
     for code in checks:

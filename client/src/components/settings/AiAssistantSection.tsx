@@ -34,11 +34,10 @@ export function AiAssistantSection() {
 
   const root = basePath.replace(/[\\/]+$/, '').replace(/\//g, '\\');
   const python = `${root}\\python\\python.exe`;
-  const server = `${root}\\ai\\mcp_server.py`;
   const flag = allowWrite ? ' --allow-write' : '';
   const toml = (value: string) => value.replace(/\\/g, '\\\\');
   const codex = [`[mcp_servers.maapetit]`, `command = "${toml(python)}"`,
-    `args = ["${toml(server)}"${allowWrite ? ', "--allow-write"' : ''}]`].join('\n');
+    `args = ["-m", "maapetit.mcp"${allowWrite ? ', "--allow-write"' : ''}]`].join('\n');
 
   return <section id="section-ai-assistant" className="space-y-4 scroll-mt-4">
     <h2 className="flex items-center gap-2 text-lg font-semibold text-text-primary"><Bot className="h-5 w-5 text-accent" />{t('aiAssistantSection.title')}</h2>
@@ -55,7 +54,7 @@ export function AiAssistantSection() {
         </div>
         <SwitchButton value={allowWrite} onChange={setAllowWrite} />
       </div>
-      <CopyBlock title="Claude Code" text={`claude mcp add maapetit -- "${python}" "${server}"${flag}`} />
+      <CopyBlock title="Claude Code" text={`claude mcp add maapetit -- "${python}" -m maapetit.mcp${flag}`} />
       <CopyBlock title={t('aiAssistantSection.codexTitle')} text={codex} />
       <CopyBlock title={t('aiAssistantSection.skillTitle')} text={`${root}\\ai\\skills\\maapetit-setup`} />
       <CopyBlock title={t('aiAssistantSection.promptTitle')} text={t('aiAssistantSection.promptSample')} />
