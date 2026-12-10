@@ -2624,6 +2624,7 @@ class Exploration(Runtime):
                                         swipe_fn=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
                                             adapter, x1, y1, x2, y2, dur, d
                                         ),
+                                        sleep_fn=self._assist_pause,
                                         is_stopped=lambda: self.stopped or not adapter.foreground(),
                                     )
                                 if got > 0:
