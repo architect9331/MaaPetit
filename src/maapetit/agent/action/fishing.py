@@ -55,7 +55,7 @@ from maapetit.agent.fishing_stop import (
     parse_fishing_stop_policy,
 )
 from maapetit.agent.fishing_vision import (
-    BAG_FULL_KEYWORDS,
+    MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS,
     BiteHit,
     CATCH_TOAST_ROI,
     CENTER_TOAST_ROI,
@@ -312,9 +312,9 @@ class FishingAction(CustomAction):
                             return False
                     continue
 
-                if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=pre_frame, ignore_case=True) is not None:
-                    stop_reason = "背包已满或钓具异常"
-                    runtime.log("检测到背包已满或钓具状态提示，自动钓鱼安全停止。")
+                if runtime.find_text(MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS, roi=CENTER_TOAST_ROI, frame=pre_frame, ignore_case=True) is not None:
+                    stop_reason = "联机生机值已耗尽"
+                    runtime.log("检测到「联机生机值已耗尽」，自动钓鱼安全停止。")
                     break
 
                 # Dismiss any lingering catch/dialogue bubble or overeat confirmation choice before casting.

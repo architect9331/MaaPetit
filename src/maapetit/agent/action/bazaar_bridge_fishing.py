@@ -65,7 +65,7 @@ from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.network_recovery import NetworkReconnectGuard
 from maapetit.agent.fishing_stats import FishingSessionTracker, try_bind_tracker_account
 from maapetit.agent.fishing_vision import (
-    BAG_FULL_KEYWORDS,
+    MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS,
     BiteHit,
     CATCH_TOAST_ROI,
     CENTER_TOAST_ROI,
@@ -1174,8 +1174,8 @@ class BazaarBridgeFishingAction(CustomAction):
                 if spot_net.recovered:
                     return ("network_recovered", catches_added, casts_added, eats_added)
             sampler.maybe_capture_lighting_shift(frame)
-            if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
-                runtime.log("检测到背包已满或钓具状态提示，街市绕桥钓鱼安全停止。")
+            if runtime.find_text(MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
+                runtime.log("检测到「联机生机值已耗尽」，街市绕桥钓鱼安全停止。")
                 return ("stop", catches_added, casts_added, eats_added)
 
             d_hit = detector.detect(frame)

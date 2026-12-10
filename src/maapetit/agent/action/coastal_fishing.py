@@ -88,7 +88,7 @@ from maapetit.agent.fishing_stop import (
     parse_fishing_stop_policy,
 )
 from maapetit.agent.fishing_vision import (
-    BAG_FULL_KEYWORDS,
+    MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS,
     BiteHit,
     CATCH_TOAST_ROI,
     CENTER_TOAST_ROI,
@@ -3780,11 +3780,12 @@ class CoastalFishingAction(CustomAction):
                         stall_grace_until = task_time.monotonic() + 2.5
                         continue
 
-                # 1. Periodic bag full / rod durability stop guard (scoped to toast ROI to avoid full-screen OCR stalls).
+                # 1. Periodic multiplayer vitality stop guard (scoped to toast ROI to avoid full-screen OCR stalls).
                 if (not patrol_only) and now - last_bag_check_at >= 3.0:
                     last_bag_check_at = now
-                    if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
-                        runtime.log("检测到背包已满或钓具状态提示，海岸巡逻钓鱼安全停止。")
+                    if runtime.find_text(MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
+                        stop_reason = "联机生机值已耗尽"
+                        runtime.log("检测到「联机生机值已耗尽」，海岸巡逻钓鱼安全停止。")
                         break
 
                 # 2. Dismiss lingering catch/dialogue bubble or "还不是很饿" overeat confirmation choice.

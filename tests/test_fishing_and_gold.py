@@ -415,15 +415,15 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
         self.assertEqual(ctrl.clicks, [])
         self.assertTrue(any("收竿复位" in m for m in logs))
 
-    def test_bag_full_ocr_calls_use_center_toast_roi(self) -> None:
+    def test_multiplayer_vitality_ocr_calls_use_center_toast_roi(self) -> None:
         from pathlib import Path
         import re
 
         root = Path(__file__).resolve().parents[1] / "src" / "maapetit" / "agent" / "action"
         for rel in ("fishing.py", "coastal_fishing.py", "bazaar_bridge_fishing.py"):
             src = (root / rel).read_text(encoding="utf-8")
-            matches = re.findall(r"find_text\(\s*BAG_FULL_KEYWORDS[^)]*\)", src)
-            self.assertTrue(matches, f"{rel} missing BAG_FULL_KEYWORDS find_text call")
+            matches = re.findall(r"find_text\(\s*MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS[^)]*\)", src)
+            self.assertTrue(matches, f"{rel} missing MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS find_text call")
             for call in matches:
                 self.assertIn("roi=CENTER_TOAST_ROI", call, f"{rel}: {call}")
 

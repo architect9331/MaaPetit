@@ -28,11 +28,7 @@ from maapetit.agent.fish_rarity import (
 from maapetit.agent.game_view import scale_bottom_anchored_roi
 
 
-BAG_FULL_KEYWORDS = (
-    "背包已满", "背包空间不足", "背包满了", "鱼竿损坏", "工具耐久", "鱼饵不足", "没有鱼饵",
-    "backpack is full", "inventory is full", "bag is full", "not enough space in your backpack",
-    "fishing rod is broken", "out of bait",
-)
+MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS = ("联机生机值已耗尽",)
 NO_STAMINA_KEYWORDS = (
     "没有力气", "无法使用工具", "食用食物", "体力不足", "饱食度不足",
     "out of strength", "not enough strength",

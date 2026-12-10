@@ -101,7 +101,6 @@ class EnglishCatchTests(unittest.TestCase):
 class EnglishFishingStatusTests(unittest.TestCase):
     def test_center_toast_matches_english_and_chinese_messages(self) -> None:
         for keywords, text in (
-            (vision.BAG_FULL_KEYWORDS, "Your Backpack Is Full!"),
             (vision.NO_STAMINA_KEYWORDS, "You can't use tools when you're out of Strength."),
             (vision.REJECT_CAST_KEYWORDS, "The bobber is out of position. Please cast again."),
             (vision.LINE_SNAP_KEYWORDS, "The fishing line has snapped!"),
@@ -113,6 +112,22 @@ class EnglishFishingStatusTests(unittest.TestCase):
                 self.assertIs(
                     Runtime.find_text(rt, keywords, roi=vision.CENTER_TOAST_ROI, ignore_case=True), hit
                 )
+
+    def test_multiplayer_vitality_guard_matches_only_the_supported_toast(self) -> None:
+        for text, expected in (
+            ("联机生机值已耗尽", True),
+            ("联机生机值已耗尽！", True),
+            ("背包已满", False),
+            ("鱼竿损坏", False),
+            ("Your Backpack Is Full!", False),
+        ):
+            with self.subTest(text=text):
+                hit = OCRHit(text, (280, 118, 460, 28))
+                rt = SimpleNamespace(ocr=lambda **_kw: [hit])
+                result = Runtime.find_text(
+                    rt, vision.MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS, roi=vision.CENTER_TOAST_ROI,
+                )
+                self.assertIs(result, hit if expected else None)
 
     def test_reel_only_counts_confirmed_escape_and_respects_the_catch_toast(self) -> None:
         for text, expected in (
