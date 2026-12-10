@@ -1,6 +1,25 @@
 # 本地构建与打包
 
-本文说明 MaaPetit 在 Windows x64 下的开发环境准备、`scripts/build.ps1` 各构建动作、本机客户端热同步、锁定依赖与许可证打包规则。GitHub Actions 自动发版、增量补丁生成与多线路镜像同步流程见 [测试、CI 与发布](testing-and-ci.md)。
+本文说明 MaaPetit 的本地开发调试入口、Windows/Linux 构建环境准备、`scripts/build.ps1` 打包动作、锁定依赖与许可证打包规则。GitHub Actions 自动发版、增量补丁生成与多线路镜像同步流程见 [测试、CI 与发布](testing-and-ci.md)。
+
+## 本地开发调试（Windows / Linux 通用）
+
+仓库采用标准工具链约定，**无需拷贝文件或解压便携包**：
+
+```bash
+# 1. 准备锁定 Python 3.12 环境（.venv/ 内含 editable 源码与 MaaFramework 动态库）
+uv sync
+
+# 2. 安装前端依赖并启动 Tauri 热重载开发模式
+cd client
+pnpm install --frozen-lockfile
+pnpm run dev:app
+```
+
+- `debug` 构建会自动定位仓库根目录，并在缺少 `maafw/` 与 `python/` 时按约定回退到 `.venv/` 中的 `maa/bin` 与 Python 解释器。
+- 修改 `src/maapetit/` 下的 Python 代码无需重启桌面端（任务停止后重跑即生效）；前端走 Vite HMR；Rust 修改自动增量重编重启。
+- Windows 下若《星布谷地》以管理员权限运行，请从管理员终端（或 `sudo pnpm run dev:app`）启动以获取截屏与输入权限。
+- 离线验证：Python `uv run --frozen pytest` · 前端 `cd client && pnpm test` · Rust `cargo test --manifest-path client/src-tauri/Cargo.toml --lib` · 清单校验 `uv run --no-project python scripts/release.py check`。
 
 ## 构建环境要求
 
@@ -49,10 +68,7 @@ sudo pacman -S webkit2gtk-4.1 libappindicator-gtk3 librsvg openssl libsoup3 base
 - **Linux 控制器系统库**：PipeWire（`libpipewire-0.3`）、`libei`（Gamescope 输入）与 `dbus`（`xdg-desktop-portal` ScreenCast）；若使用 `Portal + UInput` 模式，当前用户还需具备 `/dev/uinput` 读写权限。
 - **Rust**：`1.99.0`（由根目录 `rust-toolchain.toml` 锁定；首次执行 `cargo` 时会按文件中的 `targets` 额外安装 Windows target，属正常现象）。
 - **Node.js / pnpm**：Node.js `24.13.0`（`.node-version`）与 pnpm `10.28.0`（`client/package.json` 的 `packageManager`）；其他 Node 版本可用于本地调试，发版构建必须使用锁定版本。
-- **Python 运行环境（推荐 `uv`）**：在仓库根目录运行 `uv sync`（按 `.python-version` `3.12.10` 与 `uv.lock` 创建 `.venv/` 并安装锁定依赖）。
-- **MaaFramework `5.14.2` Linux x86_64**：
-  `https://github.com/MaaXYZ/MaaFramework/releases/download/v5.14.2/MAA-linux-x86_64-v5.14.2.zip`
-  SHA-256：`638d61b914861f9cb7b500fe3fcc3232f552421fe5f0f65d7e88352c929a7706`。解压后把目录路径传给 `MAAFW_LINUX_DIR`。
+- **Python 运行环境（推荐 `uv`）**：在仓库根目录运行 `uv sync`（按 `.python-version` `3.12.10` 与 `uv.lock` 创建 `.venv/`，同时包含锁定版 `maafw` 动态库与 editable `maapetit` 包）。
 
 ### 命令
 
@@ -60,38 +76,26 @@ sudo pacman -S webkit2gtk-4.1 libappindicator-gtk3 librsvg openssl libsoup3 base
 # 1. 准备 Python 3.12 运行环境（创建 .venv/）
 uv sync
 
-# 2. 编译检查：前端 tsc/vite + Rust cargo check
-scripts/linux-dev.sh check
-
-# 3. 编译 debug 客户端（client/src-tauri/target/debug/mxu，内嵌前端静态资源）
-scripts/linux-dev.sh build
-
-# 4. 组装 .build/linux-dev/ 运行目录并启动（默认选用较新的 debug/release 产物，也可传 debug 或 release）
-MAAFW_LINUX_DIR=/path/to/MAA-linux-x86_64-v5.14.2 scripts/linux-dev.sh run
+# 2. 启动 Tauri 开发模式（Vite HMR + Rust debug + .venv 自动回退）
+cd client
+pnpm install --frozen-lockfile
+pnpm run dev:app
 ```
 
-`run` 不依赖 Node.js/pnpm：
-
-- 会把选定的客户端二进制复制到 `.build/linux-dev/mxu`，把 `libMaaFramework.so` 所在目录的全部 `.so*`（含 `libMaaToolkit.so`、`libMaaAgentClient.so`、`libMaaLinuxControlUnit.so`、`libonnxruntime.so.1` 及运行依赖）复制到 `.build/linux-dev/maafw/`，并以符号链接挂载仓库的 `interface.json`、`options/`、`tasks/`、`resource/`、`agent/`、`ai/`。
-- 会自动导出 `MAAFW_BINARY_PATH=.build/linux-dev/maafw`；若未预设 `MAAPETIT_PYTHON` 且存在仓库 `.venv/bin/python3`，会自动使用 `.venv/bin/python3`（也可手动设置 `MAAPETIT_PYTHON=/path/to/python3` 覆盖，未设置时后端会依次探测 `cwd/python/bin/python3`、`.venv` 与 `PATH` 中的 `python3`）。
-- 配置与日志写入 `.build/linux-dev/config/` 与 `.build/linux-dev/debug/`，不污染仓库根目录。
-
-发布级 Tauri 构建（不生成安装器）与 Windows 使用同一入口：
+如需构建脱离 Vite 的独立 debug 或 release 客户端二进制：
 
 ```bash
-pnpm --dir client install --frozen-lockfile
-pnpm --dir client run build:app
+cd client
+pnpm exec tauri build --no-bundle --debug -- --locked   # debug: client/src-tauri/target/debug/mxu
+pnpm run build:app                                      # release: client/src-tauri/target/release/mxu
 ```
-
-输出为 `client/src-tauri/target/release/mxu`。
 
 ### 已知限制与排错
 
-- 当前暂不生成 Linux 正式发行压缩包或 CI 构建产物；`启动游戏` 与 `关闭游戏` 仅面向 Windows 端，在 Linux 任务列表中保持隐藏。
+- `启动游戏` 与 `关闭游戏` 仅面向 Windows 端，在 Linux 任务列表中保持隐藏。
 - GNOME 默认不显示托盘图标时，安装并启用 AppIndicator/KStatusNotifierItem 扩展；托盘初始化失败只记录日志，不影响主窗口。
-- Wayland 下若 WebKitGTK 出现空白窗口，可用 `WEBKIT_DISABLE_DMABUF_RENDERER=1 MAAFW_LINUX_DIR=... scripts/linux-dev.sh run` 重试。
-- 若 `libMaaFramework.so` 文件存在但日志显示 `dlopen` 加载失败，先确认 `MAAFW_LINUX_DIR` 解压完整；界面本身仍可打开。但在 release 构建下若缺失 `.build/linux-dev/maafw/libMaaFramework.so` 文件，启动完整性校验会弹出提示并阻止继续加载。
-- 只运行 `cargo build --release` 或 `cargo build` 得到的是仍指向 Vite dev server 的调试版前端（窗口里显示 `Could not connect to localhost:1420`）；请使用 `scripts/linux-dev.sh build`（内部调用 `tauri build --no-bundle --debug`）或发布级构建 `pnpm --dir client run build:app`（即 `tauri build --no-bundle`）。
+- Wayland 下若 WebKitGTK 出现空白窗口，可用 `WEBKIT_DISABLE_DMABUF_RENDERER=1 pnpm run dev:app` 重试。
+- 只运行 `cargo build --release` 或 `cargo build` 得到的是仍指向 Vite dev server 的调试版前端（窗口里显示 `Could not connect to localhost:1420`）；需要独立运行时请使用 `tauri build --no-bundle --debug` 或 `pnpm run build:app`。
 - Fedora 45 起系统 OpenSSL 升到 4.0，而 `Cargo.lock` 锁定的 `openssl-sys 0.9.111`（经 `native-tls` 引入）只支持到 OpenSSL 3.x，`cargo check` 会在该依赖的 build script 直接中止。请用 OpenSSL 3.x 的发行版构建（Fedora 44、Debian 13 等已验证），或在本地对应环境中按需调整 OpenSSL 3.x 兼容工具链。
 - 控制器选型、Flatpak 启动器配合 Gamescope 包装以及 Portal 权限排错见[连接、画面与 HDR](../manual/connection.md#linuxgnome-wayland连接与验证)与[常见问题与排障](../manual/faq.md#linuxgnome-wayland常见问题)。
 
@@ -103,7 +107,7 @@ pnpm --dir client run build:app
 
 | 参数 | 可选值 / 默认值 | 用途 |
 | --- | --- | --- |
-| `-Action` | `Package`（默认）、`Check`、`Runtime`、`Build`、`Local` | 指定要执行的构建阶段 |
+| `-Action` | `Package`（默认）、`Check`、`Runtime`、`Build` | 指定要执行的构建阶段 |
 | `-ClientCache` | 默认空字符串 | `Package` 模式下若指定预编译客户端缓存目录且校验通过，则跳过前端与 Rust 编译直接组装运行包 |
 | `-SaveClientCache` | 默认空字符串 | `Package` 编译成功后将桌面客户端二进制与许可证元数据写入指定缓存目录 |
 | `-PnpmStore` | 默认空字符串 | 覆盖 `pnpm install --store-dir` 路径（相对路径基于仓库根目录解析，便于 CI 缓存） |
@@ -154,27 +158,10 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Build
 
 完成源码检查后编译前端（产物位于 `client/dist/`）与 Rust Tauri 可执行文件（产物位于 `client/src-tauri/target/release/mxu.exe`），不下载 Python 运行时也不生成压缩包。
 
-### 5. 编译并同步本机桌面程序（`-Action Local`）
-
-当你在本地解压了运行环境并直接在仓库根目录调试桌面程序时，运行：
-
-```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Local
-```
-
-`Local` 在完成客户端编译后会执行 `Update-LocalClient` 安全替换流程：
-
-1. 读取编译产物 `client/src-tauri/target/release/mxu.exe` 的 PE 文件属性 `VersionInfo.ProductVersion`，确认与 `client/package.json` 的 `version` 完全一致；不一致则拒绝替换。
-2. 检查系统中是否有正在运行的 `MaaPetit.exe` 进程；若客户端未关闭，立即报错停止并保留编译产物，提示先退出客户端再重跑。
-3. 比对新产物与根目录现有 `MaaPetit.exe` 的 SHA-256；哈希相同时直接跳过。
-4. 将旧版 `MaaPetit.exe` 备份至 `.build/client-backups/<yyyyMMdd-HHmmss-GUID>/MaaPetit.exe`，复制新程序覆盖根目录 `MaaPetit.exe`，并再次核对目标文件的 SHA-256。
-
-同一批前端或 Rust 修改只需运行一次 `Local` 同步即可。单独运行 `pnpm --dir client run build` 仅更新 `client/dist/`，桌面可执行程序须通过 `Local` 更新。
-
 ## 版本号与目录隔离规范
 
 - **双轨版本号**：应用项目版本定义在根目录 `interface.json` 的 `version` 字段（如 `0.1.19-beta.1`）；桌面客户端二进制版本定义在 `client/package.json`、`client/src-tauri/Cargo.toml` 和 `client/src-tauri/tauri.conf.json` 三处（如 `2.7.1-maapetit.17`），三个客户端文件中的版本号必须完全一致。
-- **构建缓存与临时目录**：`.build/` 与 `artifacts/` 均已列入 `.gitignore`。`scripts/release.py` 强制限制所有构建输出路径必须位于 `.build/` 或 `artifacts/` 的子目录内，防止污染源码树；打包阶段的临时 staging 目录会在结束后自动清理，`-Action Local` 的旧客户端备份仅保留最近 3 份。
+- **构建缓存与临时目录**：`.build/` 与 `artifacts/` 均已列入 `.gitignore`。`scripts/release.py` 强制限制所有构建输出路径必须位于 `.build/` 或 `artifacts/` 的子目录内，防止污染源码树；打包阶段的临时 staging 目录会在结束后自动清理。
 
 ## 运行时依赖锁与模型锁
 

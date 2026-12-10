@@ -47,10 +47,7 @@ Runtime dependencies and tools:
 - **Linux controller libraries**: PipeWire (`libpipewire-0.3`), `libei` (Gamescope input), and `dbus` (`xdg-desktop-portal` ScreenCast). For `Portal + UInput`, the current user also needs read/write access to `/dev/uinput`.
 - **Rust**: `1.99.0` pinned by root `rust-toolchain.toml`; the first `cargo` invocation also installs the Windows target listed under `targets`, which is expected.
 - **Node.js / pnpm**: Node.js `24.13.0` (`.node-version`) and pnpm `10.28.0` (`packageManager` in `client/package.json`); other Node versions work for local debugging, but release builds must use the pinned version.
-- **Python runtime (recommended: `uv`)**: Run `uv sync` at the repository root to create `.venv/` with CPython `3.12.10` (`.python-version`) and locked dependencies (`uv.lock`).
-- **MaaFramework `5.14.2` Linux x86_64**:
-  `https://github.com/MaaXYZ/MaaFramework/releases/download/v5.14.2/MAA-linux-x86_64-v5.14.2.zip`
-  SHA-256: `638d61b914861f9cb7b500fe3fcc3232f552421fe5f0f65d7e88352c929a7706`. Point `MAAFW_LINUX_DIR` at the directory you extracted it to.
+- **Python runtime (recommended: `uv`)**: Run `uv sync` at the repository root to create `.venv/` with CPython `3.12.10` (`.python-version`), locked `maafw` libraries, and editable `maapetit`.
 
 ### Commands
 
@@ -58,40 +55,41 @@ Runtime dependencies and tools:
 # 1. Provision Python 3.12 runtime (.venv/)
 uv sync
 
-# 2. Compile check: frontend tsc/vite + Rust cargo check
-scripts/linux-dev.sh check
-
-# 3. Compile the debug client (client/src-tauri/target/debug/mxu, with embedded frontend dist)
-scripts/linux-dev.sh build
-
-# 4. Assemble .build/linux-dev/ and launch (picks newer of debug/release, or pass debug|release)
-MAAFW_LINUX_DIR=/path/to/MAA-linux-x86_64-v5.14.2 scripts/linux-dev.sh run
+# 2. Launch Tauri dev mode (Vite HMR + Rust debug + automatic .venv fallback)
+cd client
+pnpm install --frozen-lockfile
+pnpm run dev:app
 ```
 
-`run` does not require Node.js or pnpm:
-
-- Copies the selected client binary to `.build/linux-dev/mxu`, copies all `.so*` files from `libMaaFramework.so`'s directory (including `libMaaToolkit.so`, `libMaaAgentClient.so`, `libMaaLinuxControlUnit.so`, `libonnxruntime.so.1`, and runtime dependencies) into `.build/linux-dev/maafw/`, and symlinks the repository's `interface.json`, `options/`, `tasks/`, `resource/`, `agent/`, and `ai/`.
-- Automatically exports `MAAFW_BINARY_PATH=.build/linux-dev/maafw`. When `MAAPETIT_PYTHON` is unset and `.venv/bin/python3` exists, it also exports `MAAPETIT_PYTHON` automatically (you can override it manually; otherwise the Rust host probes `cwd/python/bin/python3`, `.venv`, and `python3` on `PATH`).
-- Writes configuration and logs into `.build/linux-dev/config/` and `.build/linux-dev/debug/`, keeping the repository root clean.
-
-A release-grade Tauri build (without an installer) uses the same entry point as Windows:
+To compile a standalone binary without the Vite dev server:
 
 ```bash
-pnpm --dir client install --frozen-lockfile
-pnpm --dir client run build:app
+cd client
+pnpm exec tauri build --no-bundle --debug -- --locked   # debug: client/src-tauri/target/debug/mxu
+pnpm run build:app                                      # release: client/src-tauri/target/release/mxu
 ```
-
-The output is `client/src-tauri/target/release/mxu`.
 
 ### Known limitations and troubleshooting
 
-- No Linux release packages are produced yet; `Start Game` and `Close Game` remain Windows-only and are hidden in Linux task lists.
+- `Start Game` and `Close Game` remain Windows-only and are hidden in Linux task lists.
 - GNOME hides tray icons by default; install and enable the AppIndicator/KStatusNotifierItem extension. A failed tray init is only logged and does not affect the main window.
-- If WebKitGTK shows a blank window under Wayland, retry with `WEBKIT_DISABLE_DMABUF_RENDERER=1 MAAFW_LINUX_DIR=... scripts/linux-dev.sh run`.
-- If `libMaaFramework.so` is present on disk but fails to load (`dlopen`), verify the `MAAFW_LINUX_DIR` extraction is complete; the UI itself still opens. However, in release builds, if `libMaaFramework.so` is missing altogether, the install-integrity check displays a blocking modal.
-- A bare `cargo build --release` or `cargo build` still points the webview at the Vite dev server (the window shows `Could not connect to localhost:1420`); use `scripts/linux-dev.sh build` (which runs `tauri build --no-bundle --debug`) or `pnpm --dir client run build:app` (`tauri build --no-bundle`) for release builds.
+- If WebKitGTK shows a blank window under Wayland, retry with `WEBKIT_DISABLE_DMABUF_RENDERER=1 pnpm run dev:app`.
+- A bare `cargo build --release` or `cargo build` still points the webview at the Vite dev server (the window shows `Could not connect to localhost:1420`); use `tauri build --no-bundle --debug` or `pnpm run build:app` for standalone binaries.
 - Fedora 45 and newer ship OpenSSL 4.0, while `openssl-sys 0.9.111` (pulled in through `native-tls` and pinned by `Cargo.lock`) only supports up to OpenSSL 3.x, so `cargo check` aborts inside that dependency's build script. Build on a distribution with OpenSSL 3.x (Fedora 44 and Debian 13 are verified), or adjust the local OpenSSL 3.x compatibility toolchain as needed.
 - For controller selection, wrapping Flatpak launchers in host `gamescope`, and Portal permissions, see [Connection, Display & HDR](../manual/connection.md#linux-gnome-wayland-connection--verification) and [FAQ & Troubleshooting](../manual/faq.md#linux-gnome-wayland-troubleshooting).
+
+## Local Development (Windows & Linux)
+
+Run directly against the repository checkout and `.venv` with zero manual file copying:
+
+```bash
+uv sync
+cd client
+pnpm install --frozen-lockfile
+pnpm run dev:app
+```
+
+Debug builds resolve the repository root automatically and fall back to `.venv/` for both MaaFramework libraries (`maa/bin`) and the Python interpreter. On Windows, run from an elevated shell (or `sudo pnpm run dev:app`) if the game itself runs elevated.
 
 ## Building From a Clean Checkout
 
@@ -112,31 +110,21 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Package
    - `artifacts/MaaPetit-v{version}-source.zip`: corresponding public source tree and build scripts.
    - `artifacts/MaaPetit-v{version}-SHA256SUMS.txt`: SHA-256 checksums for the archives above.
 
-## Partial Build Actions & Local Client Sync
+## Partial Build Actions
 
-`scripts/build.ps1` accepts five `-Action` values plus optional tool paths:
+`scripts/build.ps1` accepts four `-Action` values plus optional parameters:
 
 | Command | What It Runs |
 | --- | --- |
 | `python scripts/release.py check` (or `-Action Check`) | Fast static check of manifests, lockfiles, three client versions, OCR hashes, JSON, and Python syntax |
 | `pwsh -NoProfile -File scripts/build.ps1 -Action Runtime` | Prepares and verifies a standalone runtime under `.build/runtime/` (cleaned before rebuild) without compiling the Rust/React client |
 | `pwsh -NoProfile -File scripts/build.ps1 -Action Build` | Compiles `client/dist` and `client/src-tauri/target/release/mxu.exe` without assembling release zip archives |
-| `pwsh -NoProfile -File scripts/build.ps1 -Action Local` | Compiles the desktop client, backs up root `MaaPetit.exe`, replaces it with `mxu.exe`, and verifies SHA-256 |
 | `pwsh -NoProfile -File scripts/build.ps1 -Action Package` | Full client build + runtime assembly + `artifacts/` zip and checksum packaging |
 
 Optional parameters on `scripts/build.ps1`:
 
 - `-ClientCache <dir>` and `-SaveClientCache <dir>`: reuse or save prebuilt desktop client outputs (`scripts/release.py check-client-cache`) when `client/`, `.node-version`, and `rust-toolchain.toml` have not changed.
-- `-PnpmStore <dir>`: override pnpm's content-addressable store directory (used by CI caching under `.build/pnpm-store`).
-
-### How `-Action Local` Protects Your Working Binary
-
-When updating a local `MaaPetit.exe` at the repository root:
-
-1. Close `MaaPetit.exe` before syncing. If a running process is detected, `Update-LocalClient` aborts after compilation and leaves `client/src-tauri/target/release/mxu.exe` ready for a rerun.
-2. `Update-LocalClient` checks that `mxu.exe`'s PE `ProductVersion` matches `client/package.json`.
-3. If root `MaaPetit.exe` already has the exact same SHA-256 hash, replacement is skipped.
-4. Otherwise the previous `MaaPetit.exe` is backed up to `.build/client-backups/<yyyyMMdd-HHmmss>-<guid>/MaaPetit.exe`, replaced, and re-hashed to confirm byte-for-byte integrity.
+- `-PnpmStore <dir>`: override pnpm's content-addressable store directory.
 
 ### Version Alignment Rules
 
@@ -169,7 +157,7 @@ OCR assets in `resource/model/ocr/` (`det.onnx`, `rec.onnx`, `keys.txt`, PP-OCRv
 
 ## Build Caches, Licenses & Clean-Machine Prerequisites
 
-- **Ignored build workspaces**: `.build/` (including `.build/downloads/`, `.build/runtime/`, `.build/client-backups/`) and `artifacts/` are excluded by `.gitignore`. Packaging staging directories are removed automatically on completion, and `-Action Local` retains at most 3 client backups.
+- **Ignored build workspaces**: `.build/` (including `.build/downloads/` and `.build/runtime/`) and `artifacts/` are excluded by `.gitignore`. Packaging staging directories are removed automatically on completion.
 - **Third-party license collection**: `collect_dependency_licenses()` walks installed packages under `client/node_modules/.pnpm` and compiled registry crates from `client/src-tauri/Cargo.lock` (via `CARGO_HOME/registry`), copying all `LICENSE*`, `LICENCE*`, `NOTICE*`, `COPYRIGHT*`, and `COPYING*` files into `licenses/dependencies/{npm,cargo}/` alongside Python, wheel, and MaaFramework notices.
 - **Target user machine prerequisites**: Windows WebView2 uses the system-installed runtime (the client prompts and bootstraps installation if missing). End-user systems also require the Microsoft Visual C++ Redistributable (`vcruntime140` / `msvcp140`); final startup verification should be tested on a clean Windows environment, and actual task behavior must be verified inside the game.
 
