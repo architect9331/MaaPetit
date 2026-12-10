@@ -63,7 +63,6 @@ from maapetit.agent.fishing_vision import (
     FishingVision,
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
-    REJECT_CAST_KEYWORDS,
     dismiss_fishing_blocking_popup,
     has_fishing_social_popup,
     ensure_fishing_rod_equipped,
@@ -602,9 +601,6 @@ class FishingAction(CustomAction):
                         continue
 
                     if not cast_confirmed:
-                        if runtime.find_text(REJECT_CAST_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame, ignore_case=True) is not None:
-                            runtime.log("当前位置离水面太远或无法抛竿，请靠近水边面向水面后再试。")
-                            break
                         _flush_cast_samples("cast_unconfirmed")
                         casts += 1
                         cast_cancels += 1

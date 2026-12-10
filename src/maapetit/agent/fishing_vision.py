@@ -37,10 +37,6 @@ NO_STAMINA_KEYWORDS = (
     "没有力气", "无法使用工具", "食用食物", "体力不足", "饱食度不足",
     "out of strength", "not enough strength",
 )
-REJECT_CAST_KEYWORDS = (
-    "离水面近一点", "无法钓鱼", "不可钓鱼", "不能钓鱼", "太远",
-    "bobber is out of position",
-)
 # The red-line warning says "about to snap". Match completed actions only.
 LINE_SNAP_KEYWORDS = (
     "鱼线断了", "鱼线崩断", "断线", "鱼跑了", "逃走了", "脱钩",

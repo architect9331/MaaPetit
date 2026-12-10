@@ -73,7 +73,6 @@ from maapetit.agent.fishing_vision import (
     FishingVision,
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
-    REJECT_CAST_KEYWORDS,
     dismiss_fishing_blocking_popup,
     has_fishing_social_popup,
     ensure_fishing_rod_equipped,
@@ -717,10 +716,7 @@ class BazaarBridgeFishingAction(CustomAction):
             return ("stamina", check_frame)
 
         if not cast_confirmed:
-            if runtime.find_text(REJECT_CAST_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame, ignore_case=True) is not None:
-                runtime.log("本次抛竿提示距离水面过远，重新扫描运河鱼影。", detail=True)
-            else:
-                runtime.log(f"第 {cast_idx} 次抛竿未确认入水，继续巡逻。", detail=True)
+            runtime.log(f"第 {cast_idx} 次抛竿未确认入水，继续巡逻。", detail=True)
             runtime.sleep(0.45)
             return ("miss", None)
 

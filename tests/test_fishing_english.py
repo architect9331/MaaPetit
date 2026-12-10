@@ -103,7 +103,6 @@ class EnglishFishingStatusTests(unittest.TestCase):
         for keywords, text in (
             (vision.BAG_FULL_KEYWORDS, "Your Backpack Is Full!"),
             (vision.NO_STAMINA_KEYWORDS, "You can't use tools when you're out of Strength."),
-            (vision.REJECT_CAST_KEYWORDS, "The bobber is out of position. Please cast again."),
             (vision.LINE_SNAP_KEYWORDS, "The fishing line has snapped!"),
             (vision.NO_STAMINA_KEYWORDS, "没有力气，无法使用工具"),
         ):
