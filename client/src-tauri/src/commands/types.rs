@@ -292,13 +292,6 @@ impl Default for LogBuffer {
 }
 
 impl LogBuffer {
-    pub fn new(max_per_instance: usize) -> Self {
-        Self {
-            logs: HashMap::new(),
-            max_per_instance: max_per_instance.max(100),
-        }
-    }
-
     pub fn push(&mut self, instance_id: &str, entry: LogEntryDto) {
         let entries = self.logs.entry(instance_id.to_string()).or_default();
         entries.push_back(entry);
@@ -315,10 +308,6 @@ impl LogBuffer {
         if let Some(entries) = self.logs.get_mut(instance_id) {
             entries.clear();
         }
-    }
-
-    pub fn set_max(&mut self, max: usize) {
-        self.max_per_instance = max.max(100);
     }
 }
 

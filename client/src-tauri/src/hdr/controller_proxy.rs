@@ -455,11 +455,6 @@ impl HdrControllerHandle {
         }))
     }
 
-    #[inline]
-    pub fn raw(&self) -> *mut sys::MaaController {
-        self.handle.as_ptr()
-    }
-
     pub fn connected(&self) -> bool {
         unsafe { sys::MaaControllerConnected(self.handle.as_ptr()) != 0 }
     }

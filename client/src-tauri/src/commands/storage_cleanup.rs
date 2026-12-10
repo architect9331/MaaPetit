@@ -71,14 +71,6 @@ const WEBVIEW_REBUILDABLE_CACHE_DIRS: &[&str] = &[
 
 const WEBVIEW_CRASHPAD_REPORTS_REL: &str = "EBWebView/Crashpad/reports";
 
-/// 手动清空日志时额外需要清空的 `debug/` 产物子目录。
-pub const MANUAL_CLEAR_DEBUG_SUBDIRS: &[&str] = &[
-    "on_error",
-    "vision",
-    "calibration",
-    "route_telemetry",
-];
-
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CleanupStats {
