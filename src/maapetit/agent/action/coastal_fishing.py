@@ -4137,6 +4137,8 @@ class CoastalFishingAction(CustomAction):
                                     target_quality=target_quality,
                                     tracker=adaptive_tracker,
                                     abort_check=stop_ctrl.make_duration_abort_check(),
+                                    verify_fish_before_release=True,
+                                    predictive_lead=False,
                                 )
                                 if aim_res.status == "stopped" or runtime.stopped:
                                     return False

@@ -341,6 +341,98 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
         self.assertGreaterEqual(detect.call_args_list[0].kwargs["max_y"], shifted.cy)
         self.assertIsNone(detect.call_args_list[0].kwargs["exclude_xy"])
 
+    def test_coastal_release_rechecks_and_reaims_without_releasing(self) -> None:
+        initial = FishShadow(575, 285, 500, 90.0, (560, 275, 30, 20), 160, source="ai_fish")
+        near = FishShadow(598, 288, 500, 90.0, (583, 278, 30, 20), 160, source="ai_fish")
+        moved = FishShadow(730, 295, 500, 90.0, (715, 285, 30, 20), 160, source="ai_fish")
+        gold = FishShadow(598, 288, 500, 90.0, near.box, 160, is_gold=True, source="ai_gold")
+        preview = CastReticle("hit", 575, 285, 0.95, 0.85, 0, 120)
+        solid = CastReticle("hit", 582, 288, 0.95, 0.85, 0, 120)
+        dashed = CastReticle("miss", 582, 288, 0.95, 0.40, 8, 50)
+        moved_solid = CastReticle("hit", 722, 295, 0.95, 0.85, 0, 120)
+        for first_recheck, fish, policy, retry_ret, retry_fish in (
+            (solid, [near], "all", None, []),
+            (solid, [], "all", None, []),  # Ring glow can hide an otherwise valid fish.
+            (solid, [moved], "all", moved_solid, [moved]),
+            (dashed, [moved], "all", moved_solid, [moved]),
+            (dashed, [], "all", solid, [near]),
+            (solid, [near], "gold_only", solid, [gold]),
+        ):
+            with self.subTest(ret=first_recheck.state, fish=fish, policy=policy, retry=retry_ret):
+                frames = [np.zeros((2, 2, 3), dtype=np.uint8) for _ in range(5)]
+                sequence = iter([preview, first_recheck, retry_ret, retry_ret])
+                runtime = _make_stub_runtime()
+                runtime.capture = Mock(side_effect=frames)
+                events = []
+                with (
+                    patch("maapetit.agent.navigation.controller.relative_camera",
+                          side_effect=lambda _ctrl, dx, dy: events.append((dx, dy)) or True),
+                    patch.object(fv_mod, "set_left_hold", side_effect=lambda _a, held, **_kw: events.append(held)),
+                    patch.object(cv_mod, "segment_open_ocean", return_value=np.ones((2, 2), dtype=np.uint8)),
+                    patch.object(cv_mod, "detect_fish_shadows", side_effect=[fish, retry_fish]) as detect,
+                ):
+                    result = cv_mod.aim_and_cast_reticle(
+                        runtime,
+                        SimpleNamespace(release=lambda: None, check=lambda: None),
+                        SimpleNamespace(detect_cast_reticle=lambda _f: next(sequence)),
+                        SimpleNamespace(tool_tab_ready=False),
+                        mode="strict", initial_target=gold if policy == "gold_only" else initial,
+                        ocean_side="left", target_quality=policy, verify_fish_before_release=True,
+                    )
+                self.assertEqual(result.status, "hit_cast")
+                self.assertIs(detect.call_args_list[0].args[0], frames[2])
+                self.assertIsNone(detect.call_args_list[0].kwargs["exclude_xy"])
+                self.assertIs(events[0], True)
+                self.assertIs(events[-1], False)
+                if retry_ret is not None:
+                    self.assertTrue(events[1:-1])
+                    self.assertTrue(all(isinstance(move, tuple) for move in events[1:-1]))
+                    if retry_ret is moved_solid:
+                        self.assertGreater(events[1][0], 0)
+                else:
+                    self.assertEqual(events, [True, False])
+                final = retry_ret or first_recheck
+                self.assertEqual(result.drop_xy, (final.cx, final.cy))
+                self.assertEqual(result.target_is_gold, policy == "gold_only")
+                self.assertIs(result.aim_frame, frames[4 if retry_ret is not None else 2])
+
+    def test_coastal_release_nudges_once_then_waits_for_solid_ring(self) -> None:
+        fish = FishShadow(460, 300, 500, 90.0, (445, 290, 30, 20), 160, source="ai_fish")
+        shifted = FishShadow(500, 300, 500, 90.0, (485, 290, 30, 20), 160, source="ai_fish")
+        original = CastReticle("hit", 400, 300, 0.95, 0.85, 0, 120)
+        centered = CastReticle("hit", 420, 300, 0.95, 0.85, 0, 120)
+        dashed = CastReticle("miss", 420, 300, 0.95, 0.40, 8, 50)
+        relocked = CastReticle("hit", 485, 300, 0.95, 0.85, 0, 120)
+        for reticles, detections, final, expected_moves in (
+            ([original, original, centered, centered], [[fish], [fish]], centered, 1),
+            ([original, original, centered, centered], [[fish], []], centered, 1),
+            ([original, original, dashed, relocked, relocked], [[fish], [shifted], [shifted]], relocked, 2),
+        ):
+            with self.subTest(reticles=reticles, detections=detections):
+                runtime = _make_stub_runtime()
+                runtime.capture = Mock(side_effect=[np.zeros((2, 2, 3), dtype=np.uint8) for _ in range(len(reticles) + 1)])
+                events = []
+                with (
+                    patch("maapetit.agent.navigation.controller.relative_camera",
+                          side_effect=lambda _ctrl, dx, dy: events.append((dx, dy)) or True),
+                    patch.object(fv_mod, "set_left_hold", side_effect=lambda _a, held, **_kw: events.append(held)),
+                ):
+                    result = cv_mod.aim_and_cast_reticle(
+                        runtime,
+                        SimpleNamespace(release=lambda: None, check=lambda: None),
+                        SimpleNamespace(detect_cast_reticle=Mock(side_effect=reticles)),
+                        SimpleNamespace(tool_tab_ready=False),
+                        mode="strict", initial_target=fish, ocean_side="left",
+                        fish_detector=Mock(side_effect=detections), verify_fish_before_release=True,
+                        predictive_lead=False,
+                    )
+                self.assertEqual(result.status, "hit_cast")
+                self.assertEqual(result.drop_xy, (final.cx, final.cy))
+                self.assertIs(events[0], True)
+                self.assertIs(events[-1], False)
+                self.assertEqual(len(events[1:-1]), expected_moves)
+                self.assertTrue(all(dx > 0 and dy == 0 for dx, dy in events[1:-1]))
+
     def test_coastal_aim_recenters_a_wide_solid_ring_before_releasing(self) -> None:
         fish = FishShadow(230, 590, 1300, 92.0, (204, 570, 52, 40), 444, source="ai_fish")
         rets = iter([

@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -2083,41 +2083,44 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         adapter = SimpleNamespace(check=lambda: None, release=lambda: None, buttons=set())
         fvision = SimpleNamespace(tool_tab_ready=False, is_tool_visible=lambda _f: True)
 
-        ret_seq = iter([
+        reticles = [
             cv_mod.CastReticle("miss", 400, 340, 0.90, 0.50, 16, 40),
             cv_mod.CastReticle("miss", 440, 340, 0.90, 0.52, 16, 40),
             cv_mod.CastReticle("miss", 500, 340, 0.90, 0.54, 16, 40),
             cv_mod.CastReticle("hit", 560, 340, 0.95, 0.96, 0, 190),
-        ])
-        fish_seq = iter([
-            [_fish(520, 340, dist=180)],
-            [_fish(560, 340, dist=180)],
-            [_fish(600, 340, dist=180)],
-        ])
-        coastal = SimpleNamespace(
-            reticle_ready=True,
-            detect_cast_reticle=lambda _f, hint_xy=None: next(ret_seq),
-        )
-        with (
-            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
-            patch.object(cv_mod, "detect_fish_shadows", side_effect=lambda *a, **kw: next(fish_seq)),
-            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-            patch.object(tc_mod.task_time, "monotonic", side_effect=lambda: t_val["now"]),
-        ):
-            res = cv_mod.aim_and_cast_reticle(
-                rt,
-                adapter,
-                coastal,
-                fvision,
-                mode="strict",
-                initial_target=_fish(480, 340, dist=180),
-                ocean_side="left",
-            )
-        self.assertEqual(res.status, "hit_cast")
-        self.assertEqual(res.drop_xy, (560, 340))
-        # Exactly 3 tracking moves during the 3 "miss" frames, and ZERO extra lead_nudge on "hit".
-        self.assertEqual(len(moves), 3)
+        ]
+        fish_frames = [
+            [_fish(510, 340, dist=180)],
+            [_fish(523, 340, dist=180)],
+            [_fish(536, 340, dist=180)],
+        ]
+        third_tracking_moves = {}
+        for predictive_lead in (True, False):
+            moves.clear()
+            coastal = SimpleNamespace(reticle_ready=True, detect_cast_reticle=Mock(side_effect=reticles))
+            with (
+                patch.object(cv_mod, "segment_open_ocean", return_value=oc),
+                patch.object(cv_mod, "detect_fish_shadows", side_effect=fish_frames),
+                patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+                patch.object(fv_mod, "set_left_hold", return_value=True),
+                patch.object(tc_mod.task_time, "monotonic", side_effect=lambda: t_val["now"]),
+            ):
+                res = cv_mod.aim_and_cast_reticle(
+                    rt,
+                    adapter,
+                    coastal,
+                    fvision,
+                    mode="strict",
+                    initial_target=_fish(480, 340, dist=180),
+                    ocean_side="left",
+                    predictive_lead=predictive_lead,
+                )
+            self.assertEqual(res.status, "hit_cast")
+            self.assertEqual(res.drop_xy, (560, 340))
+            # Exactly 3 tracking moves and no extra movement after the hit.
+            self.assertEqual(len(moves), 3)
+            third_tracking_moves[predictive_lead] = moves[2][0]
+        self.assertGreater(third_tracking_moves[True], third_tracking_moves[False])
 
     def test_tropical_teal_morning_ocean_fish_detected_and_grass_rejected(self) -> None:
         if not hasattr(cv_mod.cv2, "cvtColor"):
