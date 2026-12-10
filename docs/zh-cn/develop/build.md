@@ -6,8 +6,8 @@
 
 - **操作系统**：Windows 10 / 11 x64。
 - **Node.js**：固定为 **`24.13.0`**，版本记录在根目录 `.node-version` 中（`scripts/build.ps1` 会在编译前严格比对 `node --version`）。
-- **pnpm**：固定为 **`10.28.0`**，由 `client/package.json` 的 `packageManager` 字段（含 SHA-512 校验串）锁定。构建脚本通过 `npm` 将该版本直接安装到 `.build/build-tools/` 并在后续构建中复用，无需全局手动安装；前端依赖安装强制启用 `--frozen-lockfile`（冻结 `client/pnpm-lock.yaml`）。
-- **Rust**：固定为 **`1.99.0`**，由根目录 `rust-toolchain.toml` 锁定。安装 Rust 时须选择 `x86_64-pc-windows-msvc` 工具链；构建桌面端时强制使用 `Cargo.lock` 与 `--locked`。若仓库 `.build/cargo/bin/cargo.exe` 存在局部工具链，构建脚本会临时切换 `CARGO_HOME` 与 `RUSTUP_HOME` 至 `.build/` 下，运行结束后恢复原环境变量，不改动系统 `PATH`。
+- **pnpm**：固定为 **`10.28.0`**，由 `client/package.json` 的 `packageManager` 字段（含 SHA-512 校验串）锁定。CI 使用官方 `pnpm/action-setup`，本地若未安装 `pnpm`，构建脚本自动通过 Node 内置 Corepack 在 `.build/bin/` 生成 shim；前端依赖安装强制启用 `--frozen-lockfile`（冻结 `client/pnpm-lock.yaml`）。
+- **Rust**：固定为 **`1.99.0`**，由根目录 `rust-toolchain.toml` 锁定（`rustup` 会自动切换至该版本）。安装 Rust 时须选择 `x86_64-pc-windows-msvc` 工具链；构建桌面端时强制使用 `Cargo.lock` 与 `--locked`。
 - **C++ 编译工具链**：Visual Studio 2022 或 Visual Studio Build Tools 2022，勾选「使用 C++ 的桌面开发」工作负载及 Windows 10/11 SDK。
 - **Python 与 uv**：推荐安装 [uv](https://docs.astral.sh/uv/)（自动按 `.python-version` 准备 CPython **`3.12.10`** 并按 `uv.lock` 安装锁定依赖；组装运行包时由 `scripts/release.py` 调用 `uv` 安装 wheels）；打包产出的便携运行包自带独立下载的嵌入式 Python **`3.12.10`**。
 - **终端与网络**：PowerShell（推荐使用 PowerShell 7 `pwsh`，也兼容系统自带的 `powershell`），并具备访问 `registry.npmjs.org`、`crates.io`、`files.pythonhosted.org`、`www.python.org` 与 `github.com` 的网络连接。
@@ -48,7 +48,7 @@ sudo pacman -S webkit2gtk-4.1 libappindicator-gtk3 librsvg openssl libsoup3 base
 
 - **Linux 控制器系统库**：PipeWire（`libpipewire-0.3`）、`libei`（Gamescope 输入）与 `dbus`（`xdg-desktop-portal` ScreenCast）；若使用 `Portal + UInput` 模式，当前用户还需具备 `/dev/uinput` 读写权限。
 - **Rust**：`1.99.0`（由根目录 `rust-toolchain.toml` 锁定；首次执行 `cargo` 时会按文件中的 `targets` 额外安装 Windows target，属正常现象）。
-- **Node.js / pnpm**：Node.js `24.13.0`（`.node-version`）与 pnpm `10.28.0`（`client/package.json` 的 `packageManager`）。`scripts/linux-dev.sh` 把 pnpm 安装到 `.build/build-tools/`，不修改全局环境；其他 Node 版本可用于本地调试，发版构建必须使用锁定版本。
+- **Node.js / pnpm**：Node.js `24.13.0`（`.node-version`）与 pnpm `10.28.0`（`client/package.json` 的 `packageManager`）。`scripts/linux-dev.sh` 优先复用 PATH 中的 `pnpm`，缺省通过 Corepack 在 `.build/bin/` 启用，不修改全局环境；其他 Node 版本可用于本地调试，发版构建必须使用锁定版本。
 - **Python 运行环境（推荐 `uv`）**：在仓库根目录运行 `uv sync`（按 `.python-version` `3.12.10` 与 `uv.lock` 创建 `.venv/` 并安装锁定依赖）。
 - **MaaFramework `5.14.2` Linux x86_64**：
   `https://github.com/MaaXYZ/MaaFramework/releases/download/v5.14.2/MAA-linux-x86_64-v5.14.2.zip`
@@ -79,8 +79,8 @@ MAAFW_LINUX_DIR=/path/to/MAA-linux-x86_64-v5.14.2 scripts/linux-dev.sh run
 发布级 Tauri 构建（不生成安装器）与 Windows 使用同一入口：
 
 ```bash
-# 首次先运行 scripts/linux-dev.sh check，确保 .build/build-tools 中有 pnpm 10.28.0
-export PATH="$PWD/.build/build-tools/node_modules/.bin:$PATH"
+# 若未全局安装 pnpm，先运行 scripts/linux-dev.sh check 通过 Corepack 在 .build/bin/ 生成 shim
+export PATH="$PWD/.build/bin:$PATH"
 pnpm --dir client install --frozen-lockfile
 pnpm --dir client run build:app
 ```
@@ -123,7 +123,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Package
 1. 验证主机 Python 版本 `>= 3.11`，调用 `python scripts/release.py check` 核对源码清单、三端版本号、JSON/Python 语法与 OCR 模型 SHA-256。
 2. 核对 Node.js `v24.13.0` 与 pnpm `10.28.0`，在 `client/` 下执行 `pnpm install --frozen-lockfile` 与 `pnpm build:app`（调用 `tauri build --no-bundle -- --locked`）。
 3. 按 `build/runtime.lock.json` 从锁定地址下载嵌入式 Python `3.12.10` 与 MaaFramework SDK `5.14.2`（核对 SHA-256，缓存在 `.build/downloads/`），再通过 `uv export --frozen --no-default-groups` 与 `uv pip install --target --require-hashes` 将 6 个锁定 Windows x64 Python wheels 安装进嵌入式运行环境。
-4. 组装临时运行环境目录 `.build/runtime-<随机GUID>/`，在真实内嵌 Python 下执行 Agent 模块导入与 MaaFramework 资源加载自检（`verify-runtime`），收集第三方依赖许可证。
+4. 在临时 staging 目录组装运行环境，在真实内嵌 Python 下执行 Agent 模块导入与 MaaFramework 资源加载自检（`verify-runtime`），收集第三方依赖许可证，打包完成后自动清理 staging 目录。
 5. 在 `artifacts/` 下产出运行包、源码包、可选传统安装包与校验清单：
    - `artifacts/MaaPetit-v<interface版本>-win-x86_64.zip`：开箱即用的 Windows x64 便携运行包。
    - `artifacts/MaaPetit-v<interface版本>-win-x86_64-setup.exe`：NSIS 3 传统安装向导（编译器可用时）。
@@ -146,7 +146,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Check
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Runtime
 ```
 
-跳过 Node.js 与 Rust 客户端编译，仅下载展开 `.build/runtime-<随机GUID>/` 并执行 Python Agent 导入与 MaaFramework 资源加载验证，适合单独调试 Python 依赖或流水线资源问题。
+跳过 Node.js 与 Rust 客户端编译，仅下载展开 `.build/runtime/`（重建前自动清空旧目录）并执行 Python Agent 导入与 MaaFramework 资源加载验证，适合单独调试 Python 依赖或流水线资源问题。
 
 ### 4. 仅编译桌面客户端（`-Action Build`）
 
@@ -176,7 +176,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Local
 ## 版本号与目录隔离规范
 
 - **双轨版本号**：应用项目版本定义在根目录 `interface.json` 的 `version` 字段（如 `0.1.19-beta.1`）；桌面客户端二进制版本定义在 `client/package.json`、`client/src-tauri/Cargo.toml` 和 `client/src-tauri/tauri.conf.json` 三处（如 `2.7.1-maapetit.17`），三个客户端文件中的版本号必须完全一致。
-- **构建缓存与诊断日志**：`.build/` 与 `artifacts/` 均已列入 `.gitignore`。`scripts/release.py` 强制限制所有构建输出路径必须位于 `.build/` 或 `artifacts/` 的子目录内，防止污染源码树。构建工具的 npm 缓存及安装日志保存在 `.build/npm-cache/`，GitHub Actions 构建失败时会自动上传 `.build/npm-cache/_logs/*.log` 为 `MaaPetit-build-npm-logs` 附件（保留 7 天）供排障。
+- **构建缓存与临时目录**：`.build/` 与 `artifacts/` 均已列入 `.gitignore`。`scripts/release.py` 强制限制所有构建输出路径必须位于 `.build/` 或 `artifacts/` 的子目录内，防止污染源码树；打包阶段的临时 staging 目录会在结束后自动清理，`-Action Local` 的旧客户端备份仅保留最近 3 份。
 
 ## 运行时依赖锁与模型锁
 

@@ -6,8 +6,8 @@ This guide covers setting up a Windows x64 build machine, compiling the Tauri de
 
 - **Operating System**: Windows 10 or Windows 11 x64.
 - **Node.js**: `24.13.0` (pinned in `.node-version`; `scripts/build.ps1` aborts on version mismatch).
-- **pnpm**: `10.28.0` (pinned in `client/package.json` under `packageManager`). You do not need global `pnpm`; `scripts/build.ps1` installs the exact version via `npm` into `.build/build-tools/` and reuses it on subsequent runs. Frontend installs run with `--frozen-lockfile` against `client/pnpm-lock.yaml`.
-- **Rust**: `1.99.0` on the `x86_64-pc-windows-msvc` toolchain (pinned in `rust-toolchain.toml`). Cargo builds use `client/src-tauri/Cargo.lock` with `--locked`. If a project-local toolchain exists at `.build/cargo/bin/cargo.exe`, `scripts/build.ps1` uses `.build/cargo` and `.build/rustup` temporarily without mutating your system `PATH`.
+- **pnpm**: `10.28.0` (pinned in `client/package.json` under `packageManager`). CI uses `pnpm/action-setup`; locally, if `pnpm` is not on `PATH`, `scripts/build.ps1` enables it via Node's built-in Corepack in `.build/bin/`. Frontend installs run with `--frozen-lockfile` against `client/pnpm-lock.yaml`.
+- **Rust**: `1.99.0` on the `x86_64-pc-windows-msvc` toolchain (pinned in `rust-toolchain.toml`, selected automatically by `rustup`). Cargo builds use `client/src-tauri/Cargo.lock` with `--locked`.
 - **Visual Studio C++ Tools**: Visual Studio 2022 or Build Tools for Visual Studio 2022 with the **Desktop development with C++** workload and Windows 10/11 SDK installed.
   - Note: The HDR D3D11 Compute Shader (`client/src-tauri/src/hdr/hdr_tonemap.hlsl`, `cs_5_0`) is compiled at runtime by dynamically loading Windows' built-in `d3dcompiler_47.dll`. Build hosts do **not** need external `fxc.exe` or `dxc.exe` binaries on `PATH`, and no shader-compiler crates are added to `Cargo.lock`.
 - **Python & uv**: [uv](https://docs.astral.sh/uv/) (automatically provisions CPython `3.12.10` from `.python-version` and installs locked wheels from `uv.lock`), or Python `>= 3.11` with `uv` on `PATH` when assembling runtimes. The packaged release embeds standalone CPython `3.12.10`.
@@ -46,7 +46,7 @@ Runtime dependencies and tools:
 
 - **Linux controller libraries**: PipeWire (`libpipewire-0.3`), `libei` (Gamescope input), and `dbus` (`xdg-desktop-portal` ScreenCast). For `Portal + UInput`, the current user also needs read/write access to `/dev/uinput`.
 - **Rust**: `1.99.0` pinned by root `rust-toolchain.toml`; the first `cargo` invocation also installs the Windows target listed under `targets`, which is expected.
-- **Node.js / pnpm**: Node.js `24.13.0` (`.node-version`) and pnpm `10.28.0` (`packageManager` in `client/package.json`). `scripts/linux-dev.sh` installs pnpm into `.build/build-tools/` without touching your global environment; other Node versions work for local debugging, but release builds must use the pinned version.
+- **Node.js / pnpm**: Node.js `24.13.0` (`.node-version`) and pnpm `10.28.0` (`packageManager` in `client/package.json`). `scripts/linux-dev.sh` uses `pnpm` from `PATH` when available, or enables it via Corepack under `.build/bin/` without touching your global environment; other Node versions work for local debugging, but release builds must use the pinned version.
 - **Python runtime (recommended: `uv`)**: Run `uv sync` at the repository root to create `.venv/` with CPython `3.12.10` (`.python-version`) and locked dependencies (`uv.lock`).
 - **MaaFramework `5.14.2` Linux x86_64**:
   `https://github.com/MaaXYZ/MaaFramework/releases/download/v5.14.2/MAA-linux-x86_64-v5.14.2.zip`
@@ -77,8 +77,8 @@ MAAFW_LINUX_DIR=/path/to/MAA-linux-x86_64-v5.14.2 scripts/linux-dev.sh run
 A release-grade Tauri build (without an installer) uses the same entry point as Windows:
 
 ```bash
-# Run scripts/linux-dev.sh check first so pnpm 10.28.0 exists in .build/build-tools
-export PATH="$PWD/.build/build-tools/node_modules/.bin:$PATH"
+# If pnpm is not installed globally, run scripts/linux-dev.sh check first to create the Corepack shim under .build/bin
+export PATH="$PWD/.build/bin:$PATH"
 pnpm --dir client install --frozen-lockfile
 pnpm --dir client run build:app
 ```
@@ -106,7 +106,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Package
 `Package` is the default `-Action`. It executes the full pipeline in order:
 
 1. Verifies host Python `>= 3.11` and runs `python scripts/release.py check` (lockfiles, three-file client version parity, OCR model byte sizes and SHA-256 hashes, `interface.json` imports/locales, JSON syntax, Python `compile()` syntax, and GitHub `< 100 MiB` file limit).
-2. Verifies Node `v24.13.0`, bootstraps `pnpm@10.28.0` into `.build/build-tools/`, runs `pnpm install --frozen-lockfile`, and compiles the frontend (`client/dist`) plus Tauri release executable (`client/src-tauri/target/release/mxu.exe`) via `pnpm build:app`.
+2. Verifies Node `v24.13.0` and `pnpm@10.28.0`, runs `pnpm install --frozen-lockfile`, and compiles the frontend (`client/dist`) plus Tauri release executable (`client/src-tauri/target/release/mxu.exe`) via `pnpm build:app`.
 3. Downloads CPython `3.12.10` and MaaFramework SDK `5.14.2` into `.build/downloads/` (SHA-256 verified against `build/runtime.lock.json`) and installs the 6 locked Windows x64 wheels into the embedded runtime via `uv export --frozen --no-default-groups` + `uv pip install --target --require-hashes`.
 4. Assembles a clean runtime staging tree, generates `maafw/integrity.json`, collects third-party npm and Cargo dependency licenses, and runs two isolated embedded-Python verification subprocesses (MaaFramework CPU bundle load + `agent/main.py` custom action/recognition registration).
 5. Emits release archives, optional installer and checksums under `artifacts/` (where `{version}` comes from `interface.json`):
@@ -121,7 +121,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Package
 | Command | What It Runs |
 | --- | --- |
 | `python scripts/release.py check` (or `-Action Check`) | Fast static check of manifests, lockfiles, three client versions, OCR hashes, JSON, and Python syntax |
-| `pwsh -NoProfile -File scripts/build.ps1 -Action Runtime` | Prepares and verifies a standalone runtime under `.build/runtime-<guid>/` without compiling the Rust/React client |
+| `pwsh -NoProfile -File scripts/build.ps1 -Action Runtime` | Prepares and verifies a standalone runtime under `.build/runtime/` (cleaned before rebuild) without compiling the Rust/React client |
 | `pwsh -NoProfile -File scripts/build.ps1 -Action Build` | Compiles `client/dist` and `client/src-tauri/target/release/mxu.exe` without assembling release zip archives |
 | `pwsh -NoProfile -File scripts/build.ps1 -Action Local` | Compiles the desktop client, backs up root `MaaPetit.exe`, replaces it with `mxu.exe`, and verifies SHA-256 |
 | `pwsh -NoProfile -File scripts/build.ps1 -Action Package` | Full client build + runtime assembly + `artifacts/` zip and checksum packaging |
@@ -171,7 +171,7 @@ OCR assets in `resource/model/ocr/` (`det.onnx`, `rec.onnx`, `keys.txt`, PP-OCRv
 
 ## Build Caches, Licenses & Clean-Machine Prerequisites
 
-- **Ignored build workspaces**: `.build/` (including `.build/downloads/`, `.build/runtime-*/`, `.build/build-tools/`, `.build/npm-cache/`, `.build/client-backups/`) and `artifacts/` are excluded by `.gitignore`. When a GitHub Actions build fails, `.build/npm-cache/_logs/*.log` is uploaded as the `MaaPetit-build-npm-logs` artifact (7-day retention).
+- **Ignored build workspaces**: `.build/` (including `.build/downloads/`, `.build/runtime/`, `.build/bin/`, `.build/client-backups/`) and `artifacts/` are excluded by `.gitignore`. Packaging staging directories are removed automatically on completion, and `-Action Local` retains at most 3 client backups.
 - **Third-party license collection**: `collect_dependency_licenses()` walks installed packages under `client/node_modules/.pnpm` and compiled registry crates from `client/src-tauri/Cargo.lock` (via `CARGO_HOME/registry`), copying all `LICENSE*`, `LICENCE*`, `NOTICE*`, `COPYRIGHT*`, and `COPYING*` files into `licenses/dependencies/{npm,cargo}/` alongside Python, wheel, and MaaFramework notices.
 - **Target user machine prerequisites**: Windows WebView2 uses the system-installed runtime (the client prompts and bootstraps installation if missing). End-user systems also require the Microsoft Visual C++ Redistributable (`vcruntime140` / `msvcp140`); final startup verification should be tested on a clean Windows environment, and actual task behavior must be verified inside the game.
 
