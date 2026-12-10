@@ -107,16 +107,11 @@ jobs:
         if: steps.verify-client-cache.outputs.valid != 'true'
         with:
           node-version-file: .node-version
-      - name: Read pinned pnpm version
-        id: pnpm-ver
+      - name: Enable pinned pnpm via Corepack
         if: steps.verify-client-cache.outputs.valid != 'true'
-        shell: pwsh
-        run: |
-          $pm = (Get-Content -LiteralPath 'client/package.json' -Raw | ConvertFrom-Json).packageManager
-          if ($pm -notmatch '^pnpm@(\d+\.\d+\.\d+)') {
-            throw "client/package.json must pin an exact pnpm version in packageManager (got: $pm)"
-          }
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$($Matches[1])"
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: corepack enable pnpm
       - name: Restore pnpm store cache
         if: steps.verify-client-cache.outputs.valid != 'true'
         uses: actions/cache@v5
@@ -125,12 +120,6 @@ jobs:
           key: pnpm-store-v2-${{ runner.os }}-${{ hashFiles('client/pnpm-lock.yaml') }}
           restore-keys: |
             pnpm-store-v2-${{ runner.os }}-
-      - name: Restore pnpm CLI tool cache
-        if: steps.verify-client-cache.outputs.valid != 'true'
-        uses: actions/cache@v5
-        with:
-          path: .build/build-tools
-          key: pnpm-tools-v1-${{ runner.os }}-${{ steps.pnpm-ver.outputs.version }}
       - name: Install pinned Rust toolchain
         if: steps.verify-client-cache.outputs.valid != 'true'
         shell: pwsh
@@ -155,15 +144,6 @@ jobs:
             Write-Warning 'NSIS 3 makensis.exe is unavailable; Auto mode will skip the optional setup package.'
           }
           ./scripts/build.ps1 -Action Package -InstallerMode Auto -ClientCache .build/client-cache -SaveClientCache .build/client-cache -PnpmStore .build/pnpm-store
-      - name: Upload npm diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@v6
-        with:
-          name: MaaPetit-build-npm-logs
-          path: .build/npm-cache/_logs/*.log
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 7
       - uses: actions/upload-artifact@v6
         with:
           name: MaaPetit-Windows-x64

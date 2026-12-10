@@ -179,11 +179,12 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
-      - name: Install pinned pnpm
+      - name: Enable pinned pnpm via Corepack
         id: pnpm
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
         run: |
-          version=$(node -p "const pm = require('./package.json').packageManager || ''; const m = pm.match(/^pnpm@(\d+\.\d+\.\d+)/); if (!m) process.exit(1); m[1]")
-          npm install --global --no-audit --no-fund --loglevel=error "pnpm@${version}"
+          corepack enable pnpm
           echo "store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v5
         with:

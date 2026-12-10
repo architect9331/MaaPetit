@@ -11,33 +11,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $originalPath = $env:PATH
-$originalRustupHome = $env:RUSTUP_HOME
-$originalCargoHome = $env:CARGO_HOME
+$originalCorepackPrompt = $env:COREPACK_ENABLE_DOWNLOAD_PROMPT
 
 function Invoke-BuildStep {
     param([string]$Program, [string[]]$Arguments)
     & $Program @Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "Build step failed with exit code ${LASTEXITCODE}: $Program"
-    }
-}
-
-function Invoke-WebDownload {
-    param([string]$Url, [string]$Destination)
-    $previousProgress = $ProgressPreference
-    $ProgressPreference = 'SilentlyContinue'
-    try {
-        try {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        } catch {
-            # Newer PowerShell versions manage TLS defaults themselves.
-        }
-        Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing
-    } finally {
-        $ProgressPreference = $previousProgress
-    }
-    if (-not (Test-Path -LiteralPath $Destination) -or (Get-Item -LiteralPath $Destination).Length -eq 0) {
-        throw "Failed to download $Url"
     }
 }
 
@@ -94,104 +74,30 @@ try {
         Write-Host "Prebuilt client cache unavailable; building desktop client from source."
     }
 
-    # Toolchain bootstrap: accept a matching system toolchain; otherwise activate or
-    # download a project-local copy under .build/ (never touch the user's system PATH).
+    # Verify toolchains declared in .node-version, rust-toolchain.toml, and client/package.json.
     $expectedNode = 'v' + (Get-Content -LiteralPath '.node-version' -Raw).Trim()
     $actualNode = "$(cmd /c 'node --version 2>nul')".Trim()
-    if ($LASTEXITCODE -ne 0) { $actualNode = '' }
+    if ($LASTEXITCODE -ne 0 -or -not $actualNode) {
+        throw "Node.js $expectedNode is required (declared in .node-version)."
+    }
     if ($actualNode -ne $expectedNode) {
-        $nodeRoot = Join-Path $projectRoot '.build/node-portable'
-        $nodeDirName = 'node-' + $expectedNode + '-win-x64'
-        $nodeDir = Join-Path $nodeRoot $nodeDirName
-        if (-not (Test-Path -LiteralPath (Join-Path $nodeDir 'node.exe'))) {
-            Write-Host "Downloading portable Node.js $expectedNode into .build/node-portable/ (SHA-256 verified) ..."
-            New-Item -ItemType Directory -Path $nodeRoot -Force | Out-Null
-            $nodeZipName = $nodeDirName + '.zip'
-            $nodeZip = Join-Path $nodeRoot $nodeZipName
-            Invoke-WebDownload ('https://nodejs.org/dist/' + $expectedNode + '/' + $nodeZipName) $nodeZip
-            $sumsFile = Join-Path $nodeRoot 'SHASUMS256.txt'
-            Invoke-WebDownload ('https://nodejs.org/dist/' + $expectedNode + '/SHASUMS256.txt') $sumsFile
-            $expectedSum = ''
-            foreach ($line in (Get-Content -LiteralPath $sumsFile)) {
-                if ($line -match ('^\s*([0-9a-f]{64})\s+\*?' + [regex]::Escape($nodeZipName) + '\s*$')) {
-                    $expectedSum = $Matches[1]
-                    break
-                }
-            }
-            $actualSum = (Get-FileHash -LiteralPath $nodeZip -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($expectedSum -ne $actualSum) {
-                throw "SHA-256 mismatch for $nodeZipName (expected $expectedSum, got $actualSum)."
-            }
-            Expand-Archive -LiteralPath $nodeZip -DestinationPath $nodeRoot -Force
-            Remove-Item -LiteralPath $nodeZip, $sumsFile -Force
+        if ($Action -eq 'Package') {
+            throw "Release builds require Node.js $expectedNode (found $actualNode)."
         }
-        $env:PATH = $nodeDir + ';' + $env:PATH
-        Write-Host "Using project-local Node.js ${expectedNode}: $nodeDir"
-        $actualNode = [string](& node --version).Trim()
-        if ($LASTEXITCODE -ne 0 -or $actualNode -ne $expectedNode) {
-            throw "Use Node.js $expectedNode for this build (found $actualNode)."
-        }
+        Write-Warning "Node.js $actualNode differs from pinned $expectedNode (.node-version); continuing local build."
     }
 
-    $rustChannel = ''
-    if ((Get-Content -LiteralPath 'rust-toolchain.toml' -Raw) -match 'channel\s*=\s*"([^"]+)"') {
-        $rustChannel = $Matches[1]
-    }
-    $actualCargo = "$(cmd /c 'cargo --version 2>nul')".Trim()
-    $cargoMatches = ($LASTEXITCODE -eq 0 -and $rustChannel -and
-        $actualCargo -match ('^cargo ' + [regex]::Escape($rustChannel) + '\s'))
-    if (-not $cargoMatches) {
-        # Prefer an existing project-local toolchain; download one only when absent.
-        $localCargoBin = Join-Path $projectRoot '.build/cargo/bin'
-        if (-not (Test-Path -LiteralPath (Join-Path $localCargoBin 'cargo.exe'))) {
-            if (-not $rustChannel) {
-                throw 'rust-toolchain.toml must pin a channel for the project-local Rust bootstrap.'
-            }
-            Write-Host "Installing project-local Rust $rustChannel into .build/ via rustup (--no-modify-path) ..."
-            New-Item -ItemType Directory -Path (Join-Path $projectRoot '.build') -Force | Out-Null
-            $rustupInit = Join-Path $projectRoot '.build/rustup-init.exe'
-            Invoke-WebDownload 'https://win.rustup.rs/x86_64' $rustupInit
-            $env:RUSTUP_HOME = Join-Path $projectRoot '.build/rustup'
-            $env:CARGO_HOME = Join-Path $projectRoot '.build/cargo'
-            & $rustupInit -y --no-modify-path --profile minimal --default-host x86_64-pc-windows-msvc --default-toolchain $rustChannel
-            if ($LASTEXITCODE -ne 0) {
-                throw "rustup-init failed with exit code ${LASTEXITCODE}."
-            }
-            Remove-Item -LiteralPath $rustupInit -Force
-        }
-        $env:RUSTUP_HOME = Join-Path $projectRoot '.build/rustup'
-        $env:CARGO_HOME = Join-Path $projectRoot '.build/cargo'
-        $env:PATH = $localCargoBin + ';' + $env:PATH
-        Write-Host "Using project-local Rust toolchain: $localCargoBin"
-    }
+    # rustup reads rust-toolchain.toml automatically.
     Invoke-BuildStep 'cargo' @('--version')
 
-    # Install pnpm directly: npx's temporary cache lock can fail on Windows runners.
-    $packageManager = (Get-Content -LiteralPath 'client/package.json' -Raw | ConvertFrom-Json).packageManager
-    if ($packageManager -notmatch '^pnpm@(\d+\.\d+\.\d+)(?:\+sha512\.[0-9a-f]+)?$') {
-        throw 'client/package.json must pin an exact pnpm version in packageManager.'
-    }
-    $expectedPnpm = $Matches[1]
-    $buildTools = Join-Path $projectRoot '.build/build-tools'
-    $npmCache = Join-Path $projectRoot '.build/npm-cache'
-    $pnpmBin = Join-Path $buildTools 'node_modules/.bin'
-    $pnpmCommand = Join-Path $pnpmBin 'pnpm.cmd'
-    $actualPnpm = ''
-    if (Test-Path -LiteralPath $pnpmCommand) {
-        $actualPnpm = [string](& $pnpmCommand --version)
-        if ($LASTEXITCODE -ne 0) { $actualPnpm = '' }
-    }
-    if ($actualPnpm.Trim() -ne $expectedPnpm) {
-        Invoke-BuildStep 'npm.cmd' @('install', '--prefix', $buildTools, '--cache', $npmCache,
-            '--no-save', '--no-package-lock', '--ignore-scripts', '--no-audit', '--no-fund',
-            "pnpm@$expectedPnpm")
-        $actualPnpm = [string](& $pnpmCommand --version)
-        if ($LASTEXITCODE -ne 0 -or $actualPnpm.Trim() -ne $expectedPnpm) {
-            throw "Use pnpm $expectedPnpm for this build (found $actualPnpm)."
-        }
-    }
-    # Tauri's beforeBuildCommand also needs the same pnpm on its inherited PATH.
+    # Corepack reads client/package.json's `packageManager` field (with SHA-512 verification).
+    $env:COREPACK_ENABLE_DOWNLOAD_PROMPT = '0'
+    $pnpmBin = Join-Path $projectRoot '.build/bin'
+    New-Item -ItemType Directory -Path $pnpmBin -Force | Out-Null
+    Invoke-BuildStep 'corepack' @('enable', 'pnpm', '--install-directory', $pnpmBin)
+    # Tauri's beforeBuildCommand also needs the Corepack pnpm shim on its inherited PATH.
     $env:PATH = $pnpmBin + ';' + $env:PATH
+    $pnpmCommand = Join-Path $pnpmBin 'pnpm.cmd'
     Push-Location -LiteralPath (Join-Path $projectRoot 'client')
     try {
         $pnpmInstallArgs = @('install', '--frozen-lockfile')
@@ -220,7 +126,6 @@ try {
     }
 } finally {
     $env:PATH = $originalPath
-    $env:RUSTUP_HOME = $originalRustupHome
-    $env:CARGO_HOME = $originalCargoHome
+    $env:COREPACK_ENABLE_DOWNLOAD_PROMPT = $originalCorepackPrompt
     Pop-Location
 }

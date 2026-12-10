@@ -7,7 +7,8 @@ CLIENT_DIR="$ROOT/client"
 TAURI_DIR="$CLIENT_DIR/src-tauri"
 RUN_DIR="$ROOT/.build/linux-dev"
 ACTION="${1:-check}"
-PNPM="$ROOT/.build/build-tools/node_modules/.bin/pnpm"
+PNPM_BIN="$ROOT/.build/bin"
+PNPM="$PNPM_BIN/pnpm"
 
 fail() {
     printf 'error: %s\n' "$*" >&2
@@ -16,31 +17,20 @@ fail() {
 
 ensure_pnpm() {
     command -v node >/dev/null 2>&1 || fail "未找到 Node.js；请安装 .node-version 中的版本"
-    command -v npm >/dev/null 2>&1 || fail "未找到 npm"
+    command -v corepack >/dev/null 2>&1 || fail "未找到 corepack"
 
-    local expected_node expected_pnpm actual_node
+    local expected_node actual_node
     expected_node="$(tr -d '[:space:]' < "$ROOT/.node-version")"
-    expected_pnpm="$(node -e '
-const fs = require("fs");
-const pkg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-const match = /^pnpm@([0-9]+\.[0-9]+\.[0-9]+)/.exec(pkg.packageManager || "");
-if (!match) process.exit(1);
-process.stdout.write(match[1]);
-' "$CLIENT_DIR/package.json")"
-
     actual_node="$(node --version)"
     if [[ "$actual_node" != "v$expected_node" ]]; then
         printf 'warning: Node %s 与锁定的 v%s 不一致；本地调试可继续，发版构建必须使用锁定版本\n' \
             "$actual_node" "$expected_node" >&2
     fi
 
-    if [[ ! -x "$PNPM" ]] || [[ "$("$PNPM" --version 2>/dev/null || true)" != "$expected_pnpm" ]]; then
-        mkdir -p "$ROOT/.build/build-tools" "$ROOT/.build/npm-cache"
-        npm install --prefix "$ROOT/.build/build-tools" --cache "$ROOT/.build/npm-cache" \
-            --no-save --no-package-lock --ignore-scripts --no-audit --no-fund \
-            "pnpm@$expected_pnpm" >/dev/null
-    fi
-    export PATH="$(dirname "$PNPM"):$PATH"
+    export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+    mkdir -p "$PNPM_BIN"
+    corepack enable pnpm --install-directory "$PNPM_BIN"
+    export PATH="$PNPM_BIN:$PATH"
 }
 
 run_pnpm() {
