@@ -292,16 +292,19 @@ def stage_maafw_from_wheels(site_packages: Path, output: Path, maafw_ver: str) -
     if maafw_dir.exists():
         shutil.rmtree(maafw_dir)
     shutil.move(str(wheel_bin), str(maafw_dir))
+    # Exclude sample/demo plugins bundled in the wheel (e.g. MaaPluginDemo).
+    shutil.rmtree(maafw_dir / "plugins", ignore_errors=True)
 
     agent_binary = site_packages / "MaaAgentBinary"
     if agent_binary.is_dir():
         shutil.move(str(agent_binary), str(maafw_dir / "MaaAgentBinary"))
 
-    for license_path in sorted(site_packages.glob("maafw-*.dist-info/licenses/LICENSE.md")):
-        dest = output / "licenses" / "MaaFramework-LGPL-3.0.md"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(license_path, dest)
-        break
+    license_matches = sorted(site_packages.glob("maafw-*.dist-info/licenses/LICENSE.md"))
+    if not license_matches:
+        raise FileNotFoundError(f"MaaFramework LGPL license not found under {site_packages}")
+    dest = output / "licenses" / "MaaFramework-LGPL-3.0.md"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(license_matches[0], dest)
 
     # This inventory is read only after a client-side library load failure.
     # Keeping it beside the native libraries also lets incremental updates replace it.

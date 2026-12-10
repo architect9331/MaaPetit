@@ -16,9 +16,10 @@ class TestPackageLinuxHelpers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             site = root / "site-packages"
-            (site / "maa/bin").mkdir(parents=True)
+            (site / "maa/bin/plugins").mkdir(parents=True)
             (site / "maa/bin/libMaaFramework.so").write_bytes(b"fake-so")
             (site / "maa/bin/libonnxruntime.so.1").write_bytes(b"fake-ort")
+            (site / "maa/bin/plugins/MaaPluginDemo.dll").write_bytes(b"demo")
             (site / "MaaAgentBinary").mkdir(parents=True)
             (site / "MaaAgentBinary/agent_bin").write_bytes(b"bin-data")
             (site / "maafw-5.14.2.dist-info/licenses").mkdir(parents=True)
@@ -29,6 +30,7 @@ class TestPackageLinuxHelpers(unittest.TestCase):
 
             self.assertFalse((site / "maa/bin").exists())
             self.assertFalse((site / "MaaAgentBinary").exists())
+            self.assertFalse((out / "maafw/plugins").exists())
             self.assertEqual((out / "maafw/libMaaFramework.so").read_bytes(), b"fake-so")
             self.assertEqual((out / "maafw/libonnxruntime.so.1").read_bytes(), b"fake-ort")
             self.assertEqual((out / "maafw/MaaAgentBinary/agent_bin").read_bytes(), b"bin-data")
@@ -36,6 +38,15 @@ class TestPackageLinuxHelpers(unittest.TestCase):
             integrity = json.loads((out / "maafw/integrity.json").read_text(encoding="utf-8"))
             self.assertEqual(integrity["maafw_version"], "5.14.2")
             self.assertEqual(sorted(integrity["files"]), ["libMaaFramework.so", "libonnxruntime.so.1"])
+
+    def test_stage_maafw_from_wheels_requires_license_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            site = root / "site-packages"
+            (site / "maa/bin").mkdir(parents=True)
+            (site / "maa/bin/libMaaFramework.so").write_bytes(b"fake-so")
+            with self.assertRaises(FileNotFoundError):
+                release.stage_maafw_from_wheels(site, root / "stage", "5.14.2")
 
     def test_collect_tar_entries_and_write_tar_gz_excludes_runtime_junk(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

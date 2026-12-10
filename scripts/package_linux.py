@@ -284,12 +284,13 @@ def prepare_linux_runtime(
     *,
     python_home: Path | None = None,
     verify: bool = True,
+    clean: bool = False,
 ) -> Path:
     if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
         raise RuntimeError("This packager targets Linux x86_64 only")
     if verify:
         release.verify_source()
-    output = release.build_output(output)
+    output = release.build_output(output, clean=clean)
     py_ver = release.pinned_python_version()
     maafw_ver = release.locked_maafw_version()
 
@@ -355,6 +356,7 @@ def main() -> None:
     prep = sub.add_parser("prepare", help="Assemble and verify a clean Linux x86_64 runtime")
     prep.add_argument("--output", type=Path, required=True)
     prep.add_argument("--python-home", type=Path, default=None)
+    prep.add_argument("--clean", action="store_true", help="Replace an existing directory under .build/ or artifacts/")
 
     pkg = sub.add_parser("package", help="Package a built Linux binary into a portable tar.gz")
     pkg.add_argument("--executable", type=Path, default=ROOT / "client/src-tauri/target/release/mxu")
@@ -363,7 +365,7 @@ def main() -> None:
 
     args = parser.parse_args()
     if args.command == "prepare":
-        prepare_linux_runtime(args.output, python_home=args.python_home)
+        prepare_linux_runtime(args.output, python_home=args.python_home, clean=args.clean)
     else:
         package_linux(
             args.executable.resolve(),
