@@ -28,12 +28,19 @@ try {
         return
     }
     if ($Action -eq 'Package' -and $ClientCache) {
-        $expectedClientVer = (Get-Content -LiteralPath 'client/package.json' -Raw | ConvertFrom-Json).version
-        $cachedMetaPath = Join-Path $ClientCache 'meta.json'
-        if ((Test-Path -LiteralPath (Join-Path $ClientCache 'mxu.exe')) -and
-            (Test-Path -LiteralPath (Join-Path $ClientCache 'licenses/dependencies/index.json')) -and
-            (Test-Path -LiteralPath $cachedMetaPath) -and
-            ((Get-Content -LiteralPath $cachedMetaPath -Raw | ConvertFrom-Json).client_version -eq $expectedClientVer)) {
+        $cacheCheck = @'
+import sys
+from pathlib import Path
+sys.path.insert(0, 'scripts')
+import release
+try:
+    release.validate_client_cache(Path(sys.argv[1]))
+except (OSError, ValueError) as err:
+    print(f'Client cache skipped: {err}')
+    sys.exit(1)
+'@
+        & uv run --no-project python -c $cacheCheck $ClientCache
+        if ($LASTEXITCODE -eq 0) {
             Invoke-BuildStep 'uv' @('run', '--no-project', 'python', 'scripts/release.py', 'package', '--client-cache', $ClientCache, '--installer', $InstallerMode.ToLowerInvariant())
             return
         }
