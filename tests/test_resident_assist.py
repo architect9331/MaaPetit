@@ -1634,6 +1634,194 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
                 f"normal story choice should not be blocked: {menu}",
             )
 
+    def test_closing_farewell_line_beyond_one_second_and_alpha_fade_never_fires_stray_f(self) -> None:
+        from maapetit.agent.daily.exploration import DialogueHit
+
+        bg = np.full((720, 1280, 3), (75, 110, 95), dtype=np.float32)
+
+        def _bubble(x1: int, y0: int = 570, alpha: float = 1.0) -> np.ndarray:
+            frame = bg.copy()
+            frame[520:685, 350:938] = (212, 234, 236)
+            frame[y0 : y0 + 18, 410:x1] = (55, 65, 80)
+            return np.clip(frame * alpha + bg * (1.0 - alpha), 0, 255).astype(np.uint8)
+
+        blank = bg.astype(np.uint8)
+        question_frame = _bubble(590, y0=560)
+        farewell_partial = _bubble(530, y0=580)
+        farewell_full = _bubble(710, y0=580)
+        farewell_fading_94 = _bubble(710, y0=580, alpha=0.94)
+        farewell_fading_90 = _bubble(710, y0=580, alpha=0.90)
+        menu_boxes = ((856, 232, 220, 42), (856, 440, 220, 42))
+
+        # Reproduces Issue #139 v0.2.4 log (08:03:41-08:03:46):
+        # [0.00, 0.35): Blacklisted neighbor menu ("出发，去星海旅行！" / "没什么事，再见！") -> paused.
+        # [0.35, 0.48): User clicks "没什么事，再见！"; pills vanish while old question bubble lingers -> no stray F!
+        # [0.48, 0.65): Farewell line typing -> speeds up once (F #1).
+        # [0.65, 0.85): Farewell line teardrop -> advances once (F #2).
+        # [0.85, 2.30): Closing animation lasts 1.45s (> old 1.0s CLOSING_LINE_GUARD), then alpha-fades
+        #               (0.94 -> 0.90) and briefly flickers None for 1 tick -> must NEVER fire a stray F!
+        # [2.30, 3.00]: Overworld restored (None).
+        def _timeline(t: float):
+            if t < 0.35:
+                return question_frame, DialogueHit(
+                    "choice", "choice_2", 1.0, 1.0, box=menu_boxes[0], choice_count=2, choice_boxes=menu_boxes
+                )
+            if t < 0.48:
+                return question_frame, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
+            if t < 0.65:
+                return farewell_partial, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
+            if t < 0.85:
+                return farewell_full, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99)
+            if t < 2.00:
+                return farewell_full, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
+            if t < 2.10:
+                return farewell_fading_94, DialogueHit("typing", "bubble_quote.png", 0.98, 0.98)
+            if t < 2.20:
+                return farewell_fading_90, DialogueHit("typing", "bubble_quote.png", 0.96, 0.97)
+            if t < 2.25:
+                return blank, None  # transient 1-frame fade flicker
+            if t < 2.30:
+                return farewell_fading_90, DialogueHit("typing", "bubble_quote.png", 0.96, 0.97)
+            return blank, None
+
+        res = self._run_dialogue_timeline(
+            timeline_fn=_timeline,
+            stop_at=2.95,
+            ocr_texts_by_t=lambda _t: ["出发，去星海旅行！", "没什么事，再见！"],
+        )
+        adv_times = [t for t, _ in res["advances"]]
+        self.assertEqual(res["choice_clicks"], [], "neighbor menu must stay paused")
+        self.assertEqual(
+            len(adv_times),
+            2,
+            f"expected exactly 2 advances (farewell typing + teardrop) and zero stray closing F, got {adv_times}",
+        )
+        self.assertTrue(0.48 <= adv_times[0] < 0.65, f"expected farewell typing speedup in [0.48, 0.65): {adv_times}")
+        self.assertTrue(0.65 <= adv_times[1] < 0.85, f"expected farewell teardrop advance in [0.65, 0.85): {adv_times}")
+
+    def test_auto_closing_typing_only_farewell_never_retries_unchanged_static_text(self) -> None:
+        from maapetit.agent.daily.exploration import DialogueHit
+
+        bg = np.full((720, 1280, 3), (50, 60, 55), dtype=np.float32)
+
+        def _bubble(x1: int, alpha: float = 1.0) -> np.ndarray:
+            frame = bg.copy()
+            frame[520:685, 350:938] = (212, 234, 236)
+            frame[570:588, 410:x1] = (55, 65, 80)
+            return np.clip(frame * alpha + bg * (1.0 - alpha), 0, 255).astype(np.uint8)
+
+        blank = bg.astype(np.uint8)
+        static_farewell = _bubble(680, alpha=1.0)
+        fading_farewell = _bubble(680, alpha=0.92)
+
+        # Auto-closing farewell with no teardrop stays static for 1.8s (> old 1.2s TYPING_RETRY_GUARD):
+        # must press F at most once, never re-firing on unchanged or fading text.
+        def _closing_timeline(t: float):
+            if t < 1.50:
+                return static_farewell, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
+            if t < 1.80:
+                return fading_farewell, DialogueHit("typing", "bubble_quote.png", 0.97, 0.98)
+            return blank, None
+
+        res = self._run_dialogue_timeline(timeline_fn=_closing_timeline, stop_at=2.20)
+        adv_times = [t for t, _ in res["advances"]]
+        self.assertEqual(len(adv_times), 1, f"must not retry F on unchanged static/fading typing bubble: {adv_times}")
+
+        # Conversely, when a real typing line continues revealing new characters after the first F,
+        # the text signature changes and allows follow-up speedup cleanly.
+        typing_early = _bubble(500)
+        typing_more = _bubble(660)
+
+        def _growing_timeline(t: float):
+            if t < 0.20:
+                return typing_early, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
+            if t < 0.50:
+                return typing_more, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
+            return blank, None
+
+        res_grow = self._run_dialogue_timeline(timeline_fn=_growing_timeline, stop_at=0.60)
+        self.assertEqual(len(res_grow["advances"]), 2, f"growing typing text should advance again: {res_grow['advances']}")
+
+    def test_dialogue_detector_suppresses_fading_stacked_and_unscaled_16x10_interact_f(self) -> None:
+        from maapetit.agent.daily.exploration import DialogueDetector, PICKUP_PILL_X, QUOTE_ROI
+        from maapetit.agent.game_view import scale_bottom_anchored_roi
+
+        detector = DialogueDetector()
+        if not detector.ready or detector._quote_template is None or detector._interact_f_template is None:
+            self.skipTest("dialogue or interact_f templates missing")
+
+        def _base_closing_frame(bg_bgr: tuple[int, int, int], v_scale: float) -> np.ndarray:
+            frame = np.full((720, 1280, 3), bg_bgr, dtype=np.uint8)
+            frame[520:695, 340:950] = (212, 234, 236)
+            frame[570:595, 420:760] = (55, 65, 80)
+            quote_tpl, _, _ = detector._templates_for_scale(v_scale)
+            assert quote_tpl is not None
+            _, q_bgr, q_alpha = quote_tpl
+            qx, qy, _, _ = scale_bottom_anchored_roi(QUOTE_ROI, v_scale, pad_y=4)
+            qh, qw = q_bgr.shape[:2]
+            alpha = q_alpha[:, :, None].astype(np.float32) / 255.0
+            dst = frame[qy + 4 : qy + 4 + qh, qx : qx + qw].astype(np.float32)
+            frame[qy + 4 : qy + 4 + qh, qx : qx + qw] = np.clip(
+                q_bgr.astype(np.float32) * alpha + dst * (1.0 - alpha), 0, 255
+            ).astype(np.uint8)
+            # Charcoal `[F] 艾莎莎尼` pill inside CHOICE_ROI
+            frame[418:456, PICKUP_PILL_X : PICKUP_PILL_X + 185] = (42, 46, 53)
+            frame[428:446, PICKUP_PILL_X + 26 : PICKUP_PILL_X + 96] = (235, 235, 235)
+            return frame
+
+        raw_f = detector._interact_f_template
+        fh, fw = raw_f.shape[:2]
+
+        # 1. Fading-in `[F]` at 60% opacity over bright sky must suppress detection.
+        sky_frame = _base_closing_frame((210, 200, 180), 1.0)
+        patch = sky_frame[430 : 430 + fh, 842 : 842 + fw].astype(np.float32)
+        sky_frame[430 : 430 + fh, 842 : 842 + fw] = np.clip(
+            raw_f.astype(np.float32) * 0.60 + patch * 0.40, 0, 255
+        ).astype(np.uint8)
+        self.assertIsNone(detector.detect(sky_frame, include_waiting=True, vertical_scale=1.0))
+
+        # 2. Stacked `[F]` prompt higher up inside CHOICE_ROI (y=260, above INTERACT_F_ROI y=340).
+        stacked_frame = _base_closing_frame((75, 110, 95), 1.0)
+        stacked_frame[260 : 260 + fh, 842 : 842 + fw] = raw_f
+        self.assertIsNone(detector.detect(stacked_frame, include_waiting=True, vertical_scale=1.0))
+
+        # 3. Native 16:10 (`vertical_scale=0.9`) with an unscaled `[F]` badge (as observed in v0.2.4 logs).
+        unscaled_16x10 = _base_closing_frame((75, 110, 95), 0.9)
+        unscaled_16x10[430 : 430 + fh, 842 : 842 + fw] = raw_f
+        self.assertIsNone(detector.detect(unscaled_16x10, include_waiting=True, vertical_scale=0.9))
+
+    def test_bubble_text_sig_is_fade_invariant_yet_detects_typing_and_colored_text(self) -> None:
+        from maapetit.agent.daily.exploration import Exploration
+
+        split_bg = np.full((720, 1280, 3), (40, 50, 45), dtype=np.float32)
+        split_bg[:, 640:] = (200, 215, 220)
+
+        def _thin_text_frame(n_chars: int, *, color: tuple[int, int, int] = (55, 65, 80), alpha: float = 1.0) -> np.ndarray:
+            bubble = split_bg.copy()
+            bubble[520:685, 350:938] = (212, 234, 236)
+            for i in range(n_chars):
+                x0 = 400 + i * 20
+                bubble[570:588, x0 : x0 + 2] = color
+                bubble[570:572, x0 : x0 + 14] = color
+                bubble[578:580, x0 : x0 + 14] = color
+                bubble[570:588, x0 + 12 : x0 + 14] = color
+            return np.clip(bubble * alpha + split_bg * (1.0 - alpha), 0, 255).astype(np.uint8)
+
+        sig_10 = Exploration._bubble_text_sig(_thin_text_frame(10, alpha=1.0))
+        for fade_alpha in (0.97, 0.94, 0.90, 0.85):
+            sig_fade = Exploration._bubble_text_sig(_thin_text_frame(10, alpha=fade_alpha))
+            self.assertFalse(
+                Exploration._bubble_text_changed(sig_10, sig_fade),
+                f"alpha fade {fade_alpha} must not look like changed dialogue text",
+            )
+
+        for color in ((55, 65, 80), (80, 175, 95), (60, 175, 225), (145, 165, 180)):
+            sig_partial = Exploration._bubble_text_sig(_thin_text_frame(6, color=color, alpha=1.0))
+            sig_partial_fade = Exploration._bubble_text_sig(_thin_text_frame(6, color=color, alpha=0.90))
+            sig_full = Exploration._bubble_text_sig(_thin_text_frame(10, color=color, alpha=1.0))
+            self.assertFalse(Exploration._bubble_text_changed(sig_partial, sig_partial_fade))
+            self.assertTrue(Exploration._bubble_text_changed(sig_partial, sig_full))
+
 
 class TestHudFootprintsAutoClaim(unittest.TestCase):
     @classmethod
