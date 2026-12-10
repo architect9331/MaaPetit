@@ -59,11 +59,16 @@ function Update-LocalClient {
             Write-Host "Local client is already current: $localClientPath ($expectedVersion)"
             return
         }
+        $backupRoot = Join-Path $projectRoot '.build/client-backups'
         $backupName = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N')
-        $backupDir = Join-Path $projectRoot ('.build/client-backups/' + $backupName)
+        $backupDir = Join-Path $backupRoot $backupName
         New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
         Copy-Item -LiteralPath $localClientPath -Destination (Join-Path $backupDir 'MaaPetit.exe')
         Write-Host "Previous client backed up: $backupDir"
+        Get-ChildItem -LiteralPath $backupRoot -Directory |
+            Sort-Object Name -Descending |
+            Select-Object -Skip 3 |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     }
     Copy-Item -LiteralPath $builtClientPath -Destination $localClientPath -Force
     if ((Get-FileHash -LiteralPath $localClientPath -Algorithm SHA256).Hash -ne $builtHash) {
@@ -77,8 +82,7 @@ try {
     Invoke-BuildStep 'uv' @('run', '--no-project', 'python', 'scripts/release.py', 'check')
     if ($Action -eq 'Check') { return }
     if ($Action -eq 'Runtime') {
-        $runtimeOutput = '.build/runtime-' + [guid]::NewGuid().ToString('N')
-        Invoke-BuildStep 'uv' @('run', '--no-project', 'python', 'scripts/release.py', 'prepare', '--output', $runtimeOutput)
+        Invoke-BuildStep 'uv' @('run', '--no-project', 'python', 'scripts/release.py', 'prepare', '--output', '.build/runtime', '--clean')
         return
     }
     if ($Action -eq 'Package' -and $ClientCache) {

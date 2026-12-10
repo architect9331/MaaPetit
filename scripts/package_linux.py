@@ -506,33 +506,34 @@ def package_linux(
         raise FileNotFoundError(f"Build the Linux desktop client first: {executable}")
     release.verify_source()
     version = release.read_json(ROOT / "interface.json")["version"]
-    stage = prepare_linux_runtime(
-        ROOT / ".build/staging" / f"linux-{uuid.uuid4().hex}",
-        python_home=python_home,
-        verify=False,
-    )
+    stage = ROOT / ".build/staging" / f"linux-{uuid.uuid4().hex}"
+    try:
+        stage = prepare_linux_runtime(stage, python_home=python_home, verify=False)
 
-    binary_dst = stage / "MaaPetit"
-    shutil.copy2(executable, binary_dst)
-    os.chmod(binary_dst, 0o755)
+        binary_dst = stage / "MaaPetit"
+        shutil.copy2(executable, binary_dst)
+        os.chmod(binary_dst, 0o755)
 
-    launcher_dst = stage / "MaaPetit.sh"
-    launcher_dst.write_text(LAUNCHER_SCRIPT, encoding="utf-8", newline="\n")
-    os.chmod(launcher_dst, 0o755)
+        launcher_dst = stage / "MaaPetit.sh"
+        launcher_dst.write_text(LAUNCHER_SCRIPT, encoding="utf-8", newline="\n")
+        os.chmod(launcher_dst, 0o755)
 
-    release.collect_dependency_licenses(stage)
+        release.collect_dependency_licenses(stage)
 
-    entries = collect_tar_entries(stage)
-    out = (output_dir or (ROOT / "artifacts")).resolve()
-    archive_path = out / f"MaaPetit-v{version}-linux-x86_64.tar.gz"
-    write_tar_gz(archive_path, entries, stage)
-    verify_tarball_relocatable(archive_path)
+        entries = collect_tar_entries(stage)
+        out = (output_dir or (ROOT / "artifacts")).resolve()
+        archive_path = out / f"MaaPetit-v{version}-linux-x86_64.tar.gz"
+        write_tar_gz(archive_path, entries, stage)
+        verify_tarball_relocatable(archive_path)
 
-    checksum_path = out / f"{archive_path.name}.sha256"
-    checksum_path.write_text(f"{release.sha256(archive_path)}  {archive_path.name}\n", encoding="utf-8")
-    size_mib = archive_path.stat().st_size / (1024 * 1024)
-    print(f"Linux release archive: {archive_path} ({size_mib:.1f} MiB)\nChecksum: {checksum_path}", flush=True)
-    return archive_path, checksum_path
+        checksum_path = out / f"{archive_path.name}.sha256"
+        checksum_path.write_text(f"{release.sha256(archive_path)}  {archive_path.name}\n", encoding="utf-8")
+        size_mib = archive_path.stat().st_size / (1024 * 1024)
+        print(f"Linux release archive: {archive_path} ({size_mib:.1f} MiB)\nChecksum: {checksum_path}", flush=True)
+        return archive_path, checksum_path
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 def main() -> None:

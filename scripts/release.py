@@ -200,23 +200,26 @@ def extract_member(archive: zipfile.ZipFile, member: zipfile.ZipInfo, destinatio
         shutil.copyfileobj(source, out)
 
 
-def build_output(path: Path) -> Path:
+def build_output(path: Path, *, clean: bool = False) -> Path:
     path = path.resolve()
     # Generated files must stay separate from the installed runtime and source.
     if not any(path.is_relative_to(ROOT / area) and path != ROOT / area for area in (".build", "artifacts")):
         raise ValueError("Output must be a subdirectory of .build/ or artifacts/")
     if path.exists() and any(path.iterdir()):
-        raise ValueError(f"Output is not empty; choose a new output directory: {path}")
+        if clean:
+            shutil.rmtree(path)
+        else:
+            raise ValueError(f"Output is not empty; choose a new output directory: {path}")
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
-def prepare(output: Path, *, verify: bool = True) -> Path:
+def prepare(output: Path, *, verify: bool = True, clean: bool = False) -> Path:
     if platform.system() != "Windows" or platform.machine().lower() not in ("amd64", "x86_64"):
         raise RuntimeError("This runtime targets Windows x64 only")
     if verify:
         verify_source()
-    output = build_output(output)
+    output = build_output(output, clean=clean)
     lock = read_json(ROOT / "build/runtime.lock.json")
     py_ver = pinned_python_version()
     maafw_ver = locked_maafw_version()
@@ -637,36 +640,41 @@ def package(executable: Path, *, client_cache: Path | None = None, save_cache: P
         raise FileNotFoundError(f"Build the desktop client first: {executable}")
     files = verify_source()
     version = read_json(ROOT / "interface.json")["version"]
-    stage = prepare(ROOT / ".build/staging" / uuid.uuid4().hex, verify=False)
-    shutil.copy2(executable, stage / "MaaPetit.exe")
-    if cached_licenses is not None:
-        shutil.copytree(cached_licenses, stage / "licenses/dependencies", dirs_exist_ok=True)
-        print(f"Reused verified prebuilt desktop client cache: {client_cache}", flush=True)
-    else:
-        collect_dependency_licenses(stage)
-        if save_cache is not None:
-            save_client_cache(save_cache, executable, stage / "licenses/dependencies")
-            print(f"Saved prebuilt desktop client cache: {save_cache}", flush=True)
-    # Runtime checks produce logs; only selected release files enter the archive.
-    release_files = [path for path in stage.rglob("*") if path.is_file()
-                     and path.relative_to(stage).parts[0] not in ("debug", "cache", "config", "logs")
-                     and "__pycache__" not in path.parts and path.suffix not in GENERATED_SUFFIXES]
-    out = ROOT / "artifacts"
-    binary_zip = out / f"MaaPetit-v{version}-win-x86_64.zip"
-    source_zip = out / f"MaaPetit-v{version}-source.zip"
-    write_zip(binary_zip, release_files, stage)
-    write_zip(source_zip, files, ROOT)
-    packages = [binary_zip, source_zip]
-    installer_exe = out / f"MaaPetit-v{version}-win-x86_64-setup.exe"
-    if compiler is not None:
-        packages.append(build_installer(stage, version, installer_exe, makensis_path=compiler))
-    else:
-        print("Installer skipped (--installer skip or NSIS unavailable); portable and source archives are unchanged.", flush=True)
-        # Do not accidentally upload a stale installer from a prior package run.
-        installer_exe.unlink(missing_ok=True)
-    checksum_path = out / f"MaaPetit-v{version}-SHA256SUMS.txt"
-    checksum_path.write_text("".join(f"{sha256(path)}  {path.name}\n" for path in packages), encoding="utf-8")
-    print(f"Release package: {binary_zip}\nCorresponding source: {source_zip}\nChecksums: {checksum_path}", flush=True)
+    stage = ROOT / ".build/staging" / uuid.uuid4().hex
+    try:
+        stage = prepare(stage, verify=False)
+        shutil.copy2(executable, stage / "MaaPetit.exe")
+        if cached_licenses is not None:
+            shutil.copytree(cached_licenses, stage / "licenses/dependencies", dirs_exist_ok=True)
+            print(f"Reused verified prebuilt desktop client cache: {client_cache}", flush=True)
+        else:
+            collect_dependency_licenses(stage)
+            if save_cache is not None:
+                save_client_cache(save_cache, executable, stage / "licenses/dependencies")
+                print(f"Saved prebuilt desktop client cache: {save_cache}", flush=True)
+        # Runtime checks produce logs; only selected release files enter the archive.
+        release_files = [path for path in stage.rglob("*") if path.is_file()
+                         and path.relative_to(stage).parts[0] not in ("debug", "cache", "config", "logs")
+                         and "__pycache__" not in path.parts and path.suffix not in GENERATED_SUFFIXES]
+        out = ROOT / "artifacts"
+        binary_zip = out / f"MaaPetit-v{version}-win-x86_64.zip"
+        source_zip = out / f"MaaPetit-v{version}-source.zip"
+        write_zip(binary_zip, release_files, stage)
+        write_zip(source_zip, files, ROOT)
+        packages = [binary_zip, source_zip]
+        installer_exe = out / f"MaaPetit-v{version}-win-x86_64-setup.exe"
+        if compiler is not None:
+            packages.append(build_installer(stage, version, installer_exe, makensis_path=compiler))
+        else:
+            print("Installer skipped (--installer skip or NSIS unavailable); portable and source archives are unchanged.", flush=True)
+            # Do not accidentally upload a stale installer from a prior package run.
+            installer_exe.unlink(missing_ok=True)
+        checksum_path = out / f"MaaPetit-v{version}-SHA256SUMS.txt"
+        checksum_path.write_text("".join(f"{sha256(path)}  {path.name}\n" for path in packages), encoding="utf-8")
+        print(f"Release package: {binary_zip}\nCorresponding source: {source_zip}\nChecksums: {checksum_path}", flush=True)
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 def main():
@@ -675,6 +683,7 @@ def main():
     sub.add_parser("check", help="Verify source manifests and list the public source scope")
     runtime = sub.add_parser("prepare", help="Download, assemble and verify a clean runtime")
     runtime.add_argument("--output", type=Path, required=True)
+    runtime.add_argument("--clean", action="store_true", help="Replace an existing directory under .build/ or artifacts/")
     verify = sub.add_parser("verify-runtime", help="Verify an already prepared runtime")
     verify.add_argument("--output", type=Path, required=True)
     check_cache = sub.add_parser("check-client-cache", help="Validate a cached prebuilt desktop client")
@@ -697,7 +706,7 @@ def main():
         manifest.write_text("\n".join(sorted(path.relative_to(ROOT).as_posix() for path in files)) + "\n", encoding="utf-8")
         print(f"Public source inventory: {manifest}")
     elif args.command == "prepare":
-        prepare(args.output)
+        prepare(args.output, clean=args.clean)
     elif args.command == "verify-runtime":
         verify_runtime(args.output)
     elif args.command == "check-client-cache":

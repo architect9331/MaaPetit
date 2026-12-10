@@ -130,6 +130,47 @@ class ReleaseCacheTests(unittest.TestCase):
             self.assertTrue((output / "licenses/dependencies/cargo/demo-crate@2.3.4/LICENSE-APACHE").is_file())
             self.assertFalse((output / "licenses/dependencies/cargo/demo-crate@2.3.4/tests/LICENSE-IGNORED").exists())
 
+    def test_build_output_clean_replaces_existing_subdir_and_rejects_outside(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp) / "repo"
+            target = fake_root / ".build" / "runtime"
+            (target / "stale.txt").parent.mkdir(parents=True, exist_ok=True)
+            (target / "stale.txt").write_text("old", encoding="utf-8")
+
+            with mock.patch.object(release, "ROOT", fake_root):
+                with self.assertRaisesRegex(ValueError, "not empty"):
+                    release.build_output(target)
+                self.assertEqual(release.build_output(target, clean=True), target.resolve())
+                self.assertFalse((target / "stale.txt").exists())
+                with self.assertRaisesRegex(ValueError, "subdirectory"):
+                    release.build_output(fake_root / "outside", clean=True)
+
+    def test_package_cleans_up_staging_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp) / "repo"
+            fake_root.mkdir(parents=True, exist_ok=True)
+            (fake_root / "interface.json").write_text(json.dumps({"version": "0.1.0"}), encoding="utf-8")
+            exe = fake_root / "mxu.exe"
+            exe.write_bytes(b"MZ")
+            stages: list[Path] = []
+
+            def fake_prepare(output: Path, *, verify: bool = True, clean: bool = False) -> Path:
+                output.mkdir(parents=True, exist_ok=True)
+                stages.append(output)
+                return output
+
+            with (
+                mock.patch.object(release, "ROOT", fake_root),
+                mock.patch.object(release, "verify_source", return_value=[]),
+                mock.patch.object(release, "prepare", side_effect=fake_prepare),
+                mock.patch.object(release, "collect_dependency_licenses", side_effect=RuntimeError("boom")),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "boom"):
+                    release.package(exe, installer_mode="skip")
+
+            self.assertEqual(len(stages), 1)
+            self.assertFalse(stages[0].exists())
+
 
 if __name__ == "__main__":
     unittest.main()
