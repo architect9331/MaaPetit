@@ -1,13 +1,24 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Star, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { aggregatorMutate, getAggregatorIdentity, setAggregatorIdentity, getAggregatorClientToken, normalizeStarCode, setAggregatorOwnerToken } from '@/services/aggregatorService';
-import type { AggregatorChannel, AggregatorIdentity, AggregatorItem, AggregatorMutateRequest } from '@/types/aggregator';
+import { aggregatorMutate, createAggregatorIdentityProfileId, formatAggregatorIdentityLabel, getAggregatorIdentity, getAggregatorIdentityStore, saveAggregatorIdentityStore, getAggregatorClientToken, normalizeStarCode, setAggregatorOwnerToken } from '@/services/aggregatorService';
+import type { AggregatorChannel, AggregatorIdentity, AggregatorIdentityProfile, AggregatorItem, AggregatorMutateRequest } from '@/types/aggregator';
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './AggregatorDialog';
 import { CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, DEFAULT_VEGETABLE_CROPS, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, buildVegetableTitle, buildVegetableContent, getCropPriceRange, type VegetableRowInput } from './aggregatorUtils';
 import { buildPublishDraftIfDirty, clearPublishDraft, hasUnsavedPublishDraft, loadPublishDraft, resolvePublishDraftIdentity, retainUnsentVegetableRows, savePublishDraft, type PublishDraft } from './aggregatorDraft';
 import { getAggregatorErrorKey } from './aggregatorUtils';
+
+const MAX_SAVED_IDENTITIES = 20;
+
+const sameIdentity = (a: AggregatorIdentity, b: AggregatorIdentity) =>
+  normalizeStarCode(a.starCode) === normalizeStarCode(b.starCode) &&
+  a.authorName.trim() === b.authorName.trim() &&
+  a.authorUid.trim() === b.authorUid.trim();
+
+function makeEmptyProfile(): AggregatorIdentityProfile {
+  return { id: createAggregatorIdentityProfileId(), label: '', starCode: '', authorName: '', authorUid: '' };
+}
 
 export function IdentityFields({ value, onChange }: { value: AggregatorIdentity; onChange: (next: AggregatorIdentity) => void }) {
   const { t } = useTranslation();
@@ -17,23 +28,206 @@ export function IdentityFields({ value, onChange }: { value: AggregatorIdentity;
     <Field label={t('aggregator.authorUid')}><input className={inputClass} inputMode="numeric" value={value.authorUid} maxLength={9} onChange={e => onChange({ ...value, authorUid: e.target.value })} /></Field>
   </div>;
 }
+
+/** 多身份快捷切换器：仅当本机保存了 2 个及以上身份时显示，单身份玩家仍默认无感使用。 */
+export function IdentitySwitcher({
+  profiles,
+  defaultId,
+  value,
+  onSelect,
+  compact = false,
+}: {
+  profiles: readonly AggregatorIdentityProfile[];
+  defaultId: string | null;
+  value: AggregatorIdentity;
+  onSelect: (identity: AggregatorIdentity) => void;
+  compact?: boolean;
+}) {
+  const { t } = useTranslation();
+  if (profiles.length <= 1) return null;
+
+  const matched = profiles.find(profile => sameIdentity(profile, value));
+  const labelOf = (profile: AggregatorIdentityProfile, index: number) =>
+    formatAggregatorIdentityLabel(profile, t('aggregator.identityItemTitle', { count: index + 1 }));
+
+  if (compact || profiles.length > 4) {
+    return <select
+      className={`${inputClass} !w-auto !py-1.5 text-xs max-w-64`}
+      aria-label={t('aggregator.switchIdentity')}
+      value={matched?.id ?? ''}
+      onChange={e => {
+        const picked = profiles.find(profile => profile.id === e.target.value);
+        if (picked) onSelect({ starCode: picked.starCode, authorName: picked.authorName, authorUid: picked.authorUid });
+      }}
+    >
+      {!matched && <option value="">{t('aggregator.customIdentity')}</option>}
+      {profiles.map((profile, index) => (
+        <option key={profile.id} value={profile.id}>
+          {labelOf(profile, index)}{profile.id === defaultId ? ` · ${t('aggregator.identityDefault')}` : ''}
+        </option>
+      ))}
+    </select>;
+  }
+
+  return <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('aggregator.switchIdentity')}>
+    <span className="text-xs font-medium text-text-secondary mr-1">{t('aggregator.switchIdentity')}</span>
+    {profiles.map((profile, index) => {
+      const active = matched?.id === profile.id;
+      const isDefault = profile.id === defaultId;
+      return <button
+        key={profile.id}
+        type="button"
+        aria-pressed={active}
+        className={`${buttonClass} !px-2.5 !py-1 !min-h-8 text-xs ${active ? 'aggregator-primary' : ''}`}
+        onClick={() => onSelect({ starCode: profile.starCode, authorName: profile.authorName, authorUid: profile.authorUid })}
+      >
+        {isDefault && <Star className="w-3 h-3 shrink-0 fill-current" />}
+        <span className="truncate max-w-44">{labelOf(profile, index)}</span>
+      </button>;
+    })}
+  </div>;
+}
+
 export function IdentityDialog({ onClose }: { onClose: () => void }) {
-  const { t } = useTranslation(); const [identity, setIdentity] = useState(getAggregatorIdentity), [error, setError] = useState('');
-  const save = () => {
-    const issue = validateIdentityInput({ ...identity, requireStarCode: false });
-    if (issue) { setError(t(`aggregator.validation.${issue.code}`)); return; }
-    try { setAggregatorIdentity(identity); toast.success(t('aggregator.identitySaved')); onClose(); } catch { setError(t('aggregator.validation.invalid_star_code')); }
+  const { t } = useTranslation();
+  const initialStore = useRef(getAggregatorIdentityStore());
+  const [profiles, setProfiles] = useState<AggregatorIdentityProfile[]>(() => {
+    if (initialStore.current.profiles.length > 0) return initialStore.current.profiles;
+    return [makeEmptyProfile()];
+  });
+  const [defaultId, setDefaultId] = useState<string | null>(() => {
+    if (initialStore.current.profiles.length > 0) return initialStore.current.defaultId ?? initialStore.current.profiles[0].id;
+    return null;
+  });
+  const [error, setError] = useState('');
+
+  const effectiveDefaultId =
+    defaultId && profiles.some(p => p.id === defaultId) ? defaultId : (profiles[0]?.id ?? null);
+
+  const updateProfile = (id: string, patch: Partial<AggregatorIdentityProfile>) => {
+    setError('');
+    setProfiles(prev => prev.map(profile => profile.id === id ? { ...profile, ...patch } : profile));
   };
-  return <AggregatorDialog title={t('aggregator.identityTitle')} onClose={onClose} footer={<><button className={buttonClass} onClick={onClose}>{t('common.cancel')}</button><button className={primaryClass} onClick={save}>{t('common.save')}</button></>}>
-    <p className="text-sm text-text-secondary">{t('aggregator.identityHint')}</p><IdentityFields value={identity} onChange={setIdentity} />{error && <p role="alert" className="text-error text-sm">{error}</p>}
+
+  const addProfile = () => {
+    if (profiles.length >= MAX_SAVED_IDENTITIES) return;
+    const next = makeEmptyProfile();
+    setProfiles(prev => [...prev, next]);
+    if (!effectiveDefaultId) setDefaultId(next.id);
+  };
+
+  const removeProfile = (id: string) => {
+    setError('');
+    setProfiles(prev => {
+      const next = prev.filter(profile => profile.id !== id);
+      if (effectiveDefaultId === id) {
+        setDefaultId(next[0]?.id ?? null);
+      }
+      return next;
+    });
+  };
+
+  const save = () => {
+    setError('');
+    const nonEmpty: AggregatorIdentityProfile[] = [];
+    for (let i = 0; i < profiles.length; i++) {
+      const profile = profiles[i];
+      const hasAny = Boolean(
+        profile.label.trim() ||
+        profile.starCode.trim() ||
+        profile.authorName.trim() ||
+        profile.authorUid.trim(),
+      );
+      if (!hasAny) continue;
+      const issue = validateIdentityInput({ ...profile, requireStarCode: false });
+      if (issue) {
+        const prefix = profiles.length > 1 ? `${t('aggregator.identityItemTitle', { count: i + 1 })} · ` : '';
+        setError(`${prefix}${t(`aggregator.validation.${issue.code}`)}`);
+        return;
+      }
+      nonEmpty.push(profile);
+    }
+    try {
+      saveAggregatorIdentityStore({ profiles: nonEmpty, defaultId: effectiveDefaultId });
+      toast.success(t('aggregator.identitySaved'));
+      onClose();
+    } catch {
+      setError(t('aggregator.validation.invalid_star_code'));
+    }
+  };
+
+  return <AggregatorDialog
+    title={t('aggregator.identityTitle')}
+    onClose={onClose}
+    footer={<>
+      <button type="button" className={`${buttonClass} mr-auto`} disabled={profiles.length >= MAX_SAVED_IDENTITIES} onClick={addProfile}>
+        <Plus className="w-4 h-4" />{t('aggregator.addIdentity')}
+      </button>
+      <button type="button" className={buttonClass} onClick={onClose}>{t('common.cancel')}</button>
+      <button type="button" className={primaryClass} onClick={save}>{t('common.save')}</button>
+    </>}
+  >
+    <p className="text-sm text-text-secondary">{t('aggregator.identityHint')}</p>
+    {profiles.length === 0 ? (
+      <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-text-muted">{t('aggregator.identityEmpty')}</p>
+    ) : (
+      <div className="space-y-3">
+        {profiles.map((profile, index) => {
+          const isDefault = profile.id === effectiveDefaultId;
+          return <section key={profile.id} className={`rounded-xl border p-3.5 space-y-3 ${isDefault ? 'border-accent/60 bg-accent/5' : 'border-border bg-bg-primary/40'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span className="text-xs font-semibold text-text-secondary shrink-0">
+                  {t('aggregator.identityItemTitle', { count: index + 1 })}
+                </span>
+                <input
+                  className={`${inputClass} !py-1 text-xs max-w-48`}
+                  aria-label={t('aggregator.identityLabel')}
+                  placeholder={t('aggregator.identityLabelPlaceholder')}
+                  value={profile.label}
+                  maxLength={20}
+                  onChange={e => updateProfile(profile.id, { label: e.target.value })}
+                />
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  aria-pressed={isDefault}
+                  className={`${buttonClass} !px-2.5 !py-1 !min-h-8 text-xs ${isDefault ? 'text-accent !bg-accent/15' : ''}`}
+                  onClick={() => setDefaultId(profile.id)}
+                >
+                  <Star className={`w-3.5 h-3.5 ${isDefault ? 'fill-current' : ''}`} />
+                  {isDefault ? t('aggregator.identityDefault') : t('aggregator.setDefaultIdentity')}
+                </button>
+                <button
+                  type="button"
+                  className={`${buttonClass} !px-2 !py-1 !min-h-8 text-xs`}
+                  aria-label={t('aggregator.removeIdentity')}
+                  title={t('aggregator.removeIdentity')}
+                  onClick={() => removeProfile(profile.id)}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            <IdentityFields value={profile} onChange={next => updateProfile(profile.id, next)} />
+          </section>;
+        })}
+      </div>
+    )}
+    {error && <p role="alert" className="text-error text-sm">{error}</p>}
   </AggregatorDialog>;
 }
 
 export function PublishDialog({ channel, onClose, onPublished }: { channel: AggregatorChannel; onClose: () => void; onPublished: (matches: AggregatorItem[]) => void }) {
   const { t } = useTranslation(); const id = useId(), lock = useRef(false);
   const initialized = useRef(false), publishedRef = useRef(false), savedIdentityRef = useRef<AggregatorIdentity>({ starCode: '', authorName: '', authorUid: '' });
+  const savedStoreRef = useRef<{ profiles: AggregatorIdentityProfile[]; defaultId: string | null }>({ profiles: [], defaultId: null });
   const initialDraftRef = useRef<PublishDraft | null>(null);
-  if (!initialized.current) { savedIdentityRef.current = getAggregatorIdentity(); initialDraftRef.current = loadPublishDraft(channel); initialized.current = true; }
+  if (!initialized.current) { savedStoreRef.current = getAggregatorIdentityStore(); savedIdentityRef.current = getAggregatorIdentity(); initialDraftRef.current = loadPublishDraft(channel); initialized.current = true; }
+  const savedProfiles = savedStoreRef.current.profiles;
+  const defaultProfileId = savedStoreRef.current.defaultId;
+  const flowerProfiles = savedProfiles.filter(profile => Boolean(profile.starCode));
   const initialDraft = initialDraftRef.current;
   const restoredIdentity = resolvePublishDraftIdentity(initialDraft, savedIdentityRef.current);
   const [identity, setIdentity] = useState<AggregatorIdentity>(restoredIdentity), [names, setNames] = useState(initialDraft?.channel === 'shop' ? initialDraft.names : ''), [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -100,13 +294,16 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
       <fieldset disabled={busy} className="space-y-4 min-w-0">
         {restoredFromDraft && <p role="status" className="rounded-lg bg-accent/10 px-3 py-2 text-xs text-text-secondary">{t('aggregator.draftRestored')}</p>}
         <p className="text-sm text-text-secondary">{t('aggregator.publishHint')}</p>
-        {!['vegetable_price', 'featured_flower'].includes(channel) && <IdentityFields value={identity} onChange={setIdentity} />}
+        {!['vegetable_price', 'featured_flower'].includes(channel) && <>
+          <IdentitySwitcher profiles={savedProfiles} defaultId={defaultProfileId} value={identity} onSelect={setIdentity} />
+          <IdentityFields value={identity} onChange={setIdentity} />
+        </>}
         {channel === 'shop' && <Field label={t('aggregator.batchNames')}><textarea className={`${inputClass} min-h-36`} value={names} onChange={e => setNames(e.target.value)} placeholder={t('aggregator.batchHint')} /></Field>}
         {channel === 'vegetable_price' && <>
           {vegetables.map((row, i) => {
             const range = getCropPriceRange(row.cropName);
             return <section key={i} className="space-y-3 py-3 border-b border-border last:border-b-0">
-              <div className="flex justify-between items-center"><h3 className="font-medium text-sm">{t('aggregator.friendRow', { count: i + 1 })}</h3><button type="button" disabled={vegetables.length === 1} className={buttonClass} aria-label={t('aggregator.removeRow')} onClick={() => setVegetables(rows => rows.filter((_, index) => index !== i))}><Trash2 className="w-4 h-4" /></button></div>
+              <div className="flex flex-wrap justify-between items-center gap-2"><h3 className="font-medium text-sm">{t('aggregator.friendRow', { count: i + 1 })}</h3><div className="flex items-center gap-2"><IdentitySwitcher compact profiles={savedProfiles} defaultId={defaultProfileId} value={{ starCode: row.starCode, authorName: row.authorName, authorUid: row.gameUid }} onSelect={picked => changeVegetable(i, { starCode: picked.starCode, authorName: picked.authorName, gameUid: picked.authorUid })} /><button type="button" disabled={vegetables.length === 1} className={buttonClass} aria-label={t('aggregator.removeRow')} onClick={() => setVegetables(rows => rows.filter((_, index) => index !== i))}><Trash2 className="w-4 h-4" /></button></div></div>
               <IdentityFields value={{ starCode: row.starCode, authorName: row.authorName, authorUid: row.gameUid }} onChange={v => changeVegetable(i, { starCode: v.starCode, authorName: v.authorName, gameUid: v.authorUid })} />
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><Field label={t('aggregator.crop')}><select className={inputClass} value={row.cropName} onChange={e => changeVegetable(i, { cropName: e.target.value })}>{DEFAULT_VEGETABLE_CROPS.map(crop => <option key={crop}>{crop}</option>)}</select></Field><Field label={`${t('aggregator.price')} (${range[0]}–${range[1]})`}><input className={inputClass} type="number" min={range[0]} max={range[1]} step="any" value={row.price} onChange={e => changeVegetable(i, { price: e.target.value })} /></Field><Field label={t('aggregator.note')}><input className={inputClass} value={row.note} maxLength={500} onChange={e => changeVegetable(i, { note: e.target.value })} /></Field></div>
             </section>;
@@ -114,7 +311,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
           <button type="button" disabled={vegetables.length >= 50} className={buttonClass} onClick={() => setVegetables(rows => [...rows, { ...rows[rows.length - 1], price: '', cropName: '小麦' }])}><Plus className="w-4 h-4" />{t('aggregator.addFriend')}</button>
         </>}
         {channel === 'featured_flower' && <>
-          {flowers.map((row, i) => <div key={i} className="flex items-end gap-2"><div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3"><Field label={t('aggregator.flower')}><select className={inputClass} value={row.flower} onChange={e => setFlowers(rows => rows.map((r, n) => n === i ? { ...r, flower: e.target.value } : r))}>{FEATURED_FLOWER_TYPES.map(f => <option key={f}>{f}</option>)}</select></Field><Field label={t('aggregator.starCode')}><input className={inputClass} value={row.starCode} onChange={e => setFlowers(rows => rows.map((r, n) => n === i ? { ...r, starCode: normalizeStarCode(e.target.value) } : r))} /></Field></div><button type="button" className={buttonClass} disabled={flowers.length === 1} aria-label={t('aggregator.removeRow')} onClick={() => setFlowers(rows => rows.filter((_, n) => n !== i))}><Trash2 className="w-4 h-4" /></button></div>)}
+          {flowers.map((row, i) => <div key={i} className="flex items-end gap-2"><div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3"><Field label={t('aggregator.flower')}><select className={inputClass} value={row.flower} onChange={e => setFlowers(rows => rows.map((r, n) => n === i ? { ...r, flower: e.target.value } : r))}>{FEATURED_FLOWER_TYPES.map(f => <option key={f}>{f}</option>)}</select></Field><Field label={t('aggregator.starCode')}><div className="flex gap-2"><input className={inputClass} value={row.starCode} onChange={e => setFlowers(rows => rows.map((r, n) => n === i ? { ...r, starCode: normalizeStarCode(e.target.value) } : r))} />{flowerProfiles.length > 1 && <select className={`${inputClass} !w-auto max-w-36 text-xs`} aria-label={t('aggregator.switchIdentity')} value={flowerProfiles.find(p => p.starCode === normalizeStarCode(row.starCode))?.id ?? ''} onChange={e => { const picked = flowerProfiles.find(p => p.id === e.target.value); if (picked) setFlowers(rows => rows.map((r, n) => n === i ? { ...r, starCode: picked.starCode } : r)); }}><option value="">{t('aggregator.switchIdentity')}</option>{flowerProfiles.map((p, idx) => <option key={p.id} value={p.id}>{formatAggregatorIdentityLabel(p, t('aggregator.identityItemTitle', { count: idx + 1 }))}</option>)}</select>}</div></Field></div><button type="button" className={buttonClass} disabled={flowers.length === 1} aria-label={t('aggregator.removeRow')} onClick={() => setFlowers(rows => rows.filter((_, n) => n !== i))}><Trash2 className="w-4 h-4" /></button></div>)}
           <button type="button" className={buttonClass} disabled={flowers.length >= 50} onClick={() => setFlowers(rows => [...rows, { flower: FEATURED_FLOWER_TYPES[0], starCode: identity.starCode }])}><Plus className="w-4 h-4" />{t('aggregator.addRow')}</button>
         </>}
         {channel === 'consignment' && <>
