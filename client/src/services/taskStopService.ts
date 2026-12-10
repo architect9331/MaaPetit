@@ -1,5 +1,5 @@
 import { normalizeAgentConfigs } from '@/types/interface';
-import { loggers } from '@/utils/logger';
+import { flushFileLogs, loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
 import { useAppStore } from '@/stores/appStore';
 
@@ -115,6 +115,7 @@ export async function stopInstanceTasksAndExitApp(instanceId: string): Promise<b
     return true;
   }
 
+  await flushFileLogs(1500);
   const { exit } = await import('@tauri-apps/plugin-process');
   await exit(0);
   return true;

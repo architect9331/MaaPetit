@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Download, FolderOpen, PackageX } from 'lucide-react';
 import { exit } from '@tauri-apps/plugin-process';
+import { flushFileLogs } from '@/utils/logger';
 
 export type BadPathType = 'root' | 'temp' | 'patch' | 'incomplete';
 
@@ -15,6 +16,7 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
   const { t } = useTranslation();
 
   const handleExit = async () => {
+    await flushFileLogs(1500);
     await exit(0);
   };
 
