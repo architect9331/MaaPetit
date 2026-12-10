@@ -15,11 +15,13 @@
 > [!TIP]
 > HDR 截图模块的 `hdr_tonemap.hlsl`（`cs_5_0`）采用运行时通过 `libloading` 动态加载系统 `d3dcompiler_47.dll` 编译的方案，零新增 Rust crate，构建主机无需额外配置离线 `fxc.exe` 路径。
 
-## Linux 开发运行（阶段 1）
+## Linux 开发与运行（实验性）
 
-阶段 1 只验证桌面客户端（Tauri 2 + WebKitGTK）在 Linux 上可编译、可启动：主窗口、`interface.json`/配置读写、离线工作台与窗口/托盘行为。Linux 控制器与 Python Agent 的跨平台支持属于阶段 2；当前 `interface.json` 的 `petit_windows` 会被前端按后端 OS 过滤，Linux 上连接面板没有可用控制器，任务启动也不可用。
+Linux 支持桌面客户端（Tauri 2 + WebKitGTK）、Linux 控制器连接与 Python Agent 任务执行；目前不生成 Linux 发行安装包，也不改动 Windows 默认构建链路与 `scripts/build.ps1`。
 
 ### 系统依赖
+
+构建期系统依赖（Tauri / WebKitGTK）：
 
 Fedora：
 
@@ -42,26 +44,37 @@ Arch：
 sudo pacman -S webkit2gtk-4.1 libappindicator-gtk3 librsvg openssl libsoup3 base-devel
 ```
 
-- Rust `1.99.0` 由根目录 `rust-toolchain.toml` 锁定；首次执行 `cargo` 时会按文件中的 `targets` 额外安装 Windows target，属正常现象。
-- Node.js `24.13.0`（`.node-version`）与 pnpm `10.28.0`（`client/package.json` 的 `packageManager`）。`scripts/linux-dev.sh` 把 pnpm 安装到 `.build/build-tools/`，不修改全局环境；其他 Node 版本可用于本地调试，发版构建必须使用锁定版本。
-- MaaFramework `5.14.2` Linux x86_64：
+运行期依赖与工具：
+
+- **Linux 控制器系统库**：PipeWire（`libpipewire-0.3`）、`libei`（Gamescope 输入）与 `dbus`（`xdg-desktop-portal` ScreenCast）；若使用 `Portal + UInput` 模式，当前用户还需具备 `/dev/uinput` 读写权限。
+- **Rust**：`1.99.0`（由根目录 `rust-toolchain.toml` 锁定；首次执行 `cargo` 时会按文件中的 `targets` 额外安装 Windows target，属正常现象）。
+- **Node.js / pnpm**：Node.js `24.13.0`（`.node-version`）与 pnpm `10.28.0`（`client/package.json` 的 `packageManager`）。`scripts/linux-dev.sh` 把 pnpm 安装到 `.build/build-tools/`，不修改全局环境；其他 Node 版本可用于本地调试，发版构建必须使用锁定版本。
+- **Python 运行环境（推荐 `uv`）**：在仓库根目录运行 `uv sync`（按 `.python-version` `3.12.10` 与 `uv.lock` 创建 `.venv/` 并安装锁定依赖）。
+- **MaaFramework `5.14.2` Linux x86_64**：
   `https://github.com/MaaXYZ/MaaFramework/releases/download/v5.14.2/MAA-linux-x86_64-v5.14.2.zip`
   SHA-256：`638d61b914861f9cb7b500fe3fcc3232f552421fe5f0f65d7e88352c929a7706`。解压后把目录路径传给 `MAAFW_LINUX_DIR`。
 
 ### 命令
 
 ```bash
-# 编译检查：前端 tsc/vite + Rust cargo check
+# 1. 准备 Python 3.12 运行环境（创建 .venv/）
+uv sync
+
+# 2. 编译检查：前端 tsc/vite + Rust cargo check
 scripts/linux-dev.sh check
 
-# 编译 debug 客户端（client/src-tauri/target/debug/mxu，内嵌前端静态资源）
+# 3. 编译 debug 客户端（client/src-tauri/target/debug/mxu，内嵌前端静态资源）
 scripts/linux-dev.sh build
 
-# 组装 .build/linux-dev/ 运行目录并启动（默认选用较新的 debug/release 产物，也可传 debug 或 release）
+# 4. 组装 .build/linux-dev/ 运行目录并启动（默认选用较新的 debug/release 产物，也可传 debug 或 release）
 MAAFW_LINUX_DIR=/path/to/MAA-linux-x86_64-v5.14.2 scripts/linux-dev.sh run
 ```
 
-`run` 不依赖 Node.js/pnpm，会把选定的客户端二进制复制到 `.build/linux-dev/mxu`，把 `libMaaFramework.so` 所在目录的全部 `.so*`（含 `libMaaToolkit.so`、`libMaaAgentClient.so` 及运行依赖）复制到 `.build/linux-dev/maafw/`，并以符号链接挂载仓库的 `interface.json`、`options/`、`tasks/`、`resource/`、`agent/`、`ai/`。配置与日志写入 `.build/linux-dev/config/` 与 `.build/linux-dev/debug/`，不污染仓库根目录。
+`run` 不依赖 Node.js/pnpm：
+
+- 会把选定的客户端二进制复制到 `.build/linux-dev/mxu`，把 `libMaaFramework.so` 所在目录的全部 `.so*`（含 `libMaaToolkit.so`、`libMaaAgentClient.so`、`libMaaLinuxControlUnit.so`、`libonnxruntime.so.1` 及运行依赖）复制到 `.build/linux-dev/maafw/`，并以符号链接挂载仓库的 `interface.json`、`options/`、`tasks/`、`resource/`、`agent/`、`ai/`。
+- 会自动导出 `MAAFW_BINARY_PATH=.build/linux-dev/maafw`；若未预设 `MAAPETIT_PYTHON` 且存在仓库 `.venv/bin/python3`，会自动使用 `.venv/bin/python3`（也可手动设置 `MAAPETIT_PYTHON=/path/to/python3` 覆盖，未设置时后端会依次探测 `cwd/python/bin/python3`、`.venv` 与 `PATH` 中的 `python3`）。
+- 配置与日志写入 `.build/linux-dev/config/` 与 `.build/linux-dev/debug/`，不污染仓库根目录。
 
 发布级 Tauri 构建（不生成安装器）与 Windows 使用同一入口：
 
@@ -72,16 +85,17 @@ pnpm --dir client install --frozen-lockfile
 pnpm --dir client run build:app
 ```
 
-输出为 `client/src-tauri/target/release/mxu`。阶段 1 不生成 Linux 发行包，也不修改 `scripts/build.ps1`。
+输出为 `client/src-tauri/target/release/mxu`。
 
 ### 已知限制与排错
 
-- Linux 控制器条目与 `agent.child_exec` 的跨平台写法属于阶段 2；当前版本在 Linux 上只能打开界面，不能连接游戏或启动任务。
+- 当前暂不生成 Linux 正式发行压缩包或 CI 构建产物；`启动游戏` 与 `关闭游戏` 仅面向 Windows 端，在 Linux 任务列表中保持隐藏。
 - GNOME 默认不显示托盘图标时，安装并启用 AppIndicator/KStatusNotifierItem 扩展；托盘初始化失败只记录日志，不影响主窗口。
 - Wayland 下若 WebKitGTK 出现空白窗口，可用 `WEBKIT_DISABLE_DMABUF_RENDERER=1 MAAFW_LINUX_DIR=... scripts/linux-dev.sh run` 重试。
 - 若 `libMaaFramework.so` 文件存在但日志显示 `dlopen` 加载失败，先确认 `MAAFW_LINUX_DIR` 解压完整；界面本身仍可打开。但在 release 构建下若缺失 `.build/linux-dev/maafw/libMaaFramework.so` 文件，启动完整性校验会弹出提示并阻止继续加载。
 - 只运行 `cargo build --release` 或 `cargo build` 得到的是仍指向 Vite dev server 的调试版前端（窗口里显示 `Could not connect to localhost:1420`）；请使用 `scripts/linux-dev.sh build`（内部调用 `tauri build --no-bundle --debug`）或发布级构建 `pnpm --dir client run build:app`（即 `tauri build --no-bundle`）。
-- Fedora 45 起系统 OpenSSL 升到 4.0，而 `Cargo.lock` 锁定的 `openssl-sys 0.9.111`（经 `native-tls` 引入）只支持到 OpenSSL 3.x，`cargo check` 会在该依赖的 build script 直接中止。请用 OpenSSL 3.x 的发行版构建（Fedora 44、Debian 13 等已验证），升级该依赖留待阶段 2 决定。
+- Fedora 45 起系统 OpenSSL 升到 4.0，而 `Cargo.lock` 锁定的 `openssl-sys 0.9.111`（经 `native-tls` 引入）只支持到 OpenSSL 3.x，`cargo check` 会在该依赖的 build script 直接中止。请用 OpenSSL 3.x 的发行版构建（Fedora 44、Debian 13 等已验证），或在本地对应环境中按需调整 OpenSSL 3.x 兼容工具链。
+- 控制器选型、Flatpak 启动器配合 Gamescope 包装以及 Portal 权限排错见[连接、画面与 HDR](../manual/connection.md#linuxgnome-wayland连接与验证)与[常见问题与排障](../manual/faq.md#linuxgnome-wayland常见问题)。
 
 ## 使用 `scripts/build.ps1` 构建
 

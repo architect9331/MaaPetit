@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# MaaPetit Linux 阶段 1：编译检查、debug 构建、组装运行目录并启动客户端。
+# MaaPetit Linux 开发辅助脚本：编译检查、debug 构建、组装运行目录并启动客户端。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
