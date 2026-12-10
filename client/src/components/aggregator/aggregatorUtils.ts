@@ -6,14 +6,19 @@ import {
   isValidCropPrice,
   isValidGameUid,
   isValidStarCode,
+  mergeVegetablePlayers,
   nextVegetableResetMs,
   normalizeStarCode,
+  parseCropsData,
   splitShopItemNames,
+  type CropPrice,
 } from '@/services/aggregatorService';
 import type {
   AggregatorChannel,
   AggregatorEndpoint,
+  AggregatorFetchResponse,
   AggregatorItem,
+  AggregatorListData,
   AggregatorMutateResponse,
 } from '@/types/aggregator';
 import { isTauri } from '@/utils/paths';
@@ -246,6 +251,30 @@ export function getItemAuthorName(item: AggregatorItem): string {
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
+export const LOCAL_SEARCH_CHANNELS: readonly AggregatorChannel[] = [
+  'vegetable_price',
+  'featured_flower',
+] as const;
+
+export function isLocalSearchChannel(channel: AggregatorChannel): boolean {
+  return channel === 'vegetable_price' || channel === 'featured_flower';
+}
+
+export interface AggregatorListing {
+  key: string;
+  item: AggregatorItem;
+  records: AggregatorItem[];
+  crops: CropPrice[] | null;
+}
+
+export interface AggregatorPageView {
+  items: AggregatorItem[];
+  listings: AggregatorListing[];
+  total: number;
+  totalPages: number;
+  page: number;
+}
+
 /** Client-side safety filter: re-applies window guard, hidden consignments, and local search for non-search endpoints. */
 export function filterClientItems(
   channel: AggregatorChannel,
@@ -273,16 +302,22 @@ export function filterClientItems(
   }
 
   const keyword = (options.search ?? '').trim().toLowerCase();
-  if (keyword && (channel === 'vegetable_price' || channel === 'featured_flower')) {
+  if (keyword && isLocalSearchChannel(channel)) {
     list = list.filter((item) => {
+      const parsedCrops = item.crops_data !== undefined
+        ? parseCropsData(item.crops_data).map((entry) => `${entry.crop}:${entry.price}`).join(' ')
+        : '';
       const fields = [
         getItemStarCode(item),
         getItemAuthorName(item),
         getItemAuthorUid(item),
         typeof item.flower === 'string' ? item.flower : '',
         typeof item.crops_data === 'string' ? item.crops_data : '',
+        parsedCrops,
         typeof item.related_name === 'string' ? item.related_name : '',
         typeof item.title === 'string' ? item.title : '',
+        typeof item.notes === 'string' ? item.notes : '',
+        typeof item.description === 'string' ? item.description : '',
         typeof item.content === 'string' ? item.content : '',
       ];
       return fields.some((field) => field.toLowerCase().includes(keyword));
@@ -290,6 +325,74 @@ export function filterClientItems(
   }
 
   return list;
+}
+
+/**
+ * Derive visible items, grouped listings, and consistent pagination metadata.
+ * When `localSearchPaginated` is enabled (for endpoints without upstream search),
+ * all matched listings across fetched pages are re-paginated starting from page 1.
+ */
+export function buildAggregatorPageView(
+  channel: AggregatorChannel,
+  response: AggregatorFetchResponse<AggregatorListData> | null,
+  options: {
+    search?: string;
+    hiddenConsignmentIds?: ReadonlySet<string>;
+    localOrder: LocalItemOrder;
+    page: number;
+    limit: number;
+    localSearchPaginated: boolean;
+    now: number;
+  },
+): AggregatorPageView {
+  const safeLimit = Math.max(1, Math.trunc(options.limit) || 24);
+  const rawItems = response?.data.items ?? [];
+  const filteredItems = filterClientItems(channel, rawItems, {
+    search: options.localSearchPaginated ? options.search : '',
+    hiddenConsignmentIds: options.hiddenConsignmentIds,
+    now: options.now,
+  });
+  const orderedItems = channel === 'vegetable_price'
+    ? filteredItems
+    : sortClientItems(filteredItems, options.localOrder);
+  const allListings: AggregatorListing[] = channel === 'vegetable_price'
+    ? mergeVegetablePlayers(orderedItems).map((player) => ({
+      key: player.key,
+      item: player.items[0],
+      records: player.items,
+      crops: player.crops as CropPrice[] | null,
+    }))
+    : orderedItems.map((item) => ({
+      key: String(item.id),
+      item,
+      records: [item],
+      crops: null as CropPrice[] | null,
+    }));
+
+  if (options.localSearchPaginated) {
+    const totalPages = Math.max(1, Math.ceil(allListings.length / safeLimit));
+    const page = Math.max(1, Math.min(Math.trunc(options.page) || 1, totalPages));
+    const start = (page - 1) * safeLimit;
+    const listings = allListings.slice(start, start + safeLimit);
+    return {
+      items: listings.flatMap((entry) => entry.records),
+      listings,
+      total: orderedItems.length,
+      totalPages,
+      page,
+    };
+  }
+
+  const total = Number(response?.data.pagination?.total ?? 0);
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  const page = Math.max(1, Math.min(Math.trunc(options.page) || 1, totalPages));
+  return {
+    items: orderedItems,
+    listings: allListings,
+    total,
+    totalPages,
+    page,
+  };
 }
 
 /** Format timestamp to concise local MM-DD HH:mm or HH:mm if today. */

@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Store, Search, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, Copy, ChevronLeft, ChevronRight, PackageOpen, Download, X, HandHeart, EyeOff, Check } from 'lucide-react';
-import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorOwnerTokens, setAggregatorOwnerToken, getHiddenConsignmentIds, setConsignmentHidden, parseCropsData, mergeVegetablePlayers, type CropPrice } from '@/services/aggregatorService';
+import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorOwnerTokens, setAggregatorOwnerToken, getHiddenConsignmentIds, setConsignmentHidden, parseCropsData, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchRequest, AggregatorItem, AggregatorMutateRequest, WantedOffersData } from '@/types/aggregator';
-import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_OWNER_ENDPOINT, CHANNEL_SITE_URLS, FEATURED_FLOWER_TYPES, PAGE_SIZE_OPTIONS, filterClientItems, sortClientItems, formatCountdownHMS, formatItemTimestamp, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
+import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_OWNER_ENDPOINT, CHANNEL_SITE_URLS, FEATURED_FLOWER_TYPES, PAGE_SIZE_OPTIONS, buildAggregatorPageView, isLocalSearchChannel, formatCountdownHMS, formatItemTimestamp, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './aggregator/AggregatorDialog';
 import { IdentityDialog, IdentityFields, PublishDialog } from './aggregator/AggregatorForms';
-import { useAggregatorFeed, responseBelongsToWindow } from './aggregator/useAggregatorFeed';
+import { LOCAL_SEARCH_PAGE_LIMIT, useAggregatorFeed, responseBelongsToWindow } from './aggregator/useAggregatorFeed';
 import { resolveAggregatorItemIcons } from './aggregator/aggregatorIcons';
 import { AggregatorItemVisual } from './aggregator/AggregatorItemVisual';
 import { getAggregatorErrorKey } from './aggregator/aggregatorUtils';
@@ -23,20 +23,48 @@ export default function AggregatorPage() {
   const [overlay, setOverlay] = useState<Overlay>(null), [busyKeys, setBusyKeys] = useState<string[]>([]);
   const [localOrder, setLocalOrder] = useState<LocalItemOrder>('recent');
   const pending = useRef(new Set<string>()), liked = useRef(new Set<string>());
-  useEffect(() => { const timer = window.setTimeout(() => { setDebounced(search.trim()); setPage(1); }, 350); return () => window.clearTimeout(timer); }, [search]);
-  const query = useMemo<AggregatorFetchRequest>(() => ({ endpoint: CHANNEL_ENDPOINT_MAP[channel], page, limit, ...(['shop', 'consignment', 'wanted'].includes(channel) ? { search: debounced } : {}), ...(channel === 'shop' ? { habitat } : {}), ...(channel === 'vegetable_price' ? { crop, sort: 'price' as const, order } : {}), ...(channel === 'featured_flower' ? { flower } : {}) }), [channel, page, limit, debounced, habitat, crop, order, flower]);
-  const feed = useAggregatorFeed(query);
-  const response = feed.response && feed.response.endpoint === query.endpoint && responseBelongsToWindow(feed.response, feed.now) ? feed.response : null;
-  const filteredItems = filterClientItems(channel, response?.data.items ?? [], { search, hiddenConsignmentIds: new Set(hiddenIds), now: feed.now });
-  const items = channel === 'vegetable_price' ? filteredItems : sortClientItems(filteredItems, localOrder);
-  const listings = channel === 'vegetable_price'
-    ? mergeVegetablePlayers(items).map(player => ({ key: player.key, item: player.items[0], records: player.items, crops: player.crops as CropPrice[] | null }))
-    : items.map(item => ({ key: String(item.id), item, records: [item], crops: null as CropPrice[] | null }));
-  const total = Number(response?.data.pagination?.total ?? 0), totalPages = Math.max(1, Math.ceil(total / limit));
+  const searchTimer = useRef<number | null>(null);
+  const cancelSearchDebounce = () => { if (searchTimer.current !== null) { window.clearTimeout(searchTimer.current); searchTimer.current = null; } };
+  const applySearchImmediate = (next: string) => { cancelSearchDebounce(); setSearch(next); setDebounced(next.trim()); setPage(1); };
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed === debounced) return;
+    searchTimer.current = window.setTimeout(() => { searchTimer.current = null; setDebounced(trimmed); setPage(1); }, 350);
+    return cancelSearchDebounce;
+  }, [search, debounced]);
+  const localSearchActive = isLocalSearchChannel(channel) && Boolean(debounced);
+  const fetchPage = localSearchActive ? 1 : page;
+  const fetchLimit = localSearchActive ? LOCAL_SEARCH_PAGE_LIMIT : limit;
+  const fetchSearch = ['shop', 'consignment', 'wanted'].includes(channel) ? debounced : '';
+  const query = useMemo<AggregatorFetchRequest>(() => ({
+    endpoint: CHANNEL_ENDPOINT_MAP[channel],
+    page: fetchPage,
+    limit: fetchLimit,
+    ...(['shop', 'consignment', 'wanted'].includes(channel) ? { search: fetchSearch } : {}),
+    ...(channel === 'shop' ? { habitat } : {}),
+    ...(channel === 'vegetable_price' ? { crop, sort: 'price' as const, order } : {}),
+    ...(channel === 'featured_flower' ? { flower } : {}),
+  }), [channel, fetchPage, fetchLimit, fetchSearch, habitat, crop, order, flower]);
+  const feed = useAggregatorFeed(query, { aggregateAllPages: localSearchActive });
+  const response = feed.response && feed.response.endpoint === query.endpoint && (!localSearchActive || feed.aggregated === true) && responseBelongsToWindow(feed.response, feed.now) ? feed.response : null;
+  const hiddenSet = useMemo(() => new Set(hiddenIds), [hiddenIds]);
+  const { items, listings, total, totalPages, page: effectivePage } = useMemo(
+    () => buildAggregatorPageView(channel, response, {
+      search: localSearchActive ? (search.trim() || debounced) : '',
+      hiddenConsignmentIds: hiddenSet,
+      localOrder,
+      page,
+      limit,
+      localSearchPaginated: localSearchActive,
+      now: feed.now,
+    }),
+    [channel, response, localSearchActive, search, debounced, hiddenSet, localOrder, page, limit, feed.now],
+  );
+  useEffect(() => { if (response && page > totalPages) setPage(totalPages); }, [response, page, totalPages]);
   const owners = getAggregatorOwnerTokens(CHANNEL_OWNER_ENDPOINT[channel], feed.now);
   const cooldown = Math.max(0, Math.ceil(((response?.cooldownUntil ?? 0) - feed.now) / 1000));
   const nextReset = nextChannelResetMs(channel, feed.now);
-  const switchChannel = (next: AggregatorChannel) => { setChannel(next); setPage(1); setSearch(''); setDebounced(''); setCrop(''); setFlower(''); setLocalOrder('recent'); setOverlay(null); };
+  const switchChannel = (next: AggregatorChannel) => { cancelSearchDebounce(); setChannel(next); setPage(1); setSearch(''); setDebounced(''); setCrop(''); setFlower(''); setLocalOrder('recent'); setOverlay(null); };
   const copy = async (value: string) => { if (await copyTextToClipboard(value)) toast.success(t('aggregator.copied')); else toast.error(t('aggregator.copyFailed')); };
   const run = useCallback(async (key: string, request: AggregatorMutateRequest, refresh = true) => {
     if (pending.current.has(key)) return false;
@@ -60,7 +88,7 @@ export default function AggregatorPage() {
     finally { pending.current.delete(key); setBusyKeys([...pending.current]); }
   };
   const searchSubmit = (event: React.FormEvent) => {
-    event.preventDefault(); setDebounced(search.trim()); setPage(1);
+    event.preventDefault(); applySearchImmediate(search);
     if (channel === 'shop' && search.trim()) void aggregatorMutate({ action: 'track_shop_hot_keyword', data: { keyword: search.trim(), type: 'search' } }).catch(() => {});
   };
   const published = (matches: AggregatorItem[]) => { setOverlay(matches.length ? { type: 'matches', items: matches } : null); void feed.load(true); };
@@ -113,14 +141,14 @@ export default function AggregatorPage() {
       </div>
     </header>
     <div className="shrink-0 border-b border-border/70 bg-bg-primary/60 px-4 py-2 flex flex-wrap items-center gap-2">
-      <form role="search" onSubmit={searchSubmit} className="relative flex-1 min-w-[160px] max-w-sm"><Search className="w-4 h-4 absolute left-3 top-2.5 text-text-muted" /><input type="search" aria-label={t('aggregator.search')} placeholder={t('aggregator.searchHint')} value={search} onChange={e => setSearch(e.target.value)} className={`${inputClass} !pl-9 !pr-8`} />{search && <button type="button" className="absolute right-2 top-2 p-0.5 text-text-muted" aria-label={t('aggregator.clearFilters')} onClick={() => setSearch('')}><X className="w-4 h-4" /></button>}</form>
-      {channel === 'shop' && <><label className="flex gap-2 items-center text-xs text-text-secondary px-2 min-h-9"><input type="checkbox" checked={habitat} onChange={e => { setHabitat(e.target.checked); setPage(1); }} className="accent-accent" />{t('aggregator.habitatOnly')}</label>{feed.hot.map(word => <button key={word} className="px-2 py-1.5 text-xs rounded-full bg-bg-secondary text-text-secondary hover:text-accent" onClick={() => { setSearch(word); setPage(1); }}>{word}</button>)}</>}
+      <form role="search" onSubmit={searchSubmit} className="relative flex-1 min-w-[160px] max-w-sm"><Search className="w-4 h-4 absolute left-3 top-2.5 text-text-muted" /><input type="search" aria-label={t('aggregator.search')} placeholder={t('aggregator.searchHint')} value={search} onChange={e => { setSearch(e.target.value); if (localSearchActive) setPage(1); }} className={`${inputClass} !pl-9 !pr-8`} />{search && <button type="button" className="absolute right-2 top-2 p-0.5 text-text-muted" aria-label={t('aggregator.clearFilters')} onClick={() => applySearchImmediate('')}><X className="w-4 h-4" /></button>}</form>
+      {channel === 'shop' && <><label className="flex gap-2 items-center text-xs text-text-secondary px-2 min-h-9"><input type="checkbox" checked={habitat} onChange={e => { setHabitat(e.target.checked); setPage(1); }} className="accent-accent" />{t('aggregator.habitatOnly')}</label>{feed.hot.map(word => <button key={word} className="px-2 py-1.5 text-xs rounded-full bg-bg-secondary text-text-secondary hover:text-accent" onClick={() => applySearchImmediate(word)}>{word}</button>)}</>}
       {channel === 'vegetable_price' && <><button className={`${buttonClass} !py-1 !min-h-8 ${!crop ? 'text-accent' : ''}`} onClick={() => { setCrop(''); setPage(1); }}>{t('aggregator.all')}</button>{feed.crops.map(c => <button key={c} className={`${buttonClass} !py-1 !min-h-8 ${crop === c ? 'text-accent !bg-accent/10' : ''}`} onClick={() => { setCrop(c); setPage(1); }}>{c}</button>)}<select className={`${inputClass} !w-auto`} aria-label={t('aggregator.sort')} value={order} onChange={e => { setOrder(e.target.value as 'asc' | 'desc'); setPage(1); }}><option value="desc">{t('aggregator.priceDesc')}</option><option value="asc">{t('aggregator.priceAsc')}</option></select><button className={buttonClass} disabled={busyKeys.includes('export') || feed.resetPending} onClick={() => void exportPrices()}><Download className="w-4 h-4" />{t('aggregator.export')}</button></>}
       {channel === 'featured_flower' && <><button className={`${buttonClass} !py-1 !min-h-8 ${!flower ? 'text-accent' : ''}`} onClick={() => { setFlower(''); setPage(1); }}>{t('aggregator.all')}</button>{FEATURED_FLOWER_TYPES.map(f => <button key={f} className={`${buttonClass} !py-1 !min-h-8 ${flower === f ? 'text-accent !bg-accent/10' : ''}`} onClick={() => { setFlower(f); setPage(1); }}>{f}</button>)}</>}
       {channel !== 'vegetable_price' && <select className={`${inputClass} !w-auto`} aria-label={t('aggregator.pageSort')} value={localOrder} onChange={e => setLocalOrder(e.target.value as LocalItemOrder)}>{(['recent', 'oldest', 'name', 'likes'] as const).map(option => <option key={option} value={option}>{t(`aggregator.localSort.${option}`)}</option>)}</select>}
       <span className="ml-auto text-xs text-text-muted whitespace-nowrap">{t('aggregator.total', { count: total })}</span>
       {channel === 'consignment' && hiddenIds.length > 0 && <button className="text-xs text-accent min-h-8" onClick={() => { hiddenIds.forEach(id => setConsignmentHidden(id, false)); setHiddenIds([]); }}>{t('aggregator.restoreHidden', { count: hiddenIds.length })}</button>}
-      <button className="text-xs text-text-muted hover:text-accent min-h-8" onClick={() => { setSearch(''); setCrop(''); setFlower(''); setHabitat(false); setPage(1); }}>{t('aggregator.clearFilters')}</button>
+      <button className="text-xs text-text-muted hover:text-accent min-h-8" onClick={() => { applySearchImmediate(''); setCrop(''); setFlower(''); setHabitat(false); }}>{t('aggregator.clearFilters')}</button>
     </div>
     {((feed.reset && items.length > 0) || feed.error || response?.stale) && <div role={feed.error ? 'alert' : 'status'} className="shrink-0 px-4 py-2 text-xs border-b border-border bg-bg-secondary text-text-secondary">{feed.reset ? t('aggregator.resetNotice') : ''}{feed.error ? ` ${t('aggregator.loadFailed')} ${t(getAggregatorErrorKey(feed.error))}` : ''}{response?.stale ? ` ${t('aggregator.staleHint')}` : ''}</div>}
     <div id="aggregator-panel" role="tabpanel" aria-labelledby={`aggregator-tab-${channel}`} aria-busy={feed.loading} className="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col">
@@ -133,7 +161,7 @@ export default function AggregatorPage() {
     </div>
     <footer className="shrink-0 border-t border-border bg-bg-secondary px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
       <div className="flex items-center gap-2 flex-wrap"><Store className="w-3.5 h-3.5 text-accent" /><span>{t('aggregator.total', { count: total })}</span><span className="text-text-muted">{response?.windowKey || aggregatorWindowKey(query.endpoint, feed.now) || t('aggregator.rolling')}</span>{feed.status && <span className="text-text-muted">{t('aggregator.cacheStats', { hits: feed.status.totalCacheHits, requests: feed.status.totalUpstreamRequests })}</span>}</div>
-      <div className="flex items-center gap-2"><select className={`${inputClass} !w-auto !py-1 text-xs`} aria-label={t('aggregator.pageSize')} value={limit} onChange={e => { setLimit(Number(e.target.value)); setPage(1); }}>{PAGE_SIZE_OPTIONS.map(n => <option key={n} value={n}>{t('aggregator.perPage', { count: n })}</option>)}</select><button className={`${buttonClass} !p-1.5 !min-h-8`} aria-label={t('aggregator.previousPage')} disabled={page <= 1 || feed.loading} onClick={() => setPage(p => p - 1)}><ChevronLeft className="w-4 h-4" /></button><span className="tabular-nums">{page} / {totalPages}</span><button className={`${buttonClass} !p-1.5 !min-h-8`} aria-label={t('aggregator.nextPage')} disabled={page >= totalPages || feed.loading} onClick={() => setPage(p => p + 1)}><ChevronRight className="w-4 h-4" /></button></div>
+      <div className="flex items-center gap-2"><select className={`${inputClass} !w-auto !py-1 text-xs`} aria-label={t('aggregator.pageSize')} value={limit} onChange={e => { setLimit(Number(e.target.value)); setPage(1); }}>{PAGE_SIZE_OPTIONS.map(n => <option key={n} value={n}>{t('aggregator.perPage', { count: n })}</option>)}</select><button className={`${buttonClass} !p-1.5 !min-h-8`} aria-label={t('aggregator.previousPage')} disabled={effectivePage <= 1 || feed.loading} onClick={() => setPage(Math.max(1, effectivePage - 1))}><ChevronLeft className="w-4 h-4" /></button><span className="tabular-nums">{effectivePage} / {totalPages}</span><button className={`${buttonClass} !p-1.5 !min-h-8`} aria-label={t('aggregator.nextPage')} disabled={effectivePage >= totalPages || feed.loading} onClick={() => setPage(Math.min(totalPages, effectivePage + 1))}><ChevronRight className="w-4 h-4" /></button></div>
     </footer>
     {overlay?.type === 'identity' && <IdentityDialog onClose={() => setOverlay(null)} />}
     {overlay?.type === 'publish' && <PublishDialog key={channel} channel={channel} onClose={() => setOverlay(null)} onPublished={published} />}
