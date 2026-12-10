@@ -327,7 +327,7 @@ def verify_runtime(output: Path):
     # Importing main registers actions/recognitions; it does not start the socket server or control the game.
     check = """
 import pathlib
-import cv2, numpy, scipy, strenum
+import cv2, numpy
 from maa.resource import Resource
 from maa.tasker import Tasker
 root = pathlib.Path.cwd()
