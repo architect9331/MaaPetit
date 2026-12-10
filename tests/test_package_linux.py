@@ -2,19 +2,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-import sys
 import tarfile
 import tempfile
 import unittest
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS_DIR = ROOT / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
-
-import package_linux  # noqa: E402
-import release  # noqa: E402
+import package_linux
+import release
 
 
 class TestPackageLinuxHelpers(unittest.TestCase):

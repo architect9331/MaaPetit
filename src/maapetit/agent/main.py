@@ -7,15 +7,11 @@ if sys.stdout and hasattr(sys.stdout, "reconfigure"):
 if sys.stderr and hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-agent_dir = Path(__file__).resolve().parent
-project_dir = agent_dir.parent
-for candidate in (str(project_dir), str(agent_dir)):
-    if candidate not in sys.path:
-        sys.path.insert(0, candidate)
+from maapetit.paths import app_root
+
+project_dir = app_root()
 
 if not os.environ.get("MAAFW_BINARY_PATH"):
-    # agent/ 在 Linux 开发脚本中是指向仓库的软链：Path(__file__).resolve() 指向仓库根，
-    # 而实际运行目录是 .build/linux-dev，因此再回退到当前工作目录下的 maafw。
     for maafw_dir in (project_dir / "maafw", Path.cwd() / "maafw"):
         if maafw_dir.is_dir():
             os.environ["MAAFW_BINARY_PATH"] = str(maafw_dir)
@@ -24,18 +20,18 @@ if not os.environ.get("MAAFW_BINARY_PATH"):
 from maa.agent.agent_server import AgentServer
 from maa.tasker import Tasker
 
-import agent.action.bazaar_bridge_fishing
-import agent.action.claim_tasks
-import agent.action.close_game
-import agent.action.coastal_fishing
-import agent.action.cooking
-import agent.action.daily_config
-import agent.action.daily_tasks
-import agent.action.exploration
-import agent.action.fishing
-import agent.action.game_key
-import agent.action.start_game
-import agent.recognition.ui_template
+import maapetit.agent.action.bazaar_bridge_fishing
+import maapetit.agent.action.claim_tasks
+import maapetit.agent.action.close_game
+import maapetit.agent.action.coastal_fishing
+import maapetit.agent.action.cooking
+import maapetit.agent.action.daily_config
+import maapetit.agent.action.daily_tasks
+import maapetit.agent.action.exploration
+import maapetit.agent.action.fishing
+import maapetit.agent.action.game_key
+import maapetit.agent.action.start_game
+import maapetit.agent.recognition.ui_template
 
 
 def main():

@@ -6,15 +6,16 @@ import re
 import time as _wall_time
 from typing import Iterable, Sequence
 
-from diagnostics import FailureEvidence
-from game_keys import DEFAULTS, GameKeys, parse_key
-from game_view import DisplayProfile, GameViewport, REFERENCE_VIEWPORT, display_profile, require_game_frame
-from message_log import write_message
-from navigation.controller import ForegroundInput, scroll_controller, swipe_controller
-from task_control import active_session, task_time
-from telemetry import record_perf_sample
+from maapetit.agent.diagnostics import FailureEvidence
+from maapetit.agent.game_keys import DEFAULTS, GameKeys, parse_key
+from maapetit.agent.game_view import DisplayProfile, GameViewport, REFERENCE_VIEWPORT, display_profile, require_game_frame
+from maapetit.agent.message_log import write_message
+from maapetit.agent.navigation.controller import ForegroundInput, scroll_controller, swipe_controller
+from maapetit.agent.task_control import active_session, task_time
+from maapetit.agent.telemetry import record_perf_sample
+from maapetit.paths import app_root
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = app_root()
 RESOURCE = ROOT / "resource"
 FULL_ROI = (0, 0, 1280, 720)
 

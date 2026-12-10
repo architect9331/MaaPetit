@@ -7,8 +7,8 @@ from enum import StrEnum
 import cv2
 import numpy as np
 
-from client_config import node_action_params
-from navigation.models import NavigationError
+from maapetit.agent.client_config import node_action_params
+from maapetit.agent.navigation.models import NavigationError
 
 
 DISPLAY_PROFILE_NODE = "MaaPetit_DisplayProfile"

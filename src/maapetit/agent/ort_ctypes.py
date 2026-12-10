@@ -99,7 +99,9 @@ def find_onnxruntime_dll(explicit_path: str | Path | None = None) -> Path | None
         env_dir = os.environ.get("MAAFW_BINARY_PATH")
         if env_dir:
             directories.append(Path(env_dir))
-        repo_root = Path(__file__).resolve().parents[1]
+        from maapetit.paths import app_root
+
+        repo_root = app_root()
         directories.append(repo_root / "maafw")
         directories.append(Path.cwd() / "maafw")
         try:

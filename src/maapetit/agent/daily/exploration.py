@@ -24,15 +24,15 @@ import time as wall_time
 import cv2
 import numpy as np
 
-from client_config import node_action_params
-from daily.runtime import RESOURCE, Runtime
-from game_view import DisplayProfile, GameFrameSizeError, require_game_frame, scale_bottom_anchored_roi
-from mouse_guard import has_unmodified_key_down
-from navigation.beacon_nav import VK_LSHIFT, sprint_button_state
-from navigation.controller import ForegroundInput, scroll_controller, swipe_controller
-from navigation.models import GameWindowClosed
-from scheduling import PeriodicSchedule
-from task_control import TaskStopped, active_session
+from maapetit.agent.client_config import node_action_params
+from maapetit.agent.daily.runtime import RESOURCE, Runtime
+from maapetit.agent.game_view import DisplayProfile, GameFrameSizeError, require_game_frame, scale_bottom_anchored_roi
+from maapetit.agent.mouse_guard import has_unmodified_key_down
+from maapetit.agent.navigation.beacon_nav import VK_LSHIFT, sprint_button_state
+from maapetit.agent.navigation.controller import ForegroundInput, scroll_controller, swipe_controller
+from maapetit.agent.navigation.models import GameWindowClosed
+from maapetit.agent.scheduling import PeriodicSchedule
+from maapetit.agent.task_control import TaskStopped, active_session
 
 
 # Normalized 1280x720 ROIs calibrated from launch-day 《星布谷地》 screenshots.
@@ -1263,7 +1263,7 @@ class Exploration(Runtime):
         tpl = self._tool_tab_tpl
         if tpl is None:
             return None
-        from fishing_vision import TOOL_TAB_CC_THRESHOLD, TOOL_TAB_SQ_THRESHOLD, tool_tab_match_scores
+        from maapetit.agent.fishing_vision import TOOL_TAB_CC_THRESHOLD, TOOL_TAB_SQ_THRESHOLD, tool_tab_match_scores
 
         cc, sq = tool_tab_match_scores(frame, tpl)
         return cc >= TOOL_TAB_CC_THRESHOLD and sq >= TOOL_TAB_SQ_THRESHOLD
@@ -1274,7 +1274,7 @@ class Exploration(Runtime):
             return False
         if tab_visible is False:
             return False
-        from fishing_vision import (
+        from maapetit.agent.fishing_vision import (
             detect_friend_summary_popup,
             detect_incoming_call_popup,
             is_cast_line_active,
@@ -1376,8 +1376,8 @@ class Exploration(Runtime):
 
     def _run_auto_reel(self, adapter: ForegroundInput, vision):
         """Reel a hooked fish with initial lift hold, red-line pulsing, and background support."""
-        from coastal_vision import CoastalVision, detect_runtime_reticle
-        from fishing_vision import run_reel_loop
+        from maapetit.agent.coastal_vision import CoastalVision, detect_runtime_reticle
+        from maapetit.agent.fishing_vision import run_reel_loop
 
         detect_reticle = None
         if getattr(self, "_coastal_reticle_vision", None) is None:
@@ -1469,13 +1469,13 @@ class Exploration(Runtime):
                     self.log("自动拾取未启用任何子开关或自定义白名单，将跳过。")
                     pickup_on = False
         if fishing_on:
-            from fishing_vision import FishingVision
+            from maapetit.agent.fishing_vision import FishingVision
             self._fishing_vision = FishingVision(fullscreen=self.display_profile == DisplayProfile.FULLSCREEN)
             if not self._fishing_vision.bite_ready:
                 self.log("缺少咬钩图标模板（resource/image/fishing/bite_icon.png），自动提竿将跳过。")
                 fishing_on = False
         if auto_eat_on:
-            from food_vision import FoodVision, VK_Z, dismiss_overeat_confirm
+            from maapetit.agent.food_vision import FoodVision, VK_Z, dismiss_overeat_confirm
             self._food_vision = FoodVision()
             if not self._food_vision.ready:
                 self.log("缺少食物状态识别模板（resource/image/exploration/food_*.png），自动吃食物将跳过。")
@@ -1484,26 +1484,26 @@ class Exploration(Runtime):
             VK_Z = ord("Z")
             dismiss_overeat_confirm = None
         if auto_jump_on:
-            from jump_vision import has_jump_prompt
+            from maapetit.agent.jump_vision import has_jump_prompt
         else:
             has_jump_prompt = None
         extract_yellow_candidates = None
         if auto_catch_on:
-            from tongs_vision import TongsVision, extract_yellow_catch_candidates
+            from maapetit.agent.tongs_vision import TongsVision, extract_yellow_catch_candidates
             extract_yellow_candidates = extract_yellow_catch_candidates
             self._tongs_vision = TongsVision()
             if not self._tongs_vision.ready:
                 self.log("缺少赶海识别模板（resource/image/exploration/tongs_catch_icon.png），自动赶海将跳过。")
                 auto_catch_on = False
         if auto_bug_on:
-            from tongs_vision import BugNetVision, extract_yellow_catch_candidates
+            from maapetit.agent.tongs_vision import BugNetVision, extract_yellow_catch_candidates
             extract_yellow_candidates = extract_yellow_catch_candidates
             self._bug_vision = BugNetVision()
             if not self._bug_vision.ready:
                 self.log("缺少捕虫识别模板（resource/image/exploration/bug_catch_icon.png），自动捕虫将跳过。")
                 auto_bug_on = False
         if rhythm_on:
-            from rhythm_vision import RhythmVision, run_rhythm_session
+            from maapetit.agent.rhythm_vision import RhythmVision, run_rhythm_session
             self._rhythm_vision = RhythmVision(vertical_scale_fn=lambda: self.capture_vertical_scale)
             if not self._rhythm_vision.ready:
                 self.log("缺少节奏挑战识别模板（resource/image/rhythm/），自动节奏挑战将跳过。")
@@ -1513,7 +1513,7 @@ class Exploration(Runtime):
         cook_ctrl = None
         cook_continue_pt = (590, 660)
         if cooking_on:
-            from cooking_vision import CookingSkipController, CookingVision, SAFE_CONTINUE_CLICK
+            from maapetit.agent.cooking_vision import CookingSkipController, CookingVision, SAFE_CONTINUE_CLICK
             cook_continue_pt = SAFE_CONTINUE_CLICK
             self._cooking_vision = CookingVision()
             if not self._cooking_vision.ready:
@@ -1532,7 +1532,7 @@ class Exploration(Runtime):
                 )
         claim_helpers = None
         if footprints_on or encyclopedia_on:
-            import claim_assist as claim_helpers
+            from maapetit.agent import claim_assist as claim_helpers
             self._collection_vision = claim_helpers.CollectionAssistVision()
             if not self._collection_vision.ready:
                 self.log("缺少橙色礼物角标模板（resource/image/ui/gift_badge.png），足迹手册/万象收藏自动领取将跳过。")
@@ -1856,7 +1856,7 @@ class Exploration(Runtime):
                             )
                             rhythm_dur = round(max(0.0, wall_time.monotonic() - rhythm_t0), 1)
                             try:
-                                from telemetry import emit_event, get_perf_summary
+                                from maapetit.agent.telemetry import emit_event, get_perf_summary
 
                                 perf = get_perf_summary()
                                 r_payload = {
@@ -2238,7 +2238,7 @@ class Exploration(Runtime):
                             caught_radiant = False
                             if result.outcome in ("caught", "new_catch"):
                                 try:
-                                    from fishing_vision import (
+                                    from maapetit.agent.fishing_vision import (
                                         inspect_catch_toast_rarity,
                                         recognize_catch_info,
                                         wait_for_catch_dialogue_settle,
@@ -2267,7 +2267,7 @@ class Exploration(Runtime):
                                 except Exception:
                                     caught_name = None
                                 if assist_fishing_tracker is None:
-                                    from fishing_stats import FishingSessionTracker
+                                    from maapetit.agent.fishing_stats import FishingSessionTracker
 
                                     assist_fishing_tracker = FishingSessionTracker(
                                         "assist",
@@ -2677,7 +2677,7 @@ class Exploration(Runtime):
                 except Exception:
                     pass
             try:
-                from telemetry import emit_event, record_task_metrics
+                from maapetit.agent.telemetry import emit_event, record_task_metrics
 
                 assist_dur = round(max(0.0, wall_time.monotonic() - assist_started), 1)
                 assist_counts = {

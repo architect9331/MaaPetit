@@ -15,13 +15,13 @@ import time as wall_time
 
 from maa.custom_action import CustomAction
 
-from client_config import parse_custom_param
-from daily.runtime import Runtime
-from game_view import GameFrameSizeError, require_game_frame
-from navigation.models import GameWindowClosed
-from network_recovery import NetworkReconnectGuard
-from registration import agent_action
-from task_control import TaskStopped, active_session, task_time as time
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.game_view import GameFrameSizeError, require_game_frame
+from maapetit.agent.navigation.models import GameWindowClosed
+from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.registration import agent_action
+from maapetit.agent.task_control import TaskStopped, active_session, task_time as time
 
 
 TITLE_BTN_ROI = (480, 545, 320, 95)
@@ -75,7 +75,7 @@ def _is_hwnd_alive(runtime: Runtime) -> bool:
         info = runtime.controller.info
     except Exception:
         return True
-    from navigation.controller import is_win32_controller_info
+    from maapetit.agent.navigation.controller import is_win32_controller_info
 
     if not is_win32_controller_info(info):
         return True

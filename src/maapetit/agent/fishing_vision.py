@@ -15,8 +15,8 @@ import re
 import cv2
 import numpy as np
 
-from daily.runtime import RESOURCE
-from fish_rarity import (
+from maapetit.agent.daily.runtime import RESOURCE
+from maapetit.agent.fish_rarity import (
     ALL_KNOWN_FISH_NAMES,
     CHINESE_FISH_ALIASES,
     ENGLISH_FISH_ALIASES,
@@ -25,7 +25,7 @@ from fish_rarity import (
     normalize_fish_lookup_name,
     resolve_truncated_fish_name,
 )
-from game_view import scale_bottom_anchored_roi
+from maapetit.agent.game_view import scale_bottom_anchored_roi
 
 
 BAG_FULL_KEYWORDS = (
@@ -892,7 +892,7 @@ def format_harvest_summary(
     """Format caught fish counts into a concise human-readable log summary, marking purple/gold fish."""
     if not counts:
         return ""
-    from fish_rarity import resolve_fish_rarity
+    from maapetit.agent.fish_rarity import resolve_fish_rarity
 
     rarity_hints = fish_rarity or {}
 
@@ -1870,7 +1870,7 @@ def retract_cast_and_wait(
     is still hidden before every retry click, and lets the Tab badge finish fading in
     when the idle rod silhouette appears slightly earlier.
     """
-    from task_control import task_time
+    from maapetit.agent.task_control import task_time
 
     tool_tab_ready = bool(getattr(vision, "tool_tab_ready", False))
     hud_checkable = bool(tool_tab_ready or getattr(vision, "rod_action_ready", False))
@@ -1932,7 +1932,7 @@ def _detect_windows_hdr_active(controller=None) -> bool:
                 return mon_hdr
     # 3. 原生控制器或缺少单屏字段时，回退旧版全局 DisplayConfig 查询。
     try:
-        from coastal_samples import _is_windows_hdr_enabled
+        from maapetit.agent.coastal_samples import _is_windows_hdr_enabled
 
         return bool(_is_windows_hdr_enabled())
     except Exception:
@@ -2108,7 +2108,7 @@ def run_reel_loop(
         chk = capture_frame()
         if chk is not None:
             if check_network_disconnect is not None and isinstance(chk, np.ndarray):
-                from network_recovery import detect_center_prompt_modal
+                from maapetit.agent.network_recovery import detect_center_prompt_modal
 
                 if detect_center_prompt_modal(chk):
                     net_state = check_network_disconnect(chk)
@@ -2170,7 +2170,7 @@ def run_reel_loop(
             center_modal_hint = False
             if check_network_disconnect is not None and (now - last_net_check_at) >= 1.0:
                 last_net_check_at = now
-                from network_recovery import detect_center_prompt_modal
+                from maapetit.agent.network_recovery import detect_center_prompt_modal
 
                 center_modal_hint = bool(
                     isinstance(frame, np.ndarray) and detect_center_prompt_modal(frame)
@@ -2195,7 +2195,7 @@ def run_reel_loop(
                     # Guard against a freshly opened network disconnect modal whose blurred
                     # background Tab icon still satisfies `_is_idle_hud` between 1.0s throttles.
                     if check_network_disconnect is not None and isinstance(frame, np.ndarray):
-                        from network_recovery import detect_center_prompt_modal
+                        from maapetit.agent.network_recovery import detect_center_prompt_modal
 
                         if detect_center_prompt_modal(frame):
                             _hold(False)
@@ -2605,7 +2605,7 @@ def _is_map_blocking(runtime, frame) -> bool:
     if not is_map_overlay_frame(frame):
         return False
     if callable(getattr(runtime, "find_text", None)):
-        from navigation.beacon_nav import _is_map_open
+        from maapetit.agent.navigation.beacon_nav import _is_map_open
 
         return bool(_is_map_open(runtime, frame))
     return True
@@ -2757,7 +2757,7 @@ def dismiss_fishing_blocking_popup(
     Intended to be called only when the normal fishing HUD is missing/blocked or when a fast visual
     popup detector triggers, so normal gameplay incurs 0 OCR cost.
     """
-    from food_vision import VK_ESCAPE, dismiss_overeat_confirm
+    from maapetit.agent.food_vision import VK_ESCAPE, dismiss_overeat_confirm
 
     curr = runtime.capture() if frame is None else frame
     if curr is None or not callable(getattr(runtime, "ocr", None)):
@@ -2952,7 +2952,7 @@ def ensure_fishing_rod_equipped(
             if vision.is_fishing_rod_equipped(curr):
                 return True
 
-    from navigation.controller import relative_camera
+    from maapetit.agent.navigation.controller import relative_camera
 
     tool_vk = _resolve_tool_ring_vk(runtime)
     attempts = max(1, int(max_attempts))

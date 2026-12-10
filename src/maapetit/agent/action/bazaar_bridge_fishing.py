@@ -32,7 +32,7 @@ import numpy as np
 
 from maa.custom_action import CustomAction
 
-from bazaar_fishing_vision import (
+from maapetit.agent.bazaar_fishing_vision import (
     BAZAAR_RED_LINE_ROI,
     BazaarBridgeLocalizer,
     BazaarOtherCastCache,
@@ -49,9 +49,9 @@ from bazaar_fishing_vision import (
     world_delta_to_camera,
     wrap_angle_deg,
 )
-from client_config import parse_custom_param
-from coastal_samples import CoastalSampleCollector, submit_aim_samples
-from coastal_vision import (
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.coastal_samples import CoastalSampleCollector, submit_aim_samples
+from maapetit.agent.coastal_vision import (
     CoastalVision,
     FishShadow,
     aim_and_cast_reticle,
@@ -59,12 +59,12 @@ from coastal_vision import (
     RECAST_SEARCH_RADIUS_PX,
     reacquire_nearby_fish,
 )
-from daily.exploration import DialogueDetector
-from daily.runtime import Runtime
-from game_view import DisplayProfile
-from network_recovery import NetworkReconnectGuard
-from fishing_stats import FishingSessionTracker
-from fishing_vision import (
+from maapetit.agent.daily.exploration import DialogueDetector
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.game_view import DisplayProfile
+from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.fishing_stats import FishingSessionTracker
+from maapetit.agent.fishing_vision import (
     BAG_FULL_KEYWORDS,
     BiteHit,
     CATCH_TOAST_ROI,
@@ -92,12 +92,12 @@ from fishing_vision import (
     retract_if_line_still_active,
     run_reel_loop,
 )
-from food_vision import FoodVision, dismiss_overeat_confirm, perform_safe_eat
-from game_keys import Binding
-from navigation.beacon_nav import VK_LSHIFT, _is_sprinting
-from navigation.controller import ForegroundInput, relative_camera
-from registration import agent_action
-from task_control import active_clock, task_time
+from maapetit.agent.food_vision import FoodVision, dismiss_overeat_confirm, perform_safe_eat
+from maapetit.agent.game_keys import Binding
+from maapetit.agent.navigation.beacon_nav import VK_LSHIFT, _is_sprinting
+from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
+from maapetit.agent.registration import agent_action
+from maapetit.agent.task_control import active_clock, task_time
 
 
 _MAX_CATCHES_PER_SPOT = 8
@@ -2007,7 +2007,7 @@ class BazaarBridgeFishingAction(CustomAction):
                     "avoided_spots": avoided_spots,
                 },
             )
-            from telemetry import record_task_metrics
+            from maapetit.agent.telemetry import record_task_metrics
 
             cancel_reasons = {
                 k[7:]: int(v) for k, v in spot_stats.items() if k.startswith("cancel:") and v > 0

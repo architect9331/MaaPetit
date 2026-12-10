@@ -9,7 +9,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from game_view import scale_bottom_anchored_roi
+from maapetit.agent.game_view import scale_bottom_anchored_roi
 
 
 # Normalized 1280x720 ROI covering the right-side yellow circular `[␣]` jump prompt.

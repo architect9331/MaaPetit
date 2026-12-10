@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
-from client_config import parse_custom_param
-from registration import agent_recognition
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.registration import agent_recognition
 from maa.custom_recognition import CustomRecognition
 
-from daily.settings import ROOT
-from vision import prepared_template
+from maapetit.agent.daily.settings import ROOT
+from maapetit.agent.vision import prepared_template
 
 
 @agent_recognition("maapetit.ui_template")

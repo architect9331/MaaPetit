@@ -8,7 +8,7 @@ import unittest
 import cv2
 import numpy as np
 
-from fishing_vision import (
+from maapetit.agent.fishing_vision import (
     BLOCKING_DISMISS_POINT,
     FRIEND_SUMMARY_TITLE_ROI,
     _matches_blocking_overlay_texts,
@@ -18,7 +18,7 @@ from fishing_vision import (
     make_pre_eat_ready_fn,
     run_reel_loop,
 )
-from food_vision import (
+from maapetit.agent.food_vision import (
     FOOD_SLOT_ROI,
     FOOD_Z_ROI,
     FoodStatus,
@@ -34,7 +34,7 @@ from food_vision import (
     is_overeat_confirm_texts,
     perform_safe_eat,
 )
-from daily.exploration import (
+from maapetit.agent.daily.exploration import (
     DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
     match_dialogue_choice_blacklist,
 )
@@ -931,7 +931,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
         self.assertNotIn(0, adapter.buttons)
 
     def test_dismiss_fishing_blocking_popup_closes_phone_menu_and_quick_food_panel(self) -> None:
-        from food_vision import VK_ESCAPE
+        from maapetit.agent.food_vision import VK_ESCAPE
 
         pressed: list[int] = []
 
@@ -1009,7 +1009,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
     def test_coastal_reel_dismiss_popup_callback_handles_tuple_and_bool(self) -> None:
         from collections import Counter
         from unittest.mock import patch
-        import action.coastal_fishing as cf_mod
+        from maapetit.agent.action import coastal_fishing as cf_mod
 
         fake_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         observed: list[bool] = []
@@ -1080,7 +1080,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
         self.assertEqual(observed, [True, False, False])
 
     def test_monthly_card_classifier_handles_renewal_hint_and_blank_claim_variants(self) -> None:
-        from fishing_vision import BLOCKING_MODAL_ROI, BLOCKING_PROMPT_ROI
+        from maapetit.agent.fishing_vision import BLOCKING_MODAL_ROI, BLOCKING_PROMPT_ROI
 
         # Prompt ROI and Modal ROI must overlap vertically (no y=560..620 blind gap).
         self.assertGreaterEqual(BLOCKING_MODAL_ROI[1] + BLOCKING_MODAL_ROI[3], BLOCKING_PROMPT_ROI[1])
@@ -1150,7 +1150,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
         self.assertEqual(calls, [(640, 675, False), (640, 596, True), (640, 675, False)])
 
     def test_dismiss_blocking_popup_rejects_recharge_body_even_when_prompt_matches(self) -> None:
-        import fishing_vision as fv_mod
+        from maapetit.agent import fishing_vision as fv_mod
 
         calls: list[tuple[int, int]] = []
         rt = SimpleNamespace(
@@ -1174,7 +1174,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
     def test_bite_wait_dismisses_monthly_card_when_both_idle_and_active_rod_hud_occluded(self) -> None:
         from collections import Counter
         from unittest.mock import patch
-        import action.coastal_fishing as cf_mod
+        from maapetit.agent.action import coastal_fishing as cf_mod
 
         fake_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         clock = {"t": 0.0}
@@ -1322,7 +1322,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
 
     def test_reel_loop_backs_off_and_resumes_hold_on_unmatched_social_popup_cue(self) -> None:
         from unittest.mock import patch
-        import fishing_vision as fv_mod
+        from maapetit.agent import fishing_vision as fv_mod
 
         clock = [0.0]
         dismiss_times: list[float] = []

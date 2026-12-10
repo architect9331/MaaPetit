@@ -8,10 +8,12 @@ from pathlib import Path
 from threading import Lock
 
 
+from maapetit.paths import app_root
+
 _ACTION = ContextVar("maapetit_message_action", default=None)
 _LOCK = Lock()
 # The client exports and clears .log files recursively under debug/.
-_DIRECTORY = Path(__file__).resolve().parents[1] / "debug/messages"
+_DIRECTORY = app_root() / "debug/messages"
 
 
 @contextmanager

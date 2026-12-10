@@ -8,8 +8,8 @@ import unittest
 import cv2
 import numpy as np
 
-from action.cooking import run_auto_cook_loop
-from cooking_vision import (
+from maapetit.agent.action.cooking import run_auto_cook_loop
+from maapetit.agent.cooking_vision import (
     CookingSkipController,
     CookingVision,
     SLOT_SWATCH_BLUE_BGR,
@@ -602,7 +602,7 @@ class TestCookingVision(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
 
-        from action.cooking import AutoCookAction, AutoCookResult
+        from maapetit.agent.action.cooking import AutoCookAction, AutoCookResult
 
         captured: dict[str, object] = {}
 
@@ -618,10 +618,10 @@ class TestCookingVision(unittest.TestCase):
         )
         action = AutoCookAction()
         with (
-            patch("action.cooking.Runtime", return_value=SimpleNamespace()),
-            patch("action.cooking.CookingVision", return_value=self.vision),
-            patch("action.cooking.run_auto_cook_loop", side_effect=_fake_loop),
-            patch("telemetry.record_task_metrics"),
+            patch("maapetit.agent.action.cooking.Runtime", return_value=SimpleNamespace()),
+            patch("maapetit.agent.action.cooking.CookingVision", return_value=self.vision),
+            patch("maapetit.agent.action.cooking.run_auto_cook_loop", side_effect=_fake_loop),
+            patch("maapetit.agent.telemetry.record_task_metrics"),
         ):
             ok = AutoCookAction.run.__wrapped__(action, SimpleNamespace(), argv)
         self.assertTrue(ok)
@@ -813,7 +813,7 @@ class TestCookingVision(unittest.TestCase):
             rt.clock += 0.25
             return rt.clock
 
-        with patch("action.cooking.task_time.monotonic", side_effect=_fake_monotonic):
+        with patch("maapetit.agent.action.cooking.task_time.monotonic", side_effect=_fake_monotonic):
             res = run_auto_cook_loop(
                 rt,
                 self.vision,
@@ -835,9 +835,9 @@ class TestCookingVision(unittest.TestCase):
     def test_resident_click_point_restore_cursor_foreground_and_background(self) -> None:
         from types import SimpleNamespace
 
-        from cooking_vision import SAFE_CONTINUE_CLICK
-        from daily.exploration import Exploration
-        from game_view import REFERENCE_VIEWPORT
+        from maapetit.agent.cooking_vision import SAFE_CONTINUE_CLICK
+        from maapetit.agent.daily.exploration import Exploration
+        from maapetit.agent.game_view import REFERENCE_VIEWPORT
 
         exp = Exploration.__new__(Exploration)
         exp._input_viewport = lambda: REFERENCE_VIEWPORT  # type: ignore[method-assign]

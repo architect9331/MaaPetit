@@ -22,13 +22,14 @@ import secrets
 import threading
 import urllib.request
 
-from coastal_samples import (
+from maapetit.agent.coastal_samples import (
     _QUOTA_FILE as _SAMPLE_QUOTA_FILE,
     _load_quota_state as _load_sample_quota_state,
     collect_environment_metadata,
 )
+from maapetit.paths import app_root
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = app_root()
 _TELEMETRY_QUOTA_FILE = ROOT / "config" / "telemetry_quota.json"
 _TELEMETRY_LOCK = threading.Lock()
 DAILY_EVENT_LIMIT = 24

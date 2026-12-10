@@ -26,9 +26,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from coastal_ai import get_fish_detector
-from coastal_vision import FishShadow, PLAYER_SCREEN_CENTER
-from daily.runtime import RESOURCE
+from maapetit.agent.coastal_ai import get_fish_detector
+from maapetit.agent.coastal_vision import FishShadow, PLAYER_SCREEN_CENTER
+from maapetit.agent.daily.runtime import RESOURCE
 
 
 # Bazaar top-down red-line bounds (canal water spans y ~ 95..460 across the upper half).

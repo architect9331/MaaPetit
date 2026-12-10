@@ -24,11 +24,12 @@ from pathlib import Path
 import time
 from uuid import uuid4
 
-from daily.clock import server_day_key
-from file_io import read_json, write_json
-from fish_rarity import RARE_TIERS, resolve_fish_rarity
+from maapetit.agent.daily.clock import server_day_key
+from maapetit.agent.file_io import read_json, write_json
+from maapetit.agent.fish_rarity import RARE_TIERS, resolve_fish_rarity
+from maapetit.paths import app_root
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = app_root()
 SCHEMA_VERSION = 1
 MAX_DAYS = 400
 MAX_SESSIONS_PER_DAY = 200

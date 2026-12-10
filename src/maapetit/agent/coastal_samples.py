@@ -23,9 +23,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from diagnostics import diagnostic_image
+from maapetit.agent.diagnostics import diagnostic_image
+from maapetit.paths import app_root
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = app_root()
 DAILY_SAMPLE_LIMIT = 10
 DAILY_ROUTINE_LIMIT = 4
 JPEG_QUALITY = 82

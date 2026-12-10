@@ -15,8 +15,8 @@ from typing import Callable, Iterable, Sequence
 
 import numpy as np
 
-from client_config import node_action_params
-from task_control import task_time
+from maapetit.agent.client_config import node_action_params
+from maapetit.agent.task_control import task_time
 
 
 NETWORK_RECONNECT_NODE = "MaaPetit_NetworkReconnect"
@@ -570,7 +570,7 @@ def _is_main_world_ready(runtime, frame, *, fishing_vision=None) -> bool:
     if _find_text_safe(runtime, ("显示鼠标",), roi=BOTTOM_LEFT_HUD_ROI, frame=frame) is not None:
         return True
     if fishing_vision is not None:
-        from fishing_vision import is_idle_hud
+        from maapetit.agent.fishing_vision import is_idle_hud
 
         if is_idle_hud(fishing_vision, frame):
             return True

@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-import telemetry as tm
-from diagnostics import diagnostic_image
+from maapetit.agent import telemetry as tm
+from maapetit.agent.diagnostics import diagnostic_image
 
 
 class TestDiagnosticUidMask(unittest.TestCase):
@@ -181,8 +181,8 @@ class TestStructuredTelemetry(unittest.TestCase):
         from collections import Counter
         from types import SimpleNamespace
         import numpy as np
-        import action.bazaar_bridge_fishing as bf_mod
-        import coastal_vision as cv_mod
+        from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
+        from maapetit.agent import coastal_vision as cv_mod
 
         action = bf_mod.BazaarBridgeFishingAction()
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -264,7 +264,7 @@ class TestStructuredTelemetry(unittest.TestCase):
         self.assertEqual(stats["gold_catches"], 1)
 
     def test_silent_helper_actions_never_emit_task_summary(self):
-        import registration as reg_mod
+        from maapetit.agent import registration as reg_mod
 
         for helper_action in (
             "LogMessageAction",
@@ -282,8 +282,8 @@ class TestStructuredTelemetry(unittest.TestCase):
     def test_navigation_errors_after_stop_count_as_stopped(self) -> None:
         from types import SimpleNamespace
 
-        from navigation.models import GameWindowClosed, NavigationError
-        import registration as reg_mod
+        from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
+        from maapetit.agent import registration as reg_mod
 
         def outcome_of(error: Exception, *, stopping: bool) -> tuple[str, bool]:
             token = reg_mod._LOCAL_REGISTRATION.set(True)
@@ -302,7 +302,7 @@ class TestStructuredTelemetry(unittest.TestCase):
                 patch.object(reg_mod, "emit_event") as emit,
                 patch.object(reg_mod, "emit_env_profile_once"),
                 patch.object(reg_mod.traceback, "print_exc") as print_exc,
-                patch("task_control.FailureEvidence.save") as save,
+                patch("maapetit.agent.task_control.FailureEvidence.save") as save,
             ):
                 self.assertFalse(Probe().run(context, SimpleNamespace(node_name="test")))
             self.assertEqual(print_exc.called, save.called)
@@ -317,7 +317,7 @@ class TestStructuredTelemetry(unittest.TestCase):
     def test_daily_quotas_reset_on_app_version_change_preserving_client_id(self) -> None:
         import datetime
         import json
-        import coastal_samples as cs
+        from maapetit.agent import coastal_samples as cs
 
         today = datetime.date.today().isoformat()
         legacy_cid = "a1b2c3d4e5f6"
@@ -399,7 +399,7 @@ class TestStructuredTelemetry(unittest.TestCase):
 
     def test_coastal_sample_priority_quota_reserves_high_value_slots(self) -> None:
         import numpy as np
-        import coastal_samples as cs
+        from maapetit.agent import coastal_samples as cs
 
         uploaded: list[tuple[str, dict | None]] = []
 
@@ -496,8 +496,8 @@ class TestStructuredTelemetry(unittest.TestCase):
 
     def test_submit_aim_samples_captures_all_reticle_states_and_metadata(self) -> None:
         import numpy as np
-        import coastal_samples as cs
-        import coastal_vision as cv_mod
+        from maapetit.agent import coastal_samples as cs
+        from maapetit.agent import coastal_vision as cv_mod
 
         calls: list[tuple[str, dict | None, bool | None]] = []
 
@@ -577,7 +577,7 @@ class TestStructuredTelemetry(unittest.TestCase):
     def test_upload_metadata_never_clobbers_scene_info(self) -> None:
         import cv2
         import numpy as np
-        import coastal_samples as cs
+        from maapetit.agent import coastal_samples as cs
 
         captured_jpeg: list[bytes] = []
 
@@ -619,9 +619,9 @@ class TestStructuredTelemetry(unittest.TestCase):
     def test_catch_toast_rarity_and_gold_mismatch_telemetry_priority(self) -> None:
         import cv2
         import numpy as np
-        import coastal_samples as cs
-        import coastal_vision as cv_mod
-        import fishing_vision as fv_mod
+        from maapetit.agent import coastal_samples as cs
+        from maapetit.agent import coastal_vision as cv_mod
+        from maapetit.agent import fishing_vision as fv_mod
 
         def _make_badge_frame(bgr: tuple[int, int, int]) -> np.ndarray:
             frame = np.full((720, 1280, 3), (40, 40, 40), dtype=np.uint8)

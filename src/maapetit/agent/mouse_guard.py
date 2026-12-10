@@ -465,7 +465,9 @@ class _NativeMouseGuard:
         return True
 
     def _spawn_standalone(self, k32) -> bool:
-        exe_path = Path(__file__).resolve().parents[1] / "MaaPetit.exe"
+        from maapetit.paths import app_root
+
+        exe_path = app_root() / "MaaPetit.exe"
         if not exe_path.is_file() or not _exe_supports_mouse_guard(exe_path):
             return False
 

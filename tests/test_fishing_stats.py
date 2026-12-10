@@ -13,10 +13,10 @@ from unittest.mock import patch
 
 import numpy as np
 
-import fish_rarity as fr_mod
-import fishing_stats as fs_mod
-import fishing_vision as fv_mod
-import task_control as tc_mod
+from maapetit.agent import fish_rarity as fr_mod
+from maapetit.agent import fishing_stats as fs_mod
+from maapetit.agent import fishing_vision as fv_mod
+from maapetit.agent import task_control as tc_mod
 
 
 @dataclass

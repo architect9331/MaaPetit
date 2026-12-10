@@ -9,11 +9,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from action import bazaar_bridge_fishing as bazaar
-from daily.runtime import OCRHit, Runtime
-import fish_rarity as catalog
-import fishing_stats as stats
-import fishing_vision as vision
+from maapetit.agent.action import bazaar_bridge_fishing as bazaar
+from maapetit.agent.daily.runtime import OCRHit, Runtime
+from maapetit.agent import fish_rarity as catalog
+from maapetit.agent import fishing_stats as stats
+from maapetit.agent import fishing_vision as vision
 
 
 class EnglishCatchTests(unittest.TestCase):

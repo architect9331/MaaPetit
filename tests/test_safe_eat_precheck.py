@@ -8,15 +8,15 @@ from unittest.mock import patch
 
 import numpy as np
 
-from action import bazaar_bridge_fishing as bf_mod
-from action import coastal_fishing as cf_mod
-from action import fishing as f_mod
-from daily import exploration as exp_mod
-import fishing_vision as fv_mod
-import food_vision as food_mod
-from food_vision import FoodStatus, VK_Z, perform_safe_eat
-from game_keys import Binding
-from game_view import DisplayProfile
+from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
+from maapetit.agent.action import coastal_fishing as cf_mod
+from maapetit.agent.action import fishing as f_mod
+from maapetit.agent.daily import exploration as exp_mod
+from maapetit.agent import fishing_vision as fv_mod
+from maapetit.agent import food_vision as food_mod
+from maapetit.agent.food_vision import FoodStatus, VK_Z, perform_safe_eat
+from maapetit.agent.game_keys import Binding
+from maapetit.agent.game_view import DisplayProfile
 
 
 class _ClockRuntime:
@@ -341,7 +341,7 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
             patch.object(cf_mod, "analyze_coastline", return_value=coast_ok),
             patch.object(cf_mod, "analyze_pier_obstacle", return_value=SimpleNamespace(detected=False)),
             patch.object(cf_mod, "perform_safe_eat", return_value=(True, 0, blank)),
-            patch("telemetry.record_task_metrics"),
+            patch("maapetit.agent.telemetry.record_task_metrics"),
         ):
             action.run(object(), SimpleNamespace(node_name="coastal_fishing", custom_action_param=json.dumps({})))
         self.assertGreaterEqual(key_ops.count("down:W"), 2)

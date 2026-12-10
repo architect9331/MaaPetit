@@ -17,12 +17,12 @@ import time as wall_time
 import cv2
 import numpy as np
 
-from daily.runtime import RESOURCE, Runtime
-from game_keys import Binding
-from game_view import scale_bottom_anchored_roi
-from jump_vision import JUMP_PROMPT_ROI, has_jump_prompt as _has_jump_prompt
-from navigation.controller import ForegroundInput, relative_camera
-from task_control import task_time
+from maapetit.agent.daily.runtime import RESOURCE, Runtime
+from maapetit.agent.game_keys import Binding
+from maapetit.agent.game_view import scale_bottom_anchored_roi
+from maapetit.agent.jump_vision import JUMP_PROMPT_ROI, has_jump_prompt as _has_jump_prompt
+from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
+from maapetit.agent.task_control import task_time
 
 
 # Calibrated 1280x720 ROIs from real 《星布谷地》 screenshots.

@@ -13,11 +13,12 @@ from uuid import uuid4
 import cv2
 import numpy as np
 
-from file_io import write_json
-from message_log import write_message
+from maapetit.agent.file_io import write_json
+from maapetit.agent.message_log import write_message
+from maapetit.paths import app_root
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = app_root()
 
 
 @lru_cache(maxsize=1)

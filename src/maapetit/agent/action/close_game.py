@@ -9,10 +9,10 @@ import time as wall_time
 
 from maa.custom_action import CustomAction
 
-from client_config import parse_custom_param
-from daily.runtime import Runtime
-from registration import agent_action
-from task_control import TaskStopped
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.registration import agent_action
+from maapetit.agent.task_control import TaskStopped
 
 
 WM_CLOSE = 0x0010
@@ -78,7 +78,7 @@ class CloseGameAction(CustomAction):
             runtime.log(f"无法读取当前连接的游戏窗口信息：{exc}")
             return False
 
-        from navigation.controller import is_win32_controller_info
+        from maapetit.agent.navigation.controller import is_win32_controller_info
 
         if not is_win32_controller_info(info):
             runtime.log("未找到已连接的 Windows 游戏窗口，跳过关闭。")

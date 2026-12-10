@@ -16,7 +16,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from daily.runtime import RESOURCE
+from maapetit.agent.daily.runtime import RESOURCE
 
 
 # Normalized 1280x720 ROI covering the central character/target region.

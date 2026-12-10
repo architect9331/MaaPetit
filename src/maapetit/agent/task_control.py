@@ -9,12 +9,12 @@ import time as wall_time
 import traceback
 from weakref import WeakSet
 
-from client_config import node_action_params
-from navigation.models import GameWindowClosed, NavigationError
-from game_view import GameFrameSizeError, display_profile, require_game_frame
-from message_log import write_message
-from diagnostics import FailureEvidence
-from performance import count
+from maapetit.agent.client_config import node_action_params
+from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
+from maapetit.agent.game_view import GameFrameSizeError, display_profile, require_game_frame
+from maapetit.agent.message_log import write_message
+from maapetit.agent.diagnostics import FailureEvidence
+from maapetit.agent.performance import count
 
 
 class TaskStopped(NavigationError):
@@ -242,7 +242,7 @@ class ForegroundSession:
             return
         if adapter is None:
             if self.adapter is None:
-                from navigation.controller import ForegroundInput
+                from maapetit.agent.navigation.controller import ForegroundInput
                 self.adapter = ForegroundInput(self.controller, self.stopped)
             adapter = self.adapter
         if not _adapter_window_alive(adapter):

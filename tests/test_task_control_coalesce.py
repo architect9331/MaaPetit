@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import task_control
+from maapetit.agent import task_control
 
 
 class _CountingTasker:
@@ -25,7 +25,7 @@ class TestTaskControlStopCoalescing(unittest.TestCase):
         context = SimpleNamespace(tasker=tasker, get_node_data=lambda _name: {})
         clock = [10.0]
 
-        with patch("task_control.wall_time.monotonic", side_effect=lambda: clock[0]):
+        with patch("maapetit.agent.task_control.wall_time.monotonic", side_effect=lambda: clock[0]):
             session = task_control.ForegroundSession(context)
             self.assertGreater(session._stop_poll_interval, 0.0)
 
@@ -53,7 +53,7 @@ class TestTaskControlStopCoalescing(unittest.TestCase):
         context = SimpleNamespace(tasker=tasker, get_node_data=lambda _name: {})
         clock = [50.0]
 
-        with patch("task_control.wall_time.monotonic", side_effect=lambda: clock[0]):
+        with patch("maapetit.agent.task_control.wall_time.monotonic", side_effect=lambda: clock[0]):
             with task_control.task_session(context, task_id=42) as session1:
                 self.assertFalse(session1.stopped())
                 self.assertEqual(tasker.queries, 1)

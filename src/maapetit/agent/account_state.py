@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from file_io import read_json, write_json
+from maapetit.agent.file_io import read_json, write_json
+from maapetit.paths import app_root
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = app_root()
 STATE_PATH = ROOT / "config" / "account_state.json"
 
 

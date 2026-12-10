@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 
-from client_config import node_action_params
+from maapetit.agent.client_config import node_action_params
 
 
 # Official fixed PC control bindings for 《星布谷地》(Petit Planet), verified from
@@ -65,11 +65,11 @@ NODE_ALIASES: dict[str, str] = {
     "jump": "MaaPetit_Key_Jump",
 }
 
+from maapetit.paths import app_root
+
 MOVEMENT = {"forward", "left", "backward", "right"}
 MACRO_KEYS = MOVEMENT | {"jump", "sprint", "primary_action"}
-_GAME_KEYS_PIPELINE = (
-    Path(__file__).resolve().parents[1] / "resource" / "pipeline" / "game_keys.json"
-)
+_GAME_KEYS_PIPELINE = app_root() / "resource" / "pipeline" / "game_keys.json"
 
 
 @lru_cache(maxsize=1)

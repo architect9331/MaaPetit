@@ -14,17 +14,17 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-import action.bazaar_bridge_fishing as bf_mod
-import action.coastal_fishing as cf_mod
-import action.fishing as f_mod
-from bazaar_fishing_vision import BazaarOtherCastHit
-from coastal_ai import FishDetection
-import coastal_vision as cv_mod
-from coastal_vision import CastReticle, FishShadow, _has_nearby_bullseye_beacon, _split_reticle_move
-from daily.runtime import Runtime
-import fishing_stats as fs_mod
-import fishing_vision as fv_mod
-from fishing_vision import (
+from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
+from maapetit.agent.action import coastal_fishing as cf_mod
+from maapetit.agent.action import fishing as f_mod
+from maapetit.agent.bazaar_fishing_vision import BazaarOtherCastHit
+from maapetit.agent.coastal_ai import FishDetection
+from maapetit.agent import coastal_vision as cv_mod
+from maapetit.agent.coastal_vision import CastReticle, FishShadow, _has_nearby_bullseye_beacon, _split_reticle_move
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent import fishing_stats as fs_mod
+from maapetit.agent import fishing_vision as fv_mod
+from maapetit.agent.fishing_vision import (
     BITE_SEARCH_ROI,
     FishingVision,
     _is_map_blocking,
@@ -32,12 +32,12 @@ from fishing_vision import (
     dismiss_fishing_blocking_popup,
     is_map_overlay_frame,
 )
-import food_vision as food_mod
-from food_vision import FoodStatus, VK_Z, perform_safe_eat
-from game_view import DisplayProfile
-from navigation.beacon_nav import MAP_CLOSE_PT, VK_M
-from navigation.controller import ForegroundInput, swipe_controller
-from task_control import TaskStopped
+from maapetit.agent import food_vision as food_mod
+from maapetit.agent.food_vision import FoodStatus, VK_Z, perform_safe_eat
+from maapetit.agent.game_view import DisplayProfile
+from maapetit.agent.navigation.beacon_nav import MAP_CLOSE_PT, VK_M
+from maapetit.agent.navigation.controller import ForegroundInput, swipe_controller
+from maapetit.agent.task_control import TaskStopped
 
 
 def _draw_bullseye_beacon(bgr: np.ndarray, cx: int, cy: int, outer_r: int = 16) -> None:
@@ -238,7 +238,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
         ])
         coastal = SimpleNamespace(detect_cast_reticle=lambda _f: next(rets, None))
         with (
-            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: moves.append((dx, dy)) or True),
+            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: moves.append((dx, dy)) or True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
         ):
             res = cv_mod.aim_and_cast_reticle(
@@ -267,7 +267,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
             CastReticle("hit", 400, 360, 0.96, 0.96, 0, 120),
         ])
         with (
-            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: swim_moves.append((dx, dy)) or True),
+            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: swim_moves.append((dx, dy)) or True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
         ):
             res_swim = cv_mod.aim_and_cast_reticle(
@@ -295,7 +295,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
         ])
         coastal = SimpleNamespace(detect_cast_reticle=lambda _f: next(rets, None))
         with (
-            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: moves.append((dx, dy)) or True),
+            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: moves.append((dx, dy)) or True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
         ):
             res = cv_mod.aim_and_cast_reticle(
@@ -322,7 +322,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
             CastReticle("hit", 238, 593, 0.96, 0.96, 0, 120),
         ])
         with (
-            patch("navigation.controller.relative_camera", return_value=True) as move,
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True) as move,
             patch.object(fv_mod, "set_left_hold", return_value=True),
             patch.object(cv_mod, "segment_open_ocean", return_value=np.full((720, 1280), 255, np.uint8)),
             patch.object(cv_mod, "detect_fish_shadows", return_value=[other, shifted]) as detect,
@@ -349,7 +349,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
             CastReticle("hit", 278, 590, 0.96, 0.96, 0, 120),
         ])
         with (
-            patch("navigation.controller.relative_camera", return_value=True) as move,
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True) as move,
             patch.object(fv_mod, "set_left_hold", return_value=True),
         ):
             result = cv_mod.aim_and_cast_reticle(
@@ -372,7 +372,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
         pre_aim = FishShadow(441, 198, 1543, 35.0, (418, 168, 46, 61), 298, source="ai_fish")
         solid_on_shifted = CastReticle("hit", 575, 286, 0.92, 0.75, 2, 181)
         with (
-            patch("navigation.controller.relative_camera", return_value=True) as move,
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True) as move,
             patch.object(fv_mod, "set_left_hold", return_value=True),
         ):
             result = cv_mod.aim_and_cast_reticle(
@@ -401,7 +401,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
             CastReticle("hit", 450, 205, 0.94, 0.92, 2, 160),
         ])
         with (
-            patch("navigation.controller.relative_camera", return_value=True) as move,
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True) as move,
             patch.object(fv_mod, "set_left_hold", return_value=True),
         ):
             result = cv_mod.aim_and_cast_reticle(
@@ -424,7 +424,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
         solid = CastReticle("hit", 640, 330, 0.96, 0.96, 0, 120)
         rets = iter([solid] * 4 + [CastReticle("red", 980, 580, 0.95, 0.72, 0, 110)])
         with (
-            patch("navigation.controller.relative_camera", return_value=True),
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
         ):
             result = cv_mod.aim_and_cast_reticle(
@@ -455,7 +455,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
 
         seq_far = iter([*hex_misses, CastReticle("hit", 680, 420, 0.95, 0.95, 0, 120), CastReticle("red", 980, 620, 0.2, 0.7, 0, 400)])
         with (
-            patch("navigation.controller.relative_camera", return_value=True),
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
         ):
             res_far = cv_mod.aim_and_cast_reticle(
@@ -473,7 +473,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
 
         seq_near = iter([*hex_misses, CastReticle("hit", 460, 320, 0.95, 0.95, 0, 120)])
         with (
-            patch("navigation.controller.relative_camera", return_value=True),
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
         ):
             res_near = cv_mod.aim_and_cast_reticle(
@@ -493,7 +493,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
         gold_fish = FishShadow(400.0, 300.0, area_px=200, peak_contrast=35.0, box=(385, 290, 30, 20), dist_to_player=220.0, is_gold=True, source="ai_gold")
         seq_gold = iter([*hex_misses, CastReticle("hit", 440, 310, 0.95, 0.95, 0, 120), CastReticle("red", 980, 620, 0.2, 0.7, 0, 400)])
         with (
-            patch("navigation.controller.relative_camera", return_value=True),
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
         ):
             res_gold = cv_mod.aim_and_cast_reticle(
@@ -1074,7 +1074,7 @@ class TestManualStopSummary(unittest.TestCase):
         runtime = Runtime.__new__(Runtime)
         runtime.context = SimpleNamespace(tasker=SimpleNamespace(stopping=True), run_task=run_task)
         out = io.StringIO()
-        with patch("daily.runtime.write_message", return_value=True), contextlib.redirect_stdout(out):
+        with patch("maapetit.agent.daily.runtime.write_message", return_value=True), contextlib.redirect_stdout(out):
             runtime.log("普通日志")
             runtime.log("渔获汇总", after_stop=True)
         self.assertEqual(out.getvalue(), "渔获汇总\n")

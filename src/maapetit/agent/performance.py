@@ -4,7 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
-from file_io import write_json
+from maapetit.agent.file_io import write_json
 from pathlib import Path
 import time
 from uuid import uuid4
@@ -99,7 +99,9 @@ def action_profile(action):
     if _ACTIVE.get() is not None:
         yield None
         return
-    profile = Performance(action, Path(__file__).resolve().parents[1] / "logs/performance")
+    from maapetit.paths import app_root
+
+    profile = Performance(action, app_root() / "logs/performance")
     token = _ACTIVE.set(profile)
     try:
         yield profile

@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-import rhythm_vision as rv
-from game_view import DisplayProfile, require_game_frame
+from maapetit.agent import rhythm_vision as rv
+from maapetit.agent.game_view import DisplayProfile, require_game_frame
 
 
 def _make_samples(

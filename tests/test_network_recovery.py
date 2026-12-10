@@ -9,10 +9,10 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from daily.runtime import OCRHit
-from daily.ui import GameUI
-import fishing_vision as fv_mod
-from network_recovery import (
+from maapetit.agent.daily.runtime import OCRHit
+from maapetit.agent.daily.ui import GameUI
+from maapetit.agent import fishing_vision as fv_mod
+from maapetit.agent.network_recovery import (
     NETWORK_MODAL_ROI,
     NETWORK_RECONNECT_NODE,
     NetworkReconnectConfig,
@@ -563,7 +563,7 @@ class TestFishingAndStartGameNetworkIntegration(unittest.TestCase):
         self.assertEqual(res.outcome, "network_failed")
 
     def test_start_game_aborts_and_returns_false_on_fatal_network_error(self) -> None:
-        import action.start_game as sg_mod
+        from maapetit.agent.action import start_game as sg_mod
 
         modal_frame = _synth_network_modal_frame()
         fake_tasker = SimpleNamespace(stopping=False, post_stop=Mock())

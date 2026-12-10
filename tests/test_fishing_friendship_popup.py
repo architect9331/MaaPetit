@@ -7,7 +7,7 @@ import unittest
 import cv2
 import numpy as np
 
-from fishing_vision import (
+from maapetit.agent.fishing_vision import (
     BLOCKING_DISMISS_POINT,
     FRIENDSHIP_PROMPT_ROI,
     FRIENDSHIP_TITLE_ROI,

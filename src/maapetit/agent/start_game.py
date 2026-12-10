@@ -16,10 +16,11 @@ import time
 from threading import Timer
 
 
-ROOT = Path(__file__).resolve().parents[1]
+from maapetit.agent.file_io import write_json
+from maapetit.paths import app_root
+
+ROOT = app_root()
 REPORT = ROOT / "logs/startup" / (datetime.now().strftime("%Y%m%d-%H%M%S-%f")+"-launch.json")
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from file_io import write_json
 
 PROGRAMS = ("PetitPlanet.exe",)
 GAME_CLASSES = ("UnityWndClass", "UnrealWindow")
@@ -416,7 +417,7 @@ def launch_game(program, timeout, record):
         time.sleep(.5)
     record["clicks"] = clicks
     if runtime and runtime.image is not None:
-        from diagnostics import save_image
+        from maapetit.agent.diagnostics import save_image
         folder = ROOT / "logs/startup"
         folder.mkdir(parents=True, exist_ok=True)
         name = datetime.now().strftime("%Y%m%d-%H%M%S-%f")+"-launcher.png"
@@ -433,10 +434,10 @@ def prepare_game(timeout, record):
     from maa.define import MaaWin32InputMethodEnum, MaaWin32ScreencapMethodEnum
     from maa.resource import Resource
     from maa.tasker import Tasker
-    from client_config import mxu_config
-    from game_view import DISPLAY_PROFILE_NODE, DisplayProfile
-    from network_recovery import NETWORK_RECONNECT_NODE, network_reconnect_override_from_mxu_config
-    from registration import local_registration
+    from maapetit.agent.client_config import mxu_config
+    from maapetit.agent.game_view import DISPLAY_PROFILE_NODE, DisplayProfile
+    from maapetit.agent.network_recovery import NETWORK_RECONNECT_NODE, network_reconnect_override_from_mxu_config
+    from maapetit.agent.registration import local_registration
 
     config = mxu_config(ROOT) or {}
     option = (config.get("globalOptionValues") or {}).get("GameDisplayProfile") or {}
@@ -464,10 +465,10 @@ def prepare_game(timeout, record):
             if not resource.post_bundle(ROOT / "resource").wait().succeeded:
                 raise RuntimeError("无法加载进入游戏所需的资源。")
             with local_registration(resource) as handlers:
-                from action import daily_config as _daily_config
-                from action import start_game as _start_game
-                from action import game_key as _game_key
-                from recognition import ui_template as _ui_template
+                from maapetit.agent.action import daily_config as _daily_config
+                from maapetit.agent.action import start_game as _start_game
+                from maapetit.agent.action import game_key as _game_key
+                from maapetit.agent.recognition import ui_template as _ui_template
         record.update(game_hwnd=hwnd, game_class=game_class, screencap="ScreenDC")
         with startup_step(record, "connect_game"):
             # Startup pauses outside the foreground. Prefer ScreenDC (avoids the

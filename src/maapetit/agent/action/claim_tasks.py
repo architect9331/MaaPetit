@@ -20,8 +20,8 @@ import cv2
 import numpy as np
 from maa.custom_action import CustomAction
 
-from account_state import load_account_state, save_account_state
-from claim_assist import (
+from maapetit.agent.account_state import load_account_state, save_account_state
+from maapetit.agent.claim_assist import (
     ENCYCLOPEDIA_CAPSULE_ROI,
     ENCYCLOPEDIA_MILESTONE_BAR_ROI,
     FOOTPRINTS_SCROLL_DURATION_MS,
@@ -36,10 +36,10 @@ from claim_assist import (
     claim_encyclopedia_collection_value_page,
     find_gift_badges_roi,
 )
-from client_config import parse_custom_param
-from daily.runtime import RESOURCE, Runtime
-from registration import agent_action
-from task_control import task_time
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.daily.runtime import RESOURCE, Runtime
+from maapetit.agent.registration import agent_action
+from maapetit.agent.task_control import task_time
 
 
 # Calibrated 1280x720 ROIs & fallback points.
@@ -496,7 +496,7 @@ class ClaimBazaarDailyAction(CustomAction):
             hud_hit = runtime.find_text("街市导览", roi=(1060, 0, 180, 100), frame=frame)
             if hud_hit is None:
                 # Not in 星空街市 yet: auto-navigate to 艾莎莎尼 and teleport to 星空街市.
-                from navigation.beacon_nav import travel_to_bazaar
+                from maapetit.agent.navigation.beacon_nav import travel_to_bazaar
 
                 nav_runtime = Runtime(context, allow_background=False)
                 if travel_to_bazaar(nav_runtime):
@@ -1382,8 +1382,8 @@ class AutoNavigateAction(CustomAction):
     """3D beacon auto-navigation: travel to 星空街市 via 艾莎莎尼 or find any villager on the map."""
 
     def run(self, context, argv):
-        from navigation.beacon_nav import BeaconNavigator, start_map_tracking, travel_to_bazaar
-        from telemetry import emit_event, record_task_metrics
+        from maapetit.agent.navigation.beacon_nav import BeaconNavigator, start_map_tracking, travel_to_bazaar
+        from maapetit.agent.telemetry import emit_event, record_task_metrics
 
         runtime = Runtime(context, allow_background=False)
         params = parse_custom_param(argv.custom_action_param)

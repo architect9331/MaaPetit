@@ -21,17 +21,17 @@ from dataclasses import dataclass
 
 from maa.custom_action import CustomAction
 
-from client_config import parse_custom_param
-from cooking_vision import (
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.cooking_vision import (
     CookingSkipController,
     CookingVision,
     DEFAULT_COOK_MAX_QUALITY,
     SAFE_CONTINUE_CLICK,
     normalize_cook_max_quality,
 )
-from daily.runtime import Runtime
-from registration import agent_action
-from task_control import task_time
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.registration import agent_action
+from maapetit.agent.task_control import task_time
 
 VK_ESCAPE = 27
 
@@ -474,7 +474,7 @@ class AutoCookAction(CustomAction):
             max_quality=max_quality,
         )
 
-        from telemetry import record_task_metrics
+        from maapetit.agent.telemetry import record_task_metrics
 
         record_task_metrics(
             rounds=result.rounds,

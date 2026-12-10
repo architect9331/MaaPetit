@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import client_config
-import task_control as tc_mod
-from daily.runtime import Runtime
-from navigation.controller import (
+from maapetit.agent import client_config
+from maapetit.agent import task_control as tc_mod
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.navigation.controller import (
     ForegroundInput,
     is_linux_controller_info,
     relative_camera,
@@ -123,7 +123,7 @@ class LinuxForegroundInputTests(unittest.TestCase):
         self.assertFalse(adapter.window_alive())
         self.assertFalse(adapter.foreground())
         self.assertFalse(adapter.capturable())
-        from navigation.models import GameWindowClosed
+        from maapetit.agent.navigation.models import GameWindowClosed
 
         with self.assertRaises(GameWindowClosed):
             adapter.check()
@@ -149,7 +149,7 @@ class LinuxForegroundInputTests(unittest.TestCase):
         self.assertFalse(adapter.buttons)
 
     def test_linux_rejects_side_buttons_instead_of_mapping_to_left(self) -> None:
-        from navigation.models import NavigationError
+        from maapetit.agent.navigation.models import NavigationError
 
         adapter = self._adapter()
         for button in (3, 4):
@@ -293,7 +293,7 @@ class ClientConfigLinuxTests(unittest.TestCase):
 @unittest.skipIf(os.name == "nt", "Linux downgrade paths")
 class WindowsOnlyFeatureDowngradeTests(unittest.TestCase):
     def test_mouse_guard_short_circuits_without_win32_apis(self) -> None:
-        import mouse_guard
+        from maapetit.agent import mouse_guard
 
         self.assertIsNone(mouse_guard._apis())
         self.assertTrue(mouse_guard.yield_for_user_idle())
@@ -302,7 +302,7 @@ class WindowsOnlyFeatureDowngradeTests(unittest.TestCase):
 
     def test_claim_tasks_falls_back_to_post_input_text(self) -> None:
         import numpy as np
-        from action import claim_tasks
+        from maapetit.agent.action import claim_tasks
 
         self.assertIsNone(claim_tasks._get_clipboard_text())
         self.assertFalse(claim_tasks._set_clipboard_text("code"))
@@ -361,7 +361,7 @@ class WindowsOnlyFeatureDowngradeTests(unittest.TestCase):
         self.assertEqual(typed, ["CODE"])
 
     def test_close_game_reports_unsupported_platform(self) -> None:
-        from action import close_game
+        from maapetit.agent.action import close_game
 
         messages: list[str] = []
 
@@ -382,7 +382,7 @@ class WindowsOnlyFeatureDowngradeTests(unittest.TestCase):
         self.assertTrue(any("Windows" in message for message in messages))
 
     def test_start_game_action_uses_controller_connection(self) -> None:
-        from action import start_game
+        from maapetit.agent.action import start_game
 
         alive = SimpleNamespace(controller=SimpleNamespace(connected=True))
         dead = SimpleNamespace(controller=SimpleNamespace(connected=False))
@@ -390,7 +390,7 @@ class WindowsOnlyFeatureDowngradeTests(unittest.TestCase):
         self.assertFalse(start_game._is_hwnd_alive(dead))
 
     def test_start_game_bootstrap_skips_win32_enumeration(self) -> None:
-        import start_game
+        from maapetit.agent import start_game
 
         self.assertFalse(start_game.focus_window(1))
         self.assertIsNone(start_game.game_window())

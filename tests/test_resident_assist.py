@@ -10,7 +10,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from claim_assist import (
+from maapetit.agent.claim_assist import (
     CollectionAssistVision,
     ENCYCLOPEDIA_CAPSULE_ROI,
     ENCYCLOPEDIA_HEADER_ROI,
@@ -41,9 +41,9 @@ from claim_assist import (
     is_encyclopedia_main_header,
     is_encyclopedia_value_header,
 )
-from navigation.controller import scroll_controller, swipe_controller
-from scheduling import PeriodicSchedule
-from tongs_vision import BugNetVision, TongsVision, extract_yellow_catch_candidates
+from maapetit.agent.navigation.controller import scroll_controller, swipe_controller
+from maapetit.agent.scheduling import PeriodicSchedule
+from maapetit.agent.tongs_vision import BugNetVision, TongsVision, extract_yellow_catch_candidates
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -361,7 +361,7 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         self.assertTrue(is_encyclopedia_main_header(rt, blank))
 
     def test_collection_value_page_waits_through_new_record_tally_and_clicks_confirm(self) -> None:
-        from claim_assist import (
+        from maapetit.agent.claim_assist import (
             ENCYCLOPEDIA_SETTLE_CONFIRM_ROI,
             ENCYCLOPEDIA_SETTLE_TEXT_ROI,
             REWARD_POPUP_PROMPT_ROI,
@@ -1116,9 +1116,9 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         choice_mode: str = "first",
         ocr_texts_by_t=None,
     ):
-        from daily import exploration as exp_mod
-        from daily.exploration import DialogueHit, Exploration
-        from game_keys import Binding
+        from maapetit.agent.daily import exploration as exp_mod
+        from maapetit.agent.daily.exploration import DialogueHit, Exploration
+        from maapetit.agent.game_keys import Binding
 
         clock = [0.0]
         captures: list[float] = []
@@ -1257,7 +1257,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         }
 
     def test_dialogue_detector_include_waiting_preserves_default_and_reports_dots(self) -> None:
-        from daily.exploration import DialogueDetector, QUOTE_ROI
+        from maapetit.agent.daily.exploration import DialogueDetector, QUOTE_ROI
 
         detector = DialogueDetector()
         if not detector.ready or detector._quote_template is None:
@@ -1283,7 +1283,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         self.assertEqual(hit.kind, "waiting")
 
     def test_auto_dialogue_boosts_to_high_frequency_until_bubble_disappears(self) -> None:
-        from daily.exploration import DialogueHit, Exploration
+        from maapetit.agent.daily.exploration import DialogueHit, Exploration
 
         blank = np.full((720, 1280, 3), (80, 110, 90), dtype=np.uint8)
         line1_typing = _make_dialogue_text_frame(0)
@@ -1347,7 +1347,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             self.assertAlmostEqual(gap, Exploration.FOREGROUND_INTERVAL, delta=0.02)
 
     def test_waiting_dots_hold_high_frequency_and_blacklisted_choice_drops_burst(self) -> None:
-        from daily.exploration import DialogueHit, Exploration
+        from maapetit.agent.daily.exploration import DialogueHit, Exploration
 
         line1 = _make_dialogue_text_frame(0)
         line2 = _make_dialogue_text_frame(3)
@@ -1388,7 +1388,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             self.assertAlmostEqual(gap, Exploration.FOREGROUND_INTERVAL, delta=0.02)
 
     def test_background_burst_boosts_to_10hz_without_false_stall_fallback(self) -> None:
-        from daily.exploration import DialogueHit, Exploration
+        from maapetit.agent.daily.exploration import DialogueHit, Exploration
 
         blank = np.full((720, 1280, 3), (80, 110, 90), dtype=np.uint8)
         line1 = _make_dialogue_text_frame(0)
@@ -1424,7 +1424,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             self.assertAlmostEqual(gap, Exploration.BACKGROUND_INTERVAL, delta=0.03)
 
     def test_choice_click_guards_fading_pill_and_old_question_then_advances_reply_fast(self) -> None:
-        from daily.exploration import DialogueHit
+        from maapetit.agent.daily.exploration import DialogueHit
 
         question_frame = _make_dialogue_text_frame(0)
         question_frame[280:324, 860:1040] = (42, 46, 53)
@@ -1454,7 +1454,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         self.assertTrue(0.38 <= adv_times[0] <= 0.45, f"reply advance should happen rapidly after 0.38: {adv_times}")
 
     def test_choice_pills_separate_from_dark_shaded_wall_and_protect_shop_menu(self) -> None:
-        from daily.exploration import (
+        from maapetit.agent.daily.exploration import (
             DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
             DialogueDetector,
             QUOTE_ROI,
@@ -1505,7 +1505,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             )
 
     def test_dialogue_detector_suppresses_overworld_f_interact_prompt_during_closing_bubble(self) -> None:
-        from daily.exploration import (
+        from maapetit.agent.daily.exploration import (
             DialogueDetector,
             INTERACT_F_ROI,
             PICKUP_PILL_X,
@@ -1525,7 +1525,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             quote_tpl, _, _ = detector._templates_for_scale(v_scale)
             assert quote_tpl is not None
             _, q_bgr, q_alpha = quote_tpl
-            from game_view import scale_bottom_anchored_roi
+            from maapetit.agent.game_view import scale_bottom_anchored_roi
 
             qx, qy, _, _ = scale_bottom_anchored_roi(QUOTE_ROI, v_scale, pad_y=4)
             qh, qw = q_bgr.shape[:2]
@@ -1559,7 +1559,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             )
 
     def test_choice_menu_waits_for_slide_in_animation_to_settle_before_ocr_or_click(self) -> None:
-        from daily.exploration import DialogueHit
+        from maapetit.agent.daily.exploration import DialogueHit
 
         frame = _make_dialogue_text_frame(0)
         ocr_calls: list[float] = []
@@ -1595,7 +1595,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         self.assertGreaterEqual(min(ocr_calls), 0.14, f"OCR ran too early before slide-in settled: {ocr_calls}")
 
     def test_unpacked_neighbor_and_functional_dialogue_blacklist_coverage(self) -> None:
-        from daily.exploration import DEFAULT_DIALOGUE_CHOICE_BLACKLIST, match_dialogue_choice_blacklist
+        from maapetit.agent.daily.exploration import DEFAULT_DIALOGUE_CHOICE_BLACKLIST, match_dialogue_choice_blacklist
 
         # Every neighbor/functional menu variant observed in Issue #139 and unpacked game tables must be blocked.
         protected_menus = (
@@ -1651,7 +1651,7 @@ class TestHudFootprintsAutoClaim(unittest.TestCase):
         return frame
 
     def test_hud_badge_zero_ocr_when_absent_and_rejects_non_footprints(self) -> None:
-        from claim_assist import find_hud_footprints_badge
+        from maapetit.agent.claim_assist import find_hud_footprints_badge
 
         if not self.vision.ready:
             self.skipTest("gift_badge.png template missing")
@@ -1680,7 +1680,7 @@ class TestHudFootprintsAutoClaim(unittest.TestCase):
         self.assertIsNone(find_hud_footprints_badge(_FakeRuntime(), activity_frame, self.vision.badge_template))
 
     def test_hud_badge_detects_standard_and_shifted_footprints_slot(self) -> None:
-        from claim_assist import find_hud_footprints_badge
+        from maapetit.agent.claim_assist import find_hud_footprints_badge
 
         if not self.vision.ready:
             self.skipTest("gift_badge.png template missing")
@@ -1707,7 +1707,7 @@ class TestHudFootprintsAutoClaim(unittest.TestCase):
             self.assertAlmostEqual(pt[1], 39, delta=4)
 
     def test_maybe_claim_hud_footprints_claims_closes_and_respects_cooldowns(self) -> None:
-        from claim_assist import HudFootprintsClaimState, maybe_claim_hud_footprints
+        from maapetit.agent.claim_assist import HudFootprintsClaimState, maybe_claim_hud_footprints
 
         if not self.vision.ready:
             self.skipTest("gift_badge.png template missing")
@@ -1771,7 +1771,7 @@ class TestHudFootprintsAutoClaim(unittest.TestCase):
         adapter = _StubAdapter()
 
         # 1. Happy path: opens with L, claims 2 perm + 1 daily, closes with Esc, enters 25s cooldown.
-        with patch("claim_assist.claim_footprints_current_page", return_value=(2, 1)):
+        with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(2, 1)):
             res = maybe_claim_hud_footprints(
                 rt,
                 hud_badged,
@@ -1797,7 +1797,7 @@ class TestHudFootprintsAutoClaim(unittest.TestCase):
 
         # 3. After cooldown expires, 0-claim result sets a long 300s anti-loop cooldown.
         now[0] = 130.0
-        with patch("claim_assist.claim_footprints_current_page", return_value=(0, 0)):
+        with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(0, 0)):
             res_zero = maybe_claim_hud_footprints(rt, hud_badged, self.vision, state, now_fn=lambda: now[0])
         self.assertTrue(res_zero.triggered)
         self.assertEqual(res_zero.reason, "nothing_claimed")

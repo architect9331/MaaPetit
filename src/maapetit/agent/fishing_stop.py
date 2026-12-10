@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Literal
 
-from task_control import task_time
+from maapetit.agent.task_control import task_time
 
 
 def _parse_non_negative_int(raw: object, default: int = 0) -> int:

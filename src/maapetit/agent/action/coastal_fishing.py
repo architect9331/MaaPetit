@@ -35,14 +35,14 @@ import cv2
 import numpy as np
 from maa.custom_action import CustomAction
 
-from claim_assist import (
+from maapetit.agent.claim_assist import (
     CollectionAssistVision,
     HudFootprintsClaimState,
     maybe_claim_hud_footprints,
 )
-from client_config import parse_custom_param
-from coastal_ai import analyze_pier_obstacle
-from coastal_pier_pose import (
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.coastal_ai import analyze_pier_obstacle
+from maapetit.agent.coastal_pier_pose import (
     PierPose,
     get_coastal_pier_localizer,
     is_pose_on_pier_deck,
@@ -50,8 +50,8 @@ from coastal_pier_pose import (
     pier_yaw_align_dx,
     plan_pier_bypass_waypoints,
 )
-from coastal_samples import CoastalSampleCollector, submit_aim_samples
-from coastal_vision import (
+from maapetit.agent.coastal_samples import CoastalSampleCollector, submit_aim_samples
+from maapetit.agent.coastal_vision import (
     COASTAL_FISH_MAX_Y,
     COAST_RED_LINE_ROI,
     CoastalAdaptiveTracker,
@@ -77,17 +77,17 @@ from coastal_vision import (
     segment_open_ocean,
     select_fish_shadows,
 )
-from daily.exploration import DialogueDetector
-from daily.runtime import Runtime
-from game_view import DisplayProfile
-from network_recovery import NetworkReconnectGuard
-from fishing_stats import FishingSessionTracker
-from fishing_stop import (
+from maapetit.agent.daily.exploration import DialogueDetector
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.game_view import DisplayProfile
+from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.fishing_stats import FishingSessionTracker
+from maapetit.agent.fishing_stop import (
     FishingStopController,
     format_stop_reason_tag,
     parse_fishing_stop_policy,
 )
-from fishing_vision import (
+from maapetit.agent.fishing_vision import (
     BAG_FULL_KEYWORDS,
     BiteHit,
     CATCH_TOAST_ROI,
@@ -117,13 +117,13 @@ from fishing_vision import (
     retract_if_line_still_active,
     run_reel_loop,
 )
-from food_vision import FoodVision, dismiss_overeat_confirm, perform_safe_eat
-from game_keys import Binding
-from navigation.controller import ForegroundInput, relative_camera
-from navigation.map_return import return_to_coast_via_map
-from navigation.smooth_turn import SmoothTurnConfig, SmoothTurnServo
-from registration import agent_action
-from task_control import active_clock, task_time
+from maapetit.agent.food_vision import FoodVision, dismiss_overeat_confirm, perform_safe_eat
+from maapetit.agent.game_keys import Binding
+from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
+from maapetit.agent.navigation.map_return import return_to_coast_via_map
+from maapetit.agent.navigation.smooth_turn import SmoothTurnConfig, SmoothTurnServo
+from maapetit.agent.registration import agent_action
+from maapetit.agent.task_control import active_clock, task_time
 
 
 def _cancel_fish_cooldown_s(cancel_reason: str | None) -> float:
@@ -215,7 +215,7 @@ def _safe_is_sprinting(frame: np.ndarray | None) -> bool:
     """复用 `beacon_nav._is_sprinting`，补齐空帧/小图尺寸边界保护。"""
     if frame is None or getattr(frame, "ndim", 0) != 3 or getattr(frame, "size", 0) == 0:
         return False
-    from navigation.beacon_nav import SPRINT_GLOW_ROI, _is_sprinting
+    from maapetit.agent.navigation.beacon_nav import SPRINT_GLOW_ROI, _is_sprinting
 
     rx, ry, rw, rh = SPRINT_GLOW_ROI
     if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
@@ -794,7 +794,7 @@ class CoastalFishingAction(CustomAction):
             return False
         if not callable(getattr(runtime, "find_text", None)):
             return False
-        from navigation.beacon_nav import MAP_CLOSE_PT, VK_M, _is_map_open
+        from maapetit.agent.navigation.beacon_nav import MAP_CLOSE_PT, VK_M, _is_map_open
 
         if not _is_map_open(runtime, frame):
             return False
@@ -5205,7 +5205,7 @@ class CoastalFishingAction(CustomAction):
                     },
                 )
             if not patrol_only:
-                from telemetry import record_task_metrics
+                from maapetit.agent.telemetry import record_task_metrics
 
                 record_task_metrics(
                     mode="coastal",

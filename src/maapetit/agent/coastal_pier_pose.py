@@ -23,7 +23,7 @@ import threading
 import cv2
 import numpy as np
 
-from daily.runtime import RESOURCE
+from maapetit.agent.daily.runtime import RESOURCE
 
 
 PIER_ATLAS_PATH = RESOURCE / "data" / "coastal_pier_atlas.npz"

@@ -18,8 +18,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from daily.runtime import RESOURCE
-from task_control import task_time
+from maapetit.agent.daily.runtime import RESOURCE
+from maapetit.agent.task_control import task_time
 
 
 VK_Z = ord("Z")

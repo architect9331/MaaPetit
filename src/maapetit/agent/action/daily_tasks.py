@@ -6,22 +6,23 @@ import re
 
 from maa.custom_action import CustomAction
 
-from client_config import parse_custom_param
-from daily.catalog import PHONE_APPS, classify_daily_mission
-from daily.clock import (
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.daily.catalog import PHONE_APPS, classify_daily_mission
+from maapetit.agent.daily.clock import (
     is_module_completed_today,
     next_daily_reset,
     record_module_result,
     server_day_key,
 )
-from daily.modules import DEFAULT_MODULE_ORDER, MODULE_REGISTRY
-from daily.runtime import Executors
-from diagnostics import save_image
-from file_io import write_json
-from registration import agent_action
-from telemetry import emit_event, record_task_metrics
+from maapetit.agent.daily.modules import DEFAULT_MODULE_ORDER, MODULE_REGISTRY
+from maapetit.agent.daily.runtime import Executors
+from maapetit.agent.diagnostics import save_image
+from maapetit.agent.file_io import write_json
+from maapetit.agent.registration import agent_action
+from maapetit.agent.telemetry import emit_event, record_task_metrics
+from maapetit.paths import app_root
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = app_root()
 
 
 def _selected_modules(params: dict) -> list[str]:

@@ -16,8 +16,9 @@ import sys
 import tempfile
 from uuid import uuid4
 
+from maapetit.paths import app_root
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = app_root()
 CONFIG = ROOT / "config" / "mxu-MaaPetit.json"
 BACKUPS = ROOT / "config" / "ai-backups"
 MANUAL = ROOT / "docs" / "manual.md"

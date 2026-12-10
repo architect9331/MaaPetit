@@ -9,16 +9,16 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 
-from daily.exploration import ARROW_ROI, DialogueDetector, Exploration, QUOTE_ROI
-from daily.runtime import Runtime
-import fishing_vision as fv_mod
-from game_view import (
+from maapetit.agent.daily.exploration import ARROW_ROI, DialogueDetector, Exploration, QUOTE_ROI
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent import fishing_vision as fv_mod
+from maapetit.agent.game_view import (
     DisplayProfile,
     GameFrameSizeError,
     require_game_frame,
     scale_bottom_anchored_roi,
 )
-from jump_vision import has_jump_prompt
+from maapetit.agent.jump_vision import has_jump_prompt
 
 ROOT = Path(__file__).resolve().parents[1]
 

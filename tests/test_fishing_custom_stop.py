@@ -10,12 +10,12 @@ from unittest.mock import patch
 
 import numpy as np
 
-import fishing_stop
-import fishing_vision as fv_mod
-import mcp_server
-import task_control
-from action import coastal_fishing as cf_mod
-from action import fishing as f_mod
+from maapetit.agent import fishing_stop
+from maapetit.agent import fishing_vision as fv_mod
+from maapetit import mcp as mcp_server
+from maapetit.agent import task_control
+from maapetit.agent.action import coastal_fishing as cf_mod
+from maapetit.agent.action import fishing as f_mod
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -330,7 +330,7 @@ class SpotFishingCustomStopTests(unittest.TestCase):
             patch.object(f_mod, "ensure_fishing_rod_equipped", return_value=True),
             patch.object(f_mod, "task_time", fake_task_time),
             patch.object(fishing_stop, "task_time", fake_task_time),
-            patch("telemetry.record_task_metrics", lambda **kw: None),
+            patch("maapetit.agent.telemetry.record_task_metrics", lambda **kw: None),
         ):
             argv = SimpleNamespace(custom_action_param=json.dumps(params), node_name="MaaPetit_Fishing")
             result = f_mod.FishingAction().run(SimpleNamespace(), argv)
@@ -568,7 +568,7 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
             patch.object(action, "_verify_fish_multi_angle", return_value=(fish_shadow, 0)),
             patch.object(action, "_finish_cast_and_reel", side_effect=_fake_finish_cast_and_reel),
             patch.object(action, "_ensure_stamina", return_value=(True, 0, runtime._frame)),
-            patch("telemetry.record_task_metrics", lambda **kw: None),
+            patch("maapetit.agent.telemetry.record_task_metrics", lambda **kw: None),
         ]
         with ExitStack() as stack:
             for ctx in patches:

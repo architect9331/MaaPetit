@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from maa.custom_action import CustomAction
 
-from client_config import parse_custom_param
-from daily.runtime import Runtime
-from registration import agent_action
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.registration import agent_action
 
 
 def _execute_key_action(context, argv) -> bool:

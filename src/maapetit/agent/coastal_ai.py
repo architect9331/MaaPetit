@@ -25,8 +25,8 @@ import threading
 import cv2
 import numpy as np
 
-from daily.runtime import RESOURCE
-from ort_ctypes import OrtCtypesSession, create_ort_session
+from maapetit.agent.daily.runtime import RESOURCE
+from maapetit.agent.ort_ctypes import OrtCtypesSession, create_ort_session
 
 
 FISH_MODEL_PATH = RESOURCE / "model" / "fish" / "fish_det.onnx"

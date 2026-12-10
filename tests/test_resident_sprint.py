@@ -10,10 +10,10 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from daily import exploration as exp_mod
-from game_keys import GameKeys
-from game_view import GameViewport
-from navigation.beacon_nav import VK_LSHIFT, sprint_button_state
+from maapetit.agent.daily import exploration as exp_mod
+from maapetit.agent.game_keys import GameKeys
+from maapetit.agent.game_view import GameViewport
+from maapetit.agent.navigation.beacon_nav import VK_LSHIFT, sprint_button_state
 
 ROOT = Path(__file__).resolve().parents[1]
 

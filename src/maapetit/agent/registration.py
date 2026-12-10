@@ -5,11 +5,11 @@ from contextvars import ContextVar
 from threading import Event
 import time
 import traceback
-from performance import action_profile
-from message_log import message_scope
-from navigation.models import GameWindowClosed, NavigationError
-from task_control import TaskStopped, task_session
-from telemetry import emit_env_profile_once, emit_event, telemetry_scope
+from maapetit.agent.performance import action_profile
+from maapetit.agent.message_log import message_scope
+from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
+from maapetit.agent.task_control import TaskStopped, task_session
+from maapetit.agent.telemetry import emit_env_profile_once, emit_event, telemetry_scope
 
 from maa.agent.agent_server import AgentServer
 

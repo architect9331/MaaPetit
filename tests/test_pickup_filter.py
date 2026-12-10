@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from daily.exploration import (
+from maapetit.agent.daily.exploration import (
     DEFAULT_PICKUP_EXACT_LABELS,
     PICKUP_LABEL_HARVEST,
     PICKUP_LABEL_PICK,

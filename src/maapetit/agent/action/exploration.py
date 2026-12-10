@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from maa.custom_action import CustomAction
 
-from daily.exploration import Exploration
-from registration import agent_action
+from maapetit.agent.daily.exploration import Exploration
+from maapetit.agent.registration import agent_action
 
 
 @agent_action("maapetit.exploration")

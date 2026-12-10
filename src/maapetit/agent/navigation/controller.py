@@ -7,10 +7,10 @@ import logging
 import os
 import re
 import time as wall_time
-from task_control import task_time as time
+from maapetit.agent.task_control import task_time as time
 
 from .models import GameWindowClosed, NavigationError
-from game_keys import Binding, GameKeys, MACRO_KEYS
+from maapetit.agent.game_keys import Binding, GameKeys, MACRO_KEYS
 
 
 MAX_CAMERA_PIXELS = 8192
@@ -111,7 +111,7 @@ class ForegroundInput:
             self.user32 = None
             self.kernel32 = None
             self.capture_requires_foreground = False
-            from task_control import active_session
+            from maapetit.agent.task_control import active_session
             session = active_session()
             if session is not None:
                 session.register(self)
@@ -197,7 +197,7 @@ class ForegroundInput:
         if (not self.user32.GetWindowTextW(self.hwnd, title, len(title))
                 or not re.fullmatch(r"\s*(Petit\s*Planet|星布谷地)\s*", title.value)):
             raise NavigationError("当前连接的窗口不是星布谷地，导航已停止，请检查连接对象。")
-        from task_control import active_session
+        from maapetit.agent.task_control import active_session
         session = active_session()
         if session is not None:
             session.register(self)
@@ -226,7 +226,7 @@ class ForegroundInput:
     def check(self):
         if self.stopped():
             raise NavigationError("已停止导航。")
-        from task_control import active_session
+        from maapetit.agent.task_control import active_session
         session = active_session()
         if self._linux():
             if session is not None:
@@ -353,7 +353,7 @@ class ForegroundInput:
 
     @contextmanager
     def _borrowed_cursor(self, screen_x: int, screen_y: int, *, enabled: bool = True, lease_ms: int = 450):
-        from mouse_guard import guarded_borrowed_cursor
+        from maapetit.agent.mouse_guard import guarded_borrowed_cursor
 
         clip_rect = (
             self._clickable_screen_bounds(margin_px=2, check_work_area=True)
@@ -508,7 +508,7 @@ class ForegroundInput:
         if self.foreground():
             return bool(self.controller.post_click_key(key).wait().succeeded)
 
-        from mouse_guard import yield_for_user_idle
+        from maapetit.agent.mouse_guard import yield_for_user_idle
         if not yield_for_user_idle(
             stopped=self.stopped,
             ready=self.capturable,
@@ -852,7 +852,7 @@ class ForegroundInput:
 
     @property
     def generation(self):
-        from task_control import active_session
+        from maapetit.agent.task_control import active_session
         session = active_session()
         return session.generation if session else 0
 
@@ -1158,7 +1158,7 @@ class ForegroundInput:
                 generation = self.generation
                 # A bounded macro/ability hold resumes only its remaining
                 # active duration. Navigation movement replans separately.
-                from game_keys import Binding
+                from maapetit.agent.game_keys import Binding
                 for key in keys:
                     self._down(Binding("key", key))
                 for button in buttons:
@@ -1176,7 +1176,7 @@ def relative_camera(controller, dx: int, dy: int) -> bool:
             or abs(dx) > MAX_CAMERA_PIXELS or abs(dy) > 300):
         return False
     adapter = ForegroundInput(controller, lambda: False)
-    from task_control import active_session
+    from maapetit.agent.task_control import active_session
     if active_session() is not None:
         adapter.check()
     if not adapter.foreground():

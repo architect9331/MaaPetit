@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pathlib import Path
+from maapetit.paths import app_root
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = app_root()
 RESOURCE = ROOT / "resource"

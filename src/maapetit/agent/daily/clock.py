@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from account_state import load_account_state, save_account_state
+from maapetit.agent.account_state import load_account_state, save_account_state
 
 # Verified from ed.obb BRefreshPolicyCfg (slot 583):
 # id=1 / 1000 REFRESH_POLICY_TYPE_DAILY = 21600s -> 06:00 local server time.

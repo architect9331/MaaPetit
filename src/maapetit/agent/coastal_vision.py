@@ -24,8 +24,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
-from daily.runtime import RESOURCE
+from maapetit.agent.coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
+from maapetit.agent.daily.runtime import RESOURCE
 
 
 COAST_RED_LINE_ROI = (80, 100, 1120, 480)
@@ -3308,12 +3308,12 @@ def aim_and_cast_reticle(
       castable water watching for solid `hit` on every frame. If no fish is in range after the
       sweep, returns off dry land (`red`) onto valid water before releasing as a safe fallback.
     """
-    from fishing_vision import (
+    from maapetit.agent.fishing_vision import (
         CENTER_TOAST_ROI, NO_STAMINA_KEYWORDS, is_idle_hud, retract_cast_and_wait,
         retract_if_line_still_active, set_left_hold,
     )
-    from navigation.controller import relative_camera
-    from task_control import task_time
+    from maapetit.agent.navigation.controller import relative_camera
+    from maapetit.agent.task_control import task_time
 
     strict = mode == "strict"
     track_coastal_target = strict and ocean_side in ("left", "right") and initial_target is not None

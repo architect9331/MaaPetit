@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 from urllib.parse import unquote
 
-import mcp_server
+from maapetit import mcp as mcp_server
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -442,6 +442,31 @@ class McpReadManualTests(unittest.TestCase):
                 self.assertIn("沿深水线巡航", sec["content"])
                 with self.assertRaises(mcp_server.ToolError):
                     mcp_server.read_manual({"section": "re"})
+
+    def test_app_root_prefers_env_override(self):
+        import os
+        from maapetit.paths import app_root
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp).resolve()
+            with mock.patch.dict(os.environ, {"MAAPETIT_ROOT": str(target)}, clear=False):
+                self.assertEqual(app_root(), target)
+            with mock.patch.dict(os.environ, {"MAAPETIT_ROOT": "", "MAAPETIT_DEV_HOME": str(target)}, clear=False):
+                self.assertEqual(app_root(), target)
+
+    def test_legacy_mcp_shim_warns_on_stderr_without_polluting_stdout(self):
+        import subprocess
+        import sys
+
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "ai" / "mcp_server.py"), "--help"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("deprecated", result.stderr.lower())
+        self.assertIn("python -m maapetit.mcp", result.stderr)
+        self.assertNotIn("deprecated", result.stdout.lower())
 
 
 if __name__ == "__main__":

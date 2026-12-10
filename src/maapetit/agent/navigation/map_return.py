@@ -19,9 +19,9 @@ from typing import Any
 import cv2
 import numpy as np
 
-from navigation import beacon_nav as _bn
-from navigation.controller import relative_camera
-from navigation.models import NavigationError
+from maapetit.agent.navigation import beacon_nav as _bn
+from maapetit.agent.navigation.controller import relative_camera
+from maapetit.agent.navigation.models import NavigationError
 
 MAP_VIEWPORT_ROI: tuple[int, int, int, int] = (96, 30, 899, 485)
 MAP_OCR_ROI: tuple[int, int, int, int] = (0, 55, 1280, 500)
@@ -752,7 +752,7 @@ def return_to_coast_via_map(
     px_per_deg: float | None = None,
 ) -> tuple[str | None, bool, str | None]:
     """多环滑图定位 + 360° 环海就近直行返海（默认关闭友邻追踪回退，避免 NPC 位于内陆时误带偏），结束必安全关图。"""
-    from coastal_vision import detect_ocean_side, extend_ocean_with_surf, segment_open_ocean
+    from maapetit.agent.coastal_vision import detect_ocean_side, extend_ocean_with_surf, segment_open_ocean
 
     adapter.release()
     map_open = False

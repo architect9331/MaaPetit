@@ -24,19 +24,19 @@ from collections import Counter
 
 from maa.custom_action import CustomAction
 
-from bazaar_fishing_vision import (
+from maapetit.agent.bazaar_fishing_vision import (
     detect_bazaar_canal_fish,
     is_bazaar_canal_water,
     segment_bazaar_canal,
 )
-from claim_assist import (
+from maapetit.agent.claim_assist import (
     CollectionAssistVision,
     HudFootprintsClaimState,
     maybe_claim_hud_footprints,
 )
-from client_config import parse_custom_param
-from coastal_samples import CoastalSampleCollector, submit_aim_samples
-from coastal_vision import (
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.coastal_samples import CoastalSampleCollector, submit_aim_samples
+from maapetit.agent.coastal_vision import (
     CoastalAdaptiveTracker,
     CoastalVision,
     aim_and_cast_reticle,
@@ -44,17 +44,17 @@ from coastal_vision import (
     detect_fish_shadows,
     normalize_fish_target_quality,
 )
-from daily.exploration import DialogueDetector
-from daily.runtime import Runtime
-from game_view import DisplayProfile
-from fishing_stats import FishingSessionTracker
-from network_recovery import NetworkReconnectGuard
-from fishing_stop import (
+from maapetit.agent.daily.exploration import DialogueDetector
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.game_view import DisplayProfile
+from maapetit.agent.fishing_stats import FishingSessionTracker
+from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.fishing_stop import (
     FishingStopController,
     format_stop_reason_tag,
     parse_fishing_stop_policy,
 )
-from fishing_vision import (
+from maapetit.agent.fishing_vision import (
     BAG_FULL_KEYWORDS,
     BiteHit,
     CATCH_TOAST_ROI,
@@ -83,9 +83,9 @@ from fishing_vision import (
     run_reel_loop,
     set_left_hold as _set_left_hold,
 )
-from food_vision import FoodVision, dismiss_overeat_confirm, perform_safe_eat
-from registration import agent_action
-from task_control import active_clock, task_time
+from maapetit.agent.food_vision import FoodVision, dismiss_overeat_confirm, perform_safe_eat
+from maapetit.agent.registration import agent_action
+from maapetit.agent.task_control import active_clock, task_time
 
 
 @agent_action("maapetit.fishing")
@@ -1003,7 +1003,7 @@ class FishingAction(CustomAction):
                     **stop_ctrl.stats_meta(),
                 },
             )
-            from telemetry import record_task_metrics
+            from maapetit.agent.telemetry import record_task_metrics
 
             record_task_metrics(
                 mode="spot",

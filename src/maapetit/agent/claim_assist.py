@@ -15,7 +15,7 @@ import time as wall_time
 import cv2
 import numpy as np
 
-from daily.runtime import RESOURCE
+from maapetit.agent.daily.runtime import RESOURCE
 
 # Calibrated 1280x720 ROIs for 足迹手册 (Loomi Footprints).
 FOOTPRINTS_HEADER_ROI = (30, 15, 260, 75)

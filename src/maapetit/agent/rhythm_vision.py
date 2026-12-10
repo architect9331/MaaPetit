@@ -33,8 +33,8 @@ import time as wall_time
 import cv2
 import numpy as np
 
-from daily.runtime import RESOURCE
-from game_view import REFERENCE_SIZE, scale_vertical_roi
+from maapetit.agent.daily.runtime import RESOURCE
+from maapetit.agent.game_view import REFERENCE_SIZE, scale_vertical_roi
 
 
 # Normalized 1280x720 ROIs calibrated from full 《星布谷地》 rhythm-challenge captures.

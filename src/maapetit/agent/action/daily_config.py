@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from maa.custom_action import CustomAction
 
-from client_config import parse_custom_param
-from message_log import write_message
-from registration import agent_action
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.message_log import write_message
+from maapetit.agent.registration import agent_action
 
 
 @agent_action("LogMessageAction")

@@ -8,16 +8,16 @@ from unittest.mock import patch
 
 import numpy as np
 
-from action import coastal_fishing as cf_mod
-import coastal_vision as cv_mod
-from coastal_vision import (
+from maapetit.agent.action import coastal_fishing as cf_mod
+from maapetit.agent import coastal_vision as cv_mod
+from maapetit.agent.coastal_vision import (
     CastReticle,
     FishShadow,
     normalize_fish_target_quality,
     select_fish_shadows,
 )
-import fishing_vision as fv_mod
-from game_keys import Binding
+from maapetit.agent import fishing_vision as fv_mod
+from maapetit.agent.game_keys import Binding
 
 
 def _fish(
@@ -144,7 +144,7 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
             is_wheel_slot_highlighted=lambda _frame, _xy: True,
         )
 
-        with patch("navigation.controller.relative_camera", return_value=True):
+        with patch("maapetit.agent.navigation.controller.relative_camera", return_value=True):
             ok = fv_mod.ensure_fishing_rod_equipped(_FakeRuntime(), adapter, vision)
         self.assertTrue(ok)
         self.assertEqual(ctrl.downs, [custom_vk])
@@ -318,7 +318,7 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
             is_wheel_slot_highlighted=lambda _f, _xy: True,
         )
 
-        with patch("navigation.controller.relative_camera", return_value=True):
+        with patch("maapetit.agent.navigation.controller.relative_camera", return_value=True):
             ok = fv_mod.ensure_fishing_rod_equipped(_ToggleRuntime(), adapter, vision)
         self.assertTrue(ok)
         self.assertEqual(clicks, [(579, 528)])
@@ -371,7 +371,7 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
         from pathlib import Path
         import re
 
-        root = Path(__file__).resolve().parents[1] / "agent" / "action"
+        root = Path(__file__).resolve().parents[1] / "src" / "maapetit" / "agent" / "action"
         for rel in ("fishing.py", "coastal_fishing.py", "bazaar_bridge_fishing.py"):
             src = (root / rel).read_text(encoding="utf-8")
             matches = re.findall(r"find_text\(\s*BAG_FULL_KEYWORDS[^)]*\)", src)
@@ -474,7 +474,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         moves: list[tuple[int, int]] = []
 
         with (
-            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
             patch.object(fv_mod, "set_left_hold", return_value=True),
             patch.object(cv_mod, "segment_open_ocean", return_value=np.ones((720, 1280), dtype=np.uint8) * 255),
             patch.object(cv_mod, "detect_fish_shadows", side_effect=lambda _f, **kw: next(fish_seq, [gold_target])),
@@ -706,7 +706,7 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
         ])
         coastal_miss = SimpleNamespace(detect_cast_reticle=lambda _f: next(ret_miss, None))
         with (
-            patch("navigation.controller.relative_camera", return_value=True),
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
             patch.object(cv_mod, "segment_open_ocean", return_value=np.ones((720, 1280), dtype=np.uint8) * 255),
             patch.object(cv_mod, "detect_fish_shadows", return_value=[fake_fish]),
@@ -735,7 +735,7 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
         ])
         coastal_clamp = SimpleNamespace(detect_cast_reticle=lambda _f: next(ret_clamp, None))
         with (
-            patch("navigation.controller.relative_camera", return_value=True),
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
             patch.object(cv_mod, "segment_open_ocean", return_value=np.ones((720, 1280), dtype=np.uint8) * 255),
             patch.object(cv_mod, "detect_fish_shadows", return_value=[far_fish]),
@@ -766,7 +766,7 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
         ])
         coastal_stat = SimpleNamespace(detect_cast_reticle=lambda _f: next(ret_stat, None))
         with (
-            patch("navigation.controller.relative_camera", return_value=True),
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
         ):
             res_stat = cv_mod.aim_and_cast_reticle(
@@ -954,7 +954,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         moves: list[tuple[int, int]] = []
 
         with (
-            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
             patch.object(fv_mod, "set_left_hold", return_value=True),
         ):
             res = cv_mod.aim_and_cast_reticle(
@@ -990,7 +990,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         self.assertEqual(clicks, [0])
 
     def test_unfocused_release_mouse_posts_background_left_up(self) -> None:
-        from navigation.controller import ForegroundInput, _WM_LBUTTONUP
+        from maapetit.agent.navigation.controller import ForegroundInput, _WM_LBUTTONUP
 
         posted: list[tuple[int, int, int, int]] = []
         forced: list[int] = []
@@ -1127,8 +1127,8 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
             return True
 
         with (
-            patch("navigation.controller.relative_camera", return_value=True),
-            patch("task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
+            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
             patch.object(fv_mod, "set_left_hold", side_effect=_set_hold),
             patch.object(cv_mod, "segment_open_ocean", return_value=np.ones((720, 1280), dtype=np.uint8) * 255),
             patch.object(cv_mod, "detect_fish_shadows", return_value=[far_fish]),
@@ -1301,8 +1301,8 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
             return [_fish(480, 340, dist=180)]
 
         with (
-            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
-            patch("task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
+            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
             patch.object(fv_mod, "set_left_hold", return_value=True),
             patch.object(cv_mod, "segment_open_ocean", return_value=oc),
             patch.object(cv_mod, "detect_fish_shadows", side_effect=_count_fish),
@@ -1327,7 +1327,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
     def test_coastal_sample_jpeg_metadata_roundtrip_and_ground_truth_events(self) -> None:
         if not hasattr(cv_mod.cv2, "imencode"):
             self.skipTest("requires real OpenCV runtime")
-        import coastal_samples as cs_mod
+        from maapetit.agent import coastal_samples as cs_mod
 
         img = np.full((120, 160, 3), (90, 60, 20), dtype=np.uint8)
         ok, buf = cv_mod.cv2.imencode(".jpg", img, [int(cv_mod.cv2.IMWRITE_JPEG_QUALITY), 85])
@@ -1449,7 +1449,7 @@ class TestBazaarCompetitionAvoidance(unittest.TestCase):
     def test_detect_bazaar_other_player_cast_vision_invariants(self) -> None:
         if not hasattr(cv_mod.cv2, "cvtColor"):
             self.skipTest("requires real OpenCV runtime")
-        import bazaar_fishing_vision as bv_mod
+        from maapetit.agent import bazaar_fishing_vision as bv_mod
 
         base = self._make_bazaar_scene()
         # 1. Clean canal with floating white nickname glyphs + dark UI toast must NOT trigger.
@@ -1559,7 +1559,7 @@ class TestBazaarCompetitionAvoidance(unittest.TestCase):
         holds: list[bool] = []
 
         with (
-            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
             patch.object(fv_mod, "set_left_hold", side_effect=lambda _a, h, **_kw: (holds.append(h), True)[1]),
         ):
             res = cv_mod.aim_and_cast_reticle(
@@ -1580,8 +1580,8 @@ class TestBazaarCompetitionAvoidance(unittest.TestCase):
         self.assertEqual(holds, [True, False])
 
     def test_bazaar_spot_abandons_before_and_during_aim_on_other_player_cast(self) -> None:
-        from action import bazaar_bridge_fishing as bf_mod
-        from bazaar_fishing_vision import BazaarOtherCastHit
+        from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
+        from maapetit.agent.bazaar_fishing_vision import BazaarOtherCastHit
 
         action = bf_mod.BazaarBridgeFishingAction()
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -2005,8 +2005,8 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         self.assertEqual(int(np.count_nonzero(ext[:, 300:700])), 0)
 
     def test_strict_solid_releases_without_lead_nudge_and_graded_cancel_cooldown(self) -> None:
-        import navigation.controller as nav_ctrl
-        import task_control as tc_mod
+        from maapetit.agent.navigation import controller as nav_ctrl
+        from maapetit.agent import task_control as tc_mod
 
         self.assertEqual(cf_mod._cancel_fish_cooldown_s("no_reticle"), 0.35)
         self.assertEqual(cf_mod._cancel_fish_cooldown_s("on_target_miss"), 1.5)
