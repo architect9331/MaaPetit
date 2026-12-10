@@ -815,7 +815,7 @@ class FoodVision:
             kx, ky = key_xy
             x, y, w, h = kx - 87, ky - 51, 48, 39
         hsv = cv2.cvtColor(frame[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)
-        orange = cv2.inRange(hsv, (4, 135, 135), (22, 255, 255))
+        orange = cv2.inRange(hsv, np.array((4, 135, 135), dtype=np.uint8), np.array((22, 255, 255), dtype=np.uint8))
         if cv2.countNonZero(orange) < 45:
             return 0.0
 

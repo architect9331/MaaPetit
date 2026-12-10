@@ -2659,7 +2659,7 @@ def _has_friendship_completion_cue(frame: np.ndarray | None) -> bool:
     hsv = cv2.cvtColor(frame[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)
     # Keep hue strictly inside golden yellow (<= 34) so sunlit yellow-green grass slopes
     # (H≈36..44) never match, and require a dimmed modal surround behind the stars.
-    yellow = cv2.inRange(hsv, (16, 140, 180), (34, 255, 255))
+    yellow = cv2.inRange(hsv, np.array((16, 140, 180), dtype=np.uint8), np.array((34, 255, 255), dtype=np.uint8))
     if cv2.countNonZero(yellow) < 1800:
         return False
     bg_mask = yellow == 0

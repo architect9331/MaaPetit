@@ -209,7 +209,7 @@ class ShoreFeatures:
     descriptors: np.ndarray | None
 
 
-_SHORE_ORB = cv2.ORB_create(nfeatures=500)
+_SHORE_ORB = cv2.ORB.create(nfeatures=500)
 _SHORE_BF = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=False)
 
 
@@ -587,7 +587,7 @@ def _fish_hud_mask(bgr: np.ndarray) -> np.ndarray:
     if quest.size:
         # The tracker is drawn over the scene. Mask its warm glyphs and their outlines.
         hsv = cv2.cvtColor(quest, cv2.COLOR_BGR2HSV)
-        glyphs = cv2.inRange(hsv, (13, 30, 155), (45, 255, 255))
+        glyphs = cv2.inRange(hsv, np.array((13, 30, 155), dtype=np.uint8), np.array((45, 255, 255), dtype=np.uint8))
         glyphs[182:, 245:] = 0
         hud[90:318, :420] = cv2.dilate(glyphs, np.ones((5, 7), dtype=np.uint8))
     return hud
@@ -1373,7 +1373,7 @@ def extend_ocean_with_surf(
         pr_s = cv2.resize(pier_mask, (sw, sh), interpolation=cv2.INTER_NEAREST)
         cool_surf[pr_s > 0] = 0
     # Exclude the player avatar silhouette so bright white/cyan outfits never bridge surf inland.
-    cv2.circle(cool_surf, (sw // 2, int(sh * 0.58)), max(12, int(sw * 0.038)), 0, -1)
+    cv2.circle(cool_surf, (sw // 2, int(sh * 0.58)), max(12, int(sw * 0.038)), (0,), -1)
 
     near_oc = cv2.dilate(oc_s, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (33, 33)), iterations=5)
     cand = cv2.bitwise_and(cool_surf, near_oc)
@@ -1941,7 +1941,7 @@ def detect_fish_shadows(
             0.0,
             0.0,
             360.0,
-            255,
+            (255,),
             -1,
         )
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
@@ -2715,7 +2715,7 @@ def extract_shore_features(
     mask[300:, :] = 0
     mask[:165, :185] = 0
     mask[235:, 555:] = 0
-    cv2.circle(mask, (320, 205), 75, 0, -1)
+    cv2.circle(mask, (320, 205), 75, (0,), -1)
     kps, desc = _SHORE_ORB.detectAndCompute(gray, mask)
     if not kps or desc is None:
         return ShoreFeatures(keypoints=(), descriptors=None)
@@ -2758,8 +2758,8 @@ def match_shore_progress(
     good = [m[0] for m in raw_matches if len(m) == 2 and m[0].distance < 0.78 * m[1].distance]
     if len(good) < 10:
         return (False, 0, 0.0, 0.0, 0.0)
-    pts1 = np.float32([old.keypoints[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
-    pts2 = np.float32([curr.keypoints[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
+    pts1 = np.asarray([old.keypoints[m.queryIdx].pt for m in good], dtype=np.float32).reshape(-1, 1, 2)
+    pts2 = np.asarray([curr.keypoints[m.trainIdx].pt for m in good], dtype=np.float32).reshape(-1, 1, 2)
     M, inliers = cv2.estimateAffinePartial2D(
         pts1,
         pts2,

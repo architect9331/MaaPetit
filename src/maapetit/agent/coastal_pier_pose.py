@@ -194,7 +194,7 @@ class CoastalPierLocalizer:
         self._p_be: tuple[float, float] = (423.1, 355.7)
         self._bev_size: tuple[int, int] = (980, 540)
         self._keyframes: list[tuple[str, tuple[float, float, float], np.ndarray, np.ndarray]] = []
-        self._sift = cv2.SIFT_create(nfeatures=950, contrastThreshold=0.015, edgeThreshold=14)
+        self._sift = cv2.SIFT.create(nfeatures=950, contrastThreshold=0.015, edgeThreshold=14)
         self._clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
         self._bf = cv2.BFMatcher(cv2.NORM_L2)
         self._lock = threading.Lock()
@@ -241,7 +241,7 @@ class CoastalPierLocalizer:
         mask[:92, 830:] = 0
         mask[610:, :225] = 0
         mask[515:, 955:] = 0
-        cv2.circle(mask, (640, 415), 78, 0, -1)
+        cv2.circle(mask, (640, 415), 78, (0,), -1)
         if ocean_mask is not None and ocean_mask.size > 0:
             oc = (
                 ocean_mask
@@ -257,7 +257,7 @@ class CoastalPierLocalizer:
         kps, desc = self._sift.detectAndCompute(gray, m_bev)
         if not kps or desc is None:
             return (np.zeros((0, 2), dtype=np.float32), None)
-        pts = np.float32([k.pt for k in kps])
+        pts = np.asarray([k.pt for k in kps], dtype=np.float32)
         return (pts, np.asarray(desc, dtype=np.float32))
 
     def _match_keyframe(

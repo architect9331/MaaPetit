@@ -104,7 +104,7 @@ def _load_onnx_net(model_path: Path, *, prefer_ort: bool = True):
             return ort_sess
     if not hasattr(cv2, "dnn") or not hasattr(cv2.dnn, "readNetFromONNX"):
         return None
-    net = cv2.dnn.readNetFromONNX(raw)
+    net = cv2.dnn.readNetFromONNX(np.frombuffer(raw, dtype=np.uint8))
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
     return net

@@ -483,7 +483,7 @@ def detect_bazaar_canal_fish(
     # Exclude player head/body and fixed own-nickname strip directly above the player's hat
     # (keep y >= 332 open outside the head circle so near-curb fish beside the player stay visible).
     px_i, py_i = int(round(player_xy[0])), int(round(player_xy[1]))
-    cv2.circle(search_u8, (px_i, py_i), 56, 0, -1)
+    cv2.circle(search_u8, (px_i, py_i), 56, (0,), -1)
     search_u8[max(0, py_i - 128) : max(0, py_i - 90), max(0, px_i - 72) : min(w, px_i + 72)] = 0
     search_u8[520:, :] = 0
 
@@ -867,9 +867,9 @@ def build_bazaar_other_cast_cache(
     # Exclude our own character, raised rod, and overhead nameplate strip at screen center.
     px_i, py_i = int(round(player_xy[0])), int(round(player_xy[1]))
     if aiming:
-        cv2.ellipse(valid_u8, (px_i, py_i + 8), (82, 108), 0.0, 0.0, 360.0, 0, -1)
+        cv2.ellipse(valid_u8, (px_i, py_i + 8), (82, 108), 0.0, 0.0, 360.0, (0,), -1)
     else:
-        cv2.circle(valid_u8, (px_i, py_i), 62, 0, -1)
+        cv2.circle(valid_u8, (px_i, py_i), 62, (0,), -1)
     valid_u8[max(0, py_i - 135) : max(0, py_i - 80), max(0, px_i - 82) : min(w, px_i + 82)] = 0
     valid_u8[520:, :] = 0
 
@@ -986,8 +986,8 @@ def detect_bazaar_other_player_cast(
         line_valid_u8 = ctx.base_valid_u8.copy()
         rx_i, ry_i = int(round(exclude_reticle_xy[0])), int(round(exclude_reticle_xy[1]))
         px_i, py_i = int(round(player_xy[0])), int(round(player_xy[1]))
-        cv2.ellipse(line_valid_u8, (rx_i, ry_i), (112, 88), 0.0, 0.0, 360.0, 0, -1)
-        cv2.line(line_valid_u8, (px_i, max(0, py_i - 35)), (rx_i, ry_i), 0, thickness=76)
+        cv2.ellipse(line_valid_u8, (rx_i, ry_i), (112, 88), 0.0, 0.0, 360.0, (0,), -1)
+        cv2.line(line_valid_u8, (px_i, max(0, py_i - 35)), (rx_i, ry_i), (0,), thickness=76)
         line_valid = line_valid_u8 > 0
     else:
         line_valid = bob_valid
@@ -1094,7 +1094,7 @@ class BazaarBridgeLocalizer:
         self._h_ipm: np.ndarray | None = None
         self._p_be: tuple[float, float] = (402.7, 323.5)
         self._keyframes: list[tuple[str, tuple[float, float, float], np.ndarray, np.ndarray]] = []
-        self._sift = cv2.SIFT_create(nfeatures=750, contrastThreshold=0.025, edgeThreshold=12)
+        self._sift = cv2.SIFT.create(nfeatures=750, contrastThreshold=0.025, edgeThreshold=12)
         self._clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
         self._bf = cv2.BFMatcher(cv2.NORM_L2)
         self._load_atlas()
@@ -1128,7 +1128,7 @@ class BazaarBridgeLocalizer:
         mask[:92, 830:] = 0
         mask[610:, :220] = 0
         mask[515:, 955:] = 0
-        cv2.circle(mask, (640, 410), 84, 0, -1)
+        cv2.circle(mask, (640, 410), 84, (0,), -1)
         hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV)
         water = (
             (hsv[:, :, 0] >= 92)
@@ -1144,7 +1144,7 @@ class BazaarBridgeLocalizer:
         kps, desc = self._sift.detectAndCompute(gray, m_bev)
         if not kps or desc is None:
             return (np.zeros((0, 2), dtype=np.float32), None)
-        pts = np.float32([k.pt for k in kps])
+        pts = np.asarray([k.pt for k in kps], dtype=np.float32)
         return (pts, np.asarray(desc, dtype=np.float32))
 
     def _match_keyframe(
