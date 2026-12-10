@@ -191,7 +191,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Local
 
 - `maafw==5.14.2`、`MaaAgentBinary==1.0.1`、`numpy==1.26.4`、`opencv-python==4.10.0.84`、`scipy==1.13.1`、`StrEnum==0.4.15`
 
-`scripts/release.py` 在打包时执行 `uv export --frozen --no-default-groups` 并通过 `uv pip install --target --require-hashes --only-binary :all:` 直接将锁定 wheel 写入嵌入式 `python/Lib/site-packages`（同时移除与 `maafw/` 重复的 `maa/bin/` DLL），运行包内无需安装 `pip`，也无需在用户机器上联网拉取依赖。更新 Python 依赖时只需更新 `pyproject.toml` 并执行 `uv lock`；若升级 `maafw` 或 Python 版本，须同步更新 `.python-version` 与 `build/runtime.lock.json`。
+`scripts/release.py` 在打包时执行 `uv export --frozen --no-default-groups` 并通过 `uv pip install --target --require-hashes --only-binary :all:` 将锁定 wheel 以及本地 `maapetit` 包（`src/maapetit/`）直接写入嵌入式 `python/Lib/site-packages`（同时移除与 `maafw/` 重复的 `maa/bin/` DLL），运行包内无需安装 `pip`，也无需在用户机器上联网拉取依赖。更新 Python 依赖时只需更新 `pyproject.toml` 并执行 `uv lock`；若升级 `maafw` 或 Python 版本，须同步更新 `.python-version` 与 `build/runtime.lock.json`。
 
 ### OCR 模型锁定（`build/resource-models.lock.json`）
 
@@ -204,7 +204,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Local
 
 ## 源码公开范围与开源许可
 
-源码包（`*-source.zip`）完整收录 `agent/`、`ai/`、`client/`、`resource/`、`tasks/`、`options/`、`docs/`、`build/`、`scripts/`、`tests/`、`licenses/`、`.github/` 目录，以及根目录 `interface.json`、版本锁定文件、构建配置、说明文档和许可证文件。
+源码包（`*-source.zip`）完整收录 `src/`、`ai/`、`client/`、`resource/`、`tasks/`、`options/`、`docs/`、`build/`、`scripts/`、`tests/`、`licenses/`、`.github/` 目录，以及根目录 `interface.json`、版本锁定文件、构建配置、说明文档和许可证文件。
 
 - 运行 `python scripts/release.py check` 或打包流程时，脚本会自动排除 `node_modules`、`target`、`dist`、`__pycache__` 等生成物，并按 `LOCAL_HELPER_PATTERNS` 过滤开发者个人本地 AI 工具目录或临时规则文件（公开给用户使用的 `ai/` 目录除外），在 `.build/source-files.txt` 输出最终纳入校验和公开的文件列表供核对。
 - MaaPetit 自身源码采用 **AGPL-3.0-only** 许可证发布，全文见仓库根目录 `LICENSE`，上游框架（MXU、MaaFramework 等）许可原文保存在 `licenses/`。游戏相关视觉素材与 PP-OCRv6 模型的许可独立于代码许可证，详见 `THIRD_PARTY_NOTICES.md`。

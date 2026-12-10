@@ -21,11 +21,11 @@
 
 ## 📦 影响范围 / Scope
 
-- [ ] `agent/`（Python 视觉识别 / 自定义动作 / 寻路 / `ort_ctypes`）
+- [ ] `src/maapetit/agent/`（Python 视觉识别 / 自定义动作 / 寻路 / `ort_ctypes`）
 - [ ] `client/src/`（React + TypeScript + Vite 前端界面与规划工作台）
 - [ ] `client/src-tauri/`（Tauri v2 / Rust 宿主 / HDR `CustomController` / 本地 Web 服务）
 - [ ] `tasks/` / `options/` / `resource/` / `interface.json`（任务配置 / 管线 / 模板 / 模型 / `i18n`）
-- [ ] `ai/`（本地 stdio MCP 服务 `ai/mcp_server.py`）
+- [ ] `src/maapetit/mcp.py` / `ai/`（本地 stdio MCP 服务 `python -m maapetit.mcp`）
 - [ ] `docs/` / `README` / `CHANGELOG` / `THIRD_PARTY_NOTICES`（中英对照文档与 `docs/nav.json`）
 - [ ] `scripts/` / `build/` / `.github/`（构建、校验、依赖锁与模板/工作流）
 

@@ -163,7 +163,7 @@ When updating a local `MaaPetit.exe` at the repository root:
 - `scipy==1.13.1`
 - `StrEnum==0.4.15`
 
-`scripts/release.py` exports the locked runtime dependencies with `uv export --frozen --no-default-groups` and installs verified binary wheels directly into `python/Lib/site-packages` with `uv pip install --target --require-hashes --only-binary :all:`, so the embedded Python runtime never installs or runs `pip`. During staging, `prepare()` also writes `maafw/integrity.json` (recording sizes and SHA-256 hashes of all `maafw/*.dll` files for client-side load-failure diagnostics) and copies `build/runtime.lock.json` to `runtime-manifest.json`.
+`scripts/release.py` exports the locked runtime dependencies with `uv export --frozen --no-default-groups` and installs verified binary wheels plus the local `maapetit` package (`src/maapetit/`) directly into `python/Lib/site-packages` with `uv pip install --target`, so the embedded Python runtime never installs or runs `pip`. During staging, `prepare()` also writes `maafw/integrity.json` (recording sizes and SHA-256 hashes of all `maafw/*.dll` files for client-side load-failure diagnostics) and copies `build/runtime.lock.json` to `runtime-manifest.json`.
 
 ### `build/resource-models.lock.json`
 
@@ -177,7 +177,7 @@ OCR assets in `resource/model/ocr/` (`det.onnx`, `rec.onnx`, `keys.txt`, PP-OCRv
 
 ## Public Source Scope & Licensing
 
-`SOURCE_DIRS` (`agent`, `ai`, `client`, `resource`, `tasks`, `options`, `docs`, `build`, `scripts`, `tests`, `licenses`, `.github`) and `SOURCE_FILES` (`interface.json`, `.gitignore`, `.gitattributes`, `.node-version`, `.python-version`, `rust-toolchain.toml`, `pyproject.toml`, `uv.lock`, `README.md`, `README.en.md`, `CHANGELOG.md`, `THIRD_PARTY_NOTICES.md`, `LICENSE`, `LICENSE.md`) in `scripts/release.py` define the exact contents of `MaaPetit-v{version}-source.zip`.
+`SOURCE_DIRS` (`src`, `ai`, `client`, `resource`, `tasks`, `options`, `docs`, `build`, `scripts`, `tests`, `licenses`, `.github`) and `SOURCE_FILES` (`interface.json`, `.gitignore`, `.gitattributes`, `.node-version`, `.python-version`, `rust-toolchain.toml`, `pyproject.toml`, `uv.lock`, `README.md`, `README.en.md`, `CHANGELOG.md`, `THIRD_PARTY_NOTICES.md`, `LICENSE`, `LICENSE.md`) in `scripts/release.py` define the exact contents of `MaaPetit-v{version}-source.zip`.
 
 Personal local AI editor files (such as `AGENTS*.md`, `CLAUDE*.md`, `GEMINI*.md`, `.claude/`, `.cursor/`, `.codex/`, `.mcp.json`) are stripped automatically by `is_local_helper()`, while `ai/` (the published user MCP assistant) is preserved.
 

@@ -1,22 +1,22 @@
 # Custom Agent Guide
 
-MaaPetit executes game automation inside the embedded Python 3.12.10 process (`agent/`). Declarative files (`tasks/*.json`, `options/*.json`, `resource/pipeline/*.json`, and `resource/i18n/*.json`) expose parameters to the UI, while Python `@agent_action` and `@agent_recognition` classes handle 3D navigation, vision loops, and input safety.
+MaaPetit executes game automation inside the embedded Python 3.12.10 process (`maapetit.agent`). Declarative files (`tasks/*.json`, `options/*.json`, `resource/pipeline/*.json`, and `resource/i18n/*.json`) expose parameters to the UI, while Python `@agent_action` and `@agent_recognition` classes handle 3D navigation, vision loops, and input safety.
 
 ## Step-by-Step: Adding a New Task
 
 ### 1. Implement an `@agent_action` Handler
 
-Create a module under `agent/action/` (or add a handler class to an existing domain module). Always decorate with `@agent_action` from `registration`, not raw `AgentServer.custom_action`, so your handler inherits profiling, UI status scoping, telemetry summaries, failure snapshot capture, and C-callback exception containment:
+Create a module under `action/` (or add a handler class to an existing domain module). Always decorate with `@agent_action` from `maapetit.agent.registration`, not raw `AgentServer.custom_action`, so your handler inherits profiling, UI status scoping, telemetry summaries, failure snapshot capture, and C-callback exception containment:
 
 ```python
 from __future__ import annotations
 
 from maa.custom_action import CustomAction
 
-from client_config import parse_custom_param
-from daily.runtime import Runtime
-from registration import agent_action
-from task_control import TaskStopped
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.registration import agent_action
+from maapetit.agent.task_control import TaskStopped
 
 
 @agent_action("maapetit.my_feature")
@@ -38,20 +38,20 @@ class MyFeatureAction(CustomAction):
         return CustomAction.RunResult(success=True)
 ```
 
-Decorator options in `agent/registration.py`:
+Decorator options in `registration.py`:
 
 - `stop_on_failure=True`: calls `context.tasker.post_stop()` if the action returns `False` or raises an exception. Reserve this for queue-wide prerequisites such as `maapetit.start_game`; normal tasks keep `stop_on_failure=False` so subsequent tasks in the queue can continue.
 - `_TELEMETRY_SILENT_ACTIONS`: utility carrier or logging actions (`LogMessageAction`, `InspectUIAction`, `PressConfiguredKeyAction`, `maapetit.feature_settings`, `maapetit.game_key`) are listed in `_TELEMETRY_SILENT_ACTIONS` so high-frequency helper calls do not emit `task_summary` events.
 
-### 2. Import the Module in `agent/main.py`
+### 2. Import the Module in `main.py`
 
-Add an explicit top-level import in `agent/main.py`:
+Add an explicit top-level import in `main.py`:
 
 ```python
-import agent.action.my_feature
+import maapetit.agent.action.my_feature
 ```
 
-Both live `AgentServer` sessions and `scripts/release.py`'s `verify_runtime()` import check execute `agent/main.py` to populate `_ACTION_TYPES` and `_RECOGNITION_TYPES`.
+Both live `AgentServer` sessions and `scripts/release.py`'s `verify_runtime()` import check import `maapetit.agent.main` to populate `_ACTION_TYPES` and `_RECOGNITION_TYPES`.
 
 ### 3. Add a Pipeline Entry Node
 
@@ -79,12 +79,12 @@ Declare the `DirectHit` entry node and its default `custom_action_param` values 
 
 ## Writing a Custom Recognition (`@agent_recognition`)
 
-Use `@agent_recognition("maapetit.<name>")` when declarative MaaFramework nodes need custom OpenCV preprocessing (see `agent/recognition/ui_template.py` for the reference `maapetit.ui_template` implementation):
+Use `@agent_recognition("maapetit.<name>")` when declarative MaaFramework nodes need custom OpenCV preprocessing (see `recognition/ui_template.py` for the reference `maapetit.ui_template` implementation):
 
 ```python
 from maa.custom_recognition import CustomRecognition
-from client_config import parse_custom_param
-from registration import agent_recognition
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.registration import agent_recognition
 
 
 @agent_recognition("maapetit.custom_probe")
@@ -99,7 +99,7 @@ class CustomProbeRecognition(CustomRecognition):
         return CustomRecognition.AnalyzeResult(box=[100, 120, 48, 48], detail={"score": 0.95})
 ```
 
-The `@agent_recognition` wrapper in `agent/registration.py` automatically:
+The `@agent_recognition` wrapper in `registration.py` automatically:
 
 - Waits if `ForegroundSession` is paused due to lost window focus.
 - Re-captures a fresh frame (`session.controller.post_screencap().wait()`) if a focus pause occurred (`session.generation` changed) before `analyze()` ran.
@@ -108,8 +108,8 @@ The `@agent_recognition` wrapper in `agent/registration.py` automatically:
 ## Display Coordinates & HDR Compatibility
 
 - **`720p` short-side baseline**: `petit_windows` sets `display_short_side: 720`. On `16:9` (`Windowed16x9`), frames arrive as `1280x720` BGR `numpy.ndarray` (`shape == (720, 1280, 3)`).
-- **`16:10` fullscreen support**: When `GameDisplayProfile` is `Fullscreen16x10`, `agent/game_view.py` validates `16:10` dimensions and translates HUD anchors. Never hardcode assumptions that frame width is always `1280` without consulting `game_view` helpers.
-- **HDR `CustomController` compatibility**: When HDR WGC tone mapping is active, the controller info reports a `custom` proxy carrying the target `hwnd` rather than a bare Win32 controller type. Use `navigation.controller.is_win32_controller_info(info)` whenever checking whether a Win32 `hwnd` is attached.
+- **`16:10` fullscreen support**: When `GameDisplayProfile` is `Fullscreen16x10`, `game_view.py` validates `16:10` dimensions and translates HUD anchors. Never hardcode assumptions that frame width is always `1280` without consulting `game_view` helpers.
+- **HDR `CustomController` compatibility**: When HDR WGC tone mapping is active, the controller info reports a `custom` proxy carrying the target `hwnd` rather than a bare Win32 controller type. Use `maapetit.agent.navigation.controller.is_win32_controller_info(info)` whenever checking whether a Win32 `hwnd` is attached.
 
 ## Cooperative Task Control & Mouse Guard Rules
 
@@ -117,11 +117,11 @@ Never send raw Win32 `SetCursorPos`, `SendInput`, or `PostMessage` calls outside
 
 1. **Cooperative pause & stop**: `task_control.ForegroundSession` tracks `MaaPetit_FocusLost` (`pause`, `return`, `background`). Long waits must poll `runtime.stopped` (or `session.wait()`) in short intervals (`<= 0.05 s`) and allow `TaskStopped` to unwind cleanly instead of swallowing `Exception` broadly without re-raising `TaskStopped`.
 2. **Single controller proxy**: Do not repeatedly access `context.tasker.controller` inside tight loops. `ForegroundSession.controller` caches one proxy per active root task because repeated queries replace the native proxy and invalidate handles held by input adapters.
-3. **Background cursor borrowing**: In `background` focus mode, cursor clicks acquire a `450 ms` shared-memory lease from `agent/mouse_guard.py` (`WH_MOUSE_LL` hook in Rust). The guard waits for user mouse buttons and movement to settle, blocks hand motion from deflecting the game click, accumulates physical `(accum_dx, accum_dy)` deltas, and restores the cursor to `saved + delta`. Bypassing `Runtime` / `mouse_guard` breaks this protection.
+3. **Background cursor borrowing**: In `background` focus mode, cursor clicks acquire a `450 ms` shared-memory lease from `mouse_guard.py` (`WH_MOUSE_LL` hook in Rust). The guard waits for user mouse buttons and movement to settle, blocks hand motion from deflecting the game click, accumulates physical `(accum_dx, accum_dy)` deltas, and restores the cursor to `saved + delta`. Bypassing `Runtime` / `mouse_guard` breaks this protection.
 
-## Reusing `agent/navigation/`
+## Reusing `navigation/`
 
-For 3D character movement and recovery, reuse the five modules in `agent/navigation/` rather than writing ad-hoc key-hold sleeps:
+For 3D character movement and recovery, reuse the five modules in `navigation/` rather than writing ad-hoc key-hold sleeps:
 
 - `navigation/models.py`: structured navigation targets, bearings, and `NavigationError` / `GameWindowClosed` types.
 - `navigation/controller.py`: guarded movement, sprint, camera rotation, and Win32/`custom+hwnd` window checks.
@@ -129,9 +129,9 @@ For 3D character movement and recovery, reuse the five modules in `agent/navigat
 - `navigation/map_return.py`: opens the `M` map for multi-ring 2D localization, computes 360-degree coastal return headings when inland or off course, cleans up temporary map pins, and detects town/freshwater starts.
 - `navigation/smooth_turn.py`: S-curve 180-degree camera turnaround servo with zero `cv2` or `numpy` dependencies.
 
-## Running ONNX Models (`agent/ort_ctypes.py`)
+## Running ONNX Models (`ort_ctypes.py`)
 
 When adding vision models under `resource/model/`:
 
-- Load `.onnx` graphs through `agent/ort_ctypes.py`, which binds via `ctypes` to `maafw/onnxruntime_maa.dll` (`find_onnxruntime_dll()`). Do **not** add `onnxruntime`, `torch`, or `torchvision` to `pyproject.toml` `[project].dependencies`.
-- Guard lazy model initialization and `session.run()` behind a `threading.Lock`, check `net is None` inside the lock before running inference (matching `agent/coastal_ai.py`), and keep an OpenCV `cv2.dnn` fallback path so unit tests on environments without `maafw/` binaries continue to pass.
+- Load `.onnx` graphs through `ort_ctypes.py`, which binds via `ctypes` to `maafw/onnxruntime_maa.dll` (`find_onnxruntime_dll()`). Do **not** add `onnxruntime`, `torch`, or `torchvision` to `pyproject.toml` `[project].dependencies`.
+- Guard lazy model initialization and `session.run()` behind a `threading.Lock`, check `net is None` inside the lock before running inference (matching `coastal_ai.py`), and keep an OpenCV `cv2.dnn` fallback path so unit tests on environments without `maafw/` binaries continue to pass.

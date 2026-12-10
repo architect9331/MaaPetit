@@ -1,11 +1,11 @@
 # AI Assistant & MCP Setup
 
-MaaPetit does not bundle an LLM, call external AI APIs, or upload your local configuration. If you already use **Claude Code**, **Codex**, or another MCP-capable coding agent, you can connect it to MaaPetit's local stdio MCP server (`ai/mcp_server.py`) to inspect tasks, look up manual chapters, and edit configuration pages safely offline.
+MaaPetit does not bundle an LLM, call external AI APIs, or upload your local configuration. If you already use **Claude Code**, **Codex**, or another MCP-capable coding agent, you can connect it to MaaPetit's local stdio MCP server (`python -m maapetit.mcp`) to inspect tasks, look up manual chapters, and edit configuration pages safely offline.
 
 ## Quick Connection Steps
 
 1. Launch `MaaPetit.exe` at least once and accept the first-run notice so `config/mxu-MaaPetit.json` is initialized.
-2. Open **Settings -> AI Assistant** in the desktop client. The page automatically fills in the exact paths to your bundled `python\python.exe` and `ai\mcp_server.py`.
+2. Open **Settings -> AI Assistant** in the desktop client. The page automatically fills in the exact command using your bundled `python\python.exe -m maapetit.mcp`.
 3. Leave **Allow AI to Edit Config** off for read-only inspection, or turn it on to append `--allow-write` to the generated setup snippet.
 4. Register the server in your AI client (replace `D:\Apps\MaaPetit` below with your actual folder, or click **Copy** directly inside **Settings -> AI Assistant**):
 
@@ -14,13 +14,13 @@ MaaPetit does not bundle an LLM, call external AI APIs, or upload your local con
 Read-only mode:
 
 ```powershell
-claude mcp add maapetit -- "D:\Apps\MaaPetit\python\python.exe" "D:\Apps\MaaPetit\ai\mcp_server.py"
+claude mcp add maapetit -- "D:\Apps\MaaPetit\python\python.exe" -m maapetit.mcp
 ```
 
 Write-enabled mode:
 
 ```powershell
-claude mcp add maapetit -- "D:\Apps\MaaPetit\python\python.exe" "D:\Apps\MaaPetit\ai\mcp_server.py" "--allow-write"
+claude mcp add maapetit -- "D:\Apps\MaaPetit\python\python.exe" -m maapetit.mcp --allow-write
 ```
 
 ### Codex (`~/.codex/config.toml`)
@@ -28,7 +28,7 @@ claude mcp add maapetit -- "D:\Apps\MaaPetit\python\python.exe" "D:\Apps\MaaPeti
 ```toml
 [mcp_servers.maapetit]
 command = "D:\\Apps\\MaaPetit\\python\\python.exe"
-args = ["D:\\Apps\\MaaPetit\\ai\\mcp_server.py", "--allow-write"]
+args = ["-m", "maapetit.mcp", "--allow-write"]
 ```
 
 Remove `"--allow-write"` from `args` if you want read-only access.

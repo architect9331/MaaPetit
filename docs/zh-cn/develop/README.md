@@ -14,20 +14,11 @@ MaaPetit/
 |   |-- image/                # UI 模板匹配素材
 |   |-- model/                # PP-OCRv6 small 模型及鱼影检测、海岸分割 ONNX 模型
 |   `-- pipeline/             # MaaFramework 流水线节点定义（5 个 JSON 文件）
-|-- agent/
-|   |-- main.py               # AgentServer 进程入口与动作/识别器集中导入
-|   |-- registration.py       # @agent_action / @agent_recognition 装饰器与异常留证
-|   |-- action/               # 11 个自定义动作模块（日常、钓鱼、做菜、常驻辅助、启停）
-|   |-- recognition/          # 自定义 UI 亮色/HSV 模板识别器（ui_template.py）
-|   |-- navigation/           # 3D 信标导航、M 图定位返海与平滑掉头伺服（5 个模块）
-|   |-- daily/                # 日常运行时封装、游戏日时钟与 UI 辅助
-|   `-- *.py                  # task_control、mouse_guard、ort_ctypes、视觉与遥测基础设施
+|-- src/maapetit/             # Python 3.12 包：paths.py、mcp.py 与 agent/（动作、视觉、寻路、ONNX）
 |-- client/
 |   |-- src/                  # React 19 + TypeScript + Zustand 桌面与 Web 共用前端
 |   `-- src-tauri/            # Rust 宿主（mxu）、HDR WGC 色调映射控制器、Axum Web 服务
-|-- ai/
-|   |-- mcp_server.py         # 零第三方依赖的 stdio MCP 配置辅助服务器（8 个工具）
-|   `-- skills/maapetit-setup/# 供用户复制到外部 AI 客户端的首次配置引导技能
+|-- ai/                       # 用户首次配置引导技能（skills/maapetit-setup/）与弃用 mcp_server.py 垫片
 |-- build/                    # 运行时依赖锁、OCR 模型哈希锁与在线更新镜像配置
 |-- scripts/                  # PowerShell 构建入口、源码校验、增量补丁与发布同步脚本
 |-- tests/                    # Python pytest 单元测试套件

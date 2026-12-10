@@ -1,6 +1,6 @@
 # MCP Tool Protocol
 
-`ai/mcp_server.py` implements a self-contained Model Context Protocol (MCP) server using only the Python 3.12 standard library. It enables a user's own AI client to inspect first-time setup status, read the user manual, and edit task queues or options in `config/mxu-MaaPetit.json`.
+`src/maapetit/mcp.py` (`python -m maapetit.mcp`) implements a self-contained Model Context Protocol (MCP) server using only the Python 3.12 standard library. It enables a user's own AI client to inspect first-time setup status, read the user manual, and edit task queues or options in `config/mxu-MaaPetit.json`. (A deprecated shim remains at `ai/mcp_server.py` until `v0.4.0`.)
 
 > [!IMPORTANT]
 > `ai/mcp_server.py` exposes **8 tools over `stdio` and zero `resources/*` or `prompts/*` endpoints**. It never starts tasks, manipulates the game window, or makes network requests.
@@ -22,8 +22,8 @@
 
 | Mode | Command | Exposed Tools | Config Mutation |
 | --- | --- | --- | --- |
-| Read-only (default) | `./python/python.exe ai/mcp_server.py` | 4 read tools (`READ_TOOLS`) | Blocked (`WRITE_TOOLS` omitted from `tools/list` and rejected by `writable_config()`) |
-| Write-enabled | `./python/python.exe ai/mcp_server.py --allow-write` | 4 read tools + 4 write tools (8 total) | Allowed only when `MaaPetit.exe` is not running and `config/mxu-MaaPetit.json` already exists |
+| Read-only (default) | `./python/python.exe -m maapetit.mcp` | 4 read tools (`READ_TOOLS`) | Blocked (`WRITE_TOOLS` omitted from `tools/list` and rejected by `writable_config()`) |
+| Write-enabled | `./python/python.exe -m maapetit.mcp --allow-write` | 4 read tools + 4 write tools (8 total) | Allowed only when `MaaPetit.exe` is not running and `config/mxu-MaaPetit.json` already exists |
 
 ## Tool Reference (All 8 Tools)
 

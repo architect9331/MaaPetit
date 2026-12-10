@@ -6,12 +6,8 @@ MaaPetit is a Windows x64 desktop assistant for Petit Planet built on Tauri 2 (R
 
 ```text
 MaaPetit/
-├── agent/                  # Python 3.12 Agent: custom actions, vision, navigation, ONNX ctypes
-│   ├── action/             # 11 modules registering 21 @agent_action handlers
-│   ├── daily/              # Shared UI navigation, exploration loop, and daily helpers
-│   ├── navigation/         # 5 modules: 3D beacon tracking, M-map return, S-curve turn servo
-│   └── recognition/        # Custom recognition (maapetit.ui_template)
-├── ai/                     # Zero-dependency stdio MCP server (mcp_server.py) and setup skill
+├── src/maapetit/           # Python 3.12 package: agent/ (actions, vision, nav, ONNX), mcp.py, paths.py
+├── ai/                     # Setup skill (skills/maapetit-setup/) & deprecated mcp_server.py shim
 ├── build/                  # runtime.lock.json, resource-models.lock.json, update-mirrors.json
 ├── client/
 │   ├── src/                # React 19 + TypeScript + Zustand UI and 3 offline workbenches

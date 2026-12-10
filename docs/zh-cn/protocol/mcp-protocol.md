@@ -1,6 +1,6 @@
 # MCP 工具协议
 
-`ai/mcp_server.py` 是 MaaPetit 随包附带的本地 Model Context Protocol（MCP）服务器，供用户使用自有 AI 客户端（如 Codex、Claude Code、Cursor 等）查询任务说明并辅助完成首次配置。
+`src/maapetit/mcp.py`（通过 `python -m maapetit.mcp` 启动）是 MaaPetit 随包附带的本地 Model Context Protocol（MCP）服务器，供用户使用自有 AI 客户端（如 Codex、Claude Code、Cursor 等）查询任务说明并辅助完成首次配置（`ai/mcp_server.py` 保留弃用兼容垫片至 `v0.4.0`）。
 
 该服务仅依赖 Python 标准库，直接由运行包内置的 `./python/python.exe` 启动，不发起任何网络请求，不暴露 `resources/*`、`prompts/*` 或 `sampling/*` 接口，仅声明 `tools` 能力（共 8 个工具）。任何模式下均无法启动任务、操控游戏窗口或读取账号凭据。
 
@@ -46,8 +46,8 @@
 
 | 模式 | 启动命令示例 | 暴露工具数 | 权限边界 |
 | --- | --- | --- | --- |
-| 只读模式（默认） | `./python/python.exe ./ai/mcp_server.py` | 4 个只读工具 | 仅读取版本、运行状态、`config/mxu-MaaPetit.json`、任务/选项定义与用户手册 |
-| 写入模式 | `./python/python.exe ./ai/mcp_server.py --allow-write` | 4 个只读 + 4 个写入工具 | 允许切换任务启用状态、向配置页追加任务、修改任务选项与全局 `GameKey*` 键位 |
+| 只读模式（默认） | `./python/python.exe -m maapetit.mcp` | 4 个只读工具 | 仅读取版本、运行状态、`config/mxu-MaaPetit.json`、任务/选项定义与用户手册 |
+| 写入模式 | `./python/python.exe -m maapetit.mcp --allow-write` | 4 个只读 + 4 个写入工具 | 允许切换任务启用状态、向配置页追加任务、修改任务选项与全局 `GameKey*` 键位 |
 
 桌面客户端「设置 → AI 助手」页面会根据用户是否勾选允许写入，自动生成带本机绝对路径的接入命令。
 
