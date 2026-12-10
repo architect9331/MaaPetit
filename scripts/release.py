@@ -203,7 +203,10 @@ def extract_member(archive: zipfile.ZipFile, member: zipfile.ZipInfo, destinatio
 def build_output(path: Path, *, clean: bool = False) -> Path:
     path = path.resolve()
     # Generated files must stay separate from the installed runtime and source.
-    if not any(path.is_relative_to(ROOT / area) and path != ROOT / area for area in (".build", "artifacts")):
+    if not any(
+        path.is_relative_to((ROOT / area).resolve()) and path != (ROOT / area).resolve()
+        for area in (".build", "artifacts")
+    ):
         raise ValueError("Output must be a subdirectory of .build/ or artifacts/")
     if path.exists() and any(path.iterdir()):
         if clean:
@@ -375,12 +378,13 @@ print('Runtime verified: native imports, OCR and pipeline resource loading.')
 
 
 def write_zip(path: Path, files, base: Path):
+    base = base.resolve()
     temporary = path.with_name(path.name + ".partial")
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED,
                          compresslevel=6, strict_timestamps=False) as archive:
         for source in sorted(files):
-            archive.write(source, source.relative_to(base).as_posix())
+            archive.write(source, source.resolve().relative_to(base).as_posix())
     temporary.replace(path)
 
 
