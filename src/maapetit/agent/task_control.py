@@ -28,6 +28,8 @@ class ForegroundChanged(RuntimeError):
 _ACTIVE = ContextVar("foreground_task", default=None)
 REFOCUS_INTERVAL = 3
 DEFAULT_STOP_POLL_INTERVAL = 0.1
+FOCUS_LOST_DEBOUNCE = 0.15
+FOCUS_LOST_POLL_INTERVAL = 0.025
 _SESSIONS = OrderedDict()
 _RUNNING = {}
 
@@ -44,6 +46,62 @@ def _adapter_window_alive(adapter) -> bool:
     user32 = getattr(adapter, "user32", None)
     hwnd = getattr(adapter, "hwnd", None)
     return bool(user32 is not None and user32.IsWindow(hwnd))
+
+
+def _adapter_window_minimized(adapter) -> bool:
+    """Query adapter minimized state, falling back to the legacy Win32 handle check."""
+    minimized = getattr(adapter, "minimized", None)
+    if callable(minimized):
+        return bool(minimized())
+    user32 = getattr(adapter, "user32", None)
+    hwnd = getattr(adapter, "hwnd", None)
+    is_iconic = getattr(user32, "IsIconic", None)
+    return bool(callable(is_iconic) and hwnd and is_iconic(hwnd))
+
+
+def _adapter_foreground_info(adapter) -> dict[str, object]:
+    """Best-effort privacy-safe snapshot of the current OS foreground window."""
+    getter = getattr(adapter, "foreground_window_info", None)
+    if callable(getter):
+        try:
+            info = getter()
+            if isinstance(info, dict):
+                return info
+        except Exception:
+            return {}
+    hwnd = getattr(adapter, "hwnd", None)
+    if type(hwnd) is int and hwnd > 0:
+        return {
+            "expected_hwnd": hwnd,
+            "expected_minimized": _adapter_window_minimized(adapter),
+        }
+    return {}
+
+
+def _format_hwnd(value: object) -> str:
+    if type(value) is int and value > 0:
+        return f"0x{value:X}"
+    return "none"
+
+
+def _format_foreground_info(info: dict[str, object]) -> str:
+    if not info:
+        return "unavailable"
+    if info.get("platform") == "linux":
+        return f"platform=linux connected={bool(info.get('connected'))}"
+    parts: list[str] = []
+    if "fg_hwnd" in info:
+        parts.append(f"fg_hwnd={_format_hwnd(info.get('fg_hwnd'))}")
+    if "fg_class" in info:
+        parts.append(f"class={info.get('fg_class') or 'unknown'}")
+    if "fg_process" in info:
+        parts.append(f"process={info.get('fg_process') or 'unknown'}")
+    fg_pid = info.get("fg_pid")
+    if type(fg_pid) is int and fg_pid > 0:
+        parts.append(f"pid={fg_pid}")
+    if info.get("expected_minimized"):
+        parts.append("minimized=true")
+    return " ".join(parts) if parts else "unavailable"
 
 
 def active_clock():
@@ -108,14 +166,86 @@ class ForegroundSession:
             self.waiting = True
             return True
 
-    def _end_pause(self):
+    def _end_pause(self, *, commit: bool = True):
         """Settle the active pause exactly once, including stop/exception exits."""
         with self._pause_lock:
             started_at = self._pause_started_at
             if started_at is not None:
-                self.paused_seconds += wall_time.monotonic() - started_at
+                if commit:
+                    self.paused_seconds += max(0.0, wall_time.monotonic() - started_at)
                 self._pause_started_at = None
             self.waiting = False
+
+    def _confirm_focus_lost(self, adapter, *, lost_at: float) -> tuple[bool, float, int]:
+        """Re-check focus loss across FOCUS_LOST_DEBOUNCE to filter transient flickers.
+
+        Skips waiting immediately when the game window is minimized, closed, or the
+        task is stopping. Returns `(confirmed, elapsed_s, samples)`.
+        """
+        samples = 1
+        if FOCUS_LOST_DEBOUNCE <= 0 or _adapter_window_minimized(adapter):
+            return True, 0.0, samples
+        deadline = lost_at + FOCUS_LOST_DEBOUNCE
+        while True:
+            remaining = deadline - wall_time.monotonic()
+            if remaining <= 1e-6:
+                return True, max(0.0, wall_time.monotonic() - lost_at), samples
+            wall_time.sleep(min(FOCUS_LOST_POLL_INTERVAL, remaining))
+            if self.stopped() or adapter.stopped():
+                raise TaskStopped("任务已停止。")
+            if not _adapter_window_alive(adapter):
+                self.window_closed()
+            samples += 1
+            if adapter.foreground():
+                return False, max(0.0, wall_time.monotonic() - lost_at), samples
+            if _adapter_window_minimized(adapter):
+                return True, max(0.0, wall_time.monotonic() - lost_at), samples
+
+    def _record_focus_diagnostic(
+        self,
+        kind: str,
+        *,
+        initial_fg: dict[str, object],
+        confirmed_fg: dict[str, object] | None = None,
+        elapsed_s: float,
+        samples: int,
+    ) -> None:
+        """Persist file-only foreground window diagnostics for export/postmortem."""
+        elapsed_ms = round(max(0.0, elapsed_s) * 1000)
+        expected = _format_hwnd(
+            (confirmed_fg or {}).get("expected_hwnd") or initial_fg.get("expected_hwnd")
+        )
+        initial_text = _format_foreground_info(initial_fg)
+        if kind == "focus_lost_debounced":
+            detail = (
+                f"前台判定短暂失焦已自动忽略（持续 {elapsed_ms}ms，采样 {samples} 次，"
+                f"目标 hwnd={expected}；失焦时 {initial_text}）"
+            )
+            payload: dict[str, object] = {
+                "elapsed_ms": elapsed_ms,
+                "samples": samples,
+                "initial": initial_fg,
+            }
+        else:
+            confirmed_text = _format_foreground_info(confirmed_fg or initial_fg)
+            if confirmed_fg and confirmed_text != initial_text:
+                detail = (
+                    f"确认游戏已离开前台（持续 {elapsed_ms}ms，采样 {samples} 次，"
+                    f"目标 hwnd={expected}；初检 {initial_text}；确认时 {confirmed_text}）"
+                )
+            else:
+                detail = (
+                    f"确认游戏已离开前台（持续 {elapsed_ms}ms，采样 {samples} 次，"
+                    f"目标 hwnd={expected}；当前 {confirmed_text}）"
+                )
+            payload = {
+                "elapsed_ms": elapsed_ms,
+                "samples": samples,
+                "initial": initial_fg,
+                "confirmed": confirmed_fg or initial_fg,
+            }
+        self.evidence.observe(kind, **payload)
+        write_message(detail, None)
 
     def active_seconds(self):
         """Return a non-blocking pause-adjusted running-time snapshot.
@@ -305,7 +435,31 @@ class ForegroundSession:
             raise TaskStopped("任务已停止。")
         if not self._begin_pause():
             return
+        commit_pause = True
         try:
+            with self._pause_lock:
+                lost_at = self._pause_started_at
+            if lost_at is None:
+                lost_at = wall_time.monotonic()
+            initial_fg = _adapter_foreground_info(adapter)
+            confirmed, elapsed_s, samples = self._confirm_focus_lost(adapter, lost_at=lost_at)
+            if not confirmed:
+                commit_pause = False
+                self._record_focus_diagnostic(
+                    "focus_lost_debounced",
+                    initial_fg=initial_fg,
+                    elapsed_s=elapsed_s,
+                    samples=samples,
+                )
+                return
+            confirmed_fg = _adapter_foreground_info(adapter)
+            self._record_focus_diagnostic(
+                "focus_lost",
+                initial_fg=initial_fg,
+                confirmed_fg=confirmed_fg,
+                elapsed_s=elapsed_s,
+                samples=samples,
+            )
             for inputs in list(self.inputs):
                 inputs.release()
             bring_back = not self._background_observation and self._returns_to_game()
@@ -333,7 +487,7 @@ class ForegroundSession:
             self.generation += 1
             self.notify("游戏已回到前台，任务继续。")
         finally:
-            self._end_pause()
+            self._end_pause(commit=commit_pause)
 
 
 @contextmanager
