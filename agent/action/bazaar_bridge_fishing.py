@@ -789,15 +789,16 @@ class BazaarBridgeFishingAction(CustomAction):
                     occluded_hud_streak = 0
                 if friend_hit or rod_occluded:
                     cleared, after_pop = dismiss_fishing_blocking_popup(runtime, frame)
+                    occluded_hud_streak = 0
                     if cleared:
                         tab_return_streak = 0
                         never_close_streak = 0
                         swimming_away_streak = 0
                         late_empty_streak = 0
-                        occluded_hud_streak = 0
                         if after_pop is not None:
                             frame = after_pop
                         continue
+                    last_popup_check_at = now_b + 3.8
             if vision.tool_tab_ready and (now_b - bite_start) >= 1.8:
                 if vision.is_tool_visible(frame):
                     tab_return_streak += 1

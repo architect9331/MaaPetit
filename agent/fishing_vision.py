@@ -1791,9 +1791,8 @@ def run_reel_loop(
     red_clear_streak = 0
     red_events = 0
     last_red_seen_at = -1e9
-    last_popup_check_at = -1e9
+    next_popup_check_at = -1e9
     last_net_check_at = -1e9
-    hidden_hud_popup_streak = 0
     used_background = False
     hold_started_at: float | None = None
     outcome = "timeout"
@@ -2001,37 +2000,29 @@ def run_reel_loop(
                 else:
                     tab_visible_streak = 0
 
-            # Priority 2.5: Blocking modal (social overlay or 06:00 monthly card) occluding the water & HUD.
+            # Priority 2.5: Blocking social modal occluding the water during reeling.
+            # Note: the game hides both the idle Tab badge and active cast-rod icon during
+            # side-view reeling, so HUD absence must NEVER be treated as popup occlusion here.
             if (
                 dismiss_blocking_popup is not None
                 and elapsed >= 0.60
-                and (now - last_popup_check_at) >= 1.0
+                and now >= next_popup_check_at
             ):
-                last_popup_check_at = now
-                friend_modal = has_fishing_social_popup(frame)
-                rod_occluded = False
-                if (
-                    not friend_modal
-                    and elapsed >= 4.0
-                    and not red_active
-                    and not toast_scored
-                    and getattr(vision, "rod_action_ready", False)
-                    and not _is_idle_hud(vision, frame)
-                    and not is_cast_line_active(vision, frame)
-                ):
-                    hidden_hud_popup_streak += 1
-                    rod_occluded = hidden_hud_popup_streak >= 2
-                else:
-                    hidden_hud_popup_streak = 0
-                if friend_modal or rod_occluded:
+                next_popup_check_at = now + 1.0
+                if has_fishing_social_popup(frame):
                     _hold(False)
                     if dismiss_blocking_popup(frame):
                         tab_visible_streak = 0
-                        hidden_hud_popup_streak = 0
                         red_active = False
                         red_clear_streak = 0
                         line_lock.reset()
+                        next_popup_check_at = now_fn() + 1.0
                         continue
+                    # Visual cue did not match a dismissible popup: back off and resume reeling immediately.
+                    next_popup_check_at = now_fn() + 5.0
+                    if not _can_drive() or not _hold(True):
+                        outcome = "focus_lost"
+                        break
 
             # Priority 3: Initial hookset lift protection (unconditional hold, ignore early splash).
             # Across all 23 fish configs, minimum time to first danger state is 1.30s; any red-line

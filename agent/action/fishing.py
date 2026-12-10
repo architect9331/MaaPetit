@@ -680,12 +680,13 @@ class FishingAction(CustomAction):
                             occluded_hud_streak = 0
                         if friend_hit or rod_occluded:
                             cleared, after_pop = dismiss_fishing_blocking_popup(runtime, frame)
+                            occluded_hud_streak = 0
                             if cleared:
                                 tab_return_streak = 0
-                                occluded_hud_streak = 0
                                 if after_pop is not None:
                                     frame = after_pop
                                 continue
+                            last_popup_check_at = now_b + 3.8
 
                     # If Tab stays visible after cast settled, line was retracted/cancelled.
                     if vision.tool_tab_ready and (now_b - bite_start) >= 1.8:

@@ -2,6 +2,14 @@
 
 Contributions for bug fixes, game patch updates, UI fixes, and bilingual docs are welcome. Focused pull requests tested in-game get reviewed much faster.
 
+## Claim Issues Early to Avoid Duplicate Work
+
+Before starting implementation, please coordinate briefly so multiple contributors do not end up fixing the same issue in parallel:
+
+1. **Check existing work**: Review the target issue comments and open PRs first to make sure nobody is already working on it.
+2. **Leave a claim comment or open a Draft PR**: If the issue is unclaimed, comment on the issue to claim it (maintainers will help set the Assignee when possible) or open a **Draft PR** linked to the issue as a placeholder. For new features without an issue, please open an issue or Draft PR outlining your approach first.
+3. **Release if you step away**: If you no longer have time to finish, leave a quick note on the issue so another contributor can pick it up.
+
 ## Fork & Branch Workflow
 
 1. Fork `architect9331/MaaPetit` and create a focused topic branch off `main` (for example, `fix/fishing-bite-roi` or `docs/hdr-troubleshooting`).

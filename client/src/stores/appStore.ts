@@ -478,14 +478,14 @@ export const useAppStore = create<AppState>()(
       const next = blocked ? false : enabled;
       const routeNext = blocked ? false : get().helpImproveRouteTelemetry;
       set({ helpImproveSoftware: next });
-      void setTelemetryEnabled(next, routeNext);
+      setTelemetryEnabled(next, routeNext);
     },
     setHelpImproveRouteTelemetry: (enabled) => {
       const blocked = isTelemetryBlockedByBuild(get().projectInterface);
       const next = blocked ? false : enabled;
       const diagNext = blocked ? false : get().helpImproveSoftware;
       set({ helpImproveRouteTelemetry: next });
-      void setTelemetryEnabled(diagNext, next);
+      setTelemetryEnabled(diagNext, next);
     },
     setHelpImproveCoastalSamples: (enabled) => {
       const blocked = isTelemetryBlockedByBuild(get().projectInterface);

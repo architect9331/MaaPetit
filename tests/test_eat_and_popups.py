@@ -1101,6 +1101,148 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
         self.assertEqual(dismiss_calls["n"], 1)
         self.assertEqual(outcome, "caught")
 
+    def test_reel_loop_keeps_continuous_hold_when_side_view_hides_hud_past_5s(self) -> None:
+        clock = [0.0]
+        held_history: list[bool] = []
+        dismiss_calls = {"n": 0}
+        reel_frame = np.full((720, 1280, 3), (95, 110, 40), dtype=np.uint8)
+        idle_frame = np.full((720, 1280, 3), (95, 110, 40), dtype=np.uint8)
+
+        class _ReelAdapter:
+            def __init__(self):
+                self.buttons: set[int] = set()
+                self.controller = None
+
+            def window_alive(self) -> bool:
+                return True
+
+            def foreground(self) -> bool:
+                return True
+
+            def capturable(self) -> bool:
+                return True
+
+            def mouse_down(self, btn: int) -> bool:
+                if btn not in self.buttons:
+                    self.buttons.add(btn)
+                    held_history.append(True)
+                return True
+
+            def release_mouse(self, btn: int) -> bool:
+                if btn in self.buttons:
+                    self.buttons.discard(btn)
+                    held_history.append(False)
+                return True
+
+        # Side-view reeling hides both idle Tab and shifted active-rod HUD icons.
+        reel_vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=True,
+            is_tool_visible=lambda f: f is idle_frame,
+            is_fishing_rod_equipped=lambda f: f is idle_frame,
+            is_fishing_rod_active=lambda _f: False,
+            detect_red_line=lambda *_a, **_kw: None,
+        )
+
+        def _cap():
+            return idle_frame if clock[0] >= 9.0 else reel_frame
+
+        def _sleep(dt: float):
+            clock[0] += max(0.05, float(dt))
+            return True
+
+        def _dismiss(_img) -> bool:
+            dismiss_calls["n"] += 1
+            return False
+
+        adapter = _ReelAdapter()
+        res = run_reel_loop(
+            adapter,
+            reel_vision,
+            capture_frame=_cap,
+            sleep_fn=_sleep,
+            is_stopped=lambda: False,
+            now_fn=lambda: clock[0],
+            reel_timeout=15.0,
+            allow_background=False,
+            hdr_guard=False,
+            dismiss_blocking_popup=_dismiss,
+        )
+        self.assertEqual(res.outcome, "caught")
+        self.assertEqual(dismiss_calls["n"], 0)
+        # Only a single press at start and a single release on catch — zero mid-reel drops.
+        self.assertEqual(held_history, [True, False])
+
+    def test_reel_loop_backs_off_and_resumes_hold_on_unmatched_social_popup_cue(self) -> None:
+        from unittest.mock import patch
+        import fishing_vision as fv_mod
+
+        clock = [0.0]
+        dismiss_times: list[float] = []
+        reel_frame = np.full((720, 1280, 3), (95, 110, 40), dtype=np.uint8)
+        idle_frame = np.full((720, 1280, 3), (95, 110, 40), dtype=np.uint8)
+
+        class _ReelAdapter:
+            def __init__(self):
+                self.buttons: set[int] = set()
+                self.controller = None
+
+            def window_alive(self) -> bool:
+                return True
+
+            def foreground(self) -> bool:
+                return True
+
+            def capturable(self) -> bool:
+                return True
+
+            def mouse_down(self, btn: int) -> bool:
+                self.buttons.add(btn)
+                return True
+
+            def release_mouse(self, btn: int) -> bool:
+                self.buttons.discard(btn)
+                return True
+
+        reel_vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=True,
+            is_tool_visible=lambda f: f is idle_frame,
+            is_fishing_rod_equipped=lambda f: f is idle_frame,
+            is_fishing_rod_active=lambda _f: False,
+            detect_red_line=lambda *_a, **_kw: None,
+        )
+
+        def _cap():
+            return idle_frame if clock[0] >= 4.8 else reel_frame
+
+        def _sleep(dt: float):
+            clock[0] += max(0.05, float(dt))
+            return True
+
+        def _dismiss(_img) -> bool:
+            dismiss_times.append(clock[0])
+            clock[0] += 0.25
+            return False
+
+        adapter = _ReelAdapter()
+        with patch.object(fv_mod, "has_fishing_social_popup", return_value=True):
+            res = run_reel_loop(
+                adapter,
+                reel_vision,
+                capture_frame=_cap,
+                sleep_fn=_sleep,
+                is_stopped=lambda: False,
+                now_fn=lambda: clock[0],
+                reel_timeout=10.0,
+                allow_background=False,
+                hdr_guard=False,
+                dismiss_blocking_popup=_dismiss,
+            )
+        self.assertEqual(res.outcome, "caught")
+        # 5.0s miss backoff ensures a false cue fires at most once within a 4.8s window.
+        self.assertEqual(len(dismiss_times), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
