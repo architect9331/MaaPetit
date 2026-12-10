@@ -3,10 +3,101 @@
 //! 提供解压、增量/全量更新、文件移动等功能
 
 use log::{info, warn};
+use std::sync::{Arc, Mutex};
+use tauri::State;
 
 use super::file_ops::get_exe_dir;
 use super::project_patch::checked_join;
-use super::types::ChangesJson;
+use super::types::{ChangesJson, MaaState};
+
+/// 协调更新安装与任务提交（含 Agent 启动阶段），避免任务运行中被自动更新打断重启。
+#[derive(Default)]
+pub(super) struct UpdateActivity {
+    starting_tasks: usize,
+    installing: bool,
+}
+
+pub(super) struct TaskStartGuard<'a>(&'a Mutex<UpdateActivity>);
+
+impl Drop for TaskStartGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut activity) = self.0.lock() {
+            activity.starting_tasks = activity.starting_tasks.saturating_sub(1);
+        }
+    }
+}
+
+pub(super) fn reserve_task_start(state: &MaaState) -> Result<TaskStartGuard<'_>, String> {
+    let mut activity = state.update_activity.lock().map_err(|e| e.to_string())?;
+    if activity.installing {
+        return Err("正在安装更新并准备重启，请稍候片刻再启动任务。".into());
+    }
+    activity.starting_tasks += 1;
+    Ok(TaskStartGuard(&state.update_activity))
+}
+
+fn has_running_tasks(state: &MaaState) -> Result<bool, String> {
+    let instances = state.instances.lock().map_err(|e| e.to_string())?;
+    Ok(instances
+        .values()
+        .any(|instance| instance.tasker.as_ref().is_some_and(|tasker| tasker.running())))
+}
+
+fn try_begin_update_install(state: &MaaState) -> Result<bool, String> {
+    let mut activity = state.update_activity.lock().map_err(|e| e.to_string())?;
+    if activity.installing || activity.starting_tasks > 0 || has_running_tasks(state)? {
+        return Ok(false);
+    }
+    activity.installing = true;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn begin_update_install(state: State<'_, Arc<MaaState>>) -> Result<bool, String> {
+    try_begin_update_install(&state)
+}
+
+#[tauri::command]
+pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String> {
+    state.update_activity.lock().map_err(|e| e.to_string())?.installing = false;
+    Ok(())
+}
+
+pub(super) fn verify_update_restart(state: &MaaState) -> Result<(), String> {
+    let activity = state.update_activity.lock().map_err(|e| e.to_string())?;
+    if !activity.installing {
+        return Err("更新安装锁已释放，已取消重启。".to_string());
+    }
+    if activity.starting_tasks > 0 || has_running_tasks(state)? {
+        return Err("检测到任务正在运行，等待任务结束后再自动安装重启。".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod update_activity_tests {
+    use super::*;
+
+    #[test]
+    fn update_install_and_task_start_are_mutually_exclusive() {
+        let state = MaaState::default();
+        let first = reserve_task_start(&state).unwrap();
+        let second = reserve_task_start(&state).unwrap();
+        assert!(!try_begin_update_install(&state).unwrap());
+        drop(first);
+        assert!(!try_begin_update_install(&state).unwrap());
+        drop(second);
+
+        assert!(try_begin_update_install(&state).unwrap());
+        assert!(!try_begin_update_install(&state).unwrap());
+        assert!(reserve_task_start(&state).is_err());
+        verify_update_restart(&state).unwrap();
+
+        state.update_activity.lock().unwrap().installing = false;
+        assert!(verify_update_restart(&state).is_err());
+        reserve_task_start(&state).unwrap();
+    }
+}
 
 /// 解压压缩文件到指定目录，支持 zip 和 tar.gz/tgz 格式
 #[tauri::command]
@@ -352,7 +443,112 @@ pub fn apply_full_update(extract_dir: String, target_dir: String) -> Result<(), 
     } else {
         info!("apply_full_update success");
     }
+    if let Ok(content) = std::fs::read_to_string(target_path.join("interface.json")) {
+        if let Some(version) = installed_interface_version(&content) {
+            if let Err(error) = sync_windows_uninstall_version(target_path, &version) {
+                warn!("Unable to synchronize installer version: {error}");
+            }
+        }
+    }
     Ok(())
+}
+
+fn installed_interface_version(content: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(content.trim_start_matches('\u{feff}'))
+        .ok()?
+        .get("version")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn uninstall_location_matches(location: &std::path::Path, target: &std::path::Path) -> bool {
+    let (Ok(location), Ok(target)) = (location.canonicalize(), target.canonicalize()) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        location
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&target.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        location == target
+    }
+}
+
+/// Portable installations have no key. Never create or modify a different install.
+pub(crate) fn sync_windows_uninstall_version(
+    target: &std::path::Path,
+    version: &str,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use winsafe::{
+            co::{ERROR, KEY, REG_OPTION},
+            RegistryValue, HKEY,
+        };
+        let key = match HKEY::CURRENT_USER.RegOpenKeyEx(
+            Some(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MaaPetit"),
+            REG_OPTION::NoValue,
+            KEY::QUERY_VALUE | KEY::SET_VALUE | KEY::WOW64_64KEY,
+        ) {
+            Ok(key) => key,
+            Err(error) if error == ERROR::FILE_NOT_FOUND || error == ERROR::PATH_NOT_FOUND => {
+                return Ok(())
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        let location = match key.RegQueryValueEx(Some("InstallLocation")) {
+            Ok(RegistryValue::Sz(value)) => value,
+            _ => return Ok(()),
+        };
+        if uninstall_location_matches(std::path::Path::new(&location), target) {
+            key.RegSetValueEx(
+                Some("DisplayVersion"),
+                RegistryValue::Sz(version.trim_start_matches('v').to_owned()),
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (target, version);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod installer_version_tests {
+    use super::*;
+    #[test]
+    fn installed_version_accepts_utf8_bom_and_plain_json() {
+        for content in [
+            r#"{"version":"0.2.2"}"#,
+            "\u{feff}{\"version\":\"0.2.2\"}\r\n",
+        ] {
+            assert_eq!(
+                installed_interface_version(content).as_deref(),
+                Some("0.2.2")
+            );
+        }
+        for content in ["not-json", r#"{"version":null}"#, r#"{"version":123}"#] {
+            assert_eq!(installed_interface_version(content), None);
+        }
+    }
+    #[test]
+    fn registry_location_requires_the_same_existing_installation() {
+        let base = std::env::temp_dir();
+        assert!(uninstall_location_matches(&base, &base.join(".")));
+        assert!(!uninstall_location_matches(
+            &base,
+            &base.join("no-such-maapetit-install")
+        ));
+        assert!(!uninstall_location_matches(
+            &base,
+            &std::env::current_dir().unwrap()
+        ));
+    }
 }
 
 /// 复制单个文件，先尝试将目标文件移动到 old 目录再复制

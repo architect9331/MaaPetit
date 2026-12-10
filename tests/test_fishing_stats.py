@@ -1,23 +1,22 @@
 """Offline regression tests for catch-name OCR filtering and the fishing stats ledger."""
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
-try:
-    from tests._support import ensure_runtime_stubs
-except ImportError:
-    from _support import ensure_runtime_stubs
-
-ensure_runtime_stubs()
-import fish_rarity as fr_mod  # noqa: E402
-import fishing_stats as fs_mod  # noqa: E402
-import fishing_vision as fv_mod  # noqa: E402
+from maapetit.agent import fish_rarity as fr_mod
+from maapetit.agent import fishing_stats as fs_mod
+from maapetit.agent import fishing_vision as fv_mod
+from maapetit.agent import task_control as tc_mod
 
 
 @dataclass
@@ -45,6 +44,147 @@ class _FakeRuntime:
         return self.live_frame
 
 
+class CatchDialogueTests(unittest.TestCase):
+    def test_radiant_is_read_on_later_pages_and_one_fish_is_recorded(self) -> None:
+        first, second, third, idle = [object() for _ in range(4)]
+        text_by_frame = {
+            first: ["钓到了尾巴亮黄色的蓝唐王鱼。"],
+            second: ["更好的生态让生物焕发了新光彩！"],
+            third: ["钓到了尾巴亮黄色的蓝唐王鱼的焕彩个体。"],
+        }
+
+        for record_names in (True, False):
+            with self.subTest(record_names=record_names):
+                captured = iter((second, third, idle))
+                reads = []
+                skips = []
+
+                def ocr(*, roi, frame):
+                    self.assertGreaterEqual(roi[1], fv_mod.DIALOGUE_TEXT_ROI[1])
+                    reads.append(frame)
+                    return [_FakeHit(txt, (440, 598, 380, 28), 0.99) for txt in text_by_frame[frame]]
+
+                runtime = SimpleNamespace(
+                    stopped=False,
+                    capture_vertical_scale=0.9,
+                    ocr=ocr,
+                    sleep=lambda _s: None,
+                    capture=lambda: next(captured),
+                    press_key=lambda key, **_kw: skips.append(key),
+                )
+                vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda frame: frame is idle)
+                detect_dialogue = lambda frame: SimpleNamespace(kind="teardrop") if frame in text_by_frame else None
+                counts = Counter()
+                info = fv_mod.finish_catch_dialogue(
+                    runtime, vision, detect_dialogue,
+                    dialogue_frame=first, harvest_counts=counts if record_names else None,
+                )
+                self.assertTrue(info.is_radiant)
+                self.assertEqual(info.name, "蓝唐王鱼" if record_names else None)
+                self.assertEqual(counts, {"蓝唐王鱼": 1} if record_names else {})
+                self.assertEqual(reads, [first, second, third])
+                self.assertEqual(skips, ["skip"] * 3)
+
+    def test_waits_for_typing_before_advancing_the_first_page(self) -> None:
+        first, complete, idle = [object() for _ in range(3)]
+        captured = iter((complete, idle))
+        events = []
+        def capture():
+            frame = next(captured)
+            events.append("frame")
+            return frame
+
+        def ocr(*, roi, frame):
+            events.append("read")
+            self.assertIs(frame, complete)
+            return [_FakeHit("焕 彩 个体", (470, 598, 210, 28), 0.96)]
+
+        runtime = SimpleNamespace(
+            stopped=False, ocr=ocr, sleep=lambda _s: events.append("wait"), capture=capture,
+            press_key=lambda *_a, **_kw: events.append("skip"),
+        )
+        vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda frame: frame is idle)
+        def detect_dialogue(frame):
+            if frame is idle:
+                return None
+            return SimpleNamespace(kind="typing" if frame is first else "teardrop")
+
+        info = fv_mod.finish_catch_dialogue(runtime, vision, detect_dialogue, dialogue_frame=first)
+        self.assertTrue(info.is_radiant)
+        self.assertEqual(events, ["wait", "frame", "read", "skip", "frame"])
+
+    def test_mid_typing_radiant_prefix_waits_or_recovers_real_species_from_later_frame(self) -> None:
+        typing_frames = [object() for _ in range(6)]
+        complete = object()
+        idle = object()
+        captured = iter((*typing_frames[1:], complete, idle))
+        ocr_text = {
+            typing_frames[-1]: ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的"],
+            complete: ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的月亮鱼的焕彩个体！"],
+        }
+
+        def ocr(*, roi, frame):
+            del roi
+            return [_FakeHit(t, (430, 560 + i * 34, 380, 26), 0.98) for i, t in enumerate(ocr_text[frame])]
+
+        runtime = SimpleNamespace(
+            stopped=False,
+            ocr=ocr,
+            sleep=lambda _s: None,
+            capture=lambda: next(captured),
+            press_key=lambda *_a, **_kw: None,
+        )
+        vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda frame: frame is idle)
+        detect_dialogue = lambda frame: (
+            None
+            if frame is idle
+            else SimpleNamespace(kind="typing" if frame in typing_frames else "teardrop")
+        )
+        counts = Counter()
+        info = fv_mod.finish_catch_dialogue(
+            runtime,
+            vision,
+            detect_dialogue,
+            dialogue_frame=typing_frames[0],
+            harvest_counts=counts,
+        )
+        self.assertEqual(info, fv_mod.CatchOcrResult(name="月亮鱼", is_radiant=True))
+        self.assertEqual(counts, {"月亮鱼": 1})
+
+    def test_wait_for_catch_dialogue_settle_exits_on_pixel_stability_and_keeps_last_bubble(self) -> None:
+        # 1. Changing pixels keep polling, then 3 consecutive stable frames break early even if still "typing".
+        f0 = np.zeros((720, 1280, 3), dtype=np.uint8)
+        f1 = f0.copy()
+        f1[580:620, 450:550] = 220
+        f2 = f1.copy()
+        f2[580:620, 550:650] = 220
+        f3, f4, f5 = f2.copy(), f2.copy(), f2.copy()
+        captures = iter((f1, f2, f3, f4, f5))
+        sleeps = []
+        rt = SimpleNamespace(stopped=False, sleep=lambda s: sleeps.append(s), capture=lambda: next(captures))
+        settled, hit = fv_mod.wait_for_catch_dialogue_settle(
+            rt,
+            lambda _fr: SimpleNamespace(kind="typing"),
+            f0,
+            max_polls=12,
+        )
+        self.assertIs(settled, f5)
+        self.assertEqual(hit.kind, "typing")
+        self.assertEqual(len(sleeps), 5)
+
+        # 2. If the dialogue vanishes mid-wait, preserve the last frame that still contained the bubble.
+        gone = np.zeros((720, 1280, 3), dtype=np.uint8)
+        captures2 = iter((f1, gone))
+        rt2 = SimpleNamespace(stopped=False, sleep=lambda _s: None, capture=lambda: next(captures2))
+        settled2, hit2 = fv_mod.wait_for_catch_dialogue_settle(
+            rt2,
+            lambda fr: None if fr is gone else SimpleNamespace(kind="typing"),
+            f0,
+        )
+        self.assertIs(settled2, f1)
+        self.assertIsNone(hit2)
+
+
 class CatchOcrFilteringTests(unittest.TestCase):
     def test_extract_catch_name_rejects_single_char_water_noise(self) -> None:
         for noisy in ("一", "二", "心", "福", "中", "1K", "CH", "00"):
@@ -55,6 +195,14 @@ class CatchOcrFilteringTests(unittest.TestCase):
         self.assertEqual(
             fv_mod.extract_catch_name(["钓到了「红鲤鱼」！"], dialogue_only=True),
             "红鲤鱼",
+        )
+
+    def test_extract_catch_name_filters_left_hud_tracker_and_prefers_known_fish(self) -> None:
+        self.assertIsNone(fv_mod.extract_catch_name(["显示布景提示"]))
+        self.assertIsNone(fv_mod.extract_catch_name(["户外餐厅地 (13%)", "显示布景提示"]))
+        self.assertEqual(
+            fv_mod.extract_catch_name(["户外餐厅地", "显示布景提示", "蓝带荷包鱼"]),
+            "蓝带荷包鱼",
         )
 
     def test_filter_catch_ocr_hits_rejects_full_roi_fallback_and_low_score(self) -> None:
@@ -160,6 +308,111 @@ class CatchOcrFilteringTests(unittest.TestCase):
             live_fallback=False,
         )
         self.assertEqual(info, fv_mod.CatchOcrResult(name="青鱼", is_radiant=True))
+
+    def test_extract_catch_info_rejects_incomplete_radiant_prefixes_and_handles_color_splits(self) -> None:
+        # All real mid-typing radiant dialogue prefixes must never be recorded as species names.
+        for lines in (
+            ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的"],
+            ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了会发生"],
+            ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了可能在伪"],
+            ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了尾巴亮黄色的蓝唐"],
+            ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了……的大黄"],
+            ["更好的生态让生物焕发了新光彩！", "钓到了和草鱼有点像的"],
+        ):
+            with self.subTest(lines=lines):
+                self.assertEqual(
+                    fv_mod.extract_catch_info(lines, dialogue_only=True),
+                    fv_mod.CatchOcrResult(name=None, is_radiant=True),
+                )
+
+        # Complete radiant dialogues (including OCR spaces around teal highlights).
+        for lines, expected_name in (
+            (["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的月亮鱼的焕彩个体！"], "月亮鱼"),
+            (["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的 月亮鱼 的 焕彩 个体！"], "月亮鱼"),
+            (["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了可重达一吨的鳇鱼的焕彩个体。"], "鳇鱼"),
+            (["更好的生态让生物焕发了新光彩！", "钓到了喜欢啃食螺蛳的青鱼的焕彩个体。"], "青鱼"),
+        ):
+            with self.subTest(expected_name=expected_name, lines=lines):
+                self.assertEqual(
+                    fv_mod.extract_catch_info(lines, dialogue_only=True),
+                    fv_mod.CatchOcrResult(name=expected_name, is_radiant=True),
+                )
+
+        # Same-line color-split boxes with 1-3px vertical jitter must stay left-to-right.
+        hits = [
+            _FakeHit(text="的焕彩个体！", box=(670, 597, 110, 25), score=0.98),
+            _FakeHit(text="呼、哈……更好的生态让生物焕发了新光彩！", box=(430, 562, 410, 25), score=0.97),
+            _FakeHit(text="钓到了难得一见的", box=(440, 599, 165, 25), score=0.99),
+            _FakeHit(text="月亮鱼", box=(608, 598, 60, 25), score=0.95),
+        ]
+        ordered = fv_mod.filter_catch_ocr_hits(hits, roi=fv_mod.DIALOGUE_TEXT_ROI, single_line=False)
+        self.assertEqual(
+            ordered,
+            ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的", "月亮鱼", "的焕彩个体！"],
+        )
+        self.assertEqual(
+            fv_mod.extract_catch_info(ordered, dialogue_only=True),
+            fv_mod.CatchOcrResult(name="月亮鱼", is_radiant=True),
+        )
+
+    def test_toast_ocr_filters_stray_labels_resolves_aliases_and_unique_truncations(self) -> None:
+        # Stray player nicknames, statuses, and left-HUD labels must be rejected by catalog gating.
+        for noise in ("怪猫柒柒", "睡小觉", "量子", "户外餐厅地", "太阳", "月亮", "地图"):
+            with self.subTest(noise=noise):
+                self.assertEqual(fv_mod.extract_catch_info([noise]), fv_mod.CatchOcrResult())
+
+        # Mid-screen nameplates far to the right of the left-side toast icon are rejected by geometry.
+        hits = [
+            _FakeHit(text="怪猫柒柒", box=(240, 400, 96, 24), score=0.99),
+            _FakeHit(text="蓝唐王鱼", box=(68, 400, 88, 24), score=0.97),
+        ]
+        self.assertEqual(
+            fv_mod.filter_catch_ocr_hits(hits, roi=fv_mod.CATCH_TOAST_ROI, single_line=True),
+            ["蓝唐王鱼"],
+        )
+
+        # Wiki / former-beta / zh-TW / real OCR aliases resolve to canonical ledger species.
+        for raw, canonical in (
+            ("金黄突额隆头鱼", "金黄突额隆头鱼"),
+            ("黄金鲽鱼", "黄金蝶鱼"),
+            ("玫瑰鲏", "玫瑰鿕"),
+            ("玫瑰斑馬魚", "玫瑰鿕"),
+            ("彩石螃皱", "彩石鳑鲏"),
+            ("彩石螃鲏", "彩石鳑鲏"),
+            ("彩虹鱗", "彩虹鱥"),
+            ("彩虹鳅", "彩虹鱥"),
+            ("赤釘", "赤魟"),
+            ("花鲻", "花鮨"),
+            ("豹鲽", "豹鳎"),
+            ("青鳝", "青鳉"),
+            ("鰶鱼", "鳀鱼"),
+            ("擬刺尾鯛", "蓝唐王鱼"),
+            ("虱目魚", "遮目鱼"),
+            ("吳郭魚", "罗非鱼"),
+        ):
+            with self.subTest(alias=raw):
+                self.assertEqual(fv_mod.extract_catch_name([raw]), canonical)
+        self.assertEqual(fr_mod.lookup_species_rarity("金黄突额隆头鱼"), "gold")
+
+        # Unique OCR-clipped fragments resolve cleanly; ambiguous ones stay None unless rarity disambiguates.
+        for frag, rarity, expected in (
+            ("口鱼", None, "马口鱼"),
+            ("虎鱼", None, "水虎鱼"),
+            ("衫鱼", None, "红衫鱼"),
+            ("丁鱼", None, "沙丁鱼"),
+            ("目鱼", None, "遮目鱼"),
+            ("脚立", None, "黄脚立"),
+            ("软棘鱼", None, "黑带软棘鱼"),
+            ("唐王鱼", None, "蓝唐王鱼"),
+            ("黄鱼", None, None),
+            ("黄鱼", "purple", "大黄鱼"),
+            ("黄鱼", "normal", "小黄鱼"),
+        ):
+            with self.subTest(frag=frag, rarity=rarity):
+                self.assertEqual(
+                    fv_mod.extract_catch_info([frag], observed_rarity=rarity).name,
+                    expected,
+                )
 
 
 class FishingStatsLedgerTests(unittest.TestCase):
@@ -332,6 +585,367 @@ class FishingStatsLedgerTests(unittest.TestCase):
             self.assertEqual(doc["totals"]["fish"]["东星斑"]["radiant_count"], 1)
             self.assertEqual(doc["totals"]["by_mode"]["spot"]["radiant_catches"], 3)
             self.assertEqual(doc["totals"]["by_mode"]["coastal"]["radiant_catches"], 1)
+
+
+class _FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.on_sleep = None
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        if self.on_sleep is not None:
+            self.on_sleep()
+
+
+class _FakeWindow:
+    def __init__(self, clock: _FakeClock) -> None:
+        self.clock = clock
+        self.foreground = False
+        self.minimized = False
+        self.closed_at: float | None = None
+
+    def IsWindow(self, hwnd) -> bool:  # noqa: N802 - mirrors the Win32 name
+        return self.closed_at is None or self.clock.now < self.closed_at
+
+
+class _FakeTasker:
+    def __init__(self) -> None:
+        self.stopping = False
+        self.post_stop_calls = 0
+
+    def post_stop(self) -> None:
+        self.post_stop_calls += 1
+
+
+class _FakeContext:
+    def __init__(self) -> None:
+        self.tasker = _FakeTasker()
+
+    def run_task(self, *args, **kwargs) -> None:
+        pass
+
+    def get_node_data(self, name: str) -> dict:
+        return {}
+
+
+class _FakeAdapter:
+    capture_requires_foreground = False
+
+    def __init__(self, window: _FakeWindow, context: _FakeContext) -> None:
+        self.user32 = window
+        self.context = context
+        self.hwnd = 1
+        self.controller = None
+
+    def foreground(self) -> bool:
+        return self.user32.foreground
+
+    def minimized(self) -> bool:
+        return self.user32.minimized
+
+    def stopped(self) -> bool:
+        return self.context.tasker.stopping
+
+
+class ForegroundSessionClockTests(unittest.TestCase):
+    @contextmanager
+    def _fake_time(self, clock: _FakeClock):
+        with patch.object(tc_mod.wall_time, "monotonic", clock.monotonic), \
+                patch.object(tc_mod.wall_time, "sleep", clock.sleep):
+            yield
+
+    def _session(self):
+        context = _FakeContext()
+        session = tc_mod.ForegroundSession(context)
+        session.started = True
+        return context, session
+
+    def test_foreground_pause_is_excluded_from_active_seconds(self) -> None:
+        clock = _FakeClock()
+        context, session = self._session()
+        window = _FakeWindow(clock)
+        adapter = _FakeAdapter(window, context)
+        clock.now = 10.0
+        window.foreground = False
+        clock.on_sleep = lambda: setattr(window, "foreground", clock.now >= 70)
+
+        with self._fake_time(clock):
+            wall_start = clock.now
+            session.wait(adapter)
+            paused = session.paused_seconds
+            clock.now = 80.0
+            active = session.active_seconds()
+
+        self.assertFalse(session.waiting)
+        self.assertAlmostEqual(paused, 60.2, delta=0.5)
+        self.assertAlmostEqual(clock.now-wall_start, 70.0, delta=0.5)
+        self.assertAlmostEqual(active, 20.0, delta=0.5)
+
+    def test_live_snapshot_during_pause_is_continuous(self) -> None:
+        clock = _FakeClock()
+        _, session = self._session()
+        clock.now = 10.0
+        with self._fake_time(clock):
+            self.assertTrue(session._begin_pause())
+            self.assertFalse(session._begin_pause())
+            clock.now = 70.0
+            self.assertEqual(session.active_seconds(), 10.0)
+            self.assertTrue(session.waiting)
+            session._end_pause()
+            self.assertAlmostEqual(session.paused_seconds, 60.0)
+            self.assertEqual(session.active_seconds(), 10.0)
+            self.assertFalse(session.waiting)
+            clock.now = 80.0
+            self.assertEqual(session.active_seconds(), 20.0)
+
+    def test_multiple_pauses_accumulate_once_each(self) -> None:
+        clock = _FakeClock()
+        _, session = self._session()
+        with self._fake_time(clock):
+            clock.now = 5.0
+            session._begin_pause()
+            clock.now = 15.0
+            session._end_pause()
+            clock.now = 25.0
+            session._begin_pause()
+            clock.now = 35.0
+            session._end_pause()
+            self.assertAlmostEqual(session.paused_seconds, 20.0)
+            clock.now = 40.0
+            self.assertEqual(session.active_seconds(), 20.0)
+
+    def test_stop_during_pause_settles_interval(self) -> None:
+        clock = _FakeClock()
+        context, session = self._session()
+        window = _FakeWindow(clock)
+        window.foreground = False
+        adapter = _FakeAdapter(window, context)
+        clock.on_sleep = lambda: setattr(context.tasker, "stopping", clock.now >= 5)
+
+        with self._fake_time(clock):
+            with self.assertRaises(tc_mod.TaskStopped):
+                session.wait(adapter)
+            self.assertAlmostEqual(session.active_seconds(), clock.now-session.paused_seconds)
+
+        self.assertFalse(session.waiting)
+        self.assertGreaterEqual(session.paused_seconds, 5.0)
+
+    def test_window_close_during_pause_settles_and_stops_queue(self) -> None:
+        clock = _FakeClock()
+        context, session = self._session()
+        window = _FakeWindow(clock)
+        window.foreground = False
+        window.closed_at = 5.0
+        adapter = _FakeAdapter(window, context)
+
+        with self._fake_time(clock), self.assertRaises(tc_mod.GameWindowClosed):
+            session.wait(adapter)
+
+        self.assertFalse(session.waiting)
+        self.assertGreaterEqual(session.paused_seconds, 5.0)
+        self.assertEqual(context.tasker.post_stop_calls, 1)
+
+    def test_background_minimized_waits_pause_but_focus_loss_does_not(self) -> None:
+        clock = _FakeClock()
+        context, session = self._session()
+        window = _FakeWindow(clock)
+        window.minimized = True
+        adapter = _FakeAdapter(window, context)
+        clock.on_sleep = lambda: setattr(window, "minimized", clock.now < 30)
+
+        with self._fake_time(clock):
+            session.wait(adapter, allow_background=True)
+            paused = session.paused_seconds
+            window.minimized = False
+            window.foreground = False
+            session.wait(adapter, allow_background=True)
+
+        self.assertAlmostEqual(paused, 30.08, delta=0.3)
+        self.assertAlmostEqual(session.paused_seconds, paused)
+        self.assertFalse(session.waiting)
+
+    def test_active_clock_falls_back_without_session(self) -> None:
+        with patch.object(tc_mod, "active_session", return_value=None):
+            self.assertIs(tc_mod.active_clock(), tc_mod.wall_time.monotonic)
+        session = tc_mod.ForegroundSession(_FakeContext())
+        with patch.object(tc_mod, "active_session", return_value=session):
+            self.assertIs(tc_mod.active_clock().__self__, session)
+
+
+class FishingStatsPauseClockTests(unittest.TestCase):
+    def test_duration_uses_injected_clock_baseline(self) -> None:
+        clock = _FakeClock()
+        clock.now = 100.0
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tracker = fs_mod.FishingSessionTracker(
+                "spot", root=root, min_flush_interval_s=0.0, clock=clock.monotonic,
+            )
+            clock.now = 130.0
+            tracker.record_catch("红衫鱼", casts=1)
+            session = next(iter(json.loads(
+                fs_mod.stats_path(root).read_text(encoding="utf-8"))["days"].values()
+            ))["sessions"][0]
+            self.assertEqual(session["duration_secs"], 30)
+
+            clock.now = 145.0
+            self.assertTrue(tracker.finish(status="completed", casts=1, catches=1))
+            session = next(iter(json.loads(
+                fs_mod.stats_path(root).read_text(encoding="utf-8"))["days"].values()
+            ))["sessions"][0]
+            self.assertEqual(session["duration_secs"], 45)
+
+    def test_live_flush_and_finish_exclude_pause(self) -> None:
+        clock = _FakeClock()
+        _, session = ForegroundSessionClockTests()._session()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(tc_mod.wall_time, "monotonic", clock.monotonic):
+                tracker = fs_mod.FishingSessionTracker(
+                    "coastal", root=root, min_flush_interval_s=0.0,
+                    clock=session.active_seconds,
+                )
+                clock.now = 10.0
+                tracker.record_catch("沙丁鱼", casts=1)
+                session._begin_pause()
+                clock.now = 70.0
+                tracker.flush(force=True)
+                mid_doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+                mid_session = next(iter(mid_doc["days"].values()))["sessions"][0]
+                self.assertEqual(mid_session["duration_secs"], 10)
+                session._end_pause()
+                clock.now = 80.0
+                self.assertTrue(tracker.finish(status="completed", casts=1, catches=1))
+                self.assertFalse(tracker.finish(status="completed"))
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            day_doc = next(iter(doc["days"].values()))
+            self.assertEqual(len(day_doc["sessions"]), 1)
+            self.assertEqual(day_doc["sessions"][0]["duration_secs"], 20)
+
+    def test_hourly_buckets_and_last_catch_aggregation(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        tz = timezone(timedelta(hours=8))
+        clock = _FakeClock()
+        clock.now = 100.0
+        current_dt = [datetime(2026, 12, 10, 10, 50, 0, tzinfo=tz)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(fs_mod.FishingSessionTracker, "_now_dt", lambda _self: current_dt[0]):
+                tracker = fs_mod.FishingSessionTracker(
+                    "coastal", root=root, min_flush_interval_s=0.0, clock=clock.monotonic,
+                )
+                # 10 minutes active in 10:00 hour -> 10:50..11:00, plus 5 minutes in 11:00 -> 11:05
+                clock.now = 700.0
+                current_dt[0] = datetime(2026, 12, 10, 11, 0, 0, tzinfo=tz)
+                tracker.record_catch("黄脚立", casts=10)
+
+                clock.now = 1000.0
+                current_dt[0] = datetime(2026, 12, 10, 11, 5, 0, tzinfo=tz)
+                tracker.note_last_catch("彩虹仙女龙鱼", rarity="gold", is_radiant=True, cast_no=11)
+                tracker.sync(casts=11, catches=2, fish={"黄脚立": 1, "彩虹仙女龙鱼": 1})
+                tracker.flush(force=True)
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            day_doc = doc["days"]["2026-12-10"]
+            self.assertEqual(day_doc["hourly"]["10"]["active_secs"], 600)
+            self.assertEqual(day_doc["hourly"]["11"]["catches"], 2)
+            self.assertEqual(day_doc["hourly"]["11"]["active_secs"], 300)
+            self.assertEqual(day_doc["last_catch"]["name"], "彩虹仙女龙鱼")
+            self.assertEqual(day_doc["last_catch"]["rarity"], "gold")
+            self.assertTrue(day_doc["last_catch"]["radiant"])
+            self.assertEqual(day_doc["last_catch"]["cast_no"], 11)
+
+
+class FishingStatsMultiAccountUidTests(unittest.TestCase):
+    def test_normalize_account_key_and_roi_scaling(self) -> None:
+        self.assertEqual(fs_mod.normalize_account_key(None), "default")
+        self.assertEqual(fs_mod.normalize_account_key(""), "default")
+        self.assertEqual(fs_mod.normalize_account_key("default"), "default")
+        self.assertEqual(fs_mod.normalize_account_key("CN:123456789"), "CN:123456789")
+        self.assertEqual(fs_mod.normalize_account_key("123456789"), "CN:123456789")
+        self.assertEqual(fs_mod.normalize_account_key("CN:../etc"), "default")
+        self.assertEqual(fs_mod.normalize_account_key("12345"), "default")
+
+        # 16:9 720p, 16:10 800p, 16:9 1080p, and ultrawide 720p all anchor cleanly to bottom-right.
+        self.assertEqual(fs_mod.compute_uid_ocr_roi((720, 1280)), (1040, 680, 240, 40))
+        self.assertEqual(fs_mod.compute_uid_ocr_roi((800, 1280)), (1040, 760, 240, 40))
+        self.assertEqual(fs_mod.compute_uid_ocr_roi((1080, 1920)), (1560, 1020, 360, 60))
+        self.assertEqual(fs_mod.compute_uid_ocr_roi((720, 1603)), (1363, 680, 240, 40))
+
+    def test_extract_uid_from_texts_requires_explicit_prefix(self) -> None:
+        for texts, expected in (
+            (["UID: 123456789"], "123456789"),
+            (["UID：123456789"], "123456789"),
+            (["UID:123456789"], "123456789"),
+            (["JID:123456789"], "123456789"),
+            (["U1D 200000002"], "200000002"),
+            (["UID:", "123456789"], "123456789"),
+            # Bare numbers without UID label must never fabricate an account file.
+            (["123456789"], None),
+            (["FPS 120", "99999999"], None),
+            (["UID: 12345"], None),
+            (["沙丁鱼"], None),
+        ):
+            with self.subTest(texts=texts):
+                self.assertEqual(fs_mod.extract_uid_from_texts(texts), expected)
+
+    def test_detect_account_key_and_isolated_account_ledgers(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        roi = fs_mod.compute_uid_ocr_roi(frame.shape)
+
+        rt_a = _FakeRuntime({roi: [_FakeHit("UID: 123456789", (1120, 697, 130, 18), 0.99)]}, live_frame=frame)
+        rt_b = _FakeRuntime({roi: [_FakeHit("UID: 200000002", (1120, 697, 130, 18), 0.97)]}, live_frame=frame)
+        rt_none = _FakeRuntime({roi: [_FakeHit("12345678", (1120, 697, 90, 18), 0.99)]}, live_frame=frame)
+
+        self.assertEqual(fs_mod.detect_account_key(rt_a, frame=frame), "CN:123456789")
+        self.assertEqual(fs_mod.detect_account_key(rt_b), "CN:200000002")
+        self.assertIsNone(fs_mod.detect_account_key(rt_none, frame=frame))
+        # Test stubs without `.ocr` or `.try_detect_account` fail safely without raising.
+        self.assertIsNone(fs_mod.detect_account_key(SimpleNamespace(), frame=frame))
+        self.assertEqual(fs_mod.try_bind_tracker_account(SimpleNamespace(), rt_a, frame=frame), "default")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tracker_a = fs_mod.FishingSessionTracker("coastal", root=root, min_flush_interval_s=0.0)
+            self.assertEqual(tracker_a.try_detect_account(rt_a, frame=frame), "CN:123456789")
+            tracker_a.record_catch("月亮鱼", is_radiant=True, casts=2)
+            tracker_a.finish(status="completed")
+
+            tracker_b = fs_mod.FishingSessionTracker(
+                "spot", root=root, min_flush_interval_s=0.0, account_key="CN:200000002",
+            )
+            tracker_b.record_catch("蓝唐王鱼", casts=1)
+            # Once flushed, rebinding must not split the active session across files.
+            self.assertFalse(tracker_b.bind_account_key("CN:123456789"))
+            tracker_b.finish(status="completed")
+
+            tracker_default = fs_mod.FishingSessionTracker("assist", root=root, min_flush_interval_s=0.0)
+            tracker_default.try_detect_account(rt_none, frame=frame)
+            tracker_default.record_catch("红衫鱼", casts=1)
+            tracker_default.finish(status="completed")
+
+            doc_a = json.loads(fs_mod.stats_path(root, "CN:123456789").read_text(encoding="utf-8"))
+            doc_b = json.loads(fs_mod.stats_path(root, "CN:200000002").read_text(encoding="utf-8"))
+            doc_def = json.loads(fs_mod.stats_path(root, "default").read_text(encoding="utf-8"))
+
+            self.assertEqual(doc_a["account_key"], "CN:123456789")
+            self.assertEqual(doc_a["totals"]["total_catches"], 1)
+            self.assertEqual(list(doc_a["totals"]["fish"].keys()), ["月亮鱼"])
+
+            self.assertEqual(doc_b["account_key"], "CN:200000002")
+            self.assertEqual(doc_b["totals"]["total_catches"], 1)
+            self.assertEqual(list(doc_b["totals"]["fish"].keys()), ["蓝唐王鱼"])
+
+            self.assertEqual(doc_def["account_key"], "default")
+            self.assertEqual(doc_def["totals"]["total_catches"], 1)
+            self.assertEqual(list(doc_def["totals"]["fish"].keys()), ["红衫鱼"])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -8,19 +9,18 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 
-from _support import ROOT, ensure_runtime_stubs
-
-ensure_runtime_stubs()
-
-from daily.exploration import ARROW_ROI, DialogueDetector, Exploration, QUOTE_ROI
-from daily.runtime import Runtime
-import fishing_vision as fv_mod
-from game_view import (
+from maapetit.agent.daily.exploration import ARROW_ROI, DialogueDetector, Exploration, QUOTE_ROI
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent import fishing_vision as fv_mod
+from maapetit.agent.game_view import (
     DisplayProfile,
     GameFrameSizeError,
     require_game_frame,
     scale_bottom_anchored_roi,
 )
+from maapetit.agent.jump_vision import has_jump_prompt
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestDisplayProfiles(unittest.TestCase):
@@ -90,6 +90,19 @@ class TestDisplayProfiles(unittest.TestCase):
                       reference_frame)
         with self.assertRaises(GameFrameSizeError):
             require_game_frame(np.zeros((720, 960, 3), dtype=np.uint8), DisplayProfile.FULLSCREEN)
+
+    def test_jump_prompt_near_bottom_of_fullscreen_search_region(self):
+        frame = np.full((720, 1280, 3), (46, 92, 117), dtype=np.uint8)
+        cv2.circle(frame, (1220, 502), 27, (51, 191, 242), -1)
+        self.assertTrue(has_jump_prompt(frame))
+        capture = cv2.warpAffine(
+            frame, np.float32([[2, 0, 0], [0, 2, 160]]), (2560, 1600),
+            borderMode=cv2.BORDER_REPLICATE,
+        )
+        viewport = require_game_frame(capture, DisplayProfile.FULLSCREEN)
+        self.assertTrue(has_jump_prompt(viewport.normalize(capture), vertical_scale=viewport.vertical_scale))
+        frame[:] = (46, 92, 117)
+        self.assertFalse(has_jump_prompt(frame, vertical_scale=viewport.vertical_scale))
 
     @staticmethod
     def _compose_dialogue_16x9(

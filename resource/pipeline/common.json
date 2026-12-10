@@ -221,6 +221,7 @@
       "reel_timeout": 45.0,
       "auto_eat": true,
       "target_quality": "all",
+      "cast_strategy": "center_recheck",
       "record_harvest": true,
       "coast_offset_px": 45
     },
@@ -232,6 +233,21 @@
     "custom_action": "maapetit.coastal_fishing",
     "custom_action_param": {
       "patrol_only": true,
+      "patrol_profile": "contour_2d",
+      "auto_eat": false,
+      "record_harvest": false,
+      "coast_offset_px": 45
+    },
+    "timeout": 7200000
+  },
+  "MaaPetit_PierBypassTest": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.coastal_fishing",
+    "custom_action_param": {
+      "patrol_only": true,
+      "pier_shuttle_test": true,
+      "shuttle_post_pass_s": 2.5,
       "patrol_profile": "contour_2d",
       "auto_eat": false,
       "record_harvest": false,
@@ -257,7 +273,8 @@
     "action": "Custom",
     "custom_action": "maapetit.auto_cook",
     "custom_action_param": {
-      "max_rounds": 0
+      "max_rounds": 0,
+      "max_quality": "blue"
     },
     "timeout": 3600000
   },

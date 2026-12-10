@@ -32,7 +32,7 @@ MaaPetit 运行期由四个层次协同工作：前端界面负责配置管理�
                                         | Agent IPC (socket_id)
                                         v
 +-------------------------------------------------------------------------+
-|                    Python 3.12.10 Agent (agent/)                        |
+|                Python 3.12.10 Agent (maapetit.agent)                    |
 |  registration.py -> task_control.py (前后台协同) + mouse_guard.py       |
 |  action/* (21 项注册动作) | recognition/ui_template.py                  |
 |  navigation/* (5 模块)    | ort_ctypes.py -> maafw/onnxruntime_maa.dll  |
@@ -80,20 +80,20 @@ Rust 宿主在独立的 Tokio 异步任务中启动基于 Axum 0.7 的 HTTP 与 
   - MaaFramework 控制：`GET /maa/state`、`GET /maa/initialized`、`GET /maa/devices`、`GET /maa/windows`、`PUT|DELETE /maa/instances/:id`，以及实例级子路由 `/maa/instances/:id/connect`、`/resource/load`、`/tasks/run`、`/tasks/start`、`/tasks/stop` 和截图预览接口。
   - 实时广播：`GET /ws` 升级为 WebSocket 连接，由 `ws_broadcast.rs` 推送任务状态变更、焦点步骤消息与运行日志；其余静态路径回退托管前端构建产物。
 
-## Python Agent 核心基础设施（`agent/`）
+## Python Agent 核心基础设施（`maapetit.agent`）
 
-Python Agent 运行在独立子进程 `./python/python.exe -u ./agent/main.py <socket_id>` 中，共由 54 个 `.py` 模块组成：
+Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent <socket_id>` 中，与 `maapetit.paths` / `maapetit.mcp` 同属 `maapetit` 包：
 
 ### 1. 注册装饰器与本地启动会话（`registration.py`）
 
 - `@agent_action(name, stop_on_failure=False)` 与 `@agent_recognition(name)` 包装所有扩展类，统一接入性能剖析（`performance.py`）、节点日志作用域（`message_log.py`）、前后台会话（`task_control.py`）、失败截图与堆栈留证（`diagnostics.py`）以及非静默动作的耗时统计。
-- `local_registration(resource)` 上下文管理器供独立预任务进程（`agent/start_game.py`）在本地 Maa 会话中复用同一批受保护的动作类，每次游戏重启时绑定全新实例并用 `Event` 等待 Python 回调彻底结束后再释放 `Tasker`。
+- `local_registration(resource)` 上下文管理器供独立预任务进程（`start_game.py`）在本地 Maa 会话中复用同一批受保护的动作类，每次游戏重启时绑定全新实例并用 `Event` 等待 Python 回调彻底结束后再释放 `Tasker`。
 
 ### 2. 协同前后台暂停与帧校验（`task_control.py`）
 
 `ForegroundSession` 解决用户切出游戏窗口时的误操作与超时误判问题：
 
-- 读取 `MaaPetit_FocusLost` 载体节点的 `mode` 参数（`pause` / `return` / `background`）。在默认的 `pause` 模式下，一旦检测到游戏离开前台，会话在安全检查点挂起等待，并将挂起时长计入 `paused_seconds`，使任务的有效超时（active-time deadline）自动顺延；恢复前台后递增 `generation` 并强制重新截帧，丢弃暂停前的陈旧图像。
+- 读取 `MaaPetit_FocusLost` 载体节点的 `mode` 参数（`pause` / `return` / `background`）。在默认的 `pause` 模式下，一旦检测到游戏离开前台，会话在安全检查点挂起等待，并将挂起时长计入 `paused_seconds`，使任务的有效超时（active-time deadline）自动顺延；恢复前台后递增 `generation` 并强制重新截帧，丢弃暂停前的陈旧图像。会话还通过锁保护暂停起止，并以 `active_seconds()` 无阻塞返回「单调时间减去已结算暂停与当前暂停」的有效时间快照，供定点、海岸巡逻与街市绕桥的钓鱼统计结算 `duration_secs`（常驻辅助仍沿用普通单调时钟），可安全用于嵌套回调与跨线程共享。
 - 首帧到达时调用 `validate_frame()` 配合 `game_view.py` 校验图像比例是否匹配当前 `GameDisplayProfile`（16:9 或 16:10），不兼容时立即释放所有按键、通知用户并调用 `post_stop()`，避免在错误坐标系下胡乱点击。
 - 在单个根任务作用域内缓存 `context.tasker.controller` 代理对象，防止重复查询底层属性导致输入适配器已持有的原生控制器句柄失效。
 
@@ -110,11 +110,11 @@ Python Agent 运行在独立子进程 `./python/python.exe -u ./agent/main.py <s
 
 - `find_onnxruntime_dll()` 按优先级依次探测：显式路径 -> 环境变量 `MAAFW_BINARY_PATH` -> 仓库或工作目录下的 `maafw/onnxruntime_maa.dll` -> `sys.executable` 上级 `maafw/` -> `importlib.util.find_spec("maa")` 定位到的 `bin/onnxruntime_maa.dll`。
 - 所有通过 C API 分配的 `OrtSessionOptions`、`OrtSession`、`OrtValue`、`OrtTensorTypeAndShapeInfo` 与 `OrtStatus` 在正常与异常分支均确定性释放。
-- 上层调用方（如 `agent/coastal_ai.py`）在推理互斥锁内额外执行 `net is None` 防护；当非 Windows 环境或 DLL 缺失时，自动回退至 OpenCV `cv2.dnn`。
+- 上层调用方（如 `coastal_ai.py`）在推理互斥锁内额外执行 `net is None` 防护；当非 Windows 环境或 DLL 缺失时，自动回退至 OpenCV `cv2.dnn`。
 
-### 5. 3D 寻路与海岸巡逻伺服（`agent/navigation/`）
+### 5. 3D 寻路与海岸巡逻伺服（`navigation/`）
 
-`agent/navigation/` 目录固定由 5 个模块构成：
+`navigation/` 目录固定由 5 个模块构成：
 
 - `models.py`：定义导航目标、姿态结果及 `NavigationError`、`GameWindowClosed` 等结构化异常。
 - `controller.py`：封装角色前后左右移动、疾跑与相机水平/俯仰视角控制原语。
@@ -130,10 +130,10 @@ Python Agent 运行在独立子进程 `./python/python.exe -u ./agent/main.py <s
 
 ## 遥测与隐私边界
 
-MaaPetit 的诊断与遥测设计遵循最小化与默认脱敏原则，代码层面的硬边界分布在 `interface.json`、`client/src/services/telemetryService.ts`、`client/src-tauri/src/commands/telemetry.rs` 与 `agent/coastal_samples.py` 中：
+MaaPetit 的诊断与遥测设计遵循最小化与默认脱敏原则，代码层面的硬边界分布在 `interface.json`、`client/src/services/telemetryService.ts`、`client/src-tauri/src/commands/telemetry.rs` 与 `coastal_samples.py` 中：
 
 1. **开发构建强制熔断**：前端 `isTelemetryBlockedByBuild()` 在 `import.meta.env.DEV` 或非正式发行构建下直接禁用遥测通道，本地开发调试不会向线上端点发送杂音数据。
 2. **剔除系统身份信息**：Rust 端初始化 Sentry 时固定设置 `send_default_pii(false)`，仅使用由本机硬件标识单向哈希生成的匿名 `MACHINE_ID`，不采集操作系统登录名、计算机名、IP 或账号信息。
 3. **四项独立用户开关**：用户在设置中可随时分别开关 `helpImproveSoftware`（崩溃与基础错误上报）、`helpImproveRouteTelemetry`（任务耗时与节点成功率）、`helpImproveCoastalSamples`（海岸巡逻困难帧自动采样）和 `helpImproveBlessingStats`（玩法统计）。
 4. **自由文本折叠脱敏**：前端 `summarizeInputValue` 在上报任务配置摘要时，会将所有自由文本输入字段（如官方启动器本地路径、自定义兑换码、过滤关键词、Webhook 地址）统一脱敏为 `'filled'` 或 `'empty'` 两个枚举状态，原始字符串绝不出本机。
-5. **游戏截图遮黑 UID**：无论是开发者采图（`InspectUIAction`）、失败现场诊断附件，还是 `agent/coastal_samples.py` 的海岸困难帧上传，都会在编码 JPEG/PNG 前先调用 `diagnostics.diagnostic_image(frame, full_frame=True)` 将画面右下角玩家 UID 区域涂黑遮挡。
+5. **游戏截图遮黑 UID**：无论是开发者采图（`InspectUIAction`）、失败现场诊断附件，还是 `coastal_samples.py` 的海岸困难帧上传，都会在编码 JPEG/PNG 前先调用 `diagnostics.diagnostic_image(frame, full_frame=True)` 将画面右下角玩家 UID 区域涂黑遮挡。

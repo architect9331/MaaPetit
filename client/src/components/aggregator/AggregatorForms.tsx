@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Info, Plus, Trash2, UserRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -7,6 +7,8 @@ import type { AggregatorChannel, AggregatorIdentity, AggregatorItem, AggregatorM
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './AggregatorDialog';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, DEFAULT_VEGETABLE_CROPS, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, buildVegetableTitle, buildVegetableContent, getCropPriceRange, type VegetableRowInput } from './aggregatorUtils';
+import { buildPublishDraftIfDirty, clearPublishDraft, hasUnsavedPublishDraft, loadPublishDraft, resolvePublishDraftIdentity, retainUnsentVegetableRows, savePublishDraft, type PublishDraft } from './aggregatorDraft';
+import { getAggregatorErrorKey } from './aggregatorUtils';
 
 export function IdentityFields({ value, onChange }: { value: AggregatorIdentity; onChange: (next: AggregatorIdentity) => void }) {
   const { t } = useTranslation();
@@ -30,11 +32,35 @@ export function IdentityDialog({ onClose }: { onClose: () => void }) {
 
 export function PublishDialog({ channel, onClose, onPublished }: { channel: AggregatorChannel; onClose: () => void; onPublished: (matches: AggregatorItem[]) => void }) {
   const { t } = useTranslation(); const id = useId(), lock = useRef(false);
-  const [identity, setIdentity] = useState(getAggregatorIdentity), [names, setNames] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const [itemName, setItemName] = useState(''), [itemCount, setItemCount] = useState('1'), [post, setPost] = useState('');
-  const [vegetables, setVegetables] = useState<VegetableRowInput[]>(() => [{ ...getAggregatorIdentity(), gameUid: getAggregatorIdentity().authorUid, cropName: '小麦', price: '', note: '' }]);
-  const [flowers, setFlowers] = useState(() => [{ flower: FEATURED_FLOWER_TYPES[0] as string, starCode: getAggregatorIdentity().starCode }]);
-  const [consignments, setConsignments] = useState([{ itemName: '', itemCount: '1' }]);
+  const initialized = useRef(false), publishedRef = useRef(false), savedIdentityRef = useRef<AggregatorIdentity>({ starCode: '', authorName: '', authorUid: '' });
+  const initialDraftRef = useRef<PublishDraft | null>(null);
+  if (!initialized.current) { savedIdentityRef.current = getAggregatorIdentity(); initialDraftRef.current = loadPublishDraft(channel); initialized.current = true; }
+  const initialDraft = initialDraftRef.current;
+  const restoredIdentity = resolvePublishDraftIdentity(initialDraft, savedIdentityRef.current);
+  const [identity, setIdentity] = useState<AggregatorIdentity>(restoredIdentity), [names, setNames] = useState(initialDraft?.channel === 'shop' ? initialDraft.names : ''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [itemName, setItemName] = useState(initialDraft?.channel === 'wanted' ? initialDraft.itemName : ''), [itemCount, setItemCount] = useState(initialDraft && 'itemCount' in initialDraft ? initialDraft.itemCount : '1'), [post, setPost] = useState(initialDraft?.channel === 'wanted' ? initialDraft.post : '');
+  const [vegetables, setVegetables] = useState<VegetableRowInput[]>(() => initialDraft?.channel === 'vegetable_price' ? initialDraft.vegetables : [{ starCode: savedIdentityRef.current.starCode, authorName: savedIdentityRef.current.authorName, gameUid: savedIdentityRef.current.authorUid, cropName: '小麦', price: '', note: '' }]);
+  const [flowers, setFlowers] = useState(() => initialDraft?.channel === 'featured_flower' ? initialDraft.flowers : [{ flower: FEATURED_FLOWER_TYPES[0] as string, starCode: savedIdentityRef.current.starCode }]);
+  const [consignments, setConsignments] = useState(() => initialDraft?.channel === 'consignment' ? initialDraft.consignments : [{ itemName: '', itemCount: '1' }]);
+  const [restoredFromDraft, setRestoredFromDraft] = useState(initialDraft !== null);
+  const form = channel === 'shop' ? { names, identity }
+    : channel === 'vegetable_price' ? { vegetables }
+      : channel === 'featured_flower' ? { flowers }
+        : channel === 'consignment' ? { consignments, identity } : { itemName, itemCount, post, identity };
+  const hasUnsavedDraft = hasUnsavedPublishDraft(channel, form, savedIdentityRef.current);
+  useEffect(() => {
+    if (publishedRef.current) return;
+    const draft = buildPublishDraftIfDirty(channel, form, savedIdentityRef.current);
+    if (draft) savePublishDraft(channel, draft);
+    else { clearPublishDraft(channel); setRestoredFromDraft(false); }
+  }, [channel, identity, names, vegetables, flowers, consignments, itemName, itemCount, post]);
+  const resetDraft = () => {
+    const latestIdentity = getAggregatorIdentity();
+    savedIdentityRef.current = latestIdentity;
+    setIdentity(latestIdentity); setNames(''); setVegetables([{ starCode: latestIdentity.starCode, authorName: latestIdentity.authorName, gameUid: latestIdentity.authorUid, cropName: '小麦', price: '', note: '' }]);
+    setFlowers([{ flower: FEATURED_FLOWER_TYPES[0], starCode: latestIdentity.starCode }]); setConsignments([{ itemName: '', itemCount: '1' }]);
+    setItemName(''); setItemCount('1'); setPost(''); setError(''); setRestoredFromDraft(false); clearPublishDraft(channel);
+  };
   const changeVegetable = (index: number, patch: Partial<VegetableRowInput>) => setVegetables(rows => rows.map((row, i) => i === index ? { ...row, ...patch } : row));
   const publish = async () => {
     if (lock.current) return; setError('');
@@ -59,16 +85,21 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
         for (const entry of extractOwnerEntriesFromMutationResponse(response)) setAggregatorOwnerToken(CHANNEL_OWNER_ENDPOINT[channel], entry.id, entry.ownerToken);
         matches = [...matches, ...extractWantedMatches(response.data)]; completed++;
       }
+      publishedRef.current = true;
+      clearPublishDraft(channel); setRestoredFromDraft(false);
       toast.success(t('aggregator.published')); onPublished(matches);
     } catch (cause) {
       // Retain only unsent/failed rows so a retry cannot duplicate successful friends.
-      if (channel === 'vegetable_price' && completed) setVegetables(rows => rows.slice(completed));
-      setError(`${completed ? `${t('aggregator.partialPublished', { count: completed })} ` : ''}${cause instanceof Error ? cause.message : String(cause)}`);
+      if (channel === 'vegetable_price' && completed) setVegetables(rows => retainUnsentVegetableRows(rows, completed));
+      setError(`${completed ? `${t('aggregator.partialPublished', { count: completed })} ` : ''}${t(getAggregatorErrorKey(cause))}`);
     } finally { lock.current = false; setBusy(false); }
   };
-  return <AggregatorDialog width={620} title={`${t('aggregator.publish')} · ${t(`aggregator.channels.${channel}`)}`} busy={busy} onClose={onClose} footer={<><span className="mr-auto text-xs text-text-muted hidden sm:inline">{t('aggregator.identityFooterHint')}</span><button className={buttonClass} disabled={busy} onClick={onClose}>{t('common.cancel')}</button><button className={primaryClass} disabled={busy} type="submit" form={id}>{busy ? t('common.loading') : t('aggregator.publish')}</button></>}>
+  return <AggregatorDialog width={620} title={`${t('aggregator.publish')} · ${t(`aggregator.channels.${channel}`)}`} busy={busy} onClose={onClose}
+    closeOnBackdrop={!hasUnsavedDraft} onBackdropBlocked={() => toast.info(t('aggregator.backdropCloseHint'), { id: 'aggregator-publish-backdrop-hint' })}
+    footer={<><div className="mr-auto min-w-24">{hasUnsavedDraft ? <button type="button" className={buttonClass} disabled={busy} onClick={resetDraft}>{t('aggregator.clearDraft')}</button> : <span aria-hidden="true" className="invisible pointer-events-none">{t('aggregator.clearDraft')}</span>}</div><button className={buttonClass} disabled={busy} onClick={onClose}>{t('common.cancel')}</button><button className={primaryClass} disabled={busy} type="submit" form={id}>{busy ? t('common.loading') : t('aggregator.publish')}</button></>}>
     <form id={id} onSubmit={event => { event.preventDefault(); void publish(); }}>
       <fieldset disabled={busy} className="space-y-4 min-w-0">
+        {restoredFromDraft && <p role="status" className="rounded-lg bg-accent/10 px-3 py-2 text-xs text-text-secondary">{t('aggregator.draftRestored')}</p>}
         <p className="text-sm text-text-secondary">{t('aggregator.publishHint')}</p>
         {!['vegetable_price', 'featured_flower'].includes(channel) && <IdentityFields value={identity} onChange={setIdentity} />}
         {channel === 'shop' && <Field label={t('aggregator.batchNames')}><textarea className={`${inputClass} min-h-36`} value={names} onChange={e => setNames(e.target.value)} placeholder={t('aggregator.batchHint')} /></Field>}

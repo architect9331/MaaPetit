@@ -8,21 +8,18 @@ import unittest
 import cv2
 import numpy as np
 
-try:
-    from tests._support import ROOT, ensure_paths
-except ImportError:
-    from _support import ROOT, ensure_paths
-
-ensure_paths()
-from action.cooking import run_auto_cook_loop
-from cooking_vision import (
+from maapetit.agent.action.cooking import run_auto_cook_loop
+from maapetit.agent.cooking_vision import (
     CookingSkipController,
     CookingVision,
     SLOT_SWATCH_BLUE_BGR,
     SLOT_SWATCH_GOLD_BGR,
     SLOT_SWATCH_NORMAL_BGR,
     SLOT_SWATCH_PURPLE_BGR,
+    normalize_cook_max_quality,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _paste_rgba(canvas: np.ndarray, rgba: np.ndarray, x: int, y: int) -> None:
@@ -117,6 +114,14 @@ class TestCookingVision(unittest.TestCase):
         )
         cls.start_btn_bgr = cv2.imdecode(
             np.fromfile(str(cls.tpl_dir / "cook_start_btn.png"), dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+        cls.start_btn_hq_bgr = cv2.imdecode(
+            np.fromfile(str(cls.tpl_dir / "cook_start_btn_hq.png"), dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+        cls.insufficient_btn_bgr = cv2.imdecode(
+            np.fromfile(str(cls.tpl_dir / "cook_insufficient_btn.png"), dtype=np.uint8),
             cv2.IMREAD_COLOR,
         )
         cls.explore_btn_bgr = cv2.imdecode(
@@ -225,10 +230,16 @@ class TestCookingVision(unittest.TestCase):
         *,
         enabled: bool = True,
         y_positions: list[int] | None = None,
+        button_variant: str = "normal",
     ) -> np.ndarray:
         frame = np.full((720, 1280, 3), (120, 130, 140), dtype=np.uint8)
-        btn = self.start_btn_bgr.copy()
-        if not enabled:
+        if button_variant == "hq":
+            btn = self.start_btn_hq_bgr.copy()
+        elif button_variant == "insufficient":
+            btn = self.insufficient_btn_bgr.copy()
+        else:
+            btn = self.start_btn_bgr.copy()
+        if not enabled and button_variant != "insufficient":
             gray = cv2.cvtColor(btn, cv2.COLOR_BGR2GRAY)
             btn = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
         bh, bw = btn.shape[:2]
@@ -267,6 +278,23 @@ class TestCookingVision(unittest.TestCase):
         self.assertIsNotNone(hit_dis)
         assert hit_dis is not None
         self.assertFalse(hit_dis.enabled)
+
+        # HQ-tinted pale-yellow + orange-text `开始烹饪` button (shown when purple/gold slots are loaded).
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        hq_active = self._make_main_screen([purple_bgr, purple_bgr], enabled=True, button_variant="hq")
+        hit_hq = self.vision.detect_cook_button(hq_active)
+        self.assertIsNotNone(hit_hq)
+        assert hit_hq is not None
+        self.assertTrue(hit_hq.enabled)
+        self.assertGreaterEqual(hit_hq.score, 0.95)
+
+        # Dark-grey `食材不足` button must be recognized as disabled (never clickable).
+        ins_frame = self._make_main_screen([], enabled=False, button_variant="insufficient")
+        hit_ins = self.vision.detect_cook_button(ins_frame)
+        self.assertIsNotNone(hit_ins)
+        assert hit_ins is not None
+        self.assertFalse(hit_ins.enabled)
+        self.assertGreaterEqual(hit_ins.score, 0.95)
 
     def test_slot_rarity_inspection_fail_closed_for_2_and_3_slots(self) -> None:
         normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
@@ -314,6 +342,54 @@ class TestCookingVision(unittest.TestCase):
         self.assertFalse(rep_none.safe_normal_only)
         self.assertEqual(rep_none.blocked_reason, "no_slots")
 
+        # Purple-and-below allows normal/blue/purple, blocks gold/unknown/no_slots.
+        rep_p_ok = self.vision.inspect_slots(
+            self._make_main_screen([blue_bgr, purple_bgr]),
+            max_quality="purple",
+        )
+        self.assertTrue(rep_p_ok.allowed)
+        self.assertEqual(rep_p_ok.blocked_reason, "")
+        self.assertEqual(rep_p_ok.max_quality, "purple")
+
+        rep_p_gold = self.vision.inspect_slots(
+            self._make_main_screen([purple_bgr, gold_bgr]),
+            max_quality="purple",
+        )
+        self.assertFalse(rep_p_gold.allowed)
+        self.assertEqual(rep_p_gold.blocked_reason, "gold_slot")
+
+        rep_p_unk = self.vision.inspect_slots(
+            self._make_main_screen([purple_bgr, (80, 180, 80)]),
+            max_quality="purple",
+        )
+        self.assertFalse(rep_p_unk.allowed)
+        self.assertEqual(rep_p_unk.blocked_reason, "unknown_slot")
+
+        # Gold-and-below allows all known rarities, still fails closed on unknown/no_slots.
+        rep_g_ok = self.vision.inspect_slots(
+            self._make_main_screen([normal_bgr, purple_bgr, gold_bgr], y_positions=[276, 369, 462]),
+            max_quality="gold",
+        )
+        self.assertTrue(rep_g_ok.allowed)
+        self.assertEqual([s.rarity for s in rep_g_ok.slots], ["normal", "purple", "gold"])
+
+        rep_g_unk = self.vision.inspect_slots(
+            self._make_main_screen([gold_bgr, (80, 180, 80)]),
+            max_quality="gold",
+        )
+        self.assertFalse(rep_g_unk.allowed)
+        self.assertEqual(rep_g_unk.blocked_reason, "unknown_slot")
+
+        # Invalid/unknown quality parameter falls back fail-closed to `blue`.
+        self.assertEqual(normalize_cook_max_quality(None), "blue")
+        self.assertEqual(normalize_cook_max_quality("mythic"), "blue")
+        rep_invalid = self.vision.inspect_slots(
+            self._make_main_screen([normal_bgr, purple_bgr]),
+            max_quality="invalid",
+        )
+        self.assertFalse(rep_invalid.allowed)
+        self.assertEqual(rep_invalid.blocked_reason, "purple_slot")
+
     def test_high_quality_warning_modal_detection(self) -> None:
         modal = np.zeros((720, 1280, 3), dtype=np.uint8)
         _draw_hq_modal(modal, self.hq_title_bgr, self.hq_cancel_bgr)
@@ -325,6 +401,8 @@ class TestCookingVision(unittest.TestCase):
         self.assertGreaterEqual(hit.cancel_score, 0.95)
         self.assertTrue(510 <= hit.cancel_point[0] <= 550)
         self.assertTrue(570 <= hit.cancel_point[1] <= 605)
+        self.assertTrue(730 <= hit.confirm_point[0] <= 775)
+        self.assertTrue(570 <= hit.confirm_point[1] <= 605)
 
         # Normal cooking main screen must never trigger HQ warning even with structural fallback enabled.
         normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
@@ -382,43 +460,173 @@ class TestCookingVision(unittest.TestCase):
         self.assertTrue(500 <= rt.clicks[1][0] <= 560)
         self.assertTrue(565 <= rt.clicks[1][1] <= 610)
         self.assertEqual(rt.keys, [])
+        self.assertEqual(res.hq_confirms, 0)
+
+    def test_auto_cook_loop_purple_cap_confirms_hq_modal_and_stops_on_gold(self) -> None:
+        normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        gold_bgr = tuple(int(c) for c in SLOT_SWATCH_GOLD_BGR)
+        f_purple = self._make_main_screen([normal_bgr, purple_bgr])
+        f_gold = self._make_main_screen([normal_bgr, gold_bgr])
+        f_modal = np.zeros((720, 1280, 3), dtype=np.uint8)
+        _draw_hq_modal(f_modal, self.hq_title_bgr, self.hq_cancel_bgr)
+        f_skip = self._make_skip_screen()
+        f_reward = self._make_reward_screen()
+
+        rt = _FakeAutoCookRuntime([f_purple, f_purple, f_purple, f_modal, f_skip, f_reward, f_gold, f_gold])
+        res = run_auto_cook_loop(
+            rt,
+            self.vision,
+            max_quality="purple",
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+            hq_confirm_retry_sec=0.0,
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 1)
+        self.assertEqual(res.stop_reason, "gold_slot")
+        self.assertEqual(res.hq_confirms, 1)
+        self.assertEqual(res.hq_cancels, 0)
+        # First click: main Start Cook button; Second click: right Confirm button on HQ modal.
+        self.assertGreaterEqual(len(rt.clicks), 2)
+        self.assertGreater(rt.clicks[0][0], 1050)
+        self.assertTrue(730 <= rt.clicks[1][0] <= 775)
+        self.assertTrue(570 <= rt.clicks[1][1] <= 605)
+        self.assertEqual(rt.keys, [27])
+
+    def test_auto_cook_loop_gold_cap_cooks_gold_and_cancels_if_modal_stuck(self) -> None:
+        gold_bgr = tuple(int(c) for c in SLOT_SWATCH_GOLD_BGR)
+        f_gold = self._make_main_screen([gold_bgr, gold_bgr])
+        f_modal = np.zeros((720, 1280, 3), dtype=np.uint8)
+        _draw_hq_modal(f_modal, self.hq_title_bgr, self.hq_cancel_bgr)
+        f_skip = self._make_skip_screen()
+        f_reward = self._make_reward_screen()
+
+        rt = _FakeAutoCookRuntime([f_gold, f_gold, f_gold, f_modal, f_skip, f_reward, f_gold])
+        res = run_auto_cook_loop(
+            rt,
+            self.vision,
+            max_rounds=1,
+            max_quality="gold",
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+            hq_confirm_retry_sec=0.0,
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 1)
+        self.assertEqual(res.stop_reason, "max_rounds_reached")
+        self.assertEqual(res.hq_confirms, 1)
+        self.assertEqual(res.hq_cancels, 0)
+
+        # If the HQ confirmation modal refuses to close after retries, cancel and stop cleanly.
+        rt_stuck = _FakeAutoCookRuntime([f_gold, f_gold, f_gold, f_modal, f_modal, f_modal, f_gold])
+        res_stuck = run_auto_cook_loop(
+            rt_stuck,
+            self.vision,
+            max_quality="gold",
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+            hq_confirm_retry_sec=0.0,
+        )
+        self.assertTrue(res_stuck.succeeded)
+        self.assertEqual(res_stuck.rounds, 0)
+        self.assertEqual(res_stuck.stop_reason, "hq_confirm_no_response")
+        self.assertEqual(res_stuck.hq_confirms, 2)
+        self.assertEqual(res_stuck.hq_cancels, 1)
+        # Last click must be the left Cancel button.
+        self.assertTrue(510 <= rt_stuck.clicks[-1][0] <= 550)
+
+    def test_auto_cook_loop_starts_on_hq_tinted_button_and_stops_immediately_on_insufficient_btn(self) -> None:
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        f_hq_purple = self._make_main_screen([purple_bgr, purple_bgr], button_variant="hq")
+        f_insufficient = self._make_main_screen([], enabled=False, button_variant="insufficient")
+        f_skip = self._make_skip_screen()
+        f_reward = self._make_reward_screen()
+
+        # Native-purple recipe (no HQ modal) with HQ-tinted Start button -> cooks 1 round -> returns to `食材不足` ->
+        # counts the completed round and stops immediately as `ingredients_exhausted` without waiting for round timeout.
+        rt = _FakeAutoCookRuntime([f_hq_purple, f_hq_purple, f_hq_purple, f_skip, f_reward, f_insufficient, f_insufficient])
+        res = run_auto_cook_loop(
+            rt,
+            self.vision,
+            max_quality="purple",
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+            hq_confirm_retry_sec=0.0,
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 1)
+        self.assertEqual(res.stop_reason, "ingredients_exhausted")
+        self.assertEqual(res.hq_cancels, 0)
+        self.assertEqual(res.hq_confirms, 0)
+        self.assertGreater(rt.clicks[0][0], 1050)
+        self.assertEqual(rt.keys, [27])
+
+        # Resident assist skip controller also disarms Stage 2 immediately when `食材不足` returns.
+        ctrl = CookingSkipController(self.vision)
+        ctrl.arm_from_cook_menu(0.9)
+        ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.05)
+        d_ins = ctrl.step(f_insufficient, 1.3)
+        self.assertEqual((d_ins.action, d_ins.kind), ("none", "done"))
+        self.assertFalse(ctrl.active)
 
     def test_auto_cook_task_config_and_pipeline_wired(self) -> None:
         interface = json.loads((ROOT / "interface.json").read_text(encoding="utf-8-sig"))
         cooking_cfg = json.loads((ROOT / "tasks" / "Cooking.json").read_text(encoding="utf-8-sig"))
         common = json.loads((ROOT / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8-sig"))
+        zh_i18n = json.loads((ROOT / "resource" / "i18n" / "zh_cn.json").read_text(encoding="utf-8-sig"))
+        en_i18n = json.loads((ROOT / "resource" / "i18n" / "en_us.json").read_text(encoding="utf-8-sig"))
 
         self.assertIn("tasks/Cooking.json", interface["import"])
-        task_names = [t["name"] for t in cooking_cfg["task"]]
-        self.assertIn("auto_cook", task_names)
+        task_map = {t["name"]: t for t in cooking_cfg["task"]}
+        self.assertIn("auto_cook", task_map)
+        self.assertIn("AutoCook_MaxQuality", cooking_cfg["option"])
         self.assertIn("AutoCook_MaxRounds", cooking_cfg["option"])
+        self.assertIn("AutoCook_MaxQuality", task_map["auto_cook"]["option"])
+        self.assertEqual(cooking_cfg["option"]["AutoCook_MaxQuality"]["default_case"], "blue")
+        quality_cases = [c["name"] for c in cooking_cfg["option"]["AutoCook_MaxQuality"]["cases"]]
+        self.assertEqual(quality_cases, ["blue", "purple", "gold"])
         self.assertIn("MaaPetit_AutoCook", common)
         self.assertEqual(common["MaaPetit_AutoCook"]["custom_action"], "maapetit.auto_cook")
+        self.assertEqual(common["MaaPetit_AutoCook"]["custom_action_param"]["max_quality"], "blue")
+        self.assertEqual(zh_i18n["task.auto_cook.label"], "自动做菜")
+        self.assertNotIn("安全", zh_i18n["task.auto_cook.label"])
+        self.assertEqual(en_i18n["task.auto_cook.label"], "Auto-Cooking")
+        self.assertNotIn("Safe", en_i18n["task.auto_cook.label"])
 
     def test_auto_cook_action_parses_custom_action_param_from_argv(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import patch
 
-        from action.cooking import AutoCookAction, AutoCookResult
+        from maapetit.agent.action.cooking import AutoCookAction, AutoCookResult
 
-        captured: dict[str, int] = {}
+        captured: dict[str, object] = {}
 
-        def _fake_loop(runtime, vision, *, max_rounds=0, **kwargs):
+        def _fake_loop(runtime, vision, *, max_rounds=0, max_quality="blue", **kwargs):
             del runtime, vision, kwargs
             captured["max_rounds"] = max_rounds
+            captured["max_quality"] = max_quality
             return AutoCookResult(True, 0, "max_rounds_reached", 0, 0)
 
-        argv = SimpleNamespace(custom_action_param='{"max_rounds": 10}', node_name="MaaPetit_AutoCook")
+        argv = SimpleNamespace(
+            custom_action_param='{"max_rounds": 10, "max_quality": "purple"}',
+            node_name="MaaPetit_AutoCook",
+        )
         action = AutoCookAction()
         with (
-            patch("action.cooking.Runtime", return_value=SimpleNamespace()),
-            patch("action.cooking.CookingVision", return_value=self.vision),
-            patch("action.cooking.run_auto_cook_loop", side_effect=_fake_loop),
-            patch("telemetry.record_task_metrics"),
+            patch("maapetit.agent.action.cooking.Runtime", return_value=SimpleNamespace()),
+            patch("maapetit.agent.action.cooking.CookingVision", return_value=self.vision),
+            patch("maapetit.agent.action.cooking.run_auto_cook_loop", side_effect=_fake_loop),
+            patch("maapetit.agent.telemetry.record_task_metrics"),
         ):
             ok = AutoCookAction.run.__wrapped__(action, SimpleNamespace(), argv)
         self.assertTrue(ok)
         self.assertEqual(captured["max_rounds"], 10)
+        self.assertEqual(captured["max_quality"], "purple")
 
     def test_skip_controller_spams_any_stage2_and_stops_cleanly_at_reward(self) -> None:
         ctrl = CookingSkipController(self.vision)
@@ -605,7 +813,7 @@ class TestCookingVision(unittest.TestCase):
             rt.clock += 0.25
             return rt.clock
 
-        with patch("action.cooking.task_time.monotonic", side_effect=_fake_monotonic):
+        with patch("maapetit.agent.action.cooking.task_time.monotonic", side_effect=_fake_monotonic):
             res = run_auto_cook_loop(
                 rt,
                 self.vision,
@@ -627,9 +835,9 @@ class TestCookingVision(unittest.TestCase):
     def test_resident_click_point_restore_cursor_foreground_and_background(self) -> None:
         from types import SimpleNamespace
 
-        from cooking_vision import SAFE_CONTINUE_CLICK
-        from daily.exploration import Exploration
-        from game_view import REFERENCE_VIEWPORT
+        from maapetit.agent.cooking_vision import SAFE_CONTINUE_CLICK
+        from maapetit.agent.daily.exploration import Exploration
+        from maapetit.agent.game_view import REFERENCE_VIEWPORT
 
         exp = Exploration.__new__(Exploration)
         exp._input_viewport = lambda: REFERENCE_VIEWPORT  # type: ignore[method-assign]
@@ -726,6 +934,221 @@ class TestCookingVision(unittest.TestCase):
         d_idle = ctrl.step(f_explore_disabled, 2.2)
         self.assertEqual((d_idle.action, d_idle.kind), ("none", "cook_menu"))
         self.assertFalse(ctrl.active)
+
+    def _make_modal_fade_frame(
+        self,
+        base_frame: np.ndarray,
+        *,
+        scrim_darkness: float,
+        modal_alpha: float,
+        modal_scale: float = 1.0,
+    ) -> np.ndarray:
+        """Blend a centered HQ confirmation modal + dark scrim over `base_frame` at a given fade progress."""
+        scrim_color = np.array((25.0, 28.0, 32.0), dtype=np.float32)
+        dimmed = np.clip(
+            base_frame.astype(np.float32) * (1.0 - scrim_darkness) + scrim_color * scrim_darkness,
+            0,
+            255,
+        )
+        card = np.zeros_like(base_frame, dtype=np.float32)
+        mask = np.zeros(base_frame.shape[:2], dtype=np.float32)
+        cv2.rectangle(card, (224, 128), (1058, 194), (61, 65, 67), -1)
+        cv2.rectangle(card, (224, 194), (1058, 624), (212, 234, 236), -1)
+        cv2.rectangle(card, (424, 563), (634, 613), (42, 46, 53), -1)
+        cv2.rectangle(card, (648, 563), (858, 613), (42, 46, 53), -1)
+        th, tw = self.hq_title_bgr.shape[:2]
+        card[132 : 132 + th, 456 : 456 + tw] = self.hq_title_bgr
+        ch, cw = self.hq_cancel_bgr.shape[:2]
+        card[568 : 568 + ch, 430 : 430 + cw] = self.hq_cancel_bgr
+        cv2.rectangle(mask, (224, 128), (1058, 624), 1.0, -1)
+        if abs(modal_scale - 1.0) > 1e-4:
+            mat = cv2.getRotationMatrix2D((640.0, 376.0), 0.0, modal_scale)
+            card = cv2.warpAffine(card, mat, (1280, 720))
+            mask = cv2.warpAffine(mask, mat, (1280, 720))
+        alpha = (mask * modal_alpha)[:, :, None]
+        return np.clip(card * alpha + dimmed * (1.0 - alpha), 0, 255).astype(np.uint8)
+
+    def test_cook_button_dimmed_vs_hover_vs_disabled_and_insufficient(self) -> None:
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        f_hq = self._make_main_screen([purple_bgr, purple_bgr], enabled=True, button_variant="hq")
+
+        # Normal bright HQ-tinted start button.
+        hit_bright = self.vision.detect_cook_button(f_hq)
+        self.assertIsNotNone(hit_bright)
+        assert hit_bright is not None
+        self.assertTrue(hit_bright.enabled)
+        self.assertFalse(hit_bright.dimmed)
+        self.assertEqual(hit_bright.kind, "start_hq")
+
+        # Slight white hover highlight (+20%) on pale-yellow HQ button must remain enabled.
+        f_hover = f_hq.copy()
+        bh, bw = self.start_btn_hq_bgr.shape[:2]
+        btn_patch = f_hover[647 : 647 + bh, 1052 : 1052 + bw].astype(np.float32)
+        f_hover[647 : 647 + bh, 1052 : 1052 + bw] = np.clip(btn_patch * 0.80 + 255.0 * 0.20, 0, 255).astype(np.uint8)
+        hit_hover = self.vision.detect_cook_button(f_hover)
+        self.assertIsNotNone(hit_hover)
+        assert hit_hover is not None
+        self.assertTrue(hit_hover.enabled)
+        self.assertFalse(hit_hover.dimmed)
+
+        # Dark scrim (modal fade-in) dims the button: enabled=False (safe in Layer 1) AND dimmed=True.
+        f_scrim = self._make_modal_fade_frame(f_hq, scrim_darkness=0.45, modal_alpha=0.50, modal_scale=0.94)
+        self.assertIsNone(self.vision.detect_high_quality_warning(f_scrim, allow_structural_fallback=True))
+        hit_dim = self.vision.detect_cook_button(f_scrim)
+        self.assertIsNotNone(hit_dim)
+        assert hit_dim is not None
+        self.assertFalse(hit_dim.enabled)
+        self.assertTrue(hit_dim.dimmed)
+        self.assertEqual(hit_dim.kind, "start_hq")
+
+        # Desaturated greyed-out `开始烹饪` and `食材不足` are NOT dimmed.
+        f_grey = self._make_main_screen([purple_bgr, purple_bgr], enabled=False, button_variant="hq")
+        hit_grey = self.vision.detect_cook_button(f_grey)
+        self.assertIsNotNone(hit_grey)
+        assert hit_grey is not None
+        self.assertFalse(hit_grey.enabled)
+        self.assertFalse(hit_grey.dimmed)
+
+        f_ins = self._make_main_screen([], enabled=False, button_variant="insufficient")
+        hit_ins = self.vision.detect_cook_button(f_ins)
+        self.assertIsNotNone(hit_ins)
+        assert hit_ins is not None
+        self.assertFalse(hit_ins.enabled)
+        self.assertFalse(hit_ins.dimmed)
+        self.assertEqual(hit_ins.kind, "insufficient")
+
+    def test_auto_cook_purple_multi_round_survives_hq_modal_fade_in_and_out(self) -> None:
+        """Regression for Issue #213: dimmed background Start button during HQ modal fade must not false-abort."""
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        f_purple = self._make_main_screen([purple_bgr, purple_bgr], button_variant="hq")
+        f_fade_in_1 = self._make_modal_fade_frame(f_purple, scrim_darkness=0.35, modal_alpha=0.40, modal_scale=0.92)
+        f_fade_in_2 = self._make_modal_fade_frame(f_purple, scrim_darkness=0.55, modal_alpha=0.70, modal_scale=0.96)
+        f_modal = self._make_modal_fade_frame(f_purple, scrim_darkness=0.65, modal_alpha=1.0, modal_scale=1.0)
+        f_fade_out = self._make_modal_fade_frame(f_purple, scrim_darkness=0.45, modal_alpha=0.50, modal_scale=0.95)
+        f_reward_fade_back = np.clip(f_purple.astype(np.float32) * 0.60, 0, 255).astype(np.uint8)
+        f_skip = self._make_skip_screen()
+        f_reward = self._make_reward_screen()
+        f_ins = self._make_main_screen([], enabled=False, button_variant="insufficient")
+
+        # Sanity-check our synthetic fade frames actually reproduce the pre-fix dead zone.
+        self.assertIsNone(self.vision.detect_high_quality_warning(f_fade_in_1, allow_structural_fallback=True))
+        self.assertIsNone(self.vision.detect_high_quality_warning(f_fade_in_2, allow_structural_fallback=True))
+        self.assertIsNotNone(self.vision.detect_high_quality_warning(f_modal, allow_structural_fallback=True))
+
+        rt = _FakeAutoCookRuntime(
+            [
+                # Preflight + Round 1 Layer 1 (2 settled frames)
+                f_purple,
+                f_purple,
+                f_purple,
+                # Round 1 post-click: modal fade-in (2 dimmed frames) -> full modal -> fade-out -> skip -> reward -> back
+                f_fade_in_1,
+                f_fade_in_2,
+                f_modal,
+                f_fade_out,
+                f_skip,
+                f_reward,
+                f_purple,
+                # Round 2 Layer 1: 1 dimmed reward-fade frame -> settle retry recovers bright frame -> frame2
+                f_reward_fade_back,
+                f_purple,
+                f_purple,
+                # Round 2 post-click: modal fade-in -> full modal -> fade-out -> skip -> reward -> back to `食材不足`
+                f_fade_in_1,
+                f_fade_in_2,
+                f_modal,
+                f_fade_out,
+                f_skip,
+                f_reward,
+                f_ins,
+                # Round 3 Layer 1: stops cleanly on `食材不足`
+                f_ins,
+            ]
+        )
+        res = run_auto_cook_loop(
+            rt,
+            self.vision,
+            max_rounds=5,
+            max_quality="purple",
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+            hq_confirm_retry_sec=0.0,
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 2)
+        self.assertEqual(res.hq_confirms, 2)
+        self.assertEqual(res.hq_cancels, 0)
+        self.assertEqual(res.stop_reason, "ingredients_exhausted")
+
+    def test_auto_cook_blue_waits_past_modal_fade_in_and_clicks_cancel(self) -> None:
+        normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        f_normal = self._make_main_screen([normal_bgr, normal_bgr])
+        f_fade_in = self._make_modal_fade_frame(f_normal, scrim_darkness=0.45, modal_alpha=0.50, modal_scale=0.94)
+        f_modal = self._make_modal_fade_frame(f_normal, scrim_darkness=0.65, modal_alpha=1.0, modal_scale=1.0)
+
+        rt = _FakeAutoCookRuntime([f_normal, f_normal, f_normal, f_fade_in, f_modal, f_normal])
+        res = run_auto_cook_loop(
+            rt,
+            self.vision,
+            max_quality="blue",
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 0)
+        self.assertEqual(res.stop_reason, "hq_warning_modal")
+        self.assertEqual(res.hq_cancels, 1)
+        self.assertEqual(len(rt.clicks), 2)
+        self.assertTrue(500 <= rt.clicks[1][0] <= 560)
+
+    def test_auto_cook_post_click_genuine_insufficient_and_stuck_dim_stop_cleanly(self) -> None:
+        from unittest.mock import patch
+
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        f_purple = self._make_main_screen([purple_bgr, purple_bgr], button_variant="hq")
+        f_ins = self._make_main_screen([], enabled=False, button_variant="insufficient")
+        f_scrim = self._make_modal_fade_frame(f_purple, scrim_darkness=0.45, modal_alpha=0.40, modal_scale=0.93)
+
+        # 1. Genuine `食材不足` after clicking stops after 2 confirmation frames.
+        rt_ins = _FakeAutoCookRuntime([f_purple, f_purple, f_purple, f_ins, f_ins])
+        res_ins = run_auto_cook_loop(
+            rt_ins,
+            self.vision,
+            max_quality="purple",
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+        )
+        self.assertTrue(res_ins.succeeded)
+        self.assertEqual(res_ins.rounds, 0)
+        self.assertEqual(res_ins.stop_reason, "ingredients_exhausted")
+
+        # 2. Permanently dimmed screen with no HQ modal or cutscene times out safely without retrying clicks.
+        clock = {"t": 100.0}
+
+        def _tick() -> float:
+            clock["t"] += 0.5
+            return clock["t"]
+
+        rt_dim = _FakeAutoCookRuntime([f_purple, f_purple, f_purple, f_scrim])
+        with patch("maapetit.agent.action.cooking.task_time.monotonic", side_effect=_tick):
+            res_dim = run_auto_cook_loop(
+                rt_dim,
+                self.vision,
+                max_quality="purple",
+                settle_sec=0.0,
+                double_check_sec=0.0,
+                poll_sec=0.0,
+                post_click_timeout_sec=2.0,
+                retry_after_sec=1.0,
+            )
+        self.assertTrue(res_dim.succeeded)
+        self.assertEqual(res_dim.rounds, 0)
+        self.assertEqual(res_dim.stop_reason, "cook_start_no_response")
+        # Must NEVER click blindly a second time through a dimmed overlay.
+        self.assertEqual(len(rt_dim.clicks), 1)
 
 
 if __name__ == "__main__":

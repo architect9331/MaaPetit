@@ -8,6 +8,28 @@ import tw from '../src/i18n/locales/zh-TW';
 import ja from '../src/i18n/locales/ja-JP';
 import ko from '../src/i18n/locales/ko-KR';
 import type { AggregatorFetchResponse } from '../src/types/aggregator';
+import { getAggregatorErrorKey } from '../src/components/aggregator/aggregatorUtils';
+
+describe('aggregator errors shown to users', () => {
+  it.each([
+    ['INVALID_REQUEST', 'errors.invalidRequest'],
+    ['MUTATION_REJECTED', 'errors.rejected'],
+    ['RATE_LIMITED', 'errors.rateLimited'],
+    ['UPSTREAM_UNAVAILABLE', 'errors.unavailable'],
+    ['WINDOW_RESET', 'resetNotice'],
+  ])('translates %s across IPC, legacy JSON and HTTP errors', (code, key) => {
+    const error = { code, message: 'Internal English detail with private-token' };
+    for (const cause of [error, { error }, JSON.stringify({ error }), new Error(JSON.stringify({ error })), new Error(`API POST /aggregator/mutate failed (502): ${JSON.stringify({ error })}`)]) {
+      expect(getAggregatorErrorKey(cause)).toBe(`aggregator.${key}`);
+    }
+  });
+  it.each([null, undefined, {}, new Error('Internal server error: private-token'), '<html>Bad gateway</html>', '{broken JSON', { error: { code: 'UNKNOWN', message: '后端内部字段 private-token' } }])('uses a local fallback for unexpected errors: %s', cause => {
+    expect(getAggregatorErrorKey(cause)).toBe('aggregator.operationFailed');
+  });
+  it.each([[429, 'rateLimited'], [403, 'rejected'], [503, 'unavailable']])('handles HTTP %s without exposing an unstructured body', (status, key) => {
+    expect(getAggregatorErrorKey(new Error(`API POST /aggregator/mutate failed (${status}): <html>private-token</html>`))).toBe(`aggregator.errors.${key}`);
+  });
+});
 
 afterEach(() => vi.unstubAllGlobals());
 const identity = { starCode: 'AB12CD34', authorName: 'fixture', authorUid: '123456789' };

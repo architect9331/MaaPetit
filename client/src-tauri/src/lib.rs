@@ -13,24 +13,6 @@ use tauri::Manager;
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 use ws_broadcast::WsBroadcast;
 
-fn restrict_login_handler<F>(
-    handler: F,
-) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
-where
-    F: Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static,
-{
-    move |invoke| {
-        // Remote login content has access to one purpose-specific command.
-        if invoke.message.webview_ref().label() == "pearpal-login"
-            && invoke.message.command() != "pearpal_complete_login"
-        {
-            invoke.resolver.reject("登录窗口仅可提交美鸭梨登录信息。");
-            return true;
-        }
-        handler(invoke)
-    }
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 日志目录：exe 目录/debug/logs（与前端日志同目录）
@@ -135,7 +117,6 @@ pub fn run() {
                 .map_err(std::io::Error::other)?,
             );
             app.manage(aggregator.clone());
-            commands::resonance::start(app.handle());
 
             // 启动 HTTP Web 服务器（后台 tokio 任务，不阻塞 Tauri 启动）
             {
@@ -151,7 +132,7 @@ pub fn run() {
                 let web_server_enabled = settings_obj
                     .and_then(|s| s.get("webServerEnabled"))
                     .and_then(|v| v.as_bool())
-                    .unwrap_or(true);
+                    .unwrap_or(false);
 
                 let allow_lan_access = settings_obj
                     .and_then(|s| s.get("allowLanAccess"))
@@ -235,6 +216,8 @@ pub fn run() {
                 .find(|w| w.label == "main")
                 .cloned()
             {
+                // 仅 Windows 分支会改写 builder；非 Windows（Linux/macOS）只读取配置，不需要 mut。
+                #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
                 let mut builder =
                     tauri::WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?;
                 #[cfg(target_os = "windows")]
@@ -246,6 +229,12 @@ pub fn run() {
                     // Windows 下移除系统标题栏（使用自定义标题栏）
                     builder = builder.decorations(false);
                 }
+                // WebKitGTK 在映射之前不会运行页面脚本，而前端首屏流程又要自己调用 show()，
+                // 于是 Linux 上窗口会永远停在隐藏状态。这里建窗后直接显示；Windows 仍由前端控制，
+                // 保持原有的防闪烁行为。
+                #[cfg(target_os = "linux")]
+                builder.build()?.show()?;
+                #[cfg(not(target_os = "linux"))]
                 builder.build()?;
             }
 
@@ -256,32 +245,24 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(restrict_login_handler(tauri::generate_handler![
+        .invoke_handler(tauri::generate_handler![
             commands::aggregator::aggregator_fetch,
             commands::aggregator::aggregator_mutate,
             commands::aggregator::aggregator_get_icon,
             commands::aggregator::aggregator_cache_status,
             commands::aggregator::aggregator_clear_cache,
-            commands::pearpal::pearpal_status,
-            commands::pearpal::pearpal_open_login,
-            commands::pearpal::pearpal_complete_login,
-            commands::pearpal::pearpal_logout,
-            commands::resonance::resonance_status,
-            commands::resonance::resonance_set_enabled,
-            commands::resonance::resonance_sync,
-            commands::resonance::resonance_history,
-            commands::resonance::resonance_export,
             commands::account_state::get_account_state,
             commands::fishing_stats::get_fishing_stats,
             commands::fishing_stats::clear_fishing_stats,
+            commands::fishing_overlay::sync_fishing_overlay,
+            commands::fishing_overlay::get_fishing_overlay_config,
+            commands::fishing_overlay::fishing_overlay_set_size,
+            commands::fishing_overlay::fishing_overlay_begin_drag,
+            commands::fishing_overlay::fishing_overlay_finish_drag,
+            commands::fishing_overlay::fishing_overlay_focus_game,
             commands::user_routes::list_routes,
             commands::user_routes::save_user_route,
             commands::user_routes::delete_user_route,
-            commands::wardrobe_scoring::get_wardrobe_scoring,
-            commands::wardrobe_scoring::save_wardrobe_scoring,
-            commands::wardrobe_scoring::save_material_plan,
-            commands::wardrobe_scoring::list_game_photos,
-            commands::wardrobe_scoring::read_game_photo_base64,
             // Maa 核心命令
             commands::maa_core::maa_init,
             commands::maa_core::maa_set_resource_dir,
@@ -303,6 +284,7 @@ pub fn run() {
             commands::maa_core::maa_run_task,
             commands::maa_core::maa_get_task_status,
             commands::maa_core::maa_stop_task,
+            commands::maa_core::maa_take_stop_request,
             commands::maa_core::maa_override_pipeline,
             commands::maa_core::maa_is_running,
             commands::maa_core::maa_post_click,
@@ -322,6 +304,7 @@ pub fn run() {
             commands::file_ops::get_data_dir,
             commands::file_ops::clear_log_files,
             commands::file_ops::cleanup_expired_logs,
+            commands::storage_cleanup::trim_log_budgets,
             commands::storage_cleanup::get_storage_usage,
             commands::storage_cleanup::cleanup_cache_artifacts,
             commands::storage_cleanup::clear_unused_webview2_runtime,
@@ -342,6 +325,8 @@ pub fn run() {
             commands::credential::credential_status,
             commands::mirrorchyan::check_mirrorchyan_update,
             // 更新安装命令
+            commands::update::begin_update_install,
+            commands::update::end_update_install,
             commands::update::extract_zip,
             commands::update::check_changes_json,
             commands::update::apply_incremental_update,
@@ -356,8 +341,12 @@ pub fn run() {
             commands::download::get_github_releases,
             commands::download::download_file,
             commands::download::cancel_download,
+            // 外部通知命令
+            commands::notification::send_external_notifications,
+            commands::notification::test_external_notification,
+            commands::notification::qq_bind_start,
+            commands::notification::qq_bind_poll,
             // 系统相关命令
-            commands::system::send_run_webhook,
             commands::system::set_mouse_hotkeys,
             commands::system::is_elevated,
             commands::system::is_workstation_locked,
@@ -396,7 +385,7 @@ pub fn run() {
             // 匿名遥测命令
             commands::telemetry::telemetry_init,
             commands::telemetry::telemetry_set_enabled,
-        ]))
+        ])
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
@@ -408,8 +397,9 @@ pub fn run() {
                         api.prevent_close();
                     }
                 }
-                // 窗口销毁时清理所有 agent 子进程
+                // 窗口销毁时清理所有 agent 子进程与悬浮窗
                 tauri::WindowEvent::Destroyed => {
+                    commands::fishing_overlay::destroy_overlay(window.app_handle());
                     if let Some(state) = window.try_state::<Arc<MaaState>>() {
                         state.cleanup_all_agent_children();
                     }

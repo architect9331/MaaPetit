@@ -16,19 +16,23 @@ import subprocess
 import sys
 import tarfile
 import time
+import tempfile
 import tomllib
 import urllib.request
 import uuid
 import zipfile
+from typing import Literal
+
+from changelog_fragments import validate_fragments
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".build" / "downloads"
-SOURCE_DIRS = ("agent", "ai", "client", "resource", "tasks", "options", "docs", "build", "scripts", "tests", "licenses", ".github")
+SOURCE_DIRS = ("src", "ai", "client", "resource", "tasks", "options", "docs", "build", "scripts", "tests", "licenses", "changelog.d", ".github")
 SOURCE_FILES = ("interface.json", ".gitignore", ".gitattributes", ".node-version",
-                "rust-toolchain.toml", "requirements.txt", "requirements.lock",
+                ".python-version", "rust-toolchain.toml", "pyproject.toml", "uv.lock",
                 "README.md", "README.en.md", "CHANGELOG.md",
                 "THIRD_PARTY_NOTICES.md", "LICENSE", "LICENSE.md")
-RUNTIME_DIRS = ("agent", "ai", "resource", "tasks", "options")
+RUNTIME_DIRS = ("ai", "resource", "tasks", "options")
 GENERATED_DIRS = {"node_modules", "target", "dist", "__pycache__", ".git", "schemas", ".cloudflare", ".wrangler"}
 GENERATED_SUFFIXES = {".pyc", ".pyo", ".pdb"}
 LOCAL_HELPER_PATTERNS = (
@@ -41,9 +45,9 @@ LOCAL_HELPER_PATTERNS = (
 LOCAL_GITHUB_HELPERS = {"copilot-instructions.md", "instructions", "prompts", "agents"}
 
 
-def is_local_helper(path: Path) -> bool:
+def is_local_helper(path: Path, *, root: Path | None = None) -> bool:
     # Archives may be built from an extracted source tree without Git metadata.
-    parts = path.relative_to(ROOT).parts
+    parts = path.relative_to(root or ROOT).parts
     # ai/ is the published standard for users' own AI tools, not personal material.
     if parts[:1] == ("ai",):
         return False
@@ -110,19 +114,23 @@ def source_files():
                     yield path
 
 
+def pinned_python_version() -> str:
+    return (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+
+
+def locked_maafw_version() -> str:
+    uv_lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    for pkg in uv_lock.get("package", []):
+        if pkg.get("name") == "maafw":
+            return pkg["version"]
+    raise ValueError("uv.lock is missing the maafw package")
+
+
 def verify_source():
-    lock = read_json(ROOT / "build/runtime.lock.json")
-    requirements = [line.strip() for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
-                    if line.strip() and not line.startswith("#")]
-    expected = [f"{wheel['package']}=={wheel['version']}" for wheel in lock["wheels"]]
-    if sorted(requirements) != sorted(expected):
-        raise ValueError("requirements.txt and runtime.lock.json differ")
-    expected_hashes = [f"{wheel['package']}=={wheel['version']} --hash=sha256:{wheel['sha256']}"
-                       for wheel in lock["wheels"]]
-    locked_lines = [line.strip() for line in (ROOT / "requirements.lock").read_text(encoding="utf-8").splitlines()
-                    if line.strip() and not line.startswith("#")]
-    if sorted(locked_lines) != sorted(expected_hashes):
-        raise ValueError("requirements.lock and runtime.lock.json differ")
+    if uv := shutil.which("uv"):
+        result = subprocess.run([uv, "lock", "--check", "--offline", "--no-cache"], cwd=ROOT)
+        if result.returncode:
+            raise ValueError("uv.lock is out of sync with pyproject.toml; run `uv lock`")
     versions = [read_json(ROOT / "client/package.json")["version"],
                 read_json(ROOT / "client/src-tauri/tauri.conf.json")["version"],
                 tomllib.loads((ROOT / "client/src-tauri/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]]
@@ -139,6 +147,7 @@ def verify_source():
     for lang, lang_path in interface.get("languages", {}).items():
         if not (ROOT / lang_path).is_file():
             raise ValueError(f"Missing interface language file [{lang}]: {lang_path}")
+    validate_fragments(ROOT)
     files = list(source_files())
     for path in files:
         # TypeScript config files use JSONC and are checked by the frontend build.
@@ -209,13 +218,25 @@ def prepare(output: Path, *, verify: bool = True) -> Path:
         verify_source()
     output = build_output(output)
     lock = read_json(ROOT / "build/runtime.lock.json")
-    py_tag = "".join(lock["python_version"].split(".")[:2])
-    with zipfile.ZipFile(download(lock["python"])) as archive:
+    py_ver = pinned_python_version()
+    maafw_ver = locked_maafw_version()
+    py_tag = "".join(py_ver.split(".")[:2])
+    python_archive = {
+        "name": f"python-{py_ver}-embed-amd64.zip",
+        "url": f"https://www.python.org/ftp/python/{py_ver}/python-{py_ver}-embed-amd64.zip",
+        "sha256": lock["python_embed_sha256"],
+    }
+    maafw_archive = {
+        "name": f"MAA-win-x86_64-v{maafw_ver}.zip",
+        "url": f"https://github.com/MaaXYZ/MaaFramework/releases/download/v{maafw_ver}/MAA-win-x86_64-v{maafw_ver}.zip",
+        "sha256": lock["maafw_sdk_sha256"],
+    }
+    with zipfile.ZipFile(download(python_archive)) as archive:
         for member in archive.infolist():
             extract_member(archive, member, output / "python", member.filename)
     (output / f"python/python{py_tag}._pth").write_text(
         f"python{py_tag}.zip\n.\nLib/site-packages\nimport site\n", encoding="utf-8")
-    with zipfile.ZipFile(download(lock["maafw"])) as archive:
+    with zipfile.ZipFile(download(maafw_archive)) as archive:
         for member in archive.infolist():
             if member.filename.startswith("bin/") and member.filename.endswith(".dll"):
                 extract_member(archive, member, output / "maafw", member.filename[4:])
@@ -224,22 +245,7 @@ def prepare(output: Path, *, verify: bool = True) -> Path:
                                member.filename[len("share/MaaAgentBinary/"):])
             elif member.filename == "LICENSE.md":
                 extract_member(archive, member, output / "licenses", "MaaFramework-LGPL-3.0.md")
-    for wheel in lock["wheels"]:
-        with zipfile.ZipFile(download(wheel)) as archive:
-            for member in archive.infolist():
-                # The SDK supplies identical native DLLs in maafw/. Avoid a duplicate set.
-                if member.filename.startswith("maa/bin/"):
-                    continue
-                parts = PurePosixPath(member.filename).parts
-                if not parts:
-                    continue
-                if parts[0].endswith(".data"):
-                    if len(parts) < 3 or parts[1] not in ("purelib", "platlib"):
-                        continue  # Console entry points are not used by the embedded runtime.
-                    relative = "/".join(parts[2:])
-                else:
-                    relative = member.filename
-                extract_member(archive, member, output / "python/Lib/site-packages", relative)
+    install_runtime_wheels(output, py_ver)
     for directory in RUNTIME_DIRS:
         shutil.copytree(ROOT / directory, output / directory, ignore=runtime_ignored)
     shutil.copy2(ROOT / "interface.json", output / "interface.json")
@@ -259,46 +265,88 @@ def prepare(output: Path, *, verify: bool = True) -> Path:
         for path in sorted((output / "maafw").glob("*.dll"))
     }
     (output / "maafw/integrity.json").write_text(json.dumps({
-        "schema_version": 1, "maafw_version": lock["maafw_version"], "files": framework_files,
+        "schema_version": 1, "maafw_version": maafw_ver, "files": framework_files,
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     verify_runtime(output)
     print(f"Runtime prepared: {output}", flush=True)
     return output
 
 
+def install_runtime_wheels(output: Path, python_version: str):
+    uv = shutil.which("uv")
+    if uv is None:
+        raise FileNotFoundError("uv is required to install locked Python wheels; install uv from https://docs.astral.sh/uv/")
+    site_packages = output / "python/Lib/site-packages"
+    site_packages.mkdir(parents=True, exist_ok=True)
+    py_major_minor = ".".join(python_version.split(".")[:2])
+    with tempfile.TemporaryDirectory(prefix="maapetit-uv-export-") as temp:
+        exported = Path(temp) / "requirements.lock"
+        subprocess.run(
+            [
+                uv, "export", "--quiet", "--frozen", "--no-default-groups",
+                "--no-emit-project", "--no-annotate",
+                "--output-file", str(exported),
+            ],
+            cwd=ROOT, check=True,
+        )
+        subprocess.run(
+            [
+                uv, "pip", "install",
+                "--target", str(site_packages),
+                "--python-version", py_major_minor,
+                "--python-platform", "x86_64-pc-windows-msvc",
+                "--no-deps",
+                "--only-binary", ":all:",
+                "--require-hashes",
+                "--no-compile",
+                "-r", str(exported),
+            ],
+            cwd=ROOT, check=True,
+        )
+    subprocess.run(
+        [
+            uv, "pip", "install",
+            "--target", str(site_packages),
+            "--python-version", py_major_minor,
+            "--python-platform", "x86_64-pc-windows-msvc",
+            "--no-deps",
+            "--no-compile",
+            str(ROOT),
+        ],
+        cwd=ROOT, check=True,
+    )
+    # The SDK supplies identical native DLLs in maafw/. Avoid a duplicate set.
+    shutil.rmtree(site_packages / "maa/bin", ignore_errors=True)
+    # Console entry points (e.g. f2py.exe) and uv's target lock file are not needed in the runtime.
+    shutil.rmtree(site_packages / "bin", ignore_errors=True)
+    (site_packages / ".lock").unlink(missing_ok=True)
+
+
 def verify_runtime(output: Path):
     output = output.resolve()
-    lock = read_json(ROOT / "build/runtime.lock.json")
     # Importing main registers actions/recognitions; it does not start the socket server or control the game.
     check = """
-import importlib.metadata, json, pathlib, sys
+import pathlib
 import cv2, numpy, scipy, strenum
-from maa.library import Library
 from maa.resource import Resource
 from maa.tasker import Tasker
 root = pathlib.Path.cwd()
-expected = json.loads(sys.argv[1])
-assert '.'.join(map(str, sys.version_info[:3])) == expected['python_version']
-for package in expected['wheels']:
-    actual = importlib.metadata.version(package['package']).lstrip('v')
-    assert actual == package['version'], (package['package'], actual, package['version'])
-assert Library.version().lstrip('v') == expected['maafw_version'], Library.version()
 Tasker.set_log_dir(str(root / 'debug'))
 resource = Resource()
 resource.use_cpu()
 job = resource.post_bundle(root / 'resource').wait()
 assert job.succeeded and resource.loaded, 'MaaFramework resource loading failed'
-print('Runtime verified: pinned dependency versions, OCR and pipeline resource loading.')
+print('Runtime verified: native imports, OCR and pipeline resource loading.')
 """
     env = os.environ.copy()
     env["MAAFW_BINARY_PATH"] = str(output / "maafw")
     env["PYTHONUTF8"] = "1"
-    checks = [(check, [json.dumps(lock)]),
-              ("import runpy; runpy.run_path('agent/main.py', run_name='maapetit_import_check'); "
-               "print('Agent imports and action/recognition registrations verified.')", [])]
+    checks = [check,
+              "import maapetit.agent.main, maapetit.mcp; "
+              "print('Agent imports and action/recognition registrations verified.')"]
     # Resource/client and agent/server bindings require separate native library contexts.
-    for code, arguments in checks:
-        result = subprocess.run([str(output / "python/python.exe"), "-B", "-c", code, *arguments],
+    for code in checks:
+        result = subprocess.run([str(output / "python/python.exe"), "-B", "-c", code],
                                 cwd=output, env=env, timeout=180)
         if result.returncode:
             raise RuntimeError(f"Runtime verification failed with exit code {result.returncode}; see output above")
@@ -415,11 +463,26 @@ def collect_dependency_licenses(output: Path):
     print(f"Preserved license files for {len(index)} installed JS/Rust dependencies.", flush=True)
 
 
-CLIENT_CACHE_SCHEMA = 1
+CLIENT_CACHE_SCHEMA = 2
+# Repo files outside client/ embedded into mxu.exe via Rust include_str!() at build time.
+CLIENT_EMBEDDED_INPUTS = (
+    "build/update-mirrors.json",
+    "resource/data/diagnostic_images.json",
+)
 
 
 def expected_client_version() -> str:
     return read_json(ROOT / "client/package.json")["version"]
+
+
+def client_embedded_input_hashes() -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for rel in CLIENT_EMBEDDED_INPUTS:
+        path = ROOT / rel
+        if not path.is_file():
+            raise ValueError(f"Missing compile-time embedded client input: {rel}")
+        hashes[rel] = sha256(path)
+    return hashes
 
 
 def validate_client_cache(cache_dir: Path) -> tuple[Path, Path]:
@@ -437,6 +500,9 @@ def validate_client_cache(cache_dir: Path) -> tuple[Path, Path]:
     expected_version = expected_client_version()
     if meta.get("client_version") != expected_version:
         raise ValueError(f"Client cache version mismatch: cached {meta.get('client_version')} != {expected_version}")
+    expected_inputs = client_embedded_input_hashes()
+    if meta.get("embedded_inputs") != expected_inputs:
+        raise ValueError("Client cache embedded input SHA-256 mismatch")
     if sha256(exe_path) != meta.get("exe_sha256"):
         raise ValueError("Client cache mxu.exe SHA-256 mismatch")
     if sha256(index_path) != meta.get("licenses_index_sha256"):
@@ -464,6 +530,7 @@ def save_client_cache(cache_dir: Path, executable: Path, licenses_dir: Path):
         meta = {
             "schema_version": CLIENT_CACHE_SCHEMA,
             "client_version": expected_client_version(),
+            "embedded_inputs": client_embedded_input_hashes(),
             "exe_sha256": sha256(cached_exe),
             "licenses_index_sha256": sha256(cached_licenses / "index.json"),
         }
@@ -478,7 +545,110 @@ def save_client_cache(cache_dir: Path, executable: Path, licenses_dir: Path):
         raise
 
 
-def package(executable: Path, *, client_cache: Path | None = None, save_cache: Path | None = None):
+def find_makensis() -> Path | None:
+    candidates = [os.environ.get("MAAPETIT_MAKENSIS"), shutil.which("makensis.exe"), shutil.which("makensis")]
+    if nsisdir := os.environ.get("NSISDIR"):
+        candidates.append(str(Path(nsisdir) / "makensis.exe"))
+    candidates.extend([r"C:\Program Files (x86)\NSIS\makensis.exe", r"C:\Program Files\NSIS\makensis.exe"])
+    candidates.extend(str(p) for p in sorted((ROOT / ".build/nsis").glob("*/makensis.exe")))
+    return next((Path(p).resolve() for p in candidates if p and Path(p).is_file()), None)
+
+
+def installer_files(stage_dir: Path) -> list[Path]:
+    return sorted(p for p in stage_dir.rglob("*") if p.is_file() and not p.is_symlink()
+                  and p.relative_to(stage_dir).parts[0].lower() not in {"debug", "cache", "config", "logs"}
+                  and "__pycache__" not in p.relative_to(stage_dir).parts
+                  and p.resolve().is_relative_to(stage_dir.resolve())
+                  and p.suffix.lower() not in GENERATED_SUFFIXES and not is_local_helper(p, root=stage_dir))
+
+
+def nsis_string(value: str) -> str:
+    if any(ord(c) < 32 for c in value):
+        raise ValueError("Control character in installer path")
+    return value.replace("$", "$$").replace('"', '$\\"')
+
+
+def build_installer(stage_dir: Path, version: str, output_exe: Path, *, makensis_path: Path | None = None) -> Path:
+    compiler = makensis_path or find_makensis()
+    if compiler is None:
+        raise FileNotFoundError("NSIS 3 makensis.exe not found; set MAAPETIT_MAKENSIS or use --installer skip")
+    if not re_version(version):
+        raise ValueError("Invalid installer version")
+    stage_dir = stage_dir.resolve()
+    if not (stage_dir / "MaaPetit.exe").is_file():
+        raise ValueError("Installer input must contain MaaPetit.exe at its root")
+    output_exe = output_exe.resolve()
+    output_exe.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="maapetit-installer-") as temp:
+        clean = Path(temp) / "runtime"
+        files = installer_files(stage_dir)
+        install_lines, uninstall_lines, directories = [], [], set()
+        previous_parent = None
+        for source in files:
+            rel = source.relative_to(stage_dir)
+            destination = clean / rel
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
+            parent = "" if rel.parent == Path(".") else str(rel.parent).replace("/", "\\")
+            if parent != previous_parent:
+                output_path = "$INSTDIR" + ("\\" + nsis_string(parent) if parent else "")
+                install_lines.append(f'SetOutPath "{output_path}"')
+                previous_parent = parent
+            install_lines.append(f'File "/oname={nsis_string(rel.name)}" "{nsis_string(str(destination))}"')
+            uninstall_lines.append(f'Delete "$INSTDIR\\{nsis_string(str(rel).replace(chr(47), chr(92)))}"')
+            directories.update(p for p in rel.parents if p != Path("."))
+        uninstall_lines.extend(f'RMDir "$INSTDIR\\{nsis_string(str(p).replace(chr(47), chr(92)))}"'
+                               for p in sorted(directories, key=lambda p: (-len(p.parts), str(p))))
+        install_include, uninstall_include = Path(temp) / "install-files.nsh", Path(temp) / "uninstall-files.nsh"
+        install_include.write_text("\n".join(install_lines) + "\n", encoding="utf-8-sig")
+        uninstall_include.write_text("\n".join(uninstall_lines) + "\n", encoding="utf-8-sig")
+        command = [str(compiler), "/INPUTCHARSET", "UTF8", f"/DAPP_VERSION={version}",
+                   f"/DOUTPUT_FILE={output_exe}", f"/DINSTALL_FILES={install_include}",
+                   f"/DUNINSTALL_FILES={uninstall_include}",
+                   f"/DAPP_ICON={ROOT / 'client/src-tauri/icons/icon.ico'}",
+                   f"/DAPP_SIZE_KIB={(sum(p.stat().st_size for p in files) + 1023) // 1024}",
+                   str(ROOT / "build/installer/maapetit.nsi")]
+        subprocess.run(command, cwd=ROOT, check=True)
+    if not output_exe.is_file() or not output_exe.stat().st_size:
+        raise ValueError("NSIS did not produce an installer")
+    return output_exe
+
+
+def re_version(version: str) -> bool:
+    import re
+    return re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version) is not None
+
+
+def installer_from_input(input_path: Path, output: Path | None = None) -> Path:
+    with tempfile.TemporaryDirectory(prefix="maapetit-installer-input-") as temp:
+        if input_path.is_dir():
+            stage = input_path.resolve()
+        elif zipfile.is_zipfile(input_path):
+            stage = Path(temp)
+            with zipfile.ZipFile(input_path) as archive:
+                for entry in archive.infolist():
+                    relative = PurePosixPath(entry.filename.replace("\\", "/"))
+                    if relative.is_absolute() or ".." in relative.parts or any(":" in p for p in relative.parts):
+                        raise ValueError("Unsafe installer ZIP path")
+                    archive.extract(entry, stage)
+            if not (stage / "MaaPetit.exe").is_file():
+                roots = [p.parent for p in stage.glob("*/MaaPetit.exe")]
+                if len(roots) != 1:
+                    raise ValueError("ZIP must contain one MaaPetit runtime")
+                stage = roots[0]
+        else:
+            raise ValueError("Installer --input must be a portable ZIP or runtime directory")
+        version = read_json(stage / "interface.json")["version"]
+        return build_installer(stage, version, output or ROOT / "artifacts" / f"MaaPetit-v{version}-win-x86_64-setup.exe")
+
+
+def package(executable: Path, *, client_cache: Path | None = None, save_cache: Path | None = None,
+            installer_mode: Literal["auto", "required", "skip"] = "auto"):
+    if installer_mode not in {"auto", "required", "skip"}:
+        raise ValueError("Invalid installer mode")
+    compiler = None if installer_mode == "skip" else find_makensis()
+    if installer_mode == "required" and compiler is None:
+        raise FileNotFoundError("NSIS 3 makensis.exe is required for this package build")
     cached_licenses: Path | None = None
     if client_cache is not None:
         executable, cached_licenses = validate_client_cache(client_cache)
@@ -498,15 +668,23 @@ def package(executable: Path, *, client_cache: Path | None = None, save_cache: P
             print(f"Saved prebuilt desktop client cache: {save_cache}", flush=True)
     # Runtime checks produce logs; only selected release files enter the archive.
     release_files = [path for path in stage.rglob("*") if path.is_file()
-                     and path.relative_to(stage).parts[0] not in ("debug", "cache", "config")
+                     and path.relative_to(stage).parts[0] not in ("debug", "cache", "config", "logs")
                      and "__pycache__" not in path.parts and path.suffix not in GENERATED_SUFFIXES]
     out = ROOT / "artifacts"
     binary_zip = out / f"MaaPetit-v{version}-win-x86_64.zip"
     source_zip = out / f"MaaPetit-v{version}-source.zip"
     write_zip(binary_zip, release_files, stage)
     write_zip(source_zip, files, ROOT)
+    packages = [binary_zip, source_zip]
+    installer_exe = out / f"MaaPetit-v{version}-win-x86_64-setup.exe"
+    if compiler is not None:
+        packages.append(build_installer(stage, version, installer_exe, makensis_path=compiler))
+    else:
+        print("Installer skipped (--installer skip or NSIS unavailable); portable and source archives are unchanged.", flush=True)
+        # Do not accidentally upload a stale installer from a prior package run.
+        installer_exe.unlink(missing_ok=True)
     checksum_path = out / f"MaaPetit-v{version}-SHA256SUMS.txt"
-    checksum_path.write_text("".join(f"{sha256(path)}  {path.name}\n" for path in (binary_zip, source_zip)), encoding="utf-8")
+    checksum_path.write_text("".join(f"{sha256(path)}  {path.name}\n" for path in packages), encoding="utf-8")
     print(f"Release package: {binary_zip}\nCorresponding source: {source_zip}\nChecksums: {checksum_path}", flush=True)
 
 
@@ -522,6 +700,10 @@ def main():
     check_cache.add_argument("--dir", type=Path, required=True)
     release = sub.add_parser("package", help="Package a newly built executable with a clean runtime")
     release.add_argument("--executable", type=Path, default=ROOT / "client/src-tauri/target/release/mxu.exe")
+    release.add_argument("--installer", choices=("auto", "required", "skip"), default="auto")
+    installer = sub.add_parser("installer", help="Build an NSIS installer from a portable ZIP or clean staged runtime")
+    installer.add_argument("--input", type=Path, required=True)
+    installer.add_argument("--output", type=Path)
     release.add_argument("--client-cache", type=Path, default=None,
                          help="Reuse a verified prebuilt client cache directory (mxu.exe + dependency licenses)")
     release.add_argument("--save-client-cache", type=Path, default=None,
@@ -544,11 +726,14 @@ def main():
             print(f"Client cache unavailable: {error}", flush=True)
             sys.exit(1)
         print(f"Client cache verified: {exe_path} ({expected_client_version()})", flush=True)
+    elif args.command == "installer":
+        print(f"Installer: {installer_from_input(args.input, args.output)}", flush=True)
     else:
         package(
             args.executable.resolve(),
             client_cache=args.client_cache.resolve() if args.client_cache else None,
             save_cache=args.save_client_cache.resolve() if args.save_client_cache else None,
+            installer_mode=args.installer,
         )
 
 

@@ -15,8 +15,10 @@ export {
 } from './storagePolicy';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const BUDGET_TRIM_COOLDOWN_MS = 10 * 60 * 1000;
 let cleaningLogs = false;
 let cleaningCache = false;
+let lastBudgetTrimAt = 0;
 
 export interface StorageUsageReport {
   logsBytes: number;
@@ -68,9 +70,44 @@ export async function cleanupExpiredLogs() {
       excludeFileName: getCurrentLogFileName(),
     });
     state.setLastLogCleanupAt(now);
+    lastBudgetTrimAt = now;
     loggers.app.info('定期日志与调试产物维护完成，清理文件数:', deleted);
   } catch (error) {
     loggers.app.warn('定期日志与调试产物维护失败:', error);
+  } finally {
+    cleaningLogs = false;
+  }
+}
+
+/**
+ * 仅按分区容量上限裁剪超标日志与调试产物（不受 24 小时按天清理冷却限制）。
+ * 适用于任务结束回到空闲或每小时巡检时及时回收单日暴涨的底层备份日志。
+ */
+export async function trimLogBudgets() {
+  const state = useAppStore.getState();
+  const now = Date.now();
+  const elapsed = now - lastBudgetTrimAt;
+  if (
+    cleaningLogs ||
+    (elapsed >= 0 && elapsed < BUDGET_TRIM_COOLDOWN_MS) ||
+    state.instances.some((instance) => instance.isRunning) ||
+    useExplorationStore.getState().enabled
+  ) {
+    return;
+  }
+  cleaningLogs = true;
+  try {
+    const stats = await invoke<CleanupStats>('trim_log_budgets', {
+      excludeFileName: getCurrentLogFileName(),
+    });
+    lastBudgetTrimAt = now;
+    if (stats.deletedFiles > 0) {
+      loggers.app.info(
+        `日志容量上限裁剪完成：删除 ${stats.deletedFiles} 个文件，释放 ${formatStorageBytes(stats.freedBytes)}`,
+      );
+    }
+  } catch (error) {
+    loggers.app.warn('日志容量上限裁剪失败:', error);
   } finally {
     cleaningLogs = false;
   }

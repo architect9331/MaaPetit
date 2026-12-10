@@ -2,9 +2,11 @@ import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Minus, Square, X, Copy, Box } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
+import { useShallow } from 'zustand/react/shallow';
 import { getInterfaceLangKey } from '@/i18n';
 import { loadIconAsDataUrl } from '@/services/contentResolver';
-import { loggers } from '@/utils/logger';
+import { flushFileLogs, loggers } from '@/utils/logger';
+import { TopBarUpdateIndicator, hasCustomTitleBar } from './TopBarUpdateIndicator';
 import { isTauri } from '@/utils/paths';
 
 // 平台类型
@@ -26,7 +28,15 @@ export function TitleBar() {
   const [iconUrl, setIconUrl] = useState<string | undefined>(undefined);
 
   const { projectInterface, language, resolveI18nText, basePath, interfaceTranslations } =
-    useAppStore();
+    useAppStore(
+      useShallow((state) => ({
+        projectInterface: state.projectInterface,
+        language: state.language,
+        resolveI18nText: state.resolveI18nText,
+        basePath: state.basePath,
+        interfaceTranslations: state.interfaceTranslations,
+      })),
+    );
 
   const langKey = getInterfaceLangKey(language);
   const translations = interfaceTranslations[langKey];
@@ -107,6 +117,7 @@ export function TitleBar() {
   const handleClose = async () => {
     if (!isTauri()) return;
     try {
+      await flushFileLogs(1500);
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
       await getCurrentWindow().close();
     } catch (err) {
@@ -129,7 +140,7 @@ export function TitleBar() {
 
   // 浏览器环境不渲染自定义标题栏（标题栏仅用于 Tauri 窗口控制按钮）
   // macOS/Linux 使用原生标题栏，也不渲染
-  if (!showCustomTitleBar) {
+  if (!showCustomTitleBar || !hasCustomTitleBar()) {
     return null;
   }
 
@@ -139,7 +150,7 @@ export function TitleBar() {
       className="relative z-[200] h-8 flex items-center justify-between bg-bg-chrome border-b border-border-chrome select-none shrink-0"
     >
       {/* 左侧：窗口图标和标题 */}
-      <div className="flex items-center h-full" data-tauri-drag-region>
+      <div className="flex items-center h-full flex-1 min-w-0" data-tauri-drag-region>
         {/* 窗口图标 */}
         <div className="w-8 h-8 flex items-center justify-center">
           {iconUrl ? (
@@ -156,7 +167,8 @@ export function TitleBar() {
 
       {/* 右侧：窗口控制按钮（仅 Windows/Linux 显示） */}
       {isTauri() && (
-        <div className="flex h-full">
+        <div className="flex h-full items-center">
+          <TopBarUpdateIndicator placement="titlebar" />
           <button
             onClick={handleMinimize}
             className="w-12 h-full flex items-center justify-center text-text-secondary hover:bg-bg-hover transition-colors"

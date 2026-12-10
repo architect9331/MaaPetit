@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
+import { useShallow } from 'zustand/react/shallow';
 import { SwitchButton, buildHotkeyCombo } from '@/components/FormControls';
 import { DesktopOnlyWrapper } from '@/components/ui/DesktopOnlyWrapper';
 import { KeycapButton } from '@/components/ui/KeycapButton';
@@ -22,7 +23,12 @@ const MOUSE_BUTTON_NAMES: Record<number, string> = {
 
 export function HotkeySection() {
   const { t } = useTranslation();
-  const { hotkeys, setHotkeys } = useAppStore();
+  const { hotkeys, setHotkeys } = useAppStore(
+    useShallow((state) => ({
+      hotkeys: state.hotkeys,
+      setHotkeys: state.setHotkeys,
+    })),
+  );
   const globalHotkeyError = useAppStore((state) => state.globalHotkeyError);
   const [recordingField, setRecordingField] = useState<HotkeyField | null>(null);
 

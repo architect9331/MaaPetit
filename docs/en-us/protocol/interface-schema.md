@@ -20,44 +20,71 @@ MaaPetit implements the MaaFramework ProjectInterface v2 contract split across a
 | `mirrorchyan_rid` | `string` | `"MaaPetit"` | MirrorChyan project identifier (`mirrorchyan_multiplatform: true`) |
 | `auto_update_ui` / `auto_update_maafw` | `boolean` | `true` | Enables client UI and MaaFramework update checks |
 | `icon` | `string` | `"resource/icon.png"` | Application icon relative to repository root |
-| `agent_OS` | `string[]` | `["win"]` | Supported operating system targets |
+| `agent_OS` | `string[]` | `["win", "linux"]` | Supported operating system targets |
 | `languages` | `object` | `zh_cn`, `zh_tw`, `en_us`, `ja_jp`, `ko_kr` | Maps locale codes to translation JSON files |
-| `controller` | `object[]` | `[petit_windows]` | Win32 window matcher, capture method, and input mode |
-| `resource` | `object[]` | `[default]` | Points MaaFramework at `./resource` for `petit_windows` |
-| `agent` | `object` | `child_exec`, `child_args` | Spawns `./python/python.exe -u ./agent/main.py <socket_id>` |
+| `controller` | `object[]` | `[petit_windows, petit_linux_gamescope, petit_linux_portal]` | Win32 and Linux controller definitions (filtered by backend OS) |
+| `resource` | `object[]` | `[default]` | Points MaaFramework at `./resource` for Windows and Linux controllers |
+| `agent` | `object` | `child_exec`, `child_args` | Spawns `./python/python.exe -u ./agent/main.py <socket_id>` (auto-resolved on Linux) |
 | `group` | `object[]` | 5 task groups | UI grouping metadata (`routine`, `game_control`, `periodic`, `daily`, `developer`) |
 | `telemetry` | `object` | `sentry` config | Production crash/trace DSN and diagnostic upload endpoints |
 | `import` | `string[]` | 10 relative paths | Ordered list of `options/*.json` and `tasks/*.json` fragments |
 | `task` | `object[]` | `[]` | Empty in root manifest; populated from `import` files |
 
-### Controller Contract (`petit_windows`)
+### Controller Contracts (`petit_windows`, `petit_linux_gamescope`, `petit_linux_portal`)
+
+`interface.json` declares one Windows controller and two Linux controllers (the frontend removes incompatible controller types based on the backend OS):
 
 ```json
-{
-  "name": "petit_windows",
-  "label": "$controller.petit_windows.label",
-  "description": "$controller.petit_windows.description",
-  "type": "Win32",
-  "display_short_side": 720,
-  "permission_required": true,
-  "win32": {
-    "class_regex": "^(UnityWndClass|UnrealWindow)$",
-    "window_regex": "^\\s*(Petit\\s*Planet|星布谷地)\\s*$",
-    "screencap": "FramePool",
-    "screencap_fallbacks": [
-      "DXGI_DesktopDup_Window",
-      "ScreenDC",
-      "PrintWindow"
-    ],
-    "mouse": "Seize",
-    "keyboard": "Seize"
+[
+  {
+    "name": "petit_windows",
+    "label": "$controller.petit_windows.label",
+    "description": "$controller.petit_windows.description",
+    "type": "Win32",
+    "display_short_side": 720,
+    "permission_required": true,
+    "win32": {
+      "class_regex": "^(UnityWndClass|UnrealWindow)$",
+      "window_regex": "^\\s*(Petit\\s*Planet|星布谷地)\\s*$",
+      "screencap": "FramePool",
+      "screencap_fallbacks": ["DXGI_DesktopDup_Window", "ScreenDC", "PrintWindow"],
+      "mouse": "Seize",
+      "keyboard": "Seize"
+    }
+  },
+  {
+    "name": "petit_linux_gamescope",
+    "label": "$controller.petit_linux_gamescope.label",
+    "description": "$controller.petit_linux_gamescope.description",
+    "type": "Linux",
+    "display_short_side": 720,
+    "linux": {
+      "screencap": "PipeWire",
+      "pipewire_source": "Gamescope",
+      "input": "Libei",
+      "use_win32_vk_code": true
+    }
+  },
+  {
+    "name": "petit_linux_portal",
+    "label": "$controller.petit_linux_portal.label",
+    "description": "$controller.petit_linux_portal.description",
+    "type": "Linux",
+    "display_short_side": 720,
+    "linux": {
+      "screencap": "PipeWire",
+      "pipewire_source": "Portal",
+      "input": "UInput",
+      "use_win32_vk_code": true
+    }
   }
-}
+]
 ```
 
 - `display_short_side: 720` instructs MaaFramework to scale captured frames so the shorter dimension equals `720` pixels (`1280x720` on `16:9` windows).
-- `permission_required: true` prompts elevation checks when the game runs as Administrator.
-- When HDR capture (`hdrCaptureMode = auto` on an active HDR display, or `force`) is enabled in the desktop client, Rust wraps the underlying `Win32` controller with a `MaaCustomControllerCreate` proxy that replaces 8-bit `FramePool` capture with WGC FP16 + GPU tone mapping while forwarding `Seize` mouse and keyboard calls unchanged.
+- On Windows, `permission_required: true` prompts elevation checks when the game runs as Administrator. When HDR capture (`hdrCaptureMode = auto` on an active HDR display, or `force`) is enabled in the desktop client, Rust wraps the underlying `Win32` controller with a `MaaCustomControllerCreate` proxy that replaces 8-bit `FramePool` capture with WGC FP16 + GPU tone mapping while forwarding `Seize` mouse and keyboard calls unchanged.
+- On Linux, both controllers set `use_win32_vk_code: true` so MaaFramework translates Win32 virtual-key codes to Linux `evdev` keycodes; `petit_linux_gamescope` discovers Gamescope PipeWire + `libei` EIS sockets automatically, while `petit_linux_portal` opens an `xdg-desktop-portal` ScreenCast stream and sends input via `/dev/uinput`.
+- On non-Windows hosts, when `agent.child_exec` (`"./python/python.exe"`) does not exist on disk, `maa_agent.rs` resolves the interpreter in order: `MAAPETIT_PYTHON` -> `./python/bin/python3` -> `./python/bin/python` -> `./.venv/bin/python3` -> `./venv/bin/python3` -> `python3` on `PATH`, preserving the Windows portable layout and HTTP trusted-agent allowlist.
 
 ### Localization (`$i18n_key`) Resolution
 
@@ -80,13 +107,13 @@ Any UI text field (`label`, `description`, `welcome`, `contact`, or `pattern_msg
 | `daily` | Daily Placeholders | `Calendar` | Development placeholders (`tasks/Daily.json`) |
 | `developer` | Developer Diagnostics | `Wrench` | Hidden (`HIDDEN_GROUPS`) |
 
-Both the client task picker and `ai/mcp_server.py` exclude tasks whose `group` intersects:
+Both the client task picker and `src/maapetit/mcp.py` exclude tasks marked `developer_only: true`, `entry == "MaaPetit_RouteTest"`, or whose `group` intersects:
 
 ```python
 HIDDEN_GROUPS = {"developer", "developer_zhaoxi", "developer_xinghai"}
 ```
 
-Tasks in `HIDDEN_GROUPS` exist for developer testing and manual UI snapshot calibration (such as `coastal_patrol_test` and `inspect_daily_ui`) and are omitted from `list_tasks` and `add_task`.
+Hidden/developer tasks exist for developer testing and manual UI snapshot calibration (such as `coastal_patrol_test`, `inspect_daily_ui`, and in-development `tasks/Daily.json` entries) and are excluded from `get_setup_status`, `list_tasks`, `get_task_options`, `add_task`, `set_task_enabled`, and `set_task_option`.
 
 ## Fragment Merge Order
 
@@ -127,10 +154,10 @@ Tasks in `HIDDEN_GROUPS` exist for developer testing and manual UI snapshot cali
 | `claim_bazaar_daily` | `tasks/Routine.json` | `MaaPetit_ClaimBazaarDaily` | `routine` | `false` | None |
 | `auto_navigate` | `tasks/Routine.json` | `MaaPetit_AutoNavigate` | `routine` | `false` | `Nav_Mode`, `Nav_CustomNpc` |
 | `redeem_codes` | `tasks/Routine.json` | `MaaPetit_RedeemCodes` | `routine` | `false` | `Redeem_UseBuiltin`, `Redeem_Codes` |
-| `fishing_spot` | `tasks/Fishing.json` | `MaaPetit_Fishing` | `periodic` | `true` | `Fishing_MaxCasts`, `Fishing_CastHold`, `Fishing_AutoAim`, `Fishing_TargetQuality`, `Fishing_AutoEat`, `Fishing_RecordHarvest` |
-| `fishing_coastal` | `tasks/Fishing.json` | `MaaPetit_CoastalFishing` | `periodic` | `false` | `CoastalFishing_MaxCatches`, `CoastalFishing_TargetQuality`, `CoastalFishing_AutoEat`, `CoastalFishing_RecordHarvest` |
+| `fishing_spot` | `tasks/Fishing.json` | `MaaPetit_Fishing` | `periodic` | `true` | `Fishing_MaxCasts`, `Fishing_CustomStop`, `Fishing_CastHold`, `Fishing_AutoAim`, `Fishing_TargetQuality`, `Fishing_AutoEat`, `Fishing_RecordHarvest` |
+| `fishing_coastal` | `tasks/Fishing.json` | `MaaPetit_CoastalFishing` | `periodic` | `false` | `CoastalFishing_MaxCatches`, `CoastalFishing_CustomStop`, `CoastalFishing_TargetQuality`, `CoastalFishing_AutoEat`, `CoastalFishing_RecordHarvest` |
 | `fishing_bazaar_bridge` | `tasks/Fishing.json` | `MaaPetit_BazaarBridgeFishing` | `periodic` | `false` | `BazaarFishing_MaxCatches`, `BazaarFishing_AvoidCompetition`, `BazaarFishing_AutoEat`, `BazaarFishing_RecordHarvest` |
-| `auto_cook` | `tasks/Cooking.json` | `MaaPetit_AutoCook` | `periodic` | `false` | `AutoCook_MaxRounds` |
+| `auto_cook` | `tasks/Cooking.json` | `MaaPetit_AutoCook` | `periodic` | `false` | `AutoCook_MaxQuality`, `AutoCook_MaxRounds` |
 | `close_game` | `tasks/CloseGame.json` | `MaaPetit_CloseGame` | `game_control` | `false` | `CloseGame_Mode` |
 | `coastal_patrol_test` | `tasks/Fishing.json` | `MaaPetit_CoastalPatrolTest` | `developer` (hidden) | `false` | None |
 | `inspect_daily_ui` | `tasks/Fishing.json` | `MaaPetit_InspectUI` | `developer` (hidden) | `false` | `Inspect_Tag` |
@@ -147,9 +174,9 @@ Each entry in an `option` map uses one of four schema types (`select` is assumed
 | `select` | `default_case` (`string`), `cases[]` (`name`, `label`, optional child `option[]`, `pipeline_override`) | `{"type": "select", "caseName": "<case>"}` | Applies the selected case's `pipeline_override` |
 | `switch` | `default_case` (`"Yes"` or `"No"`), `cases[]` (`Yes` / `No` with `pipeline_override`) | `{"type": "switch", "value": true \| false}` | UI & MCP store boolean `value` and map `true -> "Yes"`, `false -> "No"` when applying case overrides |
 | `checkbox` | `default_case` (`string[]`), `cases[]` (`name`, `label`, `pipeline_override`) | `{"type": "checkbox", "caseNames": ["..."]}` | Merges `pipeline_override` blocks from every checked case in order |
-| `input` | `inputs[]` (`name`, `label`, `default`, optional regex `verify` and `pattern_msg`), `pipeline_override` | `{"type": "input", "values": {"<field>": "<text>"}}` | Interpolates `{field_name}` placeholders inside the option's `pipeline_override` |
+| `input` | `inputs[]` (`name`, `label`, `default`, optional `pipeline_type`, regex `verify`, `pattern_msg`), optional `min_filled`, `min_filled_msg`, `pipeline_override` | `{"type": "input", "values": {"<field>": "<text>"}}` | Interpolates `{field_name}` placeholders inside the option's `pipeline_override` (`pipeline_type: "int"` falls back to `0` when empty; `verify` checks non-empty values when `min_filled > 0`) |
 
-Cases on `select` options can declare nested `option: ["ChildOptionKey"]` arrays (for example, `Nav_Mode` case `custom` reveals `Nav_CustomNpc`). Resolvers traverse nested `cases[].option` recursively when collecting a task's valid option keys.
+Cases on `select` and `switch` options can declare nested `option: ["ChildOptionKey"]` arrays (for example, `Nav_Mode` case `custom` reveals `Nav_CustomNpc`, and `Fishing_CustomStop` case `Yes` reveals `Fishing_CustomStopLimits`). Resolvers traverse nested `cases[].option` recursively when collecting a task's valid option keys.
 
 ## Global, Setting & Resident Assist Options
 
@@ -203,12 +230,16 @@ All 11 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `Redeem_UseBuiltin` | `redeem_codes` | `switch` | `Yes`, `No` | `"Yes"` |
 | `Redeem_Codes` | `redeem_codes` | `input` | `codes` | `""` |
 | `Fishing_MaxCasts` | `fishing_spot` | `select` | `10`, `20`, `50`, `100` | `"20"` |
+| `Fishing_CustomStop` | `fishing_spot` | `switch` | `Yes` (reveals `Fishing_CustomStopLimits`), `No` | `"No"` |
+| `Fishing_CustomStopLimits` | `fishing_spot` | `input` | `target_catches`, `max_duration_minutes` (`^[1-9][0-9]*$`, `min_filled: 1`) | `""` / `""` |
 | `Fishing_CastHold` | `fishing_spot` | `select` | `short` (`0.20s`), `normal` (`0.35s`), `long` (`0.65s`) | `"normal"` |
 | `Fishing_AutoAim` | `fishing_spot` | `switch` | `Yes`, `No` | `"Yes"` |
 | `Fishing_TargetQuality` | `fishing_spot` | `select` | `all`, `gold_priority` | `"all"` |
 | `Fishing_AutoEat` | `fishing_spot` | `switch` | `Yes`, `No` | `"Yes"` |
 | `Fishing_RecordHarvest` | `fishing_spot` | `switch` | `Yes`, `No` | `"Yes"` |
 | `CoastalFishing_MaxCatches` | `fishing_coastal` | `select` | `unlimited`, `20`, `50`, `100` | `"unlimited"` |
+| `CoastalFishing_CustomStop` | `fishing_coastal` | `switch` | `Yes` (reveals `CoastalFishing_CustomStopLimits`), `No` | `"No"` |
+| `CoastalFishing_CustomStopLimits` | `fishing_coastal` | `input` | `target_catches`, `max_duration_minutes` (`^[1-9][0-9]*$`, `min_filled: 1`) | `""` / `""` |
 | `CoastalFishing_TargetQuality` | `fishing_coastal` | `select` | `all`, `gold_priority`, `gold_only` | `"all"` |
 | `CoastalFishing_AutoEat` | `fishing_coastal` | `switch` | `Yes`, `No` | `"Yes"` |
 | `CoastalFishing_RecordHarvest` | `fishing_coastal` | `switch` | `Yes`, `No` | `"Yes"` |
@@ -217,6 +248,7 @@ All 11 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `BazaarFishing_AutoEat` | `fishing_bazaar_bridge` | `switch` | `Yes`, `No` | `"Yes"` |
 | `BazaarFishing_RecordHarvest` | `fishing_bazaar_bridge` | `switch` | `Yes`, `No` | `"Yes"` |
 | `Inspect_Tag` | `inspect_daily_ui` | `input` | `tag` | `"fishing"` |
+| `AutoCook_MaxQuality` | `auto_cook` | `select` | `blue`, `purple`, `gold` | `"blue"` |
 | `AutoCook_MaxRounds` | `auto_cook` | `select` | `unlimited`, `5`, `10`, `20`, `50` | `"unlimited"` |
 | `CloseGame_Mode` | `close_game` | `select` | `graceful_then_force`, `graceful_only` | `"graceful_then_force"` |
 

@@ -1,10 +1,14 @@
 # Planning Workbenches
 
-The **Petit Planet · Quick Assist** panel on the right includes three offline planning workbenches. All calculators run locally without touching the game client, and your collection progress and solver preferences persist across updates.
+The **Petit Planet · Quick Assist** panel on the right provides six handbook workbenches for flowers, crops, cooking, Neighbors, creatures, and Starsea exploration. The expanded sidebar has a two-row, three-column launcher; when the sidebar is collapsed, use the **Petit Planet Handbooks** menu in the top bar.
+
+Handbook data and planning calculations work offline without a connected game window. Item icons reuse the existing icon cache; uncached icons may require a network connection, and unavailable images fall back to text or a symbol while the data remains readable. Switch between grid and list cards and click a card for its detail view. Press `Escape` in a detail view to return to the list, then press it again to close the workbench. Related entries can open the matching detail in another workbench, with only one workbench visible at a time.
 
 ## Crop & Compost Workbench
 
-Open **Crop & Compost Workbench** from the Quick Assist card (or click the **Glenn's Market** countdown bar to jump directly to the market tab). It contains four tabs:
+Open **Crop & Compost Workbench** from the Quick Assist card (or click the **Glenn's Market** countdown bar to jump directly to the market tab). It contains five tabs:
+
+- **Crop Handbook**: Browse all 17 crops as illustrated cards, search, filter by collection status, and switch between grid and list. Open a crop to inspect seeds, seasons, growth stages, harvest rounds, and fruit counts, follow the three-step Dream King diagram, and mark normal fruit and Dream Kings as collected. Growth stages are not days. **Dishes You Can Cook** matches recipes using the crop directly or through an ingredient category; click a dish icon to open its cooking detail. The Radiant probability shortcut returns to the existing planner.
 
 ![Crop & Compost Workbench: 68 Radiant King mutations and pity tracker](../../../images/crop-workbench.png)
 
@@ -14,9 +18,9 @@ Open **Crop & Compost Workbench** from the Quick Assist card (or click the **Gle
   - Simulates the 6 adjacent `3x3` surrounding color tags (up to 8 neighbor tiles), shows each variant's share within the Radiant pool, and tracks the 5-step **Normal Dream King Streak** pity counter (`0` to `4` consecutive normal Dream Kings, reaching a guaranteed `100%` Radiant King on the 5th). Clicking any flower inducer chip opens its breeding tree in the Flower Hybrid Workbench.
 - **Compost N-P-K**:
   - Calculates hidden Nitrogen (`N >= 8` for Superior), Phosphorus (`P >= 6` for Fast-Grow), and Potassium (`K >= 2` required) thresholds alongside total quantity points across all **12 planting levels** (`Lv. 1` to `Lv. 12`).
-  - Offers one-click **Low-Cost Exact-Tier Presets** (such as zero-rare normal crop + weed combos or withered-seedling fills) and flags wasted overflow points and fermentation times per output bag tier.
+  - Offers one-click **Low-Cost Fertilizer Presets** (such as zero-rare normal crop + weed combos or withered-seedling fills) and shows the actual yield, fermentation time, and overflow points.
 
-![Compost N-P-K calculator and exact-tier presets](../../../images/crop-fertilizer.png)
+![Compost N-P-K calculator and recommended presets](../../../images/crop-fertilizer.png)
 
 - **Market Profit**:
   - Synced to **Glenn's Market** `12:00` and `20:00` server-time price refreshes across all 14 market crops.
@@ -26,7 +30,9 @@ Open **Crop & Compost Workbench** from the Quick Assist card (or click the **Gle
 
 ## Flower Hybrid Workbench
 
-Open **Flower Hybrid Workbench** to plan breeding across all **13 flower families** (**6** standard, **6** Starsea, and **1** seasonal family, spanning 17 top-level recipe groups):
+Open **Flower Hybrid Workbench** to browse **14 flower families and 93 colors** (**7** standard, **6** Starsea, and **1** seasonal family). The original 17 top-level recipe groups remain, with six Petunia colors added. Petunia hybrid parents are not yet documented reliably, so the interface labels their formulas as pending rather than inventing a recipe.
+
+- **Flower Types & Details**: Use illustrated family tabs, category, Chinese/pinyin search, and collection filters; switch between grid and list or mark matching colors in bulk. The variety chart groups colors by quality and shows parent relationships. Open a color for its description, price, seed sources, growing guide, gift and DIY uses, and possible next hybrids. Send a known formula to the layout solver, or click a source islet or gift recipient to open Starsea or Neighbor details. Candidate or disputed formulas retain their source notes.
 
 ![Flower Hybrid Workbench: dual-constraint layout solver](../../../images/flower-workbench.png)
 
@@ -38,11 +44,13 @@ Open **Flower Hybrid Workbench** to plan breeding across all **13 flower familie
   - Supports adjustable plant upper limits from **`4` to `300` plants** (default cap `50`, saved automatically) with direct numeric entry, `Set A / B Counts`, `Auto Split Total`, and `Fill Space`.
   - Toggle **Strictly forbid byproduct self-crosses** to eliminate same-color parent interference, view blocked-plant warnings (plants lacking an empty orthogonal neighbor), and compare next-day target bud probability distributions.
 - **Collection**:
-  - Locally tracks unlocked base seeds and hybrid colors across all 13 flower families.
+  - Locally tracks unlocked base seeds and hybrid colors across all 14 flower families.
 
 ## Cooking Recipe Workbench
 
 Open **Cooking Recipe Workbench** to search and match all **165 cooking recipes** in *Petit Planet* (**44** Simple, **43** Signature, **32** Banquet, **9** Free Cook, **25** Secret, **8** Miracle Feast, and **4** Mystery dishes):
+
+- **Illustrated Cards & Recipe Details**: The three existing tabs and filters remain, with grid/list switching added. Open a recipe for its description, appliance, cooking level or unlock source, stamina, price, buff probability, and proficiency. Extended data covers 146 recipes; the other 19 retain their existing fields and notes. Concrete ingredients for each slot are sorted by price, with the first eight shown initially and an option to expand all. Click an ingredient to return to the cooking list and find recipes using it. Gift recipient portraits open Neighbor details, and related dishes switch directly to their recipe detail.
 
 ![Cooking Recipe Workbench: all 165 dishes](../../../images/cooking-workbench.png)
 
@@ -57,3 +65,39 @@ Open **Cooking Recipe Workbench** to search and match all **165 cooking recipes*
 
 - **Collection**:
   - Tracks unlocked dishes by category and appliance, including a one-click **Select All Basic Recipes** helper stored locally.
+
+## Neighbor Handbook
+
+Open **Neighbor Handbook** to browse ten Neighbors, switch between all, unmet, and met entries, search names, nicknames, or specialties, and use grid/list views or bulk marking for the current results.
+
+Details include gift preferences and tag previews, signature recipes, birthdays, schedules, best-friend outfits, level abilities, bond tasks, and growth rewards. Birthday countdowns use the local calendar date and identify birthdays happening today. Missing schedules are labeled as pending. Open a signature recipe in the cooking workbench, follow a friend relationship to another Neighbor, or open an encounter islet in Starsea exploration.
+
+## Creature Handbook
+
+Open **Creature Handbook** to search **317 creatures and 27 collection sets**. Choose Hexia, Tafa, or Starsea exploration, then filter fish, shore creatures, or insects. Home-planet creatures without an exclusive-planet label are shared by Hexia and Tafa. Advanced filters cover collection status, season, time, weather, and rarity. Each page shows up to 36 entries; bulk marking applies to all current filtered results.
+
+Open a creature for its names, rarity, size, price, description, and capture conditions. Restricted seasons, times, and weather receive a highlighted background and must all be satisfied. Collection sets show progress and related creatures; click a member to switch details. Open an encounter islet to enter Starsea exploration with islets containing that creature highlighted.
+
+## Starsea Exploration
+
+Open **Starsea Exploration** to browse **two galaxies, three regions, and 45 islets**: 12 each in Hexia H83, snowy-season Hexia H84, and Tafa T31, plus nine Neighbor encounters. Search islet names, creatures, or specialties, switch between star map, grid, and list, and mark visited islets. Star maps are available for the three mapped regions; Neighbor encounters use cards.
+
+- **Interactive Star Map**: Select a node to inspect its islet or a gate to switch regions. Arriving from a creature detail highlights matching islets, with an option to clear the highlight. H84 coordinates are still being organized; use the in-game map as the authority.
+- **Islet Details & Links**: Inspect unlock prerequisites, creatures, relevant items from the 167-specialty catalog, recommended companions, tier ratios, similar islets, and galaxy notes. Highlight a creature on the map or open its detail, open a specialty flower's color detail, or open a companion's Neighbor profile. Experts appear before enthusiasts. Tier ratios follow the available source data, and unverified entries carry a notice.
+
+## Local Progress & Save Warnings
+
+Collection marks and the layout plant limit are stored in the current client or browser's local storage. They do not read game progress or sync between devices. Continuing with the same client profile or browser origin preserves access to the existing records; clearing site data or changing profiles or devices may make them unavailable. Normal updates retain the existing keys and the legacy recipe and flower ID migrations.
+
+| Local storage key | Contents |
+| --- | --- |
+| `maapetit-cuisine-owned-v1` | Unlocked recipes |
+| `maapetit-flower-owned-v1` | Owned flower colors |
+| `maapetit-flower-max-count-v1` | Layout plant-limit preference |
+| `maapetit-crop-owned-v1` | Collected crop fruits |
+| `maapetit-crop-meta-v1` | Planting level and Dream King pity counters |
+| `maapetit-neighbor-met-v1` | Met Neighbors |
+| `maapetit-creature-owned-v1` | Collected creatures |
+| `maapetit-starsea-visited-v1` | Visited islets |
+
+If saving fails, a warning appears at the top of the workbench. Current marks remain visible in memory but may not survive closing or refreshing. Check that local storage is allowed in the client or browser; a visible mark alone does not confirm that it was saved.

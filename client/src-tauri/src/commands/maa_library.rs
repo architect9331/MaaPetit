@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::library_diagnostics::{self, FailureNotice};
 use super::types::MaaState;
+use super::utils::maa_library_filename;
 
 struct LoadedLibrary {
     path: PathBuf,
@@ -16,15 +17,6 @@ pub struct LibraryState {
     last_error: Option<String>,
     failure_notice: Option<FailureNotice>,
     failure_reported: bool,
-}
-
-fn library_filename() -> &'static str {
-    #[cfg(windows)]
-    return "MaaFramework.dll";
-    #[cfg(target_os = "macos")]
-    return "libMaaFramework.dylib";
-    #[cfg(target_os = "linux")]
-    return "libMaaFramework.so";
 }
 
 fn load_failed(library: &mut LibraryState, path: Option<&Path>, error: String) -> String {
@@ -63,11 +55,11 @@ pub fn load(state: &MaaState, path: Option<PathBuf>) -> Result<String, String> {
     let dll_path = if path.is_file()
         || path
             .file_name()
-            .is_some_and(|name| name == library_filename())
+            .is_some_and(|name| name == maa_library_filename())
     {
         path
     } else {
-        path.join(library_filename())
+        path.join(maa_library_filename())
     };
 
     #[cfg(windows)]

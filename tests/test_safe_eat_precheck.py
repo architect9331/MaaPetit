@@ -2,28 +2,21 @@
 from __future__ import annotations
 
 import json
-import sys
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
-AGENT_DIR = ROOT / "agent"
-if str(AGENT_DIR) not in sys.path:
-    sys.path.insert(0, str(AGENT_DIR))
-
-from action import bazaar_bridge_fishing as bf_mod
-from action import coastal_fishing as cf_mod
-from action import fishing as f_mod
-from daily import exploration as exp_mod
-import fishing_vision as fv_mod
-import food_vision as food_mod
-from food_vision import FoodStatus, VK_Z, perform_safe_eat
-from game_keys import Binding
-from game_view import DisplayProfile
+from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
+from maapetit.agent.action import coastal_fishing as cf_mod
+from maapetit.agent.action import fishing as f_mod
+from maapetit.agent.daily import exploration as exp_mod
+from maapetit.agent import fishing_vision as fv_mod
+from maapetit.agent import food_vision as food_mod
+from maapetit.agent.food_vision import FoodStatus, VK_Z, perform_safe_eat
+from maapetit.agent.game_keys import Binding
+from maapetit.agent.game_view import DisplayProfile
 
 
 class _ClockRuntime:
@@ -348,7 +341,7 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
             patch.object(cf_mod, "analyze_coastline", return_value=coast_ok),
             patch.object(cf_mod, "analyze_pier_obstacle", return_value=SimpleNamespace(detected=False)),
             patch.object(cf_mod, "perform_safe_eat", return_value=(True, 0, blank)),
-            patch("telemetry.record_task_metrics"),
+            patch("maapetit.agent.telemetry.record_task_metrics"),
         ):
             action.run(object(), SimpleNamespace(node_name="coastal_fishing", custom_action_param=json.dumps({})))
         self.assertGreaterEqual(key_ops.count("down:W"), 2)
@@ -358,7 +351,7 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
 class TestExplorationAutoEatGuard(unittest.TestCase):
     """4. exploration 常驻自动吃食物：tab_visible=False 跳过且不拉长到 8s 冷却；咬钩瞬间不吞 Z 丢鱼。"""
 
-    def _run_assist_case(self, *, tab_fn, bite_at_t=None, stop_at: float = 3.2):
+    def _run_assist_case(self, *, tab_fn, bite_at_t=None, stop_at: float = 3.2, food_fn=None):
         clock = [0.0]
 
         class _FakeClock:
@@ -398,9 +391,15 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
         exp._run_auto_reel = lambda _ad, _fv: (reels.append(round(clock[0], 2)) or SimpleNamespace(outcome="caught", red_events=0, used_background=False, dialogue_frame=None, catch_toast_frames=()))
         exp._capture_assist = lambda: (setattr(exp.context.tasker, "stopping", True) if clock[0] >= stop_at else None) or frame
 
+        def _inspect_food(_f):
+            if food_fn is not None:
+                return food_fn(clock[0], keys_z)
+            return FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True)
+
         fake_food_cls = lambda: SimpleNamespace(
-            ready=True, is_hud_visible=lambda _f: True,
-            inspect=lambda _f: FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True),
+            ready=True,
+            is_hud_visible=lambda f: _inspect_food(f).hud_visible,
+            inspect=_inspect_food,
         )
         fake_fish_cls = lambda **_kw: SimpleNamespace(
             bite_ready=True, tool_tab_ready=False, rod_action_ready=False,
@@ -442,6 +441,97 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
             self.assertFalse(exp._is_auto_eat_hud_clear(blank, tab_visible=True))
         with patch.object(fv_mod, "is_map_overlay_frame", return_value=False), patch.object(fv_mod, "detect_incoming_call_popup", return_value=(1120, 134)):
             self.assertFalse(exp._is_auto_eat_hud_clear(blank, tab_visible=True))
+
+    def test_tab_keycap_under_larger_equipped_tool_still_counts_as_idle(self) -> None:
+        cv2 = fv_mod.cv2
+        if not hasattr(cv2, "resize"):
+            self.skipTest("requires real OpenCV runtime")
+        vision = fv_mod.FishingVision()
+        template = vision._tool_tab
+        self.assertIsNotNone(template)
+        for scale, y in ((1.0, 604), (0.9, 624)):
+            with self.subTest(scale=scale):
+                frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+                key = cv2.resize(template[12:], (template.shape[1], round((template.shape[0] - 12) * scale)))
+                h, w = key.shape[:2]
+                frame[y - 12:y, 1207:1258] = (178, 186, 192)
+                frame[y:y + h, 1217:1217 + w] = key
+                self.assertTrue(vision.is_tool_visible(frame))
+                with patch.object(fv_mod, "is_map_overlay_frame", return_value=True):
+                    exp = object.__new__(exp_mod.Exploration)
+                    exp._fishing_vision = vision
+                    self.assertTrue(exp._is_tab_hud_visible(frame))
+                    self.assertFalse(exp._is_auto_eat_hud_clear(frame, tab_visible=True))
+                frame[y:y + h, 1217:1217 + w] = 0
+                self.assertFalse(vision.is_tool_visible(frame))
+
+    def test_unrelated_hud_block_after_z_does_not_confirm_eating(self) -> None:
+        keys_z, _ = self._run_assist_case(
+            tab_fn=lambda t: t < 0.9 or t >= 2.1,
+            stop_at=3.8,
+        )
+        self.assertGreaterEqual(len(keys_z), 2, keys_z)
+        self.assertGreaterEqual(keys_z[1], 2.1)
+        self.assertLess(keys_z[1], 3.8)
+
+    def test_low_stamina_toast_fade_does_not_confirm_eating(self) -> None:
+        def food_fn(t, _pressed):
+            return FoodStatus(
+                hud_visible=True,
+                hunger_zero=False,
+                food_configured=True,
+                low_stamina_toast=t < 0.9 or t >= 1.7,
+            )
+
+        keys_z, _ = self._run_assist_case(tab_fn=lambda _t: True, stop_at=3.1, food_fn=food_fn)
+        self.assertGreaterEqual(len(keys_z), 2, keys_z)
+        self.assertGreaterEqual(keys_z[1], 1.7)
+        self.assertLess(keys_z[1] - keys_z[0], 3.0)
+
+    def test_rejected_z_retries_shortly_without_long_cooldown_and_confirmed_eat_keeps_4_2s_guard(self) -> None:
+        # 模拟前 2 次按 Z 被游戏以「当前状态无法打开界面」拒键（HUD 与饥饿 0 纹丝不动），
+        # 第 3 次按 Z 真正进入进食动画（HUD 隐藏 2.0s，随后饥饿值恢复）。
+        eat_started_at = [None]
+
+        def _food_fn(t: float, pressed: list[float]) -> FoodStatus:
+            if len(pressed) >= 3 and eat_started_at[0] is None:
+                eat_started_at[0] = pressed[2]
+            if eat_started_at[0] is not None:
+                elapsed = t - eat_started_at[0]
+                if elapsed < 2.0:
+                    return FoodStatus(hud_visible=False, hunger_zero=False, food_configured=True)
+                return FoodStatus(hud_visible=True, hunger_zero=False, food_configured=True)
+            return FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True)
+
+        keys_z, _ = self._run_assist_case(tab_fn=lambda _t: True, stop_at=7.0, food_fn=_food_fn)
+        self.assertEqual(len(keys_z), 3, f"expected 2 rejected retries + 1 confirmed eat, got {keys_z}")
+        # 前两次拒键重试均应在 ~1.2s 内补按，不会落入 4.2s 或 8.0s 长冷却。
+        self.assertLess(keys_z[1] - keys_z[0], 2.0)
+        self.assertLess(keys_z[2] - keys_z[1], 2.0)
+
+    def test_confirmed_eat_retains_full_4_2s_cooldown_even_if_still_hungry(self) -> None:
+        # 第 1 次按 Z 真正进入进食动画（HUD 隐藏 2.0s），吃完后饥饿值仍为 0 ->
+        # 必须等待完整 4.2s 防过饱冷却，再按第 2 次 Z（且不会退避到 8.0s）。
+        def _food_fn(t: float, pressed: list[float]) -> FoodStatus:
+            if pressed and (t - pressed[-1]) < 2.0:
+                return FoodStatus(hud_visible=False, hunger_zero=False, food_configured=True)
+            return FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True)
+
+        keys_z, _ = self._run_assist_case(tab_fn=lambda _t: True, stop_at=9.5, food_fn=_food_fn)
+        self.assertGreaterEqual(len(keys_z), 2, f"expected >=2 confirmed eats, got {keys_z}")
+        self.assertGreaterEqual(keys_z[1] - keys_z[0], 4.2)
+        self.assertLess(keys_z[1] - keys_z[0], 5.5)
+
+    def test_persistent_rejected_z_backs_off_to_4_2s_then_8s(self) -> None:
+        # 持续被拒键（HUD 与饥饿 0 始终不变）：前 3 次短重试后逐步退避至 4.2s、8.0s，避免无限刷 Z。
+        keys_z, _ = self._run_assist_case(tab_fn=lambda _t: True, stop_at=22.0)
+        self.assertGreaterEqual(len(keys_z), 6, f"expected backoff sequence, got {keys_z}")
+        gaps = [round(keys_z[i] - keys_z[i - 1], 2) for i in range(1, len(keys_z))]
+        self.assertLess(gaps[0], 2.0)
+        self.assertLess(gaps[1], 2.0)
+        self.assertLess(gaps[2], 2.0)
+        self.assertGreaterEqual(gaps[3], 4.2)
+        self.assertGreaterEqual(gaps[4], 8.0)
 
 
 if __name__ == "__main__":

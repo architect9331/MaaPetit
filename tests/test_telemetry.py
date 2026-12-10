@@ -3,16 +3,39 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-AGENT_DIR = Path(__file__).resolve().parents[1] / "agent"
-if str(AGENT_DIR) not in sys.path:
-    sys.path.insert(0, str(AGENT_DIR))
+import numpy as np
 
-import telemetry as tm  # noqa: E402
+from maapetit.agent import telemetry as tm
+from maapetit.agent.diagnostics import diagnostic_image
+
+
+class TestDiagnosticUidMask(unittest.TestCase):
+    def test_full_frame_masks_only_the_bottom_right_corner(self) -> None:
+        for width, height, expected in (
+            (1280, 720, [1140, 700, 140, 20]),
+            (1280, 800, [1140, 780, 140, 20]),
+            (1920, 1200, [1710, 1170, 210, 30]),
+            (2560, 1080, [2350, 1050, 210, 30]),
+            (1280, 5120, [1140, 5100, 140, 20]),
+        ):
+            with self.subTest(width=width, height=height):
+                frame = np.full((height, width, 3), 255, dtype=np.uint8)
+                image, box = diagnostic_image(frame)
+                self.assertEqual(box, expected)
+                x, y, w, h = expected
+                self.assertTrue((image[y:y+h, x:x+w] == 0).all())
+                self.assertEqual(np.count_nonzero(image == 0), w * h * 3)
+                self.assertTrue((frame == 255).all())
+
+    def test_small_crop_skips_uid_mask(self) -> None:
+        card = np.full((80, 160, 3), 255, dtype=np.uint8)
+        image, box = diagnostic_image(card, full_frame=False)
+        self.assertIsNone(box)
+        np.testing.assert_array_equal(image, card)
 
 
 class TestStructuredTelemetry(unittest.TestCase):
@@ -53,11 +76,56 @@ class TestStructuredTelemetry(unittest.TestCase):
         self.assertNotIn("nan_val", clean)
         self.assertEqual(clean["metrics"]["ratio"], 0.751)
 
+    def test_sanitization_redacts_long_paths_posix_paths_and_path_objects(self) -> None:
+        raw = {
+            "long_win_path": r"C:\Users\very_long_username_account\AppData\Local\Programs\MaaPetit\logs\agent.log",
+            "long_fwd_win_path": "D:/Users/very_long_username_account/Games/PetitPlanet/screenshots/capture.png",
+            "long_unc_path": r"\\internal-fileserver\shared-folder\very_long_username\MaaPetit\config.json",
+            "linux_home_path": "/home/very_long_username_account/.local/share/MaaPetit/logs/runtime.log",
+            "macos_long_path": "/Users/very_long_username_account/Library/Application Support/MaaPetit/app.log",
+            "tilde_path": "~/Documents/MaaPetit/very_long_private_diagnostics_archive.zip",
+            "embedded_err": r"PermissionError: cannot open C:\Users\alice\AppData\Local\Temp\debug.json",
+            "file_uri": "file:///home/alice/MaaPetit/config.json",
+            "path_obj": Path(r"C:\Users\alice\Desktop\secret.png"),
+            "rel_path_obj": Path("config/mxu-MaaPetit.json"),
+            "exc_obj": RuntimeError(r"failed reading C:\Users\alice\secret.txt"),
+            "safe_label": "cancel:no_reticle",
+            "safe_aspect": "16:9",
+            "safe_long": "a" * 80,
+        }
+        clean = tm._sanitize_value(raw)
+        for key in (
+            "long_win_path",
+            "long_fwd_win_path",
+            "long_unc_path",
+            "linux_home_path",
+            "macos_long_path",
+            "tilde_path",
+            "embedded_err",
+            "file_uri",
+            "path_obj",
+            "rel_path_obj",
+            "exc_obj",
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(clean[key], "<redacted>")
+        self.assertEqual(clean["safe_label"], "cancel:no_reticle")
+        self.assertEqual(clean["safe_aspect"], "16:9")
+        self.assertEqual(clean["safe_long"], "a" * 64)
+
     def test_aspect_classification_and_perf_summary(self) -> None:
         self.assertEqual(tm._classify_aspect(1280, 720), "16:9")
         self.assertEqual(tm._classify_aspect(1152, 720), "16:10")
         self.assertEqual(tm._classify_aspect(1720, 720), "21:9+")
         self.assertEqual(tm._classify_aspect(960, 720), "4:3")
+
+        # get_perf_summary reads process-wide ring buffers; earlier tests that
+        # exercise the real capture path leave near-zero samples behind, which
+        # can drag the median to 0.0. Clear them so this assertion does not
+        # depend on test execution order.
+        with tm._PERF_LOCK:
+            tm._CAPTURE_MS.clear()
+            tm._OCR_MS.clear()
 
         for ms in (12.0, 15.0, 18.0, 22.0, 40.0):
             tm.record_perf_sample("capture", ms, frame_wh=(1280, 720))
@@ -113,8 +181,8 @@ class TestStructuredTelemetry(unittest.TestCase):
         from collections import Counter
         from types import SimpleNamespace
         import numpy as np
-        import action.bazaar_bridge_fishing as bf_mod
-        import coastal_vision as cv_mod
+        from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
+        from maapetit.agent import coastal_vision as cv_mod
 
         action = bf_mod.BazaarBridgeFishingAction()
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -196,7 +264,7 @@ class TestStructuredTelemetry(unittest.TestCase):
         self.assertEqual(stats["gold_catches"], 1)
 
     def test_silent_helper_actions_never_emit_task_summary(self):
-        import registration as reg_mod
+        from maapetit.agent import registration as reg_mod
 
         for helper_action in (
             "LogMessageAction",
@@ -214,8 +282,8 @@ class TestStructuredTelemetry(unittest.TestCase):
     def test_navigation_errors_after_stop_count_as_stopped(self) -> None:
         from types import SimpleNamespace
 
-        from navigation.models import GameWindowClosed, NavigationError
-        import registration as reg_mod
+        from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
+        from maapetit.agent import registration as reg_mod
 
         def outcome_of(error: Exception, *, stopping: bool) -> tuple[str, bool]:
             token = reg_mod._LOCAL_REGISTRATION.set(True)
@@ -234,7 +302,7 @@ class TestStructuredTelemetry(unittest.TestCase):
                 patch.object(reg_mod, "emit_event") as emit,
                 patch.object(reg_mod, "emit_env_profile_once"),
                 patch.object(reg_mod.traceback, "print_exc") as print_exc,
-                patch("task_control.FailureEvidence.save") as save,
+                patch("maapetit.agent.task_control.FailureEvidence.save") as save,
             ):
                 self.assertFalse(Probe().run(context, SimpleNamespace(node_name="test")))
             self.assertEqual(print_exc.called, save.called)
@@ -249,7 +317,7 @@ class TestStructuredTelemetry(unittest.TestCase):
     def test_daily_quotas_reset_on_app_version_change_preserving_client_id(self) -> None:
         import datetime
         import json
-        import coastal_samples as cs
+        from maapetit.agent import coastal_samples as cs
 
         today = datetime.date.today().isoformat()
         legacy_cid = "a1b2c3d4e5f6"
@@ -331,7 +399,7 @@ class TestStructuredTelemetry(unittest.TestCase):
 
     def test_coastal_sample_priority_quota_reserves_high_value_slots(self) -> None:
         import numpy as np
-        import coastal_samples as cs
+        from maapetit.agent import coastal_samples as cs
 
         uploaded: list[tuple[str, dict | None]] = []
 
@@ -428,8 +496,8 @@ class TestStructuredTelemetry(unittest.TestCase):
 
     def test_submit_aim_samples_captures_all_reticle_states_and_metadata(self) -> None:
         import numpy as np
-        import coastal_samples as cs
-        import coastal_vision as cv_mod
+        from maapetit.agent import coastal_samples as cs
+        from maapetit.agent import coastal_vision as cv_mod
 
         calls: list[tuple[str, dict | None, bool | None]] = []
 
@@ -509,7 +577,7 @@ class TestStructuredTelemetry(unittest.TestCase):
     def test_upload_metadata_never_clobbers_scene_info(self) -> None:
         import cv2
         import numpy as np
-        import coastal_samples as cs
+        from maapetit.agent import coastal_samples as cs
 
         captured_jpeg: list[bytes] = []
 
@@ -551,9 +619,9 @@ class TestStructuredTelemetry(unittest.TestCase):
     def test_catch_toast_rarity_and_gold_mismatch_telemetry_priority(self) -> None:
         import cv2
         import numpy as np
-        import coastal_samples as cs
-        import coastal_vision as cv_mod
-        import fishing_vision as fv_mod
+        from maapetit.agent import coastal_samples as cs
+        from maapetit.agent import coastal_vision as cv_mod
+        from maapetit.agent import fishing_vision as fv_mod
 
         def _make_badge_frame(bgr: tuple[int, int, int]) -> np.ndarray:
             frame = np.full((720, 1280, 3), (40, 40, 40), dtype=np.uint8)

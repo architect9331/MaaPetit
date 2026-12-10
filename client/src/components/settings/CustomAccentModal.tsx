@@ -2,7 +2,8 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Palette, X, AlertCircle } from 'lucide-react';
 
-import { onAccentColor, type CustomAccent } from '@/themes';
+import { isValidHexColor, onAccentColor, sanitizeHexColor, type CustomAccent } from '@/themes';
+import { randomUUID } from '@/utils/randomUUID';
 import { ColorPickerPopover } from '../ColorPickerPopover';
 import { HexColorTextInput } from '../HexColorTextInput';
 
@@ -137,7 +138,20 @@ export function CustomAccentModal({
       return;
     }
 
-    const accentId = editingAccent?.id ?? crypto.randomUUID();
+    const safeDefault = sanitizeHexColor(accentMainColor, '#5D4E6D');
+    const safeHover = sanitizeHexColor(accentHoverColor, adjustColor(safeDefault, 0.9));
+    const safeLight = sanitizeHexColor(accentLightColor, adjustColor(safeDefault, 1.2));
+    const safeLightDark = sanitizeHexColor(accentLightDarkColor, adjustColor(safeDefault, 0.7));
+    if (
+      !isValidHexColor(safeDefault) ||
+      !isValidHexColor(safeHover) ||
+      !isValidHexColor(safeLight) ||
+      !isValidHexColor(safeLightDark)
+    ) {
+      return;
+    }
+
+    const accentId = editingAccent?.id ?? randomUUID();
     const accentInternalName = editingAccent?.name ?? `custom-${accentId}`;
     const newAccent: CustomAccent = {
       id: accentId,
@@ -150,10 +164,10 @@ export function CustomAccentModal({
         'ko-KR': trimmedName,
       },
       colors: {
-        default: accentMainColor,
-        hover: accentHoverColor,
-        light: accentLightColor,
-        lightDark: accentLightDarkColor,
+        default: safeDefault,
+        hover: safeHover,
+        light: safeLight,
+        lightDark: safeLightDark,
       },
     };
 
@@ -165,6 +179,7 @@ export function CustomAccentModal({
     accentHoverColor,
     accentLightColor,
     accentLightDarkColor,
+    adjustColor,
     editingAccent,
     onSave,
     onClose,
@@ -333,10 +348,12 @@ export function CustomAccentModal({
                   }}
                   onMouseEnter={(e) => {
                     e.currentTarget.style.backgroundColor = accentHoverColor;
+                    e.currentTarget.style.color = onAccentColor(accentHoverColor);
                     e.currentTarget.style.transform = 'scale(1.02)';
                   }}
                   onMouseLeave={(e) => {
                     e.currentTarget.style.backgroundColor = accentMainColor;
+                    e.currentTarget.style.color = onAccentColor(accentMainColor);
                     e.currentTarget.style.transform = 'scale(1)';
                   }}
                 >
@@ -346,7 +363,7 @@ export function CustomAccentModal({
                   className="px-4 py-2 rounded-lg text-sm font-medium border border-border/50"
                   style={{
                     backgroundColor: accentLightColor,
-                    color: '#000000',
+                    color: onAccentColor(accentLightColor),
                   }}
                 >
                   {t('settings.accentPreviewLightBg')}
@@ -355,7 +372,7 @@ export function CustomAccentModal({
                   className="px-4 py-2 rounded-lg text-sm font-medium border border-border/50"
                   style={{
                     backgroundColor: accentLightDarkColor,
-                    color: '#ffffff',
+                    color: onAccentColor(accentLightDarkColor),
                   }}
                 >
                   {t('settings.accentPreviewDarkBg')}

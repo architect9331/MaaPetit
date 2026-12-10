@@ -38,7 +38,7 @@
   --mp-warn-btn-bg: #fff8eb;
   --mp-warn-btn-border: #f0d7a8;
   --mp-warn-btn-text: #92400e;
-  --mp-log-bg: #f1f5f9;
+  --mp-log-bg: var(--color-log-bg, #f8fafc);
   --mp-tile-grass: #e9eff6;
   --mp-tile-planted-bg: #ffffff;
   --mp-tile-planted-border: #cbd5e1;
@@ -86,7 +86,7 @@ html.dark {
   --mp-warn-btn-bg: rgb(245 177 74 / 0.12);
   --mp-warn-btn-border: rgb(245 177 74 / 0.34);
   --mp-warn-btn-text: #f6c473;
-  --mp-log-bg: #1b1e25;
+  --mp-log-bg: var(--color-log-bg, #16181d);
   --mp-tile-grass: #1f232c;
   --mp-tile-planted-bg: #262b36;
   --mp-tile-planted-border: #434a5a;
@@ -165,6 +165,7 @@ html.dark .mp-btn:hover:not(:disabled) {
 }
 .mp-btn-primary:hover:not(:disabled) {
   background: var(--color-cta-hover, var(--color-accent-hover));
+  color: var(--color-cta-hover-text, var(--color-cta-text, var(--color-on-accent)));
   filter: none;
 }
 .mp-btn-danger {

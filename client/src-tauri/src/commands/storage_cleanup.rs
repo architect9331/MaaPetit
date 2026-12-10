@@ -24,8 +24,8 @@ pub const VISION_MAX_BYTES: u64 = 300 * 1024 * 1024;
 pub const ON_ERROR_MAX_BYTES: u64 = 150 * 1024 * 1024;
 /// `debug/on_error/` 裁剪时至少保留的最新失败现场组数
 pub const ON_ERROR_MIN_KEEP_GROUPS: usize = 20;
-/// `debug/`（不含 vision/on_error）与 `logs/` 合计容量软上限：200 MB
-pub const OTHER_LOGS_MAX_BYTES: u64 = 200 * 1024 * 1024;
+/// `debug/`（不含 vision/on_error）与 `logs/` 合计容量软上限：100 MB
+pub const OTHER_LOGS_MAX_BYTES: u64 = 100 * 1024 * 1024;
 /// 自动清理的近期保护窗口：最近 10 分钟内修改的文件跳过，避免影响正在进行的排查或诊断上报
 pub const RECENT_FILE_GRACE_SECS: u64 = 10 * 60;
 
@@ -553,6 +553,55 @@ fn trim_on_error_groups_to_budget(
     }
 }
 
+/// 仅执行分区容量上限兜底与空目录回收（不按天删除），供空闲时高频触发以防止单日日志暴涨。
+pub fn enforce_log_size_budgets_at(
+    data_dir: &Path,
+    exclude_file_name: Option<&str>,
+    now: SystemTime,
+) -> CleanupStats {
+    let mut stats = CleanupStats::default();
+    let debug_dir = data_dir.join(DEBUG_DIR);
+    let logs_dir = data_dir.join(LOGS_DIR);
+    let exports_dir = data_dir.join(DEBUG_EXPORTS_DIR);
+
+    let vision_dir = debug_dir.join("vision");
+    let mut vision_files = Vec::new();
+    collect_files_recursive(&vision_dir, &[], &mut vision_files);
+    trim_files_to_budget(
+        vision_files,
+        VISION_MAX_BYTES,
+        exclude_file_name,
+        now,
+        &mut stats,
+    );
+
+    let on_error_dir = debug_dir.join("on_error");
+    trim_on_error_groups_to_budget(
+        &on_error_dir,
+        ON_ERROR_MAX_BYTES,
+        ON_ERROR_MIN_KEEP_GROUPS,
+        now,
+        &mut stats,
+    );
+
+    let mut other_log_files = Vec::new();
+    collect_files_recursive(&debug_dir, &["vision", "on_error"], &mut other_log_files);
+    collect_files_recursive(&logs_dir, &[], &mut other_log_files);
+    trim_files_to_budget(
+        other_log_files,
+        OTHER_LOGS_MAX_BYTES,
+        exclude_file_name,
+        now,
+        &mut stats,
+    );
+
+    for root in [&debug_dir, &logs_dir, &exports_dir] {
+        remove_empty_subdirs(root);
+    }
+
+    stats
+}
+
 /// 按时间保留策略 + 分区容量上限清理日志与调试产物。
 ///
 /// - `retention_days == 0`：跳过按天删除，仅执行分区容量上限兜底；
@@ -590,42 +639,12 @@ pub fn cleanup_logs_with_policy_at(
         }
     }
 
-    // 2. 分区容量上限兜底（始终执行）
-    let vision_dir = debug_dir.join("vision");
-    let mut vision_files = Vec::new();
-    collect_files_recursive(&vision_dir, &[], &mut vision_files);
-    trim_files_to_budget(
-        vision_files,
-        VISION_MAX_BYTES,
-        exclude_file_name,
-        now,
-        &mut stats,
-    );
-
-    let on_error_dir = debug_dir.join("on_error");
-    trim_on_error_groups_to_budget(
-        &on_error_dir,
-        ON_ERROR_MAX_BYTES,
-        ON_ERROR_MIN_KEEP_GROUPS,
-        now,
-        &mut stats,
-    );
-
-    let mut other_log_files = Vec::new();
-    collect_files_recursive(&debug_dir, &["vision", "on_error"], &mut other_log_files);
-    collect_files_recursive(&logs_dir, &[], &mut other_log_files);
-    trim_files_to_budget(
-        other_log_files,
-        OTHER_LOGS_MAX_BYTES,
-        exclude_file_name,
-        now,
-        &mut stats,
-    );
-
-    // 3. 回收空子目录（保留顶层目录）
-    for root in [&debug_dir, &logs_dir, &exports_dir] {
-        remove_empty_subdirs(root);
-    }
+    // 2. 分区容量上限兜底 + 回收空子目录（始终执行）
+    let budget_stats = enforce_log_size_budgets_at(data_dir, exclude_file_name, now);
+    stats.deleted_files = stats
+        .deleted_files
+        .saturating_add(budget_stats.deleted_files);
+    stats.freed_bytes = stats.freed_bytes.saturating_add(budget_stats.freed_bytes);
 
     stats
 }
@@ -944,6 +963,17 @@ pub fn compute_storage_usage(
         webview_runtime_in_use,
         webview_cleanup_scheduled,
     }
+}
+
+/// 仅按分区容量上限裁剪超标日志与调试产物（不受按天保留策略影响）。
+#[tauri::command]
+pub async fn trim_log_budgets(exclude_file_name: Option<String>) -> Result<CleanupStats, String> {
+    let data_dir = get_app_data_dir()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        enforce_log_size_budgets_at(&data_dir, exclude_file_name.as_deref(), SystemTime::now())
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// 查询当前本地日志与缓存空间占用统计。
@@ -1271,6 +1301,43 @@ mod tests {
         assert_eq!(trim_stats.deleted_files, 1);
         assert!(!root.join("debug/vision/a.png").exists());
         assert!(root.join("debug/vision/b.png").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn budget_trim_prunes_agent_and_root_logs_without_age_expiry() {
+        let root = temp_root("budget_trim_only");
+        let now = SystemTime::now();
+
+        let old_small = root.join("debug/2026-01-01-1.log");
+        let agent_old_bak = root.join("debug/agent/maafw.bak.1.log");
+        let root_old_bak = root.join("debug/maafw.bak.1.log");
+        let recent_bak = root.join("debug/agent/maafw.bak.2.log");
+
+        // 单独调用容量裁剪时，未超预算的 60 天老日志不应被按天过期删除
+        write_sized_file(&old_small, 128, 60 * 86_400, now);
+        let under = enforce_log_size_budgets_at(&root, None, now);
+        assert_eq!(under.deleted_files, 0);
+        assert!(old_small.exists());
+
+        // 通过 trim_files_to_budget 验证递归收集到 debug/agent/ 下的备份并按从旧到新裁剪且遵守 10 分钟宽限期
+        write_sized_file(&agent_old_bak, 600, 3600, now);
+        write_sized_file(&root_old_bak, 600, 1800, now);
+        write_sized_file(&recent_bak, 600, 120, now);
+
+        let mut other_log_files = Vec::new();
+        collect_files_recursive(&root.join(DEBUG_DIR), &["vision", "on_error"], &mut other_log_files);
+        let mut stats = CleanupStats::default();
+        // 总计 1928 字节；预算 1400 时删掉最旧的 agent_old_bak（600 字节）后剩余 1328 <= 1400，
+        // 从而保留当前日志 old_small、较新的 root_old_bak 与 10 分钟保护期内的 recent_bak。
+        trim_files_to_budget(other_log_files, 1400, Some("2026-01-01-1.log"), now, &mut stats);
+
+        assert_eq!(stats.deleted_files, 1);
+        assert!(old_small.exists());
+        assert!(!agent_old_bak.exists());
+        assert!(root_old_bak.exists());
+        assert!(recent_bak.exists());
 
         let _ = fs::remove_dir_all(&root);
     }

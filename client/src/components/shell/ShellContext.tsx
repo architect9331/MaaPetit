@@ -9,12 +9,25 @@ import {
   type RefObject,
 } from 'react';
 import { useAppStore } from '@/stores/appStore';
+import type { PageView } from '@/stores/types';
 import type { CropWorkbenchTab } from '@/components/CropWorkbenchModal';
 import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
 
 export interface FlowerJumpTarget {
   family: FlowerFamilyId;
   color: FlowerColorId;
+  openDetail?: boolean;
+}
+
+export interface StarseaJumpTarget {
+  id?: string;
+  highlight?: string;
+}
+
+export interface WorkbenchBackEntry {
+  fromPage: PageView;
+  label: string;
+  restore?: () => void;
 }
 
 export interface ShellContextValue {
@@ -35,7 +48,7 @@ export interface ShellContextValue {
   connectAnchorRef: RefObject<HTMLButtonElement | null>;
   activeConnectAnchorEl: HTMLElement | null;
 
-  /** Narrow desktop (850-959px) temporary expanded sidebar overlay. */
+  /** Narrow desktop temporary expanded sidebar overlay. */
   sidebarExpandedOverlay: boolean;
   setSidebarExpandedOverlay: (open: boolean) => void;
 
@@ -44,12 +57,36 @@ export interface ShellContextValue {
   setShowAddTaskPanel: (open: boolean) => void;
   toggleAddTaskPanel: () => void;
 
-  /** Cross-workbench navigation parameters (Crop <-> Flower). */
+  /** Cross-workbench navigation parameters across all 6 planning & handbook workbenches. */
   cropInitialTab: CropWorkbenchTab;
-  openCropPage: (tab?: CropWorkbenchTab) => void;
+  openCropPage: (tab?: CropWorkbenchTab, fromEntry?: WorkbenchBackEntry | null) => void;
+
   flowerJumpTarget: FlowerJumpTarget | null;
-  openFlowerPage: (target?: FlowerJumpTarget | null) => void;
+  openFlowerPage: (target?: FlowerJumpTarget | null, fromEntry?: WorkbenchBackEntry | null) => void;
   clearFlowerJumpTarget: () => void;
+
+  cookingJumpRecipeId: string | null;
+  openCookingPage: (recipeId?: string | null, fromEntry?: WorkbenchBackEntry | null) => void;
+  clearCookingJumpRecipeId: () => void;
+
+  neighborJumpId: string | null;
+  openNeighborPage: (neighborId?: string | null, fromEntry?: WorkbenchBackEntry | null) => void;
+  clearNeighborJumpId: () => void;
+
+  creatureJumpId: string | null;
+  openCreaturePage: (creatureId?: string | null, fromEntry?: WorkbenchBackEntry | null) => void;
+  clearCreatureJumpId: () => void;
+
+  starseaJumpTarget: StarseaJumpTarget | null;
+  openStarseaPage: (target?: StarseaJumpTarget | null, fromEntry?: WorkbenchBackEntry | null) => void;
+  clearStarseaJumpTarget: () => void;
+
+  /** Cross-module back stack (sidebar root clicks clear it; cross-jumps push onto it). */
+  backStack: WorkbenchBackEntry[];
+  pushBackEntry: (entry: WorkbenchBackEntry) => void;
+  popBackEntry: () => void;
+  clearBackStack: () => void;
+  navigateRootPage: (page: PageView) => void;
 
   /** Persistent portal slots for unique Toolbar & ConnectionPanel hosts. */
   toolbarSlotEl: HTMLDivElement | null;
@@ -80,8 +117,15 @@ export function ShellProvider({
   const [connectPopoverOpen, setConnectPopoverOpen] = useState(false);
   const [activeConnectAnchorEl, setActiveConnectAnchorEl] = useState<HTMLElement | null>(null);
   const [sidebarExpandedOverlay, setSidebarExpandedOverlay] = useState(false);
-  const [cropInitialTab, setCropInitialTab] = useState<CropWorkbenchTab>('radiant');
+
+  const [cropInitialTab, setCropInitialTab] = useState<CropWorkbenchTab>('handbook');
   const [flowerJumpTarget, setFlowerJumpTarget] = useState<FlowerJumpTarget | null>(null);
+  const [cookingJumpRecipeId, setCookingJumpRecipeId] = useState<string | null>(null);
+  const [neighborJumpId, setNeighborJumpId] = useState<string | null>(null);
+  const [creatureJumpId, setCreatureJumpId] = useState<string | null>(null);
+  const [starseaJumpTarget, setStarseaJumpTarget] = useState<StarseaJumpTarget | null>(null);
+  const [backStack, setBackStack] = useState<WorkbenchBackEntry[]>([]);
+
   const [toolbarSlotEl, setToolbarSlotEl] = useState<HTMLDivElement | null>(null);
   const [connectionSlotEl, setConnectionSlotEl] = useState<HTMLDivElement | null>(null);
   const connectAnchorRef = useRef<HTMLButtonElement | null>(null);
@@ -117,23 +161,98 @@ export function ShellProvider({
     [showAddTaskPanel, setShowAddTaskPanel],
   );
 
+  const pushBackEntry = useCallback((entry: WorkbenchBackEntry) => {
+    setBackStack((prev) => [...prev.slice(-11), entry]);
+  }, []);
+
+  const clearBackStack = useCallback(() => setBackStack([]), []);
+
+  const popBackEntry = useCallback(() => {
+    setBackStack((prev) => {
+      if (prev.length === 0) return prev;
+      const top = prev[prev.length - 1];
+      const next = prev.slice(0, -1);
+      if (top.restore) {
+        top.restore();
+      } else {
+        setCurrentPage(top.fromPage);
+      }
+      return next;
+    });
+  }, [setCurrentPage]);
+
+  const navigateRootPage = useCallback(
+    (page: PageView) => {
+      setBackStack([]);
+      setFlowerJumpTarget(null);
+      setCookingJumpRecipeId(null);
+      setNeighborJumpId(null);
+      setCreatureJumpId(null);
+      setStarseaJumpTarget(null);
+      setCurrentPage(page);
+    },
+    [setCurrentPage],
+  );
+
   const openCropPage = useCallback(
-    (tab: CropWorkbenchTab = 'radiant') => {
+    (tab: CropWorkbenchTab = 'handbook', fromEntry: WorkbenchBackEntry | null = null) => {
+      if (fromEntry) pushBackEntry(fromEntry);
       setCropInitialTab(tab);
       setCurrentPage('crop');
     },
-    [setCurrentPage],
+    [pushBackEntry, setCurrentPage],
   );
 
   const openFlowerPage = useCallback(
-    (target: FlowerJumpTarget | null = null) => {
-      setFlowerJumpTarget(target);
+    (target: FlowerJumpTarget | null = null, fromEntry: WorkbenchBackEntry | null = null) => {
+      if (fromEntry) pushBackEntry(fromEntry);
+      setFlowerJumpTarget(target ? { ...target } : null);
       setCurrentPage('flower');
     },
-    [setCurrentPage],
+    [pushBackEntry, setCurrentPage],
+  );
+
+  const openCookingPage = useCallback(
+    (recipeId: string | null = null, fromEntry: WorkbenchBackEntry | null = null) => {
+      if (fromEntry) pushBackEntry(fromEntry);
+      setCookingJumpRecipeId(recipeId);
+      setCurrentPage('cooking');
+    },
+    [pushBackEntry, setCurrentPage],
+  );
+
+  const openNeighborPage = useCallback(
+    (neighborId: string | null = null, fromEntry: WorkbenchBackEntry | null = null) => {
+      if (fromEntry) pushBackEntry(fromEntry);
+      setNeighborJumpId(neighborId);
+      setCurrentPage('neighbor');
+    },
+    [pushBackEntry, setCurrentPage],
+  );
+
+  const openCreaturePage = useCallback(
+    (creatureId: string | null = null, fromEntry: WorkbenchBackEntry | null = null) => {
+      if (fromEntry) pushBackEntry(fromEntry);
+      setCreatureJumpId(creatureId);
+      setCurrentPage('creature');
+    },
+    [pushBackEntry, setCurrentPage],
+  );
+
+  const openStarseaPage = useCallback(
+    (target: StarseaJumpTarget | null = null, fromEntry: WorkbenchBackEntry | null = null) => {
+      if (fromEntry) pushBackEntry(fromEntry);
+      setStarseaJumpTarget(target ? { ...target } : null);
+      setCurrentPage('starsea');
+    },
+    [pushBackEntry, setCurrentPage],
   );
 
   const clearFlowerJumpTarget = useCallback(() => setFlowerJumpTarget(null), []);
+  const clearCookingJumpRecipeId = useCallback(() => setCookingJumpRecipeId(null), []);
+  const clearNeighborJumpId = useCallback(() => setNeighborJumpId(null), []);
+  const clearCreatureJumpId = useCallback(() => setCreatureJumpId(null), []);
+  const clearStarseaJumpTarget = useCallback(() => setStarseaJumpTarget(null), []);
 
   const value = useMemo<ShellContextValue>(
     () => ({
@@ -158,6 +277,23 @@ export function ShellProvider({
       flowerJumpTarget,
       openFlowerPage,
       clearFlowerJumpTarget,
+      cookingJumpRecipeId,
+      openCookingPage,
+      clearCookingJumpRecipeId,
+      neighborJumpId,
+      openNeighborPage,
+      clearNeighborJumpId,
+      creatureJumpId,
+      openCreaturePage,
+      clearCreatureJumpId,
+      starseaJumpTarget,
+      openStarseaPage,
+      clearStarseaJumpTarget,
+      backStack,
+      pushBackEntry,
+      popBackEntry,
+      clearBackStack,
+      navigateRootPage,
       toolbarSlotEl,
       setToolbarSlotEl,
       connectionSlotEl,
@@ -181,6 +317,23 @@ export function ShellProvider({
       flowerJumpTarget,
       openFlowerPage,
       clearFlowerJumpTarget,
+      cookingJumpRecipeId,
+      openCookingPage,
+      clearCookingJumpRecipeId,
+      neighborJumpId,
+      openNeighborPage,
+      clearNeighborJumpId,
+      creatureJumpId,
+      openCreaturePage,
+      clearCreatureJumpId,
+      starseaJumpTarget,
+      openStarseaPage,
+      clearStarseaJumpTarget,
+      backStack,
+      pushBackEntry,
+      popBackEntry,
+      clearBackStack,
+      navigateRootPage,
       toolbarSlotEl,
       connectionSlotEl,
     ],

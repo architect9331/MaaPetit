@@ -14,6 +14,7 @@ import {
   Hand,
   MessageSquareMore,
   Music,
+  Rabbit,
   RotateCcw,
   Shell,
   Sparkles,
@@ -40,10 +41,14 @@ export interface AssistItemMeta {
   icon: LucideIcon;
 }
 
+export type PickupMode = 'tap' | 'hold' | 'step_forward';
+const PICKUP_MODES: readonly PickupMode[] = ['tap', 'hold', 'step_forward'];
+
 export const ASSIST_ITEMS: readonly AssistItemMeta[] = [
   { key: 'AssistDialogue', category: 'explore', icon: MessageSquareMore },
   { key: 'AssistPickup', category: 'explore', icon: Hand },
   { key: 'AssistAutoJump', category: 'explore', icon: ChevronsUp },
+  { key: 'AssistAutoSprint', category: 'explore', icon: Rabbit },
   { key: 'AssistAutoEat', category: 'explore', icon: Utensils },
   { key: 'AssistFishing', category: 'activity', icon: Fish },
   { key: 'AssistAutoCatch', category: 'activity', icon: Shell },
@@ -98,6 +103,12 @@ export function ResidentAssistModal({
 }: ResidentAssistModalProps) {
   const { t } = useTranslation();
   const explorationSettings = useAppStore((state) => state.explorationSettings);
+  const pickupModeOption = useAppStore((state) => state.globalOptionValues.AssistPickupMode);
+  const pickupMode: PickupMode =
+    pickupModeOption?.type === 'select' &&
+    (pickupModeOption.caseName === 'hold' || pickupModeOption.caseName === 'step_forward')
+      ? pickupModeOption.caseName
+      : 'tap';
   const { enabled: assistEnabled, status: assistStatus, error: assistError } =
     useExplorationStore();
   const isPage = variant === 'page';
@@ -121,6 +132,13 @@ export function ResidentAssistModal({
   const totalCount = ASSIST_ITEMS.length;
 
   if (!open) return null;
+
+  const handleSelectPickupMode = (mode: PickupMode) => {
+    useAppStore.getState().setGlobalOptionValue('AssistPickupMode', {
+      type: 'select',
+      caseName: mode,
+    });
+  };
 
   const handleToggleFeature = (feature: ExplorationFeature, next: boolean) => {
     const store = useAppStore.getState();
@@ -444,8 +462,9 @@ export function ResidentAssistModal({
                     const itemLabel = t(`residentAssist.features.${item.key}.label`);
                     const itemHint = t(`residentAssist.features.${item.key}.hint`);
                     return (
-                      <label
+                      <div
                         key={item.key}
+                        onClick={() => handleToggleFeature(item.key, !checked)}
                         className={clsx(
                           'relative flex cursor-pointer items-center justify-between gap-3.5 rounded-lg border transition-colors',
                           isPage ? 'px-3.5 py-2.5' : 'items-start rounded-xl p-3',
@@ -500,21 +519,51 @@ export function ResidentAssistModal({
                             >
                               {itemHint}
                             </p>
+                            {item.key === 'AssistPickup' && (
+                              <div
+                                className="mt-2 flex flex-wrap gap-1"
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                {PICKUP_MODES.map((mode) => {
+                                  const active = pickupMode === mode;
+                                  return (
+                                    <button
+                                      key={mode}
+                                      type="button"
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        handleSelectPickupMode(mode);
+                                      }}
+                                      className={clsx(
+                                        'rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                                        active
+                                          ? 'border-accent/50 bg-accent/15 text-accent'
+                                          : 'border-border/70 bg-bg-primary/70 text-text-secondary hover:border-accent/35 hover:text-text-primary',
+                                      )}
+                                    >
+                                      {t(`residentAssist.features.AssistPickupModes.${mode}`)}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
                         </div>
                         <div className="shrink-0">
                           <input
                             type="checkbox"
                             role="switch"
+                            aria-label={itemLabel}
                             className="peer sr-only"
                             checked={checked}
+                            onClick={(event) => event.stopPropagation()}
                             onChange={(event) =>
                               handleToggleFeature(item.key, event.target.checked)
                             }
                           />
                           <SwitchTrack checked={checked} />
                         </div>
-                      </label>
+                      </div>
                     );
                   })}
                 </div>

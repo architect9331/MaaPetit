@@ -1,19 +1,28 @@
 import { useEffect, useRef, useState } from 'react';
 
-export function useSaveWorkbenchProgress<T>(key: string, progress: ReadonlySet<T>, open: boolean) {
+function serializeProgress(progress: unknown): string {
+  return JSON.stringify(progress instanceof Set ? [...progress] : progress);
+}
+
+export function useSaveWorkbenchProgress<T>(
+  key: string,
+  progress: T,
+  open: boolean,
+  serialize: (value: T) => string = serializeProgress,
+) {
   const saved = useRef(progress);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!open || saved.current === progress) return;
+    if (!open || Object.is(saved.current, progress)) return;
     try {
-      localStorage.setItem(key, JSON.stringify([...progress]));
+      localStorage.setItem(key, serialize(progress));
       saved.current = progress;
       setFailed(false);
     } catch {
       setFailed(true);
     }
-  }, [key, progress, open]);
+  }, [key, progress, open, serialize]);
 
   return failed;
 }

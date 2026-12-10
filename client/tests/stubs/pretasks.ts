@@ -14,6 +14,9 @@ export function isPretaskName(_name: string): boolean {
 export function getPretaskItem(_pi: unknown, _name: string): any {
   return undefined;
 }
-export function resolveCompatTaskDef(def?: unknown): unknown {
-  return def;
+// Mirror the real resolver for non-pretask names: look the task up on the
+// project interface instead of returning the interface itself.
+export function resolveCompatTaskDef(pi?: any, taskName?: string): any {
+  if (!pi || typeof taskName !== 'string') return undefined;
+  return (pi.task ?? []).find((task: any) => task?.name === taskName);
 }

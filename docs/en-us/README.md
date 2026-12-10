@@ -16,7 +16,7 @@ Practical setup and feature guides for *Petit Planet* PC players.
 - [Features & Task Queue](manual/features/README.md): Built-in presets, single-task and queue controls, special actions, auto launch/close, schedules, and webhooks.
   - [Daily Claims & Auto-Navigation](manual/features/daily.md): Mailbox, Event Center, Loomi Footprints, Encyclopedia, Galactic Bazaar daily social rewards, gift codes, and 3D beacon navigation.
   - [Auto-Fishing](manual/features/fishing.md): Coastal patrol, Galactic Bazaar arch bridge, and spot fishing modes, including golden-rim filters, radiant catch tracking, and auto-eat protection.
-  - [Safe Auto-Cooking](manual/features/cooking.md): Continuous stovetop cooking with two-layer protection against purple and gold ingredients.
+  - [Auto-Cooking](manual/features/cooking.md): Continuous stovetop cooking with configurable ingredient quality ranges and confirmation handling.
   - [Resident Assist (11 Items)](manual/features/resident-assist.md): Real-time exploration helpers, global hotkeys, dialogue menu protection, and 3-toggle pickup filters.
   - [Planning Workbenches](manual/features/workbenches.md): Offline calculators and trackers for 17 crops & N-P-K compost, 13 flower families, and all 165 cooking recipes.
 - [Settings, Themes & Updates](manual/settings.md): UI languages, 8 accent palettes, game keybinds, local web server, incremental updates, and optional diagnostics.
@@ -40,6 +40,6 @@ Architecture, build scripts, custom agent APIs, and pull request rules for contr
 - [Architecture](develop/architecture.md): Tauri/React/Rust desktop client, HDR CustomController, Python Agent, local web server, and telemetry privacy boundaries.
 - [Build & Packaging](develop/build.md): Windows x64 toolchain setup, `scripts/build.ps1` actions, locked runtimes, and local client sync.
 - [Custom Agent Guide](develop/custom-agent.md): Writing custom Actions and Recognitions, cooperative pause/timeout control, 3D navigation, and `ort_ctypes` inference.
-- [Testing, CI & Release](develop/testing-and-ci.md): `unittest` suite, `scripts/release.py check`, GitHub Actions workflows, delta patches, and mirror sync.
+- [Testing, CI & Release](develop/testing-and-ci.md): `pytest` suite, `scripts/release.py check`, GitHub Actions workflows, delta patches, and mirror sync.
 - [Contributing & PR Guide](develop/contributing.md): Branch workflow, commit format, scope rules, in-game verification, and `AGPL-3.0-only` licensing.
 - [Documentation Guidelines](develop/documentation-guidelines.md): Directory layout, bilingual parity, `docs/nav.json` maintenance, screenshot paths, and style rules.

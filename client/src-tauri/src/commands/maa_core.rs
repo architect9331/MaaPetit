@@ -27,7 +27,7 @@ use super::utils::{emit_callback_event, get_maafw_dir, handle_task_callback, nor
 const MIN_MAAFW_VERSION: &str = "5.12.1";
 
 /// Linux 控制器所需的最小 MaaFramework 版本（libei 输入 / gamescope 发现 / Portal 辅助）
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 const MIN_LINUX_MAAFW_VERSION: &str = "5.13.0-beta.3";
 
 #[cfg(any(target_os = "macos", test))]
@@ -172,7 +172,7 @@ fn ensure_macos_maafw_version() -> Result<(), String> {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn linux_maafw_version_supported(current: &str) -> bool {
     let Ok(current) = semver::Version::parse(current.trim().trim_start_matches('v')) else {
         return false;
@@ -199,6 +199,16 @@ fn ensure_linux_maafw_version() -> Result<(), String> {
 #[cfg(not(target_os = "linux"))]
 fn ensure_linux_maafw_version() -> Result<(), String> {
     Ok(())
+}
+
+/// `CompositeLibrary` 对 `libMaaToolkit` 是静默可选加载；缺库时直接调用 FFI shim 会 panic。
+/// 这里统一转成可读错误，避免整个客户端进程被终止。
+fn catch_toolkit_ffi<T>(api: &str, call: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).map_err(|_| {
+        format!(
+            "{api} 调用失败：MaaFramework 工具库不可用（缺少 libMaaToolkit 或其依赖库）。"
+        )
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -441,7 +451,6 @@ pub fn maa_init(state: State<Arc<MaaState>>, lib_dir: Option<String>) -> Result<
         .map(std::path::PathBuf::from);
     let version = super::maa_library::load(&state, lib_path)?;
 
-    // 初始化 Toolkit
     // 初始化 Toolkit 配置，user_path 指向应用数据目录
     let data_dir = crate::commands::utils::get_app_data_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -449,8 +458,11 @@ pub fn maa_init(state: State<Arc<MaaState>>, lib_dir: Option<String>) -> Result<
     // 确保数据目录存在
     let _ = std::fs::create_dir_all(&data_dir);
 
-    if let Err(e) = Toolkit::init_option(&user_path_str, "{}") {
-        warn!("Failed to init toolkit option: {}", e);
+    // 若同目录未附带 libMaaToolkit，底层动态绑定会 panic；捕获后只记日志，不阻断启动。
+    match std::panic::catch_unwind(|| Toolkit::init_option(&user_path_str, "{}")) {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => warn!("Failed to init toolkit option: {}", e),
+        Err(_) => warn!("Failed to init toolkit option: MaaToolkit unavailable"),
     }
 
     info!("maa_init success, version: {}", version);
@@ -513,6 +525,7 @@ pub fn maa_check_version(state: State<Arc<MaaState>>) -> Result<VersionCheckResu
 /// 查找 ADB 设备的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
 pub async fn find_adb_devices_impl(state: Arc<MaaState>) -> Result<Vec<AdbDevice>, String> {
     super::maa_library::ensure_loaded(&state)?;
+
     tokio::task::spawn_blocking(move || {
         let devices = Toolkit::find_adb_devices().map_err(|e| e.to_string())?;
 
@@ -547,6 +560,7 @@ pub async fn maa_find_adb_devices(
     find_adb_devices_impl(state.inner().clone()).await
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #[derive(Debug, Clone)]
 struct DesktopWindowCandidate {
     handle: u64,
@@ -606,6 +620,7 @@ fn select_matching_desktop_windows<'a>(
     matched
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn collect_near_miss_windows<'a>(
     candidates: &'a [DesktopWindowCandidate],
     class_re: Option<&regex::Regex>,
@@ -628,6 +643,7 @@ fn collect_near_miss_windows<'a>(
         .collect()
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn merge_window_candidates(
     primary: Vec<DesktopWindowCandidate>,
     fallback_toolkit: Vec<DesktopWindowCandidate>,
@@ -1151,10 +1167,12 @@ async fn discover_desktop_windows(
 /// 内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
 pub async fn find_wlroots_sockets_impl(state: Arc<MaaState>) -> Result<Vec<String>, String> {
     super::maa_library::ensure_loaded(&state)?;
+
     tokio::task::spawn_blocking(move || {
         // Linux 平台上，Toolkit::find_desktop_windows 返回项中的 window_name
         // 即为可用的 wayland socket 名称。
-        let windows = Toolkit::find_desktop_windows().map_err(|e| e.to_string())?;
+        let windows = catch_toolkit_ffi("MaaToolkitDesktopWindowList", Toolkit::find_desktop_windows)
+            .and_then(|result| result.map_err(|e| e.to_string()))?;
 
         let mut result_sockets = Vec::new();
         for w in windows {
@@ -1217,9 +1235,14 @@ pub async fn find_gamescope_instances_impl(
     state: Arc<MaaState>,
 ) -> Result<Vec<GamescopeInstance>, String> {
     super::maa_library::ensure_loaded(&state)?;
+
     tokio::task::spawn_blocking(move || {
         ensure_linux_maafw_version()?;
-        let instances = Toolkit::find_gamescope_instances().map_err(|e| e.to_string())?;
+        let instances = catch_toolkit_ffi(
+            "MaaToolkitFindGamescopeInstances",
+            Toolkit::find_gamescope_instances,
+        )
+        .and_then(|result| result.map_err(|e| e.to_string()))?;
 
         let result_instances: Vec<GamescopeInstance> = instances
             .into_iter()
@@ -1744,8 +1767,11 @@ pub async fn connect_controller_impl(
                         guard.clone()
                     };
 
-                    let helper =
-                        maa_framework::toolkit::PortalHelper::new().map_err(|e| e.to_string())?;
+                    let helper = catch_toolkit_ffi(
+                        "MaaToolkitPortalHelperCreate",
+                        maa_framework::toolkit::PortalHelper::new,
+                    )
+                    .and_then(|result| result.map_err(|e| e.to_string()))?;
 
                     if let Some(t) = token.as_deref() {
                         if !t.is_empty() {
@@ -1753,7 +1779,18 @@ pub async fn connect_controller_impl(
                         }
                     }
                     helper.set_persist(true);
-                    helper.open_stream().map_err(|e| e.to_string())?;
+                    if let Err(error) = helper.open_stream() {
+                        // 保存的 restore token 失效时，下次连接不应继续复用它。
+                        if token.as_deref().is_some_and(|value| !value.is_empty()) {
+                            warn!(
+                                "Portal open_stream failed with saved restore token; clearing stale token: {error}"
+                            );
+                            if let Ok(mut guard) = state_arc.portal_restore_token.lock() {
+                                *guard = None;
+                            }
+                        }
+                        return Err(error.to_string());
+                    }
 
                     pw_fd = Some(helper.get_pipewire_fd());
                     pw_node = Some(helper.get_pipewire_node_id());
@@ -2045,6 +2082,7 @@ pub fn run_task_impl(
     pipeline_override: &str,
     selected_task_id: Option<&str>,
 ) -> Result<i64, String> {
+    let _task_start = super::update::reserve_task_start(state)?;
     // 提前声明在锁守卫之前，确保即使重建过程中提前 `?` 返回也在释放 instances 锁后 drop。
     let mut stale_tasker: Option<crate::hdr::BoundTasker> = None;
     let task_id = {
@@ -2192,6 +2230,42 @@ pub fn maa_get_task_status(
     Ok(result)
 }
 
+/// 显式停止请求（实例 id → 请求时刻）。
+/// 桌面端与 Web 端共用同一后端进程：把「用户主动停止」的事实放在这里，
+/// 通知结算时读取即可，不再依赖某一侧前端的内存标记。
+static STOP_REQUESTS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, Instant>>,
+> = std::sync::OnceLock::new();
+
+/// 停止请求的有效期：正常结算在秒级完成，超过这个时间视为残留。
+const STOP_REQUEST_TTL: Duration = Duration::from_secs(300);
+
+fn stop_requests() -> &'static std::sync::Mutex<std::collections::HashMap<String, Instant>> {
+    STOP_REQUESTS.get_or_init(Default::default)
+}
+
+fn record_stop_request(instance_id: &str) {
+    if let Ok(mut map) = stop_requests().lock() {
+        let now = Instant::now();
+        map.retain(|_, at| now.duration_since(*at) < STOP_REQUEST_TTL);
+        map.insert(instance_id.to_string(), now);
+        info!("[stop-request#{}] 记录用户主动停止", instance_id);
+    }
+}
+
+/// 取走一次停止请求标记：返回 true 表示本轮由用户主动停止。
+#[tauri::command]
+pub fn maa_take_stop_request(instance_id: String) -> bool {
+    if let Ok(mut map) = stop_requests().lock() {
+        let now = Instant::now();
+        map.retain(|_, at| now.duration_since(*at) < STOP_REQUEST_TTL);
+        if let Some(at) = map.remove(&instance_id) {
+            return now.duration_since(at) < STOP_REQUEST_TTL;
+        }
+    }
+    false
+}
+
 /// 停止任务
 /// 停止任务的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
 pub fn stop_task_impl(state: &MaaState, instance_id: &str) -> Result<(), String> {
@@ -2236,6 +2310,9 @@ pub fn stop_task_impl(state: &MaaState, instance_id: &str) -> Result<(), String>
 
     // 遥测：用户取消，以 cancelled 结束当前运行的 Transaction（幂等，仅首次生效）
     super::telemetry::on_run_cancelled(instance_id);
+
+    // 记录取消意图：Web 端与桌面端都从这里读取，保证「手动停止不通知」跨端一致
+    record_stop_request(instance_id);
 
     tasker.post_stop().map_err(|e| e.to_string())?;
     Ok(())
@@ -2659,5 +2736,94 @@ mod dual_monitor_window_tests {
             win32_screencap_method_name(Win32ScreencapMethod::GDI.bits()),
             "GDI"
         );
+    }
+}
+
+#[cfg(test)]
+mod linux_controller_tests {
+    use super::*;
+
+    #[test]
+    fn builds_gamescope_and_portal_linux_configs() {
+        use maa_framework::common::{LinuxInputMethod, LinuxScreencapMethod};
+
+        let gamescope = build_linux_controller_config(
+            LinuxScreencapMethod::PIPEWIRE.bits(),
+            LinuxInputMethod::LIBEI.bits(),
+            None,
+            None,
+            Some(42),
+            None,
+            None,
+            None,
+            Some("/run/user/1000/gamescope-0-ei"),
+            Some(true),
+        );
+        assert_eq!(gamescope.screencap_method, LinuxScreencapMethod::PIPEWIRE.bits());
+        assert_eq!(gamescope.input_method, LinuxInputMethod::LIBEI.bits());
+        assert_eq!(gamescope.pw_node_id, Some(42));
+        assert_eq!(
+            gamescope.eis_socket_path.as_deref(),
+            Some("/run/user/1000/gamescope-0-ei")
+        );
+        assert_eq!(gamescope.use_win32_vk_code, Some(true));
+
+        let portal = build_linux_controller_config(
+            LinuxScreencapMethod::PIPEWIRE.bits(),
+            LinuxInputMethod::UINPUT.bits(),
+            None,
+            Some(9),
+            Some(8),
+            Some("/dev/uinput"),
+            Some(1920),
+            Some(1080),
+            None,
+            Some(true),
+        );
+        assert_eq!(portal.screencap_method, LinuxScreencapMethod::PIPEWIRE.bits());
+        assert_eq!(portal.input_method, LinuxInputMethod::UINPUT.bits());
+        assert_eq!(portal.pw_socket_fd, Some(9));
+        assert_eq!(portal.pw_node_id, Some(8));
+        assert_eq!(portal.uinput_path.as_deref(), Some("/dev/uinput"));
+        assert_eq!(portal.uinput_screen_width, Some(1920));
+        assert_eq!(portal.uinput_screen_height, Some(1080));
+        assert_eq!(portal.use_win32_vk_code, Some(true));
+    }
+
+    #[test]
+    fn toolkit_panics_become_readable_errors() {
+        let result = catch_toolkit_ffi::<()>("MaaToolkitDesktopWindowList", || panic!("boom"));
+        let error = result.unwrap_err();
+        assert!(error.contains("MaaToolkitDesktopWindowList"));
+        assert!(error.contains("libMaaToolkit"));
+        assert_eq!(catch_toolkit_ffi("ok", || 7), Ok(7));
+    }
+
+    #[test]
+    fn linux_version_gate_accepts_supported_and_rejects_old() {
+        assert!(linux_maafw_version_supported("5.14.2"));
+        assert!(linux_maafw_version_supported("v5.13.0-beta.3"));
+        assert!(!linux_maafw_version_supported("5.12.1"));
+        assert!(!linux_maafw_version_supported("garbage"));
+    }
+}
+
+#[cfg(test)]
+mod stop_request_tests {
+    use super::*;
+
+    #[test]
+    fn stop_request_is_single_use() {
+        let id = "unit-test-single-use";
+        record_stop_request(id);
+        assert!(maa_take_stop_request(id.to_string()));
+        assert!(!maa_take_stop_request(id.to_string()));
+    }
+
+    #[test]
+    fn stop_request_is_per_instance() {
+        record_stop_request("unit-test-a");
+        assert!(!maa_take_stop_request("unit-test-b".to_string()));
+        assert!(maa_take_stop_request("unit-test-a".to_string()));
     }
 }

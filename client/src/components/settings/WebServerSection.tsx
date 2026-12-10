@@ -3,6 +3,7 @@ import { ExternalLink } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { isTauri, loggers } from '@/utils';
 import { useAppStore } from '@/stores/appStore.ts';
+import { useShallow } from 'zustand/react/shallow';
 import { SwitchButton } from '@/components/FormControls.tsx';
 
 export function WebServerSection({ compact = false }: { compact?: boolean }) {
@@ -14,7 +15,16 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
     setWebServerEnabled,
     webServerPort: configuredPort,
     setWebServerPort: setConfiguredPort,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((state) => ({
+      allowLanAccess: state.allowLanAccess,
+      setAllowLanAccess: state.setAllowLanAccess,
+      webServerEnabled: state.webServerEnabled,
+      setWebServerEnabled: state.setWebServerEnabled,
+      webServerPort: state.webServerPort,
+      setWebServerPort: state.setWebServerPort,
+    })),
+  );
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
   const [portInput, setPortInput] = useState(String(configuredPort));
   const [webServerPort, setWebServerPort] = useState<number>(0);

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
+import { useShallow } from 'zustand/react/shallow';
 import { useOptionalShell } from '@/components/shell/ShellContext';
 import { loggers } from '@/utils/logger';
 import { isDebugVersion } from '@/services/updateService';
@@ -83,7 +84,15 @@ export function OnboardingOverlay() {
     setShowAddTaskPanel,
     projectInterface,
     currentPage,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((state) => ({
+      onboardingCompleted: state.onboardingCompleted,
+      setOnboardingCompleted: state.setOnboardingCompleted,
+      setShowAddTaskPanel: state.setShowAddTaskPanel,
+      projectInterface: state.projectInterface,
+      currentPage: state.currentPage,
+    })),
+  );
 
   const isDevMode = useMemo(
     () => import.meta.env.DEV || isDebugVersion(projectInterface?.version),

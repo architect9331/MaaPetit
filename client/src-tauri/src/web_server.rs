@@ -11,17 +11,17 @@ use std::time::{Duration, Instant};
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Query, State,
+        Query, Request, State,
     },
-    http::{header, HeaderMap, Method, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
+    middleware::{self, Next},
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
 #[cfg(not(debug_assertions))]
 use rust_embed::RustEmbed;
-use tower_http::cors::Any;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::commands::{
     aggregator::{AggregatorError, AggregatorFetchRequest, AggregatorMutateRequest, AggregatorState},
@@ -35,7 +35,7 @@ use crate::commands::{
         post_screencap_impl, run_task_impl, stop_task_impl,
     },
     types::{AgentConfig, ControllerConfig, ControllerInfo, MaaState, TaskConfig},
-    utils::{emit_callback_event, emit_config_changed, emit_state_changed},
+    utils::{emit_callback_event, emit_config_changed, emit_state_changed, normalize_path},
 };
 use crate::ws_broadcast::WsBroadcast;
 
@@ -44,8 +44,8 @@ pub const DEFAULT_PORT: u16 = 12701;
 /// 端口搜索范围上限
 const MAX_PORT_ATTEMPTS: u16 = 10;
 
-/// 全局存储 Web 服务器是否已启用（由配置控制）
-static WEB_SERVER_ENABLED: AtomicBool = AtomicBool::new(true);
+/// 全局存储 Web 服务器是否已启用（由配置控制，默认关闭以缩小本地攻击面）
+static WEB_SERVER_ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// 全局存储 Web 服务器实际监听端口（供前端查询）
 static ACTUAL_PORT: AtomicU16 = AtomicU16::new(0);
@@ -312,6 +312,263 @@ struct WebState {
     maa_state: Arc<MaaState>,
     app_handle: tauri::AppHandle,
     ws_broadcast: Arc<WsBroadcast>,
+    actual_port: u16,
+    allow_lan_access: bool,
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim_start_matches('[').trim_end_matches(']');
+    trimmed.eq_ignore_ascii_case("localhost") || trimmed == "127.0.0.1" || trimmed == "::1"
+}
+
+fn is_lan_host(host: &str) -> bool {
+    let trimmed = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = trimmed.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(v4) => {
+                let octets = v4.octets();
+                v4.is_private()
+                    || v4.is_loopback()
+                    || v4.is_link_local()
+                    || (octets[0] == 100 && (64..=127).contains(&octets[1]))
+            }
+            IpAddr::V6(v6) => {
+                let first = v6.segments()[0];
+                v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+            }
+        };
+    }
+    trimmed.to_ascii_lowercase().ends_with(".local")
+        || get_local_ip().is_some_and(|lan| trimmed.eq_ignore_ascii_case(lan))
+}
+
+/// 校验浏览器 Origin 是否在允许的本地/Tauri/局域网白名单内。
+fn is_allowed_origin(
+    origin: &str,
+    request_host: Option<&str>,
+    actual_port: u16,
+    allow_lan_access: bool,
+) -> bool {
+    // Tauri WebView 内嵌源（macOS/Linux: tauri://localhost；Windows WebView2: http(s)://tauri.localhost）
+    if origin.eq_ignore_ascii_case("tauri://localhost")
+        || origin.eq_ignore_ascii_case("http://tauri.localhost")
+        || origin.eq_ignore_ascii_case("https://tauri.localhost")
+    {
+        return true;
+    }
+
+    let Ok(uri) = origin.parse::<axum::http::Uri>() else {
+        return false;
+    };
+    let Some(scheme) = uri.scheme_str() else {
+        return false;
+    };
+    if !matches!(scheme, "http" | "https") {
+        return false;
+    }
+    let Some(authority) = uri.authority() else {
+        return false;
+    };
+    let origin_host = authority.host();
+    if origin_host.is_empty() {
+        return false;
+    }
+    if uri.query().is_some() || !matches!(uri.path(), "" | "/") {
+        return false;
+    }
+
+    let origin_port = uri
+        .port_u16()
+        .unwrap_or(if scheme == "https" { 443 } else { 80 });
+    let is_dev_vite_port = cfg!(debug_assertions) && scheme == "http" && origin_port == 1420;
+    let port_matches = (actual_port > 0 && origin_port == actual_port) || is_dev_vite_port;
+
+    if is_loopback_host(origin_host) {
+        return port_matches;
+    }
+
+    if allow_lan_access && port_matches && is_lan_host(origin_host) {
+        let Some(host_header) = request_host else {
+            return false;
+        };
+        if authority.as_str().eq_ignore_ascii_case(host_header) {
+            return true;
+        }
+        if is_dev_vite_port {
+            return host_header
+                .parse::<axum::http::uri::Authority>()
+                .ok()
+                .is_some_and(|backend| origin_host.eq_ignore_ascii_case(backend.host()));
+        }
+    }
+
+    false
+}
+
+fn is_allowed_origin_value(
+    origin: &HeaderValue,
+    headers: &HeaderMap,
+    actual_port: u16,
+    allow_lan_access: bool,
+) -> bool {
+    let Ok(origin_str) = origin.to_str() else {
+        return false;
+    };
+    let request_host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+    is_allowed_origin(origin_str, request_host, actual_port, allow_lan_access)
+}
+
+fn is_api_request_origin_allowed(
+    method: &Method,
+    headers: &HeaderMap,
+    actual_port: u16,
+    allow_lan_access: bool,
+) -> bool {
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        return is_allowed_origin_value(origin, headers, actual_port, allow_lan_access);
+    }
+
+    // 拦截不带 Origin 的跨站状态变更请求（例如浏览器 simple POST / 表单 CSRF）
+    let is_state_changing = matches!(
+        *method,
+        Method::POST | Method::PUT | Method::DELETE | Method::PATCH
+    );
+    if is_state_changing {
+        if let Some(fetch_site) = headers
+            .get("sec-fetch-site")
+            .and_then(|v| v.to_str().ok())
+        {
+            if fetch_site.eq_ignore_ascii_case("cross-site") {
+                return false;
+            }
+        }
+    }
+
+    true
+}
+
+async fn enforce_api_origin(
+    State(state): State<WebState>,
+    req: Request,
+    next: Next,
+) -> axum::response::Response {
+    if !is_api_request_origin_allowed(
+        req.method(),
+        req.headers(),
+        state.actual_port,
+        state.allow_lan_access,
+    ) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "拒绝来自未授权来源的跨域请求" })),
+        )
+            .into_response();
+    }
+    next.run(req).await
+}
+
+fn trusted_agent_configs_from_interface(interface: &serde_json::Value) -> Vec<AgentConfig> {
+    let Some(agent_val) = interface.get("agent") else {
+        return Vec::new();
+    };
+    if agent_val.is_array() {
+        serde_json::from_value::<Vec<AgentConfig>>(agent_val.clone()).unwrap_or_default()
+    } else if agent_val.is_object() {
+        serde_json::from_value::<AgentConfig>(agent_val.clone())
+            .map(|cfg| vec![cfg])
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    }
+}
+
+fn agent_config_matches(a: &AgentConfig, b: &AgentConfig) -> bool {
+    let a_args = a.child_args.as_deref().unwrap_or(&[]);
+    let b_args = b.child_args.as_deref().unwrap_or(&[]);
+    a.child_exec == b.child_exec
+        && a_args == b_args
+        && a.identifier == b.identifier
+        && a.timeout == b.timeout
+}
+
+/// HTTP 入口绝不执行客户端任意下发的 Agent 可执行文件；仅允许与当前 interface.json 声明完全一致的受信任 Agent。
+fn resolve_http_agent_configs(
+    requested: Option<Vec<AgentConfig>>,
+    project_interface: Option<&serde_json::Value>,
+) -> Result<Option<Vec<AgentConfig>>, &'static str> {
+    let Some(requested_list) = requested else {
+        return Ok(None);
+    };
+    if requested_list.is_empty() {
+        return Ok(None);
+    }
+
+    let trusted = project_interface
+        .map(trusted_agent_configs_from_interface)
+        .unwrap_or_default();
+    if trusted.is_empty() {
+        return Err("当前配置未声明受信任的 Agent，拒绝通过 HTTP 启动自定义进程");
+    }
+
+    let mut matched = Vec::with_capacity(requested_list.len());
+    for req in &requested_list {
+        let Some(trusted_cfg) = trusted.iter().find(|t| agent_config_matches(req, t)) else {
+            return Err("拒绝启动未在 interface.json 中声明的 Agent 配置");
+        };
+        matched.push(trusted_cfg.clone());
+    }
+    Ok(Some(matched))
+}
+
+fn is_path_within_base(candidate: &str, base_path: &str) -> bool {
+    if candidate.trim().is_empty() || base_path.trim().is_empty() {
+        return false;
+    }
+    let normalized_base = normalize_path(base_path);
+    let candidate_path = std::path::Path::new(candidate);
+    let resolved = if candidate_path.is_absolute() {
+        normalize_path(candidate)
+    } else {
+        normalize_path(&normalized_base.join(candidate_path).to_string_lossy())
+    };
+    resolved.starts_with(&normalized_base)
+}
+
+fn is_controller_allowed_by_interface(
+    config: &ControllerConfig,
+    project_interface: Option<&serde_json::Value>,
+) -> bool {
+    let Some(controllers) = project_interface
+        .and_then(|pi| pi.get("controller"))
+        .and_then(|v| v.as_array())
+    else {
+        // interface 尚未加载时拒绝高风险的外部可执行文件控制器（Adb）
+        return !matches!(config, ControllerConfig::Adb { .. });
+    };
+
+    let expected_type = match config {
+        ControllerConfig::Adb { .. } => "Adb",
+        ControllerConfig::Win32 { .. } => "Win32",
+        ControllerConfig::MacOS { .. } => "MacOS",
+        ControllerConfig::WlRoots { .. } => "WlRoots",
+        ControllerConfig::Gamepad { .. } => "Gamepad",
+        ControllerConfig::PlayCover { .. } => "PlayCover",
+        ControllerConfig::Linux { .. } => "Linux",
+    };
+
+    controllers.iter().any(|entry| {
+        entry
+            .get("type")
+            .and_then(|t| t.as_str())
+            .is_some_and(|t| t.eq_ignore_ascii_case(expected_type))
+    })
+}
+
+fn is_allowed_background_image_ext(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico"
+    )
 }
 
 /// 启动 Web 服务器（在独立的 tokio 任务中运行，不阻塞 Tauri 启动）
@@ -326,15 +583,115 @@ pub async fn start_web_server(
     port: u16,
     allow_lan_access: bool,
 ) {
+    let Some((mut shutdown_rx, _running_guard)) = server_lifecycle().register() else {
+        log::info!("Web server startup skipped because shutdown was already requested");
+        return;
+    };
+
+    let (bind_host, bind_ip) = if allow_lan_access {
+        ("0.0.0.0", IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+    } else {
+        ("127.0.0.1", IpAddr::V4(Ipv4Addr::LOCALHOST))
+    };
+
+    // 端口绑定策略：
+    // 1. 先对默认端口重试几次（处理开发热重载或重启瞬间旧进程尚未完全释放的瞬态冲突）
+    // 2. 若仍失败，尝试后续端口（port+1, port+2, ...）
+    let listener = {
+        let mut result = None;
+
+        // Phase 1: 重试默认端口（最多 3 次，间隔 1s）
+        for attempt in 0..3 {
+            if shutdown_rx.try_recv().is_ok() {
+                log::info!("Web server bind aborted due to shutdown");
+                return;
+            }
+            let addr = SocketAddr::new(bind_ip, port);
+            match bind_non_inheritable_listener(addr) {
+                Ok(l) => {
+                    result = Some((l, port));
+                    break;
+                }
+                Err(e) => {
+                    log::warn!(
+                        "Web server bind attempt {}/3 on port {}: {}, retrying in 1s...",
+                        attempt + 1,
+                        port,
+                        e
+                    );
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                        _ = &mut shutdown_rx => {
+                            log::info!("Web server bind retry interrupted by shutdown");
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Phase 2: 默认端口不可用，尝试递增端口
+        if result.is_none() {
+            for offset in 1..MAX_PORT_ATTEMPTS {
+                if shutdown_rx.try_recv().is_ok() {
+                    log::info!("Web server fallback bind aborted due to shutdown");
+                    return;
+                }
+                let Some(try_port) = port.checked_add(offset) else {
+                    break;
+                };
+                let addr = SocketAddr::new(bind_ip, try_port);
+                match bind_non_inheritable_listener(addr) {
+                    Ok(l) => {
+                        result = Some((l, try_port));
+                        break;
+                    }
+                    Err(e) => {
+                        log::warn!("Web server port {} unavailable: {}", try_port, e);
+                    }
+                }
+            }
+        }
+
+        result
+    };
+
+    let Some((listener, actual_port)) = listener else {
+        log::error!(
+            "Web server failed to bind on any port in range {}-{}",
+            port,
+            port.saturating_add(MAX_PORT_ATTEMPTS - 1)
+        );
+        return;
+    };
+
+    ACTUAL_PORT.store(actual_port, Ordering::Relaxed);
+    if actual_port != port {
+        log::info!(
+            "Web server listening on http://{}:{} (fallback from default port {})",
+            bind_host,
+            actual_port,
+            port
+        );
+    } else {
+        log::info!(
+            "Web server listening on http://{}:{}",
+            bind_host,
+            actual_port
+        );
+    }
+
     let state = WebState {
         aggregator,
         app_config,
         maa_state,
         app_handle,
         ws_broadcast,
+        actual_port,
+        allow_lan_access,
     };
 
-    // API 路由
+    // API 路由（统一附加来源白名单校验，拦截跨站请求与简单 POST CSRF）
     let api_routes = Router::new()
         .route("/aggregator/fetch", post(handle_aggregator_fetch))
         .route("/aggregator/icon", get(handle_aggregator_icon))
@@ -346,10 +703,6 @@ pub async fn start_web_server(
         .route("/account-state", get(handle_get_account_state))
         .route("/fishing-stats", get(handle_get_fishing_stats))
         .route("/fishing-stats/clear", post(handle_clear_fishing_stats))
-        .route(
-            "/wardrobe-scoring",
-            get(handle_get_wardrobe_scoring).put(handle_save_wardrobe_scoring),
-        )
         .route(
             "/config",
             get(handle_get_config)
@@ -433,6 +786,10 @@ pub async fn start_web_server(
         )
         // 本地文件代理（浏览器通过此端点访问 exe 目录下的资源文件）
         .route("/local-file", get(handle_serve_local_file))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            enforce_api_origin,
+        ))
         .with_state(state);
 
     // 主路由：API + 静态前端页面
@@ -477,131 +834,30 @@ pub async fn start_web_server(
         }
     }
 
-    #[cfg(debug_assertions)]
+    // 仅允许 Tauri WebView、本机同端口（及 debug 模式 Vite 1420）和开启局域网访问时的私网同端口来源。
     let cors = CorsLayer::new()
-        .allow_origin(Any)
+        .allow_origin(AllowOrigin::predicate(move |origin, parts| {
+            is_allowed_origin_value(origin, &parts.headers, actual_port, allow_lan_access)
+        }))
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
-        .allow_headers(Any);
-
-    // 生产模式：前端从 tauri://localhost 加载（嵌入资源），fetch http://127.0.0.1:12701/api/* 是跨域。
-    // 必须允许任意 Origin，否则浏览器拦截所有 API 调用（表现为 "Could not connect to localhost"）。
-    #[cfg(not(debug_assertions))]
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
-        .allow_headers(Any);
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            header::AUTHORIZATION,
+        ]);
 
     let app = app.layer(cors);
 
-    let Some((mut shutdown_rx, _running_guard)) = server_lifecycle().register() else {
-        log::info!("Web server startup skipped because shutdown was already requested");
-        return;
-    };
-
-    let (bind_host, bind_ip) = if allow_lan_access {
-        ("0.0.0.0", IpAddr::V4(Ipv4Addr::UNSPECIFIED))
-    } else {
-        ("127.0.0.1", IpAddr::V4(Ipv4Addr::LOCALHOST))
-    };
-
-    // 端口绑定策略：
-    // 1. 先对默认端口重试几次（处理开发热重载或重启瞬间旧进程尚未完全释放的瞬态冲突）
-    // 2. 若仍失败，尝试后续端口（port+1, port+2, ...）
-    let listener = {
-        let mut result = None;
-
-        // Phase 1: 重试默认端口（最多 3 次，间隔 1s）
-        for attempt in 0..3 {
-            if shutdown_rx.try_recv().is_ok() {
-                log::info!("Web server bind aborted due to shutdown");
-                return;
-            }
-            let addr = SocketAddr::new(bind_ip, port);
-            match bind_non_inheritable_listener(addr) {
-                Ok(l) => {
-                    result = Some((l, port));
-                    break;
-                }
-                Err(e) => {
-                    log::warn!(
-                        "Web server bind attempt {}/3 on port {}: {}, retrying in 1s...",
-                        attempt + 1,
-                        port,
-                        e
-                    );
-                    tokio::select! {
-                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-                        _ = &mut shutdown_rx => {
-                            log::info!("Web server bind retry interrupted by shutdown");
-                            return;
-                        }
-                    }
-                }
+    // 在 _running_guard 之前完成并释放 listener，确保 shutdown_web_server() 返回时
+    // 监听套接字已在内核关闭，新启动的进程能直接复用原端口。
+    tokio::select! {
+        res = axum::serve(listener, app) => {
+            if let Err(e) = res {
+                log::error!("Web server error: {}", e);
             }
         }
-
-        // Phase 2: 默认端口不可用，尝试递增端口
-        if result.is_none() {
-            for offset in 1..MAX_PORT_ATTEMPTS {
-                if shutdown_rx.try_recv().is_ok() {
-                    log::info!("Web server fallback bind aborted due to shutdown");
-                    return;
-                }
-                let Some(try_port) = port.checked_add(offset) else {
-                    break;
-                };
-                let addr = SocketAddr::new(bind_ip, try_port);
-                match bind_non_inheritable_listener(addr) {
-                    Ok(l) => {
-                        result = Some((l, try_port));
-                        break;
-                    }
-                    Err(e) => {
-                        log::warn!("Web server port {} unavailable: {}", try_port, e);
-                    }
-                }
-            }
-        }
-
-        result
-    };
-
-    match listener {
-        Some((listener, actual_port)) => {
-            ACTUAL_PORT.store(actual_port, Ordering::Relaxed);
-            if actual_port != port {
-                log::info!(
-                    "Web server listening on http://{}:{} (fallback from default port {})",
-                    bind_host,
-                    actual_port,
-                    port
-                );
-            } else {
-                log::info!(
-                    "Web server listening on http://{}:{}",
-                    bind_host,
-                    actual_port
-                );
-            }
-            // 在 _running_guard 之前完成并释放 listener，确保 shutdown_web_server() 返回时
-            // 监听套接字已在内核关闭，新启动的进程能直接复用原端口。
-            tokio::select! {
-                res = axum::serve(listener, app) => {
-                    if let Err(e) = res {
-                        log::error!("Web server error: {}", e);
-                    }
-                }
-                _ = &mut shutdown_rx => {
-                    log::info!("Web server shutting down on port {}", actual_port);
-                }
-            }
-        }
-        None => {
-            log::error!(
-                "Web server failed to bind on any port in range {}-{}",
-                port,
-                port.saturating_add(MAX_PORT_ATTEMPTS - 1)
-            );
+        _ = &mut shutdown_rx => {
+            log::info!("Web server shutting down on port {}", actual_port);
         }
     }
 }
@@ -615,34 +871,16 @@ pub async fn start_web_server(
 async fn handle_ws_upgrade(
     ws: WebSocketUpgrade,
     State(state): State<WebState>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
-    #[cfg(not(debug_assertions))]
-    if !is_same_origin_ws_request(&_headers) {
-        return StatusCode::FORBIDDEN.into_response();
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        if !is_allowed_origin_value(origin, &headers, state.actual_port, state.allow_lan_access) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
     }
 
     ws.on_upgrade(move |socket| handle_ws_connection(socket, state))
         .into_response()
-}
-
-#[cfg(not(debug_assertions))]
-fn is_same_origin_ws_request(headers: &HeaderMap) -> bool {
-    let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
-        // 非浏览器客户端通常不带 Origin，保守兼容
-        return true;
-    };
-    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
-        return false;
-    };
-    origin
-        .parse::<axum::http::Uri>()
-        .ok()
-        .and_then(|uri| {
-            uri.authority()
-                .map(|a| a.as_str().eq_ignore_ascii_case(host))
-        })
-        .unwrap_or(false)
 }
 
 /// 每个 WebSocket 连接的处理循环
@@ -937,6 +1175,28 @@ async fn handle_connect_controller(
     axum::extract::Path(instance_id): axum::extract::Path<String>,
     Json(config): Json<ControllerConfig>,
 ) -> impl IntoResponse {
+    let project_interface = match state.app_config.project_interface.lock() {
+        Ok(pi) => pi.clone(),
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": "读取 interface 状态失败" })),
+            )
+                .into_response();
+        }
+    };
+    if !is_controller_allowed_by_interface(&config, project_interface.as_ref()) {
+        log::warn!(
+            "Web server rejected undeclared controller type on instance {}",
+            instance_id
+        );
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "当前配置未声明该类型的控制器，拒绝连接" })),
+        )
+            .into_response();
+    }
+
     ensure_instance_exists(&state.maa_state, &instance_id);
 
     let app_handle = state.app_handle.clone();
@@ -980,6 +1240,28 @@ async fn handle_load_resource(
                 .into_response();
         }
     };
+
+    let base_path = match state.app_config.base_path.lock() {
+        Ok(base_path) => base_path.clone(),
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": "读取基础路径失败" })),
+            )
+                .into_response();
+        }
+    };
+    if paths.iter().any(|p| !is_path_within_base(p, &base_path)) {
+        log::warn!(
+            "Web server rejected resource path outside base_path for instance {}",
+            instance_id
+        );
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "非法资源路径，拒绝加载" })),
+        )
+            .into_response();
+    }
 
     let app_handle = state.app_handle.clone();
     let on_event: Arc<dyn Fn(&str, &str) + Send + Sync + 'static> =
@@ -1068,29 +1350,60 @@ async fn handle_start_tasks(
     axum::extract::Path(instance_id): axum::extract::Path<String>,
     Json(body): Json<StartTasksRequest>,
 ) -> impl IntoResponse {
-    ensure_instance_exists(&state.maa_state, &instance_id);
+    let (base_path, project_interface) = match (
+        state.app_config.base_path.lock(),
+        state.app_config.project_interface.lock(),
+    ) {
+        (Ok(base_path), Ok(pi)) => (base_path.clone(), pi.clone()),
+        _ => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": "读取服务端配置状态失败" })),
+            )
+                .into_response();
+        }
+    };
 
-    let cwd = match body.cwd {
-        Some(cwd) => cwd,
-        None => match state.app_config.base_path.lock() {
-            Ok(base_path) => base_path.clone(),
-            Err(_) => {
+    if let Some(requested_cwd) = body.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if requested_cwd != "." && !is_path_within_base(requested_cwd, &base_path) {
+            log::warn!(
+                "Web server rejected out-of-bounds cwd on tasks/start for instance {}",
+                instance_id
+            );
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({ "error": "拒绝使用基础目录之外的工作目录" })),
+            )
+                .into_response();
+        }
+    }
+
+    let trusted_agent_configs =
+        match resolve_http_agent_configs(body.agent_configs, project_interface.as_ref()) {
+            Ok(cfgs) => cfgs,
+            Err(msg) => {
+                log::warn!(
+                    "Web server rejected untrusted agent_configs on instance {}: {}",
+                    instance_id,
+                    msg
+                );
                 return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(serde_json::json!({ "error": "读取基础路径失败" })),
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({ "error": msg })),
                 )
                     .into_response();
             }
-        },
-    };
+        };
+
+    ensure_instance_exists(&state.maa_state, &instance_id);
 
     match start_tasks_impl(
         state.app_handle,
         &state.maa_state,
         instance_id,
         body.tasks,
-        body.agent_configs,
-        cwd,
+        trusted_agent_configs,
+        base_path,
         body.tcp_compat_mode.unwrap_or(false),
         body.pi_envs,
         body.reset_state.unwrap_or(true),
@@ -1338,14 +1651,24 @@ async fn handle_get_background_image(State(state): State<WebState>) -> impl Into
         .map(|s| s.to_string());
 
     match image_path {
-        Some(path) => match std::fs::read(&path) {
-            Ok(data) => {
-                let ext = path.rsplit('.').next().unwrap_or("");
-                let content_type = mime_from_extension(ext);
-                (StatusCode::OK, [(header::CONTENT_TYPE, content_type)], data).into_response()
+        Some(path) => {
+            let ext = std::path::Path::new(&path)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("");
+            if !is_allowed_background_image_ext(ext) {
+                return (StatusCode::FORBIDDEN, "不支持的背景图文件类型").into_response();
             }
-            Err(e) => (StatusCode::NOT_FOUND, format!("背景图读取失败: {}", e)).into_response(),
-        },
+            match std::fs::read(&path) {
+                Ok(data) => {
+                    let content_type = mime_from_extension(&ext.to_ascii_lowercase());
+                    (StatusCode::OK, [(header::CONTENT_TYPE, content_type)], data).into_response()
+                }
+                Err(e) => {
+                    (StatusCode::NOT_FOUND, format!("背景图读取失败: {}", e)).into_response()
+                }
+            }
+        }
         None => (StatusCode::NOT_FOUND, "未设置背景图片").into_response(),
     }
 }
@@ -1473,23 +1796,6 @@ async fn handle_clear_fishing_stats(
         .await
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-async fn handle_get_wardrobe_scoring() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::wardrobe_scoring::get_wardrobe_scoring()
-        .await
-        .map(Json)
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))
-}
-
-async fn handle_save_wardrobe_scoring(
-    Json(body): Json<serde_json::Value>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let key = body["account_key"].as_str().unwrap_or("").to_owned();
-    crate::commands::wardrobe_scoring::save_wardrobe_scoring(key, body["settings"].clone())
-        .await
-        .map(|()| Json(serde_json::json!({"ok": true})))
-        .map_err(|error| (StatusCode::BAD_REQUEST, error))
 }
 
 fn aggregator_http_error(error: AggregatorError) -> axum::response::Response {
@@ -1708,5 +2014,221 @@ mod listener_lifecycle_tests {
             port,
             rebind_result.err()
         );
+    }
+}
+
+#[cfg(test)]
+mod security_hardening_tests {
+    use super::*;
+
+    #[test]
+    fn origin_allowlist_accepts_tauri_and_loopback_and_rejects_external() {
+        for origin in [
+            "tauri://localhost",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+            "http://127.0.0.1:12701",
+            "http://localhost:12701",
+            "http://[::1]:12701",
+        ] {
+            assert!(
+                is_allowed_origin(origin, Some("127.0.0.1:12701"), 12701, false),
+                "expected allowed origin: {}",
+                origin
+            );
+        }
+
+        for origin in [
+            "https://evil.example",
+            "http://evil.example:12701",
+            "http://localhost.evil:12701",
+            "http://127.0.0.1:9999",
+            "null",
+            "file://",
+            "javascript:alert(1)",
+            "http://192.168.1.20:12701",
+        ] {
+            assert!(
+                !is_allowed_origin(origin, Some("127.0.0.1:12701"), 12701, false),
+                "expected rejected origin: {}",
+                origin
+            );
+        }
+    }
+
+    #[test]
+    fn origin_allowlist_lan_access_requires_opt_in_and_private_host() {
+        assert!(!is_allowed_origin(
+            "http://192.168.1.50:12701",
+            Some("192.168.1.50:12701"),
+            12701,
+            false
+        ));
+        assert!(is_allowed_origin(
+            "http://192.168.1.50:12701",
+            Some("192.168.1.50:12701"),
+            12701,
+            true
+        ));
+        assert!(is_allowed_origin(
+            "http://100.88.12.3:12701",
+            Some("100.88.12.3:12701"),
+            12701,
+            true
+        ));
+        // Mismatched Host header or public IP / public domain must still be rejected
+        assert!(!is_allowed_origin(
+            "http://192.168.1.50:12701",
+            Some("192.168.1.99:12701"),
+            12701,
+            true
+        ));
+        assert!(!is_allowed_origin(
+            "http://8.8.8.8:12701",
+            Some("8.8.8.8:12701"),
+            12701,
+            true
+        ));
+        assert!(!is_allowed_origin(
+            "https://evil.example:12701",
+            Some("evil.example:12701"),
+            12701,
+            true
+        ));
+    }
+
+    #[test]
+    fn api_origin_guard_blocks_cross_site_simple_post_without_origin() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, "127.0.0.1:12701".parse().unwrap());
+        headers.insert("sec-fetch-site", "cross-site".parse().unwrap());
+
+        assert!(!is_api_request_origin_allowed(
+            &Method::POST,
+            &headers,
+            12701,
+            false
+        ));
+        assert!(!is_api_request_origin_allowed(
+            &Method::PUT,
+            &headers,
+            12701,
+            false
+        ));
+        // Non-CORS <img> GET from Tauri WebView without Origin stays compatible
+        assert!(is_api_request_origin_allowed(
+            &Method::GET,
+            &headers,
+            12701,
+            false
+        ));
+
+        // Disallowed Origin on GET is still rejected
+        headers.insert(header::ORIGIN, "https://evil.example".parse().unwrap());
+        assert!(!is_api_request_origin_allowed(
+            &Method::GET,
+            &headers,
+            12701,
+            false
+        ));
+    }
+
+    #[test]
+    fn http_agent_configs_rejects_arbitrary_exec_and_allows_interface_agent() {
+        let pi = serde_json::json!({
+            "agent": {
+                "child_exec": "./python/python.exe",
+                "child_args": ["-u", "-m", "maapetit.agent"]
+            }
+        });
+
+        assert!(resolve_http_agent_configs(None, Some(&pi))
+            .unwrap()
+            .is_none());
+        assert!(resolve_http_agent_configs(Some(vec![]), Some(&pi))
+            .unwrap()
+            .is_none());
+
+        let legitimate = AgentConfig {
+            child_exec: "./python/python.exe".to_string(),
+            child_args: Some(vec!["-u".to_string(), "-m".to_string(), "maapetit.agent".to_string()]),
+            identifier: None,
+            timeout: None,
+        };
+        let resolved = resolve_http_agent_configs(Some(vec![legitimate]), Some(&pi))
+            .expect("interface agent should be allowed")
+            .expect("should return trusted agent");
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].child_exec, "./python/python.exe");
+
+        let malicious_exec = AgentConfig {
+            child_exec: "cmd.exe".to_string(),
+            child_args: Some(vec!["/c".to_string(), "calc.exe".to_string()]),
+            identifier: None,
+            timeout: None,
+        };
+        assert!(resolve_http_agent_configs(Some(vec![malicious_exec]), Some(&pi)).is_err());
+
+        let tampered_args = AgentConfig {
+            child_exec: "./python/python.exe".to_string(),
+            child_args: Some(vec!["-c".to_string(), "import os; os.system('calc')".to_string()]),
+            identifier: None,
+            timeout: None,
+        };
+        assert!(resolve_http_agent_configs(Some(vec![tampered_args]), Some(&pi)).is_err());
+        assert!(resolve_http_agent_configs(Some(vec![resolved[0].clone()]), None).is_err());
+    }
+
+    #[test]
+    fn http_controller_check_rejects_undeclared_adb_exec() {
+        let pi = serde_json::json!({
+            "controller": [{ "name": "petit_windows", "type": "Win32" }]
+        });
+        let win32 = ControllerConfig::Win32 {
+            handle: 123,
+            screencap_method: 0,
+            screencap_fallbacks: vec![],
+            mouse_method: 0,
+            keyboard_method: 0,
+            display_short_side: Some(720),
+            hdr_mode: None,
+            hdr_brightness: None,
+            hdr_proxy: None,
+        };
+        let adb = ControllerConfig::Adb {
+            adb_path: "C:\\evil\\cmd.exe".to_string(),
+            address: "127.0.0.1:5555".to_string(),
+            screencap_methods: "0".to_string(),
+            input_methods: "0".to_string(),
+            config: "{}".to_string(),
+            display_short_side: None,
+        };
+        assert!(is_controller_allowed_by_interface(&win32, Some(&pi)));
+        assert!(!is_controller_allowed_by_interface(&adb, Some(&pi)));
+        assert!(!is_controller_allowed_by_interface(&adb, None));
+    }
+
+    #[test]
+    fn path_within_base_and_background_ext_checks() {
+        let base = if cfg!(windows) {
+            "F:\\MaaPetit"
+        } else {
+            "/opt/maapetit"
+        };
+        assert!(is_path_within_base("./resource", base));
+        assert!(is_path_within_base(base, base));
+        assert!(!is_path_within_base("../other", base));
+        if cfg!(windows) {
+            assert!(is_path_within_base("F:\\MaaPetit\\resource", base));
+            assert!(!is_path_within_base("C:\\Windows\\System32", base));
+        }
+
+        assert!(is_allowed_background_image_ext("png"));
+        assert!(is_allowed_background_image_ext("JPG"));
+        assert!(is_allowed_background_image_ext("webp"));
+        assert!(!is_allowed_background_image_ext("svg"));
+        assert!(!is_allowed_background_image_ext("json"));
+        assert!(!is_allowed_background_image_ext("ini"));
+        assert!(!is_allowed_background_image_ext(""));
     }
 }

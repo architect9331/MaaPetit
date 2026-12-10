@@ -14,23 +14,14 @@ MaaPetit/
 |   |-- image/                # UI 模板匹配素材
 |   |-- model/                # PP-OCRv6 small 模型及鱼影检测、海岸分割 ONNX 模型
 |   `-- pipeline/             # MaaFramework 流水线节点定义（5 个 JSON 文件）
-|-- agent/
-|   |-- main.py               # AgentServer 进程入口与动作/识别器集中导入
-|   |-- registration.py       # @agent_action / @agent_recognition 装饰器与异常留证
-|   |-- action/               # 11 个自定义动作模块（日常、钓鱼、做菜、常驻辅助、启停）
-|   |-- recognition/          # 自定义 UI 亮色/HSV 模板识别器（ui_template.py）
-|   |-- navigation/           # 3D 信标导航、M 图定位返海与平滑掉头伺服（5 个模块）
-|   |-- daily/                # 日常运行时封装、游戏日时钟与 UI 辅助
-|   `-- *.py                  # task_control、mouse_guard、ort_ctypes、视觉与遥测基础设施
+|-- src/maapetit/             # Python 3.12 包：paths.py、mcp.py 与 agent/（动作、视觉、寻路、ONNX）
 |-- client/
 |   |-- src/                  # React 19 + TypeScript + Zustand 桌面与 Web 共用前端
 |   `-- src-tauri/            # Rust 宿主（mxu）、HDR WGC 色调映射控制器、Axum Web 服务
-|-- ai/
-|   |-- mcp_server.py         # 零第三方依赖的 stdio MCP 配置辅助服务器（8 个工具）
-|   `-- skills/maapetit-setup/# 供用户复制到外部 AI 客户端的首次配置引导技能
+|-- ai/                       # 用户首次配置引导技能（skills/maapetit-setup/）与弃用 mcp_server.py 垫片
 |-- build/                    # 运行时依赖锁、OCR 模型哈希锁与在线更新镜像配置
 |-- scripts/                  # PowerShell 构建入口、源码校验、增量补丁与发布同步脚本
-|-- tests/                    # Python 标准库 unittest 测试套件
+|-- tests/                    # Python pytest 单元测试套件
 |-- docs/                     # 双语文档树（zh-cn/、en-us/）、共享截图（images/）与 nav.json
 `-- licenses/                 # 上游开源组件许可证原文
 ```
@@ -45,8 +36,9 @@ MaaPetit/
 | Node.js | `24.13.0` | `.node-version` | `scripts/build.ps1` 构建前端前强制核对主次补丁版本 |
 | pnpm | `10.28.0` | `client/package.json` (`packageManager`) | 构建脚本自动安装到 `.build/build-tools/` 并启用 `--frozen-lockfile` |
 | Rust 工具链 | `1.99.0` (MSVC) | `rust-toolchain.toml` | Tauri 桌面端构建启用 `Cargo.lock` 与 `--locked` |
-| 构建机 Python | `>= 3.11` | `scripts/build.ps1` | 仅用标准库运行 `scripts/release.py` |
-| 内嵌运行包 Python | `3.12.10` | `build/runtime.lock.json` | 发行包自带独立 `python-3.12.10-embed-amd64.zip`，直接展开锁定 wheels |
+| 构建机 Python / uv | `3.12.10` (`>= 3.11`) | `.python-version` / `uv` | `uv` 自动准备 `3.12.10` 并按 `uv.lock` 同步环境 |
+| 内嵌运行包 Python | `3.12.10` | `.python-version` 与 `build/runtime.lock.json` | 发行包自带独立 `python-3.12.10-embed-amd64.zip`，通过 `uv` 写入锁定 wheels |
+| Python 运行时 Wheels | 6 个锁定包 | `pyproject.toml` 与 `uv.lock` | 跨平台锁文件，`[dependency-groups]` 与运行包严格隔离 |
 | MaaFramework SDK | `5.14.2` | `build/runtime.lock.json` | Python `maafw` wheel 与原生 DLL 均为 `5.14.2`；Rust 绑定 `maa-framework 1.22.0` |
 | 前端框架 | React `19.1.0` + Vite `7.0.4` | `client/package.json` | 配合 Tailwind CSS `4.1.18` 与 Zustand `5.0.10` |
 

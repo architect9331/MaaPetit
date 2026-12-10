@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use super::utils::{get_app_data_dir, get_exe_directory, normalize_path};
+use super::utils::{get_app_data_dir, get_exe_directory, maa_library_filename, normalize_path};
 
 /// 导出 zip 的大小上限（字节）。GitHub issue 附件上限为 25 MB，余量用于导出时仍在增长的日志。
 const MAX_ARCHIVE_BYTES: u64 = 24_500_000;
@@ -22,6 +22,10 @@ const MIN_LOG_TAIL_BYTES: u64 = 256 * 1024;
 const MANIFEST_RESERVE_BYTES: u64 = 128 * 1024;
 /// 清单里最多列出的被舍弃文件数。
 const MAX_MANIFEST_OMITTED_ROWS: usize = 500;
+/// 前端诊断快照最多写入的行数。
+const MAX_MANIFEST_SUMMARY_LINES: usize = 200;
+/// 清单单个字段的最大字符数（防止畸形输入污染清单格式）。
+const MAX_MANIFEST_FIELD_CHARS: usize = 512;
 /// EOCD 记录（zip 末尾）固定大小。
 const ZIP_EOCD_BYTES: u64 = 22;
 /// 中央目录每条记录的固定字段大小（不含文件名）。
@@ -846,6 +850,7 @@ pub fn get_cwd() -> Result<String, String> {
 }
 
 /// 检查目录中是否存在增量更新包标记文件 `changes.json`
+#[cfg(windows)]
 #[allow(dead_code)]
 fn has_incremental_patch_manifest(exe_dir: &Path) -> bool {
     let changes_path = exe_dir.join("changes.json");
@@ -865,18 +870,52 @@ fn has_incremental_patch_manifest(exe_dir: &Path) -> bool {
             || value.get("modified").is_some())
 }
 
+/// 检查内置 Python 目录里是否真的带了版本化的解释器 DLL（如 `python312.dll`）。
+///
+/// 只有 `python.exe` 而没有解释器 DLL，是「解压不完整 / 被安全软件隔离」的典型半残状态：
+/// 此时 `python.exe` 会被 `CreateProcess` 成功创建，但随即以 `0xC0000135` 退出且零输出，
+/// 任务只会永久卡在 Agent 连接阶段，所以必须在这里提前判定。
+#[cfg(windows)]
+fn has_python_interpreter_dll(python_dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(python_dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        // 同名的目录（如 `python312.dll` 文件夹）不算运行时文件。
+        if !entry.path().is_file() {
+            return false;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return false;
+        };
+        let lower = name.to_ascii_lowercase();
+        let Some(version) = lower
+            .strip_prefix("python3")
+            .and_then(|rest| rest.strip_suffix(".dll"))
+        else {
+            return false;
+        };
+        // `python3.dll` 只是转发层，必须有 `python312.dll` 这类版本化 DLL 才能真正启动解释器。
+        !version.is_empty() && version.chars().all(|ch| ch.is_ascii_digit())
+    })
+}
+
 /// 检查便携运行目录是否误解压增量包或缺失核心运行环境
 /// 返回:
 /// - `Some("patch")`: 存在 `changes.json` 且缺少框架或 Python 运行时（直接解压了 `.patch.zip`）
-/// - `Some("incomplete")`: 缺少框架或 Python 运行时（解压不完整或被安全软件删除）
+/// - `Some("incomplete")`: 缺少框架、Python 运行时或解释器 DLL（解压不完整或被安全软件删除）
 /// - `Some("patch_overlay")`: 运行时齐全但残留 `changes.json`（手动覆盖解压了增量包）
+#[cfg(windows)]
 #[allow(dead_code)]
 fn check_install_integrity(exe_dir: &Path) -> Option<&'static str> {
     let has_patch = has_incremental_patch_manifest(exe_dir);
-    let has_maafw = exe_dir.join("maafw").join("MaaFramework.dll").is_file()
-        || exe_dir.join("MaaFramework.dll").is_file();
-    let has_python = exe_dir.join("python").join("python.exe").is_file();
-    let runtime_missing = !has_maafw || !has_python;
+    let library = maa_library_filename();
+    let has_maafw =
+        exe_dir.join("maafw").join(library).is_file() || exe_dir.join(library).is_file();
+    let python_dir = exe_dir.join("python");
+    let has_python = python_dir.join("python.exe").is_file();
+    let runtime_missing = !has_maafw || !has_python || !has_python_interpreter_dll(&python_dir);
 
     if has_patch && runtime_missing {
         return Some("patch");
@@ -888,6 +927,15 @@ fn check_install_integrity(exe_dir: &Path) -> Option<&'static str> {
         return Some("patch_overlay");
     }
     None
+}
+
+/// Linux 没有便携 Python 与增量包，只校验框架库是否存在。
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+fn check_install_integrity(exe_dir: &Path) -> Option<&'static str> {
+    let library = maa_library_filename();
+    let present = exe_dir.join("maafw").join(library).is_file() || exe_dir.join(library).is_file();
+    (!present).then_some("incomplete")
 }
 
 /// 检查 exe 路径及运行目录完整性是否存在问题
@@ -971,20 +1019,16 @@ pub fn check_exe_path() -> Option<String> {
     }
 
     // 检查系统临时目录
-    if let Ok(temp_dir) = std::env::var("TEMP") {
-        let temp_lower = temp_dir.to_lowercase();
-        if path_str.starts_with(&temp_lower) {
-            return Some("temp".to_string());
-        }
-    }
-    if let Ok(tmp_dir) = std::env::var("TMP") {
-        let tmp_lower = tmp_dir.to_lowercase();
-        if path_str.starts_with(&tmp_lower) {
-            return Some("temp".to_string());
+    for var in ["TEMP", "TMP", "TMPDIR"] {
+        if let Ok(temp_dir) = std::env::var(var) {
+            let temp_lower = temp_dir.to_lowercase();
+            if !temp_lower.is_empty() && path_str.starts_with(&temp_lower) {
+                return Some("temp".to_string());
+            }
         }
     }
 
-    #[cfg(all(target_os = "windows", not(debug_assertions)))]
+    #[cfg(all(not(debug_assertions), any(target_os = "windows", target_os = "linux")))]
     if let Some(issue) = check_install_integrity(&exe_dir) {
         return Some(issue.to_string());
     }
@@ -1058,6 +1102,19 @@ fn collect_debug_images(dir: &Path, archive_prefix: &str) -> Vec<ExportEntry> {
     entries
 }
 
+/// 前端采集的白名单客户端上下文（不含任何凭据或本地路径）。
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportClientContext {
+    pub client_version: Option<String>,
+    pub maafw_version: Option<String>,
+    pub current_log_file: Option<String>,
+    pub locale: Option<String>,
+    pub timezone: Option<String>,
+    pub file_logger_status: Option<String>,
+    pub summary_lines: Option<Vec<String>>,
+}
+
 /// 导出日志文件为单个 zip，体积不超过 `MAX_ARCHIVE_BYTES`，返回 zip 路径。
 ///
 /// 超出部分按时间从旧到新舍弃，被舍弃的文件列在包内的 `export-manifest.txt`。
@@ -1068,15 +1125,27 @@ fn collect_debug_images(dir: &Path, archive_prefix: &str) -> Vec<ExportEntry> {
 pub async fn export_logs(
     project_name: Option<String>,
     project_version: Option<String>,
+    client_context: Option<ExportClientContext>,
 ) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || export_logs_blocking(project_name, project_version))
-        .await
-        .map_err(|e| format!("导出任务执行失败: {}", e))?
+    tokio::task::spawn_blocking(move || {
+        export_logs_blocking(project_name, project_version, client_context)
+    })
+    .await
+    .map_err(|e| format!("导出任务执行失败: {}", e))?
+}
+
+fn is_maafw_log_path(path: &Path) -> bool {
+    has_extension(path, &["log"])
+        && path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| name.to_ascii_lowercase().starts_with("maafw"))
 }
 
 fn export_logs_blocking(
     project_name: Option<String>,
     project_version: Option<String>,
+    client_context: Option<ExportClientContext>,
 ) -> Result<String, String> {
     use std::fs::File;
 
@@ -1090,6 +1159,8 @@ fn export_logs_blocking(
 
     let now = chrono::Local::now();
     let date_str = now.format("%Y%m%d-%H%M%S");
+    // 自启动计划任务按项目名后缀创建（MXU-<project>），导出环境需查询同一任务。
+    let autostart_suffix = project_name.clone();
     let name = project_name.unwrap_or_else(|| "mxu".to_string());
     let version = project_version.unwrap_or_default();
     let dir_name = if version.is_empty() {
@@ -1119,7 +1190,7 @@ fn export_logs_blocking(
         let Some(archive_name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
             continue;
         };
-        let target = if archive_name.starts_with("maafw") && has_extension(&path, &["log"]) {
+        let target = if is_maafw_log_path(&path) {
             &mut maafw_logs
         } else {
             &mut other_logs
@@ -1130,10 +1201,13 @@ fn export_logs_blocking(
         });
     }
 
-    other_logs.extend(collect_debug_subdir_files(
-        &debug_dir,
-        &["log", "json", "dmp"],
-    )?);
+    for entry in collect_debug_subdir_files(&debug_dir, &["log", "json", "dmp"])? {
+        if is_maafw_log_path(&entry.source_path) {
+            maafw_logs.push(entry);
+        } else {
+            other_logs.push(entry);
+        }
+    }
     let collection_entries = collect_recent_collection_files(&data_dir)?;
     other_logs.extend(
         collection_entries
@@ -1176,15 +1250,43 @@ fn export_logs_blocking(
 
     let mut omitted_context = archive.add_entries(context, CONTEXT_BUDGET_BYTES);
 
-    // 最新一份 MaaFW 日志必须留下，但要为失败现场图片让出预算。
-    let mut maafw_logs = maafw_logs.into_iter();
+    // 客户端与 Agent 各自最新一份 MaaFW 日志都优先保留，同时为失败现场图片留出预算。
+    let mut primary_maafw = Vec::with_capacity(2);
+    let mut older_maafw = Vec::new();
+    let mut has_root_primary = false;
+    let mut has_agent_primary = false;
+    for entry in maafw_logs {
+        let is_agent = entry.archive_name.starts_with("agent/");
+        if is_agent && !has_agent_primary {
+            has_agent_primary = true;
+            primary_maafw.push(entry);
+        } else if !is_agent && !has_root_primary {
+            has_root_primary = true;
+            primary_maafw.push(entry);
+        } else {
+            older_maafw.push(entry);
+        }
+    }
+
     let mut omitted_maafw = Vec::new();
     let mut maafw_full = false;
-    if let Some(newest) = maafw_logs.next() {
-        let fit = archive.add_log_or_tail(&newest, MAX_ARCHIVE_BYTES - IMAGE_BUDGET_BYTES);
-        maafw_full = !matches!(fit, LogFit::Whole | LogFit::Unreadable);
+    let pre_image_ceiling = MAX_ARCHIVE_BYTES - IMAGE_BUDGET_BYTES;
+    for (idx, newest) in primary_maafw.iter().enumerate() {
+        let remaining_primary = primary_maafw.len() - idx;
+        let limit = if remaining_primary > 1 {
+            let remaining_budget = pre_image_ceiling.saturating_sub(archive.used_bytes());
+            archive
+                .used_bytes()
+                .saturating_add(remaining_budget / remaining_primary as u64)
+        } else {
+            pre_image_ceiling
+        };
+        let fit = archive.add_log_or_tail(newest, limit);
+        if !matches!(fit, LogFit::Whole | LogFit::Unreadable) {
+            maafw_full = true;
+        }
         if matches!(fit, LogFit::Unreadable | LogFit::Omitted) {
-            omitted_maafw.push(newest);
+            omitted_maafw.push(newest.clone());
         }
     }
 
@@ -1193,7 +1295,7 @@ fn export_logs_blocking(
 
     // 更早的 MaaFW 日志按时间连续保留：第一份放不下的只留结尾，再往前的全部舍弃，
     // 时间线上不会出现跳过大文件造成的空洞。
-    for log in maafw_logs {
+    for log in older_maafw {
         if maafw_full {
             omitted_maafw.push(log);
             continue;
@@ -1215,7 +1317,15 @@ fn export_logs_blocking(
     sort_newest_first(&mut omitted);
 
     let added = archive.added;
-    let manifest = build_export_manifest(&now, added, &archive.truncated, &omitted);
+    let environment = collect_export_environment(autostart_suffix.as_deref());
+    let manifest = build_export_manifest(
+        &now,
+        added,
+        &archive.truncated,
+        &omitted,
+        &environment,
+        client_context.as_ref(),
+    );
     archive
         .finish(&manifest)
         .map_err(|e| format!("完成压缩失败 [{}]: {}", archive_path.display(), e))?;
@@ -1234,11 +1344,64 @@ fn export_logs_blocking(
     Ok(archive_path.to_string_lossy().to_string())
 }
 
+/// Rust 侧采集的可信运行环境（不含本地路径）。
+#[derive(Debug, Clone, Default)]
+struct ExportEnvironment {
+    os: String,
+    os_version: String,
+    arch: String,
+    tauri_version: String,
+    client_version: String,
+    elevated: bool,
+    webview2_mode: String,
+    autostart_enabled: bool,
+    launched_by_autostart: bool,
+    quit_after_run: bool,
+}
+
+/// 压成单行并限制长度，避免换行或超长输入破坏清单结构。
+fn sanitize_manifest_field(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+        .take(MAX_MANIFEST_FIELD_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// 采集系统/客户端环境。WebView2 只保留 `system` / `bundled`（非 Windows 为 `n/a`），绝不写入目录路径。
+fn collect_export_environment(project_name: Option<&str>) -> ExportEnvironment {
+    let system = super::system::get_system_info();
+    #[cfg(windows)]
+    let webview2_mode = if super::system::get_webview2_dir().system {
+        "system".to_string()
+    } else {
+        "bundled".to_string()
+    };
+    #[cfg(not(windows))]
+    let webview2_mode = "n/a".to_string();
+    ExportEnvironment {
+        os: sanitize_manifest_field(&system.os),
+        os_version: sanitize_manifest_field(&system.os_version),
+        arch: sanitize_manifest_field(&system.arch),
+        tauri_version: sanitize_manifest_field(&system.tauri_version),
+        client_version: env!("CARGO_PKG_VERSION").to_string(),
+        elevated: super::system::is_elevated(),
+        webview2_mode,
+        autostart_enabled: super::system::autostart_is_enabled(project_name.map(str::to_string)),
+        launched_by_autostart: super::system::is_autostart(),
+        quit_after_run: super::system::has_quit_after_run_flag(),
+    }
+}
+
 fn build_export_manifest(
     now: &chrono::DateTime<chrono::Local>,
     added: usize,
     truncated: &[String],
     omitted: &[ExportEntry],
+    environment: &ExportEnvironment,
+    client_context: Option<&ExportClientContext>,
 ) -> String {
     use std::fmt::Write as _;
 
@@ -1248,9 +1411,58 @@ fn build_export_manifest(
         .map(|metadata| metadata.len())
         .sum();
     let mut text = format!(
-        "Exported: {}\nIncluded files: {}\nOmitted files: {} ({:.1} MB before compression)\n\
-         Archive limit: {:.1} MB; newest logs and failure evidence are kept first.\n",
+        "Exported: {}\n\n[Environment]\n  OS: {} {}\n  Arch: {}\n  Tauri: {}\n  Client: {}\n  \
+         Elevated: {}\n  WebView2: {}\n  Autostart enabled: {}\n  Launched by autostart: {}\n  Quit after run: {}\n",
         now.format("%Y-%m-%d %H:%M:%S %z"),
+        environment.os,
+        environment.os_version,
+        environment.arch,
+        environment.tauri_version,
+        environment.client_version,
+        environment.elevated,
+        environment.webview2_mode,
+        environment.autostart_enabled,
+        environment.launched_by_autostart,
+        environment.quit_after_run,
+    );
+
+    if let Some(context) = client_context {
+        text.push_str("\n[Client context]\n");
+        for (label, value) in [
+            ("Client version", &context.client_version),
+            ("MaaFW version", &context.maafw_version),
+            ("Current log file", &context.current_log_file),
+            ("Locale", &context.locale),
+            ("Timezone", &context.timezone),
+            ("File logger", &context.file_logger_status),
+        ] {
+            if let Some(value) = value {
+                let cleaned = sanitize_manifest_field(value);
+                if !cleaned.is_empty() {
+                    let _ = writeln!(text, "  {}: {}", label, cleaned);
+                }
+            }
+        }
+        if let Some(lines) = &context.summary_lines {
+            let cleaned: Vec<String> = lines
+                .iter()
+                .map(|line| sanitize_manifest_field(line))
+                .filter(|line| !line.is_empty())
+                .take(MAX_MANIFEST_SUMMARY_LINES)
+                .collect();
+            if !cleaned.is_empty() {
+                text.push_str("  Snapshot:\n");
+                for line in cleaned {
+                    let _ = writeln!(text, "    {}", line);
+                }
+            }
+        }
+    }
+
+    let _ = write!(
+        text,
+        "\nIncluded files: {}\nOmitted files: {} ({:.1} MB before compression)\n  \
+         Archive limit: {:.1} MB; newest logs and failure evidence are kept first.\n",
         added,
         omitted.len(),
         omitted_bytes as f64 / 1e6,
@@ -1285,6 +1497,107 @@ fn build_export_manifest(
         );
     }
     text
+}
+
+#[cfg(test)]
+mod export_manifest_tests {
+    use super::*;
+
+    fn sample_environment() -> ExportEnvironment {
+        ExportEnvironment {
+            os: "windows".to_string(),
+            os_version: "Windows 11".to_string(),
+            arch: "x86_64".to_string(),
+            tauri_version: "2.0.0".to_string(),
+            client_version: "2.7.1-maapetit.22".to_string(),
+            elevated: true,
+            webview2_mode: "system".to_string(),
+            autostart_enabled: false,
+            launched_by_autostart: true,
+            quit_after_run: false,
+        }
+    }
+
+    fn sample_context() -> ExportClientContext {
+        ExportClientContext {
+            client_version: Some("0.2.2".to_string()),
+            maafw_version: Some("4.5.0".to_string()),
+            current_log_file: Some("2026-12-10-1.log".to_string()),
+            locale: Some("zh-CN".to_string()),
+            timezone: Some("Asia/Shanghai".to_string()),
+            file_logger_status: Some("state=ready writtenLines=42".to_string()),
+            summary_lines: Some(vec![
+                "clientVersion: 0.2.2".to_string(),
+                "os: windows".to_string(),
+            ]),
+        }
+    }
+
+    #[test]
+    fn manifest_puts_environment_and_client_context_before_file_lists() {
+        let text = build_export_manifest(
+            &chrono::Local::now(),
+            3,
+            &[],
+            &[],
+            &sample_environment(),
+            Some(&sample_context()),
+        );
+
+        assert!(text.contains("OS: windows Windows 11"));
+        assert!(text.contains("Client: 2.7.1-maapetit.22"));
+        assert!(text.contains("WebView2: system"));
+        assert!(text.contains("Launched by autostart: true"));
+        assert!(text.contains("Client version: 0.2.2"));
+        assert!(text.contains("Snapshot:\n    clientVersion: 0.2.2"));
+        assert!(text.contains("Included files: 3"));
+
+        let environment = text.find("[Environment]").unwrap();
+        let client = text.find("[Client context]").unwrap();
+        let files = text.find("Included files").unwrap();
+        assert!(environment < client && client < files);
+    }
+
+    #[test]
+    fn manifest_stays_backward_compatible_without_client_context() {
+        let text = build_export_manifest(
+            &chrono::Local::now(),
+            1,
+            &[],
+            &[],
+            &sample_environment(),
+            None,
+        );
+
+        assert!(!text.contains("[Client context]"));
+        assert!(text.contains("Included files: 1"));
+        assert!(text.contains("Omitted files: 0"));
+        assert!(!text.contains("Snapshot:"));
+    }
+
+    #[test]
+    fn manifest_flattens_newlines_and_limits_client_field_length() {
+        let long = "x".repeat(MAX_MANIFEST_FIELD_CHARS + 50);
+        let context = ExportClientContext {
+            locale: Some("zh-CN\nIncluded files: 999".to_string()),
+            summary_lines: Some(vec!["line one\nline two".to_string(), long]),
+            ..Default::default()
+        };
+        let text = build_export_manifest(
+            &chrono::Local::now(),
+            1,
+            &[],
+            &[],
+            &sample_environment(),
+            Some(&context),
+        );
+
+        assert!(text.contains("Locale: zh-CN Included files: 999"));
+        assert!(text.contains("line one line two"));
+        assert!(!text.contains("zh-CN\nIncluded files"));
+        let longest = text.lines().map(|line| line.chars().count()).max().unwrap_or(0);
+        assert!(longest <= MAX_MANIFEST_FIELD_CHARS + 20);
+    }
 }
 
 /// 扫描 `exports_root` 下子目录，按目录名里的时间戳新→旧排序，
@@ -1353,7 +1666,7 @@ fn parse_export_timestamp(dir_name: &str) -> Option<String> {
     Some(std::str::from_utf8(tail).ok()?.to_string())
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(windows, target_os = "linux")))]
 mod install_integrity_tests {
     use super::check_install_integrity;
     use std::fs;
@@ -1370,6 +1683,7 @@ mod install_integrity_tests {
         dir
     }
 
+    #[cfg(windows)]
     #[test]
     fn detects_extracted_incremental_patch() {
         let dir = make_temp_dir("patch");
@@ -1382,6 +1696,7 @@ mod install_integrity_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)]
     #[test]
     fn detects_incomplete_runtime_without_patch_manifest() {
         let dir = make_temp_dir("incomplete");
@@ -1392,6 +1707,24 @@ mod install_integrity_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn detects_python_launcher_without_interpreter_dll() {
+        let dir = make_temp_dir("no_interpreter_dll");
+        fs::create_dir_all(dir.join("maafw")).unwrap();
+        fs::create_dir_all(dir.join("python")).unwrap();
+        fs::write(dir.join("maafw").join("MaaFramework.dll"), b"").unwrap();
+        fs::write(dir.join("python").join("python.exe"), b"").unwrap();
+        // 只有转发层 python3.dll，没有 python312.dll：python.exe 会被创建成功但立刻退出。
+        fs::write(dir.join("python").join("python3.dll"), b"").unwrap();
+        assert_eq!(check_install_integrity(&dir), Some("incomplete"));
+
+        fs::write(dir.join("python").join("python312.dll"), b"").unwrap();
+        assert_eq!(check_install_integrity(&dir), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
     #[test]
     fn detects_patch_overlay_and_healthy_install() {
         let dir = make_temp_dir("healthy");
@@ -1399,6 +1732,7 @@ mod install_integrity_tests {
         fs::create_dir_all(dir.join("python")).unwrap();
         fs::write(dir.join("maafw").join("MaaFramework.dll"), b"").unwrap();
         fs::write(dir.join("python").join("python.exe"), b"").unwrap();
+        fs::write(dir.join("python").join("python312.dll"), b"").unwrap();
         assert_eq!(check_install_integrity(&dir), None);
 
         fs::write(
@@ -1407,6 +1741,22 @@ mod install_integrity_tests {
         )
         .unwrap();
         assert_eq!(check_install_integrity(&dir), Some("patch_overlay"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_requires_framework_library_only() {
+        let dir = make_temp_dir("linux_incomplete");
+        assert_eq!(check_install_integrity(&dir), Some("incomplete"));
+
+        fs::create_dir_all(dir.join("maafw")).unwrap();
+        fs::write(dir.join("maafw").join("libMaaFramework.so"), b"").unwrap();
+        assert_eq!(check_install_integrity(&dir), None);
+
+        fs::remove_file(dir.join("maafw").join("libMaaFramework.so")).unwrap();
+        fs::write(dir.join("libMaaFramework.so"), b"").unwrap();
+        assert_eq!(check_install_integrity(&dir), None);
         let _ = fs::remove_dir_all(&dir);
     }
 }
@@ -1501,5 +1851,21 @@ mod config_redaction_tests {
         drop(guard);
         assert!(!temp_dir.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recognizes_maafw_logs_in_root_and_agent_subdir() {
+        use std::path::Path;
+
+        assert!(super::is_maafw_log_path(Path::new("debug/maafw.log")));
+        assert!(super::is_maafw_log_path(Path::new(
+            "debug/agent/maafw.bak.2026.12.09.log"
+        )));
+        assert!(!super::is_maafw_log_path(Path::new(
+            "debug/2026-12-09-1.log"
+        )));
+        assert!(!super::is_maafw_log_path(Path::new(
+            "debug/agent/maafw.json"
+        )));
     }
 }

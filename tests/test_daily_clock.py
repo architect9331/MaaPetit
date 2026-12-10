@@ -4,13 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import unittest
 
-try:
-    from tests._support import ensure_paths
-except ImportError:
-    from _support import ensure_paths
-
-ensure_paths()
-from daily.clock import next_daily_reset, server_day_key, server_week_key
+from maapetit.agent.daily.clock import next_daily_reset, server_day_key, server_week_key
 
 
 class TestDailyClock(unittest.TestCase):

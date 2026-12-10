@@ -5,7 +5,7 @@ import type { DownloadProgress, UpdateInfo } from '@/stores/appStore';
 import type { FullUpdatePackage, GitHubFetchError } from '@/stores/types';
 import { useAppStore } from '@/stores/appStore';
 import type { ProxySettings, UpdateChannel } from '@/types/config';
-import { loggers } from '@/utils/logger';
+import { flushFileLogs, loggers } from '@/utils/logger';
 import { getCacheDir, joinPath } from '@/utils/paths';
 import { invoke } from '@tauri-apps/api/core';
 import { dirname } from '@tauri-apps/api/path';
@@ -24,8 +24,9 @@ let isDownloading = false;
 // 下载是否被用户主动取消
 let downloadCancelled = false;
 let downloadGeneration = 0;
-// 安装互斥锁，防止并发 installUpdate 导致目录竞争
-let isInstalling = false;
+// 安装互斥锁，防止并发 installUpdate 导致目录竞争。
+// 重复调用应等待同一个进行中的安装结果，而不是直接返回 false 让调用方误判为安装失败。
+let installPromise: Promise<boolean> | null = null;
 
 /**
  * 将文件移动到 cache/old 文件夹（调用 Rust 端统一实现）
@@ -114,7 +115,7 @@ interface GitHubRelease {
   assets: GitHubAsset[];
 }
 
-interface GitHubAsset {
+export interface GitHubAsset {
   name: string;
   size: number;
   browser_download_url: string;
@@ -389,7 +390,7 @@ export function isDebugVersion(version: string | undefined): boolean {
  * 比较版本号（使用 semver 库处理预发布版本）
  * @returns 正数表示 v1 > v2，负数表示 v1 < v2，0 表示相等
  */
-function compareVersions(v1: string, v2: string): number {
+export function compareVersions(v1: string, v2: string): number {
   // 移除 v 前缀
   const normalize = (v: string) => v.replace(/^v/i, '');
 
@@ -588,7 +589,7 @@ async function tryDirectDownloadUrls(
  * 根据 OS 和架构匹配合适的 GitHub Asset
  * 优先匹配 OS + 架构，多个匹配时优先选择名字带 mxu 的，否则选体积最大的
  */
-async function matchGitHubAsset(assets: GitHubAsset[]): Promise<GitHubAsset | null> {
+export async function matchGitHubAsset(assets: GitHubAsset[]): Promise<GitHubAsset | null> {
   const osAliases = getOSAliases();
   const arch = await getArch();
   const archAliases = getArchAliases(arch);
@@ -615,20 +616,21 @@ async function matchGitHubAsset(assets: GitHubAsset[]): Promise<GitHubAsset | nu
     return null;
   }
 
-  // 如果只有一个匹配，直接返回
-  if (candidates.length === 1) {
-    return candidates[0];
-  }
+  // Archives are the in-app updater input. Installers are only a last resort,
+  // including SHA256SUMS fallback assets whose size is always zero.
+  const archives = candidates.filter(asset => /\.(zip|tar\.gz)$/i.test(asset.name));
+  const ranked = archives.length ? archives : candidates;
+  if (ranked.length === 1) return ranked[0];
 
   // 多个匹配时，优先选择名字带 "mxu" 的
-  const mxuCandidate = candidates.find((asset) => asset.name.toLowerCase().includes('-mxu'));
+  const mxuCandidate = ranked.find((asset) => asset.name.toLowerCase().includes('-mxu'));
   if (mxuCandidate) {
     log.info(`多个匹配，选择带 mxu 的文件: ${mxuCandidate.name}`);
     return mxuCandidate;
   }
 
   // 没有 mxu 的，选择体积最大的
-  const largest = candidates.reduce((max, asset) => (asset.size > max.size ? asset : max));
+  const largest = ranked.reduce((max, asset) => (asset.size > max.size ? asset : max));
   log.info(`多个匹配，选择体积最大的文件: ${largest.name} (${largest.size} bytes)`);
   return largest;
 }
@@ -958,7 +960,7 @@ function parseGitHubError(error: unknown): GitHubFetchError | undefined {
   return undefined;
 }
 
-function isActionableGitHubError(error?: GitHubFetchError): boolean {
+export function isActionableGitHubError(error?: GitHubFetchError): boolean {
   return error?.code === 'rate_limited' || error?.code === 'unauthorized';
 }
 
@@ -1105,16 +1107,15 @@ export function isExecutableInstaller(filePath: string): boolean {
  * 7. 如果失败，尝试兜底：创建 v版本号 文件夹
  */
 export async function installUpdate(options: InstallUpdateOptions): Promise<boolean> {
-  if (isInstalling) {
-    log.warn('installUpdate: 已有安装正在进行，跳过重复调用');
-    return false;
+  if (installPromise) {
+    log.warn('installUpdate: 已有安装正在进行，等待同一安装任务完成');
+    return installPromise;
   }
-  isInstalling = true;
-
+  installPromise = installUpdatePackage(options);
   try {
-    return await installUpdatePackage(options);
+    return await installPromise;
   } finally {
-    isInstalling = false;
+    installPromise = null;
   }
 }
 
@@ -1374,22 +1375,98 @@ export function saveUpdateCompleteInfo(info: UpdateCompleteInfo): void {
 /**
  * 读取并清除更新完成信息
  */
-export function consumeUpdateCompleteInfo(): UpdateCompleteInfo | null {
+export function peekUpdateCompleteInfo(): UpdateCompleteInfo | null {
   try {
-    const data = localStorage.getItem(UPDATE_COMPLETE_STORAGE_KEY);
-    if (!data) return null;
+    const raw = localStorage.getItem(UPDATE_COMPLETE_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
 
-    // 读取后立即清除
-    localStorage.removeItem(UPDATE_COMPLETE_STORAGE_KEY);
-
-    const info = JSON.parse(data) as UpdateCompleteInfo;
-    log.info('已读取更新完成信息:', info.newVersion);
-    return info;
-  } catch (error) {
-    log.warn('读取更新完成信息失败:', error);
-    localStorage.removeItem(UPDATE_COMPLETE_STORAGE_KEY);
+    const info = JSON.parse(raw) as UpdateCompleteInfo;
+    return typeof info.previousVersion === 'string'
+      && typeof info.newVersion === 'string'
+      && typeof info.releaseNote === 'string'
+      ? info
+      : null;
+  } catch {
     return null;
   }
+}
+
+export function clearUpdateCompleteInfo(): void {
+  try {
+    localStorage.removeItem(UPDATE_COMPLETE_STORAGE_KEY);
+  } catch {
+    /* storage may be disabled */
+  }
+}
+
+export function consumeUpdateCompleteInfo(): UpdateCompleteInfo | null {
+  const info = peekUpdateCompleteInfo();
+  clearUpdateCompleteInfo();
+  return info;
+}
+
+export function getLastSeenAppVersion(): string | null {
+  try {
+    return localStorage.getItem('mxu-last-seen-version');
+  } catch {
+    return null;
+  }
+}
+
+export function setLastSeenAppVersion(version: string): void {
+  if (!version || isDebugVersion(version)) {
+    return;
+  }
+
+  try {
+    localStorage.setItem('mxu-last-seen-version', version);
+  } catch {
+    /* storage may be disabled */
+  }
+}
+
+export function extractChangelogForVersion(markdown: string, version: string): string {
+  const target = version.replace(/^v/i, '').toLowerCase();
+  const sections = markdown.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split(/^## /m);
+  for (const section of sections.slice(1)) {
+    const heading = section.match(/^\[v?([^\]]+)\][^\n]*(?:\n|$)/i);
+    if (heading && heading[1].toLowerCase() === target) {
+      return section.slice(heading[0].length).trim();
+    }
+  }
+  return '';
+}
+
+export function resolveUpdateCompletion(
+  currentVersion: string,
+  lastSeenVersion: string | null,
+  pending: UpdateCompleteInfo | null,
+  changelog: string,
+  autoStart: boolean,
+): UpdateCompleteInfo | null {
+  if (autoStart || !currentVersion || isDebugVersion(currentVersion)) {
+    return null;
+  }
+
+  if (pending && (!pending.requireVersionCheck || compareVersions(currentVersion, pending.newVersion) === 0)) {
+    return {
+      ...pending,
+      releaseNote: pending.releaseNote || extractChangelogForVersion(changelog, currentVersion),
+    };
+  }
+
+  if (lastSeenVersion && compareVersions(currentVersion, lastSeenVersion) > 0) {
+    return {
+      previousVersion: lastSeenVersion,
+      newVersion: currentVersion,
+      releaseNote: extractChangelogForVersion(changelog, currentVersion),
+      timestamp: Date.now(),
+    };
+  }
+
+  return null;
 }
 
 /**
@@ -1465,7 +1542,7 @@ export function clearPendingUpdateInfo(): void {
  * 先等待配置落盘，再交由后端优雅停服、清理 Agent 子进程并重启，
  * 避免旧进程尚未释放端口或残留子进程导致新进程端口顺延。
  */
-export async function restartApp(): Promise<void> {
+export async function restartApp({ afterUpdate = false } = {}): Promise<void> {
   try {
     const { flushSaveConfigAsync } = await import('@/stores/appStore.ts');
     await flushSaveConfigAsync();
@@ -1473,10 +1550,14 @@ export async function restartApp(): Promise<void> {
     log.warn('重启前同步保存配置失败（继续重启）:', error);
   }
 
+  // 重启会终止当前进程，先把防抖窗口内的文件日志刷盘。
+  await flushFileLogs(1500);
+
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('restart_app');
+    await invoke('restart_app', { afterUpdate });
   } catch (error) {
+    if (afterUpdate) throw error;
     log.warn('restart_app 命令调用失败，回退 relaunch:', error);
     try {
       const { relaunch } = await import('@tauri-apps/plugin-process');

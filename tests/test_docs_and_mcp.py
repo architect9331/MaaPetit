@@ -4,17 +4,14 @@ import html
 import json
 from pathlib import Path
 import re
-import sys
 import tempfile
 import unittest
 from unittest import mock
 from urllib.parse import unquote
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "ai") not in sys.path:
-    sys.path.insert(0, str(ROOT / "ai"))
+from maapetit import mcp as mcp_server
 
-import mcp_server  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
 
 LOCALES = ("zh-cn", "en-us")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -445,6 +442,153 @@ class McpReadManualTests(unittest.TestCase):
                 self.assertIn("沿深水线巡航", sec["content"])
                 with self.assertRaises(mcp_server.ToolError):
                     mcp_server.read_manual({"section": "re"})
+
+    def test_app_root_prefers_env_override(self):
+        import os
+        from maapetit.paths import app_root
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp).resolve()
+            with mock.patch.dict(os.environ, {"MAAPETIT_ROOT": str(target)}, clear=False):
+                self.assertEqual(app_root(), target)
+            with mock.patch.dict(os.environ, {"MAAPETIT_ROOT": "", "MAAPETIT_DEV_HOME": str(target)}, clear=False):
+                self.assertEqual(app_root(), target)
+
+    def test_legacy_mcp_shim_warns_on_stderr_without_polluting_stdout(self):
+        import subprocess
+        import sys
+
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "ai" / "mcp_server.py"), "--help"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("deprecated", result.stderr.lower())
+        self.assertIn("python -m maapetit.mcp", result.stderr)
+        self.assertNotIn("deprecated", result.stdout.lower())
+
+
+
+class McpProcessAndDeveloperGuardTests(unittest.TestCase):
+    def test_linux_running_detects_maapetit_and_mxu_in_proc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            # Unrelated process
+            (proc / "1001").mkdir()
+            (proc / "1001" / "comm").write_text("python3\n", encoding="utf-8")
+            (proc / "1001" / "cmdline").write_bytes(b"/usr/bin/python3\x00-m\x00maapetit.mcp\x00")
+            self.assertFalse(mcp_server._linux_running(proc))
+
+            # Release binary MaaPetit
+            (proc / "1002").mkdir()
+            (proc / "1002" / "comm").write_text("MaaPetit\n", encoding="utf-8")
+            self.assertTrue(mcp_server._linux_running(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            # Dev binary mxu via cmdline
+            (proc / "2002").mkdir()
+            (proc / "2002" / "comm").write_text("other\n", encoding="utf-8")
+            (proc / "2002" / "cmdline").write_bytes(b"/tmp/target/debug/mxu\x00--dev\x00")
+            self.assertTrue(mcp_server._linux_running(proc))
+
+        # Vanished PID (missing comm/cmdline) is treated as exited, not running
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            (proc / "3003").mkdir()
+            self.assertFalse(mcp_server._linux_running(proc))
+
+        # Unreadable PID (PermissionError on both comm and cmdline) fails closed and blocks writes
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            pid_dir = proc / "4004"
+            pid_dir.mkdir()
+            (pid_dir / "comm").write_text("other\n", encoding="utf-8")
+            (pid_dir / "cmdline").write_bytes(b"/usr/bin/other\x00")
+            orig_read_text = Path.read_text
+            orig_read_bytes = Path.read_bytes
+
+            def deny_pid_text(self_path, *args, **kwargs):
+                if self_path.parent == pid_dir:
+                    raise PermissionError("denied")
+                return orig_read_text(self_path, *args, **kwargs)
+
+            def deny_pid_bytes(self_path, *args, **kwargs):
+                if self_path.parent == pid_dir:
+                    raise PermissionError("denied")
+                return orig_read_bytes(self_path, *args, **kwargs)
+
+            with mock.patch.object(Path, "read_text", deny_pid_text), \
+                 mock.patch.object(Path, "read_bytes", deny_pid_bytes):
+                self.assertTrue(mcp_server._linux_running(proc))
+                with mock.patch.object(mcp_server.os, "name", "posix"), \
+                     mock.patch.object(mcp_server.sys, "platform", "linux"), \
+                     mock.patch.object(mcp_server, "ALLOW_WRITE", True), \
+                     mock.patch.object(mcp_server, "_linux_running", lambda _orig=mcp_server._linux_running: _orig(proc)):
+                    with self.assertRaises(mcp_server.ToolError):
+                        mcp_server.writable_config()
+
+        # Missing /proc fails closed
+        self.assertTrue(mcp_server._linux_running(Path("/nonexistent_proc_dir_xyz")))
+
+    def test_windows_running_fails_closed_on_nonzero_exit(self):
+        fake_res = mock.Mock(returncode=1, stdout="")
+        with mock.patch.object(mcp_server.os, "name", "nt"), \
+             mock.patch.object(mcp_server.subprocess, "run", return_value=fake_res), \
+             mock.patch.object(mcp_server.subprocess, "CREATE_NO_WINDOW", 0, create=True):
+            self.assertTrue(mcp_server.running())
+
+    def test_visible_blocks_developer_only_and_route_test_tasks(self):
+        self.assertFalse(mcp_server.visible({"name": "x", "group": ["daily"], "developer_only": True}))
+        self.assertFalse(mcp_server.visible({"name": "y", "group": ["routine"], "entry": "MaaPetit_RouteTest"}))
+        self.assertTrue(mcp_server.visible({"name": "z", "group": ["routine"]}))
+
+        listed_names = {t["name"] for t in mcp_server.list_tasks({})}
+        for dev_task in ("daily_routine", "crop_market_check", "galactic_bazaar_daily", "coastal_patrol_test"):
+            self.assertNotIn(dev_task, listed_names)
+
+    def test_write_tools_block_developer_tasks_and_setup_status_filters_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "mxu-MaaPetit.json"
+            cfg_data = {
+                "settings": {"setupVersion": "0.2.5"},
+                "instances": [{
+                    "id": "default",
+                    "name": "默认配置",
+                    "tasks": [
+                        {"id": "1", "taskName": "claim_mail", "enabled": True, "optionValues": {}},
+                        {"id": "2", "taskName": "daily_routine", "enabled": False, "optionValues": {}},
+                    ],
+                }],
+            }
+            cfg_path.write_text(json.dumps(cfg_data, ensure_ascii=False), encoding="utf-8")
+
+            running_mock = mock.Mock(return_value=False)
+            with mock.patch.object(mcp_server, "CONFIG", cfg_path), \
+                 mock.patch.object(mcp_server, "BACKUPS", Path(tmp) / "backups"), \
+                 mock.patch.object(mcp_server, "ALLOW_WRITE", True), \
+                 mock.patch.object(mcp_server, "running", running_mock):
+                status = mcp_server.get_setup_status({})
+                self.assertEqual(running_mock.call_count, 1)
+                self.assertTrue(status["can_write"])
+                page_tasks = [t["task"] for t in status["pages"][0]["tasks"]]
+                self.assertIn("claim_mail", page_tasks)
+                self.assertNotIn("daily_routine", page_tasks)
+
+                original_bytes = cfg_path.read_bytes()
+                with mock.patch.object(mcp_server, "save_config") as save_mock:
+                    with self.assertRaises(mcp_server.ToolError):
+                        mcp_server.set_task_enabled({"page": "默认配置", "task": "daily_routine", "enabled": True})
+                    with self.assertRaises(mcp_server.ToolError):
+                        mcp_server.set_task_option({
+                            "page": "默认配置",
+                            "task": "daily_routine",
+                            "option": "Daily_CropMarketMinRatio",
+                            "value": "150",
+                        })
+                    save_mock.assert_not_called()
+                self.assertEqual(cfg_path.read_bytes(), original_bytes)
 
 
 if __name__ == "__main__":

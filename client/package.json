@@ -1,11 +1,12 @@
 {
   "name": "maapetit-client",
   "private": true,
-  "version": "2.7.1-maapetit.18",
+  "version": "2.7.1-maapetit.23",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
     "tauri": "tauri",

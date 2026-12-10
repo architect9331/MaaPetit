@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { Download } from 'lucide-react';
 import { exit } from '@tauri-apps/plugin-process';
 import { useAppStore } from '@/stores/appStore';
+import { flushFileLogs } from '@/utils/logger';
 
 export type BadPathType = 'root' | 'temp' | 'patch' | 'incomplete';
 
@@ -17,6 +18,7 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
   const basePath = useAppStore((s) => s.basePath);
 
   const handleExit = async () => {
+    await flushFileLogs(1500);
     await exit(0);
   };
 
@@ -30,7 +32,12 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
 
   if (!show) return null;
 
+  const isLinux =
+    typeof navigator !== 'undefined' &&
+    /linux/i.test(navigator.userAgent) &&
+    !/windows|win32|win64/i.test(navigator.userAgent);
   const isPackageIssue = type === 'patch' || type === 'incomplete';
+  const showWindowsPackageGuide = isPackageIssue && !(type === 'incomplete' && isLinux);
 
   const kickerTitle =
     type === 'patch'
@@ -64,10 +71,15 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
               'badPath.patchDescription',
               '增量包（.patch.zip）只包含版本差异文件，缺少核心框架和 Python 运行环境，直接解压会出现无法连接游戏窗口等问题。请重新下载完整包并完整解压后再运行。',
             )
-          : t(
-              'badPath.incompleteDescription',
-              '未在程序目录找到完整的核心框架（maafw）或内置 Python 运行环境，可能是只解压了一部分、单独拖出了主程序，或被安全软件误删隔离。请重新下载完整包解压到独立文件夹。',
-            );
+          : type === 'incomplete' && isLinux
+            ? t(
+                'badPath.linuxIncompleteDescription',
+                '未在程序目录找到 MaaFramework 动态库（maafw/libMaaFramework.so）。请确认已正确配置 MAAFW_LINUX_DIR 或将 Linux 版 MaaFramework 动态库放入 maafw 目录后重试。',
+              )
+            : t(
+                'badPath.incompleteDescription',
+                '未在程序目录找到完整的核心框架（maafw）或内置 Python 运行环境，可能是只解压了一部分、单独拖出了主程序，或被安全软件误删隔离。请重新下载完整包解压到独立文件夹。',
+              );
 
   return (
     <div
@@ -85,7 +97,7 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
           </div>
         )}
 
-        {isPackageIssue ? (
+        {showWindowsPackageGuide ? (
           <div className="rounded-[8px] border border-border bg-bg-panel px-3.5 py-3 space-y-1.5 text-xs">
             <p className="font-medium text-text-primary">
               {t('badPath.packageGuideTitle', '请认准正确的文件名：')}
@@ -97,17 +109,17 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
               {t('badPath.packagePatchLine', '❌ 增量包：*-from-v*.patch.zip（仅供软件内自动更新，无需手动下载）')}
             </p>
           </div>
-        ) : (
+        ) : !isPackageIssue ? (
           <p className="text-xs leading-5 text-text-muted">
             {t(
               'badPath.hint',
               '小提示：建议解压到一个专门的文件夹，比如「D:\\MaaPetit」，别放桌面或者下载文件夹，那样更方便管理。',
             )}
           </p>
-        )}
+        ) : null}
 
         <div className="flex flex-wrap items-center gap-3 pt-2">
-          {isPackageIssue && (
+          {showWindowsPackageGuide && (
             <button
               type="button"
               onClick={handleOpenReleases}
@@ -120,7 +132,7 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
           <button
             type="button"
             onClick={handleExit}
-            className={isPackageIssue ? 'mp-btn' : 'mp-btn mp-btn-primary'}
+            className={showWindowsPackageGuide ? 'mp-btn' : 'mp-btn mp-btn-primary'}
           >
             {t('badPath.exit', '退出程序')}
           </button>

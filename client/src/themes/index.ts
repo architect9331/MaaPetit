@@ -49,8 +49,19 @@ const accentThemes: Record<AccentColor, AccentTheme> = {
 /** 默认强调色；配置中保存的旧预设已移除时也回到这里。 */
 const DEFAULT_ACCENT: AccentColor = 'quece';
 
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+
+export function isValidHexColor(hex: string): boolean {
+  return HEX_COLOR_RE.test(hex.trim());
+}
+
+export function sanitizeHexColor(hex: string | undefined, fallback: string): string {
+  const trimmed = hex?.trim() ?? '';
+  return HEX_COLOR_RE.test(trimmed) ? trimmed : fallback;
+}
+
 function relativeLuminance(hex: string): number {
-  if (!/^#[0-9a-f]{6}$/i.test(hex)) return 0.5;
+  if (!HEX_COLOR_RE.test(hex)) return 0.5;
   const channel = (start: number) => {
     const value = parseInt(hex.slice(start, start + 2), 16) / 255;
     return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
@@ -170,10 +181,11 @@ export function resolveCtaColors(accent: AccentTheme, isDark: boolean): {
   bg: string;
   hover: string;
   text: string;
+  hoverText: string;
 } {
-  const bg = isDark ? accent.dark?.cta ?? accent.default : accent.default;
-  const hover = isDark ? accent.dark?.ctaHover ?? accent.hover : accent.hover;
-  return { bg, hover, text: onAccentColor(bg) };
+  const bg = sanitizeHexColor(isDark ? accent.dark?.cta ?? accent.default : accent.default, queceAccent.default);
+  const hover = sanitizeHexColor(isDark ? accent.dark?.ctaHover ?? accent.hover : accent.hover, queceAccent.hover);
+  return { bg, hover, text: onAccentColor(bg), hoverText: onAccentColor(hover) };
 }
 
 /** 当前主题状态 */
@@ -237,6 +249,7 @@ function applyCSSVariables(mode: ModeTheme, accent: AccentTheme, isDark: boolean
   root.style.setProperty('--color-cta-bg', cta.bg);
   root.style.setProperty('--color-cta-hover', cta.hover);
   root.style.setProperty('--color-cta-text', cta.text);
+  root.style.setProperty('--color-cta-hover-text', cta.hoverText);
 
   // 语义色与稀有度徽章令牌
   const semantic = semanticColors[isDark ? 'dark' : 'light'];
@@ -423,14 +436,16 @@ export type {
  */
 export function registerCustomAccent(accent: CustomAccent): void {
   const name = accent.name;
+  const fallback = accentThemes[DEFAULT_ACCENT];
+  const safeDefault = sanitizeHexColor(accent.colors?.default, fallback.default);
 
   customAccentThemes[name] = {
     name,
     label: accent.label,
-    default: accent.colors.default,
-    hover: accent.colors.hover,
-    light: accent.colors.light,
-    lightDark: accent.colors.lightDark,
+    default: safeDefault,
+    hover: sanitizeHexColor(accent.colors?.hover, safeDefault),
+    light: sanitizeHexColor(accent.colors?.light, fallback.light),
+    lightDark: sanitizeHexColor(accent.colors?.lightDark, fallback.lightDark),
   };
 
   registeredCustomAccentNames.add(name);

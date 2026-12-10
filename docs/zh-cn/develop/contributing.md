@@ -2,6 +2,14 @@
 
 欢迎为 MaaPetit 提交问题修复、游戏机制适配、性能优化或文档改进。为减少评审往返并保护所有用户的本地配置与账号安全，提交 Pull Request 前请阅读以下协作约定。
 
+## 开工前先认领，避免重复撞车
+
+在正式动手修改代码前，请先做一个简单同步，避免多位贡献者同时修复同一个问题而白费精力：
+
+1. **先查状态**：查看对应 Issue 评论区与当前 Open PR 列表，确认是否已有人在跟进。
+2. **留言认领或开 Draft PR 占位**：确认无人跟进后，在对应 Issue 下留言认领（维护者看到后会尽量协助标注 Assignee），或先提交一个关联该 Issue 的 **Draft PR** 占位；无对应 Issue 的新功能也建议先开 Issue 或 Draft PR 简述思路。
+3. **暂缓或放弃时知会一声**：若中途无暇继续，请在原 Issue 下回复释放认领，方便其他贡献者接手。
+
 ## Fork 与分支工作流
 
 1. Fork 上游仓库 `architect9331/MaaPetit` 到个人账号，从最新的上游 `main` 分支切出独立的功能或修复分支（例如 `feat/bazaar-route`、`fix/hdr-crop`、`docs/fishing-faq`）。
@@ -18,7 +26,7 @@
 
 1. **项目版本号**：日常 PR **不要**自行修改 `interface.json` 中的 `version`。项目版本号统一由维护者在触发 `Build Windows x64` 发版工作流时自动递增。
 2. **三端客户端版本号**：`client/package.json`、`client/src-tauri/Cargo.toml` 与 `client/src-tauri/tauri.conf.json` 中的 `version` 字段必须时刻保持一致（不一致会导致 `python scripts/release.py check` 报错拦截）。日常修改 `client/` 代码时同样无需手动改版本号，发版工作流检测到 `client/` 变更后会自动同步递增这三处。
-3. **Python 依赖三锁同步**：非必要不新增第三方二进制 wheel，以控制运行包体积（例如 ONNX 推理直接复用 `agent/ort_ctypes.py`）。确需升级或调整 Python 依赖时，必须同时更新 `build/runtime.lock.json`（含官方 wheel URL 与 SHA-256）、`requirements.txt` 与 `requirements.lock`。
+3. **Python 依赖锁同步**：非必要不向 `pyproject.toml` 的 `[project].dependencies` 新增第三方二进制 wheel，以控制运行包体积（例如 ONNX 推理直接复用 `agent/ort_ctypes.py`，开发/发版工具依赖放在 `[dependency-groups]`）。确需升级或调整 Python 依赖时，更新 `pyproject.toml` 并执行 `uv lock`；若涉及 Python 或 MaaFramework 版本变动，同步更新 `.python-version` 与 `build/runtime.lock.json`。
 4. **OCR 模型锁同步**：更新 `resource/model/ocr/` 下的文件时，必须同步更新 `build/resource-models.lock.json` 的 `size`、`sha256`、`source` 元数据以及 `THIRD_PARTY_NOTICES.md`。
 5. **双语资源同步**：新增或修改任务/选项的 `$` 文案时，必须同时更新 `resource/i18n/zh_cn.json` 与 `resource/i18n/en_us.json`；修改 `docs/` 文档时，同步维护 `docs/zh-cn/`、`docs/en-us/` 及 `docs/nav.json`（详见 [文档编写规范](documentation-guidelines.md)）。
 
@@ -29,8 +37,8 @@
 在提交 PR 前，请先在本机通过以下命令（详见 [测试、CI 与发布](testing-and-ci.md)）：
 
 ```powershell
-python scripts/release.py check
-python -m unittest discover -s tests -p "test_*.py" -v
+uv run --frozen python scripts/release.py check
+uv run --frozen pytest
 ```
 
 若改动涉及 `client/src/` 前端代码，额外运行 `pnpm --dir client run build`；若涉及 `client/src-tauri/` Rust 代码，额外运行 `cargo check --manifest-path client/src-tauri/Cargo.toml --locked` 与 `cargo test`。为新增的复杂识别逻辑、过滤规则或状态机补充对应的 `tests/test_*.py` 离线单测能显著加快合入速度。
@@ -48,12 +56,13 @@ python -m unittest discover -s tests -p "test_*.py" -v
 - **已验证的环境**：游戏分辨率与比例（如 `1920x1080` 16:9 窗口模式、`2560x1600` 16:10 全屏模式）、Windows 系统 HDR 开启/关闭状态、测试轮数与实际效果。
 - **未覆盖的范围**：如果你手头没有 16:10 显示器或 HDR 显示器导致某条分支尚未实机跑过，请在 PR 描述中明确标出「未实机执行」，便于维护者或其他贡献者协助补测。
 
-## 更新日志（`CHANGELOG.md`）记录规范
+## 更新日志（`changelog.d/`）记录规范
 
-凡是终端用户可感知的新增功能、交互调整或缺陷修复，请在 `CHANGELOG.md` 顶部的 `## [待发布]` 章节下补充简明记录（纯内部重构、测试补充或拼写修正可不写）：
+为避免多个 PR 同时修改根目录 `CHANGELOG.md` 顶部同一行而频繁触发合并冲突，凡是终端用户可感知的新增功能、交互调整或缺陷修复，请在 `changelog.d/` 目录下新建独立的碎片文件（纯内部重构、测试补充或模板调整可不写）：
 
-- 若顶部尚无 `## [待发布]` 标题，在最上方新建 `## [待发布]`（不要自己编造版本号或填写日期）。
-- 按既有三级分类（如 `### 新增`、`### 优化`、`### 修复`）用平实的一两句话写清对用户的实际影响与操作变化。
+- 文件命名格式为 `changelog.d/<简短英文标识>.<feat|opt|fix|docs>.md`，后缀决定最终汇总的分类（`.feat.md` 对应 `### ✨ 新功能`、`.opt.md` 对应 `### 🚀 优化`、`.fix.md` 对应 `### 🐛 Bug 修复`、`.docs.md` 对应 `### 📚 文档`）。
+- 文件内只写单级 `- ` 列表项（不要写版本号或 `###` 标题），用面向玩家的自然语言写清可见变化并附 `@你的GitHubID`，例如：`- (运行日志) 修复清空单个标签页日志时被防抖缓冲覆盖导致重启后复现的问题。 @your-id`。
+- 维护者触发发版工作流时，`scripts/publish_release.py prepare` 会自动把 `changelog.d/` 下的碎片与历史 `## [待发布]` 条目按分类合并进 `CHANGELOG.md` 并清理已发布的碎片。
 
 ## 开源许可与社区交流
 

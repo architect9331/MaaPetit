@@ -8,6 +8,12 @@ Solutions for the most common startup, window capture, simulated input, HDR, fis
 - **Verify you extracted the full package**: Errors mentioning missing runtime files, files in use, or `changes.json` usually mean an incremental `.patch.zip` was extracted standalone, or an antivirus tool quarantined part of the folder. Download the full `MaaPetit-v*-win-x86_64.zip` package, extract all files into a dedicated non-system folder (such as `D:\Apps\MaaPetit\`, never a bare drive root or `Program Files`), and add that folder to your antivirus exclusions.
 - **Immediate crash when starting tasks**: Open **Settings -> Debug** and test **Communication Compat Mode** if a local security hook interferes with default IPC.
 
+## Tasks Stay on "Starting" Forever After Clicking Start
+
+- **Check the bundled Python runtime yourself**: In the install folder run `.\python\python.exe -c "import sys;print(sys.version)"`. It should print a `3.12.x` version string. If a console window appears with no output, or Windows reports a missing DLL, the package was not extracted completely or your antivirus quarantined files such as `python312.dll`.
+- **Re-extract the full package**: Rename or delete the current install folder, extract the complete release archive again (never overlay an incremental `.patch.zip`), and add the folder to your antivirus exclusions first.
+- **Still stuck?** Export logs via **Settings -> Debug -> Export Logs** and report the issue. Recent builds probe the bundled runtime before starting the agent, and connection failures now record the child exit code and recent output in the log.
+
 ## "No windows found" or Black Screen Capture
 
 - **Keep the game unminimized**: Make sure the *Petit Planet* client itself (not just the launcher) is open on your current virtual desktop and **not minimized** to the taskbar. Windows stops rendering minimized windows, resulting in black or frozen frames.
@@ -38,16 +44,30 @@ Solutions for the most common startup, window capture, simulated input, HDR, fis
 
 - **Slot food onto `Z` beforehand**: Equip stamina dishes in the in-game quick food slot (`Z`) before starting. When the slot is empty or runs out at `0` stamina, MaaPetit stops by design instead of dry-casting indefinitely.
 - **Keep HUD overlays closed**: Before pressing `Z`, MaaPetit checks that no tool is mid-use and no map, dialogue, or popup covers the HUD so `Z` inputs are never swallowed.
-- **Batch-cook easy rations**: Open **Cooking Recipe Workbench -> Pantry Matcher -> Fishing Loop** (`Normal Only (No Purple/Gold)`) to pick a zero-rare stamina dish, then batch-cook it with [Safe Auto-Cooking](features/cooking.md).
+- **Batch-cook easy rations**: Open **Cooking Recipe Workbench -> Pantry Matcher -> Fishing Loop** (`Normal Only (No Purple/Gold)`) to pick a zero-rare stamina dish, then batch-cook it with [Auto-Cooking](features/cooking.md).
 
 ## Antivirus Alerts or Windows Smart App Control Blocks the Agent
 
 - MaaPetit is open-source under `AGPL-3.0-only`, with all source code and GitHub Actions release builds published in the official repository. Unsigned portable binaries and input-simulation libraries occasionally trigger heuristic false positives.
 - Verify you downloaded from official [GitHub Releases](https://github.com/architect9331/MaaPetit/releases) or [MirrorChyan](https://mirrorchyan.com/zh/projects?rid=MaaPetit&source=maapetit_readme), add the extracted MaaPetit directory to your antivirus exclusions, or check **Windows Security -> App & browser control -> Smart App Control** if `python.exe` is blocked from spawning.
 
+## Linux (GNOME Wayland) Troubleshooting
+
+- **Clicks miss their targets under Portal, or logs say `1152×720` does not match the display profile**:
+  - When running fullscreen on a 16:10 display, set **Settings -> Task Settings -> Runtime Behavior -> Game Display Profile** to **`16:10 Fullscreen`**.
+  - In GNOME's ScreenCast prompt, share the **Entire Screen / Monitor** rather than a single window, and verify the UInput width/height fields match that monitor's pixel resolution.
+- **Portal controller fails to open `/dev/uinput` or ignores input**: Confirm your user has read/write permissions on `/dev/uinput`, or switch to the Gamescope controller (which uses `libei` and needs no `/dev/uinput` access).
+- **Gamescope controller finds 0 instances**: When using a Flatpak launcher (such as `anime-games-launcher`), Gamescope launched inside the sandbox isolates its socket from the host `$XDG_RUNTIME_DIR`. Wrap the Flatpak launcher with host `gamescope` instead (see [Connection, Display & HDR](connection.md#linux-gnome-wayland-connection--verification)), and check host visibility with:
+  ```bash
+  ls -la /run/user/$(id -u)/gamescope*
+  pw-cli list-objects Node | grep -i gamescope
+  ```
+- **Tasks fail to spawn the Python Agent**: Run `uv sync` in the repository root (or set `MAAPETIT_PYTHON` to a Python 3.12 interpreter with `maafw`, `numpy`, `opencv-python`, and `scipy`), and launch via `MAAFW_LINUX_DIR=... scripts/linux-dev.sh run` so `MAAFW_BINARY_PATH` and `LD_LIBRARY_PATH` are exported. See [Build & Packaging](../develop/build.md#linux-development--runtime-experimental).
+- **`Start Game` and `Close Game` do not appear**: Both rely on Windows launcher paths and Win32 process APIs and are hidden on Linux by design; launch and close the game through your community launcher.
+
 ## Reporting Bugs & Exporting Diagnostic Logs
 
 1. Open **Settings -> Debug** and click **Export Logs** to bundle recent logs and UID-masked failure snapshots into a single `.zip` archive (capped at `24.5 MB`).
 2. Share the exported archive along with your game resolution, display profile (`16:9` or `16:10`), Windows HDR mode, and scene description in:
-   - **User QQ Groups**: `1131051992` (Group 1) or `1139251633` (Group 2)
+   - **User QQ Groups**: `1131051992` (Group 1) / `1139251633` (Group 2) / `1129074063` (Group 3)
    - **GitHub Issues**: [architect9331/MaaPetit/issues](https://github.com/architect9331/MaaPetit/issues)

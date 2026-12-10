@@ -26,7 +26,8 @@ export type FlowerFamilyId =
   | 'canna'
   | 'portulaca'
   | 'agapanthus'
-  | 'winter_adonis';
+  | 'winter_adonis'
+  | 'petunia';
 
 export type FlowerColorId =
   | 'white'
@@ -65,7 +66,10 @@ export type FlowerColorId =
   | 'baby_blue'
   | 'frostwhite'
   | 'jade_gold'
-  | 'pink_sunset';
+  | 'pink_sunset'
+  | 'light_purple'
+  | 'morning_glory'
+  | 'light_blue';
 
 export interface FlowerFamilyDef {
   id: FlowerFamilyId;
@@ -209,6 +213,7 @@ export const FLOWER_FAMILIES: readonly FlowerFamilyDef[] = [
   { id: 'canna', name: '美人蕉', category: 'starsea' },
   { id: 'portulaca', name: '大花马齿苋', category: 'starsea' },
   { id: 'agapanthus', name: '百子莲', category: 'starsea' },
+  { id: 'petunia', name: '矮牵牛', category: 'permanent' },
   { id: 'winter_adonis', name: '冰凌花', category: 'seasonal' },
 ];
 
@@ -274,6 +279,9 @@ const COLOR_NAMES: Record<FlowerColorId, string> = {
   frostwhite: '寒霜',
   jade_gold: '玉金',
   pink_sunset: '霞粉',
+  light_purple: '浅紫',
+  morning_glory: '朝颜',
+  light_blue: '浅蓝',
 };
 
 export const COLOR_SWATCHES: Record<FlowerColorId, { bg: string; fg: string; accent?: string }> = {
@@ -313,6 +321,9 @@ export const COLOR_SWATCHES: Record<FlowerColorId, { bg: string; fg: string; acc
   baby_blue: { bg: '#4c96e6', fg: '#ffffff' },
   frostwhite: { bg: '#dceeff', fg: '#1e3954' },
   jade_gold: { bg: '#b4c964', fg: '#2b340c', accent: '#f0c659' },
+  light_purple: { bg: '#d9c2ee', fg: '#42295f' },
+  morning_glory: { bg: '#a873ce', fg: '#251135' },
+  light_blue: { bg: '#afd9f7', fg: '#193957' },
   pink_sunset: { bg: '#f07fa4', fg: '#ffffff', accent: '#f7bc6c' },
 };
 
@@ -414,6 +425,7 @@ const EN_FLOWER_FAMILY_NAMES: Record<FlowerFamilyId, string> = {
   portulaca: 'Portulaca',
   agapanthus: 'Agapanthus',
   winter_adonis: 'Winter Adonis',
+  petunia: 'Petunia',
 };
 
 const EN_FAMILY_COLOR_NAMES: Partial<Record<FlowerFamilyId, Partial<Record<FlowerColorId, string>>>> = {
@@ -463,6 +475,9 @@ const EN_COLOR_NAMES: Record<FlowerColorId, string> = {
   frostwhite: 'Frostwhite',
   jade_gold: 'Jade Gold',
   pink_sunset: 'Pink Sunset',
+  light_purple: 'Light Purple',
+  morning_glory: 'Morning Glory',
+  light_blue: 'Light Blue',
 };
 
 function isZhLocale(): boolean {
@@ -494,10 +509,13 @@ export function getFlowerDisplayName(family: FlowerFamilyId, color: FlowerColorI
   if (!isZhLocale()) {
     return `${getColorName(family, color)} ${getFamilyName(family)}`;
   }
-  if (family === 'violet' && color === 'purple') {
-    return getFamilyDef(family).name;
-  }
-  return `${getColorName(family, color)}${getFamilyDef(family).name}`;
+  return getFlowerIconName(family, color);
+}
+
+export function getFlowerIconName(family: FlowerFamilyId, color: FlowerColorId): string {
+  if (family === 'violet' && color === 'purple') return getFamilyDef(family).name;
+  const label = FAMILY_COLOR_NAMES[family]?.[color] ?? COLOR_NAMES[color];
+  return `${label}${getFamilyDef(family).name}`;
 }
 
 /** Always returns the Chinese wiki-key flower name for exact ItemIcon lookup regardless of active UI locale. */
@@ -513,10 +531,23 @@ export function getFamilyRecipes(family: FlowerFamilyId): FlowerRecipe[] {
   return FLOWER_RECIPES.filter((r) => r.family === family);
 }
 
+const FLOWER_COLOR_TIERS: Partial<Record<FlowerFamilyId, ReadonlyArray<{ color: FlowerColorId; generation: number }>>> = {
+  petunia: [
+    { color: 'white', generation: 0 },
+    { color: 'red', generation: 0 },
+    { color: 'purple', generation: 0 },
+    { color: 'light_purple', generation: 1 },
+    { color: 'morning_glory', generation: 1 },
+    { color: 'light_blue', generation: 1 },
+  ],
+};
+
 /** 获取某花系的全部颜色及其杂交代数（0=基础色，1=一代，2=二代…） */
 export function getFamilyColorTiers(
   family: FlowerFamilyId,
 ): Array<{ color: FlowerColorId; generation: number }> {
+  const registered = FLOWER_COLOR_TIERS[family];
+  if (registered) return registered.map((entry) => ({ ...entry }));
   const recipes = getFamilyRecipes(family);
   const allColors = new Set<FlowerColorId>();
   const resultColors = new Set<FlowerColorId>();
@@ -556,7 +587,8 @@ export function buildBreedingTree(
 ): BreedingTreeNode {
   const recipes = getFamilyRecipes(family).filter((r) => r.result === color);
   if (recipes.length === 0 || visited.has(color)) {
-    return { family, color, isBase: recipes.length === 0, recipes: [] };
+    const registeredTier = FLOWER_COLOR_TIERS[family]?.find((tier) => tier.color === color);
+    return { family, color, isBase: recipes.length === 0 && (!registeredTier || registeredTier.generation === 0), recipes: [] };
   }
   const nextVisited = new Set(visited);
   nextVisited.add(color);

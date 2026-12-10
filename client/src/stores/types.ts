@@ -14,6 +14,10 @@ import type {
   ProxySettings,
   RecentlyClosedInstance,
   HotkeySettings,
+  ExternalNotificationConfig,
+  ExternalNotificationDeliverySettings,
+  ExternalNotificationSettings,
+  FishingOverlaySettings,
 } from '@/types/config';
 import type {
   ConnectionStatus,
@@ -56,12 +60,20 @@ export type PageView =
   | 'crop'
   | 'flower'
   | 'cooking'
+  | 'neighbor'
+  | 'creature'
+  | 'starsea'
   | 'assist';
 
 // 定时执行状态信息
 export interface ScheduleExecutionInfo {
   policyName: string;
   startTime: number; // timestamp
+}
+
+export interface ImportConfigOptions {
+  /** 外部配置同步（如收到其他客户端触发的 config-changed）时保留本端当前选中的 Tab 与瞬态面板状态 */
+  preserveLocalState?: boolean;
 }
 
 // 更新信息类型
@@ -137,6 +149,20 @@ export interface GlobalHotkeyError {
   conflict: boolean;
   /** 原始错误信息 */
   message: string;
+}
+
+// 最近一次外部通知发送结果（仅保存在内存，用于设置页展示）
+export interface LastNotificationDispatch {
+  /** 发送时间戳（毫秒） */
+  at: number;
+  /** 成功渠道数 */
+  ok: number;
+  /** 参与发送的渠道总数 */
+  total: number;
+  /** 失败渠道及原因 */
+  failures: { id: string; type: string; error?: string | null }[];
+  /** 触发来源：运行结束通知 / 渠道测试发送 */
+  source: 'run' | 'test';
 }
 
 export interface AppState {
@@ -309,7 +335,7 @@ export interface AppState {
   resolveI18nText: (text: string | undefined, lang: string) => string;
 
   // 配置导入
-  importConfig: (config: MxuConfig) => void;
+  importConfig: (config: MxuConfig, options?: ImportConfigOptions) => void;
 
   // MaaFramework 状态
   maaInitialized: boolean;
@@ -421,6 +447,8 @@ export interface AppState {
   saveMirrorChyanGithubPat: (githubPat: string) => Promise<void>;
   clearMirrorChyanGithubPat: () => Promise<void>;
   setMirrorChyanChannel: (channel: UpdateChannel) => void;
+  setMirrorChyanAutoUpdate: (enabled: boolean) => void;
+  setMirrorChyanAutoCheckInterval: (minutes: number) => void;
   setMirrorChyanCustomMirrors: (mirrors: string[]) => void;
   setMirrorChyanCustomMirrorsOnly: (only: boolean) => void;
 
@@ -483,6 +511,11 @@ export interface AppState {
   setHdrCaptureMode: (mode: 'auto' | 'force' | 'off') => void;
   setHdrBrightness: (brightness: number) => void;
 
+  // 钓鱼数据悬浮窗设置（屏幕半透明 HUD）
+  fishingOverlay: FishingOverlaySettings;
+  setFishingOverlay: (patch: Partial<FishingOverlaySettings>) => void;
+  resetFishingOverlayPosition: () => void;
+
   // 是否为开机自启动模式（无人值守，跳过阻塞式弹窗）
   isAutoStartMode: boolean;
   setIsAutoStartMode: (mode: boolean) => void;
@@ -508,9 +541,15 @@ export interface AppState {
   preflightAcks: string[];
   acknowledgePreflight: (id: string) => void;
 
-  // 运行结果推送
-  runResultWebhook: string;
-  setRunResultWebhook: (url: string) => void;
+  // 外部通知（多渠道 + 投递条件）
+  externalNotification: ExternalNotificationSettings;
+  setExternalNotificationDelivery: (patch: Partial<ExternalNotificationDeliverySettings>) => void;
+  addExternalNotificationConfig: (config: ExternalNotificationConfig) => void;
+  updateExternalNotificationConfig: (id: string, config: ExternalNotificationConfig) => void;
+  removeExternalNotificationConfig: (id: string) => void;
+  /** 最近一次发送结果（内存态，不落盘） */
+  lastNotificationDispatch: LastNotificationDispatch | null;
+  setLastNotificationDispatch: (value: LastNotificationDispatch | null) => void;
 
   /** 前置动作轮询设备就绪后、连接前的额外延迟秒数（默认 5，仅通过编辑 mxu.json 修改） */
   preActionConnectDelaySec: number;
@@ -540,12 +579,14 @@ export interface AppState {
   showInstallConfirmModal: boolean;
   installStatus: InstallStatus;
   installError: string | null;
+  installFallbackDir: string | null;
   justUpdatedInfo: JustUpdatedInfo | null;
   /** 自动安装待执行标记（由 tryAutoInstallUpdate 设置，InstallConfirmModal 消费） */
   autoInstallPending: boolean;
   setShowInstallConfirmModal: (show: boolean) => void;
   setInstallStatus: (status: InstallStatus) => void;
   setInstallError: (error: string | null) => void;
+  setInstallFallbackDir: (dir: string | null) => void;
   setJustUpdatedInfo: (info: JustUpdatedInfo | null) => void;
   setAutoInstallPending: (pending: boolean) => void;
   resetInstallState: () => void;

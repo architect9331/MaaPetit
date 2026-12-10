@@ -4,7 +4,11 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(windows)]
+use std::path::PathBuf;
+
+use super::utils::maa_library_filename;
 
 #[derive(Clone, Serialize)]
 pub struct FailureNotice {
@@ -18,6 +22,7 @@ pub struct LoadFailure {
 }
 
 /// Read `(MajorLinkerVersion, MinorLinkerVersion)` from a Windows PE binary's optional header.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn parse_pe_linker_version(bytes: &[u8]) -> Option<(u16, u16)> {
     if bytes.len() < 0x40 || &bytes[0..2] != b"MZ" {
         return None;
@@ -34,6 +39,7 @@ fn parse_pe_linker_version(bytes: &[u8]) -> Option<(u16, u16)> {
     Some((bytes[opt_offset + 2] as u16, bytes[opt_offset + 3] as u16))
 }
 
+#[cfg(windows)]
 fn pe_linker_version(path: &Path) -> Option<(u16, u16)> {
     let mut file = std::fs::File::open(path).ok()?;
     let mut header = [0u8; 4096];
@@ -43,8 +49,31 @@ fn pe_linker_version(path: &Path) -> Option<(u16, u16)> {
 
 /// Microsoft's MSVC v14 binary compatibility contract requires the installed VC++ Redistributable
 /// major.minor version to be at least the MSVC toolset linker version used to build the binary.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn is_msvc_v14_outdated(installed: (u16, u16, u16, u16), required: (u16, u16)) -> bool {
     required.0 == 14 && (installed.0, installed.1) < required
+}
+
+/// 只有当前平台的框架动态库文件名（含版本化 `libX.so.N`）才算合法清单条目。
+fn is_framework_library_name(name: &str) -> bool {
+    if name.contains(['/', '\\', ':']) {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    #[cfg(windows)]
+    return lower.strip_suffix(".dll").is_some_and(|stem| !stem.is_empty());
+    #[cfg(target_os = "macos")]
+    return lower
+        .strip_suffix(".dylib")
+        .is_some_and(|stem| !stem.is_empty());
+    #[cfg(target_os = "linux")]
+    return lower.strip_suffix(".so").is_some_and(|stem| !stem.is_empty())
+        || lower.rsplit_once(".so.").is_some_and(|(stem, version)| {
+            !stem.is_empty()
+                && version
+                    .split('.')
+                    .all(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit()))
+        });
 }
 
 fn integrity(directory: &Path) -> Value {
@@ -63,13 +92,12 @@ fn integrity(directory: &Path) -> Value {
     let Some(files) = manifest.get("files").and_then(Value::as_object) else {
         return json!({"status": "invalid"});
     };
-    if manifest["schema_version"] != 1 || !files.contains_key("MaaFramework.dll") {
+    if manifest["schema_version"] != 1 || !files.contains_key(maa_library_filename()) {
         return json!({"status": "invalid"});
     }
-    // Accept only sibling DLL names, never paths supplied by the inventory.
+    // Accept only sibling library names, never paths supplied by the inventory.
     if files.iter().any(|(name, entry)| {
-        name.contains(['/', '\\', ':'])
-            || !name.to_ascii_lowercase().ends_with(".dll")
+        !is_framework_library_name(name)
             || entry["size"].as_u64().is_none()
             || !entry["sha256"].as_str().is_some_and(|hash| {
                 hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -341,12 +369,12 @@ pub fn diagnose(path: Option<&Path>, error: &str) -> LoadFailure {
             category = "files_unreadable";
             message = "框架文件读取失败，请检查目录权限和安全软件隔离记录后重试。";
         } else {
-            let required_msvc = pe_linker_version(path);
-            if let Some((maj, min)) = required_msvc {
-                details["pe_linker_version"] = json!(format!("{}.{}", maj, min));
-            }
             #[cfg(windows)]
             {
+                let required_msvc = pe_linker_version(path);
+                if let Some((maj, min)) = required_msvc {
+                    details["pe_linker_version"] = json!(format!("{}.{}", maj, min));
+                }
                 let probe = native_probe(
                     &path.canonicalize().unwrap_or_else(|_| path.to_path_buf()),
                     0x8,
@@ -426,7 +454,10 @@ pub fn diagnose(path: Option<&Path>, error: &str) -> LoadFailure {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_msvc_v14_outdated, parse_pe_linker_version};
+    use super::{
+        is_framework_library_name, is_msvc_v14_outdated, maa_library_filename,
+        parse_pe_linker_version,
+    };
 
     #[test]
     fn parses_pe32_plus_linker_version() {
@@ -439,6 +470,28 @@ mod tests {
         header[0x9a] = 14;
         header[0x9b] = 51;
         assert_eq!(parse_pe_linker_version(&header), Some((14, 51)));
+    }
+
+    #[test]
+    fn accepts_only_platform_framework_library_names() {
+        assert!(is_framework_library_name(maa_library_filename()));
+        assert!(!is_framework_library_name("../libMaaFramework.so"));
+        assert!(!is_framework_library_name("sub/libMaaFramework.so"));
+        #[cfg(windows)]
+        {
+            assert!(is_framework_library_name("MaaUtils.dll"));
+            assert!(!is_framework_library_name(".dll"));
+            assert!(!is_framework_library_name("libMaaFramework.so"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            assert!(is_framework_library_name("libMaaFramework.so.5"));
+            assert!(is_framework_library_name("libMaaUtils.so.5.14.2"));
+            assert!(!is_framework_library_name(".so"));
+            assert!(!is_framework_library_name(".so.1"));
+            assert!(!is_framework_library_name("libMaaFramework.so.txt"));
+            assert!(!is_framework_library_name("MaaFramework.dll"));
+        }
     }
 
     #[test]

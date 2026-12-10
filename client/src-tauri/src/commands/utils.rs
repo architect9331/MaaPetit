@@ -257,6 +257,16 @@ pub fn get_maafw_dir() -> Result<PathBuf, String> {
     Ok(get_exe_directory()?.join("maafw"))
 }
 
+/// MaaFramework 在当前平台的主动态库文件名。
+pub fn maa_library_filename() -> &'static str {
+    #[cfg(windows)]
+    return "MaaFramework.dll";
+    #[cfg(target_os = "macos")]
+    return "libMaaFramework.dylib";
+    #[cfg(target_os = "linux")]
+    return "libMaaFramework.so";
+}
+
 /// 构建 User-Agent 字符串
 pub fn build_user_agent() -> String {
     let version = env!("CARGO_PKG_VERSION");

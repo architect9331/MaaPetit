@@ -16,6 +16,7 @@ import type {
 import { loggers } from '@/utils/logger';
 import { redactSecretsInText } from '@/utils/passwordOptionValues';
 import { isTauri } from '@/utils/paths';
+import { randomUUID } from '@/utils/randomUUID';
 import i18n from '@/i18n';
 import { apiDelete, apiGet, apiPost, apiPut, getApiBase } from '@/utils/backendApi';
 import * as wsService from '@/services/wsService';
@@ -260,32 +261,36 @@ export const maaService = {
   /**
    * 查找 WlRoots 可用的 Wayland socket
    */
-  async findWlrootsSockets(): Promise<string[]> {
-    log.info('搜索 WlRoots socket...');
+  async findWlrootsSockets(quiet = false): Promise<string[]> {
+    if (!quiet) log.info('搜索 WlRoots socket...');
     const sockets = isTauri()
       ? await invoke<string[]>('maa_find_wlroots_sockets')
       : await apiGet<string[]>('/maa/wlroots-sockets');
-    log.info('找到 WlRoots socket:', sockets.length, '个');
-    sockets.forEach((socket, i) => {
-      log.debug(`  socket[${i}]: ${socket}`);
-    });
+    if (!quiet) {
+      log.info('找到 WlRoots socket:', sockets.length, '个');
+      sockets.forEach((socket, i) => {
+        log.debug(`  socket[${i}]: ${socket}`);
+      });
+    }
     return sockets;
   },
 
   /**
    * 查找 gamescope 实例（同一 display 上的截图节点 + libei 输入 socket）
    */
-  async findGamescopeInstances(): Promise<GamescopeInstance[]> {
-    log.info('搜索 gamescope 实例...');
+  async findGamescopeInstances(quiet = false): Promise<GamescopeInstance[]> {
+    if (!quiet) log.info('搜索 gamescope 实例...');
     const instances = isTauri()
       ? await invoke<GamescopeInstance[]>('maa_find_gamescope_instances')
       : await apiGet<GamescopeInstance[]>('/maa/gamescope-instances');
-    log.info('找到 gamescope 实例:', instances.length, '个');
-    instances.forEach((inst, i) => {
-      log.debug(
-        `  实例[${i}]: display_no=${inst.display_no}, pipewire_node_id=${inst.pipewire_node_id}, eis_socket_path=${inst.eis_socket_path}`,
-      );
-    });
+    if (!quiet) {
+      log.info('找到 gamescope 实例:', instances.length, '个');
+      instances.forEach((inst, i) => {
+        log.debug(
+          `  实例[${i}]: display_no=${inst.display_no}, pipewire_node_id=${inst.pipewire_node_id}, eis_socket_path=${inst.eis_socket_path}`,
+        );
+      });
+    }
     return instances;
   },
 
@@ -448,6 +453,21 @@ export const maaService = {
   },
 
   /**
+   * 取走「用户主动停止」标记。
+   * 标记由后端在 stop_task_impl 里统一记录，桌面端与 Web UI 的停止都会留下它，
+   * 通知结算据此判断本轮是否被用户取消。
+   */
+  async takeStopRequest(instanceId: string): Promise<boolean> {
+    if (!isTauri()) return false;
+    try {
+      return await invoke<boolean>('maa_take_stop_request', { instanceId });
+    } catch (error) {
+      log.warn('读取停止标记失败:', error);
+      return false;
+    }
+  },
+
+  /**
    * 覆盖已提交任务的 Pipeline 配置（用于运行中修改尚未执行的任务选项）
    * @param instanceId 实例 ID
    * @param taskId MAA 任务 ID
@@ -491,8 +511,10 @@ export const maaService = {
    */
   async isRunning(instanceId: string): Promise<boolean> {
     if (!isTauri()) {
-      const state = await this.getInstanceState(instanceId);
-      return state?.isRunning ?? false;
+      const states = await apiGet<{
+        instances?: Record<string, { is_running?: boolean }>;
+      }>('/maa/state');
+      return Boolean(states.instances?.[instanceId]?.is_running);
     }
     const running = await invoke<boolean>('maa_is_running', { instanceId });
     return running;
@@ -567,7 +589,7 @@ export const maaService = {
       PI_MAAPETIT_BLESSING_STATS: helpImproveBlessingStats ? '1' : '0',
       PI_MAAPETIT_RUN_PLAN: JSON.stringify({
         schema_version: 1,
-        id: crypto.randomUUID(),
+        id: randomUUID(),
         instance: instanceId,
         entries: tasks.map(task => task.entry),
       }),

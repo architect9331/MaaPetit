@@ -199,6 +199,7 @@ pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
     if let Some(state) = app_handle.try_state::<Arc<MaaState>>() {
         state.cleanup_all_agent_children();
     }
+    super::fishing_overlay::destroy_overlay(app_handle);
     crate::web_server::shutdown_web_server();
     crate::mouse_guard::shutdown_server();
     super::telemetry::on_app_exit();
@@ -206,7 +207,14 @@ pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
 
 /// 优雅重启应用：先清理 Agent 子进程并等待 Web 服务器关闭监听套接字，再拉起新进程。
 #[tauri::command]
-pub fn restart_app(app_handle: tauri::AppHandle) {
+pub fn restart_app(
+    app_handle: tauri::AppHandle,
+    state: State<'_, Arc<MaaState>>,
+    after_update: Option<bool>,
+) -> Result<(), String> {
+    if after_update == Some(true) {
+        super::update::verify_update_restart(&state)?;
+    }
     info!("restart_app: shutting down services before relaunch");
     cleanup_before_exit(&app_handle);
     app_handle.restart();
@@ -1018,27 +1026,6 @@ pub fn get_webview2_dir() -> WebView2DirInfo {
             system: true,
         }
     }
-}
-
-/// 运行结束后推送结果。地址通常含用户的推送密钥，不写入日志和错误信息。
-#[tauri::command]
-pub async fn send_run_webhook(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") && !url.starts_with("http://") {
-        return Err("推送地址需要以 http:// 或 https:// 开头".to_string());
-    }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|error| error.without_url().to_string())?;
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|error| error.without_url().to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("推送服务返回 {}", response.status().as_u16()));
-    }
-    Ok(())
 }
 
 #[derive(serde::Deserialize)]

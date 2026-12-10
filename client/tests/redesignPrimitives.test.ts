@@ -160,11 +160,13 @@ describe('theme CTA derivation across all built-in and custom accents', () => {
       bg: '#2563eb',
       hover: '#1d4ed8',
       text: '#ffffff',
+      hoverText: '#ffffff',
     });
     expect(resolveCtaColors(quece, true)).toEqual({
       bg: '#2f6feb',
       hover: '#2660d6',
       text: '#ffffff',
+      hoverText: '#ffffff',
     });
   });
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -9,17 +10,12 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-try:
-    from tests._support import ROOT, ensure_paths
-except ImportError:
-    from _support import ROOT, ensure_paths
-
-ensure_paths()
-
-from claim_assist import (
+from maapetit.agent.claim_assist import (
     CollectionAssistVision,
+    ENCYCLOPEDIA_CAPSULE_ROI,
     ENCYCLOPEDIA_HEADER_ROI,
     ENCYCLOPEDIA_MAIN_BADGE_ROI,
+    ENCYCLOPEDIA_MILESTONE_BAR_ROI,
     ENCYCLOPEDIA_RETURN_PT,
     ENCYCLOPEDIA_SCROLL_POST_DELAY,
     ENCYCLOPEDIA_SCROLL_PT,
@@ -41,12 +37,15 @@ from claim_assist import (
     claim_encyclopedia_collection_value_page,
     claim_footprints_current_page,
     encyclopedia_main_target,
+    find_gift_badges_roi,
     is_encyclopedia_main_header,
     is_encyclopedia_value_header,
 )
-from navigation.controller import scroll_controller, swipe_controller
-from scheduling import PeriodicSchedule
-from tongs_vision import BugNetVision, TongsVision, extract_yellow_catch_candidates
+from maapetit.agent.navigation.controller import scroll_controller, swipe_controller
+from maapetit.agent.scheduling import PeriodicSchedule
+from maapetit.agent.tongs_vision import BugNetVision, TongsVision, extract_yellow_catch_candidates
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _paste_rgba(canvas: np.ndarray, rgba: np.ndarray, x: int, y: int) -> None:
@@ -360,6 +359,204 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         self.assertEqual(state[0], "main")
         self.assertEqual(clicks[-1], ENCYCLOPEDIA_RETURN_PT)
         self.assertTrue(is_encyclopedia_main_header(rt, blank))
+
+    def test_collection_value_page_waits_through_new_record_tally_and_clicks_confirm(self) -> None:
+        from maapetit.agent.claim_assist import (
+            ENCYCLOPEDIA_SETTLE_CONFIRM_ROI,
+            ENCYCLOPEDIA_SETTLE_TEXT_ROI,
+            REWARD_POPUP_PROMPT_ROI,
+        )
+
+        # Build localized progress-bar animation frames (bar at y=155..180 filling across screen)
+        # so full-frame mean diff stays < 1.0 while localized pixel change detects animation.
+        base_settle = np.full((720, 1280, 3), (225, 240, 238), dtype=np.uint8)
+        base_settle[0:160, :] = (15, 138, 200)
+        anim_frames = []
+        for bar_x in (200, 340, 500, 680, 860):
+            f = base_settle.copy()
+            f[155:180, 120:bar_x] = (60, 225, 155)
+            anim_frames.append(f)
+
+        # Timeline:
+        # 0-1: intro splash ("有64条新的万象记录" / "其中包含14条稀有记录")
+        # 2-6: progress bar filling animation (no "确认" yet)
+        # 7: settlement breakdown ready with bottom-right "确认" button
+        # 8: slide-in transition ("得心应手的记录员", before "万象收藏值" settles)
+        # 9: "万象收藏值" milestone page with claimable "领取"
+        # 10: reward popup ("点击屏幕继续")
+        # 11: "万象收藏值" page with only "已领取" left
+        # 12: returned to "万象收藏" main desk
+        stage = ["splash_0"]
+        clock = [0.0]
+        clicks: list[tuple[int, int]] = []
+        logs: list[str] = []
+
+        def _capture():
+            st = stage[0]
+            if st == "splash_0":
+                return base_settle
+            if st == "splash_1":
+                return base_settle
+            if st.startswith("anim_"):
+                idx = int(st.split("_")[1])
+                return anim_frames[idx]
+            return anim_frames[-1]
+
+        def _sleep(sec: float) -> bool:
+            clock[0] += max(0.0, float(sec))
+            transitions = {
+                "splash_0": "splash_1",
+                "splash_1": "anim_0",
+                "anim_0": "anim_1",
+                "anim_1": "anim_2",
+                "anim_2": "anim_3",
+                "anim_3": "anim_4",
+                "anim_4": "confirm",
+                "slide_in": "value_claimable",
+            }
+            if stage[0] in transitions:
+                stage[0] = transitions[stage[0]]
+            return True
+
+        class _FakeRuntime:
+            stopped = False
+
+            def log(self, msg: str, **_kw):
+                logs.append(msg)
+
+            def find_text(self, keywords, *, roi=None, frame=None, exact=False):
+                del frame
+                kws = (keywords,) if isinstance(keywords, str) else tuple(keywords)
+                st = stage[0]
+                if roi == ENCYCLOPEDIA_HEADER_ROI:
+                    if st == "main":
+                        text = "万象收藏"
+                    elif st in ("value_claimable", "value_done"):
+                        text = "万象收藏值"
+                    elif st == "slide_in":
+                        text = "得心应手的记录员"
+                    else:
+                        return None
+                    for kw in kws:
+                        if (text == kw) if exact else (kw in text):
+                            return SimpleNamespace(text=text, box=(72, 29, 107, 23))
+                    return None
+                if roi == ENCYCLOPEDIA_SETTLE_CONFIRM_ROI and st == "confirm":
+                    if "确认" in kws:
+                        return SimpleNamespace(text="确认", box=(1010, 650, 52, 26))
+                    return None
+                if roi == ENCYCLOPEDIA_SETTLE_TEXT_ROI and st in ("splash_0", "splash_1"):
+                    for kw in kws:
+                        if kw in "有64条新的万象记录":
+                            return SimpleNamespace(text="有64条新的万象记录", box=(433, 256, 411, 42))
+                    return None
+                if roi == REWARD_POPUP_PROMPT_ROI and st == "reward_popup":
+                    for kw in kws:
+                        if kw in "点击屏幕继续":
+                            return SimpleNamespace(text="点击屏幕继续", box=(588, 647, 102, 22))
+                    return None
+                if st == "value_claimable" and "领取" in kws:
+                    return SimpleNamespace(text="领取", box=(926, 543, 50, 30))
+                if st == "value_done" and not exact and "领取" in kws:
+                    return SimpleNamespace(text="已领取", box=(915, 543, 71, 28))
+                return None
+
+        def _click(x: int, y: int, delay: float) -> bool:
+            clock[0] += max(0.0, float(delay))
+            clicks.append((x, y))
+            st = stage[0]
+            if st == "confirm" and 930 <= x <= 1140 and 635 <= y <= 690:
+                stage[0] = "slide_in"
+            elif st == "value_claimable" and 920 <= x <= 985 and 540 <= y <= 580:
+                stage[0] = "reward_popup"
+            elif st == "reward_popup":
+                stage[0] = "value_done"
+            elif st == "value_done" and (x, y) == ENCYCLOPEDIA_RETURN_PT:
+                stage[0] = "main"
+            return True
+
+        got = claim_encyclopedia_collection_value_page(
+            _FakeRuntime(),
+            None,
+            return_to_main=True,
+            capture_fn=_capture,
+            click_fn=_click,
+            sleep_fn=_sleep,
+            now_fn=lambda: clock[0],
+            is_stopped=lambda: False,
+        )
+        self.assertEqual(got, 1)
+        self.assertEqual(stage[0], "main")
+        # Must click confirm first, then claim, then dismiss reward popup, then return (never return early!).
+        self.assertEqual(clicks[0], (1036, 663))
+        self.assertEqual(clicks[1], (951, 558))
+        self.assertEqual(clicks[2], (640, 675))
+        self.assertEqual(clicks[3], ENCYCLOPEDIA_RETURN_PT)
+        self.assertEqual(len(clicks), 4)
+        self.assertTrue(any("确认" in msg for msg in logs))
+
+    def test_collection_value_settle_confirm_right_anchored_on_ultrawide_and_exits_quiet_screen(self) -> None:
+        # 21:9 normalized frame (1680x720): bottom-right confirm pill shifts right by +400px.
+        wide = np.full((720, 1680, 3), (225, 240, 238), dtype=np.uint8)
+        state = ["confirm"]
+        clock = [0.0]
+        clicks: list[tuple[int, int]] = []
+
+        class _WideRuntime:
+            stopped = False
+
+            def find_text(self, keywords, *, roi=None, frame=None, exact=False):
+                del frame, exact
+                kws = (keywords,) if isinstance(keywords, str) else tuple(keywords)
+                if state[0] == "confirm" and "确认" in kws and roi is not None:
+                    # Right-anchored ROI on 1680px width starts at x=1260 (1680 - 60 - 360).
+                    if roi[0] == 1260 and roi[2] == 360:
+                        return SimpleNamespace(text="确认", box=(1410, 650, 52, 26))
+                if state[0] == "value_done" and roi == ENCYCLOPEDIA_HEADER_ROI and "万象收藏" in kws:
+                    return SimpleNamespace(text="万象收藏值", box=(72, 29, 107, 23))
+                return None
+
+        def _click(x: int, y: int, delay: float) -> bool:
+            clock[0] += delay
+            clicks.append((x, y))
+            if state[0] == "confirm" and x == 1436 and y == 663:
+                state[0] = "value_done"
+            return True
+
+        got = claim_encyclopedia_collection_value_page(
+            _WideRuntime(),
+            None,
+            return_to_main=False,
+            capture_fn=lambda: wide,
+            click_fn=_click,
+            sleep_fn=lambda s: (clock.__setitem__(0, clock[0] + s), True)[1],
+            now_fn=lambda: clock[0],
+            is_stopped=lambda: False,
+        )
+        self.assertEqual(got, 0)
+        self.assertEqual(clicks, [(1436, 663)])
+
+        # Static unrecognized screen (no header, no splash, no confirm): exits promptly without hanging.
+        static_clock = [0.0]
+
+        class _EmptyRuntime:
+            stopped = False
+
+            def find_text(self, *_a, **_kw):
+                return None
+
+        got_empty = claim_encyclopedia_collection_value_page(
+            _EmptyRuntime(),
+            None,
+            return_to_main=False,
+            capture_fn=lambda: wide,
+            click_fn=lambda *_a: True,
+            sleep_fn=lambda s: (static_clock.__setitem__(0, static_clock[0] + s), True)[1],
+            now_fn=lambda: static_clock[0],
+            is_stopped=lambda: False,
+        )
+        self.assertEqual(got_empty, 0)
+        self.assertLessEqual(static_clock[0], 2.5)
 
     def test_footprints_and_encyclopedia_options_wired(self) -> None:
         exp_opts = json.loads((ROOT / "tasks" / "Exploration.json").read_text(encoding="utf-8"))
@@ -721,6 +918,183 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         self.assertEqual(got_stuck, 0)
         self.assertEqual(len(scrolls_stuck), 1)
 
+    @staticmethod
+    def _paste_circular_badge(
+        canvas: np.ndarray,
+        tpl: np.ndarray,
+        cx: int,
+        cy: int,
+        *,
+        scale_x: float = 1.0,
+        scale_y: float = 1.0,
+    ) -> None:
+        """Paste only the circular orange gift-badge foreground (without `gift_badge.png`'s outer corners)."""
+        th, tw = tpl.shape[:2]
+        bw = max(12, int(round(tw * scale_x)))
+        bh = max(12, int(round(th * scale_y)))
+        interp = cv2.INTER_AREA if (bw <= tw and bh <= th) else cv2.INTER_LINEAR
+        resized = tpl if (bw, bh) == (tw, th) else cv2.resize(tpl, (bw, bh), interpolation=interp)
+        yy, xx = np.mgrid[0:bh, 0:bw]
+        mx, my = (bw - 1) / 2.0, (bh - 1) / 2.0
+        mask = (((xx - mx) / (bw * 0.46)) ** 2 + ((yy - my) / (bh * 0.46)) ** 2) <= 1.0
+        x0 = cx - bw // 2
+        y0 = cy - bh // 2
+        dst = canvas[y0 : y0 + bh, x0 : x0 + bw]
+        dst[mask] = resized[mask]
+
+    def test_encyclopedia_16x10_squashed_milestone_and_capsule_badges_on_bright_gold_background(self) -> None:
+        if not self.vision.ready:
+            self.skipTest("gift_badge template missing")
+        tpl = self.vision.badge_template
+        assert tpl is not None
+
+        # Simulate a 2560x1600 (16:10) screen captured via MaaFramework 1152x720 and normalized to 1280x720:
+        # - Bright cream background above y=640, dark milestone track with bright golden ticket + stripes below.
+        # - Circular gift badge at (747, 640) is vertically compressed by 0.9x (20x18) with bright cream/gold corners.
+        hi_res = np.full((1600, 2560, 3), (218, 239, 243), dtype=np.uint8)
+        hi_res[1422:1530, 620:2400] = (38, 48, 58)
+        # Golden progress bar stripes + golden milestone ticket at normalized x=700..752, y=633..674.
+        hi_res[1430:1510, 640:1510] = (65, 205, 248)
+        hi_res[1406:1498, 1400:1506] = (95, 220, 252)
+        self._paste_circular_badge(hi_res, tpl, int(round(747 * 2.0)), int(round(640 * 1600 / 720.0)), scale_x=2.0, scale_y=2.0)
+
+        # Wide 7-char collapsed capsule badge position near x=332 (e.g. "水生生物收集度" right edge).
+        hi_collapsed = np.full((1600, 2560, 3), (218, 239, 243), dtype=np.uint8)
+        hi_collapsed[1405:1525, 160:670] = (42, 52, 62)
+        self._paste_circular_badge(
+            hi_collapsed, tpl, int(round(332 * 2.0)), int(round(636 * 1600 / 720.0)), scale_x=2.0, scale_y=2.0
+        )
+
+        # Non-badge orange distractors: solid orange circle (no white gift bow) + golden-orange fish card patch.
+        cv2.circle(hi_res, (1080, 760), 20, (35, 130, 245), -1)
+        hi_res[680:780, 1280:1420] = (55, 165, 242)
+
+        norm_expanded = cv2.resize(
+            cv2.resize(hi_res, (1152, 720), interpolation=cv2.INTER_LINEAR),
+            (1280, 720),
+            interpolation=cv2.INTER_LINEAR,
+        )
+        norm_collapsed = cv2.resize(
+            cv2.resize(hi_collapsed, (1152, 720), interpolation=cv2.INTER_LINEAR),
+            (1280, 720),
+            interpolation=cv2.INTER_LINEAR,
+        )
+
+        bar_hits = find_gift_badges_roi(norm_expanded, tpl, ENCYCLOPEDIA_MILESTONE_BAR_ROI, threshold=0.76)
+        self.assertEqual(len(bar_hits), 1, f"expected 16:10 milestone badge hit, got {bar_hits}")
+        self.assertAlmostEqual(bar_hits[0][0], 747, delta=3)
+        self.assertAlmostEqual(bar_hits[0][1], 640, delta=3)
+
+        # Distractors in the content area must produce zero false positives.
+        all_hits = self.vision.scan_gift_badges(norm_expanded, threshold=0.76)
+        self.assertEqual(len(all_hits), 1, f"expected zero false positives from orange distractors, got {all_hits}")
+
+        cap_hits = find_gift_badges_roi(norm_collapsed, tpl, ENCYCLOPEDIA_CAPSULE_ROI, threshold=0.76)
+        self.assertEqual(len(cap_hits), 1, f"expected wide 收集度 capsule badge hit, got {cap_hits}")
+        self.assertAlmostEqual(cap_hits[0][0], 332, delta=3)
+
+    def test_encyclopedia_waits_for_milestone_bar_slide_out_and_caps_stuck_milestone_retries(self) -> None:
+        if not self.vision.ready:
+            self.skipTest("gift_badge template missing")
+        tpl = self.vision.badge_template
+        assert tpl is not None
+
+        # 1. Collapsed page: active top sub-tab badge + collapsed 收集度 capsule badge (16:10 0.9y).
+        collapsed = np.full((720, 1280, 3), (218, 239, 243), dtype=np.uint8)
+        collapsed[45:63, 569:597] = (60, 220, 245)
+        self._paste_circular_badge(collapsed, tpl, 601, 24, scale_x=1.0, scale_y=0.9)
+        self._paste_circular_badge(collapsed, tpl, 330, 636, scale_x=1.0, scale_y=0.9)
+
+        # 2. Mid-slide frame 1: bar only partially slid out (not yet dark across 380..1160).
+        sliding_1 = np.full((720, 1280, 3), (218, 239, 243), dtype=np.uint8)
+        sliding_1[45:63, 569:597] = (60, 220, 245)
+        self._paste_circular_badge(sliding_1, tpl, 601, 24, scale_x=1.0, scale_y=0.9)
+        sliding_1[640:688, 300:620] = (38, 48, 58)
+
+        # 3. Mid-slide frame 2: bar dark across 380..1160, milestone tickets still sliding into place (no badge yet).
+        sliding_2 = np.full((720, 1280, 3), (218, 239, 243), dtype=np.uint8)
+        sliding_2[45:63, 569:597] = (60, 220, 245)
+        self._paste_circular_badge(sliding_2, tpl, 601, 24, scale_x=1.0, scale_y=0.9)
+        sliding_2[640:688, 300:1180] = (38, 48, 58)
+
+        # 4. Settled expanded bar: 16:10 squashed milestone badge over bright cream + golden ticket at (747, 640).
+        settled = sliding_2.copy()
+        settled[633:674, 700:752] = (85, 215, 250)
+        self._paste_circular_badge(settled, tpl, 747, 640, scale_x=1.0, scale_y=0.9)
+
+        # 5. Post-claim clean bar (top badge & milestone badge both cleared).
+        done = np.full((720, 1280, 3), (218, 239, 243), dtype=np.uint8)
+        done[45:63, 569:597] = (60, 220, 245)
+        done[640:688, 300:1180] = (38, 48, 58)
+
+        state = ["collapsed"]
+        clicks: list[tuple[int, int]] = []
+        scrolls: list[tuple[int, int, int, int, float]] = []
+        sleeps: list[float] = []
+
+        class _FakeRuntime:
+            stopped = False
+
+            def find_text(self, *_a, **_kw):
+                return None
+
+        def _capture():
+            return {
+                "collapsed": collapsed,
+                "sliding_1": sliding_1,
+                "sliding_2": sliding_2,
+                "settled": settled,
+                "done": done,
+            }[state[0]]
+
+        def _sleep(sec: float) -> bool:
+            sleeps.append(round(sec, 2))
+            if state[0] == "sliding_1":
+                state[0] = "sliding_2"
+            elif state[0] == "sliding_2":
+                state[0] = "settled"
+            return True
+
+        def _click(x: int, y: int, _delay: float) -> bool:
+            clicks.append((x, y))
+            if state[0] == "collapsed" and (x, y) == (180, 656):
+                state[0] = "sliding_1"
+            elif state[0] == "settled" and 700 <= x <= 752 and 633 <= y <= 674:
+                state[0] = "done"
+            return True
+
+        got = claim_encyclopedia_category_page(
+            _FakeRuntime(),
+            tpl,
+            return_to_main=False,
+            capture_fn=_capture,
+            click_fn=_click,
+            scroll_fn=lambda *a: (scrolls.append(a), True)[1],
+            sleep_fn=_sleep,
+            is_stopped=lambda: False,
+        )
+        self.assertEqual(got, 1)
+        self.assertEqual(state[0], "done")
+        self.assertEqual(scrolls, [], "must claim settled milestone bar before scrolling content")
+        self.assertEqual(sleeps, [0.25, 0.25])
+        self.assertEqual(clicks[0], (180, 656))
+        self.assertTrue(700 <= clicks[1][0] <= 752 and 633 <= clicks[1][1] <= 674, f"unexpected clicks: {clicks}")
+
+        # Stuck milestone badge (clicks ignored by game): must cap at 2 clicks and never spin 50 loops.
+        stuck_clicks: list[tuple[int, int]] = []
+        stuck_frame = settled.copy()
+        stuck_frame[10:38, 585:618] = (218, 239, 243)  # remove top badge so no scroll fallback needed
+        got_stuck = claim_encyclopedia_category_page(
+            _FakeRuntime(),
+            tpl,
+            return_to_main=False,
+            capture_fn=lambda: stuck_frame,
+            click_fn=lambda x, y, _d: (stuck_clicks.append((x, y)), True)[1],
+            is_stopped=lambda: False,
+        )
+        self.assertEqual(got_stuck, 1)
+        self.assertEqual(len(stuck_clicks), 2)
+
 
 def _make_dialogue_text_frame(seed: int) -> np.ndarray:
     """Create a 1280x720 frame with a distinct dark-ink bar inside the dialogue bubble interior."""
@@ -742,9 +1116,9 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         choice_mode: str = "first",
         ocr_texts_by_t=None,
     ):
-        from daily import exploration as exp_mod
-        from daily.exploration import DialogueHit, Exploration
-        from game_keys import Binding
+        from maapetit.agent.daily import exploration as exp_mod
+        from maapetit.agent.daily.exploration import DialogueHit, Exploration
+        from maapetit.agent.game_keys import Binding
 
         clock = [0.0]
         captures: list[float] = []
@@ -883,7 +1257,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         }
 
     def test_dialogue_detector_include_waiting_preserves_default_and_reports_dots(self) -> None:
-        from daily.exploration import DialogueDetector, QUOTE_ROI
+        from maapetit.agent.daily.exploration import DialogueDetector, QUOTE_ROI
 
         detector = DialogueDetector()
         if not detector.ready or detector._quote_template is None:
@@ -909,7 +1283,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         self.assertEqual(hit.kind, "waiting")
 
     def test_auto_dialogue_boosts_to_high_frequency_until_bubble_disappears(self) -> None:
-        from daily.exploration import DialogueHit, Exploration
+        from maapetit.agent.daily.exploration import DialogueHit, Exploration
 
         blank = np.full((720, 1280, 3), (80, 110, 90), dtype=np.uint8)
         line1_typing = _make_dialogue_text_frame(0)
@@ -973,7 +1347,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             self.assertAlmostEqual(gap, Exploration.FOREGROUND_INTERVAL, delta=0.02)
 
     def test_waiting_dots_hold_high_frequency_and_blacklisted_choice_drops_burst(self) -> None:
-        from daily.exploration import DialogueHit, Exploration
+        from maapetit.agent.daily.exploration import DialogueHit, Exploration
 
         line1 = _make_dialogue_text_frame(0)
         line2 = _make_dialogue_text_frame(3)
@@ -1014,7 +1388,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             self.assertAlmostEqual(gap, Exploration.FOREGROUND_INTERVAL, delta=0.02)
 
     def test_background_burst_boosts_to_10hz_without_false_stall_fallback(self) -> None:
-        from daily.exploration import DialogueHit, Exploration
+        from maapetit.agent.daily.exploration import DialogueHit, Exploration
 
         blank = np.full((720, 1280, 3), (80, 110, 90), dtype=np.uint8)
         line1 = _make_dialogue_text_frame(0)
@@ -1050,7 +1424,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             self.assertAlmostEqual(gap, Exploration.BACKGROUND_INTERVAL, delta=0.03)
 
     def test_choice_click_guards_fading_pill_and_old_question_then_advances_reply_fast(self) -> None:
-        from daily.exploration import DialogueHit
+        from maapetit.agent.daily.exploration import DialogueHit
 
         question_frame = _make_dialogue_text_frame(0)
         question_frame[280:324, 860:1040] = (42, 46, 53)
@@ -1080,7 +1454,7 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         self.assertTrue(0.38 <= adv_times[0] <= 0.45, f"reply advance should happen rapidly after 0.38: {adv_times}")
 
     def test_choice_pills_separate_from_dark_shaded_wall_and_protect_shop_menu(self) -> None:
-        from daily.exploration import (
+        from maapetit.agent.daily.exploration import (
             DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
             DialogueDetector,
             QUOTE_ROI,
@@ -1129,6 +1503,316 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
                 match_dialogue_choice_blacklist([label], DEFAULT_DIALOGUE_CHOICE_BLACKLIST),
                 f"expected shop option {label!r} to be protected",
             )
+
+    def test_dialogue_detector_suppresses_overworld_f_interact_prompt_during_closing_bubble(self) -> None:
+        from maapetit.agent.daily.exploration import (
+            DialogueDetector,
+            INTERACT_F_ROI,
+            PICKUP_PILL_X,
+            QUOTE_ROI,
+        )
+
+        detector = DialogueDetector()
+        if not detector.ready or detector._quote_template is None or detector._interact_f_template is None:
+            self.skipTest("dialogue or interact_f templates missing")
+
+        # Build a fading farewell bubble at the bottom with quote watermark + ink text,
+        # while the overworld `[F] 伊佐奇` interact prompt has already reappeared on the right.
+        for v_scale in (1.0, 0.9):
+            frame = np.full((720, 1280, 3), (75, 110, 95), dtype=np.uint8)
+            frame[520:695, 340:950] = (212, 234, 236)
+            frame[570:595, 420:760] = (55, 65, 80)
+            quote_tpl, _, _ = detector._templates_for_scale(v_scale)
+            assert quote_tpl is not None
+            _, q_bgr, q_alpha = quote_tpl
+            from maapetit.agent.game_view import scale_bottom_anchored_roi
+
+            qx, qy, _, _ = scale_bottom_anchored_roi(QUOTE_ROI, v_scale, pad_y=4)
+            qh, qw = q_bgr.shape[:2]
+            alpha = q_alpha[:, :, None].astype(np.float32) / 255.0
+            dst = frame[qy + 4 : qy + 4 + qh, qx : qx + qw].astype(np.float32)
+            frame[qy + 4 : qy + 4 + qh, qx : qx + qw] = np.clip(
+                q_bgr.astype(np.float32) * alpha + dst * (1.0 - alpha), 0, 255
+            ).astype(np.uint8)
+
+            # Draw the charcoal `[F] 伊佐奇` interact pill inside CHOICE_ROI.
+            frame[418:456, PICKUP_PILL_X : PICKUP_PILL_X + 185] = (42, 46, 53)
+            frame[428:446, PICKUP_PILL_X + 26 : PICKUP_PILL_X + 96] = (235, 235, 235)
+
+            # Without the `[F]` badge, the pill is detected as a normal dialogue choice.
+            hit_no_f = detector.detect(frame, include_waiting=True, vertical_scale=v_scale)
+            self.assertIsNotNone(hit_no_f)
+            assert hit_no_f is not None
+            self.assertEqual(hit_no_f.kind, "choice")
+
+            # Paste the scaled `[F]` keycap badge inside INTERACT_F_ROI: must suppress BOTH
+            # fake choice clicking AND fake typing/teardrop F presses!
+            f_tpl = detector._interact_f_for_scale(v_scale)
+            assert f_tpl is not None
+            fh, fw = f_tpl.shape[:2]
+            fx = INTERACT_F_ROI[0] + 12
+            fy = 430
+            frame[fy : fy + fh, fx : fx + fw] = f_tpl
+            self.assertIsNone(
+                detector.detect(frame, include_waiting=True, vertical_scale=v_scale),
+                f"expected overworld [F] prompt to suppress dialogue detection at v_scale={v_scale}",
+            )
+
+    def test_choice_menu_waits_for_slide_in_animation_to_settle_before_ocr_or_click(self) -> None:
+        from maapetit.agent.daily.exploration import DialogueHit
+
+        frame = _make_dialogue_text_frame(0)
+        ocr_calls: list[float] = []
+
+        # Simulate a 2-option neighbor menu sliding in from the right:
+        # [0.00, 0.04): only bottom pill visible mid-slide at x=917 (OCR would read a partial/non-blocked item)
+        # [0.04, 0.09): 2 pills still sliding left at x=900
+        # [0.09, 0.45]: 2 pills settled at x=882 (both options readable -> blocked by blacklist!)
+        pill_partial = ((917, 449, 100, 42),)
+        pills_sliding = ((900, 398, 130, 42), (900, 449, 100, 42))
+        pills_settled = ((882, 398, 130, 42), (882, 449, 100, 42))
+
+        def _timeline(t: float):
+            if t < 0.04:
+                return frame, DialogueHit("choice", "choice_1", 1.0, 1.0, box=pill_partial[0], choice_count=1, choice_boxes=pill_partial)
+            if t < 0.09:
+                return frame, DialogueHit("choice", "choice_2", 1.0, 1.0, box=pills_sliding[0], choice_count=2, choice_boxes=pills_sliding)
+            return frame, DialogueHit("choice", "choice_2", 1.0, 1.0, box=pills_settled[0], choice_count=2, choice_boxes=pills_settled)
+
+        def _ocr(t: float) -> list[str]:
+            ocr_calls.append(round(t, 3))
+            if t < 0.09:
+                return ["某未命中项"]
+            return ["我有事找你。", "下次聊。"]
+
+        res = self._run_dialogue_timeline(
+            timeline_fn=_timeline,
+            stop_at=0.40,
+            ocr_texts_by_t=_ocr,
+        )
+        self.assertEqual(res["choice_clicks"], [], "must never click while choice menu is sliding in")
+        self.assertTrue(ocr_calls, "should OCR once menu settles")
+        self.assertGreaterEqual(min(ocr_calls), 0.14, f"OCR ran too early before slide-in settled: {ocr_calls}")
+
+    def test_unpacked_neighbor_and_functional_dialogue_blacklist_coverage(self) -> None:
+        from maapetit.agent.daily.exploration import DEFAULT_DIALOGUE_CHOICE_BLACKLIST, match_dialogue_choice_blacklist
+
+        # Every neighbor/functional menu variant observed in Issue #139 and unpacked game tables must be blocked.
+        protected_menus = (
+            ["我有事找你。", "下次聊。"],
+            ["有点事找你。", "回见。"],
+            ["找你有点事。", "晚点再聊。"],
+            ["和你聊聊。", "想送你礼物！", "一起聚餐吧！", "现在没事了……"],
+            ["聊点什么吗？", "这礼物，请收下！", "起聚餐吧!", "我想好再找你……"],
+            ["我们聊天吧？", "有礼物送你！", "送你礼物！", "还是下次再说吧……"],
+            ["查看指南", "开始游戏"],
+            ["请原地等我一下。", "走吧！跟紧我。", "先在这里自由活动吧！", "我还有事，先玩到这？"],
+            ["占卜一下！", "想要兑换玩偶！", "斗虫对战，开始！", "今日猜个石", "切磋一下咏春吧。"],
+            ["我要捐赠生物！", "我随便逛逛……"],
+            ["出发，去星海旅行！", "去星空街市，逛街！", "拜访好友的星球。"],
+            ["今日菜市", "我想买点", "我要卖闲置", "高价收购家具？"],
+            ["确认搬迁计划", "让我再想想"],
+            ["便宜一点吧。", "抱歉，还是算了。"],
+        )
+        for menu in protected_menus:
+            self.assertIsNotNone(
+                match_dialogue_choice_blacklist(menu, DEFAULT_DIALOGUE_CHOICE_BLACKLIST),
+                f"expected protected menu to be blocked: {menu}",
+            )
+
+        # Ordinary story dialogue choices must remain unaffected.
+        safe_story_menus = (
+            ["好的"],
+            ["找到问题根源，解决它。", "会钓到的，赐予你运气。"],
+            ["很健康！", "很疲惫。"],
+            ["需要帮忙么？", "我可以帮你！"],
+            ["这是温泉药浴水。"],
+        )
+        for menu in safe_story_menus:
+            self.assertIsNone(
+                match_dialogue_choice_blacklist(menu, DEFAULT_DIALOGUE_CHOICE_BLACKLIST),
+                f"normal story choice should not be blocked: {menu}",
+            )
+
+
+class TestHudFootprintsAutoClaim(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.vision = CollectionAssistVision()
+
+    def _frame_with_hud_badge(self, bx: int, by: int, *, width: int = 1280) -> np.ndarray:
+        frame = np.full((720, width, 3), (95, 75, 45), dtype=np.uint8)
+        tpl = self.vision.badge_template
+        assert tpl is not None
+        th, tw = tpl.shape[:2]
+        x0 = bx - tw // 2
+        y0 = by - th // 2
+        frame[y0 : y0 + th, x0 : x0 + tw] = tpl
+        return frame
+
+    def test_hud_badge_zero_ocr_when_absent_and_rejects_non_footprints(self) -> None:
+        from maapetit.agent.claim_assist import find_hud_footprints_badge
+
+        if not self.vision.ready:
+            self.skipTest("gift_badge.png template missing")
+
+        ocr_calls = 0
+
+        class _FakeRuntime:
+            def find_text(self, keywords, roi=None, frame=None, exact=False):
+                nonlocal ocr_calls
+                ocr_calls += 1
+                if roi and roi[0] >= 1100:
+                    return SimpleNamespace(text="街市导览", box=(roi[0], roi[1], 60, 20))
+                return SimpleNamespace(text="活动中心", box=(roi[0], roi[1], 60, 20))
+
+        # 1. No badge on HUD -> zero OCR calls!
+        blank = np.full((720, 1280, 3), (95, 75, 45), dtype=np.uint8)
+        self.assertIsNone(find_hud_footprints_badge(_FakeRuntime(), blank, self.vision.badge_template))
+        self.assertEqual(ocr_calls, 0)
+
+        # 2. Badge on Bazaar 「街市导览」 (x=1180) or 「活动中心」 (x=965) -> strictly rejected.
+        bazaar_frame = self._frame_with_hud_badge(1180, 17)
+        self.assertIsNone(find_hud_footprints_badge(_FakeRuntime(), bazaar_frame, self.vision.badge_template))
+        self.assertGreaterEqual(ocr_calls, 1)
+
+        activity_frame = self._frame_with_hud_badge(965, 17)
+        self.assertIsNone(find_hud_footprints_badge(_FakeRuntime(), activity_frame, self.vision.badge_template))
+
+    def test_hud_badge_detects_standard_and_shifted_footprints_slot(self) -> None:
+        from maapetit.agent.claim_assist import find_hud_footprints_badge
+
+        if not self.vision.ready:
+            self.skipTest("gift_badge.png template missing")
+
+        class _FootprintsRuntime:
+            def __init__(self, target_x: int) -> None:
+                self.target_x = target_x
+
+            def find_text(self, keywords, roi=None, frame=None, exact=False):
+                if roi is None:
+                    return None
+                cx = roi[0] + roi[2] // 2
+                if abs(cx - (self.target_x - 22)) <= 24:
+                    return SimpleNamespace(text="络米足迹", box=(roi[0], roi[1], 60, 20))
+                return None
+
+        # Standard island layout (x=1180) and shifted layout with 星球建设 unlocked (x=1108).
+        for badge_x in (1180, 1108):
+            frame = self._frame_with_hud_badge(badge_x, 17)
+            pt = find_hud_footprints_badge(_FootprintsRuntime(badge_x), frame, self.vision.badge_template)
+            self.assertIsNotNone(pt, f"expected match for badge_x={badge_x}")
+            assert pt is not None
+            self.assertAlmostEqual(pt[0], badge_x - 24, delta=4)
+            self.assertAlmostEqual(pt[1], 39, delta=4)
+
+    def test_maybe_claim_hud_footprints_claims_closes_and_respects_cooldowns(self) -> None:
+        from maapetit.agent.claim_assist import HudFootprintsClaimState, maybe_claim_hud_footprints
+
+        if not self.vision.ready:
+            self.skipTest("gift_badge.png template missing")
+
+        hud_badged = self._frame_with_hud_badge(1108, 17)
+        hud_clean = np.full((720, 1280, 3), (95, 75, 45), dtype=np.uint8)
+        fp_screen = np.full((720, 1280, 3), (230, 235, 240), dtype=np.uint8)
+
+        class _StubAdapter:
+            def __init__(self) -> None:
+                self.released = 0
+
+            def release(self) -> None:
+                self.released += 1
+
+        class _StubRuntime:
+            def __init__(self) -> None:
+                self.stopped = False
+                self.in_fp = False
+                self.keys: list[int] = []
+                self.clicks: list[tuple[int, int]] = []
+                self.logs: list[str] = []
+
+            def _use_background_input(self) -> bool:
+                return False
+
+            def capture(self):
+                return fp_screen if self.in_fp else hud_clean
+
+            def press_key(self, vk, post_delay=0.0):
+                self.keys.append(vk)
+                if vk == ord("L"):
+                    self.in_fp = True
+                elif vk == 27:
+                    self.in_fp = False
+                return True
+
+            def click(self, x, y, post_delay=0.0):
+                self.clicks.append((x, y))
+                return True
+
+            def find_text(self, keywords, roi=None, frame=None, exact=False):
+                kws = (keywords,) if isinstance(keywords, str) else tuple(keywords)
+                if frame is fp_screen:
+                    if any("足迹手册" in k for k in kws):
+                        return SimpleNamespace(text="足迹手册", box=(40, 25, 120, 35))
+                    return None
+                if any("络米足迹" in k or "足迹" in k for k in kws) and roi and roi[0] >= 880:
+                    return SimpleNamespace(text="络米足迹", box=(roi[0], roi[1], 60, 20))
+                return None
+
+            def wait_for_text(self, keywords, roi=None, timeout=2.0):
+                return self.find_text(keywords, roi=roi, frame=self.capture())
+
+            def log(self, msg: str, detail: bool = False):
+                self.logs.append(msg)
+
+        now = [100.0]
+        state = HudFootprintsClaimState()
+        rt = _StubRuntime()
+        adapter = _StubAdapter()
+
+        # 1. Happy path: opens with L, claims 2 perm + 1 daily, closes with Esc, enters 25s cooldown.
+        with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(2, 1)):
+            res = maybe_claim_hud_footprints(
+                rt,
+                hud_badged,
+                self.vision,
+                state,
+                adapter=adapter,
+                now_fn=lambda: now[0],
+            )
+        self.assertTrue(res.triggered)
+        self.assertEqual(res.claimed_perm, 2)
+        self.assertEqual(res.claimed_daily, 1)
+        self.assertTrue(res.returned_to_hud)
+        self.assertEqual(adapter.released, 1)
+        self.assertIn(ord("L"), rt.keys)
+        self.assertIn(27, rt.keys)
+        self.assertEqual(state.total_claimed, 3)
+
+        # 2. Immediate re-check inside cooldown is skipped without opening UI.
+        now[0] = 110.0
+        res_cd = maybe_claim_hud_footprints(rt, hud_badged, self.vision, state, now_fn=lambda: now[0])
+        self.assertFalse(res_cd.triggered)
+        self.assertEqual(res_cd.reason, "cooldown")
+
+        # 3. After cooldown expires, 0-claim result sets a long 300s anti-loop cooldown.
+        now[0] = 130.0
+        with patch("maapetit.agent.claim_assist.claim_footprints_current_page", return_value=(0, 0)):
+            res_zero = maybe_claim_hud_footprints(rt, hud_badged, self.vision, state, now_fn=lambda: now[0])
+        self.assertTrue(res_zero.triggered)
+        self.assertEqual(res_zero.reason, "nothing_claimed")
+        self.assertGreaterEqual(state.cooldown_until, 429.0)
+
+    def test_fishing_task_options_default_auto_claim_footprints_off(self) -> None:
+        cfg = json.loads((ROOT / "tasks" / "Fishing.json").read_text(encoding="utf-8"))
+        opts = cfg["option"]
+        for opt_name in ("Fishing_AutoClaimFootprints", "CoastalFishing_AutoClaimFootprints"):
+            self.assertIn(opt_name, opts)
+            self.assertEqual(opts[opt_name]["type"], "switch")
+            self.assertEqual(opts[opt_name]["default_case"], "No")
+        tasks = {t["name"]: t for t in cfg["task"]}
+        self.assertIn("Fishing_AutoClaimFootprints", tasks["fishing_spot"]["option"])
+        self.assertIn("CoastalFishing_AutoClaimFootprints", tasks["fishing_coastal"]["option"])
 
 
 if __name__ == "__main__":
