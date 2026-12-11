@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.claim_assist import (
+    ClaimIO,
     CollectionAssistVision,
     ENCYCLOPEDIA_CAPSULE_ROI,
     ENCYCLOPEDIA_HEADER_ROI,
@@ -178,11 +179,10 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             _FakeRuntime(),
             None,
             resident_mode=True,
-            capture_fn=lambda: blank,
-            click_fn=_click,
-            swipe_fn=lambda *_a: True,
-            sleep_fn=lambda _s: True,
-            is_stopped=lambda: False,
+            io=ClaimIO(
+                capture=lambda: blank,
+                click=_click,
+            ),
         )
         self.assertEqual(perm, 2)
         self.assertEqual(daily, 0)
@@ -225,10 +225,10 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             _FakeRuntime(),
             tpl,
             return_to_main=False,
-            capture_fn=_capture,
-            click_fn=_click,
-            swipe_fn=lambda *_a: True,
-            is_stopped=lambda: False,
+            io=ClaimIO(
+                capture=_capture,
+                click=_click,
+            ),
         )
         self.assertEqual(got, 1)
         # Must NOT click top-right return arrow when running in category resident mode.
@@ -296,10 +296,10 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             _FakeRuntime(),
             tpl,
             return_to_main=False,
-            capture_fn=_capture,
-            click_fn=_click,
-            swipe_fn=lambda *_a: True,
-            is_stopped=lambda: False,
+            io=ClaimIO(
+                capture=_capture,
+                click=_click,
+            ),
         )
         self.assertEqual(got, 1)
         # First click MUST switch straight to Tab 2 without needlessly expanding Tab 1's empty capsule.
@@ -351,9 +351,10 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             rt,
             None,
             return_to_main=True,
-            capture_fn=lambda: blank,
-            click_fn=_click,
-            is_stopped=lambda: False,
+            io=ClaimIO(
+                capture=lambda: blank,
+                click=_click,
+            ),
         )
         self.assertEqual(got, 1)
         self.assertEqual(state[0], "main")
@@ -479,11 +480,12 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             _FakeRuntime(),
             None,
             return_to_main=True,
-            capture_fn=_capture,
-            click_fn=_click,
-            sleep_fn=_sleep,
-            now_fn=lambda: clock[0],
-            is_stopped=lambda: False,
+            io=ClaimIO(
+                capture=_capture,
+                click=_click,
+                sleep=_sleep,
+                now=lambda: clock[0],
+            ),
         )
         self.assertEqual(got, 1)
         self.assertEqual(stage[0], "main")
@@ -530,11 +532,12 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             _WideRuntime(),
             None,
             return_to_main=False,
-            capture_fn=lambda: wide,
-            click_fn=_click,
-            sleep_fn=lambda s: (clock.__setitem__(0, clock[0] + s), True)[1],
-            now_fn=lambda: clock[0],
-            is_stopped=lambda: False,
+            io=ClaimIO(
+                capture=lambda: wide,
+                click=_click,
+                sleep=lambda s: (clock.__setitem__(0, clock[0] + s), True)[1],
+                now=lambda: clock[0],
+            ),
         )
         self.assertEqual(got, 0)
         self.assertEqual(clicks, [(1436, 663)])
@@ -552,11 +555,11 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             _EmptyRuntime(),
             None,
             return_to_main=False,
-            capture_fn=lambda: wide,
-            click_fn=lambda *_a: True,
-            sleep_fn=lambda s: (static_clock.__setitem__(0, static_clock[0] + s), True)[1],
-            now_fn=lambda: static_clock[0],
-            is_stopped=lambda: False,
+            io=ClaimIO(
+                capture=lambda: wide,
+                sleep=lambda s: (static_clock.__setitem__(0, static_clock[0] + s), True)[1],
+                now=lambda: static_clock[0],
+            ),
         )
         self.assertEqual(got_empty, 0)
         self.assertLessEqual(static_clock[0], 2.5)
@@ -777,12 +780,11 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             tpl,
             resident_mode=True,
             max_rounds=3,
-            capture_fn=lambda: frame,
-            click_fn=lambda *_a: True,
-            scroll_fn=lambda x, y, dy, st, delay: (scrolls.append((x, y, dy, st, delay)), True)[1],
-            swipe_fn=lambda x1, y1, x2, y2, dur, delay: (swipes.append((x1, y1, x2, y2, dur, delay)), True)[1],
-            sleep_fn=lambda _s: True,
-            is_stopped=lambda: False,
+            io=ClaimIO(
+                capture=lambda: frame,
+                scroll=lambda x, y, dy, st, delay: (scrolls.append((x, y, dy, st, delay)), True)[1],
+                swipe=lambda x1, y1, x2, y2, dur, delay: (swipes.append((x1, y1, x2, y2, dur, delay)), True)[1],
+            ),
         )
         self.assertGreaterEqual(len(scrolls), 1)
         self.assertEqual(
@@ -803,12 +805,11 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             tpl,
             resident_mode=True,
             max_rounds=3,
-            capture_fn=lambda: frame,
-            click_fn=lambda *_a: True,
-            scroll_fn=lambda *_a: False,
-            swipe_fn=lambda x1, y1, x2, y2, dur, delay: (swipes.append((x1, y1, x2, y2, dur, delay)), True)[1],
-            sleep_fn=lambda _s: True,
-            is_stopped=lambda: False,
+            io=ClaimIO(
+                capture=lambda: frame,
+                scroll=lambda *_a: False,
+                swipe=lambda x1, y1, x2, y2, dur, delay: (swipes.append((x1, y1, x2, y2, dur, delay)), True)[1],
+            ),
         )
         self.assertGreaterEqual(len(swipes), 1)
         self.assertEqual(
@@ -882,11 +883,12 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             _FakeRuntime(),
             tpl,
             return_to_main=False,
-            capture_fn=_capture,
-            click_fn=_click,
-            scroll_fn=_scroll,
-            swipe_fn=lambda *a: (swipes.append(a), True)[1],
-            is_stopped=lambda: False,
+            io=ClaimIO(
+                capture=_capture,
+                click=_click,
+                scroll=_scroll,
+                swipe=lambda *a: (swipes.append(a), True)[1],
+            ),
         )
         self.assertEqual(got, 1)
         self.assertEqual(len(scrolls), 6)
@@ -912,11 +914,10 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             _FakeRuntime(),
             tpl,
             return_to_main=False,
-            capture_fn=lambda: static_page,
-            click_fn=lambda *_a: True,
-            scroll_fn=lambda *a: (scrolls_stuck.append(a), True)[1],
-            swipe_fn=lambda *_a: True,
-            is_stopped=lambda: False,
+            io=ClaimIO(
+                capture=lambda: static_page,
+                scroll=lambda *a: (scrolls_stuck.append(a), True)[1],
+            ),
         )
         self.assertEqual(got_stuck, 0)
         self.assertEqual(len(scrolls_stuck), 1)
@@ -1070,11 +1071,12 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             _FakeRuntime(),
             tpl,
             return_to_main=False,
-            capture_fn=_capture,
-            click_fn=_click,
-            scroll_fn=lambda *a: (scrolls.append(a), True)[1],
-            sleep_fn=_sleep,
-            is_stopped=lambda: False,
+            io=ClaimIO(
+                capture=_capture,
+                click=_click,
+                scroll=lambda *a: (scrolls.append(a), True)[1],
+                sleep=_sleep,
+            ),
         )
         self.assertEqual(got, 1)
         self.assertEqual(state[0], "done")
@@ -1091,9 +1093,10 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             _FakeRuntime(),
             tpl,
             return_to_main=False,
-            capture_fn=lambda: stuck_frame,
-            click_fn=lambda x, y, _d: (stuck_clicks.append((x, y)), True)[1],
-            is_stopped=lambda: False,
+            io=ClaimIO(
+                capture=lambda: stuck_frame,
+                click=lambda x, y, _d: (stuck_clicks.append((x, y)), True)[1],
+            ),
         )
         self.assertEqual(got_stuck, 1)
         self.assertEqual(len(stuck_clicks), 2)

@@ -2698,17 +2698,19 @@ class Exploration(Runtime):
                                     self,
                                     self._collection_vision.badge_template,
                                     resident_mode=True,
-                                    capture_fn=self._capture_assist,
-                                    click_fn=lambda x, y, d: self._assist_click(adapter, x, y, d),
-                                    scroll_fn=lambda x, y, dy, st, d: self._assist_scroll(
-                                        adapter, x, y, dy, st, d
+                                    io=claim_helpers.ClaimIO(
+                                        capture=self._capture_assist,
+                                        click=lambda x, y, d: self._assist_click(adapter, x, y, d),
+                                        scroll=lambda x, y, dy, st, d: self._assist_scroll(
+                                            adapter, x, y, dy, st, d
+                                        ),
+                                        swipe=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
+                                            adapter, x1, y1, x2, y2, dur, d
+                                        ),
+                                        sleep=self._assist_pause,
+                                        now=wall_time.monotonic,
+                                        is_stopped=lambda: self.stopped or not adapter.foreground(),
                                     ),
-                                    swipe_fn=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
-                                        adapter, x1, y1, x2, y2, dur, d
-                                    ),
-                                    sleep_fn=self._assist_pause,
-                                    now_fn=wall_time.monotonic,
-                                    is_stopped=lambda: self.stopped or not adapter.foreground(),
                                 )
                                 total_fp = perm_got + daily_got
                                 if total_fp > 0:
@@ -2786,49 +2788,39 @@ class Exploration(Runtime):
                                 enc_reject_sig = hdr_sig
                             else:
                                 enc_reject_sig = None
+                                enc_io = claim_helpers.ClaimIO(
+                                    capture=self._capture_assist,
+                                    click=lambda x, y, d: self._assist_click(adapter, x, y, d),
+                                    scroll=lambda x, y, dy, st, d: self._assist_scroll(
+                                        adapter, x, y, dy, st, d
+                                    ),
+                                    swipe=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
+                                        adapter, x1, y1, x2, y2, dur, d
+                                    ),
+                                    sleep=self._assist_pause,
+                                    now=wall_time.monotonic,
+                                    is_stopped=lambda: self.stopped or not adapter.foreground(),
+                                )
                                 if in_main:
                                     got = claim_helpers.claim_encyclopedia_main_page(
                                         self,
                                         self._collection_vision.badge_template,
                                         resident_mode=True,
-                                        capture_fn=self._capture_assist,
-                                        click_fn=lambda x, y, d: self._assist_click(adapter, x, y, d),
-                                        scroll_fn=lambda x, y, dy, st, d: self._assist_scroll(
-                                            adapter, x, y, dy, st, d
-                                        ),
-                                        swipe_fn=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
-                                            adapter, x1, y1, x2, y2, dur, d
-                                        ),
-                                        sleep_fn=self._assist_pause,
-                                        now_fn=wall_time.monotonic,
-                                        is_stopped=lambda: self.stopped or not adapter.foreground(),
+                                        io=enc_io,
                                     )
                                 elif in_value_page:
                                     got = claim_helpers.claim_encyclopedia_collection_value_page(
                                         self,
                                         self._collection_vision.badge_template,
                                         return_to_main=False,
-                                        capture_fn=self._capture_assist,
-                                        click_fn=lambda x, y, d: self._assist_click(adapter, x, y, d),
-                                        sleep_fn=self._assist_pause,
-                                        now_fn=wall_time.monotonic,
-                                        is_stopped=lambda: self.stopped or not adapter.foreground(),
+                                        io=enc_io,
                                     )
                                 else:
                                     got = claim_helpers.claim_encyclopedia_category_page(
                                         self,
                                         self._collection_vision.badge_template,
                                         return_to_main=False,
-                                        capture_fn=self._capture_assist,
-                                        click_fn=lambda x, y, d: self._assist_click(adapter, x, y, d),
-                                        scroll_fn=lambda x, y, dy, st, d: self._assist_scroll(
-                                            adapter, x, y, dy, st, d
-                                        ),
-                                        swipe_fn=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
-                                            adapter, x1, y1, x2, y2, dur, d
-                                        ),
-                                        sleep_fn=self._assist_pause,
-                                        is_stopped=lambda: self.stopped or not adapter.foreground(),
+                                        io=enc_io,
                                     )
                                 if got > 0:
                                     enc_acted = True

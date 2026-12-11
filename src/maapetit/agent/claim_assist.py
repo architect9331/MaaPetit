@@ -42,7 +42,7 @@ class _Releasable(Protocol):
 class _ClaimRuntime(_FindTextRuntime, Protocol):
     @property
     def stopped(self) -> bool: ...
-    def capture(self) -> Frame | None: ...
+    def capture(self) -> Frame: ...
     def click(self, x: int, y: int, *, post_delay: float = 0.45) -> bool: ...
     def scroll(
         self,
@@ -78,6 +78,53 @@ class _HudClaimRuntime(_ClaimRuntime, Protocol):
         roi: Sequence[int],
         timeout: float = 5.0,
     ) -> OCRHit | None: ...
+
+
+def _noop_click(_x: int, _y: int, _delay: float) -> bool:
+    return True
+
+
+def _disabled_scroll(_x: int, _y: int, _dy: int, _steps: int, _delay: float) -> bool:
+    return False
+
+
+def _noop_swipe(_x1: int, _y1: int, _x2: int, _y2: int, _dur: int, _delay: float) -> bool:
+    return True
+
+
+def _noop_sleep(_seconds: float) -> bool:
+    return True
+
+
+def _never_stopped() -> bool:
+    return False
+
+
+@dataclass(frozen=True)
+class ClaimIO:
+    """Bundled I/O callbacks for claiming helpers (defaults to Runtime or resident-assist overrides)."""
+
+    capture: Callable[[], Frame | None]
+    click: Callable[[int, int, float], bool] = _noop_click
+    scroll: Callable[[int, int, int, int, float], bool] = _disabled_scroll
+    swipe: Callable[[int, int, int, int, int, float], bool] = _noop_swipe
+    sleep: Callable[[float], bool] = _noop_sleep
+    now: Callable[[], float] = wall_time.monotonic
+    is_stopped: Callable[[], bool] = _never_stopped
+
+    @classmethod
+    def from_runtime(cls, runtime: _ClaimRuntime) -> ClaimIO:
+        return cls(
+            capture=runtime.capture,
+            click=lambda x, y, d: runtime.click(x, y, post_delay=d),
+            scroll=lambda x, y, dy, st, d: runtime.scroll(x, y, dy=dy, steps=st, post_delay=d),
+            swipe=lambda x1, y1, x2, y2, dur, d: runtime.swipe(
+                x1, y1, x2, y2, duration_ms=dur, end_hold_ms=FOOTPRINTS_SCROLL_END_HOLD_MS, post_delay=d
+            ),
+            sleep=lambda s: (runtime.sleep(s), True)[1],
+            now=wall_time.monotonic,
+            is_stopped=lambda: runtime.stopped,
+        )
 
 # Calibrated 1280x720 ROIs for 足迹手册 (Loomi Footprints).
 FOOTPRINTS_HEADER_ROI = (30, 15, 260, 75)
@@ -236,15 +283,10 @@ def _point_in_roi(pt: tuple[int, int], roi: tuple[int, int, int, int]) -> bool:
 def filter_badges_in_roi(
     badges: list[tuple[int, int]],
     roi: tuple[int, int, int, int],
-    *,
-    prioritize_sub_x: int | None = None,
 ) -> list[tuple[int, int]]:
-    """Filter pre-scanned badge centers to `roi` with optional sidebar sub-category ordering."""
+    """Filter pre-scanned badge centers to `roi`, sorted left-to-right then top-to-bottom."""
     matched = [pt for pt in badges if _point_in_roi(pt, roi)]
-    if prioritize_sub_x is not None:
-        matched.sort(key=lambda pt: (0 if pt[0] < prioritize_sub_x else 1, pt[1]))
-    else:
-        matched.sort(key=lambda pt: (pt[0], pt[1]))
+    matched.sort(key=lambda pt: (pt[0], pt[1]))
     return matched
 
 
@@ -523,29 +565,23 @@ def dismiss_reward_popup(
     screen_anchor: tuple[str, ...],
     anchor_roi: tuple[int, int, int, int],
     *,
-    capture_fn: Callable[[], Frame | None] | None = None,
-    click_fn: Callable[[int, int, float], bool] | None = None,
-    is_stopped: Callable[[], bool] | None = None,
+    io: ClaimIO,
 ) -> bool:
     """Dismiss reward overlays until the underlying screen anchor reappears."""
-    cap = capture_fn or runtime.capture
-    clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
-    stopped = is_stopped or (lambda: runtime.stopped)
-
     dismissed = False
     for _ in range(4):
-        if stopped():
+        if io.is_stopped():
             return dismissed
-        frame = cap()
+        frame = io.capture()
         if frame is None:
             return dismissed
         if has_reward_popup(runtime, frame, include_title=False):
-            clk(640, 675, 0.55)
+            io.click(640, 675, 0.55)
             dismissed = True
             continue
         if runtime.find_text(screen_anchor, roi=anchor_roi, frame=frame) is not None:
             return dismissed
-        clk(640, 675, 0.55)
+        io.click(640, 675, 0.55)
         dismissed = True
     return dismissed
 
@@ -553,24 +589,18 @@ def dismiss_reward_popup(
 def dismiss_encyclopedia_reward(
     runtime: _ClaimRuntime,
     *,
-    capture_fn: Callable[[], Frame | None] | None = None,
-    click_fn: Callable[[int, int, float], bool] | None = None,
-    is_stopped: Callable[[], bool] | None = None,
+    io: ClaimIO,
 ) -> bool:
     """Dismiss the 获得物品 / 点击屏幕继续 overlay inside 万象收藏."""
-    cap = capture_fn or runtime.capture
-    clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
-    stopped = is_stopped or (lambda: runtime.stopped)
-
     dismissed = False
     for _ in range(4):
-        if stopped():
+        if io.is_stopped():
             return dismissed
-        frame = cap()
+        frame = io.capture()
         if frame is None:
             return dismissed
         if has_reward_popup(runtime, frame):
-            clk(640, 675, 0.65)
+            io.click(640, 675, 0.65)
             dismissed = True
             continue
         break
@@ -582,24 +612,16 @@ def wait_daily_orbit_badge(
     badge_tpl: Frame | None,
     *,
     max_wait: float = 4.5,
-    capture_fn: Callable[[], Frame | None] | None = None,
-    sleep_fn: Callable[[float], bool] | None = None,
-    now_fn: Callable[[], float] | None = None,
-    is_stopped: Callable[[], bool] | None = None,
+    io: ClaimIO,
 ) -> tuple[Frame | None, list[tuple[int, int]]]:
     """Wait for unread-distance and orbit fill animations on 「每日」 to settle and yield the reward badge."""
-    cap = capture_fn or runtime.capture
-    slp = sleep_fn or (lambda s: (runtime.sleep(s), True)[1])
-    now = now_fn or wall_time.monotonic
-    stopped = is_stopped or (lambda: runtime.stopped)
-
-    deadline = now() + max_wait
+    deadline = io.now() + max_wait
     prev_frame: Frame | None = None
     quiet_polls = 0
-    frame = cap()
+    frame = io.capture()
     if badge_tpl is None:
         return (frame, [])
-    while not stopped() and frame is not None:
+    while not io.is_stopped() and frame is not None:
         badges = find_gift_badges_roi(frame, badge_tpl, FOOTPRINTS_DAILY_REWARD_ROI, threshold=0.78)
         if badges:
             return (frame, badges)
@@ -613,14 +635,14 @@ def wait_daily_orbit_badge(
             quiet_polls += 1
             if quiet_polls >= 2:
                 return (frame, [])
-        if now() >= deadline:
+        if io.now() >= deadline:
             if tab_has_badge:
                 runtime.log("「每日」页签显示待领角标，但未在等待时间内检测到右侧奖励气泡角标。", detail=True)
             return (frame, [])
         prev_frame = frame
-        if slp(0.35) is False:
+        if io.sleep(0.35) is False:
             return (frame, [])
-        frame = cap()
+        frame = io.capture()
     return (frame, [])
 
 
@@ -629,18 +651,10 @@ def claim_footprints_daily_orbit(
     badge_tpl: Frame | None,
     *,
     only_if_badged: bool = False,
-    capture_fn: Callable[[], Frame | None] | None = None,
-    click_fn: Callable[[int, int, float], bool] | None = None,
-    sleep_fn: Callable[[float], bool] | None = None,
-    now_fn: Callable[[], float] | None = None,
-    is_stopped: Callable[[], bool] | None = None,
+    io: ClaimIO,
 ) -> int:
     """Switch to 「每日」 tab (when unlocked) and claim all ready orbit reward bubbles."""
-    cap = capture_fn or runtime.capture
-    clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
-    stopped = is_stopped or (lambda: runtime.stopped)
-
-    frame = cap()
+    frame = io.capture()
     if frame is None or badge_tpl is None:
         return 0
     daily_tab = runtime.find_text("每日", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
@@ -660,38 +674,33 @@ def claim_footprints_daily_orbit(
 
     if not on_daily:
         x, y, w, h = daily_tab.box
-        clk(x + w // 2, y + h // 2, 0.75)
+        io.click(x + w // 2, y + h // 2, 0.75)
 
     claimed_daily = 0
     stall_count = 0
     for round_idx in range(15):
-        if stopped():
+        if io.is_stopped():
             break
         wait_sec = 4.8 if round_idx == 0 else 2.4
         frame, badges = wait_daily_orbit_badge(
             runtime,
             badge_tpl,
             max_wait=wait_sec,
-            capture_fn=cap,
-            sleep_fn=sleep_fn,
-            now_fn=now_fn,
-            is_stopped=stopped,
+            io=io,
         )
         if frame is None or not badges:
             break
         bx, by = badges[0]
         click_x = max(860, bx - 44)
         click_y = min(680, by + 36)
-        clk(click_x, click_y, 0.8)
+        io.click(click_x, click_y, 0.8)
         dismissed = dismiss_reward_popup(
             runtime,
             FOOTPRINTS_HEADER_KEYWORDS,
             FOOTPRINTS_HEADER_ROI,
-            capture_fn=cap,
-            click_fn=clk,
-            is_stopped=stopped,
+            io=io,
         )
-        after_frame = cap()
+        after_frame = io.capture()
         if after_frame is None:
             break
         after_badges = find_gift_badges_roi(after_frame, badge_tpl, FOOTPRINTS_DAILY_REWARD_ROI, threshold=0.78)
@@ -711,13 +720,7 @@ def claim_footprints_current_page(
     *,
     resident_mode: bool = False,
     max_rounds: int = 40,
-    capture_fn: Callable[[], Frame | None] | None = None,
-    click_fn: Callable[[int, int, float], bool] | None = None,
-    scroll_fn: Callable[[int, int, int, int, float], bool] | None = None,
-    swipe_fn: Callable[[int, int, int, int, int, float], bool] | None = None,
-    sleep_fn: Callable[[float], bool] | None = None,
-    now_fn: Callable[[], float] | None = None,
-    is_stopped: Callable[[], bool] | None = None,
+    io: ClaimIO | None = None,
 ) -> tuple[int, int]:
     """Claim permanent milestones and daily orbit rewards on an already-open 足迹手册 page.
 
@@ -727,22 +730,12 @@ def claim_footprints_current_page(
     - Stops immediately if the user leaves 足迹手册.
     - Never closes the page when done.
     """
-    cap = capture_fn or runtime.capture
-    clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
-    scr = scroll_fn
-    if scr is None and swipe_fn is None:
-        scr = lambda x, y, dy, st, d: runtime.scroll(x, y, dy=dy, steps=st, post_delay=d)
-    swp = swipe_fn or (
-        lambda x1, y1, x2, y2, dur, d: runtime.swipe(
-            x1, y1, x2, y2, duration_ms=dur, end_hold_ms=FOOTPRINTS_SCROLL_END_HOLD_MS, post_delay=d
-        )
-    )
-    stopped = is_stopped or (lambda: runtime.stopped)
+    active_io = ClaimIO.from_runtime(runtime) if io is None else io
 
     claimed_perm = 0
     claimed_daily = 0
 
-    frame = cap()
+    frame = active_io.capture()
     if frame is None:
         return (0, 0)
     on_daily_initially = (
@@ -755,17 +748,13 @@ def claim_footprints_current_page(
                 runtime,
                 badge_tpl,
                 only_if_badged=False,
-                capture_fn=cap,
-                click_fn=clk,
-                sleep_fn=sleep_fn,
-                now_fn=now_fn,
-                is_stopped=stopped,
+                io=active_io,
             )
             return (claimed_perm, claimed_daily)
         perm_tab = runtime.find_text("常驻", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
         if perm_tab is not None:
             x, y, w, h = perm_tab.box
-            clk(x + w // 2, y + h // 2, 0.7)
+            active_io.click(x + w // 2, y + h // 2, 0.7)
 
     consecutive_jumps = 0
     scroll_steps = 0
@@ -775,9 +764,9 @@ def claim_footprints_current_page(
     tried_badges: list[tuple[int, int]] = []
 
     for _ in range(max_rounds):
-        if stopped():
+        if active_io.is_stopped():
             break
-        frame = cap()
+        frame = active_io.capture()
         if frame is None:
             break
         if resident_mode and runtime.find_text(
@@ -788,9 +777,7 @@ def claim_footprints_current_page(
                     runtime,
                     FOOTPRINTS_HEADER_KEYWORDS,
                     FOOTPRINTS_HEADER_ROI,
-                    capture_fn=cap,
-                    click_fn=clk,
-                    is_stopped=stopped,
+                    io=active_io,
                 )
                 continue
             break
@@ -799,14 +786,12 @@ def claim_footprints_current_page(
         hit = runtime.find_text("领取", roi=FOOTPRINTS_CARDS_ROI, frame=frame, exact=True)
         if hit is not None:
             x, y, w, h = hit.box
-            clk(x + w // 2, y + h // 2, 0.75)
+            active_io.click(x + w // 2, y + h // 2, 0.75)
             dismiss_reward_popup(
                 runtime,
                 FOOTPRINTS_HEADER_KEYWORDS,
                 FOOTPRINTS_HEADER_ROI,
-                capture_fn=cap,
-                click_fn=clk,
-                is_stopped=stopped,
+                io=active_io,
             )
             claimed_perm += 1
             consecutive_jumps = 0
@@ -831,7 +816,7 @@ def claim_footprints_current_page(
             else:
                 pt = FOOTPRINTS_JUMP_UP_PT
             last_jump_frame = frame
-            clk(pt[0], pt[1], 0.75)
+            active_io.click(pt[0], pt[1], 0.75)
             consecutive_jumps += 1
             just_scrolled = False
             scroll_steps = 0
@@ -853,19 +838,17 @@ def claim_footprints_current_page(
         can_scroll = scroll_steps < 5 and frame_changed(last_scroll_frame, frame, FOOTPRINTS_CARDS_ROI)
         if can_scroll:
             last_scroll_frame = frame
-            scrolled = False
-            if scr is not None:
-                scrolled = bool(
-                    scr(
-                        FOOTPRINTS_SCROLL_PT[0],
-                        FOOTPRINTS_SCROLL_PT[1],
-                        FOOTPRINTS_SCROLL_WHEEL_DELTA,
-                        FOOTPRINTS_SCROLL_WHEEL_STEPS,
-                        FOOTPRINTS_SCROLL_POST_DELAY,
-                    )
+            scrolled = bool(
+                active_io.scroll(
+                    FOOTPRINTS_SCROLL_PT[0],
+                    FOOTPRINTS_SCROLL_PT[1],
+                    FOOTPRINTS_SCROLL_WHEEL_DELTA,
+                    FOOTPRINTS_SCROLL_WHEEL_STEPS,
+                    FOOTPRINTS_SCROLL_POST_DELAY,
                 )
+            )
             if not scrolled:
-                swp(
+                active_io.swipe(
                     FOOTPRINTS_SCROLL_START[0],
                     FOOTPRINTS_SCROLL_START[1],
                     FOOTPRINTS_SCROLL_END[0],
@@ -896,18 +879,14 @@ def claim_footprints_current_page(
         last_scroll_frame = None
         target_x = max(30, bx - 32)
         target_y = min(690, by + 20)
-        clk(target_x, target_y, 0.75)
+        active_io.click(target_x, target_y, 0.75)
 
-    if not stopped():
+    if not active_io.is_stopped():
         claimed_daily += claim_footprints_daily_orbit(
             runtime,
             badge_tpl,
             only_if_badged=resident_mode,
-            capture_fn=cap,
-            click_fn=clk,
-            sleep_fn=sleep_fn,
-            now_fn=now_fn,
-            is_stopped=stopped,
+            io=active_io,
         )
 
     return (claimed_perm, claimed_daily)
@@ -958,47 +937,37 @@ def _settle_encyclopedia_value_intro(
     runtime: _ClaimRuntime,
     *,
     max_wait: float = 15.0,
-    capture_fn: Callable[[], Frame | None] | None = None,
-    click_fn: Callable[[int, int, float], bool] | None = None,
-    sleep_fn: Callable[[float], bool] | None = None,
-    now_fn: Callable[[], float] | None = None,
-    is_stopped: Callable[[], bool] | None = None,
+    io: ClaimIO,
 ) -> Frame | None:
     """Wait through the new-record tally splash & breakdown 「确认」 screen until 万象收藏值 is ready."""
-    cap = capture_fn or runtime.capture
-    clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
-    slp = sleep_fn or (lambda s: (runtime.sleep(s), True)[1])
-    now = now_fn or wall_time.monotonic
-    stopped = is_stopped or (lambda: runtime.stopped)
-
-    deadline = now() + max_wait
+    deadline = io.now() + max_wait
     prev_frame: Frame | None = None
     quiet_polls = 0
     splash_static_polls = 0
     confirm_clicks = 0
 
-    frame = cap()
-    while not stopped() and frame is not None:
+    frame = io.capture()
+    while not io.is_stopped() and frame is not None:
         if is_encyclopedia_main_header(runtime, frame) or is_encyclopedia_value_header(runtime, frame):
             return frame
         if has_reward_popup(runtime, frame):
-            dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
+            dismiss_encyclopedia_reward(runtime, io=io)
             prev_frame = None
             quiet_polls = 0
             splash_static_polls = 0
-            frame = cap()
+            frame = io.capture()
             continue
 
         confirm_hit = _find_encyclopedia_settle_confirm(runtime, frame)
         if confirm_hit is not None and confirm_clicks < 4:
             x, y, w, h = confirm_hit.box
-            clk(x + w // 2, y + h // 2, 0.9)
+            io.click(x + w // 2, y + h // 2, 0.9)
             confirm_clicks += 1
             runtime.log("检测到万象收藏值新增记录结算界面，已自动点击「确认」。", detail=True)
             prev_frame = None
             quiet_polls = 0
             splash_static_polls = 0
-            frame = cap()
+            frame = io.capture()
             continue
 
         animating = prev_frame is not None and _frame_animating(prev_frame, frame)
@@ -1015,10 +984,10 @@ def _settle_encyclopedia_value_intro(
                 splash_static_polls += 1
                 if splash_static_polls >= 5:
                     fh, fw = frame.shape[:2]
-                    clk(fw // 2, min(fh - 40, 660), 0.7)
+                    io.click(fw // 2, min(fh - 40, 660), 0.7)
                     splash_static_polls = 0
                     prev_frame = None
-                    frame = cap()
+                    frame = io.capture()
                     continue
         elif animating or prev_frame is None:
             quiet_polls = 0
@@ -1027,12 +996,12 @@ def _settle_encyclopedia_value_intro(
             if quiet_polls >= 4:
                 return frame
 
-        if now() >= deadline:
+        if io.now() >= deadline:
             return frame
         prev_frame = frame
-        if slp(0.35) is False:
+        if io.sleep(0.35) is False:
             return frame
-        frame = cap()
+        frame = io.capture()
     return frame
 
 
@@ -1041,52 +1010,38 @@ def claim_encyclopedia_collection_value_page(
     badge_tpl: Frame | None,
     *,
     return_to_main: bool = True,
-    capture_fn: Callable[[], Frame | None] | None = None,
-    click_fn: Callable[[int, int, float], bool] | None = None,
-    sleep_fn: Callable[[float], bool] | None = None,
-    now_fn: Callable[[], float] | None = None,
-    is_stopped: Callable[[], bool] | None = None,
+    io: ClaimIO | None = None,
     max_settle_wait: float = 15.0,
 ) -> int:
-    cap = capture_fn or runtime.capture
-    clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
-    stopped = is_stopped or (lambda: runtime.stopped)
+    active_io = ClaimIO.from_runtime(runtime) if io is None else io
 
     claimed = 0
     frame = _settle_encyclopedia_value_intro(
         runtime,
         max_wait=max_settle_wait,
-        capture_fn=cap,
-        click_fn=clk,
-        sleep_fn=sleep_fn,
-        now_fn=now_fn,
-        is_stopped=stopped,
+        io=active_io,
     )
     for step in range(8):
-        if stopped():
+        if active_io.is_stopped():
             break
         if step > 0:
-            frame = cap()
+            frame = active_io.capture()
         if frame is None:
             break
         if is_encyclopedia_main_header(runtime, frame):
             break
         if has_reward_popup(runtime, frame):
-            dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
+            dismiss_encyclopedia_reward(runtime, io=active_io)
             continue
         if not is_encyclopedia_value_header(runtime, frame):
             confirm_hit = _find_encyclopedia_settle_confirm(runtime, frame)
             if confirm_hit is not None:
                 x, y, w, h = confirm_hit.box
-                clk(x + w // 2, y + h // 2, 0.9)
+                active_io.click(x + w // 2, y + h // 2, 0.9)
                 frame = _settle_encyclopedia_value_intro(
                     runtime,
                     max_wait=max_settle_wait,
-                    capture_fn=cap,
-                    click_fn=clk,
-                    sleep_fn=sleep_fn,
-                    now_fn=now_fn,
-                    is_stopped=stopped,
+                    io=active_io,
                 )
                 continue
         hit = runtime.find_text(
@@ -1097,8 +1052,8 @@ def claim_encyclopedia_collection_value_page(
         )
         if hit is not None:
             x, y, w, h = hit.box
-            clk(x + w // 2, y + h // 2, 0.75)
-            dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
+            active_io.click(x + w // 2, y + h // 2, 0.75)
+            dismiss_encyclopedia_reward(runtime, io=active_io)
             claimed += 1
             continue
         badges = (
@@ -1108,31 +1063,31 @@ def claim_encyclopedia_collection_value_page(
         )
         if badges:
             bx, by = badges[0]
-            clk(max(60, bx - 24), min(685, by + 20), 0.75)
-            dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
+            active_io.click(max(60, bx - 24), min(685, by + 20), 0.75)
+            dismiss_encyclopedia_reward(runtime, io=active_io)
             claimed += 1
             continue
         break
 
     if return_to_main:
         for _ in range(3):
-            if stopped():
+            if active_io.is_stopped():
                 break
-            frame = cap()
+            frame = active_io.capture()
             if frame is None:
                 break
             if is_encyclopedia_main_header(runtime, frame):
                 break
             if has_reward_popup(runtime, frame):
-                dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
+                dismiss_encyclopedia_reward(runtime, io=active_io)
                 continue
             if not is_encyclopedia_value_header(runtime, frame):
                 confirm_hit = _find_encyclopedia_settle_confirm(runtime, frame)
                 if confirm_hit is not None:
                     x, y, w, h = confirm_hit.box
-                    clk(x + w // 2, y + h // 2, 0.9)
+                    active_io.click(x + w // 2, y + h // 2, 0.9)
                     continue
-            clk(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], 0.75)
+            active_io.click(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], 0.75)
     return claimed
 
 
@@ -1141,25 +1096,9 @@ def claim_encyclopedia_category_page(
     badge_tpl: Frame | None,
     *,
     return_to_main: bool = True,
-    capture_fn: Callable[[], Frame | None] | None = None,
-    click_fn: Callable[[int, int, float], bool] | None = None,
-    scroll_fn: Callable[[int, int, int, int, float], bool] | None = None,
-    swipe_fn: Callable[[int, int, int, int, int, float], bool] | None = None,
-    sleep_fn: Callable[[float], bool] | None = None,
-    is_stopped: Callable[[], bool] | None = None,
+    io: ClaimIO | None = None,
 ) -> int:
-    cap = capture_fn or runtime.capture
-    clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
-    scr = scroll_fn
-    if scr is None and swipe_fn is None:
-        scr = lambda x, y, dy, st, d: runtime.scroll(x, y, dy=dy, steps=st, post_delay=d)
-    swp = swipe_fn or (
-        lambda x1, y1, x2, y2, dur, d: runtime.swipe(
-            x1, y1, x2, y2, duration_ms=dur, end_hold_ms=FOOTPRINTS_SCROLL_END_HOLD_MS, post_delay=d
-        )
-    )
-    slp = sleep_fn or (lambda s: (runtime.sleep(s), True)[1])
-    stopped = is_stopped or (lambda: runtime.stopped)
+    active_io = ClaimIO.from_runtime(runtime) if io is None else io
 
     claimed = 0
     tried_tabs: list[int] = []
@@ -1172,15 +1111,15 @@ def claim_encyclopedia_category_page(
     last_scroll_frame: Frame | None = None
 
     for _ in range(50):
-        if stopped():
+        if active_io.is_stopped():
             break
-        frame = cap()
+        frame = active_io.capture()
         if frame is None:
             break
         if is_encyclopedia_main_header(runtime, frame):
             break
         if has_reward_popup(runtime, frame):
-            dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
+            dismiss_encyclopedia_reward(runtime, io=active_io)
             continue
 
         # 1. Expanded bottom milestone bar -> click golden ticket circle center (bottom-left of badge).
@@ -1202,8 +1141,8 @@ def claim_encyclopedia_category_page(
                 bucket = (bx // 16, by // 16)
                 attempt = bar_badge_attempts.get(bucket, 0) + 1
                 bar_badge_attempts[bucket] = attempt
-                clk(max(80, bx - 24), min(690, by + 20), 0.8)
-                dismissed = dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
+                active_io.click(max(80, bx - 24), min(690, by + 20), 0.8)
+                dismissed = dismiss_encyclopedia_reward(runtime, io=active_io)
                 if dismissed:
                     bar_badge_attempts.pop(bucket, None)
                     claimed += 1
@@ -1215,7 +1154,7 @@ def claim_encyclopedia_category_page(
             ):
                 prev_bar_frame = frame
                 bar_settle_polls_left -= 1
-                if slp(0.25) is False:
+                if active_io.sleep(0.25) is False:
                     break
                 continue
             bar_settle_polls_left = 0
@@ -1224,7 +1163,7 @@ def claim_encyclopedia_category_page(
             if bar_settle_polls_left > 0:
                 prev_bar_frame = frame
                 bar_settle_polls_left -= 1
-                if slp(0.25) is False:
+                if active_io.sleep(0.25) is False:
                     break
                 continue
             # Only expand the collapsed bottom-left 收集度 capsule immediately when the capsule
@@ -1238,7 +1177,7 @@ def claim_encyclopedia_category_page(
                 expanded_bar_this_tab = True
                 bar_settle_polls_left = 2
                 prev_bar_frame = frame
-                clk(ENCYCLOPEDIA_CAPSULE_PT[0], ENCYCLOPEDIA_CAPSULE_PT[1], 0.65)
+                active_io.click(ENCYCLOPEDIA_CAPSULE_PT[0], ENCYCLOPEDIA_CAPSULE_PT[1], 0.65)
                 continue
 
         # 2. Content-area gift icons carrying an orange gift badge (covers both far-right per-group
@@ -1259,10 +1198,10 @@ def claim_encyclopedia_category_page(
         if untried_content is not None:
             bx, by = untried_content
             tried_content_badges.append(untried_content)
-            clk(max(70, bx - 16), min(605, by + 16), 0.8)
-            dismissed = dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
+            active_io.click(max(70, bx - 16), min(605, by + 16), 0.8)
+            dismissed = dismiss_encyclopedia_reward(runtime, io=active_io)
             if not dismissed:
-                post_frame = cap()
+                post_frame = active_io.capture()
                 claim_btn = (
                     runtime.find_text(
                         ("一键领取", "领取奖励", "领取"),
@@ -1275,8 +1214,8 @@ def claim_encyclopedia_category_page(
                 )
                 if claim_btn is not None:
                     cx, cy, cw, ch = claim_btn.box
-                    clk(cx + cw // 2, cy + ch // 2, 0.8)
-                    dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
+                    active_io.click(cx + cw // 2, cy + ch // 2, 0.8)
+                    dismiss_encyclopedia_reward(runtime, io=active_io)
             claimed += 1
             continue
 
@@ -1310,25 +1249,23 @@ def claim_encyclopedia_category_page(
                 expanded_bar_this_tab = True
                 bar_settle_polls_left = 2
                 prev_bar_frame = frame
-                clk(ENCYCLOPEDIA_CAPSULE_PT[0], ENCYCLOPEDIA_CAPSULE_PT[1], 0.65)
+                active_io.click(ENCYCLOPEDIA_CAPSULE_PT[0], ENCYCLOPEDIA_CAPSULE_PT[1], 0.65)
                 continue
             if scroll_steps < ENCYCLOPEDIA_MAX_SCROLL_STEPS and frame_changed(
                 last_scroll_frame, frame, ENCYCLOPEDIA_SCROLL_DIFF_ROI
             ):
                 last_scroll_frame = frame
-                scrolled = False
-                if scr is not None:
-                    scrolled = bool(
-                        scr(
-                            ENCYCLOPEDIA_SCROLL_PT[0],
-                            ENCYCLOPEDIA_SCROLL_PT[1],
-                            ENCYCLOPEDIA_SCROLL_WHEEL_DELTA,
-                            ENCYCLOPEDIA_SCROLL_WHEEL_STEPS,
-                            ENCYCLOPEDIA_SCROLL_POST_DELAY,
-                        )
+                scrolled = bool(
+                    active_io.scroll(
+                        ENCYCLOPEDIA_SCROLL_PT[0],
+                        ENCYCLOPEDIA_SCROLL_PT[1],
+                        ENCYCLOPEDIA_SCROLL_WHEEL_DELTA,
+                        ENCYCLOPEDIA_SCROLL_WHEEL_STEPS,
+                        ENCYCLOPEDIA_SCROLL_POST_DELAY,
                     )
+                )
                 if not scrolled:
-                    swp(
+                    active_io.swipe(
                         ENCYCLOPEDIA_SCROLL_START[0],
                         ENCYCLOPEDIA_SCROLL_START[1],
                         ENCYCLOPEDIA_SCROLL_END[0],
@@ -1349,21 +1286,21 @@ def claim_encyclopedia_category_page(
             prev_bar_frame = None
             scroll_steps = 0
             last_scroll_frame = None
-            clk(next_tab[0], next_tab[1], 0.85)
+            active_io.click(next_tab[0], next_tab[1], 0.85)
             continue
 
         break
 
     if return_to_main:
         for _ in range(3):
-            if stopped():
+            if active_io.is_stopped():
                 break
-            frame = cap()
+            frame = active_io.capture()
             if frame is None:
                 break
             if is_encyclopedia_main_header(runtime, frame):
                 break
-            clk(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], 0.8)
+            active_io.click(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], 0.8)
     return claimed
 
 
@@ -1372,31 +1309,23 @@ def claim_encyclopedia_main_page(
     badge_tpl: Frame | None,
     *,
     resident_mode: bool = False,
-    capture_fn: Callable[[], Frame | None] | None = None,
-    click_fn: Callable[[int, int, float], bool] | None = None,
-    scroll_fn: Callable[[int, int, int, int, float], bool] | None = None,
-    swipe_fn: Callable[[int, int, int, int, int, float], bool] | None = None,
-    sleep_fn: Callable[[float], bool] | None = None,
-    now_fn: Callable[[], float] | None = None,
-    is_stopped: Callable[[], bool] | None = None,
+    io: ClaimIO | None = None,
 ) -> int:
     """Claim all badged categories & collection-value rewards from 万象收藏 main desk."""
-    cap = capture_fn or runtime.capture
-    clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
-    stopped = is_stopped or (lambda: runtime.stopped)
+    active_io = ClaimIO.from_runtime(runtime) if io is None else io
 
     claimed = 0
     tried_main_targets: set[str] = set()
     for _ in range(8):
-        if stopped():
+        if active_io.is_stopped():
             break
-        frame = cap()
+        frame = active_io.capture()
         if frame is None:
             break
         if not is_encyclopedia_main_header(runtime, frame):
             if resident_mode:
                 break
-            clk(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], 0.8)
+            active_io.click(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], 0.8)
             continue
         badges = (
             find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MAIN_BADGE_ROI, threshold=0.76)
@@ -1415,29 +1344,20 @@ def claim_encyclopedia_main_page(
             break
 
         name, tx, ty = next_target
-        clk(tx, ty, 0.95)
+        active_io.click(tx, ty, 0.95)
         if name == "当前收藏值":
             claimed += claim_encyclopedia_collection_value_page(
                 runtime,
                 badge_tpl,
                 return_to_main=True,
-                capture_fn=cap,
-                click_fn=clk,
-                sleep_fn=sleep_fn,
-                now_fn=now_fn,
-                is_stopped=stopped,
+                io=active_io,
             )
         else:
             claimed += claim_encyclopedia_category_page(
                 runtime,
                 badge_tpl,
                 return_to_main=True,
-                capture_fn=cap,
-                click_fn=clk,
-                scroll_fn=scroll_fn,
-                swipe_fn=swipe_fn,
-                sleep_fn=sleep_fn,
-                is_stopped=stopped,
+                io=active_io,
             )
     return claimed
 
@@ -1544,8 +1464,6 @@ def _close_footprints_to_main_hud(runtime: _ClaimRuntime) -> bool:
         if runtime.stopped:
             return False
         frame = runtime.capture()
-        if frame is None:
-            return False
         if has_reward_popup(runtime, frame):
             runtime.click(640, 675, post_delay=0.55)
             continue
@@ -1557,8 +1475,7 @@ def _close_footprints_to_main_hud(runtime: _ClaimRuntime) -> bool:
             fh, fw = frame.shape[:2]
             cx = max(20, fw - (1280 - FOOTPRINTS_HUD_CLOSE_X_FALLBACK[0]))
             runtime.click(cx, FOOTPRINTS_HUD_CLOSE_X_FALLBACK[1], post_delay=0.7)
-    final = runtime.capture()
-    return final is not None and _is_footprints_main_hud(runtime, final)
+    return _is_footprints_main_hud(runtime, runtime.capture())
 
 
 def maybe_claim_hud_footprints(

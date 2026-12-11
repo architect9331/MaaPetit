@@ -150,12 +150,14 @@ def _load_bgr(rel_path: str) -> Frame | None:
     return np.ascontiguousarray(raw) if raw is not None and raw.ndim == 3 else None
 
 
-def _match_template_center(
+def _match_optional_template(
     frame: Frame,
-    template: Frame,
+    template: Frame | None,
     roi: tuple[int, int, int, int],
     threshold: float = 0.78,
 ) -> tuple[int, int] | None:
+    if template is None:
+        return None
     rx, ry, rw, rh = roi
     crop = frame[ry : ry + rh, rx : rx + rw]
     th, tw = template.shape[:2]
@@ -170,17 +172,17 @@ def _match_template_center(
 
 def _is_main_hud(runtime: Runtime, frame: Frame) -> bool:
     tool_tpl = _load_bgr("fishing/tool_tab.png")
-    if tool_tpl is not None and _match_template_center(frame, tool_tpl, (1175, 570, 90, 60), threshold=0.75) is not None:
+    if _match_optional_template(frame, tool_tpl, (1175, 570, 90, 60), threshold=0.75) is not None:
         return True
     return runtime.find_text(MAIN_HUD_KEYWORDS, roi=(950, 0, 330, 120), frame=frame) is not None
 
 
 def _is_phone_open(runtime: Runtime, frame: Frame) -> bool:
     mail_tpl = _load_bgr("ui/phone_mail.png")
-    if mail_tpl is not None and _match_template_center(frame, mail_tpl, PHONE_DOCK_ROI, threshold=0.78) is not None:
+    if _match_optional_template(frame, mail_tpl, PHONE_DOCK_ROI, threshold=0.78) is not None:
         return True
     gear_tpl = _load_bgr("ui/phone_settings.png")
-    if gear_tpl is not None and _match_template_center(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.78) is not None:
+    if _match_optional_template(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.78) is not None:
         return True
     return runtime.find_text(PHONE_APP_KEYWORDS, roi=PHONE_APPS_ROI, frame=frame, exact=True) is not None
 
@@ -234,7 +236,7 @@ def _ensure_phone_open(runtime: Runtime) -> bool:
             continue
         # Some other sub-page is open: close via top-right X or Esc.
         close_tpl = _load_bgr("ui/close_x.png")
-        pt = _match_template_center(frame, close_tpl, CLOSE_X_ROI, threshold=0.78) if close_tpl is not None else None
+        pt = _match_optional_template(frame, close_tpl, CLOSE_X_ROI, threshold=0.78)
         if pt is not None:
             runtime.click(pt[0], pt[1], post_delay=0.7)
         else:
@@ -258,7 +260,7 @@ def _return_to_main_hud(runtime: Runtime) -> bool:
             else:
                 runtime.press_key(27, post_delay=0.65)
             continue
-        pt = _match_template_center(frame, close_tpl, CLOSE_X_ROI, threshold=0.78) if close_tpl is not None else None
+        pt = _match_optional_template(frame, close_tpl, CLOSE_X_ROI, threshold=0.78)
         if pt is not None:
             runtime.click(pt[0], pt[1], post_delay=0.65)
         else:
@@ -277,7 +279,7 @@ def _finish_phone_subpage(runtime: Runtime) -> bool:
         frame = runtime.capture()
         if _is_phone_open(runtime, frame) or _is_main_hud(runtime, frame):
             return True
-        pt = _match_template_center(frame, close_tpl, CLOSE_X_ROI, threshold=0.78) if close_tpl is not None else None
+        pt = _match_optional_template(frame, close_tpl, CLOSE_X_ROI, threshold=0.78)
         if pt is not None:
             runtime.click(pt[0], pt[1], post_delay=0.65)
         else:
@@ -327,10 +329,7 @@ class ClaimMailAction(CustomAction):
                 runtime.log("未能打开手机界面，跳过领取飞件箱。")
                 return False
             frame = runtime.capture()
-            mail_pt = (
-                (_match_template_center(frame, mail_tpl, PHONE_DOCK_ROI, threshold=0.74) if mail_tpl is not None else None)
-                or PHONE_MAIL_FALLBACK
-            )
+            mail_pt = _match_optional_template(frame, mail_tpl, PHONE_DOCK_ROI, threshold=0.74) or PHONE_MAIL_FALLBACK
             runtime.click(mail_pt[0], mail_pt[1], post_delay=0.9)
             if runtime.wait_for_text(("飞件箱", "日常飞件", "系统飞件"), roi=(20, 15, 480, 120), timeout=4.0) is None:
                 runtime.log("未检测到飞件箱界面，已安全返回。")
@@ -545,11 +544,7 @@ class ClaimBazaarDailyAction(CustomAction):
 
         # Close 街市导览 cleanly
         close_tpl = _load_bgr("ui/close_x.png")
-        pt = (
-            _match_template_center(after_frame, close_tpl, CLOSE_X_ROI, threshold=0.75)
-            if close_tpl is not None
-            else None
-        )
+        pt = _match_optional_template(after_frame, close_tpl, CLOSE_X_ROI, threshold=0.75)
         if pt is not None:
             runtime.click(pt[0], pt[1], post_delay=0.6)
         else:
@@ -903,7 +898,6 @@ def _set_clipboard_text(text: str) -> bool:
     else:
         return False
 
-    hmem = None
     try:
         user32.EmptyClipboard()
         hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(encoded))
@@ -920,8 +914,7 @@ def _set_clipboard_text(text: str) -> bool:
         if not user32.SetClipboardData(CF_UNICODETEXT, hmem):
             kernel32.GlobalFree(hmem)
             return False
-        hmem = None  # Clipboard owns handle now
-        return True
+        return True  # Clipboard owns handle now
     finally:
         user32.CloseClipboard()
 
@@ -1115,7 +1108,7 @@ class RedeemCodesAction(CustomAction):
                     return False
                 frame = runtime.capture()
                 gear_pt = (
-                    (_match_template_center(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.74) if gear_tpl is not None else None)
+                    _match_optional_template(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.74)
                     or PHONE_SETTINGS_FALLBACK
                 )
                 runtime.click(gear_pt[0], gear_pt[1], post_delay=0.9)
@@ -1128,7 +1121,7 @@ class RedeemCodesAction(CustomAction):
             frame = runtime.capture()
             if runtime.find_text("前往兑换", roi=REDEEM_GO_ROI, frame=frame) is None:
                 acct_pt = (
-                    (_match_template_center(frame, acct_tpl, SETTINGS_TOP_PILL_ROI, threshold=0.72) if acct_tpl is not None else None)
+                    _match_optional_template(frame, acct_tpl, SETTINGS_TOP_PILL_ROI, threshold=0.72)
                     or SETTINGS_ACCOUNT_FALLBACK
                 )
                 runtime.click(acct_pt[0], acct_pt[1], post_delay=0.75)
