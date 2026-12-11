@@ -103,6 +103,7 @@ export function useFishingOverlaySync(ready: boolean) {
     instanceTaskRunStatus,
     projectInterface,
     language,
+    backendOS,
   } = useAppStore(
     useShallow((state) => ({
       fishingOverlay: state.fishingOverlay,
@@ -111,6 +112,7 @@ export function useFishingOverlaySync(ready: boolean) {
       instanceTaskRunStatus: state.instanceTaskRunStatus,
       projectInterface: state.projectInterface,
       language: state.language,
+      backendOS: state.backendOS,
     })),
   );
 
@@ -175,7 +177,8 @@ export function useFishingOverlaySync(ready: boolean) {
 
   // 同步最新配置与显示态到 Rust 悬浮窗控制器
   useEffect(() => {
-    if (!isTauri() || !ready) return;
+    // 悬浮窗仅 Windows 支持；Linux/macOS 不创建窗口，也不发送同步请求。
+    if (!isTauri() || !ready || backendOS !== 'windows') return;
     const visible = shouldShowFishingOverlay(
       fishingOverlay.enabled,
       fishingOverlay.showMode,
@@ -199,5 +202,5 @@ export function useFishingOverlaySync(ready: boolean) {
     }).catch((err) => {
       loggers.app.warn('同步钓鱼数据悬浮窗失败:', err);
     });
-  }, [ready, fishingOverlay, fishingActive, language]);
+  }, [ready, backendOS, fishingOverlay, fishingActive, language]);
 }

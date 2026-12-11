@@ -706,6 +706,12 @@ pub async fn sync_fishing_overlay(
     app: AppHandle,
     options: FishingOverlayOptions,
 ) -> Result<(), String> {
+    // 悬浮窗依赖 Windows 的 WDA 截图排除与 Win32 命中测试；其它平台不创建窗口。
+    if !cfg!(target_os = "windows") {
+        destroy_overlay(&app);
+        return Ok(());
+    }
+
     if !options.enabled || !options.visible {
         {
             let mut st = state_lock().lock().unwrap();

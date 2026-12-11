@@ -47,6 +47,7 @@ export function GeneralSection() {
     setHelpImproveRouteTelemetry,
     setHelpImproveCoastalSamples,
     projectInterface,
+    backendOS,
   } = useAppStore(
     useShallow((state) => ({
       showOptionPreview: state.showOptionPreview,
@@ -80,6 +81,7 @@ export function GeneralSection() {
       setHelpImproveRouteTelemetry: state.setHelpImproveRouteTelemetry,
       setHelpImproveCoastalSamples: state.setHelpImproveCoastalSamples,
       projectInterface: state.projectInterface,
+      backendOS: state.backendOS,
     })),
   );
 
@@ -448,23 +450,25 @@ export function GeneralSection() {
             </>
           )}
 
-          {/* 钓鱼数据悬浮窗（#183 桌面端专属） */}
-          <div className="mp-set-row">
-            <div className="mp-set-row-left">
-              <div className="mp-set-row-label">
-                <span>{t('settings.fishingOverlay')}</span>
-                <HelpTip alwaysVisible content={t('settings.fishingOverlayHint')} />
+          {/* 钓鱼数据悬浮窗（#183 桌面端专属；仅 Windows 支持） */}
+          {backendOS === 'windows' && (
+            <div className="mp-set-row">
+              <div className="mp-set-row-left">
+                <div className="mp-set-row-label">
+                  <span>{t('settings.fishingOverlay')}</span>
+                  <HelpTip alwaysVisible content={t('settings.fishingOverlayHint')} />
+                </div>
+              </div>
+              <div className="mp-set-row-right">
+                <SwitchButton
+                  value={fishingOverlay.enabled}
+                  onChange={(v) => setFishingOverlay({ enabled: v })}
+                />
               </div>
             </div>
-            <div className="mp-set-row-right">
-              <SwitchButton
-                value={fishingOverlay.enabled}
-                onChange={(v) => setFishingOverlay({ enabled: v })}
-              />
-            </div>
-          </div>
+          )}
 
-          {fishingOverlay.enabled && (
+          {backendOS === 'windows' && fishingOverlay.enabled && (
             <div className="px-4 py-4 border-t border-border bg-bg-canvas space-y-4">
               {/* 1. 显示时机 */}
               <div className="flex flex-wrap items-center justify-between gap-3">
