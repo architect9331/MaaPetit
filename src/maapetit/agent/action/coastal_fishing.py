@@ -31,6 +31,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 import math
+from pathlib import Path
 import time as wall_time
 from typing import TypedDict, assert_never
 
@@ -131,6 +132,7 @@ from maapetit.agent.fishing_vision import (
     make_pre_eat_ready_fn,
     finish_catch_dialogue,
     recognize_catch_info,
+    radiant_screenshot_dir,
     recover_unknown_fishing_overlay,
     retract_cast_and_wait,
     retract_if_line_still_active,
@@ -836,6 +838,8 @@ class CoastalFishingAction(BaseFishingAction):
         record_harvest: bool,
         harvest_counts: Counter[str],
         cast_idx: int,
+        screenshot_dir: Path | None = None,
+        mask_screenshot_uid: bool = True,
         drop_xy: tuple[int, int] | None = None,
         tracker: CoastalAdaptiveTracker,
         detect_reticle: Callable[[Frame], CastReticle | None] | None = None,
@@ -892,6 +896,8 @@ class CoastalFishingAction(BaseFishingAction):
             record_harvest=record_harvest,
             harvest_counts=harvest_counts,
             cast_idx=cast_idx,
+            screenshot_dir=screenshot_dir,
+            mask_screenshot_uid=mask_screenshot_uid,
             detect_reticle=detect_reticle,
             duration_expired_fn=duration_expired_fn,
             network_guard=network_guard,
@@ -3102,6 +3108,13 @@ class CoastalFishingAction(BaseFishingAction):
         reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
         auto_eat = False if patrol_only else bool(params.get("auto_eat", True))
         record_harvest = False if patrol_only else bool(params.get("record_harvest", True))
+        screenshot_dir = None
+        mask_screenshot_uid = params.get("radiant_screenshot_mask_uid") is not False
+        if not patrol_only and params.get("auto_radiant_screenshot") is True:
+            try:
+                screenshot_dir = radiant_screenshot_dir(params.get("radiant_screenshot_dir"))
+            except (ValueError, RuntimeError) as exc:
+                runtime.log(f"焕彩截图目录无效，本次不保存截图：{exc}")
         footprints_vision = (
             CollectionAssistVision()
             if (not patrol_only and bool(params.get("auto_claim_footprints", False)))
@@ -3953,6 +3966,8 @@ class CoastalFishingAction(BaseFishingAction):
                                             record_harvest=record_harvest,
                                             harvest_counts=harvest_counts,
                                             cast_idx=casts + 1,
+                                            screenshot_dir=screenshot_dir,
+                                            mask_screenshot_uid=mask_screenshot_uid,
                                             drop_xy=aim_res.drop_xy,
                                             tracker=adaptive_tracker,
                                             detect_reticle=(

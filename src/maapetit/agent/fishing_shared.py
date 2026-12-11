@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, fields
+from pathlib import Path
 import sys
 from typing import Any, Callable, Mapping, Sequence, assert_never
 
@@ -80,14 +81,16 @@ def is_zero_hunger(food_vision: FoodVision, frame: Frame) -> bool:
 
 
 def record_catch_info(
-    runtime: Runtime, counts: Counter[str], *, dialogue_frame: Frame | None = None,
-    toast_frames: Sequence[Frame] = (), live_fallback: bool = True, hooks: FishingRuntimeHooks | None = None,
+    runtime: Runtime, counts: Counter[str] | None, *, dialogue_frame: Frame | None = None,
+    toast_frames: Sequence[Frame] = (), live_fallback: bool = True,
+    screenshot_dir: Path | None = None, mask_screenshot_uid: bool = True, hooks: FishingRuntimeHooks | None = None,
 ):
     """Recognize catch info via OCR and increment `counts` when a fish name is detected."""
     info = _resolve_hooks(hooks).recognize_catch_info(
-        runtime, dialogue_frame=dialogue_frame, toast_frames=toast_frames, live_fallback=live_fallback,
+        runtime, dialogue_frame=dialogue_frame, toast_frames=toast_frames,
+        live_fallback=live_fallback, screenshot_dir=screenshot_dir, mask_screenshot_uid=mask_screenshot_uid,
     )
-    if info.name:
+    if info.name and counts is not None:
         counts[info.name] += 1
     return info
 
@@ -493,7 +496,7 @@ def settle_catch_outcome(
     runtime: Runtime, vision: FishingVision, detector: DialogueDetector, *,
     reel_outcome: str, cast_idx: int, red_pauses: int, record_harvest: bool, harvest_counts: Counter[str],
     dialogue_frame: Frame | None = None, toast_frames: Sequence[Frame] = (),
-    new_catch_log_suffix: str = "",
+    new_catch_log_suffix: str = "", screenshot_dir: Path | None = None, mask_screenshot_uid: bool = True,
     incomplete_reel_log_fmt: str | None = None, hooks: FishingRuntimeHooks | None = None,
 ) -> CastReelResult:
     """Settle a completed reel (`new_catch` / `caught` / incomplete) with dialogue dismissal and OCR."""
@@ -502,7 +505,8 @@ def settle_catch_outcome(
         catch_rarity, catch_badge_bgr = h.inspect_catch_toast_rarity(toast_frames)
         catch_info = h.finish_catch_dialogue(
             runtime, vision, detector.detect, dialogue_frame=dialogue_frame, toast_frames=toast_frames,
-            harvest_counts=harvest_counts if record_harvest else None,
+            harvest_counts=harvest_counts if record_harvest else None, screenshot_dir=screenshot_dir,
+            mask_screenshot_uid=mask_screenshot_uid,
         )
         caught_name, caught_radiant = catch_info.name, catch_info.is_radiant
         name_tag = f"「{caught_name}」" if caught_name else ""
@@ -522,13 +526,16 @@ def settle_catch_outcome(
     if reel_outcome == "caught":
         catch_rarity, catch_badge_bgr = h.inspect_catch_toast_rarity(toast_frames)
         caught_name, caught_radiant = None, False
-        if record_harvest:
+        if record_harvest or screenshot_dir is not None:
             if not toast_frames:
                 runtime.sleep(0.25)
             catch_info = record_catch_info(
-                runtime, harvest_counts, toast_frames=toast_frames, live_fallback=not bool(toast_frames), hooks=h,
+                runtime, harvest_counts if record_harvest else None, toast_frames=toast_frames,
+                live_fallback=not bool(toast_frames), screenshot_dir=screenshot_dir,
+                mask_screenshot_uid=mask_screenshot_uid, hooks=h,
             )
-            caught_name, caught_radiant = catch_info.name, catch_info.is_radiant
+            caught_name = catch_info.name if record_harvest else None
+            caught_radiant = catch_info.is_radiant
         name_tag = f"（{caught_name}）" if caught_name else ""
         radiant_tag = "【焕彩】" if caught_radiant else ""
         runtime.log(f"第 {cast_idx} 竿成功收竿{name_tag}{radiant_tag}（红线控线 {red_pauses} 次）。", detail=True)
@@ -550,6 +557,7 @@ def finish_cast_and_reel(
     food_vision: FoodVision, *, policy: CastReelPolicy, bite_timeout: float, reel_timeout: float,
     record_harvest: bool, harvest_counts: Counter[str], cast_idx: int,
     detect_reticle: Callable[[Frame], Any] | None = None, duration_expired_fn: Callable[[], bool] | None = None,
+    screenshot_dir: Path | None = None, mask_screenshot_uid: bool = True,
     network_guard: NetworkReconnectGuard | None = None,
     check_escape: Callable[[Frame, float, float], bool] | None = None,
     reset_escape: Callable[[], None] | None = None, hooks: FishingRuntimeHooks | None = None,
@@ -631,7 +639,7 @@ def finish_cast_and_reel(
     return settle_catch_outcome(
         runtime, vision, detector, reel_outcome=reel_outcome, cast_idx=cast_idx, red_pauses=red_pauses,
         record_harvest=record_harvest, harvest_counts=harvest_counts, dialogue_frame=dialogue_catch_frame,
-        toast_frames=toast_catch_frames,
+        toast_frames=toast_catch_frames, screenshot_dir=screenshot_dir, mask_screenshot_uid=mask_screenshot_uid,
         incomplete_reel_log_fmt=policy.incomplete_reel_log_fmt, hooks=h,
     )
 
