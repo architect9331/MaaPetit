@@ -2010,6 +2010,274 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             self.assertFalse(Exploration._bubble_text_changed(sig_partial, sig_partial_fade))
             self.assertTrue(Exploration._bubble_text_changed(sig_partial, sig_full))
 
+    def test_bubble_text_sig_tolerates_closing_bounce_scale_yet_detects_new_text(self) -> None:
+        from maapetit.agent.daily.exploration import Exploration
+
+        def _render_multiline(line_counts: tuple[int, ...], *, glyph_offset: int = 0) -> np.ndarray:
+            frame = np.full((720, 1280, 3), (60, 85, 72), dtype=np.uint8)
+            frame[520:685, 350:938] = (212, 234, 236)
+            for row, count in enumerate(line_counts):
+                y = 555 + row * 32
+                for i in range(count):
+                    x = 390 + i * 20
+                    kind = (i + row + glyph_offset) % 3
+                    if kind == 0:
+                        frame[y : y + 18, x : x + 2] = (55, 65, 80)
+                        frame[y : y + 2, x : x + 14] = (55, 65, 80)
+                        frame[y + 16 : y + 18, x : x + 14] = (55, 65, 80)
+                        frame[y : y + 18, x + 12 : x + 14] = (55, 65, 80)
+                    elif kind == 1:
+                        frame[y : y + 18, x + 6 : x + 8] = (55, 65, 80)
+                        frame[y + 8 : y + 10, x : x + 14] = (55, 65, 80)
+                    else:
+                        frame[y : y + 18, x : x + 3] = (55, 65, 80)
+                        frame[y + 15 : y + 18, x : x + 14] = (55, 65, 80)
+            return frame
+
+        def _scale_bounce(frame: np.ndarray, scale: float) -> np.ndarray:
+            # Simulate Unity closing bubble spring-bounce around bottom-center pivot (640, 685).
+            cx, cy = 640.0, 685.0
+            mat = np.array(
+                [
+                    [scale, 0.0, cx * (1.0 - scale)],
+                    [0.0, scale, cy * (1.0 - scale)],
+                ],
+                dtype=np.float32,
+            )
+            return cv2.warpAffine(frame, mat, (1280, 720), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+        base_3line = _render_multiline((16, 16, 12))
+        sig_base = Exploration._bubble_text_sig(base_3line)
+        for bounce_scale in (1.012, 1.024, 1.032):
+            bounced = _scale_bounce(base_3line, bounce_scale)
+            sig_bounced = Exploration._bubble_text_sig(bounced)
+            self.assertFalse(
+                Exploration._bubble_text_changed(sig_base, sig_bounced),
+                f"closing bounce scale {bounce_scale} must still match the same dialogue line",
+            )
+
+        # Typing more characters on line 3 or replacing the line with different text must still count as changed.
+        sig_line3_typed = Exploration._bubble_text_sig(_render_multiline((16, 16, 15)))
+        sig_diff_page = Exploration._bubble_text_sig(_render_multiline((16, 16, 12), glyph_offset=1))
+        self.assertTrue(Exploration._bubble_text_changed(sig_base, sig_line3_typed))
+        self.assertTrue(Exploration._bubble_text_changed(sig_base, sig_diff_page))
+
+        # Single-line typing (+1 char) must also be detected immediately.
+        sig_1l_10 = Exploration._bubble_text_sig(_render_multiline((10,)))
+        sig_1l_11 = Exploration._bubble_text_sig(_render_multiline((11,)))
+        self.assertTrue(Exploration._bubble_text_changed(sig_1l_10, sig_1l_11))
+
+    def test_closing_bounce_waiting_gap_and_overworld_exit_latch(self) -> None:
+        from maapetit.agent.daily import exploration as exp_mod
+        from maapetit.agent.daily.exploration import DialogueHit, Exploration
+        from maapetit.agent.game_keys import Binding
+
+        bg = np.full((720, 1280, 3), (65, 90, 75), dtype=np.uint8)
+
+        def _make_bubble(line_counts: tuple[int, ...], *, glyph_offset: int = 0) -> np.ndarray:
+            f = bg.copy()
+            f[520:685, 350:938] = (212, 234, 236)
+            for row, count in enumerate(line_counts):
+                y = 555 + row * 32
+                for i in range(count):
+                    x = 390 + i * 20
+                    if (i + row + glyph_offset) % 2 == 0:
+                        f[y : y + 18, x : x + 3] = (55, 65, 80)
+                        f[y : y + 3, x : x + 14] = (55, 65, 80)
+                    else:
+                        f[y : y + 18, x + 5 : x + 8] = (55, 65, 80)
+                        f[y + 14 : y + 17, x : x + 14] = (55, 65, 80)
+            return f
+
+        def _scale_bounce(frame: np.ndarray, scale: float) -> np.ndarray:
+            cx, cy = 640.0, 685.0
+            mat = np.array(
+                [[scale, 0.0, cx * (1.0 - scale)], [0.0, scale, cy * (1.0 - scale)]],
+                dtype=np.float32,
+            )
+            return cv2.warpAffine(frame, mat, (1280, 720), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+        d1_partial = _make_bubble((6,))
+        d1_full = _make_bubble((16, 16, 12))
+        d1_bounced = _scale_bounce(d1_full, 1.028)
+        d2_partial = _make_bubble((7,), glyph_offset=1)
+        d2_full = _make_bubble((14, 10), glyph_offset=1)
+
+        clock = [0.0]
+        advances: list[float] = []
+
+        class _FakeJob:
+            succeeded = True
+
+            def wait(self):
+                return self
+
+        class _FakeController:
+            def post_click_key(self, code: int):
+                del code
+                advances.append(round(clock[0], 4))
+                return _FakeJob()
+
+        class _FakeAdapter:
+            capture_requires_foreground = False
+
+            def window_alive(self) -> bool:
+                return True
+
+            def minimized(self) -> bool:
+                return False
+
+            def foreground(self) -> bool:
+                return True
+
+            def capturable(self) -> bool:
+                return True
+
+            def release(self) -> None:
+                return None
+
+        class _FakeClock:
+            @staticmethod
+            def monotonic() -> float:
+                return clock[0]
+
+            @staticmethod
+            def sleep(sec: float) -> None:
+                clock[0] += max(0.0, float(sec))
+
+        class _StateFrame(np.ndarray):
+            hit: DialogueHit | None = None
+            has_bubble: bool = False
+            overworld_f: bool = False
+            tab_hud: bool = False
+
+        def _tag(
+            arr: np.ndarray,
+            hit: DialogueHit | None,
+            *,
+            has_bubble: bool,
+            overworld_f: bool = False,
+            tab_hud: bool = False,
+        ):
+            v = arr.view(_StateFrame)
+            v.hit = hit
+            v.has_bubble = has_bubble
+            v.overworld_f = overworld_f
+            v.tab_hud = tab_hud
+            return v
+
+        class _AwareDetector:
+            ready = True
+
+            def has_bubble_body(self, frame) -> bool:
+                return bool(getattr(frame, "has_bubble", False))
+
+            def has_overworld_interact_f(self, frame) -> bool:
+                return bool(getattr(frame, "overworld_f", False))
+
+            def detect(self, frame, *, include_waiting: bool = False):
+                if getattr(frame, "overworld_f", False):
+                    return None
+                hit = getattr(frame, "hit", None)
+                if hit is not None and hit.kind == "waiting" and not include_waiting:
+                    return None
+                return hit
+
+        # Timeline reproduces the exact real-world neighbor exit sequence:
+        # [0.00, 0.12): Dialogue 1 typing partial -> F #1
+        # [0.12, 0.45): Waiting dots (`○ ○ ○`) with full text
+        # [0.45, 0.52): 1-frame gap after dots vanish before teardrop -> must NOT press F
+        # [0.52, 0.65): Teardrop -> F #2
+        # [0.65, 0.80): Closing static bubble
+        # [0.80, 0.86): Overworld `[F]` flashes on while bubble starts bouncing -> latches exit
+        # [0.86, 1.02): `[F]` blinks off during HUD slide-in while bubble bounces 1.028x -> must NOT press F
+        # [1.02, 1.12): `Tab` HUD slides in while bubble lingers -> suppressed & latched
+        # [1.12, 1.35): Overworld clean (bubble gone -> exit latch clears)
+        # [1.35, 1.50): Brand-new Dialogue 2 typing -> F #3
+        # [1.50, 1.65): Dialogue 2 teardrop -> F #4
+        def _timeline(t: float):
+            if t < 0.12:
+                return _tag(d1_partial, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99), has_bubble=True)
+            if t < 0.45:
+                return _tag(d1_full, DialogueHit("waiting", "continue_dots.png", 1.0, 1.0), has_bubble=True)
+            if t < 0.52:
+                return _tag(d1_full, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99), has_bubble=True)
+            if t < 0.65:
+                return _tag(d1_full, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99), has_bubble=True)
+            if t < 0.80:
+                return _tag(d1_full, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99), has_bubble=True)
+            if t < 0.86:
+                return _tag(
+                    d1_bounced,
+                    DialogueHit("typing", "bubble_quote.png", 0.99, 0.99),
+                    has_bubble=True,
+                    overworld_f=True,
+                )
+            if t < 1.02:
+                return _tag(d1_bounced, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99), has_bubble=True)
+            if t < 1.12:
+                return _tag(
+                    d1_full,
+                    DialogueHit("typing", "bubble_quote.png", 0.99, 0.99),
+                    has_bubble=True,
+                    tab_hud=True,
+                )
+            if t < 1.35:
+                return _tag(bg, None, has_bubble=False, overworld_f=True, tab_hud=True)
+            if t < 1.50:
+                return _tag(d2_partial, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99), has_bubble=True)
+            if t < 1.65:
+                return _tag(d2_full, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99), has_bubble=True)
+            return _tag(bg, None, has_bubble=False, tab_hud=True)
+
+        exp = object.__new__(Exploration)
+        exp.context = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
+        exp.controller = _FakeController()
+        exp.game_keys = SimpleNamespace(get=lambda name: Binding("key", ord("F") if name == "skip" else 32))
+        exp._input = _FakeAdapter()
+        exp._detector = _AwareDetector()
+        exp._pickup = SimpleNamespace(ready=False)
+        exp._fishing_vision = None
+        exp._food_vision = None
+        exp._tongs_vision = None
+        exp._bug_vision = None
+        exp._rhythm_vision = None
+        exp._cooking_vision = None
+        exp._crafting_vision = None
+        exp._collection_vision = None
+        exp._tool_tab_tpl = None
+        exp._last_frame_size_error = None
+        exp.frame_viewport = None
+        exp._viewport_generation = None
+        exp.log = lambda *_a, **_kw: None
+        exp._foreground_input = lambda: exp._input
+        exp._feature_enabled = lambda node, default=True: node == "MaaPetit_Assist_Dialogue"
+        exp._choice_mode = lambda: "single"
+        exp._choice_blacklist_config = lambda: (True, (), exp_mod.DEFAULT_DIALOGUE_CHOICE_BLACKLIST)
+        exp._input_viewport = lambda: SimpleNamespace(to_capture=lambda x, y: (x, y), frame_size=(1280, 720))
+        exp._is_tab_hud_visible = lambda frame: bool(getattr(frame, "tab_hud", False))
+
+        def _capture():
+            t = round(clock[0], 4)
+            if t >= 1.85:
+                exp.context.tasker.stopping = True
+            return _timeline(t)
+
+        exp._capture_assist = _capture
+
+        with patch.object(exp_mod, "wall_time", _FakeClock), patch.object(exp_mod, "active_session", lambda: None):
+            exp.run_assist()
+
+        self.assertEqual(
+            len(advances),
+            4,
+            f"expected exactly 4 advances (D1 typing+teardrop, D2 typing+teardrop), got {advances}",
+        )
+        self.assertTrue(0.00 <= advances[0] < 0.12, f"unexpected D1 typing advance: {advances}")
+        self.assertTrue(0.52 <= advances[1] < 0.65, f"expected D1 teardrop without waiting-gap F: {advances}")
+        self.assertTrue(1.35 <= advances[2] < 1.50, f"expected D2 typing after latch cleared: {advances}")
+        self.assertTrue(1.50 <= advances[3] < 1.65, f"expected D2 teardrop: {advances}")
+
 
 class TestHudFootprintsAutoClaim(unittest.TestCase):
     @classmethod
