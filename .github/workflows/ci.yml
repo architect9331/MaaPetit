@@ -119,27 +119,13 @@ jobs:
     timeout-minutes: 15
     env:
       PYTHONUTF8: '1'
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Exclude Python test dirs from Windows Defender
-        shell: pwsh
-        run: |
-          try {
-            $paths = @(
-              $env:GITHUB_WORKSPACE,
-              $env:TEMP,
-              $env:RUNNER_TEMP,
-              (Join-Path $env:LOCALAPPDATA 'uv'),
-              (Join-Path $env:APPDATA 'uv')
-            ) | Where-Object { $_ } | Select-Object -Unique
-            foreach ($p in $paths) {
-              Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue
-            }
-          } catch {
-            Write-Warning "Skipping Windows Defender exclusion: $_"
-          }
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
