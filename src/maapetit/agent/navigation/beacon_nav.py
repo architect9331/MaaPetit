@@ -17,7 +17,7 @@ import time as wall_time
 import cv2
 import numpy as np
 
-from maapetit.agent.daily.runtime import RESOURCE, Runtime
+from maapetit.agent.daily.runtime import OCRHit, RESOURCE, Runtime
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import scale_bottom_anchored_roi
 from maapetit.agent.jump_vision import JUMP_PROMPT_ROI, has_jump_prompt as _has_jump_prompt
@@ -197,10 +197,14 @@ def _close_map_safe(runtime: Runtime, *, max_attempts: int = 3) -> bool:
     return final_f is None or not _is_map_open(runtime, final_f)
 
 
-def _hit_xy(hit: object) -> tuple[int, int] | None:
+def _hit_xy(hit: OCRHit | tuple[float, float] | list[float] | None) -> tuple[int, int] | None:
     """从 OCR 命中对象提取整数点击坐标，兼容真实 Runtime 与精简测试桩。"""
     if hit is None:
         return None
+    if isinstance(hit, OCRHit):
+        return hit.center
+    if isinstance(hit, (tuple, list)) and len(hit) == 2:
+        return (int(round(float(hit[0]))), int(round(float(hit[1]))))
     center = getattr(hit, "center", None)
     if isinstance(center, (tuple, list)) and len(center) == 2:
         return (int(round(float(center[0]))), int(round(float(center[1]))))
@@ -213,8 +217,6 @@ def _hit_xy(hit: object) -> tuple[int, int] | None:
     cx, cy = getattr(hit, "cx", None), getattr(hit, "cy", None)
     if cx is not None and cy is not None:
         return (int(round(float(cx))), int(round(float(cy))))
-    if isinstance(hit, (tuple, list)) and len(hit) == 2:
-        return (int(round(float(hit[0]))), int(round(float(hit[1]))))
     return None
 
 

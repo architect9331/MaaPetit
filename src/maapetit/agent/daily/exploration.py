@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 import time as wall_time
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
@@ -33,6 +34,9 @@ from maapetit.agent.navigation.controller import ForegroundInput, scroll_control
 from maapetit.agent.navigation.models import GameWindowClosed
 from maapetit.agent.scheduling import PeriodicSchedule
 from maapetit.agent.task_control import TaskStopped, active_session
+
+if TYPE_CHECKING:
+    from maapetit.agent.coastal_vision import CoastalVision
 
 
 # Normalized 1280x720 ROIs calibrated from launch-day 《星布谷地》 screenshots.
@@ -620,8 +624,8 @@ class DialogueDetector:
 
     def _resolve_vertical_scale(self, vertical_scale: float | None) -> float:
         if vertical_scale is None:
-            scale_fn = getattr(self, "_vertical_scale_fn", None)
-            vertical_scale = scale_fn() if callable(scale_fn) else 1.0
+            scale_fn = self._vertical_scale_fn
+            vertical_scale = scale_fn() if scale_fn is not None else 1.0
         v = max(0.5, min(1.5, float(vertical_scale)))
         return 1.0 if abs(v - 1.0) < 1e-4 else round(v, 4)
 
@@ -1027,6 +1031,8 @@ class Exploration(Runtime):
         self._collection_vision = None
         self._tool_tab_tpl: np.ndarray | None = None
         self._last_frame_size_error: str | None = None
+        self._coastal_reticle_checked: bool = False
+        self._coastal_reticle_vision: CoastalVision | None = None
 
     @staticmethod
     def _bubble_text_sig(
@@ -1109,13 +1115,13 @@ class Exploration(Runtime):
 
     @staticmethod
     def _choice_boxes_settled(
-        prev_boxes: object,
+        prev_boxes: tuple[tuple[int, int, int, int], ...] | None,
         curr_boxes: tuple[tuple[int, int, int, int], ...],
         *,
         tol: int = 4,
     ) -> bool:
         """Return True when consecutive polls observe the same pill count and stable geometry."""
-        if not isinstance(prev_boxes, tuple) or not prev_boxes or len(prev_boxes) != len(curr_boxes):
+        if not prev_boxes or len(prev_boxes) != len(curr_boxes):
             return False
         for a, b in zip(prev_boxes, curr_boxes):
             if (
@@ -1475,16 +1481,16 @@ class Exploration(Runtime):
         from maapetit.agent.fishing_vision import run_reel_loop
 
         detect_reticle = None
-        if not getattr(self, "_coastal_reticle_checked", False):
+        if not self._coastal_reticle_checked:
             self._coastal_reticle_checked = True
-            self._coastal_reticle_vision: CoastalVision | None = None
+            self._coastal_reticle_vision = None
             try:
                 cv_inst = CoastalVision()
                 if cv_inst.reticle_ready:
                     self._coastal_reticle_vision = cv_inst
             except Exception:
                 self._coastal_reticle_vision = None
-        reticle_vision: CoastalVision | None = getattr(self, "_coastal_reticle_vision", None)
+        reticle_vision = self._coastal_reticle_vision
         if reticle_vision is not None:
             detect_reticle = lambda frame, v=reticle_vision: detect_runtime_reticle(v, self, frame)
 

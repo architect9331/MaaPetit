@@ -64,6 +64,12 @@ class CraftingStepDecision:
     secondary_score: float = 0.0
 
 
+@dataclass(frozen=True)
+class _CompleteTemplates:
+    done_title_gray: np.ndarray
+    continue_gray: np.ndarray
+
+
 class CraftingVision:
     """Fast (<1ms) detector for workbench crafting detail, skip cutscene, and completion screens."""
 
@@ -76,8 +82,7 @@ class CraftingVision:
         self._image_root = image_root
         self._skip_vision = skip_vision if skip_vision is not None else CookingVision(image_root=image_root)
         self._confirm_gray: np.ndarray | None = None
-        self._done_title_gray: np.ndarray | None = None
-        self._continue_gray: np.ndarray | None = None
+        self._complete: _CompleteTemplates | None = None
         self._load_templates()
 
     def _load_gray(self, filename: str) -> np.ndarray | None:
@@ -91,8 +96,13 @@ class CraftingVision:
 
     def _load_templates(self) -> None:
         self._confirm_gray = self._load_gray("craft_confirm_btn.png")
-        self._done_title_gray = self._load_gray("craft_done_title.png")
-        self._continue_gray = self._load_gray("craft_continue_btn.png")
+        done_title = self._load_gray("craft_done_title.png")
+        cont = self._load_gray("craft_continue_btn.png")
+        self._complete = (
+            _CompleteTemplates(done_title_gray=done_title, continue_gray=cont)
+            if done_title is not None and cont is not None
+            else None
+        )
 
     @property
     def skip_ready(self) -> bool:
@@ -104,7 +114,7 @@ class CraftingVision:
 
     @property
     def complete_ready(self) -> bool:
-        return self._done_title_gray is not None and self._continue_gray is not None
+        return self._complete is not None
 
     @property
     def ready(self) -> bool:
@@ -198,7 +208,8 @@ class CraftingVision:
 
     def detect_complete(self, frame: np.ndarray | None) -> CraftingHit | None:
         """Detect `制作完成` top-left golden banner + bottom-right `继续制作` button."""
-        if not self.complete_ready or frame is None or frame.ndim != 3:
+        complete = self._complete
+        if complete is None or frame is None or frame.ndim != 3:
             return None
         tx, ty, tw_roi, th_roi = DONE_TITLE_ROI
         cx, cy, cw_roi, ch_roi = CONTINUE_BTN_ROI
@@ -210,10 +221,10 @@ class CraftingVision:
 
         title_bgr = frame[ty : ty + th_roi, tx : tx + tw_roi]
         title_gray = cv2.cvtColor(title_bgr, cv2.COLOR_BGR2GRAY)
-        title_cc, tlx, tly = self._safe_match_max(title_gray, self._done_title_gray)
+        title_cc, tlx, tly = self._safe_match_max(title_gray, complete.done_title_gray)
         if title_cc < DONE_TITLE_CC_THRESHOLD:
             return None
-        tth, ttw = self._done_title_gray.shape[:2]
+        tth, ttw = complete.done_title_gray.shape[:2]
         if self._verify_gold_banner_patch(
             title_bgr[tly : tly + tth, tlx : tlx + ttw],
             title_gray[tly : tly + tth, tlx : tlx + ttw],
@@ -222,10 +233,10 @@ class CraftingVision:
 
         cont_bgr = frame[cy : cy + ch_roi, cx : cx + cw_roi]
         cont_gray = cv2.cvtColor(cont_bgr, cv2.COLOR_BGR2GRAY)
-        cont_cc, clx, cly = self._safe_match_max(cont_gray, self._continue_gray)
+        cont_cc, clx, cly = self._safe_match_max(cont_gray, complete.continue_gray)
         if cont_cc < CONTINUE_CC_THRESHOLD:
             return None
-        cth, ctw = self._continue_gray.shape[:2]
+        cth, ctw = complete.continue_gray.shape[:2]
         if self._verify_dark_pill_patch(
             cont_bgr[cly : cly + cth, clx : clx + ctw],
             cont_gray[cly : cly + cth, clx : clx + ctw],
