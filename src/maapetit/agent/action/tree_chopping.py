@@ -1720,7 +1720,9 @@ def run_tree_chopping_loop(
             north_nb = grid.neighbors["north"]
             side_branch_here = any(grid.neighbors[d].kind == "path" for d in ("west", "east"))
             forward_ok = (
-                view.ahead_path_px >= 200
+                # On a corner row the corner tile itself still fills the near "road ahead" window (live 10:07:
+                # ahead=1430 with N=none, W=path): there only a road tile ahead or road far up counts.
+                (view.ahead_path_px >= 200 and not side_branch_here)
                 or view.far_ahead_path_px >= 400
                 or north_nb.kind == "path"
                 # A never-chopped spur ahead sits beside a road tile (unless we stand on a corner branch).

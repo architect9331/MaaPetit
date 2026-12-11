@@ -104,6 +104,7 @@ class _VirtualTileWorld:
         axe_equipped: bool = True,
         occluded_canopy_cells: set[tuple[int, int]] | None = None,
         start_view_canopy_cells: set[tuple[int, int]] | None = None,
+        pickup_labels: set[tuple[float, float]] | None = None,
         tree_cells: set[tuple[int, int]] | None = None,
         camera_yaw_deg: float = 0.0,
         enable_camera_yaw: bool = False,
@@ -154,6 +155,8 @@ class _VirtualTileWorld:
         self.occluded_canopy_cells = set(occluded_canopy_cells or ())
         # Crowns that hide these cells only from the starting camera angle (seen from the side they don't).
         self.start_view_canopy_cells = set(start_view_canopy_cells or ())
+        # Floating item name labels ("金针菇" bubbles): road-colored, drawn upright above the item.
+        self.pickup_labels = set(pickup_labels or ())
         self.tree_cells = set(tree_cells or ())
         self.camera_yaw_deg = float(camera_yaw_deg)
         self.enable_camera_yaw = bool(enable_camera_yaw)
@@ -423,6 +426,15 @@ class _VirtualTileWorld:
                 continue  # Off screen (a negative bound would slice from the far edge instead).
             # Emerald canopy foliage: BGR (62, 122, 75) -> HSV ~(53, 126, 122)
             frame[y0:y1, x0:x1] = (62, 122, 75)
+
+        for lx, ly in self.pickup_labels:
+            rel_x, rel_y = float(lx) - float(self.wx), float(ly) - float(self.wy)
+            cx = int(round(ox + (rel_x * cos_g + rel_y * sin_g) * GRID_STEP_X))
+            cy = int(round(oy + (-rel_x * sin_g + rel_y * cos_g) * GRID_STEP_Y)) - 123
+            x0, x1 = max(0, cx - 36), min(1280, cx + 36)
+            y0, y1 = max(0, cy - 19), min(720, cy + 19)
+            if x1 > x0 and y1 > y0:
+                frame[y0:y1, x0:x1] = (176, 192, 173)
 
         self._captures += 1
         if self.axe_blob_flicker and self._captures % 2 == 0:
@@ -1515,6 +1527,44 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertAlmostEqual(world.camera_yaw_deg, 90.0, delta=6.0, msg=world.logs[-10:])
         self.assertGreaterEqual(world.wx, 6.4, world.logs[-8:])
         self.assertLessEqual(abs(world.wy - (-6.0)), 0.6)
+
+    def test_spur_beside_the_next_leg_does_not_pull_the_walk_past_the_corner(self) -> None:
+        # Live 10:07 run: the road turned left; a task tile sat beside the new leg just past the corner, and a
+        # mushroom's road-colored name label floated in the "road ahead" window while standing on the corner.
+        # The walk went on past the corner onto the grass, chopped two trees from off the road, then turned.
+        cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -7, -1)}
+        for x in range(-1, -8, -1):
+            cells[(x, -6)] = "path"
+        spur_to_tree = {(-2, -7): (-2, -8), (-4, -5): (-4, -4)}
+        for sp in spur_to_tree:
+            cells[sp] = "chop"
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            tree_cells=set(spur_to_tree.values()),
+            enable_camera_yaw=True,
+            pickup_labels={(-1.0, -6.0)},  # A mushroom's name label floats into the "road ahead" window.
+        )
+        min_wy = [0.0]
+        orig_move = world._move
+
+        def _tracking_move(dxs: float, dys: float) -> None:
+            orig_move(dxs, dys)
+            if world.wx > -0.4:  # Still on the old leg's column (the spur at (-2, -7) is stepped onto later).
+                min_wy[0] = min(min_wy[0], world.wy)
+
+        world._move = _tracking_move  # type: ignore[method-assign]
+        swing_records = _install_swing_recorder(world)
+        with _patched_camera(world):
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=120)
+
+        self.assertEqual(res.stop_reason, "route_end", world.logs[-8:])
+        self.assertEqual(res.trees_chopped, 2, world.logs)
+        _assert_each_spur_chopped_once_facing_it(self, swing_records, spur_to_tree)
+        self.assertAlmostEqual(world.camera_yaw_deg, -90.0, delta=6.0, msg=world.logs[-8:])
+        self.assertGreater(min_wy[0], -6.55, "walked past the corner onto the grass")
+        self.assertLessEqual(world.wx, -6.4)
 
     def test_bag_full_after_pickup_stops_cleanly(self) -> None:
         world = _VirtualTileWorld(
