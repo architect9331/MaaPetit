@@ -6,17 +6,18 @@ Kept in a registration-free module so both `action/fishing.py` and
 from __future__ import annotations
 
 from collections import Counter, deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 import math
 from pathlib import Path
 import re
+from typing import TYPE_CHECKING, Protocol
 
 import cv2
 import numpy as np
 
 from maapetit.agent.img_types import Frame
-from maapetit.agent.daily.runtime import RESOURCE
+from maapetit.agent.daily.runtime import OCRHit, RESOURCE
 from maapetit.agent.fish_rarity import (
     ALL_KNOWN_FISH_NAMES,
     CHINESE_FISH_ALIASES,
@@ -27,6 +28,39 @@ from maapetit.agent.fish_rarity import (
     resolve_truncated_fish_name,
 )
 from maapetit.agent.game_view import scale_bottom_anchored_roi
+
+if TYPE_CHECKING:
+    from maapetit.agent.daily.exploration import DialogueDetector, DialogueHit
+    from maapetit.agent.navigation.controller import ForegroundInput
+
+
+class _OcrRuntime(Protocol):
+    def ocr(
+        self,
+        *,
+        roi: Sequence[int] = ...,
+        expected: Sequence[str] | None = None,
+        frame: Frame | None = None,
+    ) -> Sequence[OCRHit]: ...
+
+
+class _CatchOcrRuntime(_OcrRuntime, Protocol):
+    @property
+    def capture_vertical_scale(self) -> float: ...
+    def capture(self) -> Frame | None: ...
+
+
+class _DialogueSettleRuntime(Protocol):
+    @property
+    def capture_vertical_scale(self) -> float: ...
+    @property
+    def stopped(self) -> bool: ...
+    def sleep(self, seconds: float) -> None: ...
+    def capture(self) -> Frame | None: ...
+
+
+class _FinishCatchDialogueRuntime(_CatchOcrRuntime, _DialogueSettleRuntime, Protocol):
+    def press_key(self, target: str | int, *, post_delay: float = ...) -> bool: ...
 
 
 BAG_FULL_KEYWORDS = (
@@ -244,7 +278,7 @@ class CatchOcrResult:
 
 def is_radiant_catch_text(texts: Iterable[str]) -> bool:
     """Return True when catch OCR lines indicate a radiant (`焕彩`) individual."""
-    lines = [t for t in texts if isinstance(t, str)]
+    lines = list(texts)
     joined = "".join("".join(lines).split()).replace("煥", "焕").replace("發", "发")
     if any(kw in joined for kw in _RADIANT_KEYWORDS):
         return True
@@ -319,7 +353,7 @@ def extract_catch_info(
     observed_rarity: str | None = None,
 ) -> CatchOcrResult:
     """Extract fish species name and radiant (`焕彩`) flag from dialogue or toast OCR lines."""
-    lines = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
+    lines = [t.strip() for t in texts if t.strip()]
     if not lines:
         return CatchOcrResult()
 
@@ -611,7 +645,7 @@ def inspect_catch_toast_rarity(
 
 
 def filter_catch_ocr_hits(
-    hits: Sequence[object],
+    hits: Sequence[OCRHit],
     *,
     roi: tuple[int, int, int, int],
     min_score: float = CATCH_TOAST_MIN_OCR_SCORE,
@@ -622,25 +656,23 @@ def filter_catch_ocr_hits(
     if single_line:
         accepted_single: list[tuple[float, str]] = []
         for hit in hits:
-            text = getattr(hit, "text", None)
-            if not isinstance(text, str) or not text.strip():
+            text = hit.text.strip()
+            if not text:
                 continue
-            score = float(getattr(hit, "score", 1.0) or 0.0)
+            score = float(hit.score)
             if score < min_score:
                 continue
-            box = getattr(hit, "box", None)
-            if isinstance(box, (tuple, list)) and len(box) == 4:
-                bx, _by, bw, bh = map(int, box)
-                # MaaFramework PaddleOCR returns box == full ROI when text detection finds nothing.
-                if abs(bw - rw) <= 4 and abs(bh - rh) <= 4 and bh >= 44:
-                    continue
-                if bh < 10 or bh > 46:
-                    continue
-                # Left-side gain toast text is anchored right beside the circular fish icon (x≈67..78);
-                # reject mid-screen player/world labels captured by the widened English toast ROI.
-                if rw >= 120 and bx > rx + 44:
-                    continue
-            accepted_single.append((score, text.strip()))
+            bx, _by, bw, bh = hit.box
+            # MaaFramework PaddleOCR returns box == full ROI when text detection finds nothing.
+            if abs(bw - rw) <= 4 and abs(bh - rh) <= 4 and bh >= 44:
+                continue
+            if bh < 10 or bh > 46:
+                continue
+            # Left-side gain toast text is anchored right beside the circular fish icon (x≈67..78);
+            # reject mid-screen player/world labels captured by the widened English toast ROI.
+            if rw >= 120 and bx > rx + 44:
+                continue
+            accepted_single.append((score, text))
         accepted_single.sort(key=lambda item: item[0], reverse=True)
         return [text for _, text in accepted_single]
 
@@ -649,20 +681,17 @@ def filter_catch_ocr_hits(
     # center, then sort left-to-right within each row.
     accepted_dialogue: list[tuple[float, int, int, str]] = []
     for hit in hits:
-        text = getattr(hit, "text", None)
-        if not isinstance(text, str) or not text.strip():
+        text = hit.text.strip()
+        if not text:
             continue
-        score = float(getattr(hit, "score", 1.0) or 0.0)
+        score = float(hit.score)
         if score < min_score:
             continue
-        box = getattr(hit, "box", None)
-        bx, by, bh = 0, 0, 24
-        if isinstance(box, (tuple, list)) and len(box) == 4:
-            bx, by, bw, bh = map(int, box)
-            if abs(bw - rw) <= 4 and abs(bh - rh) <= 4 and bh >= 44:
-                continue
+        bx, by, bw, bh = hit.box
+        if abs(bw - rw) <= 4 and abs(bh - rh) <= 4 and bh >= 44:
+            continue
         cy = by + bh * 0.5
-        accepted_dialogue.append((cy, bx, max(bh, 12), text.strip()))
+        accepted_dialogue.append((cy, bx, max(bh, 12), text))
 
     accepted_dialogue.sort(key=lambda item: (item[0], item[1]))
     rows: list[list[tuple[float, int, int, str]]] = []
@@ -683,10 +712,10 @@ def filter_catch_ocr_hits(
     return ordered
 
 
-def _read_catch_dialogue(runtime, frame: Frame) -> CatchOcrResult:
+def _read_catch_dialogue(runtime: _CatchOcrRuntime, frame: Frame) -> CatchOcrResult:
     roi = scale_bottom_anchored_roi(
         DIALOGUE_TEXT_ROI,
-        getattr(runtime, "capture_vertical_scale", 1.0),
+        runtime.capture_vertical_scale,
         pad_y=4,
     )
     texts = filter_catch_ocr_hits(
@@ -699,7 +728,7 @@ def _read_catch_dialogue(runtime, frame: Frame) -> CatchOcrResult:
 
 
 def recognize_catch_info(
-    runtime,
+    runtime: _CatchOcrRuntime,
     *,
     dialogue_frame: Frame | None = None,
     toast_frames: Sequence[Frame] = (),
@@ -713,8 +742,6 @@ def recognize_catch_info(
         return CatchOcrResult(name=best_name, is_radiant=is_radiant)
 
     for frame in toast_frames:
-        if frame is None:
-            continue
         frame_rarity: str | None = None
         if score_catch_toast_frame(frame) > 0.0:
             rarity, _ = classify_catch_toast_rarity(frame)
@@ -735,7 +762,7 @@ def recognize_catch_info(
 
     # Secondary check on wider stacked-toast ROI (top buffered frame only) in case a 2nd item
     # shifted the fish toast upward.
-    if toast_frames and toast_frames[0] is not None:
+    if toast_frames:
         s_hits = runtime.ocr(roi=CATCH_TOAST_STACK_ROI, frame=toast_frames[0])
         s_texts = filter_catch_ocr_hits(
             s_hits,
@@ -787,23 +814,23 @@ def _dialogue_text_changed(
 
 
 def wait_for_catch_dialogue_settle(
-    runtime,
-    detect_dialogue,
+    runtime: _DialogueSettleRuntime,
+    detect_dialogue: Callable[[Frame], DialogueHit | None],
     frame: Frame | None,
-    hit=None,
+    hit: DialogueHit | None = None,
     *,
     max_polls: int = 12,
     poll_s: float = 0.18,
-) -> tuple[Frame | None, object]:
+) -> tuple[Frame | None, DialogueHit | None]:
     """Wait until a catch/radiant dialogue finishes typewriter animation before OCRing it."""
-    if frame is None or not callable(detect_dialogue):
+    if frame is None:
         return frame, hit
     if hit is None:
         hit = detect_dialogue(frame)
-    v_scale = getattr(runtime, "capture_vertical_scale", 1.0)
+    v_scale = runtime.capture_vertical_scale
     stable_streak = 0
     for poll_idx in range(max_polls):
-        if getattr(hit, "kind", None) != "typing" or getattr(runtime, "stopped", False):
+        if hit is None or hit.kind != "typing" or runtime.stopped:
             break
         runtime.sleep(poll_s)
         newer = runtime.capture()
@@ -816,7 +843,7 @@ def wait_for_catch_dialogue_settle(
             break
         changed = _dialogue_text_changed(frame, newer, vertical_scale=v_scale)
         frame, hit = newer, newer_hit
-        if getattr(hit, "kind", None) != "typing":
+        if hit.kind != "typing":
             break
         if changed is False:
             stable_streak += 1
@@ -828,9 +855,9 @@ def wait_for_catch_dialogue_settle(
 
 
 def finish_catch_dialogue(
-    runtime,
+    runtime: _FinishCatchDialogueRuntime,
     vision: FishingVision,
-    detect_dialogue,
+    detect_dialogue: Callable[[Frame], DialogueHit | None],
     *,
     dialogue_frame: Frame | None = None,
     toast_frames: Sequence[Frame] = (),
@@ -857,7 +884,7 @@ def finish_catch_dialogue(
             break
         frame = runtime.capture()
         hit = detect_dialogue(frame) if frame is not None else None
-        if hit is None and not is_idle_hud(vision, frame):
+        if hit is None and (frame is None or not is_idle_hud(vision, frame)):
             runtime.sleep(0.35)
             frame = runtime.capture()
             hit = detect_dialogue(frame) if frame is not None else None
@@ -880,7 +907,7 @@ def finish_catch_dialogue(
 
 
 def recognize_catch_name(
-    runtime,
+    runtime: _CatchOcrRuntime,
     *,
     dialogue_frame: Frame | None = None,
     toast_frames: Sequence[Frame] = (),
@@ -1366,7 +1393,13 @@ class FishingVision:
             return (0.0, 0.0)
         return tool_tab_match_scores(frame, self._tool_tab)
 
-    def is_tool_visible(self, frame: Frame, runtime=None, *, allow_ocr: bool = False) -> bool:
+    def is_tool_visible(
+        self,
+        frame: Frame,
+        runtime: _OcrRuntime | None = None,
+        *,
+        allow_ocr: bool = False,
+    ) -> bool:
         """Return True when the bottom-right `Tab` tool indicator is visible (idle / not fishing)."""
         if self._tool_tab is not None:
             cc_score, sq_score = self.tool_tab_scores(frame)
@@ -1617,7 +1650,7 @@ class FishingVision:
             ),
             reverse=True,
         )
-        ignored = tuple(ignore_segments) if ignore_segments is not None else ()
+        ignored = tuple(ignore_segments)
         ys: Frame | None = None
         xs: Frame | None = None
         checked = 0

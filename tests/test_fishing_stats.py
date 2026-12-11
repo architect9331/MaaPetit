@@ -27,6 +27,8 @@ class _FakeHit:
 
 
 class _FakeRuntime:
+    capture_vertical_scale = 1.0
+
     def __init__(self, responses: dict[tuple[int, int, int, int], list[_FakeHit]], live_frame=None):
         self.responses = responses
         self.live_frame = live_frame
@@ -103,7 +105,7 @@ class CatchDialogueTests(unittest.TestCase):
             return [_FakeHit("焕 彩 个体", (470, 598, 210, 28), 0.96)]
 
         runtime = SimpleNamespace(
-            stopped=False, ocr=ocr, sleep=lambda _s: events.append("wait"), capture=capture,
+            stopped=False, capture_vertical_scale=1.0, ocr=ocr, sleep=lambda _s: events.append("wait"), capture=capture,
             press_key=lambda *_a, **_kw: events.append("skip"),
         )
         vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda frame: frame is idle)
@@ -138,6 +140,7 @@ class CatchDialogueTests(unittest.TestCase):
 
         runtime = SimpleNamespace(
             stopped=False,
+            capture_vertical_scale=1.0,
             ocr=ocr,
             sleep=lambda _s: None,
             capture=lambda: next(captured),
@@ -170,7 +173,12 @@ class CatchDialogueTests(unittest.TestCase):
         f3, f4, f5 = f2.copy(), f2.copy(), f2.copy()
         captures = iter((f1, f2, f3, f4, f5))
         sleeps = []
-        rt = SimpleNamespace(stopped=False, sleep=lambda s: sleeps.append(s), capture=lambda: next(captures))
+        rt = SimpleNamespace(
+            stopped=False,
+            capture_vertical_scale=1.0,
+            sleep=lambda s: sleeps.append(s),
+            capture=lambda: next(captures),
+        )
         settled, hit = fv_mod.wait_for_catch_dialogue_settle(
             rt,
             lambda _fr: SimpleNamespace(kind="typing"),
@@ -184,7 +192,12 @@ class CatchDialogueTests(unittest.TestCase):
         # 2. If the dialogue vanishes mid-wait, preserve the last frame that still contained the bubble.
         gone = np.zeros((720, 1280, 3), dtype=np.uint8)
         captures2 = iter((f1, gone))
-        rt2 = SimpleNamespace(stopped=False, sleep=lambda _s: None, capture=lambda: next(captures2))
+        rt2 = SimpleNamespace(
+            stopped=False,
+            capture_vertical_scale=1.0,
+            sleep=lambda _s: None,
+            capture=lambda: next(captures2),
+        )
         settled2, hit2 = fv_mod.wait_for_catch_dialogue_settle(
             rt2,
             lambda fr: None if fr is gone else SimpleNamespace(kind="typing"),
