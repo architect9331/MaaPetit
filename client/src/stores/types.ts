@@ -18,6 +18,7 @@ import type {
   ExternalNotificationDeliverySettings,
   ExternalNotificationSettings,
   FishingOverlaySettings,
+  QueueRecoverySettings,
 } from '@/types/config';
 import type {
   ConnectionStatus,
@@ -177,6 +178,8 @@ export interface AppState {
   helpImproveCoastalSamples: boolean;
   /** 是否开启祝福闪光匿名统计上报（帮助改进软件），默认 true */
   helpImproveBlessingStats: boolean;
+  /** 任务队列断线 / 闪退自动恢复设置（Issue #74），默认关闭 */
+  queueRecovery: QueueRecoverySettings;
   customAccents: CustomAccent[];
   setTheme: (theme: Theme) => void;
   setAccentColor: (accent: AccentColor) => void;
@@ -193,6 +196,8 @@ export interface AppState {
   setHelpImproveRouteTelemetry: (enabled: boolean) => void;
   setHelpImproveCoastalSamples: (enabled: boolean) => void;
   setHelpImproveBlessingStats: (enabled: boolean) => void;
+  /** 更新任务队列断线 / 闪退自动恢复设置 */
+  setQueueRecovery: (settings: QueueRecoverySettings) => void;
   addCustomAccent: (accent: CustomAccent) => void;
   updateCustomAccent: (id: string, accent: CustomAccent) => void;
   removeCustomAccent: (id: string) => void;

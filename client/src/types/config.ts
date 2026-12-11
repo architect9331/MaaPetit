@@ -320,7 +320,31 @@ export interface AppSettings {
   helpImproveCoastalSamples?: boolean;
   /** 是否开启祝福闪光匿名统计上报（帮助改进软件），默认 true */
   helpImproveBlessingStats?: boolean;
+  /**
+   * 任务队列断线 / 闪退自动恢复（Issue #74）：
+   * 仅在队列运行期间、且队列包含「启动游戏」前置任务时生效，默认关闭。
+   */
+  queueRecovery?: QueueRecoverySettings;
 }
+
+/** 任务队列断线 / 闪退自动恢复设置（Issue #74）。 */
+export interface QueueRecoverySettings {
+  /** 总开关，默认关闭。 */
+  enabled: boolean;
+  /** 单轮运行内允许的最大连续恢复次数（1-5）。 */
+  maxRetries: number;
+  /** 两次恢复之间的冷却秒数（10-600）。 */
+  cooldownSeconds: number;
+  /** 仅对定时触发的任务队列生效，避免用户盯着屏幕时误拉起。 */
+  onlyScheduled: boolean;
+}
+
+export const defaultQueueRecoverySettings: QueueRecoverySettings = {
+  enabled: false,
+  maxRetries: 2,
+  cooldownSeconds: 60,
+  onlyScheduled: false,
+};
 
 // MXU 配置文件完整结构
 export interface MxuConfig {
@@ -411,6 +435,7 @@ export const defaultConfig: MxuConfig = {
     helpImproveRouteTelemetry: true,
     helpImproveCoastalSamples: true,
     helpImproveBlessingStats: true,
+    queueRecovery: defaultQueueRecoverySettings,
   },
 };
 

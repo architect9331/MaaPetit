@@ -462,6 +462,9 @@ export default {
       '手動でアプリを開く際も、上で選択した設定を自動実行します（無効な場合はシステム起動時のみ実行）',
     confirmBeforeDelete: '削除操作の前に確認する',
     confirmBeforeDeleteHint: '削除/一覧クリア等の危険な操作の前に確認ダイアログを表示します',
+    queueRecovery: '切断・クラッシュからの自動復帰',
+    queueRecoveryHint:
+      'タスクキュー実行中にゲームのクラッシュや切断を検出すると、ゲームを自動で起動し直し、中断したタスクから続行します（キューに「ゲーム起動」プリタスクが必要。既定は最大 2 回、間隔 60 秒）。',
     helpImproveSoftware: 'ソフトウェアの改善に協力',
     helpImproveSoftwareHint:
       'クラッシュ、タスク統計、失敗したタスクの関連ログとエラースクリーンショットを Sentry に送信し、問題の調査に役立てます。ログや画像にはゲームのアカウント情報が含まれる場合があります。いつでも無効にできます。',
@@ -2070,5 +2073,10 @@ export default {
     unselectAll: 'すべて解除',
     selectAllCategory: 'このカテゴリを全選択',
     categoryCompleted: 'このカテゴリのレシピはすべて解放済みです！',
+  },
+  queueRecovery: {
+    launching: 'タスクの中断を検出しました。ゲームを自動起動しています（{{attempt}}/{{max}} 回目）…',
+    launchFailed: 'ゲームの自動起動に失敗しました：{{reason}}',
+    resuming: 'ゲームに再入場しました。中断したタスクから続行します（{{attempt}}/{{max}} 回目）…',
   },
 };

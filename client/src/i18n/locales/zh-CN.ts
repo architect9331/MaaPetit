@@ -459,6 +459,9 @@ export default {
       '每次手动打开程序时，也自动执行上方选定的配置（关闭则仅在开机自启动时触发）',
     confirmBeforeDelete: '删除操作需要二次确认',
     confirmBeforeDeleteHint: '删除任务、清空列表等危险操作会先弹出确认对话框',
+    queueRecovery: '断线 / 闪退自动恢复',
+    queueRecoveryHint:
+      '任务队列运行期间检测到游戏闪退或断线时，自动重新拉起游戏并从被中断的任务继续执行（需队列包含「启动游戏」前置任务，默认最多 2 次、间隔 60 秒）',
     helpImproveSoftware: '帮助改进软件',
     helpImproveSoftwareHint:
       '向 Sentry 发送崩溃、任务统计及失败任务的相关日志与错误截图，帮助排查问题。日志和截图可能包含游戏账号信息，可随时关闭。',
@@ -2049,5 +2052,10 @@ export default {
     unselectAll: '取消全选',
     selectAllCategory: '全选本分类',
     categoryCompleted: '本分类已全部解锁完成！',
+  },
+  queueRecovery: {
+    launching: '检测到任务中断，正在自动拉起游戏（第 {{attempt}}/{{max}} 次）…',
+    launchFailed: '自动拉起游戏失败：{{reason}}',
+    resuming: '已重新进入游戏，正在从被中断的任务继续执行（第 {{attempt}}/{{max}} 次）…',
   },
 };

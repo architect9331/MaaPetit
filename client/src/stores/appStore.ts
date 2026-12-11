@@ -7,6 +7,7 @@ import {
   type CredentialStatus,
 } from '@/services/credentialService';
 import { maaService } from '@/services/maaService';
+import { normalizeQueueRecoverySettings } from '@/services/queueRecovery';
 import { isTaskAvailable } from '@/utils/developerTasks';
 import { isTelemetryBlockedByBuild, setTelemetryEnabled } from '@/services/telemetryService';
 import {
@@ -35,6 +36,7 @@ import {
   defaultExternalNotificationSettings,
   defaultFishingOverlaySettings,
   defaultMirrorChyanSettings,
+  defaultQueueRecoverySettings,
   normalizeAutoUpdateInterval,
   defaultWindowSize,
   normalizeAddTaskPanelHeight,
@@ -465,6 +467,7 @@ export const useAppStore = create<AppState>()(
     helpImproveRouteTelemetry: true,
     helpImproveCoastalSamples: true,
     helpImproveBlessingStats: true,
+    queueRecovery: defaultQueueRecoverySettings,
     customAccents: [],
     setTheme: (theme) => {
       set({ theme });
@@ -543,6 +546,7 @@ export const useAppStore = create<AppState>()(
       const blocked = isTelemetryBlockedByBuild(get().projectInterface);
       set({ helpImproveBlessingStats: blocked ? false : enabled });
     },
+    setQueueRecovery: (settings) => set({ queueRecovery: normalizeQueueRecoverySettings(settings) }),
     addCustomAccent: (accent) => {
       set((state) => ({
         customAccents: [...state.customAccents, accent],
@@ -1635,6 +1639,7 @@ export const useAppStore = create<AppState>()(
             (config.globalOptionValues?.CollectionStats?.type === 'switch'
               ? config.globalOptionValues.CollectionStats.value
               : true)),
+        queueRecovery: normalizeQueueRecoverySettings(config.settings.queueRecovery),
         customAccents: effectiveCustomAccents,
         selectedController,
         selectedResource,
@@ -2783,6 +2788,7 @@ function generateConfig(): MxuConfig {
           helpImproveRouteTelemetry: state.helpImproveRouteTelemetry,
           helpImproveCoastalSamples: state.helpImproveCoastalSamples,
           helpImproveBlessingStats: state.helpImproveBlessingStats,
+          queueRecovery: state.queueRecovery,
           windowSize: bl?.windowSize ?? state.windowSize,
           windowPosition: bl?.windowPosition ?? state.windowPosition,
           showOptionPreview: bl?.showOptionPreview ?? state.showOptionPreview,
@@ -2976,6 +2982,7 @@ useAppStore.subscribe(
       helpImproveRouteTelemetry: state.helpImproveRouteTelemetry,
       helpImproveCoastalSamples: state.helpImproveCoastalSamples,
       helpImproveBlessingStats: state.helpImproveBlessingStats,
+      queueRecovery: state.queueRecovery,
       mirrorChyanSettings: state.mirrorChyanSettings,
       proxySettings: state.proxySettings,
       welcomeShownHash: state.welcomeShownHash,

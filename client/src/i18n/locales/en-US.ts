@@ -461,6 +461,9 @@ export default {
     confirmBeforeDelete: 'Confirm delete actions',
     confirmBeforeDeleteHint:
       'Show a confirmation dialog before delete/clear list and other dangerous actions.',
+    queueRecovery: 'Auto-recover from crashes / disconnects',
+    queueRecoveryHint:
+      'When the game crashes or loses connection while a task queue is running, relaunch the game and continue from the interrupted task (requires a "Start Game" pretask in the queue; up to 2 attempts, 60 seconds apart by default).',
     helpImproveSoftware: 'Help Improve the Software',
     helpImproveSoftwareHint:
       'Send crash reports, task statistics, and relevant logs and error screenshots from failed tasks to Sentry for troubleshooting. Logs and screenshots may contain game account information. You can turn this off at any time.',
@@ -2107,5 +2110,10 @@ export default {
     unselectAll: 'Unselect All',
     selectAllCategory: 'Select All',
     categoryCompleted: 'All recipes in this category unlocked!',
+  },
+  queueRecovery: {
+    launching: 'Task queue interrupted — relaunching the game (attempt {{attempt}}/{{max}})…',
+    launchFailed: 'Failed to relaunch the game: {{reason}}',
+    resuming: 'Back in game — resuming from the interrupted task (attempt {{attempt}}/{{max}})…',
   },
 };

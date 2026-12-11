@@ -102,6 +102,7 @@ import { LoadingScreen } from './components/app';
 import { ConnectionLostOverlay } from './components/app/ConnectionLostOverlay';
 import { WebUIBetaBanner } from './components/app/WebUIBetaBanner';
 import { AccountStatusActions } from './components/AccountStatusActions';
+import { useQueueRecovery } from '@/utils/useQueueRecovery';
 import { useRunResultNotifier } from '@/utils/useRunResultNotifier';
 
 /** Keep in step with SETUP_VERSION in FirstRunSetup, which stays lazily loaded. */
@@ -219,6 +220,8 @@ function App() {
   // 启用 MAA 回调日志监听
   useMaaCallbackLogger();
   useRunResultNotifier();
+  // 任务队列断线 / 闪退自动恢复（Issue #74，默认关闭，需在设置中显式开启）
+  useQueueRecovery();
   useMaaAgentLogger();
 
   useEffect(() => {

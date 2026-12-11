@@ -460,6 +460,9 @@ export default {
       '앱을 수동으로 열 때도 위에서 선택한 구성을 자동 실행합니다 (비활성화 시 시스템 시작 시에만 실행)',
     confirmBeforeDelete: '삭제 작업 확인',
     confirmBeforeDeleteHint: '삭제/목록 비우기 등 위험한 작업 전에 확인 대화 상자를 표시합니다',
+    queueRecovery: '충돌/연결 끊김 자동 복구',
+    queueRecoveryHint:
+      '작업 큐 실행 중 게임 충돌이나 연결 끊김을 감지하면 게임을 자동으로 다시 실행하고 중단된 작업부터 이어서 진행합니다 (큐에 "게임 시작" 사전 작업 필요, 기본 최대 2회, 60초 간격).',
     helpImproveSoftware: '소프트웨어 개선에 참여',
     helpImproveSoftwareHint:
       '충돌, 작업 통계, 실패한 작업의 관련 로그와 오류 스크린샷을 Sentry로 전송하여 문제를 조사합니다. 로그와 스크린샷에는 게임 계정 정보가 포함될 수 있습니다. 언제든지 끌 수 있습니다.',
@@ -2056,5 +2059,10 @@ export default {
     unselectAll: '전체 선택 해제',
     selectAllCategory: '분류 전체 선택',
     categoryCompleted: '이 분류의 레시피를 모두 해금했습니다!',
+  },
+  queueRecovery: {
+    launching: '작업 중단을 감지했습니다. 게임을 다시 실행하는 중입니다 ({{attempt}}/{{max}}회)…',
+    launchFailed: '게임 재실행 실패: {{reason}}',
+    resuming: '게임에 다시 진입했습니다. 중단된 작업부터 이어서 진행합니다 ({{attempt}}/{{max}}회)…',
   },
 };

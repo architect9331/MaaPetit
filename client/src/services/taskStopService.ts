@@ -30,6 +30,16 @@ export function clearManualStopRequested(instanceId: string): void {
   manualStopRequests.delete(instanceId);
 }
 
+/**
+ * 非破坏性读取「用户手动停止」标记。
+ *
+ * 运行结果结算会 consume 该标记，队列自动恢复（Issue #74）只需要在拉起前确认
+ * 「这不是用户自己按的停止」，因此单独提供只读入口，避免与结算链路抢标记。
+ */
+export function peekManualStopRequested(instanceId: string): boolean {
+  return manualStopRequests.has(instanceId);
+}
+
 function isInstanceNotFoundError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? '');
   return message.includes('Instance not found');

@@ -459,6 +459,9 @@ export default {
       '每次手動開啟程式時，也自動執行上方選定的配置（關閉則僅在開機自啟動時觸發）',
     confirmBeforeDelete: '刪除操作需要二次確認',
     confirmBeforeDeleteHint: '刪除任務、清空列表等危險操作會先彈出確認對話框',
+    queueRecovery: '斷線／閃退自動復原',
+    queueRecoveryHint:
+      '任務隊列執行期間偵測到遊戲閃退或斷線時，自動重新啟動遊戲並從被中斷的任務繼續執行（需隊列包含「啟動遊戲」前置任務，預設最多 2 次、間隔 60 秒）',
     helpImproveSoftware: '協助改進軟體',
     helpImproveSoftwareHint:
       '向 Sentry 傳送崩潰、任務統計及失敗任務的相關日誌與錯誤截圖，協助排查問題。日誌和截圖可能包含遊戲帳號資訊，可隨時關閉。',
@@ -2033,5 +2036,10 @@ export default {
     unselectAll: '取消全選',
     selectAllCategory: '全選本分類',
     categoryCompleted: '本分類已全部解鎖完成！',
+  },
+  queueRecovery: {
+    launching: '偵測到任務中斷，正在自動啟動遊戲（第 {{attempt}}/{{max}} 次）…',
+    launchFailed: '自動啟動遊戲失敗：{{reason}}',
+    resuming: '已重新進入遊戲，正在從被中斷的任務繼續執行（第 {{attempt}}/{{max}} 次）…',
   },
 };
