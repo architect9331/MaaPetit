@@ -50,6 +50,7 @@ HQ_CONFIRM_FALLBACK = (753, 588)
 HQ_CONFIRM_BUTTON_DX = 224
 
 COOK_MAX_QUALITY_ALLOWED: dict[str, frozenset[str]] = {
+    "white": frozenset(("normal",)),
     "blue": frozenset(("normal", "blue")),
     "purple": frozenset(("normal", "blue", "purple")),
     "gold": frozenset(("normal", "blue", "purple", "gold")),
@@ -783,6 +784,8 @@ class CookingVision:
             return SlotSafetyReport(slots=tuple(inspected), allowed=False, blocked_reason="gold_slot", max_quality=tier)
         if "purple" not in allowed_rarities and any(s.rarity == "purple" for s in inspected):
             return SlotSafetyReport(slots=tuple(inspected), allowed=False, blocked_reason="purple_slot", max_quality=tier)
+        if "blue" not in allowed_rarities and any(s.rarity == "blue" for s in inspected):
+            return SlotSafetyReport(slots=tuple(inspected), allowed=False, blocked_reason="blue_slot", max_quality=tier)
         if any(s.rarity not in allowed_rarities for s in inspected):
             return SlotSafetyReport(slots=tuple(inspected), allowed=False, blocked_reason="unknown_slot", max_quality=tier)
         return SlotSafetyReport(slots=tuple(inspected), allowed=True, blocked_reason="", max_quality=tier)

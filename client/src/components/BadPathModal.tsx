@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Download, FolderOpen, PackageX } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { exit } from '@tauri-apps/plugin-process';
+import { useAppStore } from '@/stores/appStore';
 import { flushFileLogs } from '@/utils/logger';
 
 export type BadPathType = 'root' | 'temp' | 'patch' | 'incomplete';
@@ -14,6 +15,7 @@ interface BadPathModalProps {
 
 export function BadPathModal({ show, type }: BadPathModalProps) {
   const { t } = useTranslation();
+  const basePath = useAppStore((s) => s.basePath);
 
   const handleExit = async () => {
     await flushFileLogs(1500);
@@ -37,18 +39,18 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
   const isPackageIssue = type === 'patch' || type === 'incomplete';
   const showWindowsPackageGuide = isPackageIssue && !(type === 'incomplete' && isLinux);
 
-  const headerTitle =
+  const kickerTitle =
     type === 'patch'
       ? t('badPath.patchHeader', '下载成了增量更新包')
       : type === 'incomplete'
         ? t('badPath.incompleteHeader', '运行文件不完整')
-        : t('badPath.title', '程序位置不对');
+        : t('badPath.title', '程序路径异常');
 
   const mainTitle =
     type === 'root'
       ? t('badPath.rootTitle', '别把程序放在磁盘根目录啦！')
       : type === 'temp'
-        ? t('badPath.tempTitle', '你好像直接双击压缩包里的程序了')
+        ? t('badPath.tempTitle', '请先解压压缩包再运行')
         : type === 'patch'
           ? t('badPath.patchTitle', '当前目录是增量更新包，无法直接运行')
           : t('badPath.incompleteTitle', '缺少核心框架或运行环境文件');
@@ -80,76 +82,57 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
               );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="mxu-overlay-surface w-full max-w-md mx-4 bg-bg-secondary rounded-xl shadow-2xl border border-border overflow-hidden animate-in zoom-in-95 duration-200">
-        {/* 标题栏 */}
-        <div className="flex items-center px-4 py-3 bg-bg-tertiary border-b border-border">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-5 h-5 text-warning" />
-            <span className="text-sm font-medium text-text-primary">{headerTitle}</span>
+    <div
+      data-mp-blocking-modal="true"
+      className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center bg-bg-primary p-6 sm:p-10"
+    >
+      <div className="w-full max-w-[480px] flex flex-col gap-4">
+        <span className="text-xs font-semibold text-error">{kickerTitle}</span>
+        <h1 className="text-2xl font-semibold leading-8 text-text-primary">{mainTitle}</h1>
+        <p className="text-sm leading-[22px] text-text-secondary">{mainDescription}</p>
+
+        {basePath && (
+          <div className="rounded-[8px] border border-border bg-bg-panel px-3 py-2.5 font-mono text-[13px] text-text-primary break-all">
+            {basePath}
           </div>
-        </div>
+        )}
 
-        {/* 内容区 */}
-        <div className="p-5 space-y-4">
-          {/* 图标和主要提示 */}
-          <div className="flex flex-col items-center text-center space-y-3">
-            <div className="w-16 h-16 rounded-full bg-warning/10 flex items-center justify-center">
-              {isPackageIssue ? (
-                <PackageX className="w-8 h-8 text-warning" />
-              ) : (
-                <FolderOpen className="w-8 h-8 text-warning" />
-              )}
-            </div>
-            <div className="space-y-2">
-              <p className="text-text-primary font-medium">{mainTitle}</p>
-              <p className="text-sm text-text-secondary leading-relaxed">{mainDescription}</p>
-            </div>
+        {showWindowsPackageGuide ? (
+          <div className="rounded-[8px] border border-border bg-bg-panel px-3.5 py-3 space-y-1.5 text-xs">
+            <p className="font-medium text-text-primary">
+              {t('badPath.packageGuideTitle', '请认准正确的文件名：')}
+            </p>
+            <p className="text-text-secondary">
+              {t('badPath.packageFullLine', '✅ 完整包：MaaPetit-vX.X.X-win-x86_64.zip（首次或重装请下这个）')}
+            </p>
+            <p className="text-text-muted">
+              {t('badPath.packagePatchLine', '❌ 增量包：*-from-v*.patch.zip（仅供软件内自动更新，无需手动下载）')}
+            </p>
           </div>
+        ) : !isPackageIssue ? (
+          <p className="text-xs leading-5 text-text-muted">
+            {t(
+              'badPath.hint',
+              '小提示：建议解压到一个专门的文件夹，比如「D:\\MaaPetit」，别放桌面或者下载文件夹，那样更方便管理。',
+            )}
+          </p>
+        ) : null}
 
-          {/* 提示区 */}
-          {showWindowsPackageGuide ? (
-            <div className="p-3 bg-bg-tertiary rounded-lg space-y-1.5 text-xs">
-              <p className="font-medium text-text-primary">
-                {t('badPath.packageGuideTitle', '请认准正确的文件名：')}
-              </p>
-              <p className="text-text-secondary">
-                {t('badPath.packageFullLine', '✅ 完整包：MaaPetit-vX.X.X-win-x86_64.zip（首次或重装请下这个）')}
-              </p>
-              <p className="text-text-muted">
-                {t('badPath.packagePatchLine', '❌ 增量包：*-from-v*.patch.zip（仅供软件内自动更新，无需手动下载）')}
-              </p>
-            </div>
-          ) : !isPackageIssue ? (
-            <div className="p-3 bg-bg-tertiary rounded-lg">
-              <p className="text-xs text-text-muted">
-                {t(
-                  'badPath.hint',
-                  '小提示：建议解压到一个专门的文件夹，比如「D:\\MaaXXX」，别放桌面或者下载文件夹，那样更方便管理。',
-                )}
-              </p>
-            </div>
-          ) : null}
-        </div>
-
-        {/* 底部按钮 */}
-        <div className="flex items-center justify-end gap-2 px-4 py-3 bg-bg-tertiary border-t border-border">
+        <div className="flex flex-wrap items-center gap-3 pt-2">
           {showWindowsPackageGuide && (
             <button
+              type="button"
               onClick={handleOpenReleases}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-accent text-on-accent hover:bg-accent-hover rounded-lg transition-colors"
+              className="mp-btn mp-btn-primary"
             >
               <Download className="w-4 h-4" />
-              {t('badPath.downloadFull', '前往下载完整包')}
+              <span>{t('badPath.downloadFull', '前往下载完整包')}</span>
             </button>
           )}
           <button
+            type="button"
             onClick={handleExit}
-            className={
-              showWindowsPackageGuide
-                ? 'px-4 py-2 text-sm bg-bg-secondary text-text-primary border border-border hover:bg-bg-hover rounded-lg transition-colors'
-                : 'px-4 py-2 text-sm bg-accent text-on-accent hover:bg-accent-hover rounded-lg transition-colors'
-            }
+            className={showWindowsPackageGuide ? 'mp-btn' : 'mp-btn mp-btn-primary'}
           >
             {t('badPath.exit', '退出程序')}
           </button>

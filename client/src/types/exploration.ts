@@ -74,6 +74,13 @@ export const explorationFeatures = [
     defaultValue: false,
   },
   {
+    key: 'AssistCrafting',
+    category: 'activity' as ExplorationCategory,
+    label: '辅助制作',
+    description: '手工制作确认后自动按 Esc 跳过制作动画并点「继续制作」回到图桌列表，不误伤其他过场。',
+    defaultValue: false,
+  },
+  {
     key: 'AssistFootprints',
     category: 'claim' as ExplorationCategory,
     label: '足迹手册自动领取',

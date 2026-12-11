@@ -75,7 +75,7 @@ pnpm run build:app                                      # release: client/src-ta
 - GNOME hides tray icons by default; install and enable the AppIndicator/KStatusNotifierItem extension. A failed tray init is only logged and does not affect the main window.
 - If WebKitGTK shows a blank window under Wayland, retry with `WEBKIT_DISABLE_DMABUF_RENDERER=1 pnpm run dev:app`.
 - A bare `cargo build --release` or `cargo build` still points the webview at the Vite dev server (the window shows `Could not connect to localhost:1420`); use `tauri build --no-bundle --debug` or `pnpm run build:app` for standalone binaries.
-- Fedora 45 and newer ship OpenSSL 4.0, while `openssl-sys 0.9.111` (pulled in through `native-tls` and pinned by `Cargo.lock`) only supports up to OpenSSL 3.x, so `cargo check` aborts inside that dependency's build script. Build on a distribution with OpenSSL 3.x (Fedora 44 and Debian 13 are verified), or adjust the local OpenSSL 3.x compatibility toolchain as needed.
+- If `cargo check` aborts inside `openssl-sys`'s (pulled in through `native-tls`) build script with OpenSSL 4.x installed (e.g. Fedora 45+), your local `Cargo.lock` is likely behind: run `cargo update -p openssl --precise 0.10.82` and retry. The pinned `openssl 0.10.82` / `openssl-sys 0.9.118` supports OpenSSL 4.x, so both OpenSSL 3.x and 4.x distributions build directly.
 - For controller selection, wrapping Flatpak launchers in host `gamescope`, and Portal permissions, see [Connection, Display & HDR](../manual/connection.md#linux-gnome-wayland-connection--verification) and [FAQ & Troubleshooting](../manual/faq.md#linux-gnome-wayland-troubleshooting).
 
 ## Local Development (Windows & Linux)

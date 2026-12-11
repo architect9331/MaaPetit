@@ -248,6 +248,142 @@ class TestNetworkReconnectConfigAndVisual(unittest.TestCase):
         self.assertEqual(GameUI(pay_rt).dismiss_popups(max_attempts=1), 0)
         pay_rt.click_box.assert_not_called()
 
+    def test_classifier_rejects_payment_captcha_exit_and_unrelated_generic_retry_modals(self) -> None:
+        # Payment failure dialog with generic "重试" button must NEVER match
+        self.assertIsNone(
+            classify_network_disconnect_hits(
+                [
+                    OCRHit("支付失败，请稍后重试", (470, 318, 340, 32)),
+                    OCRHit("重试", (700, 440, 110, 28)),
+                ]
+            )
+        )
+        # Payment modal even with explicit reconnect text must NEVER match
+        self.assertIsNone(
+            classify_network_disconnect_hits(
+                [
+                    OCRHit("充值异常，请稍后再试", (470, 318, 340, 32)),
+                    OCRHit("重新连接", (700, 440, 110, 28)),
+                ]
+            )
+        )
+        # CAPTCHA / manual-login modal with generic "重试" or "重新登录" must NEVER match
+        self.assertIsNone(
+            classify_network_disconnect_hits(
+                [
+                    OCRHit("验证码错误，请重试", (470, 318, 340, 32)),
+                    OCRHit("重试", (700, 440, 110, 28)),
+                ]
+            )
+        )
+        self.assertIsNone(
+            classify_network_disconnect_hits(
+                [
+                    OCRHit("请使用密码登录", (470, 318, 340, 32)),
+                    OCRHit("重新登录", (700, 440, 110, 28)),
+                ]
+            )
+        )
+        # Pure exit modal must NEVER match even if a generic button appears
+        self.assertIsNone(
+            classify_network_disconnect_hits(
+                [
+                    OCRHit("确定退出游戏吗？", (500, 318, 280, 32)),
+                    OCRHit("重试", (700, 440, 110, 28)),
+                ]
+            )
+        )
+        # Unrelated gameplay modal with generic "重试" and no network body must NEVER match
+        self.assertIsNone(
+            classify_network_disconnect_hits(
+                [
+                    OCRHit("挑战失败，是否再次尝试", (470, 318, 340, 32)),
+                    OCRHit("重试", (700, 440, 110, 28)),
+                ]
+            )
+        )
+
+        # Network body + generic "重试" STILL matches safely
+        net_retry = classify_network_disconnect_hits(
+            [
+                OCRHit("网络异常，请检查网络", (470, 318, 340, 32)),
+                OCRHit("重试", (700, 440, 110, 28)),
+            ]
+        )
+        self.assertIsNotNone(net_retry)
+        self.assertEqual(net_retry.click_xy, (755, 454))
+
+        # Explicit "重新连接" without readable body text STILL matches safely
+        explicit_only = classify_network_disconnect_hits(
+            [
+                OCRHit("提示", (610, 180, 60, 28)),
+                OCRHit("重新连接", (700, 440, 110, 28)),
+            ]
+        )
+        self.assertIsNotNone(explicit_only)
+        self.assertEqual(explicit_only.click_xy, (755, 454))
+
+    def test_load_config_rejects_booleans_and_non_finite_numeric_limits(self) -> None:
+        # Sanity check: valid prefixed overrides are actually applied by load_network_reconnect_config.
+        valid_cfg = load_network_reconnect_config(
+            None,
+            params={
+                "network_reconnect_enabled": False,
+                "network_reconnect_max_retries": 7,
+                "network_reconnect_max_wait_seconds": 120.5,
+                "network_reconnect_window_seconds": 900.0,
+            },
+        )
+        self.assertFalse(valid_cfg.enabled)
+        self.assertEqual(valid_cfg.max_retries, 7)
+        self.assertEqual(valid_cfg.max_wait_seconds, 120.5)
+        self.assertEqual(valid_cfg.window_seconds, 900.0)
+
+        # Invalid booleans and non-finite floats must fall back to defaults instead of
+        # coercing True -> 1, raising OverflowError, or clamping inf/nan.
+        cfg = load_network_reconnect_config(
+            None,
+            params={
+                "network_reconnect_enabled": True,
+                "network_reconnect_max_retries": True,
+                "network_reconnect_max_wait_seconds": float("inf"),
+                "network_reconnect_window_seconds": float("nan"),
+            },
+        )
+        self.assertEqual(cfg.max_retries, 3)
+        self.assertEqual(cfg.max_wait_seconds, 90.0)
+        self.assertEqual(cfg.window_seconds, 600.0)
+
+        cfg_inf_int = load_network_reconnect_config(
+            None,
+            params={
+                "network_reconnect_max_retries": float("inf"),
+                "network_reconnect_max_wait_seconds": True,
+                "network_reconnect_window_seconds": "inf",
+            },
+        )
+        self.assertEqual(cfg_inf_int.max_retries, 3)
+        self.assertEqual(cfg_inf_int.max_wait_seconds, 90.0)
+        self.assertEqual(cfg_inf_int.window_seconds, 600.0)
+
+        # MXU globalOptionValues path exercises _coerce_int / _coerce_float too.
+        mxu_override = network_reconnect_override_from_mxu_config(
+            {
+                "globalOptionValues": {
+                    "NetworkReconnect": {"type": "switch", "value": True},
+                    "NetworkReconnectLimits": {
+                        "type": "input",
+                        "values": {
+                            "max_retries": True,
+                            "max_wait_seconds": "inf",
+                        },
+                    },
+                }
+            }
+        )
+        self.assertEqual(mxu_override["max_retries"], 3)
+        self.assertEqual(mxu_override["max_wait_seconds"], 90)
+
 
 class TestNetworkReconnectStateMachine(unittest.TestCase):
     def _disconnect_ocr(self) -> dict[tuple[int, int, int, int], list[OCRHit]]:

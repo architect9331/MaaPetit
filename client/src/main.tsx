@@ -1,8 +1,10 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { Provider as TooltipProvider } from '@radix-ui/react-tooltip';
+import { AppTooltipProvider } from './components/ui/Tooltip';
+import '@fontsource-variable/noto-sans-sc';
 import App from './App';
 import { FishingOverlayApp } from './components/FishingOverlayApp';
+import { installAutoTruncateTitle } from './utils/autoTruncateTitle';
 import './i18n';
 import './index.css';
 import './maapetit.css';
@@ -13,6 +15,8 @@ const isFishingOverlay = windowParam === 'fishing-overlay';
 if (isFishingOverlay) {
   document.documentElement.classList.add('maapetit-overlay-window');
   document.body.classList.add('maapetit-overlay-window');
+} else {
+  installAutoTruncateTitle();
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
@@ -20,9 +24,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     {isFishingOverlay ? (
       <FishingOverlayApp />
     ) : (
-      <TooltipProvider delayDuration={300}>
+      <AppTooltipProvider delayDuration={300}>
         <App />
-      </TooltipProvider>
+      </AppTooltipProvider>
     )}
   </React.StrictMode>,
 );

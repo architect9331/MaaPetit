@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
   ChevronDown,
+  ChevronRight,
   Smartphone,
   Monitor,
   Apple,
@@ -37,6 +39,21 @@ import {
   isDesktopWindowControllerType,
 } from '@/utils/controller';
 import { getInterfaceLangKey } from '@/i18n';
+import { isTauri } from '@/utils/paths';
+import {
+  isResourceDirty,
+  releaseResourceSafely,
+  useResourceDirty,
+  verifyAndFinalizeResourceLoad,
+} from '@/utils/resourceLoadGuard';
+import { SelectDropdown } from './ui/SelectDropdown';
+
+class DestroyInstanceError extends Error {
+  constructor(cause: unknown, fallback: string) {
+    super(cause instanceof Error ? cause.message : fallback);
+    this.name = 'DestroyInstanceError';
+  }
+}
 import {
   startGlobalCallbackListener,
   waitForCtrlResult,
@@ -52,7 +69,23 @@ function parseUinputDimension(value: string): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
-export function ConnectionPanel() {
+export interface ConnectionPanelProps {
+  /** Optional portal target so connection auto-reconnect stays mounted when popover closes. */
+  portalTarget?: HTMLElement | null;
+  /** When true and portalTarget is null, renders nothing while keeping lifecycle hooks alive. */
+  headless?: boolean;
+  /** Force body expanded (used inside desktop connection popover). */
+  forceExpanded?: boolean;
+  /** Override root id to avoid duplicate `#connection-panel` when trigger holds the anchor id. */
+  panelId?: string | null;
+}
+
+export function ConnectionPanel({
+  portalTarget,
+  headless = false,
+  forceExpanded = false,
+  panelId = 'connection-panel',
+}: ConnectionPanelProps = {}) {
   const { t } = useTranslation();
   const {
     projectInterface,
@@ -155,6 +188,7 @@ export function ConnectionPanel() {
   // 资源相关状态
   const [isLoadingResource, setIsLoadingResource] = useState(false);
   const [isResourceLoaded, setIsResourceLoaded] = useState(false);
+  const resourceDirty = useResourceDirty(activeInstanceId || '');
   const [resourceError, setResourceError] = useState<string | null>(null);
   const [showResourceDropdown, setShowResourceDropdown] = useState(false);
 
@@ -702,6 +736,14 @@ export function ConnectionPanel() {
 
   // 连接失败的统一处理：store 状态记录到发起连接的实例，本地 UI 仅在仍显示该实例时更新
   const handleConnectError = (id: string, err: unknown) => {
+    if (err instanceof DestroyInstanceError) {
+      setInstanceConnectionStatus(id, isConnected ? 'Connected' : 'Disconnected');
+      if (isActiveInstance(id)) {
+        setDeviceError(err.message);
+        setIsConnecting(false);
+      }
+      return;
+    }
     setInstanceConnectionStatus(id, 'Disconnected');
     if (!isActiveInstance(id)) return;
     setDeviceError(err instanceof Error ? err.message : t('controller.connectionFailed'));
@@ -709,11 +751,19 @@ export function ConnectionPanel() {
     setIsConnecting(false);
   };
 
-  // 切换设备前断开旧连接
+  // 切换设备前断开旧连接（销毁失败时标记 dirty 并抛错中止后续重连，不伪造已断开/未加载状态）
   const disconnectBeforeReconnect = async (id: string) => {
     if (!isConnected) return;
-    await maaService.destroyInstance(id).catch(() => {});
-    if (isActiveInstance(id)) setIsConnected(false);
+    try {
+      await releaseResourceSafely(id, (targetId) => maaService.destroyInstance(targetId));
+    } catch (err) {
+      throw new DestroyInstanceError(err, t('controller.connectionFailed'));
+    }
+    if (isActiveInstance(id)) {
+      setIsConnected(false);
+      setIsResourceLoaded(false);
+      lastLoadedResourceRef.current = null;
+    }
     setInstanceResourceLoaded(id, false);
   };
 
@@ -722,6 +772,7 @@ export function ConnectionPanel() {
     if (!currentController) return;
 
     setIsConnecting(true);
+    setInstanceConnectionStatus(instanceId, 'Connecting');
     setDeviceError(null);
 
     try {
@@ -820,37 +871,28 @@ export function ConnectionPanel() {
         registerResIdName(resId, resourceDisplayName);
       });
 
-      // 如果没有有效的 resIds，直接标记为加载失败
-      if (resIds.length === 0) {
-        updateLocalUi(() => {
-          setResourceError(t('resource.loadFailed'));
-          setIsLoadingResource(false);
-        });
-        return;
-      }
-
-      // 记录已加载的资源名称
-      updateLocalUi(() => {
-        lastLoadedResourceRef.current = resource.name;
+      // 统一校验所有路径提交数量与回调结果，失败时确认释放或在无法确认时标记待清理
+      const loadOutcome = await verifyAndFinalizeResourceLoad({
+        instanceId,
+        requestedPathCount: resourcePaths.length,
+        resIds,
+        waitForResult: (resId) => waitForResResult(resId),
+        isDesktopRuntime: isTauri(),
+        destroyResource: (id) => maaService.destroyResource(id),
       });
 
-      // 等待所有资源加载完成（先查缓存，没有则轮询等待）
-      const results = await Promise.all(resIds.map((resId) => waitForResResult(resId)));
-
-      // 检查是否有失败的
-      const hasFailed = results.some((r) => r === 'failed');
-
-      if (hasFailed) {
+      if (!loadOutcome.ok) {
         setInstanceResourceLoaded(instanceId, false);
         updateLocalUi(() => {
           setResourceError(t('resource.loadFailed'));
           setIsResourceLoaded(false);
           setIsLoadingResource(false);
-          lastLoadedResourceRef.current = null;
+          lastLoadedResourceRef.current = loadOutcome.dirty ? resource.name : null;
         });
       } else {
         setInstanceResourceLoaded(instanceId, true);
         updateLocalUi(() => {
+          lastLoadedResourceRef.current = resource.name;
           setIsResourceLoaded(true);
           setIsLoadingResource(false);
         });
@@ -874,8 +916,8 @@ export function ConnectionPanel() {
     setInstanceResourceLoaded(instanceId, false);
 
     try {
-      // 销毁旧的资源
-      await maaService.destroyResource(instanceId);
+      // 销毁旧的资源（失败时标记 dirty 并终止，保留旧引用防止继续混载）
+      await releaseResourceSafely(instanceId, (id) => maaService.destroyResource(id));
 
       // 加载新资源
       await loadResourceInternal(newResource);
@@ -883,7 +925,6 @@ export function ConnectionPanel() {
       if (!isActiveInstance(instanceId)) return;
       setResourceError(err instanceof Error ? err.message : t('resource.switchFailed'));
       setIsLoadingResource(false);
-      lastLoadedResourceRef.current = null;
     }
   };
 
@@ -899,9 +940,28 @@ export function ConnectionPanel() {
       return;
     }
 
+    // 复核资源包与当前控制器的兼容性，防止绕过禁选项
+    const { isIncompatible, reason } = getResourceCompatibility(resource);
+    if (isIncompatible) {
+      setResourceError(reason || t('resource.incompatibleController'));
+      return;
+    }
+
     // 如果选择的是同一个资源且已加载，不做任何操作
     if (resource.name === lastLoadedResourceRef.current && isResourceLoaded) {
       setSelectedResource(instanceId, resource.name);
+      return;
+    }
+
+    // 后端残留未释放的部分资源时阻止继续选包，避免新旧资源包混用
+    if (isResourceDirty(instanceId)) {
+      setResourceError(t('resource.webuiHotSwitchUnsupported'));
+      return;
+    }
+
+    // WebUI 后端不支持释放已加载资源，禁止热切换以免新旧资源包混用
+    if (!isTauri() && (isResourceLoaded || lastLoadedResourceRef.current !== null)) {
+      setResourceError(t('resource.webuiHotSwitchUnsupported'));
       return;
     }
 
@@ -988,24 +1048,24 @@ export function ConnectionPanel() {
     return t('controller.selectDevice');
   };
 
-  // 选择 ADB 设备并自动连接（如已连接会先断开旧连接）
+  // 选择 ADB 设备并自动连接（如已连接会先断开旧连接，销毁失败时不改写原设备选择与 savedDevice）
   const handleSelectAdbDevice = async (device: AdbDevice) => {
-    setSelectedAdbDevice(device);
     setShowDeviceDropdown(false);
-
-    // 保存设备名称和地址到实例配置（保留其他已保存字段）。
-    updateSavedDevice(instanceId, {
-      adbDeviceName: device.name,
-      adbDeviceAddress: device.address,
-    });
-
-    // 自动连接
     setIsConnecting(true);
+    setInstanceConnectionStatus(instanceId, 'Connecting');
     setDeviceError(null);
 
     try {
-      // 先断开旧连接
+      // 先确认断开旧连接，再更新候选设备状态
       await disconnectBeforeReconnect(instanceId);
+
+      if (isActiveInstance(instanceId)) {
+        setSelectedAdbDevice(device);
+      }
+      updateSavedDevice(instanceId, {
+        adbDeviceName: device.name,
+        adbDeviceAddress: device.address,
+      });
 
       const initialized = await ensureMaaInitialized();
       if (!initialized) {
@@ -1042,27 +1102,26 @@ export function ConnectionPanel() {
     }
   };
 
-  // 选择 Win32 窗口并自动连接（如已连接会先断开旧连接）
+  // 选择 Win32 窗口并自动连接（如已连接会先断开旧连接，销毁失败时不改写原窗口与进程路径）
   const handleSelectWindow = async (win: Win32Window) => {
-    setSelectedWindow(win);
     setShowDeviceDropdown(false);
-
-    // 保存窗口名称到实例配置（保留其他已保存字段）；
-    // 换了窗口时旧窗口的进程路径不再有效，连接成功后会重新获取
-    const prevSaved = useAppStore.getState().instances.find((i) => i.id === instanceId)
-      ?.savedDevice;
-    updateSavedDevice(instanceId, {
-      windowName: win.window_name,
-      ...(prevSaved?.windowName !== win.window_name && { connectedProgramPath: undefined }),
-    });
-
-    // 自动连接
     setIsConnecting(true);
+    setInstanceConnectionStatus(instanceId, 'Connecting');
     setDeviceError(null);
 
     try {
-      // 先断开旧连接
+      // 先确认断开旧连接，再更新候选窗口和 savedDevice
       await disconnectBeforeReconnect(instanceId);
+
+      if (isActiveInstance(instanceId)) {
+        setSelectedWindow(win);
+      }
+      const prevSaved = useAppStore.getState().instances.find((i) => i.id === instanceId)
+        ?.savedDevice;
+      updateSavedDevice(instanceId, {
+        windowName: win.window_name,
+        ...(prevSaved?.windowName !== win.window_name && { connectedProgramPath: undefined }),
+      });
 
       const initialized = await ensureMaaInitialized();
       if (!initialized) {
@@ -1091,21 +1150,21 @@ export function ConnectionPanel() {
     }
   };
 
-  // 选择 WlRoots socket 并自动连接（如已连接会先断开旧连接）
+  // 选择 WlRoots socket 并自动连接（如已连接会先断开旧连接，销毁失败时不改写原 socket）
   const handleSelectWlrootsSocket = async (socketPath: string) => {
-    setSelectedWlrootsSocket(socketPath);
     setShowDeviceDropdown(false);
-
-    // 保存 socket path 到实例配置（保留其他已保存字段）
-    updateSavedDevice(instanceId, { wlrSocketPath: socketPath });
-
-    // 自动连接
     setIsConnecting(true);
+    setInstanceConnectionStatus(instanceId, 'Connecting');
     setDeviceError(null);
 
     try {
-      // 先断开旧连接
+      // 先确认断开旧连接，再更新候选 socket 和 savedDevice
       await disconnectBeforeReconnect(instanceId);
+
+      if (isActiveInstance(instanceId)) {
+        setSelectedWlrootsSocket(socketPath);
+      }
+      updateSavedDevice(instanceId, { wlrSocketPath: socketPath });
 
       const initialized = await ensureMaaInitialized();
       if (!initialized) {
@@ -1141,12 +1200,18 @@ export function ConnectionPanel() {
   };
 
   // Linux：执行连接（断开旧连接、初始化、创建实例、构建配置并连接）
-  const connectLinuxDevice = async (instance: GamescopeInstance | null, wlr: string | null) => {
+  const connectLinuxDevice = async (
+    instance: GamescopeInstance | null,
+    wlr: string | null,
+    onDisconnected?: () => void,
+  ) => {
     setIsConnecting(true);
+    setInstanceConnectionStatus(instanceId, 'Connecting');
     setDeviceError(null);
 
     try {
       await disconnectBeforeReconnect(instanceId);
+      onDisconnected?.();
 
       const initialized = await ensureMaaInitialized();
       if (!initialized) {
@@ -1194,26 +1259,36 @@ export function ConnectionPanel() {
   ) => updateSavedDevice(instanceId, patch);
 
   const handleSelectLinuxGamescopeInstance = (instance: GamescopeInstance) => {
-    setSelectedGamescopeInstance(instance);
-    saveLinuxDeviceInfo({ gamescopeDisplayNo: instance.display_no });
     setShowDeviceDropdown(false);
+    const commitSelection = () => {
+      if (isActiveInstance(instanceId)) {
+        setSelectedGamescopeInstance(instance);
+      }
+      saveLinuxDeviceInfo({ gamescopeDisplayNo: instance.display_no });
+    };
 
     if (isLinuxReadyWith(instance, selectedWlrootsSocket)) {
-      void connectLinuxDevice(instance, selectedWlrootsSocket);
+      void connectLinuxDevice(instance, selectedWlrootsSocket, commitSelection);
     } else {
+      commitSelection();
       // 还有其它设备需要选择，重新打开下拉框
       setShowDeviceDropdown(true);
     }
   };
 
   const handleSelectLinuxWlrSocket = (path: string) => {
-    setSelectedWlrootsSocket(path);
-    saveLinuxDeviceInfo({ wlrSocketPath: path });
     setShowDeviceDropdown(false);
+    const commitSelection = () => {
+      if (isActiveInstance(instanceId)) {
+        setSelectedWlrootsSocket(path);
+      }
+      saveLinuxDeviceInfo({ wlrSocketPath: path });
+    };
 
     if (isLinuxReadyWith(selectedGamescopeInstance, path)) {
-      void connectLinuxDevice(selectedGamescopeInstance, path);
+      void connectLinuxDevice(selectedGamescopeInstance, path, commitSelection);
     } else {
+      commitSelection();
       setShowDeviceDropdown(true);
     }
   };
@@ -1584,49 +1659,67 @@ export function ConnectionPanel() {
     );
   };
 
+  useEffect(() => {
+    if (headless && !portalTarget) {
+      setShowDeviceDropdown(false);
+      setShowResourceDropdown(false);
+    }
+  }, [headless, portalTarget]);
+
   if (!projectInterface || controllers.length === 0) {
     return null;
   }
 
-  return (
+  if (headless && !portalTarget) {
+    return null;
+  }
+
+  const isExpanded = forceExpanded || connectionPanelExpanded;
+
+  const panelContent = (
     <div
-      id="connection-panel"
-      className="bg-bg-secondary rounded-lg ring-1 ring-inset ring-border overflow-hidden"
+      id={panelId ?? undefined}
+      className={clsx(
+        'bg-bg-elevated rounded-lg overflow-hidden',
+        !forceExpanded && 'ring-1 ring-inset ring-border',
+      )}
     >
       {/* 标题栏（可点击折叠） */}
-      <button
-        onClick={() => setConnectionPanelExpanded(!connectionPanelExpanded)}
-        className={clsx(
-          'w-full flex items-center justify-between px-3 py-2 hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 outline-none',
-          connectionPanelExpanded ? 'rounded-t-lg' : 'rounded-lg',
-        )}
-        style={{
-          transition: `background-color 150ms, border-radius 0s${connectionPanelExpanded ? '' : ' 150ms'}`,
-        }}
-      >
-        <div className="flex items-center gap-2">
-          <Settings2 className="w-4 h-4 text-text-secondary" />
-          <span className="text-sm font-medium text-text-primary">{t('connection.title')}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <StatusIndicator />
-          <ChevronDown
-            className={clsx(
-              'w-4 h-4 text-text-muted transition-transform duration-150 ease-out',
-              connectionPanelExpanded && 'rotate-180',
-            )}
-          />
-        </div>
-      </button>
+      {!forceExpanded && (
+        <button
+          onClick={() => setConnectionPanelExpanded(!connectionPanelExpanded)}
+          className={clsx(
+            'w-full flex items-center justify-between px-3 py-2 hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 outline-none',
+            isExpanded ? 'rounded-t-lg' : 'rounded-lg',
+          )}
+          style={{
+            transition: `background-color 150ms, border-radius 0s${isExpanded ? '' : ' 150ms'}`,
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <Settings2 className="w-4 h-4 text-text-secondary" />
+            <span className="text-sm font-medium text-text-primary">{t('connection.title')}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <StatusIndicator />
+            <ChevronDown
+              className={clsx(
+                'w-4 h-4 text-text-muted transition-transform duration-150 ease-out',
+                isExpanded && 'rotate-180',
+              )}
+            />
+          </div>
+        </button>
+      )}
 
       {/* 可折叠内容 - 使用 grid 动画实现平滑展开/折叠 */}
       <div
         className="grid transition-[grid-template-rows] duration-150 ease-out"
-        style={{ gridTemplateRows: connectionPanelExpanded ? '1fr' : '0fr' }}
+        style={{ gridTemplateRows: isExpanded ? '1fr' : '0fr' }}
       >
         <div className="overflow-hidden min-h-0">
           {/* 分隔线放在 overflow-hidden 内部，避免展开瞬间闪烁 */}
-          <div className="border-t border-border" />
+          {!forceExpanded && <div className="border-t border-border" />}
           <div className="p-3 space-y-3">
             {/* 控制器选择 - 标题和按钮同一行 */}
             {controllers.length > 1 && (
@@ -1646,9 +1739,19 @@ export function ConnectionPanel() {
                           // 点击当前已选中的控制器，不做任何操作
                           if (currentControllerName === controller.name) return;
 
-                          // 切换控制器：销毁实例（清除 tasker）并重新创建
-                          // 保留资源加载状态（资源在 Rust 后端独立存储）
-                          await maaService.destroyInstance(instanceId).catch(() => {});
+                          // 切换控制器：先确认销毁旧实例（失败则标记 dirty、显示错误并终止切换，不调用 createInstance）
+                          try {
+                            await releaseResourceSafely(instanceId, (id) =>
+                              maaService.destroyInstance(id),
+                            );
+                          } catch (err) {
+                            if (isActiveInstance(instanceId)) {
+                              setDeviceError(
+                                err instanceof Error ? err.message : t('controller.connectionFailed'),
+                              );
+                            }
+                            return;
+                          }
                           await maaService.createInstance(instanceId).catch(() => {});
 
                           setSelectedController(instanceId, controller.name);
@@ -1775,6 +1878,128 @@ export function ConnectionPanel() {
               </div>
             )}
 
+            {/* Artideck 02f: Desktop Popover card-style window list + diagnostics + resource pack + settings link */}
+            {forceExpanded && isDesktopWindowController ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[14px] font-semibold text-text-primary">
+                    {deviceList.some((d) => !d.isHistorical) ? '选择游戏窗口' : '未找到游戏窗口'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSearch}
+                    disabled={isSearching || isConnecting || isRunning}
+                    className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-accent hover:text-accent-hover disabled:opacity-50"
+                  >
+                    {isSearching ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    <span>重新扫描</span>
+                  </button>
+                </div>
+
+                {deviceList.some((d) => !d.isHistorical) ? (
+                  <div className="space-y-2 max-h-56 overflow-y-auto">
+                    {deviceList
+                      .filter((d) => !d.isHistorical)
+                      .map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={item.onClick}
+                          disabled={isConnecting || isRunning}
+                          className={clsx(
+                            'w-full rounded-[10px] border px-3 py-2.5 text-left flex items-center justify-between gap-2 transition-colors disabled:opacity-60',
+                            item.selected
+                              ? 'border-accent bg-[var(--mp-accent-soft)]'
+                              : 'border-border bg-bg-canvas hover:border-border-strong hover:bg-bg-hover/60',
+                          )}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[13.5px] font-semibold text-text-primary truncate">
+                              {item.name}
+                            </div>
+                            <div className="text-[11.5px] text-text-muted truncate mt-0.5 font-mono">
+                              {item.description}
+                            </div>
+                          </div>
+                          {item.selected && <Check className="w-4 h-4 text-accent shrink-0" />}
+                        </button>
+                      ))}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="rounded-[8px] border border-warning/40 bg-warning/10 px-3 py-2.5 text-xs leading-5 text-warning">
+                      {deviceError || '未检测到匹配的游戏窗口，请检查游戏是否已启动并进入主窗口。'}
+                    </div>
+                    <p className="text-[12px] leading-5 text-text-secondary">
+                      若仅停留在启动器或位于其他虚拟桌面，请切回游戏主画面后点击「重新扫描」，双屏建议设为无边框窗口并以管理员身份运行。
+                    </p>
+                  </div>
+                )}
+
+                {allResources.length > 0 && (
+                  <div className="pt-3 border-t border-border flex items-center justify-between gap-3">
+                    <span className="text-[12.5px] font-medium text-text-secondary shrink-0">
+                      {t('resource.title', '资源包')}
+                    </span>
+                    <SelectDropdown
+                      ownerId="connect-popover"
+                      value={currentResourceName || ''}
+                      ariaLabel={t('resource.selectResource')}
+                      disabled={
+                        isLoadingResource ||
+                        activeInstance?.isRunning ||
+                        resourceDirty ||
+                        (!isTauri() && isResourceLoaded) ||
+                        false
+                      }
+                      title={
+                        resourceDirty || (!isTauri() && isResourceLoaded)
+                          ? t('resource.webuiHotSwitchUnsupported')
+                          : undefined
+                      }
+                      className="flex-1 min-w-0"
+                      triggerClassName="!h-8 text-[12.5px]"
+                      minMenuWidth={200}
+                      options={allResources.map((resource) => {
+                        const { isIncompatible, reason } = getResourceCompatibility(resource);
+                        return {
+                          value: resource.name,
+                          label: getResourceDisplayName(resource),
+                          disabled: isIncompatible,
+                          disabledReason: isIncompatible
+                            ? reason || t('resource.incompatibleController')
+                            : undefined,
+                        };
+                      })}
+                      onChange={(nextName) => {
+                        const found = allResources.find((r) => r.name === nextName);
+                        if (found) void handleResourceSelect(found);
+                      }}
+                    />
+                  </div>
+                )}
+
+                <div className="pt-2.5 border-t border-border">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const store = useAppStore.getState();
+                      store.setSettingsTargetSection('general');
+                      store.setCurrentPage('settings');
+                    }}
+                    className="w-full flex items-center justify-between text-[12.5px] font-medium text-accent hover:text-accent-hover transition-colors py-0.5"
+                  >
+                    <span>前往设置 › 通用</span>
+                    <ChevronRight className="w-4 h-4 shrink-0" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+            <>
             {/* 设备选择（Adb/Win32/MacOS/Gamepad/Wlroots）- 下拉框和刷新按钮同一行 */}
             {needsDeviceSearch && (
               <div className="flex gap-2">
@@ -1812,17 +2037,28 @@ export function ConnectionPanel() {
                     />
                   </button>
 
-                  {/* 下拉菜单 - 使用 fixed 定位避免被父容器裁剪 */}
-                  {showDeviceDropdown && deviceDropdownPos && (
-                    <div
-                      ref={deviceMenuRef}
-                      className="mxu-overlay-surface fixed z-[100] bg-bg-secondary border border-border rounded-lg shadow-lg max-h-48 overflow-y-auto"
-                      style={{
-                        top: deviceDropdownPos.top,
-                        left: deviceDropdownPos.left,
-                        width: deviceDropdownPos.width,
-                      }}
-                    >
+                  {/* 下拉菜单 - Portal 到 body 以确保视口坐标不受浮层 transform/backdrop-filter 影响 */}
+                  {showDeviceDropdown && deviceDropdownPos &&
+                    typeof document !== 'undefined' &&
+                    createPortal(
+                      <div
+                        ref={deviceMenuRef}
+                        data-connection-dropdown="true"
+                        className="mxu-overlay-surface fixed z-[145] bg-bg-elevated border border-border-strong rounded-lg shadow-[var(--mp-shadow-popover)] max-h-48 overflow-y-auto"
+                        style={
+                          window.innerHeight - deviceDropdownPos.top < 140
+                            ? {
+                                bottom: window.innerHeight - deviceDropdownPos.top + 38,
+                                left: deviceDropdownPos.left,
+                                width: deviceDropdownPos.width,
+                              }
+                            : {
+                                top: deviceDropdownPos.top,
+                                left: deviceDropdownPos.left,
+                                width: deviceDropdownPos.width,
+                              }
+                        }
+                      >
                       {deviceList.length > 0 ? (
                         deviceList.map((item) => (
                           <button
@@ -1869,8 +2105,9 @@ export function ConnectionPanel() {
                                 : t('controller.noDevices')}
                         </div>
                       )}
-                    </div>
-                  )}
+                      </div>,
+                      document.body,
+                    )}
                 </div>
 
                 {/* 刷新按钮 - 与加载资源按钮保持一致的尺寸 */}
@@ -1919,27 +2156,36 @@ export function ConnectionPanel() {
                   : { isIncompatible: false, reason: '' };
                 const isSelectedIncompatible = selectedResourceCompatibility.isIncompatible;
 
+                const webuiHotSwitchBlocked = resourceDirty || (!isTauri() && isResourceLoaded);
+                const resourceDisabled = Boolean(
+                  isLoadingResource || activeInstance?.isRunning || webuiHotSwitchBlocked,
+                );
+
                 return (
                   <button
                     ref={resourceDropdownRef}
                     onClick={() => {
-                      if (isLoadingResource || activeInstance?.isRunning) return;
+                      if (resourceDisabled) return;
                       if (!showResourceDropdown) {
                         setResourceDropdownPos(calcDropdownPositionUp(resourceDropdownRef));
                       }
                       setShowResourceDropdown(!showResourceDropdown);
                     }}
-                    disabled={isLoadingResource || activeInstance?.isRunning || false}
+                    disabled={resourceDisabled}
                     className={clsx(
                       'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border transition-colors text-sm',
                       'bg-bg-tertiary',
                       isSelectedIncompatible ? 'border-warning/50' : 'border-border',
-                      isLoadingResource || activeInstance?.isRunning
+                      resourceDisabled
                         ? 'opacity-60 cursor-not-allowed'
                         : 'hover:border-accent cursor-pointer',
                     )}
                     title={
-                      isSelectedIncompatible ? selectedResourceCompatibility.reason : undefined
+                      webuiHotSwitchBlocked
+                        ? t('resource.webuiHotSwitchUnsupported')
+                        : isSelectedIncompatible
+                          ? selectedResourceCompatibility.reason
+                          : undefined
                     }
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -1977,17 +2223,20 @@ export function ConnectionPanel() {
                 );
               })()}
 
-              {/* 资源下拉菜单 - 使用 fixed 定位向上展开 */}
-              {showResourceDropdown && resourceDropdownPos && (
-                <div
-                  ref={resourceMenuRef}
-                  className="mxu-overlay-surface fixed z-[100] bg-bg-secondary border border-border rounded-lg shadow-lg max-h-48 overflow-y-auto"
-                  style={{
-                    bottom: window.innerHeight - resourceDropdownPos.top + 4,
-                    left: resourceDropdownPos.left,
-                    width: resourceDropdownPos.width,
-                  }}
-                >
+              {/* 资源下拉菜单 - Portal 到 body 以确保视口坐标不受浮层 transform/backdrop-filter 影响 */}
+              {showResourceDropdown && resourceDropdownPos &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                  <div
+                    ref={resourceMenuRef}
+                    data-connection-dropdown="true"
+                    className="mxu-overlay-surface fixed z-[145] bg-bg-elevated border border-border-strong rounded-lg shadow-[var(--mp-shadow-popover)] max-h-48 overflow-y-auto"
+                    style={{
+                      bottom: window.innerHeight - resourceDropdownPos.top + 4,
+                      left: resourceDropdownPos.left,
+                      width: resourceDropdownPos.width,
+                    }}
+                  >
                   {allResources.map((resource) => {
                     const { isIncompatible, reason } = getResourceCompatibility(resource);
                     const isSelected = currentResourceName === resource.name;
@@ -2035,9 +2284,12 @@ export function ConnectionPanel() {
                       </button>
                     );
                   })}
-                </div>
-              )}
+                  </div>,
+                  document.body,
+                )}
             </div>
+            </>
+            )}
 
             {/* 资源错误提示 */}
             {resourceError && (
@@ -2051,4 +2303,6 @@ export function ConnectionPanel() {
       </div>
     </div>
   );
+
+  return portalTarget ? createPortal(panelContent, portalTarget) : panelContent;
 }

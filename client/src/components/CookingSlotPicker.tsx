@@ -1,4 +1,13 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { Check, ChevronDown, Search } from 'lucide-react';
@@ -8,6 +17,7 @@ import {
   type MaterialPriceEntry,
 } from '@/utils/materialPrices';
 import { formatMaterialCost, getSlotLabel, type IngredientSlot } from '@/utils/cuisineRecipes';
+import { ModalPortal } from './ui/Modal';
 
 /**
  * 料理卡片上的可点击槽位：默认展示槽位名（最低价口径），
@@ -35,8 +45,30 @@ export function CookingSlotPicker({
   const [activeIndex, setActiveIndex] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listboxId = useId();
+  const [menuStyle, setMenuStyle] = useState<CSSProperties>({ top: 0, left: 0 });
+  const [inBlockingModal, setInBlockingModal] = useState(false);
+
+  const updateMenuPosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const menuWidth = Math.min(320, vw - 24);
+    const estimatedHeight = 310;
+    const left = Math.max(12, Math.min(Math.round(rect.left), vw - menuWidth - 12));
+    const roomBelow = vh - rect.bottom - 8;
+    const openUpward = roomBelow < estimatedHeight && rect.top > roomBelow;
+    if (openUpward) {
+      setMenuStyle({ bottom: Math.max(12, Math.round(vh - rect.top + 4)), left, width: menuWidth });
+    } else {
+      setMenuStyle({ top: Math.round(rect.bottom + 4), left, width: menuWidth });
+    }
+    setInBlockingModal(Boolean(trigger.closest('[data-mp-blocking-modal="true"]')));
+  }, []);
 
   const selected = useMemo(
     () => candidates.find((c) => c.id === selectedId) ?? null,
@@ -67,20 +99,27 @@ export function CookingSlotPicker({
 
   useEffect(() => {
     if (!open) return;
+    updateMenuPosition();
     const onPointerDown = (e: MouseEvent | TouchEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) {
+        return;
       }
+      setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
       }
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('touchstart', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('resize', updateMenuPosition);
+    window.addEventListener('scroll', updateMenuPosition, true);
     // 打开时聚焦搜索框、清空上次搜索，并把高亮定位到当前选择
     inputRef.current?.focus();
     setQuery('');
@@ -90,7 +129,9 @@ export function CookingSlotPicker({
     return () => {
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('touchstart', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('resize', updateMenuPosition);
+      window.removeEventListener('scroll', updateMenuPosition, true);
     };
     // 仅在打开/关闭时初始化；选中项变化本身会关闭下拉，无需重新初始化
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -126,6 +167,11 @@ export function CookingSlotPicker({
     } else if (e.key === 'End') {
       e.preventDefault();
       setActiveIndex(lastIndex);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
     } else if (e.key === 'Enter') {
       e.preventDefault();
       // 过滤后列表可能变短，夹紧下标避免越界
@@ -180,8 +226,16 @@ export function CookingSlotPicker({
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-40 mt-1 w-80 max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border border-border bg-bg-primary shadow-xl">
-          <div className="relative border-b border-border/70 p-2">
+        <ModalPortal>
+          <div
+            ref={menuRef}
+            style={menuStyle}
+            className={clsx(
+              'fixed overflow-hidden rounded-xl border border-border bg-bg-primary shadow-xl',
+              inBlockingModal ? 'z-[160]' : 'z-[145]',
+            )}
+          >
+            <div className="relative border-b border-border/70 p-2">
             <Search className="pointer-events-none absolute left-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
             <input
               ref={inputRef}
@@ -261,7 +315,8 @@ export function CookingSlotPicker({
               </p>
             )}
           </div>
-        </div>
+          </div>
+        </ModalPortal>
       )}
     </div>
   );
