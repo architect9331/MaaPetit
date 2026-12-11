@@ -12,7 +12,7 @@ placed right against each trunk between the road and the tree (either side of th
 3. Every chopped tile is tracked on screen (and re-mapped across corner camera turns) so it is never
    chopped twice.
 4. At a 90-deg road corner, rotates the camera ±90 deg so the new leg runs up again; stops at the road's
-   dead end or when the bag is full.
+   dead end or when the game reports multiplayer vitality is used up ("联机生机值已耗尽").
 """
 from __future__ import annotations
 
