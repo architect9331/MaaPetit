@@ -381,7 +381,7 @@ class CoastalPierLocalizer:
            track smoothly against the same-lighting live anchor frame, promoting a new anchor
            only after moving `>= vo_promote_dist_px` or rotating `>= vo_promote_yaw_deg`.
         """
-        if not self.ready or bgr is None or getattr(bgr, "size", 0) == 0:
+        if not self.ready or bgr.size == 0:
             return (None, vo_anchor)
         with self._lock:
             qpts, qdesc = self._extract_bev_features(bgr, ocean_mask=ocean_mask)

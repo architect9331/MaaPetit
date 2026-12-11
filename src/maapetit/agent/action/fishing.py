@@ -181,7 +181,7 @@ class FishingAction(CustomAction):
             ref_frame,
             max_attempts=1,
             stamina_toast_active_fn=toast_chk,
-            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision),
+            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision) if fishing_vision is not None else None,
             pre_eat_ready_fn=make_pre_eat_ready_fn(fishing_vision, dialogue_detector=dialogue_detector),
             pre_eat_settle_s=0.12 if adapter is not None else 0.0,
         )

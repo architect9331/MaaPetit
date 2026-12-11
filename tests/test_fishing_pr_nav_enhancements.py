@@ -112,7 +112,7 @@ class TestSprintDetectionAndControl(unittest.TestCase):
 
         # 空帧与小图边界保护。
         self.assertFalse(bn_mod._is_sprinting(np.zeros((100, 100, 3), dtype=np.uint8)))
-        self.assertFalse(cf_mod._safe_is_sprinting(None))
+        self.assertFalse(cf_mod._safe_is_sprinting(np.zeros((0, 0, 3), dtype=np.uint8)))
 
     def test_ensure_patrol_sprint_cooldown_only_blocks_enable_not_brake(self) -> None:
         sig = inspect.signature(cf_mod._ensure_patrol_sprint)

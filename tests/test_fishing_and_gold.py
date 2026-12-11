@@ -3361,7 +3361,6 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
     def test_ahead_horizon_ocean_ratio_detects_top_band_ocean_on_wide_beach(self) -> None:
         empty = np.zeros((720, 1280), dtype=np.uint8)
         self.assertEqual(cf_mod._ahead_horizon_ocean_ratio(empty), 0.0)
-        self.assertEqual(cf_mod._ahead_horizon_ocean_ratio(None), 0.0)
         top_ocean = np.zeros((720, 1280), dtype=np.uint8)
         top_ocean[:140, 200:1080] = 255
         self.assertGreater(cf_mod._ahead_horizon_ocean_ratio(top_ocean), 0.50)

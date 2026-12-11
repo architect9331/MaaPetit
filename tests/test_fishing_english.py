@@ -9,6 +9,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 from maapetit.agent.action import bazaar_bridge_fishing as bazaar
 from maapetit.agent.daily.runtime import OCRHit, Runtime
 from maapetit.agent import fish_rarity as catalog
@@ -45,7 +47,8 @@ class EnglishCatchTests(unittest.TestCase):
                     return hits
 
                 rt = SimpleNamespace(ocr=ocr)
-                info = vision.recognize_catch_info(rt, toast_frames=(object(),), live_fallback=False)
+                dummy_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+                info = vision.recognize_catch_info(rt, toast_frames=(dummy_frame,), live_fallback=False)
                 self.assertEqual(info, vision.CatchOcrResult(name="皇帝星斑"))
 
     def test_dialogue_matches_caught_species_and_radiant_flag(self) -> None:
@@ -68,7 +71,8 @@ class EnglishCatchTests(unittest.TestCase):
             OCRHit("What a catch! It’s a rare Golden", (436, 568, 392, 25), 0.90),
         ]
         rt = SimpleNamespace(ocr=lambda **_kw: hits, capture_vertical_scale=1.0)
-        info = vision.recognize_catch_info(rt, dialogue_frame=object(), live_fallback=False)
+        dummy_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        info = vision.recognize_catch_info(rt, dialogue_frame=dummy_frame, live_fallback=False)
         self.assertEqual(info, vision.CatchOcrResult(name="金鳟"))
 
     def test_unrelated_hud_or_dialogue_is_not_a_catch(self) -> None:

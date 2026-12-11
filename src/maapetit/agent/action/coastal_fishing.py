@@ -180,9 +180,9 @@ def _safe_release_binding(adapter: ForegroundInput, bind: Binding) -> None:
     adapter._up(bind)
 
 
-def _ahead_corridor_water_ratio(ocean_mask: Frame | None) -> float:
+def _ahead_corridor_water_ratio(ocean_mask: Frame) -> float:
     """计算角色正前方行走走廊（相对 1280×720 的 `x=540..740, y=230..410`）内深海占比。"""
-    if ocean_mask is None or getattr(ocean_mask, "ndim", 0) < 2 or ocean_mask.size == 0:
+    if ocean_mask.ndim < 2 or ocean_mask.size == 0:
         return 0.0
     h, w = ocean_mask.shape[:2]
     y0, y1 = int(round(h * 230.0 / 720.0)), int(round(h * 410.0 / 720.0))
@@ -204,13 +204,13 @@ def _curved_forward_progress_px(dy_px: float, dx_px: float, angle_deg: float) ->
     return float(dy_px) * math.cos(half_rad) - float(dx_px) * math.sin(half_rad)
 
 
-def _ahead_horizon_ocean_ratio(ocean_mask: Frame | None) -> float:
+def _ahead_horizon_ocean_ratio(ocean_mask: Frame) -> float:
     """计算画面顶部远海带（`y=0..30%, x=12%..88%`）内海面占比。
 
     在宽沙滩上若角色面朝大海站在干沙后方，巡逻中段可能完全看不到深海，但画面顶部仍清晰
     可见一条海面；据此可直接前迈贴回水线，而非先横向大角度乱转把海转出视野。
     """
-    if ocean_mask is None or getattr(ocean_mask, "ndim", 0) < 2 or ocean_mask.size == 0:
+    if ocean_mask.ndim < 2 or ocean_mask.size == 0:
         return 0.0
     h, w = ocean_mask.shape[:2]
     y1 = int(round(h * 0.30))
@@ -220,9 +220,9 @@ def _ahead_horizon_ocean_ratio(ocean_mask: Frame | None) -> float:
     return float(np.mean(ocean_mask[:y1, x0:x1] > 0))
 
 
-def _safe_is_sprinting(frame: Frame | None) -> bool:
+def _safe_is_sprinting(frame: Frame) -> bool:
     """复用 `beacon_nav._is_sprinting`，补齐空帧/小图尺寸边界保护。"""
-    if frame is None or getattr(frame, "ndim", 0) != 3 or getattr(frame, "size", 0) == 0:
+    if frame.ndim != 3 or frame.size == 0:
         return False
     from maapetit.agent.navigation.beacon_nav import SPRINT_GLOW_ROI, _is_sprinting
 
@@ -375,13 +375,13 @@ def _is_pier_in_side_front(
 
 def _ocean_scan_ratio(
     frame: Frame | None,
-    ocean_mask: Frame | None,
+    ocean_mask: Frame,
     *,
     exclude_top_frac: float = 0.0,
     filter_sky: bool = False,
 ) -> float:
     """计算原地扫海时的有效海面占比（微抬头远望时剔除顶部区域与高亮度浅天蓝，防止把天空误判为海面）。"""
-    if ocean_mask is None or getattr(ocean_mask, "size", 0) == 0 or getattr(ocean_mask, "ndim", 0) < 2:
+    if ocean_mask.size == 0 or ocean_mask.ndim < 2:
         return 0.0
     oh, ow = int(ocean_mask.shape[0]), int(ocean_mask.shape[1])
     frac = max(0.0, min(0.95, float(exclude_top_frac)))
@@ -389,7 +389,7 @@ def _ocean_scan_ratio(
     band = ocean_mask[y0:, :] > 0
     if band.size == 0:
         return 0.0
-    if filter_sky and frame is not None and getattr(frame, "ndim", 0) == 3 and frame.shape[2] >= 3:
+    if filter_sky and frame is not None and frame.ndim == 3 and frame.shape[2] >= 3:
         fy0 = int(round(int(frame.shape[0]) * frac)) if frac > 0.0 else 0
         bgr_band = frame[fy0:, :]
         if bgr_band.size > 0:
@@ -553,7 +553,7 @@ def _apply_concave_bay_steering(
 def _ensure_patrol_sprint(
     runtime: Runtime,
     adapter: ForegroundInput,
-    frame: Frame | None,
+    frame: Frame,
     *,
     now: float,
     last_toggle_at: float,
@@ -571,7 +571,7 @@ def _ensure_patrol_sprint(
     若刹车（`want_sprint=False`）也受 1.8s 冷却阻塞，刚加速后紧接着遇鱼、码头、急弯、卡阻或丢海时
     停跑命令会被静默跳过；刹车仅保留独立 `stop_debounce_s`（0.40s）防抖，避免光晕渐隐期间二次按 Shift 反相开跑。
     """
-    if getattr(runtime, "stopped", False) or frame is None:
+    if getattr(runtime, "stopped", False):
         return last_toggle_at
     if want_sprint:
         if (now - last_toggle_at) < min_interval_s:
@@ -619,14 +619,14 @@ class _PatrolSprintSync:
 
     def sync(
         self,
-        cur_frame: Frame | None,
+        cur_frame: Frame,
         cur_now: float,
         *,
         want: bool,
         is_sprinting_fn=None,
         sleep_fn=None,
     ) -> bool:
-        if cur_frame is None or cur_frame is self.last_toggled_frame:
+        if cur_frame is self.last_toggled_frame:
             return False
         nxt = _ensure_patrol_sprint(
             self._runtime,
@@ -746,7 +746,7 @@ class CoastalFishingAction(CustomAction):
             food_vision,
             frame,
             max_attempts=MAX_EAT_ATTEMPTS,
-            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision),
+            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision) if fishing_vision is not None else None,
             pre_eat_ready_fn=make_pre_eat_ready_fn(fishing_vision, dialogue_detector=dialogue_detector),
             pre_eat_settle_s=0.12,
         )
@@ -797,7 +797,7 @@ class CoastalFishingAction(CustomAction):
             ref_frame,
             max_attempts=1,
             stamina_toast_active_fn=toast_chk,
-            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision),
+            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision) if fishing_vision is not None else None,
             pre_eat_ready_fn=make_pre_eat_ready_fn(fishing_vision, dialogue_detector=dialogue_detector),
             pre_eat_settle_s=0.12 if adapter is not None else 0.0,
         )
@@ -806,9 +806,9 @@ class CoastalFishingAction(CustomAction):
         return (recovered, eaten > 0, next_recoveries)
 
     @staticmethod
-    def _dismiss_stuck_map_overlay(runtime: Runtime, frame: Frame | None) -> bool:
+    def _dismiss_stuck_map_overlay(runtime: Runtime, frame: Frame) -> bool:
         """Close an accidentally lingering `M` world map safely: press `M` first, click close only if OCR re-confirms."""
-        if frame is None or not is_map_overlay_frame(frame):
+        if not is_map_overlay_frame(frame):
             return False
         if not callable(getattr(runtime, "find_text", None)):
             return False
@@ -1839,7 +1839,7 @@ class CoastalFishingAction(CustomAction):
 
                 if servo.progress_yaw_dx >= min(cfg.converge_start_dx, cfg.min_turn_dx):
                     cur_f = runtime.capture()
-                    if cur_f is not None and getattr(cur_f, "ndim", 0) == 3 and cur_f.size > 0:
+                    if cur_f.ndim == 3 and cur_f.size > 0:
                         raw_oc, pier_m = segment_coastal_scene(cur_f, tracker=tracker)
                         oc = extend_ocean_with_surf(cur_f, raw_oc, pier_mask=pier_m)
                         oc_px = int(np.count_nonzero(oc))
@@ -1902,7 +1902,7 @@ class CoastalFishingAction(CustomAction):
             post_inland_ratio = 1.0
             post_ahead_water = 1.0
             chk_f = runtime.capture()
-            if chk_f is not None and getattr(chk_f, "ndim", 0) == 3 and chk_f.size > 0:
+            if chk_f.ndim == 3 and chk_f.size > 0:
                 chk_raw, chk_pier = segment_coastal_scene(chk_f, tracker=tracker)
                 chk_oc = extend_ocean_with_surf(chk_f, chk_raw, pier_mask=chk_pier)
                 post_ocean_px = int(np.count_nonzero(chk_oc))
@@ -2522,7 +2522,7 @@ class CoastalFishingAction(CustomAction):
                 runtime.log("码头 3-DOF 位姿中途丢失，平滑切回分割轮廓绕行兜底。", detail=True)
                 # Refresh live feet-on-pier state after 3-DOF motion so Step 0 never backs up on stale data.
                 fresh_f = runtime.capture()
-                if fresh_f is not None and getattr(fresh_f, "size", 0) > 0:
+                if fresh_f.size > 0:
                     _, fresh_pr = segment_coastal_scene(fresh_f, tracker=tracker)
                     near_feet_px = analyze_pier_obstacle(fresh_pr).near_feet_px
 
@@ -3578,7 +3578,7 @@ class CoastalFishingAction(CustomAction):
         retract_attempts = 0
         rejected_verify_count = 0
 
-        def _sync_sprint(cur_frame, cur_now: float, *, want: bool) -> None:
+        def _sync_sprint(cur_frame: Frame, cur_now: float, *, want: bool) -> None:
             if not enable_sprint:
                 return
             sprint_sync.sync(cur_frame, cur_now, want=want)

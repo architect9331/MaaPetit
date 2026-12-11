@@ -469,14 +469,14 @@ def extract_catch_name(texts: Iterable[str], *, dialogue_only: bool = False) -> 
     return extract_catch_info(texts, dialogue_only=dialogue_only).name
 
 
-def score_catch_toast_frame(frame: Frame | None) -> float:
+def score_catch_toast_frame(frame: Frame) -> float:
     """Fast (<0.1ms), rarity-color-invariant score for the left-side fish gain toast (1280x720).
 
     The toast appears right as the fish is lifted out of the water (~1.7–2.1s *before*
     the bottom-right idle `Tab` HUD returns) and lasts ~0.85–0.95s, so capturing it
     during `run_reel_loop` is essential for reliable fish-name OCR.
     """
-    if frame is None or getattr(frame, "ndim", 0) != 3:
+    if frame.ndim != 3:
         return 0.0
     h, w = frame.shape[:2]
     if w != 1280 or h != 720:
@@ -524,7 +524,7 @@ _TOAST_BADGE_RING_MASK = (_TOAST_BADGE_DIST >= 14.0) & (_TOAST_BADGE_DIST <= 19.
 
 
 def classify_catch_toast_rarity(
-    frame: Frame | None,
+    frame: Frame,
     *,
     center_y: int = _TOAST_BADGE_CY,
 ) -> tuple[str, tuple[int, int, int] | None]:
@@ -535,7 +535,7 @@ def classify_catch_toast_rarity(
     and `median_bgr` is the `(B, G, R)` median of the badge background annulus
     for offline telemetry verification.
     """
-    if frame is None or getattr(frame, "ndim", 0) != 3:
+    if frame.ndim != 3:
         return ("unknown", None)
     h, w = frame.shape[:2]
     if w != 1280 or h != 720:
@@ -683,9 +683,7 @@ def filter_catch_ocr_hits(
     return ordered
 
 
-def _read_catch_dialogue(runtime, frame: Frame | None) -> CatchOcrResult:
-    if frame is None:
-        return CatchOcrResult()
+def _read_catch_dialogue(runtime, frame: Frame) -> CatchOcrResult:
     roi = scale_bottom_anchored_roi(
         DIALOGUE_TEXT_ROI,
         getattr(runtime, "capture_vertical_scale", 1.0),
@@ -708,7 +706,7 @@ def recognize_catch_info(
     live_fallback: bool = True,
 ) -> CatchOcrResult:
     """Recognize fish name & radiant (`焕彩`) flag from new-catch dialogue or buffered toast frames."""
-    dialogue_info = _read_catch_dialogue(runtime, dialogue_frame)
+    dialogue_info = _read_catch_dialogue(runtime, dialogue_frame) if dialogue_frame is not None else CatchOcrResult()
     best_name: str | None = dialogue_info.name
     is_radiant = dialogue_info.is_radiant
     if _is_known_fish_name(best_name):
@@ -769,18 +767,12 @@ def recognize_catch_info(
 
 
 def _dialogue_text_changed(
-    prev_frame: Frame | None,
-    curr_frame: Frame | None,
+    prev_frame: Frame,
+    curr_frame: Frame,
     vertical_scale: float = 1.0,
 ) -> bool | None:
-    """Return True/False when comparing real dialogue ROI pixels, or None for non-image stubs."""
-    if (
-        prev_frame is None
-        or curr_frame is None
-        or getattr(prev_frame, "ndim", 0) != 3
-        or getattr(curr_frame, "ndim", 0) != 3
-        or prev_frame.shape != curr_frame.shape
-    ):
+    """Return True/False when comparing real dialogue ROI pixels, or None for mismatched shapes."""
+    if prev_frame.ndim != 3 or curr_frame.ndim != 3 or prev_frame.shape != curr_frame.shape:
         return None
     x, y, w, h = scale_bottom_anchored_roi(DIALOGUE_TEXT_ROI, vertical_scale, pad_y=4)
     fh, fw = curr_frame.shape[:2]
@@ -856,7 +848,7 @@ def finish_catch_dialogue(
         frame, hit = wait_for_catch_dialogue_settle(runtime, detect_dialogue, frame, hit)
         if runtime.stopped:
             break
-        info = _read_catch_dialogue(runtime, frame)
+        info = _read_catch_dialogue(runtime, frame) if frame is not None else CatchOcrResult()
         name = _pick_better_catch_name(name, info.name)
         radiant |= info.is_radiant
 
@@ -1806,10 +1798,8 @@ def is_idle_hud(vision: FishingVision, frame: Frame | None) -> bool:
 _is_idle_hud = is_idle_hud
 
 
-def make_idle_hud_ready_fn(vision: FishingVision | None):
+def make_idle_hud_ready_fn(vision: FishingVision):
     """Return a frame predicate checking idle gameplay HUD (`Tab`/rod icon) when templates are ready."""
-    if vision is None:
-        return None
     if not (getattr(vision, "tool_tab_ready", False) or getattr(vision, "rod_action_ready", False)):
         return None
     return lambda frame: is_idle_hud(vision, frame)
@@ -2464,7 +2454,7 @@ INCOMING_CALL_CAPSULE_ROI: tuple[int, int, int, int] = (884, 120, 353, 82)
 
 def detect_incoming_call_popup(bgr: Frame | None) -> tuple[int, int] | None:
     """Detect the top-right incoming friend-call popup and return its 1280x720 red hang-up center."""
-    if bgr is None or getattr(bgr, "ndim", 0) != 3 or bgr.size == 0 or bgr.shape[2] < 3:
+    if bgr is None or bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
         return None
     fh, fw = bgr.shape[:2]
     if fh < 120 or fw < 160:
@@ -2513,7 +2503,7 @@ def detect_incoming_call_popup(bgr: Frame | None) -> tuple[int, int] | None:
 
 def locate_friend_summary_close_button(bgr: Frame | None) -> tuple[int, int] | None:
     """Locate the top-right dark-disc white `X` close button of the friend summary modal in 1280x720."""
-    if bgr is None or getattr(bgr, "ndim", 0) != 3 or bgr.size == 0 or bgr.shape[2] < 3:
+    if bgr is None or bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
         return None
     fh, fw = bgr.shape[:2]
     if fh < 120 or fw < 160:
@@ -2569,7 +2559,7 @@ def locate_friend_summary_close_button(bgr: Frame | None) -> tuple[int, int] | N
 
 def detect_friend_summary_popup(bgr: Frame | None) -> tuple[int, int] | None:
     """Fast (<0.15ms, zero-OCR) visual detector for the 「好友互动总结」 modal; returns 1280x720 close-button XY."""
-    if bgr is None or getattr(bgr, "ndim", 0) != 3 or bgr.size == 0 or bgr.shape[2] < 3:
+    if bgr is None or bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
         return None
     fh, fw = bgr.shape[:2]
     if fh < 120 or fw < 160:
@@ -2627,7 +2617,7 @@ def detect_friend_summary_popup(bgr: Frame | None) -> tuple[int, int] | None:
 
 def is_map_overlay_frame(bgr: Frame) -> bool:
     """Detect whether `bgr` is the full-screen `M` world map overlay via its dark grey bottom bar."""
-    if bgr is None or getattr(bgr, "ndim", 0) != 3 or bgr.size == 0:
+    if bgr.ndim != 3 or bgr.size == 0:
         return False
     fh, fw = bgr.shape[:2]
     y0, y1 = int(fh * 0.91), max(int(fh * 0.91) + 1, int(fh * 0.98))
@@ -2733,10 +2723,9 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
     return None
 
 
-def _has_friendship_completion_cue(frame: Frame | None) -> bool:
+def _has_friendship_completion_cue(frame: Frame) -> bool:
     """Find the paired golden-yellow stars on the dimmed friendship completion overlay."""
-    if (frame is None or getattr(frame, "ndim", 0) != 3
-            or frame.shape[:2] != (720, 1280) or frame.shape[2] < 3):
+    if frame.ndim != 3 or frame.shape[:2] != (720, 1280) or frame.shape[2] < 3:
         return False
     x, y, w, h = FRIENDSHIP_STARS_ROI
     hsv = cv2.cvtColor(frame[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)
@@ -2757,6 +2746,8 @@ def _has_friendship_completion_cue(frame: Frame | None) -> bool:
 
 def has_fishing_social_popup(frame: Frame | None) -> bool:
     """Gate OCR for the two social popups that can cover the fishing HUD."""
+    if frame is None:
+        return False
     return detect_friend_summary_popup(frame) is not None or _has_friendship_completion_cue(frame)
 
 
@@ -2767,7 +2758,7 @@ def detect_guide_confirm_popup(bgr: Frame | None) -> tuple[int, int] | None:
     scenery, reeling water and ordinary HUD toasts never trigger the OCR pass. Callers must still
     confirm the pill text through OCR before clicking anything.
     """
-    if bgr is None or not isinstance(bgr, np.ndarray) or bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
+    if bgr is None or bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
         return None
     fh, fw = bgr.shape[:2]
     if fh < 120 or fw < 160:

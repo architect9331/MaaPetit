@@ -1565,7 +1565,7 @@ def analyze_coastline(
 
 
 def plan_coastal_contour_2d(
-    ocean_mask: Frame | None,
+    ocean_mask: Frame,
     ocean_side: str,
     *,
     pier_mask: Frame | None = None,
@@ -1580,7 +1580,7 @@ def plan_coastal_contour_2d(
     的等高线，按 `ocean_side` 利用距离场梯度确定唯一顺/逆时针巡逻方向，再沿等高线向前量取
     固定弧长的前瞻点：天然统一处理尖峰岬角、圆弧半岛、90° 内凹直角湾与岸边木码头。
     """
-    if ocean_mask is None or getattr(ocean_mask, "ndim", 0) < 2 or ocean_mask.size == 0:
+    if ocean_mask.ndim < 2 or ocean_mask.size == 0:
         return None
     h, w = ocean_mask.shape[:2]
     scale = 0.25
@@ -1609,7 +1609,7 @@ def plan_coastal_contour_2d(
         return None
 
     # 2. 合并木码头障碍并轻微膨胀约 20px，使等高线自然沿码头内陆侧平滑绕过。
-    if pier_mask is not None and getattr(pier_mask, "ndim", 0) >= 2 and pier_mask.size > 0:
+    if pier_mask is not None and pier_mask.ndim >= 2 and pier_mask.size > 0:
         pr_s = cv2.resize((pier_mask > 0).astype(np.uint8) * 255, (sw, sh), interpolation=cv2.INTER_NEAREST)
         num_p, lbl_p, stats_p, _ = cv2.connectedComponentsWithStats(pr_s)
         min_pr_s = max(12, int(round(1200.0 * scale * scale)))
