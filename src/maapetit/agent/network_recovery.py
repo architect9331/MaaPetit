@@ -10,9 +10,10 @@ reconnect button to re-enter the 3D world, and fails cleanly when:
 """
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 import math
-from typing import TYPE_CHECKING, Callable, Iterable, Sequence
+from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 
@@ -22,6 +23,53 @@ from maapetit.agent.task_control import task_time
 
 if TYPE_CHECKING:
     from maapetit.agent.daily.runtime import OCRHit
+    from maapetit.agent.fishing_vision import FishingVision
+
+
+class _NodeDataContext(Protocol):
+    def get_node_data(self, name: str) -> Any: ...
+
+
+class _Releasable(Protocol):
+    def release(self) -> Any: ...
+
+
+class _NetworkRuntime(Protocol):
+    @property
+    def stopped(self) -> bool: ...
+    @property
+    def capture_vertical_scale(self) -> float: ...
+    def capture(self) -> Frame | None: ...
+    def ocr(
+        self,
+        *,
+        roi: Sequence[int],
+        frame: Frame | None = None,
+    ) -> Sequence[OCRHit]: ...
+    def find_text(
+        self,
+        patterns: str | Iterable[str],
+        *,
+        roi: Sequence[int],
+        frame: Frame | None = None,
+    ) -> OCRHit | None: ...
+    def click(
+        self,
+        x: int,
+        y: int,
+        *,
+        post_delay: float = 0.45,
+        hold_alt: bool = False,
+    ) -> bool: ...
+    def sleep(self, seconds: float) -> None: ...
+    def log(self, text: str, *, detail: bool = False) -> None: ...
+    def diagnostic(
+        self,
+        category: str,
+        reason: str,
+        image: Frame | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> Any: ...
 
 
 NETWORK_RECONNECT_NODE = "MaaPetit_NetworkReconnect"
@@ -205,19 +253,17 @@ def _coerce_float(value, default: float, *, low: float, high: float) -> float:
 
 
 def load_network_reconnect_config(
-    context=None,
+    context: _NodeDataContext | None = None,
     params: dict[str, object] | None = None,
 ) -> NetworkReconnectConfig:
     """Load global network-reconnect policy from ``MaaPetit_NetworkReconnect`` with optional overrides."""
     raw: dict[str, object] = {}
-    if context is not None and hasattr(context, "get_node_data"):
+    if context is not None:
         try:
-            node_params = node_action_params(context, NETWORK_RECONNECT_NODE)
-            if isinstance(node_params, dict):
-                raw.update(node_params)
+            raw.update(node_action_params(context, NETWORK_RECONNECT_NODE))
         except Exception:
             pass
-    if isinstance(params, dict):
+    if params is not None:
         if "network_reconnect_enabled" in params:
             raw["enabled"] = params["network_reconnect_enabled"]
         if "network_reconnect_max_retries" in params:
@@ -283,8 +329,8 @@ def network_reconnect_override_from_mxu_config(config: dict[str, object] | None)
     }
 
 
-def _clamp_vscale(vertical_scale: float | None) -> float:
-    if isinstance(vertical_scale, (int, float)) and vertical_scale > 0:
+def _clamp_vscale(vertical_scale: float) -> float:
+    if vertical_scale > 0:
         return max(0.65, min(1.35, float(vertical_scale)))
     return 1.0
 
@@ -539,59 +585,31 @@ def classify_network_disconnect_hits(
 
 
 def detect_network_disconnect_modal(
-    runtime,
-    frame,
+    runtime: _NetworkRuntime,
+    frame: Frame,
     *,
     require_visual_hint: bool = False,
 ) -> NetworkModalMatch | None:
     """Detect a network disconnect modal on ``frame`` and locate its safe reconnect button."""
-    if frame is None:
+    vscale = _clamp_vscale(runtime.capture_vertical_scale)
+    if require_visual_hint and not detect_center_prompt_modal(frame, vertical_scale=vscale):
         return None
-    vscale = _clamp_vscale(getattr(runtime, "capture_vertical_scale", 1.0))
-    if require_visual_hint and isinstance(frame, np.ndarray):
-        if not detect_center_prompt_modal(frame, vertical_scale=vscale):
-            return None
-    ocr_fn = getattr(runtime, "ocr", None)
-    if not callable(ocr_fn):
-        return None
-    hits = ocr_fn(roi=NETWORK_MODAL_ROI, frame=frame)
+    hits = runtime.ocr(roi=NETWORK_MODAL_ROI, frame=frame)
     return classify_network_disconnect_hits(hits, frame=frame, vertical_scale=vscale)
 
 
-def _click_safe(runtime, xy: tuple[int, int], *, post_delay: float = 0.65, hold_alt: bool = False) -> None:
-    if hold_alt:
-        try:
-            runtime.click(xy[0], xy[1], post_delay=post_delay, hold_alt=True)
-            return
-        except TypeError:
-            pass
-    runtime.click(xy[0], xy[1], post_delay=post_delay)
-
-
-def _find_text_safe(runtime, patterns: Iterable[str], *, roi: Sequence[int], frame):
-    find_fn = getattr(runtime, "find_text", None)
-    if callable(find_fn):
-        return find_fn(patterns, roi=roi, frame=frame)
-    ocr_fn = getattr(runtime, "ocr", None)
-    if not callable(ocr_fn):
-        return None
-    pat_list = [patterns] if isinstance(patterns, str) else list(patterns)
-    for hit in ocr_fn(roi=roi, frame=frame):
-        text = str(getattr(hit, "text", "") or "")
-        if any(p in text for p in pat_list):
-            return hit
-    return None
-
-
-def _is_main_world_ready(runtime, frame, *, fishing_vision=None) -> bool:
-    if frame is None:
+def _is_main_world_ready(
+    runtime: _NetworkRuntime,
+    frame: Frame,
+    *,
+    fishing_vision: FishingVision | None = None,
+) -> bool:
+    vscale = _clamp_vscale(runtime.capture_vertical_scale)
+    if detect_center_prompt_modal(frame, vertical_scale=vscale):
         return False
-    vscale = _clamp_vscale(getattr(runtime, "capture_vertical_scale", 1.0))
-    if isinstance(frame, np.ndarray) and detect_center_prompt_modal(frame, vertical_scale=vscale):
-        return False
-    if _find_text_safe(runtime, MAIN_HUD_KEYWORDS, roi=TOP_RIGHT_HUD_ROI, frame=frame) is not None:
+    if runtime.find_text(MAIN_HUD_KEYWORDS, roi=TOP_RIGHT_HUD_ROI, frame=frame) is not None:
         return True
-    if _find_text_safe(runtime, ("显示鼠标",), roi=BOTTOM_LEFT_HUD_ROI, frame=frame) is not None:
+    if runtime.find_text(("显示鼠标",), roi=BOTTOM_LEFT_HUD_ROI, frame=frame) is not None:
         return True
     if fishing_vision is not None:
         from maapetit.agent.fishing_vision import is_idle_hud
@@ -617,7 +635,7 @@ class NetworkReconnectGuard:
     @classmethod
     def from_context(
         cls,
-        context=None,
+        context: _NodeDataContext | None = None,
         *,
         params: dict[str, object] | None = None,
         now_fn: Callable[[], float] | None = None,
@@ -635,29 +653,27 @@ class NetworkReconnectGuard:
 
     def _fail(
         self,
-        runtime,
+        runtime: _NetworkRuntime,
         status: str,
         category: str,
         message: str,
         *,
-        frame=None,
+        frame: Frame | None = None,
         retries: int = 0,
     ) -> NetworkRecoveryResult:
         runtime.log(message)
-        diag_fn = getattr(runtime, "diagnostic", None)
-        if callable(diag_fn):
-            diag_fn(
-                category,
-                message,
-                image=frame if isinstance(frame, np.ndarray) else None,
-                details={
-                    "status": status,
-                    "retries_in_window": retries,
-                    "max_retries": self.config.max_retries,
-                    "max_wait_seconds": self.config.max_wait_seconds,
-                    "window_seconds": self.config.window_seconds,
-                },
-            )
+        runtime.diagnostic(
+            category,
+            message,
+            image=frame,
+            details={
+                "status": status,
+                "retries_in_window": retries,
+                "max_retries": self.config.max_retries,
+                "max_wait_seconds": self.config.max_wait_seconds,
+                "window_seconds": self.config.window_seconds,
+            },
+        )
         return NetworkRecoveryResult(
             status=status,
             frame=frame,
@@ -667,11 +683,11 @@ class NetworkReconnectGuard:
 
     def check_and_recover(
         self,
-        runtime,
-        frame=None,
+        runtime: _NetworkRuntime,
+        frame: Frame | None = None,
         *,
-        fishing_vision=None,
-        adapter=None,
+        fishing_vision: FishingVision | None = None,
+        adapter: _Releasable | None = None,
         require_visual_hint: bool = False,
         force_ocr: bool = False,
         dismiss_overlay_fn: Callable[[Frame], bool] | None = None,
@@ -691,7 +707,7 @@ class NetworkReconnectGuard:
         if modal is None:
             return NetworkRecoveryResult("none", frame=curr)
 
-        if adapter is not None and callable(getattr(adapter, "release", None)):
+        if adapter is not None:
             adapter.release()
 
         if not self.config.enabled:
@@ -733,7 +749,7 @@ class NetworkReconnectGuard:
         # Always hold Alt when clicking the disconnect dialog so a locked 3D camera cursor never
         # swallows the first click and every reconnect click is strictly counted against max_retries.
         last_modal_click_at = now
-        _click_safe(runtime, modal.click_xy, post_delay=0.65, hold_alt=True)
+        runtime.click(modal.click_xy[0], modal.click_xy[1], post_delay=0.65, hold_alt=True)
         last_title_click_at = -1e9
         title_click_attempts = 0
         last_popup_click_at = -1e9
@@ -750,7 +766,7 @@ class NetworkReconnectGuard:
                 retries=len(self._retry_timestamps),
             )
 
-        while not getattr(runtime, "stopped", False):
+        while not runtime.stopped:
             now = float(self._now_fn())
             if now >= deadline:
                 return _timeout_result(curr)
@@ -788,9 +804,9 @@ class NetworkReconnectGuard:
                         f"（短时间第 {attempt_no}/{self.config.max_retries} 次）……"
                     )
                     last_modal_click_at = now
-                    _click_safe(
-                        runtime,
-                        modal_again.click_xy,
+                    runtime.click(
+                        modal_again.click_xy[0],
+                        modal_again.click_xy[1],
                         post_delay=min(0.65, max(0.0, deadline - now)),
                         hold_alt=True,
                     )
@@ -800,8 +816,8 @@ class NetworkReconnectGuard:
 
             # 2. Manual account login / CAPTCHA cannot be automated -> fail immediately.
             if (
-                _find_text_safe(runtime, MANUAL_LOGIN_KEYWORDS, roi=CENTER_DIALOG_ROI, frame=curr) is not None
-                and _find_text_safe(runtime, ("欢迎进入游戏",), roi=LOGIN_TOAST_ROI, frame=curr) is None
+                runtime.find_text(MANUAL_LOGIN_KEYWORDS, roi=CENTER_DIALOG_ROI, frame=curr) is not None
+                and runtime.find_text(("欢迎进入游戏",), roi=LOGIN_TOAST_ROI, frame=curr) is None
             ):
                 return self._fail(
                     runtime,
@@ -814,7 +830,7 @@ class NetworkReconnectGuard:
 
             # 3. Hand back to StartGameAction if a hot-update / restart prompt appears during launch.
             if handback_on_update and (
-                _find_text_safe(runtime, UPDATE_OR_RESTART_KEYWORDS, roi=CENTER_DIALOG_ROI, frame=curr) is not None
+                runtime.find_text(UPDATE_OR_RESTART_KEYWORDS, roi=CENTER_DIALOG_ROI, frame=curr) is not None
             ):
                 return NetworkRecoveryResult(
                     status="handback",
@@ -823,9 +839,9 @@ class NetworkReconnectGuard:
                 )
 
             # 4. Title screen re-entry (`开始游戏` / `进入游戏`).
-            title_hit = _find_text_safe(runtime, TITLE_START_KEYWORDS, roi=TITLE_BTN_ROI, frame=curr)
+            title_hit = runtime.find_text(TITLE_START_KEYWORDS, roi=TITLE_BTN_ROI, frame=curr)
             if title_hit is None:
-                title_hit = _find_text_safe(runtime, TITLE_ENTER_KEYWORDS, roi=TITLE_BTN_ROI, frame=curr)
+                title_hit = runtime.find_text(TITLE_ENTER_KEYWORDS, roi=TITLE_BTN_ROI, frame=curr)
             now = float(self._now_fn())
             if now >= deadline:
                 return _timeout_result(curr)
@@ -834,11 +850,11 @@ class NetworkReconnectGuard:
                 if (now - last_title_click_at) >= 2.0:
                     center = _valid_hit_center(title_hit) or (640, 590)
                     title_click_attempts += 1
-                    runtime.log(f"断线重连已回到标题界面，正在点击「{getattr(title_hit, 'text', '进入游戏')}」返回世界……")
+                    runtime.log(f"断线重连已回到标题界面，正在点击「{title_hit.text or '进入游戏'}」返回世界……")
                     last_title_click_at = now
-                    _click_safe(
-                        runtime,
-                        center,
+                    runtime.click(
+                        center[0],
+                        center[1],
                         post_delay=min(1.2, max(0.0, deadline - now)),
                         hold_alt=(title_click_attempts >= 2),
                     )
@@ -881,16 +897,16 @@ class NetworkReconnectGuard:
                             return _timeout_result(curr)
                         continue
                 else:
-                    cont_hit = _find_text_safe(runtime, CONTINUE_POPUP_KEYWORDS, roi=POPUP_DISMISS_ROI, frame=curr)
+                    cont_hit = runtime.find_text(CONTINUE_POPUP_KEYWORDS, roi=POPUP_DISMISS_ROI, frame=curr)
                     now = float(self._now_fn())
                     if now >= deadline:
                         return _timeout_result(curr)
                     if cont_hit is not None:
                         center = _valid_hit_center(cont_hit) or (640, 660)
                         last_popup_click_at = now
-                        _click_safe(
-                            runtime,
-                            center,
+                        runtime.click(
+                            center[0],
+                            center[1],
                             post_delay=min(0.75, max(0.0, deadline - now)),
                             hold_alt=False,
                         )

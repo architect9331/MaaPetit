@@ -309,6 +309,7 @@ class TestSmoothTurnStallStreakAndBackoff(unittest.TestCase):
             stopped=False,
             controller=object(),
             display_profile=cf_mod.DisplayProfile.WINDOWED,
+            capture_vertical_scale=1.0,
             capture=lambda: frame,
             sleep=_fake_sleep,
             log=lambda *a, **kw: None,
@@ -741,8 +742,10 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
             stopped=False,
             controller=object(),
             display_profile=cf_mod.DisplayProfile.WINDOWED,
+            capture_vertical_scale=1.0,
             capture=lambda: blank,
             sleep=lambda _s: None,
+            ocr=lambda *_a, **_kw: (),
             log=lambda msg, **_kw: logs.append(str(msg)),
             _foreground_input=lambda: _FakeTurnAdapter(),
         )

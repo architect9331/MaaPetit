@@ -317,7 +317,9 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
         tick = {"n": 0}
         rt = SimpleNamespace(
             stopped=False, controller=object(), display_profile=DisplayProfile.WINDOWED,
-            sleep=lambda _s: None, log=lambda *a, **kw: None, find_text=lambda *a, **kw: None,
+            capture_vertical_scale=1.0,
+            sleep=lambda _s: None, log=lambda *a, **kw: None,
+            ocr=lambda *_a, **_kw: (), find_text=lambda *a, **kw: None,
             _foreground_input=lambda: _WalkAd(),
         )
 

@@ -1289,9 +1289,13 @@ class TestCoastalAIHelpers(unittest.TestCase):
             stopped = False
             controller = object()
             display_profile = cf_mod.DisplayProfile.WINDOWED
+            capture_vertical_scale = 1.0
 
             def capture(self):
                 return deep_sea_bgr
+
+            def ocr(self, *_a, **_kw):
+                return ()
 
             def sleep(self, _s):
                 pass
