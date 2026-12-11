@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.img_types import Frame, MaskBool
-from maapetit.agent.daily.runtime import OCRHit, RESOURCE, Runtime
+from maapetit.agent.daily.runtime import RESOURCE, Runtime
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import scale_bottom_anchored_roi
 from maapetit.agent.jump_vision import JUMP_PROMPT_ROI, has_jump_prompt as _has_jump_prompt
@@ -198,29 +198,6 @@ def _close_map_safe(runtime: Runtime, *, max_attempts: int = 3) -> bool:
     return final_f is None or not _is_map_open(runtime, final_f)
 
 
-def _hit_xy(hit: OCRHit | tuple[float, float] | list[float] | None) -> tuple[int, int] | None:
-    """从 OCR 命中对象提取整数点击坐标，兼容真实 Runtime 与精简测试桩。"""
-    if hit is None:
-        return None
-    if isinstance(hit, OCRHit):
-        return hit.center
-    if isinstance(hit, (tuple, list)) and len(hit) == 2:
-        return (int(round(float(hit[0]))), int(round(float(hit[1]))))
-    center = getattr(hit, "center", None)
-    if isinstance(center, (tuple, list)) and len(center) == 2:
-        return (int(round(float(center[0]))), int(round(float(center[1]))))
-    box = getattr(hit, "box", None)
-    if isinstance(box, (tuple, list)) and len(box) == 4:
-        return (
-            int(round(float(box[0]) + float(box[2]) * 0.5)),
-            int(round(float(box[1]) + float(box[3]) * 0.5)),
-        )
-    cx, cy = getattr(hit, "cx", None), getattr(hit, "cy", None)
-    if cx is not None and cy is not None:
-        return (int(round(float(cx))), int(round(float(cy))))
-    return None
-
-
 def _select_map_target(runtime: Runtime, target_name: str, *, category: str = "友邻") -> bool:
     """在已打开的大地图底部列表中选中指定目标（先模板快速匹配，再头像槽 OCR 扫描）。"""
     frame = runtime.capture()
@@ -252,10 +229,8 @@ def _select_map_target(runtime: Runtime, target_name: str, *, category: str = "�
     return False
 
 
-def _click_cancel_track_btn(runtime: Runtime, frame: Frame | None) -> bool:
+def _click_cancel_track_btn(runtime: Runtime, frame: Frame) -> bool:
     """若右侧追踪按钮显示「取消寻找/取消追踪/取消」，点击并返回 True。"""
-    if frame is None:
-        return False
     hit = runtime.find_text(_TRACK_CANCEL_KEYWORDS, roi=MAP_TRACK_BTN_ROI, frame=frame)
     if hit is None:
         return False
@@ -263,8 +238,8 @@ def _click_cancel_track_btn(runtime: Runtime, frame: Frame | None) -> bool:
     if callable(click_text_fn):
         if click_text_fn(_TRACK_CANCEL_KEYWORDS, roi=MAP_TRACK_BTN_ROI, post_delay=0.55, frame=frame) is not None:
             return True
-    pt = _hit_xy(hit) or MAP_TRACK_BTN_FALLBACK
-    runtime.click(pt[0], pt[1], post_delay=0.55)
+    cx, cy = hit.center
+    runtime.click(cx, cy, post_delay=0.55)
     return True
 
 

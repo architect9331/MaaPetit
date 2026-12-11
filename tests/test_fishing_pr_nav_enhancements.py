@@ -16,6 +16,7 @@ import numpy as np
 from maapetit.agent.action import coastal_fishing as cf_mod
 from maapetit.agent import coastal_vision as cv_mod
 from maapetit.agent.game_keys import Binding
+from maapetit.agent.daily.runtime import OCRHit
 from maapetit.agent.navigation import beacon_nav as bn_mod
 from maapetit.agent.navigation import map_return as mr_mod
 from maapetit.agent.navigation.models import NavigationError
@@ -640,7 +641,8 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
         dummy = np.zeros((720, 1280, 3), dtype=np.uint8)
         def _find_text(kw, roi=None, frame=None):
             if roi in (bn_mod.MAP_HEADER_ROI, bn_mod.MAP_TABS_ROI): return (950, 40) if map_state["open"] else None
-            if roi == bn_mod.MAP_TRACK_BTN_ROI and "取消寻找" in str(kw) and not map_state["canceled"]: return (1135, 527)
+            if roi == bn_mod.MAP_TRACK_BTN_ROI and "取消寻找" in str(kw) and not map_state["canceled"]:
+                return OCRHit("取消寻找", (1105, 513, 60, 28), 0.98)
             return None
         def _click(x: int, y: int, post_delay: float = 0.0) -> None:
             clicked.append((x, y))
@@ -876,7 +878,7 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
             if roi in (bn_mod.MAP_HEADER_ROI, bn_mod.MAP_TABS_ROI):
                 return (950, 40) if st["open"] else None
             if roi == bn_mod.MAP_TRACK_BTN_ROI and "取消寻找" in str(kw) and st["sel_x"] == bn_mod.MAP_PORTRAIT_XS[1] and not st["canceled"]:
-                return (1135, 527)
+                return OCRHit("取消寻找", (1105, 513, 60, 28), 0.98)
             return None  # MAP_SELECTED_NAME_ROI 故意漏字返 None
 
         def _ck(x: int, y: int, post_delay: float = 0.0) -> None:

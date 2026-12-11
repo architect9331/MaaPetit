@@ -7,6 +7,7 @@ import time as _wall_time
 from typing import Iterable, Sequence
 
 from maapetit.agent.diagnostics import FailureEvidence
+from maapetit.agent.img_types import Frame
 from maapetit.agent.game_keys import DEFAULTS, GameKeys, parse_key
 from maapetit.agent.game_view import DisplayProfile, GameViewport, REFERENCE_VIEWPORT, display_profile, parse_game_frame
 from maapetit.agent.message_log import write_message
@@ -161,7 +162,7 @@ class Runtime:
                 {"MaaPetit_Daily_Message": {"focus": {"Node.Action.Starting": display if saved else text}}},
             )
 
-    def capture(self, *, stop_on_bad_frame: bool = True):
+    def capture(self, *, stop_on_bad_frame: bool = True) -> Frame:
         session = active_session()
         if session is not None:
             session._allow_background = self.allow_background
