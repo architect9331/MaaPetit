@@ -637,7 +637,6 @@ class CoastalSampleCollector:
         *,
         meta: Mapping[str, Any] | None = None,
         priority: bool | None = None,
-        controller: _InfoController | None = None,
     ) -> bool:
         """Queue a single UID-masked frame if opt-in, per-run caps, and daily quota allow."""
         if not self.enabled or frame is None or frame.size == 0 or event not in _VALID_EVENTS:
@@ -677,18 +676,13 @@ class CoastalSampleCollector:
             self._last_v = mean_v
             self._last_warm = warm_diff
 
-        eff_controller = self.controller if controller is None else controller
         if self._env_cache is None:
-            self._env_cache = (
-                collect_environment_metadata(controller=eff_controller)
-                if eff_controller is not None
-                else collect_environment_metadata()
-            )
+            self._env_cache = collect_environment_metadata(controller=self.controller)
         snapshot = frame.copy()
         env_copy = dict(self._env_cache)
-        if eff_controller is not None:
+        if self.controller is not None:
             # 每次上报刷新动态 HDR 状态，确保切屏或运行时切换模式后元数据不陈旧。
-            mon_hdr, tonemap = _read_controller_hdr_info(eff_controller)
+            mon_hdr, tonemap = _read_controller_hdr_info(self.controller)
             if mon_hdr is not None:
                 env_copy["hdr"] = mon_hdr
             if tonemap is not None:
@@ -729,7 +723,7 @@ def submit_aim_samples(
     sampler: _AimSampler,
     aim_res: AimResult,
     *,
-    pre_aim_frame: Frame | None = None,
+    pre_aim_frame: Frame | None,
     target: FishShadow | None = None,
     bite_outcome: str | None = None,
     catch_name: str | None = None,

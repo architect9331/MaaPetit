@@ -196,7 +196,7 @@ class TestBullseyeBeaconFilter(unittest.TestCase):
         ]
         fake_ai = SimpleNamespace(detect=lambda *a, **kw: fake_hits)
         with patch.object(cv_mod, "get_fish_detector", return_value=fake_ai):
-            out = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=True)
+            out = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=True, tracker=cv_mod.CoastalAdaptiveTracker())
 
         self.assertEqual(len(out), 3)
         self.assertEqual(
@@ -211,7 +211,7 @@ class TestBullseyeBeaconFilter(unittest.TestCase):
         cv2.circle(frame, (450, 300), 6, (152, 214, 218), -1)
         cv2.ellipse(frame, (860, 300), (14, 7), 0, 0, 360, (152, 214, 218), -1)
 
-        out = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False)
+        out = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False, tracker=cv_mod.CoastalAdaptiveTracker())
         gold_hits = [f for f in out if f.is_gold]
         self.assertTrue(any(abs(f.cx - 860) < 20 for f in gold_hits))
         self.assertFalse(any(abs(f.cx - 450) < 25 for f in gold_hits))

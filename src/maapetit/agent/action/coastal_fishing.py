@@ -674,7 +674,6 @@ class _NoopSampleCollector(CoastalSampleCollector):
         *,
         meta: Mapping[str, object] | None = None,
         priority: bool | None = None,
-        controller: object = None,
     ) -> bool:
         return False
 

@@ -310,7 +310,7 @@ class CoastalPierLocalizer:
         self,
         *,
         hint_xy: tuple[float, float] | None,
-        ocean_side: str | None,
+        ocean_side: str,
     ) -> list[tuple[str, tuple[float, float, float], Frame, Frame]]:
         if ocean_side == "right":
             ordered = [k for k in self._keyframes if abs(k[1][2]) <= 100.0] or self._keyframes
@@ -363,7 +363,7 @@ class CoastalPierLocalizer:
         *,
         ocean_mask: Frame | None = None,
         hint_xy: tuple[float, float] | None = None,
-        ocean_side: str | None = None,
+        ocean_side: str,
         vo_anchor: PierVoAnchor | None = None,
         min_inliers: int = 10,
         vo_min_inliers: int = 12,
@@ -442,15 +442,13 @@ class CoastalPierLocalizer:
         self,
         bgr: Frame,
         *,
-        ocean_mask: Frame | None = None,
         hint_xy: tuple[float, float] | None = None,
-        ocean_side: str | None = None,
+        ocean_side: str,
         min_inliers: int = 10,
     ) -> PierPose | None:
         """Estimate exact player world pose `(x, y, yaw_deg)` in unified wooden-pier coordinates."""
         pose, _ = self.estimate_pose_tracked(
             bgr,
-            ocean_mask=ocean_mask,
             hint_xy=hint_xy,
             ocean_side=ocean_side,
             vo_anchor=None,

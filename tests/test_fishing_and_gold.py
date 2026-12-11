@@ -646,7 +646,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         cv_mod.cv2.ellipse(frame, (960, 360), (42, 18), 0, 0, 360, (68, 42, 6), -1)
 
         ocean = cv_mod.segment_open_ocean(frame, use_ai=False)
-        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False)
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False, tracker=cv_mod.CoastalAdaptiveTracker())
 
         # Glowing surf band must not be swallowed into ocean or flagged as fish.
         self.assertEqual(int(ocean[380, 450]), 0)
@@ -669,7 +669,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         cv_mod.cv2.ellipse(frame, (920, 300), (36, 16), 0, 0, 360, (74, 56, 36), -1)
 
         ocean = cv_mod.segment_open_ocean(frame, use_ai=False)
-        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False)
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False, tracker=cv_mod.CoastalAdaptiveTracker())
 
         self.assertEqual(int(ocean[360, 200]), 0)  # beach excluded
         self.assertEqual(int(ocean[360, 395]), 0)  # pink surf foam excluded
@@ -695,7 +695,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         cv_mod.cv2.ellipse(frame, (920, 240), (26, 14), 0, 0, 360, (94, 56, 34), -1)
 
         ocean = cv_mod.segment_open_ocean(frame, use_ai=False)
-        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False)
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False, tracker=cv_mod.CoastalAdaptiveTracker())
 
         self.assertEqual(int(ocean[240, 620]), 255)
         self.assertEqual(len(fishes), 1)
@@ -713,7 +713,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         cv_mod.cv2.ellipse(frame, (720, 220), (30, 14), 0, 0, 360, (54, 48, 46), -1)
 
         ocean = cv_mod.segment_open_ocean(frame, use_ai=False)
-        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False)
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False, tracker=cv_mod.CoastalAdaptiveTracker())
 
         self.assertEqual(int(ocean[220, 720]), 255)
         self.assertEqual(int(ocean[560, 720]), 0)  # red sand excluded
@@ -988,7 +988,7 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
         cv_mod.cv2.rectangle(frame, (340, 220), (430, 280), (90, 70, 8), -1)
 
         ocean = cv_mod.segment_open_ocean(frame, use_ai=False)
-        self.assertEqual(len(cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False)), 0)
+        self.assertEqual(len(cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False, tracker=cv_mod.CoastalAdaptiveTracker())), 0)
 
         tracker = cv_mod.CoastalAdaptiveTracker()
         tracker.global_scale = 0.80
@@ -1197,7 +1197,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         cv_mod.cv2.ellipse(surf_pocket, (590, 320), (26, 16), 0, 0, 360, (118, 84, 14), -1)
         oc_sp = np.zeros((720, 1280), dtype=np.uint8)
         oc_sp[:, 420:] = 255
-        self.assertEqual(len(cv_mod.detect_fish_shadows(surf_pocket, ocean_mask=oc_sp, use_ai=False)), 0)
+        self.assertEqual(len(cv_mod.detect_fish_shadows(surf_pocket, ocean_mask=oc_sp, use_ai=False, tracker=cv_mod.CoastalAdaptiveTracker())), 0)
 
         # 5. Isolated floating starlight specks and bright fish rim highlights must not get
         #    punched out of the ocean mask by glow_surf while real large surf bands stay excluded;
@@ -1214,7 +1214,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         oc_ns = cv_mod.segment_open_ocean(night_star, use_ai=False)
         self.assertEqual(int(oc_ns[360, 455]), 0)  # real glowing surf ribbon excluded
         self.assertEqual(int(oc_ns[310, 820]), 255)  # floating starlight speck stays ocean
-        ns_fishes = cv_mod.detect_fish_shadows(night_star, ocean_mask=oc_ns, use_ai=False)
+        ns_fishes = cv_mod.detect_fish_shadows(night_star, ocean_mask=oc_ns, use_ai=False, tracker=cv_mod.CoastalAdaptiveTracker())
         self.assertTrue(any(abs(f.cx - 960) <= 20 and abs(f.cy - 360) <= 20 for f in ns_fishes))
 
     def test_strict_cancel_off_water_waits_for_flight_and_retracts_cleanly(self) -> None:
@@ -1348,7 +1348,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         # 3. Real crisp night_rim fish silhouette at (420, 240) must still be detected.
         cv_mod.cv2.ellipse(frame, (420, 240), (28, 12), 0, 0, 360, (108, 76, 22), 4)
 
-        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=oc, use_ai=False)
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=oc, use_ai=False, tracker=cv_mod.CoastalAdaptiveTracker())
         self.assertFalse(
             any(abs(f.cx - 640) <= 45 and abs(f.cy - 298) <= 30 for f in fishes),
             f"player nameplate falsely detected as fish: {fishes}",
@@ -1377,7 +1377,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         cv_mod.cv2.ellipse(night, (500, 348), (58, 36), 0, 0, 360, (195, 175, 130), 3)
         cv_mod.cv2.circle(night, (500, 340), 10, (230, 220, 195), -1)
         cv_mod.cv2.ellipse(night, (500, 348), (64, 40), 0, 0, 360, (112, 80, 24), 4)
-        self.assertEqual(cv_mod.detect_fish_shadows(night, ocean_mask=oc, exclude_xy=(500.0, 348.0)), [])
+        self.assertEqual(cv_mod.detect_fish_shadows(night, ocean_mask=oc, exclude_xy=(500.0, 348.0), tracker=cv_mod.CoastalAdaptiveTracker()), [])
 
         # 2. A dashed ring over a faint translucent circular glow halo (~125) on dark night water
         #    must stay "miss" (never false "hit"), while a bright solid ring classifies as "hit".
@@ -1535,7 +1535,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         # Real 2D dark primary fish at (260, 320) in shallow night water must be detected.
         cv_mod.cv2.ellipse(night, (260, 320), (24, 14), 0, 0, 360, (96, 56, 8), -1)
 
-        dets_n = cv_mod.detect_fish_shadows(night, ocean_mask=oc_n, use_ai=False)
+        dets_n = cv_mod.detect_fish_shadows(night, ocean_mask=oc_n, use_ai=False, tracker=cv_mod.CoastalAdaptiveTracker())
         self.assertFalse(
             any(420 <= f.cx <= 500 for f in dets_n),
             f"1D reef drop-off step falsely detected as fish: {dets_n}",
@@ -1562,7 +1562,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         cv_mod.cv2.ellipse(slate, (640, 260), (22, 13), 0, 0, 360, (56, 49, 44), -1)
         oc_s = cv_mod.segment_open_ocean(slate, use_ai=False)
         self.assertGreater(int(np.count_nonzero(oc_s)), 500000)
-        dets_s = cv_mod.detect_fish_shadows(slate, ocean_mask=oc_s, use_ai=False)
+        dets_s = cv_mod.detect_fish_shadows(slate, ocean_mask=oc_s, use_ai=False, tracker=cv_mod.CoastalAdaptiveTracker())
         self.assertTrue(
             any(f.source == "dusk_chroma" and abs(f.cx - 640) <= 30 and abs(f.cy - 260) <= 30 for f in dets_s),
             f"dark fish in slate-sunset ocean missed: {dets_s}",
@@ -2253,7 +2253,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         ocean = cv_mod.segment_open_ocean(frame, use_ai=False)
         self.assertGreater(int(np.count_nonzero(ocean)), 200000)
         self.assertEqual(cv_mod.detect_ocean_side(frame, ocean_mask=ocean), "left")
-        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False)
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False, tracker=cv_mod.CoastalAdaptiveTracker())
         self.assertTrue(
             any(abs(f.cx - 320) <= 30 and abs(f.cy - 360) <= 30 for f in fishes),
             f"shallow tropical-teal fish missed: {fishes}",

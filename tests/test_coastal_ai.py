@@ -48,7 +48,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             (65.0, 124.0, 16.0, 10.0, 0.94, 0.01),  # overlapping the quest text
         ])
         with patch.object(cv_mod, "get_fish_detector", return_value=detector):
-            found = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean)
+            found = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, tracker=cv_mod.CoastalAdaptiveTracker())
         self.assertEqual({(fish.cx, fish.cy) for fish in found}, {(250.0, 200.0), (1030.0, 200.0)})
 
     def test_red_reticle_survives_outside_tool_buttons_on_both_shores(self) -> None:
@@ -848,7 +848,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertTrue(loc.ready)
         self.assertGreaterEqual(loc.keyframe_count, 10)
         # Blank frame returns None cleanly with zero false positives.
-        self.assertIsNone(loc.estimate_pose(np.zeros((720, 1280, 3), dtype=np.uint8)))
+        self.assertIsNone(loc.estimate_pose(np.zeros((720, 1280, 3), dtype=np.uint8), ocean_side="right"))
 
         # Ocean right (+Y patrol, yaw=0): WP1 (-58,-95) -> WP2 (-58,+165) -> WP3 (+160,+380).
         p_south = pp.PierPose(x=280.0, y=-420.0, yaw_deg=0.0, inliers=25, keyframe="v1_0185")

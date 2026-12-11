@@ -558,7 +558,7 @@ class CoastalAdaptiveTracker:
         aim_res: AimResult,
         *,
         candidate: FishShadow | None = None,
-        now: float | None = None,
+        now: float,
     ) -> str | None:
         """Update per-branch sensitivity from ground-truth reticle `hit_cast` / `on_target_miss`."""
         notes: list[str] = []
@@ -575,9 +575,8 @@ class CoastalAdaptiveTracker:
             self.hit_count += 1
             self.verify_reject_streak = 0
             self._verify_reject_source = None
-            if now is not None:
-                self.last_activity_at = now
-                self.last_relax_at = None
+            self.last_activity_at = now
+            self.last_relax_at = None
             cur_bias = self.branch_bias.get(src, 1.0)
             if cur_bias > 1.0:
                 self.branch_bias[src] = max(1.0, round(cur_bias - 0.04, 4))
@@ -1290,7 +1289,7 @@ def _extract_ema_tracked_ocean(
 def segment_coastal_scene(
     bgr: Frame,
     *,
-    tracker: CoastalAdaptiveTracker | None = None,
+    tracker: CoastalAdaptiveTracker,
     use_ai: bool = True,
 ) -> tuple[Frame, Frame | None]:
     """Return `(ocean_mask, pier_mask)` using AI coastal segmentation when available.
@@ -1306,8 +1305,7 @@ def segment_coastal_scene(
         if seg_ai is not None:
             res = seg_ai.segment(bgr, ocean_thr=0.50, pier_thr=0.50)
             if res is not None:
-                if tracker is not None:
-                    tracker.last_ocean_mode = "ai_seg" if res.ocean_px >= 15000 else "ai_lost"
+                tracker.last_ocean_mode = "ai_seg" if res.ocean_px >= 15000 else "ai_lost"
                 return res.ocean_mask, res.pier_mask
     return segment_open_ocean(bgr, tracker=tracker, use_ai=False), None
 
@@ -1363,10 +1361,9 @@ def segment_open_ocean(
     return ocean
 
 
-def detect_ocean_side(bgr: Frame, ocean_mask: Frame | None = None) -> str | None:
+def detect_ocean_side(bgr: Frame, ocean_mask: Frame) -> str | None:
     """Infer whether deep ocean lies on the `"left"` or `"right"` half of the screen."""
-    ocean = segment_open_ocean(bgr) if ocean_mask is None else ocean_mask
-    band = ocean[110:600, :]
+    band = ocean_mask[110:600, :]
     mid = band.shape[1] // 2
     left_ratio = float(np.mean(band[:, :mid] > 0))
     right_ratio = float(np.mean(band[:, mid:] > 0))
@@ -1495,7 +1492,7 @@ def analyze_coastline(
     ocean_side: str,
     *,
     desired_offset_px: float = 140.0,
-    ocean_mask: Frame | None = None,
+    ocean_mask: Frame,
 ) -> CoastlineState:
     """Measure the shoreline drop-off boundary and compute pure-pursuit steering error.
 
@@ -1506,7 +1503,7 @@ def analyze_coastline(
     In both orientations, `steer_err_x > 0` means yaw right (`dx > 0`) and
     `steer_err_x < 0` means yaw left (`dx < 0`).
     """
-    ocean = segment_open_ocean(bgr) if ocean_mask is None else ocean_mask
+    ocean = ocean_mask
     fh, fw = ocean.shape[:2]
     ocean_ratio = float(np.mean(ocean[110:600, :] > 0))
     front_band = ocean[110:260, 480:800]
@@ -1901,7 +1898,7 @@ def detect_fish_shadows(
     ocean_mask: Frame | None = None,
     max_y: int = 575,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
-    tracker: CoastalAdaptiveTracker | None = None,
+    tracker: CoastalAdaptiveTracker,
     exclude_xy: tuple[float, float] | None = None,
     pier_mask: Frame | None = None,
     use_ai: bool = True,
@@ -1928,8 +1925,8 @@ def detect_fish_shadows(
             # 100% of real shallow-edge fish while rejecting wet-sand beach creatures such as
             # sea urchins, starfish, shells, crabs, and inland traps).
             ocean_gate = ocean if int(np.count_nonzero(ocean)) >= 8000 else np.zeros((h, w), dtype=np.uint8)
-            s_fish = tracker.branch_scale("ai_fish") if tracker is not None else 1.0
-            s_gold = tracker.branch_scale("ai_gold") if tracker is not None else 1.0
+            s_fish = tracker.branch_scale("ai_fish")
+            s_gold = tracker.branch_scale("ai_gold")
             conf_fish = max(0.16, min(0.45, 0.20 * s_fish))
             conf_gold = max(0.20, min(0.55, 0.26 * s_gold))
             ai_hits = fish_ai.detect(
@@ -1978,11 +1975,11 @@ def detect_fish_shadows(
                 )
             return filtered_ai
 
-    s_pri = tracker.branch_scale("primary") if tracker is not None else 1.0
-    s_day = tracker.branch_scale("day_neutral") if tracker is not None else 1.0
-    s_gold = tracker.branch_scale("gold") if tracker is not None else 1.0
-    s_dusk = tracker.branch_scale("dusk_chroma") if tracker is not None else 1.0
-    s_rim = tracker.branch_scale("night_rim") if tracker is not None else 1.0
+    s_pri = tracker.branch_scale("primary")
+    s_day = tracker.branch_scale("day_neutral")
+    s_gold = tracker.branch_scale("gold")
+    s_dusk = tracker.branch_scale("dusk_chroma")
+    s_rim = tracker.branch_scale("night_rim")
     if exclude_xy is not None:
         # Mask the active cast reticle & its outer glow halo during aiming so the bright
         # aiming ring on dark night water is never self-detected as a moving fish shadow.
@@ -2436,13 +2433,13 @@ def detect_fish_shadows(
     if ocean_r_med >= 0.48 and int(np.count_nonzero(ocean_px)) >= 15000:
         br = b - r
         w_dusk = (ocean_px & (vv >= 30.0) & (vv <= 125.0)).astype(np.float32)
-        if tracker is not None and int(np.count_nonzero(w_dusk)) < 2000:
+        if int(np.count_nonzero(w_dusk)) < 2000:
             w_dusk = ocean_px.astype(np.float32)
         bg_s_d = _masked_local_mean(ss, w_dusk, sigma=30.0)
         bg_br_d = _masked_local_mean(br, w_dusk, sigma=30.0)
         s_boost = ss - bg_s_d
         br_boost = br - bg_br_d
-        dusk_v_cap = 105.0 if tracker is None else max(105.0, min(160.0, ocean_v_med + 12.0))
+        dusk_v_cap = max(105.0, min(160.0, ocean_v_med + 12.0))
 
         search_dusk = (dist_from_shore >= 10.0) & (hud == 0)
         search_dusk[:95, :] = False
@@ -2678,8 +2675,8 @@ def coastal_scene_motion(
     prev: Frame | None,
     curr: Frame,
     *,
-    ocean_side: str | None = None,
-    ocean_mask: Frame | None = None,
+    ocean_side: str | None,
+    ocean_mask: Frame | None,
 ) -> float:
     """Measure static-shore scrolling speed in top-down view (immune to surf caustics).
 
@@ -2736,7 +2733,7 @@ def coastal_scene_motion(
 def extract_shore_features(
     frame: Frame,
     *,
-    ocean_mask: Frame | None = None,
+    ocean_mask: Frame,
 ) -> ShoreFeatures:
     """Extract spatially bucketed ORB landmarks from static shore scenery.
 
@@ -2747,8 +2744,7 @@ def extract_shore_features(
     """
     small = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-    ocean = segment_open_ocean(frame) if ocean_mask is None else ocean_mask
-    ocean_s = cv2.resize(ocean, (640, 360), interpolation=cv2.INTER_NEAREST)
+    ocean_s = cv2.resize(ocean_mask, (640, 360), interpolation=cv2.INTER_NEAREST)
     if np.any(ocean_s > 0):
         ocean_s = cv2.dilate(
             ocean_s,
@@ -3431,13 +3427,13 @@ def aim_and_cast_reticle(
     gain_x = 3.2
     gain_y = 3.2
     gain_calibrated = False
-    if tracker is not None:
-        if tracker.reticle_gain_x is not None and 0.5 <= tracker.reticle_gain_x <= 10.0:
-            gain_x = float(tracker.reticle_gain_x)
-            gain_calibrated = True
-        if tracker.reticle_gain_y is not None and 0.5 <= tracker.reticle_gain_y <= 10.0:
-            gain_y = float(tracker.reticle_gain_y)
-            gain_calibrated = True
+    active_tracker = tracker if tracker is not None else CoastalAdaptiveTracker()
+    if active_tracker.reticle_gain_x is not None and 0.5 <= active_tracker.reticle_gain_x <= 10.0:
+        gain_x = float(active_tracker.reticle_gain_x)
+        gain_calibrated = True
+    if active_tracker.reticle_gain_y is not None and 0.5 <= active_tracker.reticle_gain_y <= 10.0:
+        gain_y = float(active_tracker.reticle_gain_y)
+        gain_calibrated = True
     reticle_history = _ReticleHistory()
     last_water_ret: tuple[int, int] | None = None
     drop_xy: tuple[int, int] | None = None
@@ -3495,11 +3491,11 @@ def aim_and_cast_reticle(
                 return [f for f in fishes if abs(f.cx - exclude_xy[0]) > 72.0 or abs(f.cy - exclude_xy[1]) > 50.0]
             return fishes
         if cached_ocean is None:
-            cached_ocean = segment_open_ocean(img, tracker=tracker) if tracker is not None else segment_open_ocean(img)
+            cached_ocean = segment_open_ocean(img, tracker=active_tracker)
         return detect_fish_shadows(
             img,
             ocean_mask=cached_ocean,
-            tracker=tracker,
+            tracker=active_tracker,
             max_y=COASTAL_FISH_MAX_Y if track_coastal_target or verify_fish_before_release else 575,
             exclude_xy=None if track_coastal_target and first_live_snap else exclude_xy,
         )
@@ -3576,9 +3572,8 @@ def aim_and_cast_reticle(
                         updated_gain = True
                 if updated_gain:
                     gain_calibrated = True
-                    if tracker is not None:
-                        tracker.reticle_gain_x = round(max(0.5, min(10.0, gain_x)), 4)
-                        tracker.reticle_gain_y = round(max(0.5, min(10.0, gain_y * vertical_scale)), 4)
+                    active_tracker.reticle_gain_x = round(max(0.5, min(10.0, gain_x)), 4)
+                    active_tracker.reticle_gain_y = round(max(0.5, min(10.0, gain_y * vertical_scale)), 4)
 
             # Gate incidental gold-target hits before the final release check. Ordinary casts
             # must not be gated against pre-aim coordinates: holding LMB shifts the camera
