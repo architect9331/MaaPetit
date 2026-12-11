@@ -22,6 +22,7 @@ from maa.custom_recognition import CustomRecognition
 if TYPE_CHECKING:
     from maa.context import Context
     from maa.define import Rect
+    from maa.resource import Resource
     import numpy as np
 
 _ActionT = TypeVar("_ActionT", bound=CustomAction)
@@ -44,7 +45,7 @@ _TELEMETRY_SILENT_ACTIONS = frozenset(
 
 
 @contextmanager
-def local_registration(resource: Any) -> Generator[dict[str, Any], None, None]:
+def local_registration(resource: Resource) -> Generator[dict[str, Any], None, None]:
     """Reuse guarded handlers in the startup coordinator's local Maa session."""
     handlers: dict[str, Any] = {}
     token = _LOCAL_REGISTRATION.set(True)

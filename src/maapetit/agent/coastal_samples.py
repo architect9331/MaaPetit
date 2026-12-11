@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 class _InfoController(Protocol):
     @property
-    def info(self) -> Any: ...
+    def info(self) -> object: ...
 
 
 class _AimSampler(Protocol):

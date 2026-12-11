@@ -31,7 +31,7 @@ class _NodeDataContext(Protocol):
 
 
 class _Releasable(Protocol):
-    def release(self) -> Any: ...
+    def release(self) -> object: ...
 
 
 class _NetworkRuntime(Protocol):
@@ -69,7 +69,7 @@ class _NetworkRuntime(Protocol):
         reason: str,
         image: Frame | None = None,
         details: dict[str, Any] | None = None,
-    ) -> Any: ...
+    ) -> object: ...
 
 
 NETWORK_RECONNECT_NODE = "MaaPetit_NetworkReconnect"

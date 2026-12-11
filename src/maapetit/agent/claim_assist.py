@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import math
 from pathlib import Path
 import time as wall_time
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import cv2
 import numpy as np
@@ -36,7 +36,7 @@ class _FindTextRuntime(Protocol):
 
 
 class _Releasable(Protocol):
-    def release(self) -> Any: ...
+    def release(self) -> object: ...
 
 
 class _ClaimRuntime(_FindTextRuntime, Protocol):
