@@ -649,7 +649,6 @@ pub fn resolve_local_file_path(filename: &str) -> Result<PathBuf, String> {
 }
 
 /// 读取 exe 同目录下的文本文件
-#[tauri::command]
 pub fn read_local_file(filename: String) -> Result<String, String> {
     let file_path = resolve_local_file_path(&filename)?;
     debug!("Reading local file: {:?}", file_path);
@@ -659,7 +658,6 @@ pub fn read_local_file(filename: String) -> Result<String, String> {
 }
 
 /// 读取 exe 同目录下的二进制文件，返回 base64 编码
-#[tauri::command]
 pub fn read_local_file_base64(filename: String) -> Result<String, String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
 
@@ -673,14 +671,12 @@ pub fn read_local_file_base64(filename: String) -> Result<String, String> {
 }
 
 /// 检查 exe 同目录下的文件是否存在
-#[tauri::command]
 pub fn local_file_exists(filename: String) -> Result<bool, String> {
     let file_path = resolve_local_file_path(&filename)?;
     Ok(file_path.exists())
 }
 
 /// 获取 exe 所在目录路径
-#[tauri::command]
 pub fn get_exe_dir() -> Result<String, String> {
     let exe_dir = get_exe_directory()?;
     Ok(exe_dir.to_string_lossy().to_string())
@@ -689,7 +685,6 @@ pub fn get_exe_dir() -> Result<String, String> {
 /// 获取应用数据目录路径
 /// - macOS: ~/Library/Application Support/MXU/
 /// - Windows/Linux: exe 所在目录
-#[tauri::command]
 pub fn get_data_dir() -> Result<String, String> {
     let data_dir = get_app_data_dir()?;
     Ok(data_dir.to_string_lossy().to_string())
@@ -797,7 +792,6 @@ fn clear_log_dirs(debug_dir: &Path, exports_dir: &Path, exclude_file_name: Optio
 /// calibration/、route_telemetry/ 内的调试产物，以及 logs/ 任务记录与 debug_exports/
 /// 日志导出产物（保留目录本身）。
 /// 可选择排除一个当前正在使用的日志文件。返回删除的文件与产物总数。
-#[tauri::command]
 pub fn clear_log_files(exclude_file_name: Option<String>, confirmed: bool) -> Result<u64, String> {
     if !confirmed {
         return Err("请在设置中确认清理日志文件".to_string());
@@ -819,7 +813,6 @@ pub fn clear_log_files(exclude_file_name: Option<String>, confirmed: bool) -> Re
 
 /// Retention applies to individual files; directory timestamps do not expire newer reports.
 /// `retention_days == 0` skips age-based expiry while still enforcing per-directory size budgets.
-#[tauri::command]
 pub async fn cleanup_expired_logs(
     retention_days: u32,
     exclude_file_name: Option<String>,
@@ -842,7 +835,6 @@ pub async fn cleanup_expired_logs(
 }
 
 /// 获取当前工作目录
-#[tauri::command]
 pub fn get_cwd() -> Result<String, String> {
     std::env::current_dir()
         .map(|p| p.to_string_lossy().to_string())
@@ -942,7 +934,6 @@ fn check_install_integrity(exe_dir: &Path) -> Option<&'static str> {
 /// 返回: None 表示正常, Some("root") 磁盘根目录, Some("temp") 临时目录,
 /// Some("patch") 直接解压了增量更新包, Some("incomplete") 运行文件不完整,
 /// Some("patch_overlay") 旧目录残留增量包标记（非阻断提醒）
-#[tauri::command]
 pub fn check_exe_path() -> Option<String> {
     let exe_dir = match get_exe_directory() {
         Ok(dir) => dir,
@@ -1038,7 +1029,6 @@ pub fn check_exe_path() -> Option<String> {
 
 /// 为文件设置可执行权限（仅 Unix 系统）
 /// Windows 上此命令不做任何操作
-#[tauri::command]
 pub fn set_executable(file_path: String) -> Result<(), String> {
     #[cfg(unix)]
     {
@@ -1121,7 +1111,6 @@ pub struct ExportClientContext {
 ///
 /// 注：`vision/` 是否有内容由 `maa_set_save_draw` 控制；导出时只要 `vision/`
 /// 下有文件就参与打包，因此本命令不接收 save_draw 参数。
-#[tauri::command]
 pub async fn export_logs(
     project_name: Option<String>,
     project_version: Option<String>,

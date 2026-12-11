@@ -15,7 +15,7 @@ pub struct MirrorConfig {
 }
 
 pub static CONFIG: LazyLock<MirrorConfig> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../build/update-mirrors.json"))
+    serde_json::from_str(include_str!("../../../../../../build/update-mirrors.json"))
         .expect("invalid update mirror configuration")
 });
 

@@ -127,9 +127,3 @@ pub async fn get_account_state_impl() -> Result<Value, String> {
         .await
         .map_err(|error| error.to_string())?
 }
-
-/// 读取当前激活账号状态快照（Tauri 命令封装）。
-#[tauri::command]
-pub async fn get_account_state() -> Result<Value, String> {
-    get_account_state_impl().await
-}

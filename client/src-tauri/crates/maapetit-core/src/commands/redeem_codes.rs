@@ -1,13 +1,11 @@
 //! Online redeem-code catalog (with local cache + built-in fallback) and UID-scoped redemption state.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use tauri::State;
 
 use crate::events::{CoreEvent, EventBus};
 
@@ -837,26 +835,6 @@ pub async fn set_redeem_code_status_impl(
     .map_err(|e| e.to_string())?;
     events.emit(CoreEvent::RedeemCodesChanged);
     Ok(result)
-}
-
-/// 获取兑换码目录与当前账号兑换状态（Tauri 命令封装）。
-#[tauri::command]
-pub async fn get_redeem_codes_state(
-    account_key: Option<String>,
-    force_refresh: Option<bool>,
-) -> Result<Value, String> {
-    get_redeem_codes_state_impl(account_key, force_refresh).await
-}
-
-/// 更新指定账号的兑换码状态（Tauri 命令封装）。
-#[tauri::command]
-pub async fn set_redeem_code_status(
-    events: State<'_, Arc<EventBus>>,
-    account_key: Option<String>,
-    code: String,
-    redeemed: bool,
-) -> Result<Value, String> {
-    set_redeem_code_status_impl(&events, account_key, code, redeemed).await
 }
 
 #[cfg(test)]

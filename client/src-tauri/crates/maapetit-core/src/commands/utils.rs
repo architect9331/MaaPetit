@@ -208,7 +208,7 @@ pub fn get_exe_directory() -> Result<PathBuf, String> {
         if let Some(home) = std::env::var_os("MAAPETIT_DEV_HOME") {
             return Ok(normalize_path(&PathBuf::from(home).to_string_lossy()));
         }
-        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../..");
         Ok(normalize_path(&repo_root.to_string_lossy()))
     }
     #[cfg(not(debug_assertions))]

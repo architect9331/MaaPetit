@@ -7,8 +7,6 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tauri::State;
-
 use maa_framework::controller::{AdbControllerBuilder, Controller};
 use maa_framework::resource::Resource;
 use maa_framework::tasker::Tasker;
@@ -340,12 +338,6 @@ pub fn set_hdr_capture_settings_impl(mode: &str, brightness: u16) -> Result<(), 
     Ok(())
 }
 
-/// 热更新全局 Windows HDR 采集模式与亮度补偿（无需重连即可生效亮度与 `auto <-> force`）。
-#[tauri::command]
-pub fn set_hdr_capture_settings(mode: String, brightness: u16) -> Result<(), String> {
-    set_hdr_capture_settings_impl(&mode, brightness)
-}
-
 /// 将 Win32 配置中的 `hdr_mode` / `hdr_brightness` 同步到全局原子配置，
 /// 并归约为仅区分 `Off` 与 `Auto|Force` 的 `hdr_proxy` 池键（拖动亮度滑块不重建控制器）。
 fn normalize_win32_hdr_config(config: ControllerConfig) -> ControllerConfig {
@@ -475,13 +467,6 @@ pub fn init_impl(state: &MaaState, lib_dir: Option<String>) -> Result<String, St
     Ok(version)
 }
 
-/// 初始化 MaaFramework
-/// 如果提供 lib_dir 则使用该路径，否则自动从 exe 目录/maafw 加载
-#[tauri::command]
-pub fn maa_init(state: State<Arc<MaaState>>, lib_dir: Option<String>) -> Result<String, String> {
-    init_impl(&state, lib_dir)
-}
-
 /// 设置资源目录的内部实现。
 pub fn set_resource_dir_impl(state: &MaaState, resource_dir: &str) -> Result<(), String> {
     info!(
@@ -494,24 +479,9 @@ pub fn set_resource_dir_impl(state: &MaaState, resource_dir: &str) -> Result<(),
     Ok(())
 }
 
-/// 设置资源目录
-#[tauri::command]
-pub fn maa_set_resource_dir(
-    state: State<Arc<MaaState>>,
-    resource_dir: String,
-) -> Result<(), String> {
-    set_resource_dir_impl(&state, &resource_dir)
-}
-
 /// 获取 MaaFramework 版本的内部实现。
 pub fn get_version_impl(state: &MaaState) -> Result<String, String> {
     super::maa_library::version(state)
-}
-
-/// 获取 MaaFramework 版本
-#[tauri::command]
-pub fn maa_get_version(state: State<Arc<MaaState>>) -> Result<String, String> {
-    get_version_impl(&state)
 }
 
 /// 检查 MaaFramework 版本是否满足最小要求的内部实现。
@@ -536,12 +506,6 @@ pub fn check_version_impl(state: &MaaState) -> Result<VersionCheckResult, String
         minimum: format!("v{}", MIN_MAAFW_VERSION),
         is_compatible,
     })
-}
-
-/// 检查 MaaFramework 版本是否满足最小要求
-#[tauri::command]
-pub fn maa_check_version(state: State<Arc<MaaState>>) -> Result<VersionCheckResult, String> {
-    check_version_impl(&state)
 }
 
 // ============================================================================
@@ -577,14 +541,6 @@ pub async fn find_adb_devices_impl(state: Arc<MaaState>) -> Result<Vec<AdbDevice
     })
     .await
     .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn maa_find_adb_devices(
-    state: State<'_, Arc<MaaState>>,
-) -> Result<Vec<AdbDevice>, String> {
-    info!("maa_find_adb_devices called");
-    find_adb_devices_impl(state.inner().clone()).await
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -1223,39 +1179,6 @@ pub async fn find_wlroots_sockets_impl(state: Arc<MaaState>) -> Result<Vec<Strin
     .map_err(|e| e.to_string())?
 }
 
-/// 查找 Win32 窗口（结果会缓存到 MaaState）
-#[tauri::command]
-pub async fn maa_find_win32_windows(
-    state: State<'_, Arc<MaaState>>,
-    class_regex: Option<String>,
-    window_regex: Option<String>,
-) -> Result<Vec<Win32Window>, String> {
-    info!(
-        "maa_find_win32_windows called, class_regex: {:?}, window_regex: {:?}",
-        class_regex, window_regex
-    );
-    find_win32_windows_impl(state.inner().clone(), class_regex, window_regex).await
-}
-
-/// 根据本次窗口枚举说明匹配失败原因，避免覆盖正常搜索缓存。
-#[tauri::command]
-pub async fn maa_diagnose_win32_windows(
-    state: State<'_, Arc<MaaState>>,
-    class_regex: Option<String>,
-    window_regex: Option<String>,
-) -> Result<&'static str, String> {
-    diagnose_win32_windows_impl(state.inner().clone(), class_regex, window_regex).await
-}
-
-/// 查找 WlRoots 可用的 Wayland socket（结果会缓存到 MaaState）
-#[tauri::command]
-pub async fn maa_find_wlroots_sockets(
-    state: State<'_, Arc<MaaState>>,
-) -> Result<Vec<String>, String> {
-    info!("maa_find_wlroots_sockets called");
-    find_wlroots_sockets_impl(state.inner().clone()).await
-}
-
 /// 查找 gamescope 实例（同一 display 上的 PipeWire 截图节点 + libei EIS socket）
 /// 内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
 pub async fn find_gamescope_instances_impl(
@@ -1294,15 +1217,6 @@ pub async fn find_gamescope_instances_impl(
     .map_err(|e| e.to_string())?
 }
 
-/// 查找 gamescope 实例
-#[tauri::command]
-pub async fn maa_find_gamescope_instances(
-    state: State<'_, Arc<MaaState>>,
-) -> Result<Vec<GamescopeInstance>, String> {
-    info!("maa_find_gamescope_instances called");
-    find_gamescope_instances_impl(state.inner().clone()).await
-}
-
 // ============================================================================
 // 实例管理命令
 // ============================================================================
@@ -1324,12 +1238,6 @@ pub fn create_instance_impl(state: &MaaState, instance_id: &str) -> Result<(), S
     );
     info!("maa_create_instance success, instance_id: {}", instance_id);
     Ok(())
-}
-
-/// 创建实例（幂等操作，实例已存在时直接返回成功）
-#[tauri::command]
-pub fn maa_create_instance(state: State<Arc<MaaState>>, instance_id: String) -> Result<(), String> {
-    create_instance_impl(&state, &instance_id)
 }
 
 /// 销毁实例的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
@@ -1383,16 +1291,6 @@ pub fn destroy_instance_impl(state: &Arc<MaaState>, instance_id: &str) -> Result
     }
 
     Ok(())
-}
-
-/// 销毁实例
-#[tauri::command]
-pub fn maa_destroy_instance(
-    state: State<Arc<MaaState>>,
-    instance_id: String,
-) -> Result<(), String> {
-    info!("maa_destroy_instance called, instance_id: {}", instance_id);
-    destroy_instance_impl(&state, &instance_id)
 }
 
 // ============================================================================
@@ -1913,34 +1811,6 @@ pub async fn connect_controller_impl(
     .map_err(|e| e.to_string())?
 }
 
-/// 连接控制器（异步，通过回调通知完成状态）
-/// 返回连接请求 ID，前端通过监听 maa-callback 事件获取完成状态
-#[tauri::command]
-pub async fn maa_connect_controller(
-    events: State<'_, Arc<EventBus>>,
-    state: State<'_, Arc<MaaState>>,
-    instance_id: String,
-    config: ControllerConfig,
-) -> Result<i64, String> {
-    info!(
-        "maa_connect_controller called, instance_id: {}",
-        instance_id
-    );
-
-    let events_for_cb = events.inner().clone();
-    let result = connect_controller_impl(
-        state.inner().clone(),
-        instance_id.clone(),
-        config,
-        Arc::new(move |msg, detail| emit_callback_event(&events_for_cb, msg, detail)),
-    )
-    .await;
-    if result.is_ok() {
-        super::utils::emit_state_changed(&events, &instance_id, "connected");
-    }
-    result
-}
-
 /// 获取连接状态的内部实现（通过 MaaControllerConnected API 查询）。
 pub fn get_connection_status_impl(
     state: &MaaState,
@@ -1954,15 +1824,6 @@ pub fn get_connection_status_impl(
     } else {
         Ok(ConnectionStatus::Disconnected)
     }
-}
-
-/// 获取连接状态（通过 MaaControllerConnected API 查询）
-#[tauri::command]
-pub fn maa_get_connection_status(
-    state: State<Arc<MaaState>>,
-    instance_id: String,
-) -> Result<ConnectionStatus, String> {
-    get_connection_status_impl(&state, &instance_id)
 }
 
 // ============================================================================
@@ -2031,44 +1892,12 @@ pub fn load_resource_impl(
     Ok(res_ids)
 }
 
-/// 加载资源（异步，通过回调通知完成状态）
-/// 返回资源加载请求 ID 列表，前端通过监听 maa-callback 事件获取完成状态
-#[tauri::command]
-pub fn maa_load_resource(
-    events: State<'_, Arc<EventBus>>,
-    state: State<'_, Arc<MaaState>>,
-    instance_id: String,
-    paths: Vec<String>,
-) -> Result<Vec<i64>, String> {
-    let events_for_cb = events.inner().clone();
-    let res_ids = load_resource_impl(
-        &state,
-        &instance_id,
-        &paths,
-        Arc::new(move |msg, detail| emit_callback_event(&events_for_cb, msg, detail)),
-        Some(events.inner()),
-    )?;
-
-    super::utils::emit_state_changed(&events, &instance_id, "resource-loading");
-
-    Ok(res_ids)
-}
-
 /// 检查资源是否已加载的内部实现（通过 MaaResourceLoaded API 查询）。
 pub fn is_resource_loaded_impl(state: &MaaState, instance_id: &str) -> Result<bool, String> {
     let instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get(instance_id).ok_or("Instance not found")?;
 
     Ok(instance.resource.as_ref().is_some_and(|r| r.loaded()))
-}
-
-/// 检查资源是否已加载（通过 MaaResourceLoaded API 查询）
-#[tauri::command]
-pub fn maa_is_resource_loaded(
-    state: State<Arc<MaaState>>,
-    instance_id: String,
-) -> Result<bool, String> {
-    is_resource_loaded_impl(&state, &instance_id)
 }
 
 /// 获取已加载资源 hash 值的内部实现（用于完整性校验）。
@@ -2091,15 +1920,6 @@ pub fn get_resource_hash_impl(
     }
 }
 
-/// 获取已加载资源的 hash 值（用于完整性校验）
-#[tauri::command]
-pub fn maa_get_resource_hash(
-    state: State<Arc<MaaState>>,
-    instance_id: String,
-) -> Result<Option<String>, String> {
-    get_resource_hash_impl(&state, &instance_id)
-}
-
 /// 销毁资源的内部实现（用于切换资源时重新创建）。
 pub fn destroy_resource_impl(state: &MaaState, instance_id: &str) -> Result<(), String> {
     let (old_tasker, old_resource) = {
@@ -2115,15 +1935,6 @@ pub fn destroy_resource_impl(state: &MaaState, instance_id: &str) -> Result<(), 
     drop(old_resource);
 
     Ok(())
-}
-
-/// 销毁资源（用于切换资源时重新创建）
-#[tauri::command]
-pub fn maa_destroy_resource(
-    state: State<Arc<MaaState>>,
-    instance_id: String,
-) -> Result<(), String> {
-    destroy_resource_impl(&state, &instance_id)
 }
 
 // ============================================================================
@@ -2236,32 +2047,6 @@ pub fn run_task_impl(
     Ok(task_id)
 }
 
-/// 运行单个任务
-/// 返回任务 ID，前端通过监听 maa-callback 事件获取完成状态
-#[tauri::command]
-pub fn maa_run_task(
-    events: State<'_, Arc<EventBus>>,
-    state: State<'_, Arc<MaaState>>,
-    instance_id: String,
-    entry: String,
-    pipeline_override: String,
-    selected_task_id: Option<String>,
-) -> Result<i64, String> {
-    info!("maa_run_task called, entry: {}", entry);
-    let result = run_task_impl(
-        events.inner(),
-        state.inner(),
-        &instance_id,
-        &entry,
-        &pipeline_override,
-        selected_task_id.as_deref(),
-    );
-    if result.is_ok() {
-        super::utils::emit_state_changed(&events, &instance_id, "task-started");
-    }
-    result
-}
-
 /// 获取任务状态的内部实现。
 pub fn get_task_status_impl(
     state: &MaaState,
@@ -2286,16 +2071,6 @@ pub fn get_task_status_impl(
     };
 
     Ok(result)
-}
-
-/// 获取任务状态
-#[tauri::command]
-pub fn maa_get_task_status(
-    state: State<Arc<MaaState>>,
-    instance_id: String,
-    task_id: i64,
-) -> Result<TaskStatus, String> {
-    get_task_status_impl(&state, &instance_id, task_id)
 }
 
 /// 显式停止请求（实例 id → 请求时刻）。
@@ -2331,12 +2106,6 @@ pub fn take_stop_request_impl(instance_id: &str) -> bool {
         }
     }
     false
-}
-
-/// 取走一次停止请求标记：返回 true 表示本轮由用户主动停止。
-#[tauri::command]
-pub fn maa_take_stop_request(instance_id: String) -> bool {
-    take_stop_request_impl(&instance_id)
 }
 
 /// 停止任务
@@ -2391,20 +2160,6 @@ pub fn stop_task_impl(state: &MaaState, instance_id: &str) -> Result<(), String>
     Ok(())
 }
 
-/// 停止任务
-#[tauri::command]
-pub fn maa_stop_task(
-    events: State<'_, Arc<EventBus>>,
-    state: State<'_, Arc<MaaState>>,
-    instance_id: String,
-) -> Result<(), String> {
-    let result = stop_task_impl(&state, &instance_id);
-    if result.is_ok() {
-        super::utils::emit_state_changed(&events, &instance_id, "task-stopped");
-    }
-    result
-}
-
 /// 覆盖已提交任务的 Pipeline 配置（用于运行中修改尚未执行的任务选项）
 /// 内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
 pub fn override_pipeline_impl(
@@ -2422,29 +2177,12 @@ pub fn override_pipeline_impl(
         .map_err(|e| e.to_string())
 }
 
-/// 覆盖已提交任务的 Pipeline 配置（用于运行中修改尚未执行的任务选项）
-#[tauri::command]
-pub fn maa_override_pipeline(
-    state: State<Arc<MaaState>>,
-    instance_id: String,
-    task_id: i64,
-    pipeline_override: String,
-) -> Result<bool, String> {
-    override_pipeline_impl(&state, &instance_id, task_id, &pipeline_override)
-}
-
 /// 检查实例是否正在运行的内部实现。
 pub fn is_running_impl(state: &MaaState, instance_id: &str) -> Result<bool, String> {
     let instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get(instance_id).ok_or("Instance not found")?;
 
     Ok(instance.tasker.as_ref().is_some_and(|t| t.running()))
-}
-
-/// 检查是否正在运行
-#[tauri::command]
-pub fn maa_is_running(state: State<Arc<MaaState>>, instance_id: String) -> Result<bool, String> {
-    is_running_impl(&state, &instance_id)
 }
 
 // ============================================================================
@@ -2462,17 +2200,6 @@ pub fn post_click_impl(state: &MaaState, instance_id: &str, x: i32, y: i32) -> R
     controller.post_click(x, y).map_err(|e| e.to_string())
 }
 
-/// 发起点击请求
-#[tauri::command]
-pub fn maa_post_click(
-    state: State<Arc<MaaState>>,
-    instance_id: String,
-    x: i32,
-    y: i32,
-) -> Result<i64, String> {
-    post_click_impl(&state, &instance_id, x, y)
-}
-
 // ============================================================================
 // 截图命令
 // ============================================================================
@@ -2486,12 +2213,6 @@ pub fn post_screencap_impl(state: &MaaState, instance_id: &str) -> Result<i64, S
         .as_ref()
         .ok_or("Controller not connected")?;
     controller.post_screencap().map_err(|e| e.to_string())
-}
-
-/// 发起截图请求
-#[tauri::command]
-pub fn maa_post_screencap(state: State<Arc<MaaState>>, instance_id: String) -> Result<i64, String> {
-    post_screencap_impl(&state, &instance_id)
 }
 
 /// 获取缓存的截图（内部实现，返回 base64 编码的 PNG 图像）
@@ -2517,15 +2238,6 @@ pub fn get_cached_image_impl(state: &MaaState, instance_id: &str) -> Result<Stri
     Ok(format!("data:image/png;base64,{}", base64_str))
 }
 
-/// 获取缓存的截图（返回 base64 编码的 PNG 图像）
-#[tauri::command]
-pub fn maa_get_cached_image(
-    state: State<Arc<MaaState>>,
-    instance_id: String,
-) -> Result<String, String> {
-    get_cached_image_impl(&state, &instance_id)
-}
-
 /// 订阅实例实时截图的内部实现（须在 tokio 运行时上下文中调用）。
 pub fn screenshot_subscribe_impl(
     state: Arc<MaaState>,
@@ -2545,27 +2257,6 @@ pub fn screenshot_subscribe_impl(
     Ok(())
 }
 
-/// 订阅实例的实时截图（后端统一驱动截图循环）
-///
-/// 多个客户端可同时订阅同一实例，后端按最快订阅者的帧率驱动唯一一份截图循环。
-/// 前端通过 `maa_get_cached_image` 获取最新缓存截图，无需自行调用 `maa_post_screencap`。
-///
-/// 必须为 async command：确保在 tokio 上下文中运行，以便获取 Handle 用于 spawn 截图循环。
-#[tauri::command]
-pub async fn maa_screenshot_subscribe(
-    state: State<'_, Arc<MaaState>>,
-    instance_id: String,
-    subscriber_id: String,
-    interval_ms: u64,
-) -> Result<(), String> {
-    screenshot_subscribe_impl(
-        state.inner().clone(),
-        instance_id,
-        subscriber_id,
-        interval_ms,
-    )
-}
-
 /// 取消实例实时截图订阅的内部实现。
 pub fn screenshot_unsubscribe_impl(
     state: &MaaState,
@@ -2576,16 +2267,6 @@ pub fn screenshot_unsubscribe_impl(
         .screenshot_service
         .unsubscribe(instance_id, subscriber_id);
     Ok(())
-}
-
-/// 取消实例的实时截图订阅
-#[tauri::command]
-pub async fn maa_screenshot_unsubscribe(
-    state: State<'_, Arc<MaaState>>,
-    instance_id: String,
-    subscriber_id: String,
-) -> Result<(), String> {
-    screenshot_unsubscribe_impl(&state, &instance_id, &subscriber_id)
 }
 
 #[cfg(test)]
@@ -2920,14 +2601,14 @@ mod stop_request_tests {
     fn stop_request_is_single_use() {
         let id = "unit-test-single-use";
         record_stop_request(id);
-        assert!(maa_take_stop_request(id.to_string()));
-        assert!(!maa_take_stop_request(id.to_string()));
+        assert!(take_stop_request_impl(id));
+        assert!(!take_stop_request_impl(id));
     }
 
     #[test]
     fn stop_request_is_per_instance() {
         record_stop_request("unit-test-a");
-        assert!(!maa_take_stop_request("unit-test-b".to_string()));
-        assert!(maa_take_stop_request("unit-test-a".to_string()));
+        assert!(!take_stop_request_impl("unit-test-b"));
+        assert!(take_stop_request_impl("unit-test-a"));
     }
 }

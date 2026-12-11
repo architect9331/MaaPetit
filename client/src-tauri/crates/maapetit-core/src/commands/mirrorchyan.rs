@@ -4,9 +4,7 @@
 //! 前端只拿到 `{ code, msg, data }`，不会接触完整 CDK，也不会把它写进日志。
 
 use serde_json::Value;
-use std::sync::Arc;
 use std::time::Duration;
-use tauri::State;
 
 use super::app_config::AppConfigState;
 use super::credential::{self, CredentialKind};
@@ -143,21 +141,6 @@ pub async fn check_mirrorchyan_update_impl(
         return Ok(value);
     }
     Err(last_error.unwrap_or_else(|| "Mirror酱连接失败或超时".to_string()))
-}
-
-/// 检查 MirrorChyan 更新（Tauri 命令封装）。
-///
-/// 返回原始 `{ code, msg, data }`，由前端复用既有的版本比较与 7001-7005
-/// 错误码展示逻辑（保持 PR #67 的 UI 语义不变）。
-#[tauri::command]
-pub async fn check_mirrorchyan_update(
-    state: State<'_, Arc<AppConfigState>>,
-    resource_id: String,
-    current_version: String,
-    channel: Option<String>,
-    user_agent: Option<String>,
-) -> Result<Value, String> {
-    check_mirrorchyan_update_impl(&state, resource_id, current_version, channel, user_agent).await
 }
 
 #[cfg(test)]

@@ -969,12 +969,6 @@ pub async fn trim_log_budgets_impl(
     .map_err(|e| e.to_string())
 }
 
-/// 仅按分区容量上限裁剪超标日志与调试产物（不受按天保留策略影响）。
-#[tauri::command]
-pub async fn trim_log_budgets(exclude_file_name: Option<String>) -> Result<CleanupStats, String> {
-    trim_log_budgets_impl(exclude_file_name).await
-}
-
 /// 查询当前本地日志与缓存空间占用统计（无 Tauri 依赖）。
 pub async fn get_storage_usage_impl(
     pending_update_path: Option<String>,
@@ -989,14 +983,6 @@ pub async fn get_storage_usage_impl(
     })
     .await
     .map_err(|e| e.to_string())
-}
-
-/// 查询当前本地日志与缓存空间占用统计。
-#[tauri::command]
-pub async fn get_storage_usage(
-    pending_update_path: Option<String>,
-) -> Result<StorageUsageReport, String> {
-    get_storage_usage_impl(pending_update_path).await
 }
 
 /// 清理 `cache/` 目录中的孤立下载文件与可重建缓存（无 Tauri 依赖）。
@@ -1025,19 +1011,6 @@ pub async fn cleanup_cache_artifacts_impl(
     .map_err(|e| e.to_string())
 }
 
-/// 清理 `cache/` 目录中的孤立下载文件与可重建缓存。
-#[tauri::command]
-pub async fn cleanup_cache_artifacts(
-    app: tauri::AppHandle,
-    pending_update_path: Option<String>,
-    force_manual: Option<bool>,
-) -> Result<CacheCleanupResult, String> {
-    use tauri::Manager;
-
-    let pearpal_window_open = app.get_webview_window("pearpal-login").is_some();
-    cleanup_cache_artifacts_impl(pending_update_path, force_manual, pearpal_window_open).await
-}
-
 /// 手动删除当前未使用的独立 WebView2 运行时目录（无 Tauri 依赖）。
 pub async fn clear_unused_webview2_runtime_impl(confirmed: bool) -> Result<CleanupStats, String> {
     if !confirmed {
@@ -1055,12 +1028,6 @@ pub async fn clear_unused_webview2_runtime_impl(confirmed: bool) -> Result<Clean
     })
     .await
     .map_err(|e| e.to_string())
-}
-
-/// 手动删除当前未使用的独立 WebView2 运行时目录（`cache/webview2_runtime`）。
-#[tauri::command]
-pub async fn clear_unused_webview2_runtime(confirmed: bool) -> Result<CleanupStats, String> {
-    clear_unused_webview2_runtime_impl(confirmed).await
 }
 
 #[cfg(test)]

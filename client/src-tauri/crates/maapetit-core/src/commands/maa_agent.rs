@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use chrono::Local;
-use tauri::State;
 
 use crate::events::{CoreEvent, EventBus};
 use crate::hdr::{BoundAgentClient, BoundTasker, ManagedController};
@@ -1406,35 +1405,6 @@ pub async fn start_tasks_impl(
     Ok(task_ids_ret)
 }
 
-/// 启动任务（支持多个 Agent）— Tauri invoke 入口，委托给 start_tasks_impl
-#[tauri::command]
-pub async fn maa_start_tasks(
-    events: State<'_, Arc<EventBus>>,
-    state: State<'_, Arc<MaaState>>,
-    instance_id: String,
-    tasks: Vec<TaskConfig>,
-    agent_configs: Option<Vec<AgentConfig>>,
-    cwd: String,
-    tcp_compat_mode: bool,
-    pi_envs: Option<HashMap<String, String>>,
-    reset_state: Option<bool>,
-    controller_info: Option<ControllerInfo>,
-) -> Result<Vec<i64>, String> {
-    start_tasks_impl(
-        events.inner().clone(),
-        &state,
-        instance_id,
-        tasks,
-        agent_configs,
-        cwd,
-        tcp_compat_mode,
-        pi_envs,
-        reset_state.unwrap_or(true),
-        controller_info,
-    )
-    .await
-}
-
 /// 停止所有 Agent 的核心实现（Tauri invoke 和 HTTP handler 共享）
 pub fn stop_agent_impl(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(), String> {
     info!("stop_agent_impl called for instance: {}", instance_id);
@@ -1504,12 +1474,6 @@ pub fn stop_agent_impl(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(
     });
 
     Ok(())
-}
-
-/// 停止所有 Agent 并断开连接 — Tauri invoke 入口，委托给 stop_agent_impl
-#[tauri::command]
-pub fn maa_stop_agent(state: State<'_, Arc<MaaState>>, instance_id: String) -> Result<(), String> {
-    stop_agent_impl(&state, &instance_id)
 }
 
 #[cfg(all(test, windows))]

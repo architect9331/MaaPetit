@@ -935,7 +935,7 @@ pub struct AggregatorIcon { pub bytes: Vec<u8>, pub mime_type: &'static str }
 type IconFlight = Shared<BoxFuture<'static, Result<Arc<AggregatorIcon>, AggregatorError>>>;
 fn icon_paths() -> &'static HashMap<String, String> {
     static PATHS: OnceLock<HashMap<String, String>> = OnceLock::new();
-    PATHS.get_or_init(|| serde_json::from_str(include_str!("../../../src/data/aggregatorWikiIcons.json")).unwrap_or_default())
+    PATHS.get_or_init(|| serde_json::from_str(include_str!("../../../../../src/data/aggregatorWikiIcons.json")).unwrap_or_default())
 }
 fn icon_path(name: &str) -> Result<(&'static str, &'static str), AggregatorError> {
     static PATH: OnceLock<regex::Regex> = OnceLock::new();
@@ -1571,45 +1571,6 @@ pub async fn aggregator_clear_cache_impl(
     endpoint: Option<String>,
 ) -> Result<AggregatorCacheStatus, String> {
     state.clear(endpoint).await.map_err(|e| e.message)
-}
-
-#[tauri::command]
-pub async fn aggregator_fetch(
-    state: tauri::State<'_, Arc<AggregatorState>>,
-    request: AggregatorFetchRequest,
-) -> Result<AggregatorFetchResponse, String> {
-    aggregator_fetch_impl(state.inner(), request).await
-}
-
-#[tauri::command]
-pub async fn aggregator_mutate(
-    state: tauri::State<'_, Arc<AggregatorState>>,
-    request: AggregatorMutateRequest,
-) -> Result<AggregatorMutateResponse, AggregatorError> {
-    aggregator_mutate_impl(&state, request).await
-}
-
-#[tauri::command]
-pub async fn aggregator_get_icon(
-    state: tauri::State<'_, Arc<AggregatorState>>,
-    name: String,
-) -> Result<AggregatorIconResponse, String> {
-    aggregator_get_icon_impl(state.inner(), &name).await
-}
-
-#[tauri::command]
-pub async fn aggregator_cache_status(
-    state: tauri::State<'_, Arc<AggregatorState>>,
-) -> Result<AggregatorCacheStatus, String> {
-    Ok(aggregator_cache_status_impl(&state).await)
-}
-
-#[tauri::command]
-pub async fn aggregator_clear_cache(
-    state: tauri::State<'_, Arc<AggregatorState>>,
-    endpoint: Option<String>,
-) -> Result<AggregatorCacheStatus, String> {
-    aggregator_clear_cache_impl(&state, endpoint).await
 }
 
 #[cfg(test)]

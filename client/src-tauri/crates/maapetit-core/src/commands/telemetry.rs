@@ -521,7 +521,6 @@ pub async fn telemetry_init_impl(config: TelemetryInitConfig) {
 }
 
 /// 前端校正遥测配置；启动期已初始化时仅更新缓存与开关，不重复建客户端。
-#[tauri::command]
 pub async fn telemetry_init(config: TelemetryInitConfig) {
     telemetry_init_impl(config).await;
 }
@@ -547,7 +546,6 @@ pub async fn telemetry_set_enabled_impl(enabled: bool, route_telemetry_enabled: 
 }
 
 /// 运行时切换遥测子开关（错误与运行诊断 / 路线与坐标调优）。
-#[tauri::command]
 pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
     telemetry_set_enabled_impl(enabled, route_telemetry_enabled).await;
 }

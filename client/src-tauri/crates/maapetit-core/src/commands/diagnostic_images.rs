@@ -22,7 +22,7 @@ pub(super) fn sanitize_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
         return Ok(bytes.to_vec());
     }
     let policy: Policy = serde_json::from_str(include_str!(
-        "../../../../resource/data/diagnostic_images.json"
+        "../../../../../../resource/data/diagnostic_images.json"
     ))
     .map_err(|error| error.to_string())?;
     let [left, top, right, bottom] =

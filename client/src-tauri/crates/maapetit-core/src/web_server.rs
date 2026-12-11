@@ -206,11 +206,11 @@ pub fn get_local_ip() -> Option<&'static str> {
     LOCAL_LAN_IP.get_or_init(detect_local_ip).as_deref()
 }
 
-/// 编译时嵌入的前端构建产物（../dist 目录）
+/// 编译时嵌入的前端构建产物（../../../dist 目录，即 client/dist）
 /// release 构建时由 beforeBuildCommand (`pnpm build`) 生成
 #[cfg(not(debug_assertions))]
 #[derive(RustEmbed)]
-#[folder = "../dist"]
+#[folder = "../../../dist"]
 struct FrontendAssets;
 
 /// dev 构建中，Vite dev server 的地址（与 tauri.conf.json devUrl 保持一致）

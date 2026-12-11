@@ -8,8 +8,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tauri::State;
-
 use crate::events::{CoreEvent, EventBus};
 
 use super::app_config::AppConfigState;
@@ -489,29 +487,6 @@ pub async fn get_github_releases_impl(
     .await
 }
 
-/// 获取 GitHub Release 列表。
-///
-/// PAT 由 Rust 侧从系统凭据库读取，前端不再传递明文 Token。
-#[tauri::command]
-pub async fn get_github_releases(
-    state: State<'_, Arc<AppConfigState>>,
-    owner: String,
-    repo: String,
-    proxy_url: Option<String>,
-    custom_mirrors: Option<Vec<String>>,
-    custom_mirrors_only: Option<bool>,
-) -> Result<Vec<GitHubRelease>, GitHubFetchError> {
-    get_github_releases_impl(
-        &state,
-        owner,
-        repo,
-        proxy_url,
-        custom_mirrors,
-        custom_mirrors_only,
-    )
-    .await
-}
-
 /// 从系统凭据库解析 GitHub PAT。
 ///
 /// 未配置 PAT 时返回 `None`（匿名请求）；只有“配置过但凭据库不可用”才报错，
@@ -841,31 +816,6 @@ pub async fn get_github_release_by_version_impl(
     .await
 }
 
-/// 根据版本号获取 GitHub Release，供 Mirror酱查询版本后的下载流程复用。
-/// 当 GitHub API 触发限流或不可用时，自动回退读取官方发布的 `SHA256SUMS.txt` 清单。
-/// PAT 由 Rust 侧从系统凭据库读取，前端不再传递明文 Token。
-#[tauri::command]
-pub async fn get_github_release_by_version(
-    state: State<'_, Arc<AppConfigState>>,
-    owner: String,
-    repo: String,
-    target_version: String,
-    proxy_url: Option<String>,
-    custom_mirrors: Option<Vec<String>>,
-    custom_mirrors_only: Option<bool>,
-) -> Result<Option<GitHubRelease>, GitHubFetchError> {
-    get_github_release_by_version_impl(
-        &state,
-        owner,
-        repo,
-        target_version,
-        proxy_url,
-        custom_mirrors,
-        custom_mirrors_only,
-    )
-    .await
-}
-
 /// 内部实现：允许调用方显式传入 PAT（或 None 表示匿名）。
 pub(crate) async fn get_github_release_by_version_with_pat(
     owner: String,
@@ -1185,32 +1135,6 @@ pub async fn download_file_impl(
         }
     }
     Err(format!("所有下载线路均不可用: {}", errors.join("; ")))
-}
-
-/// 流式下载文件，支持进度回调和取消（Tauri 命令封装）。
-#[allow(clippy::too_many_arguments)]
-#[tauri::command]
-pub async fn download_file(
-    events: State<'_, Arc<EventBus>>,
-    url: String,
-    save_path: String,
-    total_size: Option<u64>,
-    proxy_url: Option<String>,
-    expected_sha256: Option<String>,
-    custom_mirrors: Option<Vec<String>>,
-    custom_mirrors_only: Option<bool>,
-) -> Result<DownloadResult, String> {
-    download_file_impl(
-        Arc::clone(events.inner()),
-        url,
-        save_path,
-        total_size,
-        proxy_url,
-        expected_sha256,
-        custom_mirrors,
-        custom_mirrors_only,
-    )
-    .await
 }
 
 struct DownloadSource {
@@ -1678,7 +1602,6 @@ async fn download_file_attempt(
 }
 
 /// 取消下载
-#[tauri::command]
 pub fn cancel_download(save_path: String) -> Result<(), String> {
     info!("cancel_download called for: {}", save_path);
 

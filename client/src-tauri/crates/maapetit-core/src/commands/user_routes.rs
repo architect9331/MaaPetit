@@ -51,13 +51,11 @@ fn summaries(directory: PathBuf, builtin: bool) -> Vec<Value> {
     routes
 }
 
-#[tauri::command]
 pub fn list_routes() -> Result<Value, String> {
     let builtin = get_exe_directory()?.join("resource/routes/daily");
     Ok(json!({ "user": summaries(routes_dir()?, false), "builtin": summaries(builtin, true) }))
 }
 
-#[tauri::command]
 pub fn save_user_route(id: String, route: Value) -> Result<String, String> {
     let path = route_path(&id)?;
     let raw = serde_json::to_vec_pretty(&route).map_err(|_| "路线编码失败。")?;
@@ -68,7 +66,6 @@ pub fn save_user_route(id: String, route: Value) -> Result<String, String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
 pub fn delete_user_route(id: String) -> Result<(), String> {
     let path = route_path(&id)?;
     if path.is_file() {

@@ -8,12 +8,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use base64::Engine;
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::State;
 
 use super::app_config::AppConfigState;
 use super::credential_store as store;
@@ -800,35 +798,6 @@ pub fn credential_status_impl(state: &AppConfigState) -> Result<CredentialStatus
         &project_name(state),
         &OsCredentialStore,
     ))
-}
-
-/// 写入/更新凭据。写入后立即回读校验，失败则回滚旧值并报错。
-#[tauri::command]
-pub fn set_credential(
-    events: State<'_, Arc<EventBus>>,
-    state: State<'_, Arc<AppConfigState>>,
-    kind: String,
-    value: String,
-) -> Result<CredentialStatus, String> {
-    set_credential_impl(&events, &state, kind, value)
-}
-
-/// 删除凭据并清除元数据；删除失败时不修改配置，避免“看起来已清除”。
-#[tauri::command]
-pub fn delete_credential(
-    events: State<'_, Arc<EventBus>>,
-    state: State<'_, Arc<AppConfigState>>,
-    kind: String,
-) -> Result<CredentialStatus, String> {
-    delete_credential_impl(&events, &state, kind)
-}
-
-/// 查询凭据状态（只返回非敏感元数据）。
-#[tauri::command]
-pub fn credential_status(
-    state: State<'_, Arc<AppConfigState>>,
-) -> Result<CredentialStatus, String> {
-    credential_status_impl(&state)
 }
 
 fn restore_previous(account: &str, previous: Option<&str>) {

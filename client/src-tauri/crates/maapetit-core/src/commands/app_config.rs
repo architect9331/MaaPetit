@@ -6,8 +6,7 @@
 use chrono::{Local, NaiveDateTime};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use tauri::State;
+use std::sync::Mutex;
 
 use crate::events::EventBus;
 
@@ -402,30 +401,6 @@ pub fn take_config_recovery_notice_impl(
 
 // ============================================================================
 // Tauri 命令
-// ============================================================================
-
-/// 通知后端配置已变更（任一客户端保存后调用）
-///
-/// 更新 `AppConfigState` 内存缓存，并通过统一事件总线广播 `ConfigChanged`，
-/// 使所有其他客户端（浏览器 WebUI 和 Tauri 桌面端）重新拉取最新配置。
-/// 各端需配合 `consumeSelfSave` 跳过自身触发的通知。
-#[tauri::command]
-pub fn notify_config_changed(
-    events: State<'_, Arc<EventBus>>,
-    state: State<'_, Arc<AppConfigState>>,
-    config: serde_json::Value,
-) -> Result<(), String> {
-    notify_config_changed_impl(&events, &state, config)
-}
-
-/// 取走并清空配置自愈通知（前端启动时调用一次）
-#[tauri::command]
-pub fn take_config_recovery_notice(
-    state: State<'_, Arc<AppConfigState>>,
-) -> Result<Option<ConfigRecoveryNotice>, String> {
-    take_config_recovery_notice_impl(&state)
-}
-
 // ============================================================================
 // 内部辅助函数
 // ============================================================================

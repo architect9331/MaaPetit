@@ -289,7 +289,6 @@ pub async fn apply_project_patch_impl(
 }
 
 /// 应用项目文件级增量补丁（Tauri 命令封装）。
-#[tauri::command]
 pub async fn apply_project_patch(
     extract_dir: String,
     target_dir: String,

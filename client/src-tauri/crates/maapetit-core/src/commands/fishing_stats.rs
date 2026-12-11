@@ -1,10 +1,8 @@
 //! Local 06:00-game-day fishing statistics reader and management commands.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use serde_json::{json, Value};
-use tauri::State;
 
 use crate::events::{CoreEvent, EventBus};
 
@@ -173,19 +171,4 @@ pub async fn clear_fishing_stats_impl(
         .map_err(|error| error.to_string())??;
     events.emit(CoreEvent::FishingStatsChanged);
     Ok(result)
-}
-
-/// 获取本地钓鱼统计数据（Tauri 命令封装）。
-#[tauri::command]
-pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, String> {
-    get_fishing_stats_impl(account_key).await
-}
-
-/// 清空指定账号的钓鱼统计数据（Tauri 命令封装）。
-#[tauri::command]
-pub async fn clear_fishing_stats(
-    events: State<'_, Arc<EventBus>>,
-    account_key: Option<String>,
-) -> Result<Value, String> {
-    clear_fishing_stats_impl(&events, account_key).await
 }

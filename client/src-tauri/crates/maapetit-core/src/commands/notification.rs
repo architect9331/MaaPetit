@@ -698,7 +698,6 @@ fn remove_qq_bind_session(session_id: &str) {
 }
 
 /// 创建 QQ 扫码绑定任务，返回会话 id 与二维码页面地址（前端渲染二维码并轮询 qq_bind_poll）。
-#[tauri::command]
 pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
 
@@ -773,7 +772,6 @@ pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
 
 /// 轮询扫码绑定结果。临时网络错误返回 waiting 让前端继续轮询；
 /// state 为 bound 时一次性回传 appId / appSecret / userOpenid，由前端写入渠道配置。
-#[tauri::command]
 pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String> {
     let (task_id, aes_key, poll_error_log) = {
         let mut sessions = QQ_BIND_SESSIONS
@@ -1265,7 +1263,6 @@ async fn send_one(config: &NotificationConfig, title: &str, content: &str) -> Re
 /// 单渠道失败不影响其他渠道；整批受总超时约束：各渠道在 JoinSet 中并发，
 /// 到期后 abort_all 统一取消未完成的任务（不会在后台继续发送），被取消的渠道
 /// 以「总超时」记为失败。JoinSet 是普通 API，不依赖 tokio macros 特性。
-#[tauri::command]
 pub async fn send_external_notifications(
     configs: Vec<NotificationConfig>,
     title: String,
@@ -1320,7 +1317,6 @@ pub async fn send_external_notifications(
 }
 
 /// 测试发送单个渠道（设置页「发送测试」按钮，使用当前卡片上编辑中的配置）
-#[tauri::command]
 pub async fn test_external_notification(
     config: NotificationConfig,
     title: String,

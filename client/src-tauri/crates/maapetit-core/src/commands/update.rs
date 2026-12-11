@@ -3,8 +3,7 @@
 //! 提供解压、增量/全量更新、文件移动等功能
 
 use log::{info, warn};
-use std::sync::{Arc, Mutex};
-use tauri::State;
+use std::sync::Mutex;
 
 use super::file_ops::get_exe_dir;
 use super::project_patch::checked_join;
@@ -60,19 +59,7 @@ pub fn end_update_install_impl(state: &MaaState) -> Result<(), String> {
     Ok(())
 }
 
-/// 尝试获取更新安装锁（Tauri 命令封装）。
-#[tauri::command]
-pub fn begin_update_install(state: State<'_, Arc<MaaState>>) -> Result<bool, String> {
-    try_begin_update_install(&state)
-}
-
-/// 释放更新安装锁（Tauri 命令封装）。
-#[tauri::command]
-pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String> {
-    end_update_install_impl(&state)
-}
-
-pub(super) fn verify_update_restart(state: &MaaState) -> Result<(), String> {
+pub fn verify_update_restart(state: &MaaState) -> Result<(), String> {
     let activity = state.update_activity.lock().map_err(|e| e.to_string())?;
     if !activity.installing {
         return Err("更新安装锁已释放，已取消重启。".to_string());
@@ -109,7 +96,6 @@ mod update_activity_tests {
 }
 
 /// 解压压缩文件到指定目录，支持 zip 和 tar.gz/tgz 格式
-#[tauri::command]
 pub fn extract_zip(zip_path: String, dest_dir: String) -> Result<(), String> {
     info!("extract_zip called: {} -> {}", zip_path, dest_dir);
 
@@ -190,7 +176,6 @@ fn extract_tar_gz(tar_path: &str, dest_dir: &str) -> Result<(), String> {
 }
 
 /// 检查解压目录中是否存在 changes.json（增量包标识）
-#[tauri::command]
 pub fn check_changes_json(extract_dir: String) -> Result<Option<ChangesJson>, String> {
     let changes_path = std::path::Path::new(&extract_dir).join("changes.json");
 
@@ -242,7 +227,6 @@ pub fn cleanup_dir_contents(dir: &std::path::Path) -> (usize, usize) {
 
 /// 将文件或目录移动到程序目录下的 cache/old 文件夹，处理重名冲突
 /// 供前端调用，统一文件移动逻辑
-#[tauri::command]
 pub fn move_file_to_old(file_path: String) -> Result<(), String> {
     let path = std::path::Path::new(&file_path);
     move_to_old_folder(path)
@@ -321,7 +305,6 @@ fn remove_path(path: &std::path::Path) -> std::io::Result<()> {
 
 /// 应用增量更新：将 deleted 中的文件移动到 old 文件夹，然后复制新文件
 /// 即使移动旧文件失败，也会继续复制新文件，确保程序可用
-#[tauri::command]
 pub fn apply_incremental_update(
     extract_dir: String,
     target_dir: String,
@@ -398,7 +381,6 @@ pub fn apply_incremental_update(
 
 /// 应用全量更新：将与新包根目录同名的文件夹/文件移动到 old 文件夹，然后复制新文件
 /// 即使移动旧文件失败，也会继续复制新文件，确保程序可用
-#[tauri::command]
 pub fn apply_full_update(extract_dir: String, target_dir: String) -> Result<(), String> {
     info!("apply_full_update called");
     info!("extract_dir: {}, target_dir: {}", extract_dir, target_dir);
@@ -646,7 +628,6 @@ fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> Result<()
 /// 更新完成后清理残留产物：
 /// 1. 删除 target_dir/changes.json（增量包标识，更新后无需保留）
 /// 2. 删除 cache_dir 下所有 *.downloading 临时文件
-#[tauri::command]
 pub fn cleanup_update_artifacts(target_dir: String, cache_dir: String) -> Result<(), String> {
     // 删除 target_dir/changes.json
     let changes_path = std::path::Path::new(&target_dir).join("changes.json");
@@ -680,7 +661,6 @@ pub fn cleanup_update_artifacts(target_dir: String, cache_dir: String) -> Result
 }
 
 /// 清理临时解压目录
-#[tauri::command]
 pub fn cleanup_extract_dir(extract_dir: String) -> Result<(), String> {
     info!("cleanup_extract_dir: {}", extract_dir);
 
@@ -695,7 +675,6 @@ pub fn cleanup_extract_dir(extract_dir: String) -> Result<(), String> {
 
 /// 兜底更新：当正常更新失败时，将新文件解压到 v版本号 文件夹
 /// 并复制 config 文件夹，让用户可以临时使用新版本
-#[tauri::command]
 pub fn fallback_update(
     extract_dir: String,
     target_dir: String,
