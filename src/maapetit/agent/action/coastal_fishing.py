@@ -73,6 +73,7 @@ from maapetit.agent.coastal_vision import (
     match_shore_progress,
     normalize_fish_target_quality,
     plan_coastal_contour_2d,
+    resolve_coastal_cast_strategy,
     segment_coastal_scene,
     segment_open_ocean,
     select_fish_shadows,
@@ -88,7 +89,7 @@ from maapetit.agent.fishing_stop import (
     parse_fishing_stop_policy,
 )
 from maapetit.agent.fishing_vision import (
-    BAG_FULL_KEYWORDS,
+    MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS,
     BiteHit,
     CATCH_TOAST_ROI,
     CENTER_TOAST_ROI,
@@ -98,7 +99,7 @@ from maapetit.agent.fishing_vision import (
     NO_STAMINA_KEYWORDS,
     detect_incoming_call_popup,
     dismiss_fishing_blocking_popup,
-    has_fishing_social_popup,
+    has_fishing_blocking_popup_cue,
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
@@ -1000,10 +1001,10 @@ class CoastalFishingAction(CustomAction):
                 break
             if (now_b - last_popup_check_at) >= 1.2:
                 last_popup_check_at = now_b
-                friend_hit = has_fishing_social_popup(frame)
+                popup_hit = has_fishing_blocking_popup_cue(frame)
                 rod_occluded = False
                 if (
-                    not friend_hit
+                    not popup_hit
                     and getattr(vision, "rod_action_ready", False)
                     and not is_idle_hud(vision, frame)
                     and not is_cast_line_active(vision, frame)
@@ -1012,7 +1013,7 @@ class CoastalFishingAction(CustomAction):
                     rod_occluded = occluded_hud_streak >= 2
                 else:
                     occluded_hud_streak = 0
-                if friend_hit or rod_occluded:
+                if popup_hit or rod_occluded:
                     pop_res = dismiss_fishing_blocking_popup(runtime, frame)
                     cleared, after_pop = pop_res if isinstance(pop_res, tuple) else (bool(pop_res), None)
                     occluded_hud_streak = 0
@@ -3436,6 +3437,7 @@ class CoastalFishingAction(CustomAction):
         footprints_vision = CollectionAssistVision() if auto_claim_footprints else None
         footprints_state = HudFootprintsClaimState()
         target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
+        cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
         desired_offset_px = max(-40.0, min(260.0, float(params.get("coast_offset_px", 45.0))))
         allow_start_map_return = False if legacy_steering else bool(params.get("allow_start_map_return", False))
 
@@ -3473,7 +3475,9 @@ class CoastalFishingAction(CustomAction):
             )
             eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
             fp_note = " + 自动领足迹" if (auto_claim_footprints and footprints_vision is not None and footprints_vision.ready) else ""
-            runtime.log(f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 落点闭环瞄准{quality_note}{eat_note}{fp_note}）……")
+            runtime.log(
+                f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 抛竿策略：{cast_strategy.label_zh}{quality_note}{eat_note}{fp_note}）……"
+            )
 
         fwd_b = adapter.bindings.get("forward")
 
@@ -3506,7 +3510,7 @@ class CoastalFishingAction(CustomAction):
             else FishingSessionTracker(
                 "coastal",
                 record_harvest=record_harvest,
-                meta={"target_quality": target_quality},
+                meta={"target_quality": target_quality, "cast_strategy": cast_strategy.key},
                 clock=active_clock(),
             )
         )
@@ -3645,7 +3649,7 @@ class CoastalFishingAction(CustomAction):
                     or getattr(fishing_vision, "rod_action_ready", False)
                 )
             )
-            if has_fishing_social_popup(init_frame) or (
+            if has_fishing_blocking_popup_cue(init_frame) or (
                 init_hud_checkable and not is_idle_hud(fishing_vision, init_frame)
             ):
                 pop_res = dismiss_fishing_blocking_popup(runtime, init_frame)
@@ -3770,11 +3774,12 @@ class CoastalFishingAction(CustomAction):
                         stall_grace_until = task_time.monotonic() + 2.5
                         continue
 
-                # 1. Periodic bag full / rod durability stop guard (scoped to toast ROI to avoid full-screen OCR stalls).
+                # 1. Periodic multiplayer vitality stop guard (scoped to toast ROI to avoid full-screen OCR stalls).
                 if (not patrol_only) and now - last_bag_check_at >= 3.0:
                     last_bag_check_at = now
-                    if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
-                        runtime.log("检测到背包已满或钓具状态提示，海岸巡逻钓鱼安全停止。")
+                    if runtime.find_text(MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
+                        stop_reason = "联机生机值已耗尽"
+                        runtime.log("检测到「联机生机值已耗尽」，海岸巡逻钓鱼安全停止。")
                         break
 
                 # 2. Dismiss lingering catch/dialogue bubble or "还不是很饿" overeat confirmation choice.
@@ -3843,7 +3848,7 @@ class CoastalFishingAction(CustomAction):
                         or getattr(fishing_vision, "rod_action_ready", False)
                     )
                 )
-                friend_popup_hint = now >= next_social_popup_check_at and has_fishing_social_popup(frame)
+                popup_hint = now >= next_social_popup_check_at and has_fishing_blocking_popup_cue(frame)
                 # Guard against translucent/blurred modals (e.g. monthly card) where the blurred Tab
                 # icon still satisfies `is_tool_visible` while the crisp idle rod icon disappears.
                 if (
@@ -3858,7 +3863,7 @@ class CoastalFishingAction(CustomAction):
                 else:
                     blurred_rod_occluded_streak = 0
                 blurred_modal_hint = blurred_rod_occluded_streak >= 4
-                if (hud_checkable and not is_idle_hud(fishing_vision, frame)) or friend_popup_hint or blurred_modal_hint:
+                if (hud_checkable and not is_idle_hud(fishing_vision, frame)) or popup_hint or blurred_modal_hint:
                     _sync_sprint(frame, now, want=False)
                     if walking:
                         adapter._up(fwd_b)
@@ -3874,11 +3879,11 @@ class CoastalFishingAction(CustomAction):
                         fish_confirm_streak = 0
                         stall_grace_until = task_time.monotonic() + 2.0
                         continue
-                    rechk_friend_popup = now >= next_social_popup_check_at and has_fishing_social_popup(rechk)
+                    rechk_popup = now >= next_social_popup_check_at and has_fishing_blocking_popup_cue(rechk)
                     if (
                         not runtime.stopped
                         and detector.detect(rechk) is None
-                        and (not is_idle_hud(fishing_vision, rechk) or rechk_friend_popup or blurred_modal_hint)
+                        and (not is_idle_hud(fishing_vision, rechk) or rechk_popup or blurred_modal_hint)
                     ):
                         pop_res = dismiss_fishing_blocking_popup(runtime, rechk)
                         cleared = pop_res[0] if isinstance(pop_res, tuple) else bool(pop_res)
@@ -3899,7 +3904,7 @@ class CoastalFishingAction(CustomAction):
                             place_warned = False
                             stall_grace_until = task_time.monotonic() + 2.5
                             continue
-                        if friend_popup_hint or rechk_friend_popup:
+                        if popup_hint or rechk_popup:
                             next_social_popup_check_at = task_time.monotonic() + 5.0
                         if is_idle_hud(fishing_vision, rechk):
                             hidden_hud_miss_streak = 0
@@ -4129,6 +4134,8 @@ class CoastalFishingAction(CustomAction):
                                     target_quality=target_quality,
                                     tracker=adaptive_tracker,
                                     abort_check=stop_ctrl.make_duration_abort_check(),
+                                    verify_fish_before_release=cast_strategy.verify_fish_before_release,
+                                    predictive_lead=cast_strategy.predictive_lead,
                                 )
                                 if aim_res.status == "stopped" or runtime.stopped:
                                     return False
@@ -4199,6 +4206,7 @@ class CoastalFishingAction(CustomAction):
                                         return False
                                     aim_extra_meta = {
                                         "target_quality": target_quality,
+                                        "cast_strategy": cast_strategy.key,
                                         "ocean_side": ocean_side,
                                         "ocean_mode": adaptive_tracker.last_ocean_mode,
                                     }
@@ -4312,10 +4320,17 @@ class CoastalFishingAction(CustomAction):
                                     gold_catches += 1
                                 try_bind_tracker_account(stats_tracker, runtime, frame=last_patrol_frame)
                                 stats_tracker.note_catch_rarity(c_name, c_rarity)
-                                if getattr(self, "_last_catch_radiant", False):
+                                is_radiant_catch = bool(getattr(self, "_last_catch_radiant", False))
+                                if is_radiant_catch:
                                     stats_tracker.note_catch_radiant(c_name)
                                 if getattr(self, "_last_catch_new", False):
                                     stats_tracker.new_catches += 1
+                                stats_tracker.note_last_catch(
+                                    c_name,
+                                    rarity=c_rarity,
+                                    is_radiant=is_radiant_catch,
+                                    cast_no=casts,
+                                )
                                 stats_tracker.sync(
                                     casts=casts,
                                     catches=catches,
@@ -5209,6 +5224,7 @@ class CoastalFishingAction(CustomAction):
                     turnarounds=turnarounds,
                     pier_bypasses=pier_bypasses,
                     target_quality=target_quality,
+                    cast_strategy=cast_strategy.key,
                     walk_s=round(walk_time, 1),
                     aim_cancels=aim_cancels,
                     cancel_reasons=dict(cancel_reasons),

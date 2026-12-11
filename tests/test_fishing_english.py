@@ -112,6 +112,22 @@ class EnglishFishingStatusTests(unittest.TestCase):
                 result = Runtime.find_text(rt, vision.NO_STAMINA_KEYWORDS, roi=vision.CENTER_TOAST_ROI)
                 self.assertIs(result, hit if expected else None)
 
+    def test_multiplayer_vitality_guard_matches_only_the_supported_toast(self) -> None:
+        for text, expected in (
+            ("联机生机值已耗尽", True),
+            ("联机生机值已耗尽！", True),
+            ("背包已满", False),
+            ("鱼竿损坏", False),
+            ("Your Backpack Is Full!", False),
+        ):
+            with self.subTest(text=text):
+                hit = OCRHit(text, (280, 118, 460, 28))
+                rt = SimpleNamespace(ocr=lambda **_kw: [hit])
+                result = Runtime.find_text(
+                    rt, vision.MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS, roi=vision.CENTER_TOAST_ROI,
+                )
+                self.assertIs(result, hit if expected else None)
+
     def test_bazaar_does_not_run_escape_ocr_after_reeling(self) -> None:
         frame = object()
         rt = SimpleNamespace(

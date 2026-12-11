@@ -1,16 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  Bug,
-  RefreshCw,
-  FolderOpen,
-  ScrollText,
-  Network,
-  Archive,
-  Eraser,
-  HardDrive,
-  Trash2,
-} from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 
@@ -29,6 +19,8 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { isTauri, getDebugDir, getConfigDir, openDirectory } from '@/utils/paths';
 import { useExportLogs } from '@/utils/useExportLogs';
 import { SwitchButton } from '@/components/FormControls';
+import { HelpTip } from '@/components/ui/HelpTip';
+import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { ExportLogsModal } from './ExportLogsModal';
 
 const RETENTION_DAY_OPTIONS = [7, 14, 30, 90] as const;
@@ -185,13 +177,10 @@ export function DebugSection() {
   } | null>(null);
 
   const { exportModal, handleExportLogs, closeExportModal, openExportedFile } = useExportLogs();
-
   const version = projectInterface?.version || '0.1.0';
 
-  // 版本信息（用于调试展示）
   useEffect(() => {
     const loadVersions = async () => {
-      // mxu 版本
       if (isTauri()) {
         try {
           const { getVersion } = await import('@tauri-apps/api/app');
@@ -203,17 +192,14 @@ export function DebugSection() {
         setMxuVersion(__MXU_VERSION__ || null);
       }
 
-      // maafw 版本（Tauri 直接调用，浏览器走 HTTP API）
       try {
         setMaafwVersion(await maaService.getVersion());
       } catch {
         setMaafwVersion(null);
       }
 
-      // 路径信息和系统信息（仅在 Tauri 环境有意义）
       if (isTauri()) {
         try {
-          const { invoke } = await import('@tauri-apps/api/core');
           const [exeDirResult, cwdResult, sysInfo, webview2DirResult] = await Promise.all([
             invoke<string>('get_exe_dir'),
             invoke<string>('get_cwd'),
@@ -236,327 +222,328 @@ export function DebugSection() {
           setCwd(null);
           setSystemInfo(null);
         }
-      } else {
-        // 浏览器环境：从 store 读取后端真实 OS/架构
-        if (backendOS) {
-          setSystemInfo({
-            os: backendOS,
-            osVersion: '',
-            arch: backendArch || '',
-            tauriVersion: '',
-          });
-        }
+      } else if (backendOS) {
+        setSystemInfo({
+          os: backendOS,
+          osVersion: '',
+          arch: backendArch || '',
+          tauriVersion: '',
+        });
       }
     };
 
-    loadVersions();
-  }, []);
+    void loadVersions();
+  }, [backendArch, backendOS]);
 
-  // 调试：打开配置目录
   const handleOpenConfigDir = async () => {
-    if (!isTauri() || !dataPath) {
-      loggers.ui.warn('仅 Tauri 环境支持打开目录, dataPath:', dataPath);
-      return;
-    }
-
+    if (!isTauri() || !dataPath) return;
     try {
       const configPath = await getConfigDir();
-      loggers.ui.info('打开配置目录:', configPath);
       await openDirectory(configPath);
     } catch (err) {
       loggers.ui.error('打开配置目录失败:', err);
     }
   };
 
-  // 调试：打开日志目录
   const handleOpenLogDir = async () => {
-    if (!isTauri() || !dataPath) {
-      loggers.ui.warn('仅 Tauri 环境支持打开目录, dataPath:', dataPath);
-      return;
-    }
-
+    if (!isTauri() || !dataPath) return;
     try {
       const logPath = await getDebugDir();
-      loggers.ui.info('打开日志目录:', logPath);
       await openDirectory(logPath);
     } catch (err) {
       loggers.ui.error('打开日志目录失败:', err);
     }
   };
 
+  const tauriRuntime = isTauri();
+
   return (
-    <section id="section-debug" className="space-y-4 scroll-mt-4">
-      <h2 className="text-sm font-semibold text-text-primary uppercase tracking-wider flex items-center gap-2">
-        <Bug className="w-4 h-4" />
-        {t('debug.title')}
-      </h2>
+    <section id="section-debug" className="space-y-4">
+      <h2 className="text-base font-bold text-text-primary">{t('debug.title')}</h2>
 
-      <div className="bg-bg-secondary rounded-xl p-4 border border-border space-y-4">
-        {/* 版本信息 */}
-        <div className="text-sm text-text-secondary space-y-1">
-          <p className="font-medium text-text-primary">{t('debug.versions')}</p>
-          <p>
-            {t('debug.interfaceVersion', { name: projectInterface?.name || 'interface' })}:{' '}
-            <span className="font-mono text-text-primary">{version || '-'}</span>
-          </p>
-          <p>
-            {t('debug.maafwVersion')}:{' '}
-            <span className="font-mono text-text-primary">
-              {maafwVersion || t('maa.notInitialized')}
-            </span>
-          </p>
-          <p>
-            {t('debug.mxuVersion')}:{' '}
-            <span className="font-mono text-text-primary">{mxuVersion || '-'}</span>
-          </p>
-        </div>
-
-        {/* 环境信息 */}
-        <div className="text-sm text-text-secondary space-y-1">
-          <p>
-            {t('debug.environment')}:{' '}
-            <span className="font-mono text-text-primary">
-              {isTauri() ? t('debug.envTauri') : t('debug.envBrowser')}
-            </span>
-          </p>
-        </div>
-
-        {/* 系统信息 */}
-        {systemInfo && (
-          <div className="text-sm text-text-secondary space-y-1">
-            <p className="font-medium text-text-primary">{t('debug.systemInfo')}</p>
-            <p>
-              {t('debug.operatingSystem')}:{' '}
-              <span className="font-mono text-text-primary">{systemInfo.osVersion}</span>
-            </p>
-            <p>
-              {t('debug.architecture')}:{' '}
-              <span className="font-mono text-text-primary">{systemInfo.arch}</span>
-            </p>
-            <p>
-              {t('debug.tauriVersion')}:{' '}
-              <span className="font-mono text-text-primary">{systemInfo.tauriVersion}</span>
-            </p>
-          </div>
-        )}
-
-        {/* 路径信息（仅 Tauri 环境显示） */}
-        {isTauri() && (exeDir || cwd) && (
-          <div className="text-sm text-text-secondary space-y-1">
-            <p className="font-medium text-text-primary">{t('debug.pathInfo')}</p>
-            {cwd && (
-              <p className="break-all">
-                {t('debug.cwd')}: <span className="font-mono text-text-primary text-xs">{cwd}</span>
-              </p>
-            )}
-            {exeDir && (
-              <p className="break-all">
-                {t('debug.exeDir')}:{' '}
-                <span className="font-mono text-text-primary text-xs">{exeDir}</span>
-              </p>
-            )}
-            <p className="break-all">
-              {t('debug.webview2Dir')}:{' '}
-              <span className="font-mono text-text-primary text-xs">
-                {webview2Dir
-                  ? webview2Dir.system
-                    ? `(${t('debug.webview2System')})`
-                    : webview2Dir.path
-                  : '-'}
-              </span>
-            </p>
-          </div>
-        )}
-
-        {/* 本地存储与缓存占用（仅 Tauri 环境显示） */}
-        {isTauri() && (
-          <div className="pt-4 border-t border-border space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-sm font-medium text-text-primary flex items-center gap-2">
-                <HardDrive className="w-4 h-4 text-accent" />
-                {t('debug.storageUsageTitle')}
-              </p>
-              <button
-                onClick={() => void refreshStorageUsage()}
-                disabled={loadingStorage}
-                className="flex items-center gap-1.5 px-2.5 py-1 text-xs bg-bg-tertiary hover:bg-bg-hover text-text-secondary rounded-md transition-colors disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loadingStorage ? 'animate-spin' : ''}`} />
-                {t('debug.storageUsageRefresh')}
+      {/* 版本、系统与路径信息 */}
+      <div className="mp-card">
+        <div className="mp-card-head">
+          <h3 className="mp-card-title">{t('debug.versions')}</h3>
+          {tauriRuntime && (
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={handleOpenConfigDir} className="mp-btn mp-btn-sm">
+                {t('debug.openConfigDir')}
+              </button>
+              <button type="button" onClick={handleOpenLogDir} className="mp-btn mp-btn-sm">
+                {t('debug.openLogDir')}
               </button>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              <div className="bg-bg-tertiary/60 rounded-lg px-3 py-2 space-y-0.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-text-secondary">{t('debug.storageLogs')}</span>
-                  <span className="font-mono font-medium text-text-primary">
-                    {storageUsage ? formatStorageBytes(storageUsage.logsBytes) : '-'}
-                  </span>
-                </div>
-                {storageUsage && (storageUsage.visionBytes > 0 || storageUsage.onErrorBytes > 0) && (
-                  <p className="text-[11px] text-text-muted">
-                    {t('debug.storageLogsBreakdown', {
-                      vision: formatStorageBytes(storageUsage.visionBytes),
-                      onError: formatStorageBytes(storageUsage.onErrorBytes),
-                    })}
-                  </p>
-                )}
-              </div>
-
-              <div className="bg-bg-tertiary/60 rounded-lg px-3 py-2 space-y-0.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-text-secondary">{t('debug.storageCache')}</span>
-                  <span className="font-mono font-medium text-text-primary">
-                    {storageUsage ? formatStorageBytes(storageUsage.cacheBytes) : '-'}
-                  </span>
-                </div>
-                {storageUsage?.webviewCleanupScheduled && (
-                  <p className="text-[11px] text-accent">{t('debug.storageCacheScheduled')}</p>
-                )}
-              </div>
-
-              {storageUsage && storageUsage.webviewRuntimeBytes > 0 && (
-                <div className="sm:col-span-2 bg-bg-tertiary/60 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="text-text-secondary">
-                        {t('debug.storageWebviewRuntime')}
-                      </span>
-                      <span className="font-mono font-medium text-text-primary">
-                        {formatStorageBytes(storageUsage.webviewRuntimeBytes)}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-text-muted">
-                      {storageUsage.webviewRuntimeInUse
-                        ? t('debug.storageWebviewRuntimeInUse')
-                        : t('debug.storageWebviewRuntimeUnused')}
-                    </p>
-                  </div>
-                  {!storageUsage.webviewRuntimeInUse && (
-                    <button
-                      onClick={() => setConfirmClearRuntime(true)}
-                      disabled={clearingRuntime}
-                      className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs bg-bg-secondary hover:bg-bg-hover border border-border rounded-md transition-colors disabled:opacity-50 shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      {t('debug.clearWebviewRuntime')}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
+          )}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 text-xs">
+          <div className="px-4 py-2 border-b sm:border-r border-border flex items-center justify-between gap-3 min-w-0">
+            <span className="text-text-muted shrink-0">
+              {projectInterface?.name || 'MaaPetit'} 版本
+            </span>
+            <span className="font-mono text-text-primary truncate">{version}</span>
           </div>
-        )}
-
-        {/* 操作按钮 */}
-        <div className="flex flex-wrap gap-2">
-          <button
-            onClick={handleOpenConfigDir}
-            className="flex items-center gap-2 px-3 py-2 text-sm bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors"
-          >
-            <FolderOpen className="w-4 h-4" />
-            {t('debug.openConfigDir')}
-          </button>
-          <button
-            onClick={handleOpenLogDir}
-            className="flex items-center gap-2 px-3 py-2 text-sm bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors"
-          >
-            <ScrollText className="w-4 h-4" />
-            {t('debug.openLogDir')}
-          </button>
-          <button
-            onClick={handleExportLogs}
-            disabled={exportModal.show && exportModal.status === 'exporting'}
-            className="flex items-center gap-2 px-3 py-2 text-sm bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors disabled:opacity-50"
-            title={t('debug.exportLogsHint')}
-          >
-            <Archive className="w-4 h-4" />
-            {t('debug.exportLogs')}
-          </button>
-          {isTauri() && (
+          <div className="px-4 py-2 border-b border-border flex items-center justify-between gap-3 min-w-0">
+            <span className="text-text-muted shrink-0">maafw 版本</span>
+            <span className="font-mono text-text-primary truncate">{maafwVersion || '—'}</span>
+          </div>
+          <div className="px-4 py-2 border-b sm:border-r border-border flex items-center justify-between gap-3 min-w-0">
+            <span className="text-text-muted shrink-0">MXU 版本</span>
+            <span className="font-mono text-text-primary truncate">{mxuVersion || '—'}</span>
+          </div>
+          <div className="px-4 py-2 border-b border-border flex items-center justify-between gap-3 min-w-0">
+            <span className="text-text-muted shrink-0">Tauri 版本</span>
+            <span className="font-mono text-text-primary truncate">
+              {systemInfo?.tauriVersion || '—'}
+            </span>
+          </div>
+          <div className="px-4 py-2 border-b sm:border-r border-border flex items-center justify-between gap-3 min-w-0">
+            <span className="text-text-muted shrink-0">运行环境</span>
+            <span className="text-text-primary truncate">
+              {tauriRuntime ? t('debug.envTauri') : t('debug.envBrowser')}
+            </span>
+          </div>
+          <div className="px-4 py-2 border-b border-border flex items-center justify-between gap-3 min-w-0">
+            <span className="text-text-muted shrink-0">{t('debug.systemInfo')}</span>
+            <span className="font-mono text-text-primary truncate">
+              {systemInfo
+                ? `${systemInfo.osVersion || systemInfo.os} ${systemInfo.arch}`.trim()
+                : '—'}
+            </span>
+          </div>
+          {tauriRuntime && (
             <>
-              <button
-                onClick={() => setConfirmClearLogs(true)}
-                disabled={clearingLogs || logsInUse}
-                title={logsInUse ? t('debug.clearLogFilesBusy') : t('debug.clearLogFiles')}
-                className="flex items-center gap-2 px-3 py-2 text-sm bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <Eraser className="w-4 h-4" />
-                {t('debug.clearLogFiles')}
-              </button>
-              <button
-                onClick={() => setConfirmClearCache(true)}
-                disabled={clearingCache || cacheInUse}
-                title={cacheInUse ? t('debug.clearCacheBusy') : t('debug.clearCache')}
-                className="flex items-center gap-2 px-3 py-2 text-sm bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <Trash2 className="w-4 h-4" />
-                {t('debug.clearCache')}
-              </button>
+              <div className="px-4 py-2 border-b sm:border-r border-border flex items-center justify-between gap-3 min-w-0">
+                <span className="text-text-muted shrink-0">当前工作目录</span>
+                <span className="font-mono text-text-primary truncate" title={cwd || ''}>
+                  {cwd || '—'}
+                </span>
+              </div>
+              <div className="px-4 py-2 border-b border-border flex items-center justify-between gap-3 min-w-0">
+                <span className="text-text-muted shrink-0">程序所在目录</span>
+                <span className="font-mono text-text-primary truncate" title={exeDir || ''}>
+                  {exeDir || '—'}
+                </span>
+              </div>
+              <div className="px-4 py-2 sm:col-span-2 flex items-center justify-between gap-3 min-w-0">
+                <span className="text-text-muted shrink-0">WebView2 目录</span>
+                <span className="font-mono text-text-primary truncate">
+                  {webview2Dir
+                    ? webview2Dir.system
+                      ? t('debug.webview2System')
+                      : webview2Dir.path
+                    : '—'}
+                </span>
+              </div>
             </>
           )}
         </div>
+      </div>
 
-        {isTauri() && (
-          <div className="flex items-center justify-between gap-3 pt-4 border-t border-border">
-            <div>
-              <span className="font-medium text-text-primary">{t('debug.logRetention')}</span>
-              <p className="text-xs text-text-muted mt-0.5">{t('debug.logRetentionHint')}</p>
-            </div>
-            <select
-              value={logRetentionDays}
-              onChange={(event) => {
-                const days = Number(event.target.value);
-                if (days === 0) setLogRetentionDays(0);
-                else setPendingRetentionDays(days);
-              }}
-              className="px-3 py-2 text-sm bg-bg-tertiary rounded-lg border border-border"
+      {/* 本地存储与日志导出 */}
+      <div className="mp-card">
+        <div className="mp-card-head">
+          <h3 className="mp-card-title">{t('debug.storageUsageTitle')}</h3>
+          {tauriRuntime && (
+            <button
+              type="button"
+              onClick={() => void refreshStorageUsage()}
+              disabled={loadingStorage}
+              className="mp-btn mp-btn-sm"
             >
-              <option value={0}>{t('debug.keepAllLogs')}</option>
-              {RETENTION_DAY_OPTIONS.map((days) => (
-                <option key={days} value={days}>
-                  {t('debug.keepLogDays', { days })}
-                </option>
-              ))}
-            </select>
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingStorage ? 'animate-spin' : ''}`} />
+              <span>{t('debug.storageUsageRefresh')}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="mp-set-row-label">
+                <span>{t('debug.storageLogs')}</span>
+                <HelpTip
+                  alwaysVisible
+                  content={
+                    storageUsage && (storageUsage.visionBytes > 0 || storageUsage.onErrorBytes > 0)
+                      ? `${t('debug.storageLogsBreakdown', {
+                          vision: formatStorageBytes(storageUsage.visionBytes),
+                          onError: formatStorageBytes(storageUsage.onErrorBytes),
+                        })}；${t('debug.exportLogsHint')}`
+                      : t('debug.exportLogsHint')
+                  }
+                />
+              </div>
+              {tauriRuntime && (
+                <span className="mp-pill mp-pill-neutral font-mono tabular-nums">
+                  {storageUsage ? formatStorageBytes(storageUsage.logsBytes) : '—'}
+                </span>
+              )}
+            </div>
           </div>
+          <div className="mp-set-row-right">
+            <button
+              type="button"
+              onClick={handleExportLogs}
+              disabled={!tauriRuntime || (exportModal.show && exportModal.status === 'exporting')}
+              title={!tauriRuntime ? t('common.desktopOnly') : t('debug.exportLogs')}
+              className="mp-btn mp-btn-sm disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              {t('debug.exportLogs')}
+            </button>
+            {tauriRuntime && (
+              <button
+                type="button"
+                onClick={() => setConfirmClearLogs(true)}
+                disabled={clearingLogs || logsInUse}
+                title={logsInUse ? t('debug.clearLogFilesBusy') : t('debug.clearLogFiles')}
+                className="mp-btn mp-btn-sm mp-btn-ghost text-error hover:text-error disabled:opacity-45"
+              >
+                {t('debug.clearLogFiles')}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {tauriRuntime && (
+          <>
+            <div className="mp-set-row">
+              <div className="mp-set-row-left">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="mp-set-row-label">
+                    <span>{t('debug.storageCache')}</span>
+                    <HelpTip
+                      alwaysVisible
+                      content={
+                        storageUsage?.webviewCleanupScheduled
+                          ? t('debug.storageCacheScheduled')
+                          : '清理孤立旧安装包与临时缓存，不影响配置、工作台进度和登录状态'
+                      }
+                    />
+                  </div>
+                  <span className="mp-pill mp-pill-neutral font-mono tabular-nums">
+                    {storageUsage ? formatStorageBytes(storageUsage.cacheBytes) : '—'}
+                  </span>
+                </div>
+              </div>
+              <div className="mp-set-row-right">
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearCache(true)}
+                  disabled={clearingCache || cacheInUse}
+                  title={cacheInUse ? t('debug.clearCacheBusy') : t('debug.clearCache')}
+                  className="mp-btn mp-btn-sm disabled:opacity-45"
+                >
+                  {t('debug.clearCache')}
+                </button>
+              </div>
+            </div>
+
+            {storageUsage && storageUsage.webviewRuntimeBytes > 0 && (
+              <div className="mp-set-row">
+                <div className="mp-set-row-left">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="mp-set-row-label">
+                      <span>{t('debug.storageWebviewRuntime')}</span>
+                      <HelpTip
+                        alwaysVisible
+                        content={
+                          storageUsage.webviewRuntimeInUse
+                            ? t('debug.storageWebviewRuntimeInUse')
+                            : t('debug.storageWebviewRuntimeUnused')
+                        }
+                      />
+                    </div>
+                    <span className="mp-pill mp-pill-neutral font-mono tabular-nums">
+                      {formatStorageBytes(storageUsage.webviewRuntimeBytes)} ·{' '}
+                      {storageUsage.webviewRuntimeInUse
+                        ? t('debug.storageWebviewRuntimeInUse')
+                        : t('debug.storageWebviewRuntimeUnused')}
+                    </span>
+                  </div>
+                </div>
+                {!storageUsage.webviewRuntimeInUse && (
+                  <div className="mp-set-row-right">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearRuntime(true)}
+                      disabled={clearingRuntime}
+                      className="mp-btn mp-btn-sm disabled:opacity-45"
+                    >
+                      {t('debug.clearWebviewRuntime')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="mp-set-row">
+              <div className="mp-set-row-left">
+                <div className="mp-set-row-label">
+                  <span>{t('debug.logRetention')}</span>
+                  <HelpTip alwaysVisible content={t('debug.logRetentionHint')} />
+                </div>
+              </div>
+              <div className="mp-set-row-right">
+                <SelectDropdown
+                  value={String(logRetentionDays)}
+                  ariaLabel={t('debug.logRetention')}
+                  className="min-w-[140px]"
+                  triggerClassName="!h-8 text-xs"
+                  minMenuWidth={160}
+                  onChange={(val) => {
+                    const days = Number(val);
+                    if (days === 0) setLogRetentionDays(0);
+                    else setPendingRetentionDays(days);
+                  }}
+                  options={[
+                    { value: '0', label: t('debug.keepAllLogs') },
+                    ...RETENTION_DAY_OPTIONS.map((days) => ({
+                      value: String(days),
+                      label: t('debug.keepLogDays', { days }),
+                    })),
+                  ]}
+                />
+              </div>
+            </div>
+          </>
         )}
+      </div>
 
-        {/* 开发模式 */}
-        <div className="flex items-center justify-between pt-4 border-t border-border">
-          <div className="flex items-center gap-3">
-            <RefreshCw className="w-5 h-5 text-accent" />
-            <div>
-              <span className="font-medium text-text-primary">{t('debug.devMode')}</span>
-              <p className="text-xs text-text-muted mt-0.5">{t('debug.devModeHint')}</p>
+      {/* 开发者调试开关 */}
+      <div className="mp-card">
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('debug.devMode')}</span>
+              <HelpTip alwaysVisible content={t('debug.devModeHint')} />
             </div>
           </div>
-          <SwitchButton value={devMode} onChange={(v) => setDevMode(v)} />
+          <div className="mp-set-row-right">
+            <SwitchButton value={devMode} onChange={(v) => setDevMode(v)} />
+          </div>
         </div>
-
-        {/* 保存调试图像 */}
-        <div className="flex items-center justify-between pt-4 border-t border-border">
-          <div className="flex items-center gap-3">
-            <Bug className="w-5 h-5 text-accent" />
-            <div>
-              <span className="font-medium text-text-primary">{t('debug.saveDraw')}</span>
-              <p className="text-xs text-text-muted mt-0.5">{t('debug.saveDrawHint')}</p>
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('debug.saveDraw')}</span>
+              <HelpTip alwaysVisible content={t('debug.saveDrawHint')} />
             </div>
           </div>
-          <SwitchButton value={saveDraw} onChange={(v) => setSaveDraw(v)} />
+          <div className="mp-set-row-right">
+            <SwitchButton value={saveDraw} onChange={(v) => setSaveDraw(v)} />
+          </div>
         </div>
-
-        {/* 通信兼容模式 */}
-        <div className="flex items-center justify-between pt-4 border-t border-border">
-          <div className="flex items-center gap-3">
-            <Network className="w-5 h-5 text-accent" />
-            <div>
-              <span className="font-medium text-text-primary">{t('debug.tcpCompatMode')}</span>
-              <p className="text-xs text-text-muted mt-0.5">{t('debug.tcpCompatModeHint')}</p>
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('debug.tcpCompatMode')}</span>
+              <HelpTip alwaysVisible content={t('debug.tcpCompatModeHint')} />
             </div>
           </div>
-          <SwitchButton value={tcpCompatMode} onChange={(v) => setTcpCompatMode(v)} />
+          <div className="mp-set-row-right">
+            <SwitchButton value={tcpCompatMode} onChange={(v) => setTcpCompatMode(v)} />
+          </div>
         </div>
       </div>
 
@@ -606,7 +593,6 @@ export function DebugSection() {
         onConfirm={handleClearUnusedRuntime}
         onCancel={() => setConfirmClearRuntime(false)}
       />
-      {/* 导出日志 Modal */}
       <ExportLogsModal
         show={exportModal.show}
         status={exportModal.status === 'idle' ? 'exporting' : exportModal.status}

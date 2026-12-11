@@ -70,7 +70,7 @@ When a user changes an option in the UI, the option's `pipeline_override` overwr
 Global options that affect every task (such as `FocusLostBehavior`, `GameDisplayProfile`, and the 11 Resident Assist toggles) target carrier nodes bound to `"custom_action": "maapetit.feature_settings"`:
 
 - `runtime_options.json`: `MaaPetit_FocusLost` (`mode: "pause"`), `MaaPetit_DisplayProfile` (`profile: "Windowed16x9"`).
-- `exploration.json`: `MaaPetit_Assist_Dialogue`, `MaaPetit_Assist_DialogueChoice`, `MaaPetit_Assist_Pickup`, `MaaPetit_Assist_PickupFilter`, `MaaPetit_Assist_Fishing`, `MaaPetit_Assist_AutoEat`, `MaaPetit_Assist_AutoJump`, `MaaPetit_Assist_AutoCatch`, `MaaPetit_Assist_AutoBug`, `MaaPetit_Assist_Rhythm`, `MaaPetit_Assist_Cooking`, `MaaPetit_Assist_Footprints`, `MaaPetit_Assist_Encyclopedia`.
+- `exploration.json`: `MaaPetit_Assist_Dialogue`, `MaaPetit_Assist_DialogueChoice`, `MaaPetit_Assist_Pickup`, `MaaPetit_Assist_PickupFilter`, `MaaPetit_Assist_Fishing`, `MaaPetit_Assist_AutoEat`, `MaaPetit_Assist_AutoJump`, `MaaPetit_Assist_AutoSprint`, `MaaPetit_Assist_AutoCatch`, `MaaPetit_Assist_AutoBug`, `MaaPetit_Assist_Rhythm`, `MaaPetit_Assist_Cooking`, `MaaPetit_Assist_Crafting`, `MaaPetit_Assist_Footprints`, `MaaPetit_Assist_Encyclopedia`.
 
 These carrier nodes return `RunResult(success=True)` if executed directly; their primary role is holding overridden `custom_action_param` JSON so any active Python session can query `client_config.node_action_params(context, "MaaPetit_FocusLost")` via `context.get_node_data()`.
 
@@ -142,7 +142,7 @@ On match, `analyze()` returns `CustomRecognition.AnalyzeResult(box=[x, y, w, h],
 | `resource/model/ocr/det.onnx` | `9,893,172` | MaaFramework ONNX Runtime | PP-OCRv6 small text box detection |
 | `resource/model/ocr/rec.onnx` | `21,146,753` | MaaFramework ONNX Runtime | PP-OCRv6 small text line recognition |
 | `resource/model/ocr/keys.txt` | `93,655` | MaaFramework ONNX Runtime | PP-OCRv6 character vocabulary |
-| `resource/model/fish/fish_det.onnx` | `12,706,973` | `agent/ort_ctypes.py` (`cv2.dnn` fallback) | Fish shadow bounding-box and golden-rim detection |
+| `resource/model/fish/fish_det.onnx` | `12,706,984` | `agent/ort_ctypes.py` (`cv2.dnn` fallback) | Fish shadow bounding-box and golden-rim detection |
 | `resource/model/coastal/coastal_seg.onnx` | `7,650,710` | `agent/ort_ctypes.py` (`cv2.dnn` fallback) | Walkable shoreline vs water segmentation for coastal patrol |
 | `resource/model/coastal/reticle_cls.onnx` | `224,536` | `agent/coastal_ai.py` (`ort_ctypes` / `cv2.dnn`) | Cast landing reticle classification |
 

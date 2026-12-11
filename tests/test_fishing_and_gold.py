@@ -4,16 +4,21 @@ from __future__ import annotations
 from collections import Counter
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from maapetit.agent.action import coastal_fishing as cf_mod
 from maapetit.agent import coastal_vision as cv_mod
 from maapetit.agent.coastal_vision import (
+    COASTAL_CAST_STRATEGIES,
+    COASTAL_CAST_STRATEGY_SPECS,
+    DEFAULT_COASTAL_CAST_STRATEGY,
     CastReticle,
     FishShadow,
+    normalize_coastal_cast_strategy,
     normalize_fish_target_quality,
+    resolve_coastal_cast_strategy,
     select_fish_shadows,
 )
 from maapetit.agent import fishing_vision as fv_mod
@@ -415,17 +420,78 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
         self.assertEqual(ctrl.clicks, [])
         self.assertTrue(any("收竿复位" in m for m in logs))
 
-    def test_bag_full_ocr_calls_use_center_toast_roi(self) -> None:
+    def test_multiplayer_vitality_ocr_calls_use_center_toast_roi(self) -> None:
         from pathlib import Path
         import re
 
         root = Path(__file__).resolve().parents[1] / "src" / "maapetit" / "agent" / "action"
         for rel in ("fishing.py", "coastal_fishing.py", "bazaar_bridge_fishing.py"):
             src = (root / rel).read_text(encoding="utf-8")
-            matches = re.findall(r"find_text\(\s*BAG_FULL_KEYWORDS[^)]*\)", src)
-            self.assertTrue(matches, f"{rel} missing BAG_FULL_KEYWORDS find_text call")
+            matches = re.findall(r"find_text\(\s*MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS[^)]*\)", src)
+            self.assertTrue(matches, f"{rel} missing MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS find_text call")
             for call in matches:
                 self.assertIn("roi=CENTER_TOAST_ROI", call, f"{rel}: {call}")
+
+
+class TestCoastalCastStrategyOption(unittest.TestCase):
+    def test_normalize_and_resolve_cast_strategy(self) -> None:
+        self.assertEqual(DEFAULT_COASTAL_CAST_STRATEGY, "center_recheck")
+        self.assertIn("center_recheck", COASTAL_CAST_STRATEGIES)
+        self.assertIn("classic", COASTAL_CAST_STRATEGIES)
+
+        self.assertEqual(normalize_coastal_cast_strategy(None), "center_recheck")
+        self.assertEqual(normalize_coastal_cast_strategy(""), "center_recheck")
+        self.assertEqual(normalize_coastal_cast_strategy("unknown"), "center_recheck")
+        self.assertEqual(normalize_coastal_cast_strategy(" CLASSIC "), "classic")
+        self.assertEqual(normalize_coastal_cast_strategy("Center_Recheck"), "center_recheck")
+
+        recheck = resolve_coastal_cast_strategy("center_recheck")
+        self.assertTrue(recheck.verify_fish_before_release)
+        self.assertFalse(recheck.predictive_lead)
+
+        classic = resolve_coastal_cast_strategy("classic")
+        self.assertFalse(classic.verify_fish_before_release)
+        self.assertTrue(classic.predictive_lead)
+
+        fallback = resolve_coastal_cast_strategy("future_removed_strategy")
+        self.assertEqual(fallback, recheck)
+
+    def test_coastal_cast_strategy_config_pipeline_and_i18n_wired(self) -> None:
+        import json
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        fishing_cfg = json.loads((root / "tasks" / "Fishing.json").read_text(encoding="utf-8"))
+        pipeline_cfg = json.loads((root / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8"))
+        zh_i18n = json.loads((root / "resource" / "i18n" / "zh_cn.json").read_text(encoding="utf-8"))
+        en_i18n = json.loads((root / "resource" / "i18n" / "en_us.json").read_text(encoding="utf-8"))
+
+        opt = fishing_cfg["option"]["CoastalFishing_CastStrategy"]
+        self.assertEqual(opt["type"], "select")
+        self.assertEqual(opt["default_case"], DEFAULT_COASTAL_CAST_STRATEGY)
+
+        tasks_by_name = {task["name"]: task for task in fishing_cfg["task"]}
+        self.assertIn("CoastalFishing_CastStrategy", tasks_by_name["fishing_coastal"]["option"])
+
+        case_names: list[str] = []
+        i18n_refs = [opt["label"], opt["description"]]
+        for case in opt["cases"]:
+            name = case["name"]
+            case_names.append(name)
+            self.assertIn(name, COASTAL_CAST_STRATEGY_SPECS)
+            override = case["pipeline_override"]["MaaPetit_CoastalFishing"]["custom_action_param"]
+            self.assertEqual(override["cast_strategy"], name)
+            i18n_refs.append(case["label"])
+        self.assertEqual(case_names, list(COASTAL_CAST_STRATEGIES))
+
+        for ref in i18n_refs:
+            self.assertTrue(ref.startswith("$"), ref)
+            key = ref[1:]
+            self.assertTrue(zh_i18n.get(key), f"Missing zh_cn i18n key: {key}")
+            self.assertTrue(en_i18n.get(key), f"Missing en_us i18n key: {key}")
+
+        default_param = pipeline_cfg["MaaPetit_CoastalFishing"]["custom_action_param"]
+        self.assertEqual(default_param["cast_strategy"], DEFAULT_COASTAL_CAST_STRATEGY)
 
 
 class TestGoldFishTargetFiltering(unittest.TestCase):
@@ -2083,41 +2149,44 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         adapter = SimpleNamespace(check=lambda: None, release=lambda: None, buttons=set())
         fvision = SimpleNamespace(tool_tab_ready=False, is_tool_visible=lambda _f: True)
 
-        ret_seq = iter([
+        reticles = [
             cv_mod.CastReticle("miss", 400, 340, 0.90, 0.50, 16, 40),
             cv_mod.CastReticle("miss", 440, 340, 0.90, 0.52, 16, 40),
             cv_mod.CastReticle("miss", 500, 340, 0.90, 0.54, 16, 40),
             cv_mod.CastReticle("hit", 560, 340, 0.95, 0.96, 0, 190),
-        ])
-        fish_seq = iter([
-            [_fish(520, 340, dist=180)],
-            [_fish(560, 340, dist=180)],
-            [_fish(600, 340, dist=180)],
-        ])
-        coastal = SimpleNamespace(
-            reticle_ready=True,
-            detect_cast_reticle=lambda _f, hint_xy=None: next(ret_seq),
-        )
-        with (
-            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
-            patch.object(cv_mod, "detect_fish_shadows", side_effect=lambda *a, **kw: next(fish_seq)),
-            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-            patch.object(tc_mod.task_time, "monotonic", side_effect=lambda: t_val["now"]),
-        ):
-            res = cv_mod.aim_and_cast_reticle(
-                rt,
-                adapter,
-                coastal,
-                fvision,
-                mode="strict",
-                initial_target=_fish(480, 340, dist=180),
-                ocean_side="left",
-            )
-        self.assertEqual(res.status, "hit_cast")
-        self.assertEqual(res.drop_xy, (560, 340))
-        # Exactly 3 tracking moves during the 3 "miss" frames, and ZERO extra lead_nudge on "hit".
-        self.assertEqual(len(moves), 3)
+        ]
+        fish_frames = [
+            [_fish(510, 340, dist=180)],
+            [_fish(523, 340, dist=180)],
+            [_fish(536, 340, dist=180)],
+        ]
+        third_tracking_moves = {}
+        for predictive_lead in (True, False):
+            moves.clear()
+            coastal = SimpleNamespace(reticle_ready=True, detect_cast_reticle=Mock(side_effect=reticles))
+            with (
+                patch.object(cv_mod, "segment_open_ocean", return_value=oc),
+                patch.object(cv_mod, "detect_fish_shadows", side_effect=fish_frames),
+                patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+                patch.object(fv_mod, "set_left_hold", return_value=True),
+                patch.object(tc_mod.task_time, "monotonic", side_effect=lambda: t_val["now"]),
+            ):
+                res = cv_mod.aim_and_cast_reticle(
+                    rt,
+                    adapter,
+                    coastal,
+                    fvision,
+                    mode="strict",
+                    initial_target=_fish(480, 340, dist=180),
+                    ocean_side="left",
+                    predictive_lead=predictive_lead,
+                )
+            self.assertEqual(res.status, "hit_cast")
+            self.assertEqual(res.drop_xy, (560, 340))
+            # Exactly 3 tracking moves and no extra movement after the hit.
+            self.assertEqual(len(moves), 3)
+            third_tracking_moves[predictive_lead] = moves[2][0]
+        self.assertGreater(third_tracking_moves[True], third_tracking_moves[False])
 
     def test_tropical_teal_morning_ocean_fish_detected_and_grass_rejected(self) -> None:
         if not hasattr(cv_mod.cv2, "cvtColor"):
@@ -2575,6 +2644,22 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         pink_with_line = pink_beach.copy()
         cv_mod.cv2.line(pink_with_line, (580, 420), (840, 305), (45, 50, 255), thickness=3, lineType=cv_mod.cv2.LINE_AA)
         self.assertIsNotNone(fv_mod.FishingVision.detect_red_line(pink_with_line))
+
+        # 9. Thin red fishing lines blended over bright cyan-blue ocean water (720p low graphics
+        # without bloom: H~150..157, S~98..134, V~180..198; and 1080p high peak crimson: H~163,
+        # S~165, V~230) must be detected, while solid vivid magenta props remain rejected.
+        for h_val, s_val, v_val in ((151, 102, 182), (156, 130, 196), (163, 165, 230)):
+            cyan_water = np.full((720, 1280, 3), (180, 135, 25), dtype=np.uint8)
+            cool_bgr = tuple(
+                int(x) for x in cv_mod.cv2.cvtColor(np.uint8([[[h_val, s_val, v_val]]]), cv_mod.cv2.COLOR_HSV2BGR)[0, 0]
+            )
+            cv_mod.cv2.line(cyan_water, (460, 220), (740, 390), cool_bgr, thickness=2, lineType=cv_mod.cv2.LINE_AA)
+            self.assertIsNotNone(fv_mod.FishingVision.detect_red_line(cyan_water))
+
+        solid_magenta = np.full((720, 1280, 3), (180, 135, 25), dtype=np.uint8)
+        mag_bgr = tuple(int(x) for x in cv_mod.cv2.cvtColor(np.uint8([[[155, 140, 210]]]), cv_mod.cv2.COLOR_HSV2BGR)[0, 0])
+        cv_mod.cv2.rectangle(solid_magenta, (520, 240), (760, 400), mag_bgr, -1)
+        self.assertIsNone(fv_mod.FishingVision.detect_red_line(solid_magenta))
 
     def test_run_reel_loop_adapts_idle_sleep_for_slow_capture(self) -> None:
         """Slow screencap latency reduces redundant idle sleep so red-line polling stays responsive."""

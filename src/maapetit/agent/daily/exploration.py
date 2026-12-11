@@ -59,15 +59,20 @@ DOTS_CC_THRESHOLD = 0.75
 
 # Calibrated 1280x720 ROIs for `[F]` interact prompt column (actual game labels from TagButtonInfoData).
 INTERACT_F_ROI = (830, 340, 50, 180)
+# Broader ROI & fade-tolerant SQ floor used only while suppressing dialogue detection when
+# overworld `[F]` prompts (possibly stacked or mid fade-in) overlap `CHOICE_ROI`.
+DIALOGUE_INTERACT_F_ROI = (820, 220, 70, 300)
 PICKUP_PILL_X = 865
 PICKUP_PILL_W = 220
 INTERACT_F_CC_THRESHOLD = 0.84
 INTERACT_F_SQ_THRESHOLD = 0.86
+DIALOGUE_INTERACT_F_SQ_THRESHOLD = 0.80
 PICKUP_TEXT_CC_THRESHOLD = 0.86
 PICKUP_TEXT_SQ_THRESHOLD = 0.88
 PICKUP_LABEL_PICK = "拾取"
 PICKUP_LABEL_HARVEST = "采摘"
 PICKUP_LABEL_SNOWBALL = "拾取雪球"
+PICKUP_LABEL_OPEN = "打开"
 DEFAULT_PICKUP_EXACT_LABELS: tuple[str, ...] = (PICKUP_LABEL_PICK,)
 DEFAULT_DIALOGUE_CHOICE_BLACKLIST: tuple[str, ...] = (
     # 友邻（邻居）一级入口与日常互动菜单（覆盖解包全部随机句式变体）
@@ -864,13 +869,20 @@ class DialogueDetector:
         detection prevents clicking `[F] <NeighborName>` as a fake choice pill or pressing `F`
         on the fading bubble and immediately re-entering the conversation.
         """
-        tpl = self._interact_f_for_scale(vertical_scale)
-        if tpl is None:
+        raw_tpl = getattr(self, "_interact_f_template", None)
+        if raw_tpl is None:
             return False
-        fx, fy, fw, fh = INTERACT_F_ROI
+        scaled_tpl = self._interact_f_for_scale(vertical_scale)
+        candidates = [scaled_tpl] if scaled_tpl is not None else []
+        if raw_tpl is not scaled_tpl:
+            candidates.append(raw_tpl)
+        fx, fy, fw, fh = DIALOGUE_INTERACT_F_ROI
         crop = frame[fy : fy + fh, fx : fx + fw]
-        sq, cc, _, _ = PickupDetector._match_bgr(crop, tpl)
-        return cc >= INTERACT_F_CC_THRESHOLD and sq >= INTERACT_F_SQ_THRESHOLD
+        for tpl in candidates:
+            sq, cc, _, _ = PickupDetector._match_bgr(crop, tpl)
+            if cc >= INTERACT_F_CC_THRESHOLD and sq >= DIALOGUE_INTERACT_F_SQ_THRESHOLD:
+                return True
+        return False
 
     def detect(
         self,
@@ -969,6 +981,13 @@ class Exploration(Runtime):
     COOKING_STAGE2_BG_COOLDOWN = 0.25
     COOKING_MENU_ARM_WINDOW = 8.0
     COOKING_POST_SKIP_WINDOW = 10.0
+    CRAFTING_INTERVAL = 0.20
+    CRAFTING_MENU_INTERVAL = 0.10
+    CRAFTING_ARMED_INTERVAL = 0.08
+    CRAFTING_COOLDOWN = 0.40
+    CRAFTING_SKIP_COOLDOWN = 0.18
+    CRAFTING_MENU_ARM_WINDOW = 10.0
+    CRAFTING_POST_SKIP_WINDOW = 8.0
     FOOTPRINTS_INTERVAL = 0.60
     FOOTPRINTS_COOLDOWN = 1.60
     ENCYCLOPEDIA_INTERVAL = 0.60
@@ -978,8 +997,6 @@ class Exploration(Runtime):
     CHOICE_COOLDOWN = 0.16
     SAME_TEARDROP_RETRY_GUARD = 0.45
     SAME_CHOICE_RETRY_GUARD = 0.48
-    CLOSING_LINE_GUARD = 1.0
-    TYPING_RETRY_GUARD = 1.2
     PICKUP_MODES = ("tap", "hold", "step_forward")
     PICKUP_MODE_LABELS = {
         "tap": "点按拾取",
@@ -1000,6 +1017,7 @@ class Exploration(Runtime):
         self._bug_vision = None
         self._rhythm_vision = None
         self._cooking_vision = None
+        self._crafting_vision = None
         self._collection_vision = None
         self._tool_tab_tpl: np.ndarray | None = None
         self._last_frame_size_error: str | None = None
@@ -1009,12 +1027,25 @@ class Exploration(Runtime):
         frame: np.ndarray | None,
         vertical_scale: float = 1.0,
     ) -> np.ndarray | None:
+        """Compute a fade-invariant (16x64) ink signature inside the dialogue bubble.
+
+        Measuring BGR deviation from the bubble's own cream median and normalizing
+        peak ink contrast prevents alpha-fading closing bubbles from looking like new
+        text to `_bubble_text_changed`, while preserving sensitivity to typing reveals,
+        colored text, and short 1-line page turns.
+        """
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         x, y, w, h = scale_bottom_anchored_roi((370, 540, 530, 128), vertical_scale)
         crop = frame[y : y + h, x : x + w]
-        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-        return cv2.resize(gray, (64, 16), interpolation=cv2.INTER_AREA).astype(np.int16)
+        bg = np.median(crop[::4, ::4].reshape(-1, 3), axis=0).astype(np.int16)
+        ink = np.max(np.abs(crop.astype(np.int16) - bg), axis=2)
+        ink_clean = np.maximum(0, ink - 30).astype(np.float32)
+        small = cv2.resize(ink_clean, (64, 16), interpolation=cv2.INTER_AREA)
+        peak = float(small.max())
+        if peak < 2.0:
+            return np.zeros((16, 64), dtype=np.int16)
+        return np.rint(np.clip(small / peak, 0.0, 1.0) * 255.0).astype(np.int16)
 
     @staticmethod
     def _sig_changed(prev: np.ndarray | None, curr: np.ndarray | None) -> bool:
@@ -1483,6 +1514,7 @@ class Exploration(Runtime):
         else:
             # Backward compatibility for configs saved with legacy skip_snowball.
             allow_snowball = not bool(params.get("skip_snowball", True))
+        allow_open = bool(params.get("allow_open", False))
         exact_labels: list[str] = []
         if allow_pick:
             exact_labels.append(PICKUP_LABEL_PICK)
@@ -1490,6 +1522,8 @@ class Exploration(Runtime):
             exact_labels.append(PICKUP_LABEL_HARVEST)
         if allow_snowball:
             exact_labels.append(PICKUP_LABEL_SNOWBALL)
+        if allow_open:
+            exact_labels.append(PICKUP_LABEL_OPEN)
         blacklist = parse_pickup_keywords(params.get("blacklist", ""))
         extra_whitelist = parse_pickup_keywords(params.get("whitelist", ""))
         return (tuple(exact_labels), blacklist, extra_whitelist)
@@ -1505,6 +1539,7 @@ class Exploration(Runtime):
         auto_bug_on = self._feature_enabled("MaaPetit_Assist_AutoBug", False)
         rhythm_on = self._feature_enabled("MaaPetit_Assist_Rhythm", False)
         cooking_on = self._feature_enabled("MaaPetit_Assist_Cooking", False)
+        crafting_on = self._feature_enabled("MaaPetit_Assist_Crafting", False)
         footprints_on = self._feature_enabled("MaaPetit_Assist_Footprints", False)
         encyclopedia_on = self._feature_enabled("MaaPetit_Assist_Encyclopedia", False)
         if not any((
@@ -1518,6 +1553,7 @@ class Exploration(Runtime):
             auto_bug_on,
             rhythm_on,
             cooking_on,
+            crafting_on,
             footprints_on,
             encyclopedia_on,
         )):
@@ -1604,6 +1640,22 @@ class Exploration(Runtime):
                     stage2_bg_cooldown=self.COOKING_STAGE2_BG_COOLDOWN,
                     reward_cooldown=self.COOKING_COOLDOWN,
                 )
+        craft_ctrl = None
+        if crafting_on:
+            from maapetit.agent.crafting_vision import CraftingSkipController, CraftingVision
+            self._crafting_vision = CraftingVision(skip_vision=self._cooking_vision)
+            if not self._crafting_vision.ready:
+                self.log("缺少辅助制作识别模板（resource/image/exploration/craft_*.png），辅助制作将跳过。")
+                crafting_on = False
+            else:
+                craft_ctrl = CraftingSkipController(
+                    self._crafting_vision,
+                    require_menu_gate=True,
+                    craft_menu_arm_window=self.CRAFTING_MENU_ARM_WINDOW,
+                    post_skip_window=self.CRAFTING_POST_SKIP_WINDOW,
+                    skip_cooldown=self.CRAFTING_SKIP_COOLDOWN,
+                    continue_cooldown=self.CRAFTING_COOLDOWN,
+                )
         claim_helpers = None
         if footprints_on or encyclopedia_on:
             from maapetit.agent import claim_assist as claim_helpers
@@ -1612,7 +1664,7 @@ class Exploration(Runtime):
                 self.log("缺少橙色礼物角标模板（resource/image/ui/gift_badge.png），足迹手册/万象收藏自动领取将跳过。")
                 footprints_on = False
                 encyclopedia_on = False
-        if (auto_eat_on or cooking_on or footprints_on or encyclopedia_on) and not fishing_on:
+        if (auto_eat_on or cooking_on or crafting_on or footprints_on or encyclopedia_on) and not fishing_on:
             self._load_tool_tab_template()
         if not any((
             dialogue_on,
@@ -1625,6 +1677,7 @@ class Exploration(Runtime):
             auto_bug_on,
             rhythm_on,
             cooking_on,
+            crafting_on,
             footprints_on,
             encyclopedia_on,
         )):
@@ -1693,6 +1746,8 @@ class Exploration(Runtime):
             enabled_desc.append("自动节奏挑战（阿莱舞台对局中纯视觉识别动作并按节拍按键）")
         if cooking_on:
             enabled_desc.append("辅助做菜（过场按 Esc 跳过，展示与获得物品页点击安全空白处并自动归位鼠标，防误按 Esc 退界面）")
+        if crafting_on:
+            enabled_desc.append("辅助制作（识别手工制作页后按 Esc 跳过制作动画并点击「继续制作」回到列表，不误伤其他过场）")
         if footprints_on:
             enabled_desc.append("足迹手册自动领取（打开足迹手册时自动领取常驻与每日绕圈奖励）")
         if encyclopedia_on:
@@ -1733,6 +1788,9 @@ class Exploration(Runtime):
         if cooking_on:
             intervals["cooking"] = self.COOKING_INTERVAL
             cooldowns["cooking"] = self.COOKING_COOLDOWN
+        if crafting_on:
+            intervals["crafting"] = self.CRAFTING_INTERVAL
+            cooldowns["crafting"] = self.CRAFTING_COOLDOWN
         if footprints_on:
             intervals["footprints"] = self.FOOTPRINTS_INTERVAL
             cooldowns["footprints"] = self.FOOTPRINTS_COOLDOWN
@@ -1755,6 +1813,7 @@ class Exploration(Runtime):
         bugs = 0
         rhythm_runs = 0
         cooking_clicks = 0
+        crafting_clicks = 0
         footprints_claims = 0
         encyclopedia_claims = 0
         assist_started = wall_time.monotonic()
@@ -1770,7 +1829,6 @@ class Exploration(Runtime):
         last_teardrop_sig: np.ndarray | None = None
         last_teardrop_at = 0.0
         typing_acted_sig: np.ndarray | None = None
-        typing_acted_at = 0.0
         last_choice_sig: np.ndarray | None = None
         last_choice_at = 0.0
         bg_key_stall_count = 0
@@ -1780,7 +1838,7 @@ class Exploration(Runtime):
         fp_stalled_sig: np.ndarray | None = None
         enc_reject_sig: np.ndarray | None = None
         enc_stalled_sig: np.ndarray | None = None
-        bg_capable_names = frozenset({"dialogue", "fishing", "rhythm", "cooking"})
+        bg_capable_names = frozenset({"dialogue", "fishing", "rhythm", "cooking", "crafting"})
         choice_cache: dict[str, object] = {
             "sig": None,
             "matched": None,
@@ -1797,13 +1855,13 @@ class Exploration(Runtime):
             choice_cache["settle_boxes"] = None
 
         def _loop() -> bool:
-            nonlocal advances, choice_blocks, pickups, reels, eats, jumps, sprints, catches, bugs, rhythm_runs, cooking_clicks
+            nonlocal advances, choice_blocks, pickups, reels, eats, jumps, sprints, catches, bugs, rhythm_runs, cooking_clicks, crafting_clicks
             nonlocal assist_bg_reels, assist_fishing_timeouts, assist_fishing_tracker
             nonlocal footprints_claims, encyclopedia_claims
             nonlocal eat_stall_streak, eat_pending_verify, eat_started_from_zero
             nonlocal last_eat_at, eat_confirmed_at, eat_cooldown_until, last_dialogue_seen_at
             nonlocal dialogue_burst_active, dialogue_miss_since
-            nonlocal last_teardrop_sig, last_teardrop_at, typing_acted_sig, typing_acted_at
+            nonlocal last_teardrop_sig, last_teardrop_at, typing_acted_sig
             nonlocal last_choice_sig, last_choice_at
             nonlocal bg_key_stall_count, bg_key_last_sig, bg_use_click_fallback
             nonlocal fp_reject_sig, fp_stalled_sig, enc_reject_sig, enc_stalled_sig
@@ -1815,6 +1873,8 @@ class Exploration(Runtime):
                     dialogue_miss_since = None
                     if cook_ctrl is not None:
                         cook_ctrl.reset()
+                    if craft_ctrl is not None:
+                        craft_ctrl.reset()
                     if not self._assist_pause(0.25):
                         break
                     continue
@@ -1860,6 +1920,16 @@ class Exploration(Runtime):
                         cook_fg_interval = self.COOKING_INTERVAL
                     schedule.intervals["cooking"] = (
                         cook_fg_interval if foreground else (0.50 if can_bg_capture else 1.00)
+                    )
+                if crafting_on:
+                    if craft_ctrl is not None and craft_ctrl.active:
+                        craft_fg_interval = self.CRAFTING_ARMED_INTERVAL
+                    elif craft_ctrl is not None and craft_ctrl.is_menu_armed(now):
+                        craft_fg_interval = self.CRAFTING_MENU_INTERVAL
+                    else:
+                        craft_fg_interval = self.CRAFTING_INTERVAL
+                    schedule.intervals["crafting"] = (
+                        craft_fg_interval if foreground else (0.50 if can_bg_capture else 1.00)
                     )
                 if footprints_on:
                     schedule.intervals["footprints"] = self.FOOTPRINTS_INTERVAL if foreground else 1.00
@@ -1964,22 +2034,19 @@ class Exploration(Runtime):
                         hit = self._detector.detect(frame, include_waiting=True)
                         now_d = wall_time.monotonic()
                         if hit is None:
-                            last_teardrop_sig = None
-                            last_teardrop_at = 0.0
-                            typing_acted_sig = None
-                            typing_acted_at = 0.0
                             last_choice_sig = None
                             last_choice_at = 0.0
                             bg_key_stall_count = 0
                             bg_key_last_sig = None
                             bg_use_click_fallback = False
                             _reset_choice_cache()
-                            if dialogue_burst_active:
-                                if dialogue_miss_since is None:
-                                    dialogue_miss_since = now_d
-                                elif (now_d - dialogue_miss_since) >= self.DIALOGUE_BURST_GRACE:
-                                    dialogue_burst_active = False
-                                    dialogue_miss_since = None
+                            if dialogue_miss_since is None:
+                                dialogue_miss_since = now_d
+                            elif (now_d - dialogue_miss_since) >= self.DIALOGUE_BURST_GRACE:
+                                last_teardrop_sig = None
+                                last_teardrop_at = 0.0
+                                typing_acted_sig = None
+                                dialogue_burst_active = False
                         elif not self.stopped and adapter.window_alive():
                             dialogue_active_now = True
                             last_dialogue_seen_at = now_d
@@ -1989,13 +2056,11 @@ class Exploration(Runtime):
                                 last_teardrop_sig = None
                                 last_teardrop_at = 0.0
                                 typing_acted_sig = None
-                                typing_acted_at = 0.0
                                 last_choice_sig = None
                                 last_choice_at = 0.0
                                 _reset_choice_cache()
                             elif hit.kind == "choice":
                                 typing_acted_sig = None
-                                typing_acted_at = 0.0
                                 should_pick = (
                                     choice_mode == "first"
                                     or (choice_mode == "single" and hit.choice_count == 1)
@@ -2039,6 +2104,10 @@ class Exploration(Runtime):
                                                     dialogue_burst_active = True
                                                 else:
                                                     dialogue_burst_active = False
+                                                    last_teardrop_sig = self._bubble_text_sig(
+                                                        frame, self.capture_vertical_scale
+                                                    )
+                                                    last_teardrop_at = now_d
                                                     if matched_kw and choice_cache.get("logged_kw") != matched_kw:
                                                         choice_cache["logged_kw"] = matched_kw
                                                         choice_blocks += 1
@@ -2062,8 +2131,8 @@ class Exploration(Runtime):
                                 else:
                                     choice_cache["settle_boxes"] = None
                                     dialogue_burst_active = False
-                                    last_teardrop_sig = None
-                                    last_teardrop_at = 0.0
+                                    last_teardrop_sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                    last_teardrop_at = now_d
                             elif hit.kind == "teardrop":
                                 _reset_choice_cache()
                                 last_choice_sig = None
@@ -2099,7 +2168,6 @@ class Exploration(Runtime):
                                         last_teardrop_sig = sig
                                         last_teardrop_at = wall_time.monotonic()
                                         typing_acted_sig = None
-                                        typing_acted_at = 0.0
                                         schedule.cooldowns["dialogue"] = self.TEARDROP_COOLDOWN
                             elif hit.kind == "typing":
                                 _reset_choice_cache()
@@ -2108,12 +2176,10 @@ class Exploration(Runtime):
                                 sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
                                 is_closing_same_line = (
                                     last_teardrop_sig is not None
-                                    and (now_d - last_teardrop_at) < self.CLOSING_LINE_GUARD
                                     and not self._bubble_text_changed(last_teardrop_sig, sig)
                                 )
                                 already_sped = (
                                     typing_acted_sig is not None
-                                    and (now_d - typing_acted_at) < self.TYPING_RETRY_GUARD
                                     and not self._bubble_text_changed(typing_acted_sig, sig)
                                 )
                                 if not is_closing_same_line and not already_sped:
@@ -2124,7 +2190,6 @@ class Exploration(Runtime):
                                     )
                                     if acted:
                                         typing_acted_sig = sig
-                                        typing_acted_at = wall_time.monotonic()
                                         last_teardrop_sig = None
                                         last_teardrop_at = 0.0
                                         schedule.cooldowns["dialogue"] = self.TYPING_COOLDOWN
@@ -2546,6 +2611,49 @@ class Exploration(Runtime):
                                     )
                     schedule.checked("cooking", wall_time.monotonic(), acted=cook_acted)
 
+                if "crafting" in due and craft_ctrl is not None:
+                    craft_acted = False
+                    can_craft_now = adapter.foreground() or (
+                        not adapter.capture_requires_foreground and adapter.capturable()
+                    )
+                    if frame is not None and can_craft_now and not self.stopped:
+                        is_fg = adapter.foreground()
+                        decision = craft_ctrl.step(
+                            frame,
+                            wall_time.monotonic(),
+                            tab_visible=(_get_tab_visible() is True),
+                            dialogue_active=dialogue_active_now,
+                        )
+                        if decision.action != "none" and not self.stopped and adapter.window_alive():
+                            if decision.action == "esc":
+                                craft_acted = self._press_escape(adapter, is_fg)
+                            elif decision.action == "click" and decision.click_point is not None:
+                                # Bounded UI button (`继续制作`): avoid instant SetCursorPos snap-back
+                                # right after LBUTTONUP, which makes Unity EventSystem cancel OnPointerClick
+                                # as a pointer-exit drag-out.
+                                craft_acted = self._click_point(
+                                    adapter,
+                                    decision.click_point,
+                                    is_fg,
+                                    seconds=0.06,
+                                )
+                            if craft_acted:
+                                crafting_clicks += 1
+                                now_done = wall_time.monotonic()
+                                craft_ctrl.on_acted(decision, now_done)
+                                schedule.cooldowns["crafting"] = decision.cooldown
+                                if crafting_clicks == 1 or crafting_clicks % 10 == 0:
+                                    stage_labels = {
+                                        "skip": "按 Esc 跳过制作动画",
+                                        "continue": "点击「继续制作」返回图桌列表",
+                                    }
+                                    stage = stage_labels.get(decision.kind, decision.kind)
+                                    self.log(
+                                        f"辅助制作已触发 {crafting_clicks} 次（最近状态：{stage}，score={decision.primary_score:.2f}/{decision.secondary_score:.2f}）。",
+                                        detail=True,
+                                    )
+                    schedule.checked("crafting", wall_time.monotonic(), acted=craft_acted)
+
                 # Share one orange gift-badge scan across Footprints & Encyclopedia (only when Tab HUD is hidden).
                 ui_claim_due = (
                     self._collection_vision is not None
@@ -2789,6 +2897,7 @@ class Exploration(Runtime):
                     "catches": catches,
                     "bugs": bugs,
                     "cooking_clicks": cooking_clicks,
+                    "crafting_clicks": crafting_clicks,
                     "rhythm_runs": rhythm_runs,
                     "footprints_claims": footprints_claims,
                     "encyclopedia_claims": encyclopedia_claims,

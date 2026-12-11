@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Info, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { aggregatorMutate, getAggregatorIdentity, setAggregatorIdentity, getAggregatorClientToken, normalizeStarCode, setAggregatorOwnerToken } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorIdentity, AggregatorItem, AggregatorMutateRequest } from '@/types/aggregator';
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './AggregatorDialog';
+import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, DEFAULT_VEGETABLE_CROPS, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, buildVegetableTitle, buildVegetableContent, getCropPriceRange, type VegetableRowInput } from './aggregatorUtils';
 import { buildPublishDraftIfDirty, clearPublishDraft, hasUnsavedPublishDraft, loadPublishDraft, resolvePublishDraftIdentity, retainUnsentVegetableRows, savePublishDraft, type PublishDraft } from './aggregatorDraft';
 import { getAggregatorErrorKey } from './aggregatorUtils';
@@ -24,7 +25,7 @@ export function IdentityDialog({ onClose }: { onClose: () => void }) {
     if (issue) { setError(t(`aggregator.validation.${issue.code}`)); return; }
     try { setAggregatorIdentity(identity); toast.success(t('aggregator.identitySaved')); onClose(); } catch { setError(t('aggregator.validation.invalid_star_code')); }
   };
-  return <AggregatorDialog title={t('aggregator.identityTitle')} onClose={onClose} footer={<><button className={buttonClass} onClick={onClose}>{t('common.cancel')}</button><button className={primaryClass} onClick={save}>{t('common.save')}</button></>}>
+  return <AggregatorDialog width={580} title={t('aggregator.identityTitle')} onClose={onClose} footer={<><button className={buttonClass} onClick={onClose}>{t('common.cancel')}</button><button className={primaryClass} onClick={save}>{t('common.save')}</button></>}>
     <p className="text-sm text-text-secondary">{t('aggregator.identityHint')}</p><IdentityFields value={identity} onChange={setIdentity} />{error && <p role="alert" className="text-error text-sm">{error}</p>}
   </AggregatorDialog>;
 }
@@ -93,13 +94,13 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
       setError(`${completed ? `${t('aggregator.partialPublished', { count: completed })} ` : ''}${t(getAggregatorErrorKey(cause))}`);
     } finally { lock.current = false; setBusy(false); }
   };
-  return <AggregatorDialog title={`${t('aggregator.publish')} · ${t(`aggregator.channels.${channel}`)}`} busy={busy} onClose={onClose}
+  return <AggregatorDialog width={620} title={`${t('aggregator.publish')} · ${t(`aggregator.channels.${channel}`)}`} busy={busy} onClose={onClose}
     closeOnBackdrop={!hasUnsavedDraft} onBackdropBlocked={() => toast.info(t('aggregator.backdropCloseHint'), { id: 'aggregator-publish-backdrop-hint' })}
     footer={<><div className="mr-auto min-w-24">{hasUnsavedDraft ? <button type="button" className={buttonClass} disabled={busy} onClick={resetDraft}>{t('aggregator.clearDraft')}</button> : <span aria-hidden="true" className="invisible pointer-events-none">{t('aggregator.clearDraft')}</span>}</div><button className={buttonClass} disabled={busy} onClick={onClose}>{t('common.cancel')}</button><button className={primaryClass} disabled={busy} type="submit" form={id}>{busy ? t('common.loading') : t('aggregator.publish')}</button></>}>
     <form id={id} onSubmit={event => { event.preventDefault(); void publish(); }}>
       <fieldset disabled={busy} className="space-y-4 min-w-0">
         {restoredFromDraft && <p role="status" className="rounded-lg bg-accent/10 px-3 py-2 text-xs text-text-secondary">{t('aggregator.draftRestored')}</p>}
-        <p className="text-sm text-text-secondary">{t('aggregator.publishHint')}</p>
+        {channel !== 'shop' && <p className="text-sm text-text-secondary">{t('aggregator.publishHint')}</p>}
         {!['vegetable_price', 'featured_flower'].includes(channel) && <IdentityFields value={identity} onChange={setIdentity} />}
         {channel === 'shop' && <Field label={t('aggregator.batchNames')}><textarea className={`${inputClass} min-h-36`} value={names} onChange={e => setNames(e.target.value)} placeholder={t('aggregator.batchHint')} /></Field>}
         {channel === 'vegetable_price' && <>
@@ -108,20 +109,20 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
             return <section key={i} className="space-y-3 py-3 border-b border-border last:border-b-0">
               <div className="flex justify-between items-center"><h3 className="font-medium text-sm">{t('aggregator.friendRow', { count: i + 1 })}</h3><button type="button" disabled={vegetables.length === 1} className={buttonClass} aria-label={t('aggregator.removeRow')} onClick={() => setVegetables(rows => rows.filter((_, index) => index !== i))}><Trash2 className="w-4 h-4" /></button></div>
               <IdentityFields value={{ starCode: row.starCode, authorName: row.authorName, authorUid: row.gameUid }} onChange={v => changeVegetable(i, { starCode: v.starCode, authorName: v.authorName, gameUid: v.authorUid })} />
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><Field label={t('aggregator.crop')}><select className={inputClass} value={row.cropName} onChange={e => changeVegetable(i, { cropName: e.target.value })}>{DEFAULT_VEGETABLE_CROPS.map(crop => <option key={crop}>{crop}</option>)}</select></Field><Field label={`${t('aggregator.price')} (${range[0]}–${range[1]})`}><input className={inputClass} type="number" min={range[0]} max={range[1]} step="any" value={row.price} onChange={e => changeVegetable(i, { price: e.target.value })} /></Field><Field label={t('aggregator.note')}><input className={inputClass} value={row.note} maxLength={500} onChange={e => changeVegetable(i, { note: e.target.value })} /></Field></div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><Field label={t('aggregator.crop')}><SelectDropdown align="start" ariaLabel={t('aggregator.crop')} disabled={busy} value={row.cropName} onChange={val => changeVegetable(i, { cropName: val })} triggerClassName="!h-[38px] text-sm" minMenuWidth={150} options={DEFAULT_VEGETABLE_CROPS.map(crop => ({ value: crop, label: crop }))} /></Field><Field label={`${t('aggregator.price')} (${range[0]}–${range[1]})`}><input className={inputClass} type="number" min={range[0]} max={range[1]} step="any" value={row.price} onChange={e => changeVegetable(i, { price: e.target.value })} /></Field><Field label={t('aggregator.note')}><input className={inputClass} value={row.note} maxLength={500} onChange={e => changeVegetable(i, { note: e.target.value })} /></Field></div>
             </section>;
           })}
           <button type="button" disabled={vegetables.length >= 50} className={buttonClass} onClick={() => setVegetables(rows => [...rows, { ...rows[rows.length - 1], price: '', cropName: '小麦' }])}><Plus className="w-4 h-4" />{t('aggregator.addFriend')}</button>
         </>}
         {channel === 'featured_flower' && <>
-          {flowers.map((row, i) => <div key={i} className="flex items-end gap-2"><div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3"><Field label={t('aggregator.flower')}><select className={inputClass} value={row.flower} onChange={e => setFlowers(rows => rows.map((r, n) => n === i ? { ...r, flower: e.target.value } : r))}>{FEATURED_FLOWER_TYPES.map(f => <option key={f}>{f}</option>)}</select></Field><Field label={t('aggregator.starCode')}><input className={inputClass} value={row.starCode} onChange={e => setFlowers(rows => rows.map((r, n) => n === i ? { ...r, starCode: normalizeStarCode(e.target.value) } : r))} /></Field></div><button type="button" className={buttonClass} disabled={flowers.length === 1} aria-label={t('aggregator.removeRow')} onClick={() => setFlowers(rows => rows.filter((_, n) => n !== i))}><Trash2 className="w-4 h-4" /></button></div>)}
+          {flowers.map((row, i) => <div key={i} className="flex items-end gap-2"><div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3"><Field label={t('aggregator.flower')}><SelectDropdown align="start" ariaLabel={t('aggregator.flower')} disabled={busy} value={row.flower} onChange={val => setFlowers(rows => rows.map((r, n) => n === i ? { ...r, flower: val } : r))} triggerClassName="!h-[38px] text-sm" minMenuWidth={150} options={FEATURED_FLOWER_TYPES.map(f => ({ value: f, label: f }))} /></Field><Field label={t('aggregator.starCode')}><input className={inputClass} value={row.starCode} onChange={e => setFlowers(rows => rows.map((r, n) => n === i ? { ...r, starCode: normalizeStarCode(e.target.value) } : r))} /></Field></div><button type="button" className={buttonClass} disabled={flowers.length === 1} aria-label={t('aggregator.removeRow')} onClick={() => setFlowers(rows => rows.filter((_, n) => n !== i))}><Trash2 className="w-4 h-4" /></button></div>)}
           <button type="button" className={buttonClass} disabled={flowers.length >= 50} onClick={() => setFlowers(rows => [...rows, { flower: FEATURED_FLOWER_TYPES[0], starCode: identity.starCode }])}><Plus className="w-4 h-4" />{t('aggregator.addRow')}</button>
         </>}
         {channel === 'consignment' && <>
           {consignments.map((row, i) => <div key={i} className="flex items-end gap-2"><div className="flex-1 grid grid-cols-[minmax(0,1fr)_100px] gap-3"><Field label={t('aggregator.itemName')}><input className={inputClass} value={row.itemName} onChange={e => setConsignments(rows => rows.map((r, n) => n === i ? { ...r, itemName: e.target.value } : r))} /></Field><Field label={t('aggregator.quantity')}><input className={inputClass} type="number" min="1" step="1" value={row.itemCount} onChange={e => setConsignments(rows => rows.map((r, n) => n === i ? { ...r, itemCount: e.target.value } : r))} /></Field></div><button type="button" className={buttonClass} disabled={consignments.length === 1} aria-label={t('aggregator.removeRow')} onClick={() => setConsignments(rows => rows.filter((_, n) => n !== i))}><Trash2 className="w-4 h-4" /></button></div>)}
           <button type="button" className={buttonClass} disabled={consignments.length >= 50} onClick={() => setConsignments(rows => [...rows, { itemName: '', itemCount: '1' }])}><Plus className="w-4 h-4" />{t('aggregator.addRow')}</button>
         </>}
-        {channel === 'wanted' && <><div className="grid grid-cols-[minmax(0,1fr)_100px] gap-3"><Field label={t('aggregator.itemName')}><input className={inputClass} value={itemName} onChange={e => setItemName(e.target.value)} /></Field><Field label={t('aggregator.quantity')}><input className={inputClass} type="number" min="1" value={itemCount} onChange={e => setItemCount(e.target.value)} /></Field></div><Field label={t('aggregator.communityPost')}><input className={inputClass} value={post} maxLength={2048} onChange={e => setPost(e.target.value)} /></Field><p className="text-xs text-text-muted">{t('aggregator.matchHint')}</p></>}
+        {channel === 'wanted' && <><div className="grid grid-cols-[minmax(0,1fr)_100px] gap-3"><Field label={t('aggregator.itemName')}><input className={inputClass} value={itemName} onChange={e => setItemName(e.target.value)} /></Field><Field label={t('aggregator.quantity')}><input className={inputClass} type="number" min="1" value={itemCount} onChange={e => setItemCount(e.target.value)} /></Field></div><Field label={t('aggregator.communityPost')}><input className={inputClass} value={post} maxLength={2048} onChange={e => setPost(e.target.value)} /></Field><div className="rounded-[8px] border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] px-3 py-2.5 text-xs text-text-primary flex items-center gap-2"><Info className="w-4 h-4 text-accent shrink-0" /><span>{t('aggregator.matchHint')}</span></div></>}
         {error && <p role="alert" className="text-error text-sm whitespace-pre-wrap">{error}</p>}
       </fieldset>
     </form>

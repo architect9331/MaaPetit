@@ -28,6 +28,7 @@ _SMTO_NORMAL = 0x0000
 _ERROR_TIMEOUT = 1460
 _WINDOW_SEND_TIMEOUT_MS = 2000
 _MONITOR_DEFAULTTONEAREST = 2
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -131,6 +132,17 @@ class ForegroundInput:
         self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         self.kernel32.GetCurrentThreadId.argtypes = []
         self.kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+        self.kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        self.kernel32.OpenProcess.restype = wintypes.HANDLE
+        self.kernel32.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        self.kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        self.kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.kernel32.CloseHandle.restype = wintypes.BOOL
         self.user32.GetForegroundWindow.argtypes = []
         self.user32.GetForegroundWindow.restype = wintypes.HWND
         self.user32.SetForegroundWindow.argtypes = [wintypes.HWND]
@@ -167,8 +179,14 @@ class ForegroundInput:
         self.user32.GetClientRect.restype = wintypes.BOOL
         self.user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
         self.user32.ClientToScreen.restype = wintypes.BOOL
+        self.user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+        self.user32.GetCursorPos.restype = wintypes.BOOL
         self.user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
         self.user32.SetCursorPos.restype = wintypes.BOOL
+        self.user32.ClipCursor.argtypes = [ctypes.POINTER(wintypes.RECT)]
+        self.user32.ClipCursor.restype = wintypes.BOOL
+        self.user32.GetClipCursor.argtypes = [ctypes.POINTER(wintypes.RECT)]
+        self.user32.GetClipCursor.restype = wintypes.BOOL
         self.user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
         self.user32.MonitorFromWindow.restype = wintypes.HMONITOR
         self.user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]
@@ -222,6 +240,81 @@ class ForegroundInput:
         if self._linux():
             return self.window_alive()
         return bool(self.user32.IsWindow(self.hwnd) and self.user32.GetForegroundWindow() == self.hwnd)
+
+    def _process_basename(self, pid: int) -> str | None:
+        """Return only the executable basename for a PID (never full user paths)."""
+        kernel32 = getattr(self, "kernel32", None)
+        if not pid or kernel32 is None:
+            return None
+        try:
+            handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        except Exception:
+            return None
+        if not handle:
+            return None
+        try:
+            buf = ctypes.create_unicode_buffer(2048)
+            size = wintypes.DWORD(len(buf))
+            if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                raw = buf.value.strip()
+                if raw:
+                    return raw.replace("/", "\\").rsplit("\\", 1)[-1] or None
+            return None
+        except Exception:
+            return None
+        finally:
+            try:
+                kernel32.CloseHandle(handle)
+            except Exception:
+                pass
+
+    def foreground_window_info(self) -> dict[str, object]:
+        """Collect privacy-safe metadata for the active OS foreground window."""
+        if self._linux():
+            return {"platform": "linux", "connected": self.window_alive()}
+        user32 = getattr(self, "user32", None)
+        expected_hwnd = self.hwnd if type(self.hwnd) is int and self.hwnd > 0 else None
+        minimized = False
+        if user32 is not None and expected_hwnd is not None:
+            try:
+                minimized = bool(user32.IsIconic(expected_hwnd))
+            except Exception:
+                minimized = False
+        info: dict[str, object] = {
+            "expected_hwnd": expected_hwnd,
+            "expected_minimized": minimized,
+            "fg_hwnd": None,
+            "fg_class": None,
+            "fg_pid": None,
+            "fg_process": None,
+        }
+        if user32 is None:
+            return info
+        try:
+            fg_hwnd = int(user32.GetForegroundWindow() or 0)
+        except Exception:
+            return info
+        if not fg_hwnd:
+            return info
+        info["fg_hwnd"] = fg_hwnd
+        try:
+            class_buf = ctypes.create_unicode_buffer(257)
+            if user32.GetClassNameW(fg_hwnd, class_buf, len(class_buf)):
+                class_name = class_buf.value.strip()
+                if class_name:
+                    info["fg_class"] = class_name[:128]
+        except Exception:
+            pass
+        try:
+            pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(fg_hwnd, ctypes.byref(pid))
+            fg_pid = int(pid.value)
+        except Exception:
+            fg_pid = 0
+        if fg_pid > 0:
+            info["fg_pid"] = fg_pid
+            info["fg_process"] = self._process_basename(fg_pid)
+        return info
 
     def check(self):
         if self.stopped():
@@ -350,6 +443,117 @@ class ForegroundInput:
             return False
         left, top, right, bottom = bounds
         return left <= screen_x < right and top <= screen_y < bottom
+
+    def _safe_cursor_bounds(self, *, margin_px: int = 4) -> tuple[int, int, int, int] | None:
+        """Compute physical screen bounds strictly inside the game client area and away from the taskbar."""
+        if self._linux() or self.user32 is None:
+            return None
+        bounds = self._clickable_screen_bounds(margin_px=margin_px, check_work_area=True)
+        if bounds is None:
+            return None
+        left, top, right, bottom = bounds
+        inset = max(0, int(margin_px))
+        if inset > 0 and (right - left) > inset * 2 + 16 and (bottom - top) > inset * 2 + 16:
+            return (left + inset, top + inset, right - inset, bottom - inset)
+        return (left, top, right, bottom)
+
+    def _ensure_cursor_in_bounds(
+        self,
+        bounds: tuple[int, int, int, int] | None = None,
+        *,
+        margin_px: int = 4,
+        predicted_delta: tuple[int, int] = (0, 0),
+    ) -> bool:
+        """Ensure the OS cursor stays inside safe game client bounds without warping an in-bounds cursor."""
+        if self._linux() or self.user32 is None:
+            return True
+        if not (
+            hasattr(self.user32, "GetCursorPos")
+            and hasattr(self.user32, "SetCursorPos")
+            and hasattr(self.user32, "GetClientRect")
+            and hasattr(self.user32, "MonitorFromWindow")
+        ):
+            return True
+        target = bounds if bounds is not None else self._safe_cursor_bounds(margin_px=margin_px)
+        if target is None:
+            return False
+        left, top, right, bottom = target
+        pt = wintypes.POINT()
+        with self._per_monitor_dpi():
+            if not self.user32.GetCursorPos(ctypes.byref(pt)):
+                return True
+            cx, cy = int(pt.x), int(pt.y)
+            dx, dy = int(predicted_delta[0]), int(predicted_delta[1])
+            in_now = left <= cx < right and top <= cy < bottom
+            in_after = left <= (cx + dx) < right and top <= (cy + dy) < bottom
+            if in_now and in_after:
+                return True
+            mid_x = (left + right) // 2
+            mid_y = (top + bottom) // 2
+            return bool(self.user32.SetCursorPos(mid_x, mid_y))
+
+    @contextmanager
+    def _confined_cursor_to_game(self, *, dx: int = 0, dy: int = 0, margin_px: int = 4):
+        """Keep the OS cursor inside safe game client bounds across a foreground relative camera move.
+
+        Leaves Unity's own cursor lock (e.g. `CursorLockMode.Locked` center-point clip rect)
+        untouched. When the cursor is unconfined (windowed mode or unlocked cursor), temporarily
+        clips it away from the Windows taskbar/other monitors via `ClipCursor`, and falls back to
+        pre/post bounds recentering if `ClipCursor` is denied by Windows.
+        """
+        if (
+            self._linux()
+            or self.user32 is None
+            or not (
+                hasattr(self.user32, "ClipCursor")
+                and hasattr(self.user32, "GetClipCursor")
+                and hasattr(self.user32, "GetCursorPos")
+                and hasattr(self.user32, "SetCursorPos")
+                and hasattr(self.user32, "GetClientRect")
+                and hasattr(self.user32, "MonitorFromWindow")
+            )
+        ):
+            yield
+            return
+        bounds = self._safe_cursor_bounds(margin_px=margin_px)
+        if bounds is None:
+            yield
+            return
+        left, top, right, bottom = bounds
+        prev_clip = wintypes.RECT()
+        has_prev = False
+        clipped = False
+        try:
+            with self._per_monitor_dpi():
+                has_prev = bool(self.user32.GetClipCursor(ctypes.byref(prev_clip)))
+                # Use `<=` for left/right and top/bottom so a degenerate 0x0 center-point
+                # lock from Unity (`CursorLockMode.Locked`) counts as already confined.
+                already_confined = (
+                    has_prev
+                    and left <= int(prev_clip.left) <= int(prev_clip.right) <= right
+                    and top <= int(prev_clip.top) <= int(prev_clip.bottom) <= bottom
+                )
+                if not already_confined:
+                    self._ensure_cursor_in_bounds(bounds)
+                    clip_rect = wintypes.RECT(left, top, right, bottom)
+                    clipped = bool(self.user32.ClipCursor(ctypes.byref(clip_rect)))
+                    if not clipped and (dx != 0 or dy != 0):
+                        self._ensure_cursor_in_bounds(bounds, predicted_delta=(dx, dy))
+        except Exception:
+            clipped = False
+        try:
+            yield
+        finally:
+            try:
+                if not clipped:
+                    self._ensure_cursor_in_bounds(bounds)
+            finally:
+                if clipped:
+                    try:
+                        with self._per_monitor_dpi():
+                            self.user32.ClipCursor(ctypes.byref(prev_clip) if has_prev else None)
+                    except Exception:
+                        pass
 
     @contextmanager
     def _borrowed_cursor(self, screen_x: int, screen_y: int, *, enabled: bool = True, lease_ms: int = 450):
@@ -1144,8 +1348,14 @@ class ForegroundInput:
             return
         # Maa Seize touch_down relocates the cursor before pressing. Scene
         # buttons must only press, otherwise that warp can turn the camera.
+        # Only recenter when the OS cursor has escaped the game's safe client bounds
+        # (e.g. over the taskbar or another window), otherwise pressing would steal focus.
+        if not self._ensure_cursor_in_bounds():
+            self.buttons.discard(button)
+            raise NavigationError("游戏窗口当前无安全可点击区域，已取消鼠标按下以防误触外部窗口。")
         flags = {0: 0x0002, 1: 0x0008, 2: 0x0020, 3: 0x0080, 4: 0x0080}[button]
         if not send_mouse(self.user32, flags, data=button-2 if button >= 3 else 0):
+            self.buttons.discard(button)
             raise NavigationError("鼠标动作输入失败。")
 
     def mouse_up(self, button=0):
@@ -1191,15 +1401,17 @@ def relative_camera(controller, dx: int, dy: int) -> bool:
         adapter.check()
     if not adapter.foreground():
         return False
-    if controller.post_relative_move(dx, dy).wait().succeeded:
-        return True
+    with adapter._confined_cursor_to_game(dx=dx, dy=dy):
+        if controller.post_relative_move(dx, dy).wait().succeeded:
+            return True
     if active_session() is not None:
         adapter.check()
     if not adapter.foreground():
         return False
     if adapter.user32 is None:
         return False
-    return send_mouse(adapter.user32, 0x0001, dx=dx, dy=dy)
+    with adapter._confined_cursor_to_game(dx=dx, dy=dy):
+        return send_mouse(adapter.user32, 0x0001, dx=dx, dy=dy)
 
 
 def swipe_controller(

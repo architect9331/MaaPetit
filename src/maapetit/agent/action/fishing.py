@@ -55,7 +55,7 @@ from maapetit.agent.fishing_stop import (
     parse_fishing_stop_policy,
 )
 from maapetit.agent.fishing_vision import (
-    BAG_FULL_KEYWORDS,
+    MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS,
     BiteHit,
     CATCH_TOAST_ROI,
     CENTER_TOAST_ROI,
@@ -64,7 +64,7 @@ from maapetit.agent.fishing_vision import (
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
     dismiss_fishing_blocking_popup,
-    has_fishing_social_popup,
+    has_fishing_blocking_popup_cue,
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
@@ -310,9 +310,9 @@ class FishingAction(CustomAction):
                             return False
                     continue
 
-                if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=pre_frame, ignore_case=True) is not None:
-                    stop_reason = "背包已满或钓具异常"
-                    runtime.log("检测到背包已满或钓具状态提示，自动钓鱼安全停止。")
+                if runtime.find_text(MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS, roi=CENTER_TOAST_ROI, frame=pre_frame, ignore_case=True) is not None:
+                    stop_reason = "联机生机值已耗尽"
+                    runtime.log("检测到「联机生机值已耗尽」，自动钓鱼安全停止。")
                     break
 
                 # Dismiss any lingering catch/dialogue bubble or overeat confirmation choice before casting.
@@ -331,7 +331,7 @@ class FishingAction(CustomAction):
                         and not is_idle_hud(vision, pre_frame)
                         and not is_cast_line_active(vision, pre_frame)
                     )
-                    or has_fishing_social_popup(pre_frame)
+                    or has_fishing_blocking_popup_cue(pre_frame)
                 ):
                     cleared, refreshed = dismiss_fishing_blocking_popup(runtime, pre_frame)
                     if cleared and refreshed is not None:
@@ -664,10 +664,10 @@ class FishingAction(CustomAction):
 
                     if (now_b - last_popup_check_at) >= 1.2:
                         last_popup_check_at = now_b
-                        friend_hit = has_fishing_social_popup(frame)
+                        popup_hit = has_fishing_blocking_popup_cue(frame)
                         rod_occluded = False
                         if (
-                            not friend_hit
+                            not popup_hit
                             and getattr(vision, "rod_action_ready", False)
                             and not is_idle_hud(vision, frame)
                             and not is_cast_line_active(vision, frame)
@@ -676,7 +676,7 @@ class FishingAction(CustomAction):
                             rod_occluded = occluded_hud_streak >= 2
                         else:
                             occluded_hud_streak = 0
-                        if friend_hit or rod_occluded:
+                        if popup_hit or rod_occluded:
                             cleared, after_pop = dismiss_fishing_blocking_popup(runtime, frame)
                             occluded_hud_streak = 0
                             if cleared:
