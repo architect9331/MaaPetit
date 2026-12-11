@@ -77,7 +77,7 @@ def get_daily_progress(day_key: str | None = None) -> dict[str, dict[str, object
 
 def is_module_completed_today(module_id: str, day_key: str | None = None) -> bool:
     entry = get_daily_progress(day_key).get(module_id)
-    return isinstance(entry, dict) and entry.get("status") == "done"
+    return entry is not None and entry.get("status") == "done"
 
 
 def record_module_result(

@@ -34,6 +34,7 @@ from maapetit.agent.fishing_vision import (
 )
 from maapetit.agent import food_vision as food_mod
 from maapetit.agent.food_vision import FoodStatus, VK_Z, perform_safe_eat
+from maapetit.agent.game_keys import Binding, GameKeys
 from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.navigation.beacon_nav import MAP_CLOSE_PT, VK_M
 from maapetit.agent.navigation.controller import Win32ForegroundInput, swipe_controller
@@ -693,9 +694,9 @@ class TestInputEatAndCompetitionHardening(unittest.TestCase):
             rt._use_background_input = lambda: False
             rt.sleep = lambda _s: None
             rt.game_keys = (
-                SimpleNamespace(get=lambda name: SimpleNamespace(kind="key", code=cursor_code) if name == "cursor" else None)
+                SimpleNamespace(get=lambda name: Binding("key", cursor_code))
                 if cursor_code is not None
-                else None
+                else GameKeys()
             )
             rt.controller = SimpleNamespace(
                 post_key_down=lambda vk: events.append(("down", vk)) or _job(),

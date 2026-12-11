@@ -9,6 +9,7 @@ Focuses on daily must-dos identified from beta feedback + ed.obb ground truth:
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 import re
 from typing import Any
 
@@ -25,12 +26,12 @@ from .catalog import (
     route_for_daily_mission,
 )
 from .clock import DAILY_RESET_HOUR, server_now
-from .runtime import Runtime
+from .runtime import OCRHit, Runtime
 
 _PERCENT_RE = re.compile(r"([+-]?\d{2,3})\s*%")
 
 
-def _extract_ratio_near_crop(hits, crop_name: str) -> int | None:
+def _extract_ratio_near_crop(hits: Sequence[OCRHit], crop_name: str) -> int | None:
     """Find percentage price ratio (e.g., '180%' or '+60%' -> 160%) near a crop label."""
     crop_hit = next((h for h in hits if crop_name in h.text), None)
     if crop_hit is None:
