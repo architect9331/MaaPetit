@@ -201,6 +201,7 @@ def _is_phone_open(runtime: ClaimOCRRuntime, frame: Frame | None) -> bool:
 def _ensure_phone_open(runtime: ClaimTaskRuntime) -> bool:
     """Ensure the in-game Phone menu is open (background: invisible Esc -> idle-yielded brief-focus Esc)."""
     close_tpl = load_resource_bgr("ui/close_x.png")
+    esc_sent_at: float | None = None
     for attempt in range(4):
         if runtime.stopped:
             return False
@@ -208,6 +209,7 @@ def _ensure_phone_open(runtime: ClaimTaskRuntime) -> bool:
         if _is_phone_open(runtime, frame):
             return True
         if _is_main_hud(runtime, frame):
+            esc_sent_at = wall_time.monotonic() if esc_sent_at is None else esc_sent_at
             if not runtime._use_background_input():
                 runtime.press_key(27, post_delay=0.8)
             elif attempt == 0:
@@ -218,6 +220,12 @@ def _ensure_phone_open(runtime: ClaimTaskRuntime) -> bool:
                 # pulse Esc briefly (~0.3s), and immediately restore the user's foreground window.
                 runtime.press_key(27, post_delay=0.8, allow_brief_focus=True)
             continue
+        # 手机面板有「按下 Esc 后先出一张空白/半渲染卡片」的加载期（#363）：此时画面既不是主界面、
+        # 也还认不出手机图标。刚按过 Esc 的 3 秒内一律继续等它渲染完，绝不当成残留子页面关掉，
+        # 否则就会出现「打开手机后立即被关掉」的现象。
+        if esc_sent_at is not None and (wall_time.monotonic() - esc_sent_at) < 3.0:
+            wall_time.sleep(0.3)
+            continue
         # Some other sub-page is open: close via top-right X or Esc.
         pt = _match_template_center(frame, close_tpl, CLOSE_X_ROI, threshold=0.78)
         if pt is not None:
@@ -225,6 +233,19 @@ def _ensure_phone_open(runtime: ClaimTaskRuntime) -> bool:
         else:
             runtime.press_key(27, post_delay=0.7, allow_brief_focus=(attempt >= 1))
     return _is_phone_open(runtime, runtime.capture())
+
+
+def _phone_content_ready(runtime: ClaimOCRRuntime, frame: Frame | None) -> bool:
+    """手机面板是否已经渲染出内容（图标模板或应用关键词命中）。
+
+    与 ``_is_phone_open`` 的区别：这里用来区分「手机面板已弹出但仍是空白加载帧」与
+    「内容已就绪、只是齿轮图标这次没匹配上」——前者不能盲点坐标，后者才允许用兜底坐标。
+    """
+    if frame is None:
+        return False
+    if _is_phone_open(runtime, frame):
+        return True
+    return runtime.find_text(PHONE_APP_KEYWORDS, roi=PHONE_APPS_ROI, frame=frame, exact=True) is not None
 
 
 def _return_to_main_hud(runtime: ClaimTaskRuntime) -> bool:
@@ -836,8 +857,27 @@ class RedeemCodesAction(CustomAction):
                 if not _ensure_phone_open(runtime):
                     runtime.log("未能打开手机界面，跳过兑换码兑换。")
                     return False
-                frame = runtime.capture()
-                gear_pt = _match_template_center(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.74) or PHONE_SETTINGS_FALLBACK
+                # #363：手机面板弹出后会先出现一张空白加载帧，若此时直接点齿轮（或按坐标兜底）必然失败。
+                # 这里先等内容真正渲染出来（最长 5 秒），期间若手机被收起就重开一次。
+                gear_pt = None
+                load_deadline = wall_time.monotonic() + 5.0
+                while wall_time.monotonic() < load_deadline:
+                    frame = runtime.capture()
+                    if frame is not None:
+                        gear_pt = _match_template_center(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.74)
+                        if gear_pt is not None:
+                            break
+                        if _is_main_hud(runtime, frame) and not _ensure_phone_open(runtime):
+                            break
+                    wall_time.sleep(0.25)
+                if gear_pt is None:
+                    # 模板始终没命中时，只有确认手机内容已就绪才用坐标兜底；
+                    # 仍是空白加载帧就安全退出，避免在空面板上盲点。
+                    if not _phone_content_ready(runtime, runtime.capture()):
+                        runtime.log("手机界面未渲染出内容（空白加载帧），已安全返回。")
+                        _finish_phone_subpage(runtime)
+                        return False
+                    gear_pt = PHONE_SETTINGS_FALLBACK
                 runtime.click(gear_pt[0], gear_pt[1], post_delay=0.9)
                 if runtime.wait_for_text("设置", roi=SETTINGS_HEADER_ROI, timeout=4.0) is None:
                     runtime.log("未能进入设置界面，已安全返回。")
