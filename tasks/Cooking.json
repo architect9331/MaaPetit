@@ -1,5 +1,24 @@
 {
   "option": {
+    "AutoCook_RecipeName": {
+      "type": "input",
+      "label": "$option.AutoCook_RecipeName.label",
+      "description": "$option.AutoCook_RecipeName.description",
+      "inputs": [
+        {
+          "name": "recipe_name",
+          "label": "$option.AutoCook_RecipeName.input.recipe_name.label",
+          "default": ""
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_AutoCook": {
+          "custom_action_param": {
+            "recipe_name": "{recipe_name}"
+          }
+        }
+      }
+    },
     "AutoCook_MaxQuality": {
       "type": "select",
       "label": "$option.AutoCook_MaxQuality.label",
@@ -103,6 +122,77 @@
           }
         }
       ]
+    },
+    "AutoCookPlan_Rounds": {
+      "type": "select",
+      "label": "$option.AutoCookPlan_Rounds.label",
+      "description": "$option.AutoCookPlan_Rounds.description",
+      "default_case": "unlimited",
+      "cases": [
+        {
+          "name": "unlimited",
+          "label": "$option.AutoCookPlan_Rounds.case.unlimited",
+          "pipeline_override": {
+            "MaaPetit_AutoCookPlan": {
+              "custom_action_param": {
+                "max_rounds_per_dish": 0
+              }
+            }
+          }
+        },
+        {
+          "name": "5",
+          "label": "$option.AutoCookPlan_Rounds.case.5",
+          "pipeline_override": {
+            "MaaPetit_AutoCookPlan": {
+              "custom_action_param": {
+                "max_rounds_per_dish": 5
+              }
+            }
+          }
+        },
+        {
+          "name": "10",
+          "label": "$option.AutoCookPlan_Rounds.case.10",
+          "pipeline_override": {
+            "MaaPetit_AutoCookPlan": {
+              "custom_action_param": {
+                "max_rounds_per_dish": 10
+              }
+            }
+          }
+        },
+        {
+          "name": "20",
+          "label": "$option.AutoCookPlan_Rounds.case.20",
+          "pipeline_override": {
+            "MaaPetit_AutoCookPlan": {
+              "custom_action_param": {
+                "max_rounds_per_dish": 20
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoCookPlan_RecipeNames": {
+      "type": "input",
+      "label": "$option.AutoCookPlan_RecipeNames.label",
+      "description": "$option.AutoCookPlan_RecipeNames.description",
+      "inputs": [
+        {
+          "name": "recipe_names",
+          "label": "$option.AutoCookPlan_RecipeNames.input.recipe_names.label",
+          "default": ""
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_AutoCookPlan": {
+          "custom_action_param": {
+            "recipe_names": "{recipe_names}"
+          }
+        }
+      }
     }
   },
   "task": [
@@ -121,9 +211,62 @@
         "petit_linux_portal"
       ],
       "option": [
+        "AutoCook_RecipeName",
         "AutoCook_MaxQuality",
         "AutoCook_MaxRounds"
       ]
+    },
+    {
+      "name": "auto_cook_plan",
+      "label": "$task.auto_cook_plan.label",
+      "description": "$task.auto_cook_plan.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_AutoCookPlan",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal"
+      ],
+      "option": [
+        "AutoCook_MaxQuality",
+        "AutoCookPlan_Rounds",
+        "AutoCookPlan_RecipeNames"
+      ]
+    },
+    {
+      "name": "auto_cook_entry",
+      "label": "$task.auto_cook_entry.label",
+      "description": "$task.auto_cook_entry.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_AutoCookEntry",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal"
+      ],
+      "option": []
+    },
+    {
+      "name": "auto_cook_unlock",
+      "label": "$task.auto_cook_unlock.label",
+      "description": "$task.auto_cook_unlock.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_AutoCookUnlock",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal"
+      ],
+      "option": []
     }
   ]
 }

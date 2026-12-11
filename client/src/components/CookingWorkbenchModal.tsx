@@ -73,6 +73,7 @@ import {
   type SlotSelections,
 } from '@/utils/materialPrices';
 import { CookingSlotPicker } from './CookingSlotPicker';
+import { CookingPlanModal } from './CookingPlanModal';
 
 const OWNED_STORAGE_KEY = 'maapetit-cuisine-owned-v1';
 
@@ -340,8 +341,9 @@ interface CookingWorkbenchModalProps {
 }
 
 export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpToNeighbor }: CookingWorkbenchModalProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [tab, setTab] = useState<'catalog' | 'pantry' | 'collection'>('catalog');
+  const [planOpen, setPlanOpen] = useState(false);
 
   const dialog = useRef<HTMLDivElement>(null);
   const [detailId, setDetailId] = useState(initialRecipeId ?? null);
@@ -627,6 +629,14 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
                 );
               })}
             </div>
+            <button
+              type="button"
+              onClick={() => setPlanOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-accent/40 bg-accent/10 px-3 py-2 text-sm font-semibold text-accent hover:bg-accent/15"
+            >
+              <ChefHat className="h-4 w-4" />
+              {i18n.language.toLowerCase().startsWith('zh') ? '自动做菜计划' : 'Cooking Plan'}
+            </button>
             <button
               type="button"
               onClick={onClose}
@@ -1474,6 +1484,7 @@ export function CookingWorkbenchModal({ open, onClose, initialRecipeId, onJumpTo
           </>}
         </div>
       </div>
+      <CookingPlanModal open={planOpen} onClose={() => setPlanOpen(false)} />
     </div>,
     document.body,
   );

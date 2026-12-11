@@ -274,9 +274,20 @@
     "custom_action": "maapetit.auto_cook",
     "custom_action_param": {
       "max_rounds": 0,
-      "max_quality": "blue"
+      "max_quality": "blue",
+      "recipe_name": ""
     },
     "timeout": 3600000
+  },
+  "MaaPetit_AutoCookPlan": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.auto_cook_plan",
+    "custom_action_param": {
+      "max_rounds_per_dish": 0,
+      "max_quality": "blue"
+    },
+    "timeout": 7200000
   },
   "MaaPetit_CloseGame": {
     "recognition": "DirectHit",
@@ -297,5 +308,18 @@
       "tag": "screen"
     },
     "timeout": 30000
+  },
+  "MaaPetit_AutoCookEntry": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.cook_entry",
+    "timeout": 120000
+  },
+  "MaaPetit_AutoCookUnlock": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.auto_cook_unlock",
+    "custom_action_param": {},
+    "timeout": 7200000
   }
 }

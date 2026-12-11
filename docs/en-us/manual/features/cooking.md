@@ -5,10 +5,11 @@
 ## Starting a Batch Run
 
 1. Open **Add Task -> Fishing & Cooking** and add **Auto-Cooking** to your current tab.
-2. Expand the task options to configure **Ingredient Quality Range** and **Max Cooking Rounds**:
+2. Expand the task options to configure **Target Recipe Name**, **Ingredient Quality Range**, and **Max Cooking Rounds**:
+   - **Target Recipe Name** (optional): Leave empty to use the recipe already selected in game. When filled in, the task scrolls the recipe list and selects the matching name automatically before cooking; the name must exactly match the in-game public-beta recipe name.
    - **Ingredient Quality Range**: `Blue & Below (Default)`, `Purple & Below`, or `Gold & Below`
    - **Max Cooking Rounds**: `Unlimited (stop when out of mats or quality exceeds limit)` (default), or `5`, `10`, `20`, `50` rounds
-3. Inside *Petit Planet*, interact with a stove to open the cooking screen and click the recipe you want to make.
+3. Inside *Petit Planet*, interact with a stove to open the cooking screen and click the recipe you want to make (or leave it to the optional target-name auto-selection).
 4. Check **Auto-Cooking** in MaaPetit and click **Start Tasks** (default hotkey `F10`).
 
 ## Continuous Cooking Flow
@@ -30,3 +31,14 @@ Game stoves automatically fill ingredient slots with higher-rarity items once lo
 
 > [!TIP]
 > Looking for high-stamina dishes that require zero rare ingredients for AFK fishing? Open **Cooking Recipe Workbench -> Pantry Matcher**, pick the **Fishing Loop** preset, and keep **Ingredient Quality** set to `Normal Only (No Purple/Gold)`.
+
+## Auto-Cooking Plan
+
+Click **Cooking Plan** in the top-right of the **Cooking Recipe Workbench** to open the filter panel:
+
+- All recipes are selected by default; search by name, filter by category or appliance, and uncheck ingredient categories on the right. Recipes requiring an excluded category are removed from the plan automatically.
+- **Save Cooking Plan** writes `config/cooking-plan.json`.
+- Open the cooking screen and run the **Auto-Cooking Plan** task: it selects each planned recipe in order and cooks continuously.
+- After each dish it checks for **Today's Proficiency Full** / **Daily Proficiency Cap Reached** and stops the current dish before moving on; when ingredients run out the whole plan ends.
+- Unlearned recipes can be researched by the **Unlock Recipes** task: it scans the recipe list for `待掌握` cards, opens 探索菜肴, selects cookware and ingredients, and skips dishes with missing ingredients or full proficiency.
+- In the open world, the **Enter Cooking Screen** task recognizes the Cooking prompt and presses F.
