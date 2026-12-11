@@ -1313,7 +1313,11 @@ class TestCoastalAIHelpers(unittest.TestCase):
         )
         with (
             patch.object(cf_mod, "Runtime", return_value=_StartupRt()),
-            patch.object(cf_mod, "FishingVision", return_value=SimpleNamespace(bite_ready=True)),
+            patch.object(
+                cf_mod,
+                "FishingVision",
+                return_value=SimpleNamespace(bite_ready=True, tool_tab_ready=False, rod_action_ready=False),
+            ),
             patch.object(cf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=True)),
             patch.object(cf_mod, "FoodVision", return_value=SimpleNamespace(ready=False)),
             patch.object(cf_mod, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *a, **kw: None)),
@@ -2138,7 +2142,11 @@ class TestCoastalAIHelpers(unittest.TestCase):
         )
         with (
             patch.object(cf_mod, "Runtime", return_value=rt),
-            patch.object(cf_mod, "FishingVision", return_value=SimpleNamespace(bite_ready=False, tool_tab_ready=False)),
+            patch.object(
+                cf_mod,
+                "FishingVision",
+                return_value=SimpleNamespace(bite_ready=False, tool_tab_ready=False, rod_action_ready=False),
+            ),
             patch.object(cf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=False)),
             patch.object(cf_mod, "FoodVision", return_value=SimpleNamespace(ready=False)),
             patch.object(cf_mod, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not upload telemetry in shuttle test")))),

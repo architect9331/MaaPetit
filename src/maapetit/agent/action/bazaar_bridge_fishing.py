@@ -26,6 +26,7 @@ Fishing & Safety:
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 import math
 from typing import NotRequired, TypedDict
@@ -55,6 +56,7 @@ from maapetit.agent.bazaar_fishing_vision import (
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.coastal_samples import CoastalSampleCollector, submit_aim_samples
 from maapetit.agent.coastal_vision import (
+    CastReticle,
     CoastalVision,
     FishShadow,
     aim_and_cast_reticle,
@@ -177,8 +179,15 @@ class _SpotCounters:
 class BazaarBridgeFishingAction(CustomAction):
     """Autonomous 3-DOF world-pose H-shaped fishing patrol around the Galactic Bazaar bridge."""
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._last_catch_info: tuple[str | None, str | None, tuple[int, int, int] | None] = (None, None, None)
+        self._last_catch_radiant: bool = False
+        self._last_catch_new: bool = False
+        self._last_network_error: str = ""
+
     @staticmethod
-    def _is_zero_hunger(food_vision: FoodVision, frame) -> bool:
+    def _is_zero_hunger(food_vision: FoodVision, frame: Frame) -> bool:
         if not food_vision.ready:
             return False
         st = food_vision.inspect(frame)
@@ -189,8 +198,8 @@ class BazaarBridgeFishingAction(CustomAction):
         runtime: Runtime,
         counts: Counter[str],
         *,
-        dialogue_frame=None,
-        toast_frames=(),
+        dialogue_frame: Frame | None = None,
+        toast_frames: Sequence[Frame] = (),
         live_fallback: bool = True,
     ) -> CatchOcrResult:
         info = recognize_catch_info(
@@ -203,23 +212,6 @@ class BazaarBridgeFishingAction(CustomAction):
             counts[info.name] += 1
         return info
 
-    def _record_catch_ocr(
-        self,
-        runtime: Runtime,
-        counts: Counter[str],
-        *,
-        dialogue_frame=None,
-        toast_frames=(),
-        live_fallback: bool = True,
-    ) -> str | None:
-        return self._record_catch_info(
-            runtime,
-            counts,
-            dialogue_frame=dialogue_frame,
-            toast_frames=toast_frames,
-            live_fallback=live_fallback,
-        ).name
-
     def _ensure_stamina(
         self,
         runtime: Runtime,
@@ -228,8 +220,8 @@ class BazaarBridgeFishingAction(CustomAction):
         frame: Frame,
         *,
         auto_eat: bool,
-        fishing_vision: FishingVision | None = None,
-        dialogue_detector=None,
+        fishing_vision: FishingVision,
+        dialogue_detector: DialogueDetector,
     ) -> tuple[bool, int, Frame]:
         if not food_vision.ready:
             return (True, 0, frame)
@@ -250,7 +242,7 @@ class BazaarBridgeFishingAction(CustomAction):
             food_vision,
             frame,
             max_attempts=MAX_EAT_ATTEMPTS,
-            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision) if fishing_vision is not None else None,
+            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision),
             pre_eat_ready_fn=make_pre_eat_ready_fn(fishing_vision, dialogue_detector=dialogue_detector),
             pre_eat_settle_s=0.12,
         )
@@ -266,43 +258,41 @@ class BazaarBridgeFishingAction(CustomAction):
         self,
         runtime: Runtime,
         food_vision: FoodVision,
-        ref_frame,
+        ref_frame: Frame,
         *,
         auto_eat: bool,
         reason: str,
-        fishing_vision: FishingVision | None = None,
-        adapter: ForegroundInput | None = None,
-        dialogue_detector=None,
+        fishing_vision: FishingVision,
+        adapter: ForegroundInput,
+        dialogue_detector: DialogueDetector,
         exhausted_recoveries: int = 0,
     ) -> tuple[bool, int]:
-        if adapter is not None:
-            adapter.release()
+        adapter.release()
         if not auto_eat or exhausted_recoveries >= MAX_EAT_ATTEMPTS:
             runtime.log(f"{reason}，街市绕桥钓鱼安全停止。")
             return (False, 0)
-        st_now = food_vision.inspect(ref_frame) if (food_vision.ready and ref_frame is not None) else None
+        st_now = food_vision.inspect(ref_frame) if food_vision.ready else None
         if st_now is not None and st_now.hud_visible and not st_now.food_configured:
             runtime.log("检测到角色没有力气且快捷栏未配置食物，街市绕桥钓鱼安全停止。")
             return (False, 0)
-        ref_frame = retract_if_line_still_active(
+        retracted_frame = retract_if_line_still_active(
             runtime, adapter, fishing_vision, ref_frame, retract_fn=retract_cast_and_wait
         )
         if runtime.stopped:
             return (False, 0)
         toast_chk = (
-            (lambda f: runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=f, ignore_case=True) is not None)
-            if callable(getattr(runtime, "find_text", None))
-            else None
+            lambda f: runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=f, ignore_case=True)
+            is not None
         )
         recovered, eaten, _ = perform_safe_eat(
             runtime,
             food_vision,
-            ref_frame,
+            retracted_frame if retracted_frame is not None else ref_frame,
             max_attempts=1,
             stamina_toast_active_fn=toast_chk,
-            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision) if fishing_vision is not None else None,
+            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision),
             pre_eat_ready_fn=make_pre_eat_ready_fn(fishing_vision, dialogue_detector=dialogue_detector),
-            pre_eat_settle_s=0.12 if adapter is not None else 0.0,
+            pre_eat_settle_s=0.12,
         )
         if not recovered and not runtime.stopped:
             runtime.log("进食后未能确认体力恢复，街市绕桥钓鱼安全停止。")
@@ -344,7 +334,7 @@ class BazaarBridgeFishingAction(CustomAction):
     def _set_sprint(
         self,
         adapter: ForegroundInput,
-        frame,
+        frame: Frame,
         now_t: float,
         last_sprint_tap: float,
         *,
@@ -728,7 +718,7 @@ class BazaarBridgeFishingAction(CustomAction):
         record_harvest: bool,
         harvest_counts: Counter[str],
         cast_idx: int,
-        detect_reticle=None,
+        detect_reticle: Callable[[Frame], CastReticle | None] | None = None,
         network_guard: NetworkReconnectGuard | None = None,
     ) -> tuple[str, Frame | None]:
         """Confirm cast and reel in, returning a frame when recovery or recasting is possible."""
@@ -785,7 +775,7 @@ class BazaarBridgeFishingAction(CustomAction):
         occluded_hud_streak = 0
         frame = check_frame
 
-        def _dismiss_bazaar_overlay(img) -> bool:
+        def _dismiss_bazaar_overlay(img: Frame) -> bool:
             return bool(dismiss_fishing_blocking_popup(runtime, img)[0])
 
         while task_time.monotonic() < bite_deadline and not runtime.stopped:
@@ -821,7 +811,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 rod_occluded = False
                 if (
                     not popup_hit
-                    and getattr(vision, "rod_action_ready", False)
+                    and vision.rod_action_ready
                     and not is_idle_hud(vision, frame)
                     and not is_cast_line_active(vision, frame)
                 ):
@@ -861,11 +851,7 @@ class BazaarBridgeFishingAction(CustomAction):
                                 return ("stopped", None)
                             if tab_net.recovered:
                                 return ("network_recovered", tab_net.frame)
-                        if (
-                            getattr(vision, "rod_action_ready", False)
-                            and callable(getattr(vision, "is_fishing_rod_equipped", None))
-                            and not vision.is_fishing_rod_equipped(frame)
-                        ):
+                        if vision.rod_action_ready and not vision.is_fishing_rod_equipped(frame):
                             cleared_tab, _ = dismiss_fishing_blocking_popup(runtime, frame)
                             if cleared_tab:
                                 tab_return_streak = 0
@@ -968,7 +954,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 f"第 {cast_idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}），自动收线。",
                 detail=True,
             )
-            def _check_bazaar_reel_network(img):
+            def _check_bazaar_reel_network(img: Frame) -> str | None:
                 if network_guard is None:
                     return None
                 net_res = network_guard.check_and_recover(
@@ -1010,7 +996,7 @@ class BazaarBridgeFishingAction(CustomAction):
             if reel_result.dialogue_frame is not None:
                 dialogue_catch_frame = reel_result.dialogue_frame
             toast_catch_frames = reel_result.catch_toast_frames
-            reel_toast_detected = bool(getattr(reel_result, "toast_detected", False))
+            reel_toast_detected = reel_result.toast_detected
 
         if runtime.stopped or reel_outcome == "stopped":
             return ("stopped", None)
@@ -1086,7 +1072,7 @@ class BazaarBridgeFishingAction(CustomAction):
         self,
         runtime: Runtime,
         fishing_vision: FishingVision,
-        frame,
+        frame: Frame,
         *,
         side: str,
     ) -> BazaarOtherCastHit | None:
@@ -1112,12 +1098,12 @@ class BazaarBridgeFishingAction(CustomAction):
         runtime: Runtime,
         *,
         side: str,
-    ):
+    ) -> Callable[[Frame, CastReticle | None], str | None]:
         """Return a fast per-frame abort callback for `aim_and_cast_reticle` on a locked aim camera."""
         cache_holder: list[BazaarOtherCastCache | None] = [None]
         cache_ready = False
 
-        def _guard(aim_frame, ret) -> str | None:
+        def _guard(aim_frame: Frame, ret: CastReticle | None) -> str | None:
             nonlocal cache_ready
             if not cache_ready:
                 cache_holder[0] = build_bazaar_other_cast_cache(
@@ -1342,10 +1328,10 @@ class BazaarBridgeFishingAction(CustomAction):
                 f"{spot_label}锁定{gold_tag}运河鱼影（{int(target.cx)},{int(target.cy)}，面积 {target.area_px}），精准抛竿瞄准中……",
                 detail=True,
             )
-            def detect_canal_fish(image):
+            def detect_canal_fish(image: Frame) -> list[FishShadow]:
                 return detect_bazaar_canal_fish(image, active_side=side)
 
-            def retry_candidates(image):
+            def retry_candidates(image: Frame) -> Iterator[FishShadow]:
                 now = task_time.monotonic()
                 return (fish for fish in detect_canal_fish(image)
                         if bazaar_cast_ellipse_ratio(fish.cx, fish.cy) <= 1.14
@@ -1398,7 +1384,7 @@ class BazaarBridgeFishingAction(CustomAction):
                         cast_idx=casts + counters.casts + 1,
                         detect_reticle=(
                             (lambda img: detect_runtime_reticle(coastal_vision, runtime, img))
-                            if getattr(coastal_vision, "reticle_ready", False)
+                            if coastal_vision.reticle_ready
                             else None
                         ),
                         network_guard=network_guard,
@@ -1409,7 +1395,7 @@ class BazaarBridgeFishingAction(CustomAction):
                     recovered, eaten = self._try_fallback_eat(
                         runtime,
                         food_vision,
-                        recovery_frame,
+                        recovery_frame if recovery_frame is not None else target_frame,
                         auto_eat=auto_eat,
                         reason="抛竿时检测到角色没有力气",
                         fishing_vision=fishing_vision,
@@ -1500,7 +1486,7 @@ class BazaarBridgeFishingAction(CustomAction):
                     return counters.result("done")
                 continue
 
-            c_name, c_rarity, c_badge_bgr = getattr(self, "_last_catch_info", (None, None, None))
+            c_name, c_rarity, c_badge_bgr = self._last_catch_info
             submit_aim_samples(
                 sampler,
                 aim_res,
@@ -1521,10 +1507,10 @@ class BazaarBridgeFishingAction(CustomAction):
                 if stats_tracker is not None:
                     stats_tracker.try_detect_account(runtime)
                     stats_tracker.note_catch_rarity(c_name, c_rarity)
-                    is_radiant_catch = bool(getattr(self, "_last_catch_radiant", False))
+                    is_radiant_catch = self._last_catch_radiant
                     if is_radiant_catch:
                         stats_tracker.note_catch_radiant(c_name)
-                    if getattr(self, "_last_catch_new", False):
+                    if self._last_catch_new:
                         stats_tracker.new_catches += 1
                     stats_tracker.note_last_catch(
                         c_name,
@@ -1776,7 +1762,7 @@ class BazaarBridgeFishingAction(CustomAction):
         pose_lost_failure = False
         network_error_reason = ""
         self._last_network_error = ""
-        network_guard = NetworkReconnectGuard.from_context(getattr(runtime, "context", context), params=params)
+        network_guard = NetworkReconnectGuard.from_context(context, params=params)
         harvest_counts: Counter[str] = Counter()
         spot_stats: Counter[str] = Counter()
         stats_tracker = FishingSessionTracker(

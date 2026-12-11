@@ -143,6 +143,7 @@ class EnglishFishingStatusTests(unittest.TestCase):
         rt.find_text = lambda *args, **kwargs: Runtime.find_text(rt, *args, **kwargs)
         fishing_vision = SimpleNamespace(
             tool_tab_ready=True,
+            rod_action_ready=False,
             is_tool_visible=lambda _frame: False,
             detect_bite=lambda _frame: SimpleNamespace(scale=1.0),
         )

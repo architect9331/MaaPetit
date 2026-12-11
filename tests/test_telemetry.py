@@ -197,7 +197,7 @@ class TestStructuredTelemetry(unittest.TestCase):
         )
         adapter = SimpleNamespace(check=lambda: None, release=lambda: None)
         coastal = SimpleNamespace(reticle_ready=True)
-        fvision = SimpleNamespace(tool_tab_ready=False, is_tool_visible=lambda _f: True)
+        fvision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False, is_tool_visible=lambda _f: True)
         detector = SimpleNamespace(detect=lambda _f: None)
         food_v = SimpleNamespace(ready=False)
         sampler = SimpleNamespace(

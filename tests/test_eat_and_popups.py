@@ -1075,7 +1075,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
             patch.object(
                 cf_mod,
                 "dismiss_fishing_blocking_popup",
-                side_effect=[(True, fake_frame), (False, None), False],
+                side_effect=[(True, fake_frame), (False, None), (False, None)],
             ),
         ):
             outcome, _ = action._finish_cast_and_reel(

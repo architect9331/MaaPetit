@@ -227,6 +227,7 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
             log=lambda *a, **kw: None, find_text=lambda *a, **kw: None,
         )
         ad = SimpleNamespace(release=lambda: events.append("release"))
+        dlg = SimpleNamespace(detect=lambda _f: None)
         fv_food = SimpleNamespace(ready=False)
         fv_fish = SimpleNamespace(
             tool_tab_ready=True, rod_action_ready=True,
@@ -244,9 +245,9 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
 
         # 1) 松键 0.18s 后实时帧仍为 is_fishing_rod_active=True -> 才调用 retract_cast_and_wait。
         for mod, call_fn in (
-            (cf_mod, lambda: cf_mod.CoastalFishingAction()._try_fallback_eat(rt, fv_food, frame_cast, auto_eat=True, exhausted_recoveries=0, reason="low", fishing_vision=fv_fish, adapter=ad)),
-            (f_mod, lambda: f_mod.FishingAction()._try_fallback_eat(rt, fv_food, frame_cast, auto_eat=True, exhausted_recoveries=0, reason="low", fishing_vision=fv_fish, adapter=ad)),
-            (bf_mod, lambda: bf_mod.BazaarBridgeFishingAction()._try_fallback_eat(rt, fv_food, frame_cast, auto_eat=True, reason="low", fishing_vision=fv_fish, adapter=ad)),
+            (cf_mod, lambda: cf_mod.CoastalFishingAction()._try_fallback_eat(rt, fv_food, frame_cast, auto_eat=True, exhausted_recoveries=0, reason="low", fishing_vision=fv_fish, adapter=ad, dialogue_detector=dlg)),
+            (f_mod, lambda: f_mod.FishingAction()._try_fallback_eat(rt, fv_food, frame_cast, auto_eat=True, exhausted_recoveries=0, reason="low", fishing_vision=fv_fish, adapter=ad, dialogue_detector=dlg)),
+            (bf_mod, lambda: bf_mod.BazaarBridgeFishingAction()._try_fallback_eat(rt, fv_food, frame_cast, auto_eat=True, reason="low", fishing_vision=fv_fish, adapter=ad, dialogue_detector=dlg)),
         ):
             events.clear(); cap_q[:] = [frame_cast_live, frame_idle]
             with (
@@ -265,23 +266,33 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
                 patch.object(cf_mod, "retract_cast_and_wait") as m_ret,
                 patch.object(cf_mod, "perform_safe_eat", side_effect=lambda _r, _f, ref, **_kw: seen_ref.append(ref) or (True, 1, ref)),
             ):
-                cf_mod.CoastalFishingAction()._try_fallback_eat(rt, fv_food, frame_cast, auto_eat=True, exhausted_recoveries=0, reason="low", fishing_vision=fv_fish, adapter=ad)
+                cf_mod.CoastalFishingAction()._try_fallback_eat(rt, fv_food, frame_cast, auto_eat=True, exhausted_recoveries=0, reason="low", fishing_vision=fv_fish, adapter=ad, dialogue_detector=dlg)
             m_ret.assert_not_called()
             self.assertIs(seen_ref[0], live_f)
 
         # 3) rod_action_ready=False（仅 Tab 隐藏）-> 不盲点左键收竿。
         fv_tab_only = SimpleNamespace(tool_tab_ready=True, rod_action_ready=False, is_tool_visible=lambda _f: False)
         with patch.object(cf_mod, "retract_cast_and_wait") as m_ret2, patch.object(cf_mod, "perform_safe_eat", return_value=(True, 1, frame_cast)):
-            cf_mod.CoastalFishingAction()._try_fallback_eat(rt, fv_food, frame_cast, auto_eat=True, exhausted_recoveries=0, reason="low", fishing_vision=fv_tab_only, adapter=ad)
+            cf_mod.CoastalFishingAction()._try_fallback_eat(rt, fv_food, frame_cast, auto_eat=True, exhausted_recoveries=0, reason="low", fishing_vision=fv_tab_only, adapter=ad, dialogue_detector=dlg)
         m_ret2.assert_not_called()
 
-        # 4) 兼容不传 adapter 的既有签名。
-        with patch.object(cf_mod, "perform_safe_eat", return_value=(True, 1, None)) as m_cf:
+        # 4) 空闲帧回退进食时仍传递稳定等待 pre_eat_settle_s=0.12 并递增恢复次数。
+        with patch.object(cf_mod, "perform_safe_eat", return_value=(True, 1, frame_idle)) as m_cf:
             self.assertEqual(
-                cf_mod.CoastalFishingAction()._try_fallback_eat(rt, fv_food, None, auto_eat=True, exhausted_recoveries=0, reason="low"),
+                cf_mod.CoastalFishingAction()._try_fallback_eat(
+                    rt,
+                    fv_food,
+                    frame_idle,
+                    auto_eat=True,
+                    exhausted_recoveries=0,
+                    reason="low",
+                    fishing_vision=fv_tab_only,
+                    adapter=ad,
+                    dialogue_detector=dlg,
+                ),
                 (True, True, 1),
             )
-            self.assertEqual(m_cf.call_args.kwargs["pre_eat_settle_s"], 0.0)
+            self.assertEqual(m_cf.call_args.kwargs["pre_eat_settle_s"], 0.12)
 
     def test_coastal_ensure_stamina_overeat_cancel_resets_walking_flag(self) -> None:
         action = cf_mod.CoastalFishingAction()

@@ -28,6 +28,7 @@ Workflow:
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import math
 import time as wall_time
@@ -57,6 +58,7 @@ from maapetit.agent.coastal_samples import CoastalSampleCollector, submit_aim_sa
 from maapetit.agent.coastal_vision import (
     COASTAL_FISH_MAX_Y,
     COAST_RED_LINE_ROI,
+    CastReticle,
     CoastalAdaptiveTracker,
     CoastalVision,
     Contour2DPlan,
@@ -667,8 +669,20 @@ class _WalkClock:
 class CoastalFishingAction(CustomAction):
     """Autonomous top-down coastal patrol fishing loop for 《星布谷地》."""
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._cached_player_name: str | None = None
+        self._last_ensure_stamina_released: bool = False
+        self._last_catch_info: tuple[str | None, str | None, tuple[int, int, int] | None] = (None, None, None)
+        self._last_catch_radiant: bool = False
+        self._last_catch_new: bool = False
+        self._last_network_error: str = ""
+        self._last_turnaround_found_coast: bool = True
+        self._last_pier_bypass_mode: str = "2d_fallback"
+        self._last_smooth_turn_net_yaw_dx: int = 0
+
     @staticmethod
-    def _is_zero_hunger(food_vision: FoodVision, frame) -> bool:
+    def _is_zero_hunger(food_vision: FoodVision, frame: Frame) -> bool:
         if not food_vision.ready:
             return False
         st = food_vision.inspect(frame)
@@ -679,8 +693,8 @@ class CoastalFishingAction(CustomAction):
         runtime: Runtime,
         counts: Counter[str],
         *,
-        dialogue_frame=None,
-        toast_frames=(),
+        dialogue_frame: Frame | None = None,
+        toast_frames: Sequence[Frame] = (),
         live_fallback: bool = True,
     ) -> CatchOcrResult:
         info = recognize_catch_info(
@@ -693,23 +707,6 @@ class CoastalFishingAction(CustomAction):
             counts[info.name] += 1
         return info
 
-    def _record_catch_ocr(
-        self,
-        runtime: Runtime,
-        counts: Counter[str],
-        *,
-        dialogue_frame=None,
-        toast_frames=(),
-        live_fallback: bool = True,
-    ) -> str | None:
-        return self._record_catch_info(
-            runtime,
-            counts,
-            dialogue_frame=dialogue_frame,
-            toast_frames=toast_frames,
-            live_fallback=live_fallback,
-        ).name
-
     def _ensure_stamina(
         self,
         runtime: Runtime,
@@ -718,8 +715,8 @@ class CoastalFishingAction(CustomAction):
         frame: Frame,
         *,
         auto_eat: bool,
-        fishing_vision: FishingVision | None = None,
-        dialogue_detector=None,
+        fishing_vision: FishingVision,
+        dialogue_detector: DialogueDetector,
     ) -> tuple[bool, int, Frame]:
         """Ensure character is not at 0 hunger before continuing.
 
@@ -746,7 +743,7 @@ class CoastalFishingAction(CustomAction):
             food_vision,
             frame,
             max_attempts=MAX_EAT_ATTEMPTS,
-            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision) if fishing_vision is not None else None,
+            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision),
             pre_eat_ready_fn=make_pre_eat_ready_fn(fishing_vision, dialogue_detector=dialogue_detector),
             pre_eat_settle_s=0.12,
         )
@@ -762,44 +759,42 @@ class CoastalFishingAction(CustomAction):
         self,
         runtime: Runtime,
         food_vision: FoodVision,
-        ref_frame,
+        ref_frame: Frame,
         *,
         auto_eat: bool,
         exhausted_recoveries: int,
         reason: str,
-        fishing_vision: FishingVision | None = None,
-        adapter: ForegroundInput | None = None,
-        dialogue_detector=None,
+        fishing_vision: FishingVision,
+        adapter: ForegroundInput,
+        dialogue_detector: DialogueDetector,
     ) -> tuple[bool, bool, int]:
-        if adapter is not None:
-            adapter.release()
+        adapter.release()
         if not auto_eat or exhausted_recoveries >= MAX_EAT_ATTEMPTS:
             runtime.log(f"{reason}，海岸巡逻钓鱼安全停止。")
             return (False, False, exhausted_recoveries)
-        st_now = food_vision.inspect(ref_frame) if (food_vision.ready and ref_frame is not None) else None
+        st_now = food_vision.inspect(ref_frame) if food_vision.ready else None
         if st_now is not None and st_now.hud_visible and not st_now.food_configured:
             runtime.log("检测到角色没有力气且快捷栏未配置食物，海岸巡逻钓鱼安全停止。")
             return (False, False, exhausted_recoveries)
-        ref_frame = retract_if_line_still_active(
+        retracted_frame = retract_if_line_still_active(
             runtime, adapter, fishing_vision, ref_frame, retract_fn=retract_cast_and_wait
         )
         if runtime.stopped:
             return (False, False, exhausted_recoveries)
         next_recoveries = exhausted_recoveries + 1
         toast_chk = (
-            (lambda f: runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=f, ignore_case=True) is not None)
-            if callable(getattr(runtime, "find_text", None))
-            else None
+            lambda f: runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=f, ignore_case=True)
+            is not None
         )
         recovered, eaten, _ = perform_safe_eat(
             runtime,
             food_vision,
-            ref_frame,
+            retracted_frame if retracted_frame is not None else ref_frame,
             max_attempts=1,
             stamina_toast_active_fn=toast_chk,
-            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision) if fishing_vision is not None else None,
+            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision),
             pre_eat_ready_fn=make_pre_eat_ready_fn(fishing_vision, dialogue_detector=dialogue_detector),
-            pre_eat_settle_s=0.12 if adapter is not None else 0.0,
+            pre_eat_settle_s=0.12,
         )
         if not recovered and not runtime.stopped:
             runtime.log("进食后未能确认体力恢复，海岸巡逻钓鱼安全停止。")
@@ -924,8 +919,8 @@ class CoastalFishingAction(CustomAction):
         cast_idx: int,
         drop_xy: tuple[int, int] | None = None,
         tracker: CoastalAdaptiveTracker | None = None,
-        detect_reticle=None,
-        duration_expired_fn=None,
+        detect_reticle: Callable[[Frame], CastReticle | None] | None = None,
+        duration_expired_fn: Callable[[], bool] | None = None,
         network_guard: NetworkReconnectGuard | None = None,
     ) -> tuple[str, Frame | None]:
         """Confirm cast, wait for golden hook bite, reel in, and dismiss catch dialogue.
@@ -987,9 +982,9 @@ class CoastalFishingAction(CustomAction):
         last_net_check_at = bite_start
         frame = check_frame
 
-        def _dismiss_overlay_for_net(img) -> bool:
-            pop_res = dismiss_fishing_blocking_popup(runtime, img)
-            return bool(pop_res[0] if isinstance(pop_res, tuple) else pop_res)
+        def _dismiss_overlay_for_net(img: Frame) -> bool:
+            cleared_net, _ = dismiss_fishing_blocking_popup(runtime, img)
+            return cleared_net
 
         while task_time.monotonic() < bite_deadline and not runtime.stopped:
             if duration_expired_fn is not None and duration_expired_fn():
@@ -1027,7 +1022,7 @@ class CoastalFishingAction(CustomAction):
                 rod_occluded = False
                 if (
                     not popup_hit
-                    and getattr(vision, "rod_action_ready", False)
+                    and vision.rod_action_ready
                     and not is_idle_hud(vision, frame)
                     and not is_cast_line_active(vision, frame)
                 ):
@@ -1036,8 +1031,7 @@ class CoastalFishingAction(CustomAction):
                 else:
                     occluded_hud_streak = 0
                 if popup_hit or rod_occluded:
-                    pop_res = dismiss_fishing_blocking_popup(runtime, frame)
-                    cleared, after_pop = pop_res if isinstance(pop_res, tuple) else (bool(pop_res), None)
+                    cleared, after_pop = dismiss_fishing_blocking_popup(runtime, frame)
                     occluded_hud_streak = 0
                     if cleared:
                         tab_return_streak = 0
@@ -1066,13 +1060,8 @@ class CoastalFishingAction(CustomAction):
                                 return ("stopped", None)
                             if tab_net.recovered:
                                 return ("network_recovered", tab_net.frame)
-                        if (
-                            getattr(vision, "rod_action_ready", False)
-                            and callable(getattr(vision, "is_fishing_rod_equipped", None))
-                            and not vision.is_fishing_rod_equipped(frame)
-                        ):
-                            pop_tab = dismiss_fishing_blocking_popup(runtime, frame)
-                            cleared_tab = pop_tab[0] if isinstance(pop_tab, tuple) else bool(pop_tab)
+                        if vision.rod_action_ready and not vision.is_fishing_rod_equipped(frame):
+                            cleared_tab, _ = dismiss_fishing_blocking_popup(runtime, frame)
                             if cleared_tab:
                                 tab_return_streak = 0
                                 occluded_hud_streak = 0
@@ -1149,11 +1138,11 @@ class CoastalFishingAction(CustomAction):
                 f"第 {cast_idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}），自动收线。",
                 detail=True,
             )
-            def _dismiss_reel_popup(img) -> bool:
-                pop_res = dismiss_fishing_blocking_popup(runtime, img)
-                return bool(pop_res[0] if isinstance(pop_res, tuple) else pop_res)
+            def _dismiss_reel_popup(img: Frame) -> bool:
+                cleared_reel, _ = dismiss_fishing_blocking_popup(runtime, img)
+                return cleared_reel
 
-            def _check_reel_network(img):
+            def _check_reel_network(img: Frame) -> str | None:
                 if network_guard is None:
                     return None
                 net_res = network_guard.check_and_recover(
@@ -1193,7 +1182,7 @@ class CoastalFishingAction(CustomAction):
             if reel_result.dialogue_frame is not None:
                 dialogue_catch_frame = reel_result.dialogue_frame
             toast_catch_frames = reel_result.catch_toast_frames
-            reel_toast_detected = bool(getattr(reel_result, "toast_detected", False))
+            reel_toast_detected = reel_result.toast_detected
 
         if runtime.stopped or reel_outcome == "stopped":
             return ("stopped", None)
@@ -1645,7 +1634,7 @@ class CoastalFishingAction(CustomAction):
 
         # 1.5. 仅在巡逻中途确认过海岸（allow_map_return=True）且原地扫海无果时，复用大地图定位并追踪返海。
         if allow_map_return:
-            cur_name = player_name if player_name is not None else getattr(self, "_cached_player_name", None)
+            cur_name = player_name if player_name is not None else self._cached_player_name
             map_side, map_ok, updated_name = return_to_coast_via_map(
                 runtime,
                 adapter,
@@ -3567,7 +3556,7 @@ class CoastalFishingAction(CustomAction):
         last_bag_check_at = 0.0
         last_incoming_call_check_at = 0.0
         last_network_check_at = 0.0
-        network_guard = NetworkReconnectGuard.from_context(getattr(runtime, "context", context), params=params)
+        network_guard = NetworkReconnectGuard.from_context(context, params=params)
         network_error_reason = ""
         self._last_network_error = ""
         last_pitch_keep_at = task_time.monotonic()
@@ -3668,19 +3657,15 @@ class CoastalFishingAction(CustomAction):
                     return False
                 self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=200)
                 init_frame = runtime.capture()
-            init_hud_checkable = bool(
-                getattr(fishing_vision, "tool_tab_ready", False)
+            init_hud_checkable = (
+                fishing_vision.tool_tab_ready
                 if patrol_only
-                else (
-                    getattr(fishing_vision, "tool_tab_ready", False)
-                    or getattr(fishing_vision, "rod_action_ready", False)
-                )
+                else (fishing_vision.tool_tab_ready or fishing_vision.rod_action_ready)
             )
             if has_fishing_blocking_popup_cue(init_frame) or (
                 init_hud_checkable and not is_idle_hud(fishing_vision, init_frame)
             ):
-                pop_res = dismiss_fishing_blocking_popup(runtime, init_frame)
-                cleared_init = pop_res[0] if isinstance(pop_res, tuple) else bool(pop_res)
+                cleared_init, _ = dismiss_fishing_blocking_popup(runtime, init_frame)
                 if cleared_init and not runtime.stopped:
                     self._pitch_to_top_down(runtime, adapter, steps=3, dy_step=180)
                     init_frame = runtime.capture()
@@ -3826,8 +3811,7 @@ class CoastalFishingAction(CustomAction):
                     if consecutive_skip_ticks >= 3:
                         # If repeated skip keys didn't clear the overlay (e.g. warm-colored monthly-card modal
                         # falsely matching DialogueDetector), attempt full blocking-popup dismissal instead of looping F.
-                        pop_d = dismiss_fishing_blocking_popup(runtime, frame)
-                        cleared_d = pop_d[0] if isinstance(pop_d, tuple) else bool(pop_d)
+                        cleared_d, _ = dismiss_fishing_blocking_popup(runtime, frame)
                         if cleared_d:
                             consecutive_skip_ticks = 0
                             hidden_hud_miss_streak = 0
@@ -3867,22 +3851,18 @@ class CoastalFishingAction(CustomAction):
 
                 # 3. Guard against blocking popups (06:00 monthly card / friend summary / overeat confirm) or lingering cast line
                 #    BEFORE inspecting hunger HUD so a full-screen monthly-card modal can never trigger false zero-hunger stop.
-                hud_checkable = bool(
-                    getattr(fishing_vision, "tool_tab_ready", False)
+                hud_checkable = (
+                    fishing_vision.tool_tab_ready
                     if patrol_only
-                    else (
-                        getattr(fishing_vision, "tool_tab_ready", False)
-                        or getattr(fishing_vision, "rod_action_ready", False)
-                    )
+                    else (fishing_vision.tool_tab_ready or fishing_vision.rod_action_ready)
                 )
                 popup_hint = now >= next_social_popup_check_at and has_fishing_blocking_popup_cue(frame)
                 # Guard against translucent/blurred modals (e.g. monthly card) where the blurred Tab
                 # icon still satisfies `is_tool_visible` while the crisp idle rod icon disappears.
                 if (
                     not patrol_only
-                    and getattr(fishing_vision, "tool_tab_ready", False)
-                    and getattr(fishing_vision, "rod_action_ready", False)
-                    and callable(getattr(fishing_vision, "is_fishing_rod_equipped", None))
+                    and fishing_vision.tool_tab_ready
+                    and fishing_vision.rod_action_ready
                     and fishing_vision.is_tool_visible(frame)
                     and not fishing_vision.is_fishing_rod_equipped(frame)
                 ):
@@ -3912,8 +3892,7 @@ class CoastalFishingAction(CustomAction):
                         and detector.detect(rechk) is None
                         and (not is_idle_hud(fishing_vision, rechk) or rechk_popup or blurred_modal_hint)
                     ):
-                        pop_res = dismiss_fishing_blocking_popup(runtime, rechk)
-                        cleared = pop_res[0] if isinstance(pop_res, tuple) else bool(pop_res)
+                        cleared, _ = dismiss_fishing_blocking_popup(runtime, rechk)
                         if cleared:
                             if not runtime.stopped:
                                 self._pitch_to_top_down(runtime, adapter, steps=2, dy_step=160)
@@ -4015,12 +3994,12 @@ class CoastalFishingAction(CustomAction):
                     )
                     # `_ensure_stamina` 内部一旦调用过 `adapter.release()`（即便取消「还不是很饿」返回 eat_inc==0），
                     # 必须同步将 `walking` 置 False，防止外层误以为仍在按住前进键导致状态失步。
-                    if getattr(self, "_last_ensure_stamina_released", False):
+                    if self._last_ensure_stamina_released:
                         walking = False
                     eats += eat_inc
                     if not can_cont:
                         break
-                    if getattr(self, "_last_ensure_stamina_released", False):
+                    if self._last_ensure_stamina_released:
                         # 刚完成进食或刚由「还不是很饿/似乎还是很饱」确认当前不饿，短暂忽略饥饿条动画残影，避免连按 Z。
                         post_eat_hunger_grace_until = task_time.monotonic() + 5.0
                     if eat_inc > 0:
@@ -4209,7 +4188,7 @@ class CoastalFishingAction(CustomAction):
                                         recovered, ate, exhausted_recoveries = self._try_fallback_eat(
                                             runtime,
                                             food_vision,
-                                            recovery_frame,
+                                            recovery_frame if recovery_frame is not None else frame,
                                             auto_eat=auto_eat,
                                             exhausted_recoveries=exhausted_recoveries,
                                             reason="抛竿时检测到角色没有力气",
@@ -4331,7 +4310,7 @@ class CoastalFishingAction(CustomAction):
                                     )
                                     continue
 
-                                c_name, c_rarity, c_badge_bgr = getattr(self, "_last_catch_info", (None, None, None))
+                                c_name, c_rarity, c_badge_bgr = self._last_catch_info
                                 submit_aim_samples(
                                     sampler,
                                     aim_res,
@@ -4349,10 +4328,10 @@ class CoastalFishingAction(CustomAction):
                                         gold_catches += 1
                                     stats_tracker.try_detect_account(runtime, frame=last_patrol_frame)
                                     stats_tracker.note_catch_rarity(c_name, c_rarity)
-                                    is_radiant_catch = bool(getattr(self, "_last_catch_radiant", False))
+                                    is_radiant_catch = self._last_catch_radiant
                                     if is_radiant_catch:
                                         stats_tracker.note_catch_radiant(c_name)
-                                    if getattr(self, "_last_catch_new", False):
+                                    if self._last_catch_new:
                                         stats_tracker.new_catches += 1
                                     stats_tracker.note_last_catch(
                                         c_name,
@@ -4500,7 +4479,7 @@ class CoastalFishingAction(CustomAction):
                     place_warned = False
                     prev_motion_frame = None
                     stall_grace_until = task_time.monotonic() + 1.8
-                    if not getattr(self, "_last_turnaround_found_coast", True) and not runtime.stopped:
+                    if not self._last_turnaround_found_coast and not runtime.stopped:
                         rec_side, rec_ok = self._reacquire_lost_coast(
                             runtime,
                             adapter,
@@ -4674,7 +4653,7 @@ class CoastalFishingAction(CustomAction):
                             prev_motion_frame = None
                             stall_grace_until = task_time.monotonic() + 2.2
                             if pier_shuttle_test:
-                                mode_tag = getattr(self, "_last_pier_bypass_mode", "2d_fallback")
+                                mode_tag = self._last_pier_bypass_mode
                                 if mode_tag == "3dof":
                                     pier_shuttle_3dof += 1
                                     mode_cn = "3-DOF 闭环"
@@ -5135,7 +5114,7 @@ class CoastalFishingAction(CustomAction):
                             prev_motion_frame = None
                             stall_grace_until = task_time.monotonic() + 2.2
                             if pier_shuttle_test:
-                                mode_tag = getattr(self, "_last_pier_bypass_mode", "2d_fallback")
+                                mode_tag = self._last_pier_bypass_mode
                                 if mode_tag == "3dof":
                                     pier_shuttle_3dof += 1
                                 else:

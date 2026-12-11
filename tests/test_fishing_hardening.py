@@ -796,6 +796,10 @@ class TestInputEatAndCompetitionHardening(unittest.TestCase):
     def test_fallback_eat_wires_stamina_toast_callback_across_actions(self) -> None:
         rt = _make_stub_runtime(find_text_fn=lambda *a, **kw: SimpleNamespace(text="没有力气"))
         fv = SimpleNamespace(ready=False)
+        frame = np.zeros((10, 10, 3), dtype=np.uint8)
+        fishing_v = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
+        adapter = SimpleNamespace(release=lambda: None)
+        detector = SimpleNamespace(detect=lambda _f: None)
         captured: list[object] = []
 
         def _fake_eat(_rt, _fv, _ref, **kw):
@@ -811,9 +815,38 @@ class TestInputEatAndCompetitionHardening(unittest.TestCase):
             patch.object(bf_mod, "perform_safe_eat", side_effect=_fake_eat),
             patch.object(cf_mod, "perform_safe_eat", side_effect=_fake_eat),
         ):
-            f_mod.FishingAction()._try_fallback_eat(rt, fv, None, auto_eat=True, exhausted_recoveries=0, reason="low")
-            bf_mod.BazaarBridgeFishingAction()._try_fallback_eat(rt, fv, None, auto_eat=True, reason="low")
-            cf_mod.CoastalFishingAction()._try_fallback_eat(rt, fv, None, auto_eat=True, exhausted_recoveries=0, reason="low")
+            f_mod.FishingAction()._try_fallback_eat(
+                rt,
+                fv,
+                frame,
+                auto_eat=True,
+                exhausted_recoveries=0,
+                reason="low",
+                fishing_vision=fishing_v,
+                adapter=adapter,
+                dialogue_detector=detector,
+            )
+            bf_mod.BazaarBridgeFishingAction()._try_fallback_eat(
+                rt,
+                fv,
+                frame,
+                auto_eat=True,
+                reason="low",
+                fishing_vision=fishing_v,
+                adapter=adapter,
+                dialogue_detector=detector,
+            )
+            cf_mod.CoastalFishingAction()._try_fallback_eat(
+                rt,
+                fv,
+                frame,
+                auto_eat=True,
+                exhausted_recoveries=0,
+                reason="low",
+                fishing_vision=fishing_v,
+                adapter=adapter,
+                dialogue_detector=detector,
+            )
         self.assertEqual(len(captured), 3)
 
     def test_bazaar_same_other_cast_two_frame_dedup(self) -> None:
@@ -896,6 +929,7 @@ class TestFishingStaminaRetry(unittest.TestCase):
                 adapter = SimpleNamespace(check=lambda: None, release=lambda: None)
                 vision = SimpleNamespace(
                     tool_tab_ready=True,
+                    rod_action_ready=False,
                     is_tool_visible=lambda _frame: not tired or (failure == "bite" and now - cast_started >= 1.9),
                     detect_bite=lambda _frame: None,
                 )
@@ -948,7 +982,10 @@ class TestFishingStaminaRetry(unittest.TestCase):
         runtime.capture = lambda: frame
         runtime.sleep = sleep
         vision = SimpleNamespace(
-            tool_tab_ready=True, is_tool_visible=lambda _frame: now >= 1.9, detect_bite=lambda _frame: None,
+            tool_tab_ready=True,
+            rod_action_ready=False,
+            is_tool_visible=lambda _frame: now >= 1.9,
+            detect_bite=lambda _frame: None,
         )
         with patch.object(cf_mod.task_time, "monotonic", side_effect=lambda: now):
             outcome, interruption = cf_mod.CoastalFishingAction()._finish_cast_and_reel(
@@ -1028,6 +1065,7 @@ class TestFishingRecastAfterRetraction(unittest.TestCase):
                 adapter = SimpleNamespace(check=lambda: None)
                 vision = SimpleNamespace(
                     tool_tab_ready=True,
+                    rod_action_ready=False,
                     is_tool_visible=lambda _image: not cast_active,
                     detect_bite=lambda _image: None,
                 )
@@ -1086,7 +1124,10 @@ class TestFishingRecastAfterRetraction(unittest.TestCase):
                 runtime.sleep = sleep
                 runtime.capture = lambda: frame
                 vision = SimpleNamespace(
-                    tool_tab_ready=True, is_tool_visible=lambda _frame: tool_visible, detect_bite=lambda _frame: None,
+                    tool_tab_ready=True,
+                    rod_action_ready=False,
+                    is_tool_visible=lambda _frame: tool_visible,
+                    detect_bite=lambda _frame: None,
                 )
                 with (
                     patch.object(cf_mod.task_time, "monotonic", side_effect=lambda: now),

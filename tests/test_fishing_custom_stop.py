@@ -182,6 +182,9 @@ class _FakeFishingVision:
             return bool(self._tool_visible_fn(frame))
         return False
 
+    def is_fishing_rod_equipped(self, _frame) -> bool:
+        return True
+
     def is_fishing_rod_active(self, _frame) -> bool:
         return True
 

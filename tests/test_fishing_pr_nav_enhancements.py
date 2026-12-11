@@ -349,7 +349,7 @@ class TestSmoothTurnStallStreakAndBackoff(unittest.TestCase):
             patch.object(cf_mod, "CoastalSampleCollector", return_value=MagicMock()),
             patch.object(cf_mod, "FishingSessionTracker", return_value=SimpleNamespace(finish=lambda *a, **kw: None, try_detect_account=lambda *a, **kw: "default", fish_rarity={})),
             patch.object(cf_mod, "ensure_fishing_rod_equipped", return_value=True),
-            patch.object(cf_mod, "dismiss_fishing_blocking_popup", return_value=False),
+            patch.object(cf_mod, "dismiss_fishing_blocking_popup", return_value=(False, None)),
             patch.object(cf_mod, "detect_incoming_call_popup", return_value=None),
             patch.object(cf_mod, "is_map_overlay_frame", return_value=False),
             patch.object(cf_mod, "is_cast_line_active", return_value=False),
@@ -731,7 +731,11 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
         fake_argv = SimpleNamespace(node_name="coastal_fishing", custom_action_param=json.dumps({}))
         with (
             patch.object(cf_mod, "Runtime", return_value=fake_rt),
-            patch.object(cf_mod, "FishingVision", return_value=SimpleNamespace(bite_ready=True)),
+            patch.object(
+                cf_mod,
+                "FishingVision",
+                return_value=SimpleNamespace(bite_ready=True, tool_tab_ready=False, rod_action_ready=False),
+            ),
             patch.object(cf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=True)),
             patch.object(cf_mod, "FoodVision", return_value=SimpleNamespace(ready=False)),
             patch.object(cf_mod, "CoastalSampleCollector", return_value=MagicMock()),
