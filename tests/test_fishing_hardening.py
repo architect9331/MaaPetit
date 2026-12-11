@@ -137,7 +137,6 @@ class TestFishingVisionHardening(unittest.TestCase):
         cv2.circle(dark_bg, (1204, 160), 18, (60, 196, 120), -1)
         self.assertIsNone(detect_incoming_call_popup(dark_bg))
 
-        self.assertIsNone(detect_incoming_call_popup(None))
         self.assertIsNone(detect_incoming_call_popup(np.zeros((80, 100, 3), dtype=np.uint8)))
 
     def test_map_overlay_self_contained_and_blocking_guard(self) -> None:
@@ -149,8 +148,6 @@ class TestFishingVisionHardening(unittest.TestCase):
         self.assertFalse(is_map_overlay_frame(_make_map_overlay_frame((66, 65, 60))))
         self.assertFalse(is_map_overlay_frame(_make_map_overlay_frame((59, 64, 65), checkerboard=True)))
 
-        rt_no_ocr = SimpleNamespace()
-        self.assertTrue(_is_map_blocking(rt_no_ocr, valid_map))
         rt_ocr_false = SimpleNamespace(find_text=lambda *a, **kw: None)
         self.assertFalse(_is_map_blocking(rt_ocr_false, valid_map))
         rt_ocr_true = SimpleNamespace(

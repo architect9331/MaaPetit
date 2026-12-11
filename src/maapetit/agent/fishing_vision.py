@@ -32,7 +32,8 @@ from maapetit.agent.game_view import scale_bottom_anchored_roi
 if TYPE_CHECKING:
     from maapetit.agent.coastal_vision import CastReticle
     from maapetit.agent.daily.exploration import DialogueDetector, DialogueHit
-    from maapetit.agent.game_keys import GameKeys
+    from maapetit.agent.daily.runtime import Runtime
+    from maapetit.agent.food_vision import OCRHitLike
     from maapetit.agent.navigation.controller import ForegroundInput
 
 
@@ -75,43 +76,6 @@ class _RetractRuntime(Protocol):
 class _InfoController(Protocol):
     @property
     def info(self) -> object: ...
-
-
-class _KeyWaitJob(Protocol):
-    @property
-    def succeeded(self) -> bool: ...
-    def wait(self) -> _KeyWaitJob: ...
-
-
-class _RodKeyController(Protocol):
-    def post_key_down(self, key: int) -> _KeyWaitJob: ...
-    def post_click_key(self, key: int) -> _KeyWaitJob: ...
-
-
-class _RodEquipRuntime(_OcrRuntime, Protocol):
-    controller: _RodKeyController
-    game_keys: GameKeys
-
-    @property
-    def stopped(self) -> bool: ...
-    @property
-    def capture_vertical_scale(self) -> float: ...
-    def capture(self) -> Frame: ...
-    def sleep(self, seconds: float) -> None: ...
-    def move(self, x: int, y: int) -> bool: ...
-    def click(self, x: int, y: int, *, post_delay: float = ..., hold_alt: bool = ...) -> bool: ...
-    def press_key(self, target: str | int, *, post_delay: float = ...) -> bool: ...
-    def find_text(
-        self,
-        patterns: str | Iterable[str],
-        *,
-        roi: Sequence[int] = ...,
-        frame: Frame | None = None,
-        exact: bool = ...,
-        regex: bool = ...,
-        ignore_case: bool = ...,
-    ) -> OCRHit | None: ...
-    def log(self, text: str, *, detail: bool = ...) -> None: ...
 
 
 BAG_FULL_KEYWORDS = (
@@ -2475,26 +2439,22 @@ def run_reel_loop(
     )
 
 
-def is_line_snap_after_reel(runtime, *, toast_detected: bool) -> bool:
+def is_line_snap_after_reel(runtime: Runtime, *, toast_detected: bool) -> bool:
     """Check center toast for line-snap/escape prompts when no real fish toast was seen."""
-    if toast_detected or not callable(getattr(runtime, "find_text", None)):
+    if toast_detected:
         return False
     snap_frame = runtime.capture()
     return runtime.find_text(LINE_SNAP_KEYWORDS, roi=CENTER_TOAST_ROI, frame=snap_frame, ignore_case=True) is not None
 
 
-def _resolve_tool_ring_vk(runtime) -> int:
+def _resolve_tool_ring_vk(runtime: Runtime) -> int:
     """Resolve the configured tool-wheel virtual key code, defaulting to Tab."""
-    game_keys = getattr(runtime, "game_keys", None)
-    if game_keys is not None:
-        try:
-            binding = game_keys.get("tool_ring")
-            if getattr(binding, "kind", None) == "key":
-                code = int(binding.code)
-                if 0 < code < 256:
-                    return code
-        except (AttributeError, KeyError, TypeError, ValueError):
-            pass
+    try:
+        binding = runtime.game_keys.get("tool_ring")
+    except ValueError:
+        return VK_TAB
+    if binding.kind == "key" and 0 < binding.code < 256:
+        return binding.code
     return VK_TAB
 
 
@@ -2502,9 +2462,9 @@ def _resolve_tool_ring_vk(runtime) -> int:
 INCOMING_CALL_CAPSULE_ROI: tuple[int, int, int, int] = (884, 120, 353, 82)
 
 
-def detect_incoming_call_popup(bgr: Frame | None) -> tuple[int, int] | None:
+def detect_incoming_call_popup(bgr: Frame) -> tuple[int, int] | None:
     """Detect the top-right incoming friend-call popup and return its 1280x720 red hang-up center."""
-    if bgr is None or bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
+    if bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
         return None
     fh, fw = bgr.shape[:2]
     if fh < 120 or fw < 160:
@@ -2551,9 +2511,9 @@ def detect_incoming_call_popup(bgr: Frame | None) -> tuple[int, int] | None:
     return (int(round(rcx)), int(round(rcy)))
 
 
-def locate_friend_summary_close_button(bgr: Frame | None) -> tuple[int, int] | None:
+def locate_friend_summary_close_button(bgr: Frame) -> tuple[int, int] | None:
     """Locate the top-right dark-disc white `X` close button of the friend summary modal in 1280x720."""
-    if bgr is None or bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
+    if bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
         return None
     fh, fw = bgr.shape[:2]
     if fh < 120 or fw < 160:
@@ -2607,9 +2567,9 @@ def locate_friend_summary_close_button(bgr: Frame | None) -> tuple[int, int] | N
     return (best[1], best[2]) if best is not None else None
 
 
-def detect_friend_summary_popup(bgr: Frame | None) -> tuple[int, int] | None:
+def detect_friend_summary_popup(bgr: Frame) -> tuple[int, int] | None:
     """Fast (<0.15ms, zero-OCR) visual detector for the 「好友互动总结」 modal; returns 1280x720 close-button XY."""
-    if bgr is None or bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
+    if bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
         return None
     fh, fw = bgr.shape[:2]
     if fh < 120 or fw < 160:
@@ -2697,11 +2657,10 @@ def is_map_overlay_frame(bgr: Frame) -> bool:
     return float(np.mean(lap_b[near_ui] <= 2.5)) >= 0.85
 
 
-def _is_map_blocking(runtime, frame) -> bool:
+def _is_map_blocking(runtime: Runtime, frame: Frame) -> bool:
     """Return True when `frame` is the full-screen `M` world map overlay."""
     if (
-        not isinstance(frame, np.ndarray)
-        or frame.ndim != 3
+        frame.ndim != 3
         or frame.shape[0] < 360
         or frame.shape[1] < 640
         or int(frame.max()) <= 0
@@ -2709,21 +2668,19 @@ def _is_map_blocking(runtime, frame) -> bool:
         return False
     if not is_map_overlay_frame(frame):
         return False
-    if callable(getattr(runtime, "find_text", None)):
-        from maapetit.agent.navigation.beacon_nav import _is_map_open
+    from maapetit.agent.navigation.beacon_nav import _is_map_open
 
-        return bool(_is_map_open(runtime, frame))
-    return True
+    return bool(_is_map_open(runtime, frame))
 
 
 def _normalize_guide_button_line(text: str) -> str:
     """Strip OCR punctuation/space noise so an acknowledgement pill reads as one comparable token."""
-    return re.sub(r"[\s·・.,，。！!？?「」『』【】()（）\-—_~]", "", str(text)).casefold()
+    return re.sub(r"[\s·・.,，。！!？?「」『』【】()（）\-—_~]", "", text).casefold()
 
 
 def _matches_guide_confirm_lines(texts: Iterable[str]) -> bool:
     """Return True when a whole OCR line is a safe read-only acknowledgement pill label."""
-    lines = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
+    lines = [t.strip() for t in texts if t.strip()]
     if not lines:
         return False
     joined = "".join(lines)
@@ -2734,7 +2691,7 @@ def _matches_guide_confirm_lines(texts: Iterable[str]) -> bool:
 
 def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
     """Return overlay kind ('monthly_card' | 'reward_overlay' | 'friend_summary' | 'phone_menu' | 'quick_food_panel' | 'guide_confirm') if OCR matches a safe AFK blocking popup."""
-    lines = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
+    lines = [t.strip() for t in texts if t.strip()]
     if not lines:
         return None
     joined = "".join(lines)
@@ -2794,21 +2751,19 @@ def _has_friendship_completion_cue(frame: Frame) -> bool:
     )
 
 
-def has_fishing_social_popup(frame: Frame | None) -> bool:
+def has_fishing_social_popup(frame: Frame) -> bool:
     """Gate OCR for the two social popups that can cover the fishing HUD."""
-    if frame is None:
-        return False
     return detect_friend_summary_popup(frame) is not None or _has_friendship_completion_cue(frame)
 
 
-def detect_guide_confirm_popup(bgr: Frame | None) -> tuple[int, int] | None:
+def detect_guide_confirm_popup(bgr: Frame) -> tuple[int, int] | None:
     """Fast (<0.3ms, zero-OCR) detector for a centered feature-guide dialog; returns its 1280x720 pill XY.
 
     Only reports the bright cream acknowledgement pill sitting on a dimmed modal backdrop, so open
     scenery, reeling water and ordinary HUD toasts never trigger the OCR pass. Callers must still
     confirm the pill text through OCR before clicking anything.
     """
-    if bgr is None or bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
+    if bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
         return None
     fh, fw = bgr.shape[:2]
     if fh < 120 or fw < 160:
@@ -2879,12 +2834,12 @@ def detect_guide_confirm_popup(bgr: Frame | None) -> tuple[int, int] | None:
     return (best[1], best[2]) if best is not None else None
 
 
-def has_fishing_guide_popup(frame: Frame | None) -> bool:
+def has_fishing_guide_popup(frame: Frame) -> bool:
     """Gate OCR for the centered feature-guide dialogs that can cover the fishing HUD."""
     return detect_guide_confirm_popup(frame) is not None
 
 
-def has_fishing_blocking_popup_cue(frame: Frame | None) -> bool:
+def has_fishing_blocking_popup_cue(frame: Frame) -> bool:
     """Zero-OCR gate for every popup kind that can cover the fishing HUD.
 
     Used by the cast / bite-wait / reel loops to decide when the OCR-backed
@@ -2893,7 +2848,7 @@ def has_fishing_blocking_popup_cue(frame: Frame | None) -> bool:
     return has_fishing_social_popup(frame) or has_fishing_guide_popup(frame)
 
 
-def _matches_friendship_completion(runtime, frame: Frame) -> bool:
+def _matches_friendship_completion(runtime: Runtime, frame: Frame) -> bool:
     def letters(roi: tuple[int, int, int, int]) -> str:
         hits = runtime.ocr(roi=roi, frame=frame)
         return re.sub(r"[^a-z]", "", "".join(hit.text for hit in hits).casefold())
@@ -2905,11 +2860,11 @@ def _matches_friendship_completion(runtime, frame: Frame) -> bool:
     return any(phrase in footer for phrase in ("clickanywheretoclose", "tapanywheretoclose"))
 
 
-def _dismiss_friendship_completion(runtime, *, max_attempts: int) -> tuple[bool, Frame | None]:
+def _dismiss_friendship_completion(runtime: Runtime, *, max_attempts: int) -> tuple[bool, Frame | None]:
     """Click the confirmation's empty lower band and verify that its text has cleared."""
-    latest = None
+    latest: Frame | None = None
     for attempt in range(max(1, max_attempts)):
-        if getattr(runtime, "stopped", False):
+        if runtime.stopped:
             break
         runtime.click(*BLOCKING_DISMISS_POINT, hold_alt=attempt > 0, post_delay=0.75)
         latest = runtime.capture()
@@ -2921,30 +2876,18 @@ def _dismiss_friendship_completion(runtime, *, max_attempts: int) -> tuple[bool,
     return False, latest
 
 
-def _click_blocking_point(runtime, xy: tuple[int, int], *, post_delay: float = 0.75, hold_alt: bool = False) -> None:
-    """Click a safe overlay dismiss coordinate, gracefully falling back if test stubs omit `hold_alt`."""
-    if hold_alt:
-        try:
-            runtime.click(xy[0], xy[1], post_delay=post_delay, hold_alt=True)
-            return
-        except TypeError:
-            pass
-    runtime.click(xy[0], xy[1], post_delay=post_delay)
-
-
-def _find_safe_prompt_click_xy(hits: Sequence[object]) -> tuple[int, int] | None:
+def _find_safe_prompt_click_xy(hits: Sequence[OCRHitLike]) -> tuple[int, int] | None:
     """Return the center of a safe claim/continue prompt hit inside `BLOCKING_PROMPT_ROI`, if any."""
     px0, py0, pw, ph = BLOCKING_PROMPT_ROI
     for hit in hits:
-        text = str(getattr(hit, "text", "") or "").strip()
-        box = getattr(hit, "box", None)
-        if not text or not box or len(box) != 4:
+        text = hit.text.strip()
+        if not text:
             continue
         if any(bad in text for bad in BLOCKING_OVERLAY_FORBID_KEYWORDS):
             continue
         if not any(kw in text for kw in BLOCKING_OVERLAY_PROMPT_KEYWORDS):
             continue
-        bx, by, bw, bh = (int(v) for v in box)
+        bx, by, bw, bh = hit.box
         if bw <= 0 or bh <= 0:
             continue
         cx, cy = bx + bw // 2, by + bh // 2
@@ -2953,17 +2896,16 @@ def _find_safe_prompt_click_xy(hits: Sequence[object]) -> tuple[int, int] | None
     return None
 
 
-def _find_guide_confirm_click_xy(hits: Sequence[object]) -> tuple[int, int] | None:
+def _find_guide_confirm_click_xy(hits: Sequence[OCRHitLike]) -> tuple[int, int] | None:
     """Return the center of an acknowledgement pill OCR hit inside `BLOCKING_PROMPT_ROI`, if any."""
     px0, py0, pw, ph = BLOCKING_PROMPT_ROI
     for hit in hits:
-        text = str(getattr(hit, "text", "") or "").strip()
-        box = getattr(hit, "box", None)
-        if not text or not box or len(box) != 4:
+        text = hit.text.strip()
+        if not text:
             continue
         if _normalize_guide_button_line(text) not in GUIDE_CONFIRM_BUTTON_KEYWORDS:
             continue
-        bx, by, bw, bh = (int(v) for v in box)
+        bx, by, bw, bh = hit.box
         if bw <= 0 or bh <= 0:
             continue
         cx, cy = bx + bw // 2, by + bh // 2
@@ -2972,17 +2914,17 @@ def _find_guide_confirm_click_xy(hits: Sequence[object]) -> tuple[int, int] | No
     return None
 
 
-def _default_friend_summary_close_xy(runtime) -> tuple[int, int]:
+def _default_friend_summary_close_xy(runtime: Runtime) -> tuple[int, int]:
     """Compute fallback 1280x720 close-button coordinates scaled for 16:9 / 16:10 viewports."""
-    raw_scale = getattr(runtime, "capture_vertical_scale", 1.0)
-    scale = float(raw_scale) if isinstance(raw_scale, (int, float)) and raw_scale > 0 else 1.0
+    raw_scale = runtime.capture_vertical_scale
+    scale = float(raw_scale) if raw_scale > 0 else 1.0
     v = max(0.5, min(1.5, scale))
     cx, cy = FRIEND_SUMMARY_CLOSE_POINT
     return (cx, int(round(360 + (cy - 360) * v)))
 
 
 def dismiss_fishing_blocking_popup(
-    runtime,
+    runtime: Runtime,
     frame: Frame | None = None,
     *,
     max_steps: int = 6,
@@ -2995,7 +2937,7 @@ def dismiss_fishing_blocking_popup(
     from maapetit.agent.food_vision import VK_ESCAPE, dismiss_overeat_confirm
 
     curr = runtime.capture() if frame is None else frame
-    if curr is None or not callable(getattr(runtime, "ocr", None)):
+    if curr is None:
         return (False, curr)
 
     dismissed_any = False
@@ -3006,7 +2948,7 @@ def dismiss_fishing_blocking_popup(
     same_overlay_attempts = 0
     steps = max(1, int(max_steps))
     for step in range(steps):
-        if getattr(runtime, "stopped", False) or curr is None:
+        if runtime.stopped or curr is None:
             break
         if _is_map_blocking(runtime, curr):
             runtime.log("检测到当前处于 M 大地图界面，跳过弹窗点击避免误点地图。", detail=True)
@@ -3021,13 +2963,13 @@ def dismiss_fishing_blocking_popup(
             same_overlay_attempts = 0
             continue
 
-        visual_close_xy = detect_friend_summary_popup(curr) if isinstance(curr, np.ndarray) else None
+        visual_close_xy = detect_friend_summary_popup(curr)
         kind: str | None = None
         prompt_click_xy: tuple[int, int] | None = None
         guide_click_xy: tuple[int, int] | None = None
         if visual_close_xy is not None:
             title_hits = runtime.ocr(roi=FRIEND_SUMMARY_TITLE_ROI, frame=curr)
-            title_texts = [getattr(h, "text", "") for h in title_hits]
+            title_texts = [h.text for h in title_hits]
             kind = _matches_blocking_overlay_texts(title_texts)
         if kind is None:
             if dismiss_overeat_confirm(runtime, curr):
@@ -3037,28 +2979,24 @@ def dismiss_fishing_blocking_popup(
                 curr = runtime.capture()
                 continue
             prompt_hits = runtime.ocr(roi=BLOCKING_PROMPT_ROI, frame=curr)
-            prompt_texts = [getattr(h, "text", "") for h in prompt_hits]
+            prompt_texts = [h.text for h in prompt_hits]
             modal_hits = runtime.ocr(roi=BLOCKING_MODAL_ROI, frame=curr)
-            modal_texts = [getattr(h, "text", "") for h in modal_hits]
+            modal_texts = [h.text for h in modal_hits]
             kind = _matches_blocking_overlay_texts((*prompt_texts, *modal_texts))
             prompt_click_xy = _find_safe_prompt_click_xy(prompt_hits)
             if kind == "guide_confirm":
                 guide_click_xy = _find_guide_confirm_click_xy((*prompt_hits, *modal_hits))
             if kind == "phone_menu":
                 left_joined = "".join(
-                    getattr(h, "text", "")
+                    h.text
                     for h in modal_hits
-                    if getattr(h, "box", None) is None or h.box[0] < 560
+                    if h.box[0] < 560
                 )
                 if sum(1 for kw in PHONE_MENU_APP_KEYWORDS if kw in left_joined) < 2:
                     kind = None
         if kind is None:
             # A pill was seen but no safe acknowledgement label was read: never click blindly.
-            if (
-                not guide_hint_logged
-                and isinstance(curr, np.ndarray)
-                and detect_guide_confirm_popup(curr) is not None
-            ):
+            if not guide_hint_logged and detect_guide_confirm_popup(curr) is not None:
                 guide_hint_logged = True
                 runtime.log("检测到疑似功能引导弹窗，但未识别到安全的确认按钮文字，暂不点击。", detail=True)
             break
@@ -3070,16 +3008,9 @@ def dismiss_fishing_blocking_popup(
             if guide_attempts == 0:
                 runtime.click(target_xy[0], target_xy[1], post_delay=0.60)
             elif guide_attempts == 1:
-                try:
-                    runtime.click(target_xy[0], target_xy[1], post_delay=0.60, hold_alt=True)
-                except TypeError:
-                    runtime.click(target_xy[0], target_xy[1], post_delay=0.60)
+                runtime.click(target_xy[0], target_xy[1], post_delay=0.60, hold_alt=True)
             else:
-                press_fn = getattr(runtime, "press_key", None)
-                if callable(press_fn):
-                    press_fn(VK_ESCAPE, post_delay=0.60)
-                else:
-                    runtime.click(target_xy[0], target_xy[1], post_delay=0.60)
+                runtime.press_key(VK_ESCAPE, post_delay=0.60)
             guide_attempts += 1
             after_guide = runtime.capture()
             if after_guide is None:
@@ -3087,7 +3018,7 @@ def dismiss_fishing_blocking_popup(
             curr = after_guide
             # Only report a dismissal once the dialog is really gone, so callers keep retrying otherwise.
             if _matches_guide_confirm_lines(
-                [getattr(h, "text", "") for h in runtime.ocr(roi=BLOCKING_PROMPT_ROI, frame=curr)]
+                [h.text for h in runtime.ocr(roi=BLOCKING_PROMPT_ROI, frame=curr)]
             ):
                 continue
             dismissed_any = True
@@ -3097,16 +3028,7 @@ def dismiss_fishing_blocking_popup(
         if kind in ("phone_menu", "quick_food_panel"):
             prev_overlay_kind = None
             same_overlay_attempts = 0
-            press_fn = getattr(runtime, "press_key", None)
-            if callable(press_fn):
-                press_fn(VK_ESCAPE, post_delay=0.60)
-            else:
-                ctrl = getattr(runtime, "controller", None)
-                if ctrl is not None and callable(getattr(ctrl, "post_click_key", None)):
-                    ctrl.post_click_key(VK_ESCAPE).wait()
-                    runtime.sleep(0.60)
-                else:
-                    break
+            runtime.press_key(VK_ESCAPE, post_delay=0.60)
             dismissed_any = True
             label = "手机菜单" if kind == "phone_menu" else "快捷食物/背包栏"
             runtime.log(f"检测到{label}处于打开状态，已自动按 Esc 关闭并继续挂机。", detail=True)
@@ -3117,27 +3039,16 @@ def dismiss_fishing_blocking_popup(
             prev_overlay_kind = None
             same_overlay_attempts = 0
             close_xy = visual_close_xy
-            if close_xy is None and isinstance(curr, np.ndarray):
+            if close_xy is None:
                 close_xy = locate_friend_summary_close_button(curr)
             if close_xy is None:
                 close_xy = _default_friend_summary_close_xy(runtime)
             if friend_summary_attempts == 0:
                 runtime.click(close_xy[0], close_xy[1], post_delay=0.55)
             elif friend_summary_attempts == 1:
-                try:
-                    runtime.click(close_xy[0], close_xy[1], post_delay=0.55, hold_alt=True)
-                except TypeError:
-                    press_fn = getattr(runtime, "press_key", None)
-                    if callable(press_fn):
-                        press_fn(VK_ESCAPE, post_delay=0.55)
-                    else:
-                        runtime.click(close_xy[0], close_xy[1], post_delay=0.55)
+                runtime.click(close_xy[0], close_xy[1], post_delay=0.55, hold_alt=True)
             else:
-                press_fn = getattr(runtime, "press_key", None)
-                if callable(press_fn):
-                    press_fn(VK_ESCAPE, post_delay=0.55)
-                else:
-                    runtime.click(close_xy[0], close_xy[1], post_delay=0.55)
+                runtime.press_key(VK_ESCAPE, post_delay=0.55)
             friend_summary_attempts += 1
             dismissed_any = True
             runtime.log("检测到「好友互动总结」弹窗遮挡画面，已自动关闭并继续挂机。")
@@ -3151,14 +3062,14 @@ def dismiss_fishing_blocking_popup(
             same_overlay_attempts = 0
 
         if same_overlay_attempts == 0:
-            _click_blocking_point(runtime, BLOCKING_DISMISS_POINT, post_delay=0.75, hold_alt=False)
+            runtime.click(*BLOCKING_DISMISS_POINT, post_delay=0.75, hold_alt=False)
         elif same_overlay_attempts == 1:
             # First click didn't dismiss (e.g. locked cursor or non-clickable margin): unlock with Alt and click prompt/lower-center.
             target_xy = prompt_click_xy if prompt_click_xy is not None else BLOCKING_DISMISS_ALT_POINTS[0]
-            _click_blocking_point(runtime, target_xy, post_delay=0.75, hold_alt=True)
+            runtime.click(target_xy[0], target_xy[1], post_delay=0.75, hold_alt=True)
         else:
             alt_idx = min(same_overlay_attempts - 1, len(BLOCKING_DISMISS_ALT_POINTS) - 1)
-            _click_blocking_point(runtime, BLOCKING_DISMISS_ALT_POINTS[alt_idx], post_delay=0.75, hold_alt=True)
+            runtime.click(*BLOCKING_DISMISS_ALT_POINTS[alt_idx], post_delay=0.75, hold_alt=True)
 
         dismissed_any = True
         label = "种星月卡每日福利弹窗" if kind == "monthly_card" else "获得物品/提示弹窗"
@@ -3168,7 +3079,7 @@ def dismiss_fishing_blocking_popup(
 
 
 def ensure_fishing_rod_equipped(
-    runtime: _RodEquipRuntime,
+    runtime: Runtime,
     adapter: ForegroundInput,
     vision: FishingVision,
     *,

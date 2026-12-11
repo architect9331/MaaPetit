@@ -110,6 +110,9 @@ class _FakeRuntime:
         if self.clock is not None and post_delay > 0:
             self.clock.advance_active(post_delay)
 
+    def ocr(self, *, roi=None, frame=None):
+        return []
+
     def find_text(self, keywords, *, roi=None, frame=None, ignore_case=False):
         if self._find_text_fn is not None:
             return self._find_text_fn(keywords, roi=roi, frame=frame)

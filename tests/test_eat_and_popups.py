@@ -60,6 +60,8 @@ class _FakeOCRHit:
 
 
 class _FakeRuntime:
+    capture_vertical_scale = 1.0
+
     def __init__(self, frames: list[str], ocr_by_frame: dict[str, list[_FakeOCRHit]]):
         self._frames = list(frames)
         self._ocr_by_frame = ocr_by_frame
@@ -86,8 +88,8 @@ class _FakeRuntime:
         self.keys.append(target)
         return True
 
-    def click(self, x: int, y: int, *, post_delay: float = 0.0) -> bool:
-        del post_delay
+    def click(self, x: int, y: int, *, post_delay: float = 0.0, hold_alt: bool = False) -> bool:
+        del post_delay, hold_alt
         self.clicks.append((x, y))
         return True
 
@@ -775,12 +777,11 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
         self.assertIsNotNone(detect_friend_summary_popup(hdr))
         self.assertIsNotNone(detect_friend_summary_popup(dim))
 
-        # Negatives: left ocean + right bright sand beach, dark frame, None, tiny frame.
+        # Negatives: left ocean + right bright sand beach, dark frame, tiny frame.
         beach = np.full((720, 1280, 3), (195, 222, 234), dtype=np.uint8)
         beach[:, :460] = (140, 95, 25)
         self.assertIsNone(detect_friend_summary_popup(beach))
         self.assertIsNone(detect_friend_summary_popup(np.zeros((720, 1280, 3), dtype=np.uint8)))
-        self.assertIsNone(detect_friend_summary_popup(None))
         self.assertIsNone(detect_friend_summary_popup(np.zeros((60, 80, 3), dtype=np.uint8)))
 
     def test_dismiss_friend_summary_clicks_close_x_and_escalates_when_stuck(self) -> None:
@@ -957,6 +958,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
 
         class _MenuRuntime:
             stopped = False
+            capture_vertical_scale = 1.0
 
             def __init__(self, frames, ocr_map):
                 self._frames = list(frames)
@@ -974,7 +976,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 pressed.append(vk)
                 return True
 
-            def click(self, x: int, y: int, *, post_delay: float = 0.0) -> bool:
+            def click(self, x: int, y: int, *, post_delay: float = 0.0, hold_alt: bool = False) -> bool:
                 raise AssertionError(f"must press Esc, not click ({x}, {y})")
 
             def log(self, text: str, *, detail: bool = False) -> None:

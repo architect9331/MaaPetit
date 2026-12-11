@@ -22,7 +22,7 @@ from maapetit.agent.coastal_vision import (
     select_fish_shadows,
 )
 from maapetit.agent import fishing_vision as fv_mod
-from maapetit.agent.game_keys import Binding
+from maapetit.agent.game_keys import Binding, GameKeys
 
 
 def _fish(
@@ -108,7 +108,7 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
         self.assertEqual(summary, "花鳉 ×3、青鱼 ×1（未识别名称 ×1）")
 
     def test_resolve_tool_ring_vk(self) -> None:
-        self.assertEqual(fv_mod._resolve_tool_ring_vk(SimpleNamespace()), fv_mod.VK_TAB)
+        self.assertEqual(fv_mod._resolve_tool_ring_vk(SimpleNamespace(game_keys=GameKeys())), fv_mod.VK_TAB)
         self.assertEqual(
             fv_mod._resolve_tool_ring_vk(SimpleNamespace(game_keys=SimpleNamespace(get=lambda _: Binding("key", ord("Q"))))),
             ord("Q"),
