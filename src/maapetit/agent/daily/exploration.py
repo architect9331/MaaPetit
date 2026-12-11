@@ -884,6 +884,30 @@ class DialogueDetector:
                 return True
         return False
 
+    def has_bubble_body(
+        self,
+        frame: np.ndarray | None,
+        *,
+        vertical_scale: float | None = None,
+    ) -> bool:
+        """Return True when the warm-cream dialogue bubble interior with text ink is visible."""
+        if frame is None or getattr(frame, "ndim", 0) != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+            return False
+        v_scale = self._resolve_vertical_scale(vertical_scale)
+        return self._has_cream_bubble_body(frame, vertical_scale=v_scale)
+
+    def has_overworld_interact_f(
+        self,
+        frame: np.ndarray | None,
+        *,
+        vertical_scale: float | None = None,
+    ) -> bool:
+        """Return True when an overworld `[F]` interact prompt is visible on screen."""
+        if frame is None or getattr(frame, "ndim", 0) != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+            return False
+        v_scale = self._resolve_vertical_scale(vertical_scale)
+        return self._has_interact_f_prompt(frame, vertical_scale=v_scale)
+
     def detect(
         self,
         frame: np.ndarray | None,
@@ -937,6 +961,16 @@ class DialogueDetector:
         if quote_scores is not None:
             return DialogueHit("typing", "bubble_quote.png", quote_scores[0], quote_scores[1])
         return None
+
+
+@dataclass(frozen=True)
+class _BubbleTextSig:
+    """Fade- and bounce-scale-tolerant ink signature of a dialogue bubble's text."""
+
+    grid: np.ndarray
+    bbox_grid: np.ndarray | None = None
+    bbox_w: int = 0
+    bbox_h: int = 0
 
 
 class Exploration(Runtime):
@@ -1026,13 +1060,14 @@ class Exploration(Runtime):
     def _bubble_text_sig(
         frame: np.ndarray | None,
         vertical_scale: float = 1.0,
-    ) -> np.ndarray | None:
-        """Compute a fade-invariant (16x64) ink signature inside the dialogue bubble.
+    ) -> _BubbleTextSig | None:
+        """Compute a fade- and bounce-scale-invariant ink signature inside the dialogue bubble.
 
         Measuring BGR deviation from the bubble's own cream median and normalizing
         peak ink contrast prevents alpha-fading closing bubbles from looking like new
-        text to `_bubble_text_changed`, while preserving sensitivity to typing reveals,
-        colored text, and short 1-line page turns.
+        text to `_bubble_text_changed`, while a tight text-bbox normalized ink vector
+        prevents the closing spring/bounce scale animation (~2-3% zoom + 1-4px shift)
+        from masquerading as a newly typed line.
         """
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
@@ -1044,8 +1079,29 @@ class Exploration(Runtime):
         small = cv2.resize(ink_clean, (64, 16), interpolation=cv2.INTER_AREA)
         peak = float(small.max())
         if peak < 2.0:
-            return np.zeros((16, 64), dtype=np.int16)
-        return np.rint(np.clip(small / peak, 0.0, 1.0) * 255.0).astype(np.int16)
+            grid = np.zeros((16, 64), dtype=np.int16)
+        else:
+            grid = np.rint(np.clip(small / peak, 0.0, 1.0) * 255.0).astype(np.int16)
+
+        bbox_grid: np.ndarray | None = None
+        bbox_w = 0
+        bbox_h = 0
+        ink_peak = float(ink_clean.max())
+        if ink_peak >= 12.0:
+            ys, xs = np.where(ink_clean >= max(10.0, ink_peak * 0.15))
+            if ys.size >= 12:
+                x0, x1 = int(xs.min()), int(xs.max())
+                y0, y1 = int(ys.min()), int(ys.max())
+                bbox_w = x1 - x0 + 1
+                bbox_h = y1 - y0 + 1
+                patch = ink_clean[y0 : y1 + 1, x0 : x1 + 1]
+                vec = cv2.resize(patch, (48, 16), interpolation=cv2.INTER_AREA).astype(np.float32).ravel()
+                vec = vec - float(vec.mean())
+                norm = float(np.linalg.norm(vec))
+                if norm > 1e-5:
+                    bbox_grid = vec / norm
+
+        return _BubbleTextSig(grid=grid, bbox_grid=bbox_grid, bbox_w=bbox_w, bbox_h=bbox_h)
 
     @staticmethod
     def _sig_changed(prev: np.ndarray | None, curr: np.ndarray | None) -> bool:
@@ -1054,17 +1110,41 @@ class Exploration(Runtime):
         return float(np.abs(prev - curr).mean()) >= 3.5
 
     @staticmethod
-    def _bubble_text_changed(prev: np.ndarray | None, curr: np.ndarray | None) -> bool:
+    def _bubble_text_changed(
+        prev: _BubbleTextSig | np.ndarray | None,
+        curr: _BubbleTextSig | np.ndarray | None,
+    ) -> bool:
         """Detect text changes inside the opaque cream bubble, including short 1-line pages.
 
         A single short line occupies only ~1.5-2.5% of the bubble interior, so replacing
         Page 1 with a different 1-line Page 2 can produce a whole-box mean diff of ~2.5
         (< 3.5) while still shifting dozens of local grid cells sharply (>= 12 gray levels).
+        Meanwhile, a closing bubble's uniform bounce/scale animation shifts strokes across
+        fixed grid cells without changing the text itself; comparing tight text-bbox
+        normalized ink vectors filters out small isotropic scales while keeping typing
+        reveals and page turns immediately sensitive.
         """
         if prev is None or curr is None:
             return True
-        diff = np.abs(prev - curr)
-        return float(diff.mean()) >= 3.5 or int(np.count_nonzero(diff >= 12)) >= 6
+        prev_grid = prev.grid if isinstance(prev, _BubbleTextSig) else prev
+        curr_grid = curr.grid if isinstance(curr, _BubbleTextSig) else curr
+        diff = np.abs(prev_grid - curr_grid)
+        if float(diff.mean()) < 3.5 and int(np.count_nonzero(diff >= 12)) < 6:
+            return False
+        if (
+            isinstance(prev, _BubbleTextSig)
+            and isinstance(curr, _BubbleTextSig)
+            and prev.bbox_grid is not None
+            and curr.bbox_grid is not None
+            and prev.bbox_w > 0
+            and prev.bbox_h > 0
+        ):
+            sx = curr.bbox_w / float(prev.bbox_w)
+            sy = curr.bbox_h / float(prev.bbox_h)
+            if 0.92 <= sx <= 1.08 and 0.92 <= sy <= 1.08 and abs(sx - sy) <= 0.05:
+                if float(np.dot(prev.bbox_grid, curr.bbox_grid)) >= 0.95:
+                    return False
+        return True
 
     @classmethod
     def _dialogue_poll_interval(
@@ -1664,7 +1744,7 @@ class Exploration(Runtime):
                 self.log("缺少橙色礼物角标模板（resource/image/ui/gift_badge.png），足迹手册/万象收藏自动领取将跳过。")
                 footprints_on = False
                 encyclopedia_on = False
-        if (auto_eat_on or cooking_on or crafting_on or footprints_on or encyclopedia_on) and not fishing_on:
+        if (dialogue_on or auto_eat_on or cooking_on or crafting_on or footprints_on or encyclopedia_on) and not fishing_on:
             self._load_tool_tab_template()
         if not any((
             dialogue_on,
@@ -1826,13 +1906,14 @@ class Exploration(Runtime):
         last_dialogue_seen_at = 0.0
         dialogue_burst_active = False
         dialogue_miss_since: float | None = None
-        last_teardrop_sig: np.ndarray | None = None
+        dialogue_exit_latched = False
+        last_teardrop_sig: _BubbleTextSig | None = None
         last_teardrop_at = 0.0
-        typing_acted_sig: np.ndarray | None = None
+        typing_acted_sig: _BubbleTextSig | None = None
         last_choice_sig: np.ndarray | None = None
         last_choice_at = 0.0
         bg_key_stall_count = 0
-        bg_key_last_sig: np.ndarray | None = None
+        bg_key_last_sig: _BubbleTextSig | None = None
         bg_use_click_fallback = False
         fp_reject_sig: np.ndarray | None = None
         fp_stalled_sig: np.ndarray | None = None
@@ -1860,7 +1941,7 @@ class Exploration(Runtime):
             nonlocal footprints_claims, encyclopedia_claims
             nonlocal eat_stall_streak, eat_pending_verify, eat_started_from_zero
             nonlocal last_eat_at, eat_confirmed_at, eat_cooldown_until, last_dialogue_seen_at
-            nonlocal dialogue_burst_active, dialogue_miss_since
+            nonlocal dialogue_burst_active, dialogue_miss_since, dialogue_exit_latched
             nonlocal last_teardrop_sig, last_teardrop_at, typing_acted_sig
             nonlocal last_choice_sig, last_choice_at
             nonlocal bg_key_stall_count, bg_key_last_sig, bg_use_click_fallback
@@ -1871,6 +1952,7 @@ class Exploration(Runtime):
                 if adapter.minimized():
                     dialogue_burst_active = False
                     dialogue_miss_since = None
+                    dialogue_exit_latched = False
                     if cook_ctrl is not None:
                         cook_ctrl.reset()
                     if craft_ctrl is not None:
@@ -2023,6 +2105,7 @@ class Exploration(Runtime):
                             now_r = wall_time.monotonic()
                             dialogue_burst_active = False
                             dialogue_miss_since = None
+                            dialogue_exit_latched = False
                             for name in due:
                                 schedule.checked(name, now_r, acted=(name == "rhythm"))
                             continue
@@ -2031,8 +2114,41 @@ class Exploration(Runtime):
                 if "dialogue" in due:
                     acted = False
                     if frame is not None:
-                        hit = self._detector.detect(frame, include_waiting=True)
                         now_d = wall_time.monotonic()
+                        tab_hud_on = _get_tab_visible() is True
+                        has_interact_f_fn = getattr(self._detector, "has_overworld_interact_f", None)
+                        overworld_f_on = (
+                            bool(has_interact_f_fn(frame))
+                            if callable(has_interact_f_fn)
+                            else False
+                        )
+                        has_bubble_fn = getattr(self._detector, "has_bubble_body", None)
+                        if tab_hud_on or overworld_f_on:
+                            hit = None
+                            has_bubble_now = (
+                                bool(has_bubble_fn(frame))
+                                if callable(has_bubble_fn)
+                                else (
+                                    dialogue_burst_active
+                                    or last_teardrop_sig is not None
+                                    or typing_acted_sig is not None
+                                )
+                            )
+                            dialogue_exit_latched = has_bubble_now
+                        else:
+                            hit = self._detector.detect(frame, include_waiting=True)
+                            if hit is None:
+                                has_bubble_now = (
+                                    bool(has_bubble_fn(frame))
+                                    if callable(has_bubble_fn)
+                                    else False
+                                )
+                                if not has_bubble_now:
+                                    dialogue_exit_latched = False
+                            elif hit.kind != "typing":
+                                # Real waiting/choice/teardrop indicators only exist in an active
+                                # dialogue, never on a closing bubble after overworld HUD appears.
+                                dialogue_exit_latched = False
                         if hit is None:
                             last_choice_sig = None
                             last_choice_at = 0.0
@@ -2047,6 +2163,7 @@ class Exploration(Runtime):
                                 last_teardrop_at = 0.0
                                 typing_acted_sig = None
                                 dialogue_burst_active = False
+                                dialogue_exit_latched = False
                         elif not self.stopped and adapter.window_alive():
                             dialogue_active_now = True
                             last_dialogue_seen_at = now_d
@@ -2055,7 +2172,10 @@ class Exploration(Runtime):
                             if hit.kind == "waiting":
                                 last_teardrop_sig = None
                                 last_teardrop_at = 0.0
-                                typing_acted_sig = None
+                                # Keep the revealed line's signature across `○ ○ ○` so the 1-frame
+                                # gap between dots vanishing and teardrop appearing does not fire
+                                # a redundant blind typing speedup.
+                                typing_acted_sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
                                 last_choice_sig = None
                                 last_choice_at = 0.0
                                 _reset_choice_cache()
@@ -2182,7 +2302,7 @@ class Exploration(Runtime):
                                     typing_acted_sig is not None
                                     and not self._bubble_text_changed(typing_acted_sig, sig)
                                 )
-                                if not is_closing_same_line and not already_sped:
+                                if not dialogue_exit_latched and not is_closing_same_line and not already_sped:
                                     acted = self._advance_dialogue(
                                         adapter,
                                         is_fg,
