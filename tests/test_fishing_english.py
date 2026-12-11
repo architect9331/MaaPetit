@@ -147,6 +147,11 @@ class EnglishFishingStatusTests(unittest.TestCase):
             is_tool_visible=lambda _frame: False,
             detect_bite=lambda _frame: SimpleNamespace(scale=1.0),
         )
+        network_guard = SimpleNamespace(
+            check_and_recover=lambda *_a, **_kw: SimpleNamespace(
+                fatal=False, status="none", recovered=False, frame=None, message=""
+            ),
+        )
         for toast_detected, expected in ((False, "escaped"), (True, "caught")):
             with self.subTest(toast_detected=toast_detected):
                 reel = vision.ReelResult("caught", 0, False, toast_detected=toast_detected)
@@ -155,6 +160,7 @@ class EnglishFishingStatusTests(unittest.TestCase):
                         rt, SimpleNamespace(), fishing_vision, SimpleNamespace(detect=lambda _f: None),
                         SimpleNamespace(), active_side="left", bite_timeout=5.0, reel_timeout=5.0,
                         record_harvest=False, harvest_counts=Counter(), cast_idx=1,
+                        network_guard=network_guard,
                     )
                 self.assertEqual(outcome, expected)
 

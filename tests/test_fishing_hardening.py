@@ -937,6 +937,20 @@ class TestFishingStaminaRetry(unittest.TestCase):
                 sampler = SimpleNamespace(maybe_capture_lighting_shift=lambda _frame: None,
                                           submit=lambda *_a, **_kw: None)
                 stats = Counter()
+                stats_tracker = SimpleNamespace(
+                    new_catches=0,
+                    try_detect_account=lambda *_a, **_kw: "default",
+                    note_catch_rarity=lambda *_a, **_kw: None,
+                    note_catch_radiant=lambda *_a, **_kw: None,
+                    note_last_catch=lambda *_a, **_kw: None,
+                    sync=lambda *_a, **_kw: None,
+                    flush=lambda *_a, **_kw: False,
+                )
+                network_guard = SimpleNamespace(
+                    check_and_recover=lambda *_a, **_kw: SimpleNamespace(
+                        fatal=False, status="none", recovered=False, frame=None, message=""
+                    ),
+                )
 
                 with (
                     patch.object(bf_mod, "detect_bazaar_canal_fish", side_effect=detect),
@@ -955,6 +969,7 @@ class TestFishingStaminaRetry(unittest.TestCase):
                         bite_timeout=10.0, reel_timeout=10.0, auto_eat=True,
                         record_harvest=False, avoid_competition=False,
                         harvest_counts=Counter(), stats=stats,
+                        stats_tracker=stats_tracker, network_guard=network_guard,
                     )
 
                 self.assertEqual(attempts, [first, moved])
@@ -1072,6 +1087,20 @@ class TestFishingRecastAfterRetraction(unittest.TestCase):
                     submit=lambda *_a, **_kw: None,
                 )
                 stats = Counter()
+                stats_tracker = SimpleNamespace(
+                    new_catches=0,
+                    try_detect_account=lambda *_a, **_kw: "default",
+                    note_catch_rarity=lambda *_a, **_kw: None,
+                    note_catch_radiant=lambda *_a, **_kw: None,
+                    note_last_catch=lambda *_a, **_kw: None,
+                    sync=lambda *_a, **_kw: None,
+                    flush=lambda *_a, **_kw: False,
+                )
+                network_guard = SimpleNamespace(
+                    check_and_recover=lambda *_a, **_kw: SimpleNamespace(
+                        fatal=False, status="none", recovered=False, frame=None, message=""
+                    ),
+                )
                 with (
                     patch.object(bf_mod.task_time, "monotonic", side_effect=lambda: elapsed),
                     patch.object(bf_mod, "aim_and_cast_reticle", side_effect=aim),
@@ -1089,6 +1118,7 @@ class TestFishingRecastAfterRetraction(unittest.TestCase):
                         side="north", spot_label="测试桥角", max_catches=1, catches=0, casts=0,
                         bite_timeout=8.0, reel_timeout=15.0, auto_eat=True, record_harvest=False,
                         avoid_competition=False, harvest_counts=Counter(), stats=stats,
+                        stats_tracker=stats_tracker, network_guard=network_guard,
                     )
 
                 self.assertEqual(targets, [first, moved])

@@ -230,6 +230,20 @@ class TestStructuredTelemetry(unittest.TestCase):
         ])
         fish_calls = iter([[fish1], [fish2], []])
         stats: Counter[str] = Counter()
+        stats_tracker = SimpleNamespace(
+            new_catches=0,
+            try_detect_account=lambda *_a, **_kw: "default",
+            note_catch_rarity=lambda *_a, **_kw: None,
+            note_catch_radiant=lambda *_a, **_kw: None,
+            note_last_catch=lambda *_a, **_kw: None,
+            sync=lambda *_a, **_kw: None,
+            flush=lambda *_a, **_kw: False,
+        )
+        network_guard = SimpleNamespace(
+            check_and_recover=lambda *_a, **_kw: SimpleNamespace(
+                fatal=False, status="none", recovered=False, frame=None, message=""
+            ),
+        )
         with (
             patch.object(bf_mod, "detect_bazaar_canal_fish", side_effect=lambda *a, **kw: next(fish_calls, [])),
             patch.object(bf_mod, "aim_and_cast_reticle", side_effect=lambda *a, **kw: next(aim_seq)),
@@ -257,6 +271,8 @@ class TestStructuredTelemetry(unittest.TestCase):
                 avoid_competition=False,
                 harvest_counts=Counter(),
                 stats=stats,
+                stats_tracker=stats_tracker,
+                network_guard=network_guard,
             )
         self.assertEqual((status, c_add, cast_add, eat_add), ("done", 1, 1, 0))
         self.assertEqual(stats["aim_cancels"], 1)

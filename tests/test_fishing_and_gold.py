@@ -1740,6 +1740,21 @@ class TestBazaarCompetitionAvoidance(unittest.TestCase):
             submit=lambda _f, ev: submitted.append(ev),
         )
 
+        stats_tracker = SimpleNamespace(
+            new_catches=0,
+            try_detect_account=lambda *_a, **_kw: "default",
+            note_catch_rarity=lambda *_a, **_kw: None,
+            note_catch_radiant=lambda *_a, **_kw: None,
+            note_last_catch=lambda *_a, **_kw: None,
+            sync=lambda *_a, **_kw: None,
+            flush=lambda *_a, **_kw: False,
+        )
+        network_guard = SimpleNamespace(
+            check_and_recover=lambda *_a, **_kw: SimpleNamespace(
+                fatal=False, status="none", recovered=False, frame=None, message=""
+            ),
+        )
+
         # Case 1: Pre-aim detection immediately abandons spot without aiming.
         aim_called = {"n": 0}
         with (
@@ -1773,6 +1788,9 @@ class TestBazaarCompetitionAvoidance(unittest.TestCase):
                 record_harvest=True,
                 avoid_competition=True,
                 harvest_counts=Counter(),
+                stats=Counter(),
+                stats_tracker=stats_tracker,
+                network_guard=network_guard,
             )
         self.assertEqual((status, c_add, cast_add, eat_add), ("avoided", 0, 0, 0))
         self.assertEqual(aim_called["n"], 0)
@@ -1808,6 +1826,9 @@ class TestBazaarCompetitionAvoidance(unittest.TestCase):
                 record_harvest=True,
                 avoid_competition=True,
                 harvest_counts=Counter(),
+                stats=Counter(),
+                stats_tracker=stats_tracker,
+                network_guard=network_guard,
             )
         self.assertEqual((status2, c2, cast2, eat2), ("avoided", 0, 0, 0))
         self.assertEqual(mock_aim.call_count, 1)

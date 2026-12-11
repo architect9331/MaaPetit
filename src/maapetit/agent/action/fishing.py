@@ -101,13 +101,11 @@ class FishingAction(CustomAction):
         runtime: Runtime,
         counts: Counter[str],
         *,
-        dialogue_frame: Frame | None = None,
         toast_frames: Sequence[Frame] = (),
         live_fallback: bool = True,
     ) -> CatchOcrResult:
         info = recognize_catch_info(
             runtime,
-            dialogue_frame=dialogue_frame,
             toast_frames=toast_frames,
             live_fallback=live_fallback,
         )
@@ -144,10 +142,11 @@ class FishingAction(CustomAction):
         if not auto_eat or exhausted_recoveries >= MAX_EAT_ATTEMPTS:
             runtime.log(f"{reason}，自动钓鱼安全停止。")
             return (False, False, exhausted_recoveries)
-        st_now = food_vision.inspect(ref_frame) if food_vision.ready else None
-        if st_now is not None and st_now.hud_visible and not st_now.food_configured:
-            runtime.log("检测到角色没有力气且快捷栏未配置食物，自动钓鱼安全停止。")
-            return (False, False, exhausted_recoveries)
+        if food_vision.ready:
+            st_now = food_vision.inspect(ref_frame)
+            if st_now.hud_visible and not st_now.food_configured:
+                runtime.log("检测到角色没有力气且快捷栏未配置食物，自动钓鱼安全停止。")
+                return (False, False, exhausted_recoveries)
         retracted_frame = retract_if_line_still_active(
             runtime, adapter, fishing_vision, ref_frame, retract_fn=retract_cast_and_wait
         )
@@ -193,7 +192,7 @@ class FishingAction(CustomAction):
         auto_aim = bool(params.get("auto_aim", True))
         record_harvest = bool(params.get("record_harvest", True))
         auto_claim_footprints = bool(params.get("auto_claim_footprints", False))
-        footprints_vision = CollectionAssistVision() if auto_claim_footprints else None
+        footprints_vision = CollectionAssistVision()
         footprints_state = HudFootprintsClaimState()
         raw_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
         # Stationary fishing supports gold prioritization without stalling at freshwater ponds.
@@ -212,7 +211,7 @@ class FishingAction(CustomAction):
         eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
         fp_note = (
             " + 自动领足迹"
-            if (auto_claim_footprints and footprints_vision is not None and footprints_vision.ready)
+            if (auto_claim_footprints and footprints_vision.ready)
             else ""
         )
         runtime.log(
@@ -321,7 +320,7 @@ class FishingAction(CustomAction):
                     or has_fishing_blocking_popup_cue(pre_frame)
                 ):
                     cleared, refreshed = dismiss_fishing_blocking_popup(runtime, pre_frame)
-                    if cleared and refreshed is not None:
+                    if cleared:
                         pre_frame = refreshed
 
                 # On first idle cast, auto-switch to fishing rod if another tool is equipped.
@@ -329,7 +328,7 @@ class FishingAction(CustomAction):
                     if not ensure_fishing_rod_equipped(runtime, adapter, vision, frame=pre_frame):
                         return False
                     pre_frame = runtime.capture()
-                    if auto_claim_footprints and footprints_vision is not None and not runtime.stopped:
+                    if auto_claim_footprints and not runtime.stopped:
                         fp_res = maybe_claim_hud_footprints(
                             runtime,
                             pre_frame,
@@ -671,8 +670,7 @@ class FishingAction(CustomAction):
                             occluded_hud_streak = 0
                             if cleared:
                                 tab_return_streak = 0
-                                if after_pop is not None:
-                                    frame = after_pop
+                                frame = after_pop
                                 continue
                             last_popup_check_at = now_b + 3.8
 
@@ -960,7 +958,6 @@ class FishingAction(CustomAction):
                 if (
                     reel_outcome == "caught"
                     and auto_claim_footprints
-                    and footprints_vision is not None
                     and not runtime.stopped
                 ):
                     maybe_claim_hud_footprints(
