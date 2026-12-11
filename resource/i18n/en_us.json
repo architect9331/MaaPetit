@@ -100,6 +100,8 @@
   "option.MouseMotionSpeed.case.Brisk": "Brisk",
   "option.MouseMotionSpeed.case.Natural": "Natural",
   "option.MouseMotionSpeed.case.Relaxed": "Relaxed",
+  "option.DirectMLAcceleration.label": "DirectML GPU Inference",
+  "option.DirectMLAcceleration.description": "Off by default. Attempts to accelerate vision model inference on supported Windows GPUs, with CPU fallback. Restart the task after changing this option. The MAAPETIT_ORT_DML environment variable takes precedence when set.",
   "option.NetworkReconnect.label": "Auto-Reconnect on Network Disconnect",
   "option.NetworkReconnect.description": "When an in-game network disconnect modal appears during a task, automatically click Reconnect and attempt to return to the main world. When disabled, tasks fail immediately on network disconnect.",
   "option.NetworkReconnectLimits.label": "Network Reconnect Limits",

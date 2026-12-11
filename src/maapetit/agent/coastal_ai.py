@@ -27,7 +27,7 @@ import numpy as np
 
 from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
-from maapetit.agent.ort_ctypes import OrtCtypesSession, create_ort_session
+from maapetit.agent.ort_ctypes import OrtCtypesSession, _dml_enabled, create_ort_session
 
 
 FISH_MODEL_PATH = RESOURCE / "model" / "fish" / "fish_det.onnx"
@@ -88,7 +88,9 @@ class PierObstacleState:
 _OnnxNet = OrtCtypesSession | cv2.dnn.Net
 
 
-def _load_onnx_net(model_path: Path, *, prefer_ort: bool = True) -> _OnnxNet | None:
+def _load_onnx_net(
+    model_path: Path, *, prefer_ort: bool = True, warmup_shape: tuple[int, ...],
+) -> _OnnxNet | None:
     """Load an ONNX network from bytes so non-ASCII Windows paths never fail.
 
     Prefers MaaFramework's bundled ONNX Runtime library via `ctypes` for ~2x faster
@@ -101,7 +103,7 @@ def _load_onnx_net(model_path: Path, *, prefer_ort: bool = True) -> _OnnxNet | N
     if not raw:
         return None
     if prefer_ort:
-        ort_sess = create_ort_session(raw)
+        ort_sess = create_ort_session(raw, warmup_shape=warmup_shape)
         if ort_sess is not None:
             return ort_sess
     net = cv2.dnn.readNetFromONNX(np.frombuffer(raw, dtype=np.uint8))
@@ -140,7 +142,9 @@ class FishDetectorAI:
         self.input_w = int(input_w)
         self.input_h = int(input_h)
         self._lock = threading.Lock()
-        self._net = _load_onnx_net(self.model_path, prefer_ort=prefer_ort)
+        self._net = _load_onnx_net(
+            self.model_path, prefer_ort=prefer_ort, warmup_shape=(1, 3, self.input_h, self.input_w),
+        )
 
     @property
     def ready(self) -> bool:
@@ -319,7 +323,9 @@ class CoastalSegmenterAI:
         self.input_w = int(input_w)
         self.input_h = int(input_h)
         self._lock = threading.Lock()
-        self._net = _load_onnx_net(self.model_path, prefer_ort=prefer_ort)
+        self._net = _load_onnx_net(
+            self.model_path, prefer_ort=prefer_ort, warmup_shape=(1, 3, self.input_h, self.input_w),
+        )
 
     @property
     def ready(self) -> bool:
@@ -442,7 +448,9 @@ class ReticleClassifierAI:
 
     def __init__(self, model_path: Path = RETICLE_CLS_MODEL_PATH, *, prefer_ort: bool = True) -> None:
         self._model_path = Path(model_path)
-        self._net = _load_onnx_net(self._model_path, prefer_ort=prefer_ort)
+        self._net = _load_onnx_net(
+            self._model_path, prefer_ort=prefer_ort, warmup_shape=(1, 3, _RETICLE_INPUT_SIZE, _RETICLE_INPUT_SIZE),
+        )
         self._lock = threading.Lock()
 
     @property
@@ -513,67 +521,43 @@ class ReticleClassifierAI:
 
 
 _SINGLETON_LOCK = threading.Lock()
-_FISH_DETECTOR: FishDetectorAI | None = None
-_FISH_DETECTOR_INIT = False
-_COASTAL_SEG: CoastalSegmenterAI | None = None
-_COASTAL_SEG_INIT = False
-_RETICLE_CLS: ReticleClassifierAI | None = None
-_RETICLE_CLS_INIT = False
+# Separate caches so changing the setting cannot reuse the other backend or
+# close a model that another task is still using.
+_FISH_DETECTORS: dict[bool, FishDetectorAI | None] = {}
+_COASTAL_SEGMENTERS: dict[bool, CoastalSegmenterAI | None] = {}
+_RETICLE_CLASSIFIERS: dict[bool, ReticleClassifierAI | None] = {}
+
+
+def _get_model[T: (FishDetectorAI, CoastalSegmenterAI, ReticleClassifierAI)](
+    cache: dict[bool, T | None], factory: type[T],
+) -> T | None:
+    use_dml = _dml_enabled()
+    with _SINGLETON_LOCK:
+        if use_dml not in cache:
+            model = factory()
+            cache[use_dml] = model if model.ready else None
+        return cache[use_dml]
 
 
 def get_fish_detector() -> FishDetectorAI | None:
-    global _FISH_DETECTOR, _FISH_DETECTOR_INIT
-    if _FISH_DETECTOR_INIT:
-        return _FISH_DETECTOR
-    with _SINGLETON_LOCK:
-        if not _FISH_DETECTOR_INIT:
-            det = FishDetectorAI()
-            _FISH_DETECTOR = det if det.ready else None
-            _FISH_DETECTOR_INIT = True
-    return _FISH_DETECTOR
+    return _get_model(_FISH_DETECTORS, FishDetectorAI)
 
 
 def get_coastal_segmenter() -> CoastalSegmenterAI | None:
-    global _COASTAL_SEG, _COASTAL_SEG_INIT
-    if _COASTAL_SEG_INIT:
-        return _COASTAL_SEG
-    with _SINGLETON_LOCK:
-        if not _COASTAL_SEG_INIT:
-            seg = CoastalSegmenterAI()
-            _COASTAL_SEG = seg if seg.ready else None
-            _COASTAL_SEG_INIT = True
-    return _COASTAL_SEG
+    return _get_model(_COASTAL_SEGMENTERS, CoastalSegmenterAI)
 
 
 def get_reticle_classifier() -> ReticleClassifierAI | None:
-    global _RETICLE_CLS, _RETICLE_CLS_INIT
-    if _RETICLE_CLS_INIT:
-        return _RETICLE_CLS
-    with _SINGLETON_LOCK:
-        if not _RETICLE_CLS_INIT:
-            clf = ReticleClassifierAI()
-            _RETICLE_CLS = clf if clf.ready else None
-            _RETICLE_CLS_INIT = True
-    return _RETICLE_CLS
+    return _get_model(_RETICLE_CLASSIFIERS, ReticleClassifierAI)
 
 
 def reset_ai_models() -> None:
     """Reset lazy singletons (useful in offline unit tests)."""
-    global _FISH_DETECTOR, _FISH_DETECTOR_INIT, _COASTAL_SEG, _COASTAL_SEG_INIT
-    global _RETICLE_CLS, _RETICLE_CLS_INIT
     with _SINGLETON_LOCK:
-        old_det = _FISH_DETECTOR
-        old_seg = _COASTAL_SEG
-        old_ret = _RETICLE_CLS
-        _FISH_DETECTOR = None
-        _FISH_DETECTOR_INIT = False
-        _COASTAL_SEG = None
-        _COASTAL_SEG_INIT = False
-        _RETICLE_CLS = None
-        _RETICLE_CLS_INIT = False
-    if old_det is not None:
-        old_det.close()
-    if old_seg is not None:
-        old_seg.close()
-    if old_ret is not None:
-        old_ret.close()
+        old = [*_FISH_DETECTORS.values(), *_COASTAL_SEGMENTERS.values(), *_RETICLE_CLASSIFIERS.values()]
+        _FISH_DETECTORS.clear()
+        _COASTAL_SEGMENTERS.clear()
+        _RETICLE_CLASSIFIERS.clear()
+    for model in old:
+        if model is not None:
+            model.close()

@@ -109,6 +109,7 @@ class ForegroundSession:
         self.context = context
         self.display_profile = display_profile(context)
         self.mouse_motion_speed = self._resolve_mouse_motion_speed()
+        self.directml_enabled = self._resolve_directml_enabled()
         self._controller = None
         self.adapter = None
         self.inputs = WeakSet()
@@ -297,6 +298,12 @@ class ForegroundSession:
 
     def background_mode(self):
         return self._focus_lost_mode() == "background"
+
+    def _resolve_directml_enabled(self) -> bool:
+        try:
+            return node_action_params(self.context, "MaaPetit_DirectMLAcceleration").get("enabled") is True
+        except Exception:
+            return False
 
     def _resolve_mouse_motion_speed(self):
         """`MouseMotionSpeed` global-option value, cached once (like `display_profile`) so
