@@ -304,10 +304,6 @@ def choice_menu_roi(
 class PickupHit:
     kind: str  # "template" | "ocr"
     label: str
-    y: int
-    cc_score: float = 1.0
-    sq_score: float = 1.0
-    box: tuple[int, int, int, int] | None = None
 
 
 class PickupDetector:
@@ -488,14 +484,7 @@ class PickupDetector:
                 and not self._has_trailing_pill_text(crop, lx_p, ly_p, self._pickup_tpl.shape[0])
             ):
                 self.reset_cache()
-                return PickupHit(
-                    "template",
-                    PICKUP_LABEL_PICK,
-                    fy,
-                    cc_score=cc_p,
-                    sq_score=sq_p,
-                    box=(PICKUP_PILL_X, ry, PICKUP_PILL_W, rh),
-                )
+                return PickupHit("template", PICKUP_LABEL_PICK)
 
         # Safe OCR fallback ONLY when `[F]` badge is confirmed and pill changed since last rejected prompt.
         if f_matched and runtime is not None:
@@ -534,7 +523,7 @@ class PickupDetector:
                 return None
             if combined_label and self.is_whitelisted(combined_label):
                 self.reset_cache()
-                return PickupHit("ocr", combined_label, fy, box=pill_hits[0].box if pill_hits else None)
+                return PickupHit("ocr", combined_label)
             self._last_rejected_sig = sig
             self._last_rejected_at = now
         return None

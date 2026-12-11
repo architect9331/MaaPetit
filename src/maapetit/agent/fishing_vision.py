@@ -68,14 +68,6 @@ BLOCKING_MONTHLY_CARD_CLAIM_KEYWORDS = (
     "点击领取奖励",
     "领取今日奖励",
 )
-BLOCKING_OVERLAY_TITLE_KEYWORDS = (
-    "种星月卡每日福利",
-    "种星月卡",
-    "月卡每日福利",
-    "每日福利",
-    "获得物品",
-    "恭喜获得",
-)
 BLOCKING_PURCHASE_FORBID_KEYWORDS = ("购买", "充值", "支付")
 BLOCKING_OVERLAY_FORBID_KEYWORDS = ("购买", "续费", "充值", "支付", "前往", "退出游戏", "确定退出")
 BLOCKING_EXIT_FORBID_KEYWORDS = ("退出游戏", "确定退出")
@@ -444,11 +436,6 @@ def extract_catch_info(
             continue
         return CatchOcrResult(name=normalize_fish_lookup_name(cleaned), is_radiant=is_radiant)
     return CatchOcrResult(name=None, is_radiant=is_radiant)
-
-
-def extract_catch_name(texts: Iterable[str], *, dialogue_only: bool = False) -> str | None:
-    """Extract a clean fish/item name from catch dialogue or left-HUD gain toast OCR lines."""
-    return extract_catch_info(texts, dialogue_only=dialogue_only).name
 
 
 def score_catch_toast_frame(frame: np.ndarray | None) -> float:
@@ -869,22 +856,6 @@ def finish_catch_dialogue(
     return CatchOcrResult(name=name, is_radiant=radiant)
 
 
-def recognize_catch_name(
-    runtime,
-    *,
-    dialogue_frame: np.ndarray | None = None,
-    toast_frames: Sequence[np.ndarray] = (),
-    live_fallback: bool = True,
-) -> str | None:
-    """Recognize the caught fish name from new-catch dialogue or buffered reel toast frames."""
-    return recognize_catch_info(
-        runtime,
-        dialogue_frame=dialogue_frame,
-        toast_frames=toast_frames,
-        live_fallback=live_fallback,
-    ).name
-
-
 def format_harvest_summary(
     counts: Counter[str],
     total_catches: int,
@@ -941,7 +912,6 @@ TOOL_TAB_CC_THRESHOLD = 0.75
 TOOL_TAB_SQ_THRESHOLD = 0.75
 ROD_ACTION_CC_THRESHOLD = 0.62
 ROD_ACTION_SCALES = (1.0, 0.95, 0.90, 0.85)
-FULLSCREEN_ROD_SCALES = ROD_ACTION_SCALES
 WHEEL_ROD_SCALES = (1.05, 1.0, 0.95, 0.90, 0.85)
 DIM_ROD_MIN_BRIGHTNESS = 170
 DIM_ROD_CC_THRESHOLD = 0.80
@@ -986,10 +956,6 @@ class ReelResult:
     dialogue_frame: np.ndarray | None = None
     catch_toast_frames: tuple[np.ndarray, ...] = ()
     toast_detected: bool = False
-
-    @property
-    def catch_toast_frame(self) -> np.ndarray | None:
-        return self.catch_toast_frames[0] if self.catch_toast_frames else None
 
 
 def _lines_compatible(
@@ -1737,15 +1703,6 @@ class FishingVision:
                 continue
             return global_seg
         return None
-
-    @classmethod
-    def has_red_line(
-        cls,
-        frame: np.ndarray,
-        region: tuple[int, int, int, int] | None = None,
-    ) -> bool:
-        """Boolean wrapper around `detect_red_line`."""
-        return cls.detect_red_line(frame, region=region) is not None
 
 
 def set_left_hold(adapter, held: bool, *, allow_background: bool = False) -> bool:

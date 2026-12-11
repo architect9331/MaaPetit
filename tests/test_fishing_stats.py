@@ -188,20 +188,20 @@ class CatchDialogueTests(unittest.TestCase):
 class CatchOcrFilteringTests(unittest.TestCase):
     def test_extract_catch_name_rejects_single_char_water_noise(self) -> None:
         for noisy in ("一", "二", "心", "福", "中", "1K", "CH", "00"):
-            self.assertIsNone(fv_mod.extract_catch_name([noisy]))
-        self.assertEqual(fv_mod.extract_catch_name(["红衫鱼"]), "红衫鱼")
-        self.assertEqual(fv_mod.extract_catch_name(["沙丁鱼"]), "沙丁鱼")
-        self.assertEqual(fv_mod.extract_catch_name(["花鳉 ×1"]), "花鳉")
+            self.assertIsNone(fv_mod.extract_catch_info([noisy]).name)
+        self.assertEqual(fv_mod.extract_catch_info(["红衫鱼"]).name, "红衫鱼")
+        self.assertEqual(fv_mod.extract_catch_info(["沙丁鱼"]).name, "沙丁鱼")
+        self.assertEqual(fv_mod.extract_catch_info(["花鳉 ×1"]).name, "花鳉")
         self.assertEqual(
-            fv_mod.extract_catch_name(["钓到了「红鲤鱼」！"], dialogue_only=True),
+            fv_mod.extract_catch_info(["钓到了「红鲤鱼」！"], dialogue_only=True).name,
             "红鲤鱼",
         )
 
     def test_extract_catch_name_filters_left_hud_tracker_and_prefers_known_fish(self) -> None:
-        self.assertIsNone(fv_mod.extract_catch_name(["显示布景提示"]))
-        self.assertIsNone(fv_mod.extract_catch_name(["户外餐厅地 (13%)", "显示布景提示"]))
+        self.assertIsNone(fv_mod.extract_catch_info(["显示布景提示"]).name)
+        self.assertIsNone(fv_mod.extract_catch_info(["户外餐厅地 (13%)", "显示布景提示"]).name)
         self.assertEqual(
-            fv_mod.extract_catch_name(["户外餐厅地", "显示布景提示", "蓝带荷包鱼"]),
+            fv_mod.extract_catch_info(["户外餐厅地", "显示布景提示", "蓝带荷包鱼"]).name,
             "蓝带荷包鱼",
         )
 
@@ -225,7 +225,7 @@ class CatchOcrFilteringTests(unittest.TestCase):
             },
             live_frame=dummy_frame,
         )
-        name = fv_mod.recognize_catch_name(rt, toast_frames=(dummy_frame,), live_fallback=True)
+        name = fv_mod.recognize_catch_info(rt, toast_frames=(dummy_frame,), live_fallback=True).name
         self.assertEqual(name, "沙丁鱼")
         self.assertEqual(rt.capture_calls, 0)
 
@@ -239,7 +239,7 @@ class CatchOcrFilteringTests(unittest.TestCase):
                 ],
             },
         )
-        name = fv_mod.recognize_catch_name(rt, toast_frames=(dummy_frame,), live_fallback=False)
+        name = fv_mod.recognize_catch_info(rt, toast_frames=(dummy_frame,), live_fallback=False).name
         self.assertEqual(name, "红衫鱼")
 
     def test_extract_catch_info_descriptive_and_radiant_dialogues(self) -> None:
@@ -391,7 +391,7 @@ class CatchOcrFilteringTests(unittest.TestCase):
             ("吳郭魚", "罗非鱼"),
         ):
             with self.subTest(alias=raw):
-                self.assertEqual(fv_mod.extract_catch_name([raw]), canonical)
+                self.assertEqual(fv_mod.extract_catch_info([raw]).name, canonical)
         self.assertEqual(fr_mod.lookup_species_rarity("金黄突额隆头鱼"), "gold")
 
         # Unique OCR-clipped fragments resolve cleanly; ambiguous ones stay None unless rarity disambiguates.
