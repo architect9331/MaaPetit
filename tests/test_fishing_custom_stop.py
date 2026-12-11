@@ -153,6 +153,9 @@ class _FakeStatsTracker:
     def finish(self, **kwargs) -> None:
         self.finished_kwargs = kwargs
 
+    def try_detect_account(self, *args, **kwargs) -> str:
+        return "default"
+
 
 class _FakeSampler:
     def __init__(self, *args, **kwargs) -> None:
