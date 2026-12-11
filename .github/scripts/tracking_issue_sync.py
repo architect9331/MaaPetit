@@ -134,7 +134,8 @@ def is_tracking_issue(issue: dict[str, Any]) -> bool:
         name = label.get("name", "") if isinstance(label, dict) else str(label)
         if name.strip().lower() == "tracking":
             return True
-    return TRACKING_TITLE_RE.search(str(issue.get("title") or "")) is not None
+    assoc = str(issue.get("author_association") or "").upper()
+    return assoc in TRUSTED_ASSOCIATIONS and TRACKING_TITLE_RE.search(str(issue.get("title") or "")) is not None
 
 
 def is_actor_authorized(

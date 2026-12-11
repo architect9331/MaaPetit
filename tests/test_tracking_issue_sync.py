@@ -67,7 +67,16 @@ class TrackingIssueSyncTests(unittest.TestCase):
         self.assertNotIn(tis.AUTO_START, updated)
 
     def test_handle_issue_event_links_trusted_and_skips_untrusted(self) -> None:
-        tracking = {"number": 218, "id": 1000, "title": "Tracking: refactor", "state": "open", "body": "Overview", "user": {"login": "owner"}, "labels": []}
+        tracking = {
+            "number": 218,
+            "id": 1000,
+            "title": "Tracking: refactor",
+            "state": "open",
+            "body": "Overview",
+            "user": {"login": "owner"},
+            "author_association": "OWNER",
+            "labels": [],
+        }
         trusted = {"number": 238, "id": 2001, "title": "clean dead code", "state": "open", "body": "Part of #218", "user": {"login": "dev"}, "author_association": "CONTRIBUTOR"}
         untrusted = {"number": 239, "id": 2002, "title": "spam", "state": "open", "body": "Part of #218", "user": {"login": "stranger"}, "author_association": "NONE"}
         client = FakeClient({218: tracking, 238: trusted, 239: untrusted})
@@ -92,18 +101,41 @@ class TrackingIssueSyncTests(unittest.TestCase):
             "state": "open",
             "body": "- [ ] #290 — openssl\n- [ ] #291 — overlay",
             "user": {"login": "dev"},
+            "author_association": "CONTRIBUTOR",
             "labels": [],
+        }
+        spoof_tracking = {
+            "number": 999,
+            "id": 1999,
+            "title": "Tracking: spoof",
+            "state": "open",
+            "body": "- [ ] #302 — hijack sub-issue",
+            "user": {"login": "stranger"},
+            "author_association": "NONE",
+            "labels": [],
+        }
+        labeled_tracking = {
+            "number": 998,
+            "id": 1998,
+            "title": "Community roadmap",
+            "state": "open",
+            "body": "- [ ] #290 — openssl",
+            "user": {"login": "stranger"},
+            "author_association": "NONE",
+            "labels": [{"name": "tracking"}],
         }
         merged_pr = {"number": 290, "id": 3001, "title": "openssl", "state": "closed", "pull_request": {"merged_at": "2026-12-11T00:00:00Z"}, "user": {"login": "dev"}}
         closed_unmerged_pr = {"number": 291, "id": 3002, "title": "overlay", "state": "closed", "pull_request": {"merged_at": None}, "user": {"login": "dev"}}
         open_child = {"number": 302, "id": 3003, "title": "new task", "state": "open", "body": "Part of #301", "user": {"login": "dev"}, "author_association": "CONTRIBUTOR"}
-        client = FakeClient({301: tracking, 290: merged_pr, 291: closed_unmerged_pr, 302: open_child})
+        client = FakeClient({301: tracking, 999: spoof_tracking, 998: labeled_tracking, 290: merged_pr, 291: closed_unmerged_pr, 302: open_child})
 
         tis.sync_all_open_tracking_issues(client, owner=OWNER, repo=REPO)
         self.assertIn("- [x] #290 — openssl", tracking["body"])
         self.assertIn("- [ ] #291 — overlay", tracking["body"])
         self.assertIn("- [ ] #302 — new task (@dev)", tracking["body"])
         self.assertIn((301, 3003), client.sub_issues)
+        self.assertNotIn((999, 3003), client.sub_issues)
+        self.assertIn("- [x] #290 — openssl", labeled_tracking["body"])
 
 
 if __name__ == "__main__":
