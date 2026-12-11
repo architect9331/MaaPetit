@@ -3069,20 +3069,22 @@ def _unknown_overlay_button_xy(
     hits: Sequence[OCRHit], labels: Sequence[str], allowed: frozenset[str],
 ) -> tuple[int, int] | None:
     """Choose a single bounded button label, never a substring in surrounding text."""
-    candidates = set()
+    candidates: set[tuple[int, int]] = set()
     for hit, label in zip(hits, labels):
-        if label not in allowed or getattr(hit, "score", 1.0) < 0.70:
+        if label not in allowed or hit.score < 0.70:
             continue
-        box = getattr(hit, "box", None)
-        if not box or len(box) != 4:
-            continue
-        x, y, w, h = box
+        x, y, w, h = hit.box
         if 0 <= x < x + w <= 1280 and 380 <= y < y + h <= 720 and w <= 240 and h <= 80:
             candidates.add((x + w // 2, y + h // 2))
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
-def recover_unknown_fishing_overlay(runtime, frame, *, is_blocked) -> bool:
+def recover_unknown_fishing_overlay(
+    runtime: Runtime,
+    frame: Frame,
+    *,
+    is_blocked: Callable[[Frame], bool],
+) -> bool:
     """Recheck the HUD after at most five OCR rounds; never click without a safe label."""
     skipped_stacked_guide = False
     for _ in range(5):
@@ -3092,7 +3094,7 @@ def recover_unknown_fishing_overlay(runtime, frame, *, is_blocked) -> bool:
             return True
         xy = None
         skipping_stacked_guide = False
-        if frame is not None and not is_map_overlay_frame(frame):
+        if not is_map_overlay_frame(frame):
             hits = runtime.ocr(roi=FULL_ROI, frame=frame)
             texts = [hit.text for hit in hits]
             labels = [normalize_english_ocr_text(t) for t in texts]

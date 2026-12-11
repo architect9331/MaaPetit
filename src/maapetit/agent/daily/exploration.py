@@ -914,7 +914,7 @@ class DialogueDetector:
         detection prevents clicking `[F] <NeighborName>` as a fake choice pill or pressing `F`
         on the fading bubble and immediately re-entering the conversation.
         """
-        raw_tpl = getattr(self, "_interact_f_template", None)
+        raw_tpl = self._interact_f_template
         if raw_tpl is None:
             return False
         scaled_tpl = self._interact_f_for_scale(vertical_scale)

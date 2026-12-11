@@ -36,7 +36,7 @@ from maapetit.agent.task_control import task_time
 class FishingRuntimeHooks:
     """Injectable runtime callables that preserve caller-module monkeypatching."""
 
-    dismiss_fishing_blocking_popup: Callable[..., Any] = _fv.dismiss_fishing_blocking_popup
+    dismiss_fishing_blocking_popup: Callable[..., tuple[bool, Frame]] = _fv.dismiss_fishing_blocking_popup
     finish_catch_dialogue: Callable[..., Any] = _fv.finish_catch_dialogue
     has_fishing_blocking_popup_cue: Callable[..., bool] = _fv.has_fishing_blocking_popup_cue
     inspect_catch_toast_rarity: Callable[..., tuple[str | None, tuple[int, int, int] | None]] = _fv.inspect_catch_toast_rarity
@@ -62,12 +62,6 @@ _HOOK_FIELD_NAMES = frozenset(f.name for f in fields(FishingRuntimeHooks))
 
 def _resolve_hooks(hooks: FishingRuntimeHooks | None) -> FishingRuntimeHooks:
     return hooks if hooks is not None else DEFAULT_HOOKS
-
-
-def _unpack_popup_result(pop_res: Any) -> tuple[bool, Any]:
-    if isinstance(pop_res, tuple):
-        return (bool(pop_res[0]) if len(pop_res) >= 1 else False, pop_res[1] if len(pop_res) >= 2 else None)
-    return (bool(pop_res), None)
 
 
 def is_zero_hunger(food_vision: FoodVision, frame: Frame) -> bool:
@@ -172,8 +166,7 @@ def try_fallback_eat(
         return FallbackEatResult(False, False, 0, exhausted_recoveries)
     next_recoveries = exhausted_recoveries + 1
     toast_chk = (
-        (lambda f: runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=f, ignore_case=True) is not None)
-        if callable(getattr(runtime, "find_text", None)) else None
+        lambda f: runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=f, ignore_case=True) is not None
     )
     recovered, eaten, _ = h.perform_safe_eat(
         runtime, food_vision, ref_frame, max_attempts=1, stamina_toast_active_fn=toast_chk,
@@ -191,7 +184,7 @@ def try_fallback_eat(
 def make_overlay_dismisser(runtime: Runtime, *, hooks: FishingRuntimeHooks | None = None) -> Callable[[Frame], bool]:
     """Build a single-arg overlay dismisser for `NetworkReconnectGuard` and `run_reel_loop`."""
     h = _resolve_hooks(hooks)
-    return lambda img: _unpack_popup_result(h.dismiss_fishing_blocking_popup(runtime, img))[0]
+    return lambda img: h.dismiss_fishing_blocking_popup(runtime, img)[0]
 
 
 def check_network_guard(
@@ -332,7 +325,7 @@ def wait_for_bite(
             popup_hit = h.has_fishing_blocking_popup_cue(frame)
             rod_occluded = False
             if (
-                not popup_hit and getattr(vision, "rod_action_ready", False)
+                not popup_hit and vision.rod_action_ready
                 and not h.is_idle_hud(vision, frame) and not h.is_cast_line_active(vision, frame)
             ):
                 occluded_hud_streak += 1
@@ -340,14 +333,13 @@ def wait_for_bite(
             else:
                 occluded_hud_streak = 0
             if popup_hit or rod_occluded:
-                cleared, after_pop = _unpack_popup_result(h.dismiss_fishing_blocking_popup(runtime, frame))
+                cleared, after_pop = h.dismiss_fishing_blocking_popup(runtime, frame)
                 occluded_hud_streak = 0
                 if cleared:
                     tab_return_streak = 0
                     if reset_escape is not None:
                         reset_escape()
-                    if after_pop is not None:
-                        frame = after_pop
+                    frame = after_pop
                     continue
                 last_popup_check_at = now_b + 3.8
 
@@ -363,12 +355,8 @@ def wait_for_bite(
                             return BiteWaitResult("stopped")
                         if tab_net.recovered:
                             return BiteWaitResult("network_recovered", frame=tab_net.frame)
-                    if (
-                        getattr(vision, "rod_action_ready", False)
-                        and callable(getattr(vision, "is_fishing_rod_equipped", None))
-                        and not vision.is_fishing_rod_equipped(frame)
-                    ):
-                        cleared_tab, _ = _unpack_popup_result(h.dismiss_fishing_blocking_popup(runtime, frame))
+                    if vision.rod_action_ready and not vision.is_fishing_rod_equipped(frame):
+                        cleared_tab, _ = h.dismiss_fishing_blocking_popup(runtime, frame)
                         if cleared_tab:
                             tab_return_streak = occluded_hud_streak = 0
                             continue

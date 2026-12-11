@@ -418,6 +418,24 @@ class _ReleaseAdapter(Protocol):
     def release(self) -> object: ...
 
 
+class _HudClaimRuntime(ClaimOCRRuntime, Protocol):
+    @property
+    def stopped(self) -> bool: ...
+    def capture(self) -> Frame: ...
+    def click(self, x: int, y: int, /, *, post_delay: float = ...) -> object: ...
+    def press_key(self, key: int | str, /, *, post_delay: float = ...) -> object: ...
+    def wait_for_text(
+        self,
+        patterns: str | Sequence[str],
+        /,
+        *,
+        roi: tuple[int, int, int, int] = ...,
+        timeout: float = ...,
+    ) -> OCRHitLike | None: ...
+    def log(self, text: str, /, *, detail: bool = ...) -> object: ...
+    def _use_background_input(self) -> bool: ...
+
+
 @dataclass(frozen=True)
 class _ClaimDriver:
     """Immutable I/O facade unifying direct `Runtime` calls and injected resident-assist callbacks."""
@@ -1033,7 +1051,7 @@ def _encyclopedia_header_text(runtime: ClaimOCRRuntime, frame: Frame | None) -> 
     hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
     if hit is None:
         return None
-    return str(getattr(hit, "text", "") or "")
+    return hit.text
 
 
 def is_encyclopedia_main_header(runtime: ClaimOCRRuntime, frame: Frame | None) -> bool:
@@ -1579,7 +1597,7 @@ def find_hud_footprints_badge(
         hit = runtime.find_text(FOOTPRINTS_HUD_ENTRY_KEYWORDS, roi=(lx, ly, lw, lh), frame=frame)
         if hit is None:
             continue
-        matched_text = str(getattr(hit, "text", "") or "")
+        matched_text = hit.text
         if any(bad in matched_text for bad in FOOTPRINTS_HUD_FORBID_KEYWORDS):
             continue
         click_x = max(20, min(fw - 20, bx - 24))
@@ -1597,14 +1615,12 @@ def _is_footprints_main_hud(runtime: ClaimOCRRuntime, frame: Frame | None) -> bo
     return runtime.find_text(FOOTPRINTS_HUD_MAIN_KEYWORDS, roi=hud_roi, frame=frame) is not None
 
 
-def _close_footprints_to_main_hud(runtime: Any) -> bool:
+def _close_footprints_to_main_hud(runtime: _HudClaimRuntime) -> bool:
     """Close 足迹手册 (and any trailing reward popup) and confirm return to main HUD."""
     for attempt in range(5):
         if runtime.stopped:
             return False
         frame = runtime.capture()
-        if frame is None:
-            return False
         if has_reward_popup(runtime, frame):
             runtime.click(640, 675, post_delay=0.55)
             continue
@@ -1620,7 +1636,7 @@ def _close_footprints_to_main_hud(runtime: Any) -> bool:
 
 
 def maybe_claim_hud_footprints(
-    runtime: Any,
+    runtime: _HudClaimRuntime,
     frame: Frame | None,
     vision: CollectionAssistVision | None,
     state: HudFootprintsClaimState,
@@ -1658,7 +1674,7 @@ def maybe_claim_hud_footprints(
 
     state.attempts += 1
     opened = False
-    use_bg = bool(getattr(runtime, "_use_background_input", lambda: False)())
+    use_bg = bool(runtime._use_background_input())
     if not use_bg:
         runtime.press_key(ord("L"), post_delay=0.9)
         opened = (
