@@ -24,7 +24,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from maapetit.agent.img_types import FrameMat, MaskBool
+from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
 from maapetit.agent.daily.runtime import RESOURCE
 
@@ -227,11 +227,11 @@ def match_fish_shadow(
 def reacquire_nearby_fish(
     runtime,
     target: FishShadow,
-    detect_candidates: Callable[[FrameMat], Iterable[FishShadow]],
+    detect_candidates: Callable[[Frame], Iterable[FishShadow]],
     *,
-    first_frame: FrameMat | None = None,
+    first_frame: Frame | None = None,
     search_radius_px: float = 145.0,
-) -> tuple[FishShadow, FrameMat] | None:
+) -> tuple[FishShadow, Frame] | None:
     """Look for the previous fish in fresh frames from the same spot."""
     for attempt in range(3):
         if attempt:
@@ -253,7 +253,7 @@ class ShoreFeatures:
     """Rotation- and translation-invariant ORB features on static shore scenery."""
 
     keypoints: tuple[cv2.KeyPoint, ...]
-    descriptors: FrameMat | None
+    descriptors: Frame | None
 
 
 _SHORE_ORB = cv2.ORB.create(nfeatures=500)
@@ -274,16 +274,16 @@ class CastReticle:
 @dataclass(frozen=True)
 class AimResult:
     status: str  # "hit_cast" | "fallback_cast" | "cancelled" | "stamina" | "stopped"
-    frame: FrameMat | None
+    frame: Frame | None
     drop_xy: tuple[int, int] | None = None
     cancel_reason: str | None = None  # e.g. "on_target_miss", "out_of_range", "no_reticle", "target_lost"
     target_source: str | None = None
     rejected_sources: tuple[str, ...] = ()
-    aim_frame: FrameMat | None = None
+    aim_frame: Frame | None = None
     ring_diag: tuple[float, int, int] | None = None
-    miss_frame: FrameMat | None = None
+    miss_frame: Frame | None = None
     miss_xy: tuple[int, int] | None = None
-    red_frame: FrameMat | None = None
+    red_frame: Frame | None = None
     red_xy: tuple[int, int] | None = None
     target_box: tuple[int, int, int, int] | None = None
     target_conf: float | None = None
@@ -363,7 +363,7 @@ class CoastalAdaptiveTracker:
         return self.confirmed_frames >= self.MIN_CONFIRM_FRAMES
 
     @staticmethod
-    def _robust_stats(arr: FrameMat) -> tuple[float, float]:
+    def _robust_stats(arr: Frame) -> tuple[float, float]:
         med = float(np.median(arr))
         mad = float(np.median(np.abs(arr - med)))
         return med, max(3.0, 1.4826 * mad)
@@ -382,12 +382,12 @@ class CoastalAdaptiveTracker:
 
     def observe_static_ocean(
         self,
-        b: FrameMat,
-        g: FrameMat,
-        r: FrameMat,
-        ss: FrameMat,
-        vv: FrameMat,
-        ocean_mask: FrameMat,
+        b: Frame,
+        g: Frame,
+        r: Frame,
+        ss: Frame,
+        vv: Frame,
+        ocean_mask: Frame,
     ) -> None:
         """Update ocean EMA and reset anchor from a statically confirmed ocean mask."""
         mask_s = ocean_mask[::8, ::8] > 0
@@ -607,7 +607,7 @@ class CoastalAdaptiveTracker:
         return "，".join(parts)
 
 
-def build_hud_mask(h: int, w: int) -> FrameMat:
+def build_hud_mask(h: int, w: int) -> Frame:
     """Mask static HUD corners in 1280x720 (Esc/top bar, quest tracker, Q/C/Enter, Z/Tab)."""
     hud = np.zeros((h, w), dtype=np.uint8)
     hud[:90, :] = 255
@@ -619,7 +619,7 @@ def build_hud_mask(h: int, w: int) -> FrameMat:
     return hud
 
 
-def _cast_hud_mask(h: int, w: int) -> FrameMat:
+def _cast_hud_mask(h: int, w: int) -> Frame:
     """Mask the opaque controls without cutting into water beside them."""
     hud = np.zeros((h, w), dtype=np.uint8)
     hud[:90, :] = 255
@@ -628,7 +628,7 @@ def _cast_hud_mask(h: int, w: int) -> FrameMat:
     return hud
 
 
-def _fish_hud_mask(bgr: FrameMat) -> FrameMat:
+def _fish_hud_mask(bgr: Frame) -> Frame:
     hud = _cast_hud_mask(*bgr.shape[:2])
     quest = bgr[90:318, :420]
     if quest.size:
@@ -640,7 +640,7 @@ def _fish_hud_mask(bgr: FrameMat) -> FrameMat:
     return hud
 
 
-def whiteness_highpass(bgr: FrameMat, *, hsv: FrameMat | None = None) -> FrameMat:
+def whiteness_highpass(bgr: Frame, *, hsv: Frame | None = None) -> Frame:
     """Extract sharp white outlines invariant to cyan surf waves and deep-water gradients."""
     hsv_arr = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV) if hsv is None else hsv
     v = hsv_arr[:, :, 2].astype(np.float32)
@@ -654,7 +654,7 @@ def whiteness_highpass(bgr: FrameMat, *, hsv: FrameMat | None = None) -> FrameMa
     return np.clip(wmap - bg, 0.0, 255.0).astype(np.uint8)
 
 
-def _fast_morph_close(mask: FrameMat, ksize: int) -> FrameMat:
+def _fast_morph_close(mask: Frame, ksize: int) -> Frame:
     """Run large elliptical MORPH_CLOSE at 0.5x resolution (~8x faster than full 720p)."""
     h, w = mask.shape[:2]
     if h < 120 or w < 120 or ksize < 15:
@@ -674,18 +674,18 @@ def _fast_morph_close(mask: FrameMat, ksize: int) -> FrameMat:
 
 
 def _segment_open_ocean_static(
-    b: FrameMat,
-    g: FrameMat,
-    r: FrameMat,
-    hh: FrameMat,
-    ss: FrameMat,
-    vv: FrameMat,
-    r_ratio: FrameMat,
+    b: Frame,
+    g: Frame,
+    r: Frame,
+    hh: Frame,
+    ss: Frame,
+    vv: Frame,
+    r_ratio: Frame,
     fh: int,
     fw: int,
-) -> FrameMat:
+) -> Frame:
     """Static multi-tier coastal ocean segmentation (strict / muted / dusk / bright-dusk / plum)."""
-    def _extract_ocean(seed_mask: MaskBool, s_min: int, r_cap: float) -> FrameMat:
+    def _extract_ocean(seed_mask: MaskBool, s_min: int, r_cap: float) -> Frame:
         bg = b - g
         seed_vs = vv[seed_mask]
         seed_bgs = bg[seed_mask]
@@ -829,7 +829,7 @@ def _segment_open_ocean_static(
     # outer deep ocean R/B from ~0.23 nearshore to ~0.26..0.32 offshore while nearshore strict
     # water still exceeds 20k px; allow the muted pass to recover the full deep ocean when it
     # expands the ocean area by >= 2x.
-    def _extend_sunlit_teal_shelf(base_ocean: FrameMat) -> FrameMat:
+    def _extend_sunlit_teal_shelf(base_ocean: Frame) -> Frame:
         """Geodesically extend bright sunlit open ocean (median V >= 150) into adjacent smooth
         turquoise/cyan-teal nearshore water where daytime coastal fish swim, stopping cleanly
         before surf foam, sand, grass, and darker overcast/night seagrass reefs."""
@@ -1093,8 +1093,8 @@ def _segment_open_ocean_static(
         num_t, lbl_t, st_t, _ = cv2.connectedComponentsWithStats(teal_seed)
         if num_t > 1:
             teal_ocean = np.zeros_like(teal_seed)
-            vv_hf: FrameMat | None = None
-            beach_masks: tuple[MaskBool, MaskBool, FrameMat] | None = None
+            vv_hf: Frame | None = None
+            beach_masks: tuple[MaskBool, MaskBool, Frame] | None = None
             for lbl in range(1, num_t):
                 if st_t[lbl, cv2.CC_STAT_AREA] < 18000:
                     continue
@@ -1155,16 +1155,16 @@ def _segment_open_ocean_static(
 
 
 def _extract_ema_tracked_ocean(
-    b: FrameMat,
-    g: FrameMat,
-    r: FrameMat,
-    hh: FrameMat,
-    ss: FrameMat,
-    vv: FrameMat,
+    b: Frame,
+    g: Frame,
+    r: Frame,
+    hh: Frame,
+    ss: Frame,
+    vv: Frame,
     tracker: CoastalAdaptiveTracker,
     *,
     min_area: int = 22000,
-) -> FrameMat | None:
+) -> Frame | None:
     """Continuity fallback using the session's confirmed ocean EMA during lighting transitions.
 
     Never overrides successful static tiers; enforces hard anti-surf/anti-sand/anti-grass/
@@ -1228,7 +1228,7 @@ def _extract_ema_tracked_ocean(
     )
     num_e, lbl_e, st_e, _ = cv2.connectedComponentsWithStats(ema_core)
     ema_ocean = np.zeros_like(ema_core)
-    lap_vf: FrameMat | None = None
+    lap_vf: Frame | None = None
     for lbl in range(1, num_e):
         x, y, bw, bh, area = st_e[lbl]
         if area >= 22000 and (x <= 4 or y <= 4 or x + bw >= fw - 4 or y + bh >= fh - 4):
@@ -1281,11 +1281,11 @@ def _extract_ema_tracked_ocean(
 
 
 def segment_coastal_scene(
-    bgr: FrameMat,
+    bgr: Frame,
     *,
     tracker: CoastalAdaptiveTracker | None = None,
     use_ai: bool = True,
-) -> tuple[FrameMat, FrameMat | None]:
+) -> tuple[Frame, Frame | None]:
     """Return `(ocean_mask, pier_mask)` using AI coastal segmentation when available.
 
     When `CoastalSegmenterAI` is ready and `use_ai=True`, performs a single lightweight
@@ -1306,11 +1306,11 @@ def segment_coastal_scene(
 
 
 def segment_open_ocean(
-    bgr: FrameMat,
+    bgr: Frame,
     *,
     tracker: CoastalAdaptiveTracker | None = None,
     use_ai: bool = True,
-) -> FrameMat:
+) -> Frame:
     """Return binary uint8 mask (0/255) of deep fish-bearing ocean water across lighting modes.
 
     Defaults to the bundled ONNX coastal segmentation model (`CoastalSegmenterAI`) when
@@ -1356,7 +1356,7 @@ def segment_open_ocean(
     return ocean
 
 
-def detect_ocean_side(bgr: FrameMat, ocean_mask: FrameMat | None = None) -> str | None:
+def detect_ocean_side(bgr: Frame, ocean_mask: Frame | None = None) -> str | None:
     """Infer whether deep ocean lies on the `"left"` or `"right"` half of the screen."""
     ocean = segment_open_ocean(bgr) if ocean_mask is None else ocean_mask
     band = ocean[110:600, :]
@@ -1371,11 +1371,11 @@ def detect_ocean_side(bgr: FrameMat, ocean_mask: FrameMat | None = None) -> str 
 
 
 def extend_ocean_with_surf(
-    bgr: FrameMat,
-    ocean_mask: FrameMat,
+    bgr: Frame,
+    ocean_mask: Frame,
     *,
-    pier_mask: FrameMat | None = None,
-) -> FrameMat:
+    pier_mask: Frame | None = None,
+) -> Frame:
     """Attach connected bright cool-white nearshore surf foam to `ocean_mask` for steering only.
 
     On sunlit beaches (e.g. daytime bright surf), animated white/pale-aqua surf foam can span
@@ -1439,7 +1439,7 @@ def extend_ocean_with_surf(
 
 
 def _row_shoreline_edge(
-    row: FrameMat,
+    row: Frame,
     ocean_side: str,
     *,
     center_x: int,
@@ -1487,11 +1487,11 @@ def _row_shoreline_edge(
 
 
 def analyze_coastline(
-    bgr: FrameMat,
+    bgr: Frame,
     ocean_side: str,
     *,
     desired_offset_px: float = 140.0,
-    ocean_mask: FrameMat | None = None,
+    ocean_mask: Frame | None = None,
 ) -> CoastlineState:
     """Measure the shoreline drop-off boundary and compute pure-pursuit steering error.
 
@@ -1565,10 +1565,10 @@ def analyze_coastline(
 
 
 def plan_coastal_contour_2d(
-    ocean_mask: FrameMat | None,
+    ocean_mask: Frame | None,
     ocean_side: str,
     *,
-    pier_mask: FrameMat | None = None,
+    pier_mask: Frame | None = None,
     desired_offset_px: float = 55.0,
     lookahead_px: float = 165.0,
     preview_px: float = 280.0,
@@ -1631,10 +1631,10 @@ def plan_coastal_contour_2d(
 
     d_target = max(6.0, float(desired_offset_px) * scale)
 
-    def _extract_shore_chains(d_thr: float) -> list[tuple[FrameMat, bool]]:
+    def _extract_shore_chains(d_thr: float) -> list[tuple[Frame, bool]]:
         safe = (dist >= d_thr).astype(np.uint8) * 255
         cnts, _ = cv2.findContours(safe, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
-        chains: list[tuple[FrameMat, bool]] = []
+        chains: list[tuple[Frame, bool]] = []
         margin = 3
         for cnt in cnts:
             pts = cnt[:, 0, :]
@@ -1675,7 +1675,7 @@ def plan_coastal_contour_2d(
         chains = long_chains
 
     # 4. 用距离场法向梯度定向每条等高线：确保前行方向始终把深海保持在 `ocean_side`。
-    oriented: list[tuple[FrameMat, bool]] = []
+    oriented: list[tuple[Frame, bool]] = []
     for pts, is_closed in chains:
         n = len(pts)
         step = max(2, min(6, n // 4))
@@ -1703,7 +1703,7 @@ def plan_coastal_contour_2d(
         oriented.append((pts, is_closed))
 
     # 5. 选取距角色最近的等高线轨道及其垂足点 `i0`。
-    best: tuple[float, int, FrameMat, bool] | None = None
+    best: tuple[float, int, Frame, bool] | None = None
     for pts, is_closed in oriented:
         d2 = (pts[:, 0] - px_s) ** 2 + (pts[:, 1] - py_s) ** 2
         i0 = int(np.argmin(d2))
@@ -1765,12 +1765,12 @@ def plan_coastal_contour_2d(
 
 
 def _masked_local_means(
-    fields: tuple[FrameMat, ...],
-    weight: FrameMat,
+    fields: tuple[Frame, ...],
+    weight: Frame,
     *,
     sigma: float = 30.0,
     scale: int = 4,
-) -> tuple[FrameMat, ...]:
+) -> tuple[Frame, ...]:
     """Compute smooth masked local Gaussian means for multiple fields sharing one weight mask."""
     h, w = weight.shape[:2]
     sw = max(8, w // scale)
@@ -1781,7 +1781,7 @@ def _masked_local_means(
     den_up = cv2.resize(den, (w, h), interpolation=cv2.INTER_LINEAR)
     valid = den_up > 0.05
     inv_den = np.where(valid, 1.0 / np.maximum(den_up, 1e-4), 0.0)
-    results: list[FrameMat] = []
+    results: list[Frame] = []
     for field in fields:
         f_small = cv2.resize(field * weight, (sw, sh), interpolation=cv2.INTER_AREA)
         num = cv2.GaussianBlur(f_small, (0, 0), sigmaX=s_small, sigmaY=s_small)
@@ -1791,12 +1791,12 @@ def _masked_local_means(
 
 
 def _masked_local_mean(
-    field: FrameMat,
-    weight: FrameMat,
+    field: Frame,
+    weight: Frame,
     *,
     sigma: float = 30.0,
     scale: int = 4,
-) -> FrameMat:
+) -> Frame:
     """Compute a smooth masked local Gaussian mean via 1/scale downsampling (~10x faster)."""
     return _masked_local_means((field,), weight, sigma=sigma, scale=scale)[0]
 
@@ -1813,9 +1813,9 @@ def _split_reticle_move(dx: int, dy: int, *, max_dy_chunk: int = 260) -> list[tu
 
 
 def _has_nearby_bullseye_beacon(
-    hh: FrameMat,
-    ss: FrameMat,
-    vv: FrameMat,
+    hh: Frame,
+    ss: Frame,
+    vv: Frame,
     cx: float,
     cy: float,
     *,
@@ -1892,14 +1892,14 @@ def _has_nearby_bullseye_beacon(
 
 
 def detect_fish_shadows(
-    bgr: FrameMat,
+    bgr: Frame,
     *,
-    ocean_mask: FrameMat | None = None,
+    ocean_mask: Frame | None = None,
     max_y: int = 575,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
     tracker: CoastalAdaptiveTracker | None = None,
     exclude_xy: tuple[float, float] | None = None,
-    pier_mask: FrameMat | None = None,
+    pier_mask: Frame | None = None,
     use_ai: bool = True,
 ) -> list[FishShadow]:
     """Detect fish shadows, schools, and gold-rimmed fish across all weather/lighting modes.
@@ -2671,11 +2671,11 @@ def detect_fish_shadows(
 
 
 def coastal_scene_motion(
-    prev: FrameMat | None,
-    curr: FrameMat,
+    prev: Frame | None,
+    curr: Frame,
     *,
     ocean_side: str | None = None,
-    ocean_mask: FrameMat | None = None,
+    ocean_mask: Frame | None = None,
 ) -> float:
     """Measure static-shore scrolling speed in top-down view (immune to surf caustics).
 
@@ -2730,9 +2730,9 @@ def coastal_scene_motion(
 
 
 def extract_shore_features(
-    frame: FrameMat,
+    frame: Frame,
     *,
-    ocean_mask: FrameMat | None = None,
+    ocean_mask: Frame | None = None,
 ) -> ShoreFeatures:
     """Extract spatially bucketed ORB landmarks from static shore scenery.
 
@@ -2839,7 +2839,7 @@ def match_shore_progress(
     return (True, n_in, dy_1280, dx_1280, angle_deg)
 
 
-def sky_visible_ratio(frame: FrameMat) -> float:
+def sky_visible_ratio(frame: Frame) -> float:
     """Return sky pixel fraction in the top band (should be ~0 in full top-down view)."""
     hsv = cv2.cvtColor(frame[60:220, 140:1140], cv2.COLOR_BGR2HSV)
     sky = (
@@ -2856,12 +2856,12 @@ class CoastalVision:
 
     def __init__(self, image_root: Path = RESOURCE / "image" / "fishing"):
         self._image_root = image_root
-        self._bobber_templates: list[tuple[str, float, FrameMat]] = []
-        self._bobber_templates_half: list[tuple[str, float, FrameMat]] = []
+        self._bobber_templates: list[tuple[str, float, Frame]] = []
+        self._bobber_templates_half: list[tuple[str, float, Frame]] = []
         self._last_bobber_scale: float | None = None
         self._load_templates()
 
-    def _load_gray(self, filename: str) -> FrameMat | None:
+    def _load_gray(self, filename: str) -> Frame | None:
         path = self._image_root / filename
         if not path.is_file():
             return None
@@ -2904,7 +2904,7 @@ class CoastalVision:
 
     def _match_bobber_in_crop(
         self,
-        hp_crop: FrameMat,
+        hp_crop: Frame,
         ox: int,
         oy: int,
         best: tuple[float, float, int, int] | None = None,
@@ -2942,7 +2942,7 @@ class CoastalVision:
 
     def _classify_bobber_ring(
         self,
-        hsv_roi: FrameMat,
+        hsv_roi: Frame,
         ox: int,
         oy: int,
         score: float,
@@ -3019,7 +3019,7 @@ class CoastalVision:
 
     def _refine_white_reticle(
         self,
-        bgr: FrameMat,
+        bgr: Frame,
         hit_ret: CastReticle | None,
         score: float,
         scale: float,
@@ -3084,7 +3084,7 @@ class CoastalVision:
 
     def detect_cast_reticle(
         self,
-        bgr: FrameMat,
+        bgr: Frame,
         *,
         hint_xy: tuple[int, int] | None = None,
         vertical_scale: float = 1.0,
@@ -3180,7 +3180,7 @@ class CoastalVision:
         min_red_fill = 0.032 if ret_ai is not None else 0.042
         max_red_aspect = 1.68 if ret_ai is not None else 1.55
 
-        def _scan_red_mask(red_mask: FrameMat, *, require_ai: bool = False) -> tuple[CastReticle | None, bool]:
+        def _scan_red_mask(red_mask: Frame, *, require_ai: bool = False) -> tuple[CastReticle | None, bool]:
             if int(cv2.countNonZero(red_mask)) < min_red_px:
                 return (None, False)
             dil_r = cv2.dilate(red_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
@@ -3304,7 +3304,7 @@ class CoastalVision:
 
 
 def detect_runtime_reticle(
-    coastal: CoastalVision, runtime, frame: FrameMat, *, hint_xy: tuple[int, int] | None = None,
+    coastal: CoastalVision, runtime, frame: Frame, *, hint_xy: tuple[int, int] | None = None,
 ) -> CastReticle | None:
     scale = getattr(runtime, "capture_vertical_scale", 1.0)
     if scale != 1.0:
@@ -3369,7 +3369,7 @@ def aim_and_cast_reticle(
     fallback_hold_s: float = 0.35,
     timeout_s: float = 4.5,
     target_quality: str = "all",
-    fish_detector: Callable[[FrameMat], list[FishShadow]] | None = None,
+    fish_detector: Callable[[Frame], list[FishShadow]] | None = None,
     cancel_direction: str | None = None,
     tracker: CoastalAdaptiveTracker | None = None,
     abort_check=None,
@@ -3440,7 +3440,7 @@ def aim_and_cast_reticle(
     reticle_history = _ReticleHistory()
     last_water_ret: tuple[int, int] | None = None
     drop_xy: tuple[int, int] | None = None
-    cached_ocean: FrameMat | None = None
+    cached_ocean: Frame | None = None
     best_ring_diag: tuple[float, int, int] = (0.0, 99, 0)
     hit_ring_diag: tuple[float, int, int] | None = None
     last_aim_frame = None
@@ -3483,10 +3483,10 @@ def aim_and_cast_reticle(
         micro_probe_active = False
         probe_anchor = None
 
-    def _detect_reticle(img: FrameMat, hint: tuple[int, int] | None = None) -> CastReticle | None:
+    def _detect_reticle(img: Frame, hint: tuple[int, int] | None = None) -> CastReticle | None:
         return detect_runtime_reticle(coastal, runtime, img, hint_xy=hint)
 
-    def _scan_fish(img: FrameMat, exclude_xy: tuple[float, float] | None = None) -> list[FishShadow]:
+    def _scan_fish(img: Frame, exclude_xy: tuple[float, float] | None = None) -> list[FishShadow]:
         nonlocal cached_ocean
         if fish_detector is not None:
             fishes = fish_detector(img)

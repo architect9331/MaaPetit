@@ -19,7 +19,7 @@ from typing import Any, Protocol
 import cv2
 import numpy as np
 
-from maapetit.agent.img_types import FrameMat
+from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.task_control import task_time
 
@@ -126,7 +126,7 @@ class OCRHitLike(Protocol):
 
 @dataclass(frozen=True)
 class _DismissSettled:
-    result: tuple[bool, int, FrameMat | None]
+    result: tuple[bool, int, Frame | None]
 
 
 @dataclass(frozen=True)
@@ -154,7 +154,7 @@ class _ModalMiracleConfirmed:
 
 @dataclass(frozen=True)
 class _ModalOvereatDismissed:
-    settled: tuple[bool, int, FrameMat | None] | None
+    settled: tuple[bool, int, Frame | None] | None
 
 
 _ModalCheckOutcome = _ModalNone | _ModalMiracleConfirmed | _ModalOvereatDismissed
@@ -213,7 +213,7 @@ def _find_miracle_confirm_hit(hits: Iterable[OCRHitLike]) -> OCRHitLike | None:
 
 def _detect_overeat_confirm(
     runtime: Any,
-    image: FrameMat,
+    image: Frame,
     *,
     inspect_bubble: bool = False,
 ) -> tuple[bool, OCRHitLike | None, bool]:
@@ -307,7 +307,7 @@ def _settle_cancel_hit(runtime: Any, cancel_hit: OCRHitLike | None) -> OCRHitLik
 
 def _retry_delayed_dialog_hit(
     runtime: Any,
-    probe_fn: Callable[[FrameMat], OCRHitLike | None],
+    probe_fn: Callable[[Frame], OCRHitLike | None],
     *,
     delay_s: float = 0.4,
 ) -> OCRHitLike | None:
@@ -329,7 +329,7 @@ def _retry_delayed_dialog_hit(
 
 def _confirm_miracle_food_dialog(
     runtime: Any,
-    image: FrameMat,
+    image: Frame,
     *,
     known_miracle: bool = False,
     hold_alt: bool = False,
@@ -356,7 +356,7 @@ def _confirm_miracle_food_dialog(
         return False
 
     if confirm_hit is None:
-        def _probe_miracle_button(refreshed: FrameMat) -> OCRHitLike | None:
+        def _probe_miracle_button(refreshed: Frame) -> OCRHitLike | None:
             hit = _find_miracle_confirm_hit(runtime.ocr(roi=OVEREAT_CHOICE_ROI, frame=refreshed))
             if hit is not None:
                 return hit
@@ -387,7 +387,7 @@ def _log_overeat_dismissed(runtime: Any, *, is_miracle: bool, via_escape: bool) 
 
 def _dismiss_overeat_confirm_detailed(
     runtime: Any,
-    frame: FrameMat | None = None,
+    frame: Frame | None = None,
     *,
     inspect_bubble: bool = False,
 ) -> tuple[bool, bool]:
@@ -423,7 +423,7 @@ def _dismiss_overeat_confirm_detailed(
     return (True, is_miracle)
 
 
-def dismiss_overeat_confirm(runtime: Any, frame: FrameMat | None = None) -> bool:
+def dismiss_overeat_confirm(runtime: Any, frame: Frame | None = None) -> bool:
     """Detect and cancel the "现在似乎还不是很饿 / 似乎还是很饱" choice dialog without eating.
 
     In 《星布谷地》 this prompt renders as a standard bottom cream dialogue bubble paired with
@@ -439,13 +439,13 @@ class _SafeEatSession:
 
     runtime: Any
     food_vision: FoodVision
-    latest: FrameMat | None
+    latest: Frame | None
     max_attempts: int = 2
     settle_timeout_s: float = EAT_SETTLE_TIMEOUT_S
     poll_interval_s: float = EAT_POLL_INTERVAL_S
-    stamina_toast_active_fn: Callable[[FrameMat], bool] | None = None
-    idle_hud_ready_fn: Callable[[FrameMat], bool] | None = None
-    pre_eat_ready_fn: Callable[[FrameMat], bool] | None = None
+    stamina_toast_active_fn: Callable[[Frame], bool] | None = None
+    idle_hud_ready_fn: Callable[[Frame], bool] | None = None
+    pre_eat_ready_fn: Callable[[Frame], bool] | None = None
     pre_eat_timeout_s: float = 2.6
     pre_eat_settle_s: float = 0.0
     ref_st: FoodStatus | None = field(init=False, default=None)
@@ -464,7 +464,7 @@ class _SafeEatSession:
 
     def _is_gameplay_hud_visible(
         self,
-        img: FrameMat | None,
+        img: Frame | None,
         *,
         z_hud_visible: bool | None = None,
     ) -> bool:
@@ -476,7 +476,7 @@ class _SafeEatSession:
 
     def _is_recovered(
         self,
-        img: FrameMat | None,
+        img: Frame | None,
         st: FoodStatus,
         *,
         hud_visible: bool | None = None,
@@ -523,7 +523,7 @@ class _SafeEatSession:
 
     def _classify_post_dismiss_frame(
         self,
-        img: FrameMat,
+        img: Frame,
         *,
         was_miracle: bool,
     ) -> _DismissPollOutcome | None:
@@ -570,7 +570,7 @@ class _SafeEatSession:
         self,
         *,
         was_miracle: bool = False,
-    ) -> tuple[bool, int, FrameMat | None] | None:
+    ) -> tuple[bool, int, Frame | None] | None:
         """Verify state after cancelling an overeat prompt without re-pressing `Z` on full stamina."""
         self.latest = self.runtime.capture()
         first = self._poll_after_dismiss_once(was_miracle=was_miracle)
@@ -604,7 +604,7 @@ class _SafeEatSession:
         *,
         inspect_bubble: bool = True,
         require_hud_hidden: bool = True,
-    ) -> tuple[bool, tuple[bool, int, FrameMat | None] | None]:
+    ) -> tuple[bool, tuple[bool, int, Frame | None] | None]:
         """Try dismissing a blocking overeat/miracle prompt; returns `(dismissed, terminal_result)`."""
         if self.latest is None:
             return (False, None)
@@ -619,7 +619,7 @@ class _SafeEatSession:
             return (False, None)
         return (True, self._after_overeat_dismiss(was_miracle=was_miracle))
 
-    def _wait_pre_eat_ready(self, attempt_idx: int) -> tuple[bool, int, FrameMat | None] | None:
+    def _wait_pre_eat_ready(self, attempt_idx: int) -> tuple[bool, int, Frame | None] | None:
         """按 Z 前等待主界面恢复空闲（未在使用工具且无弹窗/地图/对话遮挡），避免吞 Z。
 
         返回 `None` 表示已就绪可按 Z；返回三元组表示提前结束（已恢复/食物耗尽/停止/超时跳过）。
@@ -681,7 +681,7 @@ class _SafeEatSession:
 
     def _check_occluding_modal(
         self,
-        frame: FrameMat,
+        frame: Frame,
         *,
         miracle_confirm_clicks: int,
         deadline: float,
@@ -710,7 +710,7 @@ class _SafeEatSession:
     def _run_single_attempt(
         self,
         attempt_idx: int,
-    ) -> tuple[bool, tuple[bool, int, FrameMat | None] | None]:
+    ) -> tuple[bool, tuple[bool, int, Frame | None] | None]:
         """Press `[Z]` once and poll until recovered, modal handled, stopped, or timed out."""
         if self.pre_eat_ready_fn is not None:
             early = self._wait_pre_eat_ready(attempt_idx)
@@ -782,7 +782,7 @@ class _SafeEatSession:
                 break
         return (saw_modal, None)
 
-    def run(self) -> tuple[bool, int, FrameMat | None]:
+    def run(self) -> tuple[bool, int, Frame | None]:
         # Step 0: If an overeat confirmation dialog is already blocking the screen, cancel it first.
         _, settled_0 = self._try_dismiss_blocking_dialog(inspect_bubble=True, require_hud_hidden=True)
         if settled_0 is not None:
@@ -813,17 +813,17 @@ class _SafeEatSession:
 def perform_safe_eat(
     runtime: Any,
     food_vision: FoodVision,
-    ref_frame: FrameMat | None,
+    ref_frame: Frame | None,
     *,
     max_attempts: int = 2,
     settle_timeout_s: float = EAT_SETTLE_TIMEOUT_S,
     poll_interval_s: float = EAT_POLL_INTERVAL_S,
-    stamina_toast_active_fn: Callable[[FrameMat], bool] | None = None,
-    idle_hud_ready_fn: Callable[[FrameMat], bool] | None = None,
-    pre_eat_ready_fn: Callable[[FrameMat], bool] | None = None,
+    stamina_toast_active_fn: Callable[[Frame], bool] | None = None,
+    idle_hud_ready_fn: Callable[[Frame], bool] | None = None,
+    pre_eat_ready_fn: Callable[[Frame], bool] | None = None,
     pre_eat_timeout_s: float = 2.6,
     pre_eat_settle_s: float = 0.0,
-) -> tuple[bool, int, FrameMat | None]:
+) -> tuple[bool, int, Frame | None]:
     """Press `[Z]` patiently to recover from 0 hunger while preventing double-Z overeat popups.
 
     Waits for the eating animation (~2-4s) to finish and update the hunger HUD instead of rapidly
@@ -895,7 +895,7 @@ class FoodVision:
             self._zero_shape = None
 
     @staticmethod
-    def _scaled_hud_templates(image: FrameMat | None) -> tuple[FrameMat, ...]:
+    def _scaled_hud_templates(image: Frame | None) -> tuple[Frame, ...]:
         if image is None:
             return ()
         h, w = image.shape[:2]
@@ -905,14 +905,14 @@ class FoodVision:
         )
         return (image, *scaled)
 
-    def _load_bgr(self, filename: str) -> FrameMat | None:
+    def _load_bgr(self, filename: str) -> Frame | None:
         path = self._image_root / filename
         if not path.is_file():
             return None
         raw = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
         return np.ascontiguousarray(raw) if raw is not None and raw.ndim == 3 else None
 
-    def _load_gray(self, filename: str) -> FrameMat | None:
+    def _load_gray(self, filename: str) -> Frame | None:
         path = self._image_root / filename
         if not path.is_file():
             return None
@@ -927,7 +927,7 @@ class FoodVision:
     def toast_ready(self) -> bool:
         return self._no_stamina_gray is not None
 
-    def _match_low_stamina_toast(self, frame: FrameMat) -> float:
+    def _match_low_stamina_toast(self, frame: Frame) -> float:
         """Match the stamina text and confirm the charcoal pill at the same height."""
         reference = self._no_stamina_gray
         if reference is None:
@@ -966,7 +966,7 @@ class FoodVision:
             best = max(best, score)
         return best
 
-    def _match_hunger_zero(self, frame: FrameMat, key_xy: tuple[int, int] | None) -> float:
+    def _match_hunger_zero(self, frame: Frame, key_xy: tuple[int, int] | None) -> float:
         """Require a single hollow zero in the short band to the left of the food key."""
         template = self._zero_shape
         if template is None or not template.size:
@@ -999,7 +999,7 @@ class FoodVision:
             best = max(best, score)
         return best
 
-    def _locate_z_keycap(self, frame: FrameMat) -> tuple[int, int] | None:
+    def _locate_z_keycap(self, frame: Frame) -> tuple[int, int] | None:
         x, y, w, h = _FOOD_KEY_SEARCH_ROI
         crop = frame[y:y + h, x:x + w]
         for template in self._z_templates:
@@ -1016,7 +1016,7 @@ class FoodVision:
                 return (x + px + tw // 2, y + py + th // 2)
         return None
 
-    def is_hud_visible(self, frame: FrameMat | None) -> bool:
+    def is_hud_visible(self, frame: Frame | None) -> bool:
         """Return True if the bottom-right [Z] quick-eat keycap is visible."""
         return (
             frame is not None
@@ -1026,7 +1026,7 @@ class FoodVision:
             and self._locate_z_keycap(frame) is not None
         )
 
-    def _empty_slot_score(self, frame: FrameMat, key_xy: tuple[int, int]) -> float:
+    def _empty_slot_score(self, frame: Frame, key_xy: tuple[int, int]) -> float:
         """Grayscale NCC against the crossed spoon-and-fork placeholder above the key."""
         x, y = key_xy
         crop = cv2.cvtColor(frame[y - 54:y - 4, x - 33:x + 33], cv2.COLOR_BGR2GRAY)
@@ -1040,7 +1040,7 @@ class FoodVision:
             best = max(best, float(cv2.minMaxLoc(valid)[1]))
         return best
 
-    def inspect(self, frame: FrameMat | None) -> FoodStatus:
+    def inspect(self, frame: Frame | None) -> FoodStatus:
         """Detect the visible food slot and whether the gauge or toast requires eating."""
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280 or not self.ready:
             return FoodStatus(False, False, False)

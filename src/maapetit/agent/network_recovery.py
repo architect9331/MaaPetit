@@ -16,7 +16,7 @@ from typing import Callable, Iterable, Sequence
 
 import numpy as np
 
-from maapetit.agent.img_types import FrameMat
+from maapetit.agent.img_types import Frame
 from maapetit.agent.client_config import node_action_params
 from maapetit.agent.task_control import task_time
 
@@ -140,7 +140,7 @@ class NetworkModalMatch:
 @dataclass(frozen=True)
 class NetworkRecoveryResult:
     status: str
-    frame: FrameMat | None = None
+    frame: Frame | None = None
     message: str = ""
     retries_in_window: int = 0
 
@@ -291,7 +291,7 @@ def _scale_y_center(y: float, vscale: float) -> float:
 
 
 def _crop_modal_band(
-    bgr: FrameMat,
+    bgr: Frame,
     x1: float,
     y1: float,
     x2: float,
@@ -299,7 +299,7 @@ def _crop_modal_band(
     *,
     vscale: float = 1.0,
     step: int = 2,
-) -> FrameMat:
+) -> Frame:
     fh, fw = bgr.shape[:2]
     sx = fw / 1280.0
     sy = fh / 720.0
@@ -312,7 +312,7 @@ def _crop_modal_band(
     return bgr[ry1:ry2:step, rx1:rx2:step]
 
 
-def _detect_center_prompt_modal_at_scale(bgr: FrameMat, vscale: float) -> bool:
+def _detect_center_prompt_modal_at_scale(bgr: Frame, vscale: float) -> bool:
     # 1. Two uniform warm-cream body bands above & below the message line.
     c1 = _crop_modal_band(bgr, 415, 232, 865, 292, vscale=vscale, step=3)
     c2 = _crop_modal_band(bgr, 415, 376, 865, 412, vscale=vscale, step=3)
@@ -369,7 +369,7 @@ def _detect_center_prompt_modal_at_scale(bgr: FrameMat, vscale: float) -> bool:
 
 
 def detect_center_prompt_modal(
-    bgr: FrameMat,
+    bgr: Frame,
     *,
     vertical_scale: float | None = None,
 ) -> bool:
@@ -401,7 +401,7 @@ def detect_center_prompt_modal(
     return False
 
 
-def _has_dark_right_pill(bgr: FrameMat, *, vertical_scale: float = 1.0) -> bool:
+def _has_dark_right_pill(bgr: Frame, *, vertical_scale: float = 1.0) -> bool:
     if bgr is None or not isinstance(bgr, np.ndarray) or bgr.ndim != 3 or bgr.size == 0:
         return False
     pill = _crop_modal_band(bgr, 655, 434, 850, 474, vscale=_clamp_vscale(vertical_scale), step=2)
@@ -428,7 +428,7 @@ def _hit_center(hit) -> tuple[int, int] | None:
 def classify_network_disconnect_hits(
     hits: Sequence[object],
     *,
-    frame: FrameMat | None = None,
+    frame: Frame | None = None,
     vertical_scale: float = 1.0,
 ) -> NetworkModalMatch | None:
     """Classify OCR hits in ``NETWORK_MODAL_ROI`` and return the safe reconnect click point.
@@ -676,7 +676,7 @@ class NetworkReconnectGuard:
         adapter=None,
         require_visual_hint: bool = False,
         force_ocr: bool = False,
-        dismiss_overlay_fn: Callable[[FrameMat], bool] | None = None,
+        dismiss_overlay_fn: Callable[[Frame], bool] | None = None,
         max_wait_override: float | None = None,
         handback_on_update: bool = False,
     ) -> NetworkRecoveryResult:
@@ -742,7 +742,7 @@ class NetworkReconnectGuard:
         ready_streak = 0
         last_ready_at = -1e9
 
-        def _timeout_result(latest_frame: FrameMat | None) -> NetworkRecoveryResult:
+        def _timeout_result(latest_frame: Frame | None) -> NetworkRecoveryResult:
             return self._fail(
                 runtime,
                 "reconnect_timeout",

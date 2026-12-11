@@ -34,7 +34,7 @@ import numpy as np
 
 from maa.custom_action import CustomAction
 
-from maapetit.agent.img_types import FrameMat
+from maapetit.agent.img_types import Frame
 from maapetit.agent.bazaar_fishing_vision import (
     BAZAAR_RED_LINE_ROI,
     BazaarBridgeLocalizer,
@@ -225,12 +225,12 @@ class BazaarBridgeFishingAction(CustomAction):
         runtime: Runtime,
         adapter: ForegroundInput,
         food_vision: FoodVision,
-        frame: FrameMat,
+        frame: Frame,
         *,
         auto_eat: bool,
         fishing_vision: FishingVision | None = None,
         dialogue_detector=None,
-    ) -> tuple[bool, int, FrameMat]:
+    ) -> tuple[bool, int, Frame]:
         if not food_vision.ready:
             return (True, 0, frame)
         food_st = food_vision.inspect(frame)
@@ -369,8 +369,8 @@ class BazaarBridgeFishingAction(CustomAction):
         localizer: BazaarBridgeLocalizer,
         hint_xy: tuple[float, float] | None,
         *,
-        frame: FrameMat | None = None,
-    ) -> tuple[BazaarPose | None, FrameMat]:
+        frame: Frame | None = None,
+    ) -> tuple[BazaarPose | None, Frame]:
         img = runtime.capture() if frame is None else frame
         pose = localizer.estimate_pose(img, hint_xy=hint_xy)
         return (pose, img)
@@ -730,7 +730,7 @@ class BazaarBridgeFishingAction(CustomAction):
         cast_idx: int,
         detect_reticle=None,
         network_guard: NetworkReconnectGuard | None = None,
-    ) -> tuple[str, FrameMat | None]:
+    ) -> tuple[str, Frame | None]:
         """Confirm cast and reel in, returning a frame when recovery or recasting is possible."""
         self._last_network_error = ""
         cast_confirm_deadline = task_time.monotonic() + 2.2
@@ -961,7 +961,7 @@ class BazaarBridgeFishingAction(CustomAction):
         reel_outcome = "new_catch" if early_dialogue else "timeout"
         red_pauses = 0
         dialogue_catch_frame = frame if early_dialogue else None
-        toast_catch_frames: tuple[FrameMat, ...] = ()
+        toast_catch_frames: tuple[Frame, ...] = ()
         reel_toast_detected = False
         if bite_hit is not None:
             runtime.log(

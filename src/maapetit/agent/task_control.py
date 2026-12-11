@@ -9,7 +9,7 @@ import time as wall_time
 import traceback
 from weakref import WeakSet
 
-from maapetit.agent.img_types import FrameMat
+from maapetit.agent.img_types import Frame
 from maapetit.agent.client_config import node_action_params
 from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
 from maapetit.agent.game_view import GameFrameSizeError, GameViewport, display_profile, parse_game_frame
@@ -263,7 +263,7 @@ class ForegroundSession:
                 paused += now - self._pause_started_at
         return now - paused
 
-    def parse_frame(self, frame) -> tuple[GameViewport, FrameMat]:
+    def parse_frame(self, frame) -> tuple[GameViewport, Frame]:
         """Reject incompatible coordinates once, before any recovery can click."""
         if self._frame_failure:
             raise TaskStopped(self._frame_failure)

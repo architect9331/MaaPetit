@@ -24,7 +24,7 @@ import sys
 import threading
 
 import numpy as np
-from maapetit.agent.img_types import Float32Array, FrameMat
+from maapetit.agent.img_types import F32Array, Frame
 
 
 _LOG = logging.getLogger(__name__)
@@ -438,7 +438,7 @@ class OrtCtypesSession:
     def backend_version(self) -> str:
         return self._rt.version
 
-    def run(self, blob: FrameMat) -> Float32Array:
+    def run(self, blob: Frame) -> F32Array:
         """Execute float32 inference on a contiguous NCHW blob and return a float32 ndarray."""
         arr = np.ascontiguousarray(blob, dtype=np.float32)
         dims = (ctypes.c_int64 * arr.ndim)(*arr.shape)

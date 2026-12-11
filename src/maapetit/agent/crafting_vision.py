@@ -23,7 +23,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from maapetit.agent.img_types import FrameMat
+from maapetit.agent.img_types import Frame
 from maapetit.agent.cooking_vision import CookingVision
 from maapetit.agent.daily.runtime import RESOURCE
 
@@ -67,8 +67,8 @@ class CraftingStepDecision:
 
 @dataclass(frozen=True)
 class _CompleteTemplates:
-    done_title_gray: FrameMat
-    continue_gray: FrameMat
+    done_title_gray: Frame
+    continue_gray: Frame
 
 
 class CraftingVision:
@@ -82,11 +82,11 @@ class CraftingVision:
     ):
         self._image_root = image_root
         self._skip_vision = skip_vision if skip_vision is not None else CookingVision(image_root=image_root)
-        self._confirm_gray: FrameMat | None = None
+        self._confirm_gray: Frame | None = None
         self._complete: _CompleteTemplates | None = None
         self._load_templates()
 
-    def _load_gray(self, filename: str) -> FrameMat | None:
+    def _load_gray(self, filename: str) -> Frame | None:
         path = self._image_root / filename
         if not path.is_file():
             return None
@@ -122,7 +122,7 @@ class CraftingVision:
         return self.skip_ready and self.confirm_ready and self.complete_ready
 
     @staticmethod
-    def _safe_match_max(crop_gray: FrameMat, template_gray: FrameMat) -> tuple[float, int, int]:
+    def _safe_match_max(crop_gray: Frame, template_gray: Frame) -> tuple[float, int, int]:
         if crop_gray.shape[0] < template_gray.shape[0] or crop_gray.shape[1] < template_gray.shape[1]:
             return (0.0, 0, 0)
         res = cv2.matchTemplate(crop_gray, template_gray, cv2.TM_CCOEFF_NORMED)
@@ -131,7 +131,7 @@ class CraftingVision:
         return (float(max_val), int(max_loc[0]), int(max_loc[1]))
 
     @staticmethod
-    def _verify_dark_pill_patch(patch_bgr: FrameMat, patch_gray: FrameMat) -> float | None:
+    def _verify_dark_pill_patch(patch_bgr: Frame, patch_gray: Frame) -> float | None:
         """Verify dark charcoal pill interior with crisp light text; returns dark pixel ratio or None."""
         if patch_bgr.size == 0 or float(patch_gray.std()) < DARK_PILL_MIN_STD:
             return None
@@ -149,7 +149,7 @@ class CraftingVision:
         return dark_ratio
 
     @staticmethod
-    def _verify_gold_banner_patch(patch_bgr: FrameMat, patch_gray: FrameMat) -> float | None:
+    def _verify_gold_banner_patch(patch_bgr: Frame, patch_gray: Frame) -> float | None:
         """Verify golden-yellow `制作完成` ribbon banner with dark text; returns yellow ratio or None."""
         if patch_bgr.size == 0 or float(patch_gray.std()) < DONE_BANNER_MIN_STD:
             return None
@@ -165,7 +165,7 @@ class CraftingVision:
             return None
         return yellow_ratio
 
-    def detect_confirm_button(self, frame: FrameMat | None) -> CraftingHit | None:
+    def detect_confirm_button(self, frame: Frame | None) -> CraftingHit | None:
         """Detect bottom-right `确认制作` button on the crafting detail screen."""
         if self._confirm_gray is None or frame is None or frame.ndim != 3:
             return None
@@ -192,7 +192,7 @@ class CraftingVision:
             box=(abs_x, abs_y, tw, th),
         )
 
-    def detect_skip(self, frame: FrameMat | None) -> CraftingHit | None:
+    def detect_skip(self, frame: Frame | None) -> CraftingHit | None:
         """Detect top-right `[Esc] 跳过 ⏭` on the crafting cutscene."""
         if not self.skip_ready or frame is None or frame.ndim != 3:
             return None
@@ -207,7 +207,7 @@ class CraftingVision:
             box=hit.box,
         )
 
-    def detect_complete(self, frame: FrameMat | None) -> CraftingHit | None:
+    def detect_complete(self, frame: Frame | None) -> CraftingHit | None:
         """Detect `制作完成` top-left golden banner + bottom-right `继续制作` button."""
         complete = self._complete
         if complete is None or frame is None or frame.ndim != 3:
@@ -314,7 +314,7 @@ class CraftingSkipController:
 
     def step(
         self,
-        frame: FrameMat | None,
+        frame: Frame | None,
         now: float,
         *,
         tab_visible: bool = False,

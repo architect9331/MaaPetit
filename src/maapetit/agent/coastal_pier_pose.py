@@ -23,7 +23,7 @@ import threading
 import cv2
 import numpy as np
 
-from maapetit.agent.img_types import FrameMat
+from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
 
 
@@ -57,8 +57,8 @@ class PierVoAnchor:
     """Live same-lighting BEV SIFT anchor for frame-to-frame visual odometry bridging."""
 
     pose: PierPose
-    pts: FrameMat
-    desc: FrameMat
+    pts: Frame
+    desc: Frame
     hops: int = 0
 
 
@@ -191,10 +191,10 @@ class CoastalPierLocalizer:
 
     def __init__(self, atlas_path: Path = PIER_ATLAS_PATH) -> None:
         self._atlas_path = Path(atlas_path)
-        self._h_ipm: FrameMat | None = None
+        self._h_ipm: Frame | None = None
         self._p_be: tuple[float, float] = (423.1, 355.7)
         self._bev_size: tuple[int, int] = (980, 540)
-        self._keyframes: list[tuple[str, tuple[float, float, float], FrameMat, FrameMat]] = []
+        self._keyframes: list[tuple[str, tuple[float, float, float], Frame, Frame]] = []
         self._sift = cv2.SIFT.create(nfeatures=950, contrastThreshold=0.015, edgeThreshold=14)
         self._clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
         self._bf = cv2.BFMatcher(cv2.NORM_L2)
@@ -230,10 +230,10 @@ class CoastalPierLocalizer:
 
     def _extract_bev_features(
         self,
-        bgr: FrameMat,
+        bgr: Frame,
         *,
-        ocean_mask: FrameMat | None = None,
-    ) -> tuple[FrameMat, FrameMat | None]:
+        ocean_mask: Frame | None = None,
+    ) -> tuple[Frame, Frame | None]:
         assert self._h_ipm is not None
         im = bgr if (bgr.shape[1] == 1280 and bgr.shape[0] == 720) else cv2.resize(bgr, (1280, 720))
         mask = np.full((720, 1280), 255, dtype=np.uint8)
@@ -263,9 +263,9 @@ class CoastalPierLocalizer:
 
     def _match_keyframe(
         self,
-        qpts: FrameMat,
-        qdesc: FrameMat,
-        kf: tuple[str, tuple[float, float, float], FrameMat, FrameMat],
+        qpts: Frame,
+        qdesc: Frame,
+        kf: tuple[str, tuple[float, float, float], Frame, Frame],
         *,
         min_inliers: int,
     ) -> PierPose | None:
@@ -309,7 +309,7 @@ class CoastalPierLocalizer:
         *,
         hint_xy: tuple[float, float] | None,
         ocean_side: str | None,
-    ) -> list[tuple[str, tuple[float, float, float], FrameMat, FrameMat]]:
+    ) -> list[tuple[str, tuple[float, float, float], Frame, Frame]]:
         if ocean_side == "right":
             ordered = [k for k in self._keyframes if abs(k[1][2]) <= 100.0] or self._keyframes
         elif ocean_side == "left":
@@ -326,8 +326,8 @@ class CoastalPierLocalizer:
 
     def _match_live_vo_anchor(
         self,
-        qpts: FrameMat,
-        qdesc: FrameMat,
+        qpts: Frame,
+        qdesc: Frame,
         anchor: PierVoAnchor,
         *,
         min_inliers: int = 12,
@@ -357,9 +357,9 @@ class CoastalPierLocalizer:
 
     def estimate_pose_tracked(
         self,
-        bgr: FrameMat,
+        bgr: Frame,
         *,
-        ocean_mask: FrameMat | None = None,
+        ocean_mask: Frame | None = None,
         hint_xy: tuple[float, float] | None = None,
         ocean_side: str | None = None,
         vo_anchor: PierVoAnchor | None = None,
@@ -438,9 +438,9 @@ class CoastalPierLocalizer:
 
     def estimate_pose(
         self,
-        bgr: FrameMat,
+        bgr: Frame,
         *,
-        ocean_mask: FrameMat | None = None,
+        ocean_mask: Frame | None = None,
         hint_xy: tuple[float, float] | None = None,
         ocean_side: str | None = None,
         min_inliers: int = 10,

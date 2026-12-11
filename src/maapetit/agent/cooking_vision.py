@@ -32,7 +32,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from maapetit.agent.img_types import FrameMat, MaskBool
+from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.daily.runtime import RESOURCE
 
 
@@ -202,18 +202,18 @@ class HighQualityWarningHit:
 
 @dataclass(frozen=True)
 class _SkipTemplates:
-    esc_bgr: FrameMat
-    esc_mask3: FrameMat
-    icon_gray: FrameMat
-    icon_alpha: FrameMat
+    esc_bgr: Frame
+    esc_mask3: Frame
+    icon_gray: Frame
+    icon_alpha: Frame
     icon_fill_mask: MaskBool | None
     icon_outline_mask: MaskBool | None
 
 
 @dataclass(frozen=True)
 class _RewardTitleTemplates:
-    title_gray: FrameMat
-    char_slices: tuple[tuple[int, FrameMat], ...]
+    title_gray: Frame
+    char_slices: tuple[tuple[int, Frame], ...]
 
 
 class CookingVision:
@@ -223,17 +223,17 @@ class CookingVision:
         self._image_root = image_root
         self._skip: _SkipTemplates | None = None
         self._reward_title: _RewardTitleTemplates | None = None
-        self._continue_gray: FrameMat | None = None
-        self._showcase_gray: FrameMat | None = None
-        self._start_btn_gray: FrameMat | None = None
-        self._start_btn_hq_gray: FrameMat | None = None
-        self._insufficient_btn_gray: FrameMat | None = None
-        self._explore_btn_gray: FrameMat | None = None
-        self._hq_title_gray: FrameMat | None = None
-        self._hq_cancel_gray: FrameMat | None = None
+        self._continue_gray: Frame | None = None
+        self._showcase_gray: Frame | None = None
+        self._start_btn_gray: Frame | None = None
+        self._start_btn_hq_gray: Frame | None = None
+        self._insufficient_btn_gray: Frame | None = None
+        self._explore_btn_gray: Frame | None = None
+        self._hq_title_gray: Frame | None = None
+        self._hq_cancel_gray: Frame | None = None
         self._load_templates()
 
-    def _load_image(self, filename: str, flags: int) -> FrameMat | None:
+    def _load_image(self, filename: str, flags: int) -> Frame | None:
         path = self._image_root / filename
         if not path.is_file():
             return None
@@ -351,9 +351,9 @@ class CookingVision:
 
     @staticmethod
     def _safe_match_max(
-        crop: FrameMat,
-        template: FrameMat,
-        mask: FrameMat | None = None,
+        crop: Frame,
+        template: Frame,
+        mask: Frame | None = None,
     ) -> tuple[float, int, int]:
         if crop.shape[0] < template.shape[0] or crop.shape[1] < template.shape[1]:
             return (0.0, 0, 0)
@@ -365,7 +365,7 @@ class CookingVision:
         _, max_val, _, max_loc = cv2.minMaxLoc(res)
         return (float(max_val), int(max_loc[0]), int(max_loc[1]))
 
-    def detect_skip(self, frame: FrameMat | None) -> CookingHit | None:
+    def detect_skip(self, frame: Frame | None) -> CookingHit | None:
         """Detect top-right `[Esc] 跳过 ⏭` on the cooking cutscene."""
         skip = self._skip
         if skip is None or frame is None or frame.ndim != 3:
@@ -421,7 +421,7 @@ class CookingVision:
         )
 
     @staticmethod
-    def _has_gold_title_ink(title_bgr: FrameMat) -> bool:
+    def _has_gold_title_ink(title_bgr: Frame) -> bool:
         if title_bgr.size == 0:
             return False
         hsv = cv2.cvtColor(title_bgr, cv2.COLOR_BGR2HSV)
@@ -435,7 +435,7 @@ class CookingVision:
 
     def _match_reward_title(
         self,
-        crop_bgr: FrameMat,
+        crop_bgr: Frame,
         title_tpl: _RewardTitleTemplates,
     ) -> tuple[float, tuple[int, int, int, int]] | None:
         crop_gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
@@ -467,7 +467,7 @@ class CookingVision:
                             return (min(sc_i, sc_j), (est_x, est_y, tw, th))
         return None
 
-    def detect_reward_title(self, frame: FrameMat | None) -> float | None:
+    def detect_reward_title(self, frame: Frame | None) -> float | None:
         """Detect the golden `获得物品` banner alone (e.g., while `点击屏幕继续` is fading in)."""
         title_tpl = self._reward_title
         if title_tpl is None or frame is None or frame.ndim != 3:
@@ -478,7 +478,7 @@ class CookingVision:
         title_match = self._match_reward_title(frame[ty0 : ty0 + th, tx0 : tx0 + tw], title_tpl)
         return title_match[0] if title_match is not None else None
 
-    def detect_reward(self, frame: FrameMat | None) -> CookingHit | None:
+    def detect_reward(self, frame: Frame | None) -> CookingHit | None:
         """Detect `获得物品` + `点击屏幕继续` cooking result screen."""
         title_tpl = self._reward_title
         continue_gray = self._continue_gray
@@ -513,7 +513,7 @@ class CookingVision:
             box=(abs_cx, abs_cy, tpl_w, tpl_h),
         )
 
-    def detect_showcase(self, frame: FrameMat | None) -> CookingHit | None:
+    def detect_showcase(self, frame: Frame | None) -> CookingHit | None:
         """Detect bottom-left leaf vignette of the dish-showcase & proficiency screen."""
         showcase_gray = self._showcase_gray
         if showcase_gray is None or frame is None or frame.ndim != 3:
@@ -543,7 +543,7 @@ class CookingVision:
 
     def detect(
         self,
-        frame: FrameMat | None,
+        frame: Frame | None,
         *,
         allow_reward: bool = True,
         allow_showcase: bool = True,
@@ -562,7 +562,7 @@ class CookingVision:
             return self.detect_showcase(frame)
         return None
 
-    def detect_cook_button(self, frame: FrameMat | None) -> CookStartButton | None:
+    def detect_cook_button(self, frame: Frame | None) -> CookStartButton | None:
         """Detect bottom-right `开始烹饪` (normal or HQ-tinted) or disabled `食材不足` button."""
         if (
             (self._start_btn_gray is None and self._start_btn_hq_gray is None)
@@ -579,7 +579,7 @@ class CookingVision:
 
         best_cc = -1.0
         best_loc = (0, 0)
-        best_tpl: FrameMat | None = None
+        best_tpl: Frame | None = None
         best_kind = "start"
         for tpl_kind, tpl in (("start", self._start_btn_gray), ("start_hq", self._start_btn_hq_gray)):
             if tpl is None:
@@ -637,7 +637,7 @@ class CookingVision:
                     )
         return None
 
-    def detect_explore_button(self, frame: FrameMat | None) -> CookingHit | None:
+    def detect_explore_button(self, frame: Frame | None) -> CookingHit | None:
         """Detect bottom-right `? 探索菜肴` button on unmastered recipe exploration screens."""
         if self._explore_btn_gray is None or frame is None or frame.ndim != 3:
             return None
@@ -671,7 +671,7 @@ class CookingVision:
         )
 
     @staticmethod
-    def _classify_slot_bg_pixels(pts_bgr: FrameMat) -> tuple[str, float, float, float, float]:
+    def _classify_slot_bg_pixels(pts_bgr: Frame) -> tuple[str, float, float, float, float]:
         """Classify opaque circular slot background pixels fail-closed into normal/blue/purple/gold/unknown."""
         if pts_bgr.size == 0:
             return ("unknown", 0.0, 0.0, 0.0, 0.0)
@@ -743,7 +743,7 @@ class CookingVision:
 
     def inspect_slots(
         self,
-        frame: FrameMat | None,
+        frame: Frame | None,
         *,
         max_quality: str = DEFAULT_COOK_MAX_QUALITY,
     ) -> SlotSafetyReport:
@@ -815,7 +815,7 @@ class CookingVision:
         return SlotSafetyReport(slots=tuple(inspected), allowed=True, blocked_reason="", max_quality=tier)
 
     @staticmethod
-    def _match_hq_modal_structure(frame: FrameMat) -> bool:
+    def _match_hq_modal_structure(frame: Frame) -> bool:
         """Language-independent structural check for the centered high-quality confirm modal."""
         f = frame.astype(np.float32)
         # 1. Dark brown-grey header bar on left/right sides away from centered title text.
@@ -844,7 +844,7 @@ class CookingVision:
 
     def detect_high_quality_warning(
         self,
-        frame: FrameMat | None,
+        frame: Frame | None,
         *,
         allow_structural_fallback: bool = False,
     ) -> HighQualityWarningHit | None:
@@ -960,7 +960,7 @@ class CookingSkipController:
 
     def step(
         self,
-        frame: FrameMat | None,
+        frame: Frame | None,
         now: float,
         *,
         tab_visible: bool = False,

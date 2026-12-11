@@ -16,7 +16,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from maapetit.agent.img_types import FrameMat
+from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
 
 
@@ -31,7 +31,7 @@ _YELLOW_LOWER = np.array([18, 110, 160], dtype=np.uint8)
 _YELLOW_UPPER = np.array([35, 255, 255], dtype=np.uint8)
 
 
-def extract_yellow_catch_candidates(frame: FrameMat | None) -> list[tuple[int, int, int, int]]:
+def extract_yellow_catch_candidates(frame: Frame | None) -> list[tuple[int, int, int, int]]:
     """Extract padded candidate boxes inside `CATCH_SEARCH_ROI` at half resolution (4x faster).
 
     Returns coordinates `(px0, py0, px1, py1)` relative to `CATCH_SEARCH_ROI` so multiple
@@ -83,7 +83,7 @@ class ToolCatchVision:
     ):
         self._image_root = image_root
         self._catch_icon_name = catch_icon_name
-        self._catch_templates: list[tuple[float, FrameMat, FrameMat]] = []
+        self._catch_templates: list[tuple[float, Frame, Frame]] = []
         self._load_templates()
 
     def _load_templates(self) -> None:
@@ -109,7 +109,7 @@ class ToolCatchVision:
 
     def detect(
         self,
-        frame: FrameMat,
+        frame: Frame,
         *,
         candidates: list[tuple[int, int, int, int]] | None = None,
     ) -> CatchHit | None:

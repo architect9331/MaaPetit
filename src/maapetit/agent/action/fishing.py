@@ -24,7 +24,7 @@ from collections import Counter
 
 from maa.custom_action import CustomAction
 
-from maapetit.agent.img_types import FrameMat
+from maapetit.agent.img_types import Frame
 from maapetit.agent.bazaar_fishing_vision import (
     detect_bazaar_canal_fish,
     is_bazaar_canal_water,
@@ -802,7 +802,7 @@ class FishingAction(CustomAction):
                 reel_outcome = "new_catch" if early_dialogue else "timeout"
                 red_pauses = 0
                 dialogue_catch_frame = frame if early_dialogue else None
-                toast_catch_frames: tuple[FrameMat, ...] = ()
+                toast_catch_frames: tuple[Frame, ...] = ()
                 reel_toast_detected = False
                 if bite_hit is not None:
                     runtime.log(

@@ -16,7 +16,7 @@ import time as wall_time
 import cv2
 import numpy as np
 
-from maapetit.agent.img_types import FrameMat
+from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
 
 # Calibrated 1280x720 ROIs for 足迹手册 (Loomi Footprints).
@@ -101,8 +101,8 @@ _ORANGE_BADGE_UPPER = np.array([20, 255, 255], dtype=np.uint8)
 _ORANGE_JUMP_LOWER = np.array([3, 150, 180], dtype=np.uint8)
 _ORANGE_JUMP_UPPER = np.array([16, 255, 255], dtype=np.uint8)
 
-type _BadgeCore = tuple[int, int, FrameMat]
-type _BadgeVariant = tuple[int, int, FrameMat, FrameMat, FrameMat, int]
+type _BadgeCore = tuple[int, int, Frame]
+type _BadgeVariant = tuple[int, int, Frame, Frame, Frame, int]
 _BADGE_MATCHER_CACHE: dict[
     tuple[int, tuple[int, ...], int, int],
     tuple[tuple[_BadgeCore, ...], tuple[_BadgeVariant, ...]],
@@ -110,7 +110,7 @@ _BADGE_MATCHER_CACHE: dict[
 
 
 def _get_badge_matcher(
-    tpl: FrameMat,
+    tpl: Frame,
 ) -> tuple[tuple[_BadgeCore, ...], tuple[_BadgeVariant, ...]]:
     """Build cached corner-free core templates and circular-masked 16:9 / 16:10 badge variants.
 
@@ -189,8 +189,8 @@ def filter_badges_in_roi(
 
 
 def find_gift_badges_roi(
-    frame: FrameMat | None,
-    tpl: FrameMat | None,
+    frame: Frame | None,
+    tpl: Frame | None,
     roi: tuple[int, int, int, int],
     *,
     threshold: float = 0.76,
@@ -307,7 +307,7 @@ def find_gift_badges_roi(
     return deduped
 
 
-def has_orange_jump_btn(frame: FrameMat | None, roi: tuple[int, int, int, int]) -> bool:
+def has_orange_jump_btn(frame: Frame | None, roi: tuple[int, int, int, int]) -> bool:
     """Detect the floating orange gift jump arrow on the right edge of 足迹手册."""
     if frame is None or frame.ndim != 3:
         return False
@@ -319,7 +319,7 @@ def has_orange_jump_btn(frame: FrameMat | None, roi: tuple[int, int, int, int]) 
     return int(cv2.countNonZero(mask)) >= 220
 
 
-def frame_changed(prev: FrameMat | None, curr: FrameMat, roi: tuple[int, int, int, int]) -> bool:
+def frame_changed(prev: Frame | None, curr: Frame, roi: tuple[int, int, int, int]) -> bool:
     if prev is None or prev.shape != curr.shape:
         return True
     rx, ry, rw, rh = roi
@@ -340,7 +340,7 @@ def encyclopedia_main_target(bx: int, by: int) -> tuple[str, int, int]:
     return ("分类", max(40, bx - 46), min(680, by + 30))
 
 
-def is_encyclopedia_bar_expanded(frame: FrameMat | None) -> bool:
+def is_encyclopedia_bar_expanded(frame: Frame | None) -> bool:
     """Expanded bottom milestone progress bar fills (380..1160, 640..688) with dark brown."""
     if frame is None or frame.ndim != 3 or frame.shape[0] < 688 or frame.shape[1] < 1160:
         return False
@@ -348,7 +348,7 @@ def is_encyclopedia_bar_expanded(frame: FrameMat | None) -> bool:
     return float(np.mean(hsv[:, :, 2] < 95)) >= 0.55
 
 
-def is_encyclopedia_top_tab_selected(frame: FrameMat | None, tab_x: int) -> bool:
+def is_encyclopedia_top_tab_selected(frame: Frame | None, tab_x: int) -> bool:
     """Selected top sub-tab circle shows bright yellow in its lower half (y=45..63)."""
     if frame is None or frame.ndim != 3 or frame.shape[0] < 63:
         return False
@@ -369,7 +369,7 @@ class CollectionAssistVision:
         self._image_root = image_root
         self._badge_tpl = self._load_bgr("gift_badge.png")
 
-    def _load_bgr(self, filename: str) -> FrameMat | None:
+    def _load_bgr(self, filename: str) -> Frame | None:
         path = self._image_root / filename
         if not path.is_file():
             return None
@@ -381,16 +381,16 @@ class CollectionAssistVision:
         return self._badge_tpl is not None
 
     @property
-    def badge_template(self) -> FrameMat | None:
+    def badge_template(self) -> Frame | None:
         return self._badge_tpl
 
-    def scan_gift_badges(self, frame: FrameMat | None, *, threshold: float = 0.76) -> list[tuple[int, int]]:
+    def scan_gift_badges(self, frame: Frame | None, *, threshold: float = 0.76) -> list[tuple[int, int]]:
         """Run a single deduplicated orange gift-badge scan across the shared UI union ROI."""
         return find_gift_badges_roi(frame, self._badge_tpl, BADGE_SCAN_ROI, threshold=threshold)
 
     def has_footprints_cue(
         self,
-        frame: FrameMat | None,
+        frame: Frame | None,
         *,
         badges: list[tuple[int, int]] | None = None,
     ) -> bool:
@@ -412,7 +412,7 @@ class CollectionAssistVision:
 
     def has_encyclopedia_cue(
         self,
-        frame: FrameMat | None,
+        frame: Frame | None,
         *,
         badges: list[tuple[int, int]] | None = None,
     ) -> bool:
@@ -431,7 +431,7 @@ class CollectionAssistVision:
         )
 
     @staticmethod
-    def header_signature(frame: FrameMat | None, roi: tuple[int, int, int, int]) -> FrameMat | None:
+    def header_signature(frame: Frame | None, roi: tuple[int, int, int, int]) -> Frame | None:
         if frame is None or frame.ndim != 3:
             return None
         rx, ry, rw, rh = roi
@@ -441,13 +441,13 @@ class CollectionAssistVision:
         return cv2.resize(gray, (32, 12), interpolation=cv2.INTER_AREA).astype(np.int16)
 
     @staticmethod
-    def sig_changed(prev: FrameMat | None, curr: FrameMat | None) -> bool:
+    def sig_changed(prev: Frame | None, curr: Frame | None) -> bool:
         if prev is None or curr is None:
             return True
         return float(np.abs(prev - curr).mean()) >= 4.0
 
 
-def has_reward_popup(runtime, frame: FrameMat | None, *, include_title: bool = True) -> bool:
+def has_reward_popup(runtime, frame: Frame | None, *, include_title: bool = True) -> bool:
     """Detect modal reward overlays strictly in centered prompt/title zones."""
     if frame is None:
         return False
@@ -463,7 +463,7 @@ def dismiss_reward_popup(
     screen_anchor: tuple[str, ...],
     anchor_roi: tuple[int, int, int, int],
     *,
-    capture_fn: Callable[[], FrameMat | None] | None = None,
+    capture_fn: Callable[[], Frame | None] | None = None,
     click_fn: Callable[[int, int, float], bool] | None = None,
     is_stopped: Callable[[], bool] | None = None,
 ) -> bool:
@@ -493,7 +493,7 @@ def dismiss_reward_popup(
 def dismiss_encyclopedia_reward(
     runtime,
     *,
-    capture_fn: Callable[[], FrameMat | None] | None = None,
+    capture_fn: Callable[[], Frame | None] | None = None,
     click_fn: Callable[[int, int, float], bool] | None = None,
     is_stopped: Callable[[], bool] | None = None,
 ) -> bool:
@@ -519,14 +519,14 @@ def dismiss_encyclopedia_reward(
 
 def wait_daily_orbit_badge(
     runtime,
-    badge_tpl: FrameMat | None,
+    badge_tpl: Frame | None,
     *,
     max_wait: float = 4.5,
-    capture_fn: Callable[[], FrameMat | None] | None = None,
+    capture_fn: Callable[[], Frame | None] | None = None,
     sleep_fn: Callable[[float], bool] | None = None,
     now_fn: Callable[[], float] | None = None,
     is_stopped: Callable[[], bool] | None = None,
-) -> tuple[FrameMat | None, list[tuple[int, int]]]:
+) -> tuple[Frame | None, list[tuple[int, int]]]:
     """Wait for unread-distance and orbit fill animations on 「每日」 to settle and yield the reward badge."""
     cap = capture_fn or runtime.capture
     slp = sleep_fn or (lambda s: (runtime.sleep(s), True)[1])
@@ -534,7 +534,7 @@ def wait_daily_orbit_badge(
     stopped = is_stopped or (lambda: runtime.stopped)
 
     deadline = now() + max_wait
-    prev_frame: FrameMat | None = None
+    prev_frame: Frame | None = None
     quiet_polls = 0
     frame = cap()
     while not stopped() and frame is not None:
@@ -564,10 +564,10 @@ def wait_daily_orbit_badge(
 
 def claim_footprints_daily_orbit(
     runtime,
-    badge_tpl: FrameMat | None,
+    badge_tpl: Frame | None,
     *,
     only_if_badged: bool = False,
-    capture_fn: Callable[[], FrameMat | None] | None = None,
+    capture_fn: Callable[[], Frame | None] | None = None,
     click_fn: Callable[[int, int, float], bool] | None = None,
     sleep_fn: Callable[[float], bool] | None = None,
     now_fn: Callable[[], float] | None = None,
@@ -645,11 +645,11 @@ def claim_footprints_daily_orbit(
 
 def claim_footprints_current_page(
     runtime,
-    badge_tpl: FrameMat | None,
+    badge_tpl: Frame | None,
     *,
     resident_mode: bool = False,
     max_rounds: int = 40,
-    capture_fn: Callable[[], FrameMat | None] | None = None,
+    capture_fn: Callable[[], Frame | None] | None = None,
     click_fn: Callable[[int, int, float], bool] | None = None,
     scroll_fn: Callable[[int, int, int, int, float], bool] | None = None,
     swipe_fn: Callable[[int, int, int, int, int, float], bool] | None = None,
@@ -708,8 +708,8 @@ def claim_footprints_current_page(
     consecutive_jumps = 0
     scroll_steps = 0
     just_scrolled = False
-    last_jump_frame: FrameMat | None = None
-    last_scroll_frame: FrameMat | None = None
+    last_jump_frame: Frame | None = None
+    last_scroll_frame: Frame | None = None
     tried_badges: list[tuple[int, int]] = []
 
     for _ in range(max_rounds):
@@ -847,7 +847,7 @@ def claim_footprints_current_page(
     return (claimed_perm, claimed_daily)
 
 
-def is_encyclopedia_main_header(runtime, frame: FrameMat | None) -> bool:
+def is_encyclopedia_main_header(runtime, frame: Frame | None) -> bool:
     """Return True only on the 万象收藏 main desk header (never on the 万象收藏值 sub-page)."""
     if frame is None:
         return False
@@ -857,7 +857,7 @@ def is_encyclopedia_main_header(runtime, frame: FrameMat | None) -> bool:
     return "收藏值" not in (getattr(hit, "text", "") or "")
 
 
-def is_encyclopedia_value_header(runtime, frame: FrameMat | None) -> bool:
+def is_encyclopedia_value_header(runtime, frame: Frame | None) -> bool:
     """Return True on the 万象收藏值 milestone sub-page header."""
     if frame is None:
         return False
@@ -867,7 +867,7 @@ def is_encyclopedia_value_header(runtime, frame: FrameMat | None) -> bool:
     return "收藏值" in (getattr(hit, "text", "") or "")
 
 
-def _frame_animating(prev: FrameMat | None, curr: FrameMat) -> bool:
+def _frame_animating(prev: Frame | None, curr: Frame) -> bool:
     """Detect full-screen transitions or localized progress-bar animations on settlement screens."""
     if prev is None or prev.shape != curr.shape:
         return True
@@ -885,7 +885,7 @@ def _frame_animating(prev: FrameMat | None, curr: FrameMat) -> bool:
     return int(np.count_nonzero(max_ch > 20)) >= 150
 
 
-def _find_encyclopedia_settle_confirm(runtime, frame: FrameMat | None):
+def _find_encyclopedia_settle_confirm(runtime, frame: Frame | None):
     if frame is None or frame.ndim != 3:
         return None
     confirm_roi = _right_anchored_roi(frame, ENCYCLOPEDIA_SETTLE_CONFIRM_ROI)
@@ -896,12 +896,12 @@ def _settle_encyclopedia_value_intro(
     runtime,
     *,
     max_wait: float = 15.0,
-    capture_fn: Callable[[], FrameMat | None] | None = None,
+    capture_fn: Callable[[], Frame | None] | None = None,
     click_fn: Callable[[int, int, float], bool] | None = None,
     sleep_fn: Callable[[float], bool] | None = None,
     now_fn: Callable[[], float] | None = None,
     is_stopped: Callable[[], bool] | None = None,
-) -> FrameMat | None:
+) -> Frame | None:
     """Wait through the new-record tally splash & breakdown 「确认」 screen until 万象收藏值 is ready."""
     cap = capture_fn or runtime.capture
     clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
@@ -910,7 +910,7 @@ def _settle_encyclopedia_value_intro(
     stopped = is_stopped or (lambda: runtime.stopped)
 
     deadline = now() + max_wait
-    prev_frame: FrameMat | None = None
+    prev_frame: Frame | None = None
     quiet_polls = 0
     splash_static_polls = 0
     confirm_clicks = 0
@@ -977,10 +977,10 @@ def _settle_encyclopedia_value_intro(
 
 def claim_encyclopedia_collection_value_page(
     runtime,
-    badge_tpl: FrameMat | None,
+    badge_tpl: Frame | None,
     *,
     return_to_main: bool = True,
-    capture_fn: Callable[[], FrameMat | None] | None = None,
+    capture_fn: Callable[[], Frame | None] | None = None,
     click_fn: Callable[[int, int, float], bool] | None = None,
     sleep_fn: Callable[[float], bool] | None = None,
     now_fn: Callable[[], float] | None = None,
@@ -1073,10 +1073,10 @@ def claim_encyclopedia_collection_value_page(
 
 def claim_encyclopedia_category_page(
     runtime,
-    badge_tpl: FrameMat | None,
+    badge_tpl: Frame | None,
     *,
     return_to_main: bool = True,
-    capture_fn: Callable[[], FrameMat | None] | None = None,
+    capture_fn: Callable[[], Frame | None] | None = None,
     click_fn: Callable[[int, int, float], bool] | None = None,
     scroll_fn: Callable[[int, int, int, int, float], bool] | None = None,
     swipe_fn: Callable[[int, int, int, int, int, float], bool] | None = None,
@@ -1104,9 +1104,9 @@ def claim_encyclopedia_category_page(
     bar_badge_attempts: dict[tuple[int, int], int] = {}
     expanded_bar_this_tab = False
     bar_settle_polls_left = 0
-    prev_bar_frame: FrameMat | None = None
+    prev_bar_frame: Frame | None = None
     scroll_steps = 0
-    last_scroll_frame: FrameMat | None = None
+    last_scroll_frame: Frame | None = None
 
     for _ in range(50):
         if stopped():
@@ -1290,10 +1290,10 @@ def claim_encyclopedia_category_page(
 
 def claim_encyclopedia_main_page(
     runtime,
-    badge_tpl: FrameMat | None,
+    badge_tpl: Frame | None,
     *,
     resident_mode: bool = False,
-    capture_fn: Callable[[], FrameMat | None] | None = None,
+    capture_fn: Callable[[], Frame | None] | None = None,
     click_fn: Callable[[int, int, float], bool] | None = None,
     scroll_fn: Callable[[int, int, int, int, float], bool] | None = None,
     swipe_fn: Callable[[int, int, int, int, int, float], bool] | None = None,
@@ -1388,7 +1388,7 @@ class HudFootprintsClaimResult:
         return self.claimed_perm + self.claimed_daily
 
 
-def _right_anchored_roi(frame: FrameMat, roi: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+def _right_anchored_roi(frame: Frame, roi: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
     """Anchor a 1280x720 right-edge ROI to the live frame's right edge (supports 16:9 / 16:10 / 21:9)."""
     fh, fw = frame.shape[:2]
     rx, ry, rw, rh = roi
@@ -1401,8 +1401,8 @@ def _right_anchored_roi(frame: FrameMat, roi: tuple[int, int, int, int]) -> tupl
 
 def find_hud_footprints_badge(
     runtime,
-    frame: FrameMat | None,
-    badge_tpl: FrameMat | None,
+    frame: Frame | None,
+    badge_tpl: Frame | None,
     *,
     threshold: float = FOOTPRINTS_HUD_BADGE_THRESHOLD,
 ) -> tuple[int, int] | None:
@@ -1446,7 +1446,7 @@ def find_hud_footprints_badge(
     return None
 
 
-def _is_footprints_main_hud(runtime, frame: FrameMat | None) -> bool:
+def _is_footprints_main_hud(runtime, frame: Frame | None) -> bool:
     if frame is None or frame.ndim != 3:
         return False
     if runtime.find_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, frame=frame) is not None:
@@ -1479,7 +1479,7 @@ def _close_footprints_to_main_hud(runtime) -> bool:
 
 def maybe_claim_hud_footprints(
     runtime,
-    frame: FrameMat | None,
+    frame: Frame | None,
     vision: CollectionAssistVision | None,
     state: HudFootprintsClaimState,
     *,
