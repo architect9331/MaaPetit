@@ -1,6 +1,8 @@
 """Window identity, geometry and focus without Win32 or implicit activation."""
 from __future__ import annotations
 
+import ctypes
+import sys
 import time
 
 try:
@@ -9,6 +11,53 @@ try:
     import ApplicationServices as AX
 except ImportError:  # macOS dependencies are optional on Windows
     Quartz = AppKit = AX = None
+
+
+class _ProcessSerialNumber(ctypes.Structure):
+    _fields_ = [("highLongOfPSN", ctypes.c_uint32), ("lowLongOfPSN", ctypes.c_uint32)]
+
+
+_AS_LIB = None
+_AS_LIB_LOADED = False
+
+
+def _application_services():
+    global _AS_LIB, _AS_LIB_LOADED
+    if _AS_LIB_LOADED:
+        return _AS_LIB
+    _AS_LIB_LOADED = True
+    if sys.platform != "darwin":
+        return None
+    try:
+        lib = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        lib.GetFrontProcess.argtypes = [ctypes.POINTER(_ProcessSerialNumber)]
+        lib.GetFrontProcess.restype = ctypes.c_int32
+        lib.GetProcessPID.argtypes = [ctypes.POINTER(_ProcessSerialNumber), ctypes.POINTER(ctypes.c_int32)]
+        lib.GetProcessPID.restype = ctypes.c_int32
+        _AS_LIB = lib
+    except (OSError, AttributeError):
+        _AS_LIB = None
+    return _AS_LIB
+
+
+def frontmost_pid() -> int | None:
+    """Read the live frontmost application PID without requiring a Cocoa RunLoop.
+
+    NSWorkspace.sharedWorkspace().frontmostApplication() caches its value and
+    only updates when the main thread pumps an NSRunLoop, so headless Python
+    agent worker threads observe a stale PID forever. GetFrontProcess queries
+    WindowServer/Process Manager directly.
+    """
+    lib = _application_services()
+    if lib is not None:
+        psn = _ProcessSerialNumber()
+        pid = ctypes.c_int32(0)
+        if lib.GetFrontProcess(ctypes.byref(psn)) == 0 and lib.GetProcessPID(ctypes.byref(psn), ctypes.byref(pid)) == 0:
+            return int(pid.value) if pid.value > 0 else None
+    if AppKit is None:
+        return None
+    app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    return int(app.processIdentifier()) if app is not None else None
 
 
 def all_windows(*, onscreen=False) -> list[dict]:
@@ -51,12 +100,9 @@ def foreground(window_id: int) -> bool:
     while accepting Wine's elevated fullscreen window layer (26) for the
     frontmost process.
     """
-    if AppKit is None:
+    front_pid = frontmost_pid()
+    if front_pid is None:
         return False
-    app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-    if app is None:
-        return False
-    front_pid = app.processIdentifier()
     for item in all_windows(onscreen=True):
         layer = int(item.get("kCGWindowLayer", 0))
         pid = int(item.get("kCGWindowOwnerPID", 0))
@@ -92,7 +138,8 @@ def raise_window(window_id: int) -> bool:
     info = window_info(window_id)
     if AX is None or not info:
         return False
-    app = AX.AXUIElementCreateApplication(int(info["kCGWindowOwnerPID"]))
+    pid = int(info["kCGWindowOwnerPID"])
+    app = AX.AXUIElementCreateApplication(pid)
     for element in _attribute(app, "AXWindows") or []:
         if not _matches(element, info):
             continue
@@ -100,15 +147,21 @@ def raise_window(window_id: int) -> bool:
         AX.AXUIElementPerformAction(element, "AXRaise")
         AX.AXUIElementSetAttributeValue(app, "AXFocusedWindow", element)
         AX.AXUIElementSetAttributeValue(app, "AXFrontmost", True)
+        if AppKit is not None:
+            running = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+            if running is not None:
+                running.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
         return True  # caller checks focus after the window server settles
     return False
 
 
-def focus_window(window_id: int, timeout: float = 3.0) -> bool:
+def focus_window(window_id: int, timeout: float = 3.0, *, stopped=lambda: False) -> bool:
     if not foreground(window_id) and not raise_window(window_id):
         return False
     deadline = time.monotonic() + max(0.1, float(timeout))
     while time.monotonic() < deadline:
+        if stopped():
+            return False
         if foreground(window_id):
             return True
         time.sleep(.05)

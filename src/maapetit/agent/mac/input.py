@@ -40,7 +40,9 @@ class MacForegroundInput(ForegroundInput):
         return self.window_alive() and window.foreground(self.controller.window_id)
 
     def activate(self):
-        return not self.stopped() and window.raise_window(self.controller.window_id)
+        return not self.stopped() and window.focus_window(
+            self.controller.window_id, timeout=1.5, stopped=self.stopped
+        )
 
     def _relative_move_fallback(self, dx: int, dy: int) -> bool:
         return False

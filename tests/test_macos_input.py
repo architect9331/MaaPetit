@@ -138,31 +138,50 @@ class TestMacInput(TestCase):
 
 class TestMacFocus(TestCase):
     def test_same_pid_different_window_does_not_receive_input(self):
-        app = SimpleNamespace(processIdentifier=lambda: 12)
-        appkit = SimpleNamespace(NSWorkspace=SimpleNamespace(
-            sharedWorkspace=lambda: SimpleNamespace(frontmostApplication=lambda: app)))
         windows = [{"kCGWindowNumber": 2, "kCGWindowOwnerPID": 12, "kCGWindowLayer": 0},
                    {"kCGWindowNumber": 1, "kCGWindowOwnerPID": 12, "kCGWindowLayer": 0}]
-        with mock.patch.object(window, "AppKit", appkit), mock.patch.object(window, "all_windows", return_value=windows):
-            self.assertFalse(window.foreground(1))
-            self.assertTrue(window.foreground(2))
-            app.processIdentifier = lambda: 99
-            self.assertFalse(window.foreground(2))
+        with mock.patch.object(window, "all_windows", return_value=windows):
+            with mock.patch.object(window, "frontmost_pid", return_value=12):
+                self.assertFalse(window.foreground(1))
+                self.assertTrue(window.foreground(2))
+            with mock.patch.object(window, "frontmost_pid", return_value=99):
+                self.assertFalse(window.foreground(2))
 
     def test_elevated_fullscreen_layer_counts_as_foreground_only_for_frontmost_pid(self):
-        app = SimpleNamespace(processIdentifier=lambda: 37879)
-        appkit = SimpleNamespace(NSWorkspace=SimpleNamespace(
-            sharedWorkspace=lambda: SimpleNamespace(frontmostApplication=lambda: app)))
         windows = [
             {"kCGWindowNumber": 7683, "kCGWindowOwnerPID": 37879, "kCGWindowLayer": 26},
             {"kCGWindowNumber": 7, "kCGWindowOwnerPID": 626, "kCGWindowLayer": 20},
             {"kCGWindowNumber": 7860, "kCGWindowOwnerPID": 50310, "kCGWindowLayer": 0},
         ]
-        with mock.patch.object(window, "AppKit", appkit), mock.patch.object(window, "all_windows", return_value=windows):
-            self.assertTrue(window.foreground(7683))
-            app.processIdentifier = lambda: 50310
-            self.assertFalse(window.foreground(7683))
-            self.assertTrue(window.foreground(7860))
+        with mock.patch.object(window, "all_windows", return_value=windows):
+            with mock.patch.object(window, "frontmost_pid", return_value=37879):
+                self.assertTrue(window.foreground(7683))
+            with mock.patch.object(window, "frontmost_pid", return_value=50310):
+                self.assertFalse(window.foreground(7683))
+                self.assertTrue(window.foreground(7860))
+
+    def test_raise_window_activates_running_application(self):
+        info = {"kCGWindowNumber": 7683, "kCGWindowOwnerPID": 37879, "kCGWindowName": "星布谷地"}
+        running_app = mock.Mock()
+        appkit = SimpleNamespace(
+            NSRunningApplication=SimpleNamespace(
+                runningApplicationWithProcessIdentifier_=mock.Mock(return_value=running_app)
+            ),
+            NSApplicationActivateIgnoringOtherApps=2,
+        )
+        fake_ax = SimpleNamespace(
+            AXUIElementCreateApplication=mock.Mock(return_value="ax_app"),
+            AXUIElementSetAttributeValue=mock.Mock(return_value=0),
+            AXUIElementPerformAction=mock.Mock(return_value=0),
+        )
+        with mock.patch.object(window, "window_info", return_value=info), \
+             mock.patch.object(window, "AX", fake_ax), \
+             mock.patch.object(window, "AppKit", appkit), \
+             mock.patch.object(window, "_attribute", return_value=["ax_win"]), \
+             mock.patch.object(window, "_matches", return_value=True):
+            self.assertTrue(window.raise_window(7683))
+        appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_.assert_called_once_with(37879)
+        running_app.activateWithOptions_.assert_called_once_with(2)
 
     def test_long_relative_camera_motion_stays_inside_window(self):
         events = []
