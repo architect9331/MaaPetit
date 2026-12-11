@@ -25,6 +25,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from maapetit.agent.img_types import FrameMat
 from maapetit.agent.diagnostics import diagnostic_image
 from maapetit.paths import app_root
 
@@ -125,7 +126,7 @@ def read_sample_metadata(jpeg_bytes: bytes) -> dict[str, Any] | None:
     return None
 
 
-def _scene_lighting_metrics(bgr: np.ndarray) -> tuple[str, float, float]:
+def _scene_lighting_metrics(bgr: FrameMat) -> tuple[str, float, float]:
     """Return `(lighting_bucket, mean_v, warm_diff)` from central non-HUD scene pixels."""
     h, w = bgr.shape[:2]
     y0, y1 = int(h * 0.13), int(h * 0.86)
@@ -154,7 +155,7 @@ def _scene_lighting_metrics(bgr: np.ndarray) -> tuple[str, float, float]:
     return (bucket, mean_v, warm_diff)
 
 
-def _scene_shore_palette(bgr: np.ndarray) -> dict[str, Any] | None:
+def _scene_shore_palette(bgr: FrameMat) -> dict[str, Any] | None:
     """Summarize non-blue land/shore color distribution to separate biomes (e.g. 禾夏草滩 / 塔法暖岸 / 雪岛)."""
     h, w = bgr.shape[:2]
     y0, y1 = int(h * 0.14), int(h * 0.86)
@@ -504,7 +505,7 @@ def _throttle_policy(event: str, meta: Mapping[str, Any] | None) -> tuple[str, i
 
 def _upload_masked_frame(
     url: str,
-    frame: np.ndarray,
+    frame: FrameMat,
     event: str,
     lighting: str,
     version: str,
@@ -607,7 +608,7 @@ class CoastalSampleCollector:
 
     def submit(
         self,
-        frame: np.ndarray | None,
+        frame: FrameMat | None,
         event: str,
         *,
         meta: Mapping[str, Any] | None = None,
@@ -677,7 +678,7 @@ class CoastalSampleCollector:
         thread.start()
         return True
 
-    def maybe_capture_lighting_shift(self, frame: np.ndarray | None) -> bool:
+    def maybe_capture_lighting_shift(self, frame: FrameMat | None) -> bool:
         """Capture a sample if >= 15 min elapsed and weather/time-of-day lighting shifted."""
         if not self.enabled or frame is None or frame.size == 0:
             return False
@@ -704,7 +705,7 @@ def submit_aim_samples(
     sampler,
     aim_res,
     *,
-    pre_aim_frame: np.ndarray | None = None,
+    pre_aim_frame: FrameMat | None = None,
     target=None,
     bite_outcome: str | None = None,
     catch_name: str | None = None,

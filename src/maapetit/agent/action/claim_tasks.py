@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 from maa.custom_action import CustomAction
 
+from maapetit.agent.img_types import FrameMat
 from maapetit.agent.account_state import load_account_state, save_account_state
 from maapetit.agent.claim_assist import (
     ENCYCLOPEDIA_CAPSULE_ROI,
@@ -141,7 +142,7 @@ SAFE_CLAIM_KEYWORDS = ("一键领取", "全部领取", "领取全部", "领取�
 FORBIDDEN_BUTTON_KEYWORDS = ("购买", "充值", "前往", "去完成", "解锁", "兑换", "抽取", "祈愿")
 
 
-def _load_bgr(rel_path: str) -> np.ndarray | None:
+def _load_bgr(rel_path: str) -> FrameMat | None:
     path = RESOURCE / "image" / rel_path
     if not path.is_file():
         return None
@@ -150,8 +151,8 @@ def _load_bgr(rel_path: str) -> np.ndarray | None:
 
 
 def _match_template_center(
-    frame: np.ndarray,
-    template: np.ndarray | None,
+    frame: FrameMat,
+    template: FrameMat | None,
     roi: tuple[int, int, int, int],
     threshold: float = 0.78,
 ) -> tuple[int, int] | None:
@@ -169,14 +170,14 @@ def _match_template_center(
     return (rx + int(max_loc[0]) + tw // 2, ry + int(max_loc[1]) + th // 2)
 
 
-def _is_main_hud(runtime: Runtime, frame: np.ndarray) -> bool:
+def _is_main_hud(runtime: Runtime, frame: FrameMat) -> bool:
     tool_tpl = _load_bgr("fishing/tool_tab.png")
     if _match_template_center(frame, tool_tpl, (1175, 570, 90, 60), threshold=0.75) is not None:
         return True
     return runtime.find_text(MAIN_HUD_KEYWORDS, roi=(950, 0, 330, 120), frame=frame) is not None
 
 
-def _is_phone_open(runtime: Runtime, frame: np.ndarray) -> bool:
+def _is_phone_open(runtime: Runtime, frame: FrameMat) -> bool:
     mail_tpl = _load_bgr("ui/phone_mail.png")
     if _match_template_center(frame, mail_tpl, PHONE_DOCK_ROI, threshold=0.78) is not None:
         return True
@@ -186,7 +187,7 @@ def _is_phone_open(runtime: Runtime, frame: np.ndarray) -> bool:
     return runtime.find_text(PHONE_APP_KEYWORDS, roi=PHONE_APPS_ROI, frame=frame, exact=True) is not None
 
 
-def _has_reward_popup(runtime: Runtime, frame: np.ndarray, *, include_title: bool = True) -> bool:
+def _has_reward_popup(runtime: Runtime, frame: FrameMat, *, include_title: bool = True) -> bool:
     """Detect modal reward overlays strictly in their centered prompt/title zones (avoiding card descriptions)."""
     if runtime.find_text(REWARD_POPUP_PROMPT_KEYWORDS, roi=REWARD_POPUP_PROMPT_ROI, frame=frame) is not None:
         return True
@@ -287,7 +288,7 @@ def _finish_phone_subpage(runtime: Runtime) -> bool:
     return _is_phone_open(runtime, frame) or _is_main_hud(runtime, frame)
 
 
-def _is_card_claimed(frame: np.ndarray, cx: int, cy: int) -> bool:
+def _is_card_claimed(frame: FrameMat, cx: int, cy: int) -> bool:
     """On 树下七日七盏茶, claimed cards turn olive-gold (darker V), while unclaimed cards are bright cream."""
     patch = frame[max(0, cy - 42) : min(720, cy - 12), max(0, cx - 35) : min(1280, cx + 35)]
     if patch.size == 0:
@@ -298,7 +299,7 @@ def _is_card_claimed(frame: np.ndarray, cx: int, cy: int) -> bool:
     return olive_ratio >= 0.45
 
 
-def _has_red_dot(frame: np.ndarray, roi: tuple[int, int, int, int]) -> bool:
+def _has_red_dot(frame: FrameMat, roi: tuple[int, int, int, int]) -> bool:
     rx, ry, rw, rh = roi
     patch = frame[ry : ry + rh, rx : rx + rw]
     if patch.size == 0:
@@ -554,18 +555,18 @@ class ClaimBazaarDailyAction(CustomAction):
         return True
 
 
-def _find_gift_badges(frame: np.ndarray, tpl: np.ndarray | None, roi: tuple[int, int, int, int]) -> list[tuple[int, int]]:
+def _find_gift_badges(frame: FrameMat, tpl: FrameMat | None, roi: tuple[int, int, int, int]) -> list[tuple[int, int]]:
     return find_gift_badges_roi(frame, tpl, roi, threshold=0.78, prioritize_sub_x=102)
 
 
-def _has_orange_jump_btn(frame: np.ndarray, roi: tuple[int, int, int, int]) -> bool:
+def _has_orange_jump_btn(frame: FrameMat, roi: tuple[int, int, int, int]) -> bool:
     rx, ry, rw, rh = roi
     hsv = cv2.cvtColor(frame[ry : ry + rh, rx : rx + rw], cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, np.array([3, 150, 180], dtype=np.uint8), np.array([16, 255, 255], dtype=np.uint8))
     return int(cv2.countNonZero(mask)) >= 220
 
 
-def _frame_changed(prev: np.ndarray | None, curr: np.ndarray, roi: tuple[int, int, int, int]) -> bool:
+def _frame_changed(prev: FrameMat | None, curr: FrameMat, roi: tuple[int, int, int, int]) -> bool:
     if prev is None or prev.shape != curr.shape:
         return True
     rx, ry, rw, rh = roi
@@ -580,13 +581,13 @@ class ClaimFootprintsAction(CustomAction):
     @staticmethod
     def _wait_daily_orbit_badge(
         runtime: Runtime,
-        badge_tpl: np.ndarray | None,
+        badge_tpl: FrameMat | None,
         *,
         max_wait: float = 4.5,
-    ) -> tuple[np.ndarray, list[tuple[int, int]]]:
+    ) -> tuple[FrameMat, list[tuple[int, int]]]:
         """Wait for unread-distance (+N) and orbit fill animations on 「每日」 to settle and yield the reward badge."""
         deadline = task_time.monotonic() + max_wait
-        prev_frame: np.ndarray | None = None
+        prev_frame: FrameMat | None = None
         quiet_polls = 0
         frame = runtime.capture()
         while not runtime.stopped:
@@ -611,7 +612,7 @@ class ClaimFootprintsAction(CustomAction):
         return (frame, [])
 
     @classmethod
-    def _claim_daily_orbit_rewards(cls, runtime: Runtime, badge_tpl: np.ndarray | None) -> int:
+    def _claim_daily_orbit_rewards(cls, runtime: Runtime, badge_tpl: FrameMat | None) -> int:
         """Switch to the 「每日」 tab (when unlocked) and claim all ready orbit reward bubbles."""
         frame = runtime.capture()
         daily_tab = runtime.find_text("每日", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
@@ -696,8 +697,8 @@ class ClaimFootprintsAction(CustomAction):
         consecutive_jumps = 0
         scroll_steps = 0
         just_scrolled = False
-        last_jump_frame: np.ndarray | None = None
-        last_scroll_frame: np.ndarray | None = None
+        last_jump_frame: FrameMat | None = None
+        last_scroll_frame: FrameMat | None = None
         tried_badges: list[tuple[int, int]] = []
 
         for _ in range(40):
@@ -1031,7 +1032,7 @@ def _is_terminal_redeem_message(msg_text: str) -> bool:
     return any(kw in text for kw in REDEEM_FALLBACK_TERMINAL_KEYWORDS)
 
 
-def _has_redeem_inline_error(frame: np.ndarray) -> bool:
+def _has_redeem_inline_error(frame: FrameMat) -> bool:
     rx, ry, rw, rh = REDEEM_INLINE_ERR_ROI
     hsv = cv2.cvtColor(frame[ry : ry + rh, rx : rx + rw], cv2.COLOR_BGR2HSV)
     m1 = cv2.inRange(hsv, np.array([0, 100, 140], dtype=np.uint8), np.array([15, 255, 255], dtype=np.uint8))
@@ -1228,8 +1229,8 @@ class RedeemCodesAction(CustomAction):
 
 
 def _find_gift_badges_roi(
-    frame: np.ndarray,
-    tpl: np.ndarray | None,
+    frame: FrameMat,
+    tpl: FrameMat | None,
     roi: tuple[int, int, int, int],
     *,
     threshold: float = 0.76,
@@ -1251,13 +1252,13 @@ def _encyclopedia_main_target(bx: int, by: int) -> tuple[str, int, int]:
     return ("分类", max(40, bx - 46), min(680, by + 30))
 
 
-def _is_encyclopedia_bar_expanded(frame: np.ndarray) -> bool:
+def _is_encyclopedia_bar_expanded(frame: FrameMat) -> bool:
     """Expanded bottom milestone progress bar fills (380..1160, 640..688) with dark brown."""
     hsv = cv2.cvtColor(frame[640:688, 380:1160], cv2.COLOR_BGR2HSV)
     return float(np.mean(hsv[:, :, 2] < 95)) >= 0.55
 
 
-def _is_encyclopedia_top_tab_selected(frame: np.ndarray, tab_x: int) -> bool:
+def _is_encyclopedia_top_tab_selected(frame: FrameMat, tab_x: int) -> bool:
     """Selected top sub-tab circle shows bright yellow in its lower half (y=45..63, below any 新/gift badge)."""
     x1 = max(0, tab_x - 14)
     x2 = min(1280, tab_x + 14)
@@ -1284,7 +1285,7 @@ def _dismiss_encyclopedia_reward(runtime: Runtime) -> bool:
     return dismissed
 
 
-def _is_encyclopedia_main_header(runtime: Runtime, frame: np.ndarray) -> bool:
+def _is_encyclopedia_main_header(runtime: Runtime, frame: FrameMat) -> bool:
     """Return True only on the 万象收藏 main desk header (never on the 万象收藏值 sub-page)."""
     hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
     if hit is None:
@@ -1296,10 +1297,10 @@ def _is_encyclopedia_main_header(runtime: Runtime, frame: np.ndarray) -> bool:
 class ClaimEncyclopediaAction(CustomAction):
     """Open 万象收藏 via Phone and claim all milestone / collection rewards without clicking orange badges directly."""
 
-    def _claim_collection_value_page(self, runtime: Runtime, badge_tpl: np.ndarray | None) -> int:
+    def _claim_collection_value_page(self, runtime: Runtime, badge_tpl: FrameMat | None) -> int:
         return claim_encyclopedia_collection_value_page(runtime, badge_tpl, return_to_main=True)
 
-    def _claim_category_page(self, runtime: Runtime, badge_tpl: np.ndarray | None) -> int:
+    def _claim_category_page(self, runtime: Runtime, badge_tpl: FrameMat | None) -> int:
         return claim_encyclopedia_category_page(runtime, badge_tpl, return_to_main=True)
 
     def run(self, context, argv):

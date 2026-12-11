@@ -7,6 +7,7 @@ from enum import StrEnum
 import cv2
 import numpy as np
 
+from maapetit.agent.img_types import FrameMat
 from maapetit.agent.client_config import node_action_params
 from maapetit.agent.navigation.models import NavigationError
 
@@ -42,7 +43,7 @@ class GameViewport:
         ref_width, ref_height = REFERENCE_SIZE
         return ref_height * self.frame_size[0] / (ref_width * self.height)
 
-    def normalize(self, frame: np.ndarray) -> np.ndarray:
+    def normalize(self, frame: FrameMat) -> FrameMat:
         if self == REFERENCE_VIEWPORT:
             return frame
         content = frame[self.top:self.top + self.height]
@@ -91,15 +92,15 @@ def scale_vertical_roi(
     return (x, y0, w, y1 - y0)
 
 
-def _dark_bar(band: np.ndarray) -> bool:
+def _dark_bar(band: FrameMat) -> bool:
     height, width = band.shape[:2]
     sample = band[::max(1, height // 8), ::max(1, width // 48), :3]
     return np.count_nonzero(np.any(sample > 16, axis=2)) <= sample.shape[0] * sample.shape[1] // 100
 
 
 def parse_game_frame(
-    frame: np.ndarray | None, profile: DisplayProfile = DisplayProfile.WINDOWED,
-) -> tuple[GameViewport, np.ndarray]:
+    frame: FrameMat | None, profile: DisplayProfile = DisplayProfile.WINDOWED,
+) -> tuple[GameViewport, FrameMat]:
     if frame is None or frame.size == 0:
         raise NavigationError("未获取到游戏画面。")
     if frame.ndim != 3 or frame.shape[2] < 3:
@@ -126,6 +127,6 @@ def parse_game_frame(
 
 
 def require_game_frame(
-    frame: np.ndarray | None, profile: DisplayProfile = DisplayProfile.WINDOWED,
+    frame: FrameMat | None, profile: DisplayProfile = DisplayProfile.WINDOWED,
 ) -> GameViewport:
     return parse_game_frame(frame, profile)[0]

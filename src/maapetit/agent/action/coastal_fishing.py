@@ -37,6 +37,7 @@ import cv2
 import numpy as np
 from maa.custom_action import CustomAction
 
+from maapetit.agent.img_types import FrameMat
 from maapetit.agent.claim_assist import (
     CollectionAssistVision,
     HudFootprintsClaimState,
@@ -179,7 +180,7 @@ def _safe_release_binding(adapter: ForegroundInput, bind: Binding) -> None:
     adapter._up(bind)
 
 
-def _ahead_corridor_water_ratio(ocean_mask: np.ndarray | None) -> float:
+def _ahead_corridor_water_ratio(ocean_mask: FrameMat | None) -> float:
     """计算角色正前方行走走廊（相对 1280×720 的 `x=540..740, y=230..410`）内深海占比。"""
     if ocean_mask is None or getattr(ocean_mask, "ndim", 0) < 2 or ocean_mask.size == 0:
         return 0.0
@@ -203,7 +204,7 @@ def _curved_forward_progress_px(dy_px: float, dx_px: float, angle_deg: float) ->
     return float(dy_px) * math.cos(half_rad) - float(dx_px) * math.sin(half_rad)
 
 
-def _ahead_horizon_ocean_ratio(ocean_mask: np.ndarray | None) -> float:
+def _ahead_horizon_ocean_ratio(ocean_mask: FrameMat | None) -> float:
     """计算画面顶部远海带（`y=0..30%, x=12%..88%`）内海面占比。
 
     在宽沙滩上若角色面朝大海站在干沙后方，巡逻中段可能完全看不到深海，但画面顶部仍清晰
@@ -219,7 +220,7 @@ def _ahead_horizon_ocean_ratio(ocean_mask: np.ndarray | None) -> float:
     return float(np.mean(ocean_mask[:y1, x0:x1] > 0))
 
 
-def _safe_is_sprinting(frame: np.ndarray | None) -> bool:
+def _safe_is_sprinting(frame: FrameMat | None) -> bool:
     """复用 `beacon_nav._is_sprinting`，补齐空帧/小图尺寸边界保护。"""
     if frame is None or getattr(frame, "ndim", 0) != 3 or getattr(frame, "size", 0) == 0:
         return False
@@ -373,8 +374,8 @@ def _is_pier_in_side_front(
 
 
 def _ocean_scan_ratio(
-    frame: np.ndarray | None,
-    ocean_mask: np.ndarray | None,
+    frame: FrameMat | None,
+    ocean_mask: FrameMat | None,
     *,
     exclude_top_frac: float = 0.0,
     filter_sky: bool = False,
@@ -552,7 +553,7 @@ def _apply_concave_bay_steering(
 def _ensure_patrol_sprint(
     runtime: Runtime,
     adapter: ForegroundInput,
-    frame: np.ndarray | None,
+    frame: FrameMat | None,
     *,
     now: float,
     last_toggle_at: float,
@@ -614,11 +615,11 @@ class _PatrolSprintSync:
         self.last_toggle_at: float = -999.0
         self.last_stop_at: float = -999.0
         # 直接持有上次触发按键的帧对象引用并用 `is` 比较（绝不用 id()，防止 numpy 释放后地址复用）。
-        self.last_toggled_frame: np.ndarray | None = None
+        self.last_toggled_frame: FrameMat | None = None
 
     def sync(
         self,
-        cur_frame: np.ndarray | None,
+        cur_frame: FrameMat | None,
         cur_now: float,
         *,
         want: bool,
@@ -714,12 +715,12 @@ class CoastalFishingAction(CustomAction):
         runtime: Runtime,
         adapter: ForegroundInput,
         food_vision: FoodVision,
-        frame: np.ndarray,
+        frame: FrameMat,
         *,
         auto_eat: bool,
         fishing_vision: FishingVision | None = None,
         dialogue_detector=None,
-    ) -> tuple[bool, int, np.ndarray]:
+    ) -> tuple[bool, int, FrameMat]:
         """Ensure character is not at 0 hunger before continuing.
 
         Returns `(can_continue, eats_added, latest_frame)`.
@@ -805,7 +806,7 @@ class CoastalFishingAction(CustomAction):
         return (recovered, eaten > 0, next_recoveries)
 
     @staticmethod
-    def _dismiss_stuck_map_overlay(runtime: Runtime, frame: np.ndarray | None) -> bool:
+    def _dismiss_stuck_map_overlay(runtime: Runtime, frame: FrameMat | None) -> bool:
         """Close an accidentally lingering `M` world map safely: press `M` first, click close only if OCR re-confirms."""
         if frame is None or not is_map_overlay_frame(frame):
             return False
@@ -926,7 +927,7 @@ class CoastalFishingAction(CustomAction):
         detect_reticle=None,
         duration_expired_fn=None,
         network_guard: NetworkReconnectGuard | None = None,
-    ) -> tuple[str, np.ndarray | None]:
+    ) -> tuple[str, FrameMat | None]:
         """Confirm cast, wait for golden hook bite, reel in, and dismiss catch dialogue.
 
         The optional frame shows a stamina interruption or the scene after a completed retraction.
@@ -1141,7 +1142,7 @@ class CoastalFishingAction(CustomAction):
         reel_outcome = "new_catch" if early_dialogue else "timeout"
         red_pauses = 0
         dialogue_catch_frame = frame if early_dialogue else None
-        toast_catch_frames: tuple[np.ndarray, ...] = ()
+        toast_catch_frames: tuple[FrameMat, ...] = ()
         reel_toast_detected = False
         if bite_hit is not None:
             runtime.log(
@@ -1401,7 +1402,7 @@ class CoastalFishingAction(CustomAction):
         raised: bool = False,
         tracker: CoastalAdaptiveTracker | None = None,
         segment_fn=None,
-    ) -> tuple[str | None, bool, np.ndarray | None]:
+    ) -> tuple[str | None, bool, FrameMat | None]:
         """原地 360° 视觉找海（支持俯视弱海边锁定与多级递增抬头远望扫海，适配不同鼠标 DPI 并过滤顶部天空）。"""
         # 18 × 280 = 5040 px 水平总行程：即使在较低鼠标 DPI（~14 px/deg）下也能完整扫满 360°，
         # 避免低 DPI 电脑只转 2/3 圈留下盲区；高 DPI 电脑见海即早停，未早停时按精确像素步数原路回退。
@@ -1428,7 +1429,7 @@ class CoastalFishingAction(CustomAction):
                 return extend_ocean_with_surf(frame, oc, pier_mask=pr)
             return oc
 
-        def _align_side_on_ocean(frame, ocean_mask) -> tuple[str, np.ndarray]:
+        def _align_side_on_ocean(frame, ocean_mask) -> tuple[str, FrameMat]:
             side = detect_ocean_side(frame, ocean_mask=ocean_mask)
             if side is not None:
                 return (side, frame)
@@ -2444,8 +2445,8 @@ class CoastalFishingAction(CustomAction):
         desired_offset_px: float,
         tracker: CoastalAdaptiveTracker | None = None,
         near_feet_px: int = 0,
-        init_frame: np.ndarray | None = None,
-        init_ocean: np.ndarray | None = None,
+        init_frame: FrameMat | None = None,
+        init_ocean: FrameMat | None = None,
     ) -> bool:
         """Proactively glide around a wooden coastal pier (3-DOF SIFT pose first, mask servo fallback).
 
@@ -2473,7 +2474,7 @@ class CoastalFishingAction(CustomAction):
         pose_lost_midway = False
         pier_loc = get_coastal_pier_localizer()
 
-        def _probe_pier_pose(frame: np.ndarray, ocean_mask: np.ndarray | None):
+        def _probe_pier_pose(frame: FrameMat, ocean_mask: FrameMat | None):
             if pier_loc is None or not pier_loc.ready:
                 return (None, None)
             if callable(getattr(pier_loc, "estimate_pose_tracked", None)):

@@ -8,13 +8,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from maapetit.agent.img_types import FrameMat
 from maapetit.agent.performance import count, measure
 
 
 @dataclass(frozen=True)
 class Template:
-    image: np.ndarray
-    mask: np.ndarray | None
+    image: FrameMat
+    mask: FrameMat | None
 
 
 def read_image(path, flags=cv2.IMREAD_COLOR):

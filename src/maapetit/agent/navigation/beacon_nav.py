@@ -17,6 +17,7 @@ import time as wall_time
 import cv2
 import numpy as np
 
+from maapetit.agent.img_types import FrameMat, MaskBool
 from maapetit.agent.daily.runtime import OCRHit, RESOURCE, Runtime
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import scale_bottom_anchored_roi
@@ -67,7 +68,7 @@ _NPC_TEMPLATES: dict[str, str] = {
 }
 
 
-def _load_bgr(rel_path: str) -> np.ndarray | None:
+def _load_bgr(rel_path: str) -> FrameMat | None:
     path = RESOURCE / "image" / rel_path
     if not path.is_file():
         return None
@@ -75,7 +76,7 @@ def _load_bgr(rel_path: str) -> np.ndarray | None:
     return np.ascontiguousarray(raw) if raw is not None and raw.ndim == 3 else None
 
 
-def _circular_mask(h: int, w: int) -> np.ndarray:
+def _circular_mask(h: int, w: int) -> FrameMat:
     yy, xx = np.ogrid[:h, :w]
     cy, cx = (h - 1) / 2.0, (w - 1) / 2.0
     r = min(h, w) / 2.0 - 0.8
@@ -83,12 +84,12 @@ def _circular_mask(h: int, w: int) -> np.ndarray:
 
 
 def _match_template(
-    frame: np.ndarray,
-    tpl: np.ndarray | None,
+    frame: FrameMat,
+    tpl: FrameMat | None,
     roi: tuple[int, int, int, int],
     *,
     threshold: float,
-    mask: np.ndarray | None = None,
+    mask: FrameMat | None = None,
     min_patch_std: float = 0.0,
 ) -> tuple[int, int, float] | None:
     if tpl is None:
@@ -121,19 +122,19 @@ def _match_template(
     return None
 
 
-def is_in_bazaar(runtime: Runtime, frame: np.ndarray | None = None) -> bool:
+def is_in_bazaar(runtime: Runtime, frame: FrameMat | None = None) -> bool:
     """True when top-right HUD shows `[F5] 街市导览` (inside 星空街市)."""
     img = runtime.capture() if frame is None else frame
     return runtime.find_text("街市导览", roi=BAZAAR_HUD_ROI, frame=img) is not None
 
 
-def _is_map_open(runtime: Runtime, frame: np.ndarray) -> bool:
+def _is_map_open(runtime: Runtime, frame: FrameMat) -> bool:
     if runtime.find_text(("区域负荷显示", "区域负荷"), roi=MAP_HEADER_ROI, frame=frame) is not None:
         return True
     return runtime.find_text(("友邻", "设施", "房屋"), roi=MAP_TABS_ROI, frame=frame) is not None
 
 
-def _slot_has_portrait(frame: np.ndarray, cx: int, cy: int = MAP_PORTRAIT_Y) -> bool:
+def _slot_has_portrait(frame: FrameMat, cx: int, cy: int = MAP_PORTRAIT_Y) -> bool:
     """Check whether a map bottom-bar slot contains a portrait instead of flat bar background."""
     bg = frame[675:705, 860:1040].mean(axis=(0, 1))
     patch = frame[cy - 22 : cy + 22, cx - 22 : cx + 22]
@@ -160,7 +161,7 @@ def open_map(runtime: Runtime) -> bool:
     return _is_map_open(runtime, runtime.capture())
 
 
-def _is_already_tracking_on_hud(runtime: Runtime, frame: np.ndarray, target_name: str) -> bool:
+def _is_already_tracking_on_hud(runtime: Runtime, frame: FrameMat, target_name: str) -> bool:
     """True when the 3D HUD left banner already shows `正在寻找<target_name>`."""
     if _is_map_open(runtime, frame) or not target_name:
         return False
@@ -251,7 +252,7 @@ def _select_map_target(runtime: Runtime, target_name: str, *, category: str = "�
     return False
 
 
-def _click_cancel_track_btn(runtime: Runtime, frame: np.ndarray | None) -> bool:
+def _click_cancel_track_btn(runtime: Runtime, frame: FrameMat | None) -> bool:
     """若右侧追踪按钮显示「取消寻找/取消追踪/取消」，点击并返回 True。"""
     if frame is None:
         return False
@@ -376,7 +377,7 @@ def cancel_map_tracking(
     return canceled
 
 
-def _is_sprinting(frame: np.ndarray, *, vertical_scale: float = 1.0) -> bool:
+def _is_sprinting(frame: FrameMat, *, vertical_scale: float = 1.0) -> bool:
     """检测右下角奔跑按钮的径向暖金光晕，并对比外围背景环带与内部结构对比度防晴天亮金沙滩透底误判。"""
     if frame is None or getattr(frame, "ndim", 0) != 3 or getattr(frame, "size", 0) == 0:
         return False
@@ -438,7 +439,7 @@ def _is_sprinting(frame: np.ndarray, *, vertical_scale: float = 1.0) -> bool:
     return (inner_gold - outer_gold) >= 0.08 or hi_boost
 
 
-def sprint_button_state(frame: np.ndarray | None, *, vertical_scale: float = 1.0) -> bool | None:
+def sprint_button_state(frame: FrameMat | None, *, vertical_scale: float = 1.0) -> bool | None:
     """确认跑步图标存在后判定金色光晕。图标缺失或被遮挡时返回 None。"""
     if frame is None or frame.ndim != 3 or frame.shape[2] != 3:
         return None
@@ -466,7 +467,7 @@ def sprint_button_state(frame: np.ndarray | None, *, vertical_scale: float = 1.0
     return None
 
 
-def _ocean_mask(bgr: np.ndarray) -> np.ndarray:
+def _ocean_mask(bgr: FrameMat) -> MaskBool:
     """Detect saturated ocean water while rejecting night grass and dark plaza tiles."""
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     return (
@@ -477,7 +478,7 @@ def _ocean_mask(bgr: np.ndarray) -> np.ndarray:
     )
 
 
-def _shoreline_water_metrics(frame: np.ndarray) -> tuple[float, float, float]:
+def _shoreline_water_metrics(frame: FrameMat) -> tuple[float, float, float]:
     """Return `(left_ratio, right_ratio, total_ratio)` of shoreline ocean in the lower screen (`y=440..700`).
 
     Sampling strictly below the horizon (`y >= 440`) eliminates night/day blue sky pollution and
@@ -490,7 +491,7 @@ def _shoreline_water_metrics(frame: np.ndarray) -> tuple[float, float, float]:
     return (left_w, right_w, total_w)
 
 
-def _water_side_bias(frame: np.ndarray) -> int:
+def _water_side_bias(frame: FrameMat) -> int:
     """Return +1 to flank right (water on left), -1 to flank left (water on right), or 0 if ambiguous/inland."""
     left_w, right_w, total_w = _shoreline_water_metrics(frame)
     if total_w >= 0.10:
@@ -514,7 +515,7 @@ def _water_side_bias(frame: np.ndarray) -> int:
     return 0
 
 
-def _scene_motion(prev: np.ndarray | None, curr: np.ndarray) -> float:
+def _scene_motion(prev: FrameMat | None, curr: FrameMat) -> float:
     """Measure static-world scrolling speed beside the character while ignoring ocean wave shimmer."""
     if prev is None or prev.shape != curr.shape:
         return 99.0
@@ -534,7 +535,7 @@ def _scene_motion(prev: np.ndarray | None, curr: np.ndarray) -> float:
     return float(sum(scores) / len(scores)) if scores else 99.0
 
 
-def _sky_band_ratios(frame: np.ndarray) -> tuple[float, float]:
+def _sky_band_ratios(frame: FrameMat) -> tuple[float, float]:
     """Return `(sky_top, sky_mid)` ratios across `y=60..200` and `y=200..380` (day & night sky)."""
     hsv = cv2.cvtColor(frame[60:380, 120:1160], cv2.COLOR_BGR2HSV)
     sky = (
@@ -544,7 +545,7 @@ def _sky_band_ratios(frame: np.ndarray) -> tuple[float, float]:
     return (float(np.mean(sky[:140, :])), float(np.mean(sky[140:, :])))
 
 
-def _compute_pitch_dy(frame: np.ndarray, by: int, err_x: float, pitch_sign: int) -> int:
+def _compute_pitch_dy(frame: FrameMat, by: int, err_x: float, pitch_sign: int) -> int:
     """Closed-loop vertical pitch adjustment anchored to BOTH the beacon and sky horizon.
 
     Prevents tilting upward into the sky when standing directly below an elevated NPC
@@ -569,7 +570,7 @@ def _compute_pitch_dy(frame: np.ndarray, by: int, err_x: float, pitch_sign: int)
     return 0
 
 
-def _is_dialogue_open(frame: np.ndarray) -> bool:
+def _is_dialogue_open(frame: FrameMat) -> bool:
     """Fast warm-cream dialogue bubble check matching exploration.py."""
     rx, ry, rw, rh = DIALOGUE_BUBBLE_ROI
     roi = frame[ry : ry + rh, rx : rx + rw]
@@ -589,7 +590,7 @@ class BeaconNavigator:
         )
         self._f_tpl = _load_bgr("exploration/interact_f.png")
 
-    def detect_beacon(self, frame: np.ndarray) -> tuple[int, int, float] | None:
+    def detect_beacon(self, frame: FrameMat) -> tuple[int, int, float] | None:
         return _match_template(
             frame,
             self._beacon_tpl,
@@ -599,7 +600,7 @@ class BeaconNavigator:
             min_patch_std=BEACON_MIN_PATCH_STD,
         )
 
-    def detect_target_interact(self, frame: np.ndarray, target_name: str) -> bool:
+    def detect_target_interact(self, frame: FrameMat, target_name: str) -> bool:
         """True when `[F] <target_name>` interaction capsule is visible."""
         f_hit = _match_template(frame, self._f_tpl, INTERACT_F_ROI, threshold=INTERACT_F_THRESHOLD)
         if f_hit is None:
@@ -728,7 +729,7 @@ class BeaconNavigator:
         target_name: str,
         *,
         timeout_s: float = 65.0,
-        arrival_check_fn: Callable[[np.ndarray], bool] | None = None,
+        arrival_check_fn: Callable[[FrameMat], bool] | None = None,
     ) -> bool:
         """Steer and sprint toward the active cyan tracking beacon until `[F] <target_name>` appears."""
         if self._beacon_tpl is None:
@@ -749,7 +750,7 @@ class BeaconNavigator:
         last_sprint_toggle = 0.0
         last_jump_at = 0.0
         last_unstick_at = 0.0
-        prev_motion_frame: np.ndarray | None = None
+        prev_motion_frame: FrameMat | None = None
         prev_motion_at = 0.0
         free_motion_since: float | None = None
         stall_ticks = 0

@@ -19,6 +19,7 @@ from typing import Any, TypedDict
 import cv2
 import numpy as np
 
+from maapetit.agent.img_types import FrameMat, MaskBool
 from maapetit.agent.navigation import beacon_nav as _bn
 from maapetit.agent.navigation.controller import relative_camera
 from maapetit.agent.navigation.models import NavigationError
@@ -116,7 +117,7 @@ class _MapLocateResult(TypedDict):
     mode: str | None
     player_name: str | None
     swipes: list[str]
-    frame: np.ndarray | None
+    frame: FrameMat | None
     map_open: bool
 
 
@@ -128,7 +129,7 @@ def _res(
     name: str | None,
     swipes: list[str],
     *,
-    frame: np.ndarray | None = None,
+    frame: FrameMat | None = None,
     map_open: bool = False,
 ) -> _MapLocateResult:
     return {
@@ -143,7 +144,7 @@ def _res(
     }
 
 
-def _safe_ocr(runtime: Any, roi: tuple[int, int, int, int], frame: np.ndarray | None) -> tuple[Any, ...]:
+def _safe_ocr(runtime: Any, roi: tuple[int, int, int, int], frame: FrameMat | None) -> tuple[Any, ...]:
     ocr_fn = getattr(runtime, "ocr", None)
     if not callable(ocr_fn) or frame is None or getattr(frame, "size", 0) == 0:
         return ()
@@ -153,12 +154,12 @@ def _safe_ocr(runtime: Any, roi: tuple[int, int, int, int], frame: np.ndarray | 
         return ()
 
 
-def _orange_home_mask(patch: np.ndarray) -> np.ndarray:
+def _orange_home_mask(patch: FrameMat) -> MaskBool:
     hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
     return (hsv[:, :, 0] >= 11) & (hsv[:, :, 0] <= 28) & (hsv[:, :, 1] >= 85) & (hsv[:, :, 2] >= 175)
 
 
-def is_star_sea_island(bgr: np.ndarray | None, *, runtime: Any | None = None) -> bool:
+def is_star_sea_island(bgr: FrameMat | None, *, runtime: Any | None = None) -> bool:
     """检测右上角「回家」橙黄门形按钮或 OCR 文本，识别星海航行岛并跳过主星球返海。"""
     if bgr is not None and getattr(bgr, "ndim", 0) == 3 and bgr.shape[2] >= 3 and bgr.shape[0] >= 180 and bgr.shape[1] >= 320:
         h, w = bgr.shape[:2]
@@ -182,12 +183,12 @@ def is_star_sea_island(bgr: np.ndarray | None, *, runtime: Any | None = None) ->
     return False
 
 
-def _heading_from_arrow_contour(cnt: np.ndarray, local_cx: float, local_cy: float) -> float | None:
+def _heading_from_arrow_contour(cnt: FrameMat, local_cx: float, local_cy: float) -> float | None:
     """从亮橙等腰三角/凹尾箭头轮廓提取尖顶相对质心的罗盘朝向角（北=0°、东=90°、南=180°、西=270°）。"""
     peri = float(cv2.arcLength(cnt, True))
     if peri < 6.0:
         return None
-    poly_pts: np.ndarray | None = None
+    poly_pts: FrameMat | None = None
     for eps in (0.09, 0.06, 0.12):
         approx = cv2.approxPolyDP(cnt, eps * peri, True).reshape(-1, 2).astype(np.float32)
         if 3 <= len(approx) <= 5:
@@ -230,7 +231,7 @@ def _heading_from_arrow_contour(cnt: np.ndarray, local_cx: float, local_cy: floa
     return round((math.degrees(math.atan2(dx, -dy))) % 360.0, 1)
 
 
-def _find_map_player_arrow_candidates(bgr: np.ndarray | None) -> list[tuple[float, float, float, float | None]]:
+def _find_map_player_arrow_candidates(bgr: FrameMat | None) -> list[tuple[float, float, float, float | None]]:
     """提取 `M` 地图主视口内的亮橙三角朝向箭头候选列表 `(score, cx, cy, heading_deg)`。"""
     if bgr is None or getattr(bgr, "ndim", 0) != 3 or bgr.shape[2] < 3 or bgr.shape[0] < 120 or bgr.shape[1] < 160:
         return []
@@ -270,7 +271,7 @@ def _find_map_player_arrow_candidates(bgr: np.ndarray | None) -> list[tuple[floa
     return cands if 1 <= len(cands) <= 3 else []
 
 
-def detect_map_player_arrow(bgr: np.ndarray | None) -> tuple[float, float] | None:
+def detect_map_player_arrow(bgr: FrameMat | None) -> tuple[float, float] | None:
     """在 `M` 地图主视口检测亮橙色三角朝向箭头，返回归一化 `1280×720` `(cx, cy)`。"""
     cands = _find_map_player_arrow_candidates(bgr)
     if not cands:
@@ -280,7 +281,7 @@ def detect_map_player_arrow(bgr: np.ndarray | None) -> tuple[float, float] | Non
 
 
 def estimate_map_player_heading_deg(
-    map_frame: np.ndarray | None,
+    map_frame: FrameMat | None,
     player_xy: tuple[float, float] | None = None,
 ) -> float | None:
     """估算 `M` 地图上角色亮橙三角箭头的罗盘朝向角（北=0°、东=90°、南=180°、西=270°）。"""
@@ -298,7 +299,7 @@ def estimate_map_player_heading_deg(
 
 
 def find_nearest_map_coast_bearing(
-    map_frame: np.ndarray | None,
+    map_frame: FrameMat | None,
     player_xy: tuple[float, float] | None,
 ) -> dict[str, Any] | None:
     """在当前 `M` 地图帧中识别与视口外缘连通的 360° 环海蓝色海洋，返回离 `player_xy` 最近的海岸方位。
@@ -385,17 +386,17 @@ def find_nearest_map_coast_bearing(
 
 
 def make_coast_visible_checker(
-    ocean_fn: Callable[[np.ndarray], np.ndarray | None],
+    ocean_fn: Callable[[FrameMat], FrameMat | None],
     *,
     min_lower_ratio: float = LOWER_COAST_MIN_RATIO,
     lower_start_frac: float = LOWER_COAST_START_FRAC,
     confirm_frames: int = LOWER_COAST_CONFIRM_FRAMES,
-) -> Callable[[np.ndarray], bool]:
+) -> Callable[[FrameMat], bool]:
     """构造返海提前停步检测器：仅评估下半屏近岸带（去天蓝）且要求连续多帧命中，防抬头平视误判天空/远海。"""
     need = max(1, int(confirm_frames))
     streak = 0
 
-    def _check(frame: np.ndarray | None) -> bool:
+    def _check(frame: FrameMat | None) -> bool:
         nonlocal streak
         if frame is None or getattr(frame, "size", 0) == 0 or getattr(frame, "ndim", 0) < 2:
             streak = 0
@@ -429,7 +430,7 @@ def make_coast_visible_checker(
     return _check
 
 
-def detect_offscreen_player_dir(runtime: Any, map_frame: np.ndarray | None, *, player_name: str | None = None) -> str | None:
+def detect_offscreen_player_dir(runtime: Any, map_frame: FrameMat | None, *, player_name: str | None = None) -> str | None:
     """检测 `M` 地图四向边缘离屏方向标签（`◀`西 / `▶`东 / `▲`北 / `▼`南）。"""
     hits = _safe_ocr(runtime, (0, 55, 1280, 445), map_frame)
     if not hits or map_frame is None:
@@ -461,11 +462,11 @@ def detect_offscreen_player_dir(runtime: Any, map_frame: np.ndarray | None, *, p
     return fallback
 
 
-def _extract_overhead_player_name(runtime: Any, frame: np.ndarray | None) -> str | None:
+def _extract_overhead_player_name(runtime: Any, frame: FrameMat | None) -> str | None:
     return next((t for h in _safe_ocr(runtime, OVERHEAD_NAME_ROI, frame) if not _is_excluded_name(t := _clean_token(getattr(h, "text", "")), max_len=8)), None)
 
 
-def _scan_map_player(runtime: Any, map_frame: np.ndarray, *, cached_name: str | None) -> tuple[tuple[float, float] | None, str | None, str | None]:
+def _scan_map_player(runtime: Any, map_frame: FrameMat, *, cached_name: str | None) -> tuple[tuple[float, float] | None, str | None, str | None]:
     """同时检查玩家昵称 OCR 与亮橙三角朝向箭头，返回 `(xy, mode, updated_name)`。"""
     arrow_xy = detect_map_player_arrow(map_frame)
     sx, sy = 1280.0 / float(max(1, map_frame.shape[1])), 720.0 / float(max(1, map_frame.shape[0]))
@@ -502,7 +503,7 @@ def _scan_map_player(runtime: Any, map_frame: np.ndarray, *, cached_name: str | 
     return (arrow_xy, "arrow", clean_cached or None) if arrow_xy is not None else (None, None, clean_cached or None)
 
 
-def _viewport_mad(prev_bgr: np.ndarray, curr_bgr: np.ndarray) -> float:
+def _viewport_mad(prev_bgr: FrameMat, curr_bgr: FrameMat) -> float:
     if prev_bgr.shape != curr_bgr.shape or prev_bgr.ndim != 3:
         return 999.0
     x0, y0, x1, y1 = _scale_roi(MAP_VIEWPORT_ROI, prev_bgr.shape[1], prev_bgr.shape[0])
@@ -556,7 +557,7 @@ def locate_player_on_map_4way(
     swipe_fn = getattr(runtime, "swipe", None)
     off_x, off_y = 0, 0
     bounds: dict[str, int | None] = {"west": None, "east": None, "north": None, "south": None}
-    cur: np.ndarray | None = None
+    cur: FrameMat | None = None
     map_still_open = True
     raised = False
 
@@ -660,7 +661,7 @@ def locate_player_on_map_4way(
             _close_map_safely(runtime)
 
 
-def _frame_motion_mad(prev_bgr: np.ndarray | None, curr_bgr: np.ndarray | None) -> float:
+def _frame_motion_mad(prev_bgr: FrameMat | None, curr_bgr: FrameMat | None) -> float:
     """估算 3D 画面中段静态世界帧间位移（MAD），用于短距直行探海防卡阻早停。"""
     if prev_bgr is None or curr_bgr is None or prev_bgr.shape != curr_bgr.shape or prev_bgr.ndim != 3:
         return 999.0
@@ -691,7 +692,7 @@ def _walk_toward_map_bearing(
     adapter: Any,
     *,
     delta_deg: float,
-    coast_visible_fn: Callable[[np.ndarray], bool],
+    coast_visible_fn: Callable[[FrameMat], bool],
     max_walk_s: float = DIRECT_WALK_MAX_S,
     step_s: float = DIRECT_WALK_STEP_S,
     px_per_deg: float | None = None,
@@ -754,7 +755,7 @@ def return_to_coast_via_map(
     adapter: Any,
     *,
     player_name: str | None = None,
-    segment_fn: Callable[[np.ndarray], Any] | None = None,
+    segment_fn: Callable[[FrameMat], Any] | None = None,
     label: str = "海岸巡逻自动钓鱼",
     target_npc: str = "艾莎莎尼",
     allow_npc_fallback: bool = False,
@@ -771,7 +772,7 @@ def return_to_coast_via_map(
     updated_name: str | None = player_name
     seg_call = segment_fn if callable(segment_fn) else segment_open_ocean
 
-    def _ocean_of(fr: np.ndarray) -> np.ndarray:
+    def _ocean_of(fr: FrameMat) -> FrameMat:
         res = seg_call(fr)
         return res[0] if isinstance(res, tuple) else res
 
