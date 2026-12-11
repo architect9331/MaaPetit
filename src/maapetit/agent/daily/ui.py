@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .catalog import PHONE_APPS
-from .runtime import FULL_ROI, OCRHit
+from .runtime import FULL_ROI, OCRHit, Runtime
 
 EXIT_DIALOG_KEYWORDS = ("退出游戏", "返回登录", "确定退出", "离开游戏")
 CANCEL_KEYWORDS = ("取消", "继续游戏", "返回")
@@ -46,7 +46,7 @@ SAFE_EMPTY_POINT = (640, 680)
 
 
 class GameUI:
-    def __init__(self, runtime, resource_dir: Path | None = None):
+    def __init__(self, runtime: Runtime, resource_dir: Path | None = None):
         self.runtime = runtime
         self.resource_dir = resource_dir
 

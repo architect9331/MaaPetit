@@ -162,7 +162,7 @@ def verify_source():
     return files
 
 
-def download(artifact: dict) -> Path:
+def download(artifact: dict[str, str]) -> Path:
     CACHE.mkdir(parents=True, exist_ok=True)
     path = CACHE / artifact["name"]
     if path.is_file() and sha256(path) == artifact["sha256"]:

@@ -3332,7 +3332,7 @@ def aim_and_cast_reticle(
     fallback_hold_s: float = 0.35,
     timeout_s: float = 4.5,
     target_quality: str = "all",
-    fish_detector=None,
+    fish_detector: Callable[[np.ndarray], list[FishShadow]] | None = None,
     cancel_direction: str | None = None,
     tracker: CoastalAdaptiveTracker | None = None,
     abort_check=None,

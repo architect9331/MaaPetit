@@ -55,12 +55,12 @@ class MouseInput(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("payload", InputPayload)]
 
 
-def send_mouse(user32, flags, *, dx=0, dy=0, data=0):
+def send_mouse(user32, flags, *, dx=0, dy=0, data=0) -> bool:
     event = MouseInput(type=0, payload=InputPayload(mouse=MouseEvent(
         dx=dx, dy=dy, mouseData=data, dwFlags=flags)))
     user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(MouseInput), ctypes.c_int]
     user32.SendInput.restype = wintypes.UINT
-    return user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(event)) == 1
+    return bool(user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(event)) == 1)
 
 
 def _parse_win32_controller_info(info: object) -> tuple[int, int] | None:
@@ -140,7 +140,7 @@ class ForegroundInput:
     def pulse_key_brief_focus(self, key: int) -> bool:
         raise NotImplementedError
 
-    def click_window_key(self, key, pause=None, seconds=.05):
+    def click_window_key(self, key, pause=None, seconds=.05) -> bool:
         raise NotImplementedError
 
     def click_window_pos(
@@ -153,7 +153,7 @@ class ForegroundInput:
         with_cursor_pos: bool = True,
         hold_alt: bool = False,
         ref_size: tuple[int, int] = (1280, 720),
-    ):
+    ) -> bool:
         raise NotImplementedError
 
     def swipe_window_pos(
@@ -245,7 +245,7 @@ class ForegroundInput:
     def force_release_mouse(self, button: int = 0) -> None:
         raise NotImplementedError
 
-    def click_mouse(self, button, seconds=.05):
+    def click_mouse(self, button, seconds=.05) -> bool:
         """Pulse a scene button without moving the cursor or releasing movement."""
         if button not in (0, 1, 2, 3, 4) or not .01 <= seconds <= 1:
             raise NavigationError("鼠标点击参数无效。")
@@ -411,7 +411,7 @@ class LinuxForegroundInput(ForegroundInput):
             return False
         return bool(self.controller.post_click_key(key).wait().succeeded)
 
-    def click_window_key(self, key, pause=None, seconds=.05):
+    def click_window_key(self, key, pause=None, seconds=.05) -> bool:
         if type(key) is not int or not 0 < key < 256 or not .01 <= seconds <= 1:
             raise NavigationError("后台按键参数无效。")
         if self.stopped() or not self.capturable():
@@ -439,7 +439,7 @@ class LinuxForegroundInput(ForegroundInput):
         with_cursor_pos: bool = True,
         hold_alt: bool = False,
         ref_size: tuple[int, int] = (1280, 720),
-    ):
+    ) -> bool:
         if not .01 <= seconds <= 1:
             raise NavigationError("后台点击时长参数无效。")
         if self.stopped() or not self.capturable():
@@ -1076,7 +1076,7 @@ class Win32ForegroundInput(ForegroundInput):
                     wall_time.sleep(0.03)
         return succeeded
 
-    def click_window_key(self, key, pause=None, seconds=.05):
+    def click_window_key(self, key, pause=None, seconds=.05) -> bool:
         """Post an atomic window-scoped key pulse (back-to-back PostMessageW, zero gap)."""
         if type(key) is not int or not 0 < key < 256 or not .01 <= seconds <= 1:
             raise NavigationError("后台按键参数无效。")
@@ -1113,7 +1113,7 @@ class Win32ForegroundInput(ForegroundInput):
         with_cursor_pos: bool = True,
         hold_alt: bool = False,
         ref_size: tuple[int, int] = (1280, 720),
-    ):
+    ) -> bool:
         """Send a synchronous background left click without stealing focus; briefly borrows OS cursor."""
         if not .01 <= seconds <= 1:
             raise NavigationError("后台点击时长参数无效。")

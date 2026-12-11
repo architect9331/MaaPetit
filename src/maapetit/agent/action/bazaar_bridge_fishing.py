@@ -65,6 +65,7 @@ from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.network_recovery import NetworkReconnectGuard
 from maapetit.agent.fishing_stats import FishingSessionTracker, try_bind_tracker_account
 from maapetit.agent.fishing_vision import (
+    CatchOcrResult,
     BAG_FULL_KEYWORDS,
     BiteHit,
     CATCH_TOAST_ROI,
@@ -151,7 +152,7 @@ class BazaarBridgeFishingAction(CustomAction):
         dialogue_frame=None,
         toast_frames=(),
         live_fallback: bool = True,
-    ):
+    ) -> CatchOcrResult:
         info = recognize_catch_info(
             runtime,
             dialogue_frame=dialogue_frame,

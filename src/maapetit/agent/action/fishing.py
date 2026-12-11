@@ -55,6 +55,7 @@ from maapetit.agent.fishing_stop import (
     parse_fishing_stop_policy,
 )
 from maapetit.agent.fishing_vision import (
+    CatchOcrResult,
     BAG_FULL_KEYWORDS,
     BiteHit,
     CATCH_TOAST_ROI,
@@ -100,7 +101,7 @@ class FishingAction(CustomAction):
         dialogue_frame=None,
         toast_frames=(),
         live_fallback: bool = True,
-    ):
+    ) -> CatchOcrResult:
         info = recognize_catch_info(
             runtime,
             dialogue_frame=dialogue_frame,

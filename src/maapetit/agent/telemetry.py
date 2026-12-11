@@ -146,7 +146,7 @@ def _classify_aspect(w: int, h: int) -> str:
     return f"{ratio:.2f}:1"
 
 
-def _read_display_metrics() -> dict:
+def _read_display_metrics() -> dict[str, object]:
     if os.name != "nt":
         return {}
     out: dict[str, object] = {}
@@ -186,7 +186,7 @@ def _percentile(values: list[float], pct: float) -> float | None:
     return round(ordered[idx], 1)
 
 
-def get_perf_summary() -> dict:
+def get_perf_summary() -> dict[str, object]:
     with _PERF_LOCK:
         caps = list(_CAPTURE_MS)
         ocrs = list(_OCR_MS)

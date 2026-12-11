@@ -42,7 +42,7 @@ from maapetit.agent.claim_assist import (
     maybe_claim_hud_footprints,
 )
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.coastal_ai import analyze_pier_obstacle
+from maapetit.agent.coastal_ai import PierObstacleState, analyze_pier_obstacle
 from maapetit.agent.coastal_pier_pose import (
     PierPose,
     get_coastal_pier_localizer,
@@ -90,6 +90,7 @@ from maapetit.agent.fishing_stop import (
     parse_fishing_stop_policy,
 )
 from maapetit.agent.fishing_vision import (
+    CatchOcrResult,
     BAG_FULL_KEYWORDS,
     BiteHit,
     CATCH_TOAST_ROI,
@@ -671,7 +672,7 @@ class CoastalFishingAction(CustomAction):
         dialogue_frame=None,
         toast_frames=(),
         live_fallback: bool = True,
-    ):
+    ) -> CatchOcrResult:
         info = recognize_catch_info(
             runtime,
             dialogue_frame=dialogue_frame,
@@ -2520,7 +2521,7 @@ class CoastalFishingAction(CustomAction):
         clear_margin_x = 75.0
         hug_min_x = 50.0
 
-        def _inland_clearance(p_st) -> float | None:
+        def _inland_clearance(p_st: PierObstacleState) -> float | None:
             if ocean_side == "left":
                 return (player_x - p_st.pier_right_x) if p_st.pier_right_x is not None else None
             return (p_st.pier_left_x - player_x) if p_st.pier_left_x is not None else None

@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 import re
 import time
+from typing import Protocol, runtime_checkable
 from uuid import uuid4
 
 from maapetit.agent.daily.clock import server_day_key, server_now
@@ -1089,9 +1090,13 @@ class FishingSessionTracker:
         return self.flush(force=True, status=status, stop_reason=stop_reason, ended_at=ended_iso)
 
 
-def try_bind_tracker_account(tracker, runtime, frame=None) -> str:
+@runtime_checkable
+class _AccountDetectableTracker(Protocol):
+    def try_detect_account(self, runtime: object, *, frame: object = None) -> str: ...
+
+
+def try_bind_tracker_account(tracker: object, runtime: object, frame: object = None) -> str:
     """Safely detect and bind UID on `tracker` while tolerating lightweight test stubs."""
-    fn = getattr(tracker, "try_detect_account", None)
-    if callable(fn):
-        return fn(runtime, frame=frame)
+    if isinstance(tracker, _AccountDetectableTracker):
+        return str(tracker.try_detect_account(runtime, frame=frame))
     return str(getattr(tracker, "account_key", "default") or "default")

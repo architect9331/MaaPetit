@@ -38,7 +38,7 @@ _SESSIONS = OrderedDict()
 _RUNNING = {}
 
 
-def active_session():
+def active_session() -> ForegroundSession | None:
     return _ACTIVE.get()
 
 
@@ -70,7 +70,7 @@ def _adapter_foreground_info(adapter) -> dict[str, object]:
         try:
             info = getter()
             if isinstance(info, dict):
-                return info
+                return {str(k): v for k, v in info.items()}
         except Exception:
             return {}
     hwnd = getattr(adapter, "hwnd", None)
@@ -251,7 +251,7 @@ class ForegroundSession:
         self.evidence.observe(kind, **payload)
         write_message(detail, None)
 
-    def active_seconds(self):
+    def active_seconds(self) -> float:
         """Return a non-blocking pause-adjusted running-time snapshot.
 
         Unlike `task_time.monotonic()` this never calls `wait()`, so stats can
@@ -345,7 +345,7 @@ class ForegroundSession:
             self._stop_checked_at = None
             self._cached_stopping = False
 
-    def stopped(self, *, fresh=False):
+    def stopped(self, *, fresh=False) -> bool:
         if self._frame_failure:
             return True
         now = wall_time.monotonic()
@@ -555,21 +555,23 @@ def task_session(context, task_id):
 
 
 class TaskTime:
-    def monotonic(self):
+    def monotonic(self) -> float:
         session = active_session()
         if session is None:
             return wall_time.monotonic()
         session.wait()
         return session.active_seconds()
 
-    def sleep(self, seconds):
-        if active_session() is None:
-            return wall_time.sleep(seconds)
-        deadline = self.monotonic()+seconds
+    def sleep(self, seconds: float) -> None:
+        session = active_session()
+        if session is None:
+            wall_time.sleep(seconds)
+            return
+        deadline = self.monotonic() + seconds
         while True:
-            if active_session().stopped():
+            if session.stopped():
                 raise TaskStopped("任务已停止。")
-            remaining = deadline-self.monotonic()
+            remaining = deadline - self.monotonic()
             if remaining <= 0:
                 return
             wall_time.sleep(min(.05, remaining))

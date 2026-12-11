@@ -740,7 +740,7 @@ class NetworkReconnectGuard:
         ready_streak = 0
         last_ready_at = -1e9
 
-        def _timeout_result(latest_frame):
+        def _timeout_result(latest_frame: np.ndarray | None) -> NetworkRecoveryResult:
             return self._fail(
                 runtime,
                 "reconnect_timeout",

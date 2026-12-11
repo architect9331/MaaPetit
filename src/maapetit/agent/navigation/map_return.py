@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import math
-from typing import Any
+from typing import Any, TypedDict
 
 import cv2
 import numpy as np
@@ -109,6 +109,17 @@ def _has_map_runtime(runtime: Any) -> bool:
     return all(callable(getattr(runtime, attr, None)) for attr in ("find_text", "press_key", "click"))
 
 
+class _MapLocateResult(TypedDict):
+    found: bool
+    reason: str
+    xy: tuple[float, float] | None
+    mode: str | None
+    player_name: str | None
+    swipes: list[str]
+    frame: np.ndarray | None
+    map_open: bool
+
+
 def _res(
     found: bool,
     reason: str,
@@ -119,7 +130,7 @@ def _res(
     *,
     frame: np.ndarray | None = None,
     map_open: bool = False,
-) -> dict[str, Any]:
+) -> _MapLocateResult:
     return {
         "found": found,
         "reason": reason,
@@ -525,7 +536,7 @@ def locate_player_on_map_4way(
     player_name: str | None = None,
     max_swipes: int = 16,
     close_on_finish: bool = False,
-) -> dict[str, Any]:
+) -> _MapLocateResult:
     """打开 `M` 地图执行多环 2D 扩展滑动定位（含 `MAD < 1.5` 撞边剪枝）；默认保持地图打开并带回地图帧。"""
     name = _clean_token(player_name) if player_name else None
     pre = runtime.capture()
@@ -779,11 +790,12 @@ def return_to_coast_via_map(
         delta_deg: float | None = None
         arrived = False
 
-        if loc.get("found") and loc.get("xy") is not None:
-            lx, ly = loc["xy"]
-            map_fr = loc.get("frame")
-            path_s = "→".join(_DIR_CN.get(d, d) for d in loc.get("swipes", ())) or "当前视口"
-            mode_cn = "昵称" if loc.get("mode") == "name" else "朝向箭头"
+        loc_xy = loc["xy"]
+        if loc["found"] and loc_xy is not None:
+            lx, ly = loc_xy
+            map_fr = loc["frame"]
+            path_s = "→".join(_DIR_CN.get(d, d) for d in loc["swipes"]) or "当前视口"
+            mode_cn = "昵称" if loc["mode"] == "name" else "朝向箭头"
             bearing = find_nearest_map_coast_bearing(map_fr, (lx, ly))
             heading_deg = estimate_map_player_heading_deg(map_fr, (lx, ly))
             if bearing is not None and heading_deg is not None:
