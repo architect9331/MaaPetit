@@ -638,7 +638,7 @@ class TestCoastalFishingSafety(unittest.TestCase):
             patch.object(cf_mod, "coastal_scene_motion", return_value=5.0),
         ):
             with self.assertRaises(RuntimeError):
-                action._bypass_pier_obstacle(rt, _BoomAdapter(), "left", tracker=None, desired_offset_px=140.0)
+                action._bypass_pier_obstacle(rt, _BoomAdapter(), "left", tracker=cf_mod.CoastalAdaptiveTracker(), desired_offset_px=140.0)
 
         self.assertEqual(release_calls, 2)
 
@@ -1005,6 +1005,7 @@ class TestFishingStaminaRetry(unittest.TestCase):
                 runtime, SimpleNamespace(), vision, SimpleNamespace(detect=lambda _frame: None),
                 SimpleNamespace(ready=False), bite_timeout=10.0, reel_timeout=10.0,
                 record_harvest=False, harvest_counts=Counter(), cast_idx=1,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(outcome, "stamina")
         self.assertIs(interruption, frame)
@@ -1165,6 +1166,7 @@ class TestFishingRecastAfterRetraction(unittest.TestCase):
                         runtime, SimpleNamespace(), vision, SimpleNamespace(detect=lambda _frame: None),
                         SimpleNamespace(ready=False), bite_timeout=8.0, reel_timeout=15.0,
                         record_harvest=False, harvest_counts=Counter(), cast_idx=1,
+                        tracker=cf_mod.CoastalAdaptiveTracker(),
                     )
                 take_in_line.assert_called_once()
                 self.assertEqual(outcome, "miss")

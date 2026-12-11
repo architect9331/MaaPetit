@@ -1097,6 +1097,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 record_harvest=False,
                 harvest_counts=Counter(),
                 cast_idx=1,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(outcome, "caught")
         self.assertEqual(observed, [True, False, False])
@@ -1266,6 +1267,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 record_harvest=False,
                 harvest_counts=Counter(),
                 cast_idx=1,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(dismiss_calls["n"], 1)
         self.assertEqual(outcome, "caught")

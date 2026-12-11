@@ -267,7 +267,8 @@ class TestSmoothTurnStallStreakAndBackoff(unittest.TestCase):
         # 首次卡阻（next_streak==0）：先执行 >=0.45s 运动守护后退，再平滑掉头（close_to_rock=False 不重复退）。
         with patch.object(action, "_walk_guarded", side_effect=_fake_walk), patch.object(action, "_smooth_turn_around", side_effect=_fake_smooth):
             out = action._try_smooth_turn_with_streak(
-                rt, ad, "left", desired_offset_px=45.0, walk_time=20.0, last_turnaround_walk=-999.0, quick_stall_streak=0
+                rt, ad, "left", desired_offset_px=45.0, walk_time=20.0, last_turnaround_walk=-999.0, quick_stall_streak=0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(out, ("smooth_turned", "right", 0))
         self.assertEqual(order[0][0], "backoff")
@@ -280,7 +281,8 @@ class TestSmoothTurnStallStreakAndBackoff(unittest.TestCase):
         order.clear()
         with patch.object(action, "_walk_guarded", side_effect=_fake_walk), patch.object(action, "_smooth_turn_around", side_effect=_fake_smooth):
             out2 = action._try_smooth_turn_with_streak(
-                rt, ad, "right", desired_offset_px=45.0, walk_time=25.0, last_turnaround_walk=20.0, quick_stall_streak=0
+                rt, ad, "right", desired_offset_px=45.0, walk_time=25.0, last_turnaround_walk=20.0, quick_stall_streak=0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(out2, ("fallback", "right", 1))
         self.assertEqual(order, [])
@@ -404,7 +406,7 @@ class TestSmoothTurnStallStreakAndBackoff(unittest.TestCase):
             return "stopped"
 
         with patch.object(action, "_walk_guarded", side_effect=_stop_during_back) as m_wg, patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: yaws.append(dx)):
-            self.assertEqual(action._smooth_turn_around(rt, ad, "left", desired_offset_px=45.0, close_to_rock=True), ("left", False))
+            self.assertEqual(action._smooth_turn_around(rt, ad, "left", desired_offset_px=45.0, close_to_rock=True, tracker=cf_mod.CoastalAdaptiveTracker()), ("left", False))
         m_wg.assert_called_once()
         self.assertEqual(yaws, [])
 
@@ -414,7 +416,7 @@ class TestSmoothTurnStallStreakAndBackoff(unittest.TestCase):
         rt_live = SimpleNamespace(stopped=False)
         with patch.object(action, "_walk_guarded", side_effect=NavigationError("focus lost")):
             with self.assertRaises(NavigationError):
-                action._backoff_before_smooth_turn(rt_live, ad_err, "left", duration_s=0.48)
+                action._backoff_before_smooth_turn(rt_live, ad_err, "left", duration_s=0.48, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual(released, [83])
 
 
@@ -467,7 +469,7 @@ class TestSmoothTurnUnwindAndVerify(unittest.TestCase):
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "analyze_coastline", return_value=SimpleNamespace(has_ahead_coast=False, steer_err_x=None, inland_ocean_ratio=0.0)),
         ):
-            side, ok = action._smooth_turn_around(rt, _FakeTurnAdapter(), "left", desired_offset_px=45.0, config=cfg, step_sleep_s=0.0)
+            side, ok = action._smooth_turn_around(rt, _FakeTurnAdapter(), "left", desired_offset_px=45.0, config=cfg, step_sleep_s=0.0, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual((side, ok), ("left", False))
         self.assertLess(action._last_smooth_turn_net_yaw_dx, 0)
         self.assertEqual(sum(yaw_log), 0)
@@ -492,7 +494,7 @@ class TestSmoothTurnUnwindAndVerify(unittest.TestCase):
             ),
             patch.object(action, "_pitch_to_top_down"),
         ):
-            side2, ok2 = action._smooth_turn_around(rt, _FakeTurnAdapter(), "left", desired_offset_px=45.0, config=cfg, step_sleep_s=0.0)
+            side2, ok2 = action._smooth_turn_around(rt, _FakeTurnAdapter(), "left", desired_offset_px=45.0, config=cfg, step_sleep_s=0.0, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual((side2, ok2), ("left", False))
         self.assertEqual(sum(yaw_log), 0)
 
@@ -516,7 +518,7 @@ class TestSmoothTurnUnwindAndVerify(unittest.TestCase):
             ),
             patch.object(action, "_pitch_to_top_down"),
         ):
-            side3, ok3 = action._smooth_turn_around(rt, _FakeTurnAdapter(), "left", desired_offset_px=45.0, config=cfg, step_sleep_s=0.0)
+            side3, ok3 = action._smooth_turn_around(rt, _FakeTurnAdapter(), "left", desired_offset_px=45.0, config=cfg, step_sleep_s=0.0, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual((side3, ok3), ("right", True))
         self.assertGreaterEqual(surf_calls["n"], 2)  # 观测 + 压俯角复核均调用了 extend_ocean_with_surf
         self.assertEqual(sum(yaw_log), action._last_smooth_turn_net_yaw_dx)
@@ -559,7 +561,7 @@ class TestSmoothTurnUnwindAndVerify(unittest.TestCase):
                 patch.object(cf_mod, "analyze_coastline", side_effect=_ana),
                 patch.object(action, "_pitch_to_top_down"),
             ):
-                side, ok = action._smooth_turn_around(rt, _FakeTurnAdapter(), "left", desired_offset_px=45.0, config=cfg, step_sleep_s=0.0)
+                side, ok = action._smooth_turn_around(rt, _FakeTurnAdapter(), "left", desired_offset_px=45.0, config=cfg, step_sleep_s=0.0, tracker=cf_mod.CoastalAdaptiveTracker())
             self.assertEqual((side, ok), ("left", False), tag)
             self.assertGreaterEqual(ana_n["n"], 2, tag)
             self.assertEqual(sum(yaw_log), 0, tag)
@@ -781,7 +783,7 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", return_value=(empty_oc, empty_oc)),
             patch.object(cf_mod, "return_to_coast_via_map", return_value=("right", True, "小渔")) as m_ret,
         ):
-            side, rec_ok = action._reacquire_lost_coast(rt_mid, _FakeTurnAdapter(), "left", desired_offset_px=45.0, allow_map_return=True)
+            side, rec_ok = action._reacquire_lost_coast(rt_mid, _FakeTurnAdapter(), "left", desired_offset_px=45.0, allow_map_return=True, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual((side, rec_ok), ("right", True))
         m_ret.assert_called_once()
         self.assertEqual(action._cached_player_name, "小渔")
@@ -792,7 +794,7 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
             patch.object(cf_mod, "return_to_coast_via_map") as m_skip,
         ):
             self.assertEqual(
-                action._reacquire_lost_coast(rt_mid, _FakeTurnAdapter(), "left", desired_offset_px=45.0, allow_map_return=False),
+                action._reacquire_lost_coast(rt_mid, _FakeTurnAdapter(), "left", desired_offset_px=45.0, allow_map_return=False, tracker=cf_mod.CoastalAdaptiveTracker()),
                 (None, False),
             )
             m_skip.assert_not_called()

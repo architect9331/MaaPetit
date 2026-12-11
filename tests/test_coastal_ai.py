@@ -346,6 +346,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 "left",
                 desired_offset_px=150.0,
                 near_feet_px=3000,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertTrue(ok)
@@ -419,7 +420,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
         ):
             ok = action._bypass_pier_obstacle(
-                _FakeRuntime(), _FakeAdapter(), "right", desired_offset_px=150.0, near_feet_px=0
+                _FakeRuntime(), _FakeAdapter(), "right", desired_offset_px=150.0, near_feet_px=0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertTrue(ok)
@@ -480,6 +482,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 "left",
                 desired_offset_px=150.0,
                 near_feet_px=0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertFalse(ok)
@@ -554,6 +557,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 "right",
                 desired_offset_px=140.0,
                 near_feet_px=0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertFalse(ok)
@@ -638,6 +642,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 "left",
                 desired_offset_px=55.0,
                 near_feet_px=30000,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertTrue(ok)
@@ -727,6 +732,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 "left",
                 desired_offset_px=55.0,
                 near_feet_px=0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertTrue(ok)
@@ -826,6 +832,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 "right",
                 desired_offset_px=55.0,
                 near_feet_px=0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertTrue(ok)
@@ -991,6 +998,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 "right",
                 desired_offset_px=55.0,
                 near_feet_px=0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertTrue(ok)
@@ -1092,6 +1100,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 "right",
                 desired_offset_px=55.0,
                 near_feet_px=0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertTrue(ok)
@@ -1190,6 +1199,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 init_pose,
                 SimpleNamespace(ready=True, estimate_pose_tracked=lambda *_a, **_kw: (None, None)),
                 desired_offset_px=45.0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertTrue(released[0])
 
@@ -1230,7 +1240,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "detect_ocean_side", return_value="left"),
             patch.object(action, "_walk_guarded", side_effect=lambda _rt, _ad, keys, *_a, **_kw: walks_a.append(tuple(keys)) or "ocean"),
         ):
-            side_a, ok_a = action._reacquire_lost_coast(rt_a, ad_a, "right", desired_offset_px=45.0, allow_map_return=False)
+            side_a, ok_a = action._reacquire_lost_coast(rt_a, ad_a, "right", desired_offset_px=45.0, allow_map_return=False, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual((side_a, ok_a), ("left", True))
         self.assertEqual(walks_a, [("forward",)])
         # 18 scan steps (+280 = 5040px) + 2 exact rewind steps (-280) to land on step 16; never pitched up (dy == 0).
@@ -1259,7 +1269,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(action, "_pitch_to_top_down", side_effect=lambda *_a, **_kw: pitch_restores.__setitem__(0, pitch_restores[0] + 1)),
             patch.object(action, "_walk_guarded", side_effect=lambda _rt, _ad, keys, *_a, **_kw: walks_b.append(tuple(keys)) or "ocean"),
         ):
-            side_b, ok_b = action._reacquire_lost_coast(rt_b, ad_b, "left", desired_offset_px=45.0, allow_map_return=False)
+            side_b, ok_b = action._reacquire_lost_coast(rt_b, ad_b, "left", desired_offset_px=45.0, allow_map_return=False, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual((side_b, ok_b), ("right", True))
         self.assertTrue(any(dy < 0 for _, dy in cam_b))  # gently pitched up for horizon sweep
         self.assertEqual(pitch_restores[0], 1)  # restored full top-down before walking
@@ -1367,7 +1377,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(action, "_walk_guarded", return_value="ocean"),
         ):
             side_d, ok_d, _ = action._scan_360_in_place(
-                rt_d, ad_d, scan_sign=1, fallback_side="right", raised=True
+                rt_d, ad_d, scan_sign=1, fallback_side="right", raised=True,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual((side_d, ok_d), ("left", True))
         total_up_d = sum(-dy for _, dy in cam_d if dy < 0)
@@ -1992,6 +2003,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 "left",
                 desired_offset_px=55.0,
                 near_feet_px=0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertTrue(ok)
@@ -2079,7 +2091,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 _FakeAdapter(),
                 "left",
                 desired_offset_px=55.0,
-                near_feet_px=30000,  # stale pre-pose on-deck value!
+                near_feet_px=30000,  # stale pre-pose on-deck value!,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertTrue(ok)
@@ -2256,6 +2269,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 pp.PierPose(x=295.0, y=-425.0, yaw_deg=0.0, inliers=20, keyframe="v1_0160"),
                 loc_a,
                 desired_offset_px=45.0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(res_a, "ok")
 
@@ -2293,6 +2307,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 pp.PierPose(x=295.0, y=-425.0, yaw_deg=0.0, inliers=20, keyframe="v1_0160"),
                 loc_b,
                 desired_offset_px=45.0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(res_b, "blocked")
 
@@ -2423,6 +2438,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 pp.PierPose(x=170.0, y=315.0, yaw_deg=180.0, inliers=25, keyframe="tl_nt_l1"),
                 loc_1,
                 desired_offset_px=45.0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(res_1, "lost")
         self.assertEqual(
@@ -2463,6 +2479,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 pp.PierPose(x=170.0, y=315.0, yaw_deg=180.0, inliers=25, keyframe="tl_nt_l1"),
                 loc_2,
                 desired_offset_px=45.0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(res_2, "lost")
         self.assertLessEqual(len(held_history_2), 2, f"wall-clock cap must bound lag coasting: {held_history_2}")
@@ -2598,6 +2615,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 desired_offset_px=45.0,
                 init_frame=frame,
                 init_ocean=empty,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertTrue(ok)
         self.assertEqual(action._last_pier_bypass_mode, "3dof")
@@ -2732,6 +2750,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 pp.PierPose(x=120.0, y=-240.0, yaw_deg=1.0, inliers=26, keyframe="p2_r03"),
                 _Loc(),
                 desired_offset_px=45.0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(res_r, "ok")
         # Tick 1 (at x=-17.1, y=-131.8) must hold diagonal `forward+left`, never pure `forward`.
@@ -2780,6 +2799,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 pp.PierPose(x=-50.0, y=105.0, yaw_deg=-178.0, inliers=28, keyframe="p2_l05"),
                 _LocL(),
                 desired_offset_px=45.0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(res_l, "ok")
         self.assertFalse(any("backward" in s for s in held_history))
@@ -2856,6 +2876,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 pp.PierPose(x=-50.0, y=-115.0, yaw_deg=-178.0, inliers=24, keyframe="p2_l07"),
                 _LocOff(),
                 desired_offset_px=45.0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(res_off, "ok")
         self.assertIn(frozenset({"forward", "left"}), held_history)
@@ -2896,6 +2917,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                     pts=np.zeros((24, 2), dtype=np.float32),
                     desc=np.zeros((24, 128), dtype=np.float32),
                 ),
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(res_clear, "ok")
         self.assertEqual(saw_vo_anchor_after_clear[0], None)

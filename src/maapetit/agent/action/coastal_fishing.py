@@ -165,9 +165,9 @@ class _PxPerDegKwargs(TypedDict, total=False):
     px_per_deg: float
 
 
-def _tracker_px_per_deg_kwargs(tracker: CoastalAdaptiveTracker | None) -> _PxPerDegKwargs:
+def _tracker_px_per_deg_kwargs(tracker: CoastalAdaptiveTracker) -> _PxPerDegKwargs:
     """仅当 tracker 存在有限正数 `px_per_deg` 时返回透传参数，保持调用签名兼容。"""
-    if tracker is None or tracker.px_per_deg is None:
+    if tracker.px_per_deg is None:
         return {}
     val = float(tracker.px_per_deg)
     if np.isfinite(val) and val > 0.0:
@@ -871,7 +871,7 @@ class CoastalFishingAction(CustomAction):
         candidate: FishShadow,
         *,
         target_quality: str = "all",
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
     ) -> tuple[FishShadow | None, int]:
         """Confirm a fish shadow from a shifted camera angle before committing to cast.
 
@@ -941,7 +941,7 @@ class CoastalFishingAction(CustomAction):
         harvest_counts: Counter[str],
         cast_idx: int,
         drop_xy: tuple[int, int] | None = None,
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
         detect_reticle: Callable[[Frame], CastReticle | None] | None = None,
         duration_expired_fn: Callable[[], bool] | None = None,
         network_guard: NetworkReconnectGuard | None = None,
@@ -1302,7 +1302,7 @@ class CoastalFishingAction(CustomAction):
         max_duration_s: float,
         *,
         ocean_side: str | None = None,
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
         stop_on_ocean: bool = False,
         stop_on_front_ocean: bool = False,
         stop_on_shore_lane: bool = False,
@@ -1404,7 +1404,7 @@ class CoastalFishingAction(CustomAction):
         scan_sign: int,
         fallback_side: str,
         raised: bool = False,
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
         segment_fn: Callable[[Frame], tuple[Frame, Frame | None]] | None = None,
     ) -> tuple[str | None, bool, Frame | None]:
         """原地 360° 视觉找海（支持俯视弱海边锁定与多级递增抬头远望扫海，适配不同鼠标 DPI 并过滤顶部天空）。"""
@@ -1592,7 +1592,7 @@ class CoastalFishingAction(CustomAction):
         last_ocean_side: str,
         *,
         desired_offset_px: float,
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
         player_name: str | None = None,
         allow_map_return: bool = True,
     ) -> tuple[str | None, bool]:
@@ -1735,7 +1735,7 @@ class CoastalFishingAction(CustomAction):
         ocean_side: str,
         *,
         duration_s: float = _SMOOTH_TURN_BACKOFF_S,
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
     ) -> str:
         """平滑掉头前的带运动/停止守护短暂物理后退（长于 ~0.25s 转身动画），异常失焦时兜底安全松键。"""
         if runtime.stopped or duration_s <= 0.0:
@@ -1763,7 +1763,7 @@ class CoastalFishingAction(CustomAction):
         old_ocean_side: str,
         *,
         desired_offset_px: float,
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
         close_to_rock: bool = False,
         label: str = "海岸尽头岩石",
         config: SmoothTurnConfig | None = None,
@@ -1970,7 +1970,7 @@ class CoastalFishingAction(CustomAction):
         walk_time: float,
         last_turnaround_walk: float,
         quick_stall_streak: int,
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
         backoff_s: float = _SMOOTH_TURN_BACKOFF_S,
         label: str = "海岸尽头障碍",
         config: SmoothTurnConfig | None = None,
@@ -2023,7 +2023,7 @@ class CoastalFishingAction(CustomAction):
         pier_loc: CoastalPierLocalizer,
         *,
         desired_offset_px: float,
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
         init_vo_anchor: PierVoAnchor | None = None,
     ) -> str:
         """Closed-loop 3-DOF Bird's-Eye SIFT waypoint bypass around a recognized wooden pier.
@@ -2434,7 +2434,7 @@ class CoastalFishingAction(CustomAction):
         ocean_side: str,
         *,
         desired_offset_px: float,
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
         near_feet_px: int = 0,
         init_frame: Frame | None = None,
         init_ocean: Frame | None = None,
@@ -2821,7 +2821,7 @@ class CoastalFishingAction(CustomAction):
         old_ocean_side: str,
         *,
         desired_offset_px: float,
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
         recovery_level: int = 0,
     ) -> str:
         """Back away from pier/end-of-beach obstacles and rotate ~180 deg onto the opposite coastline.
@@ -3029,7 +3029,7 @@ class CoastalFishingAction(CustomAction):
         ocean_side: str,
         *,
         desired_offset_px: float,
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
         max_duration_s: float = 2.8,
     ) -> None:
         """Glide diagonally back toward the shoreline after clearing a deep concave cove or wide obstacle.
@@ -3130,7 +3130,7 @@ class CoastalFishingAction(CustomAction):
         ocean_side: str,
         *,
         desired_offset_px: float = 45.0,
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
         max_stages: int = 3,
         min_ocean_ratio: float = _INLAND_NUDGE_MIN_OCEAN_RATIO,
     ) -> int:
@@ -3347,7 +3347,7 @@ class CoastalFishingAction(CustomAction):
         adapter: ForegroundInput,
         ocean_side: str,
         *,
-        tracker: CoastalAdaptiveTracker | None = None,
+        tracker: CoastalAdaptiveTracker,
     ) -> bool:
         """v0.1.17 原版单步内陆轻绕：后退半步 → 内陆横移 → 轻转 55px → 沿新线前走 0.85s，任一步丢海/受阻即退回掉头。"""
         adapter.release()

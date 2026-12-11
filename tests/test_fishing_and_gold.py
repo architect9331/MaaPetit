@@ -543,7 +543,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         with patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]):
             # gold_only: frame1 has gold, both frame2 & transient retry frame2b only have ordinary fish -> reject & restore yaw.
             with patch.object(cf_mod, "detect_fish_shadows", side_effect=[[g1], [n1], [n1]]):
-                fish, yaw = action._verify_fish_multi_angle(rt, adapter, "left", g1, target_quality="gold_only")
+                fish, yaw = action._verify_fish_multi_angle(rt, adapter, "left", g1, target_quality="gold_only", tracker=cf_mod.CoastalAdaptiveTracker())
             self.assertIsNone(fish)
             self.assertEqual(yaw, 0)
             self.assertEqual(moves, [(-65, 0), (65, 0)])
@@ -551,7 +551,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
             # Transient surf-shimmer retry: frame2 misses once, frame2b recovers -> confirms without restoring yaw.
             moves.clear()
             with patch.object(cf_mod, "detect_fish_shadows", side_effect=[[g1], [], [g1]]):
-                fish, yaw = action._verify_fish_multi_angle(rt, adapter, "left", g1, target_quality="gold_only")
+                fish, yaw = action._verify_fish_multi_angle(rt, adapter, "left", g1, target_quality="gold_only", tracker=cf_mod.CoastalAdaptiveTracker())
             self.assertIsNotNone(fish)
             self.assertTrue(fish.is_gold)
             self.assertEqual(yaw, -65)
@@ -559,7 +559,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
 
             moves.clear()
             with patch.object(cf_mod, "detect_fish_shadows", side_effect=[[n1, g1], [n1, g1]]):
-                fish, yaw = action._verify_fish_multi_angle(rt, adapter, "right", g1, target_quality="gold_priority")
+                fish, yaw = action._verify_fish_multi_angle(rt, adapter, "right", g1, target_quality="gold_priority", tracker=cf_mod.CoastalAdaptiveTracker())
             self.assertIsNotNone(fish)
             self.assertTrue(fish.is_gold)
             self.assertEqual(yaw, 65)
@@ -567,7 +567,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
             moves.clear()
             distant = _fish(810, 305, dist=206, is_gold=True)
             with patch.object(cf_mod, "detect_fish_shadows", side_effect=[[g1], [distant], [distant]]):
-                fish, yaw = action._verify_fish_multi_angle(rt, adapter, "left", g1, target_quality="all")
+                fish, yaw = action._verify_fish_multi_angle(rt, adapter, "left", g1, target_quality="all", tracker=cf_mod.CoastalAdaptiveTracker())
             self.assertIsNone(fish)
             self.assertEqual(yaw, 0)
             self.assertEqual(moves, [(-65, 0), (65, 0)])
@@ -1919,6 +1919,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
                 "left",
                 desired_offset_px=140.0,
                 recovery_level=0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertEqual(new_side, "right")
@@ -1975,7 +1976,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
             patch.object(cf_mod, "segment_open_ocean", return_value=np.zeros((720, 1280), dtype=np.uint8)),
             patch.object(cf_mod, "analyze_coastline", side_effect=_fake_analyze),
         ):
-            new_side = action._turn_around(rt, _TurnAdapter(), "right", desired_offset_px=140.0, recovery_level=0)
+            new_side = action._turn_around(rt, _TurnAdapter(), "right", desired_offset_px=140.0, recovery_level=0, tracker=cf_mod.CoastalAdaptiveTracker())
 
         self.assertEqual(new_side, "left")
         self.assertEqual(yaw_moves, [175] * 18 + [-175] * 9)
@@ -1989,7 +1990,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
             patch.object(cf_mod, "segment_open_ocean", return_value=np.zeros((720, 1280), dtype=np.uint8)),
             patch.object(cf_mod, "analyze_coastline", return_value=ok_state),
         ):
-            action._turn_around(rt, _TurnAdapter(), "left", desired_offset_px=140.0, recovery_level=2)
+            action._turn_around(rt, _TurnAdapter(), "left", desired_offset_px=140.0, recovery_level=2, tracker=cf_mod.CoastalAdaptiveTracker())
 
         self.assertIn("W", held_keys)
         self.assertIn("D", held_keys)
@@ -2049,7 +2050,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg_scan),
             patch.object(cf_mod, "detect_ocean_side", return_value="left"),
         ):
-            side, ok = action._reacquire_lost_coast(rt, _WalkAdapter(), "left", desired_offset_px=140.0)
+            side, ok = action._reacquire_lost_coast(rt, _WalkAdapter(), "left", desired_offset_px=140.0, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual((side, ok), ("left", True))
         self.assertEqual(key_events, [])
 
@@ -2080,7 +2081,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
             patch.object(cf_mod, "detect_ocean_side", return_value="left"),
             patch.object(action, "_walk_guarded", side_effect=_fake_walk),
         ):
-            side2, ok2 = action._reacquire_lost_coast(rt, _WalkAdapter(), "left", desired_offset_px=140.0)
+            side2, ok2 = action._reacquire_lost_coast(rt, _WalkAdapter(), "left", desired_offset_px=140.0, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual((side2, ok2), ("left", True))
         self.assertEqual(key_events, [("walk", "forward"), ("walk", "backward"), ("walk", "right"), ("walk", "forward")])
 
@@ -2091,7 +2092,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", return_value=(empty_oc, empty_pr)),
             patch.object(cf_mod, "coastal_scene_motion", return_value=0.0),
         ):
-            side3, ok3 = action._reacquire_lost_coast(rt, _WalkAdapter(), "left", desired_offset_px=140.0)
+            side3, ok3 = action._reacquire_lost_coast(rt, _WalkAdapter(), "left", desired_offset_px=140.0, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual((side3, ok3), (None, False))
         # Every pressed key must be cleanly released.
         downs = [k for op, k in key_events if op == "down"]
@@ -2110,6 +2111,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
                 1.0,
                 ocean_side="left",
                 stop_if_ocean_lost=True,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(res_lost, "ocean_lost")
         self.assertEqual(key_events, [("down", "D"), ("up", "D")])
@@ -2119,7 +2121,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         key_events.clear()
         mot_seq = iter([0.0, 0.2, 0.4, 3.5, 4.0, 3.8, 3.6, 3.9])
         with patch.object(cf_mod, "coastal_scene_motion", side_effect=lambda *_a, **_kw: next(mot_seq, 3.5)):
-            res_turn = action._walk_guarded(rt, _WalkAdapter(), ("backward",), 0.95, ocean_side="left")
+            res_turn = action._walk_guarded(rt, _WalkAdapter(), ("backward",), 0.95, ocean_side="left", tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual(res_turn, "done")
         self.assertEqual(key_events, [("down", "S"), ("up", "S")])
 
@@ -2131,7 +2133,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_steps, (found_oc, empty_pr))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=3.5),
         ):
-            res_sea = action._walk_guarded(rt, _WalkAdapter(), ("forward",), 0.85, ocean_side=None, stop_on_ocean=True)
+            res_sea = action._walk_guarded(rt, _WalkAdapter(), ("forward",), 0.85, ocean_side=None, stop_on_ocean=True, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual(res_sea, "ocean")
         self.assertEqual(key_events, [("down", "W"), ("up", "W")])
 
@@ -2857,7 +2859,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 patch.object(cf_mod, "extend_ocean_with_surf", return_value=empty_m),
                 patch.object(cf_mod, "analyze_coastline", return_value=SimpleNamespace(ocean_ratio=0.30, steer_err_x=0.0)),
             ):
-                stage = action._try_inland_edge_nudge(runtime, adapter, ocean_side)
+                stage = action._try_inland_edge_nudge(runtime, adapter, ocean_side, tracker=cf_mod.CoastalAdaptiveTracker())
 
             self.assertEqual(stage, 1)
             self.assertEqual(len(released), 1)
@@ -2895,7 +2897,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 patch.object(action, "_walk_guarded", side_effect=_fake_walk),
                 patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: yaws.append((dx, dy))),
             ):
-                stage = action._try_inland_edge_nudge(runtime, adapter, "left")
+                stage = action._try_inland_edge_nudge(runtime, adapter, "left", tracker=cf_mod.CoastalAdaptiveTracker())
 
             self.assertEqual(stage, 0)
             self.assertEqual(yaws, [])
@@ -2923,7 +2925,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             patch.object(action, "_walk_guarded", side_effect=_fake_walk_lost),
             patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: yaws_lost.append((dx, dy))),
         ):
-            self.assertEqual(action._try_inland_edge_nudge(runtime, adapter, "right"), 0)
+            self.assertEqual(action._try_inland_edge_nudge(runtime, adapter, "right", tracker=cf_mod.CoastalAdaptiveTracker()), 0)
         # Unwinds the Stage-1 inland yaw (-55 -> +55) and steps seaward ("right") back onto the shore lane
         # without premature stop_on_ocean=True (which exits on tick 0 when ocean_ratio ~ 0.075).
         self.assertEqual(yaws_lost, [(-55, 0), (55, 0)])
@@ -2948,7 +2950,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             patch.object(action, "_walk_guarded", side_effect=_fake_walk_wall),
             patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: yaws_wall.append((dx, dy))),
         ):
-            self.assertEqual(action._try_inland_edge_nudge(runtime, adapter, "right"), 0)
+            self.assertEqual(action._try_inland_edge_nudge(runtime, adapter, "right", tracker=cf_mod.CoastalAdaptiveTracker()), 0)
         # Yaw is capped at 2 inland nudges (-55, -55) and unwound (+110) before seaward return.
         self.assertEqual(yaws_wall, [(-55, 0), (-55, 0), (110, 0)])
         self.assertEqual(calls_wall[-1], ("right",))
@@ -2984,7 +2986,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 ),
             ),
         ):
-            stage = action._try_inland_edge_nudge(runtime, adapter, "right", desired_offset_px=45.0)
+            stage = action._try_inland_edge_nudge(runtime, adapter, "right", desired_offset_px=45.0, tracker=cf_mod.CoastalAdaptiveTracker())
 
         self.assertEqual(stage, 3)
         self.assertEqual(seaward_returns, [("right", 45.0)])
@@ -3007,7 +3009,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             patch.object(cf_mod, "relative_camera"),
             patch.object(action, "_return_seaward_after_bypass") as mock_ret,
         ):
-            stage = action._try_inland_edge_nudge(runtime, adapter, "right")
+            stage = action._try_inland_edge_nudge(runtime, adapter, "right", tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual(stage, 2)
         mock_ret.assert_called_once()
 
@@ -3079,7 +3081,8 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             patch.object(cf_mod, "relative_camera"),
         ):
             stage = action._try_inland_edge_nudge(
-                runtime, adapter, "left", max_stages=1, min_ocean_ratio=0.14
+                runtime, adapter, "left", max_stages=1, min_ocean_ratio=0.14,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(stage, 0)
         # Only ran Stage 0 (3 steps) + abort seaward return (1 step); never escalated to Stage 2/3!
@@ -3117,6 +3120,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 stop_if_ocean_lost=True,
                 min_ocean_ratio=0.035,
                 step_s=0.10,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(res, "ocean_lost")
 
@@ -3159,6 +3163,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 ocean_side="right",
                 stop_on_ocean=True,
                 step_s=0.12,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertEqual(res, "ocean")
@@ -3203,6 +3208,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 ocean_side="right",
                 stop_on_front_ocean=True,
                 step_s=0.12,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
 
         self.assertEqual(res, "ocean")
@@ -3389,7 +3395,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
         ):
-            action._return_seaward_after_bypass(rt, _FakeAdapter(), "right", desired_offset_px=140.0)
+            action._return_seaward_after_bypass(rt, _FakeAdapter(), "right", desired_offset_px=140.0, tracker=cf_mod.CoastalAdaptiveTracker())
 
         self.assertEqual(calls["n"], 3)
         self.assertIn({"D"}, held_seq)
@@ -3426,7 +3432,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                     side_effect=lambda *_a, max_duration_s=2.8, **_kw: ret_calls.append(max_duration_s),
                 ),
             ):
-                stage = action._try_inland_edge_nudge(runtime, adapter, "left", desired_offset_px=45.0)
+                stage = action._try_inland_edge_nudge(runtime, adapter, "left", desired_offset_px=45.0, tracker=cf_mod.CoastalAdaptiveTracker())
             self.assertEqual(stage, 1)
             if expect_ret:
                 self.assertEqual(ret_calls, [1.2])
@@ -3511,6 +3517,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 ocean_side="right",
                 stop_on_front_ocean=True,
                 step_s=0.10,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
             )
         self.assertEqual(res, "done")
 
@@ -3561,7 +3568,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 side_effect=lambda _rt, _ad, keys, *_a, **_kw: walk_calls.append(tuple(keys)) or "ocean",
             ),
         ):
-            side, ok = action._reacquire_lost_coast(rt, ad, "right", desired_offset_px=140.0, allow_map_return=False)
+            side, ok = action._reacquire_lost_coast(rt, ad, "right", desired_offset_px=140.0, allow_map_return=False, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertTrue(ok)
         self.assertEqual(side, "left")
         self.assertEqual(walk_calls, [("forward",)])
