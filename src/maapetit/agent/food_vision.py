@@ -10,11 +10,11 @@ ratio. Find the [Z] keycap first, then check the adjacent gauge and food slot.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 import cv2
 import numpy as np
@@ -124,6 +124,30 @@ class OCRHitLike(Protocol):
     def box(self) -> tuple[int, int, int, int]: ...
 
 
+class _FoodRuntime(Protocol):
+    @property
+    def stopped(self) -> bool: ...
+    def ocr(
+        self,
+        *,
+        roi: Sequence[int],
+        frame: Frame | None = None,
+    ) -> Sequence[OCRHitLike]: ...
+    def click(
+        self,
+        x: int,
+        y: int,
+        *,
+        post_delay: float = 0.45,
+        hold_alt: bool = False,
+    ) -> bool: ...
+    def click_box(self, box: Sequence[int], *, post_delay: float = 0.45) -> bool: ...
+    def press_key(self, target: int | str, *, post_delay: float = 0.0) -> bool: ...
+    def sleep(self, seconds: float) -> None: ...
+    def capture(self) -> Frame | None: ...
+    def log(self, text: str, *, detail: bool = False) -> None: ...
+
+
 @dataclass(frozen=True)
 class _DismissSettled:
     result: tuple[bool, int, Frame | None]
@@ -168,7 +192,7 @@ def _matches_any_keyword(text: str, keywords: Iterable[str]) -> bool:
 
 
 def _matches_ocr_lines(texts: Iterable[str], keywords: Iterable[str]) -> bool:
-    parts = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
+    parts = [t.strip() for t in texts if t.strip()]
     if not parts:
         return False
     return _matches_any_keyword("".join(parts), keywords) or _matches_any_keyword(" ".join(parts), keywords)
@@ -189,8 +213,7 @@ def _find_cancel_hit(hits: Iterable[OCRHitLike]) -> OCRHitLike | None:
         (
             h
             for h in hits
-            if _matches_any_keyword(str(getattr(h, "text", "") or ""), OVEREAT_CANCEL_KEYWORDS)
-            and getattr(h, "box", None)
+            if _matches_any_keyword(h.text, OVEREAT_CANCEL_KEYWORDS)
         ),
         None,
     )
@@ -199,9 +222,7 @@ def _find_cancel_hit(hits: Iterable[OCRHitLike]) -> OCRHitLike | None:
 def _find_miracle_confirm_hit(hits: Iterable[OCRHitLike]) -> OCRHitLike | None:
     """Find the positive button (`确定` / `继续食用` / `Confirm` / `Eat More`), ignoring prompt sentences."""
     for h in hits:
-        if not getattr(h, "box", None):
-            continue
-        raw = str(getattr(h, "text", "") or "").strip()
+        raw = h.text.strip()
         if not raw or len(raw) > 12:
             continue
         if any(bad in raw for bad in ("吗", "嗎", "?", "？", "美味", "奇迹", "奇蹟", "烹饪", "烹飪", "食用吗")):
@@ -212,7 +233,7 @@ def _find_miracle_confirm_hit(hits: Iterable[OCRHitLike]) -> OCRHitLike | None:
 
 
 def _detect_overeat_confirm(
-    runtime: Any,
+    runtime: _FoodRuntime,
     image: Frame,
     *,
     inspect_bubble: bool = False,
@@ -222,7 +243,7 @@ def _detect_overeat_confirm(
     Returns `(confirmed, cancel_hit, is_miracle_dish)`.
     """
     choice_hits = runtime.ocr(roi=OVEREAT_CHOICE_ROI, frame=image)
-    choice_texts = [str(getattr(h, "text", "") or "") for h in choice_hits]
+    choice_texts = [h.text for h in choice_hits]
     has_continue_choice = any(
         _matches_any_keyword(t, OVEREAT_CONTINUE_KEYWORDS) for t in choice_texts
     )
@@ -232,7 +253,7 @@ def _detect_overeat_confirm(
     is_miracle = False
     if not confirmed or inspect_bubble:
         bubble_hits = runtime.ocr(roi=OVEREAT_BUBBLE_ROI, frame=image)
-        bubble_texts = [str(getattr(h, "text", "") or "") for h in bubble_hits]
+        bubble_texts = [h.text for h in bubble_hits]
         all_texts = (*choice_texts, *bubble_texts)
         is_miracle = is_miracle_food_confirm_texts(all_texts)
         if not confirmed:
@@ -243,7 +264,7 @@ def _detect_overeat_confirm(
 
 
 def _click_cancel_box(
-    runtime: Any,
+    runtime: _FoodRuntime,
     box: tuple[int, int, int, int],
     *,
     post_delay: float = 0.35,
@@ -252,40 +273,29 @@ def _click_cancel_box(
     if hold_alt:
         bx, by, bw, bh = (int(v) for v in box)
         cx, cy = bx + bw // 2, by + bh // 2
-        click_fn = getattr(runtime, "click", None)
-        if callable(click_fn):
-            try:
-                return click_fn(cx, cy, post_delay=post_delay, hold_alt=True) is not False
-            except TypeError:
-                pass
+        return runtime.click(cx, cy, post_delay=post_delay, hold_alt=True) is not False
     return runtime.click_box(box, post_delay=post_delay) is not False
 
 
 def _settle_choice_hit(
-    runtime: Any,
+    runtime: _FoodRuntime,
     hit: OCRHitLike,
     finder: Callable[[Iterable[OCRHitLike]], OCRHitLike | None],
 ) -> OCRHitLike:
     """Wait briefly when a right-side choice capsule is still sliding leftward into position."""
-    if getattr(runtime, "stopped", False):
+    if runtime.stopped:
         return hit
-    box = getattr(hit, "box", None)
-    if not box or len(box) != 4:
-        return hit
+    box = hit.box
     cx = float(box[0]) + float(box[2]) / 2.0
     if cx <= OVEREAT_CHOICE_SETTLED_MAX_CX:
-        return hit
-    sleep_fn = getattr(runtime, "sleep", None)
-    capture_fn = getattr(runtime, "capture", None)
-    if not (callable(sleep_fn) and callable(capture_fn)):
         return hit
     best_hit = hit
     prev_cx = cx
     for _ in range(2):
-        sleep_fn(0.25)
-        if getattr(runtime, "stopped", False):
+        runtime.sleep(0.25)
+        if runtime.stopped:
             break
-        refreshed = capture_fn()
+        refreshed = runtime.capture()
         if refreshed is None:
             break
         retry_hits = runtime.ocr(roi=OVEREAT_CHOICE_ROI, frame=refreshed)
@@ -301,34 +311,30 @@ def _settle_choice_hit(
     return best_hit
 
 
-def _settle_cancel_hit(runtime: Any, cancel_hit: OCRHitLike) -> OCRHitLike:
+def _settle_cancel_hit(runtime: _FoodRuntime, cancel_hit: OCRHitLike) -> OCRHitLike:
     return _settle_choice_hit(runtime, cancel_hit, _find_cancel_hit)
 
 
 def _retry_delayed_dialog_hit(
-    runtime: Any,
+    runtime: _FoodRuntime,
     probe_fn: Callable[[Frame], OCRHitLike | None],
     *,
     delay_s: float = 0.4,
 ) -> OCRHitLike | None:
     """Wait briefly once when a dialogue bubble finishes fading in before its action capsules appear."""
-    if getattr(runtime, "stopped", False):
+    if runtime.stopped:
         return None
-    sleep_fn = getattr(runtime, "sleep", None)
-    capture_fn = getattr(runtime, "capture", None)
-    if not (callable(sleep_fn) and callable(capture_fn)):
+    runtime.sleep(delay_s)
+    if runtime.stopped:
         return None
-    sleep_fn(delay_s)
-    if getattr(runtime, "stopped", False):
-        return None
-    refreshed = capture_fn()
+    refreshed = runtime.capture()
     if refreshed is None:
         return None
     return probe_fn(refreshed)
 
 
 def _confirm_miracle_food_dialog(
-    runtime: Any,
+    runtime: _FoodRuntime,
     image: Frame,
     *,
     known_miracle: bool = False,
@@ -342,13 +348,13 @@ def _confirm_miracle_food_dialog(
     choice_hits = runtime.ocr(roi=OVEREAT_CHOICE_ROI, frame=image)
     confirm_hit = _find_miracle_confirm_hit(choice_hits)
     is_miracle = known_miracle or is_miracle_food_confirm_texts(
-        str(getattr(h, "text", "") or "") for h in choice_hits
+        h.text for h in choice_hits
     )
     if not is_miracle or confirm_hit is None:
         modal_hits = runtime.ocr(roi=MIRACLE_MODAL_ROI, frame=image)
         if not is_miracle:
             is_miracle = is_miracle_food_confirm_texts(
-                str(getattr(h, "text", "") or "") for h in modal_hits
+                h.text for h in modal_hits
             )
         if is_miracle and confirm_hit is None:
             confirm_hit = _find_miracle_confirm_hit(modal_hits)
@@ -373,7 +379,7 @@ def _confirm_miracle_food_dialog(
     return True
 
 
-def _log_overeat_dismissed(runtime: Any, *, is_miracle: bool, via_escape: bool) -> None:
+def _log_overeat_dismissed(runtime: _FoodRuntime, *, is_miracle: bool, via_escape: bool) -> None:
     if is_miracle:
         action = "已按 Esc 取消" if via_escape else "已自动取消"
         runtime.log(
@@ -386,7 +392,7 @@ def _log_overeat_dismissed(runtime: Any, *, is_miracle: bool, via_escape: bool) 
 
 
 def _dismiss_overeat_confirm_detailed(
-    runtime: Any,
+    runtime: _FoodRuntime,
     frame: Frame | None = None,
     *,
     inspect_bubble: bool = False,
@@ -422,7 +428,7 @@ def _dismiss_overeat_confirm_detailed(
     return (True, is_miracle)
 
 
-def dismiss_overeat_confirm(runtime: Any, frame: Frame | None = None) -> bool:
+def dismiss_overeat_confirm(runtime: _FoodRuntime, frame: Frame | None = None) -> bool:
     """Detect and cancel the "现在似乎还不是很饿 / 似乎还是很饱" choice dialog without eating.
 
     In 《星布谷地》 this prompt renders as a standard bottom cream dialogue bubble paired with
@@ -436,7 +442,7 @@ def dismiss_overeat_confirm(runtime: Any, frame: Frame | None = None) -> bool:
 class _SafeEatSession:
     """Explicit state machine backing `perform_safe_eat` without nested `nonlocal` closures."""
 
-    runtime: Any
+    runtime: _FoodRuntime
     food_vision: FoodVision
     latest: Frame | None
     max_attempts: int = 2
@@ -456,26 +462,24 @@ class _SafeEatSession:
             self.stamina_toast_active_fn is not None
             or (
                 self.ref_st is not None
-                and getattr(self.ref_st, "low_stamina_toast", False)
+                and self.ref_st.low_stamina_toast
                 and not self.ref_st.hunger_zero
             )
         )
 
     def _is_gameplay_hud_visible(
         self,
-        img: Frame | None,
+        img: Frame,
         *,
         z_hud_visible: bool | None = None,
     ) -> bool:
-        if img is None:
-            return False
         if self.idle_hud_ready_fn is not None:
             return bool(self.idle_hud_ready_fn(img))
         return self.food_vision.is_hud_visible(img) if z_hud_visible is None else z_hud_visible
 
     def _is_recovered(
         self,
-        img: Frame | None,
+        img: Frame,
         st: FoodStatus,
         *,
         hud_visible: bool | None = None,
@@ -483,9 +487,9 @@ class _SafeEatSession:
         hud_ok = self._is_gameplay_hud_visible(img) if hud_visible is None else hud_visible
         if not hud_ok or st.hunger_zero:
             return False
-        if self.started_from_toast and getattr(st, "low_stamina_toast", False):
+        if self.started_from_toast and st.low_stamina_toast:
             return False
-        if self.stamina_toast_active_fn is not None and img is not None and bool(self.stamina_toast_active_fn(img)):
+        if self.stamina_toast_active_fn is not None and bool(self.stamina_toast_active_fn(img)):
             return False
         return True
 
@@ -615,13 +619,16 @@ class _SafeEatSession:
             return (False, None)
         return (True, self._after_overeat_dismiss(was_miracle=was_miracle))
 
-    def _wait_pre_eat_ready(self, attempt_idx: int) -> tuple[bool, int, Frame | None] | None:
+    def _wait_pre_eat_ready(
+        self,
+        attempt_idx: int,
+        pre_eat_ready_fn: Callable[[Frame], bool],
+    ) -> tuple[bool, int, Frame | None] | None:
         """按 Z 前等待主界面恢复空闲（未在使用工具且无弹窗/地图/对话遮挡），避免吞 Z。
 
         返回 `None` 表示已就绪可按 Z；返回三元组表示提前结束（已恢复/食物耗尽/停止/超时跳过）。
         仅当调用方显式传入 `pre_eat_ready_fn` 时启用，保持既有 `idle_hud_ready_fn` 行为零变更。
         """
-        assert self.pre_eat_ready_fn is not None
         if self.latest is None:
             self.latest = self.runtime.capture()
             if self.latest is None:
@@ -629,7 +636,7 @@ class _SafeEatSession:
         step_s = max(0.10, min(0.20, float(self.poll_interval_s)))
         pre_deadline = task_time.monotonic() + max(0.0, float(self.pre_eat_timeout_s))
         while not self.runtime.stopped:
-            if bool(self.pre_eat_ready_fn(self.latest)):
+            if bool(pre_eat_ready_fn(self.latest)):
                 st_pre = self.food_vision.inspect(self.latest)
                 if st_pre.hud_visible and not st_pre.food_configured:
                     return (False, 0, self.latest)
@@ -642,7 +649,7 @@ class _SafeEatSession:
                     if rechk is None:
                         return (False, 0, None)
                     self.latest = rechk
-                    if bool(self.pre_eat_ready_fn(self.latest)):
+                    if bool(pre_eat_ready_fn(self.latest)):
                         st_re = self.food_vision.inspect(self.latest)
                         if st_re.hud_visible and not st_re.food_configured:
                             return (False, 0, self.latest)
@@ -670,9 +677,7 @@ class _SafeEatSession:
                 return (False, 0, None)
             self.latest = nxt
         if not self.runtime.stopped:
-            log_fn = getattr(self.runtime, "log", None)
-            if callable(log_fn):
-                log_fn("进食前等待空闲主界面超时（仍在使用工具或存在界面遮挡），本次跳过按 Z。", detail=True)
+            self.runtime.log("进食前等待空闲主界面超时（仍在使用工具或存在界面遮挡），本次跳过按 Z。", detail=True)
         return (False, 0, self.latest)
 
     def _check_occluding_modal(
@@ -709,7 +714,7 @@ class _SafeEatSession:
     ) -> tuple[bool, tuple[bool, int, Frame | None] | None]:
         """Press `[Z]` once and poll until recovered, modal handled, stopped, or timed out."""
         if self.pre_eat_ready_fn is not None:
-            early = self._wait_pre_eat_ready(attempt_idx)
+            early = self._wait_pre_eat_ready(attempt_idx, self.pre_eat_ready_fn)
             if early is not None:
                 return (False, early)
 
@@ -730,10 +735,16 @@ class _SafeEatSession:
             if self.runtime.stopped:
                 return (False, (False, 0, self.latest))
 
-            self.latest = self.runtime.capture()
-            z_hud_up = self.food_vision.is_hud_visible(self.latest)
-            hud_up = self._is_gameplay_hud_visible(self.latest, z_hud_visible=z_hud_up)
-            st = self.food_vision.inspect(self.latest)
+            curr = self.runtime.capture()
+            self.latest = curr
+            if curr is None:
+                saw_eat_anim = True
+                if task_time.monotonic() >= deadline:
+                    break
+                continue
+            z_hud_up = self.food_vision.is_hud_visible(curr)
+            hud_up = self._is_gameplay_hud_visible(curr, z_hud_visible=z_hud_up)
+            st = self.food_vision.inspect(curr)
             if (
                 (not hud_up)
                 or (not z_hud_up)
@@ -741,7 +752,7 @@ class _SafeEatSession:
             ):
                 saw_eat_anim = True
 
-            if self._is_recovered(self.latest, st, hud_visible=hud_up):
+            if self._is_recovered(curr, st, hud_visible=hud_up):
                 # 由力气不足 toast 触发且启用进食前守卫时，若按 Z 后 <0.9s toast 就自然消失且从未见到
                 # HUD 隐藏/饥饿值变化，继续短暂观察避免把工具残余提示淡出误判为吃成功。
                 now_poll = task_time.monotonic()
@@ -755,11 +766,11 @@ class _SafeEatSession:
                 ):
                     toast_wait_polls += 1
                     continue
-                return (False, (True, 1, self.latest))
+                return (False, (True, 1, curr))
 
-            if self.latest is not None and not z_hud_up and not hud_up:
+            if not z_hud_up and not hud_up:
                 modal_outcome = self._check_occluding_modal(
-                    self.latest,
+                    curr,
                     miracle_confirm_clicks=miracle_confirm_clicks,
                     deadline=deadline,
                 )
@@ -807,7 +818,7 @@ class _SafeEatSession:
 
 
 def perform_safe_eat(
-    runtime: Any,
+    runtime: _FoodRuntime,
     food_vision: FoodVision,
     ref_frame: Frame | None,
     *,
@@ -1010,11 +1021,10 @@ class FoodVision:
                 return (x + px + tw // 2, y + py + th // 2)
         return None
 
-    def is_hud_visible(self, frame: Frame | None) -> bool:
+    def is_hud_visible(self, frame: Frame) -> bool:
         """Return True if the bottom-right [Z] quick-eat keycap is visible."""
         return (
-            frame is not None
-            and frame.ndim == 3
+            frame.ndim == 3
             and frame.shape[0] >= 720
             and frame.shape[1] >= 1280
             and self._locate_z_keycap(frame) is not None
@@ -1034,9 +1044,9 @@ class FoodVision:
             best = max(best, float(cv2.minMaxLoc(valid)[1]))
         return best
 
-    def inspect(self, frame: Frame | None) -> FoodStatus:
+    def inspect(self, frame: Frame) -> FoodStatus:
         """Detect the visible food slot and whether the gauge or toast requires eating."""
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280 or not self.ready:
+        if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280 or not self.ready:
             return FoodStatus(False, False, False)
 
         key = self._locate_z_keycap(frame)
