@@ -5,6 +5,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { SwitchButton, buildHotkeyCombo } from '@/components/FormControls';
 import { DesktopOnlyWrapper } from '@/components/ui/DesktopOnlyWrapper';
+import { HelpTip } from '@/components/ui/HelpTip';
 import { KeycapButton } from '@/components/ui/KeycapButton';
 
 type HotkeyField = 'startTasks' | 'stopTasks' | 'toggleDialogue';
@@ -125,84 +126,84 @@ export function HotkeySection() {
     {
       field: 'startTasks',
       label: t('settings.hotkeysStartTasks'),
-      desc: '启动当前选中实例的任务队列',
+      desc: '点击右侧按键框后直接按下目标按键或组合键完成录制',
       value: hotkeys.startTasks || DEFAULT_HOTKEYS.startTasks,
     },
     {
       field: 'stopTasks',
       label: t('settings.hotkeysStopTasks'),
-      desc: '立即停止当前实例正在执行的任务',
+      desc: '立即停止当前正在运行的自动流任务（不应与开始任务快捷键相同）',
       value: hotkeys.stopTasks || DEFAULT_HOTKEYS.stopTasks,
     },
     {
       field: 'toggleDialogue',
       label: t('residentAssist.hotkeyToggleLabel'),
-      desc: '随时启停已勾选的常驻辅助项',
+      desc: '支持键盘按键、组合键以及鼠标侧键 1 / 侧键 2 / 中键',
       value: toggleDialogueKey,
     },
   ];
 
   return (
-    <section id="section-hotkeys" className="space-y-6 scroll-mt-4">
+    <section id="section-hotkeys" className="space-y-4">
+      <h2 className="text-base font-bold text-text-primary">{t('settings.hotkeys')}</h2>
+
       <DesktopOnlyWrapper>
-        <div className="space-y-6">
-          {/* Top standalone block: 全局快捷键 (05d) */}
-          <div className="space-y-1">
-            <h2 className="text-[15px] font-semibold text-text-primary pb-1">
-              {t('settings.hotkeysGlobal')}
-            </h2>
-            <div className="mp-s-row">
-              <div className="min-w-0">
-                <div className="mp-s-label">{t('settings.hotkeysGlobal')}</div>
-                <p className="mp-s-desc">{t('settings.hotkeysGlobalHint')}</p>
+        <div className="space-y-4">
+          {/* 按键映射白卡 */}
+          <div className="mp-card">
+            {rows.map(({ field, label, desc, value }) => {
+              const defaultVal = DEFAULT_HOTKEYS[field];
+              const isRecording = recordingField === field;
+              const isCustomized = value !== defaultVal;
+              return (
+                <div key={field} className="mp-set-row">
+                  <div className="mp-set-row-left">
+                    <div className="mp-set-row-label">
+                      <span>{label}</span>
+                      <HelpTip alwaysVisible content={desc} />
+                    </div>
+                  </div>
+                  <div className="mp-set-row-right">
+                    {isRecording && (
+                      <span className="text-xs text-text-muted">按 Esc 取消</span>
+                    )}
+                    <KeycapButton
+                      recordId={field}
+                      value={formatHotkeyDisplay(value)}
+                      recording={isRecording}
+                      recordingLabel={t('redesign.hotkey.recording')}
+                      isCustomized={isCustomized}
+                      resetTitle={`${t('redesign.hotkey.resetDefault')} (${defaultVal})`}
+                      ariaLabel={label}
+                      onStartRecord={() => setRecordingField(isRecording ? null : field)}
+                      onReset={() =>
+                        setHotkeys({
+                          ...hotkeys,
+                          [field]: defaultVal,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* 全局快捷键开关白卡 */}
+          <div className="mp-card">
+            <div className="mp-set-row">
+              <div className="mp-set-row-left">
+                <div className="mp-set-row-label">
+                  <span>{t('settings.hotkeysGlobal')}</span>
+                  <HelpTip alwaysVisible content={t('settings.hotkeysGlobalHint')} />
+                </div>
               </div>
-              <div className="mp-s-ctrl">
+              <div className="mp-set-row-right">
                 <SwitchButton
                   value={hotkeys.globalEnabled ?? false}
                   onChange={(v) => setHotkeys({ ...hotkeys, globalEnabled: v })}
                 />
               </div>
-            </div>
-          </div>
-
-          {/* Key mapping hairline rows */}
-          <div className="space-y-1">
-            <h2 className="text-[15px] font-semibold text-text-primary pb-1">按键映射</h2>
-            <div>
-              {rows.map(({ field, label, desc, value }) => {
-                const defaultVal = DEFAULT_HOTKEYS[field];
-                const isRecording = recordingField === field;
-                const isCustomized = value !== defaultVal;
-                return (
-                  <div key={field} className="mp-s-row">
-                    <div className="min-w-0">
-                      <div className="mp-s-label">{label}</div>
-                      <p className="mp-s-desc">{desc}</p>
-                    </div>
-                    <div className="mp-s-ctrl">
-                      {isRecording && (
-                        <span className="text-xs text-text-muted">按 Esc 取消</span>
-                      )}
-                      <KeycapButton
-                        recordId={field}
-                        value={formatHotkeyDisplay(value)}
-                        recording={isRecording}
-                        recordingLabel={t('redesign.hotkey.recording')}
-                        isCustomized={isCustomized}
-                        resetTitle={`${t('redesign.hotkey.resetDefault')} (${defaultVal})`}
-                        ariaLabel={label}
-                        onStartRecord={() => setRecordingField(isRecording ? null : field)}
-                        onReset={() =>
-                          setHotkeys({
-                            ...hotkeys,
-                            [field]: defaultVal,
-                          })
-                        }
-                      />
-                    </div>
-                  </div>
-                );
-              })}
             </div>
           </div>
 
@@ -229,12 +230,6 @@ export function HotkeySection() {
               </span>
             </div>
           )}
-
-          {/* Bottom soft hint box (05d) */}
-          <div className="rounded-[10px] border border-border bg-bg-panel px-4 py-3 text-xs leading-5 text-text-secondary">
-            {t('settings.hotkeysHint')}
-            {t('residentAssist.hotkeyHintExtra')}
-          </div>
         </div>
       </DesktopOnlyWrapper>
     </section>

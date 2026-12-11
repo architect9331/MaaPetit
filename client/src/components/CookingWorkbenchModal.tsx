@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
 import { CookingHandbookDetail } from './handbook/CookingHandbookDetail';
-import { HandbookBack, HandbookCard, HandbookLayoutToggle, handbookControl, handbookGrid, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
+import { HandbookBack, HandbookLayoutToggle, HandbookMark, HandbookProgressPill, handbookGrid, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
-import { cookingDetails, cookingItems, cuisineById, recipeUsesItem } from '@/utils/handbookCooking';
+import { cookingItems, cuisineById, recipeUsesItem } from '@/utils/handbookCooking';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
@@ -104,13 +104,10 @@ function QualityBadge({ quality }: { quality: DishQuality }) {
   return (
     <span
       className={clsx(
-        'inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-semibold leading-none',
-        quality === 'gold' &&
-          'border-amber-500/40 bg-amber-500/15 text-text-primary',
-        quality === 'purple' &&
-          'border-purple-500/35 bg-purple-500/14 text-text-primary',
-        quality === 'normal' &&
-          'border-emerald-500/30 bg-emerald-500/10 text-text-primary',
+        'mp-pill',
+        quality === 'gold' && 'mp-pill-gold',
+        quality === 'purple' && 'mp-pill-purple',
+        quality === 'normal' && 'mp-pill-ok',
       )}
     >
       {getQualityLabel(quality)}
@@ -122,7 +119,7 @@ function BuffBadge({ recipe }: { recipe: CuisineRecipe }) {
   const { t } = useTranslation();
   if (recipe.buffFamily === 'none') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-bg-tertiary/70 px-2 py-0.5 text-xs text-text-secondary">
+      <span className="mp-pill mp-pill-neutral">
         {t('cookingWorkbench.pureStamina')}
       </span>
     );
@@ -130,7 +127,7 @@ function BuffBadge({ recipe }: { recipe: CuisineRecipe }) {
   return (
     <span
       className={clsx(
-        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold',
+        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold',
         recipe.buffFamily === 'fishing' &&
           'border-sky-500/35 bg-sky-500/12 text-text-primary',
         recipe.buffFamily === 'stealth' &&
@@ -150,7 +147,7 @@ function BuffBadge({ recipe }: { recipe: CuisineRecipe }) {
       <Sparkles className="h-3 w-3 shrink-0" />
       <span>{getRecipeBuffLabel(recipe)}</span>
       {recipe.buffChance !== null && (
-        <span className="ml-0.5 rounded bg-black/8 dark:bg-white/12 px-1 py-0.5 text-[10px] font-semibold leading-none tabular-nums">
+        <span className="ml-0.5 rounded bg-black/8 dark:bg-white/12 px-1.5 py-0.5 text-xs font-semibold leading-none tabular-nums">
           {recipe.buffChance === 100
             ? t('cookingWorkbench.buffGuaranteed')
             : `${recipe.buffChance}%`}
@@ -214,13 +211,13 @@ function RecipeCard({
   }, [costBreakdown, materialCost, t]);
 
   return (
-    <div className="relative flex flex-col justify-between gap-3 rounded-2xl border border-border bg-bg-primary p-4 transition-colors hover:border-accent/40">
+    <div className="relative flex flex-col justify-between gap-3 rounded-[8px] border border-border bg-bg-elevated p-4 shadow-[var(--mp-card-shadow)] transition-colors hover:border-border-strong">
       <div className="space-y-2.5">
         {/* 顶行：菜名、品质、厨具、回复力气 */}
         <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              <button type="button" onClick={onOpen} className="inline-flex items-center gap-2 text-left text-[15px] font-bold text-text-primary hover:underline after:absolute after:inset-0 after:rounded-2xl">
+              <button type="button" onClick={onOpen} className="inline-flex items-center gap-2 text-left text-[15px] font-bold text-text-primary hover:underline after:absolute after:inset-0 after:rounded-[8px]">
                 <HandbookItemIcon name={recipe.name} size={36} rounded />{displayName}
               </button>
               <QualityBadge quality={recipe.quality} />
@@ -259,7 +256,7 @@ function RecipeCard({
                     +{recipe.stamina}
                   </div>
                   {efficiency !== null && (
-                    <div className="mt-0.5 text-[11px] text-text-secondary tabular-nums">
+                    <div className="mt-0.5 text-xs text-text-secondary tabular-nums">
                       {t('cookingWorkbench.staminaPerCoin', {
                         ratio: formatStaminaPerCoin(efficiency),
                       })}
@@ -622,27 +619,40 @@ export function CookingWorkbenchModal({
         <header className="mp-page-header">
           <div className="mp-page-header-left">
             {backBanner}
-            <h1 className="mp-page-title">{t('cookingWorkbench.title')}</h1>
-            <div role="tablist" className="mp-tabs">
-              {cookingTabs.map((item) => {
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => { setDetailId(null); setTab(item.id); }}
-                    className={clsx('mp-tab', active && 'active')}
-                  >
-                    <span>{item.label}</span>
-                    {'badge' in item && item.badge && (
-                      <span className="ml-1.5 text-xs tabular-nums opacity-75">{item.badge}</span>
-                    )}
-                  </button>
-                );
-              })}
+            <div role="tablist" aria-label={t('cookingWorkbench.title')} className="mp-rail">
+              <div className="mp-rail-scroll">
+                {cookingTabs.map((item) => {
+                  const active = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setDetailId(null);
+                        setTab(item.id);
+                      }}
+                      className={clsx('mp-rail-tab', active && 'is-active')}
+                    >
+                      <span>{item.label}</span>
+                      {item.id === 'pantry' && selectedPantry.size > 0 && (
+                        <span className="ml-1 text-xs tabular-nums opacity-75">
+                          ({selectedPantry.size})
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+          </div>
+          <div className="mp-page-header-right">
+            <HandbookProgressPill
+              label="食谱收集"
+              current={owned.size}
+              total={totalRecipes}
+            />
           </div>
         </header>
       ) : (
@@ -727,114 +737,124 @@ export function CookingWorkbenchModal({
 
         {/* ── Tab 1: 食谱与 Buff 速查 ── */}
         {tab === 'catalog' && (
-          <div className="flex-1 flex flex-col gap-5">
-              {/* 筛选条件卡片 */}
-              <div className="rounded-2xl border border-border bg-bg-primary p-4 space-y-3.5">
-                {/* 搜索框 + 排序 + 零稀有材料开关 */}
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <div className="relative flex-1 min-w-[220px]">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-secondary" />
-                    <input
-                      type="text"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      placeholder={t('cookingWorkbench.searchPlaceholder')}
-                      className="w-full rounded-xl border border-border bg-bg-secondary py-2 pl-9 pr-8 text-sm text-text-primary placeholder:text-text-secondary placeholder:opacity-100 focus:border-accent focus:outline-none"
-                    />
-                    {query && (
-                      <button
-                        type="button"
-                        onClick={() => setQuery('')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-text-secondary hover:text-text-primary"
-                        aria-label={t('cookingWorkbench.clearSearch')}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
+          <div className="flex-1 flex flex-col gap-3">
+              {/* 筛选条件卡片（匹配第八章 plan-cook-01-catalog.html 四行紧凑布局 + 右上视图切换） */}
+              <div className="mp-card p-3 space-y-2">
+                {/* Row 1: 搜索框 + 排序分段 + 快捷筛选 + 右侧视图切换 */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                    <div className="relative flex items-center h-8 min-w-[176px] flex-1 max-w-[260px] rounded-[8px] border border-border bg-bg-elevated px-2.5 gap-2 focus-within:border-accent transition-colors">
+                      <Search className="h-3.5 w-3.5 text-text-muted shrink-0 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        placeholder={t('cookingWorkbench.searchPlaceholder')}
+                        className="w-full min-w-0 bg-transparent text-[13px] text-text-primary placeholder:text-text-secondary placeholder:opacity-100 focus:outline-none"
+                      />
+                      {query && (
+                        <button
+                          type="button"
+                          onClick={() => setQuery('')}
+                          className="rounded p-0.5 text-text-muted hover:text-text-primary shrink-0"
+                          aria-label={t('cookingWorkbench.clearSearch')}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
 
-                  <div className="flex items-center gap-1 rounded-xl border border-border/80 bg-bg-secondary p-1">
-                    {(
-                      [
-                        { id: 'default', label: t('cookingWorkbench.sortDefault') },
-                        { id: 'stamina_desc', label: t('cookingWorkbench.sortStamina') },
-                        { id: 'efficiency_desc', label: t('cookingWorkbench.sortEfficiency') },
-                        { id: 'price_desc', label: t('cookingWorkbench.sortPrice') },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setSortBy(opt.id)}
-                        className={clsx(
-                          'rounded-lg px-2.5 py-1 text-xs font-medium transition-colors',
-                          sortBy === opt.id
-                            ? clsx(handbookSelected, 'font-semibold')
-                            : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
+                    <div className="mp-segmented" role="group" aria-label={t('cookingWorkbench.sortDefault')}>
+                      {(
+                        [
+                          { id: 'default', label: t('cookingWorkbench.sortDefault') },
+                          { id: 'stamina_desc', label: t('cookingWorkbench.sortStamina') },
+                          { id: 'efficiency_desc', label: t('cookingWorkbench.sortEfficiency') },
+                          { id: 'price_desc', label: t('cookingWorkbench.sortPrice') },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setSortBy(opt.id)}
+                          className={clsx(
+                            'mp-segmented-item',
+                            sortBy === opt.id ? 'is-active text-text-primary' : 'text-text-secondary',
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setZeroRareOnly((v) => !v)}
-                    className={clsx(
-                      'rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors',
-                      zeroRareOnly
-                        ? clsx(handbookSelected, 'font-semibold')
-                        : 'border-border bg-bg-secondary text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-                    )}
-                    title={t('cookingWorkbench.zeroRareTooltip')}
-                  >
-                    {t('cookingWorkbench.zeroRareOnly')}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setUnownedOnly((v) => !v)}
-                    className={clsx(
-                      'rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors',
-                      unownedOnly
-                        ? clsx(handbookSelected, 'font-semibold')
-                        : 'border-border bg-bg-secondary text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-                    )}
-                    title={t('cookingWorkbench.unownedOnlyTooltip')}
-                  >
-                    {t('cookingWorkbench.unownedOnly')}
-                  </button>
-
-                  {hasActiveCatalogFilter && (
                     <button
                       type="button"
-                      onClick={resetCatalogFilters}
-                      className="inline-flex items-center gap-1 rounded-xl border border-border bg-bg-secondary px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
+                      onClick={() => setZeroRareOnly((v) => !v)}
+                      className={clsx('mp-dex-chip', zeroRareOnly && 'active')}
+                      title={t('cookingWorkbench.zeroRareTooltip')}
                     >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      {t('cookingWorkbench.reset')}
+                      {t('cookingWorkbench.zeroRareOnly')}
                     </button>
-                  )}
+
+                    <button
+                      type="button"
+                      onClick={() => setUnownedOnly((v) => !v)}
+                      className={clsx('mp-dex-chip', unownedOnly && 'active')}
+                      title={t('cookingWorkbench.unownedOnlyTooltip')}
+                    >
+                      {t('cookingWorkbench.unownedOnly')}
+                    </button>
+
+                    {customDishIds.size > 0 && (
+                      <button
+                        type="button"
+                        aria-pressed={customOnly}
+                        onClick={() => setCustomOnly((prev) => !prev)}
+                        className={clsx('mp-dex-chip', customOnly && 'active')}
+                      >
+                        仅看已自定义 ({customDishIds.size})
+                      </button>
+                    )}
+
+                    {hasActiveCatalogFilter && (
+                      <button
+                        type="button"
+                        onClick={resetCatalogFilters}
+                        className="mp-btn mp-btn-sm mp-btn-ghost"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>{t('cookingWorkbench.reset')}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {customDishIds.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={resetAllCustomSlots}
+                        className="mp-btn mp-btn-sm mp-btn-ghost"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>重置全部自定义 ({customDishIds.size})</span>
+                      </button>
+                    )}
+                    <HandbookLayoutToggle value={layout} onChange={setLayout} />
+                  </div>
                 </div>
 
-                {/* 分类筛选（独立成行并展示每类数量） */}
-                <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3">
-                  <span className="text-xs font-medium text-text-secondary mr-1">
+                {/* Row 2: 分类筛选 */}
+                <div className="flex flex-wrap items-center gap-1 border-t border-border pt-2 text-xs">
+                  <span className="font-semibold text-text-secondary mr-1">
                     {t('cookingWorkbench.category')}
                   </span>
                   <button
                     type="button"
                     onClick={() => setCategory('all')}
-                    className={clsx(
-                      'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium border transition-colors',
-                      category === 'all'
-                        ? clsx(handbookSelected, 'font-semibold')
-                        : 'bg-bg-secondary text-text-secondary border-border/60 hover:bg-bg-hover hover:text-text-primary',
-                    )}
+                    className={clsx('mp-dex-chip sm', category === 'all' && 'active')}
                   >
                     <span>{t('cookingWorkbench.all')}</span>
-                    <span className="text-[11px] opacity-70 tabular-nums">{totalRecipes}</span>
+                    <span className="opacity-75 tabular-nums">{totalRecipes}</span>
                   </button>
                   {DISH_CATEGORIES.map((cat) => (
                     <button
@@ -842,36 +862,26 @@ export function CookingWorkbenchModal({
                       type="button"
                       onClick={() => setCategory(cat.id)}
                       title={getCategoryHint(cat.id)}
-                      className={clsx(
-                        'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium border transition-colors',
-                        category === cat.id
-                          ? clsx(handbookSelected, 'font-semibold')
-                          : 'bg-bg-secondary text-text-secondary border-border/60 hover:bg-bg-hover hover:text-text-primary',
-                      )}
+                      className={clsx('mp-dex-chip sm', category === cat.id && 'active')}
                     >
                       <span>{getCategoryLabel(cat.id)}</span>
-                      <span className="text-[11px] opacity-70 tabular-nums">
+                      <span className="opacity-75 tabular-nums">
                         {categoryCounts[cat.id] ?? 0}
                       </span>
                     </button>
                   ))}
                 </div>
 
-                {/* 厨具 + 品质 */}
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border/60 pt-3">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs font-medium text-text-secondary mr-1">
+                {/* Row 3: 厨具 + 品质 */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border pt-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="font-semibold text-text-muted mr-1">
                       {t('cookingWorkbench.appliance')}
                     </span>
                     <button
                       type="button"
                       onClick={() => setAppliance('all')}
-                      className={clsx(
-                        'rounded-lg px-2.5 py-1 text-xs font-medium border transition-colors',
-                        appliance === 'all'
-                          ? clsx(handbookSelected, 'font-semibold')
-                          : 'bg-bg-secondary text-text-secondary border-border/60 hover:bg-bg-hover hover:text-text-primary',
-                      )}
+                      className={clsx('mp-dex-chip sm', appliance === 'all' && 'active')}
                     >
                       {t('cookingWorkbench.all')}
                     </button>
@@ -880,33 +890,21 @@ export function CookingWorkbenchModal({
                         key={app.id}
                         type="button"
                         onClick={() => setAppliance(app.id)}
-                        className={clsx(
-                          'rounded-lg px-2.5 py-1 text-xs font-medium border transition-colors',
-                          appliance === app.id
-                            ? clsx(handbookSelected, 'font-semibold')
-                            : 'bg-bg-secondary text-text-secondary border-border/60 hover:bg-bg-hover hover:text-text-primary',
-                        )}
+                        className={clsx('mp-dex-chip sm', appliance === app.id && 'active')}
                       >
                         {getApplianceLabel(app.id)}
                       </button>
                     ))}
                   </div>
 
-                  <div className="hidden h-4 w-px bg-border/70 sm:block" />
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs font-medium text-text-secondary mr-1">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="font-semibold text-text-muted mr-1">
                       {t('cookingWorkbench.quality')}
                     </span>
                     <button
                       type="button"
                       onClick={() => setQuality('all')}
-                      className={clsx(
-                        'rounded-lg px-2.5 py-1 text-xs font-medium border transition-colors',
-                        quality === 'all'
-                          ? clsx(handbookSelected, 'font-semibold')
-                          : 'bg-bg-secondary text-text-secondary border-border/60 hover:bg-bg-hover hover:text-text-primary',
-                      )}
+                      className={clsx('mp-dex-chip sm', quality === 'all' && 'active')}
                     >
                       {t('cookingWorkbench.all')}
                     </button>
@@ -915,12 +913,7 @@ export function CookingWorkbenchModal({
                         key={q.id}
                         type="button"
                         onClick={() => setQuality(q.id)}
-                        className={clsx(
-                          'rounded-lg px-2.5 py-1 text-xs font-medium border transition-colors',
-                          quality === q.id
-                            ? clsx(handbookSelected, 'font-semibold')
-                            : 'bg-bg-secondary text-text-secondary border-border/60 hover:bg-bg-hover hover:text-text-primary',
-                        )}
+                        className={clsx('mp-dex-chip sm', quality === q.id && 'active')}
                       >
                         {getQualityLabel(q.id)}
                       </button>
@@ -928,20 +921,15 @@ export function CookingWorkbenchModal({
                   </div>
                 </div>
 
-                {/* Buff 词条筛选 */}
-                <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3">
-                  <span className="text-xs font-medium text-text-secondary mr-1">
+                {/* Row 4: Buff 词条筛选 */}
+                <div className="flex flex-wrap items-center gap-1 border-t border-border pt-2 text-xs">
+                  <span className="font-semibold text-text-muted mr-1">
                     {t('cookingWorkbench.buff')}
                   </span>
                   <button
                     type="button"
                     onClick={() => setBuffFamily('all')}
-                    className={clsx(
-                      'rounded-lg px-2.5 py-1 text-xs font-medium border transition-colors',
-                      buffFamily === 'all'
-                        ? clsx(handbookSelected, 'font-semibold')
-                        : 'bg-bg-secondary text-text-secondary border-border/60 hover:bg-bg-hover hover:text-text-primary',
-                    )}
+                    className={clsx('mp-dex-chip sm', buffFamily === 'all' && 'active')}
                   >
                     {t('cookingWorkbench.allBuffs')}
                   </button>
@@ -952,10 +940,8 @@ export function CookingWorkbenchModal({
                       onClick={() => setBuffFamily(b.id)}
                       title={getBuffFamilySummary(b.id)}
                       className={clsx(
-                        'rounded-lg px-2.5 py-1 text-xs font-medium border transition-colors',
-                        buffFamily === b.id
-                          ? clsx(handbookSelected, 'font-semibold')
-                          : 'bg-bg-secondary text-text-secondary border-border/60 hover:bg-bg-hover hover:text-text-primary',
+                        'mp-dex-chip sm',
+                        buffFamily === b.id ? 'active text-text-primary' : 'text-text-secondary',
                       )}
                     >
                       {getBuffFamilyLabel(b.id)}
@@ -964,7 +950,7 @@ export function CookingWorkbenchModal({
                 </div>
 
                 {selectedBuffDef && (
-                  <p className="rounded-xl border border-accent/25 bg-accent/8 px-3 py-2 text-xs text-text-secondary">
+                  <p className="rounded-[8px] border border-accent/25 bg-[var(--mp-accent-soft)] px-3 py-1.5 text-xs text-text-secondary">
                     <span className="font-semibold text-text-primary">
                       {getBuffFamilyLabel(selectedBuffDef.id)}:{' '}
                     </span>
@@ -973,66 +959,90 @@ export function CookingWorkbenchModal({
                 )}
               </div>
 
-              {/* 结果统计栏 */}
-              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-text-secondary">
-                <span className="tabular-nums">
-                  {t('cookingWorkbench.matchCountPrefix')}{' '}
-                  <strong className="text-text-primary">{filteredRecipes.length}</strong>{' '}
-                  {t('cookingWorkbench.matchCountSuffix', { total: totalRecipes })}
-                </span>
-                <span>
-                  {t('cookingWorkbench.syncHintPrefix')}{' '}
-                  <Check className="inline h-3.5 w-3.5 text-success" />{' '}
-                  {t('cookingWorkbench.syncHintSuffix')}
-                </span>
-              </div>
-
-              {/* 菜谱网格与共享自定义筛选条（网格与列表共用） */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <HandbookLayoutToggle value={layout} onChange={setLayout} />
-                  {itemId && (
-                    <button type="button" onClick={() => setItemId(null)} className={handbookControl}>
-                      {cookingItems[itemId]?.name} ×
-                    </button>
-                  )}
+              {itemId && (
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setItemId(null)} className="mp-dex-chip active">
+                    <span>{cookingItems[itemId]?.name} ×</span>
+                  </button>
                 </div>
-                {customDishIds.size > 0 && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      aria-pressed={customOnly}
-                      onClick={() => setCustomOnly((prev) => !prev)}
-                      className={clsx(handbookControl, customOnly && handbookSelected)}
-                    >
-                      仅看已自定义 ({customDishIds.size})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={resetAllCustomSlots}
-                      className={clsx(handbookControl, 'inline-flex items-center gap-1.5')}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      重置全部自定义
-                    </button>
-                  </div>
-                )}
-              </div>
+              )}
+
               {filteredRecipes.length > 0 ? (
-                <div className={layout === 'grid' ? handbookGrid : 'grid grid-cols-1 gap-3.5 md:grid-cols-2'}>
+                <div className={layout === 'grid' ? handbookGrid : 'grid grid-cols-1 gap-3 md:grid-cols-2'}>
                   {filteredRecipes.map((recipe) => {
                     const selections = cuisineCustom.dishes[recipe.id] ?? {};
                     const cost = getRecipeMaterialCost(recipe, selections);
+                    const eff = getStaminaPerCoin(recipe, selections);
+                    const isCustom = Object.keys(selections).length > 0;
+                    const qualityTone =
+                      recipe.quality === 'gold'
+                        ? 'gold'
+                        : recipe.quality === 'purple'
+                          ? 'purple'
+                          : 'neutral';
+                    const hasBuff = recipe.buffFamily !== 'none';
+                    const buffText = hasBuff
+                      ? getRecipeBuffLabel(recipe)
+                      : t('cookingWorkbench.pureStamina');
+
                     return layout === 'grid' ? (
-                      <HandbookCard key={recipe.id} name={getRecipeName(recipe)} icon={recipe.name}
-                        badge={`${getCategoryLabel(recipe.category)} · ${getQualityLabel(recipe.quality)}`}
-                        subtitle={<>
-                          {cookingDetails[recipe.name]?.level ? t('handbook.cookingLevel', { level: cookingDetails[recipe.name].level }) + ' · ' : ''}
-                          {recipe.stamina !== null ? t('handbook.stamina', { value: recipe.stamina }) + (cost !== null ? ' · ' : '') : ''}
-                          {cost !== null ? t('handbook.price', { price: formatMaterialCost(cost) }) : ''}<br /><BuffBadge recipe={recipe} />
-                        </>}
-                        onOpen={() => setDetailId(recipe.id)} mark={{ checked: owned.has(recipe.id),
-                          label: t('cookingWorkbench.markOwnedAria', { name: getRecipeName(recipe) }), onToggle: () => toggleOwned(recipe.id) }} />
+                      <article key={recipe.id} className="mp-dex-card text-text-primary">
+                        <div className="mp-dex-card-top">
+                          <div className="mp-dex-thumb">
+                            <HandbookItemIcon name={recipe.name} size={40} />
+                          </div>
+                          <div className="mp-dex-card-info">
+                            <button
+                              type="button"
+                              onClick={() => setDetailId(recipe.id)}
+                              className="mp-dex-card-title text-left after:absolute after:inset-0 after:rounded-[8px]"
+                            >
+                              {getRecipeName(recipe)}
+                            </button>
+                            <div className="mp-dex-card-meta">
+                              <span className="mp-pill neutral">{getCategoryLabel(recipe.category)}</span>
+                              <span className={clsx('mp-pill', qualityTone)}>
+                                {getQualityLabel(recipe.quality)}
+                              </span>
+                              <span>{getApplianceLabel(recipe.appliance)}</span>
+                            </div>
+                          </div>
+                          <div className="relative z-10">
+                            <HandbookMark
+                              checked={owned.has(recipe.id)}
+                              label={t('cookingWorkbench.markOwnedAria', { name: getRecipeName(recipe) })}
+                              onToggle={() => toggleOwned(recipe.id)}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="mp-dex-card-meta !justify-between">
+                          <span className="font-bold text-text-primary">
+                            {recipe.stamina !== null
+                              ? `+${recipe.stamina} 力气`
+                              : t('cookingWorkbench.staminaTbd')}
+                          </span>
+                          {eff !== null && (
+                            <strong className="font-bold text-accent tabular-nums">
+                              {formatStaminaPerCoin(eff)} 力气/碎钱
+                            </strong>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1">
+                          <div className="flex items-center gap-1 min-w-0 flex-wrap">
+                            <span className={clsx('mp-pill', hasBuff ? 'accent' : 'neutral text-text-secondary')}>
+                              {buffText}
+                            </span>
+                            {isCustom && <span className="mp-pill accent">已自定义</span>}
+                          </div>
+                          {cost !== null && (
+                            <span className="text-xs text-text-secondary tabular-nums whitespace-nowrap shrink-0">
+                              材料价 {formatMaterialCost(cost)} 碎钱
+                            </span>
+                          )}
+                        </div>
+                      </article>
                     ) : (
                       <RecipeCard
                         key={recipe.id}
@@ -1548,7 +1558,7 @@ export function CookingWorkbenchModal({
                                   )}
                                 />
                                 <span>{getRecipeName(recipe)}</span>
-                                <span className="text-[11px] text-text-secondary">
+                                <span className="text-xs text-text-secondary">
                                   {getApplianceLabel(recipe.appliance)}
                                 </span>
                                 {checked && <Check className="h-3.5 w-3.5 text-success shrink-0" />}

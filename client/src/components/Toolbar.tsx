@@ -165,6 +165,7 @@ export function Toolbar({
   const { t } = useTranslation();
   const {
     instance,
+    otherInstanceRunning,
     selectAllTasks,
     collapseAllTasks,
     updateInstance,
@@ -205,6 +206,10 @@ export function Toolbar({
     useShallow((state) => ({
       // 直接派生当前实例（而非渲染时调用 getActiveInstance），保证实例切换或内容变化时重新渲染
       instance: state.instances.find((i) => i.id === state.activeInstanceId) || null,
+      // 单流运行互斥（第八章规格 #6）：任一其他自动流运行中时，空闲流禁用「开始任务」
+      otherInstanceRunning: state.instances.some(
+        (i) => i.id !== state.activeInstanceId && i.isRunning,
+      ),
       selectAllTasks: state.selectAllTasks,
       collapseAllTasks: state.collapseAllTasks,
       updateInstance: state.updateInstance,
@@ -1799,7 +1804,8 @@ export function Toolbar({
   }, [instance?.id, instance?.isRunning, isStopping]);
 
   // canRun 只检查是否有启用的任务；运行中时按钮用于停止，不应禁用
-  const isDisabled = (tasks.length === 0 || !canRun) && !isStartStopRunning;
+  const isDisabled =
+    (tasks.length === 0 || !canRun || otherInstanceRunning) && !isStartStopRunning;
 
   // 获取启动按钮的文本
   const getStartButtonText = () => {

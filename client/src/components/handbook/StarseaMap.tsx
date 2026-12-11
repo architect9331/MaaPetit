@@ -95,7 +95,7 @@ export function StarseaMap({
           {/* Station text marker */}
           <div
             style={{ left: `${optionB.station.xPct}%`, top: `${optionB.station.yPct}%` }}
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#829bd3]/55 bg-[#152442]/80 px-2 py-0.5 text-[11px] font-medium text-[#e7edff] whitespace-nowrap"
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#829bd3]/55 bg-[#152442]/80 px-2 py-0.5 text-xs font-medium text-[#e7edff] whitespace-nowrap"
           >
             {stationLabel}
           </div>
@@ -141,7 +141,7 @@ export function StarseaMap({
                   {isVisited && (
                     <span
                       aria-hidden="true"
-                      className="absolute -right-1 -top-1 grid h-4 w-4 place-items-center rounded-full bg-[#152847] border border-[#ffe0a1]/80 text-[10px] font-bold text-[#ffe0a1] leading-none"
+                      className="absolute -right-1 -top-1 grid h-4 w-4 place-items-center rounded-full bg-[#152847] border border-[#ffe0a1]/80 text-xs font-bold text-[#ffe0a1] leading-none"
                     >
                       ✓
                     </span>
@@ -149,7 +149,7 @@ export function StarseaMap({
                 </span>
                 <span
                   className={clsx(
-                    'rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none whitespace-nowrap shadow-xs',
+                    'rounded-full px-1.5 py-0.5 text-xs font-medium leading-none whitespace-nowrap shadow-xs',
                     active
                       ? 'bg-[#ffe0a1] text-[#1a1408] font-semibold'
                       : lit

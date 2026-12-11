@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Info, Plus, Trash2, UserRound } from 'lucide-react';
+import { Info, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { aggregatorMutate, getAggregatorIdentity, setAggregatorIdentity, getAggregatorClientToken, normalizeStarCode, setAggregatorOwnerToken } from '@/services/aggregatorService';
@@ -25,7 +25,7 @@ export function IdentityDialog({ onClose }: { onClose: () => void }) {
     if (issue) { setError(t(`aggregator.validation.${issue.code}`)); return; }
     try { setAggregatorIdentity(identity); toast.success(t('aggregator.identitySaved')); onClose(); } catch { setError(t('aggregator.validation.invalid_star_code')); }
   };
-  return <AggregatorDialog width={580} title={<span className="inline-flex items-center gap-2"><UserRound className="w-4 h-4 text-accent" /><span>{t('aggregator.identityTitle')}</span></span>} onClose={onClose} footer={<><button className={buttonClass} onClick={onClose}>{t('common.cancel')}</button><button className={primaryClass} onClick={save}>{t('common.save')}</button></>}>
+  return <AggregatorDialog width={580} title={t('aggregator.identityTitle')} onClose={onClose} footer={<><button className={buttonClass} onClick={onClose}>{t('common.cancel')}</button><button className={primaryClass} onClick={save}>{t('common.save')}</button></>}>
     <p className="text-sm text-text-secondary">{t('aggregator.identityHint')}</p><IdentityFields value={identity} onChange={setIdentity} />{error && <p role="alert" className="text-error text-sm">{error}</p>}
   </AggregatorDialog>;
 }
@@ -100,7 +100,7 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
     <form id={id} onSubmit={event => { event.preventDefault(); void publish(); }}>
       <fieldset disabled={busy} className="space-y-4 min-w-0">
         {restoredFromDraft && <p role="status" className="rounded-lg bg-accent/10 px-3 py-2 text-xs text-text-secondary">{t('aggregator.draftRestored')}</p>}
-        <p className="text-sm text-text-secondary">{t('aggregator.publishHint')}</p>
+        {channel !== 'shop' && <p className="text-sm text-text-secondary">{t('aggregator.publishHint')}</p>}
         {!['vegetable_price', 'featured_flower'].includes(channel) && <IdentityFields value={identity} onChange={setIdentity} />}
         {channel === 'shop' && <Field label={t('aggregator.batchNames')}><textarea className={`${inputClass} min-h-36`} value={names} onChange={e => setNames(e.target.value)} placeholder={t('aggregator.batchHint')} /></Field>}
         {channel === 'vegetable_price' && <>

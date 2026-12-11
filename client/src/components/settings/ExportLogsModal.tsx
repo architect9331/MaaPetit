@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2, CheckCircle, XCircle, FolderOpen, Copy, Check } from 'lucide-react';
+import { Loader2, FolderOpen, Copy, Check } from 'lucide-react';
 import { DialogFrame } from '@/components/ui/DialogFrame';
 
 type ExportStatus = 'exporting' | 'success' | 'error';
@@ -39,19 +39,11 @@ export function ExportLogsModal({
   const busy = status === 'exporting';
 
   const titleNode =
-    status === 'success' ? (
-      <span className="inline-flex items-center gap-2">
-        <CheckCircle className="w-4 h-4 text-success shrink-0" />
-        <span>{t('debug.logsExported')}</span>
-      </span>
-    ) : status === 'error' ? (
-      <span className="inline-flex items-center gap-2">
-        <XCircle className="w-4 h-4 text-error shrink-0" />
-        <span>{t('debug.exportLogsFailed')}</span>
-      </span>
-    ) : (
-      <span>{t('debug.exportLogs')}</span>
-    );
+    status === 'success'
+      ? t('debug.logsExported')
+      : status === 'error'
+        ? t('debug.exportLogsFailed')
+        : t('debug.exportLogs');
 
   return (
     <DialogFrame

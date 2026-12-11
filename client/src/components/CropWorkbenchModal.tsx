@@ -1,7 +1,7 @@
 import { useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
 import { CropHandbookDetail } from './handbook/CropHandbookDetail';
-import { HandbookBack, HandbookCard, HandbookChoice, HandbookLayoutToggle, HandbookSearch,
+import { HandbookBack, HandbookCard, HandbookChoice, HandbookLayoutToggle, HandbookMark, HandbookProgressPill, HandbookSearch,
   handbookControl, handbookGrid, handbookSelected, type HandbookLayout, type ProgressFilter } from './handbook/HandbookUI';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { cropDetails } from '@/utils/handbookCrops';
@@ -350,27 +350,35 @@ export function CropWorkbenchModal({
         <header className="mp-page-header">
           <div className="mp-page-header-left">
             {backBanner}
-            <h1 className="mp-page-title">{t('cropWorkbench.title')}</h1>
-            <div role="tablist" className="mp-tabs">
-              {cropTabs.map((item) => {
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => { setDetailSeed(null); setTab(item.id); }}
-                    className={clsx('mp-tab', active && 'active')}
-                  >
-                    <span>{item.label}</span>
-                    {'badge' in item && (
-                      <span className="ml-1.5 text-xs tabular-nums opacity-75">{item.badge}</span>
-                    )}
-                  </button>
-                );
-              })}
+            <div role="tablist" aria-label={t('cropWorkbench.title')} className="mp-rail">
+              <div className="mp-rail-scroll">
+                {cropTabs.map((item) => {
+                  const active = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setDetailSeed(null);
+                        setTab(item.id);
+                      }}
+                      className={clsx('mp-rail-tab', active && 'is-active')}
+                    >
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+          </div>
+          <div className="mp-page-header-right">
+            <HandbookProgressPill
+              label="果实图鉴"
+              current={ownedFruits.size}
+              total={totalFruitsCount}
+            />
           </div>
         </header>
       ) : (
@@ -448,25 +456,118 @@ export function CropWorkbenchModal({
               setTab('radiant');
             }} />
         </div> : <>
-          {tab === 'handbook' && <div className="space-y-4">
-            <div className="flex flex-wrap gap-2">
-              <HandbookSearch value={query} onChange={setQuery} />
-              <HandbookLayoutToggle value={layout} onChange={setLayout} />
+          {tab === 'handbook' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+                  <HandbookSearch
+                    value={query}
+                    onChange={setQuery}
+                    placeholder={isZh ? '搜索作物名称或拼音' : t('handbook.search')}
+                  />
+                  <HandbookChoice
+                    value={progressFilter}
+                    onChange={setProgressFilter}
+                    label={t('handbook.progress')}
+                    options={[
+                      { id: 'all', label: `${t('handbook.labels.all')} ${CROP_CATALOG.length}` },
+                      {
+                        id: 'missing',
+                        label: `${t('handbook.labels.missing')} ${CROP_CATALOG.filter((c) => {
+                          const fid = cropDetails[c.seedId]?.fruits.normal;
+                          return fid === undefined || !ownedFruits.has(fid);
+                        }).length}`,
+                      },
+                      {
+                        id: 'owned',
+                        label: `${t('handbook.labels.owned')} ${CROP_CATALOG.filter((c) => {
+                          const fid = cropDetails[c.seedId]?.fruits.normal;
+                          return fid !== undefined && ownedFruits.has(fid);
+                        }).length}`,
+                      },
+                    ]}
+                  />
+                </div>
+                <HandbookLayoutToggle value={layout} onChange={setLayout} />
+              </div>
+
+              {visibleCrops.length ? (
+                <div className={layout === 'grid' ? handbookGrid : 'space-y-2'}>
+                  {visibleCrops.map((crop) => {
+                    const detail = cropDetails[crop.seedId];
+                    const fruitId = detail?.fruits.normal;
+                    const planted = fruitId !== undefined && ownedFruits.has(fruitId);
+                    const name = isZh ? crop.name : detail?.enName || crop.name;
+                    const cycleText = isZh
+                      ? `${crop.stages} 天熟 · ${crop.rounds} 茬`
+                      : crop.singleDay
+                        ? t('cropWorkbench.singleDayCrop')
+                        : t('cropWorkbench.multiDayCrop', { rounds: crop.rounds });
+
+                    if (layout === 'list') {
+                      return (
+                        <HandbookCard
+                          key={crop.seedId}
+                          name={name}
+                          icon={crop.name}
+                          layout="list"
+                          subtitle={`${cycleText} · ${t('handbook.price', { price: crop.basePrice })}`}
+                          onOpen={() => setDetailSeed(crop.seedId)}
+                          mark={
+                            fruitId !== undefined
+                              ? {
+                                  checked: planted,
+                                  label: `${t('handbook.markPlanted')} · ${name}`,
+                                  onToggle: () => toggleOwnedFruit(fruitId),
+                                }
+                              : undefined
+                          }
+                        />
+                      );
+                    }
+
+                    return (
+                      <article key={crop.seedId} className="mp-dex-card">
+                        <div className="mp-dex-card-top !items-center">
+                          <div className="mp-dex-thumb lg">
+                            <HandbookItemIcon name={crop.name} size={52} />
+                          </div>
+                          <div className="mp-dex-card-info">
+                            <button
+                              type="button"
+                              onClick={() => setDetailSeed(crop.seedId)}
+                              className="mp-dex-card-title text-left after:absolute after:inset-0 after:rounded-[8px]"
+                            >
+                              {name}
+                            </button>
+                            <div className="mp-dex-card-meta">
+                              <span>{cycleText}</span>
+                            </div>
+                            <div className="mp-dex-card-meta">
+                              <span className="font-semibold text-text-primary">
+                                {crop.basePrice} {isZh ? '碎钱' : ''}
+                              </span>
+                            </div>
+                          </div>
+                          {fruitId !== undefined && (
+                            <div className="relative z-10 self-start">
+                              <HandbookMark
+                                checked={planted}
+                                label={`${t('handbook.markPlanted')} · ${name}`}
+                                onToggle={() => toggleOwnedFruit(fruitId)}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-sm text-text-secondary">{t('handbook.noResults')}</p>
+              )}
             </div>
-            <HandbookChoice value={progressFilter} onChange={setProgressFilter} label={t('handbook.progress')}
-              options={(['all', 'missing', 'owned'] as const).map((id) => ({ id, label: t(`handbook.labels.${id}`) }))} />
-            {visibleCrops.length ? <div className={layout === 'grid' ? handbookGrid : 'space-y-2'}>
-              {visibleCrops.map((crop) => {
-                const detail = cropDetails[crop.seedId];
-                const fruitId = detail?.fruits.normal;
-                const planted = fruitId !== undefined && ownedFruits.has(fruitId);
-                const name = isZh ? crop.name : detail?.enName || crop.name;
-                return <HandbookCard key={crop.seedId} name={name} icon={crop.name} layout={layout}
-                  subtitle={t('handbook.price', { price: crop.basePrice })} onOpen={() => setDetailSeed(crop.seedId)}
-                  mark={fruitId !== undefined ? { checked: planted, label: `${t('handbook.markPlanted')} · ${name}`, onToggle: () => toggleOwnedFruit(fruitId) } : undefined} />;
-              })}
-            </div> : <p className="text-sm text-text-secondary">{t('handbook.noResults')}</p>}
-          </div>}
+          )}
 
           {/* ── Tab 1: 农作物阵型 & 68 种焕彩果王诱变 ── */}
           {tab === 'radiant' && (

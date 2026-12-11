@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
-import { ArrowLeft, Check, Grid2X2, List, X } from 'lucide-react';
+import { ArrowLeft, Check, Grid2X2, List, Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { ModalPortal, useModalFocusTrap } from '../ui/Modal';
@@ -12,7 +12,7 @@ export const handbookControl =
   'rounded-[8px] border border-border bg-bg-elevated px-3 py-1.5 text-[13px] text-text-primary hover:border-border-strong transition-colors';
 export const handbookSelected =
   'border-accent! bg-accent/15! text-text-primary font-semibold ring-1 ring-accent/35';
-export const handbookGrid = 'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
+export const handbookGrid = 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4';
 
 export function WorkbenchBackPill({
   label,
@@ -22,14 +22,38 @@ export function WorkbenchBackPill({
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-bg-elevated px-2.5 text-[12px] font-medium text-text-secondary hover:border-accent/50 hover:text-accent transition-colors whitespace-nowrap shrink-0"
-    >
+    <button type="button" onClick={onClick} className="mp-dex-crumb">
       <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
       <span>返回 {label}</span>
     </button>
+  );
+}
+
+export function HandbookProgressPill({
+  label,
+  current,
+  total,
+  tone = 'accent',
+}: {
+  label: string;
+  current: number;
+  total: number;
+  tone?: 'accent' | 'ok';
+}) {
+  const pct = Math.min(100, Math.round((current / Math.max(1, total)) * 100));
+  return (
+    <div className="mp-dex-prog" aria-label={`${label} ${current}/${total}`}>
+      <span>{label}</span>
+      <span className="text-text-primary">
+        {current} / {total}
+      </span>
+      <span className="mp-dex-prog-bar" aria-hidden="true">
+        <span
+          className={clsx('mp-dex-prog-fill', (tone === 'ok' || pct === 100) && 'ok')}
+          style={{ width: `${pct}%` }}
+        />
+      </span>
+    </div>
   );
 }
 
@@ -41,6 +65,7 @@ export function HandbookModal({
   children,
   saveFailed,
   variant = 'modal',
+  headerLeft,
   headerExtra,
   backBanner,
   noBodyPadding = false,
@@ -52,6 +77,7 @@ export function HandbookModal({
   children: ReactNode;
   saveFailed?: boolean;
   variant?: 'modal' | 'page';
+  headerLeft?: ReactNode;
   headerExtra?: ReactNode;
   backBanner?: ReactNode;
   noBodyPadding?: boolean;
@@ -70,9 +96,13 @@ export function HandbookModal({
         <header className="mp-page-header">
           <div className="mp-page-header-left">
             {backBanner}
-            <h1 id={titleId} className="mp-page-title">
-              {title}
-            </h1>
+            {headerLeft ? (
+              headerLeft
+            ) : (
+              <h1 id={titleId} className="mp-page-title">
+                {title}
+              </h1>
+            )}
           </div>
           {headerExtra && <div className="mp-page-header-right">{headerExtra}</div>}
         </header>
@@ -165,23 +195,33 @@ export function HandbookBack({ onBack }: { onBack: () => void }) {
 export function HandbookSearch({
   value,
   onChange,
+  placeholder,
+  className,
 }: {
   value: string;
   onChange: (query: string) => void;
+  placeholder?: string;
+  className?: string;
 }) {
   const { t } = useTranslation();
+  const label = placeholder ?? t('handbook.search');
   return (
-    <input
-      type="search"
-      aria-label={t('handbook.search')}
-      placeholder={t('handbook.search')}
+    <div
       className={clsx(
-        handbookControl,
-        'min-w-0 flex-1 placeholder:text-text-secondary placeholder:opacity-100',
+        'relative flex items-center h-8 min-w-[180px] flex-1 max-w-[280px] rounded-[8px] border border-border bg-bg-elevated px-2.5 gap-2 focus-within:border-accent transition-colors',
+        className,
       )}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-    />
+    >
+      <Search className="w-3.5 h-3.5 text-text-muted shrink-0 pointer-events-none" aria-hidden="true" />
+      <input
+        type="search"
+        aria-label={label}
+        placeholder={label}
+        className="w-full min-w-0 bg-transparent text-[13px] text-text-primary placeholder:text-text-secondary placeholder:opacity-100 focus:outline-none"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </div>
   );
 }
 
@@ -197,14 +237,14 @@ export function HandbookChoice<T extends string>({
   label: string;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
+    <div role="group" aria-label={label} className="mp-segmented">
       {options.map((option) => (
         <button
           key={option.id}
           type="button"
           aria-pressed={option.id === value}
           onClick={() => onChange(option.id)}
-          className={clsx(handbookControl, option.id === value && handbookSelected)}
+          className={clsx('mp-segmented-item', option.id === value && 'is-active')}
         >
           {option.label}
         </button>
@@ -222,7 +262,7 @@ export function HandbookLayoutToggle({
 }) {
   const { t } = useTranslation();
   return (
-    <div role="group" aria-label={t('handbook.layout')} className="inline-flex gap-1.5">
+    <div role="group" aria-label={t('handbook.layout')} className="mp-segmented">
       {(
         [
           ['grid', Grid2X2],
@@ -234,10 +274,10 @@ export function HandbookLayoutToggle({
           type="button"
           aria-label={t(`handbook.${mode}`)}
           aria-pressed={value === mode}
-          className={clsx(handbookControl, value === mode && handbookSelected)}
+          className={clsx('mp-segmented-item !px-2', value === mode && 'is-active')}
           onClick={() => onChange(mode)}
         >
-          <Icon size={16} />
+          <Icon size={14} />
         </button>
       ))}
     </div>
@@ -260,12 +300,9 @@ export function HandbookMark({
       onClick={onToggle}
       title={label}
       aria-label={label}
-      className={clsx(
-        'grid h-8 w-8 shrink-0 place-items-center rounded-full border bg-bg-elevated hover:border-accent transition-colors',
-        checked ? 'border-success text-success bg-success/10' : 'border-border text-text-secondary',
-      )}
+      className={clsx('mp-dex-check', checked && 'on')}
     >
-      <Check size={16} />
+      <Check size={14} strokeWidth={2.5} />
     </button>
   );
 }
@@ -288,37 +325,41 @@ export function HandbookCard({
   mark?: { checked: boolean; label: string; onToggle: () => void };
 }) {
   return (
-    <article className="relative min-w-0 rounded-[8px] border border-border bg-bg-elevated hover:border-border-strong transition-colors">
+    <article className="relative min-w-0 rounded-[8px] border border-border bg-bg-elevated shadow-[var(--mp-card-shadow)] hover:border-border-strong transition-colors">
       <button
         type="button"
         onClick={onOpen}
         className={clsx(
-          'flex min-h-24 w-full min-w-0 gap-2.5 rounded-[8px] p-3',
-          layout === 'grid'
-            ? 'flex-col items-center pt-10 text-center'
-            : 'items-center pr-12 text-left',
+          'flex w-full min-w-0 items-center gap-3 rounded-[8px] text-left',
+          layout === 'grid' ? 'p-3.5 pr-11' : 'px-3.5 py-2.5 pr-12',
         )}
       >
-        <HandbookItemIcon name={icon} size={layout === 'grid' ? 60 : 38} rounded />
-        <span className="flex min-w-0 flex-col gap-1">
-          {badge && (
-            <span
-              className={clsx(
-                'inline-flex items-center rounded-[4px] border border-accent/40 bg-bg-panel px-1.5 py-0.5 text-[12px] font-medium text-text-primary w-fit',
-                layout === 'grid' && 'absolute left-2.5 top-2.5',
-              )}
-            >
-              {badge}
-            </span>
+        <span
+          className={clsx(
+            'shrink-0 grid place-items-center rounded-[8px] bg-bg-panel border border-border/60 overflow-hidden',
+            layout === 'grid' ? 'w-12 h-12' : 'w-10 h-10',
           )}
-          <span className="break-words text-sm font-semibold text-text-primary">{name}</span>
+        >
+          <HandbookItemIcon name={icon} size={layout === 'grid' ? 42 : 34} rounded />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className="break-words text-sm font-semibold text-text-primary leading-5">
+              {name}
+            </span>
+            {badge && (
+              <span className="mp-pill mp-pill-neutral border-accent/35 text-text-primary">
+                {badge}
+              </span>
+            )}
+          </span>
           {subtitle && (
-            <span className="break-words text-xs text-text-secondary">{subtitle}</span>
+            <span className="break-words text-xs text-text-secondary leading-4">{subtitle}</span>
           )}
         </span>
       </button>
       {mark && (
-        <div className="absolute right-2 top-2">
+        <div className="absolute right-3 top-3">
           <HandbookMark {...mark} />
         </div>
       )}

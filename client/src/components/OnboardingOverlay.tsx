@@ -108,77 +108,192 @@ export function OnboardingOverlay() {
     if (!document.querySelector(connectAnchor)) return;
 
     startedRef.current = true;
+    const initialAddTaskOpen = isDesktopShell
+      ? Boolean(shell?.showAddTaskPanel)
+      : useAppStore.getState().showAddTaskPanel;
+    const setAddTaskVisible = (visible: boolean) => {
+      if (isDesktopShell && shell) {
+        shell.setShowAddTaskPanel(visible);
+      } else {
+        setShowAddTaskPanel(visible);
+      }
+    };
 
-    const steps: DriveStep[] = [
-      {
-        element: connectAnchor,
-        popover: {
-          title: t('onboarding.title'),
-          description: isDesktopShell
-            ? t('onboarding.desktopMessage')
-            : t('onboarding.message'),
-          side: isDesktopShell ? 'bottom' : 'left',
-          align: isDesktopShell ? 'end' : 'start',
-          showButtons: ['next'],
-          nextBtnText: t('onboarding.next'),
-        },
-      },
-      {
-        element: '#tab-bar-area',
-        popover: {
-          title: t('onboarding.tabBarTitle'),
-          description: isDesktopShell
-            ? t('onboarding.desktopTabBarMessage')
-            : t('onboarding.tabBarMessage'),
-          side: isDesktopShell ? 'right' : 'bottom',
-          align: 'start',
-          showButtons: ['previous', 'next'],
-          prevBtnText: t('onboarding.prev'),
-          nextBtnText: t('onboarding.next'),
-        },
-      },
-      {
-        element: '#task-queue-area',
-        popover: {
-          title: t('onboarding.taskListTitle'),
-          description: t('onboarding.taskListMessage'),
-          side: isDesktopShell ? 'right' : 'top',
-          align: isDesktopShell ? 'start' : 'center',
-          showButtons: ['previous', 'next'],
-          prevBtnText: t('onboarding.prev'),
-          nextBtnText: t('onboarding.next'),
-          // 进入"添加任务"步骤前，先打开面板并等待裁切容器实际可见再推进
-          onNextClick: (_el, _step, { driver: d }) => {
-            setShowAddTaskPanel(true);
-            void waitForElementVisible('#add-task-panel').then((visible) => {
-              if (visible) d.moveNext();
-            });
+    const steps: DriveStep[] = isDesktopShell
+      ? [
+          {
+            element: connectAnchor,
+            popover: {
+              title: t('onboarding.title', '连接游戏窗口'),
+              description: t('onboarding.desktopMessage'),
+              side: 'top',
+              align: 'start',
+              showButtons: ['next'],
+              nextBtnText: t('onboarding.next'),
+            },
           },
-        },
-      },
-      {
-        element: '#add-task-panel',
-        popover: {
-          title: t('onboarding.addTaskTitle'),
-          description: isDesktopShell
-            ? t('onboarding.desktopAddTaskMessage')
-            : t('onboarding.addTaskMessage'),
-          side: isDesktopShell ? 'left' : 'top',
-          align: isDesktopShell ? 'start' : 'center',
-          showButtons: ['previous', 'next'],
-          prevBtnText: t('onboarding.prev'),
-          doneBtnText: t('onboarding.gotIt'),
-          onPrevClick: (_el, _step, { driver: d }) => {
-            setShowAddTaskPanel(false);
-            d.movePrevious();
+          ...(document.querySelector('#sidebar-autoflow-entry')
+            ? [
+                {
+                  element: '#sidebar-autoflow-entry',
+                  popover: {
+                    title: t('onboarding.sidebarTitle', '自动流入口'),
+                    description: t(
+                      'onboarding.sidebarMessage',
+                      '左侧边栏顶部为「自动流」主工作台，下方分组收纳规划、图鉴、聚合站、常驻辅助与统计等独立页面。',
+                    ),
+                    side: 'right' as const,
+                    align: 'start' as const,
+                    showButtons: ['previous', 'next'] as ('previous' | 'next')[],
+                    prevBtnText: t('onboarding.prev'),
+                    nextBtnText: t('onboarding.next'),
+                  },
+                },
+              ]
+            : []),
+          {
+            element: '#tab-bar-area',
+            popover: {
+              title: t('onboarding.tabBarTitle'),
+              description: t('onboarding.desktopTabBarMessage'),
+              side: 'bottom',
+              align: 'start',
+              showButtons: ['previous', 'next'],
+              prevBtnText: t('onboarding.prev'),
+              nextBtnText: t('onboarding.next'),
+            },
           },
-          onNextClick: (_el, _step, { driver: d }) => {
-            tourFinishedRef.current = true;
-            d.moveNext();
+          {
+            element: '#task-queue-area',
+            popover: {
+              title: t('onboarding.taskListTitle'),
+              description: t('onboarding.taskListMessage'),
+              side: 'right',
+              align: 'start',
+              showButtons: ['previous', 'next'],
+              prevBtnText: t('onboarding.prev'),
+              nextBtnText: t('onboarding.next'),
+              onNextClick: (_el, _step, { driver: d }) => {
+                setAddTaskVisible(true);
+                void waitForElementVisible('#add-task-panel').then((visible) => {
+                  if (visible) d.moveNext();
+                });
+              },
+            },
           },
-        },
-      },
-    ];
+          {
+            element: '#add-task-panel',
+            popover: {
+              title: t('onboarding.addTaskTitle'),
+              description: t('onboarding.desktopAddTaskMessage'),
+              side: 'left',
+              align: 'start',
+              showButtons: ['previous', 'next'],
+              prevBtnText: t('onboarding.prev'),
+              nextBtnText: t('onboarding.next'),
+              onPrevClick: (_el, _step, { driver: d }) => {
+                setAddTaskVisible(initialAddTaskOpen);
+                d.movePrevious();
+              },
+              onNextClick: (_el, _step, { driver: d }) => {
+                setAddTaskVisible(initialAddTaskOpen);
+                d.moveNext();
+              },
+            },
+          },
+          ...(document.querySelector('[data-role="start-stop-button"]')
+            ? [
+                {
+                  element: '[data-role="start-stop-button"]',
+                  popover: {
+                    title: t('onboarding.startTitle', '开始运行任务'),
+                    description: t(
+                      'onboarding.startMessage',
+                      '配置好任务与定时策略后，点击右上角「开始任务」即可按队列顺序自动执行；运行期间底部日志抽屉会自动展开。',
+                    ),
+                    side: 'bottom' as const,
+                    align: 'end' as const,
+                    showButtons: ['previous', 'next'] as ('previous' | 'next')[],
+                    prevBtnText: t('onboarding.prev'),
+                    doneBtnText: t('onboarding.gotIt'),
+                    onPrevClick: (_el: unknown, _step: unknown, { driver: d }: { driver: DriverInstance }) => {
+                      setAddTaskVisible(true);
+                      void waitForElementVisible('#add-task-panel').then((visible) => {
+                        if (visible) d.movePrevious();
+                      });
+                    },
+                    onNextClick: (_el: unknown, _step: unknown, { driver: d }: { driver: DriverInstance }) => {
+                      tourFinishedRef.current = true;
+                      d.moveNext();
+                    },
+                  },
+                },
+              ]
+            : []),
+        ]
+      : [
+          {
+            element: connectAnchor,
+            popover: {
+              title: t('onboarding.title'),
+              description: t('onboarding.message'),
+              side: 'left',
+              align: 'start',
+              showButtons: ['next'],
+              nextBtnText: t('onboarding.next'),
+            },
+          },
+          {
+            element: '#tab-bar-area',
+            popover: {
+              title: t('onboarding.tabBarTitle'),
+              description: t('onboarding.tabBarMessage'),
+              side: 'bottom',
+              align: 'start',
+              showButtons: ['previous', 'next'],
+              prevBtnText: t('onboarding.prev'),
+              nextBtnText: t('onboarding.next'),
+            },
+          },
+          {
+            element: '#task-queue-area',
+            popover: {
+              title: t('onboarding.taskListTitle'),
+              description: t('onboarding.taskListMessage'),
+              side: 'top',
+              align: 'center',
+              showButtons: ['previous', 'next'],
+              prevBtnText: t('onboarding.prev'),
+              nextBtnText: t('onboarding.next'),
+              onNextClick: (_el, _step, { driver: d }) => {
+                setAddTaskVisible(true);
+                void waitForElementVisible('#add-task-panel').then((visible) => {
+                  if (visible) d.moveNext();
+                });
+              },
+            },
+          },
+          {
+            element: '#add-task-panel',
+            popover: {
+              title: t('onboarding.addTaskTitle'),
+              description: t('onboarding.addTaskMessage'),
+              side: 'top',
+              align: 'center',
+              showButtons: ['previous', 'next'],
+              prevBtnText: t('onboarding.prev'),
+              doneBtnText: t('onboarding.gotIt'),
+              onPrevClick: (_el, _step, { driver: d }) => {
+                setAddTaskVisible(initialAddTaskOpen);
+                d.movePrevious();
+              },
+              onNextClick: (_el, _step, { driver: d }) => {
+                tourFinishedRef.current = true;
+                d.moveNext();
+              },
+            },
+          },
+        ];
 
     try {
       const createDriver = await loadDriverFactory();
@@ -212,13 +327,13 @@ export function OnboardingOverlay() {
           btn.textContent = t('onboarding.skip', '跳过引导');
           btn.addEventListener('click', () => {
             tourFinishedRef.current = true;
-            setShowAddTaskPanel(false);
+            setAddTaskVisible(initialAddTaskOpen);
             driverRef.current?.destroy();
           });
           footer.insertBefore(btn, footer.firstChild);
         },
         onDestroyed: () => {
-          setShowAddTaskPanel(false);
+          setAddTaskVisible(initialAddTaskOpen);
           // 唯一的 completed 写入口；中途关闭（含关软件）走 false 分支，下次重新弹
           if (tourFinishedRef.current) {
             setOnboardingCompleted(true);

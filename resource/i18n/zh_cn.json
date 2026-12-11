@@ -1,7 +1,7 @@
 {
-  "interface.welcome": "欢迎使用 **MaaPetit**！本工具用于《星布谷地》（Petit Planet）自动化，基于 MaaFramework 构建。\n\n> **免费开源防骗声明**：MaaPetit **完全免费开源**，官方从未在闲鱼、淘宝等任何平台售卖，也不存在付费卡密或激活码。如果你是**付费购买**获得的本软件，请**立即申请退款并举报商家**！\n> 注：Mirror酱 仅为可选第三方高速下载通道，软件本体完全免费。\n\n- **官方仓库**：https://github.com/architect9331/MaaPetit\n- **官方 QQ 群**：`1131051992`（1 群） / `1139251633`（2 群） / `1129074063`（3 群）",
+  "interface.welcome": "欢迎使用 **MaaPetit**！本工具用于《星布谷地》（Petit Planet）自动化，基于 MaaFramework 构建。\n\n> **免费开源防骗声明**：MaaPetit **完全免费开源**，官方从未在闲鱼、淘宝等任何平台售卖，也不存在付费卡密或激活码。如果你是**付费购买**获得的本软件，请**立即申请退款并举报商家**！\n> 注：Mirror酱 仅为可选第三方高速下载通道，软件本体完全免费。\n\n- **官方仓库**：https://github.com/architect9331/MaaPetit\n- **官方 QQ 群**：1131051992（已满） / 1139251633 / 1129074063",
   "interface.description": "《星布谷地》（Petit Planet）自动化小助手",
-  "interface.contact": "QQ用户群：1131051992 / 1139251633 / 1129074063 · https://github.com/architect9331/MaaPetit/issues",
+  "interface.contact": "QQ用户群：1131051992（已满） / 1139251633 / 1129074063 · https://github.com/architect9331/MaaPetit/issues",
   "controller.petit_windows.label": "星布谷地 PC 端（Windows）",
   "controller.petit_windows.description": "自动绑定《星布谷地》窗口并归一化为 1280×720 坐标。",
   "controller.petit_linux_gamescope.label": "星布谷地 Linux（Gamescope）",
@@ -26,6 +26,8 @@
   "preset.Fishing.description": "面向水面手持鱼竿即可开始自动钓鱼。",
   "preset.CoastalFishing.label": "海岸巡逻自动钓鱼",
   "preset.CoastalFishing.description": "站在海边沙滩或浅滩即可启动：自动沿海岸往返巡逻、瞄准鱼影抛竿收线并在遇礁石或栈桥尽头时掉头续跑。",
+  "preset.AutoCook.label": "自动做菜",
+  "preset.AutoCook.description": "连续烹饪普通食材，遇到紫/金高品质食材自动停机保护。",
   "preset.BazaarBridgeFishing.label": "星空街市绕桥自动钓鱼",
   "preset.BazaarBridgeFishing.description": "站在星空街市拱桥入口或任一桥角附近启动：自动切钓竿并按 H 形路线在四个桥角间巡航钓鱼。",
   "setting.game_keys.label": "游戏键位与对话辅助",

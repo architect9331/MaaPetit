@@ -1,7 +1,7 @@
 {
-  "interface.welcome": "Welcome to **MaaPetit**! An automation assistant for Petit Planet, powered by MaaFramework.\n\n> **Free & Open-Source Notice**: MaaPetit is **100% free and open-source** and is never sold by the authors on any marketplace or via paid activation keys. If you paid for this software, please **request a refund immediately and report the seller**!\n> Note: MirrorChyan is only an optional third-party high-speed download mirror; MaaPetit itself is completely free.\n\n- **Official Repository**: https://github.com/architect9331/MaaPetit\n- **Official QQ Groups**: `1131051992` / `1139251633` / `1129074063`",
+  "interface.welcome": "Welcome to **MaaPetit**! An automation assistant for Petit Planet, powered by MaaFramework.\n\n> **Free & Open-Source Notice**: MaaPetit is **100% free and open-source** and is never sold by the authors on any marketplace or via paid activation keys. If you paid for this software, please **request a refund immediately and report the seller**!\n> Note: MirrorChyan is only an optional third-party high-speed download mirror; MaaPetit itself is completely free.\n\n- **Official Repository**: https://github.com/architect9331/MaaPetit\n- **Official QQ Groups**: 1131051992 (Full) / 1139251633 / 1129074063",
   "interface.description": "Automation assistant for Petit Planet",
-  "interface.contact": "QQ User Groups: 1131051992 / 1139251633 / 1129074063 · https://github.com/architect9331/MaaPetit/issues",
+  "interface.contact": "QQ User Groups: 1131051992 (Full) / 1139251633 / 1129074063 · https://github.com/architect9331/MaaPetit/issues",
   "controller.petit_windows.label": "Petit Planet PC (Windows)",
   "controller.petit_windows.description": "Automatically attaches to the Petit Planet window and normalizes coordinates to 1280×720.",
   "controller.petit_linux_gamescope.label": "Petit Planet Linux (Gamescope)",
@@ -26,6 +26,8 @@
   "preset.Fishing.description": "Face the water with a fishing rod equipped to start auto-fishing.",
   "preset.CoastalFishing.label": "Coastal Patrol Fishing",
   "preset.CoastalFishing.description": "Start on a beach or shallow shore: patrols back and forth along the coast, aims at fish shadows, reels in, and turns around at reefs or piers.",
+  "preset.AutoCook.label": "Auto-Cooking",
+  "preset.AutoCook.description": "Continuously cooks common ingredients and stops automatically before consuming purple/gold ingredients.",
   "preset.BazaarBridgeFishing.label": "Bazaar Bridge Fishing",
   "preset.BazaarBridgeFishing.description": "Start near the Galactic Bazaar arch bridge entrance or any bridge corner: equips the rod and patrols all four bridge corners in an H-shaped route.",
   "setting.game_keys.label": "Game Keybinds & Dialogue Assist",

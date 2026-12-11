@@ -200,22 +200,14 @@ export function ResidentAssistModal({
     <header className="mp-page-header">
       <div className="mp-page-header-left">
         <h1 className="mp-page-title">{t('redesign.nav.assist')}</h1>
-        <span className="hidden sm:inline text-[13px] text-text-secondary tabular-nums truncate">
-          {t('residentAssist.modalSubtitle', {
-            selected: selectedCount,
-            total: totalCount,
-          })}
-        </span>
         <span
           className={clsx(
-            'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium leading-none shrink-0',
+            'mp-pill shrink-0',
             assistEnabled
-              ? assistStatus === 'running'
-                ? 'bg-[var(--mp-accent-soft)] text-accent'
-                : assistStatus === 'error'
-                  ? 'bg-warning/15 text-warning'
-                  : 'bg-bg-panel text-text-secondary'
-              : 'bg-bg-panel text-text-secondary',
+              ? assistStatus === 'error'
+                ? 'mp-pill-warn'
+                : 'mp-pill-ok'
+              : 'mp-pill-neutral',
           )}
         >
           <span
@@ -223,25 +215,39 @@ export function ResidentAssistModal({
               'h-1.5 w-1.5 rounded-full',
               assistEnabled
                 ? assistStatus === 'running'
-                  ? 'bg-accent animate-pulse'
+                  ? 'bg-success animate-pulse'
                   : assistStatus === 'error'
                     ? 'bg-warning'
-                    : 'bg-text-secondary'
-                : 'bg-text-secondary/70',
+                    : 'bg-success'
+                : 'bg-text-muted/70',
             )}
           />
-          {getExplorationStatusLabel(assistStatus)}
+          <span>
+            {getExplorationStatusLabel(assistStatus)} · {selectedCount}/{totalCount}
+          </span>
         </span>
       </div>
 
       <div className="mp-page-header-right">
-        <span className="hidden md:inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border bg-bg-panel px-2.5 text-[12px] text-text-secondary">
-          <span>{t('settings.hotkeys')}</span>
-          <span className="mp-kbd">{hotkeyLabel}</span>
+        <button type="button" onClick={handleResetDefaults} className="mp-btn mp-btn-sm">
+          <RotateCcw className="h-3.5 w-3.5" />
+          <span>{t('residentAssist.resetDefaults')}</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleDisableAll}
+          disabled={selectedCount === 0}
+          className="mp-btn mp-btn-sm"
+        >
+          <span>{t('residentAssist.disableAll')}</span>
+        </button>
+        <span className="w-px h-4 bg-border-strong mx-0.5 hidden md:inline-block" aria-hidden="true" />
+        <span className="hidden md:inline-flex h-8 items-center gap-1.5 text-xs text-text-secondary">
+          <kbd className="mp-kbd">{hotkeyLabel}</kbd>
         </span>
         <label
           className={clsx(
-            'relative flex cursor-pointer items-center gap-2.5 text-[13px] font-medium text-text-primary whitespace-nowrap',
+            'relative flex cursor-pointer items-center gap-2 text-[13px] font-medium text-text-primary whitespace-nowrap',
             selectedCount === 0 && !assistEnabled && 'opacity-50 cursor-not-allowed',
           )}
           title={t('residentAssist.masterTooltip')}
@@ -363,38 +369,14 @@ export function ResidentAssistModal({
         </div>
       )}
 
-      {/* 主体：桌面端双列纯开关清单 / 移动端分组语义卡片 */}
+      {/* 主体：桌面端 Chapter 8 三张白卡 + 2 列 1px 分割线网格 / 移动端分组卡片 */}
       <div
         className={clsx(
           'flex-1 min-h-0 overflow-y-auto',
-          isPage ? 'px-5 lg:px-8 py-5' : 'p-4 sm:p-5',
+          isPage ? 'px-6 py-4' : 'p-4 sm:p-5',
         )}
       >
-        <div className={clsx(isPage ? 'w-full space-y-5' : 'space-y-3.5')}>
-          {isPage && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border bg-bg-panel px-4 py-3 text-[13px] text-text-secondary">
-              <span className="min-w-0 flex-1">{t('residentAssist.expandedSaveHint')}</span>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleResetDefaults}
-                  className="mp-btn mp-btn-sm"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  {t('residentAssist.resetDefaults')}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDisableAll}
-                  disabled={selectedCount === 0}
-                  className="mp-btn mp-btn-sm"
-                >
-                  {t('residentAssist.disableAll')}
-                </button>
-              </div>
-            </div>
-          )}
-
+        <div className={clsx(isPage ? 'w-full space-y-3' : 'space-y-3.5')}>
           {CATEGORIES.map((category) => {
             const GroupIcon = category.icon;
             const items = ASSIST_ITEMS.filter((item) => item.category === category.id);
@@ -405,12 +387,18 @@ export function ResidentAssistModal({
                 key={category.id}
                 className={clsx(
                   isPage
-                    ? 'space-y-2'
+                    ? 'mp-card'
                     : 'rounded-xl border border-border/70 bg-bg-primary/45 p-3.5 space-y-2.5',
                 )}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-                  <div className="flex min-w-0 items-baseline gap-2.5">
+                <div
+                  className={clsx(
+                    isPage
+                      ? 'mp-card-head !py-2.5'
+                      : 'flex flex-wrap items-center justify-between gap-2 px-0.5',
+                  )}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
                     {!isPage && (
                       <span
                         className={clsx(
@@ -421,31 +409,26 @@ export function ResidentAssistModal({
                         <GroupIcon className="h-3.5 w-3.5" />
                       </span>
                     )}
-                    <h2 className="text-[14px] font-semibold text-text-primary">
+                    <h2 className="mp-card-title">
                       {t(`residentAssist.groups.${category.id}.title`)}
                     </h2>
-                    <span className="hidden truncate text-[12px] text-text-secondary sm:inline">
+                    <span className="hidden truncate text-xs text-text-muted sm:inline">
                       {t(`residentAssist.groups.${category.id}.desc`)}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span
                       className={clsx(
-                        'text-[12px] font-medium tabular-nums',
-                        isPage
-                          ? 'text-text-secondary'
-                          : clsx(
-                              'rounded-md px-1.5 py-0.5 font-semibold leading-none',
-                              groupSelected > 0 ? category.countTone : 'bg-bg-tertiary text-text-secondary',
-                            ),
+                        'mp-pill',
+                        groupSelected > 0 ? 'mp-pill-accent' : 'mp-pill-neutral',
                       )}
                     >
-                      {groupSelected} / {items.length}
+                      {groupSelected}/{items.length}
                     </span>
                     <button
                       type="button"
                       onClick={() => handleToggleCategory(category.id, !allOn)}
-                      className="rounded-lg border border-border bg-bg-primary px-2.5 py-1 text-[11.5px] font-medium text-text-secondary transition-colors hover:border-accent/45 hover:text-accent"
+                      className="mp-btn mp-btn-sm mp-btn-ghost !h-7 !px-2 text-xs"
                     >
                       {allOn
                         ? t('residentAssist.disableGroup')
@@ -454,27 +437,48 @@ export function ResidentAssistModal({
                   </div>
                 </div>
 
-                <div className={clsx('grid grid-cols-1 gap-2.5', isPage ? 'md:grid-cols-2 2xl:grid-cols-3' : 'sm:grid-cols-2')}>
-                  {items.map((item) => {
+                <div
+                  className={clsx(
+                    isPage
+                      ? 'grid grid-cols-1 md:grid-cols-2'
+                      : 'grid grid-cols-1 sm:grid-cols-2 gap-2.5',
+                  )}
+                >
+                  {items.map((item, idx) => {
                     const Icon = item.icon;
                     const checked = !!explorationSettings[item.key];
                     const isLive = assistEnabled && checked;
                     const itemLabel = t(`residentAssist.features.${item.key}.label`);
                     const itemHint = t(`residentAssist.features.${item.key}.hint`);
+                    const totalRows = Math.ceil(items.length / 2);
+                    const rowIndex = Math.floor(idx / 2);
+                    const isLastRow = rowIndex === totalRows - 1;
+                    const isLeftCol = idx % 2 === 0;
                     return (
                       <div
                         key={item.key}
                         onClick={() => handleToggleFeature(item.key, !checked)}
                         className={clsx(
-                          'relative flex cursor-pointer items-center justify-between gap-3.5 rounded-lg border transition-colors',
-                          isPage ? 'px-3.5 py-2.5' : 'items-start rounded-xl p-3',
-                          checked
-                            ? isLive && assistStatus === 'error'
-                              ? 'border-warning/45 bg-warning/10'
-                              : 'border-accent/40 bg-accent/8'
-                            : isPage
-                              ? 'border-border bg-bg-primary hover:border-border-strong hover:bg-bg-hover/65'
-                              : 'border-border/70 bg-bg-secondary/80 hover:border-border-strong hover:bg-bg-hover/65',
+                          'relative flex cursor-pointer items-center justify-between gap-3 transition-colors',
+                          isPage
+                            ? clsx(
+                                'px-4 py-2.5',
+                                !isLastRow && 'border-b border-border',
+                                isLeftCol && 'md:border-r md:border-border',
+                                checked
+                                  ? isLive && assistStatus === 'error'
+                                    ? 'bg-warning/10'
+                                    : 'bg-[var(--mp-accent-soft)]/50'
+                                  : 'bg-bg-elevated hover:bg-bg-hover/50',
+                              )
+                            : clsx(
+                                'items-start rounded-xl border p-3',
+                                checked
+                                  ? isLive && assistStatus === 'error'
+                                    ? 'border-warning/45 bg-warning/10'
+                                    : 'border-accent/40 bg-accent/8'
+                                  : 'border-border/70 bg-bg-secondary/80 hover:border-border-strong hover:bg-bg-hover/65',
+                              ),
                         )}
                       >
                         <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -496,7 +500,7 @@ export function ResidentAssistModal({
                             <div className="flex items-center gap-1.5">
                               <span
                                 className={clsx(
-                                  'leading-tight text-text-primary',
+                                  'leading-5 text-text-primary',
                                   isPage
                                     ? checked
                                       ? 'text-[13.5px] font-semibold'
@@ -512,7 +516,7 @@ export function ResidentAssistModal({
                             </div>
                             <p
                               className={clsx(
-                                'mt-1 text-[12px] leading-snug text-text-secondary',
+                                'mt-0.5 text-xs leading-[18px] text-text-muted',
                                 isPage && 'line-clamp-2',
                               )}
                               title={itemHint}
@@ -521,7 +525,7 @@ export function ResidentAssistModal({
                             </p>
                             {item.key === 'AssistPickup' && (
                               <div
-                                className="mt-2 flex flex-wrap gap-1"
+                                className="mt-2 flex flex-wrap gap-1.5"
                                 onClick={(event) => event.stopPropagation()}
                               >
                                 {PICKUP_MODES.map((mode) => {
@@ -535,10 +539,10 @@ export function ResidentAssistModal({
                                         handleSelectPickupMode(mode);
                                       }}
                                       className={clsx(
-                                        'rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                                        'h-6 rounded-full border px-2.5 text-xs font-medium transition-colors',
                                         active
-                                          ? 'border-accent/50 bg-accent/15 text-accent'
-                                          : 'border-border/70 bg-bg-primary/70 text-text-secondary hover:border-accent/35 hover:text-text-primary',
+                                          ? 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                                          : 'border-border bg-bg-canvas text-text-secondary hover:border-accent/40 hover:text-text-primary',
                                       )}
                                     >
                                       {t(`residentAssist.features.AssistPickupModes.${mode}`)}

@@ -57,7 +57,7 @@ export function Segmented<T extends string>({
           >
             <span>{option.label}</span>
             {option.count !== undefined && (
-              <span className="text-[11px] font-medium tabular-nums text-text-muted">
+              <span className="text-xs font-medium tabular-nums text-text-muted">
                 {option.count}
               </span>
             )}

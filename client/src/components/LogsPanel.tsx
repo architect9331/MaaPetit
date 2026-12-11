@@ -83,29 +83,29 @@ const LogRow = memo(function LogRow({
         // 富文本内容（focus 消息支持 Markdown/HTML）
         <div
           className={clsx(
-            'py-1.5 px-2 rounded-lg flex items-start gap-3',
+            'py-1 px-2 rounded-[4px] flex items-start gap-3',
             getLogColor(log.type),
           )}
         >
-          <span className="text-text-muted w-[64px] flex-shrink-0 tabular-nums text-[11px] leading-4">
+          <span className="text-text-muted w-[68px] flex-shrink-0 tabular-nums text-xs leading-5">
             {formattedTime}
           </span>
           <span
-            className="min-w-0 flex-1 break-words leading-4 focus-content"
+            className="min-w-0 flex-1 break-words leading-5 focus-content"
             dangerouslySetInnerHTML={{ __html: log.html }}
           />
         </div>
       ) : (
         <div
           className={clsx(
-            'py-1.5 px-2 rounded-lg flex items-start gap-3',
+            'py-1 px-2 rounded-[4px] flex items-start gap-3',
             getLogColor(log.type),
           )}
         >
-          <span className="text-text-muted w-[64px] flex-shrink-0 tabular-nums text-[11px] leading-4">
+          <span className="text-text-muted w-[68px] flex-shrink-0 tabular-nums text-xs leading-5">
             {formattedTime}
           </span>
-          <span className="min-w-0 flex-1 break-words whitespace-pre-wrap leading-4">
+          <span className="min-w-0 flex-1 break-words whitespace-pre-wrap leading-5">
             {log.message}
           </span>
         </div>
@@ -125,6 +125,7 @@ export interface LogsPanelProps {
   onToggleDrawer?: () => void;
   drawerHeight?: number;
   onResizeDrawerPointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
+  onResetDrawerHeight?: () => void;
 }
 
 export function LogsPanel({
@@ -134,6 +135,7 @@ export function LogsPanel({
   onToggleDrawer,
   drawerHeight,
   onResizeDrawerPointerDown,
+  onResetDrawerHeight,
 }: LogsPanelProps = {}) {
   const { t, i18n } = useTranslation();
   const isMobile = useIsMobile();
@@ -324,8 +326,10 @@ export function LogsPanel({
           role="separator"
           aria-orientation="horizontal"
           aria-label={t('logs.title')}
+          title="拖拽调整日志高度，双击复位"
           onPointerDown={onResizeDrawerPointerDown}
-          className="absolute inset-x-0 -top-[3px] h-[6px] cursor-row-resize z-20 hover:bg-accent/35 active:bg-accent/50 transition-colors"
+          onDoubleClick={onResetDrawerHeight}
+          className="mp-resize-h"
         />
       )}
       {/* 标题栏（抽屉模式：折叠开关与导出/清空按钮同级，避免按键误折叠；旧模式保持原交互） */}
@@ -346,7 +350,7 @@ export function LogsPanel({
               {t('logs.title')}
             </span>
             {visibleLogs.length > 0 && (
-              <span className="text-[11px] tabular-nums text-text-muted shrink-0">
+              <span className="text-xs tabular-nums text-text-muted shrink-0">
                 {visibleLogs.length}
               </span>
             )}
@@ -471,14 +475,14 @@ export function LogsPanel({
         </div>
       )}
 
-      {/* 日志内容（抽屉折叠时保留滚动容器，展开即恢复原位/尾部跟随） */}
+      {/* 日志内容（抽屉折叠时保留滚动容器；第八章规格 #1：展开态输出区为三级白底 #FFFFFF / #242832） */}
       <div
         ref={logsContainerRef}
         style={drawerMode && drawerOpen && drawerHeight ? { height: `${drawerHeight}px` } : undefined}
         className={clsx(
-          'min-h-0 overflow-y-auto p-2.5 font-mono text-[12px] leading-4',
+          'min-h-0 overflow-y-auto px-4 py-3 font-mono text-[12px] leading-5',
           drawerMode
-            ? clsx(!drawerHeight && 'h-[var(--mp-log-height)]', 'bg-[var(--mp-log-bg)]')
+            ? clsx(!drawerHeight && 'h-[var(--mp-log-height)]', 'bg-bg-elevated')
             : 'flex-1 bg-bg-tertiary dark:bg-bg-secondary',
           drawerMode && !drawerOpen && 'hidden',
         )}

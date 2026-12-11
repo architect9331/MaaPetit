@@ -153,7 +153,7 @@ export function ScheduleQuickPopover({
           <Plus className="w-3.5 h-3.5" />
           <span>新增策略</span>
         </button>
-        <span className="text-[11px] text-text-muted">点击策略弹出编辑窗口</span>
+        <span className="text-xs text-text-muted">点击策略弹出编辑窗口</span>
       </div>
     </div>
   );

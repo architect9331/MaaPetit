@@ -667,6 +667,7 @@ export default {
 
   // 任务项
   taskItem: {
+    usageGuide: '使用说明',
     options: '配置选项',
     noOptions: '无可配置选项',
     enabled: '已启用',
@@ -965,7 +966,7 @@ export default {
     freeNoticeTitle: '免费开源防骗声明',
     freeNoticeBody:
       'MaaPetit 完全免费开源，官方从未在闲鱼、淘宝、拼多多等任何平台售卖，也不存在付费卡密或激活码。如果你是通过付费购买获得的本软件，请立即申请退款并举报商家！',
-    freeNoticeChannels: '官方 QQ 群：1131051992 / 1139251633 / 1129074063 · 官方仓库：',
+    freeNoticeChannels: '官方 QQ 群：1131051992（已满） / 1139251633 / 1129074063 · 官方仓库：',
     freeNoticeMirrorNote:
       '注：Mirror酱 仅为可选第三方高速下载通道，软件本体 100% 免费，与任何收费商家无关。',
   },
@@ -1070,7 +1071,7 @@ export default {
   onboarding: {
     title: '连接设备',
     message: '在右侧「连接设置」面板中选择设备并加载资源，完成后即可开始运行任务。',
-    desktopMessage: '点击右上角「连接设置」选择游戏窗口并加载资源包，底部状态栏也可随时查看或切换连接。',
+    desktopMessage: '点击左下角连接胶囊选择游戏窗口并加载资源包，状态栏可随时查看或切换连接。',
     addTaskTitle: '添加任务',
     addTaskMessage: '点击这里浏览可用任务，将需要执行的任务添加到列表中。',
     desktopAddTaskMessage: '在这里搜索并添加更多任务到当前自动流队列，完成后点击「完成」即可返回参数配置。',
@@ -1649,7 +1650,7 @@ export default {
     welcomeTitle: '欢迎使用 MaaPetit',
     welcomeSubtitle: '《星布谷地》桌面自动化与种植规划伴侣，完成 {{count}} 步即可开始日常挂机。',
     githubRepo: 'GitHub 官方仓库',
-    qqGroup: '官方 QQ 群：1131051992 / 1139251633',
+    qqGroup: '官方 QQ 群：1131051992（已满） / 1139251633 / 1129074063',
     agreeContinue: '同意并继续',
     createQueueTitle: '创建第一个任务队列',
     recommended: '推荐',
@@ -1669,9 +1670,9 @@ export default {
     hdrAuto: '自动补偿',
     hdrForce: '强制补偿',
     hdrOff: '已关闭',
-    hdrAutoDesc: '已启用自动亮度补偿，若识别异常可在「设置 › 游戏环境」调整',
-    hdrForceDesc: '已强制开启 HDR 亮度补偿，若画面过亮可在「设置 › 游戏环境」调整',
-    hdrOffDesc: '当前未启用 HDR 亮度补偿；若系统开启了 HDR，可在「设置 › 游戏环境」调整',
+    hdrAutoDesc: '已启用自动亮度补偿，若识别异常可在「设置 › 通用」调整',
+    hdrForceDesc: '已强制开启 HDR 亮度补偿，若画面过亮可在「设置 › 通用」调整',
+    hdrOffDesc: '当前未启用 HDR 亮度补偿；若系统开启了 HDR，可在「设置 › 通用」调整',
     connectLater: '稍后连接',
     stepSelectPresets: '选择初始自动流',
     selectPresetsTitle: '选择要创建的初始自动流',

@@ -31,6 +31,7 @@ const SETUP_VERSION = 1;
 const REPO_URL = 'https://github.com/architect9331/MaaPetit';
 const EMPTY_WINDOWS: Win32Window[] = [];
 const EMPTY_PRESETS: PresetItem[] = [];
+const STARTER_PRESET_ORDER = ['DailyClaims', 'Fishing', 'CoastalFishing', 'AutoCook'] as const;
 
 type WizardStep = 'notice' | 'presets' | 'connect';
 
@@ -44,10 +45,6 @@ function resolvePresetBundledIcon(preset: PresetItem): string {
   if (name.includes('crop') || name.includes('market')) return GAME_ICONS.wheat;
   if (name.includes('flower')) return GAME_ICONS.flower;
   return GAME_ICONS.plan;
-}
-
-function isRecommendedPreset(preset: PresetItem, index: number): boolean {
-  return preset.name === 'DailyClaims' || index === 0;
 }
 
 export function buildInitialPresetSelection(presets: readonly PresetItem[]): Record<string, boolean> {
@@ -71,7 +68,15 @@ export function FirstRunSetup() {
   const hdrCaptureMode = useAppStore((state) => state.hdrCaptureMode);
   const hdrBrightness = useAppStore((state) => state.hdrBrightness);
 
-  const presets = useMemo(() => projectInterface?.preset ?? EMPTY_PRESETS, [projectInterface]);
+  const presets = useMemo(() => {
+    const all = projectInterface?.preset ?? EMPTY_PRESETS;
+    if (all.length === 0) return EMPTY_PRESETS;
+    const byName = new Map(all.map((p) => [p.name, p]));
+    const starter = STARTER_PRESET_ORDER.map((name) => byName.get(name)).filter(
+      (p): p is PresetItem => Boolean(p),
+    );
+    return starter.length > 0 ? starter : all;
+  }, [projectInterface]);
   const langKey = getInterfaceLangKey(language);
 
   const steps: WizardStep[] = useMemo(() => {
@@ -305,10 +310,10 @@ export function FirstRunSetup() {
         : t('firstRun.hdrAuto', '自动补偿');
   const hdrDescription =
     hdrCaptureMode === 'off'
-      ? t('firstRun.hdrOffDesc', '当前未启用 HDR 亮度补偿；若系统开启了 HDR，可在「设置 › 游戏环境」调整')
+      ? t('firstRun.hdrOffDesc', '当前未启用 HDR 亮度补偿；若系统开启了 HDR，可在「设置 › 通用」调整')
       : hdrCaptureMode === 'force'
-        ? t('firstRun.hdrForceDesc', '已强制开启 HDR 亮度补偿，若画面过亮可在「设置 › 游戏环境」调整')
-        : t('firstRun.hdrAutoDesc', '已启用自动亮度补偿，若识别异常可在「设置 › 游戏环境」调整');
+        ? t('firstRun.hdrForceDesc', '已强制开启 HDR 亮度补偿，若画面过亮可在「设置 › 通用」调整')
+        : t('firstRun.hdrAutoDesc', '已启用自动亮度补偿，若识别异常可在「设置 › 通用」调整');
   const hdrIsWarn = hdrCaptureMode !== 'off';
 
   return (
@@ -347,7 +352,7 @@ export function FirstRunSetup() {
                     >
                       <span
                         className={clsx(
-                          'w-[18px] h-[18px] rounded-full text-[11px] inline-flex items-center justify-center border shrink-0',
+                          'w-5 h-5 rounded-full text-xs inline-flex items-center justify-center border shrink-0',
                           isActive
                             ? 'bg-accent border-accent text-on-accent'
                             : isDone
@@ -434,7 +439,10 @@ export function FirstRunSetup() {
                       <ArrowUpRight className="w-3.5 h-3.5" />
                     </button>
                     <span className="text-text-secondary font-medium tabular-nums">
-                      {t('firstRun.qqGroup', '官方 QQ 群：1131051992 / 1139251633')}
+                      {t(
+                        'firstRun.qqGroup',
+                        '官方 QQ 群：1131051992（已满） / 1139251633 / 1129074063',
+                      )}
                     </span>
                   </div>
                 </div>
@@ -459,25 +467,19 @@ export function FirstRunSetup() {
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {presets.map((preset, idx) => {
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {presets.map((preset) => {
                     const checked = Boolean(selectedPresets[preset.name]);
                     const title = resolveI18nText(preset.label, langKey) || preset.name;
-                    const detail = preset.description
-                      ? resolveI18nText(preset.description, langKey)
-                      : '';
-                    const recommended = isRecommendedPreset(preset, idx);
-                    const enabledCount = preset.task.filter((item) => item.enabled !== false).length;
-                    const totalCount = preset.task.length;
                     const iconSrc = resolvePresetBundledIcon(preset);
                     return (
                       <label
                         key={preset.name}
                         className={clsx(
-                          'flex items-start gap-3 rounded-[10px] border px-3.5 py-3 cursor-pointer transition-colors',
+                          'flex items-center gap-3 rounded-[8px] border px-3.5 py-3 cursor-pointer transition-colors',
                           checked
                             ? 'border-[var(--color-accent)] bg-accent/[0.08]'
-                            : 'border-border bg-bg-secondary hover:bg-bg-hover',
+                            : 'border-border bg-bg-elevated hover:bg-bg-hover',
                         )}
                       >
                         <input
@@ -490,7 +492,7 @@ export function FirstRunSetup() {
                               [preset.name]: e.target.checked,
                             }));
                           }}
-                          className="h-4 w-4 mt-0.5 rounded accent-[var(--color-accent)] shrink-0 cursor-pointer"
+                          className="h-4 w-4 rounded accent-[var(--color-accent)] shrink-0 cursor-pointer"
                         />
                         <span
                           className={clsx(
@@ -505,31 +507,14 @@ export function FirstRunSetup() {
                             className="w-[18px] h-[18px] object-contain"
                           />
                         </span>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between gap-1.5 min-w-0">
-                            <span
-                              className={clsx(
-                                'text-sm text-text-primary truncate',
-                                checked ? 'font-semibold' : 'font-medium',
-                              )}
-                            >
-                              {title}
-                            </span>
-                            {recommended && (
-                              <span className="text-xs text-accent font-medium shrink-0">
-                                {t('firstRun.recommended', '推荐')}
-                              </span>
-                            )}
-                          </div>
-                          {detail && (
-                            <div className="text-xs text-text-muted mt-0.5 line-clamp-2">
-                              {detail}
-                            </div>
+                        <span
+                          className={clsx(
+                            'flex-1 min-w-0 text-sm text-text-primary truncate',
+                            checked ? 'font-semibold' : 'font-medium',
                           )}
-                          <div className="text-xs text-text-muted mt-1.5 tabular-nums">
-                            {enabledCount}/{totalCount} {t('preset.taskCount')}
-                          </div>
-                        </div>
+                        >
+                          {title}
+                        </span>
                       </label>
                     );
                   })}

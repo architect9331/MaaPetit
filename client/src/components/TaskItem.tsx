@@ -1909,14 +1909,14 @@ export function TaskDetailPanel({
                 {taskRunStatus !== 'idle' && (
                   <span
                     className={clsx(
-                      'px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0',
+                      'mp-pill shrink-0',
                       taskRunStatus === 'running'
-                        ? 'bg-[var(--mp-accent-soft)] text-accent'
+                        ? 'mp-pill-accent'
                         : taskRunStatus === 'succeeded'
-                          ? 'bg-success/15 text-success'
+                          ? 'mp-pill-ok'
                           : taskRunStatus === 'failed'
-                            ? 'bg-error/15 text-error'
-                            : 'bg-bg-panel text-text-secondary',
+                            ? 'mp-pill-danger'
+                            : 'mp-pill-neutral',
                     )}
                   >
                     {t(`taskItem.status.${taskRunStatus}`)}
@@ -1943,7 +1943,7 @@ export function TaskDetailPanel({
               aria-expanded={descOpen}
               className="shrink-0 inline-flex items-center gap-1 text-[13px] font-medium text-text-secondary hover:text-text-primary px-2 py-1 rounded-[6px] hover:bg-bg-hover transition-colors"
             >
-              <span>{t('common.description', '说明')}</span>
+              <span>{t('taskItem.usageGuide', '使用说明')}</span>
               <ChevronDown
                 className={clsx(
                   'w-3.5 h-3.5 transition-transform duration-150',
@@ -1999,9 +1999,14 @@ export function TaskDetailPanel({
           </div>
         )}
 
-        {/* Hairline-separated options directly on flat canvas */}
+        {/* Chapter 8 Mode 1: Zero-indent elevated white option card (.mp-card) */}
         {hasOptions ? (
-          <div className="border-t border-border pt-1 [&_select]:max-w-full [&_input]:max-w-full">
+          <div
+            className={clsx(
+              'mp-card px-4 py-2 [&_select]:max-w-full [&_input]:max-w-full',
+              !canEditOptions && 'opacity-75',
+            )}
+          >
             <OptionListRenderer
               instanceId={instanceId}
               taskId={task.id}
@@ -2014,9 +2019,12 @@ export function TaskDetailPanel({
           </div>
         ) : (
           !hasDescription && (
-            <p className="text-sm text-text-muted border-t border-border pt-4">
-              {t('redesign.task.noOptions')}
-            </p>
+            <div className="rounded-[8px] border border-border bg-bg-elevated px-4 py-5 text-center space-y-1">
+              <p className="text-[13px] font-semibold text-text-primary">
+                {displayName} · 无额外参数
+              </p>
+              <p className="text-xs text-text-muted">{t('redesign.task.noOptions')}</p>
+            </div>
           )
         )}
       </div>

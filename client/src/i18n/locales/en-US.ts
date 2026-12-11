@@ -676,6 +676,7 @@ export default {
 
   // Task item
   taskItem: {
+    usageGuide: 'Usage Guide',
     options: 'Options',
     noOptions: 'No configurable options',
     enabled: 'Enabled',
@@ -1692,7 +1693,7 @@ export default {
     welcomeTitle: 'Welcome to MaaPetit',
     welcomeSubtitle: 'Desktop automation & farming planner for Petit Planet. Finish {{count}} steps to get started.',
     githubRepo: 'Official GitHub Repo',
-    qqGroup: 'Official QQ Groups: 1131051992 / 1139251633',
+    qqGroup: 'Official QQ Groups: 1131051992 (Full) / 1139251633 / 1129074063',
     agreeContinue: 'Agree & Continue',
     createQueueTitle: 'Create Your First Task Queue',
     recommended: 'Recommended',
@@ -1712,9 +1713,9 @@ export default {
     hdrAuto: 'Auto compensation',
     hdrForce: 'Forced compensation',
     hdrOff: 'Disabled',
-    hdrAutoDesc: 'Auto brightness compensation is enabled; adjust under Settings > Game Environment if needed.',
-    hdrForceDesc: 'Forced HDR brightness compensation is active; adjust under Settings > Game Environment if overly bright.',
-    hdrOffDesc: 'HDR brightness compensation is off; enable under Settings > Game Environment if system HDR is active.',
+    hdrAutoDesc: 'Auto brightness compensation is enabled; adjust under Settings > General if needed.',
+    hdrForceDesc: 'Forced HDR brightness compensation is active; adjust under Settings > General if overly bright.',
+    hdrOffDesc: 'HDR brightness compensation is off; enable under Settings > General if system HDR is active.',
     connectLater: 'Connect Later',
     stepSelectPresets: 'Select Starter Instances',
     selectPresetsTitle: 'Choose Starter Instances to Create',

@@ -676,6 +676,7 @@ export default {
 
   // タスク項目
   taskItem: {
+    usageGuide: '使い方',
     options: 'オプション設定',
     noOptions: '設定可能なオプションはありません',
     enabled: '有効',
@@ -1685,7 +1686,7 @@ export default {
     welcomeTitle: 'MaaPetit へようこそ',
     welcomeSubtitle: 'プチプラネット向け自動化・栽培プランナー。{{count}} ステップで準備完了です。',
     githubRepo: '公式 GitHub リポジトリ',
-    qqGroup: '公式 QQ グループ：1131051992 / 1139251633',
+    qqGroup: '公式 QQ グループ：1131051992（満員） / 1139251633 / 1129074063',
     agreeContinue: '同意して続行',
     createQueueTitle: '最初のタスクキューを作成',
     recommended: 'おすすめ',

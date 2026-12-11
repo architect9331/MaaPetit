@@ -1,10 +1,11 @@
 import { useTranslation } from 'react-i18next';
-import { ExternalLink } from 'lucide-react';
+import { Check, Copy, ExternalLink } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { isTauri, loggers } from '@/utils';
 import { useAppStore } from '@/stores/appStore.ts';
 import { useShallow } from 'zustand/react/shallow';
 import { SwitchButton } from '@/components/FormControls.tsx';
+import { HelpTip } from '@/components/ui/HelpTip';
 
 export function WebServerSection({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation();
@@ -106,6 +107,8 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
     }
   }, []);
 
+  const [copiedAddr, setCopiedAddr] = useState(false);
+
   const handleOpenWebServer = useCallback(async () => {
     if (!listeningAddress) return;
     if (isTauri()) {
@@ -116,41 +119,91 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
     }
   }, [listeningAddress]);
 
+  const displayAddress = listeningAddress || configuredAddress;
+
+  const handleCopyAddress = useCallback(() => {
+    if (!displayAddress) return;
+    void navigator.clipboard.writeText(displayAddress).then(() => {
+      setCopiedAddr(true);
+      window.setTimeout(() => setCopiedAddr(false), 1500);
+    });
+  }, [displayAddress]);
+
   return (
-    <section id="section-webserver" className="scroll-mt-4">
+    <section id="section-webserver" className="space-y-4">
       {!compact && (
-        <h2 className="text-[15px] font-semibold text-text-primary pb-1">
-          {t('webserver.title')}
-        </h2>
+        <h2 className="text-base font-bold text-text-primary">{t('webserver.title')}</h2>
       )}
-      <div className="py-2.5 border-b border-border space-y-2.5">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex-1 min-w-0">
-            <div className="mp-s-label">{t('webserver.enabled')}</div>
-            <div className="mp-s-desc flex flex-wrap items-center gap-1.5">
-              {listeningAddress ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleOpenWebServer}
-                    className="inline-flex items-center gap-1 font-mono text-accent hover:underline"
-                  >
-                    <span>{listeningAddress}</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </button>
-                  <span>·</span>
-                </>
-              ) : configuredAddress ? (
-                <>
-                  <span className="font-mono text-text-muted">{configuredAddress}</span>
-                  <span>·</span>
-                </>
-              ) : null}
-              <span>{t('webserver.restartHintShort', '修改端口或启停后需重启生效')}</span>
+
+      <div className="mp-card">
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="flex items-center gap-2">
+              <div className="mp-set-row-label">
+                <span>{t('webserver.enabled')}</span>
+                <HelpTip
+                  alwaysVisible
+                  content="关闭后内置 Web 服务器将不会启动（修改后需重启生效）"
+                />
+              </div>
+              {listeningAddress && <span className="mp-pill mp-pill-ok">运行中</span>}
             </div>
           </div>
+          <div className="mp-set-row-right">
+            <SwitchButton value={webServerEnabled} onChange={handleWebServerToggle} />
+          </div>
+        </div>
 
-          <div className="mp-s-ctrl shrink-0">
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>Web 服务地址</span>
+              <HelpTip
+                alwaysVisible
+                content="在浏览器中打开即可远程查看运行状态与任务配置"
+              />
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <span className="h-8 px-3 rounded-[8px] border border-border bg-bg-canvas inline-flex items-center font-mono text-xs text-text-primary max-w-[240px] truncate">
+              {displayAddress ?? '未监听'}
+            </span>
+            <button
+              type="button"
+              disabled={!displayAddress}
+              onClick={handleCopyAddress}
+              className="mp-btn mp-btn-sm disabled:opacity-45"
+            >
+              {copiedAddr ? (
+                <Check className="w-3.5 h-3.5 text-success" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>{copiedAddr ? '已复制' : '复制'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={!listeningAddress}
+              onClick={handleOpenWebServer}
+              className="mp-btn mp-btn-sm disabled:opacity-45"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>打开</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('webserver.port')}</span>
+              <HelpTip
+                alwaysVisible
+                content="自定义 Web 服务器监听端口（默认 12701，重启生效）"
+              />
+            </div>
+          </div>
+          <div className="mp-set-row-right">
             <input
               type="number"
               min={1}
@@ -162,41 +215,48 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') e.currentTarget.blur();
               }}
-              className="mp-input !h-8 w-20 font-mono text-right tabular-nums"
+              className="mp-input !h-8 w-[120px] font-mono text-right tabular-nums"
             />
-            <span className="inline-flex items-center gap-1.5 text-xs text-text-secondary pl-1">
-              <span>局域网</span>
-              <SwitchButton value={allowLanAccess} onChange={handleLanAccessToggle} />
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-xs text-text-secondary pl-1">
-              <span>启用</span>
-              <SwitchButton value={webServerEnabled} onChange={handleWebServerToggle} />
-            </span>
           </div>
         </div>
 
-        {showRestartPrompt && (
-          <div className="flex items-center justify-between gap-3 rounded-[8px] border border-border bg-bg-panel px-3 py-2 text-xs">
-            <span className="text-text-secondary">{t('webserver.restartMessage')}</span>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowRestartPrompt(false)}
-                className="mp-btn mp-btn-sm mp-btn-ghost !h-7"
-              >
-                {t('webserver.restartLater')}
-              </button>
-              <button
-                type="button"
-                onClick={handleRestart}
-                className="mp-btn mp-btn-sm mp-btn-primary !h-7"
-              >
-                {t('webserver.restartNow')}
-              </button>
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('webserver.allowLanAccess', '允许局域网访问')}</span>
+              <HelpTip
+                alwaysVisible
+                content="启用后 Web UI 将监听 0.0.0.0，允许局域网内其他设备访问"
+              />
             </div>
           </div>
-        )}
+          <div className="mp-set-row-right">
+            <SwitchButton value={allowLanAccess} onChange={handleLanAccessToggle} />
+          </div>
+        </div>
       </div>
+
+      {showRestartPrompt && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-accent/30 bg-accent/6 px-4 py-3 text-[13px]">
+          <span className="text-text-primary">{t('webserver.restartMessage')}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowRestartPrompt(false)}
+              className="mp-btn mp-btn-sm mp-btn-ghost"
+            >
+              {t('webserver.restartLater')}
+            </button>
+            <button
+              type="button"
+              onClick={handleRestart}
+              className="mp-btn mp-btn-sm mp-btn-primary"
+            >
+              {t('webserver.restartNow')}
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, Suspense, lazy } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
-import { AlertTriangle, ArrowDownToLine, Loader2, Moon, Sun } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, ChevronDown, ChevronUp, Loader2, Moon, Sun } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { resolveThemeMode } from '@/themes';
 import { useAppStore } from '@/stores/appStore';
@@ -128,8 +128,8 @@ export function StatusBar() {
 
   return (
     <footer className="h-8 shrink-0 bg-bg-chrome border-t border-border-chrome flex items-stretch text-xs text-text-secondary select-none">
-      {/* Left 180px block flush-aligned with DesktopSidebar seam (Scheme 1) */}
-      <div className="w-[var(--mp-sidebar-width)] shrink-0 border-r border-border-chrome px-2 flex items-center min-w-0">
+      {/* Left 180px block flush-aligned with DesktopSidebar seam (Option B: x=12px pill edge, x=20px dot aligned to nav icons) */}
+      <div className="w-[var(--mp-sidebar-width)] shrink-0 border-r border-border-chrome px-3 flex items-center justify-start min-w-0">
         <button
           id="connection-panel"
           ref={connectAnchorRef}
@@ -138,61 +138,64 @@ export function StatusBar() {
           onClick={(e) => toggleConnectPopover(e.currentTarget)}
           aria-expanded={connectPopoverOpen}
           className={clsx(
-            'w-full h-6 px-2 rounded-[6px] inline-flex items-center gap-1.5 transition-colors min-w-0 text-left',
-            connectPopoverOpen
-              ? 'bg-bg-elevated text-text-primary shadow-[var(--mp-shadow-ctrl)]'
-              : 'hover:bg-bg-hover hover:text-text-primary',
+            'mp-conn-pill min-w-0',
+            isConnected
+              ? clsx('mp-conn-pill-ok', connectPopoverOpen && 'open')
+              : isConnecting
+                ? 'mp-conn-pill-connecting'
+                : 'mp-conn-pill-warn',
           )}
         >
           <span
             className={clsx(
-              'w-2 h-2 rounded-full shrink-0',
+              'w-[7px] h-[7px] rounded-full shrink-0',
               isConnected ? 'bg-success' : isConnecting ? 'bg-accent animate-pulse' : 'bg-warning',
             )}
           />
-          <span className="truncate font-medium">
+          <span className="truncate">
             {isConnected
-              ? deviceLabel || t('controller.connected')
+              ? deviceLabel
+                ? `${t('controller.connected')} · ${deviceLabel}`
+                : t('controller.connected')
               : isConnecting
                 ? t('controller.connecting')
                 : t('controller.disconnected')}
           </span>
+          {connectPopoverOpen ? (
+            <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
+          ) : (
+            <ChevronUp className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
+          )}
         </button>
       </div>
 
       {/* Right main status bar zone */}
-      <div className="flex-1 min-w-0 px-3 flex items-center justify-between gap-3">
+      <div className="flex-1 min-w-0 px-4 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2 min-w-0">
           {tauriRuntime && (
             <button
               type="button"
               onClick={() => navigateRootPage('assist')}
-              className={clsx(
-                'inline-flex items-center gap-1.5 h-6 px-2 rounded-[6px] transition-colors whitespace-nowrap',
-                assistEnabled
-                  ? 'bg-[var(--mp-accent-soft)] text-accent font-medium'
-                  : 'hover:bg-bg-hover hover:text-text-primary',
-              )}
+              title={t('residentAssist.title')}
+              className="inline-flex items-center gap-2 h-6 px-2 -ml-2 rounded-[4px] text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors whitespace-nowrap font-medium"
             >
+              <span>{t('residentAssist.title', '常驻辅助')}</span>
+              <kbd className="mp-kbd !h-5 !px-1.5 !rounded-[4px]">{dialogueHotkey}</kbd>
               <span
                 className={clsx(
-                  'w-1.5 h-1.5 rounded-full shrink-0',
-                  assistEnabled ? 'bg-accent' : 'bg-text-muted/60',
+                  'mp-pill !h-5',
+                  assistEnabled ? 'mp-pill-ok' : 'mp-pill-neutral',
                 )}
-              />
-              <span>
-                {t('redesign.status.assistSummary', {
-                  key: dialogueHotkey,
-                  state: assistEnabled ? t('redesign.status.on') : t('redesign.status.off'),
-                  count: selectedCount,
-                  total: ASSIST_ITEMS.length,
-                })}
+              >
+                {assistEnabled
+                  ? `${t('redesign.status.on', '开')} · ${selectedCount}/${ASSIST_ITEMS.length}`
+                  : t('redesign.status.off', '关')}
               </span>
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {tauriRuntime && updateState !== 'hidden' && (
             <>
               <button
@@ -204,14 +207,16 @@ export function StatusBar() {
                 onClick={handleUpdateClick}
                 title={updateLabel}
                 className={clsx(
-                  'inline-flex items-center gap-1.5 h-6 px-2 rounded-[6px] font-medium transition-colors whitespace-nowrap tabular-nums disabled:opacity-60',
-                  updateState === 'failed'
-                    ? 'text-error hover:bg-error/10'
-                    : updateState === 'attention'
-                      ? 'text-warning hover:bg-warning/10'
-                      : updateState === 'ready'
-                        ? 'bg-[var(--mp-accent-soft)] text-accent hover:bg-accent/20'
-                        : 'text-accent hover:bg-bg-hover',
+                  'inline-flex items-center gap-1.5 h-6 px-3 rounded-full border text-xs font-semibold transition-colors whitespace-nowrap tabular-nums disabled:opacity-60',
+                  showStatusUpdatePanel
+                    ? 'bg-accent border-accent text-on-accent'
+                    : updateState === 'failed'
+                      ? 'border-error/35 bg-error/10 text-error'
+                      : updateState === 'attention'
+                        ? 'border-warning/35 bg-warning/10 text-warning'
+                        : updateState === 'ready'
+                          ? 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent hover:brightness-95'
+                          : 'border-border-strong bg-bg-elevated text-text-secondary font-medium',
                 )}
               >
                 {updateState === 'attention' || updateState === 'failed' ? (
@@ -227,7 +232,7 @@ export function StatusBar() {
             </>
           )}
 
-          <span className="tabular-nums whitespace-nowrap text-text-secondary">
+          <span className="tabular-nums whitespace-nowrap text-text-muted px-1">
             {t('redesign.status.dailyReset', { time: resetCountdown })}
           </span>
 
@@ -238,7 +243,7 @@ export function StatusBar() {
             onClick={() => setTheme(isDark ? 'light' : 'dark')}
             aria-label={isDark ? t('settings.themeLight', '浅色模式') : t('settings.themeDark', '深色模式')}
             title={isDark ? t('settings.themeLight', '浅色模式') : t('settings.themeDark', '深色模式')}
-            className="w-6 h-6 rounded-[6px] inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
+            className="w-6 h-6 rounded-[4px] inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
           >
             {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
