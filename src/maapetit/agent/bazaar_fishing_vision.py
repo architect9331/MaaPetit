@@ -26,6 +26,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from maapetit.agent.img_types import FrameMat
 from maapetit.agent.coastal_ai import get_fish_detector
 from maapetit.agent.coastal_vision import FishShadow, PLAYER_SCREEN_CENTER
 from maapetit.agent.daily.runtime import RESOURCE
@@ -44,7 +45,7 @@ BAZAAR_CAST_RX = 345.0
 BAZAAR_CAST_RY = 248.0
 
 
-def measure_far_wall_bottom_y(bgr: np.ndarray, water_mask: np.ndarray | None = None) -> float | None:
+def measure_far_wall_bottom_y(bgr: FrameMat, water_mask: FrameMat | None = None) -> float | None:
     """Measure the bottom Y of the bright cobalt far underwater wall along the canal top."""
     water = segment_bazaar_canal(bgr) if water_mask is None else water_mask
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
@@ -96,7 +97,7 @@ class BazaarBridgeState:
     pose_yaw_deg: float = 0.0  # full-course yaw error (>0: turn camera right; <0: turn left)
 
 
-def build_bazaar_hud_mask(h: int, w: int) -> np.ndarray:
+def build_bazaar_hud_mask(h: int, w: int) -> FrameMat:
     """Mask static HUD corners in 1280x720 Galactic Bazaar without clipping canal fish."""
     hud = np.zeros((h, w), dtype=np.uint8)
     hud[:92, :] = 255
@@ -109,7 +110,7 @@ def build_bazaar_hud_mask(h: int, w: int) -> np.ndarray:
     return hud
 
 
-def segment_bazaar_canal(bgr: np.ndarray) -> np.ndarray:
+def segment_bazaar_canal(bgr: FrameMat) -> FrameMat:
     """Return binary uint8 mask (0/255) of Galactic Bazaar canal water."""
     h, w = bgr.shape[:2]
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
@@ -150,7 +151,7 @@ def segment_bazaar_canal(bgr: np.ndarray) -> np.ndarray:
     return water
 
 
-def segment_bazaar_bridge(bgr: np.ndarray) -> np.ndarray:
+def segment_bazaar_bridge(bgr: FrameMat) -> FrameMat:
     """Return binary uint8 mask (0/255) of the arched purple-blue Bazaar bridge deck & railings."""
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     hh = hsv[:, :, 0]
@@ -191,10 +192,10 @@ def segment_bazaar_bridge(bgr: np.ndarray) -> np.ndarray:
 
 
 def analyze_bazaar_bridge(
-    bgr: np.ndarray,
+    bgr: FrameMat,
     *,
-    water_mask: np.ndarray | None = None,
-    bridge_mask: np.ndarray | None = None,
+    water_mask: FrameMat | None = None,
+    bridge_mask: FrameMat | None = None,
 ) -> BazaarBridgeState:
     """Compute bridge reference bounds, curb distance, and crossing state."""
     water = segment_bazaar_canal(bgr) if water_mask is None else water_mask
@@ -414,10 +415,10 @@ def analyze_bazaar_bridge(
 
 
 def detect_bazaar_canal_fish(
-    bgr: np.ndarray,
+    bgr: FrameMat,
     *,
-    water_mask: np.ndarray | None = None,
-    bridge_mask: np.ndarray | None = None,
+    water_mask: FrameMat | None = None,
+    bridge_mask: FrameMat | None = None,
     active_side: str | None = None,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
     use_ai: bool = True,
@@ -725,7 +726,7 @@ def detect_bazaar_canal_fish(
     return candidates
 
 
-def is_bazaar_canal_water(bgr: np.ndarray, water_mask: np.ndarray | None = None) -> bool:
+def is_bazaar_canal_water(bgr: FrameMat, water_mask: FrameMat | None = None) -> bool:
     """Return True when the frame shows Galactic Bazaar's artificial royal-blue pool/canal.
 
     Distinguishes Galactic Bazaar's saturated royal-blue pools (H_med >= 99.5, S_med >= 230,
@@ -743,7 +744,7 @@ def is_bazaar_canal_water(bgr: np.ndarray, water_mask: np.ndarray | None = None)
     return h_med >= 99.5 and s_med >= 230.0 and r_med <= 10.0
 
 
-def bazaar_scene_motion(prev: np.ndarray | None, curr: np.ndarray) -> float:
+def bazaar_scene_motion(prev: FrameMat | None, curr: FrameMat) -> float:
     """Measure static plaza/bridge ground translation between consecutive frames."""
     if prev is None or prev.shape != curr.shape:
         return 99.0
@@ -760,9 +761,9 @@ def bazaar_scene_motion(prev: np.ndarray | None, curr: np.ndarray) -> float:
 
 
 def detect_bazaar_bobber(
-    bgr: np.ndarray,
+    bgr: FrameMat,
     *,
-    water_mask: np.ndarray | None = None,
+    water_mask: FrameMat | None = None,
 ) -> tuple[float, float] | None:
     """Locate the floating coral-red fishing bobber on the royal-blue Bazaar canal.
 
@@ -834,17 +835,17 @@ class BazaarOtherCastHit:
 class BazaarOtherCastCache:
     """Static canal/bridge mask cache reused across frames on a locked aiming camera."""
 
-    water: np.ndarray
-    dist_water: np.ndarray
-    base_valid_u8: np.ndarray
+    water: FrameMat
+    dist_water: FrameMat
+    base_valid_u8: FrameMat
     min_reach_y: float
 
 
 def build_bazaar_other_cast_cache(
-    bgr: np.ndarray,
+    bgr: FrameMat,
     *,
-    water_mask: np.ndarray | None = None,
-    bridge_mask: np.ndarray | None = None,
+    water_mask: FrameMat | None = None,
+    bridge_mask: FrameMat | None = None,
     active_side: str | None = None,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
     aiming: bool = False,
@@ -892,11 +893,11 @@ def build_bazaar_other_cast_cache(
 
 
 def detect_bazaar_other_player_cast(
-    bgr: np.ndarray,
+    bgr: FrameMat,
     *,
     active_side: str | None = None,
-    water_mask: np.ndarray | None = None,
-    bridge_mask: np.ndarray | None = None,
+    water_mask: FrameMat | None = None,
+    bridge_mask: FrameMat | None = None,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
     exclude_reticle_xy: tuple[float, float] | None = None,
     allow_line_check: bool = True,
@@ -1091,9 +1092,9 @@ class BazaarBridgeLocalizer:
 
     def __init__(self, atlas_path: Path = RESOURCE / "data" / "bazaar_bridge_atlas.npz"):
         self._atlas_path = atlas_path
-        self._h_ipm: np.ndarray | None = None
+        self._h_ipm: FrameMat | None = None
         self._p_be: tuple[float, float] = (402.7, 323.5)
-        self._keyframes: list[tuple[str, tuple[float, float, float], np.ndarray, np.ndarray]] = []
+        self._keyframes: list[tuple[str, tuple[float, float, float], FrameMat, FrameMat]] = []
         self._sift = cv2.SIFT.create(nfeatures=750, contrastThreshold=0.025, edgeThreshold=12)
         self._clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
         self._bf = cv2.BFMatcher(cv2.NORM_L2)
@@ -1119,7 +1120,7 @@ class BazaarBridgeLocalizer:
     def ready(self) -> bool:
         return self._h_ipm is not None and bool(self._keyframes)
 
-    def _extract_bev_features(self, bgr: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
+    def _extract_bev_features(self, bgr: FrameMat) -> tuple[FrameMat, FrameMat | None]:
         assert self._h_ipm is not None
         im = bgr if (bgr.shape[1] == 1280 and bgr.shape[0] == 720) else cv2.resize(bgr, (1280, 720))
         mask = np.full((720, 1280), 255, dtype=np.uint8)
@@ -1149,9 +1150,9 @@ class BazaarBridgeLocalizer:
 
     def _match_keyframe(
         self,
-        qpts: np.ndarray,
-        qdesc: np.ndarray,
-        kf: tuple[str, tuple[float, float, float], np.ndarray, np.ndarray],
+        qpts: FrameMat,
+        qdesc: FrameMat,
+        kf: tuple[str, tuple[float, float, float], FrameMat, FrameMat],
         *,
         min_inliers: int,
     ) -> BazaarPose | None:
@@ -1197,7 +1198,7 @@ class BazaarBridgeLocalizer:
 
     def estimate_pose(
         self,
-        bgr: np.ndarray,
+        bgr: FrameMat,
         *,
         hint_xy: tuple[float, float] | None = None,
         min_inliers: int = 10,

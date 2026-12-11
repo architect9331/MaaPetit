@@ -9,6 +9,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from maapetit.agent.img_types import FrameMat
 from maapetit.agent.game_view import scale_bottom_anchored_roi
 
 
@@ -16,7 +17,7 @@ from maapetit.agent.game_view import scale_bottom_anchored_roi
 JUMP_PROMPT_ROI = (1170, 420, 100, 110)
 
 
-def has_jump_prompt(frame: np.ndarray, *, vertical_scale: float = 1.0) -> bool:
+def has_jump_prompt(frame: FrameMat, *, vertical_scale: float = 1.0) -> bool:
     """Detect right-side bright yellow circular `[␣]` obstacle-jump prompt."""
     rx, ry, rw, rh = scale_bottom_anchored_roi(JUMP_PROMPT_ROI, vertical_scale)
     if frame is None or frame.ndim != 3 or frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:

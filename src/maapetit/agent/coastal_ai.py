@@ -25,6 +25,7 @@ import threading
 import cv2
 import numpy as np
 
+from maapetit.agent.img_types import FrameMat
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.ort_ctypes import OrtCtypesSession, create_ort_session
 
@@ -58,8 +59,8 @@ class FishDetection:
 
 @dataclass(frozen=True)
 class CoastalSegResult:
-    ocean_mask: np.ndarray
-    pier_mask: np.ndarray
+    ocean_mask: FrameMat
+    pier_mask: FrameMat
     ocean_px: int
     pier_px: int
 
@@ -110,7 +111,7 @@ def _load_onnx_net(model_path: Path, *, prefer_ort: bool = True):
     return net
 
 
-def _infer_net(net, blob: np.ndarray) -> np.ndarray:
+def _infer_net(net, blob: FrameMat) -> FrameMat:
     if hasattr(net, "run"):
         return net.run(blob)
     net.setInput(blob)
@@ -157,7 +158,7 @@ class FishDetectorAI:
         if isinstance(net, OrtCtypesSession):
             net.close()
 
-    def _letterbox(self, bgr: np.ndarray) -> tuple[np.ndarray, float, int, int]:
+    def _letterbox(self, bgr: FrameMat) -> tuple[FrameMat, float, int, int]:
         h, w = bgr.shape[:2]
         scale = min(self.input_w / max(1, w), self.input_h / max(1, h))
         nw = max(1, int(round(w * scale)))
@@ -171,18 +172,18 @@ class FishDetectorAI:
 
     def detect(
         self,
-        bgr: np.ndarray,
+        bgr: FrameMat,
         *,
         conf_fish: float = 0.28,
         conf_gold: float = 0.35,
         iou_nms: float = 0.45,
         min_y: int = 65,
         max_y: int = 595,
-        hud_mask: np.ndarray | None = None,
+        hud_mask: FrameMat | None = None,
         exclude_xy: tuple[float, float] | None = None,
-        water_mask: np.ndarray | None = None,
+        water_mask: FrameMat | None = None,
         max_water_dist_px: float | None = None,
-        pier_mask: np.ndarray | None = None,
+        pier_mask: FrameMat | None = None,
         player_xy: tuple[float, float] = _DEFAULT_PLAYER_XY,
     ) -> list[FishDetection]:
         if self._net is None or bgr is None or bgr.size == 0:
@@ -236,7 +237,7 @@ class FishDetectorAI:
             return []
 
         # Optional water-proximity guardrail (rejects inland traps while allowing nearshore fish).
-        water_dist: np.ndarray | None = None
+        water_dist: FrameMat | None = None
         if water_mask is not None and max_water_dist_px is not None:
             if int(np.count_nonzero(water_mask)) > 0:
                 water_dist = cv2.distanceTransform(
@@ -338,7 +339,7 @@ class CoastalSegmenterAI:
 
     def segment(
         self,
-        bgr: np.ndarray,
+        bgr: FrameMat,
         *,
         ocean_thr: float = 0.50,
         pier_thr: float = 0.50,
@@ -381,7 +382,7 @@ class CoastalSegmenterAI:
 
 
 def analyze_pier_obstacle(
-    pier_mask: np.ndarray | None,
+    pier_mask: FrameMat | None,
     *,
     ahead_min_px: int = 16000,
 ) -> PierObstacleState:
@@ -467,7 +468,7 @@ class ReticleClassifierAI:
 
     def classify(
         self,
-        bgr: np.ndarray,
+        bgr: FrameMat,
         cx: int,
         cy: int,
         *,
