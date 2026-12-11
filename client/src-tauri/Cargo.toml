@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/maapetit-core"]
+members = [".", "crates/maapetit-core", "crates/maapetit-daemon"]
 resolver = "2"
 
 [package]

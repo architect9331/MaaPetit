@@ -3011,6 +3011,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "maapetit-daemon"
+version = "2.7.1-maapetit.24"
+dependencies = [
+ "chrono",
+ "clap",
+ "log",
+ "maapetit-core",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "mac"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
