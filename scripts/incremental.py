@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
+from typing import Any
 import zipfile
 
 HISTORY_LIMIT = 10
@@ -85,7 +86,7 @@ def validate_snapshot(snapshot):
     return {"version": snapshot["version"], "files": files}
 
 
-def build_updates(runtime: Path, version: str, baselines: list[dict], output: Path) -> list[Path]:
+def build_updates(runtime: Path, version: str, baselines: list[dict[str, Any]], output: Path) -> list[Path]:
     current = {"version": version, "files": archive_files(runtime)}
     baselines = [validate_snapshot(item) for item in baselines[:HISTORY_LIMIT]]
     patches = []

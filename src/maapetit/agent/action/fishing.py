@@ -21,6 +21,10 @@ Built on verified 《星布谷地》 fishing mechanics (referencing `mywen35-bee
 from __future__ import annotations
 
 from collections import Counter
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
 
 from maa.custom_action import CustomAction
 
@@ -801,7 +805,7 @@ class FishingAction(CustomAction):
                 reel_outcome = "new_catch" if early_dialogue else "timeout"
                 red_pauses = 0
                 dialogue_catch_frame = frame if early_dialogue else None
-                toast_catch_frames: tuple = ()
+                toast_catch_frames: tuple[np.ndarray, ...] = ()
                 reel_toast_detected = False
                 if bite_hit is not None:
                     runtime.log(

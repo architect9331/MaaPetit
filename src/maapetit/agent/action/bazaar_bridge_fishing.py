@@ -28,6 +28,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 import math
+from typing import NotRequired, TypedDict
 
 import numpy as np
 
@@ -105,8 +106,26 @@ from maapetit.agent.task_control import active_clock, task_time
 _MAX_CATCHES_PER_SPOT = 8
 _LSHIFT_BINDING = Binding("key", VK_LSHIFT)
 
+class _SpotPlan(TypedDict):
+    label: str
+    side: str
+    x: float
+    y: float
+    approach_x: NotRequired[float]
+
+
+class _BankPlan(TypedDict):
+    bank: str
+    yaw: float
+    approach_y: float
+    entrance: tuple[float, float]
+    cross_exit: tuple[float, float]
+    opposite_yaw: float
+    spots: tuple[_SpotPlan, ...]
+
+
 # Canonical metric waypoints for the symmetric H-shaped 4-spot loop around the bridge.
-_BANK_PLANS: tuple[dict, ...] = (
+_BANK_PLANS: tuple[_BankPlan, ...] = (
     {
         "bank": "南岸",
         "yaw": 0.0,
@@ -941,7 +960,7 @@ class BazaarBridgeFishingAction(CustomAction):
         reel_outcome = "new_catch" if early_dialogue else "timeout"
         red_pauses = 0
         dialogue_catch_frame = frame if early_dialogue else None
-        toast_catch_frames: tuple = ()
+        toast_catch_frames: tuple[np.ndarray, ...] = ()
         reel_toast_detected = False
         if bite_hit is not None:
             runtime.log(

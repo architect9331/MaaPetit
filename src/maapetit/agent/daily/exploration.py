@@ -492,7 +492,7 @@ class PickupDetector:
         self._last_rejected_at = 0.0
 
     @staticmethod
-    def _pill_row_hits(row_hits: list) -> list:
+    def _pill_row_hits[T](row_hits: list[T]) -> list[T]:
         """Keep the leftmost contiguous OCR cluster belonging to the `[F]` interact pill."""
         if len(row_hits) <= 1:
             return row_hits

@@ -88,7 +88,7 @@ class _LastInputInfo(ctypes.Structure):
     ]
 
 
-def _make_win32_apis():
+def _make_win32_apis() -> tuple[ctypes.WinDLL, ctypes.WinDLL]:
     u32 = ctypes.WinDLL("user32", use_last_error=True)
     u32.GetAsyncKeyState.argtypes = [ctypes.c_int]
     u32.GetAsyncKeyState.restype = ctypes.c_short
@@ -148,7 +148,7 @@ def _make_win32_apis():
     return u32, k32
 
 
-_WIN32_APIS: tuple | None = None
+_WIN32_APIS: tuple[ctypes.WinDLL, ctypes.WinDLL] | None = None
 _WIN32_LOCK = threading.Lock()
 
 
@@ -418,7 +418,7 @@ class _NativeMouseGuard:
         self._shm: _SharedState | None = None
         self._wake_event = None
         self._ack_event = None
-        self._proc: subprocess.Popen | None = None
+        self._proc: subprocess.Popen[bytes] | None = None
         self._last_seq = 0
         atexit.register(self.close)
 

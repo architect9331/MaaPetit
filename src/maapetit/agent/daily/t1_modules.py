@@ -10,6 +10,7 @@ Focuses on daily must-dos identified from beta feedback + ed.obb ground truth:
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from .catalog import (
     CROP_MARKET_CROPS,
@@ -76,7 +77,7 @@ def _try_map_teleport(runtime: Runtime, targets: tuple[str, ...]) -> bool:
     return False
 
 
-def run_star_express(runtime: Runtime, config: dict) -> ModuleResult:
+def run_star_express(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
     """Open 星订单, claim previous delivery ratings, and accept eligible local orders."""
     max_orders = max(1, min(STAR_EXPRESS_DAILY_LOCAL_LIMIT, int(config.get("star_express_max_orders", 3))))
     include_universe = bool(config.get("star_express_include_universe", False))
@@ -135,7 +136,7 @@ def run_star_express(runtime: Runtime, config: dict) -> ModuleResult:
     return ModuleResult("star_express", "星订单接单", "done", summary, claimed + accepted)
 
 
-def run_crop_market(runtime: Runtime, config: dict) -> ModuleResult:
+def run_crop_market(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
     """Inspect GeLian Crop Market prices (14 official crops) and sell only if ratio >= threshold."""
     min_ratio = int(config.get("crop_market_min_ratio", 0))
     now_hour = server_now().hour
@@ -195,7 +196,7 @@ def run_crop_market(runtime: Runtime, config: dict) -> ModuleResult:
     return ModuleResult("crop_market", "格连菜市查价/出货", "done", summary, sold_count)
 
 
-def run_scarecrow_delegation(runtime: Runtime, config: dict) -> ModuleResult:
+def run_scarecrow_delegation(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
     """Use 守耕稻草人 / 作物园管理 to delegate YunGuo auto-watering and check harvest."""
     del config
     runtime.log("【守耕稻草人】检查稻草人田地管理面板与云果委托浇水……")
@@ -237,7 +238,7 @@ def run_scarecrow_delegation(runtime: Runtime, config: dict) -> ModuleResult:
     return ModuleResult("scarecrow_farm", "守耕稻草人委托浇水", "done", f"稻草人面板处理完成（操作 {actions} 次）", actions)
 
 
-def run_galactic_bazaar(runtime: Runtime, config: dict) -> ModuleResult:
+def run_galactic_bazaar(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
     """Teleport to 星空街市 (completes id=1), claim 每日交游 rewards, and optionally spin free wheel."""
     auto_chat = bool(config.get("bazaar_auto_chat", False))
     runtime.log("【星空街市】前往星空街市，完成落地签到与每日交游检查……")
@@ -308,7 +309,7 @@ def _perform_quick_photo(runtime: Runtime) -> bool:
     return True
 
 
-def run_footprint_router(runtime: Runtime, config: dict) -> ModuleResult:
+def run_footprint_router(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
     """Inspect today's 4 rotating daily footprint missions, dispatch auto-completable ones, and claim."""
     del config
     runtime.log("【络米足迹路由】扫描今日 4 个每日足迹轮替任务并自动分发可执行项……")
@@ -361,7 +362,7 @@ def run_footprint_router(runtime: Runtime, config: dict) -> ModuleResult:
     return ModuleResult("footprint_router", "每日足迹智能路由", "done", summary, len(dispatched) + claimed)
 
 
-def run_rebel_open_stone(runtime: Runtime, config: dict) -> ModuleResult:
+def run_rebel_open_stone(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
     """Open up to 3 daily stones with 热贝尔 (requires friendship lv.4; skips unlimited guess-stone)."""
     del config
     runtime.log(f"【热贝尔开石】尝试前往热贝尔处执行每日开石（每日上限 {REBEL_OPEN_STONE_DAILY_LIMIT} 块）……")
@@ -401,7 +402,7 @@ def run_rebel_open_stone(runtime: Runtime, config: dict) -> ModuleResult:
     return ModuleResult("rebel_stone", "热贝尔每日开石", "done", f"完成热贝尔开石 {opened_count} 次", opened_count)
 
 
-def run_npc_daily_social(runtime: Runtime, config: dict) -> ModuleResult:
+def run_npc_daily_social(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
     """Chat with nearby resident and optionally send a safe gift avoiding disliked tags."""
     allow_gift = bool(config.get("npc_gift_enabled", False))
     runtime.log("【友邻日常】检查附近友邻闲聊与避雷送礼……")
@@ -444,7 +445,7 @@ def run_npc_daily_social(runtime: Runtime, config: dict) -> ModuleResult:
     return ModuleResult("npc_social", "友邻日常互动", "done", f"已完成与「{who}」的日常互动（操作 {actions} 次）", actions)
 
 
-def run_luca_tree_check(runtime: Runtime, config: dict) -> ModuleResult:
+def run_luca_tree_check(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
     """Check if 露卡树 watering prompt is available and irrigate once."""
     del config
     runtime.log("【露卡树】检查露卡瓶与露卡树浇灌提示……")

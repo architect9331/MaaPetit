@@ -10,8 +10,10 @@ or chat text, and silently ignores any network errors.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import Any
 import ctypes
 import datetime
 import json
@@ -47,7 +49,7 @@ ALLOWED_KINDS = frozenset(
     }
 )
 
-_TASK_METRICS: ContextVar[dict | None] = ContextVar("maapetit_task_metrics", default=None)
+_TASK_METRICS: ContextVar[dict[str, object] | None] = ContextVar("maapetit_task_metrics", default=None)
 
 _PERF_LOCK = threading.Lock()
 _CAPTURE_MS: deque[float] = deque(maxlen=64)
@@ -230,7 +232,7 @@ def _current_app_version() -> str:
     return os.environ.get("PI_MAAPETIT_APP_VERSION", "").strip()[:24]
 
 
-def _load_telemetry_quota(path: Path, *, version: str | None = None) -> dict:
+def _load_telemetry_quota(path: Path, *, version: str | None = None) -> dict[str, Any]:
     today = datetime.date.today().isoformat()
     cur_ver = _current_app_version() if version is None else str(version).strip()[:24]
     sample_client_id = ""
@@ -311,7 +313,7 @@ def _post_event(url: str, body: bytes, version: str, client_id: str) -> None:
         return
 
 
-def emit_event(kind: str, data: dict, *, quota_path: Path = _TELEMETRY_QUOTA_FILE) -> bool:
+def emit_event(kind: str, data: Mapping[str, object], *, quota_path: Path = _TELEMETRY_QUOTA_FILE) -> bool:
     """Queue a single sanitized JSON telemetry event in a background daemon thread."""
     if kind not in ALLOWED_KINDS or not isinstance(data, dict) or not telemetry_enabled():
         return False

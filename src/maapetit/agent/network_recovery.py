@@ -202,10 +202,10 @@ def _coerce_float(value, default: float, *, low: float, high: float) -> float:
 
 def load_network_reconnect_config(
     context=None,
-    params: dict | None = None,
+    params: dict[str, object] | None = None,
 ) -> NetworkReconnectConfig:
     """Load global network-reconnect policy from ``MaaPetit_NetworkReconnect`` with optional overrides."""
-    raw: dict = {}
+    raw: dict[str, object] = {}
     if context is not None and hasattr(context, "get_node_data"):
         try:
             node_params = node_action_params(context, NETWORK_RECONNECT_NODE)
@@ -245,9 +245,10 @@ def load_network_reconnect_config(
     )
 
 
-def network_reconnect_override_from_mxu_config(config: dict | None) -> dict:
+def network_reconnect_override_from_mxu_config(config: dict[str, object] | None) -> dict[str, object]:
     """Resolve ``MaaPetit_NetworkReconnect`` custom_action_param from saved MXU ``globalOptionValues``."""
-    global_vals = (config or {}).get("globalOptionValues") or {}
+    raw_global = (config or {}).get("globalOptionValues")
+    global_vals = raw_global if isinstance(raw_global, dict) else {}
     switch_val = global_vals.get("NetworkReconnect")
     enabled = DEFAULT_RECONNECT_ENABLED
     if isinstance(switch_val, dict):
@@ -619,7 +620,7 @@ class NetworkReconnectGuard:
         cls,
         context=None,
         *,
-        params: dict | None = None,
+        params: dict[str, object] | None = None,
         now_fn: Callable[[], float] | None = None,
     ) -> "NetworkReconnectGuard":
         return cls(load_network_reconnect_config(context, params=params), now_fn=now_fn)

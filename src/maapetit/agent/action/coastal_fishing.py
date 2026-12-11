@@ -1141,7 +1141,7 @@ class CoastalFishingAction(CustomAction):
         reel_outcome = "new_catch" if early_dialogue else "timeout"
         red_pauses = 0
         dialogue_catch_frame = frame if early_dialogue else None
-        toast_catch_frames: tuple = ()
+        toast_catch_frames: tuple[np.ndarray, ...] = ()
         reel_toast_detected = False
         if bite_hit is not None:
             runtime.log(
@@ -2060,15 +2060,15 @@ class CoastalFishingAction(CustomAction):
         reacquired = False
         blocked = False
         lost_early = False
-        held_set: set = set()
-        last_valid_keys: set = set()
+        held_set: set[Binding] = set()
+        last_valid_keys: set[Binding] = set()
         prev_f = runtime.capture()
         t_start = task_time.monotonic()
         last_pose_at = t_start
         player_feet_y = 420.0
         use_tracked_vo = callable(getattr(pier_loc, "estimate_pose_tracked", None))
 
-        def _set_keys(want: set) -> None:
+        def _set_keys(want: set[Binding]) -> None:
             for b in list(held_set - want):
                 adapter._up(b)
                 held_set.remove(b)
@@ -2571,9 +2571,9 @@ class CoastalFishingAction(CustomAction):
             if runtime.stopped:
                 return False
 
-        held_set: set = set()
+        held_set: set[Binding] = set()
 
-        def _set_keys(want: set) -> None:
+        def _set_keys(want: set[Binding]) -> None:
             for b in list(held_set - want):
                 adapter._up(b)
                 held_set.remove(b)
@@ -3076,9 +3076,9 @@ class CoastalFishingAction(CustomAction):
         if fwd_b is None or seaward_b is None:
             return
 
-        held: set = set()
+        held: set[Binding] = set()
 
-        def _set_keys(want: set) -> None:
+        def _set_keys(want: set[Binding]) -> None:
             for b in list(held - want):
                 adapter._up(b)
                 held.remove(b)

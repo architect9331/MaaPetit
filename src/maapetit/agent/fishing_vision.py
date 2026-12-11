@@ -610,7 +610,7 @@ def inspect_catch_toast_rarity(
 
 
 def filter_catch_ocr_hits(
-    hits: Sequence,
+    hits: Sequence[object],
     *,
     roi: tuple[int, int, int, int],
     min_score: float = CATCH_TOAST_MIN_OCR_SCORE,

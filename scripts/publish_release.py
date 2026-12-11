@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from typing import Any
 import urllib.error
 import urllib.request
 
@@ -81,7 +82,7 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def previous_baselines(version: str) -> list[dict]:
+def previous_baselines(version: str) -> list[dict[str, Any]]:
     # Bootstrap once from the last full archive. Subsequent releases carry the
     # rolling file manifests (supporting both stable and -beta/-rc prereleases),
     # so CI need not download ten historical runtimes.
@@ -236,7 +237,7 @@ def check_actions_branch() -> str:
     raise ValueError("Only the default branch or release/* branches may publish releases")
 
 
-def published_releases() -> dict[str, dict]:
+def published_releases() -> dict[str, dict[str, Any]]:
     published = {}
     page = 1
     while True:
@@ -250,7 +251,7 @@ def published_releases() -> dict[str, dict]:
         page += 1
 
 
-def latest_published_semver(published: dict[str, dict]) -> str | None:
+def latest_published_semver(published: dict[str, dict[str, Any]]) -> str | None:
     candidates = [
         (tuple(map(int, version.split("."))), version)
         for version in published
@@ -259,7 +260,7 @@ def latest_published_semver(published: dict[str, dict]) -> str | None:
     return max(candidates, key=lambda item: item[0])[1] if candidates else None
 
 
-def latest_published_ancestor(published: dict[str, dict], target_version: str) -> str | None:
+def latest_published_ancestor(published: dict[str, dict[str, Any]], target_version: str) -> str | None:
     target_key = parse_semver_key(target_version)
     if target_key is None:
         return None
