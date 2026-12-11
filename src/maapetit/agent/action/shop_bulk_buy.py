@@ -397,10 +397,21 @@ class ShopBulkBuyVision:
     ) -> tuple[int, int, int, int] | None:
         if frame is None or getattr(frame, "ndim", 0) != 3 or frame.shape[2] < 3:
             return None
-        b = frame[:, :, 0].astype(np.int16)
-        g = frame[:, :, 1].astype(np.int16)
-        r = frame[:, :, 2].astype(np.int16)
-        cream = (r > 222) & (g > 218) & (b > 198) & (np.abs(r - g) < 16) & ((r - b) >= 8) & ((r - b) <= 42)
+        bgr = frame[:, :, :3]
+        cand = cv2.inRange(bgr, np.array((199, 219, 223), dtype=np.uint8), np.array((255, 255, 255), dtype=np.uint8))
+        rx, ry, rw, rh = cv2.boundingRect(cand)
+        if rw < min_w or rh < min_h:
+            return None
+        sub = bgr[ry : ry + rh, rx : rx + rw]
+        b = sub[:, :, 0].astype(np.int16)
+        g = sub[:, :, 1].astype(np.int16)
+        r = sub[:, :, 2].astype(np.int16)
+        cream = (
+            (cand[ry : ry + rh, rx : rx + rw] > 0)
+            & (np.abs(r - g) < 16)
+            & ((r - b) >= 8)
+            & ((r - b) <= 42)
+        )
         num_labels, _, stats, _ = cv2.connectedComponentsWithStats(cream.astype(np.uint8))
         if num_labels <= 1:
             return None
@@ -416,7 +427,7 @@ class ShopBulkBuyVision:
                 continue
             if area > best_area:
                 best_area = area
-                best_bbox = (x0, y0, mw, mh)
+                best_bbox = (rx + x0, ry + y0, mw, mh)
         return best_bbox
 
     @staticmethod
@@ -649,7 +660,9 @@ class ShopBulkBuyVision:
             best = 0.0
             if use_pyramid:
                 coarse: list[tuple[float, int, int, int]] = []
-                for idx, h_entry in enumerate(half_entries):
+                n_scales = len(half_entries)
+                for idx in range(0, n_scales, 2):
+                    h_entry = half_entries[idx]
                     f_entry = full_entries[idx]
                     if (
                         f_entry.tw >= prev_w
@@ -663,11 +676,24 @@ class ShopBulkBuyVision:
                     cm = _masked_ccoeff_map(p_half, hp0, hp1, hp2, hp_sq, h_entry)
                     _, cv_val, _, ml = cv2.minMaxLoc(cm)
                     coarse.append((float(cv_val), idx, int(ml[0]) * 2, int(ml[1]) * 2))
+                if not coarse:
+                    return 0.0
                 coarse.sort(key=lambda item: item[0], reverse=True)
+                refine: list[tuple[int, int, int]] = []
+                seen: set[int] = set()
+                _, best_idx, best_cx0, best_cy0 = coarse[0]
+                for cand_idx in (best_idx, best_idx - 1, best_idx + 1):
+                    if 0 <= cand_idx < n_scales and cand_idx not in seen:
+                        seen.add(cand_idx)
+                        refine.append((cand_idx, best_cx0, best_cy0))
+                for _, idx, cx0, cy0 in coarse[1:2]:
+                    if idx not in seen:
+                        seen.add(idx)
+                        refine.append((idx, cx0, cy0))
                 margin = 10
-                for _, idx, cx0, cy0 in coarse[:3]:
+                for idx, cx0, cy0 in refine:
                     entry = full_entries[idx]
-                    if entry.t_norm <= 1e-6 or entry.n <= 0.0:
+                    if entry.tw >= prev_w or entry.th >= prev_h or entry.t_norm <= 1e-6 or entry.n <= 0.0:
                         continue
                     rx0 = max(0, cx0 - margin)
                     ry0 = max(0, cy0 - margin)
