@@ -373,32 +373,64 @@ class OrtCtypesSession:
         self._session = ctypes.c_void_p(0)
         self._closed = False
 
-        opts = ctypes.c_void_p(0)
-        runtime.check_status(runtime.CreateSessionOptions(ctypes.byref(opts)))
-        try:
-            runtime.check_status(runtime.SetIntraOpNumThreads(opts, int(intra_op_threads)))
-            runtime.check_status(runtime.SetInterOpNumThreads(opts, int(inter_op_threads)))
-            runtime.check_status(runtime.SetSessionExecutionMode(opts, _ORT_SEQUENTIAL))
-            runtime.check_status(runtime.SetSessionGraphOptimizationLevel(opts, _ORT_ENABLE_ALL))
-            spin_val = b"1" if allow_spinning else b"0"
-            runtime.check_status(runtime.AddSessionConfigEntry(opts, b"session.intra_op.allow_spinning", spin_val))
-            runtime.check_status(runtime.AddSessionConfigEntry(opts, b"session.inter_op.allow_spinning", spin_val))
-
-            buf = (ctypes.c_ubyte * len(model_bytes)).from_buffer_copy(model_bytes)
+        self.backend_device: str = "cpu"  # [gpu patch] "cpu" 或 "dml:<设备号>"
+        # [gpu patch] 候选顺序：DirectML（按设备号逐个探测）→ CPU（最后兜底）
+        dml_devices = _dml_device_candidates() if _dml_enabled() else []
+        attempts = [(True, d) for d in dml_devices] + [(False, None)]
+        buf = (ctypes.c_ubyte * len(model_bytes)).from_buffer_copy(model_bytes)
+        tried_dml = []
+        created = False
+        for use_dml, dev in attempts:
             sess_ptr = ctypes.c_void_p(0)
-            runtime.check_status(
-                runtime.CreateSessionFromArray(
-                    runtime.env,
-                    ctypes.c_void_p(ctypes.addressof(buf)),
-                    len(model_bytes),
-                    opts,
-                    ctypes.byref(sess_ptr),
-                )
+            opts = ctypes.c_void_p(0)
+            try:
+                runtime.check_status(runtime.CreateSessionOptions(ctypes.byref(opts)))
+                runtime.check_status(runtime.SetIntraOpNumThreads(opts, int(intra_op_threads)))
+                runtime.check_status(runtime.SetInterOpNumThreads(opts, int(inter_op_threads)))
+                runtime.check_status(runtime.SetSessionExecutionMode(opts, _ORT_SEQUENTIAL))
+                runtime.check_status(runtime.SetSessionGraphOptimizationLevel(opts, _ORT_ENABLE_ALL))
+                spin_val = b"1" if allow_spinning else b"0"
+                runtime.check_status(runtime.AddSessionConfigEntry(opts, b"session.intra_op.allow_spinning", spin_val))
+                runtime.check_status(runtime.AddSessionConfigEntry(opts, b"session.inter_op.allow_spinning", spin_val))
+                if use_dml:
+                    tried_dml.append(int(dev))
+                    if not _append_dml(runtime, opts, int(dev)):
+                        continue
+                try:
+                    runtime.check_status(
+                        runtime.CreateSessionFromArray(
+                            runtime.env,
+                            ctypes.c_void_p(ctypes.addressof(buf)),
+                            len(model_bytes),
+                            opts,
+                            ctypes.byref(sess_ptr),
+                        )
+                    )
+                except Exception:
+                    continue
+                if not sess_ptr.value:
+                    continue
+                self._session = sess_ptr
+                self.backend_device = ("dml:%d" % int(dev)) if use_dml else "cpu"
+                created = True
+                break
+            finally:
+                if opts.value:
+                    runtime.ReleaseSessionOptions(opts)
+        if not created:
+            raise OrtCtypesError(
+                f"ONNX session creation failed: DML devices {tried_dml or 'none'} and CPU all unavailable"
             )
-            self._session = sess_ptr
-        finally:
-            if opts.value:
-                runtime.ReleaseSessionOptions(opts)
+        if not _BACKEND_LOGGED["done"]:
+            _BACKEND_LOGGED["done"] = True
+            if self.backend_device.startswith("dml"):
+                _LOG.warning("DirectML 推理已启用（%s，ORT %s）", self.backend_device, self._rt.version)
+            else:
+                _LOG.warning(
+                    "DirectML 不可用（已尝试设备 %s），自动回退 CPU 推理（ORT %s）",
+                    tried_dml or "无",
+                    self._rt.version,
+                )
 
         try:
             in_cnt = ctypes.c_size_t(0)
@@ -597,3 +629,52 @@ def create_ort_session(
     except Exception as exc:
         _LOG.debug("Failed to create ONNX Runtime session (falling back to cv2.dnn): %s", exc)
         return None
+
+
+# --- [gpu patch] DirectML GPU 推理 ---
+_BACKEND_LOGGED: dict[str, bool] = {"done": False}
+_DML_FATAL: dict[str, str | None] = {"reason": None}
+
+
+def _dml_enabled() -> bool:
+    return os.environ.get("MAAPETIT_ORT_DML", "1").strip() != "0"
+
+
+def _dml_device_candidates() -> list[int]:
+    """DML 设备探测顺序：`MAAPETIT_DML_DEVICE` 优先，其余按 0..3 依次探测（去重）。"""
+    raw = os.environ.get("MAAPETIT_DML_DEVICE", "1").strip()
+    try:
+        first = int(raw)
+    except ValueError:
+        first = 1
+    out: list[int] = []
+    for d in (first, 0, 1, 2, 3):
+        if d not in out:
+            out.append(d)
+    return out
+
+
+def _append_dml(runtime, opts, device_id: int) -> bool:
+    """尝试给会话选项挂上 DirectML EP（指定 device_id）；失败返回 False，不抛异常。"""
+    if os.name != "nt":
+        return False
+    if _DML_FATAL["reason"]:
+        return False
+    try:
+        dml = Path(getattr(runtime._lib, "_name", "")).parent / "DirectML.dll"
+        if dml.is_file():
+            ctypes.WinDLL(str(dml))
+        fn = getattr(runtime._lib, "OrtSessionOptionsAppendExecutionProvider_DML", None)
+        if fn is None:
+            _DML_FATAL["reason"] = "symbol"
+            _LOG.warning("onnxruntime_maa.dll 不含 DirectML EP，跳过全部 DML 设备，直接使用 CPU。")
+            return False
+        fn.restype = ctypes.c_void_p
+        fn.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        status = fn(opts, ctypes.c_int(int(device_id)))
+        if status:
+            runtime.check_status(status)
+        return True
+    except Exception as exc:
+        _LOG.info("DirectML 设备 %d 不可用: %s", int(device_id), exc)
+        return False
