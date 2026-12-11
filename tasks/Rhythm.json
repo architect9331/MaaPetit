@@ -1,0 +1,76 @@
+{
+  "option": {
+    "RhythmStage_MaxRounds": {
+      "type": "select",
+      "label": "$option.RhythmStage_MaxRounds.label",
+      "description": "$option.RhythmStage_MaxRounds.description",
+      "default_case": "unlimited",
+      "cases": [
+        {
+          "name": "unlimited",
+          "label": "$option.RhythmStage_MaxRounds.case.unlimited",
+          "pipeline_override": {
+            "MaaPetit_RhythmStage": {
+              "custom_action_param": {
+                "max_rounds": 0
+              }
+            }
+          }
+        },
+        {
+          "name": "10",
+          "label": "$option.RhythmStage_MaxRounds.case.10",
+          "pipeline_override": {
+            "MaaPetit_RhythmStage": {
+              "custom_action_param": {
+                "max_rounds": 10
+              }
+            }
+          }
+        },
+        {
+          "name": "20",
+          "label": "$option.RhythmStage_MaxRounds.case.20",
+          "pipeline_override": {
+            "MaaPetit_RhythmStage": {
+              "custom_action_param": {
+                "max_rounds": 20
+              }
+            }
+          }
+        },
+        {
+          "name": "50",
+          "label": "$option.RhythmStage_MaxRounds.case.50",
+          "pipeline_override": {
+            "MaaPetit_RhythmStage": {
+              "custom_action_param": {
+                "max_rounds": 50
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "task": [
+    {
+      "name": "rhythm_stage",
+      "label": "$task.rhythm_stage.label",
+      "description": "$task.rhythm_stage.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_RhythmStage",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal"
+      ],
+      "option": [
+        "RhythmStage_MaxRounds"
+      ]
+    }
+  ]
+}

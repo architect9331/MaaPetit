@@ -1,0 +1,812 @@
+"""Offline tests for the Alai Stage auto-rhythm task (`maapetit.rhythm_stage`)."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import importlib.util
+import json
+from pathlib import Path
+import struct
+import sys
+import types
+import unittest
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _install_missing_stubs() -> None:
+    """Provide minimal module stubs only when `maa`, `cv2`, or `numpy` are absent."""
+    if importlib.util.find_spec("numpy") is None and "numpy" not in sys.modules:
+        np_mod = types.ModuleType("numpy")
+        np_mod.uint8 = int
+        np_mod.ndarray = object
+        np_mod.fromfile = lambda *a, **kw: b""
+        np_mod.ascontiguousarray = lambda x: x
+        sys.modules["numpy"] = np_mod
+
+    if importlib.util.find_spec("cv2") is None and "cv2" not in sys.modules:
+        cv2_mod = types.ModuleType("cv2")
+        cv2_mod.IMREAD_COLOR = 1
+        cv2_mod.IMREAD_GRAYSCALE = 0
+        cv2_mod.IMREAD_UNCHANGED = -1
+        cv2_mod.TM_CCOEFF_NORMED = 5
+        cv2_mod.INTER_AREA = 3
+        cv2_mod.INTER_LINEAR = 1
+        cv2_mod.imdecode = lambda *a, **kw: None
+        sys.modules["cv2"] = cv2_mod
+
+    if importlib.util.find_spec("maa") is None and "maa" not in sys.modules:
+        maa_mod = types.ModuleType("maa")
+        maa_agent = types.ModuleType("maa.agent")
+        maa_agent_server = types.ModuleType("maa.agent.agent_server")
+
+        class _FakeAgentServer:
+            @staticmethod
+            def custom_action(_name):
+                return lambda cls: cls
+
+            @staticmethod
+            def custom_recognition(_name):
+                return lambda cls: cls
+
+        maa_agent_server.AgentServer = _FakeAgentServer
+
+        maa_custom_action = types.ModuleType("maa.custom_action")
+
+        class _FakeCustomAction:
+            class RunArg:
+                pass
+
+            class RunResult:
+                pass
+
+        maa_custom_action.CustomAction = _FakeCustomAction
+
+        maa_custom_rec = types.ModuleType("maa.custom_recognition")
+
+        class _FakeCustomRecognition:
+            class AnalyzeResult:
+                def __init__(self, box=None, detail=None):
+                    self.box = box
+                    self.detail = detail
+
+        maa_custom_rec.CustomRecognition = _FakeCustomRecognition
+
+        maa_define = types.ModuleType("maa.define")
+        maa_define.OCRResult = object
+        maa_define.RecognitionDetail = object
+        maa_define.Rect = tuple
+
+        maa_context = types.ModuleType("maa.context")
+        maa_context.Context = object
+
+        maa_resource = types.ModuleType("maa.resource")
+        maa_resource.Resource = object
+
+        maa_tasker = types.ModuleType("maa.tasker")
+        maa_tasker.Tasker = object
+
+        sys.modules.update(
+            {
+                "maa": maa_mod,
+                "maa.agent": maa_agent,
+                "maa.agent.agent_server": maa_agent_server,
+                "maa.custom_action": maa_custom_action,
+                "maa.custom_recognition": maa_custom_rec,
+                "maa.define": maa_define,
+                "maa.context": maa_context,
+                "maa.resource": maa_resource,
+                "maa.tasker": maa_tasker,
+            }
+        )
+
+
+_install_missing_stubs()
+
+from maapetit.agent import rhythm_stage_vision as rev  # noqa: E402
+from maapetit.agent.action.rhythm_stage import run_rhythm_stage_loop  # noqa: E402
+
+
+@dataclass(frozen=True)
+class _FakeHit:
+    text: str
+    box: tuple[int, int, int, int]
+    score: float = 0.99
+
+    @property
+    def center(self) -> tuple[int, int]:
+        x, y, w, h = self.box
+        return (x + w // 2, y + h // 2)
+
+
+def _rect_intersects(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bool:
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return ax < bx + bw and ax + aw > bx and ay < by + bh and ay + ah > by
+
+
+class _FakeRuntime:
+    """Deterministic scriptable runtime double for rhythm event loop unit tests."""
+
+    def __init__(self, frames: list[dict], *, clock_step_on_click: dict[str, float] | None = None):
+        self._frames = frames
+        self._idx = 0
+        self.now = 100.0
+        self.stopped = False
+        self.clicks: list[tuple[int, int, bool]] = []
+        self.keys: list[str] = []
+        self.holds: list[tuple[str, float]] = []
+        self.scrolls: list[tuple[int, int, int]] = []
+        self.logs: list[str] = []
+        self.camera_turns: list[tuple[int, int]] = []
+        self.ocr_calls: list[tuple[int, int, int, int]] = []
+        self.down_calls: list[str] = []
+        self.up_calls: list[str] = []
+        self.release_calls = 0
+        self._capture_on_frame = 0
+        self._clock_step_on_click = clock_step_on_click or {}
+        self._fg_adapter = _FakeForegroundAdapter(self)
+
+    def _foreground_input(self):
+        return self._fg_adapter
+
+    def _current(self) -> dict:
+        if self._idx >= len(self._frames):
+            return self._frames[-1]
+        return self._frames[self._idx]
+
+    def _advance(self) -> None:
+        if self._idx + 1 < len(self._frames):
+            self._idx += 1
+            self._capture_on_frame = 0
+
+    def sleep(self, seconds: float) -> None:
+        self.now += float(seconds)
+
+    def capture(self):
+        cur = self._current()
+        self._capture_on_frame += 1
+        after = cur.get("advance_after_captures")
+        if after is not None and self._capture_on_frame > int(after):
+            self._advance()
+            cur = self._current()
+            self._capture_on_frame = 1
+        return cur
+
+    def ocr(self, *, roi=(0, 0, 1280, 720), frame=None):
+        self.ocr_calls.append(tuple(int(v) for v in roi))
+        f = self._current() if frame is None else frame
+        return [h for h in f.get("ocr", []) if _rect_intersects(tuple(roi), h.box)]
+
+    def find_text(self, patterns, *, roi=(0, 0, 1280, 720), frame=None, exact=False, regex=False, ignore_case=False):
+        del exact, regex, ignore_case
+        pats = [patterns] if isinstance(patterns, str) else list(patterns)
+        for hit in self.ocr(roi=roi, frame=frame):
+            if any(p in hit.text for p in pats):
+                return hit
+        return None
+
+    def click(self, x: int, y: int, *, post_delay: float = 0.45, hold_alt: bool = False) -> bool:
+        self.clicks.append((int(x), int(y), bool(hold_alt)))
+        self.now += post_delay
+        cur = self._current()
+        expect = cur.get("advance_on_click")
+        if expect is None or expect in self._matching_labels_at(cur, x, y):
+            self._advance()
+        return True
+
+    @staticmethod
+    def _matching_labels_at(cur: dict, x: int, y: int) -> set[str]:
+        matched: set[str] = set()
+        for h in cur.get("ocr", []):
+            bx, by, bw, bh = h.box
+            if bx - 25 <= x <= bx + bw + 25 and by - 25 <= y <= by + bh + 25:
+                matched.add(h.text)
+        if abs(x - rev.OTHER_EARLY_START_ACCEPT_PT[0]) <= 30 and abs(y - rev.OTHER_EARLY_START_ACCEPT_PT[1]) <= 30:
+            matched.add("__ACCEPT_CIRCLE__")
+        if abs(x - rev.FIRST_SONG_PT[0]) <= 80 and abs(y - rev.FIRST_SONG_PT[1]) <= 40:
+            matched.add("__FIRST_SONG__")
+        if abs(x - rev.SAFE_CONTINUE_PT[0]) <= 120 and abs(y - rev.SAFE_CONTINUE_PT[1]) <= 60:
+            matched.add("__SAFE_CONTINUE__")
+        return matched
+
+    def scroll(self, x: int, y: int, *, dx: int = 0, dy: int = -120, steps: int = 1, step_interval: float = 0.025, post_delay: float = 0.25) -> bool:
+        del dx, steps, step_interval
+        self.scrolls.append((int(x), int(y), int(dy)))
+        self.now += post_delay
+        if self._current().get("advance_on_scroll"):
+            self._advance()
+        return True
+
+    def press_key(self, target: str | int, *, post_delay: float = 0.4, allow_brief_focus: bool = False) -> bool:
+        del allow_brief_focus
+        self.keys.append(str(target))
+        self.now += post_delay
+        if self._current().get("advance_on_key") == str(target):
+            self._advance()
+        return True
+
+    def hold_key(self, target: str, seconds: float) -> bool:
+        self.holds.append((str(target), float(seconds)))
+        self.now += float(seconds)
+        return True
+
+    def log(self, text: str, *, detail: bool = False, after_stop: bool = False) -> None:
+        del detail, after_stop
+        self.logs.append(text)
+
+
+class _FakeForegroundAdapter:
+    def __init__(self, runtime: _FakeRuntime):
+        self._rt = runtime
+        self.bindings = {"forward": "forward"}
+
+    def _down(self, binding) -> None:
+        self._rt.down_calls.append(str(binding))
+
+    def _up(self, binding) -> None:
+        self._rt.up_calls.append(str(binding))
+
+    def release(self) -> None:
+        self._rt.release_calls += 1
+
+
+class _FakeEventVision:
+    ready = True
+
+    def detect_bunny_sign(self, frame, *, hint=None):
+        del hint
+        return frame.get("bunny_sign")
+
+    def detect_interact_f_y(self, frame):
+        return frame.get("interact_f_y")
+
+    def has_yellow_accept_circle(self, frame):
+        return bool(frame.get("yellow_accept", False))
+
+    def accept_early_start_point(self) -> tuple[int, int]:
+        return rev.OTHER_EARLY_START_ACCEPT_PT
+
+    def compute_frame_motion(self, prev_frame, curr_frame):
+        del prev_frame
+        return float(curr_frame.get("motion", 10.0))
+
+
+class _FakeRhythmVision:
+    ready = True
+
+    def detect_banner(self, frame):
+        phase = frame.get("banner")
+        return SimpleNamespace(phase=phase) if phase else None
+
+
+def _hud_hits():
+    return [
+        _FakeHit("离开", (780, 30, 40, 30)),
+        _FakeHit("背包", (1205, 30, 40, 30)),
+    ]
+
+
+class TestRhythmStageStateMachine(unittest.TestCase):
+    def test_solo_initiator_full_loop_stops_at_max_rounds(self) -> None:
+        frames = [
+            # 0: At registration stand with [F] 报名 focused
+            {
+                "ocr": [*_hud_hits(), _FakeHit("报名", (890, 430, 60, 32))],
+                "interact_f_y": 446,
+                "advance_on_key": "interact",
+            },
+            # 1: Sign dialogue intro -> press skip
+            {
+                "ocr": [_FakeHit("阿莱代班站牌", (350, 500, 140, 30))],
+                "advance_on_key": "skip",
+            },
+            # 2: Dialogue choice -> click 报名参赛
+            {
+                "ocr": [_FakeHit("报名参赛", (860, 300, 120, 34))],
+                "advance_on_click": "报名参赛",
+            },
+            # 3: 2D song menu -> click first song, simple difficulty, 确认报名
+            {
+                "ocr": [
+                    _FakeHit("选择街舞音乐", (40, 18, 160, 40)),
+                    _FakeHit("简单节奏", (600, 652, 95, 30)),
+                    _FakeHit("确认报名", (1050, 646, 120, 36)),
+                ],
+                "advance_on_click": "确认报名",
+            },
+            # 4: Queue left panel -> waits 3.5s then clicks 提前开始 (hold_alt=True)
+            {
+                "ocr": [
+                    *_hud_hits(),
+                    _FakeHit("匹配中 1/4...", (110, 20, 120, 32)),
+                    _FakeHit("提前开始", (295, 582, 110, 34)),
+                ],
+                "advance_on_click": "提前开始",
+            },
+            # 5: Center modal 确定要提前开始吗？ -> click 是的 (hold_alt=False)
+            {
+                "ocr": [
+                    _FakeHit("确定要提前开始吗？", (540, 290, 200, 34)),
+                    _FakeHit("是的", (720, 436, 70, 34)),
+                ],
+                "advance_on_click": "是的",
+            },
+            # 6: Dance banner appears -> run_dance_fn takes over
+            {
+                "banner": "LISTEN",
+            },
+        ]
+        rt = _FakeRuntime(frames)
+        dance_calls: list[str] = []
+
+        def fake_dance(_rt, _rv, *, initial_phase, initial_frame, initial_ts):
+            del initial_frame, initial_ts
+            dance_calls.append(initial_phase)
+            return SimpleNamespace(rounds=4, notes_played=12, avg_bar_sec=2.0, outcome="completed")
+
+        res = run_rhythm_stage_loop(
+            rt,  # type: ignore[arg-type]
+            _FakeEventVision(),  # type: ignore[arg-type]
+            _FakeRhythmVision(),
+            max_rounds=1,
+            now_fn=lambda: rt.now,
+            sleep_fn=rt.sleep,
+            turn_camera_fn=lambda r, dx, dy: rt.camera_turns.append((dx, dy)) or True,
+            run_dance_fn=fake_dance,
+        )
+
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 1)
+        self.assertEqual(res.stop_reason, "max_rounds_reached")
+        self.assertEqual(dance_calls, ["LISTEN"])
+        # Verify 提前开始 was clicked with hold_alt=True, and 是的 with hold_alt=False
+        self.assertIn((350, 599, True), rt.clicks)
+        self.assertIn((755, 453, False), rt.clicks)
+
+    def test_join_existing_challenge_popup_flow(self) -> None:
+        frames = [
+            {
+                "ocr": [
+                    _FakeHit("选择街舞音乐", (40, 18, 160, 40)),
+                    _FakeHit("简单节奏", (600, 652, 95, 30)),
+                    _FakeHit("确认报名", (1050, 646, 120, 36)),
+                ],
+                "advance_on_click": "确认报名",
+            },
+            {
+                "ocr": [
+                    _FakeHit("当前已有人发起节奏挑战", (500, 275, 280, 32)),
+                    _FakeHit("确认", (610, 434, 64, 34)),
+                ],
+                "advance_on_click": "确认",
+            },
+            {
+                "banner": "PLAY",
+            },
+        ]
+        rt = _FakeRuntime(frames)
+        res = run_rhythm_stage_loop(
+            rt,  # type: ignore[arg-type]
+            _FakeEventVision(),  # type: ignore[arg-type]
+            _FakeRhythmVision(),
+            max_rounds=1,
+            now_fn=lambda: rt.now,
+            sleep_fn=rt.sleep,
+            turn_camera_fn=lambda r, dx, dy: True,
+            run_dance_fn=lambda *_a, **_kw: SimpleNamespace(
+                rounds=3, notes_played=8, avg_bar_sec=1.9, outcome="completed"
+            ),
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 1)
+        self.assertIn((642, 451, False), rt.clicks)
+
+    def test_early_start_waits_20_seconds_initial_and_every_20_seconds_retry(self) -> None:
+        early_btn_click_times: list[float] = []
+
+        class _BusyRuntime(_FakeRuntime):
+            def click(self, x: int, y: int, *, post_delay: float = 0.45, hold_alt: bool = False) -> bool:
+                if abs(x - 350) <= 30 and abs(y - 599) <= 30:
+                    early_btn_click_times.append(self.now)
+                return super().click(x, y, post_delay=post_delay, hold_alt=hold_alt)
+
+        frames = [
+            # 0: Queue -> waits 20s before first 提前开始
+            {
+                "ocr": [
+                    *_hud_hits(),
+                    _FakeHit("匹配中 1/4...", (110, 20, 120, 32)),
+                    _FakeHit("提前开始", (295, 582, 110, 34)),
+                ],
+                "advance_on_click": "提前开始",
+            },
+            # 1: Modal 是的
+            {
+                "ocr": [
+                    _FakeHit("确定要提前开始吗？", (540, 290, 200, 34)),
+                    _FakeHit("是的", (720, 436, 70, 34)),
+                ],
+                "advance_on_click": "是的",
+            },
+            # 2: Stage busy toast! Must wait 20s before second 提前开始 click.
+            {
+                "ocr": [
+                    *_hud_hits(),
+                    _FakeHit("匹配中 1/4...", (110, 20, 120, 32)),
+                    _FakeHit("舞台活动中，请稍候再报名。", (500, 168, 280, 34)),
+                    _FakeHit("提前开始", (295, 582, 110, 34)),
+                ],
+                "advance_on_click": "提前开始",
+            },
+            # 3: Modal 是的 on second attempt
+            {
+                "ocr": [
+                    _FakeHit("确定要提前开始吗？", (540, 290, 200, 34)),
+                    _FakeHit("是的", (720, 436, 70, 34)),
+                ],
+                "advance_on_click": "是的",
+            },
+            # 4: Dance starts!
+            {
+                "banner": "LISTEN",
+            },
+        ]
+        rt = _BusyRuntime(frames)
+        start_t = rt.now
+        res = run_rhythm_stage_loop(
+            rt,  # type: ignore[arg-type]
+            _FakeEventVision(),  # type: ignore[arg-type]
+            _FakeRhythmVision(),
+            max_rounds=1,
+            now_fn=lambda: rt.now,
+            sleep_fn=rt.sleep,
+            turn_camera_fn=lambda r, dx, dy: True,
+            run_dance_fn=lambda *_a, **_kw: SimpleNamespace(
+                rounds=2, notes_played=6, avg_bar_sec=2.0, outcome="completed"
+            ),
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(len(early_btn_click_times), 2)
+        self.assertGreaterEqual(early_btn_click_times[0] - start_t, 20.0)
+        self.assertGreaterEqual(early_btn_click_times[1] - early_btn_click_times[0], 20.0)
+
+    def test_teammate_early_start_prompt_clicks_accept_with_hold_alt(self) -> None:
+        frames = [
+            {
+                "ocr": [
+                    *_hud_hits(),
+                    _FakeHit("匹配中 2/4...", (110, 20, 120, 32)),
+                    _FakeHit("是否提前开始?", (920, 200, 140, 32)),
+                    _FakeHit("提前开始", (295, 582, 110, 34)),
+                ],
+                "yellow_accept": True,
+                "advance_on_click": "__ACCEPT_CIRCLE__",
+            },
+            {
+                "banner": "LISTEN",
+            },
+        ]
+        rt = _FakeRuntime(frames)
+        res = run_rhythm_stage_loop(
+            rt,  # type: ignore[arg-type]
+            _FakeEventVision(),  # type: ignore[arg-type]
+            _FakeRhythmVision(),
+            max_rounds=1,
+            now_fn=lambda: rt.now,
+            sleep_fn=rt.sleep,
+            turn_camera_fn=lambda r, dx, dy: True,
+            run_dance_fn=lambda *_a, **_kw: SimpleNamespace(
+                rounds=1, notes_played=4, avg_bar_sec=2.0, outcome="completed"
+            ),
+        )
+        self.assertTrue(res.succeeded)
+        self.assertIn((1226, 209, True), rt.clicks)
+
+    def test_stacked_interact_scrolls_to_focus_signup(self) -> None:
+        frames = [
+            # 0: [F] is focused on a player at y=446 while 报名 is at y=515 -> must scroll
+            {
+                "ocr": [
+                    *_hud_hits(),
+                    _FakeHit("禾卿", (890, 430, 60, 32)),
+                    _FakeHit("报名", (890, 500, 60, 32)),
+                ],
+                "interact_f_y": 446,
+                "advance_on_scroll": True,
+            },
+            # 1: After scroll, [F] aligns with 报名 at y=446 -> press interact
+            {
+                "ocr": [*_hud_hits(), _FakeHit("报名", (890, 430, 60, 32))],
+                "interact_f_y": 446,
+                "advance_on_key": "interact",
+            },
+            # 2: Dance banner directly stops after signup dialogue/menu shortcut
+            {
+                "banner": "LISTEN",
+            },
+        ]
+        rt = _FakeRuntime(frames)
+        res = run_rhythm_stage_loop(
+            rt,  # type: ignore[arg-type]
+            _FakeEventVision(),  # type: ignore[arg-type]
+            _FakeRhythmVision(),
+            max_rounds=1,
+            now_fn=lambda: rt.now,
+            sleep_fn=rt.sleep,
+            turn_camera_fn=lambda r, dx, dy: True,
+            run_dance_fn=lambda *_a, **_kw: SimpleNamespace(
+                rounds=1, notes_played=3, avg_bar_sec=2.0, outcome="completed"
+            ),
+        )
+        self.assertTrue(res.succeeded)
+        self.assertGreaterEqual(len(rt.scrolls), 1)
+        self.assertIn("interact", rt.keys)
+
+    def test_approach_sign_continuous_walk_zero_ocr_until_interact_f(self) -> None:
+        # 4 frames walking toward bunny sign with no [F] yet -> 0 OCR calls during walk,
+        # W held down once continuously, then released once [F] 报名 appears.
+        walk_ocr_counts: list[int] = []
+
+        class _WalkSpyVision(_FakeEventVision):
+            def detect_bunny_sign(self, frame, *, hint=None):
+                del hint
+                if frame.get("interact_f_y") is None:
+                    walk_ocr_counts.append(len(rt.ocr_calls))
+                return frame.get("bunny_sign")
+
+        frames = [
+            {
+                "ocr": [*_hud_hits()],
+                "bunny_sign": rev.SignHit(x=660, y=180, score=0.75, scale=0.78),
+                "interact_f_y": None,
+                "advance_after_captures": 6,
+            },
+            {
+                "ocr": [*_hud_hits(), _FakeHit("报名", (890, 430, 60, 32))],
+                "bunny_sign": rev.SignHit(x=545, y=210, score=0.88, scale=1.05),
+                "interact_f_y": 446,
+                "advance_on_key": "interact",
+            },
+            {
+                "banner": "LISTEN",
+            },
+        ]
+        rt = _FakeRuntime(frames)
+        res = run_rhythm_stage_loop(
+            rt,  # type: ignore[arg-type]
+            _WalkSpyVision(),  # type: ignore[arg-type]
+            _FakeRhythmVision(),
+            max_rounds=1,
+            now_fn=lambda: rt.now,
+            sleep_fn=rt.sleep,
+            turn_camera_fn=lambda r, dx, dy: rt.camera_turns.append((dx, dy)) or True,
+            run_dance_fn=lambda *_a, **_kw: SimpleNamespace(
+                rounds=1, notes_played=2, avg_bar_sec=2.0, outcome="completed"
+            ),
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(rt.down_calls, ["forward"])
+        self.assertEqual(rt.up_calls, ["forward"])
+        self.assertEqual(rt.holds, [])
+        # Zero OCR calls occurred across all walking frames before [F] appeared.
+        self.assertGreaterEqual(len(walk_ocr_counts), 3)
+        self.assertEqual(len(set(walk_ocr_counts)), 1)
+        self.assertIn(rev.INTERACT_LIST_ROI, rt.ocr_calls)
+        self.assertGreaterEqual(len(rt.camera_turns), 1)
+
+    def test_approach_sign_unidirectional_left_sweep_no_backtracking(self) -> None:
+        # 9 frames with no sign (> 0.15s idle grace) -> sweeps strictly left (dx < 0), then sign appears.
+        frames = [
+            {
+                "ocr": [*_hud_hits()],
+                "bunny_sign": None,
+                "interact_f_y": None,
+                "advance_after_captures": 9,
+            },
+            {
+                "ocr": [*_hud_hits(), _FakeHit("报名", (890, 430, 60, 32))],
+                "bunny_sign": rev.SignHit(x=540, y=200, score=0.85, scale=0.98),
+                "interact_f_y": 446,
+                "advance_on_key": "interact",
+            },
+            {
+                "banner": "LISTEN",
+            },
+        ]
+        rt = _FakeRuntime(frames)
+        res = run_rhythm_stage_loop(
+            rt,  # type: ignore[arg-type]
+            _FakeEventVision(),  # type: ignore[arg-type]
+            _FakeRhythmVision(),
+            max_rounds=1,
+            now_fn=lambda: rt.now,
+            sleep_fn=rt.sleep,
+            turn_camera_fn=lambda r, dx, dy: rt.camera_turns.append((dx, dy)) or True,
+            run_dance_fn=lambda *_a, **_kw: SimpleNamespace(
+                rounds=1, notes_played=2, avg_bar_sec=2.0, outcome="completed"
+            ),
+        )
+        self.assertTrue(res.succeeded)
+        self.assertGreaterEqual(len(rt.camera_turns), 2)
+        self.assertTrue(all(dx < 0 for dx, _dy in rt.camera_turns))
+
+    def test_approach_sign_ignores_other_player_f_while_walking(self) -> None:
+        # Passing another player shows [F] 禾卿 (not 报名): walker keeps W held without stopping or pressing interact.
+        frames = [
+            {
+                "ocr": [*_hud_hits(), _FakeHit("禾卿", (890, 430, 60, 32))],
+                "bunny_sign": rev.SignHit(x=540, y=195, score=0.80, scale=0.90),
+                "interact_f_y": 446,
+                "advance_after_captures": 3,
+            },
+            {
+                "ocr": [*_hud_hits(), _FakeHit("报名", (890, 430, 60, 32))],
+                "bunny_sign": rev.SignHit(x=540, y=210, score=0.90, scale=1.05),
+                "interact_f_y": 446,
+                "advance_on_key": "interact",
+            },
+            {
+                "banner": "LISTEN",
+            },
+        ]
+        rt = _FakeRuntime(frames)
+        res = run_rhythm_stage_loop(
+            rt,  # type: ignore[arg-type]
+            _FakeEventVision(),  # type: ignore[arg-type]
+            _FakeRhythmVision(),
+            max_rounds=1,
+            now_fn=lambda: rt.now,
+            sleep_fn=rt.sleep,
+            turn_camera_fn=lambda r, dx, dy: rt.camera_turns.append((dx, dy)) or True,
+            run_dance_fn=lambda *_a, **_kw: SimpleNamespace(
+                rounds=1, notes_played=2, avg_bar_sec=2.0, outcome="completed"
+            ),
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(rt.down_calls, ["forward"])
+        self.assertEqual(rt.keys.count("interact"), 1)
+
+    def test_approach_sign_rides_through_brief_occlusion_without_twitch(self) -> None:
+        # Walk with sign visible -> lose sign for 4 captures (~0.16s < 0.65s walking grace) ->
+        # regain sign -> reach [F] 报名 without stopping W or snapping left (-260).
+        frames = [
+            {
+                "ocr": [*_hud_hits()],
+                "bunny_sign": rev.SignHit(x=545, y=185, score=0.78, scale=0.78),
+                "interact_f_y": None,
+                "advance_after_captures": 4,
+            },
+            {
+                "ocr": [*_hud_hits()],
+                "bunny_sign": None,
+                "interact_f_y": None,
+                "advance_after_captures": 4,
+            },
+            {
+                "ocr": [*_hud_hits(), _FakeHit("报名", (890, 430, 60, 32))],
+                "bunny_sign": rev.SignHit(x=545, y=210, score=0.90, scale=1.05),
+                "interact_f_y": 446,
+                "advance_on_key": "interact",
+            },
+            {
+                "banner": "LISTEN",
+            },
+        ]
+        rt = _FakeRuntime(frames)
+        res = run_rhythm_stage_loop(
+            rt,  # type: ignore[arg-type]
+            _FakeEventVision(),  # type: ignore[arg-type]
+            _FakeRhythmVision(),
+            max_rounds=1,
+            now_fn=lambda: rt.now,
+            sleep_fn=rt.sleep,
+            turn_camera_fn=lambda r, dx, dy: rt.camera_turns.append((dx, dy)) or True,
+            run_dance_fn=lambda *_a, **_kw: SimpleNamespace(
+                rounds=1, notes_played=2, avg_bar_sec=2.0, outcome="completed"
+            ),
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(rt.down_calls, ["forward"])
+        self.assertEqual(rt.up_calls, ["forward"])
+        self.assertFalse(any(dx == -260 for dx, _dy in rt.camera_turns))
+
+    def test_approach_sign_recovers_unexpected_popup_and_circuit_breaks(self) -> None:
+        frames = [
+            {
+                "ocr": [_FakeHit("某玩家个人名片", (500, 300, 140, 32))],
+                "bunny_sign": None,
+                "interact_f_y": None,
+            },
+        ]
+        rt = _FakeRuntime(frames)
+        start_t = rt.now
+
+        def fast_sleep(sec: float) -> None:
+            rt.now += max(sec, 2.0)
+
+        res = run_rhythm_stage_loop(
+            rt,  # type: ignore[arg-type]
+            _FakeEventVision(),  # type: ignore[arg-type]
+            _FakeRhythmVision(),
+            max_rounds=1,
+            now_fn=lambda: rt.now,
+            sleep_fn=fast_sleep,
+            turn_camera_fn=lambda r, dx, dy: rt.camera_turns.append((dx, dy)) or True,
+        )
+        self.assertFalse(res.succeeded)
+        self.assertEqual(res.stop_reason, "sign_not_found")
+        self.assertIn("menu", rt.keys)
+        self.assertGreaterEqual(rt.now - start_t, 15.0)
+        self.assertLess(rt.now - start_t, 25.0)
+
+    def test_approach_sign_levels_pitch_after_full_sweep(self) -> None:
+        frames = [
+            {
+                "ocr": [*_hud_hits()],
+                "bunny_sign": None,
+                "interact_f_y": None,
+            },
+        ]
+        rt = _FakeRuntime(frames)
+
+        def step_sleep(sec: float) -> None:
+            rt.now += max(sec, 0.25)
+
+        res = run_rhythm_stage_loop(
+            rt,  # type: ignore[arg-type]
+            _FakeEventVision(),  # type: ignore[arg-type]
+            _FakeRhythmVision(),
+            max_rounds=1,
+            now_fn=lambda: rt.now,
+            sleep_fn=step_sleep,
+            turn_camera_fn=lambda r, dx, dy: rt.camera_turns.append((dx, dy)) or True,
+        )
+        self.assertFalse(res.succeeded)
+        self.assertEqual(res.stop_reason, "sign_not_found")
+        pitch_deltas = [dy for dx, dy in rt.camera_turns if dx == 0 and dy < 0]
+        self.assertTrue(pitch_deltas)
+        self.assertTrue(all(abs(dy) <= 240 for dy in pitch_deltas))
+        self.assertEqual(sum(pitch_deltas), -1680)
+
+    def test_16x10_vertical_scale_accept_point(self) -> None:
+        v_16_9 = rev.RhythmStageVision(vertical_scale_fn=lambda: 1.0)
+        v_16_10 = rev.RhythmStageVision(vertical_scale_fn=lambda: 0.9)
+        self.assertEqual(v_16_9.accept_early_start_point(), (1226, 209))
+        self.assertEqual(v_16_10.accept_early_start_point(), (1226, 188))
+
+    def test_task_config_pipeline_i18n_and_template_asset(self) -> None:
+        self.assertEqual(rev.parse_max_rounds("unlimited"), 0)
+        self.assertEqual(rev.parse_max_rounds("20"), 20)
+        self.assertEqual(rev.parse_max_rounds(50), 50)
+
+        tpl_path = ROOT / "resource" / "image" / "rhythm" / "sign_bunny_head.png"
+        self.assertTrue(tpl_path.is_file())
+        header = tpl_path.read_bytes()[:24]
+        self.assertEqual(header[:8], b"\x89PNG\r\n\x1a\n")
+        width, height = struct.unpack(">II", header[16:24])
+        self.assertEqual((width, height), (76, 76))
+
+        front_tpl_path = ROOT / "resource" / "image" / "rhythm" / "sign_bunny_front.png"
+        self.assertTrue(front_tpl_path.is_file())
+        front_header = front_tpl_path.read_bytes()[:24]
+        self.assertEqual(front_header[:8], b"\x89PNG\r\n\x1a\n")
+        f_width, f_height = struct.unpack(">II", front_header[16:24])
+        self.assertEqual((f_width, f_height), (80, 80))
+
+        cfg = json.loads((ROOT / "tasks" / "Rhythm.json").read_text(encoding="utf-8-sig"))
+        task_names = [t["name"] for t in cfg["task"]]
+        self.assertIn("rhythm_stage", task_names)
+        opt_cases = {c["name"]: c["pipeline_override"]["MaaPetit_RhythmStage"]["custom_action_param"]["max_rounds"]
+                     for c in cfg["option"]["RhythmStage_MaxRounds"]["cases"]}
+        self.assertEqual(opt_cases, {"unlimited": 0, "10": 10, "20": 20, "50": 50})
+
+        common = json.loads((ROOT / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8-sig"))
+        self.assertEqual(common["MaaPetit_RhythmStage"]["custom_action"], "maapetit.rhythm_stage")
+
+        main_src = (ROOT / "src" / "maapetit" / "agent" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("import maapetit.agent.action.rhythm_stage", main_src)
+
+
+if __name__ == "__main__":
+    unittest.main()
