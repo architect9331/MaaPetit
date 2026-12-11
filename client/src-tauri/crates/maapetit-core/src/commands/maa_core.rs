@@ -275,6 +275,106 @@ fn ensure_macos_requirements(require_accessibility: bool) -> Result<(), String> 
     }
 }
 
+#[derive(serde::Serialize)]
+pub struct MacOSPermissions {
+    screen_capture: bool,
+    accessibility: bool,
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+pub enum MacOSPermissionSettings {
+    ScreenCapture,
+    Accessibility,
+}
+
+pub fn get_macos_permissions_impl(state: &MaaState) -> Result<MacOSPermissions, String> {
+    #[cfg(target_os = "macos")]
+    {
+        super::maa_library::ensure_loaded(state)?;
+        ensure_macos_system_version()?;
+        ensure_macos_maafw_version()?;
+        Ok(MacOSPermissions {
+            screen_capture: check_macos_permission(
+                MacOSPermission::ScreenCapture,
+                "ScreenCapture",
+                "check",
+            )?,
+            accessibility: check_macos_permission(
+                MacOSPermission::Accessibility,
+                "Accessibility",
+                "check",
+            )?,
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = state;
+        Err("MACOS_UNSUPPORTED_PLATFORM".to_string())
+    }
+}
+
+pub fn request_macos_permissions_sync(
+    state: &MaaState,
+    settings: Option<MacOSPermissionSettings>,
+) -> Result<MacOSPermissions, String> {
+    #[cfg(target_os = "macos")]
+    {
+        // Register both permissions before directing the user to System Settings.
+        get_macos_permissions_impl(state)?;
+        for (permission, name) in [
+            (MacOSPermission::Accessibility, "Accessibility"),
+            (MacOSPermission::ScreenCapture, "ScreenCapture"),
+        ] {
+            if !check_macos_permission(permission, name, "check")? {
+                catch_macos_maafw_ffi("MaaToolkitMacOSRequestPermission", || {
+                    Toolkit::macos_request_permission(permission)
+                })?
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        // Request returning false means pending/denied, never a grant.
+        let permissions = get_macos_permissions_impl(state)?;
+        let target = settings.or_else(|| {
+            if !permissions.screen_capture {
+                Some(MacOSPermissionSettings::ScreenCapture)
+            } else if !permissions.accessibility {
+                Some(MacOSPermissionSettings::Accessibility)
+            } else {
+                None
+            }
+        });
+        if let Some(target) = target {
+            let permission = match target {
+                MacOSPermissionSettings::ScreenCapture => MacOSPermission::ScreenCapture,
+                MacOSPermissionSettings::Accessibility => MacOSPermission::Accessibility,
+            };
+            let opened =
+                catch_macos_maafw_ffi("MaaToolkitMacOSRevealPermissionSettings", || {
+                    Toolkit::macos_reveal_permission_settings(permission)
+                })?
+                .map_err(|e| e.to_string())?;
+            if !opened {
+                return Err("Could not open macOS permission settings".to_string());
+            }
+        }
+        Ok(permissions)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (state, settings);
+        Err("MACOS_UNSUPPORTED_PLATFORM".to_string())
+    }
+}
+
+pub async fn request_macos_permissions_impl(
+    state: Arc<MaaState>,
+    settings: Option<MacOSPermissionSettings>,
+) -> Result<MacOSPermissions, String> {
+    tokio::task::spawn_blocking(move || request_macos_permissions_sync(&state, settings))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 fn create_macos_controller(
     handle: u64,
     screencap_method: u64,

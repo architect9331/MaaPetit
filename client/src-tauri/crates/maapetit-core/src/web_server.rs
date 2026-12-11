@@ -31,6 +31,7 @@ use crate::commands::{
         connect_controller_impl, destroy_instance_impl, diagnose_win32_windows_impl,
         find_adb_devices_impl, find_gamescope_instances_impl, find_win32_windows_impl,
         find_wlroots_sockets_impl,
+        get_macos_permissions_impl, request_macos_permissions_impl, MacOSPermissionSettings,
         get_cached_image_impl, load_resource_impl, override_pipeline_impl, post_click_impl,
         post_screencap_impl, release_controller_impl, run_task_impl, stop_task_impl,
         ReleaseControllerOutcome,
@@ -920,6 +921,7 @@ pub async fn start_web_server(
         // Maa 设备扫描
         .route("/maa/devices", get(handle_get_adb_devices))
         .route("/maa/windows", get(handle_get_win32_windows))
+        .route("/maa/macos-permissions", get(handle_get_macos_permissions).post(handle_request_macos_permissions))
         .route("/maa/wlroots-sockets", get(handle_get_wlroots_sockets))
         .route(
             "/maa/gamescope-instances",
@@ -1355,6 +1357,37 @@ async fn handle_get_maa_initialized(State(state): State<WebState>) -> impl IntoR
 async fn handle_get_adb_devices(State(state): State<WebState>) -> impl IntoResponse {
     match find_adb_devices_impl(state.maa_state).await {
         Ok(devices) => Json(serde_json::to_value(&devices).unwrap_or_default()).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_get_macos_permissions(State(state): State<WebState>) -> impl IntoResponse {
+    match get_macos_permissions_impl(&state.maa_state) {
+        Ok(permissions) => Json(serde_json::json!(permissions)).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct MacOSPermissionRequest {
+    settings: Option<MacOSPermissionSettings>,
+}
+
+async fn handle_request_macos_permissions(
+    State(state): State<WebState>,
+    Json(request): Json<MacOSPermissionRequest>,
+) -> impl IntoResponse {
+    match request_macos_permissions_impl(state.maa_state, request.settings).await
+    {
+        Ok(permissions) => Json(serde_json::json!(permissions)).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": e })),

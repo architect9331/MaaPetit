@@ -21,7 +21,7 @@ from maapetit.agent.game_view import (
     parse_game_frame,
 )
 from maapetit.agent.message_log import write_message
-from maapetit.agent.navigation.controller import ForegroundInput, scroll_controller, swipe_controller
+from maapetit.agent.navigation.controller import ForegroundInput, adapt_controller, create_foreground_input, scroll_controller, swipe_controller
 from maapetit.agent.task_control import active_session, task_time
 from maapetit.agent.telemetry import record_perf_sample
 from maapetit.paths import app_root
@@ -173,7 +173,13 @@ class Runtime:
         self.allow_background = bool(allow_background and bg_setting)
         if session is not None:
             session.set_allow_background(self.allow_background)
-        self.controller = session.controller if session else context.tasker.controller
+        self.controller = session.controller if session else adapt_controller(context.tasker.controller)
+        from maapetit.agent.mac.controller import MacController
+        if isinstance(self.controller, MacController):
+            self.allow_background = False
+            if session is not None:
+                session.set_allow_background(False)
+            self.controller.stopped = lambda: self.stopped
         self.game_keys = GameKeys(context)
         self._evidence = session.evidence if session else FailureEvidence()
         self._input: ForegroundInput | None = None
@@ -209,7 +215,7 @@ class Runtime:
 
     def _foreground_input(self) -> ForegroundInput:
         if self._input is None:
-            self._input = ForegroundInput(
+            self._input = create_foreground_input(
                 self.controller,
                 lambda: self.stopped,
                 bindings=self.game_keys,

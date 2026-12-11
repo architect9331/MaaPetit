@@ -131,7 +131,9 @@
         {
           "name": "Yes",
           "label": "$option.common.on",
-          "option": ["CoastalFishing_IntervalMinutes"]
+          "option": [
+            "CoastalFishing_IntervalMinutes"
+          ]
         },
         {
           "name": "No",
@@ -169,7 +171,9 @@
       ],
       "pipeline_override": {
         "MaaPetit_CoastalFishing": {
-          "custom_action_param": {"no_catch_stop_minutes": "{minutes}"}
+          "custom_action_param": {
+            "no_catch_stop_minutes": "{minutes}"
+          }
         }
       }
     },
@@ -272,16 +276,27 @@
         {
           "name": "Yes",
           "label": "$option.common.on",
-          "option": ["CoastalFishing_RadiantScreenshotDir", "CoastalFishing_RadiantScreenshotMaskUid"],
+          "option": [
+            "CoastalFishing_RadiantScreenshotDir",
+            "CoastalFishing_RadiantScreenshotMaskUid"
+          ],
           "pipeline_override": {
-            "MaaPetit_CoastalFishing": { "custom_action_param": { "auto_radiant_screenshot": true } }
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "auto_radiant_screenshot": true
+              }
+            }
           }
         },
         {
           "name": "No",
           "label": "$option.common.off",
           "pipeline_override": {
-            "MaaPetit_CoastalFishing": { "custom_action_param": { "auto_radiant_screenshot": false } }
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "auto_radiant_screenshot": false
+              }
+            }
           }
         }
       ]
@@ -300,7 +315,11 @@
         }
       ],
       "pipeline_override": {
-        "MaaPetit_CoastalFishing": { "custom_action_param": { "radiant_screenshot_dir": "{directory}" } }
+        "MaaPetit_CoastalFishing": {
+          "custom_action_param": {
+            "radiant_screenshot_dir": "{directory}"
+          }
+        }
       }
     },
     "CoastalFishing_RadiantScreenshotMaskUid": {
@@ -313,14 +332,22 @@
           "name": "Yes",
           "label": "$option.common.on",
           "pipeline_override": {
-            "MaaPetit_CoastalFishing": { "custom_action_param": { "radiant_screenshot_mask_uid": true } }
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "radiant_screenshot_mask_uid": true
+              }
+            }
           }
         },
         {
           "name": "No",
           "label": "$option.common.off",
           "pipeline_override": {
-            "MaaPetit_CoastalFishing": { "custom_action_param": { "radiant_screenshot_mask_uid": false } }
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "radiant_screenshot_mask_uid": false
+              }
+            }
           }
         }
       ]
@@ -1482,7 +1509,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "option": [
         "CoastalFishing_MaxCatches",
@@ -1512,7 +1540,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "option": [
         "BazaarFishing_MaxCatches",
@@ -1533,7 +1562,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "option": [
         "InlandLakeFishing_MaxCatches",
@@ -1564,7 +1594,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "option": [
         "CoastalPatrolTest_Profile"
@@ -1583,7 +1614,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "option": [
         "PierBypassTest_Mode",
@@ -1603,7 +1635,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "option": [
         "Inspect_Tag"

@@ -1070,8 +1070,12 @@ export default {
     uinputSizeRequired: 'UInput needs the screen width and height in pixels (for example 1920 × 1080).',
     playcover: 'PlayCover (macOS)',
     macos: 'macOS Window',
+    macosPermissionsHint: 'Click Grant permissions to request both permissions. Enable MaaPetit in System Settings and restart the app if needed.',
+    macosScreenCapture: 'Screen Recording',
+    macosAccessibility: 'Accessibility',
+    macosGrantPermissions: 'Grant permissions',
     macosPermissionsRequired:
-      'Screen Recording and Accessibility permissions are required. Grant them in macOS System Settings under Privacy & Security, then try again.',
+      'Screen Recording and Accessibility permissions are required. Click Grant permissions to open the settings, then restart MaaPetit after granting access.',
     macosUnsupportedPlatform: 'The native macOS window controller is only available on macOS.',
     macosVersionRequired:
       'The native macOS window controller requires MaaFramework v5.10.0-beta.1 or later.',

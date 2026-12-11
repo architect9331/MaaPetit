@@ -127,6 +127,10 @@ def find_onnxruntime_dll(explicit_path: str | Path | None = None) -> Path | None
         for directory in directories:
             candidates.extend(directory / name for name in names)
 
+    if sys.platform == "darwin" and explicit_path is None:
+        # MaaFramework v5.14.2 ships libonnxruntime.1.19.2.dylib.
+        for directory in dict.fromkeys(path.parent for path in candidates):
+            candidates.extend(sorted(directory.glob("libonnxruntime.*.dylib")))
     seen: set[str] = set()
     for path in candidates:
         # Windows 路径大小写不敏感；Linux/macOS 必须保持区分大小写的真实文件名。

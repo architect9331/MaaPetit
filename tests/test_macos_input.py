@@ -1,0 +1,164 @@
+"""Native input protocol checks; every physical event is mocked."""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+from unittest import TestCase, mock
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+
+import numpy as np
+from maapetit.agent.game_keys import Binding
+from maapetit.agent.mac import pointer, window
+from maapetit.agent.mac.controller import MacController
+from maapetit.agent.mac.input import MacForegroundInput
+from maapetit.agent.navigation.controller import adapt_controller, relative_camera
+from maapetit.agent.task_control import ForegroundSession, TaskStopped
+
+
+class TestMacInput(TestCase):
+    def setUp(self):
+        self.identity = {"kCGWindowNumber": 42, "kCGWindowOwnerPID": 123,
+                         "kCGWindowName": "星布谷地", "kCGWindowIsOnscreen": True}
+        for name, value in (("window_info", self.identity), ("foreground", True),
+                            ("on_screen", True), ("bounds", (100, 200, 1280, 720))):
+            patcher = mock.patch.object(window, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.inner = SimpleNamespace(info={"type": "macos", "window_id": 42})
+        self.controller = MacController(self.inner)
+        self.input = MacForegroundInput(self.controller, lambda: False)
+
+    def test_repeated_scene_press_release_never_moves_cursor(self):
+        with mock.patch.object(pointer, "button", return_value=True) as send, mock.patch.object(pointer, "move") as move:
+            for _ in range(2):
+                self.input._down(Binding("mouse", 0))
+                self.input._up(Binding("mouse", 0))
+            self.assertEqual(send.call_args_list, [mock.call(0, True), mock.call(0, False)]*2)
+            self.assertFalse(self.input.buttons)
+            move.assert_not_called()
+
+    def test_stop_and_focus_loss_do_not_block_release(self):
+        with mock.patch.object(pointer, "button", return_value=True), mock.patch.object(pointer, "key", return_value=True) as key:
+            self.input._down(Binding("key", 0x57))
+            self.input.mouse_down(4)
+            self.input.stopped = lambda: True
+            window.foreground.return_value = False
+            self.input.release()
+            key.assert_called_with(13, False)
+            self.assertFalse(self.input.held or self.input.buttons)
+
+    def test_failed_press_is_not_held_and_failed_release_is_retryable(self):
+        with mock.patch.object(pointer, "button", return_value=False):
+            self.assertFalse(self.controller.scene_down().succeeded)
+            self.assertFalse(self.controller.buttons)
+
+        with mock.patch.object(pointer, "button", side_effect=[True, False, True]):
+            self.controller.scene_down()
+            self.assertFalse(self.controller.post_touch_up().succeeded)
+            self.assertEqual(self.controller.buttons, {0})
+            self.assertTrue(self.controller.post_touch_up().succeeded)
+            self.assertFalse(self.controller.buttons)
+
+    def test_release_all_attempts_other_inputs_after_one_error(self):
+        self.controller.held = {0x57}
+        self.controller.buttons = {0}
+        with mock.patch.object(pointer, "key", side_effect=RuntimeError("channel unavailable")), mock.patch.object(pointer, "button", return_value=True) as button:
+            self.controller.release_all()
+            button.assert_called_once_with(0, False)
+            self.assertEqual(self.controller.held, {0x57})
+            self.assertFalse(self.controller.buttons)
+
+    def test_completed_swipe_reports_failed_release_and_retains_held_state(self):
+        self.controller.frame_size = (1280, 720)
+        with mock.patch.object(pointer, "button", side_effect=[True, False]), mock.patch.object(pointer, "move", return_value=True), mock.patch("maapetit.agent.mac.controller.time.monotonic", side_effect=[0, 1]):
+            self.assertFalse(self.controller.post_swipe(100, 200, 300, 400).succeeded)
+            self.assertEqual(self.controller.buttons, {0})
+        with mock.patch.object(pointer, "button", return_value=True):
+            self.controller.release_all()
+            self.assertFalse(self.controller.buttons)
+
+    def test_unfocused_input_is_rejected(self):
+        window.foreground.return_value = False
+        self.controller.frame_size = (1280, 720)
+        with mock.patch.object(pointer, "button") as button, mock.patch.object(pointer, "key") as key:
+            self.assertFalse(self.controller.scene_down().succeeded)
+            self.assertFalse(self.controller.post_key_down(0x57).succeeded)
+            self.assertFalse(self.controller.post_click(600, 300).succeeded)
+            button.assert_not_called()
+            key.assert_not_called()
+
+    def test_camera_keeps_the_existing_stop_guard(self):
+        self.controller.stopped = lambda: True
+        with mock.patch.object(pointer, "relative_move") as move:
+            self.assertFalse(relative_camera(self.controller, 100, 0))
+            move.assert_not_called()
+
+    def test_capture_job_uses_property_and_tracks_retina_pixels(self):
+        self.inner.cached_image = np.zeros((1440, 2560, 3), dtype=np.uint8)
+        self.inner.post_screencap = lambda: SimpleNamespace(wait=lambda: None, succeeded=True)
+        self.controller.post_screencap().wait()
+        self.assertEqual(self.controller.to_global(1280, 720), (740, 560))
+        window.bounds.return_value = (300, 400, 1152, 720)
+        self.controller.frame_size = (1152, 720)
+        self.assertEqual(self.controller.to_global(576, 360), (876, 760))
+
+    def test_reused_window_id_with_different_owner_is_dead(self):
+        window.window_info.return_value = dict(self.identity, kCGWindowOwnerPID=456)
+        self.assertFalse(self.controller.window_alive())
+
+    def test_factory_only_adapts_native_mac_controller(self):
+        with mock.patch("sys.platform", "darwin"):
+            self.assertIsInstance(adapt_controller(self.inner), MacController)
+            adb = SimpleNamespace(info={"type": "adb"})
+            self.assertIs(adapt_controller(adb), adb)
+        with mock.patch("sys.platform", "linux"):
+            self.assertIs(adapt_controller(self.inner), self.inner)
+
+    def test_focus_pause_uses_platform_contract_and_releases_input(self):
+        with mock.patch("maapetit.agent.task_control.display_profile", return_value="Windowed16x9"):
+            session = ForegroundSession(SimpleNamespace())
+        session.started = True
+        session.register(self.input)
+        session.stopped = mock.Mock(side_effect=[False, False, True])
+        session.notify = mock.Mock()
+        session._returns_to_game = lambda: False
+        window.foreground.return_value = False
+        with mock.patch("maapetit.agent.task_control.FOCUS_LOST_DEBOUNCE", 0.0), \
+             mock.patch.object(self.input, "release") as release:
+            with self.assertRaises(TaskStopped):
+                session.wait(self.input, require_foreground=True)
+            release.assert_called_once()
+        self.assertFalse(session.waiting)
+
+
+class TestMacFocus(TestCase):
+    def test_same_pid_different_window_does_not_receive_input(self):
+        app = SimpleNamespace(processIdentifier=lambda: 12)
+        appkit = SimpleNamespace(NSWorkspace=SimpleNamespace(
+            sharedWorkspace=lambda: SimpleNamespace(frontmostApplication=lambda: app)))
+        windows = [{"kCGWindowNumber": 2, "kCGWindowOwnerPID": 12, "kCGWindowLayer": 0},
+                   {"kCGWindowNumber": 1, "kCGWindowOwnerPID": 12, "kCGWindowLayer": 0}]
+        with mock.patch.object(window, "AppKit", appkit), mock.patch.object(window, "all_windows", return_value=windows):
+            self.assertFalse(window.foreground(1))
+            self.assertTrue(window.foreground(2))
+            app.processIdentifier = lambda: 99
+            self.assertFalse(window.foreground(2))
+
+    def test_long_relative_camera_motion_stays_inside_window(self):
+        events = []
+        quartz = SimpleNamespace(CGWarpMouseCursorPosition=lambda point: 0)
+        with mock.patch.object(pointer, "Q", quartz), mock.patch.object(pointer, "cursor", return_value=(500, 300)), mock.patch.object(pointer, "move", side_effect=lambda x, y, **kwargs: events.append((x, y, kwargs)) or True):
+            self.assertTrue(pointer.relative_move(1500, -240, (100, 200, 800, 450), held=0))
+        self.assertTrue(all(100 <= x < 900 and 200 <= y < 650 for x, y, _ in events))
+        self.assertEqual(sum(e[2]["delta"][0] for e in events), 1500)
+        self.assertEqual(sum(e[2]["delta"][1] for e in events), -240)
+        self.assertTrue(all(e[2]["held"] == 0 for e in events))
+
+
+if __name__ == "__main__":
+    unittest.main()

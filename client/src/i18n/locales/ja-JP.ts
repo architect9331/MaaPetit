@@ -1067,7 +1067,11 @@ export default {
     playcover: 'PlayCover (macOS)',
     macos: 'macOS ウィンドウ',
     macosPermissionsRequired:
-      '画面収録とアクセシビリティの権限が必要です。macOSの「システム設定」>「プライバシーとセキュリティ」で許可してから、もう一度お試しください。',
+      '画面収録とアクセシビリティの権限が必要です。「権限を申請」で設定を開き、許可後に MaaPetit を再起動してください。',
+    macosPermissionsHint: '「権限を申請」で両方の権限を申請します。システム設定で MaaPetit を許可し、必要に応じて再起動してください。',
+    macosScreenCapture: '画面収録',
+    macosAccessibility: 'アクセシビリティ',
+    macosGrantPermissions: '権限を申請',
     macosUnsupportedPlatform:
       'macOS ネイティブウィンドウコントローラーは macOS でのみ使用できます。',
     macosVersionRequired:

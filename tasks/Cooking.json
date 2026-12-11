@@ -367,16 +367,27 @@
         {
           "name": "Yes",
           "label": "$option.common.on",
-          "option": ["AutoCook_MiracleFeastScreenshotDir", "AutoCook_MiracleFeastScreenshotMaskUid"],
+          "option": [
+            "AutoCook_MiracleFeastScreenshotDir",
+            "AutoCook_MiracleFeastScreenshotMaskUid"
+          ],
           "pipeline_override": {
-            "MaaPetit_AutoCook": { "custom_action_param": { "auto_miracle_feast_screenshot": true } }
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "auto_miracle_feast_screenshot": true
+              }
+            }
           }
         },
         {
           "name": "No",
           "label": "$option.common.off",
           "pipeline_override": {
-            "MaaPetit_AutoCook": { "custom_action_param": { "auto_miracle_feast_screenshot": false } }
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "auto_miracle_feast_screenshot": false
+              }
+            }
           }
         }
       ]
@@ -395,7 +406,11 @@
         }
       ],
       "pipeline_override": {
-        "MaaPetit_AutoCook": { "custom_action_param": { "miracle_feast_screenshot_dir": "{directory}" } }
+        "MaaPetit_AutoCook": {
+          "custom_action_param": {
+            "miracle_feast_screenshot_dir": "{directory}"
+          }
+        }
       }
     },
     "AutoCook_MiracleFeastScreenshotMaskUid": {
@@ -408,14 +423,22 @@
           "name": "Yes",
           "label": "$option.common.on",
           "pipeline_override": {
-            "MaaPetit_AutoCook": { "custom_action_param": { "miracle_feast_screenshot_mask_uid": true } }
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "miracle_feast_screenshot_mask_uid": true
+              }
+            }
           }
         },
         {
           "name": "No",
           "label": "$option.common.off",
           "pipeline_override": {
-            "MaaPetit_AutoCook": { "custom_action_param": { "miracle_feast_screenshot_mask_uid": false } }
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "miracle_feast_screenshot_mask_uid": false
+              }
+            }
           }
         }
       ]
@@ -581,11 +604,22 @@
       "name": "recipe_explore",
       "label": "$task.recipe_explore.label",
       "description": "$task.recipe_explore.description",
-      "group": ["periodic"],
+      "group": [
+        "periodic"
+      ],
       "default_check": false,
       "entry": "MaaPetit_RecipeExplore",
-      "controller": ["petit_windows"],
-      "option": ["RecipeExplore_Mode", "RecipeExplore_MaxQuality", "RecipeExplore_Reserve", "RecipeExplore_MaxRuns", "RecipeExplore_ConfirmRare", "RecipeExplore_Rescan"]
+      "controller": [
+        "petit_windows"
+      ],
+      "option": [
+        "RecipeExplore_Mode",
+        "RecipeExplore_MaxQuality",
+        "RecipeExplore_Reserve",
+        "RecipeExplore_MaxRuns",
+        "RecipeExplore_ConfirmRare",
+        "RecipeExplore_Rescan"
+      ]
     },
     {
       "name": "auto_cook",
@@ -599,7 +633,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "option": [
         "AutoCook_MaxQuality",
@@ -620,7 +655,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "pipeline_override": {
         "MaaPetit_ShopBulkBuy": {

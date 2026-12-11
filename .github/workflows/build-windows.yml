@@ -133,8 +133,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  macos:
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+    secrets: inherit
+
   publish:
-    needs: [prepare, build]
+    needs: [prepare, build, macos]
     if: >-
       needs.prepare.outputs.should_build == 'true' &&
       github.event_name == 'workflow_dispatch' &&
@@ -158,6 +166,10 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: MaaPetit-Windows-x64
+          path: artifacts
+      - uses: actions/download-artifact@v7
+        with:
+          name: MaaPetit-macOS-ARM64
           path: artifacts
       - name: Render release announcement card
         run: |

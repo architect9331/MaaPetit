@@ -454,6 +454,8 @@ pub fn run() {
             commands::core_bridge::maa_set_resource_dir,
             commands::core_bridge::maa_get_version,
             commands::core_bridge::maa_check_version,
+            commands::core_bridge::maa_get_macos_permissions,
+            commands::core_bridge::maa_request_macos_permissions,
             commands::core_bridge::maa_find_adb_devices,
             commands::core_bridge::maa_find_win32_windows,
             commands::core_bridge::maa_diagnose_win32_windows,

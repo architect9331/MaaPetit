@@ -393,6 +393,15 @@ fn classify_child_exec(child_exec: &str) -> ChildExecKind {
 /// 可执行路径会相对“父进程当前目录”而非子进程 `current_dir` 解析，因此必须在拼好
 /// 绝对路径后再交给 `Command`，否则会出现“系统找不到指定的路径 (os error 3)”。
 pub(crate) fn resolve_child_exec_path(child_exec: &str, cwd: &str) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if child_exec == "./python/python.exe" {
+        // Source interfaces keep the Windows default; native runtime packages
+        // use the relocatable CPython install tree from the macOS lock file.
+        let python = Path::new(cwd).join("python/bin/python3");
+        if python.is_file() {
+            return python;
+        }
+    }
     match classify_child_exec(child_exec) {
         // 空字符串由上层提前校验；这里保守返回原值，避免误拼 cwd。
         ChildExecKind::Empty => PathBuf::from(child_exec),
@@ -528,7 +537,8 @@ fn is_python_executable(exec_path: &Path) -> bool {
         return false;
     };
     let lower = name.to_ascii_lowercase();
-    lower.starts_with("python") && lower.ends_with(".exe")
+    lower.starts_with("python")
+        && (lower.ends_with(".exe") || matches!(lower.as_str(), "python3" | "python3.12"))
 }
 
 /// Python 解释器（Windows 便携包或 Unix 系统解释器）才做运行时自检。
@@ -902,6 +912,9 @@ async fn start_single_agent(
             .env("PYTHONUTF8", "1")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+
+        #[cfg(target_os = "macos")]
+        cmd.env("MAAPETIT_DATA_DIR", super::utils::get_app_data_dir()?);
 
         if let Some(guard_channel) = crate::mouse_guard::ensure_server_channel() {
             cmd.env("MAAPETIT_MOUSE_GUARD_CHANNEL", guard_channel);

@@ -1523,6 +1523,8 @@ pub async fn run_pretask_impl(
     };
 
     let mut cmd = super::utils::build_launch_command(&resolved_program, &args, false);
+    #[cfg(target_os = "macos")]
+    cmd.env("MAAPETIT_DATA_DIR", super::utils::get_app_data_dir()?);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

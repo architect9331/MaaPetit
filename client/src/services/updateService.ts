@@ -498,7 +498,7 @@ async function getGitHubReleaseByVersion(
 
 /**
  * 获取直接下载链接的文件扩展名列表
- * Windows 只尝试 .zip，Linux/macOS 尝试多种格式
+ * macOS 优先通过 DMG 整体替换应用，其他平台沿用压缩包或安装器。
  */
 function getDownloadExtensions(): string[] {
   const os = getOS();
@@ -507,7 +507,7 @@ function getDownloadExtensions(): string[] {
   } else if (os === 'linux') {
     return ['.zip', '.tar.gz'];
   } else if (os === 'darwin') {
-    return ['.zip', '.tar.gz', '.dmg'];
+    return ['.dmg', '.zip'];
   } else {
     return ['.zip'];
   }
@@ -630,6 +630,12 @@ export async function matchGitHubAsset(assets: GitHubAsset[]): Promise<GitHubAss
 
   if (candidates.length === 0) {
     return null;
+  }
+
+  // Replace the signed macOS app as a unit through its DMG installer.
+  if (getOS() === 'darwin') {
+    const dmg = candidates.find(asset => /\.dmg$/i.test(asset.name));
+    if (dmg) return dmg;
   }
 
   // Archives are the in-app updater input. Installers are only a last resort,

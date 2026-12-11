@@ -713,7 +713,12 @@ class Win32ForegroundInput(ForegroundInput):
     def window_alive(self) -> bool:
         return bool(self.user32.IsWindow(self.hwnd))
 
+    def activate(self) -> bool:
+        return bool(self.controller.post_key_up(18).wait().succeeded)
+
     def minimized(self) -> bool:
+        if self._linux():
+            return False
         return bool(self.user32.IsIconic(self.hwnd))
 
     def foreground(self) -> bool:
@@ -1717,6 +1722,29 @@ def _send_relative_move_once(controller: ControllerProtocol, adapter: Foreground
         return adapter._relative_move_fallback(dx, dy)
 
 
+def adapt_controller(controller):
+    """Keep native adaptation at the boundary; ADB/custom controllers pass through."""
+    import sys
+    if sys.platform == "darwin":
+        from maapetit.agent.mac.controller import MacController
+        if isinstance(controller, MacController):
+            return controller
+        info = getattr(controller, "info", None)
+        if (isinstance(info, dict) and info.get("type") == "macos"
+                and type(info.get("window_id")) is int and info["window_id"] > 0):
+            return MacController(controller)
+    return controller
+
+
+def create_foreground_input(controller, stopped, ready=lambda: True, bindings=None):
+    controller = adapt_controller(controller)
+    from maapetit.agent.mac.controller import MacController
+    if isinstance(controller, MacController):
+        from maapetit.agent.mac.input import MacForegroundInput
+        return MacForegroundInput(controller, stopped, ready, bindings)
+    return ForegroundInput(controller, stopped, ready, bindings)
+
+
 def relative_camera(controller: ControllerProtocol, dx: int, dy: int, *, humanize: bool | str | None = None) -> bool:
     """Prefer native Maa relative motion; bounded fallback for older Seize builds.
 
@@ -1734,9 +1762,11 @@ def relative_camera(controller: ControllerProtocol, dx: int, dy: int, *, humaniz
     if (type(dx) is not int or type(dy) is not int
             or abs(dx) > MAX_CAMERA_PIXELS or abs(dy) > 300):
         return False
-    adapter = ForegroundInput(controller, lambda: False)
+    controller = adapt_controller(controller)
     from maapetit.agent.task_control import active_session
     session = active_session()
+    stopped = session.stopped if session is not None else getattr(controller, "stopped", lambda: False)
+    adapter = create_foreground_input(controller, stopped)
     if session is not None:
         adapter.check()
     if not adapter.foreground():

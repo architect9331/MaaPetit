@@ -374,6 +374,7 @@
     },
     "timeout": 30000
   },
+<<<<<<< HEAD
   "MaaPetit_MapPlayerLocate": {
     "recognition": "DirectHit",
     "action": "Custom",
@@ -403,5 +404,15 @@
       "laps": 1
     },
     "timeout": 1200000
+  },
+  "MaaPetit_MacOSHost": {
+    "recognition": "DirectHit",
+    "action": "DoNothing",
+    "custom_action_param": {
+      "provider": "macgacha",
+      "app": "",
+      "game_id": "",
+      "data_dir": ""
+    }
   }
 }
