@@ -715,9 +715,7 @@ class BorrowLease:
         return self._guard.renew(lease_ms)
 
 
-def _apply_clip_fallback(u32, clip_rect: tuple[int, int, int, int] | None):
-    if clip_rect is None:
-        return False, None
+def _apply_clip_fallback(u32, clip_rect: tuple[int, int, int, int]):
     prev = wintypes.RECT()
     has_prev = bool(u32.GetClipCursor(ctypes.byref(prev)))
     rect = wintypes.RECT(int(clip_rect[0]), int(clip_rect[1]), int(clip_rect[2]), int(clip_rect[3]))

@@ -7,6 +7,8 @@ from contextvars import ContextVar
 import threading
 import time as wall_time
 import traceback
+from collections.abc import Callable
+from typing import Protocol
 from weakref import WeakSet
 
 from maapetit.agent.img_types import Frame
@@ -39,44 +41,12 @@ def active_session() -> ForegroundSession | None:
     return _ACTIVE.get()
 
 
-def _adapter_window_alive(adapter) -> bool:
-    """Query adapter liveness, falling back to the legacy Win32 handle check."""
-    window_alive = getattr(adapter, "window_alive", None)
-    if callable(window_alive):
-        return bool(window_alive())
-    user32 = getattr(adapter, "user32", None)
-    hwnd = getattr(adapter, "hwnd", None)
-    return bool(user32 is not None and user32.IsWindow(hwnd))
-
-
-def _adapter_window_minimized(adapter) -> bool:
-    """Query adapter minimized state, falling back to the legacy Win32 handle check."""
-    minimized = getattr(adapter, "minimized", None)
-    if callable(minimized):
-        return bool(minimized())
-    user32 = getattr(adapter, "user32", None)
-    hwnd = getattr(adapter, "hwnd", None)
-    is_iconic = getattr(user32, "IsIconic", None)
-    return bool(callable(is_iconic) and hwnd and is_iconic(hwnd))
-
-
-def _adapter_foreground_info(adapter) -> dict[str, object]:
-    """Best-effort privacy-safe snapshot of the current OS foreground window."""
-    getter = getattr(adapter, "foreground_window_info", None)
-    if callable(getter):
-        try:
-            info = getter()
-            if isinstance(info, dict):
-                return {str(k): v for k, v in info.items()}
-        except Exception:
-            return {}
-    hwnd = getattr(adapter, "hwnd", None)
-    if type(hwnd) is int and hwnd > 0:
-        return {
-            "expected_hwnd": hwnd,
-            "expected_minimized": _adapter_window_minimized(adapter),
-        }
-    return {}
+class _WindowAdapter(Protocol):
+    stopped: Callable[[], bool]
+    def window_alive(self) -> bool: ...
+    def minimized(self) -> bool: ...
+    def foreground_window_info(self) -> dict[str, object]: ...
+    def foreground(self) -> bool: ...
 
 
 def _format_hwnd(value: object) -> str:
@@ -177,14 +147,14 @@ class ForegroundSession:
                 self._pause_started_at = None
             self.waiting = False
 
-    def _confirm_focus_lost(self, adapter, *, lost_at: float) -> tuple[bool, float, int]:
+    def _confirm_focus_lost(self, adapter: _WindowAdapter, *, lost_at: float) -> tuple[bool, float, int]:
         """Re-check focus loss across FOCUS_LOST_DEBOUNCE to filter transient flickers.
 
         Skips waiting immediately when the game window is minimized, closed, or the
         task is stopping. Returns `(confirmed, elapsed_s, samples)`.
         """
         samples = 1
-        if FOCUS_LOST_DEBOUNCE <= 0 or _adapter_window_minimized(adapter):
+        if FOCUS_LOST_DEBOUNCE <= 0 or adapter.minimized():
             return True, 0.0, samples
         deadline = lost_at + FOCUS_LOST_DEBOUNCE
         while True:
@@ -194,12 +164,12 @@ class ForegroundSession:
             wall_time.sleep(min(FOCUS_LOST_POLL_INTERVAL, remaining))
             if self.stopped() or adapter.stopped():
                 raise TaskStopped("任务已停止。")
-            if not _adapter_window_alive(adapter):
+            if not adapter.window_alive():
                 self.window_closed()
             samples += 1
             if adapter.foreground():
                 return False, max(0.0, wall_time.monotonic() - lost_at), samples
-            if _adapter_window_minimized(adapter):
+            if adapter.minimized():
                 return True, max(0.0, wall_time.monotonic() - lost_at), samples
 
     def _record_focus_diagnostic(
@@ -379,7 +349,7 @@ class ForegroundSession:
                 from maapetit.agent.navigation.controller import ForegroundInput
                 self.adapter = ForegroundInput(self.controller, self.stopped)
             adapter = self.adapter
-        if not _adapter_window_alive(adapter):
+        if not adapter.window_alive():
             self.window_closed()
         bg_capable = bool(
             (allow_background or self._allow_background)
@@ -415,7 +385,7 @@ class ForegroundSession:
                 while adapter.minimized():
                     if self.stopped() or adapter.stopped():
                         raise TaskStopped("任务已停止。")
-                    if not _adapter_window_alive(adapter):
+                    if not adapter.window_alive():
                         self.window_closed()
                     wall_time.sleep(0.08)
                 self.generation += 1
@@ -445,7 +415,7 @@ class ForegroundSession:
                 lost_at = self._pause_started_at
             if lost_at is None:
                 lost_at = wall_time.monotonic()
-            initial_fg = _adapter_foreground_info(adapter)
+            initial_fg = adapter.foreground_window_info()
             confirmed, elapsed_s, samples = self._confirm_focus_lost(adapter, lost_at=lost_at)
             if not confirmed:
                 commit_pause = False
@@ -456,7 +426,7 @@ class ForegroundSession:
                     samples=samples,
                 )
                 return
-            confirmed_fg = _adapter_foreground_info(adapter)
+            confirmed_fg = adapter.foreground_window_info()
             self._record_focus_diagnostic(
                 "focus_lost",
                 initial_fg=initial_fg,
@@ -474,7 +444,7 @@ class ForegroundSession:
             while True:
                 if self.stopped() or adapter.stopped():
                     raise TaskStopped("任务已停止。")
-                if not _adapter_window_alive(adapter):
+                if not adapter.window_alive():
                     self.window_closed()
                 now = wall_time.monotonic()
                 if adapter.foreground():

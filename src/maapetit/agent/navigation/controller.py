@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
@@ -103,9 +104,9 @@ class ForegroundInput:
             return super().__new__(target)
         return super().__new__(cls)
 
-    def __init__(self, controller, stopped, ready=lambda: True, bindings=None):
+    def __init__(self, controller, stopped: Callable[[], bool], ready=lambda: True, bindings=None):
         self.controller = controller
-        self.stopped = stopped
+        self.stopped: Callable[[], bool] = stopped
         self.ready = ready
         self.held: set[int] = set()
         self.buttons: set[int] = set()
