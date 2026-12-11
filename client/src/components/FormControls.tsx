@@ -60,7 +60,7 @@ export function SwitchField({ label, hint, value, onChange, disabled }: SwitchFi
         <label className="text-xs text-text-secondary">{label}</label>
         <SwitchButton value={value} onChange={onChange} disabled={disabled} />
       </div>
-      {hint && <p className="text-[10px] text-text-muted">{hint}</p>}
+      {hint && <p className="text-xs text-text-muted">{hint}</p>}
     </div>
   );
 }
@@ -174,7 +174,7 @@ export function TextField({ label, hint, value, onChange, placeholder, disabled 
         disabled={disabled}
         className="w-full"
       />
-      {hint && <p className="text-[10px] text-text-muted">{hint}</p>}
+      {hint && <p className="text-xs text-text-muted">{hint}</p>}
     </div>
   );
 }
@@ -261,7 +261,7 @@ export function NumberField({
         />
         {suffix && <span className="text-xs text-text-muted">{suffix}</span>}
       </div>
-      {hint && <p className="text-[10px] text-text-muted">{hint}</p>}
+      {hint && <p className="text-xs text-text-muted">{hint}</p>}
     </div>
   );
 }
@@ -469,7 +469,7 @@ export function FileField({
         filters={filters}
         disabled={disabled}
       />
-      {hint && <p className="text-[10px] text-text-muted">{hint}</p>}
+      {hint && <p className="text-xs text-text-muted">{hint}</p>}
     </div>
   );
 }

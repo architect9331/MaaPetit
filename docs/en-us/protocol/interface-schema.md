@@ -107,13 +107,13 @@ Any UI text field (`label`, `description`, `welcome`, `contact`, or `pattern_msg
 | `daily` | Daily Placeholders | `Calendar` | Development placeholders (`tasks/Daily.json`) |
 | `developer` | Developer Diagnostics | `Wrench` | Hidden (`HIDDEN_GROUPS`) |
 
-Both the client task picker and `ai/mcp_server.py` exclude tasks whose `group` intersects:
+Both the client task picker and `src/maapetit/mcp.py` exclude tasks marked `developer_only: true`, `entry == "MaaPetit_RouteTest"`, or whose `group` intersects:
 
 ```python
 HIDDEN_GROUPS = {"developer", "developer_zhaoxi", "developer_xinghai"}
 ```
 
-Tasks in `HIDDEN_GROUPS` exist for developer testing and manual UI snapshot calibration (such as `coastal_patrol_test` and `inspect_daily_ui`) and are omitted from `list_tasks` and `add_task`.
+Hidden/developer tasks exist for developer testing and manual UI snapshot calibration (such as `coastal_patrol_test`, `inspect_daily_ui`, and in-development `tasks/Daily.json` entries) and are excluded from `get_setup_status`, `list_tasks`, `get_task_options`, `add_task`, `set_task_enabled`, and `set_task_option`.
 
 ## Fragment Merge Order
 
@@ -142,7 +142,7 @@ Tasks in `HIDDEN_GROUPS` exist for developer testing and manual UI snapshot cali
 ## Pretasks & Tasks Reference
 
 > [!NOTE]
-> `start_game` is declared under `pretask` in `tasks/StartGame.json` rather than `task`. In `config/mxu-MaaPetit.json` and `ai/mcp_server.py`, its task identifier is prefixed as `__MXU_PRETASK__start_game`. Resident Assist (`MaaPetit_Exploration`) runs from its dedicated sidebar toggle rather than a queue `task` entry, reading its 11 switches from `tasks/Exploration.json`.
+> `start_game` is declared under `pretask` in `tasks/StartGame.json` rather than `task`. On Windows it runs `./python/python.exe -m maapetit.agent.start_game`. In `config/mxu-MaaPetit.json` and `ai/mcp_server.py`, its task identifier is prefixed as `__MXU_PRETASK__start_game`. Resident Assist (`MaaPetit_Exploration`) runs from its dedicated sidebar toggle rather than a queue `task` entry, reading its 11 switches from `tasks/Exploration.json`.
 
 | Name | Source File | Pipeline `entry` | Group | Default Check | Options |
 | --- | --- | --- | --- | --- | --- |
@@ -213,6 +213,7 @@ All 11 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `AssistAutoBug` | Auto-Bug Catching | `"No"` | `MaaPetit_Assist_AutoBug` |
 | `AssistRhythm` | Auto-Rhythm Challenge | `"No"` | `MaaPetit_Assist_Rhythm` |
 | `AssistCooking` | Cooking Assist | `"No"` | `MaaPetit_Assist_Cooking` |
+| `AssistCrafting` | Crafting Assist | `"No"` | `MaaPetit_Assist_Crafting` |
 | `AssistFootprints` | Footprints Auto-Claim | `"No"` | `MaaPetit_Assist_Footprints` |
 | `AssistEncyclopedia` | Encyclopedia Auto-Claim | `"No"` | `MaaPetit_Assist_Encyclopedia` |
 

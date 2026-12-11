@@ -76,6 +76,35 @@ const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MY_OFFERS_STORAGE_KEY = 'maapetit.aggregator.myWantedOffers';
 const VIEW_MODE_STORAGE_KEY = 'maapetit.aggregator.viewMode';
 
+/** Only local translations reach the UI; upstream messages may contain internal data. */
+export function getAggregatorErrorKey(error: unknown): string {
+  const keys: Record<string, string> = {
+    INVALID_REQUEST: 'aggregator.errors.invalidRequest',
+    MUTATION_REJECTED: 'aggregator.errors.rejected',
+    RATE_LIMITED: 'aggregator.errors.rateLimited',
+    UPSTREAM_UNAVAILABLE: 'aggregator.errors.unavailable',
+    WINDOW_RESET: 'aggregator.resetNotice',
+  };
+  let value: unknown = error instanceof Error ? error.message : error;
+  let status = 0;
+  // Accept structured IPC errors and legacy JSON/HTTP envelopes without echoing them.
+  for (let depth = 0; depth < 4; depth++) {
+    if (typeof value === 'string' && value.length <= 8192) {
+      const http = value.match(/^API (?:GET|POST) \/aggregator\/[\w/]+ failed \((\d{3})\):\s*([\s\S]*)$/);
+      if (http) status = Number(http[1]);
+      try { value = JSON.parse(http ? http[2] : value); } catch { break; }
+    } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const record = value as Record<string, unknown>;
+      if (typeof record.code === 'string' && Object.prototype.hasOwnProperty.call(keys, record.code)) return keys[record.code];
+      value = record.error;
+    } else break;
+  }
+  if (status === 429) return keys.RATE_LIMITED;
+  if (status >= 500) return keys.UPSTREAM_UNAVAILABLE;
+  if (status >= 400) return keys.MUTATION_REJECTED;
+  return 'aggregator.operationFailed';
+}
+
 /** Next UTC+8 06:00 reset absolute Unix ms. */
 export function nextShopResetMs(now = Date.now()): number {
   return aggregatorWindowStartMs('shop_items', now) + 86_400_000;

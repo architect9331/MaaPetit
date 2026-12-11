@@ -177,7 +177,7 @@ OCR assets in `resource/model/ocr/` (`det.onnx`, `rec.onnx`, `keys.txt`, PP-OCRv
 
 ## Public Source Scope & Licensing
 
-`SOURCE_DIRS` (`src`, `ai`, `client`, `resource`, `tasks`, `options`, `docs`, `build`, `scripts`, `tests`, `licenses`, `.github`) and `SOURCE_FILES` (`interface.json`, `.gitignore`, `.gitattributes`, `.node-version`, `.python-version`, `rust-toolchain.toml`, `pyproject.toml`, `uv.lock`, `README.md`, `README.en.md`, `CHANGELOG.md`, `THIRD_PARTY_NOTICES.md`, `LICENSE`, `LICENSE.md`) in `scripts/release.py` define the exact contents of `MaaPetit-v{version}-source.zip`.
+`SOURCE_DIRS` (`src`, `ai`, `client`, `resource`, `tasks`, `options`, `docs`, `build`, `scripts`, `tests`, `licenses`, `changelog.d`, `.github`) and `SOURCE_FILES` (`interface.json`, `.gitignore`, `.gitattributes`, `.node-version`, `.python-version`, `rust-toolchain.toml`, `pyproject.toml`, `uv.lock`, `README.md`, `README.en.md`, `CHANGELOG.md`, `THIRD_PARTY_NOTICES.md`, `LICENSE`, `LICENSE.md`) in `scripts/release.py` define the exact contents of `MaaPetit-v{version}-source.zip`.
 
 Personal local AI editor files (such as `AGENTS*.md`, `CLAUDE*.md`, `GEMINI*.md`, `.claude/`, `.cursor/`, `.codex/`, `.mcp.json`) are stripped automatically by `is_local_helper()`, while `ai/` (the published user MCP assistant) is preserved.
 

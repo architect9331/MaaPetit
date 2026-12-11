@@ -4,16 +4,21 @@ from __future__ import annotations
 from collections import Counter
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from maapetit.agent.action import coastal_fishing as cf_mod
 from maapetit.agent import coastal_vision as cv_mod
 from maapetit.agent.coastal_vision import (
+    COASTAL_CAST_STRATEGIES,
+    COASTAL_CAST_STRATEGY_SPECS,
+    DEFAULT_COASTAL_CAST_STRATEGY,
     CastReticle,
     FishShadow,
+    normalize_coastal_cast_strategy,
     normalize_fish_target_quality,
+    resolve_coastal_cast_strategy,
     select_fish_shadows,
 )
 from maapetit.agent import fishing_vision as fv_mod
@@ -271,6 +276,54 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
         self.assertGreaterEqual(vision.rod_action_score(snow_with_rod), fv_mod.ROD_ACTION_CC_THRESHOLD)
         self.assertTrue(vision.is_fishing_rod_equipped(snow_with_rod))
 
+    def test_fullscreen_16x9_shifted_scaled_rod_is_recognized_without_fullscreen_flag(self) -> None:
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+        vision = fv_mod.FishingVision()
+        mask = vision._load_gray("rod_action_icon.png")
+        if mask is None:
+            self.skipTest("rod action template required")
+
+        scaled = cv_mod.cv2.resize(mask, None, fx=0.95, fy=0.95, interpolation=cv_mod.cv2.INTER_AREA)
+        sh, sw = scaled.shape[:2]
+
+        # Fullscreen 16:9 idle rod sits ~25 px further right (x~1158..1199) and slightly smaller
+        # than bordered windowed mode even when Display Profile stays on default Windowed16x9.
+        idle = np.zeros((720, 1280, 3), dtype=np.uint8)
+        idle[649 : 649 + sh, 1158 : 1158 + sw][scaled > 127] = (248, 248, 248)
+        self.assertTrue(vision.is_fishing_rod_equipped(idle))
+
+        # Shifted active/cast rod at x~1203 must still stay outside idle ROD_ACTION_ROI.
+        active = np.zeros((720, 1280, 3), dtype=np.uint8)
+        active[648 : 648 + sh, 1203 : 1203 + sw][scaled > 127] = (248, 248, 248)
+        self.assertFalse(vision.is_fishing_rod_equipped(active))
+        self.assertTrue(vision.is_fishing_rod_active(active))
+
+    def test_wheel_rod_slot_matches_scaled_normal_and_highlighted_icons(self) -> None:
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+        vision = fv_mod.FishingVision()
+        mask = vision._load_gray("wheel_rod_icon.png")
+        if mask is None:
+            self.skipTest("wheel rod template required")
+
+        self.assertIsNone(vision.find_wheel_rod_slot(np.zeros((720, 1280, 3), dtype=np.uint8)))
+
+        for scale, center in ((0.90, (642, 191)), (1.05, (642, 182))):
+            interp = cv_mod.cv2.INTER_AREA if scale < 1.0 else cv_mod.cv2.INTER_CUBIC
+            scaled = cv_mod.cv2.resize(mask, None, fx=scale, fy=scale, interpolation=interp)
+            sh, sw = scaled.shape[:2]
+            frame = np.full((720, 1280, 3), (60, 80, 90), dtype=np.uint8)
+            cx, cy = center
+            cv_mod.cv2.circle(frame, (cx, cy), 34, (220, 232, 240), -1)
+            x0, y0 = cx - sw // 2, cy - sh // 2
+            frame[y0 : y0 + sh, x0 : x0 + sw][scaled > 127] = (30, 40, 50)
+            hit = vision.find_wheel_rod_slot(frame)
+            self.assertIsNotNone(hit, f"expected wheel rod hit at scale={scale}")
+            assert hit is not None
+            self.assertLessEqual(abs(hit[0] - cx), 3)
+            self.assertLessEqual(abs(hit[1] - cy), 3)
+
     def test_toggle_wheel_without_refresh_badge_still_clicks_rod_slot_to_close(self) -> None:
         ctrl = _FakeController()
         adapter = _FakeAdapter(ctrl)
@@ -378,6 +431,67 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
             self.assertTrue(matches, f"{rel} missing BAG_FULL_KEYWORDS find_text call")
             for call in matches:
                 self.assertIn("roi=CENTER_TOAST_ROI", call, f"{rel}: {call}")
+
+
+class TestCoastalCastStrategyOption(unittest.TestCase):
+    def test_normalize_and_resolve_cast_strategy(self) -> None:
+        self.assertEqual(DEFAULT_COASTAL_CAST_STRATEGY, "center_recheck")
+        self.assertIn("center_recheck", COASTAL_CAST_STRATEGIES)
+        self.assertIn("classic", COASTAL_CAST_STRATEGIES)
+
+        self.assertEqual(normalize_coastal_cast_strategy(None), "center_recheck")
+        self.assertEqual(normalize_coastal_cast_strategy(""), "center_recheck")
+        self.assertEqual(normalize_coastal_cast_strategy("unknown"), "center_recheck")
+        self.assertEqual(normalize_coastal_cast_strategy(" CLASSIC "), "classic")
+        self.assertEqual(normalize_coastal_cast_strategy("Center_Recheck"), "center_recheck")
+
+        recheck = resolve_coastal_cast_strategy("center_recheck")
+        self.assertTrue(recheck.verify_fish_before_release)
+        self.assertFalse(recheck.predictive_lead)
+
+        classic = resolve_coastal_cast_strategy("classic")
+        self.assertFalse(classic.verify_fish_before_release)
+        self.assertTrue(classic.predictive_lead)
+
+        fallback = resolve_coastal_cast_strategy("future_removed_strategy")
+        self.assertEqual(fallback, recheck)
+
+    def test_coastal_cast_strategy_config_pipeline_and_i18n_wired(self) -> None:
+        import json
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        fishing_cfg = json.loads((root / "tasks" / "Fishing.json").read_text(encoding="utf-8"))
+        pipeline_cfg = json.loads((root / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8"))
+        zh_i18n = json.loads((root / "resource" / "i18n" / "zh_cn.json").read_text(encoding="utf-8"))
+        en_i18n = json.loads((root / "resource" / "i18n" / "en_us.json").read_text(encoding="utf-8"))
+
+        opt = fishing_cfg["option"]["CoastalFishing_CastStrategy"]
+        self.assertEqual(opt["type"], "select")
+        self.assertEqual(opt["default_case"], DEFAULT_COASTAL_CAST_STRATEGY)
+
+        tasks_by_name = {task["name"]: task for task in fishing_cfg["task"]}
+        self.assertIn("CoastalFishing_CastStrategy", tasks_by_name["fishing_coastal"]["option"])
+
+        case_names: list[str] = []
+        i18n_refs = [opt["label"], opt["description"]]
+        for case in opt["cases"]:
+            name = case["name"]
+            case_names.append(name)
+            self.assertIn(name, COASTAL_CAST_STRATEGY_SPECS)
+            override = case["pipeline_override"]["MaaPetit_CoastalFishing"]["custom_action_param"]
+            self.assertEqual(override["cast_strategy"], name)
+            i18n_refs.append(case["label"])
+        self.assertEqual(case_names, list(COASTAL_CAST_STRATEGIES))
+
+        for ref in i18n_refs:
+            self.assertTrue(ref.startswith("$"), ref)
+            key = ref[1:]
+            self.assertTrue(zh_i18n.get(key), f"Missing zh_cn i18n key: {key}")
+            self.assertTrue(en_i18n.get(key), f"Missing en_us i18n key: {key}")
+
+        default_param = pipeline_cfg["MaaPetit_CoastalFishing"]["custom_action_param"]
+        self.assertEqual(default_param["cast_strategy"], DEFAULT_COASTAL_CAST_STRATEGY)
 
 
 class TestGoldFishTargetFiltering(unittest.TestCase):
@@ -2035,41 +2149,44 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         adapter = SimpleNamespace(check=lambda: None, release=lambda: None, buttons=set())
         fvision = SimpleNamespace(tool_tab_ready=False, is_tool_visible=lambda _f: True)
 
-        ret_seq = iter([
+        reticles = [
             cv_mod.CastReticle("miss", 400, 340, 0.90, 0.50, 16, 40),
             cv_mod.CastReticle("miss", 440, 340, 0.90, 0.52, 16, 40),
             cv_mod.CastReticle("miss", 500, 340, 0.90, 0.54, 16, 40),
             cv_mod.CastReticle("hit", 560, 340, 0.95, 0.96, 0, 190),
-        ])
-        fish_seq = iter([
-            [_fish(520, 340, dist=180)],
-            [_fish(560, 340, dist=180)],
-            [_fish(600, 340, dist=180)],
-        ])
-        coastal = SimpleNamespace(
-            reticle_ready=True,
-            detect_cast_reticle=lambda _f, hint_xy=None: next(ret_seq),
-        )
-        with (
-            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
-            patch.object(cv_mod, "detect_fish_shadows", side_effect=lambda *a, **kw: next(fish_seq)),
-            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-            patch.object(tc_mod.task_time, "monotonic", side_effect=lambda: t_val["now"]),
-        ):
-            res = cv_mod.aim_and_cast_reticle(
-                rt,
-                adapter,
-                coastal,
-                fvision,
-                mode="strict",
-                initial_target=_fish(480, 340, dist=180),
-                ocean_side="left",
-            )
-        self.assertEqual(res.status, "hit_cast")
-        self.assertEqual(res.drop_xy, (560, 340))
-        # Exactly 3 tracking moves during the 3 "miss" frames, and ZERO extra lead_nudge on "hit".
-        self.assertEqual(len(moves), 3)
+        ]
+        fish_frames = [
+            [_fish(510, 340, dist=180)],
+            [_fish(523, 340, dist=180)],
+            [_fish(536, 340, dist=180)],
+        ]
+        third_tracking_moves = {}
+        for predictive_lead in (True, False):
+            moves.clear()
+            coastal = SimpleNamespace(reticle_ready=True, detect_cast_reticle=Mock(side_effect=reticles))
+            with (
+                patch.object(cv_mod, "segment_open_ocean", return_value=oc),
+                patch.object(cv_mod, "detect_fish_shadows", side_effect=fish_frames),
+                patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+                patch.object(fv_mod, "set_left_hold", return_value=True),
+                patch.object(tc_mod.task_time, "monotonic", side_effect=lambda: t_val["now"]),
+            ):
+                res = cv_mod.aim_and_cast_reticle(
+                    rt,
+                    adapter,
+                    coastal,
+                    fvision,
+                    mode="strict",
+                    initial_target=_fish(480, 340, dist=180),
+                    ocean_side="left",
+                    predictive_lead=predictive_lead,
+                )
+            self.assertEqual(res.status, "hit_cast")
+            self.assertEqual(res.drop_xy, (560, 340))
+            # Exactly 3 tracking moves and no extra movement after the hit.
+            self.assertEqual(len(moves), 3)
+            third_tracking_moves[predictive_lead] = moves[2][0]
+        self.assertGreater(third_tracking_moves[True], third_tracking_moves[False])
 
     def test_tropical_teal_morning_ocean_fish_detected_and_grass_rejected(self) -> None:
         if not hasattr(cv_mod.cv2, "cvtColor"):
@@ -2515,6 +2632,53 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         sunset_real = np.full((720, 1280, 3), (65, 85, 110), dtype=np.uint8)
         cv_mod.cv2.line(sunset_real, (420, 330), (600, 450), (44, 98, 254), thickness=3, lineType=cv_mod.cv2.LINE_AA)
         self.assertIsNotNone(fv_mod.FishingVision.detect_red_line(sunset_real))
+
+        # 8. Sunset neon-pink beach filling a huge band of the ROI must NOT trigger false positives,
+        # AND must NOT starve out a real red fishing line crossing near/over the pink beach via
+        # hundreds of long interior Hough chords.
+        pink_beach = np.full((720, 1280, 3), (70, 90, 125), dtype=np.uint8)
+        pink_bgr = tuple(int(x) for x in cv_mod.cv2.cvtColor(np.uint8([[[172, 130, 215]]]), cv_mod.cv2.COLOR_HSV2BGR)[0, 0])
+        cv_mod.cv2.rectangle(pink_beach, (460, 230), (1240, 440), pink_bgr, -1)
+        self.assertIsNone(fv_mod.FishingVision.detect_red_line(pink_beach))
+
+        pink_with_line = pink_beach.copy()
+        cv_mod.cv2.line(pink_with_line, (580, 420), (840, 305), (45, 50, 255), thickness=3, lineType=cv_mod.cv2.LINE_AA)
+        self.assertIsNotNone(fv_mod.FishingVision.detect_red_line(pink_with_line))
+
+    def test_run_reel_loop_adapts_idle_sleep_for_slow_capture(self) -> None:
+        """Slow screencap latency reduces redundant idle sleep so red-line polling stays responsive."""
+        adapter = self._FakeClockAdapter()
+        sleeps: list[float] = []
+
+        def _capture() -> np.ndarray:
+            adapter.now += 0.20  # simulate 200ms slow FramePool capture
+            return np.zeros((4, 4, 3), dtype=np.uint8)
+
+        def _sleep(sec: float) -> bool:
+            sleeps.append(sec)
+            adapter.now += sec
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            is_tool_visible=lambda _f: adapter.now >= 2.00,
+            detect_red_line=lambda _f, region=None: None,
+        )
+
+        res = fv_mod.run_reel_loop(
+            adapter,
+            vision,
+            capture_frame=_capture,
+            sleep_fn=_sleep,
+            is_stopped=lambda: False,
+            now_fn=lambda: adapter.now,
+            reel_timeout=10.0,
+            hdr_guard=False,
+        )
+        self.assertEqual(res.outcome, "caught")
+        # After initial_lift_s (1.10s), polling sleeps must shrink to minimal yield (0.005s), not 0.055s.
+        self.assertIn(0.005, sleeps)
+        self.assertNotIn(0.055, sleeps)
 
     def test_run_reel_loop_suppresses_static_background_red_feature_from_white_lift(self) -> None:
         """Static background red features visible during the initial white-line lift never trigger releases,

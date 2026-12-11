@@ -435,6 +435,15 @@ class InterfaceLinuxBindingTests(unittest.TestCase):
             for task in entries:
                 self.assertEqual(task["controller"], ["petit_windows"], filename)
 
+    def test_start_game_pretask_uses_the_packaged_module(self) -> None:
+        from importlib.util import find_spec
+
+        data = json.loads((ROOT / "tasks" / "StartGame.json").read_text(encoding="utf-8"))
+        pretask = next(task for task in data["pretask"] if task["name"] == "start_game")
+        self.assertEqual(pretask["exec"], "./python/python.exe")
+        self.assertEqual(pretask["args"], ["-m", "maapetit.agent.start_game"])
+        self.assertIsNotNone(find_spec(pretask["args"][1]))
+
     def test_linux_controller_i18n_keys_exist(self) -> None:
         expected = {
             f"controller.{name}.{field}"

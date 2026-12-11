@@ -23,9 +23,11 @@ import uuid
 import zipfile
 from typing import Literal
 
+from changelog_fragments import validate_fragments
+
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".build" / "downloads"
-SOURCE_DIRS = ("src", "ai", "client", "resource", "tasks", "options", "docs", "build", "scripts", "tests", "licenses", ".github")
+SOURCE_DIRS = ("src", "ai", "client", "resource", "tasks", "options", "docs", "build", "scripts", "tests", "licenses", "changelog.d", ".github")
 SOURCE_FILES = ("interface.json", ".gitignore", ".gitattributes", ".node-version",
                 ".python-version", "rust-toolchain.toml", "pyproject.toml", "uv.lock",
                 "README.md", "README.en.md", "CHANGELOG.md",
@@ -145,6 +147,7 @@ def verify_source():
     for lang, lang_path in interface.get("languages", {}).items():
         if not (ROOT / lang_path).is_file():
             raise ValueError(f"Missing interface language file [{lang}]: {lang_path}")
+    validate_fragments(ROOT)
     files = list(source_files())
     for path in files:
         # TypeScript config files use JSONC and are checked by the frontend build.
@@ -324,7 +327,7 @@ def verify_runtime(output: Path):
     # Importing main registers actions/recognitions; it does not start the socket server or control the game.
     check = """
 import pathlib
-import cv2, numpy, scipy, strenum
+import cv2, numpy
 from maa.resource import Resource
 from maa.tasker import Tasker
 root = pathlib.Path.cwd()
@@ -460,11 +463,26 @@ def collect_dependency_licenses(output: Path):
     print(f"Preserved license files for {len(index)} installed JS/Rust dependencies.", flush=True)
 
 
-CLIENT_CACHE_SCHEMA = 1
+CLIENT_CACHE_SCHEMA = 2
+# Repo files outside client/ embedded into mxu.exe via Rust include_str!() at build time.
+CLIENT_EMBEDDED_INPUTS = (
+    "build/update-mirrors.json",
+    "resource/data/diagnostic_images.json",
+)
 
 
 def expected_client_version() -> str:
     return read_json(ROOT / "client/package.json")["version"]
+
+
+def client_embedded_input_hashes() -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for rel in CLIENT_EMBEDDED_INPUTS:
+        path = ROOT / rel
+        if not path.is_file():
+            raise ValueError(f"Missing compile-time embedded client input: {rel}")
+        hashes[rel] = sha256(path)
+    return hashes
 
 
 def validate_client_cache(cache_dir: Path) -> tuple[Path, Path]:
@@ -482,6 +500,9 @@ def validate_client_cache(cache_dir: Path) -> tuple[Path, Path]:
     expected_version = expected_client_version()
     if meta.get("client_version") != expected_version:
         raise ValueError(f"Client cache version mismatch: cached {meta.get('client_version')} != {expected_version}")
+    expected_inputs = client_embedded_input_hashes()
+    if meta.get("embedded_inputs") != expected_inputs:
+        raise ValueError("Client cache embedded input SHA-256 mismatch")
     if sha256(exe_path) != meta.get("exe_sha256"):
         raise ValueError("Client cache mxu.exe SHA-256 mismatch")
     if sha256(index_path) != meta.get("licenses_index_sha256"):
@@ -509,6 +530,7 @@ def save_client_cache(cache_dir: Path, executable: Path, licenses_dir: Path):
         meta = {
             "schema_version": CLIENT_CACHE_SCHEMA,
             "client_version": expected_client_version(),
+            "embedded_inputs": client_embedded_input_hashes(),
             "exe_sha256": sha256(cached_exe),
             "licenses_index_sha256": sha256(cached_licenses / "index.json"),
         }

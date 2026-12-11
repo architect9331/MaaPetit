@@ -79,7 +79,7 @@ jobs:
           # Fail open when diff range cannot be determined or ci.yml itself changes.
           run_all = files is None or ".github/workflows/ci.yml" in files
           py_re = re.compile(
-              r"^(src|tests|scripts|tasks|options|resource|ai|build)/"
+              r"^(src|tests|scripts|tasks|options|resource|ai|build|changelog\.d)/"
               r"|^(interface\.json|\.python-version|pyproject\.toml|uv\.lock|CHANGELOG\.md)$"
               r"|^client/src/utils/cuisineRecipes(En)?\.ts$"
               r"|^client/src-tauri/(Cargo\.toml|tauri\.conf\.json)$"
@@ -95,8 +95,9 @@ jobs:
               r"|^client/src/data/aggregatorWikiIcons\.json$"
           )
           docs_re = re.compile(
-              r"^(docs|ai|licenses)/"
+              r"^(docs|ai|licenses|changelog\.d)/"
               r"|^(README(\.en)?\.md|CHANGELOG\.md|LICENSE|THIRD_PARTY_NOTICES\.md)$"
+              r"|^src/maapetit/mcp\.py$"
               r"|^tests/test_docs_and_mcp\.py$"
           )
           yaml_re = re.compile(r"^\.github/.*\.ya?ml$")
@@ -137,7 +138,7 @@ jobs:
             ruby -ryaml -e 'Dir.glob(".github/**/*.{yml,yaml}").sort.each { |f| d = YAML.safe_load_file(f, permitted_classes: [Date, Time], aliases: true); raise "#{f}: not a mapping" unless d.is_a?(Hash); puts "YAML OK: #{f}" }'
           fi
       - name: Run lightweight docs & MCP tests
-        if: steps.changes.outputs.docs == 'true' && steps.changes.outputs.python != 'true'
+        if: steps.changes.outputs.docs == 'true'
         run: PYTHONPATH=src uv run --no-project --with pytest pytest tests/test_docs_and_mcp.py -v
 
   python-checks:
@@ -238,3 +239,31 @@ jobs:
         run: cargo check --manifest-path client/src-tauri/Cargo.toml --locked
       - name: Run Rust library unit tests (locked)
         run: cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked
+
+  ci-gate:
+    name: CI Gate
+    needs: [preflight, python-checks, client-checks, rust-checks]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify all required CI jobs passed
+        env:
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          PYTHON_RESULT: ${{ needs.python-checks.result }}
+          CLIENT_RESULT: ${{ needs.client-checks.result }}
+          RUST_RESULT: ${{ needs.rust-checks.result }}
+        run: |
+          echo "preflight=$PREFLIGHT_RESULT python=$PYTHON_RESULT client=$CLIENT_RESULT rust=$RUST_RESULT"
+          if [ "$PREFLIGHT_RESULT" != "success" ]; then
+            echo "::error::Preflight & Manifest Checks did not succeed ($PREFLIGHT_RESULT)"
+            exit 1
+          fi
+          for pair in "python-checks:$PYTHON_RESULT" "client-checks:$CLIENT_RESULT" "rust-checks:$RUST_RESULT"; do
+            name="${pair%%:*}"
+            res="${pair#*:}"
+            if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
+              echo "::error::Job $name ended with result '$res'"
+              exit 1
+            fi
+          done

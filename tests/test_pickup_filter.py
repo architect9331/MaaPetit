@@ -151,5 +151,293 @@ class TestPickupFilter(unittest.TestCase):
         self.assertEqual(hit.label, PICKUP_LABEL_HARVEST)
 
 
+
+
+class TestPickupModes(unittest.TestCase):
+    """Tests for scene-selectable auto-pickup modes (tap / hold / step_forward)."""
+
+    def _make_assist(
+        self,
+        mode_param: str | None = None,
+        *,
+        down_ok: bool = True,
+        down_wait_error: Exception | None = None,
+        up_ok: bool = True,
+        up_wait_error: Exception | None = None,
+    ):
+        import types
+        from unittest import mock
+        from maapetit.agent.daily.exploration import Exploration
+        from maapetit.agent.game_keys import GameKeys
+        from maapetit.agent.navigation.controller import ForegroundInput
+
+        now = [0.0]
+        events: list[tuple[float, str, int]] = []
+
+        class _Job:
+            def __init__(self, ok: bool = True, err: Exception | None = None) -> None:
+                self.succeeded = ok
+                self._err = err
+
+            def wait(self):
+                if self._err is not None:
+                    raise self._err
+                return self
+
+        class _Ctrl:
+            def post_click_key(self, code: int):
+                events.append((now[0], "click", code))
+                return _Job(True)
+
+            def post_key_down(self, code: int):
+                events.append((now[0], "down", code))
+                return _Job(down_ok, down_wait_error)
+
+            def post_key_up(self, code: int):
+                events.append((now[0], "up", code))
+                return _Job(up_ok, up_wait_error)
+
+        ctrl = _Ctrl()
+        assist = object.__new__(Exploration)
+        assist.context = mock.Mock()
+        assist.context.tasker.stopping = False
+        assist.controller = ctrl
+        assist.game_keys = GameKeys()
+        assist._stopped = False
+
+        def fake_pause(sec: float) -> None:
+            now[0] += sec
+
+        assist._assist_pause = fake_pause
+
+        # Use real ForegroundInput.release_key so held-tracking, focus-loss
+        # force_key_up, and post_key_up fallback are exercised verbatim.
+        adapter = object.__new__(ForegroundInput)
+        adapter.controller = ctrl
+        adapter.held = set()
+        adapter.buttons = set()
+        adapter._linux = lambda: False
+        fg_state = [True]
+        adapter.foreground = lambda: fg_state[0]
+        adapter.click_mouse = mock.Mock(return_value=True)
+        adapter.force_key_up = lambda code: events.append((now[0], "force_up", code))
+        adapter.release_key = types.MethodType(ForegroundInput.release_key, adapter)
+
+        node_params = {} if mode_param is None else {"mode": mode_param}
+        return assist, adapter, events, now, fg_state, node_params
+
+    def test_pickup_mode_parsing_and_fallback(self) -> None:
+        from unittest import mock
+        from maapetit.agent.daily import exploration as exp_mod
+
+        for raw, expected in [
+            (None, "tap"),
+            ("tap", "tap"),
+            ("hold", "hold"),
+            ("step_forward", "step_forward"),
+            ("HOLD", "hold"),
+            ("  Step_Forward  ", "step_forward"),
+            ("invalid_mode", "tap"),
+        ]:
+            assist, _, _, _, _, node_params = self._make_assist(raw)
+            with mock.patch.object(exp_mod, "node_action_params", return_value=node_params):
+                self.assertEqual(assist._pickup_mode(), expected)
+
+    def test_trigger_pickup_tap_mode(self) -> None:
+        assist, adapter, events, _, _, _ = self._make_assist("tap")
+        f_code = assist.game_keys.get("interact").code
+        self.assertTrue(assist._trigger_pickup(adapter, True, mode="tap"))
+        self.assertEqual([(op, code) for _, op, code in events], [("click", f_code)])
+        self.assertFalse(assist._trigger_pickup(adapter, False, mode="tap"))
+
+    def test_trigger_pickup_hold_mode_presses_and_releases(self) -> None:
+        from unittest import mock
+        from maapetit.agent.daily import exploration as exp_mod
+
+        assist, adapter, events, now, _, _ = self._make_assist("hold")
+        f_code = assist.game_keys.get("interact").code
+        with mock.patch.object(exp_mod.wall_time, "monotonic", side_effect=lambda: now[0]):
+            self.assertTrue(assist._trigger_pickup(adapter, True, mode="hold"))
+        self.assertEqual([(op, code) for _, op, code in events], [("down", f_code), ("up", f_code)])
+        hold_elapsed = events[1][0] - events[0][0]
+        self.assertGreaterEqual(hold_elapsed, 0.60)
+        self.assertAlmostEqual(hold_elapsed, 0.65, delta=0.06)
+        self.assertEqual(adapter.held, set())
+
+    def test_hold_binding_releases_on_down_wait_error_and_up_failures(self) -> None:
+        from unittest import mock
+        from maapetit.agent.daily import exploration as exp_mod
+
+        # 1) post_key_down().wait() raises -> finally still releases via release_key and clears held
+        assist, adapter, events, now, _, _ = self._make_assist(
+            "hold", down_wait_error=RuntimeError("down wait failed")
+        )
+        f_code = assist.game_keys.get("interact").code
+        with mock.patch.object(exp_mod.wall_time, "monotonic", side_effect=lambda: now[0]):
+            with self.assertRaises(RuntimeError):
+                assist._trigger_pickup(adapter, True, mode="hold")
+        self.assertEqual([(op, code) for _, op, code in events], [("down", f_code), ("up", f_code)])
+        self.assertEqual(adapter.held, set())
+
+        # 2) post_key_down().wait().succeeded is False -> returns False and releases/clears held
+        assist, adapter, events, now, _, _ = self._make_assist("hold", down_ok=False)
+        with mock.patch.object(exp_mod.wall_time, "monotonic", side_effect=lambda: now[0]):
+            self.assertFalse(assist._trigger_pickup(adapter, True, mode="hold"))
+        self.assertEqual([(op, code) for _, op, code in events], [("down", f_code), ("up", f_code)])
+        self.assertEqual(adapter.held, set())
+
+        # 3) post_key_up returns succeeded=False -> falls back to force_key_up
+        assist, adapter, events, now, _, _ = self._make_assist("hold", up_ok=False)
+        with mock.patch.object(exp_mod.wall_time, "monotonic", side_effect=lambda: now[0]):
+            self.assertTrue(assist._trigger_pickup(adapter, True, mode="hold"))
+        self.assertEqual(
+            [(op, code) for _, op, code in events],
+            [("down", f_code), ("up", f_code), ("force_up", f_code)],
+        )
+        self.assertEqual(adapter.held, set())
+
+        # 4) post_key_up().wait() raises RuntimeError -> falls back to force_key_up
+        assist, adapter, events, now, _, _ = self._make_assist(
+            "hold", up_wait_error=RuntimeError("up failed")
+        )
+        with mock.patch.object(exp_mod.wall_time, "monotonic", side_effect=lambda: now[0]):
+            self.assertTrue(assist._trigger_pickup(adapter, True, mode="hold"))
+        self.assertEqual(
+            [(op, code) for _, op, code in events],
+            [("down", f_code), ("up", f_code), ("force_up", f_code)],
+        )
+        self.assertEqual(adapter.held, set())
+
+    def test_hold_binding_aborts_on_focus_loss_without_refocus_and_on_stop(self) -> None:
+        from unittest import mock
+        from maapetit.agent.daily import exploration as exp_mod
+
+        # Focus loss during hold: abort early, skip post_key_up (no Seize refocus), use force_key_up
+        assist, adapter, events, now, fg_state, _ = self._make_assist("hold")
+        f_code = assist.game_keys.get("interact").code
+
+        def lose_focus_on_pause(sec: float) -> None:
+            now[0] += sec
+            fg_state[0] = False
+
+        assist._assist_pause = lose_focus_on_pause
+        with mock.patch.object(exp_mod.wall_time, "monotonic", side_effect=lambda: now[0]):
+            self.assertTrue(assist._trigger_pickup(adapter, True, mode="hold"))
+        self.assertLess(now[0], assist.PICKUP_HOLD_SECONDS)
+        self.assertEqual(
+            [(op, code) for _, op, code in events],
+            [("down", f_code), ("force_up", f_code)],
+        )
+        self.assertEqual(adapter.held, set())
+
+        # Stop requested during hold: abort early and release cleanly
+        assist, adapter, events, now, _, _ = self._make_assist("hold")
+
+        def stop_on_pause(sec: float) -> None:
+            now[0] += sec
+            assist.context.tasker.stopping = True
+
+        assist._assist_pause = stop_on_pause
+        with mock.patch.object(exp_mod.wall_time, "monotonic", side_effect=lambda: now[0]):
+            self.assertTrue(assist._trigger_pickup(adapter, True, mode="hold"))
+        self.assertLess(now[0], assist.PICKUP_HOLD_SECONDS)
+        self.assertEqual(
+            [(op, code) for _, op, code in events],
+            [("down", f_code), ("up", f_code)],
+        )
+        self.assertEqual(adapter.held, set())
+
+    def test_trigger_pickup_step_forward_timing_and_modifier_guard(self) -> None:
+        from unittest import mock
+        from maapetit.agent import mouse_guard
+        from maapetit.agent.daily import exploration as exp_mod
+
+        assist, adapter, events, now, _, _ = self._make_assist("step_forward")
+        f_code = assist.game_keys.get("interact").code
+        w_code = assist.game_keys.get("forward").code
+
+        def _fake_apis(pressed_vks: set[int]):
+            u32 = mock.Mock()
+            u32.GetAsyncKeyState.side_effect = lambda vk: 0x8000 if vk in pressed_vks else 0
+            return (u32, mock.Mock())
+
+        # 1) No keys held: verify hold F -> hold W -> settle -> hold F timing
+        with mock.patch.object(exp_mod.wall_time, "monotonic", side_effect=lambda: now[0]), \
+             mock.patch.object(mouse_guard, "_apis", return_value=_fake_apis(set())):
+            self.assertTrue(assist._trigger_pickup(adapter, True, mode="step_forward"))
+        self.assertEqual(
+            [(op, code) for _, op, code in events],
+            [
+                ("down", f_code), ("up", f_code),
+                ("down", w_code), ("up", w_code),
+                ("down", f_code), ("up", f_code),
+            ],
+        )
+        t_f1_down, t_f1_up = events[0][0], events[1][0]
+        t_w_down, t_w_up = events[2][0], events[3][0]
+        t_f2_down, t_f2_up = events[4][0], events[5][0]
+        self.assertGreaterEqual(t_f1_up - t_f1_down, 0.60)
+        self.assertAlmostEqual(t_f1_up - t_f1_down, 0.65, delta=0.06)
+        self.assertGreaterEqual(t_w_up - t_w_down, 0.20)
+        self.assertAlmostEqual(t_w_up - t_w_down, 0.22, delta=0.05)
+        self.assertGreaterEqual(t_f2_down - t_w_up, 0.05)
+        self.assertAlmostEqual(t_f2_down - t_w_up, 0.06, delta=0.02)
+        self.assertGreaterEqual(t_f2_up - t_f2_down, 0.60)
+        self.assertAlmostEqual(t_f2_up - t_f2_down, 0.65, delta=0.06)
+        self.assertEqual(adapter.held, set())
+
+        # 2) W alone, Shift+W, Ctrl+W: must NOT inject/release W, still hold F
+        for pressed in ({w_code}, {0x10, w_code}, {0x11, w_code}):
+            events.clear()
+            with mock.patch.object(exp_mod.wall_time, "monotonic", side_effect=lambda: now[0]), \
+                 mock.patch.object(mouse_guard, "_apis", return_value=_fake_apis(pressed)):
+                self.assertTrue(assist._trigger_pickup(adapter, True, mode="step_forward"))
+            self.assertEqual(
+                [(op, code) for _, op, code in events],
+                [("down", f_code), ("up", f_code), ("down", f_code), ("up", f_code)],
+            )
+
+        # 3) Unprobeable platform (e.g. Linux where _apis() returns None): conservative skip of W
+        events.clear()
+        with mock.patch.object(exp_mod.wall_time, "monotonic", side_effect=lambda: now[0]), \
+             mock.patch.object(mouse_guard, "_apis", return_value=None):
+            self.assertTrue(assist._trigger_pickup(adapter, True, mode="step_forward"))
+        self.assertEqual(
+            [(op, code) for _, op, code in events],
+            [("down", f_code), ("up", f_code), ("down", f_code), ("up", f_code)],
+        )
+
+    def test_hold_binding_linux_release_failure_retries_keeps_held_and_raises(self) -> None:
+        from unittest import mock
+        from maapetit.agent.daily import exploration as exp_mod
+        from maapetit.agent.navigation.controller import NavigationError
+
+        # 1) Linux post_key_up returns succeeded=False -> retries once, keeps key in held, raises
+        assist, adapter, events, now, _, _ = self._make_assist("hold", up_ok=False)
+        adapter._linux = lambda: True
+        f_code = assist.game_keys.get("interact").code
+        with mock.patch.object(exp_mod.wall_time, "monotonic", side_effect=lambda: now[0]):
+            with self.assertRaises(NavigationError):
+                assist._trigger_pickup(adapter, True, mode="hold")
+        self.assertEqual(
+            [(op, code) for _, op, code in events],
+            [("down", f_code), ("up", f_code), ("up", f_code)],
+        )
+        self.assertIn(f_code, adapter.held)
+
+        # 2) Linux post_key_up().wait() raises RuntimeError -> retries once, keeps key in held, raises
+        assist, adapter, events, now, _, _ = self._make_assist(
+            "hold", up_wait_error=RuntimeError("linux uinput error")
+        )
+        adapter._linux = lambda: True
+        with mock.patch.object(exp_mod.wall_time, "monotonic", side_effect=lambda: now[0]):
+            with self.assertRaises(NavigationError):
+                assist._trigger_pickup(adapter, True, mode="hold")
+        self.assertEqual(
+            [(op, code) for _, op, code in events],
+            [("down", f_code), ("up", f_code), ("up", f_code)],
+        )
+        self.assertIn(f_code, adapter.held)
+
 if __name__ == "__main__":
     unittest.main()

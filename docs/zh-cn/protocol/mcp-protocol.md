@@ -2,7 +2,7 @@
 
 `src/maapetit/mcp.py`（通过 `python -m maapetit.mcp` 启动）是 MaaPetit 随包附带的本地 Model Context Protocol（MCP）服务器，供用户使用自有 AI 客户端（如 Codex、Claude Code、Cursor 等）查询任务说明并辅助完成首次配置（`ai/mcp_server.py` 保留弃用兼容垫片至 `v0.4.0`）。
 
-该服务仅依赖 Python 标准库，直接由运行包内置的 `./python/python.exe` 启动，不发起任何网络请求，不暴露 `resources/*`、`prompts/*` 或 `sampling/*` 接口，仅声明 `tools` 能力（共 8 个工具）。任何模式下均无法启动任务、操控游戏窗口或读取账号凭据。
+该服务仅依赖 Python 标准库，直接由运行包内置的 `./python/python.exe`（Windows）或 `./python/bin/python3`（Linux）启动，不发起任何网络请求，不暴露 `resources/*`、`prompts/*` 或 `sampling/*` 接口，仅声明 `tools` 能力（共 8 个工具）。任何模式下均无法启动任务、操控游戏窗口或读取账号凭据。
 
 ## 传输层与 JSON-RPC 2.0 握手
 
@@ -46,8 +46,8 @@
 
 | 模式 | 启动命令示例 | 暴露工具数 | 权限边界 |
 | --- | --- | --- | --- |
-| 只读模式（默认） | `./python/python.exe -m maapetit.mcp` | 4 个只读工具 | 仅读取版本、运行状态、`config/mxu-MaaPetit.json`、任务/选项定义与用户手册 |
-| 写入模式 | `./python/python.exe -m maapetit.mcp --allow-write` | 4 个只读 + 4 个写入工具 | 允许切换任务启用状态、向配置页追加任务、修改任务选项与全局 `GameKey*` 键位 |
+| 只读模式（默认） | `./python/python.exe -m maapetit.mcp`（Linux 为 `./python/bin/python3`） | 4 个只读工具 | 仅读取版本、运行状态、`config/mxu-MaaPetit.json`、任务/选项定义与用户手册 |
+| 写入模式 | `./python/python.exe -m maapetit.mcp --allow-write`（Linux 为 `./python/bin/python3`） | 4 个只读 + 4 个写入工具 | 允许切换任务启用状态、向配置页追加任务、修改任务选项与全局 `GameKey*` 键位 |
 
 桌面客户端「设置 → AI 助手」页面会根据用户是否勾选允许写入，自动生成带本机绝对路径的接入命令。
 
@@ -56,7 +56,7 @@
 所有 4 个写入工具在落盘前都会依次执行 `writable_config()`、`checked_value()` 与 `save_config()` 三道保护：
 
 1. **写入开关检查**：未传入 `--allow-write` 时，写入工具不会在 `tools/list` 中注册；即使客户端强行通过 `tools/call` 调用，也会因找不到工具或 `ALLOW_WRITE == False` 被拦截。
-2. **主程序互斥检测（Fail-Closed）**：因为 MaaPetit 客户端在运行期将配置保留在内存中，退出或保存时会覆盖外部写入，服务器在 Windows 下会执行 `tasklist /FI "IMAGENAME eq MaaPetit.exe" /NH` 检查进程。若检测到 `MaaPetit.exe` 正在运行、在非 Windows 平台运行，或 `tasklist` 子进程超时/报错，一律按「正在运行」处理并拒绝写入。
+2. **主程序互斥检测（Fail-Closed）**：因为 MaaPetit 客户端在运行期将配置保留在内存中，退出或保存时会覆盖外部写入，服务器在 Windows 下会执行 `tasklist /FI "IMAGENAME eq MaaPetit.exe" /NH` 检查进程（校验退出码为 0），在 Linux 下会扫描 `/proc` 检查 `MaaPetit` / `mxu` 进程。若检测到客户端正在运行、在不支持自动检测的其他平台运行，或检测过程异常，一律按「正在运行」处理并拒绝写入。
 3. **已有配置文件检查**：`config/mxu-MaaPetit.json` 必须已存在。若用户尚未打开过客户端，工具会提示先启动一次 MaaPetit 完成首次初始化并关闭后再继续，避免生成残缺的顶层配置结构。
 4. **选项定义严格校验**：对照 `interface.json` 及其 `import` 分片合并后的选项定义验证类型与取值：
    - `switch`：只接受布尔值 `true` / `false`，转换为 `{"type": "switch", "value": <bool>}`。
@@ -74,7 +74,7 @@
 - **请求参数**：`{}`（无参数）
 - **返回字段**：
   - `version`（`string`）：`interface.json` 中的项目版本号。
-  - `app_running`（`bool`）：`MaaPetit.exe` 是否正在运行。
+  - `app_running`（`bool`）：客户端进程（Windows `MaaPetit.exe` / Linux `MaaPetit`、`mxu`）是否正在运行。
   - `config_exists`（`bool`）：`config/mxu-MaaPetit.json` 是否已生成。
   - `write_enabled`（`bool`）：本次 MCP 进程是否带 `--allow-write` 启动。
   - `can_write`（`bool`）：当且仅当 `write_enabled && !app_running && config_exists` 时为 `true`。
@@ -84,7 +84,7 @@
 
 ### 2. `list_tasks`（只读）
 
-列出所有未命中 `HIDDEN_GROUPS`（`{"developer", "developer_zhaoxi", "developer_xinghai"}`）的任务与预任务。
+列出所有面向普通用户的可见任务与预任务（自动过滤 `HIDDEN_GROUPS`、`"developer_only": true` 及 `MaaPetit_RouteTest` 开发者任务）。
 
 - **请求参数**：`{}`（无参数）
 - **返回结构**：对象数组，每项包含：
@@ -136,7 +136,7 @@
   - `page`（`string`，必填）：配置页名称（或 `id`）。
   - `task`（`string`，必填）：来自 `list_tasks` 的可见任务名。
 - **返回字段**：`{"task": "<task>", "backup": "config/ai-backups/mxu-MaaPetit-...json"}`。
-- **常见报错**：任务不存在或属于 `HIDDEN_GROUPS`、目标配置页中已存在同名任务。
+- **常见报错**：任务不存在或属于隐藏/开发者任务、目标配置页中已存在同名任务。
 
 ### 7. `set_task_option`（写入）
 

@@ -7,6 +7,7 @@ Nothing here starts tasks, controls the game or contacts the network.
 """
 from datetime import datetime
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,8 @@ MAX_BACKUPS = 20
 START_TASK = "__MXU_PRETASK__start_game"
 # Not safe to turn on for users: they exist for development and need manual setup.
 HIDDEN_GROUPS = {"developer", "developer_zhaoxi", "developer_xinghai"}
+ROUTE_TEST_ENTRY = "MaaPetit_RouteTest"
+LINUX_APP_NAMES = {"maapetit", "mxu"}
 
 
 class ToolError(Exception):
@@ -88,6 +91,8 @@ def load_interface():
 
 
 def visible(task):
+    if task.get("developer_only") is True or task.get("entry") == ROUTE_TEST_ENTRY:
+        return False
     return not HIDDEN_GROUPS.intersection(task.get("group", []))
 
 
@@ -130,16 +135,63 @@ def describe_option(key, definition):
     return result
 
 
+def _linux_running(proc_root=Path("/proc")):
+    """Inspect /proc on Linux for MaaPetit/mxu processes. Fail-closed on error."""
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return True
+    self_pid = str(os.getpid())
+    for entry in entries:
+        if not entry.name.isdigit() or entry.name == self_pid:
+            continue
+        identified = False
+        exited = False
+        try:
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip().lower()
+            identified = True
+            if comm in LINUX_APP_NAMES:
+                return True
+        except (FileNotFoundError, ProcessLookupError):
+            exited = True
+        except OSError as err:
+            if err.errno in (errno.ENOENT, errno.ESRCH):
+                exited = True
+        if not exited:
+            try:
+                raw_cmd = (entry / "cmdline").read_bytes()
+                identified = True
+                if raw_cmd:
+                    argv0 = raw_cmd.split(b"\0", 1)[0].decode("utf-8", errors="ignore")
+                    if Path(argv0).name.lower() in LINUX_APP_NAMES:
+                        return True
+            except (FileNotFoundError, ProcessLookupError):
+                exited = True
+            except OSError as err:
+                if err.errno in (errno.ENOENT, errno.ESRCH):
+                    exited = True
+        if not identified and not exited:
+            return True
+    return False
+
+
 def running():
     """Whether the app holds the config. Unknown counts as running, so writes stay safe."""
-    if os.name != "nt":
-        return True
-    try:
-        output = subprocess.run(["tasklist", "/FI", "IMAGENAME eq MaaPetit.exe", "/NH"], capture_output=True,
-                                text=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW).stdout
-    except (OSError, subprocess.SubprocessError):
-        return True
-    return "maapetit.exe" in output.lower()
+    if os.name == "nt":
+        try:
+            res = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq MaaPetit.exe", "/NH"],
+                capture_output=True, text=True, timeout=10,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return True
+        if res.returncode != 0:
+            return True
+        return "maapetit.exe" in res.stdout.lower()
+    if sys.platform.startswith("linux"):
+        return _linux_running()
+    return True
 
 
 def load_config():
@@ -227,10 +279,12 @@ def save_config(config):
 
 def get_setup_status(_):
     interface = load_interface()
+    definitions = task_definitions(interface)
     config = load_config()
+    is_running = running()
     status = {
-        "version": interface["version"], "app_running": running(), "config_exists": config is not None,
-        "can_write": ALLOW_WRITE and not running() and config is not None, "write_enabled": ALLOW_WRITE,
+        "version": interface["version"], "app_running": is_running, "config_exists": config is not None,
+        "can_write": ALLOW_WRITE and not is_running and config is not None, "write_enabled": ALLOW_WRITE,
         "first_run_notice_confirmed": False, "pages": [],
         "requirements": ["游戏画面为 16:9 窗口模式，推荐 1920×1080 或 1280×720",
                          "若游戏以管理员权限运行，请同样以管理员权限启动 MaaPetit",
@@ -240,7 +294,9 @@ def get_setup_status(_):
     if config:
         status["first_run_notice_confirmed"] = bool(config.get("settings", {}).get("setupVersion"))
         status["pages"] = [{"name": page.get("name"), "tasks": [
-            {"task": task.get("taskName"), "enabled": task.get("enabled", False)} for task in page.get("tasks", [])
+            {"task": task.get("taskName"), "enabled": task.get("enabled", False)}
+            for task in page.get("tasks", [])
+            if (defn := definitions.get(task.get("taskName"))) is None or visible(defn)
         ]} for page in config.get("instances", [])]
     return status
 
@@ -481,6 +537,10 @@ def writable_config():
 def set_task_enabled(args):
     config = writable_config()
     page = page_of(config, args["page"])
+    interface = load_interface()
+    definition = task_definitions(interface).get(args["task"])
+    if not definition or not visible(definition):
+        raise ToolError(f"没有任务 {args['task']}，可以先调用 list_tasks。")
     task = task_of(page, args["task"])
     if not isinstance(args["enabled"], bool):
         raise ToolError("enabled 需要 true 或 false。")
@@ -507,8 +567,8 @@ def set_task_option(args):
     page = page_of(config, args["page"])
     interface = load_interface()
     definition = task_definitions(interface).get(args["task"])
-    if not definition:
-        raise ToolError(f"没有任务 {args['task']}。")
+    if not definition or not visible(definition):
+        raise ToolError(f"没有任务 {args['task']}，可以先调用 list_tasks。")
     allowed = []
     for key in definition.get("option", []):
         option_keys(key, interface["options"], allowed)

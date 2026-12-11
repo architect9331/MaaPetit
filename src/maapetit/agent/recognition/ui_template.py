@@ -7,8 +7,10 @@ from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.registration import agent_recognition
 from maa.custom_recognition import CustomRecognition
 
-from maapetit.agent.daily.settings import ROOT
 from maapetit.agent.vision import prepared_template
+from maapetit.paths import app_root
+
+ROOT = app_root()
 
 
 @agent_recognition("maapetit.ui_template")

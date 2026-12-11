@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
   CheckSquare,
@@ -29,6 +30,10 @@ import {
   computeResourcePaths,
   requiresUnlockedWorkstation,
 } from '@/utils';
+import {
+  isResourceDirty,
+  verifyAndFinalizeResourceLoad,
+} from '@/utils/resourceLoadGuard';
 import { getMxuSpecialTask } from '@/types/specialTasks';
 import {
   isPretaskName,
@@ -46,7 +51,7 @@ import {
   findMatchingAdbDevice,
   isDesktopWindowControllerType,
 } from '@/utils/controller';
-import { SchedulePanel } from './SchedulePanel';
+import { SchedulePanel, ScheduleQuickPopover } from './SchedulePanel';
 import type { Instance, TaskItem, PretaskItem } from '@/types/interface';
 import { resolveI18nText } from '@/services/contentResolver';
 import { getInterfaceLangKey } from '@/i18n';
@@ -90,6 +95,14 @@ interface ToolbarProps {
   showAddPanel: boolean;
   onToggleAddPanel: () => void;
   className?: string;
+  /** Optional portal destination for rendering the bar while keeping one persistent host mounted. */
+  portalTarget?: HTMLElement | null;
+  /** When true and portalTarget is null, hides the bar while keeping services, hotkeys and modals live. */
+  headless?: boolean;
+  /** Desktop redesigned layout hides collapse-all (options live in the right detail pane). */
+  hideCollapseAll?: boolean;
+  /** Desktop Artideck 64px page-header action cluster (Schedule + Start/Stop only). */
+  desktopHeaderMode?: boolean;
 }
 
 /**
@@ -98,10 +111,61 @@ interface ToolbarProps {
  */
 type StartOutcome = TaskStartOutcome;
 
-export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarProps) {
+/** Compute the earliest upcoming HH:MM trigger across enabled schedule policies using local weekday & time. */
+export function computeNextScheduleLabel(
+  policies: Array<{ enabled: boolean; weekdays: number[]; times?: string[] }> | undefined,
+  now: Date = new Date(),
+): string | null {
+  if (!policies || policies.length === 0) return null;
+  let bestTimeMs = Number.POSITIVE_INFINITY;
+  let bestLabel: string | null = null;
+  const nowMs = now.getTime();
+
+  for (const policy of policies) {
+    if (!policy.enabled || !policy.weekdays?.length || !policy.times?.length) continue;
+    for (let dayOffset = 0; dayOffset <= 7; dayOffset++) {
+      const candidateDay = (now.getDay() + dayOffset) % 7;
+      if (!policy.weekdays.includes(candidateDay)) continue;
+      for (const rawTime of policy.times) {
+        const match = /^(\d{1,2}):(\d{2})$/.exec(rawTime.trim());
+        if (!match) continue;
+        const hours = Number(match[1]);
+        const minutes = Number(match[2]);
+        if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) continue;
+        const candidate = new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate() + dayOffset,
+          hours,
+          minutes,
+          0,
+          0,
+        );
+        const ms = candidate.getTime();
+        if (ms > nowMs && ms < bestTimeMs) {
+          bestTimeMs = ms;
+          bestLabel = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+        }
+      }
+    }
+  }
+
+  return bestLabel;
+}
+
+export function Toolbar({
+  showAddPanel,
+  onToggleAddPanel,
+  className,
+  portalTarget,
+  headless = false,
+  hideCollapseAll = false,
+  desktopHeaderMode = false,
+}: ToolbarProps) {
   const { t } = useTranslation();
   const {
     instance,
+    otherInstanceRunning,
     selectAllTasks,
     collapseAllTasks,
     updateInstance,
@@ -142,6 +206,10 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
     useShallow((state) => ({
       // 直接派生当前实例（而非渲染时调用 getActiveInstance），保证实例切换或内容变化时重新渲染
       instance: state.instances.find((i) => i.id === state.activeInstanceId) || null,
+      // 单流运行互斥（第八章规格 #6）：任一其他自动流运行中时，空闲流禁用「开始任务」
+      otherInstanceRunning: state.instances.some(
+        (i) => i.id !== state.activeInstanceId && i.isRunning,
+      ),
       selectAllTasks: state.selectAllTasks,
       collapseAllTasks: state.collapseAllTasks,
       updateInstance: state.updateInstance,
@@ -177,6 +245,9 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
   const [isStarting, setIsStarting] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [showSchedulePanel, setShowSchedulePanel] = useState(false);
+  const [showSchedulePopover, setShowSchedulePopover] = useState(false);
+  const scheduleAnchorRef = useRef<HTMLDivElement>(null);
+  const [editingSchedulePolicyId, setEditingSchedulePolicyId] = useState<string | 'new' | null>(null);
 
   // 自动连接状态
   const [autoConnectPhase, setAutoConnectPhase] = useState<AutoConnectPhase>('idle');
@@ -339,8 +410,15 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
         return failStart(t('dashboard.noEnabledTasks'));
       }
 
-      // 检查是否正在运行
+      // 检查是否正在运行（含单自动流互斥：任一其他自动流正在运行或执行前置动作时禁止并发启动）
       if (targetInstance.isRunning || preActionControlledInstanceIdRef.current === targetId) {
+        return failStart(t('taskList.autoConnect.alreadyRunning'));
+      }
+      const otherBusy =
+        useAppStore.getState().instances.some((item) => item.id !== targetId && item.isRunning) ||
+        (preActionControlledInstanceIdRef.current !== null &&
+          preActionControlledInstanceIdRef.current !== targetId);
+      if (otherBusy) {
         return failStart(t('taskList.autoConnect.alreadyRunning'));
       }
 
@@ -487,6 +565,11 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
 
       if (!canStartTask) {
         return failStart(t('taskList.autoConnect.needConfig'));
+      }
+
+      // 若后端存在未确认释放的部分资源，在任何前置任务/前置程序启动前立即拦截
+      if (isResourceDirty(targetId)) {
+        return failStart(t('taskList.autoConnect.resourceFailed'));
       }
 
       let releaseExploration: (() => void) | undefined;
@@ -1149,6 +1232,11 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
           ? backendState.resourceLoaded
           : (instanceResourceLoaded[targetId] ?? false);
 
+        // 若后端存在上次部分加载失败且未确认释放的资源，禁止直接启动任务
+        if (isResourceDirty(targetId)) {
+          return failStart(t('taskList.autoConnect.resourceFailed'));
+        }
+
         // 如果资源未加载，尝试自动加载
         if (!isResourceReallyLoaded && resource) {
           log.info(`实例 ${targetInstance.name}: 加载资源...`);
@@ -1166,14 +1254,18 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
             registerResIdName(resId, resDisplayName);
           });
 
-          // 等待资源加载完成（通过 callbackCache 缓存机制，避免竞态丢失回调）
-          const results = await Promise.all(resIds.map((resId) => waitForResResult(resId, 60000)));
-          const loadResult = results.every((r) => r === 'succeeded');
-          if (loadResult) {
-            setInstanceResourceLoaded(targetId, true);
-          }
+          // 与手动切包共用同一成功条件（路径非空、返回 ID 数与路径数相等、所有回调成功）与清理流程
+          const loadOutcome = await verifyAndFinalizeResourceLoad({
+            instanceId: targetId,
+            requestedPathCount: resourcePaths.length,
+            resIds,
+            waitForResult: (resId) => waitForResResult(resId, 60000),
+            isDesktopRuntime: isTauri(),
+            destroyResource: (id) => maaService.destroyResource(id),
+          });
+          setInstanceResourceLoaded(targetId, loadOutcome.ok);
 
-          if (!loadResult) {
+          if (!loadOutcome.ok) {
             return failStart(t('taskList.autoConnect.resourceFailed'));
           }
         }
@@ -1720,7 +1812,11 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
   }, [instance?.id, instance?.isRunning, isStopping]);
 
   // canRun 只检查是否有启用的任务；运行中时按钮用于停止，不应禁用
-  const isDisabled = (tasks.length === 0 || !canRun) && !isStartStopRunning;
+  const otherInstanceBusy =
+    otherInstanceRunning ||
+    (preActionControlledInstanceId !== null && preActionControlledInstanceId !== instance?.id);
+  const isDisabled =
+    (tasks.length === 0 || !canRun || otherInstanceBusy) && !isStartStopRunning;
 
   // 获取启动按钮的文本
   const getStartButtonText = () => {
@@ -1744,155 +1840,230 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
     if (autoConnectError) {
       return autoConnectError;
     }
+    if (otherInstanceBusy && !isStartStopRunning) {
+      return t('taskList.autoConnect.alreadyRunning');
+    }
     return undefined;
   };
 
-  return (
+  const enabledPolicies = instance?.schedulePolicies?.filter((p) => p.enabled) || [];
+  const [scheduleClockTick, setScheduleClockTick] = useState(0);
+  useEffect(() => {
+    if (enabledPolicies.length === 0) return;
+    const timer = window.setInterval(() => setScheduleClockTick((n) => n + 1), 30_000);
+    return () => window.clearInterval(timer);
+  }, [enabledPolicies.length]);
+  const nextScheduleLabel = useMemo(
+    () => computeNextScheduleLabel(enabledPolicies, new Date()),
+    [enabledPolicies, scheduleClockTick],
+  );
+
+  const startStopButton = (
+    <button
+      type="button"
+      data-role="start-stop-button"
+      onClick={() => void handleStartStop()}
+      disabled={isDisabled || isStopping || (isStarting && !isStartStopRunning)}
+      className={clsx(
+        desktopHeaderMode
+          ? 'mp-btn mp-btn-sm whitespace-nowrap shrink-0'
+          : 'flex items-center gap-1.5 px-3.5 h-9 rounded-[8px] text-sm font-semibold whitespace-nowrap shrink-0 transition-all',
+        isStopping
+          ? '!bg-warning !text-white !border-transparent'
+          : isStartStopRunning
+            ? 'mp-btn-danger'
+            : isStarting
+              ? '!bg-success !text-white !border-transparent'
+              : isDisabled
+                ? desktopHeaderMode
+                  ? 'opacity-50 cursor-not-allowed'
+                  : 'bg-bg-active text-text-tertiary cursor-not-allowed'
+                : 'mp-btn-primary',
+      )}
+      title={getButtonTitle()}
+    >
+      {isStopping ? (
+        <>
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <span>{t('taskList.stoppingTasks')}</span>
+        </>
+      ) : isStartStopRunning ? (
+        <>
+          <StopCircle className="w-3.5 h-3.5" />
+          <span>{t('taskList.stopTasks')}</span>
+        </>
+      ) : isStarting ? (
+        <>
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <span>{getStartButtonText()}</span>
+        </>
+      ) : (
+        <>
+          <Play className="w-3.5 h-3.5" />
+          <span>{t('taskList.startTasks')}</span>
+        </>
+      )}
+    </button>
+  );
+
+  const barContent = desktopHeaderMode ? (
+    <div className={clsx('inline-flex items-center gap-2 shrink-0', className)}>
+      <div ref={scheduleAnchorRef} className="relative">
+        <ScheduleButton
+          desktopHeaderMode
+          nextScheduleLabel={nextScheduleLabel}
+          enabledCount={enabledPolicies.length}
+          scheduleExecution={instance ? scheduleExecutions[instance.id] : null}
+          showPanel={showSchedulePopover || showSchedulePanel}
+          onToggle={() => setShowSchedulePopover((v) => !v)}
+        />
+        {showSchedulePopover && instance && (
+          <ScheduleQuickPopover
+            instanceId={instance.id}
+            anchorRef={scheduleAnchorRef}
+            onClose={() => setShowSchedulePopover(false)}
+            onEditPolicy={(policyId) => {
+              setShowSchedulePopover(false);
+              setEditingSchedulePolicyId(policyId);
+              setShowSchedulePanel(true);
+            }}
+            onAddPolicy={() => {
+              setShowSchedulePopover(false);
+              setEditingSchedulePolicyId('new');
+              setShowSchedulePanel(true);
+            }}
+          />
+        )}
+      </div>
+      {startStopButton}
+    </div>
+  ) : (
     <div
       className={clsx(
-        'flex items-center justify-between px-3 py-2 bg-bg-secondary border-t border-border',
+        '@container flex items-center justify-between gap-2 px-3 py-2 bg-bg-elevated border-t border-border',
         className,
       )}
     >
       {/* 左侧工具按钮 */}
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 min-w-0 shrink-0">
         {/* 全选/取消全选 */}
         <button
           onClick={handleSelectAll}
           disabled={tasks.length === 0}
           className={clsx(
-            'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm transition-colors',
+            'flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 transition-colors',
             tasks.length === 0
               ? 'text-text-muted cursor-not-allowed'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
           )}
           title={allEnabled ? t('taskList.deselectAll') : t('taskList.selectAll')}
         >
-          {allEnabled ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
-          <span className="hidden sm:inline">
+          {allEnabled ? <CheckSquare className="w-4 h-4 shrink-0" /> : <Square className="w-4 h-4 shrink-0" />}
+          <span className="hidden @[360px]:inline">
             {allEnabled ? t('taskList.deselectAll') : t('taskList.selectAll')}
           </span>
         </button>
 
         {/* 展开/折叠 */}
-        <button
-          onClick={handleCollapseAll}
-          disabled={tasks.length === 0}
-          className={clsx(
-            'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm transition-colors',
-            tasks.length === 0
-              ? 'text-text-muted cursor-not-allowed'
-              : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-          )}
-          title={anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
-        >
-          {anyExpanded ? (
-            <ChevronsDownUp className="w-4 h-4" />
-          ) : (
-            <ChevronsUpDown className="w-4 h-4" />
-          )}
-          <span className="hidden sm:inline">
-            {anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
-          </span>
-        </button>
+        {!hideCollapseAll && (
+          <button
+            onClick={handleCollapseAll}
+            disabled={tasks.length === 0}
+            className={clsx(
+              'flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 transition-colors',
+              tasks.length === 0
+                ? 'text-text-muted cursor-not-allowed'
+                : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+            )}
+            title={anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
+          >
+            {anyExpanded ? (
+              <ChevronsDownUp className="w-4 h-4 shrink-0" />
+            ) : (
+              <ChevronsUpDown className="w-4 h-4 shrink-0" />
+            )}
+            <span className="hidden @[400px]:inline">
+              {anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
+            </span>
+          </button>
+        )}
 
         {/* 添加任务 */}
         <button
           id="add-task-button"
           onClick={onToggleAddPanel}
           className={clsx(
-            'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm transition-colors',
+            'flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 transition-colors',
             showAddPanel
               ? 'bg-accent/10 text-accent'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
           )}
           title={t('taskList.addTask')}
         >
-          <Plus className="w-4 h-4" />
-          <span className="hidden sm:inline">{t('taskList.addTask')}</span>
+          <Plus className="w-4 h-4 shrink-0" />
+          <span className="hidden @[360px]:inline">{t('taskList.addTask')}</span>
         </button>
       </div>
 
       {/* 右侧执行按钮组 */}
-      <div className="flex items-center gap-2 relative">
+      <div className="flex items-center gap-1.5 relative shrink-0">
         {/* 定时执行按钮和状态气泡 */}
         <ScheduleButton
-          enabledCount={instance?.schedulePolicies?.filter((p) => p.enabled).length || 0}
+          enabledCount={enabledPolicies.length}
           scheduleExecution={instance ? scheduleExecutions[instance.id] : null}
           showPanel={showSchedulePanel}
           onToggle={() => setShowSchedulePanel(!showSchedulePanel)}
         />
 
-        {/* 定时执行面板 */}
-        {showSchedulePanel && instance && (
-          <SchedulePanel instanceId={instance.id} onClose={() => setShowSchedulePanel(false)} />
-        )}
-
-        {/* 运行前检查 */}
-        {preflight && (
-          <PreflightDialog
-            issues={preflight}
-            onCancel={() => setPreflight(null)}
-            onContinue={() => {
-              for (const issue of preflight) {
-                if (issue.once) useAppStore.getState().acknowledgePreflight(issue.id);
-              }
-              setPreflight(null);
-              void handleStartStop(true);
-            }}
-          />
-        )}
-
-        {/* 权限提示弹窗 */}
-        <PermissionModal
-          isOpen={showPermissionModal}
-          isRestarting={isRestartingAsAdmin}
-          onCancel={() => setShowPermissionModal(false)}
-          onRestart={handleRestartAsAdmin}
-        />
-
         {/* 开始/停止按钮 */}
-        <button
-          data-role="start-stop-button"
-          onClick={() => void handleStartStop()}
-          disabled={isDisabled || isStopping || (isStarting && !isStartStopRunning)}
-          className={clsx(
-            'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors',
-            isStopping
-              ? 'bg-warning text-white'
-              : isStartStopRunning
-                ? 'bg-error hover:bg-error/90 text-white'
-                : isStarting
-                  ? 'bg-success text-white'
-                  : isDisabled
-                    ? 'bg-bg-active text-text-tertiary cursor-not-allowed'
-                    : 'bg-accent hover:bg-accent-hover text-on-accent',
-          )}
-          title={getButtonTitle()}
-        >
-          {isStopping ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>{t('taskList.stoppingTasks')}</span>
-            </>
-          ) : isStartStopRunning ? (
-            <>
-              <StopCircle className="w-4 h-4" />
-              <span>{t('taskList.stopTasks')}</span>
-            </>
-          ) : isStarting ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>{getStartButtonText()}</span>
-            </>
-          ) : (
-            <>
-              <Play className="w-4 h-4" />
-              <span>{t('taskList.startTasks')}</span>
-            </>
-          )}
-        </button>
+        {startStopButton}
       </div>
     </div>
+  );
+
+  const modals = (
+    <>
+      {/* 定时执行面板 */}
+      {showSchedulePanel && instance && (
+        <SchedulePanel
+          instanceId={instance.id}
+          editingPolicyId={editingSchedulePolicyId}
+          onClose={() => {
+            setShowSchedulePanel(false);
+            setEditingSchedulePolicyId(null);
+          }}
+        />
+      )}
+
+      {/* 运行前检查 */}
+      {preflight && (
+        <PreflightDialog
+          issues={preflight}
+          onCancel={() => setPreflight(null)}
+          onContinue={() => {
+            for (const issue of preflight) {
+              if (issue.once) useAppStore.getState().acknowledgePreflight(issue.id);
+            }
+            setPreflight(null);
+            void handleStartStop(true);
+          }}
+        />
+      )}
+
+      {/* 权限提示弹窗 */}
+      <PermissionModal
+        isOpen={showPermissionModal}
+        isRestarting={isRestartingAsAdmin}
+        onCancel={() => setShowPermissionModal(false)}
+        onRestart={handleRestartAsAdmin}
+      />
+    </>
+  );
+
+  return (
+    <>
+      {portalTarget ? createPortal(barContent, portalTarget) : headless ? null : barContent}
+      {modals}
+    </>
   );
 }

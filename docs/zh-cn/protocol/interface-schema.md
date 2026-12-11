@@ -88,10 +88,10 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `routine` | 日常领取 | `Gift` | 默认面向所有用户可见 |
 | `game_control` | 游戏启停 | `Power` | 默认面向所有用户可见 |
 | `periodic` | 自动钓鱼与做菜 | `Compass` | 默认面向所有用户可见 |
-| `daily` | 日常（开发中） | `Calendar` | 任务带 `"developer_only": true`，仅客户端开启开发者模式时在界面显示 |
+| `daily` | 日常（开发中） | `Calendar` | 任务带 `"developer_only": true`，仅客户端开启开发者模式时在界面显示，且会被 MCP 屏蔽 |
 | `developer` | 开发与调试 | `Wrench` | 任务带 `"developer_only": true`，且被 MCP 列入 `HIDDEN_GROUPS` 强制屏蔽 |
 
-在 `ai/mcp_server.py` 中，`HIDDEN_GROUPS` 固定为 `{"developer", "developer_zhaoxi", "developer_xinghai"}`。任何 `group` 命中该集合的任务都不会出现在 MCP 的 `list_tasks`、`get_task_options` 与 `add_task` 中，防止外部 AI 误开启需要人工布置场景的调试或采图任务。
+在 `src/maapetit/mcp.py` 中，`visible()` 同时拦截命中 `HIDDEN_GROUPS`（`{"developer", "developer_zhaoxi", "developer_xinghai"}`）、带 `"developer_only": true` 或入口为 `MaaPetit_RouteTest` 的任务，确保其不会暴露在 `get_setup_status`、`list_tasks`、`get_task_options` 中，且会被 `add_task`、`set_task_enabled`、`set_task_option` 拒绝写入。
 
 ### 遥测端点配置（`telemetry`）
 
@@ -111,7 +111,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 | 名称 | 中文标签 | 定义文件 | 分组 | 默认勾选 | 入口节点 `entry` | 执行脚本与特殊属性 | 关联选项 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `start_game` | 启动游戏 | `tasks/StartGame.json` | `game_control` | `true` | `MaaPetit_StartGame` | `./python/python.exe ./agent/start_game.py`；`required: true`, `cancel_on_stop: true` | `StartGameProgram`, `StartGameTimeout` |
+| `start_game` | 启动游戏 | `tasks/StartGame.json` | `game_control` | `true` | `MaaPetit_StartGame` | `./python/python.exe -m maapetit.agent.start_game`；`required: true`, `cancel_on_stop: true` | `StartGameProgram`, `StartGameTimeout` |
 
 ### 正式任务与开发任务（`task`）
 
@@ -240,6 +240,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `AssistAutoBug` | 自动捕虫 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistRhythm` | 自动节奏挑战 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistCooking` | 辅助做菜 | `switch` | `"No"` | `Yes`, `No` |
+| `AssistCrafting` | 辅助制作 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistFootprints` | 足迹手册自动领取 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistEncyclopedia` | 万象收藏自动领取 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistPickupAllowPick` | 常规拾取（[F] 拾取） | `switch` | `"Yes"` | `Yes`, `No` |

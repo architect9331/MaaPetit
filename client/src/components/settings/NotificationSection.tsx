@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Bell, Plus, QrCode, Send, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Plus, QrCode, Send } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import clsx from 'clsx';
 
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -10,6 +11,7 @@ import { generateId } from '@/stores/helpers';
 import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
 import { isTauri } from '@/utils/paths';
 import { SwitchButton } from '@/components/FormControls';
+import { HelpTip } from '@/components/ui/HelpTip';
 
 type TestState = { status: 'sending' | 'success' | 'failed'; error?: string };
 
@@ -21,8 +23,27 @@ type BindState = {
 };
 
 const inputClassName =
-  'w-full rounded-lg border border-border bg-bg-primary px-3 py-2 text-sm text-text-primary outline-none focus:border-accent';
-const labelClassName = 'block text-sm font-medium text-text-primary mb-1';
+  'w-full rounded-[8px] border border-border-strong bg-bg-elevated px-3 py-2 text-xs font-mono text-text-primary placeholder:text-text-muted outline-none focus:border-accent';
+const labelClassName = 'inline-flex items-center gap-1 text-xs font-semibold text-text-secondary mb-1';
+
+function isChannelConfigured(config: ExternalNotificationConfig): boolean {
+  if (config.type === 'qqBot') {
+    return Boolean(config.appId && config.appSecret && config.userOpenid);
+  }
+  return Boolean(config.url?.trim());
+}
+
+function summarizeChannel(config: ExternalNotificationConfig): string {
+  if (config.type === 'qqBot') {
+    if (config.appId && config.userOpenid) {
+      return `AppID ${config.appId} · OpenID …${config.userOpenid.slice(-6)}`;
+    }
+    return '点击下方「扫码绑定」后生成临时二维码，绑定成功后自动折叠为摘要行';
+  }
+  const url = config.url?.trim();
+  if (!url) return '尚未填写推送地址，请展开配置';
+  return url.length > 64 ? `${url.slice(0, 60)}…` : url;
+}
 
 function formatClock(timestamp: number): string {
   const date = new Date(timestamp);
@@ -52,6 +73,8 @@ export function NotificationSection() {
   const { delivery, configs } = externalNotification;
   const [testStates, setTestStates] = useState<Record<string, TestState>>({});
   const [bindStates, setBindStates] = useState<Record<string, BindState>>({});
+  // 方案 B：已配渠道默认折叠为摘要行，新建或未配置/扫码中自动展开
+  const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
   const pollTimers = useRef<Record<string, ReturnType<typeof setInterval>>>({});
   const mountedRef = useRef(true);
   const bindSeqRef = useRef<Record<string, number>>({});
@@ -65,32 +88,61 @@ export function NotificationSection() {
     };
   }, []);
 
+  const isChannelExpanded = (config: ExternalNotificationConfig): boolean => {
+    const bindPhase = bindStates[config.id]?.phase;
+    if (bindPhase === 'waiting' || bindPhase === 'scanned') return true;
+    if (config.id in expandedOverrides) return expandedOverrides[config.id];
+    return !isChannelConfigured(config);
+  };
+
+  const pinChannelExpanded = (id: string) => {
+    setExpandedOverrides((prev) => (prev[id] === true ? prev : { ...prev, [id]: true }));
+  };
+
+  const toggleChannelExpanded = (config: ExternalNotificationConfig) => {
+    const next = !isChannelExpanded(config);
+    if (!next && bindStates[config.id]) {
+      stopBindPolling(config.id);
+      setBindStates((prev) => {
+        if (!(config.id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[config.id];
+        return copy;
+      });
+    }
+    setExpandedOverrides((prev) => ({ ...prev, [config.id]: next }));
+  };
+
   const enableDeliveryOnFirstAdd = () => {
     // 首次添加渠道时顺带打开总开关，避免配完却没生效
     if (!delivery.enable) setExternalNotificationDelivery({ enable: true });
   };
 
   const handleAdd = () => {
+    const id = generateId();
     const config: ExternalNotificationConfig = {
-      id: generateId(),
+      id,
       type: 'customWebhook',
       url: '',
       headers: '',
       body: '{"title":"{title}","content":"{content}"}',
     };
     addExternalNotificationConfig(config);
+    setExpandedOverrides((prev) => ({ ...prev, [id]: true }));
     enableDeliveryOnFirstAdd();
   };
 
   const handleAddQq = () => {
+    const id = generateId();
     const config: ExternalNotificationConfig = {
-      id: generateId(),
+      id,
       type: 'qqBot',
       appId: '',
       appSecret: '',
       userOpenid: '',
     };
     addExternalNotificationConfig(config);
+    setExpandedOverrides((prev) => ({ ...prev, [id]: true }));
     enableDeliveryOnFirstAdd();
   };
 
@@ -168,6 +220,8 @@ export function NotificationSection() {
             delete next[config.id];
             return next;
           });
+          // 绑定成功后自动折叠为单行摘要
+          setExpandedOverrides((prev) => ({ ...prev, [config.id]: false }));
         } else if (result.state === 'waiting' || result.state === 'scanned') {
           setBindStates((prev) =>
             prev[config.id]
@@ -246,120 +300,174 @@ export function NotificationSection() {
   if (!isTauri()) return null;
 
   return (
-    <section id="section-notification" className="space-y-4 scroll-mt-4">
-      <h2 className="text-sm font-semibold text-text-primary uppercase tracking-wider flex items-center gap-2">
-        <Bell className="w-4 h-4" />
-        {t('notification.title')}
-      </h2>
+    <section id="section-notification" className="space-y-4">
+      <h2 className="text-base font-bold text-text-primary">{t('notification.title')}</h2>
 
-      {/* 投递条件 */}
-          <div className="bg-bg-secondary rounded-xl p-4 border border-border space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="font-medium text-text-primary">{t('notification.enable')}</span>
-                <p className="text-xs text-text-muted mt-0.5">{t('notification.enableHint')}</p>
-              </div>
-              <SwitchButton
-                value={delivery.enable}
-                onChange={(v) => setExternalNotificationDelivery({ enable: v })}
-              />
-            </div>
-            <div className="flex items-center justify-between pt-4 border-t border-border">
-              <span className="text-sm font-medium text-text-primary">
-                {t('notification.sendWhenComplete')}
-              </span>
-              <SwitchButton
-                value={delivery.sendWhenComplete}
-                onChange={(v) => setExternalNotificationDelivery({ sendWhenComplete: v })}
-                disabled={!delivery.enable}
-              />
-            </div>
-            <div className="flex items-center justify-between pt-4 border-t border-border">
-              <span className="text-sm font-medium text-text-primary">
-                {t('notification.sendWhenError')}
-              </span>
-              <SwitchButton
-                value={delivery.sendWhenError}
-                onChange={(v) => setExternalNotificationDelivery({ sendWhenError: v })}
-                disabled={!delivery.enable}
-              />
+      {/* 投递条件白卡 */}
+      <div className="mp-card">
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('notification.enable')}</span>
+              <HelpTip alwaysVisible content={t('notification.enableHint')} />
             </div>
           </div>
-
-          {/* 最近一次发送结果（内存态，重启后清空） */}
-          {lastNotificationDispatch && (
-            <div className="bg-bg-secondary rounded-xl px-4 py-3 border border-border text-xs space-y-1">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="text-text-muted">{t('notification.lastSend')}</span>
-                <span
-                  className={
-                    lastNotificationDispatch.ok === lastNotificationDispatch.total
-                      ? 'text-green-600 dark:text-green-400 font-medium'
-                      : lastNotificationDispatch.ok > 0
-                        ? 'text-amber-500 font-medium'
-                        : 'text-red-500 font-medium'
-                  }
-                >
-                  {lastNotificationDispatch.ok === lastNotificationDispatch.total
-                    ? t('notification.lastSendSuccess')
-                    : lastNotificationDispatch.ok > 0
-                      ? t('notification.lastSendPartial')
-                      : t('notification.lastSendFailed')}
-                </span>
-                <span className="text-text-muted">
-                  {t('notification.lastSendDetail', {
-                    ok: lastNotificationDispatch.ok,
-                    total: lastNotificationDispatch.total,
-                    time: formatClock(lastNotificationDispatch.at),
-                  })}
-                </span>
-                {lastNotificationDispatch.source === 'test' && (
-                  <span className="text-text-muted">
-                    · {t('notification.lastSendTest')}
-                  </span>
-                )}
-              </div>
-              {lastNotificationDispatch.failures.slice(0, 3).map((failure) => (
-                <div
-                  key={failure.id}
-                  className="text-text-muted truncate"
-                  title={failure.error ?? ''}
-                >
-                  {channelLabelByType(failure.type)}：{failure.error ?? ''}
-                </div>
-              ))}
+          <div className="mp-set-row-right">
+            <SwitchButton
+              value={delivery.enable}
+              onChange={(v) => setExternalNotificationDelivery({ enable: v })}
+            />
+          </div>
+        </div>
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className={clsx('mp-set-row-label', !delivery.enable && '!text-text-muted')}>
+              <span>{t('notification.sendWhenComplete')}</span>
             </div>
-          )}
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              value={delivery.sendWhenComplete}
+              onChange={(v) => setExternalNotificationDelivery({ sendWhenComplete: v })}
+              disabled={!delivery.enable}
+            />
+          </div>
+        </div>
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className={clsx('mp-set-row-label', !delivery.enable && '!text-text-muted')}>
+              <span>{t('notification.sendWhenError')}</span>
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              value={delivery.sendWhenError}
+              onChange={(v) => setExternalNotificationDelivery({ sendWhenError: v })}
+              disabled={!delivery.enable}
+            />
+          </div>
+        </div>
+      </div>
 
-          {/* 渠道卡片 */}
-          {configs.map((config) => {
-            const testState = testStates[config.id];
-            return (
-              <div key={config.id} className="bg-bg-secondary rounded-xl p-4 border border-border space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-text-primary">{channelName(config)}</span>
+      {/* 渠道列表头（方案 B） */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-sm font-bold text-text-primary">
+          推送渠道（{configs.length}）
+        </h3>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={handleAdd} className="mp-btn mp-btn-sm">
+            <Plus className="w-3.5 h-3.5" />
+            <span>添加{t('notification.channelCustomWebhook')}</span>
+          </button>
+          <button type="button" onClick={handleAddQq} className="mp-btn mp-btn-sm">
+            <Plus className="w-3.5 h-3.5" />
+            <span>添加{t('notification.channelQqBot')}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 渠道卡片（方案 B：已配默认折叠摘要，未配/新建/扫码中自动展开） */}
+      {configs.map((config) => {
+        const testState = testStates[config.id];
+        const bindState = config.type === 'qqBot' ? bindStates[config.id] : undefined;
+        const configured = isChannelConfigured(config);
+        const expanded = isChannelExpanded(config);
+        const statusText =
+          config.type === 'qqBot'
+            ? bindState
+              ? bindState.phase === 'scanned'
+                ? t('notification.qqBindScanned')
+                : bindState.phase === 'waiting'
+                  ? '等待扫码绑定'
+                  : bindState.phase === 'expired'
+                    ? '二维码已过期'
+                    : '绑定失败'
+              : configured
+                ? '已就绪'
+                : '未绑定'
+            : configured
+              ? '已就绪'
+              : '未配置';
+        const statusTone = configured && !bindState ? 'ok' : 'warn';
+
+        return (
+          <article key={config.id} className="mp-card">
+            <div className="px-4 py-3 flex items-center justify-between gap-4">
+              <div className="min-w-0 flex-1 flex items-center gap-3">
+                <span
+                  className={clsx(
+                    'w-2 h-2 rounded-full shrink-0',
+                    statusTone === 'ok' ? 'bg-success' : 'bg-warning',
+                  )}
+                />
+                <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                   <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => void handleTest(config)}
-                      disabled={testState?.status === 'sending'}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors disabled:opacity-60"
+                    <span className="text-sm font-semibold text-text-primary truncate">
+                      {channelName(config)}
+                    </span>
+                    <span
+                      className={clsx(
+                        'mp-pill',
+                        statusTone === 'ok' ? 'mp-pill-ok' : 'mp-pill-warn',
+                      )}
                     >
-                      <Send className="w-3.5 h-3.5" />
-                      {t('notification.sendTest')}
-                    </button>
-                    <button
-                      onClick={() => {
-                        stopBindPolling(config.id);
-                        removeExternalNotificationConfig(config.id);
-                      }}
-                      aria-label={t('notification.removeChannel')}
-                      className="p-1.5 text-text-muted hover:text-error rounded-lg transition-colors"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                      {statusText}
+                    </span>
+                  </div>
+                  <div
+                    className={clsx(
+                      'text-xs text-text-muted truncate tabular-nums',
+                      configured && 'font-mono',
+                    )}
+                  >
+                    {bindState
+                      ? '扫码绑定成功后自动回填凭据并折叠为摘要行'
+                      : summarizeChannel(config)}
                   </div>
                 </div>
+              </div>
 
+              <div className="flex items-center gap-2 shrink-0">
+                {configured && (
+                  <button
+                    type="button"
+                    onClick={() => void handleTest(config)}
+                    disabled={testState?.status === 'sending'}
+                    className="mp-btn mp-btn-sm disabled:opacity-60"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{t('notification.sendTest')}</span>
+                  </button>
+                )}
+                {expanded && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopBindPolling(config.id);
+                      removeExternalNotificationConfig(config.id);
+                    }}
+                    className="mp-btn mp-btn-sm mp-btn-ghost text-error hover:text-error"
+                  >
+                    {t('common.delete')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => toggleChannelExpanded(config)}
+                  className="mp-btn mp-btn-sm mp-btn-ghost"
+                >
+                  <span>{expanded ? '收起' : '展开编辑'}</span>
+                  {expanded ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {expanded && (
+              <div className="px-4 py-4 border-t border-border bg-bg-canvas space-y-3">
                 {config.type === 'customWebhook' && (
                   <>
                     <div>
@@ -367,9 +475,14 @@ export function NotificationSection() {
                       <input
                         type="url"
                         value={config.url}
-                        onChange={(e) =>
-                          updateExternalNotificationConfig(config.id, { ...config, url: e.target.value })
-                        }
+                        onFocus={() => pinChannelExpanded(config.id)}
+                        onChange={(e) => {
+                          pinChannelExpanded(config.id);
+                          updateExternalNotificationConfig(config.id, {
+                            ...config,
+                            url: e.target.value,
+                          });
+                        }}
                         placeholder="https://"
                         className={inputClassName}
                       />
@@ -379,7 +492,10 @@ export function NotificationSection() {
                       <textarea
                         value={config.headers}
                         onChange={(e) =>
-                          updateExternalNotificationConfig(config.id, { ...config, headers: e.target.value })
+                          updateExternalNotificationConfig(config.id, {
+                            ...config,
+                            headers: e.target.value,
+                          })
                         }
                         placeholder={t('notification.webhookHeadersPlaceholder')}
                         rows={2}
@@ -387,74 +503,93 @@ export function NotificationSection() {
                       />
                     </div>
                     <div>
-                      <label className={labelClassName}>{t('notification.webhookBody')}</label>
+                      <label className={labelClassName}>
+                        <span>{t('notification.webhookBody')}</span>
+                        <HelpTip alwaysVisible content={t('notification.webhookBodyHint')} />
+                      </label>
                       <textarea
                         value={config.body}
                         onChange={(e) =>
-                          updateExternalNotificationConfig(config.id, { ...config, body: e.target.value })
+                          updateExternalNotificationConfig(config.id, {
+                            ...config,
+                            body: e.target.value,
+                          })
                         }
                         rows={3}
                         className={inputClassName}
                       />
-                      <p className="text-xs text-text-muted mt-1">{t('notification.webhookBodyHint')}</p>
                     </div>
                   </>
                 )}
 
-                {config.type === 'qqBot' &&
-                  (() => {
-                    const bindState = bindStates[config.id];
-                    const bound = Boolean(config.appId && config.userOpenid);
-                    return (
-                      <div className="space-y-3">
-                        <p className="text-xs text-text-muted">{t('notification.qqBindHint')}</p>
-                        {bound && !bindState && (
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm text-success">
-                              {t('notification.qqBoundInfo', {
-                                appId: config.appId,
-                                tail: config.userOpenid.slice(-6),
-                              })}
-                            </span>
+                {config.type === 'qqBot' && (() => {
+                  const bound = Boolean(config.appId && config.userOpenid);
+                  return (
+                    <div className="space-y-3">
+                      {!bindState && (
+                        <>
+                          <p className="text-xs leading-5 text-text-secondary">
+                            {t('notification.qqBindHint')}
+                          </p>
+                          {bound ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-medium text-success">
+                                {t('notification.qqBoundInfo', {
+                                  appId: config.appId,
+                                  tail: config.userOpenid.slice(-6),
+                                })}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void startBind(config)}
+                                className="mp-btn mp-btn-sm"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                <span>{t('notification.qqRebind')}</span>
+                              </button>
+                            </div>
+                          ) : (
                             <button
+                              type="button"
                               onClick={() => void startBind(config)}
-                              className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors"
+                              className="mp-btn mp-btn-sm"
                             >
                               <QrCode className="w-3.5 h-3.5" />
-                              {t('notification.qqRebind')}
+                              <span>{t('notification.qqBindButton')}</span>
                             </button>
-                          </div>
-                        )}
-                        {!bound && !bindState && (
-                          <button
-                            onClick={() => void startBind(config)}
-                            className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors"
-                          >
-                            <QrCode className="w-3.5 h-3.5" />
-                            {t('notification.qqBindButton')}
-                          </button>
-                        )}
-                        {bindState && (
-                          <div className="space-y-2">
+                          )}
+                        </>
+                      )}
+
+                      {bindState && (
+                        <div className="flex flex-wrap items-start gap-5">
+                          {(bindState.phase === 'waiting' || bindState.phase === 'scanned') &&
+                            bindState.qrImage && (
+                              <div className="w-[144px] h-[144px] p-2 rounded-[8px] border border-border-strong bg-white shrink-0 flex items-center justify-center">
+                                <img
+                                  src={bindState.qrImage}
+                                  alt={t('notification.qqScanTip')}
+                                  className="w-full h-full object-contain"
+                                />
+                              </div>
+                            )}
+                          <div className="flex-1 min-w-[220px] space-y-2">
                             {(bindState.phase === 'waiting' || bindState.phase === 'scanned') && (
                               <>
-                                {bindState.qrImage && (
-                                  <img
-                                    src={bindState.qrImage}
-                                    alt={t('notification.qqScanTip')}
-                                    className="w-[180px] h-[180px] rounded-lg bg-white p-1"
-                                  />
-                                )}
-                                <p className="text-xs text-text-muted">
+                                <div className="text-sm font-semibold text-text-primary">
                                   {t('notification.qqScanTip')} ·{' '}
                                   {bindState.phase === 'scanned'
                                     ? t('notification.qqBindScanned')
                                     : t('notification.qqBindWaiting')}
+                                </div>
+                                <p className="text-xs leading-5 text-text-secondary">
+                                  {t('notification.qqBindHint')}
                                 </p>
                                 {bindState.qrUrl && (
                                   <button
+                                    type="button"
                                     onClick={() => void openUrl(bindState.qrUrl)}
-                                    className="text-xs text-accent hover:underline"
+                                    className="mp-btn mp-btn-sm"
                                   >
                                     {t('notification.qqOpenBindPage')}
                                   </button>
@@ -463,83 +598,140 @@ export function NotificationSection() {
                             )}
                             {bindState.phase === 'expired' && (
                               <>
-                                <p className="text-xs text-error">{t('notification.qqBindExpired')}</p>
+                                <p className="text-xs text-error">
+                                  {t('notification.qqBindExpired')}
+                                </p>
                                 <button
+                                  type="button"
                                   onClick={() => void startBind(config)}
-                                  className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors"
+                                  className="mp-btn mp-btn-sm"
                                 >
                                   <QrCode className="w-3.5 h-3.5" />
-                                  {t('notification.qqBindButton')}
+                                  <span>{t('notification.qqBindButton')}</span>
                                 </button>
                               </>
                             )}
                             {bindState.phase === 'error' && (
                               <>
                                 <p className="text-xs text-error">
-                                  {t('notification.qqBindFailed', { error: bindState.message ?? '' })}
+                                  {t('notification.qqBindFailed', {
+                                    error: bindState.message ?? '',
+                                  })}
                                 </p>
                                 <button
+                                  type="button"
                                   onClick={() => void startBind(config)}
-                                  className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors"
+                                  className="mp-btn mp-btn-sm"
                                 >
                                   <QrCode className="w-3.5 h-3.5" />
-                                  {t('notification.qqBindButton')}
+                                  <span>{t('notification.qqBindButton')}</span>
                                 </button>
                               </>
                             )}
                           </div>
-                        )}
-                      </div>
-                    );
-                  })()}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {config.type === 'legacyWebhook' && (
                   <div>
-                    <label className={labelClassName}>{t('notification.webhookUrl')}</label>
+                    <label className={labelClassName}>
+                      <span>{t('notification.webhookUrl')}</span>
+                      <HelpTip alwaysVisible content={t('notification.legacyHint')} />
+                    </label>
                     <input
                       type="url"
                       value={config.url}
-                      onChange={(e) =>
-                        updateExternalNotificationConfig(config.id, { ...config, url: e.target.value })
-                      }
+                      onFocus={() => pinChannelExpanded(config.id)}
+                      onChange={(e) => {
+                        pinChannelExpanded(config.id);
+                        updateExternalNotificationConfig(config.id, {
+                          ...config,
+                          url: e.target.value,
+                        });
+                      }}
                       placeholder="https://"
                       className={inputClassName}
                     />
-                    <p className="text-xs text-text-muted mt-1">{t('notification.legacyHint')}</p>
                   </div>
                 )}
+              </div>
+            )}
 
-                {testState && testState.status !== 'sending' && (
-                  <p className={`text-xs ${testState.status === 'success' ? 'text-success' : 'text-error'}`}>
+            {testState && (
+              <div className="px-4 py-2 border-t border-border bg-bg-elevated text-xs">
+                {testState.status === 'sending' ? (
+                  <span className="text-text-muted">{t('notification.testSending')}</span>
+                ) : (
+                  <span className={testState.status === 'success' ? 'text-success' : 'text-error'}>
                     {testState.status === 'success'
                       ? t('notification.testSuccess')
                       : t('notification.testFailed', { error: testState.error ?? '' })}
-                  </p>
-                )}
-                {testState?.status === 'sending' && (
-                  <p className="text-xs text-text-muted">{t('notification.testSending')}</p>
+                  </span>
                 )}
               </div>
-            );
-          })}
+            )}
+          </article>
+        );
+      })}
 
-          {/* 添加渠道 */}
-          <div className="flex gap-2">
-            <button
-              onClick={handleAdd}
-              className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              {t('notification.channelCustomWebhook')}
-            </button>
-            <button
-              onClick={handleAddQq}
-              className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              {t('notification.channelQqBot')}
-            </button>
+      {/* 最近一次发送状态（内存态，重启后清空） */}
+      {lastNotificationDispatch && (
+        <div className="space-y-2">
+          <div className="inline-flex items-center gap-1 text-sm font-bold text-text-primary">
+            <span>{t('notification.lastSend')}</span>
+            <HelpTip
+              alwaysVisible
+              content="仅记录本次启动期间的最近一次推送或测试结果，未发送时隐藏、重启软件后自动清空"
+            />
           </div>
+          <div className="mp-card px-4 py-3 text-xs space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={clsx(
+                    'mp-pill',
+                    lastNotificationDispatch.ok === lastNotificationDispatch.total
+                      ? 'mp-pill-ok'
+                      : lastNotificationDispatch.ok > 0
+                        ? 'mp-pill-warn'
+                        : 'mp-pill-danger',
+                  )}
+                >
+                  {lastNotificationDispatch.ok === lastNotificationDispatch.total
+                    ? t('notification.lastSendSuccess')
+                    : lastNotificationDispatch.ok > 0
+                      ? t('notification.lastSendPartial')
+                      : t('notification.lastSendFailed')}
+                </span>
+                <span className="font-medium text-text-primary">
+                  {lastNotificationDispatch.ok}/{lastNotificationDispatch.total} 个渠道
+                </span>
+                {lastNotificationDispatch.source === 'test' && (
+                  <>
+                    <span className="text-text-muted">·</span>
+                    <span className="text-text-secondary">{t('notification.lastSendTest')}</span>
+                  </>
+                )}
+              </div>
+              <span className="font-mono text-text-muted tabular-nums">
+                {formatClock(lastNotificationDispatch.at)}
+              </span>
+            </div>
+            {lastNotificationDispatch.failures.slice(0, 3).map((failure) => (
+              <div
+                key={failure.id}
+                className="text-text-muted truncate"
+                title={failure.error ?? ''}
+              >
+                {channelLabelByType(failure.type)}：{failure.error ?? ''}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   );
 }
