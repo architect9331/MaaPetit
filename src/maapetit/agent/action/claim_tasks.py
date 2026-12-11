@@ -571,8 +571,8 @@ def _has_orange_jump_btn(frame: Frame, roi: tuple[int, int, int, int]) -> bool:
     return int(cv2.countNonZero(mask)) >= 220
 
 
-def _frame_changed(prev: Frame | None, curr: Frame, roi: tuple[int, int, int, int]) -> bool:
-    if prev is None or prev.shape != curr.shape:
+def _frame_changed(prev: Frame, curr: Frame, roi: tuple[int, int, int, int]) -> bool:
+    if prev.shape != curr.shape:
         return True
     rx, ry, rw, rh = roi
     diff = cv2.absdiff(prev[ry : ry + rh, rx : rx + rw], curr[ry : ry + rh, rx : rx + rw])
@@ -755,7 +755,9 @@ class ClaimFootprintsAction(CustomAction):
             # 3. Prefer instant zero-inertia mouse wheel scroll over the cards viewport;
             #    fall back to fast ease-out drag + end-hold only if wheel scroll is unavailable.
             # If scrolling overshoots a card, step 2 catches the upper-right orange prompt next turn.
-            can_scroll = scroll_steps < 5 and _frame_changed(last_scroll_frame, frame, FOOTPRINTS_CARDS_ROI)
+            can_scroll = scroll_steps < 5 and (
+                last_scroll_frame is None or _frame_changed(last_scroll_frame, frame, FOOTPRINTS_CARDS_ROI)
+            )
             if can_scroll:
                 last_scroll_frame = frame
                 if not runtime.scroll(
@@ -1301,7 +1303,7 @@ def _is_encyclopedia_main_header(runtime: Runtime, frame: Frame) -> bool:
     hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
     if hit is None:
         return False
-    return "收藏值" not in (getattr(hit, "text", "") or "")
+    return "收藏值" not in hit.text
 
 
 @agent_action("maapetit.claim_encyclopedia")

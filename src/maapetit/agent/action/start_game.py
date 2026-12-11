@@ -18,6 +18,7 @@ from maa.custom_action import CustomAction
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import GameFrameSizeError, parse_game_frame
+from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.models import GameWindowClosed
 from maapetit.agent.network_recovery import NetworkReconnectGuard
 from maapetit.agent.registration import agent_action
@@ -58,7 +59,7 @@ CONTINUE_KEYWORDS = (
 )
 
 
-def _is_in_game_ready(runtime: Runtime, frame) -> bool:
+def _is_in_game_ready(runtime: Runtime, frame: Frame) -> bool:
     if runtime.find_text(MAIN_HUD_KEYWORDS, roi=TOP_RIGHT_HUD_ROI, frame=frame) is not None:
         return True
     if runtime.find_text("显示鼠标", roi=BOTTOM_LEFT_HUD_ROI, frame=frame) is not None:
@@ -70,7 +71,7 @@ def _is_in_game_ready(runtime: Runtime, frame) -> bool:
 
 def _is_hwnd_alive(runtime: Runtime) -> bool:
     if os.name != "nt":
-        return bool(getattr(runtime.controller, "connected", True))
+        return bool(runtime.controller.connected)
     try:
         info = runtime.controller.info
     except Exception:
@@ -144,10 +145,6 @@ class StartGameAction(CustomAction):
                 except Exception:
                     if runtime.stopped:
                         return False
-                    time.sleep(1.0)
-                    continue
-
-                if frame is None:
                     time.sleep(1.0)
                     continue
 

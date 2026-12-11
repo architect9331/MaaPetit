@@ -54,8 +54,7 @@ class DailyRoutineAction(CustomAction):
             runtime.log("未勾选任何日常子模块，已结束。")
             return True
 
-        frame = runtime.capture()
-        if check_main_ui and frame is not None:
+        if check_main_ui:
             if runtime.ui.ensure_main_hud():
                 runtime.log("已确认游戏处于主界面 HUD。")
             else:
