@@ -144,13 +144,13 @@ class _FoodRuntime(Protocol):
     def click_box(self, box: tuple[int, int, int, int], *, post_delay: float = 0.45) -> bool: ...
     def press_key(self, target: int | str, *, post_delay: float = 0.0) -> bool: ...
     def sleep(self, seconds: float) -> None: ...
-    def capture(self) -> Frame | None: ...
+    def capture(self) -> Frame: ...
     def log(self, text: str, *, detail: bool = False) -> None: ...
 
 
 @dataclass(frozen=True)
 class _DismissSettled:
-    result: tuple[bool, int, Frame | None]
+    result: tuple[bool, int, Frame]
 
 
 @dataclass(frozen=True)
@@ -178,7 +178,7 @@ class _ModalMiracleConfirmed:
 
 @dataclass(frozen=True)
 class _ModalOvereatDismissed:
-    settled: tuple[bool, int, Frame | None] | None
+    settled: tuple[bool, int, Frame] | None
 
 
 _ModalCheckOutcome = _ModalNone | _ModalMiracleConfirmed | _ModalOvereatDismissed
@@ -296,8 +296,6 @@ def _settle_choice_hit(
         if runtime.stopped:
             break
         refreshed = runtime.capture()
-        if refreshed is None:
-            break
         retry_hits = runtime.ocr(roi=OVEREAT_CHOICE_ROI, frame=refreshed)
         next_hit = finder(retry_hits)
         if next_hit is None:
@@ -328,8 +326,6 @@ def _retry_delayed_dialog_hit(
     if runtime.stopped:
         return None
     refreshed = runtime.capture()
-    if refreshed is None:
-        return None
     return probe_fn(refreshed)
 
 
@@ -393,17 +389,13 @@ def _log_overeat_dismissed(runtime: _FoodRuntime, *, is_miracle: bool, via_escap
 
 def _dismiss_overeat_confirm_detailed(
     runtime: _FoodRuntime,
-    frame: Frame | None = None,
+    frame: Frame,
     *,
     inspect_bubble: bool = False,
 ) -> tuple[bool, bool]:
     """Detect and cancel an eating confirmation dialog; returns `(dismissed, is_miracle_dish)`."""
-    image = runtime.capture() if frame is None else frame
-    if image is None:
-        return (False, False)
-
     confirmed, cancel_hit, is_miracle = _detect_overeat_confirm(
-        runtime, image, inspect_bubble=inspect_bubble
+        runtime, frame, inspect_bubble=inspect_bubble
     )
     if not confirmed:
         return (False, False)
@@ -428,7 +420,7 @@ def _dismiss_overeat_confirm_detailed(
     return (True, is_miracle)
 
 
-def dismiss_overeat_confirm(runtime: _FoodRuntime, frame: Frame | None = None) -> bool:
+def dismiss_overeat_confirm(runtime: _FoodRuntime, frame: Frame) -> bool:
     """Detect and cancel the "现在似乎还不是很饿 / 似乎还是很饱" choice dialog without eating.
 
     In 《星布谷地》 this prompt renders as a standard bottom cream dialogue bubble paired with
@@ -444,7 +436,7 @@ class _SafeEatSession:
 
     runtime: _FoodRuntime
     food_vision: FoodVision
-    latest: Frame | None
+    latest: Frame
     max_attempts: int = 2
     settle_timeout_s: float = EAT_SETTLE_TIMEOUT_S
     poll_interval_s: float = EAT_POLL_INTERVAL_S
@@ -453,18 +445,14 @@ class _SafeEatSession:
     pre_eat_ready_fn: Callable[[Frame], bool] | None = None
     pre_eat_timeout_s: float = 2.6
     pre_eat_settle_s: float = 0.0
-    ref_st: FoodStatus | None = field(init=False, default=None)
+    ref_st: FoodStatus = field(init=False)
     started_from_toast: bool = field(init=False, default=False)
 
     def __post_init__(self) -> None:
-        self.ref_st = self.food_vision.inspect(self.latest) if self.latest is not None else None
+        self.ref_st = self.food_vision.inspect(self.latest)
         self.started_from_toast = bool(
             self.stamina_toast_active_fn is not None
-            or (
-                self.ref_st is not None
-                and self.ref_st.low_stamina_toast
-                and not self.ref_st.hunger_zero
-            )
+            or (self.ref_st.low_stamina_toast and not self.ref_st.hunger_zero)
         )
 
     def _is_gameplay_hud_visible(
@@ -497,7 +485,7 @@ class _SafeEatSession:
         """If the eating confirmation dialog survived the first click, retry Alt+click and Esc."""
         retried = False
         for retry_idx in range(2):
-            if self.runtime.stopped or self.latest is None:
+            if self.runtime.stopped:
                 return retried
             still_open, retry_cancel_hit, _ = _detect_overeat_confirm(
                 self.runtime, self.latest, inspect_bubble=False
@@ -512,11 +500,7 @@ class _SafeEatSession:
                 self.runtime.press_key(VK_ESCAPE, post_delay=0.35)
             if self.runtime.stopped:
                 return retried
-            rechk = self.runtime.capture()
-            if rechk is None:
-                self.latest = None
-                return retried
-            self.latest = rechk
+            self.latest = self.runtime.capture()
             if self._is_gameplay_hud_visible(self.latest):
                 return retried
         return retried
@@ -538,8 +522,6 @@ class _SafeEatSession:
         return None
 
     def _poll_after_dismiss_once(self, *, was_miracle: bool) -> _DismissPollOutcome:
-        if self.latest is None:
-            return _DismissSettled((False, 0, None))
         immediate = self._classify_post_dismiss_frame(self.latest, was_miracle=was_miracle)
         if immediate is not None:
             return immediate
@@ -557,10 +539,7 @@ class _SafeEatSession:
             self.runtime.sleep(min(fade_step_s, rem))
             if self.runtime.stopped:
                 return _DismissSettled((False, 0, self.latest))
-            polled = self.runtime.capture()
-            if polled is None:
-                return _DismissSettled((False, 0, None))
-            self.latest = polled
+            self.latest = self.runtime.capture()
             outcome = self._classify_post_dismiss_frame(self.latest, was_miracle=was_miracle)
             if outcome is not None:
                 return outcome
@@ -570,7 +549,7 @@ class _SafeEatSession:
         self,
         *,
         was_miracle: bool = False,
-    ) -> tuple[bool, int, Frame | None] | None:
+    ) -> tuple[bool, int, Frame] | None:
         """Verify state after cancelling an overeat prompt without re-pressing `Z` on full stamina."""
         self.latest = self.runtime.capture()
         first = self._poll_after_dismiss_once(was_miracle=was_miracle)
@@ -593,7 +572,6 @@ class _SafeEatSession:
         # confirm the overeat prompt actually closed; the game itself already proved hunger > 0.
         if (
             self.idle_hud_ready_fn is None
-            and self.latest is not None
             and not _detect_overeat_confirm(self.runtime, self.latest)[0]
         ):
             return (True, 0, self.latest)
@@ -604,10 +582,8 @@ class _SafeEatSession:
         *,
         inspect_bubble: bool = True,
         require_hud_hidden: bool = True,
-    ) -> tuple[bool, tuple[bool, int, Frame | None] | None]:
+    ) -> tuple[bool, tuple[bool, int, Frame] | None]:
         """Try dismissing a blocking overeat/miracle prompt; returns `(dismissed, terminal_result)`."""
-        if self.latest is None:
-            return (False, None)
         if require_hud_hidden and (
             self.food_vision.is_hud_visible(self.latest) or self._is_gameplay_hud_visible(self.latest)
         ):
@@ -623,16 +599,12 @@ class _SafeEatSession:
         self,
         attempt_idx: int,
         pre_eat_ready_fn: Callable[[Frame], bool],
-    ) -> tuple[bool, int, Frame | None] | None:
+    ) -> tuple[bool, int, Frame] | None:
         """按 Z 前等待主界面恢复空闲（未在使用工具且无弹窗/地图/对话遮挡），避免吞 Z。
 
         返回 `None` 表示已就绪可按 Z；返回三元组表示提前结束（已恢复/食物耗尽/停止/超时跳过）。
         仅当调用方显式传入 `pre_eat_ready_fn` 时启用，保持既有 `idle_hud_ready_fn` 行为零变更。
         """
-        if self.latest is None:
-            self.latest = self.runtime.capture()
-            if self.latest is None:
-                return (False, 0, None)
         step_s = max(0.10, min(0.20, float(self.poll_interval_s)))
         pre_deadline = task_time.monotonic() + max(0.0, float(self.pre_eat_timeout_s))
         while not self.runtime.stopped:
@@ -645,10 +617,7 @@ class _SafeEatSession:
                     self.runtime.sleep(float(self.pre_eat_settle_s))
                     if self.runtime.stopped:
                         return (False, 0, self.latest)
-                    rechk = self.runtime.capture()
-                    if rechk is None:
-                        return (False, 0, None)
-                    self.latest = rechk
+                    self.latest = self.runtime.capture()
                     if bool(pre_eat_ready_fn(self.latest)):
                         st_re = self.food_vision.inspect(self.latest)
                         if st_re.hud_visible and not st_re.food_configured:
@@ -663,8 +632,6 @@ class _SafeEatSession:
                 if dismissed_pre:
                     if settled_pre is not None:
                         return settled_pre
-                    if self.latest is None:
-                        return (False, 0, None)
                     continue
             rem = pre_deadline - task_time.monotonic()
             if rem <= 0.0:
@@ -672,10 +639,7 @@ class _SafeEatSession:
             self.runtime.sleep(min(step_s, rem))
             if self.runtime.stopped:
                 return (False, 0, self.latest)
-            nxt = self.runtime.capture()
-            if nxt is None:
-                return (False, 0, None)
-            self.latest = nxt
+            self.latest = self.runtime.capture()
         if not self.runtime.stopped:
             self.runtime.log("进食前等待空闲主界面超时（仍在使用工具或存在界面遮挡），本次跳过按 Z。", detail=True)
         return (False, 0, self.latest)
@@ -711,7 +675,7 @@ class _SafeEatSession:
     def _run_single_attempt(
         self,
         attempt_idx: int,
-    ) -> tuple[bool, tuple[bool, int, Frame | None] | None]:
+    ) -> tuple[bool, tuple[bool, int, Frame] | None]:
         """Press `[Z]` once and poll until recovered, modal handled, stopped, or timed out."""
         if self.pre_eat_ready_fn is not None:
             early = self._wait_pre_eat_ready(attempt_idx, self.pre_eat_ready_fn)
@@ -737,18 +701,13 @@ class _SafeEatSession:
 
             curr = self.runtime.capture()
             self.latest = curr
-            if curr is None:
-                saw_eat_anim = True
-                if task_time.monotonic() >= deadline:
-                    break
-                continue
             z_hud_up = self.food_vision.is_hud_visible(curr)
             hud_up = self._is_gameplay_hud_visible(curr, z_hud_visible=z_hud_up)
             st = self.food_vision.inspect(curr)
             if (
                 (not hud_up)
                 or (not z_hud_up)
-                or (self.ref_st is not None and bool(self.ref_st.hunger_zero) != bool(st.hunger_zero))
+                or (bool(self.ref_st.hunger_zero) != bool(st.hunger_zero))
             ):
                 saw_eat_anim = True
 
@@ -789,7 +748,7 @@ class _SafeEatSession:
                 break
         return (saw_modal, None)
 
-    def run(self) -> tuple[bool, int, Frame | None]:
+    def run(self) -> tuple[bool, int, Frame]:
         # Step 0: If an overeat confirmation dialog is already blocking the screen, cancel it first.
         _, settled_0 = self._try_dismiss_blocking_dialog(inspect_bubble=True, require_hud_hidden=True)
         if settled_0 is not None:
@@ -810,17 +769,16 @@ class _SafeEatSession:
             if settled_final is not None:
                 return settled_final
             # Re-check slot before sending a second Z in case food just ran out.
-            if self.latest is not None:
-                st_retry = self.food_vision.inspect(self.latest)
-                if st_retry.hud_visible and not st_retry.food_configured:
-                    return (False, 0, self.latest)
+            st_retry = self.food_vision.inspect(self.latest)
+            if st_retry.hud_visible and not st_retry.food_configured:
+                return (False, 0, self.latest)
         return (False, 0, self.latest)
 
 
 def perform_safe_eat(
     runtime: _FoodRuntime,
     food_vision: FoodVision,
-    ref_frame: Frame | None,
+    ref_frame: Frame,
     *,
     max_attempts: int = 2,
     settle_timeout_s: float = EAT_SETTLE_TIMEOUT_S,
@@ -830,7 +788,7 @@ def perform_safe_eat(
     pre_eat_ready_fn: Callable[[Frame], bool] | None = None,
     pre_eat_timeout_s: float = 2.6,
     pre_eat_settle_s: float = 0.0,
-) -> tuple[bool, int, Frame | None]:
+) -> tuple[bool, int, Frame]:
     """Press `[Z]` patiently to recover from 0 hunger while preventing double-Z overeat popups.
 
     Waits for the eating animation (~2-4s) to finish and update the hunger HUD instead of rapidly
