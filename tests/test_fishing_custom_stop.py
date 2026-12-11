@@ -385,27 +385,20 @@ class SpotFishingCustomStopTests(unittest.TestCase):
         summary_logs = [line for line in runtime.logs if "定点自动钓鱼结束" in line]
         self.assertTrue(any("已达到 30 分钟" in line and "完成收竿 12 次" in line for line in summary_logs))
 
-    def test_spot_catches_only_excludes_empty_casts_and_line_snaps_past_20_casts(self) -> None:
-        # Target 13 catches only, with empty casts (bite_timeout) + line snaps + record_harvest=False
+    def test_spot_catches_only_excludes_empty_casts_and_reel_timeouts_past_20_casts(self) -> None:
+        # Target 13 catches only, with empty casts (bite_timeout) + reel timeouts + record_harvest=False
         # Total casts exceed 20, must NOT stop at legacy max_casts=20!
         clock = _FakeClock()
         cast_seq = iter(
-            ["empty", "snap", "catch"] * 10 + ["catch"] * 10
+            ["empty", "reel_timeout", "catch"] * 10 + ["catch"] * 10
         )
-        current_kind = ["catch"]
 
         def _bite_fn(_frame):
             kind = next(cast_seq)
-            current_kind[0] = kind
             if kind == "empty":
                 clock.advance_active(20.0)
                 return None
             return SimpleNamespace(scale=1.0, cc_score=0.9, sq_score=0.1)
-
-        def _find_text(keywords, *, roi=None, frame=None):
-            if keywords is fv_mod.LINE_SNAP_KEYWORDS and current_kind[0] == "snap":
-                return SimpleNamespace(text="鱼线断了")
-            return None
 
         result, runtime, _adapter, stats, _ = self._run_spot(
             {
@@ -417,9 +410,8 @@ class SpotFishingCustomStopTests(unittest.TestCase):
                 "custom_max_duration_minutes": 0,
             },
             clock=clock,
-            reel_outcomes=["caught"],
+            reel_outcomes=["timeout", "caught"] * 10 + ["caught"],
             bite_fn=_bite_fn,
-            find_text_fn=_find_text,
         )
         self.assertTrue(result)
         self.assertEqual(stats.finished_kwargs["catches"], 13)

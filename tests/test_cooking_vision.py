@@ -8,7 +8,7 @@ import unittest
 import cv2
 import numpy as np
 
-from maapetit.agent.action.cooking import run_auto_cook_loop
+from maapetit.agent.action.cooking import _slot_block_message, run_auto_cook_loop
 from maapetit.agent.cooking_vision import (
     CookingSkipController,
     CookingVision,
@@ -390,6 +390,60 @@ class TestCookingVision(unittest.TestCase):
         self.assertFalse(rep_invalid.allowed)
         self.assertEqual(rep_invalid.blocked_reason, "purple_slot")
 
+    def test_white_only_quality_allows_normal_and_blocks_blue_or_higher(self) -> None:
+        normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        blue_bgr = tuple(int(c) for c in SLOT_SWATCH_BLUE_BGR)
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        gold_bgr = tuple(int(c) for c in SLOT_SWATCH_GOLD_BGR)
+
+        self.assertEqual(normalize_cook_max_quality("white"), "white")
+        self.assertEqual(normalize_cook_max_quality(None), "blue")
+        self.assertEqual(normalize_cook_max_quality("mythic"), "blue")
+
+        rep_ok = self.vision.inspect_slots(
+            self._make_main_screen([normal_bgr, normal_bgr]),
+            max_quality="white",
+        )
+        self.assertTrue(rep_ok.allowed)
+        self.assertEqual(rep_ok.blocked_reason, "")
+        self.assertEqual(rep_ok.max_quality, "white")
+
+        for color_bgr, expected_reason in (
+            (blue_bgr, "blue_slot"),
+            (purple_bgr, "purple_slot"),
+            (gold_bgr, "gold_slot"),
+            ((80, 180, 80), "unknown_slot"),
+        ):
+            rep_blk = self.vision.inspect_slots(
+                self._make_main_screen([normal_bgr, color_bgr]),
+                max_quality="white",
+            )
+            self.assertFalse(rep_blk.allowed)
+            self.assertEqual(rep_blk.blocked_reason, expected_reason)
+
+        msg = _slot_block_message("blue_slot", "white")
+        self.assertIn("蓝色（优质）", msg)
+        self.assertIn("仅白色（普通）", msg)
+
+        f_normal = self._make_main_screen([normal_bgr, normal_bgr])
+        f_blue = self._make_main_screen([normal_bgr, blue_bgr])
+        f_skip = self._make_skip_screen()
+        f_reward = self._make_reward_screen()
+        rt = _FakeAutoCookRuntime([f_normal, f_normal, f_normal, f_skip, f_reward, f_blue, f_blue])
+        res = run_auto_cook_loop(
+            rt,
+            self.vision,
+            max_quality="white",
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 1)
+        self.assertEqual(res.stop_reason, "blue_slot")
+        cook_clicks = [c for c in rt.clicks if c[0] > 1050]
+        self.assertEqual(len(cook_clicks), 1)
+
     def test_high_quality_warning_modal_detection(self) -> None:
         modal = np.zeros((720, 1280, 3), dtype=np.uint8)
         _draw_hq_modal(modal, self.hq_title_bgr, self.hq_cancel_bgr)
@@ -589,7 +643,7 @@ class TestCookingVision(unittest.TestCase):
         self.assertIn("AutoCook_MaxQuality", task_map["auto_cook"]["option"])
         self.assertEqual(cooking_cfg["option"]["AutoCook_MaxQuality"]["default_case"], "blue")
         quality_cases = [c["name"] for c in cooking_cfg["option"]["AutoCook_MaxQuality"]["cases"]]
-        self.assertEqual(quality_cases, ["blue", "purple", "gold"])
+        self.assertEqual(quality_cases, ["white", "blue", "purple", "gold"])
         self.assertIn("MaaPetit_AutoCook", common)
         self.assertEqual(common["MaaPetit_AutoCook"]["custom_action"], "maapetit.auto_cook")
         self.assertEqual(common["MaaPetit_AutoCook"]["custom_action_param"]["max_quality"], "blue")

@@ -7,6 +7,17 @@
       "default_case": "blue",
       "cases": [
         {
+          "name": "white",
+          "label": "$option.AutoCook_MaxQuality.case.white",
+          "pipeline_override": {
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "max_quality": "white"
+              }
+            }
+          }
+        },
+        {
           "name": "blue",
           "label": "$option.AutoCook_MaxQuality.case.blue",
           "pipeline_override": {

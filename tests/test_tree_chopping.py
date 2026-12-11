@@ -205,8 +205,8 @@ class _VirtualTileWorld:
         del roi, frame
         return []
 
-    def find_text(self, keywords, roi=None, frame=None):
-        del roi, frame
+    def find_text(self, keywords, roi=None, frame=None, ignore_case=False):
+        del roi, frame, ignore_case
         if self.wheel_open and any("工具" in kw for kw in keywords):
             return SimpleNamespace(text="工具焕新", box=(1060, 60, 120, 36))
         if self.toasts_queue:
@@ -1585,7 +1585,8 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertGreater(min_wy[0], -6.55, "walked past the corner onto the grass")
         self.assertLessEqual(world.wx, -6.4)
 
-    def test_bag_full_after_pickup_stops_cleanly(self) -> None:
+    def test_vitality_exhausted_after_pickup_stops_cleanly(self) -> None:
+        # The game's real stop toast on a friend's island (same check as fishing, upstream #260).
         world = _VirtualTileWorld(
             {(0, 0): "chop", (1, 0): "path", (2, 0): "chop"},
             start_xy=(0.0, 0.0),
@@ -1593,12 +1594,12 @@ class TreeChoppingLoopTests(unittest.TestCase):
         )
         orig_wait = world.wait
 
-        def _wait_then_full(seconds: float, restore: bool = False) -> None:
+        def _wait_then_toast(seconds: float, restore: bool = False) -> None:
             orig_wait(seconds, restore=restore)
             if world.interact_holds:
-                world.toasts_queue = ["背包已满，无法拾取"]
+                world.toasts_queue = ["联机生机值已耗尽"]
 
-        world.wait = _wait_then_full  # type: ignore[method-assign]
+        world.wait = _wait_then_toast  # type: ignore[method-assign]
         res = run_tree_chopping_loop(
             world,
             world,
@@ -1608,8 +1609,14 @@ class TreeChoppingLoopTests(unittest.TestCase):
             max_grid_steps=30,
         )
         self.assertTrue(res.succeeded)
-        self.assertEqual(res.stop_reason, "bag_full")
+        self.assertEqual(res.stop_reason, "vitality_exhausted")
         self.assertEqual(res.trees_chopped, 1)
+        # "背包已满" style texts never show in game (upstream #265) and no longer stop the task.
+        world.toasts_queue = ["背包已满，无法拾取"]
+        frame = world.capture()
+        self.assertFalse(tc._has_vitality_exhausted_toast(world, frame))
+        world.toasts_queue = ["联机生机值已耗尽"]
+        self.assertTrue(tc._has_vitality_exhausted_toast(world, frame))
 
     def test_ensure_axe_equipped_returns_immediately_when_already_holding_axe(self) -> None:
         world = _VirtualTileWorld({(0, 0): "path"}, axe_equipped=True)

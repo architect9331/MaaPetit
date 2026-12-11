@@ -32,9 +32,9 @@ from maapetit.agent import diagnostics
 from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import (
-    BAG_FULL_KEYWORDS,
     CENTER_TOAST_ROI,
     MAX_EAT_ATTEMPTS,
+    MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS,
     NO_STAMINA_KEYWORDS,
     dismiss_fishing_blocking_popup,
     make_pre_eat_ready_fn,
@@ -447,10 +447,17 @@ def _refresh_calibration(
     return cand
 
 
-def _has_bag_full_toast(runtime: Runtime, frame: np.ndarray | None) -> bool:
+def _has_vitality_exhausted_toast(runtime: Runtime, frame: np.ndarray | None) -> bool:
+    """Whether the game's "联机生机值已耗尽" toast is up (tool use on a friend's island has run out).
+
+    Same stop check as the fishing tasks: the game shows no "bag full" style toast for this (upstream #260 / #265).
+    """
     if frame is None or not callable(getattr(runtime, "find_text", None)):
         return False
-    return runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame) is not None
+    return (
+        runtime.find_text(MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True)
+        is not None
+    )
 
 
 def _has_low_stamina_signal(
@@ -718,7 +725,7 @@ def _execute_chop_and_pickup(
     """Face the adjacent cardinal tree direction (`W` by default on North spurs), chop `chop_hits`x, and hold `F`.
 
     Returns `(outcome, food_eaten_delta, tree_cardinal_dir)` where `outcome` is `"ok"`,
-    `"no_stamina"`, `"bag_full"`, `"stopped"`, or `"axe_lost"`.
+    `"no_stamina"`, `"vitality_exhausted"`, `"stopped"`, or `"axe_lost"`.
     """
     eaten_total = 0
 
@@ -805,9 +812,8 @@ def _execute_chop_and_pickup(
     runtime.sleep(0.14)
 
     post_frame = runtime.capture()
-    if _has_bag_full_toast(runtime, post_frame):
-        runtime.log("检测到背包已满提示，自动砍树已完成并安全停止。")
-        return ("bag_full", eaten_total, tree_dir)
+    if _has_vitality_exhausted_toast(runtime, post_frame):
+        return ("vitality_exhausted", eaten_total, tree_dir)
 
     if (
         post_frame is not None
@@ -818,9 +824,8 @@ def _execute_chop_and_pickup(
         _hold_binding_timed(adapter, "interact", 0.50)
         runtime.sleep(0.12)
         post_frame2 = runtime.capture()
-        if _has_bag_full_toast(runtime, post_frame2):
-            runtime.log("检测到背包已满提示，自动砍树已完成并安全停止。")
-            return ("bag_full", eaten_total, tree_dir)
+        if _has_vitality_exhausted_toast(runtime, post_frame2):
+            return ("vitality_exhausted", eaten_total, tree_dir)
 
     return ("ok", eaten_total, tree_dir)
 
@@ -1514,8 +1519,9 @@ def _run_tree_chopping_route(
         tree_cap = max(0, int(max_trees))
 
         def _finish_tree(outcome: str) -> TreeChoppingResult | None:
-            if outcome == "bag_full":
-                return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "bag_full")
+            if outcome == "vitality_exhausted":
+                runtime.log(f"检测到「联机生机值已耗尽」提示，自动砍树安全停止（共完成 {trees_chopped} 处砍树点）。")
+                return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "vitality_exhausted")
             if tree_cap > 0 and trees_chopped >= tree_cap:
                 runtime.log(f"已达到设定砍树上限（{trees_chopped} 处），自动砍树完成。")
                 return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "max_trees_reached")
@@ -1555,9 +1561,9 @@ def _run_tree_chopping_route(
                 if cleared and refreshed is not None:
                     frame = refreshed
 
-            if _has_bag_full_toast(runtime, frame):
-                runtime.log(f"检测到背包已满，自动砍树停止（共完成 {trees_chopped} 处砍树点）。")
-                return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "bag_full")
+            if _has_vitality_exhausted_toast(runtime, frame):
+                runtime.log(f"检测到「联机生机值已耗尽」提示，自动砍树安全停止（共完成 {trees_chopped} 处砍树点）。")
+                return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "vitality_exhausted")
 
             ok_stam, eaten_now, frame = _ensure_stamina(
                 runtime,
