@@ -86,7 +86,10 @@ class CatchDialogueTests(unittest.TestCase):
                 self.assertEqual(skips, ["skip"] * 3)
 
     def test_waits_for_typing_before_advancing_the_first_page(self) -> None:
-        first, complete, idle = [object() for _ in range(3)]
+        first = np.zeros((720, 1280, 3), dtype=np.uint8)
+        complete = first.copy()
+        complete[580:620, 450:550] = 220
+        idle = np.zeros((720, 1280, 3), dtype=np.uint8)
         captured = iter((complete, idle))
         events = []
         def capture():
@@ -114,18 +117,24 @@ class CatchDialogueTests(unittest.TestCase):
         self.assertEqual(events, ["wait", "frame", "read", "skip", "frame"])
 
     def test_mid_typing_radiant_prefix_waits_or_recovers_real_species_from_later_frame(self) -> None:
-        typing_frames = [object() for _ in range(6)]
-        complete = object()
-        idle = object()
+        typing_frames = []
+        for idx in range(6):
+            fr = np.zeros((720, 1280, 3), dtype=np.uint8)
+            fr[580:620, 440 + idx * 40 : 480 + idx * 40] = 220
+            typing_frames.append(fr)
+        typing_ids = {id(f) for f in typing_frames}
+        complete = np.zeros((720, 1280, 3), dtype=np.uint8)
+        complete[580:620, 440:780] = 220
+        idle = np.zeros((720, 1280, 3), dtype=np.uint8)
         captured = iter((*typing_frames[1:], complete, idle))
         ocr_text = {
-            typing_frames[-1]: ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的"],
-            complete: ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的月亮鱼的焕彩个体！"],
+            id(typing_frames[-1]): ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的"],
+            id(complete): ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的月亮鱼的焕彩个体！"],
         }
 
         def ocr(*, roi, frame):
             del roi
-            return [_FakeHit(t, (430, 560 + i * 34, 380, 26), 0.98) for i, t in enumerate(ocr_text[frame])]
+            return [_FakeHit(t, (430, 560 + i * 34, 380, 26), 0.98) for i, t in enumerate(ocr_text[id(frame)])]
 
         runtime = SimpleNamespace(
             stopped=False,
@@ -138,7 +147,7 @@ class CatchDialogueTests(unittest.TestCase):
         detect_dialogue = lambda frame: (
             None
             if frame is idle
-            else SimpleNamespace(kind="typing" if frame in typing_frames else "teardrop")
+            else SimpleNamespace(kind="typing" if id(frame) in typing_ids else "teardrop")
         )
         counts = Counter()
         info = fv_mod.finish_catch_dialogue(
@@ -646,6 +655,12 @@ class _FakeAdapter:
 
     def minimized(self) -> bool:
         return self.user32.minimized
+
+    def window_alive(self) -> bool:
+        return self.user32.IsWindow(self.hwnd)
+
+    def foreground_window_info(self) -> dict[str, object]:
+        return {}
 
     def stopped(self) -> bool:
         return self.context.tasker.stopping

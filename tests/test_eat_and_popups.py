@@ -40,6 +40,19 @@ from maapetit.agent.daily.exploration import (
 )
 
 
+class _LabeledFrame(np.ndarray):
+    label: str
+
+    def __str__(self) -> str:
+        return self.label
+
+
+def _labeled_frame(label: str) -> _LabeledFrame:
+    arr = np.zeros((16, 16, 3), dtype=np.uint8).view(_LabeledFrame)
+    arr.label = label
+    return arr
+
+
 @dataclass(frozen=True)
 class _FakeOCRHit:
     text: str
@@ -61,8 +74,9 @@ class _FakeRuntime:
         if self._idx < len(self._frames):
             f = self._frames[self._idx]
             self._idx += 1
-            return f
-        return self._frames[-1]
+        else:
+            f = self._frames[-1]
+        return _labeled_frame(f) if isinstance(f, str) else f
 
     def sleep(self, _seconds: float) -> None:
         return None
@@ -321,7 +335,7 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
         )
         self.assertTrue(ok)
         self.assertEqual(eaten, 1)
-        self.assertEqual(latest, "full")
+        self.assertEqual(str(latest), "full")
         # Must press Z exactly ONCE — no premature double-Z!
         self.assertEqual(rt.keys, [VK_Z])
 
@@ -353,7 +367,7 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
         )
         self.assertTrue(ok)
         self.assertEqual(eaten, 0)
-        self.assertEqual(latest, "full")
+        self.assertEqual(str(latest), "full")
         self.assertEqual(rt.keys, [VK_Z])
         self.assertEqual(rt.clicked_boxes, [cancel_box])
 
@@ -412,7 +426,7 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
         )
         self.assertTrue(ok)
         self.assertEqual(eaten, 1)
-        self.assertEqual(latest, "idle_full_hidden_z")
+        self.assertEqual(str(latest), "idle_full_hidden_z")
         self.assertEqual(rt.keys, [VK_Z])
 
     def test_perform_safe_eat_recovers_after_overeat_cancel_when_full_hides_z_hud(self) -> None:
@@ -446,7 +460,7 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
         )
         self.assertTrue(ok)
         self.assertEqual(eaten, 0)
-        self.assertEqual(latest, "idle_full_hidden_z")
+        self.assertEqual(str(latest), "idle_full_hidden_z")
         self.assertEqual(rt.keys, [VK_Z])
         self.assertEqual(rt.clicked_boxes, [cancel_box])
 
@@ -478,7 +492,7 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
         )
         self.assertTrue(ok)
         self.assertEqual(eaten, 0)
-        self.assertEqual(latest, "idle_full_hidden_z")
+        self.assertEqual(str(latest), "idle_full_hidden_z")
         self.assertEqual(rt.keys, [VK_Z])
         self.assertEqual(rt.clicked_boxes, [cancel_box])
 
@@ -575,7 +589,7 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
         )
         self.assertTrue(ok)
         self.assertEqual(eaten, 0)
-        self.assertEqual(latest, "idle_full_hidden_z")
+        self.assertEqual(str(latest), "idle_full_hidden_z")
         self.assertEqual(rt.keys, [VK_Z])
         self.assertEqual(rt.clicked_boxes, [cancel_box])
         self.assertTrue(any(hold_alt for _, _, hold_alt in alt_clicks))
@@ -629,7 +643,7 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
                 )
                 self.assertTrue(ok)
                 self.assertEqual(eaten, 1)
-                self.assertEqual(latest, "idle_full_hidden_z")
+                self.assertEqual(str(latest), "idle_full_hidden_z")
                 self.assertEqual(rt.keys, [VK_Z])
                 self.assertEqual(rt.clicked_boxes, [expected_box])
                 self.assertTrue(any("已自动确认食用" in msg for msg in rt.logs))
@@ -671,7 +685,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
             equipped_frames={"hud_rod"},
             tab_visible_frames={"hud_rod"},
         )
-        ok = ensure_fishing_rod_equipped(rt, adapter=object(), vision=fv, frame="monthly_card")
+        ok = ensure_fishing_rod_equipped(rt, adapter=object(), vision=fv, frame=_labeled_frame("monthly_card"))
         self.assertTrue(ok)
         # Clicked twice: once to claim monthly card, once to dismiss 获得物品.
         self.assertEqual(len(rt.clicks), 2)
@@ -688,9 +702,9 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 "hud_rod": [],
             },
         )
-        cleared, latest = dismiss_fishing_blocking_popup(rt, "overeat")
+        cleared, latest = dismiss_fishing_blocking_popup(rt, _labeled_frame("overeat"))
         self.assertTrue(cleared)
-        self.assertEqual(latest, "hud_rod")
+        self.assertEqual(str(latest), "hud_rod")
         self.assertEqual(rt.clicked_boxes, [cancel_box])
 
     @staticmethod
@@ -805,11 +819,11 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
             capture_vertical_scale = 0.9
 
             def capture(self):
-                return seq.pop(0) if seq else "hud_rod"
+                return _labeled_frame(seq.pop(0) if seq else "hud_rod")
 
             def ocr(self, *, roi=None, frame=None):
                 del roi
-                if frame == "friend_popup":
+                if str(frame) == "friend_popup":
                     return [_FakeOCRHit("好友互动总结", box=(216, 125, 180, 30))]
                 return []
 
@@ -832,9 +846,9 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 del text, detail
 
         rt_esc = _EscalatingRuntime()
-        cleared_esc, latest_esc = dismiss_fishing_blocking_popup(rt_esc, "friend_popup", max_steps=4)
+        cleared_esc, latest_esc = dismiss_fishing_blocking_popup(rt_esc, _labeled_frame("friend_popup"), max_steps=4)
         self.assertTrue(cleared_esc)
-        self.assertEqual(latest_esc, "hud_rod")
+        self.assertEqual(str(latest_esc), "hud_rod")
         # Under 16:10 fallback (vertical_scale=0.9), close Y scales from 123 -> 147.
         self.assertEqual(
             actions,
@@ -943,11 +957,11 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 self._ocr_map = ocr_map
 
             def capture(self):
-                return self._frames.pop(0) if self._frames else "hud_rod"
+                return _labeled_frame(self._frames.pop(0) if self._frames else "hud_rod")
 
             def ocr(self, *, roi=None, frame=None):
                 del roi
-                return list(self._ocr_map.get(frame, ()))
+                return list(self._ocr_map.get(str(frame), ()))
 
             def press_key(self, vk: int, *, post_delay: float = 0.0) -> bool:
                 del post_delay
@@ -973,7 +987,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
             },
         )
         fv = _FakeFishingVision(equipped_frames={"hud_rod"}, tab_visible_frames={"hud_rod"})
-        ok = ensure_fishing_rod_equipped(rt_phone, adapter=object(), vision=fv, frame="phone")
+        ok = ensure_fishing_rod_equipped(rt_phone, adapter=object(), vision=fv, frame=_labeled_frame("phone"))
         self.assertTrue(ok)
         self.assertEqual(pressed, [VK_ESCAPE])
 
@@ -989,7 +1003,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 ],
             },
         )
-        cleared_hud, _ = dismiss_fishing_blocking_popup(rt_hud, "hud_other")
+        cleared_hud, _ = dismiss_fishing_blocking_popup(rt_hud, _labeled_frame("hud_other"))
         self.assertFalse(cleared_hud)
         self.assertEqual(pressed, [])
 
@@ -1001,9 +1015,9 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 "hud_rod": [],
             },
         )
-        cleared_food, latest_food = dismiss_fishing_blocking_popup(rt_food, "food_panel")
+        cleared_food, latest_food = dismiss_fishing_blocking_popup(rt_food, _labeled_frame("food_panel"))
         self.assertTrue(cleared_food)
-        self.assertEqual(latest_food, "hud_rod")
+        self.assertEqual(str(latest_food), "hud_rod")
         self.assertEqual(pressed, [VK_ESCAPE])
 
     def test_coastal_reel_dismiss_popup_callback_handles_tuple_and_bool(self) -> None:
@@ -1113,11 +1127,11 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 self._ocr_map = ocr_map
 
             def capture(self):
-                return self._frames.pop(0) if self._frames else "hud_rod"
+                return _labeled_frame(self._frames.pop(0) if self._frames else "hud_rod")
 
             def ocr(self, *, roi=None, frame=None):
                 del roi
-                return list(self._ocr_map.get(frame, ()))
+                return list(self._ocr_map.get(str(frame), ()))
 
             def click(self, x: int, y: int, *, post_delay: float = 0.0, hold_alt: bool = False) -> bool:
                 del post_delay
@@ -1141,9 +1155,9 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 "hud_rod": [],
             },
         )
-        cleared, latest = dismiss_fishing_blocking_popup(rt, "monthly_card")
+        cleared, latest = dismiss_fishing_blocking_popup(rt, _labeled_frame("monthly_card"))
         self.assertTrue(cleared)
-        self.assertEqual(latest, "hud_rod")
+        self.assertEqual(str(latest), "hud_rod")
         # Step 1: plain click at default bottom point (640, 675);
         # Step 2: still on monthly_card -> escalate with hold_alt=True at matched prompt center (640, 596);
         # Step 3: transitioned to reward_overlay -> resets attempt counter and clicks (640, 675) cleanly.
@@ -1155,7 +1169,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
         calls: list[tuple[int, int]] = []
         rt = SimpleNamespace(
             stopped=False,
-            capture=lambda: "recharge_modal",
+            capture=lambda: _labeled_frame("recharge_modal"),
             sleep=lambda _s: None,
             log=lambda *_a, **_kw: None,
             click=lambda x, y, **_kw: calls.append((int(x), int(y))),
@@ -1167,7 +1181,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 else []
             ),
         )
-        cleared, _ = dismiss_fishing_blocking_popup(rt, "recharge_modal")
+        cleared, _ = dismiss_fishing_blocking_popup(rt, _labeled_frame("recharge_modal"))
         self.assertFalse(cleared)
         self.assertEqual(calls, [])
 
