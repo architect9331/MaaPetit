@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import math
 import os
 import time
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 import cv2
 import numpy as np
@@ -29,6 +29,7 @@ from maa.custom_action import CustomAction
 
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent import diagnostics
+from maapetit.agent.build_info import build_label
 from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import (
@@ -86,12 +87,29 @@ DEFAULT_CHOP_HITS: int = 3
 DEFAULT_CHOP_INTERVAL_S: float = 1.7
 MIN_CHOP_INTERVAL_S: float = 0.5
 MAX_CHOP_INTERVAL_S: float = 5.0
+# Held swing (the task default): one long press of the attack button chops on by itself, no further presses
+# (players asked for it after tapped trees took only two hits). Player's 12-11 17:05 recording: the swings
+# started 2.43 / 3.37 / 4.33 / 5.30 s into the press (~0.95 s apart; the axe icon lights up for each one), the
+# tree fell after the 4th and no 5th followed. The 4th starts ~2.9 s in and lands ~0.3 s later, a 5th would
+# start ~3.8 s in: letting go at 3.5 s gives four swings and no swing at nothing.
+DEFAULT_CHOP_HOLD_S: float = 3.5
+MIN_CHOP_HOLD_S: float = 1.0
+MAX_CHOP_HOLD_S: float = 15.0
+SWING_S: float = 0.95  # One held swing.
+CHOP_HOLD_POLL_S: float = 0.35  # Stamina / empty-tile checks while the button is held.
+# A task tile with no tree: the first swing carries the character on. Checked from this far into the press
+# until the 2nd swing is through (before the 3rd), so an empty tile costs one swing, two at most.
+HOLD_EMPTY_PROBE_FROM_S: float = 0.7
 DEFAULT_PICKUP_HOLD_S: float = 1.0
 DEFAULT_WALK_STEP_S: float = 0.22
 DEFAULT_MAX_GRID_STEPS: int = 600
 DEFAULT_MAX_TREES: int = 0  # 0 = unlimited until end of tile route
 # The task's default tile pair (matches the option defaults in `tasks/TreeChopping.json`).
 DEFAULT_ROUTE_TILE_PRESET: str = "square_stone_tan"
+# Route styles: 耕种土路 + 绿茵场 white line (the task default), or the older colored road tiles.
+ROUTE_STYLE_LINE: str = "line"
+ROUTE_STYLE_TILES: str = "tiles"
+DEFAULT_ROUTE_STYLE: str = ROUTE_STYLE_LINE
 
 YAW_ALIGN_TOL_DEG: float = 2.5
 YAW_DRIFT_RETRIM_DEG: float = 6.5
@@ -243,11 +261,13 @@ def _ensure_walk_mode(runtime: Runtime, adapter: ForegroundInput, frame: np.ndar
 
 
 # Route trace frames are developer diagnostics, written only while the desktop app's developer mode is
-# on (`PI_MAAPETIT_DEV_MODE=1`). They live under `debug/vision/`, which the app's "clear logs" button
-# empties and its storage budget trims, so they never pile up on a player's disk.
-TRACE_DIR_PARTS: tuple[str, ...] = ("debug", "vision", "chop_tree_trace")
-TRACE_SEQ_DIR_NAME = "seq"
-TRACE_SEQ_KEEP = 80
+# on (`PI_MAAPETIT_DEV_MODE=1`). They sit directly in `debug/vision/`: the app's "export logs" packs the images
+# at that level only (12-11 tester run: frames in a subfolder never reached the exported zip), and its "clear
+# logs" button and storage budget cover the folder, so they never pile up on a player's disk.
+TRACE_DIR_PARTS: tuple[str, ...] = ("debug", "vision")
+TRACE_FILE_PREFIX = "chop_tree_trace_"
+TRACE_SEQ_PREFIX = TRACE_FILE_PREFIX + "seq_"
+TRACE_SEQ_KEEP = 80  # ~140 KB each: the last 80 steps fit the export's size budget beside the logs.
 
 
 def _trace_frames_enabled() -> bool:
@@ -265,7 +285,7 @@ def _save_trace_snapshot(tag: str, frame: np.ndarray | None) -> None:
     try:
         trace_dir = _trace_dir()
         trace_dir.mkdir(parents=True, exist_ok=True)
-        diagnostics.save_image(trace_dir / f"{tag}.jpg", frame, full_frame=True)
+        diagnostics.save_image(trace_dir / f"{TRACE_FILE_PREFIX}{tag}.jpg", frame, full_frame=True)
     except Exception:
         pass
 
@@ -275,28 +295,28 @@ def _reset_trace_sequence() -> None:
     if not _trace_frames_enabled():
         return
     try:
-        seq_dir = _trace_dir() / TRACE_SEQ_DIR_NAME
-        if seq_dir.is_dir():
-            for old in seq_dir.glob("*.jpg"):
+        trace_dir = _trace_dir()
+        if trace_dir.is_dir():
+            for old in trace_dir.glob(f"{TRACE_SEQ_PREFIX}*.jpg"):
                 old.unlink(missing_ok=True)
     except Exception:
         pass
 
 
 def _save_trace_step(step_idx: int, frame: np.ndarray | None) -> None:
-    """Keep the last `TRACE_SEQ_KEEP` loop frames as `seq/NNN.jpg` (developer mode only).
+    """Keep the last `TRACE_SEQ_KEEP` loop frames as `chop_tree_trace_seq_NNN.jpg` (developer mode only).
 
     The index matches the `#NNN` detail log line.
     """
     if not _trace_frames_enabled() or frame is None or not getattr(frame, "size", 0):
         return
     try:
-        seq_dir = _trace_dir() / TRACE_SEQ_DIR_NAME
-        seq_dir.mkdir(parents=True, exist_ok=True)
-        stale = seq_dir / f"{step_idx - TRACE_SEQ_KEEP:03d}.jpg"
+        trace_dir = _trace_dir()
+        trace_dir.mkdir(parents=True, exist_ok=True)
+        stale = trace_dir / f"{TRACE_SEQ_PREFIX}{step_idx - TRACE_SEQ_KEEP:03d}.jpg"
         if step_idx >= TRACE_SEQ_KEEP and stale.exists():
             stale.unlink(missing_ok=True)
-        diagnostics.save_image(seq_dir / f"{step_idx:03d}.jpg", frame, full_frame=True)
+        diagnostics.save_image(trace_dir / f"{TRACE_SEQ_PREFIX}{step_idx:03d}.jpg", frame, full_frame=True)
     except Exception:
         pass
 
@@ -461,6 +481,17 @@ def _refresh_calibration(
     return cand
 
 
+def _cell_log(cell) -> str:
+    """Step-log label of a neighbor cell; an empty one under a tree canopy reads `none/冠0.85`.
+
+    12-11 tester run: a tree was never visited, and without frames the log could not tell an empty side from
+    one where a canopy hides the task tile.
+    """
+    if cell.kind == "none" and cell.canopy_ratio >= CANOPY_OCCLUSION_MIN_RATIO:
+        return f"none/冠{cell.canopy_ratio:.2f}"
+    return cell.kind
+
+
 def _parse_chop_interval_s(value: object) -> float:
     """Swing interval from the task option (a seconds string such as `"1.7"`), clamped; default when unreadable."""
     try:
@@ -470,6 +501,32 @@ def _parse_chop_interval_s(value: object) -> float:
     if not math.isfinite(seconds):
         seconds = DEFAULT_CHOP_INTERVAL_S
     return min(MAX_CHOP_INTERVAL_S, max(MIN_CHOP_INTERVAL_S, seconds))
+
+
+def _parse_chop_hold_s(value: object) -> float:
+    """Total swing hold time from the task option (seconds string), clamped; `0` = old tap mode (no option)."""
+    if value is None or not str(value).strip():
+        return 0.0
+    try:
+        seconds = float(str(value).strip())
+    except ValueError:
+        return DEFAULT_CHOP_HOLD_S
+    if not math.isfinite(seconds):
+        return DEFAULT_CHOP_HOLD_S
+    if seconds <= 0.0:
+        return 0.0
+    return min(MAX_CHOP_HOLD_S, max(MIN_CHOP_HOLD_S, seconds))
+
+
+def chop_plan_zh(chop_hits: int, chop_interval_s: float, chop_hold_s: float) -> str:
+    """How each tree is swung at, for the start log line."""
+    if chop_hold_s > 0.0:
+        return f"每棵长按挥斧 {float(chop_hold_s):.1f}s"
+    return f"每棵挥斧 {max(1, int(chop_hits))} 次，间隔 {float(chop_interval_s):.1f}s"
+
+
+def chop_done_zh(chop_hits: int, chop_hold_s: float) -> str:
+    return f"长按挥斧 {float(chop_hold_s):.1f}s" if chop_hold_s > 0.0 else f"挥斧 {max(1, int(chop_hits))} 次"
 
 
 def _has_vitality_exhausted_toast(runtime: Runtime, frame: np.ndarray | None) -> bool:
@@ -738,7 +795,7 @@ def _execute_chop_and_pickup(
     dialogue_detector: DialogueDetector | None,
     *,
     ref_frame: np.ndarray | None,
-    grid: TileGridSnapshot,
+    grid: TileGridSnapshot | None,
     preset: TilePreset | None = None,
     forced_tree_dir: str | None = None,
     already_facing_tree: bool = False,
@@ -746,11 +803,18 @@ def _execute_chop_and_pickup(
     chop_interval_s: float,
     pickup_hold_s: float,
     auto_eat: bool,
+    empty_tile_probe: Callable[[np.ndarray], bool] | None = None,
+    chop_hold_s: float = 0.0,
 ) -> tuple[str, int, str]:
-    """Face the adjacent cardinal tree direction (`W` by default on North spurs), chop `chop_hits`x, and hold `F`.
+    """Face the adjacent cardinal tree direction (`W` by default on North spurs), chop, and hold `F`.
+
+    `chop_hold_s > 0`: hold the attack button that long (swings repeat while it is held); a stamina drop
+    mid-hold lets go, eats, and holds again for the time left plus one swing. Otherwise `chop_hits` taps
+    spaced `chop_interval_s`.
 
     Returns `(outcome, food_eaten_delta, tree_cardinal_dir)` where `outcome` is `"ok"`,
-    `"no_stamina"`, `"vitality_exhausted"`, `"stopped"`, or `"axe_lost"`.
+    `"no_stamina"`, `"vitality_exhausted"`, `"stopped"`, `"axe_lost"`, or `"no_tree"` (`empty_tile_probe` saw
+    the first swing carry the character on past the tile: no trunk there, so no more swings and no pickup).
     """
     eaten_total = 0
 
@@ -788,13 +852,31 @@ def _execute_chop_and_pickup(
     else:
         runtime.sleep(0.06)
 
+    if chop_hold_s > 0.0:
+        held_outcome, eaten_held = _hold_chop(
+            runtime, adapter, vision, food_vision, dialogue_detector,
+            hold_s=float(chop_hold_s), face_key=face_key, auto_eat=auto_eat, empty_tile_probe=empty_tile_probe,
+        )
+        eaten_total += eaten_held
+        if held_outcome is not None:
+            return (held_outcome, eaten_total, tree_dir)
+        return _pickup_after_chop(runtime, adapter, pickup_detector, pickup_hold_s, eaten_total, tree_dir)
+
     swings_done = 0
     stamina_retries = 0
     total_hits = max(1, int(chop_hits))
     interval = max(0.20, float(chop_interval_s))
+    tap_times: list[float] = []
+
+    def _log_taps(tag: str) -> None:
+        # Testers report trees taking only two hits: the real tap-to-tap gaps show whether this build spaced
+        # the swings as set.
+        gaps = "/".join(f"{b - a:.2f}" for a, b in zip(tap_times, tap_times[1:]))
+        runtime.log(f"挥斧 {len(tap_times)} 次{tag}，实际间隔 {gaps or '-'} 秒（设定 {interval:.2f}）。", detail=True)
 
     while swings_done < total_hits and not runtime.stopped:
         t_tap = time.perf_counter()
+        tap_times.append(t_tap)
         _tap_primary_action(runtime, adapter, seconds=0.06)
 
         first_wait = min(0.45, interval * 0.5)
@@ -826,14 +908,35 @@ def _execute_chop_and_pickup(
             continue
 
         # Tap to tap: the capture and stamina check above come out of the interval instead of adding to it.
+        if empty_tile_probe is not None and swings_done == 0 and total_hits > 1:
+            # Once the first swing has played out, before the next tap would carry the character on further.
+            probe_wait = EMPTY_SPUR_PROBE_AFTER_S - (time.perf_counter() - t_tap)
+            if probe_wait > 0.0:
+                runtime.sleep(probe_wait)
+            probe_frame = runtime.capture()
+            if probe_frame is not None and empty_tile_probe(probe_frame):
+                _log_taps("（没有树，提前结束）")
+                return ("no_tree", eaten_total, tree_dir)
         rest_wait = interval - (time.perf_counter() - t_tap)
         if rest_wait > 0.0:
             runtime.sleep(rest_wait)
         swings_done += 1
 
+    _log_taps("")
     if runtime.stopped:
         return ("stopped", eaten_total, tree_dir)
+    return _pickup_after_chop(runtime, adapter, pickup_detector, pickup_hold_s, eaten_total, tree_dir)
 
+
+def _pickup_after_chop(
+    runtime: Runtime,
+    adapter: ForegroundInput,
+    pickup_detector: PickupDetector | None,
+    pickup_hold_s: float,
+    eaten_total: int,
+    tree_dir: str,
+) -> tuple[str, int, str]:
+    """Hold `F` for the fallen tree's logs (twice while a pickup prompt still shows)."""
     runtime.sleep(0.22)
     _hold_binding_timed(adapter, "interact", max(0.20, float(pickup_hold_s)))
     runtime.sleep(0.14)
@@ -855,6 +958,91 @@ def _execute_chop_and_pickup(
             return ("vitality_exhausted", eaten_total, tree_dir)
 
     return ("ok", eaten_total, tree_dir)
+
+
+def _hold_chop(
+    runtime: Runtime,
+    adapter: ForegroundInput,
+    vision: TreeChoppingVision,
+    food_vision: FoodVision,
+    dialogue_detector: DialogueDetector | None,
+    *,
+    hold_s: float,
+    face_key: str,
+    auto_eat: bool,
+    empty_tile_probe: Callable[[np.ndarray], bool] | None,
+) -> tuple[str | None, int]:
+    """Hold the attack button for `hold_s` in total. Returns `(stop_outcome or None, food eaten)`.
+
+    Time is counted in `adapter.wait` chunks (the hold itself), so checks between chunks never stretch it.
+    Out of stamina mid-hold: let go, eat, face the tree again and hold for what was left plus one swing (the
+    swing the stamina ran out on may not have landed), never longer than `hold_s`.
+    """
+    eaten = 0
+    remaining = float(hold_s)
+    recoveries = 0
+    trail: list[str] = []
+    while remaining > 1e-6 and not runtime.stopped:
+        adapter.check()
+        binding = adapter.bindings.get("primary_action")
+        held = 0.0
+        low = False
+        no_tree = False
+        adapter._down(binding)
+        try:
+            while held < remaining - 1e-6 and not runtime.stopped:
+                chunk = min(CHOP_HOLD_POLL_S, remaining - held)
+                adapter.wait(chunk, restore=False)
+                held += chunk
+                frame = runtime.capture()
+                if (
+                    empty_tile_probe is not None
+                    and recoveries == 0
+                    and HOLD_EMPTY_PROBE_FROM_S <= held <= 2.0 * SWING_S
+                    and frame is not None
+                    and empty_tile_probe(frame)
+                ):
+                    no_tree = True
+                    break
+                if _has_low_stamina_signal(runtime, food_vision, frame):
+                    low = True
+                    break
+        finally:
+            _release_binding(adapter, binding)
+        trail.append(f"{held:.2f}")
+        if no_tree:
+            runtime.log(f"长按挥斧 {' + '.join(trail)} 秒（没有树，提前结束）。", detail=True)
+            return ("no_tree", eaten)
+        if not low:
+            break
+        if recoveries >= MAX_EAT_ATTEMPTS:
+            runtime.log("挥斧时检测到体力耗尽且无法继续恢复，自动砍树安全停止。")
+            return ("no_stamina", eaten)
+        recoveries += 1
+        runtime.log(f"长按挥斧到 {held:.1f} 秒时体力不足，先补充体力再继续。", detail=True)
+        ok_rec, eaten_rec, after_eat = _ensure_stamina(
+            runtime,
+            adapter,
+            vision,
+            food_vision,
+            runtime.capture(),
+            auto_eat=auto_eat,
+            force_eat=True,
+            dialogue_detector=dialogue_detector,
+        )
+        eaten += eaten_rec
+        if not ok_rec:
+            return ("no_stamina", eaten)
+        if after_eat is not None and vision.axe_action_ready and not vision.is_axe_equipped(after_eat, runtime=runtime):
+            if not ensure_axe_equipped(runtime, adapter, vision, frame=after_eat):
+                return ("axe_lost", eaten)
+        _hold_binding_timed(adapter, face_key, 0.075)
+        runtime.sleep(0.14)
+        remaining = min(float(hold_s), remaining - held + SWING_S)
+    if runtime.stopped:
+        return ("stopped", eaten)
+    runtime.log(f"长按挥斧 {' + '.join(trail)} 秒（设定 {float(hold_s):.1f}）。", detail=True)
+    return (None, eaten)
 
 
 FORWARD_PX_PER_S: float = 160.0  # On-screen vertical ground speed while walking (75 px/cell * ~2.15 cell/s).
@@ -889,6 +1077,14 @@ SPUR_STEP_MARGIN_S: float = 0.04
 SPUR_STEP_MIN_S: float = 0.12
 SPUR_STEP_MAX_S: float = 0.70
 SPUR_STEP_SETTLE_S: float = 0.12
+# A task tile with no tree beside it: nothing stops the axe swing, which carries the character on past the tile
+# (12-11 tester run: 78 px off the road column after the step, 106-125 px after the first swing, out of the road
+# window after the second; the loop then took the tile it had just "chopped" for a new one on the far side).
+# Beside a tree the same 74-88 px step settled back to ~40 px through every swing. Other runs stood 100-150 px
+# out beside a tree, so it takes both: far out, and farther than right after the step.
+EMPTY_SPUR_OFF_PX: float = 85.0
+EMPTY_SPUR_GAIN_PX: float = 20.0
+EMPTY_SPUR_PROBE_AFTER_S: float = 1.0
 # A standing tap against the current facing first turns in place (~0.10 s for 180 deg).
 REVERSE_TURN_S: float = 0.10
 # Let the character finish moving (pickup auto-walk, key-release glide) before measuring its offset:
@@ -1044,22 +1240,40 @@ def _rotate_chop_memories(memories: list[_ChopMemory], quarter_turns: int) -> No
     memories[:] = out
 
 
+# Reads one frame into a view with `rail_x`, `tiles` and `side_tiles()`: `ForwardView` on tile-color routes,
+# `LineRouteView` on white-line routes.
+RouteObserver = Callable[[np.ndarray], Any]
+
+
+def _route_observer(
+    preset: TilePreset | None,
+    calibration: TileLabCalibration | None,
+    observe: RouteObserver | None,
+) -> RouteObserver:
+    if observe is not None:
+        return observe
+    return lambda frame: observe_forward_view(frame, preset=preset, calibration=calibration)
+
+
 def _capture_settled_view(
     runtime: Runtime,
     preset: TilePreset,
     calibration: TileLabCalibration | None,
     *,
     max_polls: int = 3,
+    observe: RouteObserver | None = None,
 ) -> tuple[np.ndarray, ForwardView] | None:
     """Capture until the road column stops moving on screen; returns `(frame, view)`.
 
     Right after a pickup the game may still be auto-walking the character toward the dropped log, and a
     key release keeps it gliding for ~0.1 s: an offset measured mid-motion is stale by ~20-50 px.
+    `observe` reads a frame instead of the tile colors (white-line routes).
     """
+    obs = _route_observer(preset, calibration, observe)
     frame = runtime.capture()
     if frame is None:
         return None
-    view = observe_forward_view(frame, preset=preset, calibration=calibration)
+    view = obs(frame)
     for _ in range(max(0, int(max_polls) - 1)):
         if view.rail_x is None or runtime.stopped:
             break
@@ -1067,7 +1281,7 @@ def _capture_settled_view(
         nxt = runtime.capture()
         if nxt is None:
             break
-        nview = observe_forward_view(nxt, preset=preset, calibration=calibration)
+        nview = obs(nxt)
         if nview.rail_x is None:
             break
         still = abs(nview.rail_x - view.rail_x) <= SETTLE_STILL_PX
@@ -1087,6 +1301,7 @@ def _recenter_on_rail(
     max_pulses: int = 2,
     first_turn_s: float = 0.0,
     log_tag: str | None = None,
+    observe: RouteObserver | None = None,
 ) -> tuple[float | None, str | None]:
     """Bring the feet back next to the road column only when clearly off it, with coarse standing taps.
 
@@ -1101,7 +1316,7 @@ def _recenter_on_rail(
     walked toward (`'west'` / `'east'`, `None` without a tap), i.e. the facing afterwards.
     """
     ox, _ = PLAYER_TILE_CENTER_XY
-    settled = _capture_settled_view(runtime, preset, calibration, max_polls=2)
+    settled = _capture_settled_view(runtime, preset, calibration, max_polls=2, observe=observe)
     if settled is None or settled[1].rail_x is None:
         return (None, None)
     rail = float(settled[1].rail_x)
@@ -1122,7 +1337,7 @@ def _recenter_on_rail(
         _hold_binding_timed(adapter, key, dur)
         trail.append(f"{'D' if first_right else 'A'}{dur:.2f}")
         runtime.sleep(0.10)
-        settled = _capture_settled_view(runtime, preset, calibration, max_polls=2)
+        settled = _capture_settled_view(runtime, preset, calibration, max_polls=2, observe=observe)
         if settled is None or settled[1].rail_x is None:
             break
         rail = float(settled[1].rail_x)
@@ -1216,6 +1431,7 @@ def _locate_chopped_tile(
     calibration: TileLabCalibration | None,
     expect_dx: float,
     expect_dy: float,
+    observe: RouteObserver | None = None,
 ) -> ForwardChopTile | None:
     """Find the just-chopped tile live on screen, after the character is back on the road.
 
@@ -1227,7 +1443,7 @@ def _locate_chopped_tile(
     frame = runtime.capture()
     if frame is None:
         return None
-    view = observe_forward_view(frame, preset=preset, calibration=calibration)
+    view = _route_observer(preset, calibration, observe)(frame)
     best: ForwardChopTile | None = None
     best_err = CHOP_MEMORY_ANCHOR_PX
     for tile in view.tiles:
@@ -1275,8 +1491,10 @@ def _execute_side_spur_chop_transaction(
     pickup_hold_s: float,
     auto_eat: bool,
     walk_speed_px_s: float = WALK_SPEED_INIT_PX_S,
+    chop_hold_s: float = 0.0,
     refresh_first: bool = False,
     facing_side: str | None = None,
+    observe: RouteObserver | None = None,
 ) -> tuple[str, int, float, float]:
     """Side-spur transaction ("进站挥斧"): align the row (`y`) -> step onto the task tile toward the trunk
     (`A`/`D`) -> chop + hold `F`. The caller walks back onto the road afterwards.
@@ -1288,13 +1506,14 @@ def _execute_side_spur_chop_transaction(
     Returns `(outcome, food_eaten_delta, chopped_tile_dx, chopped_tile_dy)` measured before chopping.
     """
     ox, oy = PLAYER_TILE_CENTER_XY
+    obs = _route_observer(preset, calibration, observe)
     side = initial_tile.side
     tile = initial_tile
     curr = initial_frame
-    view = observe_forward_view(curr, preset=preset, calibration=calibration)
+    view = obs(curr)
     if refresh_first:
         runtime.sleep(0.08)
-        settled = _capture_settled_view(runtime, preset, calibration, max_polls=2)
+        settled = _capture_settled_view(runtime, preset, calibration, max_polls=2, observe=observe)
         if settled is not None:
             cands = [t for t in settled[1].side_tiles() if t.side == side and abs(t.dy - tile.dy) <= 60.0]
             if cands:
@@ -1324,7 +1543,7 @@ def _execute_side_spur_chop_transaction(
             align_trail.append(f"S{dur:.2f}")
             facing_side = None
         runtime.sleep(0.05)
-        settled = _capture_settled_view(runtime, preset, calibration)
+        settled = _capture_settled_view(runtime, preset, calibration, observe=observe)
         if settled is None:
             break
         curr, view = settled
@@ -1347,6 +1566,7 @@ def _execute_side_spur_chop_transaction(
     dur = max(SPUR_STEP_MIN_S, min(SPUR_STEP_MAX_S, dur))
     step_trail = [f"{key_zh}{dur:.2f}"]
     _hold_binding_timed(adapter, key, dur)
+    stepped_off: float | None = None
     for attempt in range(2):
         if runtime.stopped:
             return ("stopped", 0, tile.dx, tile.dy)
@@ -1355,11 +1575,13 @@ def _execute_side_spur_chop_transaction(
         if stepped is None:
             break
         curr = stepped
-        sv = observe_forward_view(stepped, preset=preset, calibration=calibration)
+        sv = obs(stepped)
+        stepped_off = None
         if sv.rail_x is None:
             break
         # Feet offset from the road column toward the tree; ~`SPUR_TILE_OFFSET_PX` on the tile.
         off = (sv.rail_x - float(ox)) if side == "west" else (float(ox) - sv.rail_x)
+        stepped_off = off
         step_trail.append(f"离路{off:.0f}px")
         if off >= SPUR_ON_TILE_MIN_PX or attempt == 1:
             break
@@ -1368,7 +1590,22 @@ def _execute_side_spur_chop_transaction(
         _hold_binding_timed(adapter, key, extra)
         step_trail.append(f"{key_zh}{extra:.2f}")
     runtime.log(f"进站 {key_zh}: 砖 dx {tile.dx:+.0f} dy {tile.dy:+.0f} → {' → '.join(step_trail)}", detail=True)
-    on_grid = analyze_tile_grid(curr, preset=preset, calibration=calibration)
+    # The chop faces `side` (`forced_tree_dir`): the tile grid is only read on tile-color routes.
+    on_grid = analyze_tile_grid(curr, preset=preset, calibration=calibration) if observe is None else None
+
+    def _carried_past_tile(frame: np.ndarray) -> bool:
+        # Without a trusted on-tile reading (road lost, or found on the wrong side) there is nothing to compare.
+        if stepped_off is None or stepped_off < SPUR_ON_TILE_MIN_PX:
+            return False
+        sv = obs(frame)
+        if sv.rail_x is None:
+            return False  # Road not found: no evidence either way, keep chopping.
+        off = (sv.rail_x - float(ox)) if side == "west" else (float(ox) - sv.rail_x)
+        if off < EMPTY_SPUR_OFF_PX or off - stepped_off < EMPTY_SPUR_GAIN_PX:
+            return False
+        runtime.log(f"挥斧后离路 {stepped_off:.0f} → {off:.0f}px，没有树干挡住。", detail=True)
+        return True
+
     outcome, eaten_delta, _ = _execute_chop_and_pickup(
         runtime,
         adapter,
@@ -1385,6 +1622,8 @@ def _execute_side_spur_chop_transaction(
         chop_interval_s=chop_interval_s,
         pickup_hold_s=pickup_hold_s,
         auto_eat=auto_eat,
+        empty_tile_probe=_carried_past_tile,
+        chop_hold_s=chop_hold_s,
     )
     return (outcome, eaten_delta, chopped_dx, chopped_dy)
 
@@ -1397,14 +1636,25 @@ def run_tree_chopping_loop(
     runtime: Runtime,
     adapter: ForegroundInput,
     vision: TreeChoppingVision,
+    *,
+    route_style: str = ROUTE_STYLE_TILES,
     **kwargs: Any,
 ) -> TreeChoppingResult:
     """Run one auto tree-chopping route; a manual stop always ends as `stopped`, never as success.
 
+    `route_style`: `"line"` follows the 绿茵场 white line on 耕种土路 (`tree_chopping_line_route`), `"tiles"`
+    the colored road tiles (`tile_preset`).
+
     Stopping can also surface inside a step as an ordinary-looking outcome (an eat cut short reads as
     "no stamina", a capture as an empty frame), so the final result is re-checked against the stop flag.
     """
-    result = _run_tree_chopping_route(runtime, adapter, vision, **kwargs)
+    if route_style == ROUTE_STYLE_LINE:
+        from .tree_chopping_line_route import run_line_route
+
+        kwargs.pop("tile_preset", None)
+        result = run_line_route(runtime, adapter, vision, **kwargs)
+    else:
+        result = _run_tree_chopping_route(runtime, adapter, vision, **kwargs)
     if runtime.stopped:
         _log_stopped_summary(runtime, result.trees_chopped)
         return TreeChoppingResult(False, result.trees_chopped, result.grid_steps, result.food_eaten, "stopped")
@@ -1419,6 +1669,7 @@ def _run_tree_chopping_route(
     tile_preset: str | TilePreset | Mapping[str, Any] | None = DEFAULT_TILE_PRESET_NAME,
     chop_hits: int = DEFAULT_CHOP_HITS,
     chop_interval_s: float = DEFAULT_CHOP_INTERVAL_S,
+    chop_hold_s: float = 0.0,
     pickup_hold_s: float = DEFAULT_PICKUP_HOLD_S,
     walk_step_s: float = DEFAULT_WALK_STEP_S,
     auto_eat: bool = True,
@@ -1508,8 +1759,8 @@ def _run_tree_chopping_route(
                 runtime.log(f"已锁定俯视视角并按主路地砖基准自动回正镜头（残余倾角 {skew:+.1f}°）。", detail=True)
 
         runtime.log(
-            f"自动砍树已启动（地砖方案：{preset.label_zh}，每棵挥斧 {max(1, int(chop_hits))} 次，"
-            f"间隔 {float(chop_interval_s):.1f}s，长按拾取 {float(pickup_hold_s):.1f}s）。"
+            f"自动砍树已启动（地砖方案：{preset.label_zh}，{chop_plan_zh(chop_hits, chop_interval_s, chop_hold_s)}，"
+            f"长按拾取 {float(pickup_hold_s):.1f}s）。"
         )
         lighting = None if calibration is None else calibration.lighting
         if lighting is not None:
@@ -1679,7 +1930,7 @@ def _run_tree_chopping_route(
             nb = grid.neighbors
             runtime.log(
                 f"#{loop_idx:03d} 步{grid_steps} 脚下={grid.center.kind}/{path_ratio_under_feet(frame, preset, calibration=calibration):.2f} "
-                f"N={nb['north'].kind} W={nb['west'].kind} E={nb['east'].kind} S={nb['south'].kind} "
+                f"N={_cell_log(nb['north'])} W={_cell_log(nb['west'])} E={_cell_log(nb['east'])} S={_cell_log(nb['south'])} "
                 f"rail={'-' if view.rail_x is None else f'{view.rail_x - float(ox):+.0f}'} "
                 f"ahead={view.ahead_path_px} far={view.far_ahead_path_px} 转角后={progress_since_corner:.0f} "
                 f"新砖={[(t.side, round(t.dx), round(t.dy)) for t in fresh_tiles]} 记忆={len(memories)} "
@@ -1757,6 +2008,7 @@ def _run_tree_chopping_route(
                     preset=preset,
                     chop_hits=chop_hits,
                     chop_interval_s=chop_interval_s,
+                    chop_hold_s=chop_hold_s,
                     pickup_hold_s=pickup_hold_s,
                     auto_eat=auto_eat,
                 )
@@ -1781,7 +2033,7 @@ def _run_tree_chopping_route(
                     if live_inline is not None
                     else _ChopMemory(pred_dx=0.0, pred_dy=0.0)
                 )
-                runtime.log(f"已完成第 {trees_chopped} 处砍树点（朝向 {tree_dir} 挥斧 {max(1, int(chop_hits))} 次 + 长按拾取）。")
+                runtime.log(f"已完成第 {trees_chopped} 处砍树点（朝向 {tree_dir} {chop_done_zh(chop_hits, chop_hold_s)} + 长按拾取）。")
                 finished = _finish_tree(outcome)
                 if finished is not None:
                     return finished
@@ -1806,6 +2058,7 @@ def _run_tree_chopping_route(
                     initial_frame=frame,
                     chop_hits=chop_hits,
                     chop_interval_s=chop_interval_s,
+                    chop_hold_s=chop_hold_s,
                     pickup_hold_s=pickup_hold_s,
                     auto_eat=auto_eat,
                     walk_speed_px_s=fwd_speed,
@@ -1819,7 +2072,8 @@ def _run_tree_chopping_route(
                     return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "axe_equip_failed")
                 if outcome == "stopped":
                     break
-                trees_chopped += 1
+                if outcome != "no_tree":
+                    trees_chopped += 1
                 # Walk back from the task tile onto the road column (the character faces the trunk, so the
                 # first tap turns around first), then remember the spur at its live offset so it is never
                 # chopped again.
@@ -1846,8 +2100,11 @@ def _run_tree_chopping_route(
                 prev_walk_frame = None
                 grid_steps += 1
                 side_zh = "左侧 A" if ready_tile.side == "west" else "右侧 D"
+                if outcome == "no_tree":
+                    runtime.log(f"{side_zh[:2]}这块任务点旁没有树（挥第一斧时角色被带离了主路），已跳过并记住此处。")
+                    continue
                 runtime.log(
-                    f"已完成第 {trees_chopped} 处砍树点（{side_zh} 进站挥斧 {max(1, int(chop_hits))} 次 + 长按拾取）。"
+                    f"已完成第 {trees_chopped} 处砍树点（{side_zh} 进站{chop_done_zh(chop_hits, chop_hold_s)} + 长按拾取）。"
                 )
                 finished = _finish_tree(outcome)
                 if finished is not None:
@@ -2138,19 +2395,27 @@ class TreeChoppingAction(CustomAction):
     def run(self, context, argv) -> bool:
         params = parse_custom_param(argv.custom_action_param)
         runtime = Runtime(context)
-        try:
-            resolved_preset = build_tile_preset(
-                path_tile=params.get("path_tile"),
-                chop_tile=params.get("chop_tile"),
-                custom_path_hsv=params.get("custom_path_hsv"),
-                custom_chop_hsv=params.get("custom_chop_hsv"),
-                fallback_preset=params.get("tile_preset", DEFAULT_ROUTE_TILE_PRESET),
-            )
-        except ValueError as err:
-            runtime.log(f"地砖色域配置错误：{err}")
+        runtime.log(f"自动砍树 {build_label()}。")
+        route_style = str(params.get("route_style") or DEFAULT_ROUTE_STYLE).strip().lower()
+        if route_style not in (ROUTE_STYLE_LINE, ROUTE_STYLE_TILES):
+            runtime.log(f"未知的路线方案：{route_style}（可选 line / tiles）。")
             return False
+        resolved_preset: TilePreset | None = None
+        if route_style == ROUTE_STYLE_TILES:
+            try:
+                resolved_preset = build_tile_preset(
+                    path_tile=params.get("path_tile"),
+                    chop_tile=params.get("chop_tile"),
+                    custom_path_hsv=params.get("custom_path_hsv"),
+                    custom_chop_hsv=params.get("custom_chop_hsv"),
+                    fallback_preset=params.get("tile_preset", DEFAULT_ROUTE_TILE_PRESET),
+                )
+            except ValueError as err:
+                runtime.log(f"地砖色域配置错误：{err}")
+                return False
         chop_hits = max(1, int(params.get("chop_hits", DEFAULT_CHOP_HITS)))
         chop_interval_s = _parse_chop_interval_s(params.get("chop_interval_s"))
+        chop_hold_s = _parse_chop_hold_s(params.get("chop_hold_s"))
         pickup_hold_s = max(0.20, float(params.get("pickup_hold_s", DEFAULT_PICKUP_HOLD_S)))
         walk_step_s = max(0.08, float(params.get("walk_step_s", DEFAULT_WALK_STEP_S)))
         auto_eat = bool(params.get("auto_eat", True))
@@ -2170,9 +2435,11 @@ class TreeChoppingAction(CustomAction):
             runtime,
             adapter,
             vision,
+            route_style=route_style,
             tile_preset=resolved_preset,
             chop_hits=chop_hits,
             chop_interval_s=chop_interval_s,
+            chop_hold_s=chop_hold_s,
             pickup_hold_s=pickup_hold_s,
             walk_step_s=walk_step_s,
             auto_eat=auto_eat,

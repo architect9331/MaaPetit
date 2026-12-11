@@ -1335,6 +1335,33 @@ def analyze_tile_grid(
                 centroid_xy=None,
             )
 
+    # The north window lies over the character's head and body. Hair or a costume in road colors must not alone
+    # read as the road going on north (12-11 tester run: light-blue hair matched the night road, so at a corner
+    # and at the route end the character kept walking onto the grass). Only a veto: the road must also show
+    # off the sprite, so a north road hidden behind a wide hood (seen beside it) still counts.
+    north_obs = neighbors.get("north")
+    if north_obs is not None and north_obs.kind == "path":
+        sprite = build_player_sprite_mask(h, w) > 0
+        clear_obs = _observe_cardinal_corridor(
+            np.where(sprite, 0, path_mask).astype(path_mask.dtype),
+            neighbor_chop_mask,
+            canopy_mask,
+            "north",
+            ox,
+            oy,
+            step_x,
+            step_y,
+        )
+        if clear_obs.kind == "none":
+            neighbors["north"] = CellObservation(
+                kind="none",
+                path_ratio=north_obs.path_ratio,
+                chop_ratio=north_obs.chop_ratio,
+                canopy_ratio=north_obs.canopy_ratio,
+                window_center_xy=north_obs.window_center_xy,
+                centroid_xy=None,
+            )
+
     # Local lateral centerline estimates around `(ox, oy)` using pure `path_mask` on the unoccluded left/right
     # wings (`|x - ox| in [58, 185]`) first so bulky player costumes never bias `horizontal_ribbon_y` downward!
     hy0, hy1 = max(0, oy - 52), min(h, oy + 52)

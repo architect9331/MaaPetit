@@ -99,7 +99,9 @@ class _OkJob:
 
 
 _MOVE_CODES = (ord("W"), ord("A"), ord("S"), ord("D"))
+SIM_SWING_S = 0.95  # Live game (12-11 17:05 recording): one held axe swing.
 _OPPOSITE_KEY = {ord("W"): ord("S"), ord("S"): ord("W"), ord("A"): ord("D"), ord("D"): ord("A")}
+_LUNGE_DIR = {ord("W"): (0.0, -1.0), ord("S"): (0.0, 1.0), ord("A"): (-1.0, 0.0), ord("D"): (1.0, 0.0)}
 
 
 class _VirtualTileWorld:
@@ -127,9 +129,24 @@ class _VirtualTileWorld:
         turn_dead_s: float = 0.0,
         pickup_drift_y: float = 0.0,
         lateral_glide_cells: float = 0.0,
+        forward_glide_cells: float = 0.0,
         pickup_walk_fraction: float = 1.0,
+        swing_lunge_cells: float = 0.0,
+        trunk_radius_cells: float = 0.86,
+        route_style: str = "tiles",
+        lighting: str = "day",
     ):
         self.cells = dict(cells)
+        # Live 12-11 run: an axe swing with no trunk in front carries the character on in its facing direction
+        # (~0.4-0.5 cells per swing); a trunk stops it.
+        self.swing_lunge_cells = float(swing_lunge_cells)
+        # Big trunks stop the character well short of their center: in the 12-11 run it stood ~0.4 cells off
+        # the road column through every swing on a task tile one cell out (trunk two cells out).
+        self.trunk_radius_cells = float(trunk_radius_cells)
+        # "line": the road is 耕种土路 with a white line along its middle (pale blue at night), task tiles are
+        # 原始沙土路 (tan by day, pale grey at night). "tiles": the original colored stone road.
+        self.route_style = str(route_style)
+        self.lighting = str(lighting)
         # Live 23:48 run: ~300 px/s (4 cells/s), the first ~0.08 s of every key press moves nothing, and
         # standing `A`/`D` pulses traveled far more than the nominal model (overshooting the road column).
         self.speed_cells_s = float(speed_cells_s)
@@ -143,7 +160,12 @@ class _VirtualTileWorld:
         self._key_dead: dict[int, float] = {}
         # Live 00:19 run: a standing `A`/`D` tap keeps sliding ~25 px after release (0.09 s -> 54 px).
         self.lateral_glide_cells = float(lateral_glide_cells)
+        # Live 12-12 00:13 run: a `W` step from standing slid on ~10-25 px past its time-based travel.
+        self.forward_glide_cells = float(forward_glide_cells)
         self._key_glide: dict[int, float] = {}
+        # Holding the attack button swings once at once and again every `SIM_SWING_S` while it stays down.
+        self._attack_held_s: float | None = None
+        self.attack_presses = 0  # Times the attack button went down for a held swing.
         self.stand_lateral: list[int] = []  # Standing `A`/`D` presses, with `F` holds as separators.
         # The pickup auto-walk heads toward the dropped log: `fraction` of the way onto the spur, stopping
         # a little off the spur's row (world `y`, cells).
@@ -256,9 +278,18 @@ class _VirtualTileWorld:
 
     def release_mouse(self, button: int) -> None:
         self._active_key_codes.discard(button)
+        if button == 0:
+            self._attack_held_s = None
 
     def _down(self, binding: Binding) -> None:
         code = binding.code
+        if binding.kind == "mouse":
+            self._active_key_codes.add(code)
+            if code == 0 and self._attack_held_s is None:
+                self._attack_held_s = 0.0
+                self.attack_presses += 1
+                self.click_mouse(0)
+            return
         moving = [c for c in self._active_key_codes if c in _MOVE_CODES]
         self._active_key_codes.add(code)
         self._key_elapsed[code] = 0.0
@@ -280,13 +311,18 @@ class _VirtualTileWorld:
         if code in (ord("A"), ord("D")):
             self.stand_lateral.append(code)
             self._key_glide[code] = self.lateral_glide_cells
+        elif code == ord("W"):
+            self._key_glide[code] = self.forward_glide_cells
 
     def _up(self, binding: Binding) -> None:
         code = binding.code
         self._active_key_codes.discard(code)
         glide = self._key_glide.pop(code, 0.0)
         if glide > 0.0 and self._key_elapsed.get(code, 0.0) > self._key_dead.get(code, 0.0):
-            self._move(-glide if code == ord("A") else glide, 0.0)
+            if code == ord("W"):
+                self._move(0.0, -glide)
+            else:
+                self._move(-glide if code == ord("A") else glide, 0.0)
 
     def wait(self, seconds: float, restore: bool = False) -> None:
         del restore
@@ -295,7 +331,16 @@ class _VirtualTileWorld:
         speed = self.speed_cells_s
         rad = math.radians(self.camera_yaw_deg) if self.enable_camera_yaw else 0.0
         cos_g, sin_g = math.cos(rad), math.sin(rad)
+        if self._attack_held_s is not None and 0 in self._active_key_codes:
+            prev, self._attack_held_s = self._attack_held_s, self._attack_held_s + dur
+            # Swings at `k * SIM_SWING_S` (k >= 1) falling in `[prev, held)`; the one at 0 came with the press.
+            k = max(1, math.ceil((prev - 1e-6) / SIM_SWING_S))
+            while k * SIM_SWING_S < self._attack_held_s - 1e-6:
+                self.click_mouse(0)
+                k += 1
         for code in list(self._active_key_codes):
+            if code == 0 and self._attack_held_s is not None:
+                continue  # The held attack button (counted above).
             self.key_holds.append((code, dur))
             start = self._key_elapsed.get(code, 0.0)
             self._key_elapsed[code] = start + dur
@@ -339,9 +384,29 @@ class _VirtualTileWorld:
         nx = self.wx + (dxs * cos_g - dys * sin_g)
         ny = self.wy + (dxs * sin_g + dys * cos_g)
         # Solid tree-trunk collision backstop (`r <= 0.85` grid units from trunk center).
-        blocked = any(math.hypot(nx - tx, ny - ty) < 0.86 for tx, ty in self.tree_cells)
+        blocked = any(math.hypot(nx - tx, ny - ty) < self.trunk_radius_cells for tx, ty in self.tree_cells)
         if not blocked:
             self.wx, self.wy = nx, ny
+
+    def _draw_line_route(self, frame: np.ndarray, project, night: bool) -> None:
+        soil = (44, 40, 38) if night else (32, 81, 133)
+        line = (214, 159, 105) if night else (238, 240, 240)
+        task = (120, 125, 121) if night else (88, 169, 204)
+        paths = {c for c, k in self.cells.items() if k == "path"}
+        for (gx, gy) in paths:
+            cv2.fillConvexPoly(frame, project(float(gx), float(gy), 0.5, 0.5), soil)
+        for (gx, gy), kind in self.cells.items():
+            if kind == "chop":
+                cv2.fillConvexPoly(frame, project(float(gx), float(gy), 0.42, 0.41), task)
+        half = 0.1
+        for (gx, gy) in paths:
+            cv2.fillConvexPoly(frame, project(float(gx), float(gy), half, half), line)
+            for nx, ny in ((gx + 1, gy), (gx, gy + 1)):
+                if (nx, ny) in paths:
+                    mx, my = 0.5 * (gx + nx), 0.5 * (gy + ny)
+                    hx = 0.5 if nx != gx else half
+                    hy = 0.5 if ny != gy else half
+                    cv2.fillConvexPoly(frame, project(mx, my, hx, hy), line)
 
     def _walk_onto_adjacent_spur(self) -> None:
         here = (round(self.wx), round(self.wy))
@@ -362,16 +427,20 @@ class _VirtualTileWorld:
         del seconds
         if button == 0:
             self.swings += 1
+            lunge = _LUNGE_DIR.get(self._facing) if self._facing is not None else None
+            if self.swing_lunge_cells > 0.0 and lunge is not None:
+                self._move(lunge[0] * self.swing_lunge_cells, lunge[1] * self.swing_lunge_cells)
         return True
 
     def capture(self) -> np.ndarray:
         if self.wheel_open:
             return _make_wheel_frame(highlighted=self.wheel_highlighted)
 
-        # Lawn grass background: HSV ~(37, 200, 146) -> BGR ~(32, 146, 120)
-        frame = np.full((720, 1280, 3), (32, 146, 120), dtype=np.uint8)
+        night = self.route_style == "line" and self.lighting == "night"
+        # Lawn grass background: HSV ~(37, 200, 146) -> BGR ~(32, 146, 120); teal in the dark.
+        frame = np.full((720, 1280, 3), (73, 68, 13) if night else (32, 146, 120), dtype=np.uint8)
         # Bare dirt strip on far right to continuously test zero dirt false-positives: BGR ~(95, 148, 210)
-        if not self.enable_camera_yaw:
+        if not self.enable_camera_yaw and self.route_style != "line":
             frame[:, 960:] = (95, 148, 210)
 
         ox, oy = PLAYER_TILE_CENTER_XY
@@ -395,7 +464,11 @@ class _VirtualTileWorld:
             ys = float(oy) + (-rel_x * sin_g + rel_y * cos_g) * float(GRID_STEP_X) * foreshorten
             return np.round(np.stack([xs, ys], axis=1)).astype(np.int32)
 
+        if self.route_style == "line":
+            self._draw_line_route(frame, _project_tile_poly, night)
         for (gx, gy), kind in self.cells.items():
+            if self.route_style == "line":
+                continue
             if not self.enable_camera_yaw:
                 cx = int(round(ox + (gx - self.wx) * GRID_STEP_X))
                 cy = int(round(oy + (gy - self.wy) * GRID_STEP_Y))
@@ -1150,6 +1223,89 @@ class TreeChoppingLoopTests(unittest.TestCase):
         _assert_each_spur_chopped_once_facing_it(self, swing_records, spur_to_tree)
         self.assertLessEqual(abs(world.wy - (-9.0)), 0.6)
 
+    def test_road_colored_hair_over_the_north_cell_does_not_carry_the_walk_off_the_road(self) -> None:
+        # Live 12-11 night run: light-blue hair matched the road color. The head lies over the north cell's
+        # window, so the north cell read as road at a left turn and at the route end, and the character walked
+        # straight on onto the grass (from ~2:30 in the recording).
+        cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -5, -1)}
+        for x in range(-1, -6, -1):
+            cells[(x, -4)] = "path"
+        world = _VirtualTileWorld(cells, start_xy=(0.0, 0.0), axe_equipped=True, enable_camera_yaw=True)
+        orig_capture = world.capture
+
+        def _capture_with_road_colored_hair() -> np.ndarray:
+            img = orig_capture()
+            if not world.wheel_open:
+                cv2.ellipse(img, (642, 352), (30, 40), 0, 0, 360, (176, 192, 173), -1)
+            return img
+
+        world.capture = _capture_with_road_colored_hair  # type: ignore[method-assign]
+        # Standing on the corner: the road goes on west only.
+        world.wx, world.wy = 0.0, -4.0
+        grid = analyze_tile_grid(world.capture())
+        self.assertEqual(grid.neighbors["north"].kind, "none")
+        self.assertEqual(grid.neighbors["west"].kind, "path")
+        world.wx, world.wy = 0.0, 0.0
+
+        def _rot_cam(ctrl, dx: int, dy: int) -> bool:
+            del ctrl, dy
+            if dx != 0:
+                world.camera_yaw_deg += float(dx) / 17.2
+            return True
+
+        with (
+            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=_rot_cam),
+            patch("maapetit.agent.action.tree_chopping.relative_camera", side_effect=_rot_cam),
+        ):
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=80)
+
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.stop_reason, "route_end")
+        self.assertLessEqual(math.hypot(world.wx - (-5.0), world.wy - (-4.0)), 0.6, (world.wx, world.wy))
+
+    def test_task_tile_without_a_tree_is_left_after_one_swing_and_not_chopped_again(self) -> None:
+        # Live 12-11 run: task tiles laid on both sides of the road, but only one side of the row has a tree.
+        # With no trunk in front, each swing carried the character on past the empty tile, the road dropped out
+        # of view, and the loop took the tile it had just left for a new one on the far side and swung there
+        # too. Now one swing shows the empty tile: back to the road, remember it, count nothing.
+        cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -9, -1)}
+        spur_to_tree = {(1, -2): (2, -2), (-1, -5): (-2, -5)}
+        empty_spur = (-1, -2)  # Same row as the first tree, no tree beside it.
+        for sp in (*spur_to_tree, empty_spur):
+            cells[sp] = "chop"
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            tree_cells=set(spur_to_tree.values()),
+            swing_lunge_cells=0.45,
+            trunk_radius_cells=1.4,
+        )
+        records = _install_swing_recorder(world)
+        with (
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
+            patch("maapetit.agent.action.tree_chopping.relative_camera", return_value=True),
+        ):
+            res = run_tree_chopping_loop(
+                world,
+                world,
+                self.vision,
+                chop_hits=3,
+                walk_step_s=0.22,
+                max_grid_steps=140,
+            )
+
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.stop_reason, "route_end")
+        self.assertEqual(res.trees_chopped, 2)
+        at_empty = [r for r in records if math.hypot(r[0] - empty_spur[0], r[1] - empty_spur[1]) <= 0.6]
+        self.assertEqual(len(at_empty), 1, f"swings at the empty tile: {at_empty}")
+        self.assertEqual(world.swings, 7)
+        tree_swings = [r for r in records if r not in at_empty]
+        _assert_each_spur_chopped_once_facing_it(self, tree_swings, spur_to_tree)
+        self.assertTrue(any("没有树" in m for m in world.logs), world.logs)
+        self.assertLessEqual(abs(world.wy - (-8.0)), 0.6)
+
     def test_low_stamina_mid_chop_recovers_via_safe_eat_or_stops_when_disabled(self) -> None:
         world = _VirtualTileWorld({(0, 0): "chop"}, start_xy=(0.0, 0.0), axe_equipped=True)
         world.toasts_queue.append("没有力气时无法使用工具")
@@ -1670,16 +1826,27 @@ class TreeChoppingLoopTests(unittest.TestCase):
         task_map = {item["name"]: item for item in task_cfg["task"]}
         self.assertIn("tree_chopping", task_map)
         self.assertEqual(task_map["tree_chopping"]["entry"], "MaaPetit_TreeChopping")
-        self.assertIn("TreeChopping_PathTile", task_map["tree_chopping"]["option"])
-        self.assertIn("TreeChopping_ChopTile", task_map["tree_chopping"]["option"])
+        # White-line routes by default; the tile pickers only show under the older colored-tile case.
+        self.assertIn("TreeChopping_Route", task_map["tree_chopping"]["option"])
+        self.assertNotIn("TreeChopping_PathTile", task_map["tree_chopping"]["option"])
+        route_opt = task_cfg["option"]["TreeChopping_Route"]
+        self.assertEqual(route_opt["default_case"], "line")
+        route_cases = {case["name"]: case for case in route_opt["cases"]}
+        self.assertEqual(route_cases["tiles"]["option"], ["TreeChopping_PathTile", "TreeChopping_ChopTile"])
+        for name, case in route_cases.items():
+            self.assertEqual(
+                case["pipeline_override"]["MaaPetit_TreeChopping"]["custom_action_param"]["route_style"], name
+            )
         self.assertIn("TreeChopping_AutoEat", task_map["tree_chopping"]["option"])
-        self.assertIn("TreeChopping_ChopInterval", task_map["tree_chopping"]["option"])
-        interval_input = task_cfg["option"]["TreeChopping_ChopInterval"]["inputs"][0]
-        self.assertEqual(interval_input["default"], "1.7")
+        # One setting: how long the one press of the attack button lasts per tree (it replaced the tap spacing).
+        self.assertIn("TreeChopping_ChopHold", task_map["tree_chopping"]["option"])
+        self.assertNotIn("TreeChopping_ChopInterval", task_map["tree_chopping"]["option"])
+        hold_input = task_cfg["option"]["TreeChopping_ChopHold"]["inputs"][0]
+        self.assertEqual(hold_input["default"], "3.5")
         self.assertEqual(
-            task_cfg["option"]["TreeChopping_ChopInterval"]["pipeline_override"]["MaaPetit_TreeChopping"][
+            task_cfg["option"]["TreeChopping_ChopHold"]["pipeline_override"]["MaaPetit_TreeChopping"][
                 "custom_action_param"
-            ]["chop_interval_s"],
+            ]["chop_hold_s"],
             "{seconds}",
         )
 
@@ -1688,8 +1855,10 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action"], "maapetit.tree_chopping")
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_hits"], 3)
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_interval_s"], 1.7)
+        self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_hold_s"], 3.5)
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["path_tile"], "square_stone")
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_tile"], "tan_square")
+        self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["route_style"], "line")
 
         main_src = (ROOT / "src" / "maapetit" / "agent" / "main.py").read_text(encoding="utf-8")
         self.assertIn("import maapetit.agent.action.tree_chopping", main_src)
@@ -1698,6 +1867,10 @@ class TreeChoppingLoopTests(unittest.TestCase):
         en_i18n = json.loads((ROOT / "resource" / "i18n" / "en_us.json").read_text(encoding="utf-8-sig"))
         self.assertEqual(zh_i18n["task.tree_chopping.label"], "自动砍树")
         self.assertEqual(en_i18n["task.tree_chopping.label"], "Auto Tree Chopping")
+        for case in route_opt["cases"]:
+            self.assertIn(case["label"][1:], zh_i18n)
+            self.assertIn(case["label"][1:], en_i18n)
+        self.assertIn("绿茵场", zh_i18n["task.tree_chopping.description"])
         path_opt = task_cfg["option"]["TreeChopping_PathTile"]
         self.assertEqual(path_opt["default_case"], "square_stone")
         # Every built-in tile case shows its build-menu icon and has both labels.
@@ -1721,6 +1894,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
             node_name="MaaPetit_TreeChopping",
             custom_action_param=json.dumps(
                 {
+                    "route_style": "tiles",
                     "path_tile": "custom",
                     "custom_path_hsv": "38-108, 14-68, 135-226",
                     "chop_tile": "custom",
@@ -1732,7 +1906,9 @@ class TreeChoppingLoopTests(unittest.TestCase):
                 }
             ),
         )
+        action_logs: list[str] = []
         fake_runtime = SimpleNamespace(
+            log=lambda msg, *args, **kwargs: action_logs.append(msg),
             context=fake_ctx,
             controller=SimpleNamespace(info={"type": "linux"}),
             stopped=False,
@@ -1748,15 +1924,28 @@ class TreeChoppingLoopTests(unittest.TestCase):
             ok = TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv)
 
         self.assertTrue(ok)
+        self.assertTrue(action_logs and action_logs[0].startswith("自动砍树 版本"), action_logs)
         self.assertEqual(captured["chop_hits"], 4)
         self.assertAlmostEqual(float(captured["chop_interval_s"]), 1.25)
         for raw, want in ((None, 1.7), ("", 1.7), ("abc", 1.7), ("nan", 1.7), (" 2.5 ", 2.5), ("0.1", 0.5), (9, 5.0)):
             self.assertAlmostEqual(tc._parse_chop_interval_s(raw), want, msg=repr(raw))
         self.assertAlmostEqual(float(captured["pickup_hold_s"]), 1.5)
         self.assertIs(captured["auto_eat"], False)
+        self.assertEqual(captured["route_style"], "tiles")
         resolved = captured["tile_preset"]
         self.assertEqual(getattr(resolved, "chop_ranges")[0].h_min, 170)
         self.assertEqual(getattr(resolved, "chop_ranges")[0].h_max, 10)
+
+        # The pipeline's own defaults: the white-line route, no tile preset.
+        captured.clear()
+        fake_argv.custom_action_param = json.dumps(common["MaaPetit_TreeChopping"]["custom_action_param"])
+        with (
+            patch("maapetit.agent.action.tree_chopping.Runtime", return_value=fake_runtime),
+            patch("maapetit.agent.action.tree_chopping.run_tree_chopping_loop", side_effect=_fake_loop),
+        ):
+            self.assertTrue(TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv))
+        self.assertEqual(captured["route_style"], "line")
+        self.assertIsNone(captured["tile_preset"])
 
 
 
@@ -1833,11 +2022,28 @@ class TreeChoppingSafetyTests(unittest.TestCase):
                 tc._save_trace_snapshot("00_start", frame)
                 tc._save_trace_step(1, frame)
             saved = sorted(f.relative_to(tmp).as_posix() for f in Path(tmp).rglob("*.jpg"))
-        # Under `debug/vision/`, which the desktop app's log cleanup and storage budget already cover.
+        # Directly in `debug/vision/`: the app's log export packs only that level (not subfolders), and its log
+        # cleanup and storage budget cover the folder.
         self.assertEqual(
             saved,
-            ["debug/vision/chop_tree_trace/00_start.jpg", "debug/vision/chop_tree_trace/seq/001.jpg"],
+            ["debug/vision/chop_tree_trace_00_start.jpg", "debug/vision/chop_tree_trace_seq_001.jpg"],
         )
+        with tempfile.TemporaryDirectory() as tmp, patch.object(diagnostics, "ROOT", Path(tmp)):
+            with patch.dict(os.environ, {"PI_MAAPETIT_DEV_MODE": "1"}):
+                for idx in range(tc.TRACE_SEQ_KEEP + 3):
+                    tc._save_trace_step(idx, frame)
+                kept = sorted(f.name for f in (Path(tmp) / "debug" / "vision").glob("chop_tree_trace_seq_*.jpg"))
+                self.assertEqual(len(kept), tc.TRACE_SEQ_KEEP)
+                self.assertEqual(kept[0], "chop_tree_trace_seq_003.jpg")
+                tc._save_trace_snapshot("00_start", frame)
+                tc._reset_trace_sequence()  # A new run drops the old steps, keeps its own start frame.
+                left = sorted(f.name for f in (Path(tmp) / "debug" / "vision").glob("*.jpg"))
+            self.assertEqual(left, ["chop_tree_trace_00_start.jpg"])
+
+    def test_step_log_marks_an_empty_side_under_a_canopy(self) -> None:
+        self.assertEqual(tc._cell_log(SimpleNamespace(kind="none", canopy_ratio=0.85)), "none/冠0.85")
+        self.assertEqual(tc._cell_log(SimpleNamespace(kind="none", canopy_ratio=0.10)), "none")
+        self.assertEqual(tc._cell_log(SimpleNamespace(kind="chop", canopy_ratio=0.85)), "chop")
 
     def test_stop_during_a_timed_hold_still_releases_the_key_and_keeps_the_stop_error(self) -> None:
         adapter = _StopDuringHoldAdapter(_FakeBindings(), stop_during_wait=True)

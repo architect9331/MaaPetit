@@ -74,3 +74,6 @@ SKILL.md
 /.github/prompts/
 /.github/agents/
 .local/
+
+# Written into tester packages by the packaging step (build tag, commit, time); never committed.
+src/maapetit/agent/build_info.json

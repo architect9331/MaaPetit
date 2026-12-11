@@ -1,5 +1,39 @@
 {
   "option": {
+    "TreeChopping_Route": {
+      "type": "select",
+      "label": "$option.TreeChopping_Route.label",
+      "description": "$option.TreeChopping_Route.description",
+      "default_case": "line",
+      "cases": [
+        {
+          "name": "line",
+          "label": "$option.TreeChopping_Route.case.line",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "route_style": "line"
+              }
+            }
+          }
+        },
+        {
+          "name": "tiles",
+          "label": "$option.TreeChopping_Route.case.tiles",
+          "option": [
+            "TreeChopping_PathTile",
+            "TreeChopping_ChopTile"
+          ],
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "route_style": "tiles"
+              }
+            }
+          }
+        }
+      ]
+    },
     "TreeChopping_PathTile": {
       "type": "select",
       "label": "$option.TreeChopping_PathTile.label",
@@ -124,24 +158,24 @@
         }
       }
     },
-    "TreeChopping_ChopInterval": {
+    "TreeChopping_ChopHold": {
       "type": "input",
-      "label": "$option.TreeChopping_ChopInterval.label",
-      "description": "$option.TreeChopping_ChopInterval.description",
+      "label": "$option.TreeChopping_ChopHold.label",
+      "description": "$option.TreeChopping_ChopHold.description",
       "inputs": [
         {
           "name": "seconds",
-          "label": "$option.TreeChopping_ChopInterval.input.seconds.label",
-          "default": "1.7",
-          "placeholder": "1.7",
-          "verify": "^\\s*(0\\.[5-9][0-9]?|[1-4](\\.[0-9]{1,2})?|5(\\.0{1,2})?)\\s*$",
-          "pattern_msg": "$option.TreeChopping_ChopInterval.pattern_msg"
+          "label": "$option.TreeChopping_ChopHold.input.seconds.label",
+          "default": "3.5",
+          "placeholder": "3.5",
+          "verify": "^\\s*([1-9](\\.[0-9]{1,2})?|1[0-4](\\.[0-9]{1,2})?|15(\\.0{1,2})?)\\s*$",
+          "pattern_msg": "$option.TreeChopping_ChopHold.pattern_msg"
         }
       ],
       "pipeline_override": {
         "MaaPetit_TreeChopping": {
           "custom_action_param": {
-            "chop_interval_s": "{seconds}"
+            "chop_hold_s": "{seconds}"
           }
         }
       }
@@ -193,9 +227,8 @@
         "petit_linux_portal"
       ],
       "option": [
-        "TreeChopping_PathTile",
-        "TreeChopping_ChopTile",
-        "TreeChopping_ChopInterval",
+        "TreeChopping_Route",
+        "TreeChopping_ChopHold",
         "TreeChopping_AutoEat"
       ]
     }
