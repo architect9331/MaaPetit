@@ -124,6 +124,28 @@
         }
       }
     },
+    "TreeChopping_ChopInterval": {
+      "type": "input",
+      "label": "$option.TreeChopping_ChopInterval.label",
+      "description": "$option.TreeChopping_ChopInterval.description",
+      "inputs": [
+        {
+          "name": "seconds",
+          "label": "$option.TreeChopping_ChopInterval.input.seconds.label",
+          "default": "1.7",
+          "placeholder": "1.7",
+          "verify": "^\\s*(0\\.[5-9][0-9]?|[1-4](\\.[0-9]{1,2})?|5(\\.0{1,2})?)\\s*$",
+          "pattern_msg": "$option.TreeChopping_ChopInterval.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_TreeChopping": {
+          "custom_action_param": {
+            "chop_interval_s": "{seconds}"
+          }
+        }
+      }
+    },
     "TreeChopping_AutoEat": {
       "type": "switch",
       "label": "$option.Fishing_AutoEat.label",
@@ -173,6 +195,7 @@
       "option": [
         "TreeChopping_PathTile",
         "TreeChopping_ChopTile",
+        "TreeChopping_ChopInterval",
         "TreeChopping_AutoEat"
       ]
     }

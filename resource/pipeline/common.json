@@ -288,7 +288,7 @@
       "custom_path_hsv": "",
       "custom_chop_hsv": "",
       "chop_hits": 3,
-      "chop_interval_s": 1.0,
+      "chop_interval_s": 1.7,
       "pickup_hold_s": 1.0,
       "auto_eat": true,
       "align_camera": true,

@@ -332,5 +332,9 @@
   "option.TreeChopping_CustomHsv.description": "按 OpenCV HSV 范围填写「H最小-H最大, S最小-S最大, V最小-V最大」（H 为 0–179，S/V 为 0–255；多段色域可用分号 ; 分隔）。",
   "option.TreeChopping_CustomHsv.input.hsv.label": "HSV 范围",
   "option.TreeChopping_CustomHsv.pattern_msg": "请按「H最小-H最大, S最小-S最大, V最小-V最大」格式填写（例如 38-108, 14-68, 135-226）。",
+  "option.TreeChopping_ChopInterval.label": "挥斧间隔（秒）",
+  "option.TreeChopping_ChopInterval.description": "相邻两次挥斧之间的秒数（每棵树挥 3 次）。一次挥斧从抬起到把斧头收回约 1.4 秒，间隔太短时后一下会被游戏忽略，树只挨两下就去拾取了；默认 1.7 秒，仍常见只砍两下时可调大，可填 0.5–5。",
+  "option.TreeChopping_ChopInterval.input.seconds.label": "秒数",
+  "option.TreeChopping_ChopInterval.pattern_msg": "请填写 0.5–5 之间的秒数（最多两位小数），例如 1.7。",
   "option.TreeChopping_AutoEat.description": "循迹与挥斧前检测体力状态，饥饿值为 0 或提示没有力气且快捷栏已配置食物时自动按 Z 补充；未配置或食物耗尽时安全停机。"
 }

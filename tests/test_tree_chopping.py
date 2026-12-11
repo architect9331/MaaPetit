@@ -38,6 +38,7 @@ from maapetit.agent.tree_chopping_vision import (
     calibrate_path_lab_anchor,
     choose_forward_quarter_turns,
     choose_next_grid_direction,
+    detect_path_lighting,
     ensure_axe_equipped,
     estimate_grid_skew_deg,
     evaluate_view_visibility,
@@ -1332,6 +1333,45 @@ class TreeChoppingLoopTests(unittest.TestCase):
         _assert_each_spur_chopped_once_facing_it(self, swing_records, spur_to_tree)
         self.assertLessEqual(abs(world.wx), 0.35)
 
+    def test_swings_are_spaced_tap_to_tap_by_the_interval(self) -> None:
+        # 12-11 evening recording: one swing (raise, strike, pull the axe back out of the trunk) took ~1.4 s while the
+        # taps came ~1.3 s apart (1.0 s plus the frame grab and stamina check in between), so the 2nd of 3 taps landed
+        # mid-swing and was dropped: the tree took two hits. The check now comes out of the interval.
+        cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -5, -1)}
+        spur_to_tree = {(1, -2): (2, -2)}
+        cells.update({sp: "chop" for sp in spur_to_tree})
+        world = _VirtualTileWorld(
+            cells, start_xy=(0.0, 0.0), axe_equipped=True, tree_cells=set(spur_to_tree.values()), enable_camera_yaw=True
+        )
+        clock = [0.0]
+        taps: list[float] = []
+        orig_click, orig_capture = world.click_mouse, world.capture
+
+        def _sleep(seconds: float) -> None:
+            clock[0] += max(0.0, float(seconds))
+
+        def _click(button: int, seconds: float = 0.05) -> bool:
+            if button == 0:
+                taps.append(clock[0])
+            clock[0] += seconds
+            return orig_click(button, seconds=seconds)
+
+        def _capture() -> np.ndarray:
+            clock[0] += 0.3  # A slow frame grab plus stamina check.
+            return orig_capture()
+
+        world.sleep = _sleep  # type: ignore[method-assign]
+        world.click_mouse = _click  # type: ignore[method-assign]
+        world.capture = _capture  # type: ignore[method-assign]
+        with _patched_camera(world), patch.object(tc.time, "perf_counter", lambda: clock[0]):
+            res = run_tree_chopping_loop(
+                world, world, self.vision, chop_hits=3, chop_interval_s=1.7, walk_step_s=0.22, max_grid_steps=60
+            )
+        self.assertEqual(res.trees_chopped, 1, world.logs[-6:])
+        self.assertEqual(len(taps), 3, taps)
+        for gap in (taps[1] - taps[0], taps[2] - taps[1]):
+            self.assertAlmostEqual(gap, 1.7, delta=0.01)
+
     def test_walk_trim_steers_back_onto_road_column(self) -> None:
         # The lateral trim rides on the `W` step (`A`/`D` held together with `W`), never a standing tap.
         cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -9, -1)}
@@ -1633,11 +1673,21 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertIn("TreeChopping_PathTile", task_map["tree_chopping"]["option"])
         self.assertIn("TreeChopping_ChopTile", task_map["tree_chopping"]["option"])
         self.assertIn("TreeChopping_AutoEat", task_map["tree_chopping"]["option"])
+        self.assertIn("TreeChopping_ChopInterval", task_map["tree_chopping"]["option"])
+        interval_input = task_cfg["option"]["TreeChopping_ChopInterval"]["inputs"][0]
+        self.assertEqual(interval_input["default"], "1.7")
+        self.assertEqual(
+            task_cfg["option"]["TreeChopping_ChopInterval"]["pipeline_override"]["MaaPetit_TreeChopping"][
+                "custom_action_param"
+            ]["chop_interval_s"],
+            "{seconds}",
+        )
 
         common = json.loads((ROOT / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8-sig"))
         self.assertIn("MaaPetit_TreeChopping", common)
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action"], "maapetit.tree_chopping")
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_hits"], 3)
+        self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_interval_s"], 1.7)
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["path_tile"], "square_stone")
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_tile"], "tan_square")
 
@@ -1676,7 +1726,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
                     "chop_tile": "custom",
                     "custom_chop_hsv": "170-10, 120-255, 130-245",
                     "chop_hits": 4,
-                    "chop_interval_s": 1.2,
+                    "chop_interval_s": "1.25",  # The option substitutes the typed text.
                     "pickup_hold_s": 1.5,
                     "auto_eat": False,
                 }
@@ -1699,7 +1749,9 @@ class TreeChoppingLoopTests(unittest.TestCase):
 
         self.assertTrue(ok)
         self.assertEqual(captured["chop_hits"], 4)
-        self.assertAlmostEqual(float(captured["chop_interval_s"]), 1.2)
+        self.assertAlmostEqual(float(captured["chop_interval_s"]), 1.25)
+        for raw, want in ((None, 1.7), ("", 1.7), ("abc", 1.7), ("nan", 1.7), (" 2.5 ", 2.5), ("0.1", 0.5), (9, 5.0)):
+            self.assertAlmostEqual(tc._parse_chop_interval_s(raw), want, msg=repr(raw))
         self.assertAlmostEqual(float(captured["pickup_hold_s"]), 1.5)
         self.assertIs(captured["auto_eat"], False)
         resolved = captured["tile_preset"]
@@ -1911,6 +1963,102 @@ class TreeChoppingSafetyTests(unittest.TestCase):
         # A custom HSV range keeps the generic tolerances.
         custom = build_tile_preset(path_tile="custom", custom_path_hsv="0-179, 0-50, 70-226")
         self.assertEqual((custom.lab_a_tol, custom.lab_b_tol, custom.lab_b_gate), (17, 17, 25))
+
+    def test_square_stone_at_night_reads_the_blue_road_and_the_grey_green_task_tiles(self) -> None:
+        # 12-11 evening run (16:10): at night the grey road turns a saturated dark blue and the tan task tile the
+        # grey-green of the road's daytime shade. The day rules found no road and took the task tiles beside a
+        # chop point for road, so the walk swayed between them, saw a false corner and ended four trees in.
+        preset = build_tile_preset(path_tile="square_stone", chop_tile="tan_square")
+        ox, oy = PLAYER_TILE_CENTER_XY
+        # Median BGR measured in the recording.
+        grass, crown = (14, 33, 9), (33, 49, 18)
+        road, road_moonlit, task_tile = (73, 42, 25), (147, 105, 71), (91, 104, 96)
+        frame = np.full((720, 1280, 3), grass, dtype=np.uint8)
+        frame[100:720, ox - 45 : ox + 45] = road
+        frame[100:250, ox - 45 : ox + 45] = road_moonlit
+        frame[oy - 28 : oy + 28, ox - 155 : ox - 70] = task_tile
+        frame[oy - 28 : oy + 28, ox + 70 : ox + 155] = task_tile
+        frame[120:330, 150:450] = crown
+
+        # The task tile's night color is just what the day rules take for the shaded road.
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        day_rules = [rng for rng in preset.path_ranges if rng.lighting == "day"]
+        self.assertTrue(any(bool(rng.match(hsv, frame)[oy, ox - 110]) for rng in day_rules))
+
+        self.assertEqual(detect_path_lighting(frame, preset), "night")
+        calibration = calibrate_path_lab_anchor(frame, preset=preset)
+        assert calibration is not None
+        self.assertEqual(calibration.lighting, "night")
+        for cal in (None, calibration):
+            path, chop, _canopy = segment_tiles_and_canopy(frame, preset=preset, calibration=cal)
+            self.assertGreater(float(np.mean(path[oy + 40 : 700, ox - 35 : ox + 35] > 0)), 0.9, "road")
+            self.assertGreater(float(np.mean(path[110:240, ox - 35 : ox + 35] > 0)), 0.9, "moonlit road")
+            for x0 in (ox - 145, ox + 80):
+                tile = (slice(oy - 20, oy + 20), slice(x0, x0 + 65))
+                self.assertEqual(int(np.count_nonzero(path[tile])), 0, "task tile is not road")
+                self.assertGreater(float(np.mean(chop[tile] > 0)), 0.9, "task tile")
+            self.assertEqual(int(np.count_nonzero(path[:, : ox - 160])), 0, "grass / crown")
+            grid = analyze_tile_grid(frame, preset=preset, calibration=cal)
+            self.assertEqual(grid.center.kind, "path")
+            self.assertEqual(grid.neighbors["north"].kind, "path")
+            self.assertEqual(grid.neighbors["west"].kind, "chop")
+            self.assertEqual(grid.neighbors["east"].kind, "chop")
+
+    def test_night_vote_at_a_start_beside_a_chop_pair_and_teal_crowns_beside_the_road(self) -> None:
+        # 17:57 dusk run: the start tile sat right below a chop pair, so the short stretch of blue road left in view
+        # by the costume was outvoted by the two grey-green task tiles (which the day rules match too) and the light
+        # stayed unknown; and the dark teal conifer crowns came close enough to the blue road rule to read as road.
+        preset = build_tile_preset(path_tile="square_stone", chop_tile="tan_square")
+        ox, oy = PLAYER_TILE_CENTER_XY
+        crown = cv2.cvtColor(np.uint8([[[99, 210, 50]]]), cv2.COLOR_HSV2BGR)[0, 0]
+        frame = np.full((720, 1280, 3), (14, 33, 9), dtype=np.uint8)
+        frame[100 : oy + 30, ox - 30 : ox + 30] = (73, 42, 25)  # Road starts at the feet and runs up.
+        frame[oy - 150 : oy - 100, ox - 130 : ox - 35] = (91, 104, 96)  # Task tile pair one row up.
+        frame[oy - 150 : oy - 100, ox + 35 : ox + 130] = (91, 104, 96)
+        frame[oy - 60 : oy + 160, ox - 330 : ox - 150] = crown
+        frame[oy - 60 : oy + 160, ox + 150 : ox + 330] = crown
+
+        self.assertEqual(detect_path_lighting(frame, preset), "night")
+        calibration = calibrate_path_lab_anchor(frame, preset=preset)
+        assert calibration is not None
+        self.assertEqual(calibration.lighting, "night")
+        path, chop, _canopy = segment_tiles_and_canopy(frame, preset=preset, calibration=calibration)
+        for x0, x1 in ((ox - 330, ox - 150), (ox + 150, ox + 330)):
+            self.assertEqual(int(np.count_nonzero(path[oy - 60 : oy + 160, x0:x1])), 0, "crown")
+        self.assertGreater(float(np.mean(path[120:270, ox - 25 : ox + 25] > 0)), 0.9, "road")
+        self.assertGreater(float(np.mean(chop[oy - 145 : oy - 105, ox - 125 : ox - 40] > 0)), 0.9, "task tile")
+
+    def test_lighting_read_under_the_feet_is_kept_for_the_run(self) -> None:
+        preset = build_tile_preset(path_tile="square_stone", chop_tile="tan_square")
+        ox, _oy = PLAYER_TILE_CENTER_XY
+        night = np.full((720, 1280, 3), (14, 33, 9), dtype=np.uint8)
+        night[100:720, ox - 45 : ox + 45] = (73, 42, 25)
+        day = self._grey_road_frame()
+        night_cal = _refresh_calibration(night, preset, None, road_column=False)
+        day_cal = _refresh_calibration(day, preset, None, road_column=False)
+        assert night_cal is not None and day_cal is not None
+        self.assertEqual((night_cal.lighting, day_cal.lighting), ("night", "day"))
+        self.assertEqual(detect_path_lighting(day, preset), "day")
+
+        # Still on the blue road, but grey ground all around it leaves the vote undecided: the night rules stay.
+        mixed = np.full((720, 1280, 3), (123, 120, 111), dtype=np.uint8)
+        mixed[100:720, ox - 45 : ox + 45] = (73, 42, 25)
+        self.assertIsNone(detect_path_lighting(mixed, preset))
+        self.assertIs(_refresh_calibration(mixed, preset, night_cal, road_column=False), night_cal)
+        # A sample that votes for the other light is rejected too.
+        self.assertIs(_refresh_calibration(day, preset, night_cal, road_column=False), night_cal)
+
+        # An anchor taken while the light was undecided gives way to the first decisive vote, even across a jump.
+        undecided = dataclasses.replace(night_cal, lighting=None, l_ref=night_cal.l_ref + 40)
+        self.assertEqual(_refresh_calibration(night, preset, undecided, road_column=False), night_cal)
+
+        # Styles without light-specific rules never get a lighting and keep every rule on.
+        fan = np.full((720, 1280, 3), (32, 146, 120), dtype=np.uint8)
+        fan[:, 600:680] = (225, 150, 76)
+        fan_cal = calibrate_path_lab_anchor(fan, preset="fan_stone_tan")
+        assert fan_cal is not None
+        self.assertIsNone(fan_cal.lighting)
+        self.assertIsNone(detect_path_lighting(fan, "fan_stone_tan"))
 
     def _grey_road_frame(self) -> np.ndarray:
         lawn = cv2.cvtColor(np.uint8([[[54, 158, 162]]]), cv2.COLOR_HSV2BGR)[0, 0]

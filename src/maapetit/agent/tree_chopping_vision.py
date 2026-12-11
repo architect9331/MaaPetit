@@ -102,9 +102,20 @@ _CANOPY_V_MIN = 20
 _CANOPY_V_MAX = 168
 
 
+TILE_LIGHTING_ANY = "any"
+TILE_LIGHTING_DAY = "day"
+TILE_LIGHTING_NIGHT = "night"
+
+
 @dataclass(frozen=True)
 class TileColorRange:
-    """Single HSV (+ optional G-R channel guard) color rule for a floor tile style."""
+    """Single HSV (+ optional G-R channel guard) color rule for a floor tile style.
+
+    `lighting` marks a rule that only describes the tile under one light (`"day"` / `"night"`); `"any"` rules
+    always apply. When a path style has both kinds, the live lighting is read from the road under the feet
+    (see `detect_path_lighting`) and the other light's rules are switched off: at night the task tile can
+    look exactly like the path tile does by day.
+    """
 
     h_min: int
     h_max: int
@@ -116,6 +127,8 @@ class TileColorRange:
     max_g_minus_r: int | None = None
     min_b_minus_r: int | None = None
     max_b_minus_g: int | None = None
+    min_b_minus_g: int | None = None
+    lighting: str = TILE_LIGHTING_ANY
 
     def match(
         self,
@@ -146,9 +159,12 @@ class TileColorRange:
         if self.min_b_minus_r is not None:
             b_minus_r = bgr[:, :, 0].astype(np.int16) - bgr[:, :, 2].astype(np.int16)
             mask = mask & (b_minus_r >= int(self.min_b_minus_r))
-        if self.max_b_minus_g is not None:
+        if self.max_b_minus_g is not None or self.min_b_minus_g is not None:
             b_minus_g = bgr[:, :, 0].astype(np.int16) - bgr[:, :, 1].astype(np.int16)
-            mask = mask & (b_minus_g <= int(self.max_b_minus_g))
+            if self.max_b_minus_g is not None:
+                mask = mask & (b_minus_g <= int(self.max_b_minus_g))
+            if self.min_b_minus_g is not None:
+                mask = mask & (b_minus_g >= int(self.min_b_minus_g))
         return mask
 
 
@@ -199,6 +215,9 @@ DEFAULT_TILE_PRESET_NAME = "fan_stone_tan"
 #   S 15-34, V 76-130, G - R 8..14, B - R 3..16`), in direct sun a warm beige (`H 23-27, S 56-67, V 160-207,
 #   G - R -12..-5, B - R -50..-40`). Lab `a` stays at `122..127` in both, so its Lab extension is kept tight
 #   (`a +-6`, `b +-10`: the wide default caught the pond rim), and the `b` gate is widened to span both lights.
+#   At dusk and night (12-11 evening runs) it turns a saturated dark blue (`H 105-110, S 130-185, V 48-158,
+#   B - R >= 43, B - G >= 26`) while the tan task tile turns the grey-green of its daytime shade (`H 42-80, S 21-46`), so the
+#   grey and beige rules are day-only and a night-only blue rule takes over (see `TileColorRange.lighting`).
 # In-game build-menu icons for the selectable styles live in `resource/icons/tree_chopping/<name>.png`.
 TILE_STYLES: dict[str, SingleTileStyle] = {
     "square_stone": SingleTileStyle(
@@ -216,6 +235,7 @@ TILE_STYLES: dict[str, SingleTileStyle] = {
                 min_g_minus_r=-18,
                 max_g_minus_r=16,
                 min_b_minus_r=-32,
+                lighting=TILE_LIGHTING_DAY,
             ),
             # Sunlit warm beige. Kept off the tan task tile (`S 127-145, G - R -37..-27`) and the peach beach
             # sand (`H 12-14, S 119-127, G - R ~ -66`).
@@ -229,6 +249,20 @@ TILE_STYLES: dict[str, SingleTileStyle] = {
                 min_g_minus_r=-16,
                 max_g_minus_r=-1,
                 min_b_minus_r=-62,
+                lighting=TILE_LIGHTING_DAY,
+            ),
+            # Moonlit dark blue (`H 105-110, B - G 26-47`). Night grass (`B - R <= 6`), the pond (`B - G <= 5`) and
+            # the dark teal conifer crowns of the 17:57 dusk run (`H 97-99, S ~210, B - G ~10`) stay off it.
+            TileColorRange(
+                h_min=100,
+                h_max=120,
+                s_min=70,
+                s_max=215,
+                v_min=36,
+                v_max=200,
+                min_b_minus_r=30,
+                min_b_minus_g=20,
+                lighting=TILE_LIGHTING_NIGHT,
             ),
         ),
         lab_a_tol=6,
@@ -567,6 +601,13 @@ class TileWaypoint:
 
 
 CALIBRATION_NEAREST_PX: int = 1500
+# Lighting vote: path-rule pixels of each light inside this disc around the feet. The night rule is specific
+# (<= 26 px of it by day, 12-11 runs) while the day rules also catch grey things at night: the task tiles (left out
+# of the day vote: at a start right beside a chop pair they outnumbered the short road in view), rocks, the
+# costume. So night wins on a plain majority and day only when the night rule is nearly absent.
+LIGHTING_VOTE_RADIUS_PX: int = 175
+LIGHTING_VOTE_MIN_PX: int = 300
+LIGHTING_DAY_MAX_NIGHT_SHARE: float = 0.125
 
 
 @dataclass(frozen=True)
@@ -577,6 +618,8 @@ class TileLabCalibration:
     a_ref: int
     b_ref: int
     enable_relative_tan_chop: bool = True
+    # `"day"` / `"night"` when the path style has light-specific rules and the road under the feet decided it.
+    lighting: str | None = None
 
 
 def _uses_default_fan_tan_pair(resolved: TilePreset) -> bool:
@@ -584,6 +627,79 @@ def _uses_default_fan_tan_pair(resolved: TilePreset) -> bool:
         resolved.path_ranges == TILE_STYLES["fan_stone"].ranges
         and resolved.chop_ranges == TILE_STYLES["tan_square"].ranges
     )
+
+
+def _has_lighting_rules(ranges: tuple[TileColorRange, ...]) -> bool:
+    return any(rng.lighting != TILE_LIGHTING_ANY for rng in ranges)
+
+
+def active_path_ranges(resolved: TilePreset, lighting: str | None) -> tuple[TileColorRange, ...]:
+    """Path rules in force under `lighting` (all of them while the lighting is unknown)."""
+    if lighting is None:
+        return resolved.path_ranges
+    return tuple(rng for rng in resolved.path_ranges if rng.lighting in (TILE_LIGHTING_ANY, lighting))
+
+
+def _detect_path_lighting_hsv(
+    hsv: np.ndarray,
+    bgr: np.ndarray,
+    resolved: TilePreset,
+    origin_xy: tuple[int, int],
+) -> str | None:
+    if not _has_lighting_rules(resolved.path_ranges):
+        return None
+    h, w = hsv.shape[:2]
+    sx = w / 1280.0
+    sy = h / 720.0
+    ox = int(round(origin_xy[0] * sx))
+    oy = int(round(origin_xy[1] * sy))
+    r = int(round(LIGHTING_VOTE_RADIUS_PX * max(sx, sy)))
+    y0, y1 = max(0, oy - r), min(h, oy + r + 1)
+    x0, x1 = max(0, ox - r), min(w, ox + r + 1)
+    if y1 <= y0 or x1 <= x0:
+        return None
+    hsv_w = hsv[y0:y1, x0:x1]
+    bgr_w = bgr[y0:y1, x0:x1]
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    usable = (build_chop_hud_mask(h, w) == 0) & (build_player_sprite_mask(h, w) == 0)
+    usable = usable[y0:y1, x0:x1] & (((xx - ox) ** 2 + (yy - oy) ** 2) <= r * r)
+    task_tile = np.zeros(usable.shape, dtype=bool)
+    for rng in resolved.chop_ranges:
+        task_tile |= rng.match(hsv_w, bgr_w)
+    votes: dict[str, int] = {}
+    for light in (TILE_LIGHTING_DAY, TILE_LIGHTING_NIGHT):
+        hit = np.zeros(usable.shape, dtype=bool)
+        for rng in resolved.path_ranges:
+            if rng.lighting == light:
+                hit |= rng.match(hsv_w, bgr_w)
+        if light == TILE_LIGHTING_DAY:
+            hit &= ~task_tile
+        votes[light] = int(np.count_nonzero(hit & usable))
+    min_px = max(1, int(round(LIGHTING_VOTE_MIN_PX * sx * sy)))
+    day, night = votes[TILE_LIGHTING_DAY], votes[TILE_LIGHTING_NIGHT]
+    if night >= min_px and night >= day:
+        return TILE_LIGHTING_NIGHT
+    if day >= min_px and night <= LIGHTING_DAY_MAX_NIGHT_SHARE * day:
+        return TILE_LIGHTING_DAY
+    return None
+
+
+def detect_path_lighting(
+    frame: np.ndarray | None,
+    preset: TilePreset | str | Mapping[str, Any] | None = None,
+    *,
+    origin_xy: tuple[int, int] = PLAYER_TILE_CENTER_XY,
+) -> str | None:
+    """Read `"day"` / `"night"` off the road around the feet, for path styles with light-specific rules.
+
+    Returns `None` when the style has no such rules, or when neither light clearly wins (dusk, no road in
+    view): then every rule stays on, as before.
+    """
+    if frame is None or frame.ndim != 3 or not frame.size:
+        return None
+    resolved = resolve_tile_preset(preset)
+    bgr = frame[:, :, :3]
+    return _detect_path_lighting_hsv(cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV), bgr, resolved, origin_xy)
 
 
 def calibrate_path_lab_anchor(
@@ -608,9 +724,10 @@ def calibrate_path_lab_anchor(
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     hud_ok = build_chop_hud_mask(h, w) == 0
     player_ok = build_player_sprite_mask(h, w) == 0
+    lighting = _detect_path_lighting_hsv(hsv, bgr, resolved, origin_xy)
 
     seed = np.zeros((h, w), dtype=bool)
-    for rng in resolved.path_ranges:
+    for rng in active_path_ranges(resolved, lighting):
         seed |= rng.match(hsv, bgr)
     seed &= hud_ok & player_ok
 
@@ -642,6 +759,7 @@ def calibrate_path_lab_anchor(
         a_ref=a_med,
         b_ref=b_med,
         enable_relative_tan_chop=_uses_default_fan_tan_pair(resolved),
+        lighting=lighting,
     )
 
 
@@ -701,8 +819,11 @@ def _segment_tiles_and_canopy_uncached(
     hud = build_chop_hud_mask(h, w) == 0
     player_free = build_player_sprite_mask(h, w) == 0
 
+    lighting = calibration.lighting if calibration is not None else None
+    if lighting is None:
+        lighting = _detect_path_lighting_hsv(hsv, bgr, resolved, PLAYER_TILE_CENTER_XY)
     path_bool = np.zeros((h, w), dtype=bool)
-    for rng in resolved.path_ranges:
+    for rng in active_path_ranges(resolved, lighting):
         path_bool |= rng.match(hsv, bgr)
     path_bool &= hud
 

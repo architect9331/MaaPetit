@@ -81,7 +81,11 @@ from maapetit.agent.tree_chopping_vision import (
 _LSHIFT_BINDING = Binding("key", VK_LSHIFT)
 
 DEFAULT_CHOP_HITS: int = 3
-DEFAULT_CHOP_INTERVAL_S: float = 1.0
+# Tap-to-tap swing spacing. One swing (raise, strike, pull the axe back out of the trunk) takes ~1.4 s, and a tap
+# during it is dropped: at ~1.3 s spacing the 2nd of 3 taps landed mid-swing and the tree took only two hits.
+DEFAULT_CHOP_INTERVAL_S: float = 1.7
+MIN_CHOP_INTERVAL_S: float = 0.5
+MAX_CHOP_INTERVAL_S: float = 5.0
 DEFAULT_PICKUP_HOLD_S: float = 1.0
 DEFAULT_WALK_STEP_S: float = 0.22
 DEFAULT_MAX_GRID_STEPS: int = 600
@@ -96,6 +100,7 @@ YAW_DAMPED_PX_PER_DEG: float = 12.2
 YAW_CAMERA_SETTLE_S: float = 0.18
 
 CALIBRATION_COLUMN_HALF_WIDTH_PX: int = 60
+_LIGHTING_LABELS: dict[str, str] = {"day": "白天", "night": "夜间"}
 CALIBRATION_MAX_JUMP_A: int = 9
 CALIBRATION_MAX_JUMP_B: int = 13
 CALIBRATION_MAX_JUMP_L: int = 45
@@ -418,6 +423,10 @@ def _refresh_calibration(
 
     Nothing is re-sampled unless the feet stand on road pixels under the current anchor: off the road,
     small accepted steps toward grass / cliff stone would otherwise creep the anchor away from the road.
+
+    Once the lighting (`"day"` / `"night"`, path styles with light-specific rules only) is known it is kept for
+    the run: a sample voting otherwise, or not at all, is rejected. A first decisive vote replaces an anchor
+    taken while it was still unknown, even across a large jump, since that anchor was sampled with every rule on.
     """
     if frame is None:
         return current
@@ -438,6 +447,11 @@ def _refresh_calibration(
         return current
     if current is None:
         return cand
+    if current.lighting is not None:
+        if cand.lighting != current.lighting:
+            return current
+    elif cand.lighting is not None:
+        return cand
     if (
         abs(cand.a_ref - current.a_ref) > CALIBRATION_MAX_JUMP_A
         or abs(cand.b_ref - current.b_ref) > CALIBRATION_MAX_JUMP_B
@@ -445,6 +459,17 @@ def _refresh_calibration(
     ):
         return current
     return cand
+
+
+def _parse_chop_interval_s(value: object) -> float:
+    """Swing interval from the task option (a seconds string such as `"1.7"`), clamped; default when unreadable."""
+    try:
+        seconds = float(str(value).strip()) if value is not None and str(value).strip() else DEFAULT_CHOP_INTERVAL_S
+    except ValueError:
+        seconds = DEFAULT_CHOP_INTERVAL_S
+    if not math.isfinite(seconds):
+        seconds = DEFAULT_CHOP_INTERVAL_S
+    return min(MAX_CHOP_INTERVAL_S, max(MIN_CHOP_INTERVAL_S, seconds))
 
 
 def _has_vitality_exhausted_toast(runtime: Runtime, frame: np.ndarray | None) -> bool:
@@ -769,10 +794,10 @@ def _execute_chop_and_pickup(
     interval = max(0.20, float(chop_interval_s))
 
     while swings_done < total_hits and not runtime.stopped:
+        t_tap = time.perf_counter()
         _tap_primary_action(runtime, adapter, seconds=0.06)
 
         first_wait = min(0.45, interval * 0.5)
-        rest_wait = max(0.0, interval - first_wait)
         runtime.sleep(first_wait)
         mid_frame = runtime.capture()
         if _has_low_stamina_signal(runtime, food_vision, mid_frame):
@@ -800,6 +825,8 @@ def _execute_chop_and_pickup(
             runtime.sleep(0.14)
             continue
 
+        # Tap to tap: the capture and stamina check above come out of the interval instead of adding to it.
+        rest_wait = interval - (time.perf_counter() - t_tap)
         if rest_wait > 0.0:
             runtime.sleep(rest_wait)
         swings_done += 1
@@ -1484,6 +1511,9 @@ def _run_tree_chopping_route(
             f"自动砍树已启动（地砖方案：{preset.label_zh}，每棵挥斧 {max(1, int(chop_hits))} 次，"
             f"间隔 {float(chop_interval_s):.1f}s，长按拾取 {float(pickup_hold_s):.1f}s）。"
         )
+        lighting = None if calibration is None else calibration.lighting
+        if lighting is not None:
+            runtime.log(f"按脚下路面判断当前为{_LIGHTING_LABELS.get(lighting, lighting)}光照，本次运行沿用此配色。", detail=True)
 
         memories: list[_ChopMemory] = []
         loop_idx = 0
@@ -1653,7 +1683,7 @@ def _run_tree_chopping_route(
                 f"rail={'-' if view.rail_x is None else f'{view.rail_x - float(ox):+.0f}'} "
                 f"ahead={view.ahead_path_px} far={view.far_ahead_path_px} 转角后={progress_since_corner:.0f} "
                 f"新砖={[(t.side, round(t.dx), round(t.dy)) for t in fresh_tiles]} 记忆={len(memories)} "
-                f"cal={'-' if calibration is None else (calibration.l_ref, calibration.a_ref, calibration.b_ref)} "
+                f"cal={'-' if calibration is None else (calibration.l_ref, calibration.a_ref, calibration.b_ref, calibration.lighting or '-')} "
                 f"速度={fwd_speed:.0f}"
                 f"{f' 记忆随路平移={rail_followed:+.0f}' if rail_followed else ''} "
                 f"感知={(time.perf_counter() - t_loop) * 1000.0:.0f}ms",
@@ -2120,7 +2150,7 @@ class TreeChoppingAction(CustomAction):
             runtime.log(f"地砖色域配置错误：{err}")
             return False
         chop_hits = max(1, int(params.get("chop_hits", DEFAULT_CHOP_HITS)))
-        chop_interval_s = max(0.20, float(params.get("chop_interval_s", DEFAULT_CHOP_INTERVAL_S)))
+        chop_interval_s = _parse_chop_interval_s(params.get("chop_interval_s"))
         pickup_hold_s = max(0.20, float(params.get("pickup_hold_s", DEFAULT_PICKUP_HOLD_S)))
         walk_step_s = max(0.08, float(params.get("walk_step_s", DEFAULT_WALK_STEP_S)))
         auto_eat = bool(params.get("auto_eat", True))
