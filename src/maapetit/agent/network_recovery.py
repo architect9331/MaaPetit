@@ -12,13 +12,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-from typing import Callable, Iterable, Sequence
+from typing import TYPE_CHECKING, Callable, Iterable, Sequence
 
 import numpy as np
 
 from maapetit.agent.img_types import Frame
 from maapetit.agent.client_config import node_action_params
 from maapetit.agent.task_control import task_time
+
+if TYPE_CHECKING:
+    from maapetit.agent.daily.runtime import OCRHit
 
 
 NETWORK_RECONNECT_NODE = "MaaPetit_NetworkReconnect"
@@ -378,7 +381,7 @@ def detect_center_prompt_modal(
     Required because the blurred bottom-right Tab icon behind the modal can still satisfy
     ``is_idle_hud(...)``. Triggers an OCR confirmation pass without ever clicking blindly.
     """
-    if bgr is None or not isinstance(bgr, np.ndarray) or bgr.ndim != 3 or bgr.size == 0:
+    if bgr.ndim != 3 or bgr.size == 0:
         return False
     fh, fw = bgr.shape[:2]
     if fh < 360 or fw < 640:
@@ -402,7 +405,7 @@ def detect_center_prompt_modal(
 
 
 def _has_dark_right_pill(bgr: Frame, *, vertical_scale: float = 1.0) -> bool:
-    if bgr is None or not isinstance(bgr, np.ndarray) or bgr.ndim != 3 or bgr.size == 0:
+    if bgr.ndim != 3 or bgr.size == 0:
         return False
     pill = _crop_modal_band(bgr, 655, 434, 850, 474, vscale=_clamp_vscale(vertical_scale), step=2)
     if pill.size == 0:
@@ -415,18 +418,13 @@ def _has_dark_right_pill(bgr: Frame, *, vertical_scale: float = 1.0) -> bool:
     return float(np.mean(gray <= 125)) >= 0.40
 
 
-def _hit_center(hit) -> tuple[int, int] | None:
-    box = getattr(hit, "box", None)
-    if not box or len(box) != 4:
-        return None
-    bx, by, bw, bh = (int(v) for v in box)
-    if bw <= 0 or bh <= 0:
-        return None
-    return (bx + bw // 2, by + bh // 2)
+def _valid_hit_center(hit: OCRHit) -> tuple[int, int] | None:
+    _, _, bw, bh = hit.box
+    return hit.center if bw > 0 and bh > 0 else None
 
 
 def classify_network_disconnect_hits(
-    hits: Sequence[object],
+    hits: Sequence[OCRHit],
     *,
     frame: Frame | None = None,
     vertical_scale: float = 1.0,
@@ -438,10 +436,10 @@ def classify_network_disconnect_hits(
     vscale = _clamp_vscale(vertical_scale)
     parsed: list[tuple[str, tuple[int, int] | None]] = []
     for hit in hits:
-        text = str(getattr(hit, "text", "") or "").strip()
+        text = hit.text.strip()
         if not text:
             continue
-        parsed.append((text, _hit_center(hit)))
+        parsed.append((text, _valid_hit_center(hit)))
     if not parsed:
         return None
 
@@ -528,7 +526,7 @@ def classify_network_disconnect_hits(
     if (
         left_exit_cx is not None
         and not right_pill_has_forbidden
-        and (frame is None or not isinstance(frame, np.ndarray) or _has_dark_right_pill(frame, vertical_scale=vscale))
+        and (frame is None or _has_dark_right_pill(frame, vertical_scale=vscale))
     ):
         fx, fy = RIGHT_RECONNECT_FALLBACK_XY
         return NetworkModalMatch(
@@ -834,7 +832,7 @@ class NetworkReconnectGuard:
             if title_hit is not None:
                 ready_streak = 0
                 if (now - last_title_click_at) >= 2.0:
-                    center = _hit_center(title_hit) or (640, 590)
+                    center = _valid_hit_center(title_hit) or (640, 590)
                     title_click_attempts += 1
                     runtime.log(f"断线重连已回到标题界面，正在点击「{getattr(title_hit, 'text', '进入游戏')}」返回世界……")
                     last_title_click_at = now
@@ -888,7 +886,7 @@ class NetworkReconnectGuard:
                     if now >= deadline:
                         return _timeout_result(curr)
                     if cont_hit is not None:
-                        center = _hit_center(cont_hit) or (640, 660)
+                        center = _valid_hit_center(cont_hit) or (640, 660)
                         last_popup_click_at = now
                         _click_safe(
                             runtime,

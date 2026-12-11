@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import math
-from typing import Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 import cv2
 import numpy as np
@@ -23,6 +23,9 @@ from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.navigation import beacon_nav as _bn
 from maapetit.agent.navigation.controller import relative_camera
 from maapetit.agent.navigation.models import NavigationError
+
+if TYPE_CHECKING:
+    from maapetit.agent.daily.runtime import OCRHit, Runtime
 
 MAP_VIEWPORT_ROI: tuple[int, int, int, int] = (96, 30, 899, 485)
 MAP_OCR_ROI: tuple[int, int, int, int] = (0, 55, 1280, 500)
@@ -73,21 +76,6 @@ def _scale_roi(roi: tuple[int, int, int, int], w: int, h: int) -> tuple[int, int
     x1 = max(x0 + 1, min(w, int(round((rx + rw) * w / 1280.0))))
     y1 = max(y0 + 1, min(h, int(round((ry + rh) * h / 720.0))))
     return (x0, y0, x1, y1)
-
-
-def _hit_center(hit: Any) -> tuple[float, float] | None:
-    if hit is None:
-        return None
-    center = getattr(hit, "center", None)
-    if isinstance(center, (tuple, list)) and len(center) == 2:
-        return (float(center[0]), float(center[1]))
-    box = getattr(hit, "box", None)
-    if isinstance(box, (tuple, list)) and len(box) == 4:
-        return (float(box[0]) + float(box[2]) * 0.5, float(box[1]) + float(box[3]) * 0.5)
-    cx, cy = getattr(hit, "cx", None), getattr(hit, "cy", None)
-    if cx is not None and cy is not None:
-        return (float(cx), float(cy))
-    return (float(hit[0]), float(hit[1])) if isinstance(hit, (tuple, list)) and len(hit) == 2 else None
 
 
 def _clean_token(text: Any) -> str:
@@ -144,12 +132,11 @@ def _res(
     }
 
 
-def _safe_ocr(runtime: Any, roi: tuple[int, int, int, int], frame: Frame | None) -> tuple[Any, ...]:
-    ocr_fn = getattr(runtime, "ocr", None)
-    if not callable(ocr_fn) or frame is None or getattr(frame, "size", 0) == 0:
+def _safe_ocr(runtime: Runtime, roi: tuple[int, int, int, int], frame: Frame) -> tuple[OCRHit, ...]:
+    if frame.size == 0:
         return ()
     try:
-        return tuple(ocr_fn(roi=roi, frame=frame) or ())
+        return tuple(runtime.ocr(roi=roi, frame=frame) or ())
     except Exception:
         return ()
 
@@ -161,7 +148,7 @@ def _orange_home_mask(patch: Frame) -> MaskBool:
 
 def is_star_sea_island(bgr: Frame | None, *, runtime: Any | None = None) -> bool:
     """检测右上角「回家」橙黄门形按钮或 OCR 文本，识别星海航行岛并跳过主星球返海。"""
-    if bgr is not None and getattr(bgr, "ndim", 0) == 3 and bgr.shape[2] >= 3 and bgr.shape[0] >= 180 and bgr.shape[1] >= 320:
+    if bgr is not None and bgr.ndim == 3 and bgr.shape[2] >= 3 and bgr.shape[0] >= 180 and bgr.shape[1] >= 320:
         h, w = bgr.shape[:2]
         x0, y0, x1, y1 = _scale_roi(HOME_BTN_ROI_1280, w, h)
         bx0, by0, bx1, by1 = _scale_roi(HOME_BTN_RING_1280, w, h)
@@ -231,9 +218,9 @@ def _heading_from_arrow_contour(cnt: Frame, local_cx: float, local_cy: float) ->
     return round((math.degrees(math.atan2(dx, -dy))) % 360.0, 1)
 
 
-def _find_map_player_arrow_candidates(bgr: Frame | None) -> list[tuple[float, float, float, float | None]]:
+def _find_map_player_arrow_candidates(bgr: Frame) -> list[tuple[float, float, float, float | None]]:
     """提取 `M` 地图主视口内的亮橙三角朝向箭头候选列表 `(score, cx, cy, heading_deg)`。"""
-    if bgr is None or getattr(bgr, "ndim", 0) != 3 or bgr.shape[2] < 3 or bgr.shape[0] < 120 or bgr.shape[1] < 160:
+    if bgr.ndim != 3 or bgr.shape[2] < 3 or bgr.shape[0] < 120 or bgr.shape[1] < 160:
         return []
     img = bgr if bgr.shape[:2] == (720, 1280) else cv2.resize(bgr, (1280, 720), interpolation=cv2.INTER_AREA)
     hsv, lab = cv2.cvtColor(img, cv2.COLOR_BGR2HSV), cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
@@ -271,7 +258,7 @@ def _find_map_player_arrow_candidates(bgr: Frame | None) -> list[tuple[float, fl
     return cands if 1 <= len(cands) <= 3 else []
 
 
-def detect_map_player_arrow(bgr: Frame | None) -> tuple[float, float] | None:
+def detect_map_player_arrow(bgr: Frame) -> tuple[float, float] | None:
     """在 `M` 地图主视口检测亮橙色三角朝向箭头，返回归一化 `1280×720` `(cx, cy)`。"""
     cands = _find_map_player_arrow_candidates(bgr)
     if not cands:
@@ -281,7 +268,7 @@ def detect_map_player_arrow(bgr: Frame | None) -> tuple[float, float] | None:
 
 
 def estimate_map_player_heading_deg(
-    map_frame: Frame | None,
+    map_frame: Frame,
     player_xy: tuple[float, float] | None = None,
 ) -> float | None:
     """估算 `M` 地图上角色亮橙三角箭头的罗盘朝向角（北=0°、东=90°、南=180°、西=270°）。"""
@@ -299,8 +286,8 @@ def estimate_map_player_heading_deg(
 
 
 def find_nearest_map_coast_bearing(
-    map_frame: Frame | None,
-    player_xy: tuple[float, float] | None,
+    map_frame: Frame,
+    player_xy: tuple[float, float],
 ) -> dict[str, Any] | None:
     """在当前 `M` 地图帧中识别与视口外缘连通的 360° 环海蓝色海洋，返回离 `player_xy` 最近的海岸方位。
 
@@ -308,7 +295,7 @@ def find_nearest_map_coast_bearing(
     新版扩建大岛内部包含淡水湖泊与小溪，仅与地图视口四边相连的大片蓝色水体才属于外海环岸；
     若玩家深陷大岛腹地且当前视口全屏陆地，返回 `None` 供上层平滑回退 NPC 海岸追踪。
     """
-    if map_frame is None or player_xy is None or getattr(map_frame, "ndim", 0) != 3 or map_frame.shape[2] < 3:
+    if map_frame.ndim != 3 or map_frame.shape[2] < 3:
         return None
     if map_frame.shape[0] < 120 or map_frame.shape[1] < 160:
         return None
@@ -430,19 +417,20 @@ def make_coast_visible_checker(
     return _check
 
 
-def detect_offscreen_player_dir(runtime: Any, map_frame: Frame | None, *, player_name: str | None = None) -> str | None:
+def detect_offscreen_player_dir(runtime: Runtime, map_frame: Frame, *, player_name: str | None = None) -> str | None:
     """检测 `M` 地图四向边缘离屏方向标签（`◀`西 / `▶`东 / `▲`北 / `▼`南）。"""
     hits = _safe_ocr(runtime, (0, 55, 1280, 445), map_frame)
-    if not hits or map_frame is None:
+    if not hits:
         return None
     sx, sy = 1280.0 / float(max(1, map_frame.shape[1])), 720.0 / float(max(1, map_frame.shape[0]))
     target = _clean_token(player_name) if player_name else ""
     lead = target[0] if target else ""
     fallback: str | None = None
     for hit in hits:
-        raw, pt = "".join(str(getattr(hit, "text", "") or "").split()), _hit_center(hit)
-        if not raw or pt is None:
+        raw = "".join(hit.text.split())
+        if not raw:
             continue
+        pt = hit.center
         cx, cy = float(pt[0] * sx), float(pt[1] * sy)
         edge: str | None = None
         if cx <= 72.0 or (cx <= 115.0 and any(g in raw for g in _ARROW_GLYPHS["west"])):
@@ -462,11 +450,11 @@ def detect_offscreen_player_dir(runtime: Any, map_frame: Frame | None, *, player
     return fallback
 
 
-def _extract_overhead_player_name(runtime: Any, frame: Frame | None) -> str | None:
-    return next((t for h in _safe_ocr(runtime, OVERHEAD_NAME_ROI, frame) if not _is_excluded_name(t := _clean_token(getattr(h, "text", "")), max_len=8)), None)
+def _extract_overhead_player_name(runtime: Runtime, frame: Frame) -> str | None:
+    return next((t for h in _safe_ocr(runtime, OVERHEAD_NAME_ROI, frame) if not _is_excluded_name(t := _clean_token(h.text), max_len=8)), None)
 
 
-def _scan_map_player(runtime: Any, map_frame: Frame, *, cached_name: str | None) -> tuple[tuple[float, float] | None, str | None, str | None]:
+def _scan_map_player(runtime: Runtime, map_frame: Frame, *, cached_name: str | None) -> tuple[tuple[float, float] | None, str | None, str | None]:
     """同时检查玩家昵称 OCR 与亮橙三角朝向箭头，返回 `(xy, mode, updated_name)`。"""
     arrow_xy = detect_map_player_arrow(map_frame)
     sx, sy = 1280.0 / float(max(1, map_frame.shape[1])), 720.0 / float(max(1, map_frame.shape[0]))
@@ -474,24 +462,28 @@ def _scan_map_player(runtime: Any, map_frame: Frame, *, cached_name: str | None)
     clean_cached = _clean_token(cached_name) if cached_name else ""
     if clean_cached:
         for hit in hits:
-            tok, pt = _clean_token(getattr(hit, "text", "")), _hit_center(hit)
-            if tok and clean_cached in tok and pt is not None and not _is_excluded_map_pos(pt[0] * sx, pt[1] * sy):
+            tok = _clean_token(hit.text)
+            pt = hit.center
+            if tok and clean_cached in tok and not _is_excluded_map_pos(pt[0] * sx, pt[1] * sy):
                 return ((round(pt[0] * sx, 1), round(pt[1] * sy + MAP_NAME_TO_FEET_DY, 1)), "name", clean_cached)
         if not hits and callable(getattr(runtime, "find_text", None)):
             try:
-                pt = _hit_center(runtime.find_text(clean_cached, roi=MAP_OCR_ROI, frame=map_frame))
+                found_hit = runtime.find_text(clean_cached, roi=MAP_OCR_ROI, frame=map_frame)
             except Exception:
-                pt = None
-            if pt is not None and not _is_excluded_map_pos(pt[0] * sx, pt[1] * sy):
-                return ((round(pt[0] * sx, 1), round(pt[1] * sy + MAP_NAME_TO_FEET_DY, 1)), "name", clean_cached)
+                found_hit = None
+            if found_hit is not None:
+                pt = found_hit.center
+                if not _is_excluded_map_pos(pt[0] * sx, pt[1] * sy):
+                    return ((round(pt[0] * sx, 1), round(pt[1] * sy + MAP_NAME_TO_FEET_DY, 1)), "name", clean_cached)
 
     # 未缓存昵称时仅在亮橙箭头 125px 邻域内自动发现，防误缓存固定地标/NPC。
     if not clean_cached and arrow_xy is not None and hits:
         near = []
         for hit in hits:
-            tok, pt = _clean_token(getattr(hit, "text", "")), _hit_center(hit)
-            if pt is None or _is_excluded_name(tok, max_len=10):
+            tok = _clean_token(hit.text)
+            if _is_excluded_name(tok, max_len=10):
                 continue
+            pt = hit.center
             cx, cy = float(pt[0] * sx), float(pt[1] * sy)
             if not _is_excluded_map_pos(cx, cy):
                 dist = math.hypot(cx - arrow_xy[0], cy - arrow_xy[1])
@@ -547,7 +539,7 @@ def locate_player_on_map_4way(
         return _res(False, "no_map_ocr", None, None, name, [])
     already_open = pre is not None and _bn._is_map_open(runtime, pre)
     # 仅在 3D 主画面探测角色头顶昵称，绝不在已打开的地图帧上误读地标/离屏标签。
-    if not already_open and not name:
+    if not already_open and not name and pre is not None:
         name = _extract_overhead_player_name(runtime, pre)
     if not already_open and not _bn.open_map(runtime):
         return _res(False, "map_open_failed", None, None, name, [])
@@ -661,9 +653,9 @@ def locate_player_on_map_4way(
             _close_map_safely(runtime)
 
 
-def _frame_motion_mad(prev_bgr: Frame | None, curr_bgr: Frame | None) -> float:
+def _frame_motion_mad(prev_bgr: Frame | None, curr_bgr: Frame) -> float:
     """估算 3D 画面中段静态世界帧间位移（MAD），用于短距直行探海防卡阻早停。"""
-    if prev_bgr is None or curr_bgr is None or prev_bgr.shape != curr_bgr.shape or prev_bgr.ndim != 3:
+    if prev_bgr is None or prev_bgr.shape != curr_bgr.shape or prev_bgr.ndim != 3:
         return 999.0
     h, w = prev_bgr.shape[:2]
     y0, y1 = int(h * 0.25), max(int(h * 0.25) + 1, int(h * 0.72))
@@ -797,8 +789,9 @@ def return_to_coast_via_map(
             map_fr = loc["frame"]
             path_s = "→".join(_DIR_CN.get(d, d) for d in loc["swipes"]) or "当前视口"
             mode_cn = "昵称" if loc["mode"] == "name" else "朝向箭头"
-            bearing = find_nearest_map_coast_bearing(map_fr, (lx, ly))
-            heading_deg = estimate_map_player_heading_deg(map_fr, (lx, ly))
+            if map_fr is not None:
+                bearing = find_nearest_map_coast_bearing(map_fr, (lx, ly))
+                heading_deg = estimate_map_player_heading_deg(map_fr, (lx, ly))
             if bearing is not None and heading_deg is not None:
                 delta_deg = _shortest_signed_angle_deg(bearing["bearing_deg"], heading_deg)
             if bearing is not None:
@@ -813,13 +806,12 @@ def return_to_coast_via_map(
 
             # 同屏已见 360° 外海且测出当前朝向角：优先直接关图转向就近直行返海，无需跨岛开信标。
             # 关闭 NPC 回退时不再受 260px 距离上限限制，只要视口可见外海边缘即按真实方位直行探海。
-            can_direct_walk = (
+            if (
                 bearing is not None
+                and heading_deg is not None
                 and delta_deg is not None
                 and ((not allow_npc_fallback) or float(bearing["distance_px"]) <= NEAR_COAST_DIRECT_MAX_PX)
-            )
-            if can_direct_walk:
-                assert bearing is not None and heading_deg is not None and delta_deg is not None
+            ):
                 runtime.log(
                     f"【{label}】M 地图已通过{mode_cn}定位角色（({lx:.0f}, {ly:.0f})，路径：{path_s}{coast_note}，"
                     f"当前朝向 {heading_deg:.0f}°，转向 {delta_deg:+.0f}°），优先就近直行返回海岸。"

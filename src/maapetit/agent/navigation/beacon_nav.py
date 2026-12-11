@@ -85,15 +85,13 @@ def _circular_mask(h: int, w: int) -> Frame:
 
 def _match_template(
     frame: Frame,
-    tpl: Frame | None,
+    tpl: Frame,
     roi: tuple[int, int, int, int],
     *,
     threshold: float,
     mask: Frame | None = None,
     min_patch_std: float = 0.0,
 ) -> tuple[int, int, float] | None:
-    if tpl is None:
-        return None
     rx, ry, rw, rh = roi
     crop = frame[ry : ry + rh, rx : rx + rw]
     th, tw = tpl.shape[:2]
@@ -208,7 +206,7 @@ def _select_map_target(runtime: Runtime, target_name: str, *, category: str = "å
     tpl_rel = _NPC_TEMPLATES.get(target_name)
     if tpl_rel:
         tpl = _load_bgr(tpl_rel)
-        hit = _match_template(frame, tpl, MAP_PORTRAITS_ROI, threshold=0.80)
+        hit = _match_template(frame, tpl, MAP_PORTRAITS_ROI, threshold=0.80) if tpl is not None else None
         if hit is not None:
             runtime.click(hit[0], hit[1], post_delay=0.6)
             check = runtime.capture()
@@ -566,6 +564,8 @@ class BeaconNavigator:
         self._f_tpl = _load_bgr("exploration/interact_f.png")
 
     def detect_beacon(self, frame: Frame) -> tuple[int, int, float] | None:
+        if self._beacon_tpl is None:
+            return None
         return _match_template(
             frame,
             self._beacon_tpl,
@@ -577,6 +577,8 @@ class BeaconNavigator:
 
     def detect_target_interact(self, frame: Frame, target_name: str) -> bool:
         """True when `[F] <target_name>` interaction capsule is visible."""
+        if self._f_tpl is None:
+            return False
         f_hit = _match_template(frame, self._f_tpl, INTERACT_F_ROI, threshold=INTERACT_F_THRESHOLD)
         if f_hit is None:
             return False
