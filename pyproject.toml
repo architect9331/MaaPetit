@@ -29,6 +29,8 @@ pythonpath = ["scripts"]
 
 [tool.ty.environment]
 extra-paths = ["scripts"]
+# CI 与主运行环境为 Windows，固定目标平台避免 Linux/macOS 本地运行 ty check 时对 Win32 API 报误报
+python-platform = "win32"
 
 [tool.ty.src]
 exclude = ["tests/**"]
