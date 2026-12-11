@@ -24,7 +24,9 @@ import maapetit.agent.action.bazaar_bridge_fishing
 import maapetit.agent.action.claim_tasks
 import maapetit.agent.action.close_game
 import maapetit.agent.action.coastal_fishing
+import maapetit.agent.action.cook_entry
 import maapetit.agent.action.cooking
+import maapetit.agent.action.cooking_plan
 import maapetit.agent.action.daily_config
 import maapetit.agent.action.daily_tasks
 import maapetit.agent.action.exploration

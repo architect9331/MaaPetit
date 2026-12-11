@@ -1,0 +1,3164 @@
+{
+ "一眉道人鱼": {
+  "slug": "red-line-torpedo-barb",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/4631a1fedf79429a.png"
+ },
+ "七彩水晶旗": {
+  "slug": "hummingbird-tetra",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/a8f3f1de66156b17.png"
+ },
+ "三色锦鲤": {
+  "slug": "calico-koi",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/4b9c0426e318cc78.png"
+ },
+ "丑招潮蟹": {
+  "slug": "calling-fiddler-crab",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/fcafb8ac7bdc3195.png"
+ },
+ "东星斑": {
+  "slug": "leopard-coral-grouper",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/b5fe4e8a74f485f5.png"
+ },
+ "丰硕卷心菜": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/cba32e02c7b2d9d9.png"
+ },
+ "丰硕土豆": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/8b02c0f3d2d1c088.png"
+ },
+ "丰硕大蒜": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/651af7c2d45fb150.png"
+ },
+ "丰硕小麦": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/193a5f14c7de970d.png"
+ },
+ "丰硕水稻": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/1823720a4c235825.png"
+ },
+ "丰硕火龙果": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/fabd323fcccf8d63.png"
+ },
+ "丰硕玉米": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/b0d9ad914c882ecc.png"
+ },
+ "丰硕甜瓜": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/5c3d64feb658c450.png"
+ },
+ "丰硕番茄": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/53d2a1a7d3ab6cca.png"
+ },
+ "丰硕百香果": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/bfd741e18b57b960.png"
+ },
+ "丰硕胡萝卜": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/23257ad682490b6f.png"
+ },
+ "丰硕茄子": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/737119712a8bc185.png"
+ },
+ "丰硕草莓": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/e4c1adf3c8c087d0.png"
+ },
+ "丰硕菠萝": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/c273a7568bc0e804.png"
+ },
+ "丰硕蓝莓": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/d6aa3d6610462114.png"
+ },
+ "丰硕辣椒": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/48fb3ca68fb8fa25.png"
+ },
+ "丰硕黄瓜": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/3979c9fff5a1e628.png"
+ },
+ "主刺盖鱼": {
+  "slug": "emperor-angelfish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/ba48a5527026d0e0.png"
+ },
+ "云纹蛇鳝": {
+  "slug": "snowflake-moray",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/67ef7ffa4cb42fbf.png"
+ },
+ "亚东鲑": {
+  "slug": "river-trout",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/3b0c2637f70c220e.png"
+ },
+ "仙人掌果": {
+  "slug": "cactus-fruit",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-仙人掌果.png"
+ },
+ "仙人掌纤维": {
+  "slug": "cactus-fiber",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/ffeb2f9ce053b0e0.png"
+ },
+ "伯氏妊丽鱼": {
+  "slug": "burtons-mouthbrooder",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/22d179f5ab74b1ed.png"
+ },
+ "六腕辐射海星": {
+  "slug": "six-rayed-star",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/dde39b27ce9d92ee.png"
+ },
+ "写鲤": {
+  "slug": "shiro-utsuri-koi",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/4aa2a3ad020be8a5.png"
+ },
+ "冰凌花": {
+  "slug": "winter-adonis",
+  "quality": "",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/4a1e60826a922e2d.png"
+ },
+ "医生虾": {
+  "slug": "skunk-cleaner-shrimp",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/a4a452197c16c4a6.png"
+ },
+ "十三齿琴虾蛄": {
+  "slug": "golden-mantis-shrimp",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/1c7d59d73327118a.png"
+ },
+ "半光密光鳃鱼": {
+  "slug": "half-and-half-chromis",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/bccf3617471bf0bc.png"
+ },
+ "博比特虫": {
+  "slug": "sand-striker",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/61343f2ede022e29.png"
+ },
+ "卷心菜": {
+  "slug": "cabbage",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/efead5a834a75cf6.png"
+ },
+ "卷心菜种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/9ceb085933e03d8c.png"
+ },
+ "原木": {
+  "slug": "raw-timber",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/04c700ff9e4d3957.png"
+ },
+ "双带狐狸鱼": {
+  "slug": "barred-spinefoot",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/01445d4ecbcef55c.png"
+ },
+ "向日葵": {
+  "slug": "sunflower",
+  "quality": "",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/67c7f6f6fc4a8880.png"
+ },
+ "哲罗鲑": {
+  "slug": "taimen",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/1af8ccc5dbdd94b6.png"
+ },
+ "四线拉隆鱼": {
+  "slug": "four-line-wrasse",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/63159806063dd9dc.png"
+ },
+ "土豆": {
+  "slug": "potato",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/55b1682d46433bea.png"
+ },
+ "土豆种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/abc84b58b998c721.png"
+ },
+ "地图鱼": {
+  "slug": "oscar",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/b97688c0422dd6b9.png"
+ },
+ "堇紫雏菊": {
+  "slug": "daisy",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/56a721b2bf5253e6.png"
+ },
+ "多宝鱼": {
+  "slug": "turbot",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/348e5674e7d7bf05.png"
+ },
+ "多鳞沙粒魟": {
+  "slug": "giant-freshwater-stingray",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/6339cfc83a269d22.png"
+ },
+ "大头蚓鳗": {
+  "slug": "spaghetti-eel",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/6a820a03de688e1d.png"
+ },
+ "大牙斑鲆": {
+  "slug": "largetooth-flounder",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/965f201436856dcc.png"
+ },
+ "大王具足虫": {
+  "slug": "giant-isopod",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/436710a87376af65.png"
+ },
+ "大花马齿苋": {
+  "slug": "moss-rose",
+  "quality": "",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/4ded21d9bb9b00bb.png"
+ },
+ "大蒜": {
+  "slug": "garlic",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/a5317c44ebea8e77.png"
+ },
+ "大蒜种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/a5d75dc3f0b02f58.png"
+ },
+ "大马哈鱼": {
+  "slug": "chum-salmon",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/2b2d29630dc03c77.png"
+ },
+ "大黄鱼": {
+  "slug": "large-yellow-croaker",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/bf386df27188895e.png"
+ },
+ "天使红虾": {
+  "slug": "angel-red-shrimp",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/554dda51ecba3601.png"
+ },
+ "太阳海星": {
+  "slug": "morning-sun-star",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/2e423c6a64c003eb.png"
+ },
+ "太阳鱼": {
+  "slug": "bluegill",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/0646a54ec2ac01d9.png"
+ },
+ "奇异卷心菜": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/41701dd44f319e8b.png"
+ },
+ "奇异土豆": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/975046f6eb3d25e8.png"
+ },
+ "奇异大蒜": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/682972737cc3cecb.png"
+ },
+ "奇异小麦": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/fe9b37f3fb7f53b1.png"
+ },
+ "奇异水稻": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/ac23389e61dd4629.png"
+ },
+ "奇异火龙果": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/a388bfa32953d35e.png"
+ },
+ "奇异玉米": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/fc750fb91a366a1b.png"
+ },
+ "奇异甜瓜": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/eb796750e7b35e05.png"
+ },
+ "奇异番茄": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/fb9b0589c1e42ef6.png"
+ },
+ "奇异百香果": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/3975d29d926c1540.png"
+ },
+ "奇异胡萝卜": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/6aa5cc42d4ae113f.png"
+ },
+ "奇异茄子": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/56443a52cd1614f6.png"
+ },
+ "奇异草莓": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/543b423d1a4a4dc0.png"
+ },
+ "奇异菠萝": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/fdac74532597f216.png"
+ },
+ "奇异蓝莓": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/7b49f8e3f55a3d79.png"
+ },
+ "奇异辣椒": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/dc8f00164c4fbe28.png"
+ },
+ "奇异黄瓜": {
+  "slug": "",
+  "quality": "purple",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/cc0b1f66b0074712.png"
+ },
+ "女神鸟尾蛤": {
+  "slug": "ribbed-cockle",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/d2a7feaa4bdbb361.png"
+ },
+ "奶": {
+  "slug": "milk",
+  "quality": "",
+  "source": "manual/material",
+  "icon": "ingredient_icons/manual-奶.png"
+ },
+ "奶桃冰凌花": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/b0c0f1462e80b7dd.png"
+ },
+ "奶桃大花马齿苋": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/6e72b40c614ef257.png"
+ },
+ "奶桃小丽花": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/2580e05001d82f18.png"
+ },
+ "奶桃帝王花": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/e9cbeedbb9e045df.png"
+ },
+ "奶桃朱顶红": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/83c20b837f896063.png"
+ },
+ "奶桃百子莲": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/99ef2e537f90f885.png"
+ },
+ "奶桃美人蕉": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/0b347b220f4e1a29.png"
+ },
+ "奶黄冰凌花": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/597d2faeaa1e7060.png"
+ },
+ "奶黄向日葵": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/e1adc0c7e438c3bb.png"
+ },
+ "奶黄小丽花": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/4bd0dacb66d72c0f.png"
+ },
+ "奶黄月季": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/0901ff3c30b124c9.png"
+ },
+ "嫣夜紫罗兰": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/d81f24eaa9ffbd54.png"
+ },
+ "嫣紫小丽花": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/12148cdf3adbd78d.png"
+ },
+ "嫣红大花马齿苋": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/0c3dd3679caf09c3.png"
+ },
+ "嫣红紫罗兰": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/33ec092f050a92f5.png"
+ },
+ "孔雀鲆": {
+  "slug": "peacock-flounder",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/101445b07a46a67a.png"
+ },
+ "宅泥鱼": {
+  "slug": "whitetail-dascyllus",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/0f75e6aa2645fa5b.png"
+ },
+ "寄居蟹": {
+  "slug": "hermit-crab",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/a19876ff5137e263.png"
+ },
+ "密刺盲龙虾": {
+  "slug": "spiny-blind-lobster",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/543be2932a97dec8.png"
+ },
+ "密毛龙虾": {
+  "slug": "pronghorn-spiny-lobster",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/6947114b94a6dd2e.png"
+ },
+ "寒霜冰凌花": {
+  "slug": "",
+  "quality": "gold",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/49c0f7313b74b5d7.png"
+ },
+ "小丑鱼": {
+  "slug": "clownfish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/b68346c673d4463c.png"
+ },
+ "小丽花": {
+  "slug": "dwarf-dahlia",
+  "quality": "",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/7948261a4b7efb9a.png"
+ },
+ "小盾鳢": {
+  "slug": "giant-snakehead",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/aa8a257367efaa04.png"
+ },
+ "小雏菊": {
+  "slug": "daisy",
+  "quality": "",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/3fb817e0efc192c2.png"
+ },
+ "小鳞犬牙鱼": {
+  "slug": "smallscale-toothfish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/54ee7d1c74e7b99a.png"
+ },
+ "小麦": {
+  "slug": "wheat",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/17dd7c31835fc775.png"
+ },
+ "小麦种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/fd6f280be5425430.png"
+ },
+ "小黄鱼": {
+  "slug": "small-yellow-croaker",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/667953483aa4292e.png"
+ },
+ "巨骨舌鱼": {
+  "slug": "arapaima",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/fd5a93af6ddd3e5c.png"
+ },
+ "帝王三间鱼": {
+  "slug": "speckled-peacock-bass",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/54c4073ae5e256ea.png"
+ },
+ "帝王花": {
+  "slug": "king-protea",
+  "quality": "",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/fcc64195ca56ac27.png"
+ },
+ "帝王鲑": {
+  "slug": "king-salmon",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/b1973befc0948568.png"
+ },
+ "带纹狗鱼": {
+  "slug": "redfin-pickerel",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/2bc2c3c75fe1c927.png"
+ },
+ "平菇": {
+  "slug": "oyster-mushroom",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-香菇.png"
+ },
+ "弓纹刺盖鱼": {
+  "slug": "gray-angelfish",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/c5e7054bfea6539d.png"
+ },
+ "彩石鳑鲏": {
+  "slug": "lights-bitterling",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/e93b7f9a99b96345.png"
+ },
+ "彩虹仙女龙鱼": {
+  "slug": "orangeback-fairy-wrasse",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/49a5378eadbb64c4.png"
+ },
+ "彩虹螳螂虾": {
+  "slug": "rainbow-mantis-shrimp",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/09f4aad62d7c836c.png"
+ },
+ "彩虹雷龙": {
+  "slug": "dwarf-snakehead",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/e6ccce2c4f04ff23.png"
+ },
+ "彩虹鱥": {
+  "slug": "rainbow-shiner",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/0ab7907034b70b6a.png"
+ },
+ "彩虹鲷": {
+  "slug": "red-tilapia",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/6a12ceb35a29a6ae.png"
+ },
+ "心鸟蛤": {
+  "slug": "heart-cockle",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/88deba52b15ac686.png"
+ },
+ "扁趾寄居蟹": {
+  "slug": "flat-clawed-hermit-crab",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/c7d9982f64b978fe.png"
+ },
+ "招潮蟹": {
+  "slug": "fiddler-crab",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/aea3f46e79ce5502.png"
+ },
+ "拟海螯虾": {
+  "slug": "deep-sea-clawed-lobster",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/437e29c615ca0781.png"
+ },
+ "拥剑梭子蟹": {
+  "slug": "red-swimming-crab",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/11c3a65a0a0e304a.png"
+ },
+ "掌头海葵": {
+  "slug": "bubble-tip-anemone",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/327a38822d9b3eb4.png"
+ },
+ "摇蓝百子莲": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/13d46bb9df3c58bc.png"
+ },
+ "斑腰单孔鲀": {
+  "slug": "target-puffer",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/78cae04b9d808469.png"
+ },
+ "斑蘑海胆": {
+  "slug": "stained-collector-urchin",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/549f0bba2184b3cf.png"
+ },
+ "斑马螳螂虾": {
+  "slug": "zebra-mantis-shrimp",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/86ce121a579960ec.png"
+ },
+ "断沟龙虾": {
+  "slug": "red-spiny-lobster",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/85b36fee410940ee.png"
+ },
+ "星什紫罗兰": {
+  "slug": "",
+  "quality": "gold",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/806b82f073ab4d88.png"
+ },
+ "星漫风铃草": {
+  "slug": "",
+  "quality": "gold",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/96ae9ac958109b8b.png"
+ },
+ "春翠果王土豆": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/4e05ea64e0706a98.png"
+ },
+ "春翠果王大蒜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/6ccbaa8428ad64fa.png"
+ },
+ "春翠果王小麦": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/45e362d78ef46903.png"
+ },
+ "春翠果王水稻": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/efe0a1cd1d120823.png"
+ },
+ "春翠果王火龙果": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/780801bf019aa6bd.png"
+ },
+ "春翠果王玉米": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/61ce1983d65a8ff3.png"
+ },
+ "春翠果王番茄": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/721444cb7884c380.png"
+ },
+ "春翠果王百香果": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/5612270ea9998999.png"
+ },
+ "春翠果王胡萝卜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/bed8f16a7b58c117.png"
+ },
+ "春翠果王茄子": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/b13a1e8a78587a40.png"
+ },
+ "春翠果王菠萝": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/ce105b096a960fe8.png"
+ },
+ "春翠果王辣椒": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/162edea179ec6ee8.png"
+ },
+ "普通黄道蟹": {
+  "slug": "brown-crab",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/42230ab2917250f3.png"
+ },
+ "晴蓝果王卷心菜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/757d57f1f9a3935d.png"
+ },
+ "晴蓝果王火龙果": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/71925785c08f5d67.png"
+ },
+ "晴蓝果王玉米": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/842342b6118bcc47.png"
+ },
+ "晴蓝果王百香果": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/925696815cabc51e.png"
+ },
+ "晴蓝果王草莓": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/be483fa803f8839c.png"
+ },
+ "晴蓝果王菠萝": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/c1bebdab0b36b137.png"
+ },
+ "晴蓝果王黄瓜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/46a88c85bde32d0a.png"
+ },
+ "暗纹东方鲀": {
+  "slug": "obscure-pufferfish",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/c2aa138a475140a4.png"
+ },
+ "暗雷龙": {
+  "slug": "obscure-snakehead",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/f7c5de1038fc46b5.png"
+ },
+ "暴君银板": {
+  "slug": "orange-blotched-pacu",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/9796b284d447b6a4.png"
+ },
+ "月亮鱼": {
+  "slug": "moonfish",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/d3bd492e9d2b8259.png"
+ },
+ "月季": {
+  "slug": "mooncycle-rose",
+  "quality": "",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/0003cba5552aeb14.png"
+ },
+ "朝颜矮牵牛": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/9fe36d116fce3645.png"
+ },
+ "朱顶红": {
+  "slug": "amaryllis",
+  "quality": "",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/a70ec069ef2577a5.png"
+ },
+ "机械虾": {
+  "slug": "hingebeak-shrimp",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/f80ac38a289c70fa.png"
+ },
+ "杂色龙虾": {
+  "slug": "painted-lobster",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/75f6e7fb1dca1b69.png"
+ },
+ "杂草": {
+  "slug": "weeds",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-杂草.png"
+ },
+ "杉木": {
+  "slug": "fir-wood",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/8ffad1cbd3029970.png"
+ },
+ "李子": {
+  "slug": "plum",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-李子.png"
+ },
+ "松毬鱼": {
+  "slug": "golden-pinecone-fish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/fc547371b0d7cda7.png"
+ },
+ "树胶": {
+  "slug": "tree-sap",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/600c41d52b7b24df.png"
+ },
+ "梦幻果王卷心菜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/75ef7f62b4719617.png"
+ },
+ "梦幻果王土豆": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/98964c653d896a64.png"
+ },
+ "梦幻果王大蒜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/847faa068d05a40d.png"
+ },
+ "梦幻果王小麦": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/9209675e9a16772a.png"
+ },
+ "梦幻果王水稻": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/64248545f62ef8da.png"
+ },
+ "梦幻果王火龙果": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/144c84d211597674.png"
+ },
+ "梦幻果王玉米": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/12625caf83ff7596.png"
+ },
+ "梦幻果王甜瓜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/aa6c92f3e9ed677c.png"
+ },
+ "梦幻果王番茄": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/26b41aa5c3228f9b.png"
+ },
+ "梦幻果王百香果": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/d597b2983dde54f5.png"
+ },
+ "梦幻果王胡萝卜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/4c63926825b4ca6a.png"
+ },
+ "梦幻果王茄子": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/a62c7e6aaebf3f41.png"
+ },
+ "梦幻果王草莓": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/987e12e1ae7370ba.png"
+ },
+ "梦幻果王菠萝": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/3c34e883019e9fb1.png"
+ },
+ "梦幻果王蓝莓": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/5eec2a36c249ec5e.png"
+ },
+ "梦幻果王辣椒": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/ac7e5bd85da5e345.png"
+ },
+ "梦幻果王黄瓜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/6509fbbd3c6def43.png"
+ },
+ "梭子蟹": {
+  "slug": "flower-crab",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/56c616a8a7ffcd84.png"
+ },
+ "椰子螺": {
+  "slug": "melo-melo",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/889ddf7cdaccafc8.png"
+ },
+ "横带唇鱼": {
+  "slug": "red-breasted-wrasse",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/ccf1546bdd1fa1a6.png"
+ },
+ "樱鳟": {
+  "slug": "cherry-salmon",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/d7a544b0fe297795.png"
+ },
+ "橘朱顶红": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/a70ec069ef2577a5.png"
+ },
+ "橙冰凌花": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/4a1e60826a922e2d.png"
+ },
+ "橙小丽花": {
+  "slug": "dwarf-dahlia",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/5bc9b3e0f5f15271.png"
+ },
+ "橙美人蕉": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/51b043249ad9a815.png"
+ },
+ "正直爱洁蟹": {
+  "slug": "red-egg-crab",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/bd453c967aeeb32f.png"
+ },
+ "水晶蟹": {
+  "slug": "crystal-crab",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/ee3870318e555412.png"
+ },
+ "水稻种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/bfd35f94b79110e1.png"
+ },
+ "水虎鱼": {
+  "slug": "piranha",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/ce4a34b4526c2d23.png"
+ },
+ "汉堡贝": {
+  "slug": "thorny-oyster",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/42711fd24a0b4db5.png"
+ },
+ "池沼公鱼": {
+  "slug": "pond-smelt",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/fab7be80a742ad93.png"
+ },
+ "沙丁鱼": {
+  "slug": "sardine",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/a4e5ca5bb3740cde.png"
+ },
+ "油画海扇蛤": {
+  "slug": "royal-cloak-scallop",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/6c9ad4598baed7c5.png"
+ },
+ "波纹龙虾": {
+  "slug": "scalloped-spiny-lobster",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/e8b63c46113b42d0.png"
+ },
+ "流金石": {
+  "slug": "goldflux-ore",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/7d5f9614d98e4dec.png"
+ },
+ "浅粉风铃草": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/8ffa38b445bdf5a6.png"
+ },
+ "浅紫矮牵牛": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/fe49a1503da3c4da.png"
+ },
+ "浅蓝冰凌花": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/8848f77886b50e50.png"
+ },
+ "浅蓝矮牵牛": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/f0c66b62b13e8da1.png"
+ },
+ "海仙人掌": {
+  "slug": "sea-cactus",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/8e41a11f45ac33e0.png"
+ },
+ "海燕海星": {
+  "slug": "cushion-star",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/6298e0aeed5c81dd.png"
+ },
+ "海神后海螯虾": {
+  "slug": "neptune-lobster",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/e9150f84bda543e2.png"
+ },
+ "海胆": {
+  "slug": "sea-urchin",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/5a7a049f26563283.png"
+ },
+ "海草龙鱼": {
+  "slug": "seagrass-wrasse",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/8d3f70408aee4b46.png"
+ },
+ "海菠萝": {
+  "slug": "sea-pineapple",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/87e65db7258bf6d4.png"
+ },
+ "海葵岩虾": {
+  "slug": "magnificent-anemone-shrimp",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/07076ec6acbd1d5b.png"
+ },
+ "海螯虾": {
+  "slug": "langoustine",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/cdfc93dc08acf73a.png"
+ },
+ "淡粉向日葵": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/e3ff4fc3ed69f614.png"
+ },
+ "淡粉小丽花": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/974820710f349aec.png"
+ },
+ "淡粉雏菊": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/3ccba2dab71f8c49.png"
+ },
+ "淡红墨头鱼": {
+  "slug": "red-garra",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/2ee1167cd68f1841.png"
+ },
+ "淡蓝风铃草": {
+  "slug": "bellflower",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/4977344be23ddf47.png"
+ },
+ "淡黑镊丽鱼": {
+  "slug": "electric-yellow-cichlid",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/ae95f367a9407bf0.png"
+ },
+ "深海珊瑚蟹": {
+  "slug": "deep-sea-coral-crab",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/931237684f9ac659.png"
+ },
+ "清白招潮蟹": {
+  "slug": "milky-fiddler-crab",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/5fa1799b97af450c.png"
+ },
+ "湖青果王大蒜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/a58662f1df5ef148.png"
+ },
+ "湖青果王小麦": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/6e361a385ab2a5f6.png"
+ },
+ "湖青果王甜瓜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/23cc9ecc6f03f5b9.png"
+ },
+ "湖青果王胡萝卜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/3938757e2088ca78.png"
+ },
+ "湖青果王茄子": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/3e60892638e4a94b.png"
+ },
+ "湖青果王蓝莓": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/05a90287ffaabd4f.png"
+ },
+ "火焰海胆": {
+  "slug": "fire-urchin",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/d75cc4d7c0fe59aa.png"
+ },
+ "火龙果": {
+  "slug": "dragon-fruit",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/41ef8eeebea333c4.png"
+ },
+ "火龙果种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/b8f2768ebfbd76a8.png"
+ },
+ "灿黄百合": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/de4edcce4c8708ba.png"
+ },
+ "炽橙向日葵": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/ef07f078bce7d8fa.png"
+ },
+ "炽橙大花马齿苋": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/a0de2773040ab173.png"
+ },
+ "炽金美人蕉": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/ede88bf71389a0e8.png"
+ },
+ "炽阳果王茄子": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/ab946497a8839fde.png"
+ },
+ "炽阳果王黄瓜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/9594443570caecd5.png"
+ },
+ "炽霞帝王花": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/d4fa27f1359e02de.png"
+ },
+ "烛光鱼": {
+  "slug": "spiny-hatchetfish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/2bcfa8d09906c913.png"
+ },
+ "热木": {
+  "slug": "flamewood",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/5b8d32dad54c9b9c.png"
+ },
+ "牛油果": {
+  "slug": "avocado",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-牛油果.png"
+ },
+ "狮鲆": {
+  "slug": "leopard-flounder",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/8264cc66a133612d.png"
+ },
+ "猩猩海菊蛤": {
+  "slug": "regal-thorny-oyster",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/f0c4424346c0fc64.png"
+ },
+ "猴面包木": {
+  "slug": "baobab-wood",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/d044e64587e6ce69.png"
+ },
+ "玉米": {
+  "slug": "corn",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/f7d2b0163734ffcd.png"
+ },
+ "玉米种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/f61a96e58fcc3c5c.png"
+ },
+ "玉金美人蕉": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/ce869e0d23bbc5ba.png"
+ },
+ "玫瑰龙虾": {
+  "slug": "pink-spiny-lobster",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/bc8f6d392ad4ccb7.png"
+ },
+ "玫瑰鿕": {
+  "slug": "rose-danio",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/3e2b3a4758ff24d6.png"
+ },
+ "珊瑚枝": {
+  "slug": "coral-branch",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/a58e1c5fba8a4eac.png"
+ },
+ "珠贝": {
+  "slug": "pearl-oyster",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/d48cbe627048977a.png"
+ },
+ "瑰茶帝王花": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/dc7c6700e92d9aaa.png"
+ },
+ "瑰黄果王卷心菜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/d2e1b215bfb90b37.png"
+ },
+ "瑰黄果王土豆": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/1db1d28475b9a631.png"
+ },
+ "瑰黄果王番茄": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/38ee1e94d9a31c3f.png"
+ },
+ "瑰黄果王茄子": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/93720cfe4d1feecb.png"
+ },
+ "瑰黄果王草莓": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/04ea13ac1d0607de.png"
+ },
+ "瑰黄果王蓝莓": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/a930edb920c84954.png"
+ },
+ "瑰黄果王黄瓜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/7c2908b2f7a35773.png"
+ },
+ "甜瓜": {
+  "slug": "melon",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/6db3a6ef2ac92201.png"
+ },
+ "甜瓜种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/9b4a82abffdce236.png"
+ },
+ "甲尻鱼": {
+  "slug": "royal-angelfish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/5e2669dd3a1a758e.png"
+ },
+ "电光毒药灯": {
+  "slug": "royal-tetra",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/604be5b5335e3c14.png"
+ },
+ "番茄": {
+  "slug": "tomato",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/1d59f38cb0f84108.png"
+ },
+ "番茄种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/3d24ffe57db1bd68.png"
+ },
+ "疙瘩拳蟹": {
+  "slug": "tuberculate-pebble-crab",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/77d6504c45f154e5.png"
+ },
+ "瘦小卷心菜": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/bc9bce84b245a782.png"
+ },
+ "瘦小土豆": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/be53f888debb20c9.png"
+ },
+ "瘦小大蒜": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/fd2d8f0d12db9c59.png"
+ },
+ "瘦小小麦": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/2059e4858def6583.png"
+ },
+ "瘦小水稻": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/7ecc9a0387fe5c74.png"
+ },
+ "瘦小火龙果": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/53d16c061b095c3f.png"
+ },
+ "瘦小玉米": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/52057f766b88a0ad.png"
+ },
+ "瘦小甜瓜": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/63a33d76860f4cb6.png"
+ },
+ "瘦小番茄": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/d9b9644285c21056.png"
+ },
+ "瘦小百香果": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/d8bd37606e415676.png"
+ },
+ "瘦小胡萝卜": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/b9df333587fe13d0.png"
+ },
+ "瘦小茄子": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/c86e88ec1e5a4311.png"
+ },
+ "瘦小草莓": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/e134cf9b43de8377.png"
+ },
+ "瘦小菠萝": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/3277445a91f8c169.png"
+ },
+ "瘦小蓝莓": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/48a50e37748b5b0e.png"
+ },
+ "瘦小辣椒": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/8c96056428f32824.png"
+ },
+ "瘦小黄瓜": {
+  "slug": "",
+  "quality": "grey",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/3cdcdaf2c2d86762.png"
+ },
+ "白云金丝鱼": {
+  "slug": "white-cloud-minnow",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/a9cdfa02bd0cc589.png"
+ },
+ "白冰凌花": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/19425e1a20b20db7.png"
+ },
+ "白大花马齿苋": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/4ded21d9bb9b00bb.png"
+ },
+ "白对虾": {
+  "slug": "whiteleg-shrimp",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/9c2bffd205e3bcfb.png"
+ },
+ "白帝王花": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/09f245782cbf0ca3.png"
+ },
+ "白斑狗鱼": {
+  "slug": "whitespotted-pike",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/8f2193a65565802b.png"
+ },
+ "白朱顶红": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/a8e6532cb8cf2d0d.png"
+ },
+ "白百合": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/29c4715939f3d09b.png"
+ },
+ "白百子莲": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/be0a7fdf7274e186.png"
+ },
+ "白矮牵牛": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/7b6dca3d14a7cb05.png"
+ },
+ "白雏菊": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/3fb817e0efc192c2.png"
+ },
+ "白风铃草": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/f865180e7580f345.png"
+ },
+ "百合": {
+  "slug": "lily",
+  "quality": "",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/29c4715939f3d09b.png"
+ },
+ "百子莲": {
+  "slug": "agapanthus",
+  "quality": "",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/c86c82ff03125614.png"
+ },
+ "百香果": {
+  "slug": "passion-fruit",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/55af32c32b7c04e2.png"
+ },
+ "百香果种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/5198d2235c526b50.png"
+ },
+ "皇帝星斑": {
+  "slug": "black-saddled-coral-grouper",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/423cf48f75f6618f.png"
+ },
+ "皇金鲍": {
+  "slug": "green-abalone",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/e13257c204933728.png"
+ },
+ "皮皮虾": {
+  "slug": "mantis-shrimp",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/ae32c3147fc05687.png"
+ },
+ "盘鲍": {
+  "slug": "disk-abalone",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/76dd2e729ce4898e.png"
+ },
+ "真多棘鳞鲀": {
+  "slug": "orangeside-triggerfish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/588ad9c188f4645d.png"
+ },
+ "眼斑龙虾": {
+  "slug": "argus-spiny-lobster",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/d800ccd301254095.png"
+ },
+ "矮牵牛": {
+  "slug": "petunia",
+  "quality": "",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/7b6dca3d14a7cb05.png"
+ },
+ "石制": {
+  "slug": "stone",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/8485f487e9b96b7c.png"
+ },
+ "石英": {
+  "slug": "quartz",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/af1c323bc8ceb8fc.png"
+ },
+ "碎木": {
+  "slug": "broken-wood",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/7374c15e48353710.png"
+ },
+ "碎贝壳": {
+  "slug": "broken-seashell",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/211e916963ba0dbc.png"
+ },
+ "秀丽硬壳寄居蟹": {
+  "slug": "electric-blue-hermit-crab",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/01a2ac2170938919.png"
+ },
+ "稻米": {
+  "slug": "rice",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/e3ba19e46e1db7f0.png"
+ },
+ "竹子": {
+  "slug": "bamboo-log",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/caccec61058ec5cf.png"
+ },
+ "竹笋": {
+  "slug": "bamboo-shoot",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-竹笋.png"
+ },
+ "竹蛏": {
+  "slug": "razor-clam",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/26831528b973a830.png"
+ },
+ "箱鲀": {
+  "slug": "yellow-boxfish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/ecc80eb6cc46d40e.png"
+ },
+ "粉月季": {
+  "slug": "mooncycle-rose",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/0003cba5552aeb14.png"
+ },
+ "粉紫罗兰": {
+  "slug": "purple-stock",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/d4fd3441202d1686.png"
+ },
+ "糖果斑点鳅": {
+  "slug": "gold-leopard-dojo-loach",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/1aa7c3deb53645b1.png"
+ },
+ "糖果条纹虾": {
+  "slug": "candy-striped-shrimp",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/76c5c55ca2ea9f03.png"
+ },
+ "紫大花马齿苋": {
+  "slug": "moss-rose",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/1527f8f4b4a192d0.png"
+ },
+ "紫帝王花": {
+  "slug": "king-protea",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/fcc64195ca56ac27.png"
+ },
+ "紫海扇蛤": {
+  "slug": "purple-scallop",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/486f38c1b77b0c8f.png"
+ },
+ "紫百子莲": {
+  "slug": "agapanthus",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/87118111b56e70d9.png"
+ },
+ "紫矮牵牛": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/fb6a6b5022e7a83f.png"
+ },
+ "紫礁螯虾": {
+  "slug": "purple-reef-lobster",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/6f640630bb92a442.png"
+ },
+ "紫罗兰": {
+  "slug": "purple-stock",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/90a03f0346778984.png"
+ },
+ "紫霓果王土豆": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/22c69a1cef2bef57.png"
+ },
+ "紫霓果王火龙果": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/afe349868aa25896.png"
+ },
+ "紫霓果王番茄": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/c90ecc08d401f43f.png"
+ },
+ "紫霞月季": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/dce29cd821a75eca.png"
+ },
+ "紫霞百合": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/331d4739ba71424c.png"
+ },
+ "红冰凌花": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/2add346a1c4503ec.png"
+ },
+ "红向日葵": {
+  "slug": "sunflower",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/67c7f6f6fc4a8880.png"
+ },
+ "红帝王花": {
+  "slug": "king-protea",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/8422866a64913a65.png"
+ },
+ "红斑新岩瓷蟹": {
+  "slug": "red-spotted-porcelain-crab",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/84988ef2effdacb8.png"
+ },
+ "红星梭子蟹": {
+  "slug": "three-spot-swimming-crab",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/b2ebf4efef186e6a.png"
+ },
+ "红月雷龙": {
+  "slug": "redmoon-snakehead",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/f7c9e84ed929be2c.png"
+ },
+ "红朱顶红": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/bf343aba6a539bb5.png"
+ },
+ "红点石斑鱼": {
+  "slug": "red-hind",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/8e2abce639925326.png"
+ },
+ "红矮牵牛": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/549f4900b90a579f.png"
+ },
+ "红石蟹": {
+  "slug": "sally-lightfoot-crab",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/32c18b7d9ee0fedb.png"
+ },
+ "红纹刺鳅": {
+  "slug": "fire-eel",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/3b29ab6da29bca75.png"
+ },
+ "红纹寄居蟹": {
+  "slug": "striped-hermit-crab",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/ee57ac9d5ec0d321.png"
+ },
+ "红纹鳜": {
+  "slug": "red-striped-perch",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/3ddca647a475a223.png"
+ },
+ "红绿灯鱼": {
+  "slug": "neon-tetra",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/b4358dc6ad7410e2.png"
+ },
+ "红美人蕉": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/b5be427e32f6bd04.png"
+ },
+ "红薄荷神仙鱼": {
+  "slug": "peppermint-angelfish",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/045581acf465429f.png"
+ },
+ "红衫鱼": {
+  "slug": "golden-threadfin-bream",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/49c29df3150f7aa3.png"
+ },
+ "红钻吸鳅": {
+  "slug": "red-spotted-loach",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/5bf359096c63e439.png"
+ },
+ "红鲑": {
+  "slug": "sockeye-salmon",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/ca6725cd2ed1990b.png"
+ },
+ "绮霞大花马齿苋": {
+  "slug": "",
+  "quality": "gold",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/039254762b4c24d3.png"
+ },
+ "绯粉风铃草": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/25bfbb04b9c11828.png"
+ },
+ "绿向日葵": {
+  "slug": "sunflower",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/55d264829583e924.png"
+ },
+ "绿岩龙虾": {
+  "slug": "green-rock-lobster",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/2eee28d77f1a1263.png"
+ },
+ "绿海胆": {
+  "slug": "green-sea-urchin",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/e3b75f3f51602877.png"
+ },
+ "罗非鱼": {
+  "slug": "black-tilapia",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/687159dc991add2f.png"
+ },
+ "美丽月蝶鱼": {
+  "slug": "ornate-angelfish",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/285c1c58d31b9c3c.png"
+ },
+ "美人蕉": {
+  "slug": "canna",
+  "quality": "",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/51b043249ad9a815.png"
+ },
+ "美人虾": {
+  "slug": "banded-coral-shrimp",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/c6d2b73923dbee89.png"
+ },
+ "美味优游蟹": {
+  "slug": "blue-crab",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/02a047db60b9b61f.png"
+ },
+ "翠雨果王百香果": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/1c5551480de70223.png"
+ },
+ "翠雨果王菠萝": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/d5b10de5ec01ada7.png"
+ },
+ "翠雨果王蓝莓": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/af8b49170d01e544.png"
+ },
+ "翡翠斑马鱼": {
+  "slug": "zebrafish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/9ced70c585bff255.png"
+ },
+ "翻车鲀": {
+  "slug": "ocean-sunfish",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/3c266c303d0cec1e.png"
+ },
+ "老虎斑": {
+  "slug": "brown-marbled-grouper",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/fff7800b7cd36f7c.png"
+ },
+ "肉": {
+  "slug": "meat",
+  "quality": "",
+  "source": "manual/material",
+  "icon": "ingredient_icons/manual-肉.png"
+ },
+ "肥胖秃头蟹": {
+  "slug": "round-bald-crab",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/3f931364024b127b.png"
+ },
+ "胜利黎明蟹": {
+  "slug": "moon-crab",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/4c400550bb9e2acf.png"
+ },
+ "胡萝卜": {
+  "slug": "carrot",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/f44ef846e11153df.png"
+ },
+ "胡萝卜种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/ba7870edaec875f6.png"
+ },
+ "脊尾齿指虾蛄": {
+  "slug": "keeltail-mantis-shrimp",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/ec461d731f70d0bb.png"
+ },
+ "芒果": {
+  "slug": "mango",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-芒果.png"
+ },
+ "芝粉果王卷心菜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/121deebf4cc6e83a.png"
+ },
+ "芝粉果王土豆": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/549b2ba5cb370ced.png"
+ },
+ "芝粉果王小麦": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/7c047283dfba2f23.png"
+ },
+ "芝粉果王水稻": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/897effc92bf8eb24.png"
+ },
+ "芝粉果王甜瓜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/e4d4230ffdfb6edc.png"
+ },
+ "芝粉果王番茄": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/27a1e82f8f5eb245.png"
+ },
+ "芝粉果王百香果": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/ead8e8ab04e790b8.png"
+ },
+ "芝粉果王菠萝": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/ff701da0717a2277.png"
+ },
+ "芝粉果王辣椒": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/751063e897b0fef5.png"
+ },
+ "芝粉果王黄瓜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/6bbd49de1066a193.png"
+ },
+ "花尾燕魟": {
+  "slug": "longtail-butterfly-ray",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/994e25956603e8f0.png"
+ },
+ "花斑箱蟹": {
+  "slug": "calico-box-crab",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/6f08a0beb5ac620e.png"
+ },
+ "花鮨": {
+  "slug": "pink-square-anthias",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/be0193efd114481a.png"
+ },
+ "花鳅": {
+  "slug": "spined-loach",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/8aa93868c3a68c75.png"
+ },
+ "苹果": {
+  "slug": "apple",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-苹果.png"
+ },
+ "茄子": {
+  "slug": "eggplant",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/87850ea398d519a9.png"
+ },
+ "茄子种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/8794672a8b32a926.png"
+ },
+ "草绳恐龙鱼": {
+  "slug": "ropefish",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/077c367ce7ea32ca.png"
+ },
+ "草莓": {
+  "slug": "strawberry",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/757c14ab20de1a51.png"
+ },
+ "草莓种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/4662595a9fbc5c0a.png"
+ },
+ "草莓蟹": {
+  "slug": "strawberry-crab",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/bb31e5f61ab7b9e3.png"
+ },
+ "草鱼": {
+  "slug": "grass-carp",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/aca263241330a7b7.png"
+ },
+ "莲紫果王大蒜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/ad72e4f89abac2fc.png"
+ },
+ "莲紫果王水稻": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/b1588583dced64d2.png"
+ },
+ "莲紫果王火龙果": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/ceb7dfc4724ca6f7.png"
+ },
+ "莲紫果王玉米": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/8b36b43d554b3c86.png"
+ },
+ "莲紫果王甜瓜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/8cbe5c0945cedb1c.png"
+ },
+ "莲紫果王胡萝卜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/3aca275ea3e29728.png"
+ },
+ "莲紫果王草莓": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/f48811671902c063.png"
+ },
+ "莲紫果王蓝莓": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/b8b80987f812fc9c.png"
+ },
+ "莲紫果王辣椒": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/59efa310d80c7ef5.png"
+ },
+ "菠萝": {
+  "slug": "pineapple",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/cd9dd24c95cd4df1.png"
+ },
+ "菠萝种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/84a02e38577a0659.png"
+ },
+ "蓝刀鱼": {
+  "slug": "sharpbelly",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/339472ee0da8fa7b.png"
+ },
+ "蓝刺尾鱼": {
+  "slug": "blue-tang",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/43b299be850a4cbd.png"
+ },
+ "蓝唐王鱼": {
+  "slug": "regal-tang",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/a5b8fd1fd865576f.png"
+ },
+ "蓝巨海菊蛤": {
+  "slug": "multicolored-spiny-oyster",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/2388cc6e9827b247.png"
+ },
+ "蓝带荷包鱼": {
+  "slug": "bluelined-angelfish",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/f541a4c2005bb8a3.png"
+ },
+ "蓝斑条尾魟": {
+  "slug": "bluespotted-ribbontail-ray",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/82ad465e840fd46b.png"
+ },
+ "蓝月季": {
+  "slug": "mooncycle-rose",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/62646de88cf5d432.png"
+ },
+ "蓝白百子莲": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/9ab07812f1ce50c6.png"
+ },
+ "蓝百子莲": {
+  "slug": "agapanthus",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/c86c82ff03125614.png"
+ },
+ "蓝礼服海胆": {
+  "slug": "tuxedo-sea-urchin",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/165ddf9a3a8ca714.png"
+ },
+ "蓝翼蓝珍珠": {
+  "slug": "blue-neon-cichlid",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/5a75cc4d24666b92.png"
+ },
+ "蓝莓": {
+  "slug": "blueberry",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/694e7ca15ebd0795.png"
+ },
+ "蓝莓种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/89b8e1375eacd306.png"
+ },
+ "蓝霜果王甜瓜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/fec094cc756bba04.png"
+ },
+ "蓝霜果王草莓": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/677476bae15f2ef3.png"
+ },
+ "蓝霜果王辣椒": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/131bc26c28c7e2e5.png"
+ },
+ "蓝鳍金枪鱼": {
+  "slug": "giant-bluefin-tuna",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/a55f08fa9d281626.png"
+ },
+ "蓝龙虾": {
+  "slug": "blue-lobster",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/e65f98a1762e5731.png"
+ },
+ "薄荷炫彩灯鱼": {
+  "slug": "mint-tetra",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/382c2fe7138f7a72.png"
+ },
+ "虎河鲀": {
+  "slug": "tiger-puffer",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/02ff3c5606bb5551.png"
+ },
+ "虎纹对虾": {
+  "slug": "tiger-prawn",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/89f3575ad8aae4ca.png"
+ },
+ "虹彩鹦嘴鱼": {
+  "slug": "rainbow-parrotfish",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/065204409f25999c.png"
+ },
+ "虹鳟": {
+  "slug": "rainbow-trout",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/9b69839e04ba2c29.png"
+ },
+ "蛇仔鱼": {
+  "slug": "eel-loach",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/e468eccba6a87eed.png"
+ },
+ "蛋": {
+  "slug": "egg",
+  "quality": "",
+  "source": "manual/material",
+  "icon": "ingredient_icons/manual-蛋.png"
+ },
+ "蜜蜂虾": {
+  "slug": "striped-bumblebee-shrimp",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/67554f038d9de276.png"
+ },
+ "螯龙虾": {
+  "slug": "true-lobster",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/8cacd42a218d8e8a.png"
+ },
+ "裸掌盾牌蟹": {
+  "slug": "flat-rock-crab",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/777d57201e97fc76.png"
+ },
+ "角扳机鲀": {
+  "slug": "pinktail-triggerfish",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/40deeadd8fb19956.png"
+ },
+ "角鳎": {
+  "slug": "unicorn-sole",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/358eda6ab05e2f87.png"
+ },
+ "豆形拳蟹": {
+  "slug": "pea-pebble-crab",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/454ec6fea2a5e458.png"
+ },
+ "豹纹魟": {
+  "slug": "leopard-whipray",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/c4e564fefdddfcf9.png"
+ },
+ "豹鳎": {
+  "slug": "peacock-sole",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/cfb7b8a03a67bd13.png"
+ },
+ "费氏舌鳎": {
+  "slug": "river-tonguesole",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/d6af72db748fe933.png"
+ },
+ "赤魟": {
+  "slug": "red-stingray",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/feaf7ea5003d2506.png"
+ },
+ "辣椒": {
+  "slug": "pepper",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/4c7bcdb74639f2d7.png"
+ },
+ "辣椒种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/2580ca1b2178142e.png"
+ },
+ "遮目鱼": {
+  "slug": "milkfish",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/8be99308ec64b990.png"
+ },
+ "金球鲀": {
+  "slug": "golden-puffer",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/1b7fd9ad65c0f271.png"
+ },
+ "金翅雀鲷": {
+  "slug": "yellowback-demoiselle",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/958c8c89d417055f.png"
+ },
+ "金针菇": {
+  "slug": "enoki",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-金针菇.png"
+ },
+ "金鳟": {
+  "slug": "golden-rainbow-trout",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/711dc5c2208dc014.png"
+ },
+ "金黄突额隆头鱼": {
+  "slug": "sheepshead-wrasse",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/e2c77a5025ac942d.png"
+ },
+ "铁矿石": {
+  "slug": "iron-ore",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/753581caedfd67af.png"
+ },
+ "银杏木": {
+  "slug": "ginkgo-wood",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/6f00b34b47f9df8c.png"
+ },
+ "银鱼": {
+  "slug": "noodlefish",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/3417fed410ae5506.png"
+ },
+ "银鲳": {
+  "slug": "silver-pomfret",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/5a459f48d45ce099.png"
+ },
+ "银龙鱼": {
+  "slug": "silver-arowana",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/878e4e47fbec20cf.png"
+ },
+ "锦绣龙虾": {
+  "slug": "ornate-rock-lobster",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/920ad279f885b872.png"
+ },
+ "长矛龙虾": {
+  "slug": "spear-lobster",
+  "quality": "purple",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/ec512102df49a259.png"
+ },
+ "闪光银板": {
+  "slug": "silver-pacu",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/7e5e48ca19bb605c.png"
+ },
+ "阴影钝鲈": {
+  "slug": "shadow-bass",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/4de5713b7fc6ace2.png"
+ },
+ "雀尾螳螂虾": {
+  "slug": "peacock-mantis-shrimp",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/5d32eaf5018ed2cf.png"
+ },
+ "雀黄朱顶红": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/c6bec3e10c17437f.png"
+ },
+ "雪丽旗鳉": {
+  "slug": "lyretail-killifish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/7f9cbcae2c0db093.png"
+ },
+ "雾绒紫罗兰": {
+  "slug": "",
+  "quality": "gold",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/27fd4eb2608179c3.png"
+ },
+ "霞粉大花马齿苋": {
+  "slug": "",
+  "quality": "gold",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/3168d526f0c716ef.png"
+ },
+ "青云果王小麦": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/7a033e5935b7c6d6.png"
+ },
+ "青云果王水稻": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/68d0194e23b6b07f.png"
+ },
+ "青云果王玉米": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/e3148ba514ff585c.png"
+ },
+ "青夏朱顶红": {
+  "slug": "amaryllis",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/911ca6b721ccd836.png"
+ },
+ "青夏雏菊": {
+  "slug": "daisy",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/d2c38249cade7b10.png"
+ },
+ "青小丽花": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/e2c55bd5ea7dc27e.png"
+ },
+ "青月季": {
+  "slug": "mooncycle-rose",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/5e442ff6426ecb8b.png"
+ },
+ "青点鹦嘴鱼": {
+  "slug": "blue-trim-parrotfish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/950a530e35f07e19.png"
+ },
+ "青百合": {
+  "slug": "lily",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/9dfe94b052c5a8a3.png"
+ },
+ "青竹鱼": {
+  "slug": "phoenix-barb",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/33140007efade129.png"
+ },
+ "青紫罗兰": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/dfc14a091a7b399b.png"
+ },
+ "青蟹": {
+  "slug": "black-crab",
+  "quality": "grey",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/9719bbe147a11a6b.png"
+ },
+ "青衣鱼": {
+  "slug": "blackspot-tuskfish",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/f2baaf6efd96729c.png"
+ },
+ "青雏菊": {
+  "slug": "daisy",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/8b002d23eab4efcc.png"
+ },
+ "青风铃草": {
+  "slug": "bellflower",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/7acfa4fdf5920094.png"
+ },
+ "青鱼": {
+  "slug": "black-carp",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/3784c7c7f85a5831.png"
+ },
+ "青鳉": {
+  "slug": "rice-fish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/db419220b185e273.png"
+ },
+ "革鲹": {
+  "slug": "leatherjacket-fish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/45cde6528a3c5100.png"
+ },
+ "鞭尾魟": {
+  "slug": "whiptail-stingray",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/93a4b9e1a7f3c4cb.png"
+ },
+ "风铃草": {
+  "slug": "bellflower",
+  "quality": "",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/f865180e7580f345.png"
+ },
+ "食蚊鱼": {
+  "slug": "mosquitofish",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/54f5af4242572a35.png"
+ },
+ "香拟花鮨": {
+  "slug": "fairy-basslet",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/e14c2c90bfb4f7ff.png"
+ },
+ "香槟美人蕉": {
+  "slug": "",
+  "quality": "gold",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/c7a0f99fce8b7bd8.png"
+ },
+ "香菇": {
+  "slug": "shiitake",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-香菇.png"
+ },
+ "香鱼": {
+  "slug": "sweetfish",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/da98688a2011ad45.png"
+ },
+ "马口鱼": {
+  "slug": "hooksnout-carp",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/65657157aa037cc9.png"
+ },
+ "骷髅熊猫海鞘": {
+  "slug": "skeleton-panda-sea-squirt",
+  "quality": "gold",
+  "source": "shore-creatures/payload",
+  "icon": "ingredient_icons/e7fb039e2558be01.png"
+ },
+ "鲑鱼": {
+  "slug": "bay-salmon",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/d44d596827a0c808.png"
+ },
+ "鲫鱼": {
+  "slug": "goldfish",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/afac076ef1f00589.png"
+ },
+ "鳀鱼": {
+  "slug": "anchovy",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/e70e0e636e1e9dce.png"
+ },
+ "鳄雀鳝": {
+  "slug": "alligator-gar",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/baa115affc2e0d76.png"
+ },
+ "鳇鱼": {
+  "slug": "kaluga",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/73716dd496652cad.png"
+ },
+ "鳕鱼": {
+  "slug": "cod",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/3c541ec516da25ae.png"
+ },
+ "鹅黄紫罗兰": {
+  "slug": "",
+  "quality": "blue",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/25df21fb2f06c08a.png"
+ },
+ "鹿斑浅黄锦鲤": {
+  "slug": "yellow-dappled-koi",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/dbdd58f33f2388a7.png"
+ },
+ "黄向日葵": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/3a986c881a45997f.png"
+ },
+ "黄大花马齿苋": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/fac20def2f92915a.png"
+ },
+ "黄小丽花": {
+  "slug": "dwarf-dahlia",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/7948261a4b7efb9a.png"
+ },
+ "黄瓜": {
+  "slug": "cucumber",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/b6535d73fe44c4d1.png"
+ },
+ "黄瓜种子": {
+  "slug": "",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/e8219d47ccba9ae3.png"
+ },
+ "黄百合": {
+  "slug": "lily",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/dce30692980fef67.png"
+ },
+ "黄美人蕉": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/caae415f52550fb2.png"
+ },
+ "黄脚立": {
+  "slug": "yellowfin-seabream",
+  "quality": "grey",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/5673e7003a6df5a8.png"
+ },
+ "黄身海猪鱼": {
+  "slug": "canary-wrasse",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/f6f73f8ecd16b1be.png"
+ },
+ "黄金蝶鱼": {
+  "slug": "bluecheek-butterflyfish",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/48680fffc6214a39.png"
+ },
+ "黄金鳉": {
+  "slug": "golden-wonder-killifish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/858d5accc047537c.png"
+ },
+ "黄雏菊": {
+  "slug": "daisy",
+  "quality": "",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/216693eba687cd9e.png"
+ },
+ "黄雾果王卷心菜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/8f8dde94247b0a5e.png"
+ },
+ "黄雾果王大蒜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/c139b8dd2e54ba3e.png"
+ },
+ "黄雾果王胡萝卜": {
+  "slug": "",
+  "quality": "gold",
+  "source": "crops/payload",
+  "icon": "ingredient_icons/0c43cb267680c13a.png"
+ },
+ "黄风铃草": {
+  "slug": "",
+  "quality": "grey",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/87e6430e4f911b2e.png"
+ },
+ "黄鳍金枪鱼": {
+  "slug": "yellowfin-tuna",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/5ba47cd732b3532c.png"
+ },
+ "黑带软棘鱼": {
+  "slug": "blue-blanquillo",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/0a789d321492d450.png"
+ },
+ "黑斑条尾魟": {
+  "slug": "round-ribbontail-ray",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/00e7ef0870812a7f.png"
+ },
+ "黑斑狗鱼": {
+  "slug": "blackspotted-pike",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/cde4716d768edf05.png"
+ },
+ "黑珍珠鱂": {
+  "slug": "blackfin-pearlfish",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/c7760c626d59b00b.png"
+ },
+ "黑绒月季": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/a0171e4ab1742ec2.png"
+ },
+ "黑绒百合": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/cf921ce2f5526bd0.png"
+ },
+ "黑绒百子莲": {
+  "slug": "",
+  "quality": "purple",
+  "source": "flowers/payload",
+  "icon": "ingredient_icons/81eb5c12e1d782dc.png"
+ },
+ "黑鱼": {
+  "slug": "argus-snakehead",
+  "quality": "purple",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/8cef1c699127fdaa.png"
+ },
+ "黑鲔": {
+  "slug": "bluefin-tuna",
+  "quality": "gold",
+  "source": "fish/payload",
+  "icon": "ingredient_icons/0da4ba3420a0e93c.png"
+ },
+ "龙血树木": {
+  "slug": "dracaena-wood",
+  "quality": "",
+  "source": "materials",
+  "icon": "ingredient_icons/c735b5782d8a9e23.png"
+ },
+ "水稻": {
+  "slug": "rice-paddy",
+  "quality": "",
+  "source": "manual/alias",
+  "icon": "ingredient_icons/e3ba19e46e1db7f0.png"
+ }
+}

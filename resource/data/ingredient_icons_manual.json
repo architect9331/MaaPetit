@@ -1,0 +1,86 @@
+{
+ "杂草": {
+  "slug": "weeds",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-杂草.png"
+ },
+ "香菇": {
+  "slug": "shiitake",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-香菇.png"
+ },
+ "平菇": {
+  "slug": "oyster-mushroom",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-香菇.png"
+ },
+ "金针菇": {
+  "slug": "enoki",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-金针菇.png"
+ },
+ "苹果": {
+  "slug": "apple",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-苹果.png"
+ },
+ "竹笋": {
+  "slug": "bamboo-shoot",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-竹笋.png"
+ },
+ "李子": {
+  "slug": "plum",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-李子.png"
+ },
+ "芒果": {
+  "slug": "mango",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-芒果.png"
+ },
+ "牛油果": {
+  "slug": "avocado",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-牛油果.png"
+ },
+ "仙人掌果": {
+  "slug": "cactus-fruit",
+  "quality": "",
+  "source": "manual/forage",
+  "icon": "ingredient_icons/manual-仙人掌果.png"
+ },
+ "奶": {
+  "slug": "milk",
+  "quality": "",
+  "source": "manual/material",
+  "icon": "ingredient_icons/manual-奶.png"
+ },
+ "肉": {
+  "slug": "meat",
+  "quality": "",
+  "source": "manual/material",
+  "icon": "ingredient_icons/manual-肉.png"
+ },
+ "蛋": {
+  "slug": "egg",
+  "quality": "",
+  "source": "manual/material",
+  "icon": "ingredient_icons/manual-蛋.png"
+ },
+ "水稻": {
+  "slug": "rice-paddy",
+  "quality": "",
+  "source": "manual/alias",
+  "icon": "ingredient_icons/e3ba19e46e1db7f0.png"
+ }
+}

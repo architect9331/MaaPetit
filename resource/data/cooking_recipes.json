@@ -1,0 +1,3262 @@
+[
+ {
+  "id": "aromatic-fruit-tea",
+  "name": "馥郁瓜果茶",
+  "group": "simple-dishes",
+  "type": "饮品",
+  "cookware": "煮锅",
+  "maxChef": 1,
+  "ingredients": [
+   {
+    "name": "水果类",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "baa-rilliant-cake",
+  "name": "羊羊得意糕",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "水果类",
+    "count": 1
+   },
+   {
+    "name": "稻米",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "baked-rice-pudding",
+  "name": "烤米布丁",
+  "group": "simple-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "稻米",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "bamboo-apple-slushie",
+  "name": "竹香苹果冰",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "竹笋",
+    "count": 1
+   },
+   {
+    "name": "水果类 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "bbq-meatshrooms",
+  "name": "轰炸大菇肉",
+  "group": "secret-recipes",
+  "type": "炸物",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "蘑菇",
+    "count": 1
+   },
+   {
+    "name": "海鲜 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "berry-bloom-milk",
+  "name": "莓莓花乳",
+  "group": "signature-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "草莓 (特优)",
+    "count": 1
+   },
+   {
+    "name": "鲜花",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "blissful-floral-and-fruit-tea",
+  "name": "和煦花果茶",
+  "group": "simple-dishes",
+  "type": "饮品",
+  "cookware": "煮锅",
+  "maxChef": 1,
+  "ingredients": [
+   {
+    "name": "水果类或鲜花",
+    "count": 1
+   },
+   {
+    "name": "鲜花",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "blueberry-peach-bun",
+  "name": "蓝莓桃包",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "小麦 (特优)",
+    "count": 1
+   },
+   {
+    "name": "蓝色水果",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "blueberry-souffle",
+  "name": "蓝莓厚乳松饼",
+  "group": "signature-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 7,
+  "ingredients": [
+   {
+    "name": "蓝莓 (特优)",
+    "count": 1
+   },
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "campfire-grilled-fish",
+  "name": "露营方便烤鱼",
+  "group": "secret-recipes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "鱼类 (特优)",
+    "count": 1
+   },
+   {
+    "name": "鱼类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "carapulcra-stew",
+  "name": "卡拉红汁炖肉",
+  "group": "secret-recipes",
+  "type": "炖菜",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "荤菜 (特优)",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "carrot-and-meat-stew",
+  "name": "胡萝卜炖肉",
+  "group": "simple-dishes",
+  "type": "炖菜",
+  "cookware": "煮锅",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "胡萝卜 (特优)",
+    "count": 1
+   },
+   {
+    "name": "肉",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "catch-of-the-day-soup",
+  "name": "时鱼汤",
+  "group": "simple-dishes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 1,
+  "ingredients": [
+   {
+    "name": "鱼类",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "caterpillar-fungus-herbal-remedy",
+  "name": "冬虫夏草煲",
+  "group": "secret-recipes",
+  "type": "炖菜",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "蘑菇",
+    "count": 1
+   },
+   {
+    "name": "竹笋",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "celebration-cake",
+  "name": "庆祝时刻蛋糕",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "水果类",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "chakalaka-clam-chowder",
+  "name": "恰卡贝羹",
+  "group": "signature-dishes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "辣椒",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "贝类 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "chilled-fruit-noodles",
+  "name": "沁凉水果面",
+  "group": "simple-dishes",
+  "type": "简单菜",
+  "cookware": "煮锅",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "水果类",
+    "count": 1
+   },
+   {
+    "name": "小麦 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "chromabloom-melon-tea",
+  "name": "甜瓜珍色花茶",
+  "group": "signature-dishes",
+  "type": "饮品",
+  "cookware": "煮锅",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "甜瓜",
+    "count": 2
+   },
+   {
+    "name": "鲜花 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "citrus-peach-bun",
+  "name": "橙香桃包",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "小麦 (特优)",
+    "count": 1
+   },
+   {
+    "name": "黄色水果",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "cloud-froth-wheat-milk",
+  "name": "绵绵麦奶",
+  "group": "simple-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "谷物类 (特优)",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "cloudlet-cookies",
+  "name": "云朵小饼干",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "小麦 (特优)",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "country-style-congee",
+  "name": "乡野粥",
+  "group": "simple-dishes",
+  "type": "简单菜",
+  "cookware": "煮锅",
+  "maxChef": 3,
+  "ingredients": [
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "crab-and-clam-stir-fry",
+  "name": "炒蟹贝",
+  "group": "simple-dishes",
+  "type": "炒菜",
+  "cookware": "煮锅",
+  "maxChef": 2,
+  "ingredients": [
+   {
+    "name": "蟹类",
+    "count": 1
+   },
+   {
+    "name": "贝类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "cream-cheese-garlic-bun",
+  "name": "蒜香流心奶面包",
+  "group": "signature-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 7,
+  "ingredients": [
+   {
+    "name": "大蒜 (特优)",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "crimson-tassel-peach-bun",
+  "name": "红穗绛桃包",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "小麦 (特优)",
+    "count": 1
+   },
+   {
+    "name": "红色水果",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "crispy-stuffed-eggplant",
+  "name": "酥脆茄盒",
+  "group": "signature-dishes",
+  "type": "炸物",
+  "cookware": "烤箱",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "茄子",
+    "count": 1
+   },
+   {
+    "name": "肉",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "crystal-fish-rice",
+  "name": "晶彩蒸鱼饭",
+  "group": "signature-dishes",
+  "type": "招牌菜",
+  "cookware": "煮锅",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "淡水鱼 (特优)",
+    "count": 1
+   },
+   {
+    "name": "稻米",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dazzling-juice",
+  "name": "绚烂果汁",
+  "group": "simple-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 3,
+  "ingredients": [
+   {
+    "name": "水果类",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "di-san-xian",
+  "name": "地三鲜",
+  "group": "secret-recipes",
+  "type": "炒菜",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "土豆",
+    "count": 1
+   },
+   {
+    "name": "茄子 (特优)",
+    "count": 1
+   },
+   {
+    "name": "辣椒",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dragon-fruit-and-mango-yogurt",
+  "name": "火龙果芒酪酪",
+  "group": "signature-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 7,
+  "ingredients": [
+   {
+    "name": "火龙果 (特优)",
+    "count": 1
+   },
+   {
+    "name": "芒果",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-all-in-one-taco",
+  "name": "梦幻全家福塔可",
+  "group": "banquet-dishes",
+  "type": "宴客菜",
+  "cookware": "煮锅",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "虾类",
+    "count": 1
+   },
+   {
+    "name": "肉",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "玉米 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-blend",
+  "name": "梦幻什锦饮",
+  "group": "simple-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "素食 (顶级)或荤菜 (顶级)",
+    "count": 1
+   },
+   {
+    "name": "素食或荤菜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-cabbage-spring-rolls",
+  "name": "梦幻卷心仙春卷",
+  "group": "banquet-dishes",
+  "type": "宴客菜",
+  "cookware": "煮锅",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "肉",
+    "count": 2
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "卷心菜 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-carrot-borscht",
+  "name": "梦幻胡萝卜浓汤",
+  "group": "banquet-dishes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "土豆",
+    "count": 1
+   },
+   {
+    "name": "番茄",
+    "count": 1
+   },
+   {
+    "name": "肉",
+    "count": 1
+   },
+   {
+    "name": "胡萝卜 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-chili-garlic-crab-pot",
+  "name": "梦幻蒜辣蟹肉煲",
+  "group": "banquet-dishes",
+  "type": "炖菜",
+  "cookware": "煮锅",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "大蒜",
+    "count": 1
+   },
+   {
+    "name": "辣椒",
+    "count": 1
+   },
+   {
+    "name": "肉",
+    "count": 1
+   },
+   {
+    "name": "蟹类 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-claypot-medley",
+  "name": "梦幻什锦砂锅",
+  "group": "simple-dishes",
+  "type": "炖菜",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "素食 (顶级)或荤菜 (顶级)",
+    "count": 1
+   },
+   {
+    "name": "素食或荤菜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-coast-seafood-feast",
+  "name": "梦幻海岸虾鱼筵",
+  "group": "banquet-dishes",
+  "type": "炒菜",
+  "cookware": "煮锅",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "虾类 (顶级)",
+    "count": 1
+   },
+   {
+    "name": "鱼类",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "蘑菇",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-cottage-pie",
+  "name": "梦幻冲击土豆派",
+  "group": "banquet-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "奶",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   },
+   {
+    "name": "肉",
+    "count": 1
+   },
+   {
+    "name": "土豆 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-dragon-lava-cake",
+  "name": "梦幻流心火蛋糕",
+  "group": "banquet-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   },
+   {
+    "name": "蛋",
+    "count": 1
+   },
+   {
+    "name": "火龙果 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-eggplant-meatball-feast",
+  "name": "梦幻茄鲞丸子宴",
+  "group": "banquet-dishes",
+  "type": "炸物",
+  "cookware": "煮锅",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "肉",
+    "count": 1
+   },
+   {
+    "name": "蘑菇",
+    "count": 1
+   },
+   {
+    "name": "竹笋",
+    "count": 1
+   },
+   {
+    "name": "茄子 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-fish-trio",
+  "name": "梦幻三仙过海鱼",
+  "group": "signature-dishes",
+  "type": "炸物",
+  "cookware": "煮锅",
+  "maxChef": 7,
+  "ingredients": [
+   {
+    "name": "海鱼 (顶级)",
+    "count": 1
+   },
+   {
+    "name": "蘑菇",
+    "count": 1
+   },
+   {
+    "name": "番茄",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-fresh-catch-sushi",
+  "name": "梦幻鱼鲜寿司",
+  "group": "banquet-dishes",
+  "type": "宴客菜",
+  "cookware": "煮锅",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "鱼类 (顶级)",
+    "count": 1
+   },
+   {
+    "name": "稻米",
+    "count": 2
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-gardens-bounty-feast",
+  "name": "梦幻锦绣香蔬宴",
+  "group": "signature-dishes",
+  "type": "炒菜",
+  "cookware": "煮锅",
+  "maxChef": 7,
+  "ingredients": [
+   {
+    "name": "竹笋",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类 (顶级)",
+    "count": 1
+   },
+   {
+    "name": "鲜花",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-golden-fried-rice",
+  "name": "梦幻金玉满堂饭",
+  "group": "banquet-dishes",
+  "type": "宴客菜",
+  "cookware": "煮锅",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "肉",
+    "count": 1
+   },
+   {
+    "name": "蛋",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "稻米 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-grilled-shrimp-with-fruit",
+  "name": "梦幻水果烤虾拼盘",
+  "group": "banquet-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "水果类 (顶级)",
+    "count": 1
+   },
+   {
+    "name": "虾类",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "dreamy-light-salad",
+  "name": "梦幻舒身沙拉",
+  "group": "banquet-dishes",
+  "type": "宴客菜",
+  "cookware": "煮锅",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "辣椒",
+    "count": 1
+   },
+   {
+    "name": "虾类",
+    "count": 1
+   },
+   {
+    "name": "蛋",
+    "count": 1
+   },
+   {
+    "name": "黄瓜 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-melonberry-juice",
+  "name": "梦幻甜瓜莓梦汁",
+  "group": "banquet-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "草莓",
+    "count": 1
+   },
+   {
+    "name": "蓝莓",
+    "count": 1
+   },
+   {
+    "name": "苹果",
+    "count": 1
+   },
+   {
+    "name": "甜瓜 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-minced-garlic-seafood-platter",
+  "name": "梦幻蒜蓉海鲜咖",
+  "group": "banquet-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "龙虾",
+    "count": 1
+   },
+   {
+    "name": "海鲜",
+    "count": 1
+   },
+   {
+    "name": "蟹类",
+    "count": 1
+   },
+   {
+    "name": "大蒜 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-miracle-garlic-lobster",
+  "name": "梦幻奇迹蒜龙虾",
+  "group": "signature-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 7,
+  "ingredients": [
+   {
+    "name": "龙虾 (顶级)",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "大蒜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-mixed-grill",
+  "name": "梦幻什锦烧烤",
+  "group": "simple-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "素食 (顶级)或荤菜 (顶级)",
+    "count": 1
+   },
+   {
+    "name": "素食或荤菜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-passionfruit-splash",
+  "name": "梦幻百香溢满杯",
+  "group": "banquet-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "蓝莓",
+    "count": 1
+   },
+   {
+    "name": "芒果",
+    "count": 1
+   },
+   {
+    "name": "甜瓜",
+    "count": 1
+   },
+   {
+    "name": "百香果 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-pineapple-lava-tart",
+  "name": "梦幻流心菠萝挞",
+  "group": "banquet-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "蛋",
+    "count": 1
+   },
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   },
+   {
+    "name": "菠萝 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-ruby-and-emerald-fish-feast",
+  "name": "梦幻双色升鱼筵",
+  "group": "banquet-dishes",
+  "type": "炖菜",
+  "cookware": "煮锅",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "淡水鱼 (顶级)",
+    "count": 1
+   },
+   {
+    "name": "绿色蔬菜",
+    "count": 1
+   },
+   {
+    "name": "红色蔬菜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-shellfish-and-seafood-platter",
+  "name": "梦幻海贝海鲜烩",
+  "group": "banquet-dishes",
+  "type": "炖菜",
+  "cookware": "烤箱",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "龙虾",
+    "count": 1
+   },
+   {
+    "name": "蘑菇",
+    "count": 1
+   },
+   {
+    "name": "蟹类",
+    "count": 1
+   },
+   {
+    "name": "贝类 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-stargazy-blueberry-pie",
+  "name": "梦幻星莓漫游派",
+  "group": "banquet-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "鱼类",
+    "count": 1
+   },
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "贝类",
+    "count": 1
+   },
+   {
+    "name": "蓝莓 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-strawberry-shortcake",
+  "name": "梦幻草莓奶蛋糕",
+  "group": "banquet-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "蛋",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   },
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "草莓 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-tomato-noodle-soup",
+  "name": "梦幻番茄汤汁面",
+  "group": "banquet-dishes",
+  "type": "宴客菜",
+  "cookware": "煮锅",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "大蒜",
+    "count": 1
+   },
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   },
+   {
+    "name": "番茄 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-urchin-jungle-feast",
+  "name": "梦幻海胆丛林筵",
+  "group": "banquet-dishes",
+  "type": "宴客菜",
+  "cookware": "煮锅",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "水果类",
+    "count": 1
+   },
+   {
+    "name": "土豆",
+    "count": 1
+   },
+   {
+    "name": "海胆 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-volcano-seafood-rice",
+  "name": "梦幻炝爆辣鲜饭",
+  "group": "banquet-dishes",
+  "type": "宴客菜",
+  "cookware": "煮锅",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "海鲜",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "稻米",
+    "count": 1
+   },
+   {
+    "name": "辣椒 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "dreamy-wheatstack-burger",
+  "name": "梦幻麦千层汉堡",
+  "group": "banquet-dishes",
+  "type": "宴客菜",
+  "cookware": "烤箱",
+  "maxChef": 9,
+  "ingredients": [
+   {
+    "name": "卷心菜",
+    "count": 1
+   },
+   {
+    "name": "蛋",
+    "count": 1
+   },
+   {
+    "name": "肉",
+    "count": 1
+   },
+   {
+    "name": "小麦 (顶级)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "field-and-orchard-salad",
+  "name": "果蔬沙拉",
+  "group": "signature-dishes",
+  "type": "招牌菜",
+  "cookware": "煮锅",
+  "maxChef": 7,
+  "ingredients": [
+   {
+    "name": "水果类",
+    "count": 1
+   },
+   {
+    "name": "黄瓜",
+    "count": 1
+   },
+   {
+    "name": "胡萝卜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "fish-baked-clay-pot-rice",
+  "name": "鱼香焗饭",
+  "group": "simple-dishes",
+  "type": "简单菜",
+  "cookware": "烤箱",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "鱼类",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "floral-fruit-claypot-milk",
+  "name": "花果罐罐奶",
+  "group": "simple-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "奶",
+    "count": 1
+   },
+   {
+    "name": "水果类或鲜花",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "floral-melon-pie",
+  "name": "花香蜜瓜派",
+  "group": "signature-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "甜瓜 (特优)",
+    "count": 1
+   },
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "鲜花",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "foragers-salad",
+  "name": "天然沙拉",
+  "group": "simple-dishes",
+  "type": "简单菜",
+  "cookware": "煮锅",
+  "maxChef": 1,
+  "ingredients": [
+   {
+    "name": "水果类或鲜花",
+    "count": 1
+   },
+   {
+    "name": "蘑菇",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "four-seasons-soup",
+  "name": "四时蔬果汤",
+  "group": "simple-dishes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "水果类 (特优)",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "fried-fish-and-tomato-pizza",
+  "name": "番茄炸鱼披萨",
+  "group": "signature-dishes",
+  "type": "招牌菜",
+  "cookware": "烤箱",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "番茄",
+    "count": 1
+   },
+   {
+    "name": "鱼类",
+    "count": 1
+   },
+   {
+    "name": "小麦",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "fruit-and-veggie-juice",
+  "name": "青蔬果汁",
+  "group": "simple-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 3,
+  "ingredients": [
+   {
+    "name": "水果类",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "fruit-crusted-baked-fish",
+  "name": "果酥烤鱼",
+  "group": "simple-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "水果类",
+    "count": 1
+   },
+   {
+    "name": "鱼类 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "fruit-fiesta-donut",
+  "name": "百果甜甜圈",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "水果类 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "fruit-infused-fish-stew",
+  "name": "果香鱼壶",
+  "group": "simple-dishes",
+  "type": "炖菜",
+  "cookware": "煮锅",
+  "maxChef": 3,
+  "ingredients": [
+   {
+    "name": "水果类",
+    "count": 1
+   },
+   {
+    "name": "鱼类 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "fruity-popcorn",
+  "name": "果味爆米花",
+  "group": "signature-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "玉米",
+    "count": 1
+   },
+   {
+    "name": "红色水果",
+    "count": 1
+   },
+   {
+    "name": "黄色水果",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "fruity-rice-cake-trio",
+  "name": "三色果米糕",
+  "group": "banquet-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "稻米 (特优)",
+    "count": 1
+   },
+   {
+    "name": "绿色水果",
+    "count": 1
+   },
+   {
+    "name": "红色水果",
+    "count": 1
+   },
+   {
+    "name": "黄色水果",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "fruity-seafood-laksa",
+  "name": "鲜果叻沙海鲜",
+  "group": "simple-dishes",
+  "type": "炒菜",
+  "cookware": "煮锅",
+  "maxChef": 2,
+  "ingredients": [
+   {
+    "name": "水果类",
+    "count": 1
+   },
+   {
+    "name": "海鲜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "fruity-wheat-milk",
+  "name": "漫香果麦奶",
+  "group": "signature-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "水果类 (特优)",
+    "count": 1
+   },
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "full-sail-shrimp-and-fish-soup",
+  "name": "靓仔鱼虾汤",
+  "group": "simple-dishes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 2,
+  "ingredients": [
+   {
+    "name": "海鱼",
+    "count": 1
+   },
+   {
+    "name": "虾类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "garden-fresh-pizza",
+  "name": "田园蔬荟披萨",
+  "group": "signature-dishes",
+  "type": "招牌菜",
+  "cookware": "烤箱",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "蘑菇",
+    "count": 1
+   },
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "黄瓜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "gingerbread-cookie",
+  "name": "姜饼曲奇",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "蛋",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   },
+   {
+    "name": "小麦",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "glistening-fruit-pie",
+  "name": "琉璃水果派",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "水果类 (特优)",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "golden-jade-salad",
+  "name": "健康金玉沙拉",
+  "group": "signature-dishes",
+  "type": "招牌菜",
+  "cookware": "煮锅",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "番茄",
+    "count": 1
+   },
+   {
+    "name": "黄瓜 (特优)",
+    "count": 1
+   },
+   {
+    "name": "卷心菜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "golden-wheat-cake",
+  "name": "原香醇麦蛋糕",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "小麦 (特优)",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   },
+   {
+    "name": "水果类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "grain-porridge-2140101",
+  "name": "谷物粥",
+  "group": "secret-recipes",
+  "type": "秘方",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "谷物类",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "grain-porridge",
+  "name": "谷物粥",
+  "group": "simple-dishes",
+  "type": "简单菜",
+  "cookware": "煮锅",
+  "maxChef": 2,
+  "ingredients": [
+   {
+    "name": "谷物类",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "grannys-veggie-fried-rice",
+  "name": "外婆菜饭",
+  "group": "banquet-dishes",
+  "type": "宴客菜",
+  "cookware": "煮锅",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "胡萝卜",
+    "count": 1
+   },
+   {
+    "name": "番茄",
+    "count": 1
+   },
+   {
+    "name": "卷心菜",
+    "count": 1
+   },
+   {
+    "name": "谷物类 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "grilled-fish-and-veggies",
+  "name": "蔬风烤鱼",
+  "group": "simple-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "河鱼",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "hearty-fish-and-veggie-ramen",
+  "name": "鱼蔬大拉面",
+  "group": "signature-dishes",
+  "type": "招牌菜",
+  "cookware": "煮锅",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "鱼类",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "小麦 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "hearty-mixed-stew",
+  "name": "满满大烩菜",
+  "group": "signature-dishes",
+  "type": "炒菜",
+  "cookware": "煮锅",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "蘑菇",
+    "count": 1
+   },
+   {
+    "name": "玉米 (特优)",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "hexian-fruit-blend",
+  "name": "禾夏果一杯",
+  "group": "signature-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "苹果",
+    "count": 1
+   },
+   {
+    "name": "李子",
+    "count": 1
+   },
+   {
+    "name": "甜瓜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "hexian-fruity-rice-drink",
+  "name": "禾夏果米酿",
+  "group": "signature-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "稻米",
+    "count": 1
+   },
+   {
+    "name": "苹果",
+    "count": 1
+   },
+   {
+    "name": "李子",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "hexian-rice-and-wheat-milk",
+  "name": "禾夏米麦奶",
+  "group": "signature-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "稻米",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "homestyle-blend",
+  "name": "家常什锦饮",
+  "group": "simple-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "素食或荤菜",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "homestyle-claypot-medley",
+  "name": "家常什锦砂锅",
+  "group": "simple-dishes",
+  "type": "炖菜",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "素食或荤菜",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "homestyle-mixed-grill",
+  "name": "家常什锦烧烤",
+  "group": "simple-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "素食或荤菜",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "jumbo-fish-temaki",
+  "name": "握鱼大手卷",
+  "group": "signature-dishes",
+  "type": "招牌菜",
+  "cookware": "煮锅",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "海鱼",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "稻米 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "kabuto-rice-bun",
+  "name": "独角仙米面包",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "稻米 (特优)",
+    "count": 1
+   },
+   {
+    "name": "水果类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "mille-feuille-cabbage-pot",
+  "name": "无限卷心暖汤锅",
+  "group": "signature-dishes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "卷心菜 (特优)",
+    "count": 1
+   },
+   {
+    "name": "肉",
+    "count": 1
+   },
+   {
+    "name": "大蒜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "miracle-feast-barrel-punch",
+  "name": "奇迹盛宴畅饮桶",
+  "group": "miracle-feasts",
+  "type": "饮品",
+  "cookware": "",
+  "maxChef": 0,
+  "ingredients": []
+ },
+ {
+  "id": "miracle-feast-blazing-stir-fry",
+  "name": "奇迹盛宴极火炒",
+  "group": "miracle-feasts",
+  "type": "炒菜",
+  "cookware": "",
+  "maxChef": 0,
+  "ingredients": []
+ },
+ {
+  "id": "miracle-feast-bountiful-rice",
+  "name": "奇迹盛宴丰年饭",
+  "group": "miracle-feasts",
+  "type": "奇迹盛宴",
+  "cookware": "",
+  "maxChef": 0,
+  "ingredients": []
+ },
+ {
+  "id": "miracle-feast-claypot-soup",
+  "name": "奇迹盛宴瓦罐汤",
+  "group": "miracle-feasts",
+  "type": "汤羹",
+  "cookware": "",
+  "maxChef": 0,
+  "ingredients": []
+ },
+ {
+  "id": "miracle-feast-dessert-tower",
+  "name": "奇迹盛宴甜点塔",
+  "group": "miracle-feasts",
+  "type": "甜点",
+  "cookware": "",
+  "maxChef": 0,
+  "ingredients": []
+ },
+ {
+  "id": "miracle-feast-golden-fry-bowl",
+  "name": "奇迹盛宴炸串碗",
+  "group": "miracle-feasts",
+  "type": "炸物",
+  "cookware": "",
+  "maxChef": 0,
+  "ingredients": []
+ },
+ {
+  "id": "miracle-feast-mega-skewer",
+  "name": "奇迹盛宴大烤串",
+  "group": "miracle-feasts",
+  "type": "烧烤",
+  "cookware": "",
+  "maxChef": 0,
+  "ingredients": []
+ },
+ {
+  "id": "miracle-feast-stew",
+  "name": "奇迹盛宴大锅炖",
+  "group": "miracle-feasts",
+  "type": "炖菜",
+  "cookware": "",
+  "maxChef": 0,
+  "ingredients": []
+ },
+ {
+  "id": "mount-veggie-mash",
+  "name": "蔬山土豆泥",
+  "group": "simple-dishes",
+  "type": "简单菜",
+  "cookware": "煮锅",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "土豆 (特优)",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "mushroom-and-fish-broth",
+  "name": "菌菇鲜鱼羹",
+  "group": "simple-dishes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 2,
+  "ingredients": [
+   {
+    "name": "蘑菇",
+    "count": 1
+   },
+   {
+    "name": "鱼类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "mushroom-fruit-and-veggie-skewers",
+  "name": "蘑菇果蔬烤串",
+  "group": "signature-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "蘑菇",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "水果类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "mushroom-soup",
+  "name": "菌菇汤",
+  "group": "simple-dishes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 1,
+  "ingredients": [
+   {
+    "name": "蘑菇",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "mysterious-baked-treat",
+  "name": "神秘的烘焙",
+  "group": "mysterious-dishes",
+  "type": "神秘的菜",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": []
+ },
+ {
+  "id": "mysterious-dish",
+  "name": "神秘的菜",
+  "group": "mysterious-dishes",
+  "type": "神秘的菜",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": []
+ },
+ {
+  "id": "mysterious-juice",
+  "name": "神秘的果汁",
+  "group": "mysterious-dishes",
+  "type": "神秘的菜",
+  "cookware": "榨汁机",
+  "maxChef": 0,
+  "ingredients": []
+ },
+ {
+  "id": "mysterious-tea",
+  "name": "神秘的茶",
+  "group": "mysterious-dishes",
+  "type": "神秘的菜",
+  "cookware": "",
+  "maxChef": 0,
+  "ingredients": []
+ },
+ {
+  "id": "net-fortune-braised-fish",
+  "name": "年有余庆羹",
+  "group": "secret-recipes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "鱼类",
+    "count": 1
+   },
+   {
+    "name": "稻米",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "ocean-breeze-pizza",
+  "name": "美味海风披萨",
+  "group": "signature-dishes",
+  "type": "招牌菜",
+  "cookware": "烤箱",
+  "maxChef": 7,
+  "ingredients": [
+   {
+    "name": "海鲜",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "小麦 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "orchard-party-no-1",
+  "name": "树果一号派对",
+  "group": "banquet-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "芒果",
+    "count": 1
+   },
+   {
+    "name": "李子",
+    "count": 1
+   },
+   {
+    "name": "牛油果",
+    "count": 1
+   },
+   {
+    "name": "苹果",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "pandan-peach-bun",
+  "name": "斑斓桃包",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "小麦 (特优)",
+    "count": 1
+   },
+   {
+    "name": "绿色水果",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "pineapple-fish-skewers",
+  "name": "菠香煨鱼串",
+  "group": "simple-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "鱼类",
+    "count": 1
+   },
+   {
+    "name": "菠萝",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "pineapple-risotto",
+  "name": "菠萝烩饭",
+  "group": "simple-dishes",
+  "type": "简单菜",
+  "cookware": "煮锅",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "菠萝 (特优)",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "pinecarrot-blaze",
+  "name": "烈火萝萝",
+  "group": "simple-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "菠萝",
+    "count": 1
+   },
+   {
+    "name": "胡萝卜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "pitaya-berry-bowl",
+  "name": "莓果拌拌碗",
+  "group": "signature-dishes",
+  "type": "甜点",
+  "cookware": "煮锅",
+  "maxChef": 7,
+  "ingredients": [
+   {
+    "name": "火龙果",
+    "count": 1
+   },
+   {
+    "name": "蓝莓",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "prime-veggie-wheat-blend",
+  "name": "珍蔬麦饮",
+  "group": "signature-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "小麦",
+    "count": 2
+   },
+   {
+    "name": "蔬菜类 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "rainbow-fruit-rice-bowl",
+  "name": "多果流彩捞饭",
+  "group": "banquet-dishes",
+  "type": "宴客菜",
+  "cookware": "煮锅",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "黄色水果",
+    "count": 1
+   },
+   {
+    "name": "绿色水果",
+    "count": 1
+   },
+   {
+    "name": "红色水果",
+    "count": 1
+   },
+   {
+    "name": "谷物类 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "rare-blend",
+  "name": "珍稀什锦饮",
+  "group": "simple-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "素食 (特优)或荤菜 (特优)",
+    "count": 1
+   },
+   {
+    "name": "素食或荤菜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "rare-claypot-medley",
+  "name": "珍稀什锦砂锅",
+  "group": "simple-dishes",
+  "type": "炖菜",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "素食 (特优)或荤菜 (特优)",
+    "count": 1
+   },
+   {
+    "name": "素食或荤菜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "rare-crab-and-spring-bamboo-broth",
+  "name": "珍蟹腌笃鲜",
+  "group": "signature-dishes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "蟹类 (特优)",
+    "count": 1
+   },
+   {
+    "name": "竹笋",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "rare-mixed-grill",
+  "name": "珍稀什锦烧烤",
+  "group": "simple-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "素食 (特优)或荤菜 (特优)",
+    "count": 1
+   },
+   {
+    "name": "素食或荤菜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "rice-cake-noodles-with-veggies-and-mushrooms",
+  "name": "年糕蔬菇面",
+  "group": "banquet-dishes",
+  "type": "宴客菜",
+  "cookware": "煮锅",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "稻米",
+    "count": 1
+   },
+   {
+    "name": "蘑菇",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "sea-urchin-lobster-bisque",
+  "name": "海胆龙虾汤",
+  "group": "simple-dishes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 2,
+  "ingredients": [
+   {
+    "name": "海胆",
+    "count": 1
+   },
+   {
+    "name": "龙虾",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "seabreeze-lobster-stew",
+  "name": "鲜风龙虾锅",
+  "group": "banquet-dishes",
+  "type": "炖菜",
+  "cookware": "煮锅",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "龙虾 (特优)",
+    "count": 1
+   },
+   {
+    "name": "河鱼",
+    "count": 1
+   },
+   {
+    "name": "贝类",
+    "count": 1
+   },
+   {
+    "name": "蘑菇",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "seafood-clay-pot-rice",
+  "name": "海烩焗饭",
+  "group": "simple-dishes",
+  "type": "简单菜",
+  "cookware": "烤箱",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "海鲜 (特优)",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "seafood-combo-noodle-soup",
+  "name": "海鲜大铺面",
+  "group": "simple-dishes",
+  "type": "简单菜",
+  "cookware": "煮锅",
+  "maxChef": 3,
+  "ingredients": [
+   {
+    "name": "海鲜 (特优)",
+    "count": 1
+   },
+   {
+    "name": "小麦",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "seafood-congee",
+  "name": "海鲜粥",
+  "group": "simple-dishes",
+  "type": "简单菜",
+  "cookware": "煮锅",
+  "maxChef": 2,
+  "ingredients": [
+   {
+    "name": "海鲜",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "seared-seafood-platter",
+  "name": "炙鱼烤虾贝",
+  "group": "signature-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "海鱼 (特优)",
+    "count": 1
+   },
+   {
+    "name": "虾类",
+    "count": 1
+   },
+   {
+    "name": "贝类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "seaside-skewers",
+  "name": "海岸风情烤串",
+  "group": "signature-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "海鲜 (特优)",
+    "count": 1
+   },
+   {
+    "name": "水果类",
+    "count": 1
+   },
+   {
+    "name": "肉",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "seasonal-veggie-bbq-party",
+  "name": "时蔬烧烤派对",
+  "group": "banquet-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "土豆 (特优)",
+    "count": 1
+   },
+   {
+    "name": "番茄 (特优)",
+    "count": 1
+   },
+   {
+    "name": "胡萝卜 (特优)",
+    "count": 1
+   },
+   {
+    "name": "黄瓜 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "shellfish-congee",
+  "name": "拾贝粥",
+  "group": "simple-dishes",
+  "type": "简单菜",
+  "cookware": "煮锅",
+  "maxChef": 3,
+  "ingredients": [
+   {
+    "name": "贝类",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "shrimp-and-fish-tempura",
+  "name": "裹裹虾炸鱼",
+  "group": "signature-dishes",
+  "type": "炸物",
+  "cookware": "煮锅",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "鱼类",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   },
+   {
+    "name": "虾类 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "simmered-fish-and-bamboo-soup",
+  "name": "鲜笃鱼汤",
+  "group": "signature-dishes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "竹笋",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   },
+   {
+    "name": "鱼类 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "sizzling-mixed-fruit-skewers",
+  "name": "炽汁多果烤串",
+  "group": "simple-dishes",
+  "type": "烧烤",
+  "cookware": "烤箱",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "水果类",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "spicy-lobster-soup",
+  "name": "辣龙虾过海",
+  "group": "signature-dishes",
+  "type": "炖菜",
+  "cookware": "煮锅",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "水果类",
+    "count": 1
+   },
+   {
+    "name": "辣椒",
+    "count": 1
+   },
+   {
+    "name": "龙虾 (特优)",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "spicy-salsa-wrap",
+  "name": "莎莎酱辣卷饼",
+  "group": "signature-dishes",
+  "type": "招牌菜",
+  "cookware": "煮锅",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "辣椒 (特优)",
+    "count": 1
+   },
+   {
+    "name": "肉",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "spicy-smashatouille-rice",
+  "name": "茄茄擂辣饭",
+  "group": "signature-dishes",
+  "type": "招牌菜",
+  "cookware": "煮锅",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "茄子 (特优)",
+    "count": 1
+   },
+   {
+    "name": "辣椒",
+    "count": 1
+   },
+   {
+    "name": "稻米",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "spring-noodle-soup",
+  "name": "暖暖阳汤面",
+  "group": "simple-dishes",
+  "type": "简单菜",
+  "cookware": "煮锅",
+  "maxChef": 3,
+  "ingredients": [
+   {
+    "name": "小麦",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "spring-revel-dumplings",
+  "name": "新春饺子",
+  "group": "secret-recipes",
+  "type": "秘方",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "谷物类",
+    "count": 1
+   },
+   {
+    "name": "鱼类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "spring-revel-tangyuan",
+  "name": "新春汤圆",
+  "group": "secret-recipes",
+  "type": "秘方",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "稻米",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "steamed-eggs-with-meat-patty",
+  "name": "肉饼蒸蛋",
+  "group": "simple-dishes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "肉",
+    "count": 1
+   },
+   {
+    "name": "蛋",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "steamed-rice-cake",
+  "name": "香米糕",
+  "group": "signature-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "谷物类",
+    "count": 1
+   },
+   {
+    "name": "稻米",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "steamed-seafood",
+  "name": "蒸海鲜",
+  "group": "simple-dishes",
+  "type": "炖菜",
+  "cookware": "煮锅",
+  "maxChef": 2,
+  "ingredients": [
+   {
+    "name": "海鲜",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "strawberry-mousse-cake",
+  "name": "鲜莓慕雪蛋糕",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "草莓",
+    "count": 1
+   },
+   {
+    "name": "小麦 (特优)",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   },
+   {
+    "name": "水果类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "strawberry-shortcake",
+  "name": "草莓奶蛋糕",
+  "group": "signature-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "奶",
+    "count": 1
+   },
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "草莓",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "sunny-pineapple-cake",
+  "name": "阳光菠菠蛋糕",
+  "group": "secret-recipes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "菠萝",
+    "count": 1
+   },
+   {
+    "name": "小麦 (特优)",
+    "count": 1
+   },
+   {
+    "name": "奶",
+    "count": 1
+   },
+   {
+    "name": "水果类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "taffean-fruit-blend",
+  "name": "塔法果一杯",
+  "group": "signature-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 6,
+  "ingredients": [
+   {
+    "name": "仙人掌果",
+    "count": 1
+   },
+   {
+    "name": "牛油果",
+    "count": 1
+   },
+   {
+    "name": "芒果",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "tidal-wave-yogurt",
+  "name": "潮汐优格",
+  "group": "secret-recipes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "水果类 (特优)",
+    "count": 1
+   },
+   {
+    "name": "贝类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "tomato-and-bamboo-shoot-borscht",
+  "name": "番笋红宋汤",
+  "group": "signature-dishes",
+  "type": "炖菜",
+  "cookware": "煮锅",
+  "maxChef": 7,
+  "ingredients": [
+   {
+    "name": "番茄 (特优)",
+    "count": 1
+   },
+   {
+    "name": "竹笋",
+    "count": 1
+   },
+   {
+    "name": "土豆",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "tomato-braised-fish",
+  "name": "汤汁番茄鱼",
+  "group": "simple-dishes",
+  "type": "炒菜",
+  "cookware": "煮锅",
+  "maxChef": 2,
+  "ingredients": [
+   {
+    "name": "番茄",
+    "count": 1
+   },
+   {
+    "name": "河鱼",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "tomato-lobster-bisque",
+  "name": "番茄龙虾汤",
+  "group": "simple-dishes",
+  "type": "汤羹",
+  "cookware": "煮锅",
+  "maxChef": 3,
+  "ingredients": [
+   {
+    "name": "番茄",
+    "count": 1
+   },
+   {
+    "name": "龙虾",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "tomato-potato-cakes",
+  "name": "番茄烤薯饼",
+  "group": "simple-dishes",
+  "type": "炸物",
+  "cookware": "烤箱",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "土豆",
+    "count": 1
+   },
+   {
+    "name": "番茄",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "tranquil-fruity-rice-brew",
+  "name": "恬恬米果酿",
+  "group": "simple-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 3,
+  "ingredients": [
+   {
+    "name": "水果类",
+    "count": 1
+   },
+   {
+    "name": "谷物类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "tricolor-veggie-rice-bake",
+  "name": "三色蔬焗饭",
+  "group": "banquet-dishes",
+  "type": "宴客菜",
+  "cookware": "烤箱",
+  "maxChef": 8,
+  "ingredients": [
+   {
+    "name": "谷物类 (特优)",
+    "count": 1
+   },
+   {
+    "name": "绿色蔬菜",
+    "count": 1
+   },
+   {
+    "name": "红色蔬菜",
+    "count": 1
+   },
+   {
+    "name": "黄色蔬菜",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "urchin-shell-steamed-egg",
+  "name": "刺锅海胆蒸蛋",
+  "group": "signature-dishes",
+  "type": "炒菜",
+  "cookware": "煮锅",
+  "maxChef": 7,
+  "ingredients": [
+   {
+    "name": "海胆 (特优)",
+    "count": 1
+   },
+   {
+    "name": "蟹类",
+    "count": 1
+   },
+   {
+    "name": "蛋",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "veggie-rice-yogurt",
+  "name": "甘蔬米酪",
+  "group": "simple-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 3,
+  "ingredients": [
+   {
+    "name": "稻米",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "veggie-soba",
+  "name": "乡蔬小麦面",
+  "group": "simple-dishes",
+  "type": "简单菜",
+  "cookware": "煮锅",
+  "maxChef": 3,
+  "ingredients": [
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "蔬菜类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "veggie-stir-fry",
+  "name": "炒鲜蔬",
+  "group": "simple-dishes",
+  "type": "炒菜",
+  "cookware": "煮锅",
+  "maxChef": 3,
+  "ingredients": [
+   {
+    "name": "蔬菜类",
+    "count": 2
+   }
+  ]
+ },
+ {
+  "id": "vibrant-veggie-juice",
+  "name": "多彩萃蔬汁",
+  "group": "signature-dishes",
+  "type": "饮品",
+  "cookware": "榨汁机",
+  "maxChef": 5,
+  "ingredients": [
+   {
+    "name": "红色水果",
+    "count": 1
+   },
+   {
+    "name": "绿色蔬菜",
+    "count": 1
+   },
+   {
+    "name": "黄色水果",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "waffle-fruit-tea",
+  "name": "甜饼果茶",
+  "group": "secret-recipes",
+  "type": "饮品",
+  "cookware": "煮锅",
+  "maxChef": 0,
+  "ingredients": [
+   {
+    "name": "小麦",
+    "count": 1
+   },
+   {
+    "name": "水果类",
+    "count": 1
+   }
+  ]
+ },
+ {
+  "id": "wheat-cake",
+  "name": "麦烘蛋糕",
+  "group": "simple-dishes",
+  "type": "甜点",
+  "cookware": "烤箱",
+  "maxChef": 4,
+  "ingredients": [
+   {
+    "name": "谷物类",
+    "count": 1
+   },
+   {
+    "name": "蛋",
+    "count": 1
+   }
+  ]
+ }
+]

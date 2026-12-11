@@ -30,6 +30,7 @@ from maapetit.agent.cooking_vision import (
     normalize_cook_max_quality,
 )
 from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.recipe_selection import select_cooking_recipe_by_grid
 from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import task_time
 
@@ -118,6 +119,7 @@ def run_auto_cook_loop(
     disabled_confirm_sec: float = POST_CLICK_DISABLED_CONFIRM_SEC,
     hq_confirm_retry_sec: float = HQ_CONFIRM_RETRY_SEC,
     round_clear_timeout_sec: float = ROUND_CLEAR_TIMEOUT_SEC,
+    stop_when_daily_full: bool = False,
 ) -> AutoCookResult:
     """Execute the auto-cooking state machine on an active `Runtime`."""
     if not vision.auto_cook_ready:
@@ -205,6 +207,12 @@ def run_auto_cook_loop(
 
         # ---- Layer 1: Two-frame settled normal-only slot check ----
         frame1 = runtime.capture()
+        if stop_when_daily_full:
+            limit_hit = runtime.find_text(("今日熟练度已满", "今日提升熟练度已达上限"), frame=frame1)
+            if limit_hit is not None:
+                stop_reason = "daily_proficiency_full"
+                runtime.log(f"检测到「{limit_hit.text}」，当前菜谱已停止（已完成 {rounds} 轮）。")
+                break
         hq1 = vision.detect_high_quality_warning(frame1, allow_structural_fallback=False)
         if hq1 is not None:
             hq_cancels += 1
@@ -515,7 +523,10 @@ class AutoCookAction(CustomAction):
         params = parse_custom_param(getattr(argv, "custom_action_param", None), "自动做菜参数")
         max_rounds = max(0, int(params.get("max_rounds", 0) or 0))
         max_quality = normalize_cook_max_quality(params.get("max_quality", DEFAULT_COOK_MAX_QUALITY))
+        recipe_name = str(params.get("recipe_name", "") or "").strip()
         runtime = Runtime(context)
+        if recipe_name and not select_cooking_recipe_by_grid(runtime, recipe_name):
+            return False
         vision = CookingVision()
         result = run_auto_cook_loop(
             runtime,
