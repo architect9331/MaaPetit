@@ -257,7 +257,6 @@ def _should_patrol_sprint(
     walking: bool,
     err_x: float | None,
     ocean_ratio: float,
-    front_ocean_ratio: float = 0.0,
     ahead_corridor_ratio: float = 0.0,
     has_fish_candidate: bool = False,
     fish_confirm_streak: int = 0,
@@ -268,7 +267,6 @@ def _should_patrol_sprint(
     straight_patrol_ticks: int = 3,
 ) -> bool:
     """判定海钓巡逻当前帧是否应开启无体力奔跑（直道收紧 `95 / 125 px` + 连续直道确认，弯道/正前方脚前深水提前降速）。"""
-    del front_ocean_ratio
     if (
         (not walking)
         or has_fish_candidate
@@ -4606,7 +4604,6 @@ class CoastalFishingAction(BaseFishingAction):
                         walking=walking,
                         err_x=err_x,
                         ocean_ratio=coast.ocean_ratio,
-                        front_ocean_ratio=coast.front_ocean_ratio,
                         ahead_corridor_ratio=ahead_corridor_ratio,
                         has_fish_candidate=bool(castable),
                         fish_confirm_streak=fish_confirm_streak,

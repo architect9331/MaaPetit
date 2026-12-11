@@ -3327,7 +3327,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         )
         self.assertTrue(
             cf_mod._should_patrol_sprint(
-                walking=True, err_x=32.0, ocean_ratio=0.30, front_ocean_ratio=0.04, ahead_corridor_ratio=0.0
+                walking=True, err_x=32.0, ocean_ratio=0.30, ahead_corridor_ratio=0.0
             )
         )
         # 2. Normal angled shore-hugging (distant top-band fr=0.67, feet-ahead corridor clear cor=0.10):
@@ -3340,7 +3340,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         )
         self.assertTrue(
             cf_mod._should_patrol_sprint(
-                walking=True, err_x=-8.0, ocean_ratio=0.35, front_ocean_ratio=0.55, ahead_corridor_ratio=0.10
+                walking=True, err_x=-8.0, ocean_ratio=0.35, ahead_corridor_ratio=0.10
             )
         )
         # 3. Distant horizon fr>=0.68 with clear feet corridor (cor=0.12): gentle walking bias (165px < 215px), no full-stop pivot.
@@ -3352,7 +3352,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         #    brakes sprint and overrides err_x to +/-230px so patrol pivots inland in place.
         self.assertFalse(
             cf_mod._should_patrol_sprint(
-                walking=True, err_x=38.0, ocean_ratio=0.38, front_ocean_ratio=0.64, ahead_corridor_ratio=0.43
+                walking=True, err_x=38.0, ocean_ratio=0.38, ahead_corridor_ratio=0.43
             )
         )
         piv_left = cf_mod._apply_concave_bay_steering(
