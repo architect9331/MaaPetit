@@ -24,12 +24,17 @@ import maapetit.agent.action.bazaar_bridge_fishing
 import maapetit.agent.action.claim_tasks
 import maapetit.agent.action.close_game
 import maapetit.agent.action.coastal_fishing
+import maapetit.agent.action.coastal_route_test
 import maapetit.agent.action.cooking
 import maapetit.agent.action.daily_config
 import maapetit.agent.action.daily_tasks
 import maapetit.agent.action.exploration
 import maapetit.agent.action.fishing
 import maapetit.agent.action.game_key
+import maapetit.agent.action.island_map
+import maapetit.agent.action.map_player_locate
+import maapetit.agent.action.minimap_goto
+import maapetit.agent.action.motion_calibrate_action
 import maapetit.agent.action.start_game
 import maapetit.agent.recognition.ui_template
 
