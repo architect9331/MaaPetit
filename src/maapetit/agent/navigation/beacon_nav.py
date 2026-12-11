@@ -120,10 +120,9 @@ def _match_template(
     return None
 
 
-def is_in_bazaar(runtime: Runtime, frame: Frame | None = None) -> bool:
+def is_in_bazaar(runtime: Runtime, frame: Frame) -> bool:
     """True when top-right HUD shows `[F5] 街市导览` (inside 星空街市)."""
-    img = runtime.capture() if frame is None else frame
-    return runtime.find_text("街市导览", roi=BAZAAR_HUD_ROI, frame=img) is not None
+    return runtime.find_text("街市导览", roi=BAZAAR_HUD_ROI, frame=frame) is not None
 
 
 def _is_map_open(runtime: Runtime, frame: Frame) -> bool:

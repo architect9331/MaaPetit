@@ -369,11 +369,7 @@ def emit_env_profile_once(
     _ENV_SENT_DAY = today
     _ENV_SENT_VERSION = cur_ver
 
-    env_meta = (
-        collect_environment_metadata(controller=controller)
-        if controller is not None
-        else collect_environment_metadata()
-    )
+    env_meta = collect_environment_metadata(controller=controller)
     perf = get_perf_summary()
     disp = _read_display_metrics()
     payload: dict[str, object] = {
