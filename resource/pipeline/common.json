@@ -283,7 +283,7 @@
     "action": "Custom",
     "custom_action": "maapetit.tree_chopping",
     "custom_action_param": {
-      "path_tile": "fan_stone",
+      "path_tile": "square_stone",
       "chop_tile": "tan_square",
       "custom_path_hsv": "",
       "custom_chop_hsv": "",

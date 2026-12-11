@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import os
 import time
 from typing import Any, Mapping
 
@@ -43,12 +44,13 @@ from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import display_profile
 from maapetit.agent.navigation.beacon_nav import VK_LSHIFT, _is_sprinting
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
+from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.network_recovery import NetworkReconnectGuard
 from maapetit.agent.registration import agent_action
-from maapetit.agent.task_control import TaskStopped
 from maapetit.agent.tree_chopping_vision import (
     CANOPY_OCCLUSION_MIN_RATIO,
     CARDINAL_DIRS,
+    CardinalViewVisibility,
     CENTER_PATH_MIN_RATIO,
     DEFAULT_TILE_PRESET_NAME,
     DIR_TO_KEY_NAME,
@@ -84,6 +86,8 @@ DEFAULT_PICKUP_HOLD_S: float = 1.0
 DEFAULT_WALK_STEP_S: float = 0.22
 DEFAULT_MAX_GRID_STEPS: int = 600
 DEFAULT_MAX_TREES: int = 0  # 0 = unlimited until end of tile route
+# The task's default tile pair (matches the option defaults in `tasks/TreeChopping.json`).
+DEFAULT_ROUTE_TILE_PRESET: str = "square_stone_tan"
 
 YAW_ALIGN_TOL_DEG: float = 2.5
 YAW_DRIFT_RETRIM_DEG: float = 6.5
@@ -129,21 +133,33 @@ def _frame_ground_mad(prev_bgr: np.ndarray | None, curr_bgr: np.ndarray | None) 
     return float(np.mean(cv2.absdiff(pg, cg))) if pg.size > 0 else 0.0
 
 
+def _release_binding(adapter: ForegroundInput, binding: Binding) -> None:
+    """Cleanup-only release of one held key or mouse button.
+
+    Unlike `ForegroundInput._up`, this never runs the stop / foreground check first, so it still lets
+    go of the key after a manual stop or a closed game window, and it never raises over the error that
+    ended the hold.
+    """
+    if binding.kind == "mouse":
+        adapter.release_mouse(binding.code)
+    else:
+        adapter.release_key(binding.code)
+
+
 def _hold_binding_timed(adapter: ForegroundInput, binding_name: str, seconds: float) -> None:
-    """Hold a single logical `GameKeys` key or mouse button safely for `seconds`."""
+    """Hold a single logical `GameKeys` key or mouse button for `seconds`, always releasing it."""
     dur = float(seconds)
     if dur <= 0.0:
         return
     adapter.check()
     binding = adapter.bindings.get(binding_name)
-    if binding.kind == "mouse":
-        adapter.click_mouse(binding.code, seconds=dur)
-        return
+    # Mouse-bound actions are held like keys too: `click_mouse` refuses holds over 1 s, and players
+    # may rebind interact / backward onto a mouse button.
     adapter._down(binding)
     try:
         adapter.wait(dur, restore=False)
     finally:
-        adapter._up(binding)
+        _release_binding(adapter, binding)
 
 
 def _walk_forward_with_trim(
@@ -175,11 +191,11 @@ def _walk_forward_with_trim(
         try:
             adapter.wait(lat, restore=False)
         finally:
-            adapter._up(side)
+            _release_binding(adapter, side)
         if dur - lat > 0.0:
             adapter.wait(dur - lat, restore=False)
     finally:
-        adapter._up(fwd)
+        _release_binding(adapter, fwd)
 
 
 def _tap_primary_action(runtime: Runtime, adapter: ForegroundInput, seconds: float = 0.06) -> bool:
@@ -217,30 +233,44 @@ def _ensure_walk_mode(runtime: Runtime, adapter: ForegroundInput, frame: np.ndar
     try:
         adapter.wait(0.04, restore=False)
     finally:
-        adapter._up(_LSHIFT_BINDING)
+        _release_binding(adapter, _LSHIFT_BINDING)
     runtime.sleep(0.08)
 
 
+# Route trace frames are developer diagnostics, written only while the desktop app's developer mode is
+# on (`PI_MAAPETIT_DEV_MODE=1`). They live under `debug/vision/`, which the app's "clear logs" button
+# empties and its storage budget trims, so they never pile up on a player's disk.
+TRACE_DIR_PARTS: tuple[str, ...] = ("debug", "vision", "chop_tree_trace")
+TRACE_SEQ_DIR_NAME = "seq"
+TRACE_SEQ_KEEP = 80
+
+
+def _trace_frames_enabled() -> bool:
+    return os.environ.get("PI_MAAPETIT_DEV_MODE", "0").strip() == "1"
+
+
+def _trace_dir():
+    return diagnostics.ROOT.joinpath(*TRACE_DIR_PARTS)
+
+
 def _save_trace_snapshot(tag: str, frame: np.ndarray | None) -> None:
-    """Save a UID-masked overwrite-in-place diagnostic frame under `debug/chop_tree_trace/`."""
-    if frame is None or not getattr(frame, "size", 0):
+    """Save a UID-masked overwrite-in-place diagnostic frame (developer mode only)."""
+    if not _trace_frames_enabled() or frame is None or not getattr(frame, "size", 0):
         return
     try:
-        trace_dir = diagnostics.ROOT / "debug" / "chop_tree_trace"
+        trace_dir = _trace_dir()
         trace_dir.mkdir(parents=True, exist_ok=True)
         diagnostics.save_image(trace_dir / f"{tag}.jpg", frame, full_frame=True)
     except Exception:
         pass
 
 
-TRACE_SEQ_DIR_NAME = "seq"
-TRACE_SEQ_KEEP = 80
-
-
 def _reset_trace_sequence() -> None:
     """Clear the rolling per-step frames of the previous run."""
+    if not _trace_frames_enabled():
+        return
     try:
-        seq_dir = diagnostics.ROOT / "debug" / "chop_tree_trace" / TRACE_SEQ_DIR_NAME
+        seq_dir = _trace_dir() / TRACE_SEQ_DIR_NAME
         if seq_dir.is_dir():
             for old in seq_dir.glob("*.jpg"):
                 old.unlink(missing_ok=True)
@@ -249,11 +279,14 @@ def _reset_trace_sequence() -> None:
 
 
 def _save_trace_step(step_idx: int, frame: np.ndarray | None) -> None:
-    """Keep the last `TRACE_SEQ_KEEP` loop frames as `seq/NNN.jpg` (index matches the `#NNN` detail log)."""
-    if frame is None or not getattr(frame, "size", 0):
+    """Keep the last `TRACE_SEQ_KEEP` loop frames as `seq/NNN.jpg` (developer mode only).
+
+    The index matches the `#NNN` detail log line.
+    """
+    if not _trace_frames_enabled() or frame is None or not getattr(frame, "size", 0):
         return
     try:
-        seq_dir = diagnostics.ROOT / "debug" / "chop_tree_trace" / TRACE_SEQ_DIR_NAME
+        seq_dir = _trace_dir() / TRACE_SEQ_DIR_NAME
         seq_dir.mkdir(parents=True, exist_ok=True)
         stale = seq_dir / f"{step_idx - TRACE_SEQ_KEEP:03d}.jpg"
         if step_idx >= TRACE_SEQ_KEEP and stale.exists():
@@ -437,6 +470,17 @@ def _has_low_stamina_signal(
     return False
 
 
+def _stamina_toast_visible(runtime: Runtime, food_vision: FoodVision, frame: np.ndarray | None) -> bool:
+    """Whether the centre "没力气" toast is still on screen (template or OCR), for `perform_safe_eat`."""
+    if frame is None:
+        return False
+    if food_vision.toast_ready and food_vision.inspect(frame).low_stamina_toast:
+        return True
+    if callable(getattr(runtime, "find_text", None)):
+        return runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame) is not None
+    return False
+
+
 def _make_axe_idle_ready_fn(
     runtime: Runtime,
     vision: TreeChoppingVision,
@@ -490,11 +534,16 @@ def _ensure_stamina(
         return (False, 0, frame)
 
     ready_fn = _make_axe_idle_ready_fn(runtime, vision, dialogue_detector=dialogue_detector)
+    # A swing can hit "没力气" while the hunger bar is not at 0 yet, with only the OCR toast as evidence.
+    # Then `perform_safe_eat` would read the first idle frame as recovered unless it also waits for the
+    # toast to go, so `Z` actually has to land before chopping resumes.
+    toast_fn = (lambda f: _stamina_toast_visible(runtime, food_vision, f)) if force_eat else None
     ate_ok, eaten_now, latest = perform_safe_eat(
         runtime,
         food_vision,
         frame,
         max_attempts=MAX_EAT_ATTEMPTS,
+        stamina_toast_active_fn=toast_fn,
         idle_hud_ready_fn=ready_fn,
         pre_eat_ready_fn=ready_fn,
         pre_eat_settle_s=0.12,
@@ -845,6 +894,8 @@ HIDDEN_CORNER_ROW_TOL_PX: float = 25.0
 # Right after a corner the old leg still shows on the back side within the hidden-corner band.
 HIDDEN_BACK_MIN_PROGRESS_PX: float = 200.0
 PEEK_SIDE_MIN_COLS: int = 20
+# Crown share of the wide side box (`ox+75..ox+360`, `oy-150..oy+180`) that is worth a last look that way.
+PEEK_SIDE_BOX_CANOPY_MIN: float = 0.15
 # Canopy probes: a few blind steps; more while the road is known to go on under the canopy.
 CANOPY_PROBE_MAX: int = 3
 CANOPY_PROBE_KNOWN_MAX: int = 7
@@ -911,6 +962,35 @@ def _track_chop_memories(
             kept.append(mem)
     memories[:] = kept
     return [tile for idx, tile in enumerate(tiles) if idx not in absorbed]
+
+
+def _end_peek_sides(
+    grid: TileGridSnapshot,
+    view: ForwardView,
+    vis: CardinalViewVisibility,
+    *,
+    skip_side: str | None = None,
+) -> list[str]:
+    """Sides worth one camera turn before calling the route end, most promising first.
+
+    A side qualifies by canopy on its neighbor cell, by crowns in the wider side box (12-11 run: the corner
+    leg ran under a tree standing north-east of the feet, off the one-cell corridor), or by road showing
+    further out on that side.
+    """
+    side_box = {"west": vis.west_canopy_ratio, "east": vis.east_canopy_ratio}
+    sides = [
+        d for d in ("west", "east")
+        if d != skip_side
+        and (
+            grid.neighbors[d].canopy_ratio >= CANOPY_OCCLUSION_MIN_RATIO
+            or side_box[d] >= PEEK_SIDE_BOX_CANOPY_MIN
+            or view.side_far_cols(d) >= PEEK_SIDE_MIN_COLS
+        )
+    ]
+    return sorted(
+        sides,
+        key=lambda d: (-view.side_far_cols(d), -max(grid.neighbors[d].canopy_ratio, side_box[d])),
+    )
 
 
 def _rotate_chop_memories(memories: list[_ChopMemory], quarter_turns: int) -> None:
@@ -1277,7 +1357,29 @@ def _execute_side_spur_chop_transaction(
     return (outcome, eaten_delta, chopped_dx, chopped_dy)
 
 
+def _log_stopped_summary(runtime: Runtime, trees_chopped: int) -> None:
+    runtime.log(f"自动砍树已停止（共完成 {trees_chopped} 处砍树点）。", after_stop=True)
+
+
 def run_tree_chopping_loop(
+    runtime: Runtime,
+    adapter: ForegroundInput,
+    vision: TreeChoppingVision,
+    **kwargs: Any,
+) -> TreeChoppingResult:
+    """Run one auto tree-chopping route; a manual stop always ends as `stopped`, never as success.
+
+    Stopping can also surface inside a step as an ordinary-looking outcome (an eat cut short reads as
+    "no stamina", a capture as an empty frame), so the final result is re-checked against the stop flag.
+    """
+    result = _run_tree_chopping_route(runtime, adapter, vision, **kwargs)
+    if runtime.stopped:
+        _log_stopped_summary(runtime, result.trees_chopped)
+        return TreeChoppingResult(False, result.trees_chopped, result.grid_steps, result.food_eaten, "stopped")
+    return result
+
+
+def _run_tree_chopping_route(
     runtime: Runtime,
     adapter: ForegroundInput,
     vision: TreeChoppingVision,
@@ -1918,16 +2020,11 @@ def run_tree_chopping_loop(
             #     from another camera angle -> rotate toward it once, look up the road, rotate back if none.
             if align_camera and peek_step != grid_steps:
                 peek_step = grid_steps
-                peek_sides = sorted(
-                    (
-                        d for d in ("west", "east")
-                        if (
-                            grid.neighbors[d].canopy_ratio >= CANOPY_OCCLUSION_MIN_RATIO
-                            or view.side_far_cols(d) >= PEEK_SIDE_MIN_COLS
-                        )
-                        and not (d == back_dir and progress_since_corner < HIDDEN_BACK_MIN_PROGRESS_PX)
-                    ),
-                    key=lambda d: (-view.side_far_cols(d), -grid.neighbors[d].canopy_ratio),
+                peek_sides = _end_peek_sides(
+                    grid,
+                    view,
+                    evaluate_view_visibility(frame, preset=preset, calibration=calibration),
+                    skip_side=back_dir if progress_since_corner < HIDDEN_BACK_MIN_PROGRESS_PX else None,
                 )
                 found: tuple[str, int, np.ndarray] | None = None
                 for side in peek_sides:
@@ -1983,9 +2080,16 @@ def run_tree_chopping_loop(
             runtime.log(f"已沿地砖走到路线终点，自动砍树完成（共完成 {trees_chopped} 处砍树点）。")
             return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "route_end")
 
+        if runtime.stopped:
+            # A manual stop also ends the loop above: report it as stopped, not as the step cap.
+            return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "stopped")
         runtime.log(f"已达到单趟最大步数保护上限（{step_cap} 步），自动砍树停止（共完成 {trees_chopped} 处砍树点）。")
         return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "max_steps_reached")
-    except TaskStopped:
+    except NavigationError:
+        # Key presses and the foreground wait raise once the task is stopped; still tell the player
+        # how far the run got. The action wrapper reports the stop itself.
+        if runtime.stopped:
+            _log_stopped_summary(runtime, trees_chopped)
         raise
     finally:
         adapter.release()
@@ -2004,7 +2108,7 @@ class TreeChoppingAction(CustomAction):
                 chop_tile=params.get("chop_tile"),
                 custom_path_hsv=params.get("custom_path_hsv"),
                 custom_chop_hsv=params.get("custom_chop_hsv"),
-                fallback_preset=params.get("tile_preset", DEFAULT_TILE_PRESET_NAME),
+                fallback_preset=params.get("tile_preset", DEFAULT_ROUTE_TILE_PRESET),
             )
         except ValueError as err:
             runtime.log(f"地砖色域配置错误：{err}")

@@ -3,7 +3,9 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import os
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -11,6 +13,8 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
+from maapetit.agent import diagnostics
+from maapetit.agent.action import tree_chopping as tc
 from maapetit.agent.action.tree_chopping import (
     TreeChoppingAction,
     _ChopMemory,
@@ -19,6 +23,8 @@ from maapetit.agent.action.tree_chopping import (
     run_tree_chopping_loop,
 )
 from maapetit.agent.game_keys import Binding, GameKeys
+from maapetit.agent.navigation.models import NavigationError
+from maapetit.agent.task_control import TaskStopped
 from maapetit.agent.tree_chopping_vision import (
     GRID_STEP_X,
     GRID_STEP_Y,
@@ -28,11 +34,13 @@ from maapetit.agent.tree_chopping_vision import (
     WHEEL_SEARCH_ROI,
     TreeChoppingVision,
     analyze_tile_grid,
+    build_tile_preset,
     calibrate_path_lab_anchor,
     choose_forward_quarter_turns,
     choose_next_grid_direction,
     ensure_axe_equipped,
     estimate_grid_skew_deg,
+    evaluate_view_visibility,
     observe_forward_view,
     resolve_tile_preset,
     segment_tiles_and_canopy,
@@ -179,8 +187,8 @@ class _VirtualTileWorld:
         self.controller = self
 
     # --- Runtime & Controller methods ---
-    def log(self, msg: str, detail: bool = False) -> None:
-        del detail
+    def log(self, msg: str, detail: bool = False, **kwargs) -> None:
+        del detail, kwargs
         self.logs.append(msg)
 
     def sleep(self, seconds: float) -> None:
@@ -239,8 +247,14 @@ class _VirtualTileWorld:
             self.wheel_open = False
             if self.wheel_highlighted:
                 self.axe_equipped = True
+        if vk in self._active_key_codes:
+            # The game sees the same key-up as `_up`, so letting go still ends with the sideways glide.
+            self._up(Binding("key", vk))
         self._active_key_codes.discard(vk)
         self.held.discard(vk)
+
+    def release_mouse(self, button: int) -> None:
+        self._active_key_codes.discard(button)
 
     def _down(self, binding: Binding) -> None:
         code = binding.code
@@ -1146,7 +1160,12 @@ class TreeChoppingLoopTests(unittest.TestCase):
                 cb = kwargs.get(cb_name)
                 if cb is not None:
                     self.assertIsInstance(cb(frame), bool)
+            # Eating was triggered by the "没力气" toast alone, so it only counts once the toast is gone.
+            toast_fn = kwargs.get("stamina_toast_active_fn")
+            self.assertIsNotNone(toast_fn)
+            self.assertTrue(toast_fn(frame))
             world.toasts_queue.clear()
+            self.assertFalse(toast_fn(frame))
             return (True, 1, frame)
 
         with (
@@ -1612,7 +1631,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertIn("MaaPetit_TreeChopping", common)
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action"], "maapetit.tree_chopping")
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_hits"], 3)
-        self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["path_tile"], "fan_stone")
+        self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["path_tile"], "square_stone")
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_tile"], "tan_square")
 
         main_src = (ROOT / "src" / "maapetit" / "agent" / "main.py").read_text(encoding="utf-8")
@@ -1622,6 +1641,16 @@ class TreeChoppingLoopTests(unittest.TestCase):
         en_i18n = json.loads((ROOT / "resource" / "i18n" / "en_us.json").read_text(encoding="utf-8-sig"))
         self.assertEqual(zh_i18n["task.tree_chopping.label"], "自动砍树")
         self.assertEqual(en_i18n["task.tree_chopping.label"], "Auto Tree Chopping")
+        path_opt = task_cfg["option"]["TreeChopping_PathTile"]
+        self.assertEqual(path_opt["default_case"], "square_stone")
+        # Every built-in tile case shows its build-menu icon and has both labels.
+        for key in ("TreeChopping_PathTile", "TreeChopping_ChopTile"):
+            for case in task_cfg["option"][key]["cases"]:
+                if case["name"] == "custom":
+                    continue
+                self.assertTrue((ROOT / case["icon"]).is_file(), case["icon"])
+                self.assertIn(case["label"][1:], zh_i18n)
+                self.assertIn(case["label"][1:], en_i18n)
 
         captured: dict[str, object] = {}
 
@@ -1669,6 +1698,275 @@ class TreeChoppingLoopTests(unittest.TestCase):
         resolved = captured["tile_preset"]
         self.assertEqual(getattr(resolved, "chop_ranges")[0].h_min, 170)
         self.assertEqual(getattr(resolved, "chop_ranges")[0].h_max, 10)
+
+
+
+class _FakeBindings:
+    def __init__(self, **overrides: Binding) -> None:
+        self._map = {
+            "forward": Binding("key", ord("W")),
+            "backward": Binding("key", ord("S")),
+            "left": Binding("key", ord("A")),
+            "interact": Binding("key", ord("F")),
+            **overrides,
+        }
+
+    def get(self, name: str) -> Binding:
+        return self._map[name]
+
+
+class _StopDuringHoldAdapter:
+    """Mimics `ForegroundInput`: once stopped, `check()` (and so `_down`/`_up`) raises."""
+
+    def __init__(self, bindings: _FakeBindings, *, stop_during_wait: bool) -> None:
+        self.bindings = bindings
+        self.stopped = False
+        self.stop_during_wait = stop_during_wait
+        self.waits: list[float] = []
+        self.held: list[tuple[str, int]] = []
+        self.released: list[tuple[str, int]] = []
+
+    def check(self) -> None:
+        if self.stopped:
+            raise NavigationError("已停止导航。")
+
+    def _down(self, binding: Binding) -> None:
+        self.check()
+        self.held.append((binding.kind, binding.code))
+
+    def _up(self, binding: Binding) -> None:
+        self.check()
+        self.released.append((binding.kind, binding.code))
+
+    def wait(self, seconds: float, *, restore: bool = True) -> None:
+        del restore
+        self.waits.append(seconds)
+        if self.stop_during_wait:
+            self.stopped = True
+            raise TaskStopped("任务已停止。")
+
+    def release_key(self, key: int) -> None:
+        self.released.append(("key", key))
+
+    def release_mouse(self, button: int) -> None:
+        self.released.append(("mouse", button))
+
+    def click_mouse(self, button: int, seconds: float = 0.05) -> bool:
+        if not 0.01 <= seconds <= 1:
+            raise NavigationError("鼠标点击参数无效。")
+        del button
+        return True
+
+
+class TreeChoppingSafetyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.vision = TreeChoppingVision()
+
+    def test_trace_frames_are_saved_only_in_developer_mode(self) -> None:
+        frame = np.full((720, 1280, 3), 90, dtype=np.uint8)
+        diagnostics.image_policy()  # Cached from the real resource folder before ROOT is redirected.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(diagnostics, "ROOT", Path(tmp)):
+            with patch.dict(os.environ, {"PI_MAAPETIT_DEV_MODE": "0"}):
+                tc._save_trace_snapshot("00_start", frame)
+                tc._save_trace_step(1, frame)
+            self.assertEqual(list(Path(tmp).rglob("*.jpg")), [])
+            with patch.dict(os.environ, {"PI_MAAPETIT_DEV_MODE": "1"}):
+                tc._save_trace_snapshot("00_start", frame)
+                tc._save_trace_step(1, frame)
+            saved = sorted(f.relative_to(tmp).as_posix() for f in Path(tmp).rglob("*.jpg"))
+        # Under `debug/vision/`, which the desktop app's log cleanup and storage budget already cover.
+        self.assertEqual(
+            saved,
+            ["debug/vision/chop_tree_trace/00_start.jpg", "debug/vision/chop_tree_trace/seq/001.jpg"],
+        )
+
+    def test_stop_during_a_timed_hold_still_releases_the_key_and_keeps_the_stop_error(self) -> None:
+        adapter = _StopDuringHoldAdapter(_FakeBindings(), stop_during_wait=True)
+        with self.assertRaises(TaskStopped):
+            tc._hold_binding_timed(adapter, "interact", 1.0)
+        self.assertEqual(adapter.released, [("key", ord("F"))])
+
+        adapter = _StopDuringHoldAdapter(_FakeBindings(), stop_during_wait=True)
+        with self.assertRaises(TaskStopped):
+            tc._walk_forward_with_trim(adapter, 0.4, "left", 0.2)
+        self.assertEqual(adapter.released, [("key", ord("A")), ("key", ord("W"))])
+
+    def test_mouse_bound_actions_can_be_held_longer_than_a_click(self) -> None:
+        # Players may rebind interact / backward to a mouse button; a 1.5 s hold is not a click.
+        adapter = _StopDuringHoldAdapter(
+            _FakeBindings(interact=Binding("mouse", 3)),
+            stop_during_wait=False,
+        )
+        tc._hold_binding_timed(adapter, "interact", 1.5)
+        self.assertEqual(adapter.held, [("mouse", 3)])
+        self.assertEqual(adapter.waits, [1.5])
+        self.assertEqual(adapter.released, [("mouse", 3)])
+
+    def test_manual_stop_is_reported_as_stopped_not_as_the_step_cap(self) -> None:
+        cells = {(0, -y): "path" for y in range(0, 40)}
+        world = _VirtualTileWorld(cells, start_xy=(0.0, 0.0), axe_equipped=True)
+        real_capture = world.capture
+        captures = [0]
+
+        def _capture_then_stop() -> np.ndarray:
+            captures[0] += 1
+            if captures[0] >= 8:
+                world.stopped = True
+            return real_capture()
+
+        world.capture = _capture_then_stop
+        with patch("maapetit.agent.action.tree_chopping.relative_camera", return_value=True):
+            res = run_tree_chopping_loop(world, world, self.vision, align_camera=False, max_grid_steps=600)
+        self.assertFalse(res.succeeded)
+        self.assertEqual(res.stop_reason, "stopped")
+        self.assertFalse(any("最大步数" in line for line in world.logs), world.logs[-4:])
+        self.assertTrue(any("自动砍树已停止" in line for line in world.logs), world.logs[-4:])
+
+    def test_segment_cache_sees_a_change_inside_the_old_sampling_gaps_of_a_reused_buffer(self) -> None:
+        buf = np.full((720, 1280, 3), (40, 160, 60), dtype=np.uint8)  # Plain grass.
+        before = segment_tiles_and_canopy(buf, preset="fan_stone_tan")[1]
+        # A capture buffer reused in place: a tan tile lands between the old 53 x 67 px sample points.
+        tan = cv2.cvtColor(np.uint8([[[20, 160, 210]]]), cv2.COLOR_HSV2BGR)[0, 0]
+        buf[425:477, 805:871] = tan
+        after = segment_tiles_and_canopy(buf, preset="fan_stone_tan")[1]
+        self.assertEqual(int(np.count_nonzero(before[425:477, 805:871])), 0)
+        self.assertGreater(int(np.count_nonzero(after[425:477, 805:871])), 2000)
+
+    def test_gray_square_stone_road_is_read_as_the_path(self) -> None:
+        # Colors of the build menu's grey "四方砖路" swatch (S 6-17, V 136-191): light slabs, darker seams.
+        preset = build_tile_preset(path_tile="square_stone", chop_tile="tan_square")
+        ox, oy = PLAYER_TILE_CENTER_XY
+        frame = np.full((720, 1280, 3), (40, 150, 70), dtype=np.uint8)
+        frame[100:720, ox - 50 : ox + 50] = (176, 178, 181)
+        frame[100:720:38, ox - 50 : ox + 50] = (136, 138, 141)
+        tan = cv2.cvtColor(np.uint8([[[20, 160, 210]]]), cv2.COLOR_HSV2BGR)[0, 0]
+        frame[oy - 37 : oy + 37, ox - 150 : ox - 50] = tan
+        calibration = calibrate_path_lab_anchor(frame, preset=preset)
+        self.assertIsNotNone(calibration)
+        grid = analyze_tile_grid(frame, preset=preset, calibration=calibration)
+        self.assertEqual(grid.center.kind, "path")
+        self.assertEqual(grid.neighbors["north"].kind, "path")
+        self.assertEqual(grid.neighbors["west"].kind, "chop")
+        # The old default (light-blue fan stone) does not take this grey road for a path.
+        self.assertNotEqual(analyze_tile_grid(frame, preset="fan_stone_tan").neighbors["north"].kind, "path")
+
+    def test_square_stone_in_sun_and_shade_is_path_and_bright_lawn_is_not_canopy(self) -> None:
+        # 12-11 run on the grey road: in tree shade the stone reads cool blue-grey, in direct sun warm beige
+        # (S ~60). Only the shaded half was path, so the sunlit tile past the head read "nothing ahead" and the
+        # run ended one tile short of a corner; and the sunlit lawn read as canopy almost everywhere.
+        preset = build_tile_preset(path_tile="square_stone", chop_tile="tan_square")
+        ox, oy = PLAYER_TILE_CENTER_XY
+
+        def hsv(h: int, s: int, v: int) -> np.ndarray:
+            return cv2.cvtColor(np.uint8([[[h, s, v]]]), cv2.COLOR_HSV2BGR)[0, 0]
+
+        lawn, crown = hsv(54, 158, 162), hsv(52, 160, 110)
+        frame = np.full((720, 1280, 3), lawn, dtype=np.uint8)
+        frame[oy - 20 : 720, ox - 50 : ox + 50] = (123, 120, 111)  # shaded stone: H~100, S~25, B-R +12
+        frame[100 : oy - 20, ox - 50 : ox + 50] = (144, 181, 189)  # sunlit stone: H~25, S~61, G-R -8, B-R -45
+        frame[oy - 37 : oy + 37, ox + 60 : ox + 150] = hsv(21, 136, 210)  # tan task tile
+        frame[100:200, 0:330] = hsv(13, 124, 233)  # peach beach sand
+        frame[150:300, ox + 200 : ox + 420] = crown
+
+        calibration = calibrate_path_lab_anchor(frame, preset=preset)
+        self.assertIsNotNone(calibration)
+        path, chop, canopy = segment_tiles_and_canopy(frame, preset=preset, calibration=calibration)
+        self.assertGreater(float(np.mean(path[oy + 20 : 700, ox - 40 : ox + 40] > 0)), 0.9, "shaded stone")
+        self.assertGreater(float(np.mean(path[120 : oy - 40, ox - 40 : ox + 40] > 0)), 0.9, "sunlit stone")
+        self.assertEqual(int(np.count_nonzero(path[100:200, 0:330])), 0, "beach sand")
+        self.assertEqual(int(np.count_nonzero(path[oy - 30 : oy + 30, ox + 70 : ox + 140])), 0, "tan tile")
+        self.assertGreater(float(np.mean(chop[oy - 30 : oy + 30, ox + 70 : ox + 140] > 0)), 0.9)
+        self.assertEqual(int(np.count_nonzero(canopy[400:700, 0:500])), 0, "sunlit lawn is not canopy")
+        self.assertGreater(float(np.mean(canopy[160:290, ox + 210 : ox + 410] > 0)), 0.9, "crown")
+
+        grid = analyze_tile_grid(frame, preset=preset, calibration=calibration)
+        self.assertEqual(grid.neighbors["north"].kind, "path")
+        self.assertEqual(grid.neighbors["east"].kind, "chop")
+        self.assertLess(grid.neighbors["west"].canopy_ratio, 0.05)
+
+    def test_square_stone_lab_extension_stays_off_the_pond_rim(self) -> None:
+        # The default Lab extension (a/b +-17 around the anchor) took the pond's rim (Lab a ~113-130,
+        # b ~130-140) beside the start tile for a road, and the startup camera turned toward the pond.
+        preset = build_tile_preset(path_tile="square_stone", chop_tile="tan_square")
+        self.assertEqual((preset.lab_a_tol, preset.lab_b_tol), (6, 10))
+        ox, oy = PLAYER_TILE_CENTER_XY
+        lawn = cv2.cvtColor(np.uint8([[[54, 158, 162]]]), cv2.COLOR_HSV2BGR)[0, 0]
+        frame = np.full((720, 1280, 3), lawn, dtype=np.uint8)
+        frame[100:720, ox - 50 : ox + 50] = (123, 120, 111)
+        rim = cv2.cvtColor(np.uint8([[[100, 116, 136]]]), cv2.COLOR_LAB2BGR)[0, 0]
+        frame[oy - 20 : oy + 20, ox - 330 : ox - 60] = rim
+        calibration = calibrate_path_lab_anchor(frame, preset=preset)
+        self.assertIsNotNone(calibration)
+        path, _chop, _canopy = segment_tiles_and_canopy(frame, preset=preset, calibration=calibration)
+        self.assertEqual(int(np.count_nonzero(path[oy - 20 : oy + 20, ox - 330 : ox - 60])), 0)
+        grid = analyze_tile_grid(frame, preset=preset, calibration=calibration)
+        self.assertEqual(grid.neighbors["west"].kind, "none")
+        # A custom HSV range keeps the generic tolerances.
+        custom = build_tile_preset(path_tile="custom", custom_path_hsv="0-179, 0-50, 70-226")
+        self.assertEqual((custom.lab_a_tol, custom.lab_b_tol, custom.lab_b_gate), (17, 17, 25))
+
+    def _grey_road_frame(self) -> np.ndarray:
+        lawn = cv2.cvtColor(np.uint8([[[54, 158, 162]]]), cv2.COLOR_HSV2BGR)[0, 0]
+        frame = np.full((720, 1280, 3), lawn, dtype=np.uint8)
+        ox, _oy = PLAYER_TILE_CENTER_XY
+        frame[100:720, ox - 50 : ox + 50] = (123, 120, 111)
+        return frame
+
+    def test_chop_tile_cut_in_two_by_an_occluder_is_one_tile(self) -> None:
+        # 14:27 run: a cactus arm / dark patch split one task tile into two pieces ~40 px apart; each chop
+        # remembered one piece and took the other for a new tile, so one cactus was chopped three times.
+        preset = build_tile_preset(path_tile="square_stone", chop_tile="tan_square")
+        ox, oy = PLAYER_TILE_CENTER_XY
+        frame = self._grey_road_frame()
+        tan = cv2.cvtColor(np.uint8([[[21, 136, 210]]]), cv2.COLOR_HSV2BGR)[0, 0]
+        frame[oy - 31 : oy + 31, ox - 142 : ox - 58] = tan
+        crown = cv2.cvtColor(np.uint8([[[52, 160, 110]]]), cv2.COLOR_HSV2BGR)[0, 0]
+        frame[oy - 31 : oy + 31, ox - 107 : ox - 93] = crown  # a cactus arm across the tile
+        frame[oy - 31 : oy + 31, ox + 58 : ox + 142] = tan
+        calibration = calibrate_path_lab_anchor(frame, preset=preset)
+        view = observe_forward_view(frame, preset=preset, calibration=calibration)
+        west = [t for t in view.tiles if t.side == "west"]
+        self.assertEqual(len(west), 1, view.tiles)
+        self.assertAlmostEqual(west[0].dx, -100.0, delta=12.0)
+        self.assertEqual(len([t for t in view.tiles if t.side == "east"]), 1, view.tiles)
+
+    def test_spurs_of_the_crossing_leg_two_columns_out_are_not_side_spurs(self) -> None:
+        # 14:29 run: at a left corner the task tiles beside the new leg, two columns out (~180 px), were taken
+        # for a spur of the current road, walked to from the wrong side and chopped again from the new leg.
+        preset = build_tile_preset(path_tile="square_stone", chop_tile="tan_square")
+        ox, oy = PLAYER_TILE_CENTER_XY
+        frame = self._grey_road_frame()
+        frame[100 : oy - 80, ox - 50 : ox + 50] = frame[0, 0]  # the road ends at the corner row
+        frame[oy - 80 : oy - 10, 0 : ox + 50] = (123, 120, 111)  # the next leg runs west on the chest row
+        tan = cv2.cvtColor(np.uint8([[[21, 136, 210]]]), cv2.COLOR_HSV2BGR)[0, 0]
+        for cy in (oy + 4, oy - 124):  # beside the new leg, two columns out
+            frame[cy - 30 : cy + 30, ox - 218 : ox - 134] = tan
+        frame[oy - 30 : oy + 30, ox + 58 : ox + 142] = tan  # a real spur of the current road
+        calibration = calibrate_path_lab_anchor(frame, preset=preset)
+        view = observe_forward_view(frame, preset=preset, calibration=calibration)
+        self.assertEqual([t.side for t in view.tiles], ["east"], view.tiles)
+
+    def test_end_peek_turns_toward_a_crown_beside_the_corner_and_never_toward_open_lawn(self) -> None:
+        # 12-11 run: the road ended at the feet, the next leg ran east under a tree standing north-east of the
+        # feet (off the one-cell east corridor), and the open lawn to the west read as canopy: the last look
+        # went west only and the run ended.
+        ox, oy = PLAYER_TILE_CENTER_XY
+
+        def hsv(h: int, s: int, v: int) -> np.ndarray:
+            return cv2.cvtColor(np.uint8([[[h, s, v]]]), cv2.COLOR_HSV2BGR)[0, 0]
+
+        frame = np.full((720, 1280, 3), hsv(54, 158, 162), dtype=np.uint8)
+        frame[oy - 30 : 720, ox - 50 : ox + 50] = (123, 120, 111)
+        frame[oy - 150 : oy - 50, ox + 100 : ox + 340] = hsv(52, 160, 110)
+        preset = build_tile_preset(path_tile="square_stone", chop_tile="tan_square")
+        calibration = calibrate_path_lab_anchor(frame, preset=preset)
+        grid = analyze_tile_grid(frame, preset=preset, calibration=calibration)
+        view = observe_forward_view(frame, preset=preset, calibration=calibration)
+        vis = evaluate_view_visibility(frame, preset=preset, calibration=calibration)
+        self.assertLess(grid.neighbors["east"].canopy_ratio, 0.32)
+        self.assertEqual(tc._end_peek_sides(grid, view, vis), ["east"])
+        # Right after a corner the side the road came from is not looked at again.
+        self.assertEqual(tc._end_peek_sides(grid, view, vis, skip_side="east"), [])
 
 
 if __name__ == "__main__":

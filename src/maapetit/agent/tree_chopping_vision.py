@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import math
 from pathlib import Path
 from typing import Any, Mapping
+import zlib
 
 import cv2
 import numpy as np
@@ -95,6 +96,7 @@ DIR_GRID_DELTA: dict[str, tuple[int, int]] = {
 _CANOPY_H_MIN = 44
 _CANOPY_H_MAX = 98
 _CANOPY_S_MIN = 50
+_LAWN_MIN_G_MINUS_R = 66
 _CANOPY_S_MAX = 176
 _CANOPY_V_MIN = 20
 _CANOPY_V_MAX = 168
@@ -157,11 +159,19 @@ class SingleTileStyle:
     name: str
     label_zh: str
     ranges: tuple[TileColorRange, ...]
+    # Live CIE Lab anchor tolerances when this style is the path tile (see `TilePreset`).
+    lab_a_tol: int = 17
+    lab_b_tol: int = 17
+    lab_b_gate: int = 25
 
 
 @dataclass(frozen=True)
 class TilePreset:
-    """Configurable visual signature pair for `(path_tile, chop_tile)`."""
+    """Configurable visual signature pair for `(path_tile, chop_tile)`.
+
+    `lab_a_tol` / `lab_b_tol` bound the Lab extension around the live under-foot anchor, and `lab_b_gate` is
+    how far from the anchor's `b` an HSV path match may still sit before it is dropped as a cross-time match.
+    """
 
     name: str
     label_zh: str
@@ -169,9 +179,12 @@ class TilePreset:
     chop_ranges: tuple[TileColorRange, ...]
     chop_min_component_area: int = 320
     chop_max_component_area: int = 16000
+    lab_a_tol: int = 17
+    lab_b_tol: int = 17
+    lab_b_gate: int = 25
 
 
-DEFAULT_PATH_TILE_NAME = "fan_stone"
+DEFAULT_PATH_TILE_NAME = "square_stone"
 DEFAULT_CHOP_TILE_NAME = "tan_square"
 DEFAULT_TILE_PRESET_NAME = "fan_stone_tan"
 
@@ -181,7 +194,47 @@ DEFAULT_TILE_PRESET_NAME = "fan_stone_tan"
 # - `tan_square`: golden-tan square in daylight (`H in [15, 25], S in [98, 232], V in [92, 238], G - R <= -25`),
 #   sunset & lantern-lit warm tan (`H in [7, 16], S in [88, 166], V in [88, 188], G - R <= -24`),
 #   and cold-moonlit mocha/grey-brown tan at night (`H in [173..179, 0..8], S in [40, 72], V in [66, 96]`).
+# - `square_stone`: the build menu's grey "四方砖路" (swatch `S 6-17, V 136-191, G - R ~ -3, B - R ~ -8`).
+#   In game (12-11 daytime run) the same stone reads two ways: in tree shade a cool blue-grey (`H 80-99,
+#   S 15-34, V 76-130, G - R 8..14, B - R 3..16`), in direct sun a warm beige (`H 23-27, S 56-67, V 160-207,
+#   G - R -12..-5, B - R -50..-40`). Lab `a` stays at `122..127` in both, so its Lab extension is kept tight
+#   (`a +-6`, `b +-10`: the wide default caught the pond rim), and the `b` gate is widened to span both lights.
+# In-game build-menu icons for the selectable styles live in `resource/icons/tree_chopping/<name>.png`.
 TILE_STYLES: dict[str, SingleTileStyle] = {
+    "square_stone": SingleTileStyle(
+        name="square_stone",
+        label_zh="灰色四方砖路",
+        ranges=(
+            # Neutral / shaded cool grey (also the build-menu swatch).
+            TileColorRange(
+                h_min=0,
+                h_max=179,
+                s_min=0,
+                s_max=50,
+                v_min=70,
+                v_max=226,
+                min_g_minus_r=-18,
+                max_g_minus_r=16,
+                min_b_minus_r=-32,
+            ),
+            # Sunlit warm beige. Kept off the tan task tile (`S 127-145, G - R -37..-27`) and the peach beach
+            # sand (`H 12-14, S 119-127, G - R ~ -66`).
+            TileColorRange(
+                h_min=18,
+                h_max=32,
+                s_min=36,
+                s_max=80,
+                v_min=135,
+                v_max=230,
+                min_g_minus_r=-16,
+                max_g_minus_r=-1,
+                min_b_minus_r=-62,
+            ),
+        ),
+        lab_a_tol=6,
+        lab_b_tol=10,
+        lab_b_gate=30,
+    ),
     "fan_stone": SingleTileStyle(
         name="fan_stone",
         label_zh="浅蓝扇纹石砖",
@@ -270,6 +323,15 @@ TILE_PRESETS: dict[str, TilePreset] = {
         path_ranges=TILE_STYLES["fan_stone"].ranges,
         chop_ranges=TILE_STYLES["tan_square"].ranges,
     ),
+    "square_stone_tan": TilePreset(
+        name="square_stone_tan",
+        label_zh="灰色四方砖路（路径）+ 米黄方砖（任务点）",
+        path_ranges=TILE_STYLES["square_stone"].ranges,
+        chop_ranges=TILE_STYLES["tan_square"].ranges,
+        lab_a_tol=TILE_STYLES["square_stone"].lab_a_tol,
+        lab_b_tol=TILE_STYLES["square_stone"].lab_b_tol,
+        lab_b_gate=TILE_STYLES["square_stone"].lab_b_gate,
+    ),
 }
 
 
@@ -337,13 +399,23 @@ def build_tile_preset(
     p_key = str(path_tile or DEFAULT_PATH_TILE_NAME).strip()
     c_key = str(chop_tile or DEFAULT_CHOP_TILE_NAME).strip()
 
+    lab_style: SingleTileStyle | None = None
     if p_key == "custom":
-        p_ranges = parse_custom_hsv_ranges(custom_path_hsv) or TILE_STYLES[DEFAULT_PATH_TILE_NAME].ranges
+        p_ranges = parse_custom_hsv_ranges(custom_path_hsv)
+        if not p_ranges:
+            lab_style = TILE_STYLES[DEFAULT_PATH_TILE_NAME]
+            p_ranges = lab_style.ranges
         p_label = f"自定义({str(custom_path_hsv or '').strip() or '默认'})"
     else:
-        p_style = TILE_STYLES.get(p_key, TILE_STYLES[DEFAULT_PATH_TILE_NAME])
-        p_ranges = p_style.ranges
-        p_label = p_style.label_zh
+        lab_style = TILE_STYLES.get(p_key, TILE_STYLES[DEFAULT_PATH_TILE_NAME])
+        p_ranges = lab_style.ranges
+        p_label = lab_style.label_zh
+    # A custom HSV range keeps the generic Lab tolerances; a built-in style brings its own.
+    lab_kwargs = (
+        {"lab_a_tol": lab_style.lab_a_tol, "lab_b_tol": lab_style.lab_b_tol, "lab_b_gate": lab_style.lab_b_gate}
+        if lab_style is not None
+        else {}
+    )
 
     if c_key == "custom":
         c_ranges = parse_custom_hsv_ranges(custom_chop_hsv) or TILE_STYLES[DEFAULT_CHOP_TILE_NAME].ranges
@@ -358,6 +430,7 @@ def build_tile_preset(
         label_zh=f"{p_label}（寻路）+ {c_label}（任务点）",
         path_ranges=p_ranges,
         chop_ranges=c_ranges,
+        **lab_kwargs,
     )
 
 
@@ -406,6 +479,9 @@ def resolve_tile_preset(
             chop_max_component_area=int(
                 preset_spec.get("chop_max_component_area", base.chop_max_component_area)
             ),
+            lab_a_tol=base.lab_a_tol,
+            lab_b_tol=base.lab_b_tol,
+            lab_b_gate=base.lab_b_gate,
         )
     key = str(preset_spec or DEFAULT_TILE_PRESET_NAME).strip()
     return TILE_PRESETS.get(key, TILE_PRESETS[DEFAULT_TILE_PRESET_NAME])
@@ -582,15 +658,17 @@ def segment_tiles_and_canopy(
     """Return `(path_mask, chop_mask, canopy_mask)` as read-only `uint8` (`0`/`255`) arrays.
 
     Results for the last few frames are cached, so the several per-frame analyses in one loop iteration
-    share a single (~100 ms) segmentation.
+    share a single (~100 ms) segmentation. The cache key is a checksum of every pixel (~1 ms at 720p):
+    capture buffers are reused between frames, so neither the buffer address nor a sparse pixel sample
+    can tell a new frame from the previous one.
     """
     resolved = resolve_tile_preset(preset)
     key: Any = None
     try:
         key = (
-            frame.__array_interface__["data"][0],
             frame.shape,
-            hash(frame[::53, ::67].tobytes()),
+            frame.dtype.str,
+            zlib.crc32(np.ascontiguousarray(frame)),
             resolved,
             calibration,
         )
@@ -640,10 +718,10 @@ def _segment_tiles_and_canopy_uncached(
         lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.int16)
         l_ch, a_ch, b_ch = lab[:, :, 0], lab[:, :, 1], lab[:, :, 2]
         # Reject out-of-time-of-day cross-matches (e.g. daytime low-S grey rule matching silver axe at night).
-        path_bool &= np.abs(b_ch - int(active_cal.b_ref)) <= 25
+        path_bool &= np.abs(b_ch - int(active_cal.b_ref)) <= int(resolved.lab_b_gate)
         path_lab = (
-            (np.abs(a_ch - int(active_cal.a_ref)) <= 17)
-            & (np.abs(b_ch - int(active_cal.b_ref)) <= 17)
+            (np.abs(a_ch - int(active_cal.a_ref)) <= int(resolved.lab_a_tol))
+            & (np.abs(b_ch - int(active_cal.b_ref)) <= int(resolved.lab_b_tol))
             & (np.abs(l_ch - int(active_cal.l_ref)) <= 58)
             & (a_ch >= 113)
             & hud
@@ -679,10 +757,16 @@ def _segment_tiles_and_canopy_uncached(
     hh = hsv[:, :, 0]
     ss = hsv[:, :, 1]
     vv = hsv[:, :, 2]
+    # Sunlit lawn shares the canopy's hue/saturation but is far greener than red (`G - R 74..87`, crowns `32..63`):
+    # without this guard most of the open grass read as canopy and steered the end-of-route peek (12-11 run).
+    lawn_green = (bgr[:, :, 1].astype(np.int16) - bgr[:, :, 2].astype(np.int16)) >= _LAWN_MIN_G_MINUS_R
     # Separate emerald/teal tree canopies across 24h from nighttime (`H=42..50`) and deep-midnight (`H=60..72, V<62`) grass.
     canopy_bool = (
         (
-            ((vv >= 62) & (vv <= 178) & (hh >= 51) & (hh <= _CANOPY_H_MAX) & (ss >= _CANOPY_S_MIN) & (ss <= 185))
+            (
+                (vv >= 62) & (vv <= 178) & (hh >= 51) & (hh <= _CANOPY_H_MAX) & (ss >= _CANOPY_S_MIN) & (ss <= 185)
+                & ~lawn_green
+            )
             | ((vv >= 108) & (vv <= 178) & (hh >= 45) & (hh <= 50) & (ss >= 75) & (ss <= 142))
             | ((vv >= 22) & (vv < 62) & (hh >= 51) & (hh <= 59) & (ss >= 80) & (ss <= 185))
             | ((vv >= 18) & (vv < 62) & (hh >= 73) & (hh <= 104) & (ss >= _CANOPY_S_MIN) & (ss <= 210))
@@ -1396,7 +1480,15 @@ class CardinalViewVisibility:
 
 
 FORWARD_SIDE_MIN_DX: float = 50.0
-FORWARD_SIDE_MAX_DX: float = 180.0
+# A spur beside the road sits one column out (`~100 px` from the road column; 132 live approaches: median 98,
+# max 136). At a corner the spurs of the crossing leg two columns out read `~170-180 px` and were walked to and
+# chopped from the wrong side (10:07 and 14:29 runs), then chopped again from the new leg.
+FORWARD_SIDE_MAX_DX: float = 155.0
+# Pieces of one chop tile cut apart by an occluder (a cactus arm, the sprite's shadow) lie closer than any two
+# distinct tiles (`>= ~90 px` across, `>= ~60 px` along the road): merged back so one tile is chopped once
+# (14:27 run chopped one cactus three times, each time taking the leftover piece for a new tile).
+CHOP_FRAGMENT_MAX_DX: float = 55.0
+CHOP_FRAGMENT_MAX_DY: float = 40.0
 FORWARD_TILE_MIN_DY: float = -185.0
 # Hidden-corner probe band: about one row ahead of / behind the feet, beyond the west/east neighbor cells (the
 # walk can stop up to a row short of or past a corner whose own tiles hide under a canopy).
@@ -1580,17 +1672,51 @@ def observe_forward_view(
         )
     tiles: list[ForwardChopTile] = []
     num, labels, stats, _ = cv2.connectedComponentsWithStats(chop_join)
+    # Each entry: (component labels, robust center x / y, area, bbox x0, x1, y0, y1).
+    pieces: list[tuple[list[int], float, float, int, int, int, int, int]] = []
     for lbl in range(1, num):
         area = int(stats[lbl, cv2.CC_STAT_AREA])
         bw = int(stats[lbl, cv2.CC_STAT_WIDTH])
         bh = int(stats[lbl, cv2.CC_STAT_HEIGHT])
-        if area < 200 or bw > 170 or bh > 130:
+        if area < 60 or bw > 170 or bh > 130:
             continue
         ys_c, xs_c = np.nonzero(labels == lbl)
         px5, px95 = np.percentile(xs_c, [5, 95])
         py5, py95 = np.percentile(ys_c, [5, 95])
-        cx = 0.5 * float(px5 + px95)
-        cy = 0.5 * float(py5 + py95)
+        x0_c = int(stats[lbl, cv2.CC_STAT_LEFT])
+        y0_c = int(stats[lbl, cv2.CC_STAT_TOP])
+        pieces.append(
+            ([lbl], 0.5 * float(px5 + px95), 0.5 * float(py5 + py95), area, x0_c, x0_c + bw, y0_c, y0_c + bh)
+        )
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(pieces)):
+            for j in range(i + 1, len(pieces)):
+                a, b = pieces[i], pieces[j]
+                bx0, bx1 = min(a[4], b[4]), max(a[5], b[5])
+                by0, by1 = min(a[6], b[6]), max(a[7], b[7])
+                if (
+                    abs(a[1] - b[1]) <= CHOP_FRAGMENT_MAX_DX
+                    and abs(a[2] - b[2]) <= CHOP_FRAGMENT_MAX_DY
+                    and bx1 - bx0 <= 170
+                    and by1 - by0 <= 130
+                ):
+                    lbls = a[0] + b[0]
+                    ys_c, xs_c = np.nonzero(np.isin(labels, lbls))
+                    px5, px95 = np.percentile(xs_c, [5, 95])
+                    py5, py95 = np.percentile(ys_c, [5, 95])
+                    pieces[i] = (
+                        lbls, 0.5 * float(px5 + px95), 0.5 * float(py5 + py95), a[3] + b[3], bx0, bx1, by0, by1
+                    )
+                    del pieces[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    for _lbls, cx, cy, area, x0, x1, _y0, _y1 in pieces:
+        if area < 200:
+            continue
         dx = cx - float(ox)
         dy = cy - float(oy)
         if not (FORWARD_TILE_MIN_DY <= dy <= FORWARD_TILE_MAX_DY):
@@ -1602,7 +1728,6 @@ def observe_forward_view(
             side = "ahead" if dy <= -45.0 else "center"
         else:
             continue
-        x0 = int(stats[lbl, cv2.CC_STAT_LEFT])
         tiles.append(
             ForwardChopTile(
                 center_xy=(cx, cy),
@@ -1611,7 +1736,7 @@ def observe_forward_view(
                 side=side,
                 area_px=area,
                 x0=x0,
-                x1=x0 + bw,
+                x1=x1,
             )
         )
     tiles.sort(key=lambda t: abs(t.dy))

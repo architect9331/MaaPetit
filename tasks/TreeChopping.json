@@ -4,11 +4,24 @@
       "type": "select",
       "label": "$option.TreeChopping_PathTile.label",
       "description": "$option.TreeChopping_PathTile.description",
-      "default_case": "fan_stone",
+      "default_case": "square_stone",
       "cases": [
+        {
+          "name": "square_stone",
+          "label": "$option.TreeChopping_PathTile.case.square_stone",
+          "icon": "resource/icons/tree_chopping/square_stone.png",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "path_tile": "square_stone"
+              }
+            }
+          }
+        },
         {
           "name": "fan_stone",
           "label": "$option.TreeChopping_PathTile.case.fan_stone",
+          "icon": "resource/icons/tree_chopping/fan_stone.png",
           "pipeline_override": {
             "MaaPetit_TreeChopping": {
               "custom_action_param": {
@@ -64,6 +77,7 @@
         {
           "name": "tan_square",
           "label": "$option.TreeChopping_ChopTile.case.tan_square",
+          "icon": "resource/icons/tree_chopping/tan_square.png",
           "pipeline_override": {
             "MaaPetit_TreeChopping": {
               "custom_action_param": {
