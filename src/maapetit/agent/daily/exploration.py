@@ -16,7 +16,7 @@ Design follows MaaNikki's resident exploration architecture:
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import re
 import time as wall_time
@@ -297,6 +297,41 @@ def choice_menu_roi(
     if x1 <= x0 or y1 <= y0:
         return fallback
     return (int(x0), int(y0), int(x1 - x0), int(y1 - y0))
+
+
+@dataclass
+class _AssistFrameCache:
+    tab_visible_resolved: bool = False
+    tab_visible_value: bool | None = None
+    yellow_candidates_computed: bool = False
+    yellow_candidates_value: list[tuple[int, int, int, int]] = field(default_factory=list)
+    eat_checked: bool = False
+    eat_blocks_stamina_tools: bool = False
+
+    def get_tab_visible(self, resolve: Callable[[], bool | None]) -> bool | None:
+        if not self.tab_visible_resolved:
+            self.tab_visible_value = resolve()
+            self.tab_visible_resolved = True
+        return self.tab_visible_value
+
+    def get_yellow_candidates(
+        self,
+        resolve: Callable[[], list[tuple[int, int, int, int]]],
+    ) -> list[tuple[int, int, int, int]]:
+        if not self.yellow_candidates_computed:
+            self.yellow_candidates_value = resolve()
+            self.yellow_candidates_computed = True
+        return self.yellow_candidates_value
+
+    def begin_eat_check(self, initial_blocked: bool) -> None:
+        self.eat_checked = False
+        self.eat_blocks_stamina_tools = initial_blocked
+
+    def mark_eat_checked(self) -> None:
+        self.eat_checked = True
+
+    def set_eat_blocked(self, blocked: bool) -> None:
+        self.eat_blocks_stamina_tools = blocked
 
 
 @dataclass
@@ -1949,15 +1984,10 @@ class Exploration(Runtime):
                 frame = self._capture_assist()
                 frame_ts = wall_time.monotonic()
                 dialogue_active_now = False
-                tab_visible_resolved = False
-                tab_visible: bool | None = None
+                frame_cache = _AssistFrameCache()
 
                 def _get_tab_visible() -> bool | None:
-                    nonlocal tab_visible_resolved, tab_visible
-                    if not tab_visible_resolved:
-                        tab_visible = self._is_tab_hud_visible(frame)
-                        tab_visible_resolved = True
-                    return tab_visible
+                    return frame_cache.get_tab_visible(lambda: self._is_tab_hud_visible(frame))
 
                 if "rhythm" in due and self._rhythm_vision is not None and run_rhythm_session is not None:
                     rhythm_acted = False
@@ -2226,9 +2256,8 @@ class Exploration(Runtime):
 
                 # Priority: check zero-stamina auto-eat on its own 0.80s cadence OR lazily
                 # right before a stamina tool fires (avoiding 10 Hz redundant checks).
-                eat_checked_this_frame = False
                 now_eat_guard = wall_time.monotonic()
-                eat_blocks_stamina_tools = (
+                frame_cache.begin_eat_check(
                     self._food_vision is not None
                     and (
                         (
@@ -2246,10 +2275,9 @@ class Exploration(Runtime):
                 def _check_auto_eat(*, force_schedule_mark: bool = False) -> bool:
                     nonlocal eats, eat_stall_streak, eat_pending_verify, eat_started_from_zero
                     nonlocal last_eat_at, eat_confirmed_at, eat_cooldown_until
-                    nonlocal eat_checked_this_frame, eat_blocks_stamina_tools
-                    if self._food_vision is None or eat_checked_this_frame:
-                        return eat_blocks_stamina_tools
-                    eat_checked_this_frame = True
+                    if self._food_vision is None or frame_cache.eat_checked:
+                        return frame_cache.eat_blocks_stamina_tools
+                    frame_cache.mark_eat_checked()
                     eat_acted = False
                     now_e = wall_time.monotonic()
                     in_dialogue_guard = dialogue_active_now or (now_e - last_dialogue_seen_at) < 0.60
@@ -2258,7 +2286,7 @@ class Exploration(Runtime):
                         or (eat_confirmed_at > 0.0 and (now_e - eat_confirmed_at) < self.AUTO_EAT_GUARD)
                     )
                     if in_eat_anim:
-                        eat_blocks_stamina_tools = True
+                        frame_cache.set_eat_blocked(True)
                     if frame is not None and adapter.foreground() and not self.stopped:
                         # The overeat prompt ("现在似乎还不是很饿，需要吃饭吗？" + 继续食用/取消)
                         # renders as a dialogue choice bubble, so `dialogue_active_now` is True
@@ -2277,7 +2305,7 @@ class Exploration(Runtime):
                             eat_stall_streak = 0
                             eat_cooldown_until = eat_confirmed_at + self.AUTO_EAT_COOLDOWN
                             schedule.cooldowns["auto_eat"] = self.AUTO_EAT_COOLDOWN
-                            eat_blocks_stamina_tools = True
+                            frame_cache.set_eat_blocked(True)
                         elif not in_dialogue_guard:
                             food_st = self._food_vision.inspect(frame)
                             hud_clear = self._is_auto_eat_hud_clear(frame, tab_visible=_get_tab_visible())
@@ -2292,7 +2320,7 @@ class Exploration(Runtime):
                                     eat_cooldown_until = last_eat_at + self.AUTO_EAT_COOLDOWN
                                     schedule.cooldowns["auto_eat"] = self.AUTO_EAT_COOLDOWN
                                     in_eat_anim = (now_e - eat_confirmed_at) < self.AUTO_EAT_GUARD
-                                    eat_blocks_stamina_tools = in_eat_anim
+                                    frame_cache.set_eat_blocked(in_eat_anim)
                                 elif (now_e - last_eat_at) >= self.AUTO_EAT_VERIFY_DELAY:
                                     eat_pending_verify = False
                                     eat_stall_streak += 1
@@ -2308,7 +2336,7 @@ class Exploration(Runtime):
                                         eat_confirmed_at > 0.0
                                         and (now_e - eat_confirmed_at) < self.AUTO_EAT_GUARD
                                     )
-                                    eat_blocks_stamina_tools = in_eat_anim
+                                    frame_cache.set_eat_blocked(in_eat_anim)
                             if food_st.should_eat:
                                 # 使用工具（浇水/挥网/抛竿/做菜）或打开任意界面（Tab 隐藏/地图/来电）时
                                 # 直接跳过，既不盲按 Z 也不累加 eat_stall_streak 落入长冷却。
@@ -2323,7 +2351,7 @@ class Exploration(Runtime):
                                         eat_started_from_zero = food_st.hunger_zero
                                         eat_cooldown_until = last_eat_at + self.AUTO_EAT_RETRY_COOLDOWN
                                         schedule.cooldowns["auto_eat"] = self.AUTO_EAT_INTERVAL
-                                        eat_blocks_stamina_tools = True
+                                        frame_cache.set_eat_blocked(True)
                                         if eats == 1 or eats % 10 == 0 or food_st.low_stamina_toast:
                                             trigger_reason = (
                                                 "检测到力气不足提示"
@@ -2335,13 +2363,13 @@ class Exploration(Runtime):
                                                 detail=True,
                                             )
                                 elif eat_stall_streak < self.AUTO_EAT_BACKOFF_STREAK and in_eat_anim:
-                                    eat_blocks_stamina_tools = True
+                                    frame_cache.set_eat_blocked(True)
                             elif hud_clear and not in_eat_anim:
                                 eat_stall_streak = 0
                                 schedule.cooldowns["auto_eat"] = self.AUTO_EAT_COOLDOWN
                     if force_schedule_mark or eat_acted:
                         schedule.checked("auto_eat", wall_time.monotonic(), acted=eat_acted)
-                    return eat_blocks_stamina_tools
+                    return frame_cache.eat_blocks_stamina_tools
 
                 if "auto_eat" in due and self._food_vision is not None:
                     _check_auto_eat(force_schedule_mark=True)
@@ -2353,7 +2381,7 @@ class Exploration(Runtime):
                     )
                     if (
                         not dialogue_active_now
-                        and not eat_blocks_stamina_tools
+                        and not frame_cache.eat_blocks_stamina_tools
                         and frame is not None
                         and can_reel_now
                         and not self.stopped
@@ -2501,19 +2529,14 @@ class Exploration(Runtime):
                     schedule.checked("auto_jump", wall_time.monotonic(), acted=jump_acted)
 
                 # Share one half-res yellow candidate scan across both auto_catch and auto_bug.
-                yellow_candidates_computed = False
-                yellow_candidates: list[tuple[int, int, int, int]] = []
-
                 def _get_yellow_candidates() -> list[tuple[int, int, int, int]]:
-                    nonlocal yellow_candidates_computed, yellow_candidates
-                    if not yellow_candidates_computed:
-                        yellow_candidates = (
+                    return frame_cache.get_yellow_candidates(
+                        lambda: (
                             extract_yellow_candidates(frame)
                             if extract_yellow_candidates is not None and frame is not None
                             else []
                         )
-                        yellow_candidates_computed = True
-                    return yellow_candidates
+                    )
 
                 catch_acted = False
                 if "auto_catch" in due and self._tongs_vision is not None:
@@ -2521,7 +2544,7 @@ class Exploration(Runtime):
                     in_dialogue_guard = dialogue_active_now or (now_c - last_dialogue_seen_at) < 0.55
                     if (
                         not in_dialogue_guard
-                        and not eat_blocks_stamina_tools
+                        and not frame_cache.eat_blocks_stamina_tools
                         and frame is not None
                         and adapter.foreground()
                         and not self.stopped
@@ -2546,7 +2569,7 @@ class Exploration(Runtime):
                     if (
                         not catch_acted
                         and not in_dialogue_guard
-                        and not eat_blocks_stamina_tools
+                        and not frame_cache.eat_blocks_stamina_tools
                         and frame is not None
                         and adapter.foreground()
                         and not self.stopped

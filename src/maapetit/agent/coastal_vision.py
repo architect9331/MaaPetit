@@ -3320,6 +3320,42 @@ def _fish_tracking_radius(dt: float) -> float:
     return max(75.0, min(145.0, 55.0 + 180.0 * max(0.0, dt)))
 
 
+@dataclass
+class _ReticleHistory:
+    prev_ret: CastReticle | None = None
+    prev_move: tuple[int, int] | None = None
+
+    def predict_hint(self, gain_x: float, gain_y: float) -> tuple[int, int] | None:
+        ret = self.prev_ret
+        if ret is None or ret.state not in ("hit", "miss"):
+            return None
+        move = self.prev_move
+        if move is not None:
+            return (
+                int(round(ret.cx + move[0] / max(gain_x, 1.0))),
+                int(round(ret.cy + move[1] / max(gain_y, 1.0))),
+            )
+        return (ret.cx, ret.cy)
+
+    def motion_sample(self, curr_ret: CastReticle) -> tuple[int, int, int, int] | None:
+        if self.prev_ret is None or self.prev_move is None:
+            return None
+        return (
+            self.prev_move[0],
+            self.prev_move[1],
+            curr_ret.cx - self.prev_ret.cx,
+            curr_ret.cy - self.prev_ret.cy,
+        )
+
+    def record(self, ret: CastReticle, move: tuple[int, int]) -> None:
+        self.prev_ret = ret
+        self.prev_move = move
+
+    def clear(self) -> None:
+        self.prev_ret = None
+        self.prev_move = None
+
+
 def aim_and_cast_reticle(
     runtime,
     adapter,
@@ -3400,8 +3436,7 @@ def aim_and_cast_reticle(
         if tracker.reticle_gain_y is not None and 0.5 <= tracker.reticle_gain_y <= 10.0:
             gain_y = float(tracker.reticle_gain_y)
             gain_calibrated = True
-    prev_ret: CastReticle | None = None
-    prev_move: tuple[int, int] | None = None
+    reticle_history = _ReticleHistory()
     last_water_ret: tuple[int, int] | None = None
     drop_xy: tuple[int, int] | None = None
     cached_ocean: np.ndarray | None = None
@@ -3479,15 +3514,7 @@ def aim_and_cast_reticle(
             last_frame = frame
             last_aim_frame = frame
 
-            hint_xy: tuple[int, int] | None = None
-            if prev_ret is not None and prev_ret.state in ("hit", "miss"):
-                if prev_move is not None:
-                    hint_xy = (
-                        int(round(prev_ret.cx + prev_move[0] / max(gain_x, 1.0))),
-                        int(round(prev_ret.cy + prev_move[1] / max(gain_y, 1.0))),
-                    )
-                else:
-                    hint_xy = (prev_ret.cx, prev_ret.cy)
+            hint_xy = reticle_history.predict_hint(gain_x, gain_y)
             ret = _detect_reticle(frame, hint_xy)
             last_ret = ret
             if abort_check is not None:
@@ -3531,10 +3558,9 @@ def aim_and_cast_reticle(
 
             # Self-calibrate mouse-delta -> screen-pixel gain BEFORE handling solid `hit` so
             # even single-step hits calibrate and persist true gain for subsequent casts.
-            if prev_ret is not None and prev_move is not None:
-                sent_dx, sent_dy = prev_move
-                drx = ret.cx - prev_ret.cx
-                dry = ret.cy - prev_ret.cy
+            motion_sample = reticle_history.motion_sample(ret)
+            if motion_sample is not None:
+                sent_dx, sent_dy, drx, dry = motion_sample
                 updated_gain = False
                 if abs(sent_dx) >= 40 and abs(drx) >= 6:
                     obs_gx = float(sent_dx) / float(drx)
@@ -3619,7 +3645,7 @@ def aim_and_cast_reticle(
                             _reanchor_live_fish(nearby)
                             fish_vx = fish_vy = 0.0
                             vel_samples = 0
-                            prev_ret, prev_move = ret, (dx, dy)
+                            reticle_history.record(ret, (dx, dy))
                             relative_camera(runtime.controller, dx, dy)
                             runtime.log(
                                 f"抛竿前收心：鱼影偏离落点中心 {edge_dist:.0f}px，微调一次后重新确认。",
@@ -3650,7 +3676,7 @@ def aim_and_cast_reticle(
                     now_t = last_fish_at
                     runtime.log("抛竿前复核未锁定目标，重新定位鱼影继续瞄准。", detail=True)
                 # Do not calibrate/clamp against a movement from before the recheck.
-                prev_ret, prev_move = None, None
+                reticle_history.clear()
                 if ret is None:
                     runtime.sleep(0.065)
                     continue
@@ -3685,8 +3711,7 @@ def aim_and_cast_reticle(
                         cdx = int(max(-240, min(240, round(edge_dx * step_frac * gain_x))))
                         cdy = int(max(-180, min(180, round(edge_dy * step_frac * gain_y))))
                         if abs(cdx) >= 10 or abs(cdy) >= 10:
-                            prev_ret = ret
-                            prev_move = (cdx, cdy)
+                            reticle_history.record(ret, (cdx, cdy))
                             relative_camera(runtime.controller, cdx, cdy)
                             runtime.sleep(0.065)
                             post = runtime.capture()
@@ -3759,8 +3784,7 @@ def aim_and_cast_reticle(
                     ndx = int(max(-110, min(110, round((aim_tx - ret.cx) * gain_x * 0.75))))
                     ndy = int(max(-85, min(85, round((aim_ty - ret.cy) * gain_y * 0.75))))
                     if abs(ndx) >= 16 or abs(ndy) >= 16:
-                        prev_ret = ret
-                        prev_move = (ndx, ndy)
+                        reticle_history.record(ret, (ndx, ndy))
                         relative_camera(runtime.controller, ndx, ndy)
                         runtime.sleep(0.065)
                         post = runtime.capture()
@@ -3967,10 +3991,9 @@ def aim_and_cast_reticle(
                 lead_y = (fish_vy / fish_speed) * lead_dist
 
             # Detect max cast-radius clamping when a large move barely budges the reticle.
-            if prev_ret is not None and prev_move is not None:
-                sent_dx, sent_dy = prev_move
-                drx = ret.cx - prev_ret.cx
-                dry = ret.cy - prev_ret.cy
+            motion_sample = reticle_history.motion_sample(ret)
+            if motion_sample is not None:
+                sent_dx, sent_dy, drx, dry = motion_sample
                 if micro_probe_active:
                     clamped_streak = 0
                     if math.hypot(sent_dx, sent_dy) >= 90.0 and math.hypot(drx, dry) < 6.0:
@@ -4119,8 +4142,7 @@ def aim_and_cast_reticle(
                     if dy == 0 and abs(ey) >= 5.0:
                         dy = 24 if ey > 0 else -24
 
-            prev_ret = ret
-            prev_move = (dx, dy)
+            reticle_history.record(ret, (dx, dy))
             for step_dx, step_dy in _split_reticle_move(dx, dy):
                 relative_camera(runtime.controller, step_dx, step_dy)
             runtime.sleep(_CAST_AIM_STEP_SETTLE_S)

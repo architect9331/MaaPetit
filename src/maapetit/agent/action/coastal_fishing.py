@@ -28,6 +28,7 @@ Workflow:
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass
 import math
 import time as wall_time
 from typing import TypedDict
@@ -651,6 +652,14 @@ class _PatrolSprintSync:
             return False
         fresh = self._runtime.capture()
         return self.sync(fresh, cur_now, want=False, is_sprinting_fn=is_sprinting_fn, sleep_fn=sleep_fn)
+
+
+@dataclass
+class _WalkClock:
+    elapsed: float = 0.0
+
+    def advance(self, dt: float) -> None:
+        self.elapsed += dt
 
 
 @agent_action("maapetit.coastal_fishing")
@@ -3535,7 +3544,7 @@ class CoastalFishingAction(CustomAction):
             try_bind_tracker_account(stats_tracker, runtime)
 
         walking = False
-        walk_time = 0.0
+        walk_clock = _WalkClock()
         last_loop_at = task_time.monotonic()
         stall_ticks = 0
         place_warned = False
@@ -3751,7 +3760,7 @@ class CoastalFishingAction(CustomAction):
                 dt_loop = max(0.0, min(0.5, now - last_loop_at))
                 last_loop_at = now
                 if walking:
-                    walk_time += dt_loop
+                    walk_clock.advance(dt_loop)
 
                 # 0. Network disconnect / fluctuation auto-reconnect guard (<0.3ms visual check).
                 if (now - last_network_check_at) >= 1.0:
@@ -4470,9 +4479,9 @@ class CoastalFishingAction(CustomAction):
                     walking = False
                     if not _streak_updated:
                         quick_stall_streak = _next_quick_stall_streak(
-                            walk_time, last_turnaround_walk, quick_stall_streak
+                            walk_clock.elapsed, last_turnaround_walk, quick_stall_streak
                         )
-                        last_turnaround_walk = walk_time
+                        last_turnaround_walk = walk_clock.elapsed
                     ocean_side = self._turn_around(
                         runtime,
                         adapter,
@@ -4539,7 +4548,7 @@ class CoastalFishingAction(CustomAction):
                         adapter,
                         ocean_side,
                         desired_offset_px=desired_offset_px,
-                        walk_time=walk_time,
+                        walk_time=walk_clock.elapsed,
                         last_turnaround_walk=last_turnaround_walk,
                         quick_stall_streak=quick_stall_streak,
                         tracker=adaptive_tracker,
@@ -4549,7 +4558,7 @@ class CoastalFishingAction(CustomAction):
                     if outcome == "stopped" or runtime.stopped:
                         return False
                     quick_stall_streak = next_streak
-                    last_turnaround_walk = walk_time
+                    last_turnaround_walk = walk_clock.elapsed
                     if outcome == "smooth_turned":
                         if sample_frame is not None:
                             sampler.submit(
@@ -4573,7 +4582,7 @@ class CoastalFishingAction(CustomAction):
                 # cleanly inland instead of hugging the L-shaped stair corner too tightly.
                 pier_state = analyze_pier_obstacle(pier_mask)
                 if pier_shuttle_test and not pier_state.detected:
-                    if shuttle_turn_at_walk is not None and walk_time >= shuttle_turn_at_walk:
+                    if shuttle_turn_at_walk is not None and walk_clock.elapsed >= shuttle_turn_at_walk:
                         shuttle_turn_at_walk = None
                         _sync_sprint(frame, now, want=False)
                         if walking:
@@ -4596,7 +4605,7 @@ class CoastalFishingAction(CustomAction):
                         not shuttle_initial_flip_done
                         and (pier_bypasses + pier_shuttle_blocked) == 0
                         and shuttle_turn_at_walk is None
-                        and walk_time >= 12.0
+                        and walk_clock.elapsed >= 12.0
                     ):
                         shuttle_initial_flip_done = True
                         _sync_sprint(frame, now, want=False)
@@ -4676,7 +4685,7 @@ class CoastalFishingAction(CustomAction):
                                     mode_cn = "普通兜底"
                                 side_cn = "左侧" if ocean_side == "left" else "右侧"
                                 round_no = pier_bypasses + pier_shuttle_blocked
-                                shuttle_turn_at_walk = walk_time + shuttle_post_pass_s
+                                shuttle_turn_at_walk = walk_clock.elapsed + shuttle_post_pass_s
                                 runtime.log(
                                     f"第 {round_no} 轮绕码头成功（{mode_cn}，海面位于{side_cn}），"
                                     f"续行 {shuttle_post_pass_s:.1f}s 后自动掉头折返。"
@@ -4688,7 +4697,7 @@ class CoastalFishingAction(CustomAction):
                             pier_shuttle_blocked += 1
                             side_cn = "左侧" if ocean_side == "left" else "右侧"
                             round_no = pier_bypasses + pier_shuttle_blocked
-                            shuttle_turn_at_walk = walk_time + shuttle_post_pass_s
+                            shuttle_turn_at_walk = walk_clock.elapsed + shuttle_post_pass_s
                             runtime.log(
                                 f"第 {round_no} 轮绕码头受阻（海面位于{side_cn}），先安全掉头并续行 {shuttle_post_pass_s:.1f}s 后再次折返测试。"
                             )
@@ -4908,7 +4917,7 @@ class CoastalFishingAction(CustomAction):
                                 use_contour_2d=use_contour_2d,
                                 quick_stall_streak=quick_stall_streak,
                                 ocean_ratio=coast.ocean_ratio,
-                                walk_time=walk_time,
+                                walk_time=walk_clock.elapsed,
                                 last_inland_nudge_walk=last_inland_nudge_walk,
                                 ahead_corridor_ratio=ahead_corridor_ratio,
                                 player_ocean_dist_px=(
@@ -4921,7 +4930,7 @@ class CoastalFishingAction(CustomAction):
                                 turn_in_place_yaw_accum = 0
                                 if runtime.stopped:
                                     return False
-                                last_inland_nudge_walk = walk_time
+                                last_inland_nudge_walk = walk_clock.elapsed
                                 bypass_stage = self._try_inland_edge_nudge(
                                     runtime,
                                     adapter,
@@ -5038,15 +5047,15 @@ class CoastalFishingAction(CustomAction):
                     prev_motion_frame = frame
                     prev_motion_at = now
                     place_history.clear()
-                    last_place_sample_walk = walk_time
+                    last_place_sample_walk = walk_clock.elapsed
                     place_warned = False
                     stall_ticks = 0
                 else:
-                    if not place_history or walk_time - last_place_sample_walk >= 0.65:
+                    if not place_history or walk_clock.elapsed - last_place_sample_walk >= 0.65:
                         curr_feat = extract_shore_features(frame, ocean_mask=steer_ocean)
                         stagnant_match: tuple[float, int, float, float] | None = None
                         for old_wt, old_feat in place_history:
-                            dt_w = walk_time - old_wt
+                            dt_w = walk_clock.elapsed - old_wt
                             if dt_w < 1.8:
                                 continue
                             matched, n_in, dy_px, dx_px, angle_deg = match_shore_progress(old_feat, curr_feat)
@@ -5067,9 +5076,9 @@ class CoastalFishingAction(CustomAction):
                                 place_warned = True
                         else:
                             place_warned = False
-                        place_history.append((walk_time, curr_feat))
-                        place_history = [item for item in place_history if walk_time - item[0] <= 7.5]
-                        last_place_sample_walk = walk_time
+                        place_history.append((walk_clock.elapsed, curr_feat))
+                        place_history[:] = [item for item in place_history if walk_clock.elapsed - item[0] <= 7.5]
+                        last_place_sample_walk = walk_clock.elapsed
 
                     if not trigger_turnaround:
                         if prev_motion_frame is None:
@@ -5130,7 +5139,7 @@ class CoastalFishingAction(CustomAction):
                                     pier_shuttle_3dof += 1
                                 else:
                                     pier_shuttle_fallback += 1
-                                shuttle_turn_at_walk = walk_time + shuttle_post_pass_s
+                                shuttle_turn_at_walk = walk_clock.elapsed + shuttle_post_pass_s
                                 runtime.log(
                                     f"第 {pier_bypasses + pier_shuttle_blocked} 轮绕码头成功，续行 {shuttle_post_pass_s:.1f}s 后自动掉头折返。"
                                 )
@@ -5141,7 +5150,7 @@ class CoastalFishingAction(CustomAction):
                         use_contour_2d=use_contour_2d,
                         quick_stall_streak=quick_stall_streak,
                         ocean_ratio=coast.ocean_ratio,
-                        walk_time=walk_time,
+                        walk_time=walk_clock.elapsed,
                         last_inland_nudge_walk=last_inland_nudge_walk,
                         ahead_corridor_ratio=ahead_corridor_ratio,
                         player_ocean_dist_px=(
@@ -5152,7 +5161,7 @@ class CoastalFishingAction(CustomAction):
                         if walking:
                             adapter._up(fwd_b)
                             walking = False
-                        last_inland_nudge_walk = walk_time
+                        last_inland_nudge_walk = walk_clock.elapsed
                         if legacy_v0117:
                             bypass_stage = (
                                 1
@@ -5242,7 +5251,7 @@ class CoastalFishingAction(CustomAction):
                     turnarounds=turnarounds,
                     pier_bypasses=pier_bypasses,
                     target_quality=target_quality,
-                    walk_s=round(walk_time, 1),
+                    walk_s=round(walk_clock.elapsed, 1),
                     aim_cancels=aim_cancels,
                     cancel_reasons=dict(cancel_reasons),
                     escaped=escaped,
@@ -5260,13 +5269,13 @@ class CoastalFishingAction(CustomAction):
             runtime.log(
                 f"木码头往返测试结束：共测试 {total_rounds} 轮，成功 {pier_bypasses} 次"
                 f"（3-DOF 闭环 {pier_shuttle_3dof} 次 / 兜底 {pier_shuttle_fallback} 次），"
-                f"受阻 {pier_shuttle_blocked} 次，累计步行 {walk_time:.1f}s。"
+                f"受阻 {pier_shuttle_blocked} 次，累计步行 {walk_clock.elapsed:.1f}s。"
             )
             return True
 
         if stats_tracker is None:
             runtime.log(
-                f"海岸巡逻跑图测试结束：累计步行 {walk_time:.1f}s，折返 {turnarounds} 次，绕过码头 {pier_bypasses} 次。"
+                f"海岸巡逻跑图测试结束：累计步行 {walk_clock.elapsed:.1f}s，折返 {turnarounds} 次，绕过码头 {pier_bypasses} 次。"
             )
             return True
 
