@@ -45,6 +45,7 @@ _SLOT_CREATE_SESSION_FROM_ARRAY = 8
 _SLOT_RUN = 9
 _SLOT_CREATE_SESSION_OPTIONS = 10
 _SLOT_SET_SESSION_EXECUTION_MODE = 13
+_SLOT_DISABLE_MEM_PATTERN = 17
 _SLOT_SET_SESSION_GRAPH_OPT_LEVEL = 23
 _SLOT_SET_INTRA_OP_NUM_THREADS = 24
 _SLOT_SET_INTER_OP_NUM_THREADS = 25
@@ -211,6 +212,9 @@ class _OrtRuntime:
             )
             self.SetSessionExecutionMode = self._bind(
                 _SLOT_SET_SESSION_EXECUTION_MODE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int
+            )
+            self.DisableMemPattern = self._bind(
+                _SLOT_DISABLE_MEM_PATTERN, ctypes.c_void_p, ctypes.c_void_p
             )
             self.SetSessionGraphOptimizationLevel = self._bind(
                 _SLOT_SET_SESSION_GRAPH_OPT_LEVEL, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int
@@ -398,6 +402,11 @@ class OrtCtypesSession:
                     tried_dml.append(int(dev))
                     if not _append_dml(runtime, opts, int(dev)):
                         continue
+                    # ORT 官方要求：启用 DirectML EP 时必须禁用内存复用，否则部分显卡会显存异常/D3D12 崩溃
+                    try:
+                        runtime.check_status(runtime.DisableMemPattern(opts))
+                    except Exception as exc:
+                        _LOG.debug("DisableMemPattern 调用失败: %s", exc)
                 try:
                     runtime.check_status(
                         runtime.CreateSessionFromArray(
@@ -420,36 +429,27 @@ class OrtCtypesSession:
             finally:
                 if opts.value:
                     runtime.ReleaseSessionOptions(opts)
-        if created and use_dml and warmup_shape:
-            # DirectML 在部分老驱动/核显上会"建会话成功但首次推理失败"，这里先试推一次
-            try:
-                import numpy as _np
-
-                probe = _np.zeros(tuple(int(v) for v in warmup_shape), dtype=_np.float32)
-                self.run(probe)
-            except Exception as exc:
-                _LOG.warning("DirectML 首次推理失败，回退 CPU: %s", exc)
-                try:
-                    self.close()
-                except Exception:
-                    pass
-                self._session = ctypes.c_void_p(0)
-                created = False
         if not created:
             detail = f"; last error: {last_error}" if last_error else ""
             raise OrtCtypesError(
                 f"ONNX session creation failed: DML devices {tried_dml or 'none'} and CPU all unavailable{detail}"
             )
-        if not _BACKEND_LOGGED["done"]:
-            _BACKEND_LOGGED["done"] = True
+        with _DML_LOCK:
+            _first_log = not _BACKEND_LOGGED["done"]
+            if _first_log:
+                _BACKEND_LOGGED["done"] = True
+        if _first_log:
             if self.backend_device.startswith("dml"):
                 _LOG.warning("DirectML 推理已启用（%s，ORT %s）", self.backend_device, self._rt.version)
-            else:
+            elif _dml_enabled():
+                # 仅当用户显式开启 DirectML 却失败时才告警，默认 CPU 配置保持安静
                 _LOG.warning(
                     "DirectML 不可用（已尝试设备 %s），自动回退 CPU 推理（ORT %s）",
                     tried_dml or "无",
                     self._rt.version,
                 )
+            else:
+                _LOG.debug("DirectML 未启用（默认配置），使用 CPU 推理")
 
         try:
             in_cnt = ctypes.c_size_t(0)
@@ -468,6 +468,57 @@ class OrtCtypesSession:
         except Exception:
             self.close()
             raise
+
+        # [gpu patch] DirectML 首次推理试跑：老驱动/核显可能建会话成功但首推失败，失败则重建 CPU 会话
+        if warmup_shape and self.backend_device.startswith("dml"):
+            try:
+                import numpy as _np
+
+                self.run(_np.zeros(tuple(int(v) for v in warmup_shape), dtype=_np.float32))
+            except Exception as exc:
+                _LOG.warning("DirectML 首次推理失败，释放会话并回退 CPU: %s", exc)
+                try:
+                    self.close()
+                except Exception:
+                    pass
+                self._session = ctypes.c_void_p(0)
+                self.backend_device = "cpu"
+                opts = ctypes.c_void_p(0)
+                try:
+                    runtime.check_status(runtime.CreateSessionOptions(ctypes.byref(opts)))
+                    runtime.check_status(runtime.SetIntraOpNumThreads(opts, int(intra_op_threads)))
+                    runtime.check_status(runtime.SetInterOpNumThreads(opts, int(inter_op_threads)))
+                    runtime.check_status(runtime.SetSessionExecutionMode(opts, _ORT_SEQUENTIAL))
+                    runtime.check_status(runtime.SetSessionGraphOptimizationLevel(opts, _ORT_ENABLE_ALL))
+                    spin_val = b"1" if allow_spinning else b"0"
+                    runtime.check_status(
+                        runtime.AddSessionConfigEntry(opts, b"session.intra_op.allow_spinning", spin_val)
+                    )
+                    runtime.check_status(
+                        runtime.AddSessionConfigEntry(opts, b"session.inter_op.allow_spinning", spin_val)
+                    )
+                    sess_ptr = ctypes.c_void_p(0)
+                    runtime.check_status(
+                        runtime.CreateSessionFromArray(
+                            runtime.env,
+                            ctypes.c_void_p(ctypes.addressof(buf)),
+                            len(model_bytes),
+                            opts,
+                            ctypes.byref(sess_ptr),
+                        )
+                    )
+                    self._session = sess_ptr
+                finally:
+                    if opts.value:
+                        runtime.ReleaseSessionOptions(opts)
+                in_cnt = ctypes.c_size_t(0)
+                out_cnt = ctypes.c_size_t(0)
+                runtime.check_status(runtime.SessionGetInputCount(self._session, ctypes.byref(in_cnt)))
+                runtime.check_status(runtime.SessionGetOutputCount(self._session, ctypes.byref(out_cnt)))
+                self.input_name = self._query_io_name(is_input=True, index=0)
+                self.output_name = self._query_io_name(is_input=False, index=0)
+                self._in_names = (ctypes.c_char_p * 1)(self.input_name)
+                self._out_names = (ctypes.c_char_p * 1)(self.output_name)
 
     def _query_io_name(self, *, is_input: bool, index: int) -> bytes:
         name_ptr = ctypes.c_void_p(0)
@@ -645,6 +696,7 @@ def create_ort_session(
             intra_op_threads=intra_op_threads,
             inter_op_threads=inter_op_threads,
             allow_spinning=allow_spinning,
+            warmup_shape=warmup_shape,
         )
     except Exception as exc:
         _LOG.debug("Failed to create ONNX Runtime session (falling back to cv2.dnn): %s", exc)
@@ -666,13 +718,18 @@ def _dxgi_hardware_adapters() -> list[int]:
     """用 DXGI 枚举真实硬件适配器序号（排除 WARP / Basic Render Driver 软件适配器）。"""
     if os.name != "nt":
         return []
+    factory = ctypes.c_void_p(0)
     try:
         dxgi = ctypes.WinDLL("dxgi")
         from ctypes import wintypes
 
         class _GUID(ctypes.Structure):
-            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
-                        ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+            _fields_ = [
+                ("Data1", wintypes.DWORD),
+                ("Data2", wintypes.WORD),
+                ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
 
         class _DXGI_ADAPTER_DESC1(ctypes.Structure):
             _fields_ = [
@@ -688,55 +745,50 @@ def _dxgi_hardware_adapters() -> list[int]:
                 ("Flags", wintypes.UINT),
             ]
 
-        guid = _GUID()
-        if dxgi.CreateDXGIFactory1(ctypes.byref(guid), ctypes.byref(ctypes.c_void_p())) != 0:
+        # IID_IDXGIFactory1 = {770aae78-f26f-4dba-a829-253c83d1b387}
+        iid = _GUID(
+            0x770AAE78, 0xF26F, 0x4DBA,
+            (ctypes.c_ubyte * 8)(0xA8, 0x29, 0x25, 0x3C, 0x83, 0xD1, 0xB3, 0x87),
+        )
+        if dxgi.CreateDXGIFactory1(ctypes.byref(iid), ctypes.byref(factory)) != 0 or not factory:
             return []
-        factory = ctypes.c_void_p()
-        if dxgi.CreateDXGIFactory1(ctypes.byref(guid), ctypes.byref(factory)) != 0 or not factory:
-            return []
-        # IDXGIFactory1::EnumAdapters1 = vtable slot 12, Release = slot 2
+        vtbl = ctypes.cast(ctypes.cast(factory, ctypes.POINTER(ctypes.c_void_p))[0],
+                           ctypes.POINTER(ctypes.c_void_p))
         enum_adapters1 = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.UINT,
-                                            ctypes.POINTER(ctypes.c_void_p))(
-            ctypes.cast(ctypes.cast(factory, ctypes.POINTER(ctypes.c_void_p))[0],
-                        ctypes.POINTER(ctypes.c_void_p))[12]
-        )
-        release_fn = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(
-            ctypes.cast(ctypes.cast(factory, ctypes.POINTER(ctypes.c_void_p))[0],
-                        ctypes.POINTER(ctypes.c_void_p))[2]
-        )
+                                            ctypes.POINTER(ctypes.c_void_p))(vtbl[12])
         out: list[int] = []
         idx = 0
         while idx < 8:
-            adapter = ctypes.c_void_p()
+            adapter = ctypes.c_void_p(0)
             if enum_adapters1(factory, idx, ctypes.byref(adapter)) != 0 or not adapter:
                 break
             try:
-                # IDXGIAdapter1::GetDesc1 = vtable slot 10
+                avtbl = ctypes.cast(ctypes.cast(adapter, ctypes.POINTER(ctypes.c_void_p))[0],
+                                    ctypes.POINTER(ctypes.c_void_p))
                 get_desc1 = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p,
-                                               ctypes.POINTER(_DXGI_ADAPTER_DESC1))(
-                    ctypes.cast(ctypes.cast(adapter, ctypes.POINTER(ctypes.c_void_p))[0],
-                                ctypes.POINTER(ctypes.c_void_p))[10]
-                )
+                                               ctypes.POINTER(_DXGI_ADAPTER_DESC1))(avtbl[10])
+                release_adapter = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(avtbl[2])
                 desc = _DXGI_ADAPTER_DESC1()
                 if get_desc1(adapter, ctypes.byref(desc)) == 0:
                     is_software = (int(desc.Flags) & 0x2) != 0 or "Basic Render" in desc.Description
                     if not is_software:
                         out.append(idx)
-            finally:
-                try:
-                    rel_adapter = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(
-                        ctypes.cast(ctypes.cast(adapter, ctypes.POINTER(ctypes.c_void_p))[0],
-                                    ctypes.POINTER(ctypes.c_void_p))[2]
-                    )
-                    rel_adapter(adapter)
-                except Exception:
-                    pass
+                release_adapter(adapter)
+            except Exception:
+                pass
             idx += 1
-        release_fn(factory)
         return out
     except Exception as exc:
         _LOG.debug("DXGI 枚举失败，回退默认设备顺序: %s", exc)
         return []
+    finally:
+        if factory.value:
+            try:
+                vtbl = ctypes.cast(ctypes.cast(factory, ctypes.POINTER(ctypes.c_void_p))[0],
+                                   ctypes.POINTER(ctypes.c_void_p))
+                ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])(factory)
+            except Exception:
+                pass
 
 
 def _dml_device_candidates() -> list[int]:
@@ -774,8 +826,9 @@ def _append_dml(runtime, opts, device_id: int) -> bool:
                 _DML_FATAL["reason"] = "symbol"
             _LOG.warning("onnxruntime_maa.dll 不含 DirectML EP，跳过全部 DML 设备，直接使用 CPU。")
             return False
-        fn.restype = ctypes.c_void_p
-        fn.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        with _DML_LOCK:
+            fn.restype = ctypes.c_void_p
+            fn.argtypes = [ctypes.c_void_p, ctypes.c_int]
         status = fn(opts, ctypes.c_int(int(device_id)))
         if status:
             runtime.check_status(status)
