@@ -249,6 +249,23 @@ pub fn run() {
                         stats.freed_bytes
                     );
                 }
+
+                // 异步执行一次日志分区容量兜底裁剪，不阻塞主窗口创建，也不受前端常驻辅助或自动启动任务状态影响
+                let startup_cleanup_dir = data_dir.clone();
+                std::thread::spawn(move || {
+                    let log_stats = commands::storage_cleanup::enforce_log_size_budgets_at(
+                        &startup_cleanup_dir,
+                        None,
+                        std::time::SystemTime::now(),
+                    );
+                    if log_stats.deleted_files > 0 {
+                        log::info!(
+                            "Startup log budget cleanup: {} files deleted, {} bytes freed",
+                            log_stats.deleted_files,
+                            log_stats.freed_bytes
+                        );
+                    }
+                });
             }
 
             // 显式创建主窗口并指定便携数据目录，避免 Tauri 在 Windows 下回退创建

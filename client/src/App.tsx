@@ -176,7 +176,7 @@ function App() {
       await trimLogBudgets();
     };
     void runLogMaintenance();
-    const timer = window.setInterval(() => { void runLogMaintenance(); }, 60 * 60 * 1000);
+    const timer = window.setInterval(() => { void runLogMaintenance(); }, 20 * 60 * 1000);
     return () => window.clearInterval(timer);
   }, [loadingState, logRetentionDays]);
   useEffect(() => {

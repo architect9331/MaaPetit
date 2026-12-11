@@ -3030,7 +3030,7 @@ class Exploration(Runtime):
 
         try:
             if session is not None:
-                with session.coalesce_stop_queries(0.05), session.background_observation():
+                with session.coalesce_stop_queries(0.2), session.background_observation():
                     return _loop()
             return _loop()
         except GameWindowClosed:
