@@ -3120,7 +3120,12 @@ def dismiss_fishing_blocking_popup(
 
 
 _OVERLAY_SKIP_BUTTONS = frozenset(("跳过", "skip"))
-_UNKNOWN_OVERLAY_BUTTONS = _OVERLAY_SKIP_BUTTONS | {"继续", "下一个", "下一步", "continue", "next"}
+# For click-to-dismiss overlays, use the OCR prompt itself as the click target rather
+# than guessing an unrelated blank coordinate.
+_UNKNOWN_OVERLAY_DISMISS_PROMPTS = frozenset(("点击空白处关闭",))
+_UNKNOWN_OVERLAY_ACTIONS = _OVERLAY_SKIP_BUTTONS | _UNKNOWN_OVERLAY_DISMISS_PROMPTS | {
+    "继续", "下一个", "下一步", "continue", "next",
+}
 _UNKNOWN_OVERLAY_FORBIDDEN = GUIDE_CONFIRM_FORBID_KEYWORDS + (
     "付款", "付费", "抽卡", "抽奖", "兑换", "使用道具", "丢弃", "出售", "注销", "登出",
 )
@@ -3141,7 +3146,7 @@ def _unknown_overlay_unsafe(labels: Sequence[str]) -> bool:
 def _unknown_overlay_button_xy(
     hits: Sequence[OCRHit], labels: Sequence[str], allowed: frozenset[str],
 ) -> tuple[int, int] | None:
-    """Choose a single bounded button label, never a substring in surrounding text."""
+    """Choose a single bounded button or dismiss prompt, never a substring in surrounding text."""
     candidates = set()
     for hit, label in zip(hits, labels):
         if label not in allowed or getattr(hit, "score", 1.0) < 0.70:
@@ -3179,7 +3184,7 @@ def recover_unknown_fishing_overlay(runtime, frame, *, is_blocked) -> bool:
                     # now-visible daily reward using the existing monthly-card point.
                     xy = BLOCKING_DISMISS_POINT
                 elif not monthly_card:
-                    xy = _unknown_overlay_button_xy(hits, labels, _UNKNOWN_OVERLAY_BUTTONS)
+                    xy = _unknown_overlay_button_xy(hits, labels, _UNKNOWN_OVERLAY_ACTIONS)
         if runtime.stopped:
             return False
         if xy is not None and runtime.click(*xy, post_delay=0.45, hold_alt=True):
