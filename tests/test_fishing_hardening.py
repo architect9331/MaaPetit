@@ -1261,7 +1261,7 @@ class TestManualStopSummary(unittest.TestCase):
                 popup_state["active"] = True
             return res
 
-        def _dismiss(_rt, _frame=None):
+        def _dismiss(_rt, _frame=None, *, defer_monthly_card_with_skip=False):
             popup_state["dismissed"] += 1
             popup_state["active"] = False
             return (True, self.frame)

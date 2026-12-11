@@ -114,6 +114,7 @@ from maapetit.agent.fishing_vision import (
     finish_catch_dialogue,
     recognize_catch_info,
     recognize_catch_name,
+    recover_unknown_fishing_overlay,
     retract_cast_and_wait,
     retract_if_line_still_active,
     run_reel_loop,
@@ -3552,6 +3553,7 @@ class CoastalFishingAction(CustomAction):
         last_network_check_at = 0.0
         network_guard = NetworkReconnectGuard.from_context(getattr(runtime, "context", context), params=params)
         network_error_reason = ""
+        overlay_blocked = False
         self._last_network_error = ""
         last_pitch_keep_at = task_time.monotonic()
         last_fish_seen_at = last_pitch_keep_at
@@ -3894,8 +3896,13 @@ class CoastalFishingAction(CustomAction):
                         and detector.detect(rechk) is None
                         and (not is_idle_hud(fishing_vision, rechk) or rechk_popup or blurred_modal_hint)
                     ):
-                        pop_res = dismiss_fishing_blocking_popup(runtime, rechk)
-                        cleared = pop_res[0] if isinstance(pop_res, tuple) else bool(pop_res)
+                        pop_res = dismiss_fishing_blocking_popup(runtime, rechk, defer_monthly_card_with_skip=True)
+                        if isinstance(pop_res, tuple):
+                            cleared, refreshed = pop_res
+                            if refreshed is not None:
+                                rechk = refreshed
+                        else:
+                            cleared = bool(pop_res)
                         if cleared:
                             if not runtime.stopped:
                                 self._pitch_to_top_down(runtime, adapter, steps=2, dy_step=160)
@@ -3956,9 +3963,28 @@ class CoastalFishingAction(CustomAction):
                                         place_warned = False
                                         stall_grace_until = task_time.monotonic() + 2.5
                                         continue
-                                    runtime.log("检测到主界面工具栏持续被遮挡且未匹配已知弹窗，正在继续等待界面恢复……")
                                     if callable(getattr(runtime, "diagnostic", None)):
                                         runtime.diagnostic("coastal_hidden_hud_stuck", "主界面工具栏持续被未知界面遮挡")
+                                    recovered = recover_unknown_fishing_overlay(
+                                        runtime, rechk,
+                                        is_blocked=lambda img: not (
+                                            is_idle_hud(fishing_vision, img)
+                                            or is_cast_line_active(fishing_vision, img)
+                                        ),
+                                    )
+                                    if runtime.stopped:
+                                        return False
+                                    if not recovered:
+                                        overlay_blocked = True
+                                        stop_reason = "页面被阻挡,无法继续运行"
+                                        runtime.log(stop_reason)
+                                        break
+                                    hidden_hud_miss_streak = 0
+                                    hidden_hud_diag_logged = False
+                                    prev_motion_frame = None
+                                    stall_grace_until = task_time.monotonic() + 2.5
+                                    runtime.log("界面已恢复，继续海岸巡逻。", detail=True)
+                                    continue
                                 runtime.sleep(0.25)
                                 continue
                             hidden_hud_miss_streak = 0
@@ -5203,7 +5229,7 @@ class CoastalFishingAction(CustomAction):
                     status=(
                         "stopped"
                         if runtime.stopped
-                        else ("interrupted" if network_error_reason else "completed")
+                        else ("interrupted" if network_error_reason or overlay_blocked else "completed")
                     ),
                     stop_reason=network_error_reason or stop_reason or ("手动停止" if runtime.stopped else ""),
                     casts=casts,
@@ -5242,7 +5268,7 @@ class CoastalFishingAction(CustomAction):
             if runtime.stopped and not patrol_only and casts > 0:
                 runtime.log(_summary("已停止"), after_stop=True)
 
-        if network_error_reason:
+        if network_error_reason or overlay_blocked:
             return False
 
         if pier_shuttle_test:
