@@ -74,7 +74,7 @@ class CatchDialogueTests(unittest.TestCase):
                     capture=lambda: next(captured),
                     press_key=lambda key, **_kw: skips.append(key),
                 )
-                vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda frame: frame is idle)
+                vision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=False, is_tool_visible=lambda frame: frame is idle)
                 detect_dialogue = lambda frame: SimpleNamespace(kind="teardrop") if frame in text_by_frame else None
                 counts = Counter()
                 info = fv_mod.finish_catch_dialogue(
@@ -108,7 +108,7 @@ class CatchDialogueTests(unittest.TestCase):
             stopped=False, capture_vertical_scale=1.0, ocr=ocr, sleep=lambda _s: events.append("wait"), capture=capture,
             press_key=lambda *_a, **_kw: events.append("skip"),
         )
-        vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda frame: frame is idle)
+        vision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=False, is_tool_visible=lambda frame: frame is idle)
         def detect_dialogue(frame):
             if frame is idle:
                 return None
@@ -146,7 +146,7 @@ class CatchDialogueTests(unittest.TestCase):
             capture=lambda: next(captured),
             press_key=lambda *_a, **_kw: None,
         )
-        vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda frame: frame is idle)
+        vision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=False, is_tool_visible=lambda frame: frame is idle)
         detect_dialogue = lambda frame: (
             None
             if frame is idle

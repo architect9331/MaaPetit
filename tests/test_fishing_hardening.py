@@ -246,7 +246,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 _make_stub_runtime(),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 coastal,
-                SimpleNamespace(tool_tab_ready=False),
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                 mode="strict",
                 initial_target=large_fish,
                 ocean_side="left",
@@ -275,7 +275,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 _make_stub_runtime(),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 SimpleNamespace(detect_cast_reticle=lambda _f: next(swim_rets, None)),
-                SimpleNamespace(tool_tab_ready=False),
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                 mode="strict",
                 initial_target=start_fish,
                 ocean_side="left",
@@ -303,7 +303,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 _make_stub_runtime(),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 coastal,
-                SimpleNamespace(tool_tab_ready=False),
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                 mode="strict",
                 initial_target=fish,
                 ocean_side="left",
@@ -332,7 +332,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 _make_stub_runtime(),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 SimpleNamespace(detect_cast_reticle=lambda _f: next(rets, None)),
-                SimpleNamespace(tool_tab_ready=False),
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                 mode="strict", initial_target=original, ocean_side="left",
             )
         self.assertEqual(result.status, "hit_cast")
@@ -376,7 +376,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                         runtime,
                         SimpleNamespace(release=lambda: None, check=lambda: None),
                         SimpleNamespace(detect_cast_reticle=lambda _f: next(sequence)),
-                        SimpleNamespace(tool_tab_ready=False),
+                        SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                         mode="strict", initial_target=gold if policy == "gold_only" else initial,
                         ocean_side="left", target_quality=policy, verify_fish_before_release=True,
                     )
@@ -422,7 +422,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                         runtime,
                         SimpleNamespace(release=lambda: None, check=lambda: None),
                         SimpleNamespace(detect_cast_reticle=Mock(side_effect=reticles)),
-                        SimpleNamespace(tool_tab_ready=False),
+                        SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                         mode="strict", initial_target=fish, ocean_side="left",
                         fish_detector=Mock(side_effect=detections), verify_fish_before_release=True,
                         predictive_lead=False,
@@ -449,7 +449,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 _make_stub_runtime(),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 SimpleNamespace(detect_cast_reticle=lambda _f: next(rets, None)),
-                SimpleNamespace(tool_tab_ready=False),
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                 mode="strict", initial_target=fish, ocean_side="left",
                 fish_detector=lambda _f: [fish],
             )
@@ -472,7 +472,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 _make_stub_runtime(),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 SimpleNamespace(detect_cast_reticle=lambda _f: solid_on_shifted),
-                SimpleNamespace(tool_tab_ready=False),
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                 mode="strict",
                 initial_target=pre_aim,
                 ocean_side="left",
@@ -501,7 +501,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 _make_stub_runtime(),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 SimpleNamespace(detect_cast_reticle=lambda _f: next(rets, None)),
-                SimpleNamespace(tool_tab_ready=False),
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                 mode="strict",
                 initial_target=pre_aim,
                 ocean_side="left",
@@ -524,7 +524,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 _make_stub_runtime(),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 SimpleNamespace(detect_cast_reticle=lambda _f: next(rets, None)),
-                SimpleNamespace(tool_tab_ready=False),
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                 mode="strict",
                 initial_target=original,
                 ocean_side="left",
@@ -555,7 +555,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 _make_stub_runtime(),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 SimpleNamespace(detect_cast_reticle=lambda _f: next(seq_far, None)),
-                SimpleNamespace(tool_tab_ready=False),
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                 mode="strict",
                 initial_target=fish,
                 ocean_side="left",
@@ -573,7 +573,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 _make_stub_runtime(),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 SimpleNamespace(detect_cast_reticle=lambda _f: next(seq_near, None)),
-                SimpleNamespace(tool_tab_ready=False),
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                 mode="strict",
                 initial_target=fish,
                 ocean_side="left",
@@ -593,7 +593,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 _make_stub_runtime(),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 SimpleNamespace(detect_cast_reticle=lambda _f: next(seq_gold, None)),
-                SimpleNamespace(tool_tab_ready=False),
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                 mode="strict",
                 initial_target=gold_fish,
                 ocean_side="left",
@@ -861,7 +861,7 @@ class TestInputEatAndCompetitionHardening(unittest.TestCase):
         self.assertFalse(action._same_other_cast(a, b_diff_kind))
 
         rt = _make_stub_runtime()
-        fv = SimpleNamespace(tool_tab_ready=False)
+        fv = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
         with patch.object(bf_mod, "detect_bazaar_other_player_cast", side_effect=[a, b_far]):
             self.assertIsNone(action._confirm_other_player_cast(rt, fv, np.zeros((10, 10, 3), dtype=np.uint8), side="near"))
         with patch.object(bf_mod, "detect_bazaar_other_player_cast", side_effect=[a, b_near]):

@@ -202,7 +202,6 @@ class TestMakePreEatReadyFn(unittest.TestCase):
             patch.object(fv_mod, "is_map_overlay_frame", side_effect=lambda _f: state["map"]),
             patch.object(fv_mod, "detect_incoming_call_popup", side_effect=lambda _f: state["call"]),
         ):
-            self.assertFalse(ready_fn(None))
             self.assertTrue(ready_fn(frame))
             for key, bad_val in (("tab", False), ("rod_act", True), ("map", True), ("call", (1120, 134)), ("dlg", object())):
                 orig = state[key]

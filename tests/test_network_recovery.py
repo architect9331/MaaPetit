@@ -635,6 +635,15 @@ class TestFishingAndStartGameNetworkIntegration(unittest.TestCase):
             def foreground(self) -> bool:
                 return True
 
+            def capturable(self) -> bool:
+                return True
+
+            def bg_left_down(self) -> bool:
+                return True
+
+            def bg_left_up(self) -> bool:
+                return True
+
             def down(self, _k):
                 return True
 

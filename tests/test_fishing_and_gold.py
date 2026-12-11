@@ -74,7 +74,17 @@ class _FakeAdapter:
     def __init__(self, controller: _FakeController):
         self.controller = controller
         self.held: set[int] = set()
+        self.buttons: set[int] = set()
         self.released: list[int] = []
+
+    def foreground(self) -> bool:
+        return True
+
+    def bg_left_down(self) -> bool:
+        return True
+
+    def bg_left_up(self) -> bool:
+        return True
 
     def check(self):
         pass
@@ -121,6 +131,7 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
 
         class _FakeRuntime:
             stopped = False
+            capture_vertical_scale = 1.0
             controller = ctrl
             game_keys = SimpleNamespace(get=lambda name: Binding("key", custom_vk))
 
@@ -144,7 +155,9 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
         checks = iter([False, True])
         vision = SimpleNamespace(
             rod_action_ready=True,
+            tool_tab_ready=False,
             is_fishing_rod_equipped=lambda _frame: next(checks, True),
+            is_fishing_rod_active=lambda _frame: False,
             find_wheel_rod_slot=lambda _frame: (642, 206),
             is_wheel_slot_highlighted=lambda _frame, _xy: True,
         )
@@ -332,6 +345,7 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
 
         class _ToggleRuntime:
             stopped = False
+            capture_vertical_scale = 1.0
             controller = ctrl
             game_keys = SimpleNamespace(get=lambda _name: Binding("key", fv_mod.VK_TAB))
 
@@ -367,6 +381,7 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
             rod_action_ready=True,
             tool_tab_ready=False,
             is_fishing_rod_equipped=lambda f: bool(f[1]),
+            is_fishing_rod_active=lambda _f: False,
             find_wheel_rod_slot=lambda f: (579, 528) if f[0] == "wheel" else None,
             is_wheel_slot_highlighted=lambda _f, _xy: True,
         )
@@ -584,7 +599,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
             log=lambda *a, **kw: None,
         )
         adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
-        fvision = SimpleNamespace(tool_tab_ready=False)
+        fvision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
         moves: list[tuple[int, int]] = []
 
         with (
@@ -804,7 +819,7 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
             log=lambda *a, **kw: None,
         )
         adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
-        fvision = SimpleNamespace(tool_tab_ready=False)
+        fvision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
 
         # 1. Strict mode: reticle covers candidate and all 6 hex micro-probe offsets stay dashed -> on_target_miss.
         fake_fish = _fish(400, 300, dist=180, source="night_rim")
@@ -1064,7 +1079,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
             log=lambda *a, **kw: None,
         )
         adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
-        fvision = SimpleNamespace(tool_tab_ready=False)
+        fvision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
         moves: list[tuple[int, int]] = []
 
         with (
@@ -1097,7 +1112,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
             sleep=lambda _s: None,
         )
         adapter = SimpleNamespace(click_mouse=lambda btn, seconds=0.08: clicks.append(btn))
-        vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda _f: next(vis_seq, True))
+        vision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=False, is_tool_visible=lambda _f: next(vis_seq, True))
 
         ok = fv_mod.retract_cast_and_wait(rt, adapter, vision, timeout_s=2.4, retries=2)
         self.assertTrue(ok)
@@ -1227,7 +1242,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
             vis_checks["n"] += 1
             return bool(clicks) and vis_checks["n"] >= len(clicks) + 8
 
-        fvision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=_is_tool_vis)
+        fvision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=False, is_tool_visible=_is_tool_vis)
         far_fish = _fish(1020, 380, dist=400, source="night_rim")
         # Reticle stays clamped on water (never reaches "red" during cancel drag).
         coastal = SimpleNamespace(
@@ -1401,7 +1416,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
             log=lambda *a, **kw: None,
         )
         adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
-        fvision = SimpleNamespace(tool_tab_ready=False)
+        fvision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
         moves: list[tuple[int, int]] = []
         fish_calls = {"n": 0}
         ret_seq = iter([
@@ -1668,7 +1683,7 @@ class TestBazaarCompetitionAvoidance(unittest.TestCase):
             log=lambda *a, **kw: None,
         )
         adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
-        fvision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda _f: True)
+        fvision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=False, is_tool_visible=lambda _f: True)
         moves: list[tuple[int, int]] = []
         holds: list[bool] = []
 
@@ -1710,7 +1725,7 @@ class TestBazaarCompetitionAvoidance(unittest.TestCase):
         )
         adapter = SimpleNamespace(check=lambda: None, release=lambda: None)
         coastal = SimpleNamespace()
-        fvision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda _f: True)
+        fvision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=False, is_tool_visible=lambda _f: True)
         detector = SimpleNamespace(detect=lambda _f: None)
         food_vision = SimpleNamespace(ready=False)
         submitted: list[str] = []
@@ -2152,7 +2167,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
             find_text=lambda *a, **kw: None,
         )
         adapter = SimpleNamespace(check=lambda: None, release=lambda: None, buttons=set())
-        fvision = SimpleNamespace(tool_tab_ready=False, is_tool_visible=lambda _f: True)
+        fvision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False, is_tool_visible=lambda _f: True)
 
         reticles = [
             cv_mod.CastReticle("miss", 400, 340, 0.90, 0.50, 16, 40),
@@ -2229,6 +2244,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
     class _FakeClockAdapter:
         def __init__(self, *, fg: bool = True) -> None:
             self.buttons: set[int] = set()
+            self.controller = None
             self._fg = fg
             self.alive = True
             self.events: list[tuple[float, str]] = []
@@ -2241,6 +2257,12 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             return self._fg
 
         def capturable(self) -> bool:
+            return True
+
+        def bg_left_down(self) -> bool:
+            return True
+
+        def bg_left_up(self) -> bool:
             return True
 
         def mouse_down(self, btn: int) -> None:
@@ -2268,6 +2290,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
 
         vision = SimpleNamespace(
             tool_tab_ready=True,
+            rod_action_ready=False,
             is_tool_visible=_tool_vis,
             detect_red_line=_detect_red,
         )
@@ -2327,6 +2350,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
 
         vision = SimpleNamespace(
             tool_tab_ready=True,
+            rod_action_ready=False,
             is_tool_visible=lambda _f: adapter.now >= 3.20,
             detect_red_line=lambda _f, region=None: None,  # HDR completely blinds red detection
         )
@@ -2388,6 +2412,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
 
         vision = SimpleNamespace(
             tool_tab_ready=True,
+            rod_action_ready=False,
             is_tool_visible=lambda _f: adapter.now >= 2.30,
             detect_red_line=_detect_red,
         )
@@ -2433,6 +2458,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
 
         vision = SimpleNamespace(
             tool_tab_ready=True,
+            rod_action_ready=False,
             is_tool_visible=lambda _f: adapter.now >= 4.00,
             detect_red_line=_detect_red,
         )
@@ -2481,6 +2507,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
 
         vision = SimpleNamespace(
             tool_tab_ready=True,
+            rod_action_ready=False,
             is_tool_visible=lambda _f: adapter.now >= 3.00,
             detect_red_line=lambda _f, region=None: None,
         )
@@ -2508,6 +2535,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
 
         vision1 = SimpleNamespace(
             tool_tab_ready=True,
+            rod_action_ready=False,
             is_tool_visible=lambda _f: adapter1.now >= 1.10,
             detect_red_line=lambda _f, region=None: None,
         )
@@ -2535,6 +2563,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         # Idle appears at t=1.13s (after flush released LMB at ~1.10s, before 45ms release finishes at ~1.145s).
         vision2 = SimpleNamespace(
             tool_tab_ready=True,
+            rod_action_ready=False,
             is_tool_visible=lambda _f: adapter2.now >= 1.13,
             detect_red_line=lambda _f, region=None: None,
         )
@@ -2562,6 +2591,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
 
         vision = SimpleNamespace(
             tool_tab_ready=True,
+            rod_action_ready=False,
             is_tool_visible=lambda _f: False,  # Aiming hides Tab!
             detect_red_line=lambda _f, region=None: None,
         )
@@ -2666,6 +2696,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
 
         vision = SimpleNamespace(
             tool_tab_ready=True,
+            rod_action_ready=False,
             is_tool_visible=lambda _f: adapter.now >= 2.00,
             detect_red_line=lambda _f, region=None: None,
         )
@@ -2709,6 +2740,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
 
         vision = SimpleNamespace(
             tool_tab_ready=True,
+            rod_action_ready=False,
             is_tool_visible=lambda _f: adapter.now >= 2.50,
             detect_red_line=_detect_red,
         )

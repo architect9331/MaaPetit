@@ -30,7 +30,9 @@ from maapetit.agent.fish_rarity import (
 from maapetit.agent.game_view import scale_bottom_anchored_roi
 
 if TYPE_CHECKING:
+    from maapetit.agent.coastal_vision import CastReticle
     from maapetit.agent.daily.exploration import DialogueDetector, DialogueHit
+    from maapetit.agent.game_keys import GameKeys
     from maapetit.agent.navigation.controller import ForegroundInput
 
 
@@ -61,6 +63,55 @@ class _DialogueSettleRuntime(Protocol):
 
 class _FinishCatchDialogueRuntime(_CatchOcrRuntime, _DialogueSettleRuntime, Protocol):
     def press_key(self, target: str | int, *, post_delay: float = ...) -> bool: ...
+
+
+class _RetractRuntime(Protocol):
+    @property
+    def stopped(self) -> bool: ...
+    def sleep(self, seconds: float) -> None: ...
+    def capture(self) -> Frame | None: ...
+
+
+class _InfoController(Protocol):
+    @property
+    def info(self) -> object: ...
+
+
+class _KeyWaitJob(Protocol):
+    @property
+    def succeeded(self) -> bool: ...
+    def wait(self) -> _KeyWaitJob: ...
+
+
+class _RodKeyController(Protocol):
+    def post_key_down(self, key: int) -> _KeyWaitJob: ...
+    def post_click_key(self, key: int) -> _KeyWaitJob: ...
+
+
+class _RodEquipRuntime(_OcrRuntime, Protocol):
+    controller: _RodKeyController
+    game_keys: GameKeys
+
+    @property
+    def stopped(self) -> bool: ...
+    @property
+    def capture_vertical_scale(self) -> float: ...
+    def capture(self) -> Frame: ...
+    def sleep(self, seconds: float) -> None: ...
+    def move(self, x: int, y: int) -> bool: ...
+    def click(self, x: int, y: int, *, post_delay: float = ..., hold_alt: bool = ...) -> bool: ...
+    def press_key(self, target: str | int, *, post_delay: float = ...) -> bool: ...
+    def find_text(
+        self,
+        patterns: str | Iterable[str],
+        *,
+        roi: Sequence[int] = ...,
+        frame: Frame | None = None,
+        exact: bool = ...,
+        regex: bool = ...,
+        ignore_case: bool = ...,
+    ) -> OCRHit | None: ...
+    def log(self, text: str, *, detail: bool = ...) -> None: ...
 
 
 BAG_FULL_KEYWORDS = (
@@ -1780,7 +1831,7 @@ class FishingVision:
         return cls.detect_red_line(frame, region=region) is not None
 
 
-def set_left_hold(adapter, held: bool, *, allow_background: bool = False) -> bool:
+def set_left_hold(adapter: ForegroundInput, held: bool, *, allow_background: bool = False) -> bool:
     """Idempotently hold or release Left Mouse without cursor warping.
 
     Uses foreground `SendInput` when the game window is focused, and seamlessly
@@ -1790,50 +1841,41 @@ def set_left_hold(adapter, held: bool, *, allow_background: bool = False) -> boo
     if not held:
         if 0 in adapter.buttons:
             adapter.release_mouse(0)
-        if hasattr(adapter, "bg_left_up"):
-            adapter.bg_left_up()
+        adapter.bg_left_up()
         return True
 
     if adapter.foreground():
-        if hasattr(adapter, "bg_left_up"):
-            adapter.bg_left_up()
+        adapter.bg_left_up()
         if 0 not in adapter.buttons:
             adapter.mouse_down(0)
         return True
 
-    if allow_background and adapter.capturable() and hasattr(adapter, "bg_left_down"):
+    if allow_background and adapter.capturable():
         if 0 in adapter.buttons:
             adapter.release_mouse(0)
         return bool(adapter.bg_left_down())
 
     if 0 in adapter.buttons:
         adapter.release_mouse(0)
-    if hasattr(adapter, "bg_left_up"):
-        adapter.bg_left_up()
+    adapter.bg_left_up()
     return False
 
 
-def is_idle_hud(vision: FishingVision, frame: Frame | None) -> bool:
+def is_idle_hud(vision: FishingVision, frame: Frame) -> bool:
     """Return True when the bottom-right HUD shows the player is back in idle (not cast/reeling)."""
-    if frame is None:
-        return False
-    if getattr(vision, "tool_tab_ready", False):
-        is_vis = getattr(vision, "is_tool_visible", None)
-        if callable(is_vis) and is_vis(frame):
-            return True
-    if getattr(vision, "rod_action_ready", False):
-        is_eq = getattr(vision, "is_fishing_rod_equipped", None)
-        if callable(is_eq) and is_eq(frame):
-            return True
+    if vision.tool_tab_ready and vision.is_tool_visible(frame):
+        return True
+    if vision.rod_action_ready and vision.is_fishing_rod_equipped(frame):
+        return True
     return False
 
 
 _is_idle_hud = is_idle_hud
 
 
-def make_idle_hud_ready_fn(vision: FishingVision):
+def make_idle_hud_ready_fn(vision: FishingVision) -> Callable[[Frame], bool] | None:
     """Return a frame predicate checking idle gameplay HUD (`Tab`/rod icon) when templates are ready."""
-    if not (getattr(vision, "tool_tab_ready", False) or getattr(vision, "rod_action_ready", False)):
+    if not (vision.tool_tab_ready or vision.rod_action_ready):
         return None
     return lambda frame: is_idle_hud(vision, frame)
 
@@ -1841,38 +1883,29 @@ def make_idle_hud_ready_fn(vision: FishingVision):
 def make_pre_eat_ready_fn(
     vision: FishingVision | None,
     *,
-    dialogue_detector=None,
+    dialogue_detector: DialogueDetector | None = None,
     check_map: bool = True,
     check_call_popup: bool = True,
-):
+) -> Callable[[Frame], bool] | None:
     """构造按 `Z` 进食前的零 OCR 空闲检查器（`<0.3ms`），确认未在使用工具且无界面/弹窗遮挡。
 
     当 `vision` 为 `None` 且未提供 `dialogue_detector`（或既无模板也关闭了所有检查项）时安全退化为 `None`。
     """
-    has_hud_tpl = bool(
-        vision is not None
-        and (getattr(vision, "tool_tab_ready", False) or getattr(vision, "rod_action_ready", False))
-    )
-    raw_detect_dialogue = getattr(dialogue_detector, "detect", None) if dialogue_detector is not None else None
-    detect_dialogue = raw_detect_dialogue if callable(raw_detect_dialogue) else None
-    if vision is None and detect_dialogue is None:
+    has_hud_tpl = bool(vision is not None and (vision.tool_tab_ready or vision.rod_action_ready))
+    if vision is None and dialogue_detector is None:
         return None
-    if not (has_hud_tpl or detect_dialogue is not None or check_map or check_call_popup):
+    if not (has_hud_tpl or dialogue_detector is not None or check_map or check_call_popup):
         return None
 
-    def _ready(frame: Frame | None) -> bool:
-        if frame is None:
-            return False
+    def _ready(frame: Frame) -> bool:
         if has_hud_tpl and vision is not None:
             if not is_idle_hud(vision, frame):
                 return False
             if is_cast_line_active(vision, frame):
                 return False
             # 即使 Tab 徽章尚未完全淡出，若钓竿图标已切入激活槽位（瞄准/抛竿瞬间），同样禁止按 Z。
-            if getattr(vision, "rod_action_ready", False):
-                is_act = getattr(vision, "is_fishing_rod_active", None)
-                if callable(is_act) and is_act(frame):
-                    return False
+            if vision.rod_action_ready and vision.is_fishing_rod_active(frame):
+                return False
         if check_map and is_map_overlay_frame(frame):
             return False
         if check_call_popup and (
@@ -1880,32 +1913,30 @@ def make_pre_eat_ready_fn(
             or has_fishing_blocking_popup_cue(frame)
         ):
             return False
-        if detect_dialogue is not None and detect_dialogue(frame) is not None:
+        if dialogue_detector is not None and dialogue_detector.detect(frame) is not None:
             return False
         return True
 
     return _ready
 
 
-def is_cast_line_active(vision: FishingVision, frame: Frame | None) -> bool:
+def is_cast_line_active(vision: FishingVision, frame: Frame) -> bool:
     """Return True only when the HUD confirms a fishing line is actively cast/aiming (not idle/eating)."""
-    if frame is None or is_idle_hud(vision, frame):
+    if is_idle_hud(vision, frame):
         return False
-    if getattr(vision, "rod_action_ready", False):
-        is_act = getattr(vision, "is_fishing_rod_active", None)
-        if callable(is_act):
-            return bool(is_act(frame))
-    return bool(getattr(vision, "tool_tab_ready", False))
+    if vision.rod_action_ready:
+        return vision.is_fishing_rod_active(frame)
+    return vision.tool_tab_ready
 
 
 def retract_if_line_still_active(
-    runtime,
-    adapter,
+    runtime: _RetractRuntime,
+    adapter: ForegroundInput | None,
     vision: FishingVision | None,
     ref_frame: Frame | None,
     *,
     settle_s: float = 0.18,
-    retract_fn=None,
+    retract_fn: Callable[[_RetractRuntime, ForegroundInput, FishingVision], bool] | None = None,
 ) -> Frame | None:
     """松键后二次核验鱼线是否真正在水中；仅确认仍激活时才收竿，返回最新帧。
 
@@ -1915,33 +1946,30 @@ def retract_if_line_still_active(
     """
     if adapter is None or vision is None or ref_frame is None:
         return ref_frame
-    if not getattr(vision, "rod_action_ready", False):
+    if not vision.rod_action_ready:
         return ref_frame
-    is_act = getattr(vision, "is_fishing_rod_active", None)
-    if not callable(is_act):
-        return ref_frame
-    if is_idle_hud(vision, ref_frame) or not is_act(ref_frame):
+    if is_idle_hud(vision, ref_frame) or not vision.is_fishing_rod_active(ref_frame):
         return ref_frame
 
     if float(settle_s) > 0.0:
         runtime.sleep(float(settle_s))
-    if getattr(runtime, "stopped", False):
+    if runtime.stopped:
         return ref_frame
     live_frame = runtime.capture()
     if live_frame is None:
         return None
-    if not is_idle_hud(vision, live_frame) and is_act(live_frame):
+    if not is_idle_hud(vision, live_frame) and vision.is_fishing_rod_active(live_frame):
         call_retract = retract_cast_and_wait if retract_fn is None else retract_fn
         call_retract(runtime, adapter, vision)
-        if getattr(runtime, "stopped", False):
+        if runtime.stopped:
             return live_frame
         return runtime.capture()
     return live_frame
 
 
 def retract_cast_and_wait(
-    runtime,
-    adapter,
+    runtime: _RetractRuntime,
+    adapter: ForegroundInput,
     vision: FishingVision,
     *,
     timeout_s: float = 2.4,
@@ -1955,15 +1983,15 @@ def retract_cast_and_wait(
     """
     from maapetit.agent.task_control import task_time
 
-    tool_tab_ready = bool(getattr(vision, "tool_tab_ready", False))
-    hud_checkable = bool(tool_tab_ready or getattr(vision, "rod_action_ready", False))
+    tool_tab_ready = vision.tool_tab_ready
+    hud_checkable = tool_tab_ready or vision.rod_action_ready
     attempts = max(1, int(retries))
     for attempt in range(attempts):
         if runtime.stopped:
             return False
         if attempt > 0 and hud_checkable:
             pre = runtime.capture()
-            if is_idle_hud(vision, pre):
+            if pre is not None and is_idle_hud(vision, pre):
                 return True
         adapter.click_mouse(0, seconds=0.08)
         if not hud_checkable:
@@ -1973,10 +2001,10 @@ def retract_cast_and_wait(
         while task_time.monotonic() < deadline and not runtime.stopped:
             runtime.sleep(0.15)
             frame = runtime.capture()
-            if is_idle_hud(vision, frame):
+            if frame is not None and is_idle_hud(vision, frame):
                 # The idle rod icon can reappear ~0.2-0.3s before the Tab badge finishes fading in.
                 # Give Tab a brief settle window so subsequent patrol checks never see a half-faded HUD.
-                if tool_tab_ready and callable(getattr(vision, "is_tool_visible", None)) and not vision.is_tool_visible(frame):
+                if tool_tab_ready and not vision.is_tool_visible(frame):
                     settle_until = min(deadline, task_time.monotonic() + 0.45)
                     while task_time.monotonic() < settle_until and not runtime.stopped:
                         runtime.sleep(0.10)
@@ -1987,7 +2015,7 @@ def retract_cast_and_wait(
     return False
 
 
-def is_hdr_tonemap_active(controller) -> bool:
+def is_hdr_tonemap_active(controller: _InfoController | None) -> bool:
     """Return True when the client CustomController is actively applying FP16 -> SDR HDR tonemapping."""
     if controller is None:
         return False
@@ -1998,7 +2026,7 @@ def is_hdr_tonemap_active(controller) -> bool:
     return isinstance(info, dict) and info.get("hdr_tonemap") is True
 
 
-def _detect_windows_hdr_active(controller=None) -> bool:
+def _detect_windows_hdr_active(controller: _InfoController | None = None) -> bool:
     """Best-effort check for active Windows HDR display (exempt when client GPU tonemap is active)."""
     # 1. Rust 侧已将 WGC FP16 帧色调映射为 SDR 时豁免防断线心跳，恢复正常 SDR 级红线检测。
     if is_hdr_tonemap_active(controller):
@@ -2023,15 +2051,15 @@ def _detect_windows_hdr_active(controller=None) -> bool:
 
 
 def run_reel_loop(
-    adapter,
+    adapter: ForegroundInput,
     vision: FishingVision,
     *,
-    capture_frame,
-    sleep_fn,
-    is_stopped,
-    now_fn,
-    detect_dialogue=None,
-    detect_reticle=None,
+    capture_frame: Callable[[], Frame | None],
+    sleep_fn: Callable[[float], bool | None],
+    is_stopped: Callable[[], bool],
+    now_fn: Callable[[], float],
+    detect_dialogue: Callable[[Frame], DialogueHit | None] | None = None,
+    detect_reticle: Callable[[Frame], CastReticle | None] | None = None,
     reel_timeout: float = 45.0,
     allow_background: bool = True,
     initial_lift_s: float = INITIAL_LIFT_HOLD_S,
@@ -2043,8 +2071,8 @@ def run_reel_loop(
     hdr_guard: bool | None = None,
     heartbeat_hold_s: float = HDR_HEARTBEAT_HOLD_S,
     heartbeat_release_s: float = HDR_HEARTBEAT_RELEASE_S,
-    dismiss_blocking_popup=None,
-    check_network_disconnect=None,
+    dismiss_blocking_popup: Callable[[Frame], bool] | None = None,
+    check_network_disconnect: Callable[[Frame], str | None] | None = None,
 ) -> ReelResult:
     """Shared reeling state machine for all fishing modes and resident assist.
 
@@ -2077,13 +2105,13 @@ def run_reel_loop(
         ),
     )
     use_hdr_heartbeat = (
-        _detect_windows_hdr_active(getattr(adapter, "controller", None))
+        _detect_windows_hdr_active(adapter.controller)
         if hdr_guard is None
         else bool(hdr_guard)
     )
     eff_hb_hold = max(0.15, float(heartbeat_hold_s))
     eff_hb_release = max(0.035, float(heartbeat_release_s))
-    hud_checkable = bool(getattr(vision, "tool_tab_ready", False) or getattr(vision, "rod_action_ready", False))
+    hud_checkable = vision.tool_tab_ready or vision.rod_action_ready
 
     reel_start = now_fn()
     reel_deadline = reel_start + reel_timeout
@@ -2108,9 +2136,9 @@ def run_reel_loop(
     last_toast_scan_at = -1e9
     last_recent_save_at = -1e9
 
-    def _observe_toast(img: Frame | None, ts: float) -> None:
+    def _observe_toast(img: Frame, ts: float) -> None:
         nonlocal last_toast_scan_at, last_recent_save_at
-        if img is None or (ts - reel_start) < 0.35:
+        if (ts - reel_start) < 0.35:
             return
         if (ts - last_toast_scan_at) >= 0.14:
             last_toast_scan_at = ts
@@ -2151,13 +2179,7 @@ def run_reel_loop(
 
     def _detect_red(img: Frame, *, region: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None:
         if bg_ignore_segments:
-            try:
-                seg = vision.detect_red_line(img, region=region, ignore_segments=tuple(bg_ignore_segments))
-            except TypeError:
-                seg = vision.detect_red_line(img, region=region)
-                if seg is not None and any(_segments_match_static_bg(seg, bg) for bg in bg_ignore_segments):
-                    return None
-            return seg
+            return vision.detect_red_line(img, region=region, ignore_segments=tuple(bg_ignore_segments))
         return vision.detect_red_line(img, region=region)
 
     def _can_drive() -> bool:
@@ -2190,12 +2212,11 @@ def run_reel_loop(
             return False
         chk = capture_frame()
         if chk is not None:
-            if check_network_disconnect is not None and isinstance(chk, np.ndarray):
+            if check_network_disconnect is not None:
                 from maapetit.agent.network_recovery import detect_center_prompt_modal
 
                 if detect_center_prompt_modal(chk):
-                    net_state = check_network_disconnect(chk)
-                    net_status = getattr(net_state, "status", net_state)
+                    net_status = check_network_disconnect(chk)
                     if net_status == "recovered":
                         outcome = "network_recovered"
                         return False
@@ -2256,13 +2277,10 @@ def run_reel_loop(
                 last_net_check_at = now
                 from maapetit.agent.network_recovery import detect_center_prompt_modal
 
-                center_modal_hint = bool(
-                    isinstance(frame, np.ndarray) and detect_center_prompt_modal(frame)
-                )
-                if center_modal_hint or not isinstance(frame, np.ndarray):
+                center_modal_hint = detect_center_prompt_modal(frame)
+                if center_modal_hint:
                     _hold(False)
-                    net_state = check_network_disconnect(frame)
-                    net_status = getattr(net_state, "status", net_state)
+                    net_status = check_network_disconnect(frame)
                     if net_status == "recovered":
                         outcome = "network_recovered"
                         break
@@ -2278,14 +2296,13 @@ def run_reel_loop(
                 if _is_idle_hud(vision, frame):
                     # Guard against a freshly opened network disconnect modal whose blurred
                     # background Tab icon still satisfies `_is_idle_hud` between 1.0s throttles.
-                    if check_network_disconnect is not None and isinstance(frame, np.ndarray):
+                    if check_network_disconnect is not None:
                         from maapetit.agent.network_recovery import detect_center_prompt_modal
 
                         if detect_center_prompt_modal(frame):
                             _hold(False)
                             last_net_check_at = now
-                            net_state = check_network_disconnect(frame)
-                            net_status = getattr(net_state, "status", net_state)
+                            net_status = check_network_disconnect(frame)
                             if net_status == "recovered":
                                 outcome = "network_recovered"
                                 break
@@ -3151,8 +3168,8 @@ def dismiss_fishing_blocking_popup(
 
 
 def ensure_fishing_rod_equipped(
-    runtime,
-    adapter,
+    runtime: _RodEquipRuntime,
+    adapter: ForegroundInput,
     vision: FishingVision,
     *,
     frame: Frame | None = None,
@@ -3173,41 +3190,28 @@ def ensure_fishing_rod_equipped(
 
     # Already holding the fishing rod in active aiming (LMB held) or cast-in-water state:
     # the Tab wheel is disabled and the white rod icon shifts +70 px into ROD_ACTION_ACTIVE_ROI.
-    is_active_fn = getattr(vision, "is_fishing_rod_active", None)
-    if callable(is_active_fn) and is_active_fn(curr):
-        if hasattr(adapter, "buttons"):
-            set_left_hold(adapter, False, allow_background=False)
+    if vision.is_fishing_rod_active(curr):
+        set_left_hold(adapter, False, allow_background=False)
         runtime.sleep(0.35)
         chk = runtime.capture()
-        if chk is not None and vision.is_fishing_rod_equipped(chk):
+        if vision.is_fishing_rod_equipped(chk):
             runtime.log("检测到当前已处于持竿瞄准/抛竿状态，已自动复位为空闲持竿。", detail=True)
             return True
-        if (
-            chk is not None
-            and getattr(vision, "tool_tab_ready", False)
-            and not vision.is_tool_visible(chk)
-            and callable(getattr(adapter, "click_mouse", None))
-        ):
+        if vision.tool_tab_ready and not vision.is_tool_visible(chk):
             retract_cast_and_wait(runtime, adapter, vision)
             chk = runtime.capture()
-            if chk is not None and vision.is_fishing_rod_equipped(chk):
+            if vision.is_fishing_rod_equipped(chk):
                 runtime.log("检测到当前已处于抛竿/收线状态，已自动收竿复位为手持钓竿。", detail=True)
                 return True
-        if chk is not None and is_active_fn(chk):
+        if vision.is_fishing_rod_active(chk):
             runtime.log("检测到当前已手持钓竿（处于瞄准/抛竿状态），跳过工具轮盘切换。", detail=True)
             return True
-        if chk is not None:
-            curr = chk
+        curr = chk
 
     # If the bottom-right Tab HUD is hidden at startup (e.g. Esc phone menu, quick-food/bag
     # panel, 06:00 monthly card overlay, or lingering overeat confirmation dialog), clear it
     # before trying to open the tool wheel.
-    if (
-        curr is not None
-        and getattr(vision, "tool_tab_ready", False)
-        and not vision.is_tool_visible(curr)
-        and callable(getattr(runtime, "ocr", None))
-    ):
+    if vision.tool_tab_ready and not vision.is_tool_visible(curr):
         cleared, refreshed = dismiss_fishing_blocking_popup(runtime, curr)
         if cleared and refreshed is not None:
             curr = refreshed
@@ -3234,8 +3238,7 @@ def ensure_fishing_rod_equipped(
     for _attempt in range(attempts):
         if runtime.stopped:
             return False
-        fg_fn = getattr(adapter, "foreground", None)
-        was_fg = bool(fg_fn()) if callable(fg_fn) else True
+        was_fg = adapter.foreground()
         adapter.check()
         if not was_fg:
             # Give Unity ~180ms after regaining OS focus so Raw Input re-binds before Tab down.
@@ -3267,7 +3270,7 @@ def ensure_fishing_rod_equipped(
                     slot_xy = detected_slot
 
                 vx = int(slot_xy[0] - WHEEL_CENTER_XY[0])
-                vy = round((slot_xy[1] - WHEEL_CENTER_XY[1]) / getattr(runtime, "capture_vertical_scale", 1.0))
+                vy = round((slot_xy[1] - WHEEL_CENTER_XY[1]) / runtime.capture_vertical_scale)
                 relative_camera(runtime.controller, vx, vy)
                 runtime.sleep(0.15)
                 sel_frame = runtime.capture()
@@ -3289,17 +3292,12 @@ def ensure_fishing_rod_equipped(
                 # and re-check for a menu (e.g. Esc phone mid-slide at frame 0) that finished opening.
                 runtime.sleep(0.18)
                 retry_frame = runtime.capture()
-                if retry_frame is not None:
-                    if vision.is_fishing_rod_equipped(retry_frame):
+                if vision.is_fishing_rod_equipped(retry_frame):
+                    return True
+                if vision.tool_tab_ready and not vision.is_tool_visible(retry_frame):
+                    cleared, refreshed = dismiss_fishing_blocking_popup(runtime, retry_frame)
+                    if cleared and refreshed is not None and vision.is_fishing_rod_equipped(refreshed):
                         return True
-                    if (
-                        getattr(vision, "tool_tab_ready", False)
-                        and not vision.is_tool_visible(retry_frame)
-                        and callable(getattr(runtime, "ocr", None))
-                    ):
-                        cleared, refreshed = dismiss_fishing_blocking_popup(runtime, retry_frame)
-                        if cleared and refreshed is not None and vision.is_fishing_rod_equipped(refreshed):
-                            return True
             continue
 
         runtime.sleep(0.42)
@@ -3321,7 +3319,7 @@ def ensure_fishing_rod_equipped(
         if _attempt + 1 < attempts and not runtime.stopped:
             runtime.sleep(0.22)
             recheck_frame = runtime.capture()
-            if recheck_frame is not None and vision.is_fishing_rod_equipped(recheck_frame):
+            if vision.is_fishing_rod_equipped(recheck_frame):
                 runtime.log("检测到当前未手持钓竿，已自动通过工具轮盘切换为钓竿。")
                 return True
 

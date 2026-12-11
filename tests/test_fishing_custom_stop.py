@@ -183,7 +183,7 @@ class _FakeFishingVision:
         return False
 
     def is_fishing_rod_equipped(self, _frame) -> bool:
-        return True
+        return False
 
     def is_fishing_rod_active(self, _frame) -> bool:
         return True

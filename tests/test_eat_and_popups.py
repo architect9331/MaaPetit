@@ -895,6 +895,12 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
             def capturable(self) -> bool:
                 return True
 
+            def bg_left_down(self) -> bool:
+                return True
+
+            def bg_left_up(self) -> bool:
+                return True
+
             def mouse_down(self, btn: int) -> bool:
                 self.buttons.add(btn)
                 held_history.append(True)
@@ -1283,6 +1289,12 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
             def capturable(self) -> bool:
                 return True
 
+            def bg_left_down(self) -> bool:
+                return True
+
+            def bg_left_up(self) -> bool:
+                return True
+
             def mouse_down(self, btn: int) -> bool:
                 if btn not in self.buttons:
                     self.buttons.add(btn)
@@ -1355,6 +1367,12 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 return True
 
             def capturable(self) -> bool:
+                return True
+
+            def bg_left_down(self) -> bool:
+                return True
+
+            def bg_left_up(self) -> bool:
                 return True
 
             def mouse_down(self, btn: int) -> bool:
