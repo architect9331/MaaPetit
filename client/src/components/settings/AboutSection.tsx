@@ -55,8 +55,12 @@ export function AboutSection() {
 
   // 解析内容（支持文件路径、URL、国际化）
   useEffect(() => {
-    if (!projectInterface) return;
+    if (!projectInterface) {
+      setIsLoading(false);
+      return;
+    }
 
+    let cancelled = false;
     const loadContent = async () => {
       setIsLoading(true);
 
@@ -69,12 +73,27 @@ export function AboutSection() {
         loadIconAsDataUrl(projectInterface.icon, basePath, translations),
       ]);
 
+      if (cancelled) return;
       setResolvedContent({ description, license, contact, iconPath });
       setIsLoading(false);
     };
 
-    loadContent();
+    void loadContent();
+    return () => {
+      cancelled = true;
+    };
   }, [projectInterface, langKey, basePath, translations]);
+
+  const handleOpenExternalLink = useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+      if (!isTauri()) return;
+      e.preventDefault();
+      openUrl(url).catch((err) => {
+        loggers.ui.error('Failed to open external URL in AboutSection:', err);
+      });
+    },
+    [],
+  );
 
   // 渲染 Markdown 内容
   const renderMarkdown = (content: string) => {
@@ -229,6 +248,7 @@ export function AboutSection() {
           href="https://maafw.xyz"
           target="_blank"
           rel="noopener noreferrer"
+          onClick={(e) => handleOpenExternalLink(e, 'https://maafw.xyz')}
           className="text-accent font-medium hover:underline"
         >
           MaaFramework
@@ -238,6 +258,7 @@ export function AboutSection() {
           href="https://github.com/MistEO/MXU"
           target="_blank"
           rel="noopener noreferrer"
+          onClick={(e) => handleOpenExternalLink(e, 'https://github.com/MistEO/MXU')}
           className="text-accent font-medium hover:underline"
         >
           MXU

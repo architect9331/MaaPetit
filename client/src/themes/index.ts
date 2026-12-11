@@ -300,8 +300,9 @@ export function applyTheme(mode: ThemeMode, accent: AccentColor): void {
   currentMode = mode;
   currentAccent = accent;
 
-  // 切换 dark class
+  // 切换 dark class 并同步 color-scheme（修复 Windows WebView2 深色原生 <select> / 滚动条）
   document.documentElement.classList.toggle('dark', mode === 'dark');
+  document.documentElement.style.colorScheme = mode;
 
   // 应用 CSS 变量
   applyCSSVariables(modeTheme, accentTheme, mode === 'dark');

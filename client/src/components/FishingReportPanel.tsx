@@ -232,9 +232,11 @@ export const MODE_META: Record<
 export function formatDuration(seconds: number): string {
   const safe = Math.max(0, Math.round(seconds));
   if (safe < 60) return `${safe} 秒`;
-  const hours = Math.floor(safe / 3600);
-  const minutes = Math.max(1, Math.round((safe % 3600) / 60));
+  const totalMinutes = Math.max(1, Math.round(safe / 60));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
   if (hours === 0) return `${minutes} 分钟`;
+  if (minutes === 0) return `${hours} 小时`;
   return `${hours} 小时 ${minutes} 分钟`;
 }
 
@@ -1130,9 +1132,15 @@ export function FishingReportPanel({
                           className={clsx(
                             'inline-flex h-7 items-center gap-1.5 rounded-[4px] border px-2 text-xs font-medium tabular-nums transition-colors',
                             rarity === 'gold'
-                              ? 'border-[#f59e0b] bg-[#fef3c7] text-[#92400e] dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-200'
+                              ? clsx(
+                                  'border-[#f59e0b] bg-[#fef3c7] text-[#92400e] dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-200',
+                                  active && 'ring-2 ring-accent ring-offset-1 ring-offset-bg-elevated font-semibold',
+                                )
                               : rarity === 'purple'
-                                ? 'border-[#a855f7] bg-[#f3e8ff] text-[#6b21a8] dark:border-purple-400/40 dark:bg-purple-500/18 dark:text-purple-200'
+                                ? clsx(
+                                    'border-[#a855f7] bg-[#f3e8ff] text-[#6b21a8] dark:border-purple-400/40 dark:bg-purple-500/18 dark:text-purple-200',
+                                    active && 'ring-2 ring-accent ring-offset-1 ring-offset-bg-elevated font-semibold',
+                                  )
                                 : active
                                   ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold'
                                   : 'border-border bg-bg-canvas text-text-primary hover:border-accent/50',
@@ -1332,6 +1340,7 @@ export function FishingReportPanel({
         }
         confirmText="确认清空"
         cancelText="取消"
+        destructive
         onConfirm={() => {
           const target = pendingClearTarget;
           setPendingClearTarget(null);

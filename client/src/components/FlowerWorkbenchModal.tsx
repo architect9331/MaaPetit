@@ -91,6 +91,7 @@ interface FlowerWorkbenchModalProps {
   variant?: 'modal' | 'page';
   backBanner?: ReactNode;
   initialTarget?: { family: FlowerFamilyId; color: FlowerColorId; openDetail?: boolean } | null;
+  jumpSeq?: number;
   onJumpToNeighbor?: (id: string) => void;
   onJumpToStarsea?: (id: string) => void;
 }
@@ -308,6 +309,7 @@ export function FlowerWorkbenchModal({
   variant = 'modal',
   backBanner,
   initialTarget = null,
+  jumpSeq,
   onJumpToNeighbor,
   onJumpToStarsea,
 }: FlowerWorkbenchModalProps) {
@@ -325,18 +327,24 @@ export function FlowerWorkbenchModal({
   const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
   const [layout, setLayout] = useState<HandbookLayout>('grid');
 
+  const lastAppliedJumpSeqRef = useRef<number>(0);
+
   useEffect(() => {
     if (!open) return;
+    if (isPage && jumpSeq !== undefined) {
+      if (jumpSeq === 0 || jumpSeq === lastAppliedJumpSeqRef.current) return;
+      lastAppliedJumpSeqRef.current = jumpSeq;
+    }
     if (initialTarget && KNOWN_FLOWER_KEYS.has(flowerKey(initialTarget.family, initialTarget.color))) {
       setCategory('all');
       setSelectedFamily(initialTarget.family);
       setSelectedTargetColor(initialTarget.color);
       setTab('recipes');
       setDetailColor(initialTarget.openDetail ? initialTarget.color : null);
-    } else {
+    } else if (!isPage) {
       setDetailColor(null);
     }
-  }, [open, initialTarget]);
+  }, [open, isPage, jumpSeq, initialTarget]);
 
   useModalFocusTrap({ active: open && !isPage, containerRef: dialog, onEscape: detailColor ? () => setDetailColor(null) : onClose });
 

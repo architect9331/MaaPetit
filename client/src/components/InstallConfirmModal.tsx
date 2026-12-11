@@ -1,10 +1,10 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
 import { clearUpdateCompleteInfo, setLastSeenAppVersion } from '@/services/updateService';
 import { simpleMarkdownToHtml } from '@/services/contentResolver';
-import { ModalPortal } from './ui/Modal';
+import { ModalPortal, useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
 
 /** Shows non-dismissible installing overlay during auto-update and release notes after restart. */
@@ -14,6 +14,15 @@ export function InstallConfirmModal() {
   const open = useAppStore(state => state.showInstallConfirmModal);
   const installStatus = useAppStore(state => state.installStatus);
   const updateInfo = useAppStore(state => state.updateInfo);
+  const installingRef = useRef<HTMLDivElement>(null);
+  const isInstalling = installStatus === 'installing' && Boolean(updateInfo);
+
+  useModalFocusTrap({
+    active: isInstalling,
+    containerRef: installingRef,
+    initialFocusRef: installingRef,
+    onEscape: () => {},
+  });
 
   const close = useCallback(() => {
     if (info) setLastSeenAppVersion(info.newVersion);
@@ -28,16 +37,21 @@ export function InstallConfirmModal() {
     }
   }, [info, open]);
 
-  if (installStatus === 'installing' && updateInfo) {
+  if (isInstalling && updateInfo) {
     return (
       <ModalPortal>
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+        <div
+          data-mp-blocking-modal="true"
+          className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-[160] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+        >
           <div
+            ref={installingRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-labelledby="update-installing-title"
             data-testid="update-installing"
-            className="mxu-overlay-surface w-full max-w-md rounded-[8px] border border-border bg-bg-elevated text-text-primary shadow-2xl p-6 flex flex-col items-center gap-4 text-center"
+            className="mxu-overlay-surface w-full max-w-md rounded-[8px] border border-border bg-bg-elevated text-text-primary shadow-2xl p-6 flex flex-col items-center gap-4 text-center outline-none focus:outline-none"
           >
             <Loader2 className="w-10 h-10 text-accent animate-spin" aria-hidden="true" />
             <div className="space-y-1.5">
@@ -75,7 +89,7 @@ export function InstallConfirmModal() {
         </div>
         {info.releaseNote ? (
           <div
-            className="prose prose-sm max-w-none text-text-secondary mp-welcome-prose"
+            className="prose prose-sm max-w-none text-text-secondary"
             dangerouslySetInnerHTML={{ __html: simpleMarkdownToHtml(info.releaseNote) }}
           />
         ) : (

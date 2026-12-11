@@ -60,7 +60,7 @@ export function StarseaMap({
       <div
         role="group"
         aria-label={name}
-        className="relative flex flex-1 min-h-[380px] w-full items-center justify-center overflow-hidden rounded-[12px] border border-[#23375a] bg-[radial-gradient(ellipse_at_50%_45%,#1a2e55_0%,#0d1930_75%,#091224_100%)] p-4 select-none"
+        className="relative flex flex-1 min-h-[380px] w-full items-center justify-center overflow-hidden rounded-[12px] border border-[#23375a] bg-[radial-gradient(ellipse_at_50%_45%,#1a2e55_0%,#0d1930_75%,#091224_100%)] p-4 select-none [container-type:size]"
       >
         {/* Named inter-region gate jump buttons (H83 <-> H84 / T31) */}
         {map.gates.length > 0 && (
@@ -82,14 +82,17 @@ export function StarseaMap({
 
         {/* Single aspect-locked box shared by WebP base image + % pins so drawer open/close never shifts alignment */}
         <div
-          className="relative h-full max-h-[560px] max-w-full"
-          style={{ aspectRatio: `${ratioW} / ${ratioH}` }}
+          className="relative max-w-full"
+          style={{
+            width: `min(100cqw, calc(min(100cqh, 560px) * ${ratioW} / ${ratioH}))`,
+            aspectRatio: `${ratioW} / ${ratioH}`,
+          }}
         >
           <img
             src={optionB.mapSrc}
             alt={name}
             draggable={false}
-            className="block h-full w-full object-contain pointer-events-none select-none"
+            className="block h-full w-full object-fill pointer-events-none select-none"
           />
 
           {/* Station text marker */}

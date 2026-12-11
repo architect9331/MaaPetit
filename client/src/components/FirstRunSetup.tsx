@@ -29,6 +29,30 @@ import type { PresetItem } from '@/types/interface';
 /** Raise this and the copy in App.tsx when the notice changes materially. */
 const SETUP_VERSION = 1;
 const REPO_URL = 'https://github.com/architect9331/MaaPetit';
+const WIZARD_TEMP_IDS_STORAGE_KEY = 'maapetit-first-run-wizard-ids';
+
+function readPersistedWizardIds(): string[] {
+  try {
+    const raw = window.localStorage.getItem(WIZARD_TEMP_IDS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePersistedWizardIds(ids: string[]): void {
+  try {
+    if (ids.length === 0) {
+      window.localStorage.removeItem(WIZARD_TEMP_IDS_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(WIZARD_TEMP_IDS_STORAGE_KEY, JSON.stringify(ids));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 const EMPTY_WINDOWS: Win32Window[] = [];
 const EMPTY_PRESETS: PresetItem[] = [];
 const STARTER_PRESET_ORDER = ['DailyClaims', 'Fishing', 'CoastalFishing', 'AutoCook'] as const;
@@ -100,8 +124,8 @@ export function FirstRunSetup() {
   const [connectError, setConnectError] = useState<string | null>(null);
   const [logoError, setLogoError] = useState(false);
 
-  // Track instances created by this wizard so failed connect retries + step-2 changes reconcile cleanly
-  const wizardCreatedIdsRef = useRef<string[]>([]);
+  // Track instances created by this wizard (persisted across failed-connect restarts until setup finishes)
+  const wizardCreatedIdsRef = useRef<string[]>(readPersistedWizardIds());
   const appliedSelectionSigRef = useRef<string | null>(null);
 
   useModalFocusTrap({ containerRef: panelRef, initialFocusRef: panelRef, onEscape: () => {} });
@@ -192,6 +216,7 @@ export function FirstRunSetup() {
         nextInstanceNumber: 1,
       }));
       wizardCreatedIdsRef.current = [];
+      writePersistedWizardIds([]);
     }
 
     const freshState = useAppStore.getState();
@@ -215,6 +240,7 @@ export function FirstRunSetup() {
     }
     freshState.setPresetInitialized(true);
     wizardCreatedIdsRef.current = createdIds;
+    writePersistedWizardIds(createdIds);
     appliedSelectionSigRef.current = selectionSig;
 
     const afterState = useAppStore.getState();
@@ -226,6 +252,7 @@ export function FirstRunSetup() {
       if (applyPresets) {
         ensureStarterInstances();
       }
+      writePersistedWizardIds([]);
       setSetupVersion(SETUP_VERSION);
     },
     [ensureStarterInstances, setSetupVersion],
@@ -320,7 +347,7 @@ export function FirstRunSetup() {
     <ModalPortal>
       <div
         data-mp-blocking-modal="true"
-        className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center p-3 sm:p-4 lg:p-6"
+        className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-[150] flex items-center justify-center p-3 sm:p-4 lg:p-6"
         style={{ backgroundColor: 'var(--color-bg-panel)' }}
       >
         <div

@@ -5,6 +5,7 @@ import path from "path";
 import { readFileSync, readdirSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import type { Plugin } from "vite";
+import { devProjectFiles } from "./devProjectFiles";
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
@@ -61,53 +62,9 @@ function aggregatorLocalIcons(): Plugin {
   } };
 }
 
-function devProjectFiles(): Plugin {
-  const repoRoot = path.resolve(__dirname, '..');
-  const allowedPrefixes = ['/interface.json', '/tasks/', '/resource/', '/docs/', '/i18n/'];
-  const mimeByExt: Record<string, string> = {
-    '.json': 'application/json; charset=utf-8',
-    '.md': 'text/markdown; charset=utf-8',
-    '.txt': 'text/plain; charset=utf-8',
-    '.png': 'image/png',
-    '.webp': 'image/webp',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.svg': 'image/svg+xml',
-  };
-  return {
-    name: 'dev-project-files',
-    apply: 'serve',
-    configureServer(server) {
-      server.middlewares.use(async (request, response, next) => {
-        if (request.method !== 'GET' && request.method !== 'HEAD') return next();
-        const url = new URL(request.url ?? '/', 'http://localhost');
-        const pathname = decodeURIComponent(url.pathname);
-        if (!allowedPrefixes.some((p) => pathname === p || pathname.startsWith(p))) {
-          return next();
-        }
-        const resolved = path.resolve(repoRoot, pathname.replace(/^\/+/, ''));
-        if (resolved !== repoRoot && !resolved.startsWith(repoRoot + path.sep)) {
-          return next();
-        }
-        try {
-          const info = await stat(resolved);
-          if (!info.isFile()) return next();
-          const bytes = await readFile(resolved);
-          const ext = path.extname(resolved).toLowerCase();
-          response.setHeader('Content-Type', mimeByExt[ext] ?? 'application/octet-stream');
-          response.setHeader('Cache-Control', 'no-cache');
-          response.end(request.method === 'HEAD' ? undefined : bytes);
-        } catch {
-          next();
-        }
-      });
-    },
-  };
-}
-
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-  plugins: [devProjectFiles(), aggregatorLocalIcons(), react(), tailwindcss()],
+  plugins: [devProjectFiles(path.resolve(__dirname, "..")), aggregatorLocalIcons(), react(), tailwindcss()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

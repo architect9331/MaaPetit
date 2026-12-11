@@ -737,6 +737,7 @@ export function ConnectionPanel({
   // 连接失败的统一处理：store 状态记录到发起连接的实例，本地 UI 仅在仍显示该实例时更新
   const handleConnectError = (id: string, err: unknown) => {
     if (err instanceof DestroyInstanceError) {
+      setInstanceConnectionStatus(id, isConnected ? 'Connected' : 'Disconnected');
       if (isActiveInstance(id)) {
         setDeviceError(err.message);
         setIsConnecting(false);
@@ -771,6 +772,7 @@ export function ConnectionPanel({
     if (!currentController) return;
 
     setIsConnecting(true);
+    setInstanceConnectionStatus(instanceId, 'Connecting');
     setDeviceError(null);
 
     try {
@@ -1050,6 +1052,7 @@ export function ConnectionPanel({
   const handleSelectAdbDevice = async (device: AdbDevice) => {
     setShowDeviceDropdown(false);
     setIsConnecting(true);
+    setInstanceConnectionStatus(instanceId, 'Connecting');
     setDeviceError(null);
 
     try {
@@ -1103,6 +1106,7 @@ export function ConnectionPanel({
   const handleSelectWindow = async (win: Win32Window) => {
     setShowDeviceDropdown(false);
     setIsConnecting(true);
+    setInstanceConnectionStatus(instanceId, 'Connecting');
     setDeviceError(null);
 
     try {
@@ -1150,6 +1154,7 @@ export function ConnectionPanel({
   const handleSelectWlrootsSocket = async (socketPath: string) => {
     setShowDeviceDropdown(false);
     setIsConnecting(true);
+    setInstanceConnectionStatus(instanceId, 'Connecting');
     setDeviceError(null);
 
     try {
@@ -1201,6 +1206,7 @@ export function ConnectionPanel({
     onDisconnected?: () => void,
   ) => {
     setIsConnecting(true);
+    setInstanceConnectionStatus(instanceId, 'Connecting');
     setDeviceError(null);
 
     try {
@@ -1982,12 +1988,12 @@ export function ConnectionPanel({
                     type="button"
                     onClick={() => {
                       const store = useAppStore.getState();
-                      store.setSettingsTargetSection('game-env');
+                      store.setSettingsTargetSection('general');
                       store.setCurrentPage('settings');
                     }}
                     className="w-full flex items-center justify-between text-[12.5px] font-medium text-accent hover:text-accent-hover transition-colors py-0.5"
                   >
-                    <span>前往设置 › 游戏环境</span>
+                    <span>前往设置 › 通用</span>
                     <ChevronRight className="w-4 h-4 shrink-0" />
                   </button>
                 </div>

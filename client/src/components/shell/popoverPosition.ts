@@ -28,10 +28,12 @@ export function computeAnchoredPopoverStyle(
 
   const style: CSSProperties = {};
 
-  // Horizontal placement: left-side anchors open to the right of sidebar or flush-left; right-side anchors align right.
+  // Horizontal placement: bottom-bar anchors align flush with anchor left edge so status text length never shifts the popover;
+  // left sidebar anchors open to the right of sidebar; right-side anchors align right.
   const isLeftAnchor = rect.left + rect.width / 2 < vw / 2;
+  const isBottomAnchor = rect.top > vh / 2;
   if (isLeftAnchor) {
-    const preferRightOfTrigger = rect.right + gap + effectiveWidth <= vw - margin;
+    const preferRightOfTrigger = !isBottomAnchor && rect.right + gap + effectiveWidth <= vw - margin;
     const rawLeft = preferRightOfTrigger ? rect.right + gap : rect.left;
     style.left = Math.max(margin, Math.min(rawLeft, vw - effectiveWidth - margin));
   } else {

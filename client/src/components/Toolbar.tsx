@@ -246,6 +246,7 @@ export function Toolbar({
   const [isStopping, setIsStopping] = useState(false);
   const [showSchedulePanel, setShowSchedulePanel] = useState(false);
   const [showSchedulePopover, setShowSchedulePopover] = useState(false);
+  const scheduleAnchorRef = useRef<HTMLDivElement>(null);
   const [editingSchedulePolicyId, setEditingSchedulePolicyId] = useState<string | 'new' | null>(null);
 
   // 自动连接状态
@@ -409,8 +410,15 @@ export function Toolbar({
         return failStart(t('dashboard.noEnabledTasks'));
       }
 
-      // 检查是否正在运行
+      // 检查是否正在运行（含单自动流互斥：任一其他自动流正在运行或执行前置动作时禁止并发启动）
       if (targetInstance.isRunning || preActionControlledInstanceIdRef.current === targetId) {
+        return failStart(t('taskList.autoConnect.alreadyRunning'));
+      }
+      const otherBusy =
+        useAppStore.getState().instances.some((item) => item.id !== targetId && item.isRunning) ||
+        (preActionControlledInstanceIdRef.current !== null &&
+          preActionControlledInstanceIdRef.current !== targetId);
+      if (otherBusy) {
         return failStart(t('taskList.autoConnect.alreadyRunning'));
       }
 
@@ -1804,8 +1812,11 @@ export function Toolbar({
   }, [instance?.id, instance?.isRunning, isStopping]);
 
   // canRun 只检查是否有启用的任务；运行中时按钮用于停止，不应禁用
+  const otherInstanceBusy =
+    otherInstanceRunning ||
+    (preActionControlledInstanceId !== null && preActionControlledInstanceId !== instance?.id);
   const isDisabled =
-    (tasks.length === 0 || !canRun || otherInstanceRunning) && !isStartStopRunning;
+    (tasks.length === 0 || !canRun || otherInstanceBusy) && !isStartStopRunning;
 
   // 获取启动按钮的文本
   const getStartButtonText = () => {
@@ -1828,6 +1839,9 @@ export function Toolbar({
   const getButtonTitle = () => {
     if (autoConnectError) {
       return autoConnectError;
+    }
+    if (otherInstanceBusy && !isStartStopRunning) {
+      return t('taskList.autoConnect.alreadyRunning');
     }
     return undefined;
   };
@@ -1894,7 +1908,7 @@ export function Toolbar({
 
   const barContent = desktopHeaderMode ? (
     <div className={clsx('inline-flex items-center gap-2 shrink-0', className)}>
-      <div className="relative">
+      <div ref={scheduleAnchorRef} className="relative">
         <ScheduleButton
           desktopHeaderMode
           nextScheduleLabel={nextScheduleLabel}
@@ -1906,6 +1920,7 @@ export function Toolbar({
         {showSchedulePopover && instance && (
           <ScheduleQuickPopover
             instanceId={instance.id}
+            anchorRef={scheduleAnchorRef}
             onClose={() => setShowSchedulePopover(false)}
             onEditPolicy={(policyId) => {
               setShowSchedulePopover(false);

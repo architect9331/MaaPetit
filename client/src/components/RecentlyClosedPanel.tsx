@@ -8,6 +8,7 @@ import type { ProjectInterface } from '@/types/interface';
 import clsx from 'clsx';
 import { getInterfaceLangKey } from '@/i18n';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ModalPortal } from './ui/Modal';
 import { computeAnchoredPopoverStyle } from './shell/popoverPosition';
 
 interface RecentlyClosedPanelProps {
@@ -144,8 +145,9 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
     return () => window.removeEventListener('resize', updatePosition);
   }, [anchorRef]);
 
-  // 点击外部关闭（允许锚点在折叠/重排时为空）
+  // 点击外部关闭（确认弹窗打开时暂停监听，避免先于确认按钮 click 触发卸载）
   useEffect(() => {
+    if (showClearConfirm) return;
     const handleClickOutside = (e: MouseEvent) => {
       if (
         panelRef.current &&
@@ -158,11 +160,13 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
 
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [onClose, anchorRef]);
+  }, [onClose, anchorRef, showClearConfirm]);
 
   // ESC 键关闭
   useEffect(() => {
+    if (showClearConfirm) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         onClose();
       }
@@ -170,7 +174,7 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [onClose, showClearConfirm]);
 
   const handleReopen = (id: string) => {
     reopenRecentlyClosed(id);
@@ -192,11 +196,12 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
 
   return (
     <>
-      <div
-        ref={panelRef}
-        className="mxu-overlay-surface fixed z-50 w-80 bg-bg-elevated rounded-xl shadow-[var(--mp-shadow-popover)] border border-border-strong overflow-hidden animate-in"
-        style={positionStyle}
-      >
+      <ModalPortal>
+        <div
+          ref={panelRef}
+          className="mxu-overlay-surface fixed z-[145] w-80 bg-bg-elevated rounded-xl shadow-[var(--mp-shadow-popover)] border border-border-strong overflow-hidden animate-in"
+          style={positionStyle}
+        >
         {/* 标题栏 */}
         <div className="flex items-center justify-between px-4 py-3 bg-bg-tertiary border-b border-border">
           <div className="flex items-center gap-2">
@@ -346,7 +351,8 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
             </div>
           )}
         </div>
-      </div>
+        </div>
+      </ModalPortal>
 
       <ConfirmDialog
         open={showClearConfirm}

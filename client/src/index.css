@@ -610,8 +610,9 @@ body {
 }
 
 .focus-content blockquote {
-  border-left: 3px solid var(--color-border);
-  padding-left: 0.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.75rem;
   margin: 0.25rem 0;
   color: var(--color-text-secondary);
 }

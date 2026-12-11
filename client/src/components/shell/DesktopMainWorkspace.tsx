@@ -45,6 +45,7 @@ import { decryptPasswordOptionValues } from '@/utils/passwordOptionValues';
 import {
   exportFileWithToast,
   exportWithToast,
+  getImportErrorType,
   importTabConfigFromClipboard,
   importTabConfigFromFile,
 } from '@/utils/tabExportImport';
@@ -147,6 +148,8 @@ export function DesktopMainWorkspace() {
     language,
     selectedController,
     selectedResource,
+    setSelectedController,
+    setSelectedResource,
     globalOptionValues,
     selectAllTasks,
     setActiveInstance,
@@ -170,6 +173,8 @@ export function DesktopMainWorkspace() {
       language: state.language,
       selectedController: state.selectedController,
       selectedResource: state.selectedResource,
+      setSelectedController: state.setSelectedController,
+      setSelectedResource: state.setSelectedResource,
       globalOptionValues: state.globalOptionValues,
       selectAllTasks: state.selectAllTasks,
       setActiveInstance: state.setActiveInstance,
@@ -196,7 +201,7 @@ export function DesktopMainWorkspace() {
 
   // Instance tab rail overflow, quick-pick, inline rename, add-flow dropdown & recently closed popover
   const tabRailRef = useRef<HTMLDivElement>(null);
-  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const [splitContainerEl, setSplitContainerEl] = useState<HTMLDivElement | null>(null);
   const addFlowBtnRef = useRef<HTMLButtonElement>(null);
   const addFlowMenuRef = useRef<HTMLDivElement>(null);
   const quickPickBtnRef = useRef<HTMLButtonElement>(null);
@@ -238,9 +243,9 @@ export function DesktopMainWorkspace() {
     Math.min(queueWidth, maxAllowedQueueWidth),
   );
 
-  // Measure split container width for responsive clamping
+  // Measure split container width for responsive clamping (re-subscribes when transitioning 0 <-> 1+ flows)
   useEffect(() => {
-    const el = splitContainerRef.current;
+    const el = splitContainerEl;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width;
@@ -248,7 +253,14 @@ export function DesktopMainWorkspace() {
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [splitContainerEl]);
+
+  // In narrow split mode, automatically switch to detail pane when AddTaskPanel opens (e.g. Onboarding step 5)
+  useEffect(() => {
+    if (showAddTaskPanel && isNarrowSplit) {
+      setNarrowPane('detail');
+    }
+  }, [showAddTaskPanel, isNarrowSplit]);
 
   // Measure horizontal tab rail overflow
   const updateRailFade = useCallback(() => {
@@ -467,10 +479,23 @@ export function DesktopMainWorkspace() {
         ...(payload.resourceName !== undefined && { resourceName: payload.resourceName }),
         ...(payload.preActions !== undefined && { preActions: payload.preActions }),
       });
+      if (payload.controllerName) {
+        setSelectedController(newId, payload.controllerName);
+      }
+      if (payload.resourceName) {
+        setSelectedResource(newId, payload.resourceName);
+      }
       setActiveInstance(newId);
       toast.success(t('preset.importSuccess', '已导入配置并创建自动流'));
-    } catch {
-      toast.error(t('preset.importFailed', '导入配置失败，请检查内容格式'));
+    } catch (err) {
+      const errorType = getImportErrorType(err);
+      if (errorType === 'project_mismatch') {
+        toast.error(t('preset.importProjectMismatch'));
+      } else if (errorType === 'unsupported_version') {
+        toast.error(t('preset.importVersionUnsupported', { projectName }));
+      } else {
+        toast.error(t('preset.importFailed', '导入配置失败，请检查内容格式'));
+      }
     }
   };
 
@@ -541,10 +566,17 @@ export function DesktopMainWorkspace() {
         disabled: !projectName || inst.selectedTasks.length === 0,
         onClick: () => {
           if (!projectName) return;
-          exportWithToast(inst, projectName, t('preset.exportHint'), t('preset.exportFooter'), {
-            success: t('preset.exportSuccess'),
-            failed: t('preset.exportFailed'),
-          });
+          exportWithToast(
+            inst,
+            projectName,
+            t('preset.exportShareHint', { projectName, tabName: inst.name }),
+            t('preset.exportShareFooter', { projectName }),
+            {
+              success: t('preset.exportSuccess'),
+              failed: t('preset.exportFailed'),
+            },
+            projectInterface?.option,
+          );
         },
       },
       {
@@ -553,10 +585,17 @@ export function DesktopMainWorkspace() {
         disabled: !projectName || inst.selectedTasks.length === 0,
         onClick: () => {
           if (!projectName) return;
-          exportFileWithToast(inst, projectName, t('preset.exportHint'), t('preset.exportFooter'), {
-            success: t('preset.exportFileSuccess'),
-            failed: t('preset.exportFileFailed'),
-          });
+          exportFileWithToast(
+            inst,
+            projectName,
+            t('preset.exportShareHint', { projectName, tabName: inst.name }),
+            t('preset.exportShareFooter', { projectName }),
+            {
+              success: t('preset.exportFileSuccess'),
+              failed: t('preset.exportFileFailed'),
+            },
+            projectInterface?.option,
+          );
         },
       },
       { id: 'div-close', label: '', divider: true },
@@ -976,7 +1015,7 @@ export function DesktopMainWorkspace() {
       ) : (
         <>
           {/* Split Workspace: Resizable Queue column (default 320px, 260–440px) + Fluid Detail/AddTask Pane */}
-          <div ref={splitContainerRef} className="flex-1 min-h-0 flex overflow-hidden relative">
+          <div ref={setSplitContainerEl} className="flex-1 min-h-0 flex overflow-hidden relative">
         {(!isNarrowSplit || narrowPane === 'queue') && (
           <section
             id="task-queue-area"

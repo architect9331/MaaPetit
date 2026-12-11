@@ -22,6 +22,7 @@
   --mp-btn-bg: var(--color-bg-elevated, #ffffff);
   --mp-btn-border-bottom: var(--color-border-strong);
   --mp-shadow-ctrl: 0 1px 2px rgb(15 23 42 / 0.04);
+  --mp-card-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
   --mp-shadow-cta: none;
   --mp-shadow-danger-cta: none;
   --mp-shadow-inset: none;
@@ -70,6 +71,7 @@ html.dark {
   --mp-btn-bg: var(--color-bg-elevated, #242832);
   --mp-btn-border-bottom: var(--color-border-strong);
   --mp-shadow-ctrl: none;
+  --mp-card-shadow: none;
   --mp-shadow-cta: none;
   --mp-shadow-danger-cta: none;
   --mp-shadow-inset: none;
@@ -804,6 +806,9 @@ html.dark .mp-pill-radiant {
   background: var(--color-accent);
   transition: width 180ms var(--mp-ease);
 }
+.mp-dex-prog-fill.ok {
+  background: var(--color-success);
+}
 .mp-dex-crumb {
   display: inline-flex;
   align-items: center;
@@ -917,20 +922,7 @@ html.dark .mp-conn-pill-connecting {
   background: var(--color-accent);
 }
 
-/* Chapter 8 Pill / Dex Card / Search Primitives (dual-theme) */
-.mp-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
+/* Chapter 8 Pill Modifiers / Dex Card / Search Primitives (dual-theme; base .mp-pill defined above) */
 .mp-pill.neutral {
   background: var(--color-bg-panel);
   color: var(--color-text-secondary);
@@ -960,7 +952,7 @@ html.dark .mp-conn-pill-connecting {
   color: #b91c1c;
 }
 html.dark .mp-pill.accent {
-  color: var(--mp-control-accent, #58b2fa);
+  color: var(--color-accent);
 }
 html.dark .mp-pill.ok {
   background: rgba(52, 211, 153, 0.14);
@@ -1116,7 +1108,7 @@ html.dark .mp-dex-check.on {
   font-weight: 600;
 }
 html.dark .mp-dex-chip.active {
-  color: var(--mp-control-accent, #58b2fa);
+  color: var(--color-accent);
 }
 .mp-dex-link-row {
   display: flex;
@@ -1164,7 +1156,7 @@ html.dark .mp-dex-chip.active {
   margin: 12px 0;
   font-style: normal !important;
   quotes: none;
-  color: var(--color-text-primary);
+  color: var(--color-text-primary) !important;
 }
 html.dark .mp-welcome-prose blockquote {
   border-color: rgba(248, 113, 113, 0.32) !important;
@@ -1208,7 +1200,7 @@ html.dark .mp-welcome-prose blockquote > p:first-child > strong:first-child {
   text-decoration: none;
 }
 html.dark .mp-welcome-prose a {
-  color: var(--mp-control-accent, #58b2fa);
+  color: var(--color-accent);
 }
 .mp-welcome-prose a:hover {
   text-decoration: underline;

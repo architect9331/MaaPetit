@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
@@ -48,6 +48,7 @@ interface Props {
   variant?: 'modal' | 'page';
   backBanner?: ReactNode;
   initialCreatureId?: string | null;
+  jumpSeq?: number;
   onJumpToStarsea?: (isletId: string, highlightCreatureId?: string) => void;
 }
 
@@ -57,6 +58,7 @@ export function CreatureWorkbenchModal({
   variant = 'modal',
   backBanner,
   initialCreatureId,
+  jumpSeq,
   onJumpToStarsea,
 }: Props) {
   const { t, i18n } = useTranslation();
@@ -85,9 +87,16 @@ export function CreatureWorkbenchModal({
     };
   });
 
+  const lastAppliedJumpSeqRef = useRef<number>(0);
+
   // Sync deep-link target when reopening or jumping across modules
   useEffect(() => {
-    if (!open || initialCreatureId === undefined) return;
+    if (!open) return;
+    if (isPage && jumpSeq !== undefined) {
+      if (jumpSeq === 0 || jumpSeq === lastAppliedJumpSeqRef.current) return;
+      lastAppliedJumpSeqRef.current = jumpSeq;
+    }
+    if (initialCreatureId === undefined) return;
     setId(initialCreatureId);
     if (initialCreatureId) {
       const target = creatureById.get(initialCreatureId);
@@ -96,7 +105,7 @@ export function CreatureWorkbenchModal({
         setFilters((prev) => ({ ...prev, area }));
       }
     }
-  }, [open, initialCreatureId]);
+  }, [open, isPage, jumpSeq, initialCreatureId]);
 
   const creature = id ? creatureById.get(id) : undefined;
   const label = (value: string) => t(`handbook.labels.${value}`, { defaultValue: value });

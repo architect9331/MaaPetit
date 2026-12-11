@@ -76,19 +76,25 @@ export function DesktopAppShell({
     toolbarSlotEl,
     connectionSlotEl,
     cropInitialTab,
+    cropJumpSeq,
     flowerJumpTarget,
+    flowerJumpSeq,
     openFlowerPage,
     clearFlowerJumpTarget,
     cookingJumpRecipeId,
+    cookingJumpSeq,
     openCookingPage,
     clearCookingJumpRecipeId,
     neighborJumpId,
+    neighborJumpSeq,
     openNeighborPage,
     clearNeighborJumpId,
     creatureJumpId,
+    creatureJumpSeq,
     openCreaturePage,
     clearCreatureJumpId,
     starseaJumpTarget,
+    starseaJumpSeq,
     openStarseaPage,
     clearStarseaJumpTarget,
     backStack,
@@ -207,9 +213,13 @@ export function DesktopAppShell({
 
       <ConnectionLostOverlay />
 
-      {/* Viewport-pinned window chrome: stays 100% aligned to real window edges even when workspace scrolls horizontally */}
+      {/* TitleBar stays at z-[200] so window controls remain reachable above dialogs */}
       <div className="relative z-[200] shrink-0">
         <TitleBar />
+      </div>
+
+      {/* Non-blocking top banners sit below blocking modals (FirstRunSetup / DialogFrame z-[150+]) */}
+      <div className="relative z-20 shrink-0">
         <WebUIBetaBanner />
         {topBanner}
       </div>
@@ -248,6 +258,7 @@ export function DesktopAppShell({
                     backBanner={currentPage === 'crop' ? backBanner : null}
                     onClose={returnToMain}
                     initialTab={cropInitialTab}
+                    jumpSeq={cropJumpSeq}
                     onJumpToFlower={(family, color) =>
                       openFlowerPage(
                         { family, color, openDetail: true },
@@ -271,6 +282,7 @@ export function DesktopAppShell({
                     backBanner={currentPage === 'flower' ? backBanner : null}
                     onClose={returnToMain}
                     initialTarget={flowerJumpTarget}
+                    jumpSeq={flowerJumpSeq}
                     onJumpToNeighbor={(id) =>
                       openNeighborPage(id, {
                         fromPage: 'flower',
@@ -294,6 +306,7 @@ export function DesktopAppShell({
                     backBanner={currentPage === 'cooking' ? backBanner : null}
                     onClose={returnToMain}
                     initialRecipeId={cookingJumpRecipeId}
+                    jumpSeq={cookingJumpSeq}
                     onJumpToNeighbor={(id) =>
                       openNeighborPage(id, {
                         fromPage: 'cooking',
@@ -311,6 +324,7 @@ export function DesktopAppShell({
                     backBanner={currentPage === 'neighbor' ? backBanner : null}
                     onClose={returnToMain}
                     initialNeighborId={neighborJumpId}
+                    jumpSeq={neighborJumpSeq}
                     onJumpToRecipe={(id) =>
                       openCookingPage(id, {
                         fromPage: 'neighbor',
@@ -334,6 +348,7 @@ export function DesktopAppShell({
                     backBanner={currentPage === 'creature' ? backBanner : null}
                     onClose={returnToMain}
                     initialCreatureId={creatureJumpId}
+                    jumpSeq={creatureJumpSeq}
                     onJumpToStarsea={(id, highlight) =>
                       openStarseaPage(
                         { id, highlight },
@@ -352,6 +367,7 @@ export function DesktopAppShell({
                     onClose={returnToMain}
                     initialIsletId={starseaJumpTarget?.id}
                     initialHighlightCreatureId={starseaJumpTarget?.highlight}
+                    jumpSeq={starseaJumpSeq}
                     onJumpToCreature={(id) =>
                       openCreaturePage(id, {
                         fromPage: 'starsea',

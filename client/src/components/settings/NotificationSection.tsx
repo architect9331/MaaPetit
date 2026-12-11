@@ -89,13 +89,27 @@ export function NotificationSection() {
   }, []);
 
   const isChannelExpanded = (config: ExternalNotificationConfig): boolean => {
-    if (bindStates[config.id]) return true;
+    const bindPhase = bindStates[config.id]?.phase;
+    if (bindPhase === 'waiting' || bindPhase === 'scanned') return true;
     if (config.id in expandedOverrides) return expandedOverrides[config.id];
     return !isChannelConfigured(config);
   };
 
+  const pinChannelExpanded = (id: string) => {
+    setExpandedOverrides((prev) => (prev[id] === true ? prev : { ...prev, [id]: true }));
+  };
+
   const toggleChannelExpanded = (config: ExternalNotificationConfig) => {
     const next = !isChannelExpanded(config);
+    if (!next && bindStates[config.id]) {
+      stopBindPolling(config.id);
+      setBindStates((prev) => {
+        if (!(config.id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[config.id];
+        return copy;
+      });
+    }
     setExpandedOverrides((prev) => ({ ...prev, [config.id]: next }));
   };
 
@@ -461,12 +475,14 @@ export function NotificationSection() {
                       <input
                         type="url"
                         value={config.url}
-                        onChange={(e) =>
+                        onFocus={() => pinChannelExpanded(config.id)}
+                        onChange={(e) => {
+                          pinChannelExpanded(config.id);
                           updateExternalNotificationConfig(config.id, {
                             ...config,
                             url: e.target.value,
-                          })
-                        }
+                          });
+                        }}
                         placeholder="https://"
                         className={inputClassName}
                       />
@@ -628,12 +644,14 @@ export function NotificationSection() {
                     <input
                       type="url"
                       value={config.url}
-                      onChange={(e) =>
+                      onFocus={() => pinChannelExpanded(config.id)}
+                      onChange={(e) => {
+                        pinChannelExpanded(config.id);
                         updateExternalNotificationConfig(config.id, {
                           ...config,
                           url: e.target.value,
-                        })
-                      }
+                        });
+                      }}
                       placeholder="https://"
                       className={inputClassName}
                     />

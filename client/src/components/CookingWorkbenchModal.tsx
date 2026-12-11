@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
+import { ConfirmDialog } from './ConfirmDialog';
 import { CookingHandbookDetail } from './handbook/CookingHandbookDetail';
 import { HandbookBack, HandbookLayoutToggle, HandbookMark, HandbookProgressPill, handbookGrid, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
@@ -233,7 +234,7 @@ function RecipeCard({
               {materialCost !== null && (
                 <span
                   title={priceTooltip}
-                  className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 font-medium text-text-primary tabular-nums"
+                  className="relative z-10 inline-flex items-center gap-1 rounded-md bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 font-medium text-text-primary tabular-nums"
                 >
                   <Coins className="h-3 w-3 shrink-0" />
                   {t('cookingWorkbench.priceLabel', { price: formatMaterialCost(materialCost) })}
@@ -335,6 +336,7 @@ interface CookingWorkbenchModalProps {
   variant?: 'modal' | 'page';
   backBanner?: ReactNode;
   initialRecipeId?: string | null;
+  jumpSeq?: number;
   onJumpToNeighbor?: (id: string) => void;
 }
 
@@ -344,6 +346,7 @@ export function CookingWorkbenchModal({
   variant = 'modal',
   backBanner,
   initialRecipeId,
+  jumpSeq,
   onJumpToNeighbor,
 }: CookingWorkbenchModalProps) {
   const { t } = useTranslation();
@@ -392,12 +395,18 @@ export function CookingWorkbenchModal({
 
   const saveFailed = useSaveWorkbenchProgress(OWNED_STORAGE_KEY, owned, open);
 
+  const [showResetAllConfirm, setShowResetAllConfirm] = useState(false);
+  const lastAppliedJumpSeqRef = useRef<number>(0);
+
   useEffect(() => {
-    if (open) {
-      setDetailId(initialRecipeId ?? null);
-      if (initialRecipeId) setTab('catalog');
+    if (!open) return;
+    if (isPage && jumpSeq !== undefined) {
+      if (jumpSeq === 0 || jumpSeq === lastAppliedJumpSeqRef.current) return;
+      lastAppliedJumpSeqRef.current = jumpSeq;
     }
-  }, [open, initialRecipeId]);
+    setDetailId(initialRecipeId ?? null);
+    if (initialRecipeId) setTab('catalog');
+  }, [open, isPage, jumpSeq, initialRecipeId]);
 
   useModalFocusTrap({ active: open && !isPage, containerRef: dialog, onEscape: detailRecipe ? () => setDetailId(null) : onClose });
 
@@ -832,7 +841,7 @@ export function CookingWorkbenchModal({
                     {customDishIds.size > 0 && (
                       <button
                         type="button"
-                        onClick={resetAllCustomSlots}
+                        onClick={() => setShowResetAllConfirm(true)}
                         className="mp-btn mp-btn-sm mp-btn-ghost"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
@@ -1588,6 +1597,7 @@ export function CookingWorkbenchModal({
           closeLabel={t('common.close')}
         >
           <CookingHandbookDetail
+            key={detailRecipe.id}
             recipe={detailRecipe}
             owned={owned}
             buff={<BuffBadge recipe={detailRecipe} />}
@@ -1608,6 +1618,19 @@ export function CookingWorkbenchModal({
           />
         </DialogFrame>
       )}
+      <ConfirmDialog
+        open={showResetAllConfirm}
+        title="重置全部自定义槽位"
+        message={`确定要清除全部 ${customDishIds.size} 道菜品的自定义选材吗？清除后将恢复默认最低价口径（包含当前筛选范围外的菜品）。`}
+        confirmText="确认重置"
+        cancelText={t('common.cancel')}
+        destructive
+        onConfirm={() => {
+          resetAllCustomSlots();
+          setShowResetAllConfirm(false);
+        }}
+        onCancel={() => setShowResetAllConfirm(false)}
+      />
     </>
   );
 

@@ -119,34 +119,45 @@ export function VCRedistModal({ show, onClose }: VCRedistModalProps) {
     }
   }, [t]);
 
+  const statusRef = useRef(status);
+  statusRef.current = status;
+
   // 监听下载进度
   useEffect(() => {
     if (!show) return;
 
+    let disposed = false;
     let unlisten: (() => void) | null = null;
 
     const setupListener = async () => {
       try {
-        unlisten = await listen<DownloadProgress>('download-progress', (event) => {
+        const fn = await listen<DownloadProgress>('download-progress', (event) => {
+          if (disposed) return;
           if (
             currentSessionId.current !== null &&
             event.payload.session_id !== currentSessionId.current
           ) {
             return;
           }
-          if (currentSessionId.current === null && status === 'downloading') {
+          if (currentSessionId.current === null && statusRef.current === 'downloading') {
             currentSessionId.current = event.payload.session_id;
           }
           setDownloadProgress(event.payload);
         });
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       } catch {
         // Ignore in non-Tauri preview
       }
     };
 
-    setupListener();
+    void setupListener();
 
     return () => {
+      disposed = true;
       if (unlisten) {
         try {
           unlisten();
@@ -155,7 +166,7 @@ export function VCRedistModal({ show, onClose }: VCRedistModalProps) {
         }
       }
     };
-  }, [show, status]);
+  }, [show]);
 
   // 弹窗显示时自动开始流程
   useEffect(() => {

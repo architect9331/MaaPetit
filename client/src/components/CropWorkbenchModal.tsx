@@ -71,6 +71,7 @@ export interface CropWorkbenchModalProps {
   backBanner?: ReactNode;
   initialTab?: CropWorkbenchTab;
   initialCropSeedId?: number | null;
+  jumpSeq?: number;
   onJumpToRecipe?: (id: string) => void;
   onJumpToFlower?: (family: FlowerFamilyId, color: FlowerColorId) => void;
 }
@@ -120,6 +121,7 @@ export function CropWorkbenchModal({
   backBanner,
   initialTab = 'radiant',
   initialCropSeedId,
+  jumpSeq,
   onJumpToFlower,
   onJumpToRecipe,
 }: CropWorkbenchModalProps) {
@@ -174,13 +176,18 @@ export function CropWorkbenchModal({
   const [dailyUsed, setDailyUsed] = useState<number>(0);
   const [useKingUnit, setUseKingUnit] = useState<boolean>(false);
 
+  const lastAppliedJumpSeqRef = useRef<number>(0);
+
   useEffect(() => {
-    if (open) {
-      setDetailSeed(initialCropSeedId ?? null);
-      setTab(initialCropSeedId && CROP_BY_SEED.has(initialCropSeedId) ? 'handbook' : initialTab);
-      setNow(Date.now());
+    if (!open) return;
+    setNow(Date.now());
+    if (isPage && jumpSeq !== undefined) {
+      if (jumpSeq === 0 || jumpSeq === lastAppliedJumpSeqRef.current) return;
+      lastAppliedJumpSeqRef.current = jumpSeq;
     }
-  }, [open, initialTab, initialCropSeedId]);
+    setDetailSeed(initialCropSeedId ?? null);
+    setTab(initialCropSeedId && CROP_BY_SEED.has(initialCropSeedId) ? 'handbook' : initialTab);
+  }, [open, isPage, jumpSeq, initialTab, initialCropSeedId]);
 
   useEffect(() => {
     if (!open) return;

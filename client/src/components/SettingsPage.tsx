@@ -292,12 +292,19 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   // 由外部（如更新气泡里的加速下载入口）指定的目标分区，进入设置页后直接切换过去
   useEffect(() => {
     if (!settingsTargetSection) return;
+    const isDeferredSection =
+      !projectInterface &&
+      (settingsTargetSection === 'update' || settingsTargetSection === 'task-settings');
     if (tocItems.some((item) => item.id === settingsTargetSection)) {
       setActiveSection(settingsTargetSection);
       scrollContainerRef.current?.scrollTo({ top: 0 });
+      setSettingsTargetSection(null);
+      return;
     }
-    setSettingsTargetSection(null);
-  }, [settingsTargetSection, setSettingsTargetSection, tocItems]);
+    if (!isDeferredSection) {
+      setSettingsTargetSection(null);
+    }
+  }, [projectInterface, settingsTargetSection, setSettingsTargetSection, tocItems]);
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-bg-canvas">

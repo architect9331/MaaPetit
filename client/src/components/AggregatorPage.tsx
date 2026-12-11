@@ -109,6 +109,7 @@ export default function AggregatorPage() {
     ? <div className="space-y-2">{records.map(record => <div key={String(record.id)} data-vegetable-record={String(record.id)} className="flex flex-wrap items-center justify-between gap-2">{records.length > 1 && <span className="text-xs text-text-secondary">{parseCropsData(record.crops_data).map(price => price.crop).join(' / ') || String(record.related_name ?? record.title ?? '')}</span>}{itemActions(record)}</div>)}</div>
     : itemActions(records[0]);
   const clearAllFilters = () => { setSearch(''); setDebounced(''); setCrop(''); setFlower(''); setHabitat(false); setPage(1); };
+  const hasActiveFilters = Boolean(search.trim() || debounced.trim() || crop || flower || habitat);
 
   return <section className="aggregator-surface flex-1 min-h-0 flex flex-col w-full bg-bg-canvas text-text-primary overflow-hidden" aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
     <header className="mp-page-header">
@@ -162,14 +163,33 @@ export default function AggregatorPage() {
 
       {feed.loading && !response ? <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 content-start" aria-label={t('common.loading')}>{Array.from({ length: 9 }, (_, i) => <div key={i} className="mp-card p-4 h-44 animate-pulse space-y-4"><div className="h-4 w-2/3 rounded bg-bg-panel" /><div className="h-8 rounded bg-bg-panel" /><div className="h-3 w-1/2 rounded bg-bg-panel" /><div className="h-6 w-1/3 rounded bg-bg-panel" /></div>)}</div>
         : !items.length ? (
-          <section className="flex-1 min-h-56 rounded-[8px] border border-dashed border-border-strong bg-bg-elevated flex flex-col items-center justify-center text-center gap-3 p-8">
-            <h2 className="text-base font-bold text-text-primary">{feed.error ? t('aggregator.loadFailed') : t('aggregator.emptyTitle')}</h2>
-            <p role={feed.reset ? 'status' : undefined} className="text-[13px] text-text-muted max-w-md">{feed.reset && !feed.error && !response?.stale ? t('aggregator.resetNotice') : t('aggregator.emptyHint')}</p>
-            <div className="flex items-center gap-2 pt-1">
-              <button type="button" className="mp-btn mp-btn-sm" onClick={clearAllFilters}>{t('aggregator.clearFilters')}</button>
-              <button type="button" className="mp-btn mp-btn-sm mp-btn-primary" onClick={() => setOverlay({ type: 'publish' })}><Plus className="w-3.5 h-3.5" />{t('aggregator.publishFirst')}</button>
-            </div>
-          </section>
+          feed.error && !response ? (
+            <section className="flex-1 min-h-56 rounded-[8px] border border-dashed border-error/40 bg-bg-elevated flex flex-col items-center justify-center text-center gap-3 p-8">
+              <h2 className="text-base font-bold text-text-primary">{t('aggregator.loadFailed')}</h2>
+              <p role="alert" className="text-[13px] text-text-muted max-w-md">{t(getAggregatorErrorKey(feed.error))}</p>
+              <div className="flex items-center gap-2 pt-1">
+                <button type="button" className="mp-btn mp-btn-sm mp-btn-primary" disabled={feed.loading || cooldown > 0} onClick={() => void feed.load(true)}>
+                  重试同步
+                </button>
+              </div>
+            </section>
+          ) : hasActiveFilters ? (
+            <section className="flex-1 min-h-56 rounded-[8px] border border-dashed border-border-strong bg-bg-elevated flex flex-col items-center justify-center text-center gap-3 p-8">
+              <h2 className="text-base font-bold text-text-primary">{t('aggregator.emptyTitle')}</h2>
+              <p className="text-[13px] text-text-muted max-w-md">{t('aggregator.emptyHint')}</p>
+              <div className="flex items-center gap-2 pt-1">
+                <button type="button" className="mp-btn mp-btn-sm" onClick={clearAllFilters}>{t('aggregator.clearFilters')}</button>
+              </div>
+            </section>
+          ) : (
+            <section className="flex-1 min-h-56 rounded-[8px] border border-dashed border-border-strong bg-bg-elevated flex flex-col items-center justify-center text-center gap-3 p-8">
+              <h2 className="text-base font-bold text-text-primary">{t('aggregator.emptyTitle')}</h2>
+              <p role={feed.reset ? 'status' : undefined} className="text-[13px] text-text-muted max-w-md">{feed.reset && !feed.error && !response?.stale ? t('aggregator.resetNotice') : t('aggregator.emptyHint')}</p>
+              <div className="flex items-center gap-2 pt-1">
+                <button type="button" className="mp-btn mp-btn-sm mp-btn-primary" onClick={() => setOverlay({ type: 'publish' })}><Plus className="w-3.5 h-3.5" />{t('aggregator.publishFirst')}</button>
+              </div>
+            </section>
+          )
         )
           : view === 'card' ? <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 content-start">{listings.map(({ key, item, records, crops }) => <article key={key} className="mp-card p-4 grid grid-rows-[auto_1fr_auto] gap-3 min-w-0 hover:border-border-strong transition-colors">
             <div className="flex items-start justify-between gap-3 min-w-0"><div className="flex-1 min-w-0 space-y-2"><div className="flex flex-wrap justify-between gap-2 items-start"><h3 className="font-semibold text-sm leading-5 break-words line-clamp-3">{crops ? (crops.map(price => price.crop).join(' / ') || itemName(item)) : itemName(item)}</h3>{records.some(record => owners[String(record.id)]) && <span className="mp-pill mp-pill-accent">{t('aggregator.mine')}</span>}</div>{details(item, crops, 'card')}</div><AggregatorItemVisual icons={resolveAggregatorItemIcons(channel, crops ? { crops } : item)} /></div>

@@ -237,6 +237,7 @@ function App() {
     setJustUpdatedInfo,
     setShowInstallConfirmModal,
     showInstallConfirmModal,
+    installStatus,
     showAddTaskPanel,
     setShowAddTaskPanel,
     rightPanelWidth: _rightPanelWidth,
@@ -274,6 +275,7 @@ function App() {
       setJustUpdatedInfo: state.setJustUpdatedInfo,
       setShowInstallConfirmModal: state.setShowInstallConfirmModal,
       showInstallConfirmModal: state.showInstallConfirmModal,
+      installStatus: state.installStatus,
       showAddTaskPanel: state.showAddTaskPanel,
       setShowAddTaskPanel: state.setShowAddTaskPanel,
       rightPanelWidth: state.rightPanelWidth,
@@ -1838,7 +1840,7 @@ function App() {
         </Suspense>
       )}
 
-      {showInstallConfirmModal && (
+      {(showInstallConfirmModal || installStatus === 'installing') && (
         <Suspense fallback={null}>
           <LazyInstallConfirmModal />
         </Suspense>

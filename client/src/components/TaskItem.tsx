@@ -603,9 +603,10 @@ export function TaskItem({
   // 获取任务运行状态
   const taskRunStatus: TaskRunStatus = instanceTaskRunStatus[instanceId]?.[task.id] || 'idle';
 
-  // 获取实例运行状态
+  // 获取实例运行状态（含单流互斥）
   const instance = instances.find((i) => i.id === instanceId);
   const isInstanceRunning = instance?.isRunning || false;
+  const isOtherInstanceRunning = instances.some((i) => i.id !== instanceId && i.isRunning);
 
   // 获取任务定义 - 支持 MXU 内置特殊任务与 pretask 前置任务
   const isMxuTask = isMxuSpecialTask(task.taskName);
@@ -643,6 +644,7 @@ export function TaskItem({
 
   const isIncompatible =
     isControllerIncompatible || isResourceIncompatible || isBackgroundIncompatible;
+  const isRunBlocked = isInstanceRunning || isOtherInstanceRunning || isIncompatible;
 
   // 生成不兼容提示信息
   const incompatibleReason = useMemo(() => {
@@ -980,14 +982,14 @@ export function TaskItem({
   );
 
   const handleRunFromHere = useCallback(async () => {
-    if (!instance || isInstanceRunning || isIncompatible) return;
+    if (!instance || isRunBlocked) return;
     await taskStartService.start(instance, { startFromTaskId: task.id });
-  }, [instance, isInstanceRunning, isIncompatible, task.id]);
+  }, [instance, isRunBlocked, task.id]);
 
   const handleRunSingle = useCallback(async () => {
-    if (!instance || isInstanceRunning || isIncompatible) return;
+    if (!instance || isRunBlocked) return;
     await taskStartService.start(instance, { singleTaskId: task.id });
-  }, [instance, isInstanceRunning, isIncompatible, task.id]);
+  }, [instance, isRunBlocked, task.id]);
 
   const handleNameClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -1026,14 +1028,14 @@ export function TaskItem({
           id: 'run-from-here',
           label: t('contextMenu.runFromHere'),
           icon: Play,
-          disabled: isInstanceRunning || isIncompatible,
+          disabled: isRunBlocked,
           onClick: () => void handleRunFromHere(),
         },
         {
           id: 'run-single',
           label: t('contextMenu.runSingleTask'),
           icon: Play,
-          disabled: isInstanceRunning || isIncompatible,
+          disabled: isRunBlocked,
           onClick: () => void handleRunSingle(),
         },
         { id: 'divider-run', label: '', divider: true },
@@ -1348,7 +1350,7 @@ export function TaskItem({
                   <button
                     type="button"
                     aria-label={label}
-                    disabled={isInstanceRunning || isIncompatible}
+                    disabled={isRunBlocked}
                     onClick={(event) => {
                       event.stopPropagation();
                       void run();

@@ -44,7 +44,7 @@ export function getStarseaPinSrc(type: string): string {
 export const STARSEA_OPTION_B_REGIONS: Readonly<Record<string, StarseaRegionOptionBConfig>> = {
   'hexia-h83': {
     mapSrc: h83Map,
-    aspectRatio: [472, 453],
+    aspectRatio: [479, 459],
     station: { xPct: 48.5, yPct: 50.0 },
     points: {
       'ashen-ore': { xPct: 54.98, yPct: 56.27 },

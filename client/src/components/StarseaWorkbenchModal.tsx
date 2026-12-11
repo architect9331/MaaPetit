@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronRight, MapPin, X } from 'lucide-react';
 import clsx from 'clsx';
@@ -47,6 +47,7 @@ interface Props {
   backBanner?: ReactNode;
   initialIsletId?: string | null;
   initialHighlightCreatureId?: string | null;
+  jumpSeq?: number;
   onJumpToCreature?: (id: string) => void;
   onJumpToFlower?: (family: FlowerFamilyId, color: FlowerColorId) => void;
   onJumpToNeighbor?: (id: string) => void;
@@ -545,6 +546,7 @@ export function StarseaWorkbenchModal({
   backBanner,
   initialIsletId,
   initialHighlightCreatureId,
+  jumpSeq,
   ...links
 }: Props) {
   const { t, i18n } = useTranslation();
@@ -567,12 +569,19 @@ export function StarseaWorkbenchModal({
   const detailSectionId = useId();
   const { owned, saveFailed, toggle } = useHandbookProgress('maapetit-starsea-visited-v1', IDS, open);
 
+  const lastAppliedJumpSeqRef = useRef<number>(0);
+
   // Sync second/subsequent deep-link targets when Starsea workbench is already mounted
   useEffect(() => {
     if (!open) return;
+    if (isPage && jumpSeq !== undefined) {
+      if (jumpSeq === 0 || jumpSeq === lastAppliedJumpSeqRef.current) return;
+      lastAppliedJumpSeqRef.current = jumpSeq;
+    }
     if (initialIsletId) {
       const target = isletById.get(initialIsletId);
       if (target) {
+        setQuery('');
         setRegion(target.region ?? 'encounter');
         setSelected(target.id);
         setView(
@@ -587,16 +596,19 @@ export function StarseaWorkbenchModal({
       }
     }
     if (initialHighlightCreatureId !== undefined) {
+      if (initialHighlightCreatureId) setQuery('');
       setHighlight(initialHighlightCreatureId ?? null);
       if (initialHighlightCreatureId) setView('map');
     }
-  }, [open, isPage, initialIsletId, initialHighlightCreatureId]);
+  }, [open, isPage, jumpSeq, initialIsletId, initialHighlightCreatureId]);
 
-  // Escape closes non-blocking right drawer in page mode
+  // Escape closes non-blocking right drawer in page mode (ignored if a higher blocking modal is active)
   useEffect(() => {
     if (!open || !isPage || !selected) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSelected(null);
+      if (event.defaultPrevented || event.key !== 'Escape') return;
+      if (document.querySelector('[data-mp-blocking-modal="true"]')) return;
+      setSelected(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);

@@ -59,25 +59,31 @@ export interface ShellContextValue {
 
   /** Cross-workbench navigation parameters across all 6 planning & handbook workbenches. */
   cropInitialTab: CropWorkbenchTab;
+  cropJumpSeq: number;
   openCropPage: (tab?: CropWorkbenchTab, fromEntry?: WorkbenchBackEntry | null) => void;
 
   flowerJumpTarget: FlowerJumpTarget | null;
+  flowerJumpSeq: number;
   openFlowerPage: (target?: FlowerJumpTarget | null, fromEntry?: WorkbenchBackEntry | null) => void;
   clearFlowerJumpTarget: () => void;
 
   cookingJumpRecipeId: string | null;
+  cookingJumpSeq: number;
   openCookingPage: (recipeId?: string | null, fromEntry?: WorkbenchBackEntry | null) => void;
   clearCookingJumpRecipeId: () => void;
 
   neighborJumpId: string | null;
+  neighborJumpSeq: number;
   openNeighborPage: (neighborId?: string | null, fromEntry?: WorkbenchBackEntry | null) => void;
   clearNeighborJumpId: () => void;
 
   creatureJumpId: string | null;
+  creatureJumpSeq: number;
   openCreaturePage: (creatureId?: string | null, fromEntry?: WorkbenchBackEntry | null) => void;
   clearCreatureJumpId: () => void;
 
   starseaJumpTarget: StarseaJumpTarget | null;
+  starseaJumpSeq: number;
   openStarseaPage: (target?: StarseaJumpTarget | null, fromEntry?: WorkbenchBackEntry | null) => void;
   clearStarseaJumpTarget: () => void;
 
@@ -119,12 +125,21 @@ export function ShellProvider({
   const [sidebarExpandedOverlay, setSidebarExpandedOverlay] = useState(false);
 
   const [cropInitialTab, setCropInitialTab] = useState<CropWorkbenchTab>('handbook');
+  const [cropJumpSeq, setCropJumpSeq] = useState(0);
   const [flowerJumpTarget, setFlowerJumpTarget] = useState<FlowerJumpTarget | null>(null);
+  const [flowerJumpSeq, setFlowerJumpSeq] = useState(0);
   const [cookingJumpRecipeId, setCookingJumpRecipeId] = useState<string | null>(null);
+  const [cookingJumpSeq, setCookingJumpSeq] = useState(0);
   const [neighborJumpId, setNeighborJumpId] = useState<string | null>(null);
+  const [neighborJumpSeq, setNeighborJumpSeq] = useState(0);
   const [creatureJumpId, setCreatureJumpId] = useState<string | null>(null);
+  const [creatureJumpSeq, setCreatureJumpSeq] = useState(0);
   const [starseaJumpTarget, setStarseaJumpTarget] = useState<StarseaJumpTarget | null>(null);
+  const [starseaJumpSeq, setStarseaJumpSeq] = useState(0);
   const [backStack, setBackStack] = useState<WorkbenchBackEntry[]>([]);
+  const backStackRef = useRef<WorkbenchBackEntry[]>([]);
+  const connectPopoverOpenRef = useRef(connectPopoverOpen);
+  connectPopoverOpenRef.current = connectPopoverOpen;
 
   const [toolbarSlotEl, setToolbarSlotEl] = useState<HTMLDivElement | null>(null);
   const [connectionSlotEl, setConnectionSlotEl] = useState<HTMLDivElement | null>(null);
@@ -146,15 +161,14 @@ export function ShellProvider({
 
   const toggleLogs = useCallback(() => setLogsOpen((prev) => !prev), []);
   const toggleConnectPopover = useCallback((anchor?: HTMLElement | null) => {
-    setConnectPopoverOpen((prev) => {
-      const next = !prev;
-      if (next && anchor) {
-        setActiveConnectAnchorEl(anchor);
-      } else if (next) {
-        setActiveConnectAnchorEl(null);
-      }
-      return next;
-    });
+    const next = !connectPopoverOpenRef.current;
+    connectPopoverOpenRef.current = next;
+    setConnectPopoverOpen(next);
+    if (next && anchor) {
+      setActiveConnectAnchorEl(anchor);
+    } else if (next) {
+      setActiveConnectAnchorEl(null);
+    }
   }, []);
   const toggleAddTaskPanel = useCallback(
     () => setShowAddTaskPanel(!showAddTaskPanel),
@@ -162,27 +176,33 @@ export function ShellProvider({
   );
 
   const pushBackEntry = useCallback((entry: WorkbenchBackEntry) => {
-    setBackStack((prev) => [...prev.slice(-11), entry]);
+    const next = [...backStackRef.current.slice(-11), entry];
+    backStackRef.current = next;
+    setBackStack(next);
   }, []);
 
-  const clearBackStack = useCallback(() => setBackStack([]), []);
+  const clearBackStack = useCallback(() => {
+    backStackRef.current = [];
+    setBackStack([]);
+  }, []);
 
   const popBackEntry = useCallback(() => {
-    setBackStack((prev) => {
-      if (prev.length === 0) return prev;
-      const top = prev[prev.length - 1];
-      const next = prev.slice(0, -1);
-      if (top.restore) {
-        top.restore();
-      } else {
-        setCurrentPage(top.fromPage);
-      }
-      return next;
-    });
+    const prev = backStackRef.current;
+    if (prev.length === 0) return;
+    const top = prev[prev.length - 1];
+    const next = prev.slice(0, -1);
+    backStackRef.current = next;
+    setBackStack(next);
+    if (top.restore) {
+      top.restore();
+    } else {
+      setCurrentPage(top.fromPage);
+    }
   }, [setCurrentPage]);
 
   const navigateRootPage = useCallback(
     (page: PageView) => {
+      backStackRef.current = [];
       setBackStack([]);
       setFlowerJumpTarget(null);
       setCookingJumpRecipeId(null);
@@ -198,6 +218,7 @@ export function ShellProvider({
     (tab: CropWorkbenchTab = 'handbook', fromEntry: WorkbenchBackEntry | null = null) => {
       if (fromEntry) pushBackEntry(fromEntry);
       setCropInitialTab(tab);
+      setCropJumpSeq((s) => s + 1);
       setCurrentPage('crop');
     },
     [pushBackEntry, setCurrentPage],
@@ -207,6 +228,7 @@ export function ShellProvider({
     (target: FlowerJumpTarget | null = null, fromEntry: WorkbenchBackEntry | null = null) => {
       if (fromEntry) pushBackEntry(fromEntry);
       setFlowerJumpTarget(target ? { ...target } : null);
+      setFlowerJumpSeq((s) => s + 1);
       setCurrentPage('flower');
     },
     [pushBackEntry, setCurrentPage],
@@ -216,6 +238,7 @@ export function ShellProvider({
     (recipeId: string | null = null, fromEntry: WorkbenchBackEntry | null = null) => {
       if (fromEntry) pushBackEntry(fromEntry);
       setCookingJumpRecipeId(recipeId);
+      setCookingJumpSeq((s) => s + 1);
       setCurrentPage('cooking');
     },
     [pushBackEntry, setCurrentPage],
@@ -225,6 +248,7 @@ export function ShellProvider({
     (neighborId: string | null = null, fromEntry: WorkbenchBackEntry | null = null) => {
       if (fromEntry) pushBackEntry(fromEntry);
       setNeighborJumpId(neighborId);
+      setNeighborJumpSeq((s) => s + 1);
       setCurrentPage('neighbor');
     },
     [pushBackEntry, setCurrentPage],
@@ -234,6 +258,7 @@ export function ShellProvider({
     (creatureId: string | null = null, fromEntry: WorkbenchBackEntry | null = null) => {
       if (fromEntry) pushBackEntry(fromEntry);
       setCreatureJumpId(creatureId);
+      setCreatureJumpSeq((s) => s + 1);
       setCurrentPage('creature');
     },
     [pushBackEntry, setCurrentPage],
@@ -243,6 +268,7 @@ export function ShellProvider({
     (target: StarseaJumpTarget | null = null, fromEntry: WorkbenchBackEntry | null = null) => {
       if (fromEntry) pushBackEntry(fromEntry);
       setStarseaJumpTarget(target ? { ...target } : null);
+      setStarseaJumpSeq((s) => s + 1);
       setCurrentPage('starsea');
     },
     [pushBackEntry, setCurrentPage],
@@ -273,20 +299,26 @@ export function ShellProvider({
       setShowAddTaskPanel,
       toggleAddTaskPanel,
       cropInitialTab,
+      cropJumpSeq,
       openCropPage,
       flowerJumpTarget,
+      flowerJumpSeq,
       openFlowerPage,
       clearFlowerJumpTarget,
       cookingJumpRecipeId,
+      cookingJumpSeq,
       openCookingPage,
       clearCookingJumpRecipeId,
       neighborJumpId,
+      neighborJumpSeq,
       openNeighborPage,
       clearNeighborJumpId,
       creatureJumpId,
+      creatureJumpSeq,
       openCreaturePage,
       clearCreatureJumpId,
       starseaJumpTarget,
+      starseaJumpSeq,
       openStarseaPage,
       clearStarseaJumpTarget,
       backStack,
@@ -313,20 +345,26 @@ export function ShellProvider({
       setShowAddTaskPanel,
       toggleAddTaskPanel,
       cropInitialTab,
+      cropJumpSeq,
       openCropPage,
       flowerJumpTarget,
+      flowerJumpSeq,
       openFlowerPage,
       clearFlowerJumpTarget,
       cookingJumpRecipeId,
+      cookingJumpSeq,
       openCookingPage,
       clearCookingJumpRecipeId,
       neighborJumpId,
+      neighborJumpSeq,
       openNeighborPage,
       clearNeighborJumpId,
       creatureJumpId,
+      creatureJumpSeq,
       openCreaturePage,
       clearCreatureJumpId,
       starseaJumpTarget,
+      starseaJumpSeq,
       openStarseaPage,
       clearStarseaJumpTarget,
       backStack,

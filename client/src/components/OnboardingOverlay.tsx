@@ -119,6 +119,8 @@ export function OnboardingOverlay() {
       }
     };
 
+    const hasStartStopButton = Boolean(document.querySelector('[data-role="start-stop-button"]'));
+
     const steps: DriveStep[] = isDesktopShell
       ? [
           {
@@ -191,17 +193,21 @@ export function OnboardingOverlay() {
               showButtons: ['previous', 'next'],
               prevBtnText: t('onboarding.prev'),
               nextBtnText: t('onboarding.next'),
+              doneBtnText: t('onboarding.gotIt'),
               onPrevClick: (_el, _step, { driver: d }) => {
                 setAddTaskVisible(initialAddTaskOpen);
                 d.movePrevious();
               },
               onNextClick: (_el, _step, { driver: d }) => {
                 setAddTaskVisible(initialAddTaskOpen);
+                if (!hasStartStopButton) {
+                  tourFinishedRef.current = true;
+                }
                 d.moveNext();
               },
             },
           },
-          ...(document.querySelector('[data-role="start-stop-button"]')
+          ...(hasStartStopButton
             ? [
                 {
                   element: '[data-role="start-stop-button"]',

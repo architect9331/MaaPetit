@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
 import { daysUntilBirthday, handbookName } from '@/utils/handbook';
@@ -32,6 +32,7 @@ interface Props {
   variant?: 'modal' | 'page';
   backBanner?: ReactNode;
   initialNeighborId?: string | null;
+  jumpSeq?: number;
   onJumpToRecipe?: (recipeId: string) => void;
   onJumpToStarsea?: (isletId: string) => void;
 }
@@ -42,6 +43,7 @@ export function NeighborWorkbenchModal({
   variant = 'modal',
   backBanner,
   initialNeighborId,
+  jumpSeq,
   onJumpToRecipe,
   onJumpToStarsea,
 }: Props) {
@@ -58,11 +60,18 @@ export function NeighborWorkbenchModal({
     open,
   );
 
+  const lastAppliedJumpSeqRef = useRef<number>(0);
+
   useEffect(() => {
-    if (open && initialNeighborId !== undefined) {
+    if (!open) return;
+    if (isPage && jumpSeq !== undefined) {
+      if (jumpSeq === 0 || jumpSeq === lastAppliedJumpSeqRef.current) return;
+      lastAppliedJumpSeqRef.current = jumpSeq;
+    }
+    if (initialNeighborId !== undefined) {
       setId(initialNeighborId);
     }
-  }, [open, initialNeighborId]);
+  }, [open, isPage, jumpSeq, initialNeighborId]);
 
   const neighbor = id ? neighborById.get(id) : undefined;
   const visible = filterNeighbors(query, mode, owned);

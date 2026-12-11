@@ -90,9 +90,12 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       : await apiGet<FishingStatsResponse>(buildFishingStatsApiPath('/fishing-stats', accountKey));
   }, []);
 
+  const foregroundLoadSeqRef = useRef(0);
+
   const loadStats = useCallback(
     async (silent = false, targetAccountKey?: string | null) => {
       const seq = ++requestSeqRef.current;
+      const fgSeq = silent ? foregroundLoadSeqRef.current : ++foregroundLoadSeqRef.current;
       if (!silent) setLoading(true);
       try {
         const requestedKey =
@@ -116,7 +119,9 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         if (seq !== requestSeqRef.current) return;
         setError(String(err));
       } finally {
-        if (!silent && seq === requestSeqRef.current) setLoading(false);
+        if (seq === requestSeqRef.current || (!silent && fgSeq === foregroundLoadSeqRef.current)) {
+          setLoading(false);
+        }
       }
     },
     [fetchStatsByKey],
@@ -145,11 +150,12 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               buildFishingStatsApiPath('/fishing-stats/clear', lockedAccountKey),
               {},
             );
-        if (seq !== requestSeqRef.current) return;
-        selectedAccountKeyRef.current = res.selected_key;
-        setSelectedAccountKey(res.selected_key);
-        setData(res);
-        setError('');
+        if (seq === requestSeqRef.current) {
+          selectedAccountKeyRef.current = res.selected_key;
+          setSelectedAccountKey(res.selected_key);
+          setData(res);
+          setError('');
+        }
         toast.success(
           lockedAccountLabel && (hasMultipleAccounts || lockedAccountKey !== 'default')
             ? `已清空「${lockedAccountLabel}」的本地钓鱼统计`
@@ -158,6 +164,9 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       } catch (err) {
         toast.error(`清空失败：${String(err)}`);
       } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
         setClearing(false);
       }
     },
@@ -167,13 +176,21 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     void loadStats();
     if (!isTauri()) return;
+    let disposed = false;
     let dispose: (() => void) | undefined;
     void listen('fishing-stats-changed', () => {
-      void loadStats(true);
+      if (!disposed) void loadStats(true);
     }).then((fn) => {
-      dispose = fn;
+      if (disposed) {
+        fn();
+      } else {
+        dispose = fn;
+      }
     });
-    return () => dispose?.();
+    return () => {
+      disposed = true;
+      dispose?.();
+    };
   }, [loadStats]);
 
   // 钓鱼任务或常驻辅助运行中时每 5 秒轻量刷新一次，实时展示最新渔获
@@ -836,6 +853,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         }
         confirmText="确认清空"
         cancelText="取消"
+        destructive
         onConfirm={() => {
           const target = pendingClearTarget;
           setPendingClearTarget(null);

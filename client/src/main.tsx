@@ -1,6 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { Provider as TooltipProvider } from '@radix-ui/react-tooltip';
+import { AppTooltipProvider } from './components/ui/Tooltip';
 import '@fontsource-variable/noto-sans-sc';
 import App from './App';
 import { FishingOverlayApp } from './components/FishingOverlayApp';
@@ -24,9 +24,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     {isFishingOverlay ? (
       <FishingOverlayApp />
     ) : (
-      <TooltipProvider delayDuration={300}>
+      <AppTooltipProvider delayDuration={300}>
         <App />
-      </TooltipProvider>
+      </AppTooltipProvider>
     )}
   </React.StrictMode>,
 );

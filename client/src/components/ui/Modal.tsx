@@ -84,7 +84,7 @@ export function useModalFocusTrap({
       const focused = document.activeElement as HTMLElement | null;
 
       if (event.shiftKey) {
-        if (!focused || focused === first || !currentContainer.contains(focused)) {
+        if (!focused || focused === first || focused === currentContainer || !currentContainer.contains(focused)) {
           event.preventDefault();
           last.focus();
         }

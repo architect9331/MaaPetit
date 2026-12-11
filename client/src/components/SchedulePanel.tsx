@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, type CSSProperties, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Clock,
@@ -16,6 +16,7 @@ import type { SchedulePolicy } from '@/types/interface';
 import clsx from 'clsx';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DialogFrame } from './ui/DialogFrame';
+import { ModalPortal } from './ui/Modal';
 import { SwitchButton } from './FormControls';
 
 const generateId = () => Math.random().toString(36).substring(2, 9);
@@ -39,11 +40,13 @@ function formatPolicyTimes(times: string[], t: (k: string) => string): string {
 /** Artideck 02d lightweight desktop quick-toggle popover for ScheduleButton */
 export function ScheduleQuickPopover({
   instanceId,
+  anchorRef,
   onClose,
   onEditPolicy,
   onAddPolicy,
 }: {
   instanceId: string;
+  anchorRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
   onEditPolicy: (policyId: string) => void;
   onAddPolicy: () => void;
@@ -51,11 +54,24 @@ export function ScheduleQuickPopover({
   const { t } = useTranslation();
   const { instances, updateInstance } = useAppStore();
   const popoverRef = useRef<HTMLDivElement>(null);
+  const [positionStyle, setPositionStyle] = useState<CSSProperties>({ top: 56, right: 16 });
 
   const instance = instances.find((i) => i.id === instanceId);
   const policies = instance?.schedulePolicies || [];
   const anyEnabled = policies.some((p) => p.enabled);
   const weekdayLabels = t('schedule.weekdays', { returnObjects: true }) as string[];
+
+  useEffect(() => {
+    const updatePosition = () => {
+      const rect = anchorRef?.current?.getBoundingClientRect();
+      if (!rect) return;
+      const right = Math.max(12, Math.round(window.innerWidth - rect.right));
+      setPositionStyle({ top: Math.round(rect.bottom + 8), right });
+    };
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    return () => window.removeEventListener('resize', updatePosition);
+  }, [anchorRef]);
 
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
@@ -65,6 +81,7 @@ export function ScheduleQuickPopover({
       onClose();
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') onClose();
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -91,12 +108,14 @@ export function ScheduleQuickPopover({
   };
 
   return (
-    <div
-      ref={popoverRef}
-      role="dialog"
-      aria-label={t('schedule.title')}
-      className="mxu-overlay-surface absolute right-0 top-[calc(100%+8px)] z-50 w-[320px] rounded-[12px] border border-border-strong bg-bg-elevated shadow-[var(--mp-shadow-popover)] overflow-hidden"
-    >
+    <ModalPortal>
+      <div
+        ref={popoverRef}
+        role="dialog"
+        aria-label={t('schedule.title')}
+        style={positionStyle}
+        className="mxu-overlay-surface fixed z-[145] w-[320px] max-w-[calc(100vw-24px)] rounded-[12px] border border-border-strong bg-bg-elevated shadow-[var(--mp-shadow-popover)] overflow-hidden"
+      >
       {/* Master header toggle */}
       <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border">
         <span className="text-[14px] font-semibold text-text-primary">{t('schedule.title')}</span>
@@ -155,7 +174,8 @@ export function ScheduleQuickPopover({
         </button>
         <span className="text-xs text-text-muted">点击策略弹出编辑窗口</span>
       </div>
-    </div>
+      </div>
+    </ModalPortal>
   );
 }
 
