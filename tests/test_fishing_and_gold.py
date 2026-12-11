@@ -2673,6 +2673,65 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         self.assertEqual(len([ts for ts, kind in adapter.events if kind == "down"]), 1)
         self.assertNotIn(0, adapter.buttons)
 
+    def test_accidental_aim_reticle_aborts_reel_loop_in_sdr_mode(self) -> None:
+        """SDR/macOS reel loops also abort immediately when a cast-aiming reticle appears."""
+        adapter = self._FakeClockAdapter()
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            is_tool_visible=lambda _f: False,
+            detect_red_line=lambda _f, region=None: None,
+        )
+        ret_obj = object()
+        res = fv_mod.run_reel_loop(
+            adapter,
+            vision,
+            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
+            sleep_fn=_sleep,
+            is_stopped=lambda: False,
+            now_fn=lambda: adapter.now,
+            detect_reticle=lambda _f: ret_obj if adapter.now >= 1.15 else None,
+            reel_timeout=45.0,
+            hdr_guard=False,
+        )
+        self.assertEqual(res.outcome, "caught")
+        self.assertLess(adapter.now, 2.5)
+        self.assertNotIn(0, adapter.buttons)
+
+    def test_sustained_cast_rod_active_aborts_missed_bite_reel_loop(self) -> None:
+        """If the active cast-rod HUD persists past initial lift, abort missed-bite hold early."""
+        adapter = self._FakeClockAdapter()
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=True,
+            is_tool_visible=lambda _f: False,
+            is_fishing_rod_equipped=lambda _f: False,
+            is_fishing_rod_active=lambda _f: True,
+            detect_red_line=lambda _f, region=None: None,
+        )
+        res = fv_mod.run_reel_loop(
+            adapter,
+            vision,
+            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
+            sleep_fn=_sleep,
+            is_stopped=lambda: False,
+            now_fn=lambda: adapter.now,
+            reel_timeout=45.0,
+            hdr_guard=False,
+        )
+        self.assertEqual(res.outcome, "timeout")
+        self.assertLess(adapter.now, 3.0)
+        self.assertNotIn(0, adapter.buttons)
+
     def test_detect_red_line_rejects_wet_shore_purple_bridge_and_red_outfit(self) -> None:
         """True vivid red lines pass while dull wet sand, purple bridge edges, orange lines, and solid red outfits fail."""
         if not hasattr(cv_mod.cv2, "cvtColor"):

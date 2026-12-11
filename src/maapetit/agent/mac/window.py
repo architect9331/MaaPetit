@@ -70,7 +70,12 @@ def all_windows(*, onscreen=False) -> list[dict]:
 
 
 def window_info(window_id: int) -> dict | None:
-    return next((w for w in all_windows() if int(w.get("kCGWindowNumber", 0)) == window_id), None)
+    if Quartz is None:
+        return None
+    windows = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionIncludingWindow, int(window_id)
+    ) or []
+    return dict(windows[0]) if windows else None
 
 
 def bounds(window_id: int) -> tuple[float, float, float, float] | None:

@@ -99,9 +99,20 @@ class TestMacInput(TestCase):
             move.assert_not_called()
 
     def test_capture_job_uses_property_and_tracks_retina_pixels(self):
-        self.inner.cached_image = np.zeros((1440, 2560, 3), dtype=np.uint8)
-        self.inner.post_screencap = lambda: SimpleNamespace(wait=lambda: None, succeeded=True)
+        reads = []
+        frame = np.zeros((1440, 2560, 3), dtype=np.uint8)
+        class FakeInner:
+            info = {"type": "macos", "window_id": 42}
+            def post_screencap(self):
+                return SimpleNamespace(wait=lambda: None, succeeded=True)
+            @property
+            def cached_image(self):
+                reads.append(1)
+                return frame
+        self.controller = MacController(FakeInner())
         self.controller.post_screencap().wait()
+        self.assertIs(self.controller.cached_image, frame)
+        self.assertEqual(len(reads), 1)
         self.assertEqual(self.controller.to_global(1280, 720), (740, 560))
         window.bounds.return_value = (300, 400, 1152, 720)
         self.controller.frame_size = (1152, 720)

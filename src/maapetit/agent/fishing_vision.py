@@ -2370,6 +2370,9 @@ def run_reel_loop(
     bg_ignore_segments: list[tuple[int, int, int, int]] = []
     last_bg_sample_at = -1e9
     tab_visible_streak = 0
+    rod_active_streak = 0
+    rod_active_since: float | None = None
+    last_reticle_check_at = -1e9
     red_active = False
     red_clear_streak = 0
     red_events = 0
@@ -2717,12 +2720,43 @@ def run_reel_loop(
                 elif bg_model is not None:
                     bg_model.observe_safe(now, frame)
 
+                # Anti-recast & missed-bite guards (all platforms, not just Windows HDR):
+                # 1) A cast-aiming reticle never exists while reeling a hooked fish.
+                if (
+                    not red_active
+                    and detect_reticle is not None
+                    and (now - last_reticle_check_at) >= 0.25
+                ):
+                    last_reticle_check_at = now
+                    if detect_reticle(frame) is not None:
+                        _hold(False)
+                        outcome = "caught"
+                        break
+
+                # 2) The bottom-right active cast-rod icon is hidden during side-view reeling;
+                # if it stays continuously visible after initial_lift_s, we missed the bite
+                # window and are holding LMB on an idle/unhooked cast -> exit instead of looping 45s.
+                if (
+                    not red_active
+                    and elapsed >= max(initial_lift_s, 1.5)
+                    and getattr(vision, "rod_action_ready", False)
+                ):
+                    is_rod_act = getattr(vision, "is_fishing_rod_active", None)
+                    if callable(is_rod_act) and is_rod_act(frame):
+                        rod_active_streak += 1
+                        if rod_active_since is None:
+                            rod_active_since = now
+                        if rod_active_streak >= 3 and (now - rod_active_since) >= 0.50:
+                            _hold(False)
+                            outcome = "timeout"
+                            break
+                    else:
+                        rod_active_streak = 0
+                        rod_active_since = None
+
                 if use_hdr_heartbeat:
                     held_s = (now - hold_started_at) if hold_started_at is not None else 0.0
                     if held_s >= eff_hb_hold:
-                        # A cast-aiming reticle never exists while reeling a hooked fish; if one
-                        # is visible while LMB is held, we accidentally started aiming from idle
-                        # -> release and exit immediately instead of looping cast/retract.
                         if detect_reticle is not None and detect_reticle(frame) is not None:
                             _hold(False)
                             outcome = "caught"

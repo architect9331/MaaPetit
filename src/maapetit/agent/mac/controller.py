@@ -25,6 +25,7 @@ class CaptureJob:
         self.job.wait()
         if self.job.succeeded:
             frame = self.controller.inner.cached_image
+            self.controller._cached_image = frame
             if frame is not None and getattr(frame, "size", 0):
                 self.controller.frame_size = (frame.shape[1], frame.shape[0])
         return self
@@ -38,6 +39,7 @@ class MacController:
         identity = window.window_info(self.window_id)
         self.pid = int(identity.get("kCGWindowOwnerPID", 0)) if identity else 0
         self.frame_size = None
+        self._cached_image = None
         self.held = set()
         self.buttons = set()
         self.stopped = lambda: False
@@ -52,7 +54,14 @@ class MacController:
     def ready(self):
         return not self.stopped() and self.window_alive() and window.foreground(self.window_id)
 
+    @property
+    def cached_image(self):
+        if self._cached_image is not None:
+            return self._cached_image
+        return self.inner.cached_image
+
     def post_screencap(self):
+        self._cached_image = None
         return CaptureJob(self.inner.post_screencap(), self)
 
     def to_global(self, x, y):
