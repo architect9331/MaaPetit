@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from maapetit.agent.img_types import FrameMat, MaskBool
 from maapetit.agent.client_config import node_action_params
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
 from maapetit.agent.game_view import DisplayProfile, GameFrameSizeError, require_game_frame, scale_bottom_anchored_roi
@@ -336,7 +337,7 @@ class _AssistFrameCache:
 
 @dataclass
 class _ChoiceMenuCache:
-    sig: np.ndarray | None = None
+    sig: FrameMat | None = None
     matched: str | None = None
     empty_streak: int = 0
     logged_kw: str | None = None
@@ -377,7 +378,7 @@ class PickupDetector:
         self._exact_labels: tuple[str, ...] = ()
         self._blacklist: tuple[str, ...] = ()
         self._extra_whitelist: tuple[str, ...] = ()
-        self._last_rejected_sig: np.ndarray | None = None
+        self._last_rejected_sig: FrameMat | None = None
         self._last_rejected_at: float = 0.0
         self.configure_filter(
             exact_labels=exact_labels,
@@ -421,7 +422,7 @@ class PickupDetector:
             return True
         return any(kw in norm for kw in self._extra_whitelist)
 
-    def _load_bgr(self, filename: str) -> np.ndarray | None:
+    def _load_bgr(self, filename: str) -> FrameMat | None:
         path = self._image_root / filename
         if not path.is_file():
             return None
@@ -433,7 +434,7 @@ class PickupDetector:
         return self._f_tpl is not None or self._pickup_tpl is not None
 
     @staticmethod
-    def _match_bgr(crop: np.ndarray, tpl: np.ndarray) -> tuple[float, float, int, int]:
+    def _match_bgr(crop: FrameMat, tpl: FrameMat) -> tuple[float, float, int, int]:
         if crop.shape[0] < tpl.shape[0] or crop.shape[1] < tpl.shape[1]:
             return (0.0, 0.0, 0, 0)
         cc_map = cv2.matchTemplate(crop, tpl, cv2.TM_CCOEFF_NORMED)
@@ -444,7 +445,7 @@ class PickupDetector:
         return (1.0 - sq_val, float(cc_val), lx, ly)
 
     @staticmethod
-    def _has_trailing_pill_text(crop: np.ndarray, lx: int, ly: int, th: int) -> bool:
+    def _has_trailing_pill_text(crop: FrameMat, lx: int, ly: int, th: int) -> bool:
         """Return True if the charcoal interact pill continues with text after `拾取`.
 
         In `pickup_text.png` (80x34), `拾取` spans x=17..55 and x=56..79 is dark charcoal
@@ -461,7 +462,7 @@ class PickupDetector:
         if top.size == 0 or bot.size == 0 or mid.size == 0:
             return False
 
-        def _charcoal_cols(band: np.ndarray) -> np.ndarray:
+        def _charcoal_cols(band: FrameMat) -> MaskBool:
             b = band[:, :, 0].astype(np.int16)
             g = band[:, :, 1].astype(np.int16)
             r = band[:, :, 2].astype(np.int16)
@@ -480,7 +481,7 @@ class PickupDetector:
         return int(cream_ink.sum()) >= 12
 
     @staticmethod
-    def _pill_sig(frame: np.ndarray, fy: int) -> np.ndarray:
+    def _pill_sig(frame: FrameMat, fy: int) -> FrameMat:
         y1 = max(0, fy - 20)
         y2 = min(720, fy + 20)
         crop = frame[y1:y2, 875:1055]
@@ -508,7 +509,7 @@ class PickupDetector:
             prev_box = box
         return pill_hits
 
-    def detect(self, frame: np.ndarray | None, runtime: Runtime | None = None) -> PickupHit | None:
+    def detect(self, frame: FrameMat | None, runtime: Runtime | None = None) -> PickupHit | None:
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         if not self._exact_labels and not self._extra_whitelist:
@@ -612,22 +613,22 @@ class DialogueDetector:
     ):
         self._image_root = image_root
         self._vertical_scale_fn = vertical_scale_fn
-        self._quote_template: tuple[str, np.ndarray, np.ndarray] | None = None
-        self._arrow_templates: list[tuple[str, np.ndarray, np.ndarray]] = []
-        self._dots_templates: list[tuple[str, np.ndarray, np.ndarray]] = []
-        self._interact_f_template: np.ndarray | None = None
-        self._scaled_interact_f: dict[float, np.ndarray] = {}
+        self._quote_template: tuple[str, FrameMat, FrameMat] | None = None
+        self._arrow_templates: list[tuple[str, FrameMat, FrameMat]] = []
+        self._dots_templates: list[tuple[str, FrameMat, FrameMat]] = []
+        self._interact_f_template: FrameMat | None = None
+        self._scaled_interact_f: dict[float, FrameMat] = {}
         self._scaled_templates: dict[
             float,
             tuple[
-                tuple[str, np.ndarray, np.ndarray] | None,
-                list[tuple[str, np.ndarray, np.ndarray]],
-                list[tuple[str, np.ndarray, np.ndarray]],
+                tuple[str, FrameMat, FrameMat] | None,
+                list[tuple[str, FrameMat, FrameMat]],
+                list[tuple[str, FrameMat, FrameMat]],
             ],
         ] = {}
         self._load_templates()
 
-    def _load_one(self, filename: str) -> tuple[str, np.ndarray, np.ndarray] | None:
+    def _load_one(self, filename: str) -> tuple[str, FrameMat, FrameMat] | None:
         path = self._image_root / filename
         if not path.is_file():
             return None
@@ -666,9 +667,9 @@ class DialogueDetector:
 
     @staticmethod
     def _scale_template_vertical(
-        item: tuple[str, np.ndarray, np.ndarray],
+        item: tuple[str, FrameMat, FrameMat],
         vertical_scale: float,
-    ) -> tuple[str, np.ndarray, np.ndarray]:
+    ) -> tuple[str, FrameMat, FrameMat]:
         name, bgr, alpha = item
         if abs(vertical_scale - 1.0) < 1e-6:
             return item
@@ -693,9 +694,9 @@ class DialogueDetector:
         self,
         vertical_scale: float,
     ) -> tuple[
-        tuple[str, np.ndarray, np.ndarray] | None,
-        list[tuple[str, np.ndarray, np.ndarray]],
-        list[tuple[str, np.ndarray, np.ndarray]],
+        tuple[str, FrameMat, FrameMat] | None,
+        list[tuple[str, FrameMat, FrameMat]],
+        list[tuple[str, FrameMat, FrameMat]],
     ]:
         if abs(vertical_scale - 1.0) < 1e-6:
             return (self._quote_template, self._arrow_templates, self._dots_templates)
@@ -724,7 +725,7 @@ class DialogueDetector:
         return bool(self._quote_template or self._arrow_templates or self._dots_templates)
 
     @staticmethod
-    def _match_masked(crop: np.ndarray, bgr: np.ndarray, alpha: np.ndarray) -> tuple[float, float]:
+    def _match_masked(crop: FrameMat, bgr: FrameMat, alpha: FrameMat) -> tuple[float, float]:
         if crop.shape[0] < bgr.shape[0] or crop.shape[1] < bgr.shape[1]:
             return (0.0, 0.0)
         sq_res = cv2.matchTemplate(crop, bgr, cv2.TM_SQDIFF_NORMED, mask=alpha)
@@ -736,7 +737,7 @@ class DialogueDetector:
 
     def _match_bubble_quote(
         self,
-        frame: np.ndarray,
+        frame: FrameMat,
         *,
         vertical_scale: float = 1.0,
     ) -> tuple[float, float] | None:
@@ -752,7 +753,7 @@ class DialogueDetector:
         return None
 
     @staticmethod
-    def _has_cream_bubble_body(frame: np.ndarray, *, vertical_scale: float = 1.0) -> bool:
+    def _has_cream_bubble_body(frame: FrameMat, *, vertical_scale: float = 1.0) -> bool:
         x, y, w, h = scale_bottom_anchored_roi(BUBBLE_INTERIOR_ROI, vertical_scale)
         box = frame[y : y + h, x : x + w]
         b = box[:, :, 0].astype(np.int16)
@@ -774,7 +775,7 @@ class DialogueDetector:
 
     @staticmethod
     def _extract_pill_boxes(
-        mask: np.ndarray,
+        mask: FrameMat,
         *,
         min_h: int,
         max_h: int,
@@ -810,7 +811,7 @@ class DialogueDetector:
     @classmethod
     def _find_choice_pills(
         cls,
-        frame: np.ndarray,
+        frame: FrameMat,
         *,
         vertical_scale: float = 1.0,
     ) -> list[tuple[int, int, int, int]]:
@@ -851,7 +852,7 @@ class DialogueDetector:
         found.sort(key=lambda item: (item[0], item[2]))
         return [(x, y, w, h) for _, x, y, w, h in found]
 
-    def _has_waiting_dots(self, frame: np.ndarray, *, vertical_scale: float = 1.0) -> bool:
+    def _has_waiting_dots(self, frame: FrameMat, *, vertical_scale: float = 1.0) -> bool:
         """Detect the 3-dot waiting wave (`○ ○ ○`) that cannot be sped up with F.
 
         Uses both animation-invariant blob geometry (3 aligned dots inside the
@@ -886,7 +887,7 @@ class DialogueDetector:
                 return True
         return False
 
-    def _interact_f_for_scale(self, vertical_scale: float) -> np.ndarray | None:
+    def _interact_f_for_scale(self, vertical_scale: float) -> FrameMat | None:
         tpl = getattr(self, "_interact_f_template", None)
         if tpl is None:
             return None
@@ -910,7 +911,7 @@ class DialogueDetector:
         cache[vertical_scale] = scaled
         return scaled
 
-    def _has_interact_f_prompt(self, frame: np.ndarray, *, vertical_scale: float = 1.0) -> bool:
+    def _has_interact_f_prompt(self, frame: FrameMat, *, vertical_scale: float = 1.0) -> bool:
         """Return True when the overworld `[F]` interact prompt is already visible on screen.
 
         During the closing transition of a neighbor dialogue, the farewell bubble can linger
@@ -929,7 +930,7 @@ class DialogueDetector:
 
     def detect(
         self,
-        frame: np.ndarray | None,
+        frame: FrameMat | None,
         *,
         include_waiting: bool = False,
         vertical_scale: float | None = None,
@@ -1064,16 +1065,16 @@ class Exploration(Runtime):
         self._cooking_vision = None
         self._crafting_vision = None
         self._collection_vision = None
-        self._tool_tab_tpl: np.ndarray | None = None
+        self._tool_tab_tpl: FrameMat | None = None
         self._last_frame_size_error: str | None = None
         self._coastal_reticle_checked: bool = False
         self._coastal_reticle_vision: CoastalVision | None = None
 
     @staticmethod
     def _bubble_text_sig(
-        frame: np.ndarray | None,
+        frame: FrameMat | None,
         vertical_scale: float = 1.0,
-    ) -> np.ndarray | None:
+    ) -> FrameMat | None:
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         x, y, w, h = scale_bottom_anchored_roi((370, 540, 530, 128), vertical_scale)
@@ -1082,13 +1083,13 @@ class Exploration(Runtime):
         return cv2.resize(gray, (64, 16), interpolation=cv2.INTER_AREA).astype(np.int16)
 
     @staticmethod
-    def _sig_changed(prev: np.ndarray | None, curr: np.ndarray | None) -> bool:
+    def _sig_changed(prev: FrameMat | None, curr: FrameMat | None) -> bool:
         if prev is None or curr is None:
             return True
         return float(np.abs(prev - curr).mean()) >= 3.5
 
     @staticmethod
-    def _bubble_text_changed(prev: np.ndarray | None, curr: np.ndarray | None) -> bool:
+    def _bubble_text_changed(prev: FrameMat | None, curr: FrameMat | None) -> bool:
         """Detect text changes inside the opaque cream bubble, including short 1-line pages.
 
         A single short line occupies only ~1.5-2.5% of the bubble interior, so replacing
@@ -1136,9 +1137,9 @@ class Exploration(Runtime):
 
     @staticmethod
     def _choice_menu_sig(
-        frame: np.ndarray | None,
+        frame: FrameMat | None,
         roi: tuple[int, int, int, int],
-    ) -> np.ndarray | None:
+    ) -> FrameMat | None:
         if frame is None or frame.ndim != 3:
             return None
         rx, ry, rw, rh = roi
@@ -1170,7 +1171,7 @@ class Exploration(Runtime):
 
     def _should_skip_choice_menu(
         self,
-        frame: np.ndarray,
+        frame: FrameMat,
         hit: DialogueHit,
         blacklist: tuple[str, ...],
         cache: _ChoiceMenuCache,
@@ -1313,7 +1314,7 @@ class Exploration(Runtime):
             return bool(self.controller.post_click_key(27).wait().succeeded)
         return adapter.click_window_key(27, self._assist_pause, seconds=0.06)
 
-    def _load_tool_tab_template(self) -> np.ndarray | None:
+    def _load_tool_tab_template(self) -> FrameMat | None:
         if self._tool_tab_tpl is not None:
             return self._tool_tab_tpl
         path = RESOURCE / "image" / "fishing" / "tool_tab.png"
@@ -1324,7 +1325,7 @@ class Exploration(Runtime):
             self._tool_tab_tpl = np.ascontiguousarray(raw)
         return self._tool_tab_tpl
 
-    def _is_tab_hud_visible(self, frame: np.ndarray | None) -> bool | None:
+    def _is_tab_hud_visible(self, frame: FrameMat | None) -> bool | None:
         """Fast (<0.08ms) check for whether the 3D idle HUD (`Tab` tool badge) is visible.
 
         Returns True/False when the template is loaded, or None when unavailable.
@@ -1341,7 +1342,7 @@ class Exploration(Runtime):
         cc, sq = tool_tab_match_scores(frame, tpl)
         return cc >= TOOL_TAB_CC_THRESHOLD and sq >= TOOL_TAB_SQ_THRESHOLD
 
-    def _is_auto_eat_hud_clear(self, frame: np.ndarray | None, *, tab_visible: bool | None) -> bool:
+    def _is_auto_eat_hud_clear(self, frame: FrameMat | None, *, tab_visible: bool | None) -> bool:
         """确认常驻自动吃食物按 Z 前既未在使用工具（含抛竿），也未打开大地图/来电/菜单等界面。"""
         if frame is None:
             return False
@@ -1860,19 +1861,19 @@ class Exploration(Runtime):
         last_dialogue_seen_at = 0.0
         dialogue_burst_active = False
         dialogue_miss_since: float | None = None
-        last_teardrop_sig: np.ndarray | None = None
+        last_teardrop_sig: FrameMat | None = None
         last_teardrop_at = 0.0
-        typing_acted_sig: np.ndarray | None = None
+        typing_acted_sig: FrameMat | None = None
         typing_acted_at = 0.0
-        last_choice_sig: np.ndarray | None = None
+        last_choice_sig: FrameMat | None = None
         last_choice_at = 0.0
         bg_key_stall_count = 0
-        bg_key_last_sig: np.ndarray | None = None
+        bg_key_last_sig: FrameMat | None = None
         bg_use_click_fallback = False
-        fp_reject_sig: np.ndarray | None = None
-        fp_stalled_sig: np.ndarray | None = None
-        enc_reject_sig: np.ndarray | None = None
-        enc_stalled_sig: np.ndarray | None = None
+        fp_reject_sig: FrameMat | None = None
+        fp_stalled_sig: FrameMat | None = None
+        enc_reject_sig: FrameMat | None = None
+        enc_stalled_sig: FrameMat | None = None
         bg_capable_names = frozenset({"dialogue", "fishing", "rhythm", "cooking", "crafting"})
         choice_cache = _ChoiceMenuCache()
 
