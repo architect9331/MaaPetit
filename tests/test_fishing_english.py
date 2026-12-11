@@ -103,13 +103,16 @@ class EnglishFishingStatusTests(unittest.TestCase):
         for text, expected in (
             ("没有力气时无法使用工具，试试摇树或烹饪，获得并食用食物。", True),
             ("没有力气时无法使用工具", True),
+            ("You can't use tools when you're out of Strength.", True),
             ("食用食物", False),
             ("无法使用工具", False),
         ):
             with self.subTest(text=text):
                 hit = OCRHit(text, (280, 118, 460, 28))
                 rt = SimpleNamespace(ocr=lambda **_kw: [hit])
-                result = Runtime.find_text(rt, vision.NO_STAMINA_KEYWORDS, roi=vision.CENTER_TOAST_ROI)
+                result = Runtime.find_text(
+                    rt, vision.NO_STAMINA_KEYWORDS, roi=vision.CENTER_TOAST_ROI, ignore_case=True,
+                )
                 self.assertIs(result, hit if expected else None)
 
     def test_multiplayer_vitality_guard_matches_only_the_supported_toast(self) -> None:

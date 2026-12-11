@@ -29,7 +29,7 @@ from maapetit.agent.game_view import scale_bottom_anchored_roi
 
 
 MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS = ("联机生机值已耗尽",)
-NO_STAMINA_KEYWORDS = ("没有力气时无法使用工具",)
+NO_STAMINA_KEYWORDS = ("没有力气时无法使用工具", "out of strength")
 BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
     "点击任意处领取奖励",
     "点击任意位置领取奖励",
