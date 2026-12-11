@@ -189,10 +189,8 @@ class RhythmVision:
     def _match_masked_roi(
         frame: Frame,
         roi: tuple[int, int, int, int],
-        tpl_pair: tuple[Frame, Frame] | None,
+        tpl_pair: tuple[Frame, Frame],
     ) -> float:
-        if tpl_pair is None:
-            return 0.0
         rx, ry, rw, rh = roi
         if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
             return 0.0
@@ -214,9 +212,9 @@ class RhythmVision:
 
     @staticmethod
     def _scale_banner(
-        template: tuple[Frame, Frame] | None, scale: float,
-    ) -> tuple[Frame, Frame] | None:
-        if template is None or scale == 1.0:
+        template: tuple[Frame, Frame], scale: float,
+    ) -> tuple[Frame, Frame]:
+        if scale == 1.0:
             return template
         bgr, mask = template
         h, w = bgr.shape[:2]
@@ -252,8 +250,8 @@ class RhythmVision:
         scale = self._vertical_scale()
         if scale != self._banner_scale:
             self._scaled_banners = (
-                self._scale_banner(self._listen_tpl, scale),
-                self._scale_banner(self._play_tpl, scale),
+                self._scale_banner(self._listen_tpl, scale) if self._listen_tpl is not None else None,
+                self._scale_banner(self._play_tpl, scale) if self._play_tpl is not None else None,
             )
             self._banner_scale = scale
         listen, play = self._scaled_banners
@@ -261,13 +259,15 @@ class RhythmVision:
         if fast == "PLAY":
             candidates = candidates[::-1]
         for phase, roi, template in candidates:
+            if template is None:
+                continue
             score = self._match_masked_roi(frame, self._banner_roi(roi, scale), template)
             if score >= BANNER_MATCH_THRESHOLD:
                 return BannerHit(phase, score)
         return None
 
-    def extract_host_crop(self, frame: Frame | None) -> Frame | None:
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+    def extract_host_crop(self, frame: Frame) -> Frame | None:
+        if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         x, y, w, h = HOST_POSE_ROI
         pad = HOST_POSE_SEARCH_PAD

@@ -31,14 +31,14 @@ _YELLOW_LOWER = np.array([18, 110, 160], dtype=np.uint8)
 _YELLOW_UPPER = np.array([35, 255, 255], dtype=np.uint8)
 
 
-def extract_yellow_catch_candidates(frame: Frame | None) -> list[tuple[int, int, int, int]]:
+def extract_yellow_catch_candidates(frame: Frame) -> list[tuple[int, int, int, int]]:
     """Extract padded candidate boxes inside `CATCH_SEARCH_ROI` at half resolution (4x faster).
 
     Returns coordinates `(px0, py0, px1, py1)` relative to `CATCH_SEARCH_ROI` so multiple
     detectors (`TongsVision`, `BugNetVision`) can share a single HSV + connected-components
     pass per frame.
     """
-    if frame is None or frame.ndim != 3:
+    if frame.ndim != 3:
         return []
     rx, ry, rw, rh = CATCH_SEARCH_ROI
     if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:

@@ -263,11 +263,11 @@ def _click_cancel_box(
 
 def _settle_choice_hit(
     runtime: Any,
-    hit: OCRHitLike | None,
+    hit: OCRHitLike,
     finder: Callable[[Iterable[OCRHitLike]], OCRHitLike | None],
-) -> OCRHitLike | None:
+) -> OCRHitLike:
     """Wait briefly when a right-side choice capsule is still sliding leftward into position."""
-    if hit is None or getattr(runtime, "stopped", False):
+    if getattr(runtime, "stopped", False):
         return hit
     box = getattr(hit, "box", None)
     if not box or len(box) != 4:
@@ -301,7 +301,7 @@ def _settle_choice_hit(
     return best_hit
 
 
-def _settle_cancel_hit(runtime: Any, cancel_hit: OCRHitLike | None) -> OCRHitLike | None:
+def _settle_cancel_hit(runtime: Any, cancel_hit: OCRHitLike) -> OCRHitLike:
     return _settle_choice_hit(runtime, cancel_hit, _find_cancel_hit)
 
 
@@ -364,9 +364,9 @@ def _confirm_miracle_food_dialog(
 
         confirm_hit = _retry_delayed_dialog_hit(runtime, _probe_miracle_button)
 
-    confirm_hit = _settle_choice_hit(runtime, confirm_hit, _find_miracle_confirm_hit)
     if confirm_hit is None:
         return False
+    confirm_hit = _settle_choice_hit(runtime, confirm_hit, _find_miracle_confirm_hit)
     if not _click_cancel_box(runtime, confirm_hit.box, post_delay=0.35, hold_alt=hold_alt):
         return False
     runtime.log("检测到奇迹美味料理的食用确认框，已自动确认食用。", detail=True)
@@ -410,9 +410,8 @@ def _dismiss_overeat_confirm_detailed(
             lambda refreshed: _find_cancel_hit(runtime.ocr(roi=OVEREAT_CHOICE_ROI, frame=refreshed)),
         )
 
-    cancel_hit = _settle_cancel_hit(runtime, cancel_hit)
-
     if cancel_hit is not None:
+        cancel_hit = _settle_cancel_hit(runtime, cancel_hit)
         if not _click_cancel_box(runtime, cancel_hit.box, post_delay=0.35, hold_alt=False):
             return (False, is_miracle)
         _log_overeat_dismissed(runtime, is_miracle=is_miracle, via_escape=False)
@@ -504,10 +503,7 @@ class _SafeEatSession:
             retried = True
             if retry_idx == 0 and retry_cancel_hit is not None:
                 retry_cancel_hit = _settle_cancel_hit(self.runtime, retry_cancel_hit)
-                if retry_cancel_hit is not None:
-                    _click_cancel_box(self.runtime, retry_cancel_hit.box, post_delay=0.35, hold_alt=True)
-                else:
-                    self.runtime.press_key(VK_ESCAPE, post_delay=0.35)
+                _click_cancel_box(self.runtime, retry_cancel_hit.box, post_delay=0.35, hold_alt=True)
             else:
                 self.runtime.press_key(VK_ESCAPE, post_delay=0.35)
             if self.runtime.stopped:
@@ -886,8 +882,8 @@ class FoodVision:
         self._empty_gray = self._load_gray("food_empty.png")
         self._zero_mask = self._load_gray("food_zero_mask.png")
         self._no_stamina_gray = self._load_gray("food_no_stamina.png")
-        self._z_templates = self._scaled_hud_templates(self._z_tpl)
-        self._empty_templates = self._scaled_hud_templates(self._empty_gray)
+        self._z_templates = self._scaled_hud_templates(self._z_tpl) if self._z_tpl is not None else ()
+        self._empty_templates = self._scaled_hud_templates(self._empty_gray) if self._empty_gray is not None else ()
         if self._zero_mask is not None:
             x, y, w, h = cv2.boundingRect(self._zero_mask)
             self._zero_shape = self._zero_mask[y:y + h, x:x + w]
@@ -895,9 +891,7 @@ class FoodVision:
             self._zero_shape = None
 
     @staticmethod
-    def _scaled_hud_templates(image: Frame | None) -> tuple[Frame, ...]:
-        if image is None:
-            return ()
+    def _scaled_hud_templates(image: Frame) -> tuple[Frame, ...]:
         h, w = image.shape[:2]
         scaled = tuple(
             cv2.resize(image, (w, max(1, round(h * scale))), interpolation=cv2.INTER_LINEAR)

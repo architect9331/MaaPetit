@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
-from maapetit.agent.img_types import Frame, MaskBool
+from maapetit.agent.img_types import Frame, I16Array, MaskBool
 from maapetit.agent.client_config import node_action_params
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
 from maapetit.agent.game_view import DisplayProfile, GameFrameSizeError, require_game_frame, scale_bottom_anchored_roi
@@ -481,7 +481,7 @@ class PickupDetector:
         return int(cream_ink.sum()) >= 12
 
     @staticmethod
-    def _pill_sig(frame: Frame, fy: int) -> Frame:
+    def _pill_sig(frame: Frame, fy: int) -> I16Array:
         y1 = max(0, fy - 20)
         y2 = min(720, fy + 20)
         crop = frame[y1:y2, 875:1055]
@@ -935,7 +935,7 @@ class DialogueDetector:
         include_waiting: bool = False,
         vertical_scale: float | None = None,
     ) -> DialogueHit | None:
-        if frame is None or getattr(frame, "ndim", 0) != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         v_scale = self._resolve_vertical_scale(vertical_scale)
         if not self._has_cream_bubble_body(frame, vertical_scale=v_scale):
@@ -1072,10 +1072,10 @@ class Exploration(Runtime):
 
     @staticmethod
     def _bubble_text_sig(
-        frame: Frame | None,
+        frame: Frame,
         vertical_scale: float = 1.0,
-    ) -> Frame | None:
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+    ) -> I16Array | None:
+        if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         x, y, w, h = scale_bottom_anchored_roi((370, 540, 530, 128), vertical_scale)
         crop = frame[y : y + h, x : x + w]
@@ -1137,10 +1137,10 @@ class Exploration(Runtime):
 
     @staticmethod
     def _choice_menu_sig(
-        frame: Frame | None,
+        frame: Frame,
         roi: tuple[int, int, int, int],
-    ) -> Frame | None:
-        if frame is None or frame.ndim != 3:
+    ) -> I16Array | None:
+        if frame.ndim != 3:
             return None
         rx, ry, rw, rh = roi
         if rw <= 0 or rh <= 0 or frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
@@ -1342,10 +1342,8 @@ class Exploration(Runtime):
         cc, sq = tool_tab_match_scores(frame, tpl)
         return cc >= TOOL_TAB_CC_THRESHOLD and sq >= TOOL_TAB_SQ_THRESHOLD
 
-    def _is_auto_eat_hud_clear(self, frame: Frame | None, *, tab_visible: bool | None) -> bool:
+    def _is_auto_eat_hud_clear(self, frame: Frame, *, tab_visible: bool | None) -> bool:
         """确认常驻自动吃食物按 Z 前既未在使用工具（含抛竿），也未打开大地图/来电/菜单等界面。"""
-        if frame is None:
-            return False
         if tab_visible is False:
             return False
         from maapetit.agent.fishing_vision import (

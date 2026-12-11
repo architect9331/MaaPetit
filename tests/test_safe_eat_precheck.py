@@ -210,9 +210,6 @@ class TestMakePreEatReadyFn(unittest.TestCase):
                 self.assertFalse(ready_fn(frame), f"should reject when {key}={bad_val!r}")
                 state[key] = orig
             self.assertTrue(ready_fn(frame))
-        # DialogueDetector.detect 对非 ndarray 帧安全返回 None（与 is_map_overlay_frame 同级防御）。
-        det = object.__new__(exp_mod.DialogueDetector)
-        self.assertIsNone(det.detect("non_ndarray_frame"))  # type: ignore[arg-type]
 
 
 class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
