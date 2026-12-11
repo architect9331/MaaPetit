@@ -21,7 +21,6 @@ Built on verified 《星布谷地》 fishing mechanics (referencing `mywen35-bee
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
 
 from maapetit.agent.img_types import Frame
 from maapetit.agent.bazaar_fishing_vision import (
@@ -152,8 +151,11 @@ class FishingAction(BaseFishingAction):
         auto_eat = bool(params.get("auto_eat", True))
         auto_aim = bool(params.get("auto_aim", True))
         record_harvest = bool(params.get("record_harvest", True))
-        auto_claim_footprints = bool(params.get("auto_claim_footprints", False))
-        footprints_vision = CollectionAssistVision()
+        footprints_vision = (
+            CollectionAssistVision()
+            if bool(params.get("auto_claim_footprints", False))
+            else None
+        )
         footprints_state = HudFootprintsClaimState()
         raw_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
         # Stationary fishing supports gold prioritization without stalling at freshwater ponds.
@@ -172,7 +174,7 @@ class FishingAction(BaseFishingAction):
         eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
         fp_note = (
             " + 自动领足迹"
-            if (auto_claim_footprints and footprints_vision.ready)
+            if (footprints_vision is not None and footprints_vision.ready)
             else ""
         )
         runtime.log(
@@ -284,7 +286,7 @@ class FishingAction(BaseFishingAction):
                     if not ensure_fishing_rod_equipped(runtime, adapter, vision, frame=pre_frame):
                         return False
                     pre_frame = runtime.capture()
-                    if auto_claim_footprints and not runtime.stopped:
+                    if footprints_vision is not None and not runtime.stopped:
                         fp_res = maybe_claim_hud_footprints(
                             runtime,
                             pre_frame,
@@ -744,7 +746,7 @@ class FishingAction(BaseFishingAction):
                 runtime.sleep(0.55 if (reel_outcome == "caught" and record_harvest) else 0.65)
                 if (
                     reel_outcome == "caught"
-                    and auto_claim_footprints
+                    and footprints_vision is not None
                     and not runtime.stopped
                 ):
                     maybe_claim_hud_footprints(

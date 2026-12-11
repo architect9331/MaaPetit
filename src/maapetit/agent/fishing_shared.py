@@ -11,7 +11,6 @@ from dataclasses import dataclass, fields
 import sys
 from typing import Any, Callable, Mapping, Sequence
 
-import numpy as np
 from maa.custom_action import CustomAction
 
 from maapetit.agent import fishing_vision as _fv, food_vision as _food_v

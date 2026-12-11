@@ -26,12 +26,10 @@ Fishing & Safety:
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 import math
 from typing import NotRequired, TypedDict
-
-import numpy as np
 
 from maapetit.agent.img_types import Frame
 from maapetit.agent.bazaar_fishing_vision import (
