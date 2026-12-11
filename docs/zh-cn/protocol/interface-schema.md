@@ -111,7 +111,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 | 名称 | 中文标签 | 定义文件 | 分组 | 默认勾选 | 入口节点 `entry` | 执行脚本与特殊属性 | 关联选项 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `start_game` | 启动游戏 | `tasks/StartGame.json` | `game_control` | `true` | `MaaPetit_StartGame` | `./python/python.exe ./agent/start_game.py`；`required: true`, `cancel_on_stop: true` | `StartGameProgram`, `StartGameTimeout` |
+| `start_game` | 启动游戏 | `tasks/StartGame.json` | `game_control` | `true` | `MaaPetit_StartGame` | `./python/python.exe -m maapetit.agent.start_game`；`required: true`, `cancel_on_stop: true` | `StartGameProgram`, `StartGameTimeout` |
 
 ### 正式任务与开发任务（`task`）
 
@@ -240,6 +240,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `AssistAutoBug` | 自动捕虫 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistRhythm` | 自动节奏挑战 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistCooking` | 辅助做菜 | `switch` | `"No"` | `Yes`, `No` |
+| `AssistCrafting` | 辅助制作 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistFootprints` | 足迹手册自动领取 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistEncyclopedia` | 万象收藏自动领取 | `switch` | `"No"` | `Yes`, `No` |
 | `AssistPickupAllowPick` | 常规拾取（[F] 拾取） | `switch` | `"Yes"` | `Yes`, `No` |

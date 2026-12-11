@@ -1614,6 +1614,11 @@ export default {
         shortLabel: 'Cooking',
         hint: 'Presses Esc to skip cooking cutscenes and dismiss Item Obtained without moving the mouse',
       },
+      AssistCrafting: {
+        label: 'Crafting Assist',
+        shortLabel: 'Crafting',
+        hint: 'Presses Esc to skip workbench crafting cutscenes and clicks Continue Crafting without affecting other cutscenes',
+      },
       AssistFootprints: {
         label: 'Footprints Auto-Claim',
         shortLabel: 'Footprints',

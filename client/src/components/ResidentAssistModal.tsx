@@ -11,6 +11,7 @@ import {
   Fish,
   Footprints,
   Gift,
+  Hammer,
   Hand,
   MessageSquareMore,
   Music,
@@ -55,6 +56,7 @@ export const ASSIST_ITEMS: readonly AssistItemMeta[] = [
   { key: 'AssistAutoBug', category: 'activity', icon: Bug },
   { key: 'AssistRhythm', category: 'activity', icon: Music },
   { key: 'AssistCooking', category: 'activity', icon: CookingPot },
+  { key: 'AssistCrafting', category: 'activity', icon: Hammer },
   { key: 'AssistFootprints', category: 'claim', icon: Footprints },
   { key: 'AssistEncyclopedia', category: 'claim', icon: BookOpen },
 ];
@@ -463,7 +465,8 @@ export function ResidentAssistModal({
                           isPage
                             ? clsx(
                                 'px-4 py-2.5',
-                                !isLastRow && 'border-b border-border',
+                                idx < items.length - 1 && 'border-b border-border',
+                                isLastRow && 'md:border-b-0',
                                 isLeftCol && 'md:border-r md:border-border',
                                 checked
                                   ? isLive && assistStatus === 'error'
