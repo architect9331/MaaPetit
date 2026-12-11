@@ -16,14 +16,14 @@ Design highlights (aligned with MaaNikki's adventure report architecture):
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 import os
 from pathlib import Path
 import re
 import time
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 from uuid import uuid4
 
 from maapetit.agent.daily.clock import server_day_key, server_now
@@ -176,7 +176,7 @@ def _stats_lock(root: Path | None = None):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-def _blank_ledger(account_key: str = "default") -> dict:
+def _blank_ledger(account_key: str = "default") -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
         "scope": "fishing_stats",
@@ -187,7 +187,7 @@ def _blank_ledger(account_key: str = "default") -> dict:
     }
 
 
-def _empty_mode_bucket() -> dict:
+def _empty_mode_bucket() -> dict[str, Any]:
     return {
         "sessions": 0,
         "completed": 0,
@@ -207,7 +207,7 @@ def _empty_mode_bucket() -> dict:
     }
 
 
-def _empty_totals() -> dict:
+def _empty_totals() -> dict[str, Any]:
     return {
         "first_recorded_at": None,
         "active_days": 0,
@@ -283,10 +283,10 @@ def _merge_rare_fish_map(
     return rarity_map, purple_named, gold_named
 
 
-def _sanitize_meta(meta: dict | None) -> dict:
-    if not isinstance(meta, dict):
+def _sanitize_meta(meta: Mapping[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(meta, Mapping):
         return {}
-    cleaned: dict = {}
+    cleaned: dict[str, Any] = {}
     for k, v in list(meta.items())[:24]:
         ks = str(k or "").strip()[:40]
         if not ks or v is None:
@@ -296,9 +296,9 @@ def _sanitize_meta(meta: dict | None) -> dict:
     return cleaned
 
 
-def _sanitize_hourly(hourly: dict | None) -> dict[str, dict[str, int]]:
+def _sanitize_hourly(hourly: Mapping[str, Any] | None) -> dict[str, dict[str, int]]:
     cleaned: dict[str, dict[str, int]] = {}
-    if not isinstance(hourly, dict):
+    if not isinstance(hourly, Mapping):
         return cleaned
     for raw_hour, raw_bucket in hourly.items():
         if not isinstance(raw_bucket, dict):
@@ -329,8 +329,8 @@ def _sanitize_hourly(hourly: dict | None) -> dict[str, dict[str, int]]:
     return cleaned
 
 
-def _sanitize_last_catch(last_catch: dict | None) -> dict | None:
-    if not isinstance(last_catch, dict):
+def _sanitize_last_catch(last_catch: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(last_catch, Mapping):
         return None
     caught_at = str(last_catch.get("time") or "").strip()[:40]
     if not caught_at:
@@ -353,7 +353,7 @@ def _sanitize_last_catch(last_catch: dict | None) -> dict | None:
     }
 
 
-def _recompute_day(day_doc: dict) -> dict:
+def _recompute_day(day_doc: dict[str, Any]) -> dict[str, Any]:
     sessions = day_doc.get("sessions")
     if not isinstance(sessions, list):
         sessions = []
@@ -364,8 +364,8 @@ def _recompute_day(day_doc: dict) -> dict:
     merged_fish_rarity: dict[str, str] = {}
     merged_radiant_fish: dict[str, int] = {}
     merged_hourly: dict[str, dict[str, int]] = {}
-    latest_catch: dict | None = None
-    by_mode: dict[str, dict] = {}
+    latest_catch: dict[str, Any] | None = None
+    by_mode: dict[str, dict[str, Any]] = {}
     total_casts = 0
     total_catches = 0
     total_gold = 0
@@ -513,10 +513,10 @@ def _recompute_day(day_doc: dict) -> dict:
     return res
 
 
-def _recompute_totals(days: dict[str, dict]) -> dict:
+def _recompute_totals(days: dict[str, dict[str, Any]]) -> dict[str, Any]:
     totals = _empty_totals()
-    fish_stats: dict[str, dict] = {}
-    by_mode: dict[str, dict] = {}
+    fish_stats: dict[str, dict[str, Any]] = {}
+    by_mode: dict[str, dict[str, Any]] = {}
     active_days = 0
     first_at: str | None = None
     best_cph = 0.0
@@ -652,8 +652,8 @@ def upsert_fishing_session(
     fish_rarity: dict[str, str] | None = None,
     radiant_fish: dict[str, int] | Counter[str] | None = None,
     hourly: dict[str, dict[str, int]] | None = None,
-    last_catch: dict | None = None,
-    meta: dict | None = None,
+    last_catch: Mapping[str, Any] | None = None,
+    meta: Mapping[str, Any] | None = None,
     ended_at: str | None = None,
     root: Path | None = None,
     account_key: str = "default",
@@ -669,7 +669,7 @@ def upsert_fishing_session(
     radiant_fish_map = _sanitize_fish_map(radiant_fish)
     merged_rarity, named_purple, named_gold_rarity = _merge_rare_fish_map(fish_map, fish_rarity)
     safe_catches = max(0, int(catches or 0))
-    entry: dict = {
+    entry: dict[str, Any] = {
         "id": f"{day_key}-{session_id}",
         "session_id": str(session_id),
         "mode": str(mode if mode in VALID_MODES else "spot"),
@@ -757,7 +757,7 @@ class FishingSessionTracker:
         mode: str,
         *,
         record_harvest: bool = True,
-        meta: dict | None = None,
+        meta: Mapping[str, Any] | None = None,
         root: Path | None = None,
         min_flush_interval_s: float = 2.0,
         clock: Callable[[], float] | None = None,
@@ -765,7 +765,7 @@ class FishingSessionTracker:
     ) -> None:
         self.mode = mode if mode in VALID_MODES else "spot"
         self.record_harvest = bool(record_harvest)
-        self.meta: dict = dict(meta or {})
+        self.meta: dict[str, Any] = dict(meta or {})
         self.root = root
         self.account_key = normalize_account_key(account_key)
         self.min_flush_interval_s = max(0.0, float(min_flush_interval_s))
@@ -801,7 +801,7 @@ class FishingSessionTracker:
         self.radiant_fish: Counter[str] = Counter()
         self._hourly_catches: Counter[str] = Counter()
         self._hourly_active_secs: dict[str, float] = {}
-        self.last_catch: dict | None = None
+        self.last_catch: dict[str, Any] | None = None
 
     def _now_dt(self) -> datetime:
         return server_now()
@@ -932,7 +932,7 @@ class FishingSessionTracker:
         fish: Counter[str] | dict[str, int] | None = None,
         fish_rarity: dict[str, str] | None = None,
         radiant_fish: Counter[str] | dict[str, int] | None = None,
-        meta: dict | None = None,
+        meta: Mapping[str, Any] | None = None,
     ) -> None:
         if casts is not None:
             self.casts = max(0, int(casts))
@@ -985,7 +985,7 @@ class FishingSessionTracker:
         eats: int | None = None,
         escaped: int | None = None,
         timeouts: int | None = None,
-        meta: dict | None = None,
+        meta: Mapping[str, Any] | None = None,
     ) -> None:
         cur_dt = self._advance_hourly_time()
         self.catches += 1
@@ -1070,7 +1070,7 @@ class FishingSessionTracker:
         fish: Counter[str] | dict[str, int] | None = None,
         fish_rarity: dict[str, str] | None = None,
         radiant_fish: Counter[str] | dict[str, int] | None = None,
-        meta: dict | None = None,
+        meta: Mapping[str, Any] | None = None,
     ) -> bool:
         if self._finished:
             return False
