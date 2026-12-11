@@ -2238,7 +2238,8 @@ class Exploration(Runtime):
                     now_s = wall_time.monotonic()
                     in_dialogue_guard = dialogue_active_now or (now_s - last_dialogue_seen_at) < 0.55
                     if (
-                        not in_dialogue_guard
+                        frame is not None
+                        and not in_dialogue_guard
                         and sprint_button_state(frame, vertical_scale=self.capture_vertical_scale) is False
                         and adapter.foreground()
                         and not self.stopped

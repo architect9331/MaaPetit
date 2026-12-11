@@ -1988,6 +1988,11 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
             capture=lambda: frame,
             sleep=lambda _s: None,
             log=lambda *a, **kw: None,
+            find_text=lambda *a, **kw: None,
+            click_text=lambda *a, **kw: None,
+            press_key=lambda *a, **kw: False,
+            click=lambda *a, **kw: False,
+            ocr=lambda *a, **kw: [],
         )
 
         # Case 1: Ocean is simply behind the camera -> in-place 360 scan recovers with ZERO forward steps.

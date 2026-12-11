@@ -180,26 +180,26 @@ _TRACK_START_KEYWORDS = ("寻找友邻", "寻找设施", "寻找房屋", "寻找
 def _close_map_safe(runtime: Runtime, *, max_attempts: int = 3) -> bool:
     """安全关闭大地图：优先按 `VK_M`，仅 OCR 确认仍在地图界面时才点关闭按钮防误点右上角背包。"""
     for _ in range(max(1, int(max_attempts))):
-        if getattr(runtime, "stopped", False):
+        if runtime.stopped:
             return False
         frame = runtime.capture()
-        if frame is None or not _is_map_open(runtime, frame):
+        if not _is_map_open(runtime, frame):
             return True
         runtime.press_key(VK_M, post_delay=0.45)
-        if getattr(runtime, "stopped", False):
+        if runtime.stopped:
             return False
         after_m = runtime.capture()
-        if after_m is None or not _is_map_open(runtime, after_m):
+        if not _is_map_open(runtime, after_m):
             return True
         runtime.click(MAP_CLOSE_PT[0], MAP_CLOSE_PT[1], post_delay=0.45)
     final_f = runtime.capture()
-    return final_f is None or not _is_map_open(runtime, final_f)
+    return not _is_map_open(runtime, final_f)
 
 
 def _select_map_target(runtime: Runtime, target_name: str, *, category: str = "友邻") -> bool:
     """在已打开的大地图底部列表中选中指定目标（先模板快速匹配，再头像槽 OCR 扫描）。"""
     frame = runtime.capture()
-    if category and callable(getattr(runtime, "click_text", None)):
+    if category:
         runtime.click_text(category, roi=MAP_TABS_ROI, post_delay=0.45, frame=frame)
         frame = runtime.capture()
 
@@ -232,10 +232,6 @@ def _click_cancel_track_btn(runtime: Runtime, frame: Frame) -> bool:
     hit = runtime.find_text(_TRACK_CANCEL_KEYWORDS, roi=MAP_TRACK_BTN_ROI, frame=frame)
     if hit is None:
         return False
-    click_text_fn = getattr(runtime, "click_text", None)
-    if callable(click_text_fn):
-        if click_text_fn(_TRACK_CANCEL_KEYWORDS, roi=MAP_TRACK_BTN_ROI, post_delay=0.55, frame=frame) is not None:
-            return True
     cx, cy = hit.center
     runtime.click(cx, cy, post_delay=0.55)
     return True
@@ -251,8 +247,8 @@ def start_map_tracking(
     """Open Map (or reuse open Map when `map_already_open=True`), select `target_name`, and start tracking."""
     if map_already_open:
         cur = runtime.capture()
-        if cur is None or not _is_map_open(runtime, cur):
-            if cur is not None and _is_already_tracking_on_hud(runtime, cur, target_name):
+        if not _is_map_open(runtime, cur):
+            if _is_already_tracking_on_hud(runtime, cur, target_name):
                 return True
             if not open_map(runtime):
                 runtime.log("未能打开地图界面，无法启动自动寻路。")
@@ -273,27 +269,21 @@ def start_map_tracking(
     # 若目标已处于追踪状态，按钮为「取消寻找」——严禁误点取消！
     btn_frame = runtime.capture()
     if runtime.find_text(_TRACK_CANCEL_KEYWORDS, roi=MAP_TRACK_BTN_ROI, frame=btn_frame) is None:
-        click_text_fn = getattr(runtime, "click_text", None)
-        clicked = (
-            click_text_fn(_TRACK_START_KEYWORDS, roi=MAP_TRACK_BTN_ROI, post_delay=0.9, frame=btn_frame)
-            if callable(click_text_fn)
-            else None
-        )
-        if clicked is None:
+        if runtime.click_text(_TRACK_START_KEYWORDS, roi=MAP_TRACK_BTN_ROI, post_delay=0.9, frame=btn_frame) is None:
             runtime.click(MAP_TRACK_BTN_FALLBACK[0], MAP_TRACK_BTN_FALLBACK[1], post_delay=0.9)
 
     # 此时游戏内追踪已处于激活态；若关图失败或抛错，先取消追踪再返回 False，防止青色信标孤儿残留。
     try:
         closed = _close_map_safe(runtime)
     except Exception:
-        if not getattr(runtime, "stopped", False):
+        if not runtime.stopped:
             try:
                 cancel_map_tracking(runtime, target_name=target_name, category=category, map_already_open=True)
             except Exception:
                 pass
         raise
     if not closed:
-        if not getattr(runtime, "stopped", False):
+        if not runtime.stopped:
             try:
                 cancel_map_tracking(runtime, target_name=target_name, category=category, map_already_open=True)
             except Exception:
@@ -310,11 +300,11 @@ def cancel_map_tracking(
     map_already_open: bool = False,
 ) -> bool:
     """在大地图中取消当前「寻找友邻/追踪」信标并安全关闭地图，避免青色信标常驻 HUD。"""
-    if getattr(runtime, "stopped", False):
+    if runtime.stopped:
         return False
     if map_already_open:
         cur = runtime.capture()
-        if cur is None or not _is_map_open(runtime, cur):
+        if not _is_map_open(runtime, cur):
             if not open_map(runtime):
                 return False
     elif not open_map(runtime):
@@ -331,28 +321,27 @@ def cancel_map_tracking(
         if not canceled:
             # 按名选人 OCR 漏字或点击后未出现取消按钮时，兜底遍历有头像槽位查找带取消按钮的目标。
             frame = runtime.capture()
-            if category and callable(getattr(runtime, "click_text", None)):
+            if category:
                 runtime.click_text(category, roi=MAP_TABS_ROI, post_delay=0.45, frame=frame)
                 frame = runtime.capture()
-            if frame is not None:
-                for sx in MAP_PORTRAIT_XS:
-                    if getattr(runtime, "stopped", False):
-                        break
-                    if not _slot_has_portrait(frame, sx):
-                        continue
-                    runtime.click(sx, MAP_PORTRAIT_Y, post_delay=0.4)
-                    if _click_cancel_track_btn(runtime, runtime.capture()):
-                        canceled = True
-                        break
+            for sx in MAP_PORTRAIT_XS:
+                if runtime.stopped:
+                    break
+                if not _slot_has_portrait(frame, sx):
+                    continue
+                runtime.click(sx, MAP_PORTRAIT_Y, post_delay=0.4)
+                if _click_cancel_track_btn(runtime, runtime.capture()):
+                    canceled = True
+                    break
     finally:
-        if not getattr(runtime, "stopped", False):
+        if not runtime.stopped:
             _close_map_safe(runtime)
     return canceled
 
 
 def _is_sprinting(frame: Frame, *, vertical_scale: float = 1.0) -> bool:
     """检测右下角奔跑按钮的径向暖金光晕，并对比外围背景环带与内部结构对比度防晴天亮金沙滩透底误判。"""
-    if frame is None or getattr(frame, "ndim", 0) != 3 or getattr(frame, "size", 0) == 0:
+    if frame.ndim != 3 or frame.size == 0:
         return False
     h, w = frame.shape[:2]
     rx, ry, rw, rh = scale_bottom_anchored_roi(SPRINT_GLOW_ROI, vertical_scale)
@@ -412,9 +401,9 @@ def _is_sprinting(frame: Frame, *, vertical_scale: float = 1.0) -> bool:
     return (inner_gold - outer_gold) >= 0.08 or hi_boost
 
 
-def sprint_button_state(frame: Frame | None, *, vertical_scale: float = 1.0) -> bool | None:
+def sprint_button_state(frame: Frame, *, vertical_scale: float = 1.0) -> bool | None:
     """确认跑步图标存在后判定金色光晕。图标缺失或被遮挡时返回 None。"""
-    if frame is None or frame.ndim != 3 or frame.shape[2] != 3:
+    if frame.ndim != 3 or frame.shape[2] != 3:
         return None
 
     rx, ry, rw, rh = scale_bottom_anchored_roi((1202, 640, 44, 55), vertical_scale)
@@ -751,7 +740,7 @@ class BeaconNavigator:
                 # 2. 可选提前到达回调（如内陆返海看到下视野近岸海面）与跳跃提示检测。
                 now = wall_time.monotonic()
                 if (
-                    callable(arrival_check_fn)
+                    arrival_check_fn is not None
                     and (now - nav_started_at) >= 3.0
                     and (now - last_arrival_chk_at) >= 0.8
                 ):

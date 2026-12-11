@@ -554,7 +554,7 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
         _draw_map_arrow(base_map, 520, 290)
         keys: list[int] = []; clicks: list[tuple[int, int]] = []
         is_open = lambda kw, roi=None, frame=None: (950, 40) if ("区域负荷" in str(kw) or "友邻" in str(kw)) else None
-        rt = SimpleNamespace(stopped=False, capture=lambda: base_map, find_text=is_open, press_key=lambda k, post_delay=0.0: keys.append(k), click=lambda x, y, post_delay=0.0: clicks.append((x, y)), ocr=lambda roi=None, frame=None: (), log=lambda *a, **kw: None)
+        rt = SimpleNamespace(stopped=False, capture=lambda: base_map, find_text=is_open, press_key=lambda k, post_delay=0.0: keys.append(k), click=lambda x, y, post_delay=0.0: clicks.append((x, y)), swipe=lambda *a, **kw: False, ocr=lambda roi=None, frame=None: (), log=lambda *a, **kw: None)
         with patch.object(bn_mod, "open_map", return_value=True):
             res = mr_mod.locate_player_on_map_4way(rt)
         self.assertTrue(res["found"] and res["map_open"] and res["frame"] is not None)
@@ -650,7 +650,7 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
         def _press(k: int, post_delay: float = 0.0) -> None:
             pressed.append(k)
             if k == bn_mod.VK_M: map_state["open"] = False
-        rt_c = SimpleNamespace(stopped=False, capture=lambda: dummy, find_text=_find_text, click=_click, press_key=_press)
+        rt_c = SimpleNamespace(stopped=False, capture=lambda: dummy, find_text=_find_text, click=_click, click_text=lambda *a, **kw: None, press_key=_press)
         self.assertTrue(bn_mod.cancel_map_tracking(rt_c, target_name="艾莎莎尼", map_already_open=True))
         self.assertTrue(map_state["canceled"] and bn_mod.VK_M in pressed and (1135, 527) in clicked)
 
@@ -887,6 +887,7 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
 
         rt = SimpleNamespace(
             stopped=False, capture=lambda: frame, find_text=_ft, click=_ck,
+            click_text=lambda *a, **kw: None,
             press_key=lambda k, post_delay=0.0: st.__setitem__("open", False) if k == bn_mod.VK_M else None,
             log=lambda *a, **kw: None,
         )
@@ -899,6 +900,7 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
             stopped=False, capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
             find_text=lambda kw, roi=None, frame=None: (1135, 527) if roi == bn_mod.MAP_TRACK_BTN_ROI else None,
             click=lambda *a, **kw: None,
+            click_text=lambda *a, **kw: None,
         )
         with (
             patch.object(bn_mod, "_load_bgr", return_value=np.zeros((20, 20, 3), dtype=np.uint8)),
@@ -909,6 +911,7 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
         # 3) start_map_tracking 点击追踪后关图失败 -> 必调 cancel_map_tracking 清理青色信标并返 False。
         rt_cf = SimpleNamespace(
             stopped=False, capture=lambda: frame, click=lambda *a, **kw: None,
+            click_text=lambda *a, **kw: None,
             press_key=lambda *a, **kw: None, log=lambda *a, **kw: None,
             find_text=lambda kw, roi=None, frame=None: (950, 40) if roi == bn_mod.MAP_HEADER_ROI else None,
         )
