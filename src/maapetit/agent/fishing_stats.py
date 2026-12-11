@@ -77,10 +77,14 @@ def extract_uid_from_texts(texts: Iterable[str]) -> str | None:
     for line in lines:
         match = _UID_LABEL_RE.search(line)
         if match:
-            return match.group(1)
+            start, end = match.span(1)
+            return line[start:end]
     joined = "".join("".join(lines).split())
     match = _UID_LABEL_RE.search(joined)
-    return match.group(1) if match else None
+    if match:
+        start, end = match.span(1)
+        return joined[start:end]
+    return None
 
 
 def detect_account_key(

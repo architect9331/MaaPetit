@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import math
 from pathlib import Path
 import time as wall_time
 
@@ -330,7 +331,7 @@ def encyclopedia_main_target(bx: int, by: int) -> tuple[str, int, int]:
     best: tuple[float, str, int, int] | None = None
     for name, cx, cy in ENCYCLOPEDIA_MAIN_TARGETS:
         if cx <= bx + 18 and cy >= by - 18:
-            dist = ((bx - cx) ** 2 + (by - cy) ** 2) ** 0.5
+            dist = math.hypot(bx - cx, by - cy)
             if dist <= 150.0 and (best is None or dist < best[0]):
                 best = (dist, name, cx, cy)
     if best is not None:

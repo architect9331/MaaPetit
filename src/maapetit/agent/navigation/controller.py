@@ -712,7 +712,7 @@ class Win32ForegroundInput(ForegroundInput):
             buf = ctypes.create_unicode_buffer(2048)
             size = wintypes.DWORD(len(buf))
             if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
-                raw = buf.value.strip()
+                raw = str(buf.value).strip()
                 if raw:
                     return raw.replace("/", "\\").rsplit("\\", 1)[-1] or None
             return None

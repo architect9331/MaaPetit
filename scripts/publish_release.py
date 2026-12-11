@@ -36,6 +36,12 @@ RELEASE_FILES = (
 )
 
 
+def _require_str(value: object, context: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"Expected string for {context}, got {type(value).__name__}")
+    return value
+
+
 def api(path: str, method: str = "GET", data=None, *, missing_ok: bool = False):
     request = urllib.request.Request(
         f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/{path}",
@@ -138,12 +144,15 @@ def verify_packages(version: str) -> dict[str, str]:
     prefix = f"MaaPetit-v{version}"
     names = [f"{prefix}-win-x86_64.zip", f"{prefix}-source.zip"]
     sums = ROOT / "artifacts" / f"{prefix}-SHA256SUMS.txt"
-    entries = {}
+    entries: dict[str, str] = {}
     for line in sums.read_text(encoding="utf-8").splitlines():
         match = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
-        if match is None or match[2] in entries:
+        if match is None:
             raise ValueError("Invalid or duplicate SHA256SUMS entry")
-        entries[match[2]] = match[1]
+        sha_hex, _, filename = line.partition("  ")
+        if filename in entries:
+            raise ValueError("Invalid or duplicate SHA256SUMS entry")
+        entries[filename] = sha_hex
     optional = f"{prefix}-win-x86_64-setup.exe"
     if not set(names).issubset(entries) or not set(entries).issubset({*names, optional}):
         raise ValueError("SHA256SUMS must contain runtime/source archives and only the optional NSIS installer")
@@ -177,9 +186,12 @@ def report(message: str):
 def release_notes(version: str, tag: str, sha: str) -> str:
     changelog = ROOT / "CHANGELOG.md"
     if not changelog.is_file():
-        return api("releases/generate-notes", "POST", {
-            "tag_name": tag, "target_commitish": sha,
-        })["body"]
+        return _require_str(
+            api("releases/generate-notes", "POST", {
+                "tag_name": tag, "target_commitish": sha,
+            })["body"],
+            "GitHub generated release notes body",
+        )
     match = re.search(
         rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## |\Z)",
         changelog.read_text(encoding="utf-8-sig"), re.MULTILINE | re.DOTALL,
@@ -211,13 +223,14 @@ def check_actions_branch() -> str:
     if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
         raise ValueError("Only manual builds may publish releases")
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-    default_branch = event.get("repository", {}).get("default_branch") or "main"
+    raw_default_branch = event.get("repository", {}).get("default_branch")
+    default_branch = raw_default_branch if isinstance(raw_default_branch, str) and raw_default_branch else "main"
     ref = os.environ.get("GITHUB_REF", "")
     if ref == f"refs/heads/{default_branch}":
         return default_branch
     match = RELEASE_BRANCH_RE.fullmatch(ref)
     if match:
-        branch = match.group(1)
+        branch = ref.removeprefix("refs/heads/")
         if ".." not in branch and not branch.endswith("/") and "//" not in branch:
             return branch
     raise ValueError("Only the default branch or release/* branches may publish releases")
@@ -322,16 +335,28 @@ def has_notes(body: str) -> bool:
 def merge_notes(existing: str, pending: str) -> str:
     """Append pending notes to an unpublished section, merging same ### categories."""
     def split(body: str) -> tuple[str, dict[str, str]]:
-        parts = re.split(r"(?m)^(?=### )", body.strip("\n"))
-        preamble = "" if parts[0].startswith("### ") else parts[0].strip()
+        preamble_lines: list[str] = []
         categories: dict[str, str] = {}
-        for part in parts:
-            if part.startswith("### "):
-                heading, _, content = part.partition("\n")
-                heading = heading.strip()
-                content = content.strip()
-                categories[heading] = "\n".join(filter(None, (categories.get(heading, ""), content)))
-        return preamble, categories
+        current_heading: str | None = None
+        current_lines: list[str] = []
+
+        def flush() -> None:
+            if current_heading is None:
+                return
+            content = "\n".join(current_lines).strip()
+            categories[current_heading] = "\n".join(filter(None, (categories.get(current_heading, ""), content)))
+
+        for line in body.strip("\n").splitlines():
+            if line.startswith("### "):
+                flush()
+                current_heading = line.strip()
+                current_lines = []
+            elif current_heading is None:
+                preamble_lines.append(line)
+            else:
+                current_lines.append(line)
+        flush()
+        return "\n".join(preamble_lines).strip(), categories
 
     def dedupe_lines(existing_text: str, added_text: str) -> str:
         seen: set[str] = set()
@@ -479,9 +504,10 @@ def prepare_release():
         )
         if not has_notes(combined_body):
             candidate = resolve_next_version() if input_version else ""
-            prerelease_headers, prerelease_notes = (
-                collect_prerelease_notes(sections, candidate, start_index=1) if candidate else ([], "")
-            )
+            prerelease_headers: list[str] = []
+            prerelease_notes = ""
+            if candidate:
+                prerelease_headers, prerelease_notes = collect_prerelease_notes(sections, candidate, start_index=1)
             if prerelease_headers and has_notes(prerelease_notes):
                 rolled_prereleases = prerelease_headers
                 combined_body = prerelease_notes
@@ -504,12 +530,13 @@ def prepare_release():
                 target_version = resolve_next_version()
             else:
                 candidate = resolve_next_version() if input_version else ""
-                prerelease_headers, prerelease_notes = (
-                    collect_prerelease_notes(sections, candidate, start_index=0) if candidate else ([], "")
-                )
-                if prerelease_headers and has_notes(prerelease_notes):
+                prerelease_headers_pub: list[str] = []
+                prerelease_notes = ""
+                if candidate:
+                    prerelease_headers_pub, prerelease_notes = collect_prerelease_notes(sections, candidate, start_index=0)
+                if prerelease_headers_pub and has_notes(prerelease_notes):
                     prepend_new_section = True
-                    rolled_prereleases = prerelease_headers
+                    rolled_prereleases = prerelease_headers_pub
                     combined_body = prerelease_notes
                     target_version = candidate
                 else:
