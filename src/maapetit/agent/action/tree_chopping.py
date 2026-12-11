@@ -29,7 +29,6 @@ from maa.custom_action import CustomAction
 
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent import diagnostics
-from maapetit.agent.build_info import build_label
 from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import (
@@ -261,7 +260,9 @@ def _ensure_walk_mode(runtime: Runtime, adapter: ForegroundInput, frame: np.ndar
 
 
 # Route trace frames are developer diagnostics, written only while the desktop app's developer mode is
-# on (`PI_MAAPETIT_DEV_MODE=1`). They sit directly in `debug/vision/`: the app's "export logs" packs the images
+# on (`PI_MAAPETIT_DEV_MODE=1`). Not tied to 「保存调试图像」: that switch makes MaaFramework save an image for
+# every recognition into the same folder, which would crowd these out of the size-capped log export, and it
+# turns itself off on every restart, so testers would send logs without frames. They sit directly in `debug/vision/`: the app's "export logs" packs the images
 # at that level only (12-11 tester run: frames in a subfolder never reached the exported zip), and its "clear
 # logs" button and storage budget cover the folder, so they never pile up on a player's disk.
 TRACE_DIR_PARTS: tuple[str, ...] = ("debug", "vision")
@@ -2395,7 +2396,8 @@ class TreeChoppingAction(CustomAction):
     def run(self, context, argv) -> bool:
         params = parse_custom_param(argv.custom_action_param)
         runtime = Runtime(context)
-        runtime.log(f"自动砍树 {build_label()}。")
+        version = os.environ.get("PI_MAAPETIT_APP_VERSION", "").strip()[:32] or "未知"
+        runtime.log(f"自动砍树（版本 {version}）。")
         route_style = str(params.get("route_style") or DEFAULT_ROUTE_STYLE).strip().lower()
         if route_style not in (ROUTE_STYLE_LINE, ROUTE_STYLE_TILES):
             runtime.log(f"未知的路线方案：{route_style}（可选 line / tiles）。")

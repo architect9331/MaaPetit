@@ -484,28 +484,6 @@ class CornerTrackingTests(unittest.TestCase):
         self.assertEqual(_track_corner(LineBranch("east", -124, 88), hidden), LineBranch("east", -124, 88))
 
 
-class BuildLabelTests(unittest.TestCase):
-    def test_test_package_tag_and_version_show_in_the_label(self) -> None:
-        import json
-        import os
-        import tempfile
-        from pathlib import Path
-
-        from maapetit.agent.build_info import build_label
-
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"PI_MAAPETIT_APP_VERSION": "0.2.6-beta.1"}):
-            info = Path(tmp) / "build_info.json"
-            self.assertEqual(build_label(info), "版本 0.2.6-beta.1（未标记测试包）")
-            info.write_text(json.dumps({"tag": "tree-chopping-20261211d", "commit": "1a2b3c4"}), encoding="utf-8")
-            self.assertEqual(build_label(info), "版本 0.2.6-beta.1，测试包 tree-chopping-20261211d（提交 1a2b3c4）")
-            info.write_text("not json", encoding="utf-8")
-            self.assertEqual(build_label(info), "版本 0.2.6-beta.1（未标记测试包）")
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ChopHoldOptionTests(unittest.TestCase):
     def test_hold_seconds_from_the_task_option(self) -> None:
         from maapetit.agent.action.tree_chopping import DEFAULT_CHOP_HOLD_S, _parse_chop_hold_s
@@ -517,3 +495,7 @@ class ChopHoldOptionTests(unittest.TestCase):
         self.assertEqual(_parse_chop_hold_s("abc"), DEFAULT_CHOP_HOLD_S)
         self.assertEqual(_parse_chop_hold_s(None), 0.0)  # No option: the old tap mode.
         self.assertEqual(_parse_chop_hold_s(""), 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

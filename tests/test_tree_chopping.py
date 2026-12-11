@@ -1924,7 +1924,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
             ok = TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv)
 
         self.assertTrue(ok)
-        self.assertTrue(action_logs and action_logs[0].startswith("自动砍树 版本"), action_logs)
+        self.assertTrue(action_logs and action_logs[0].startswith("自动砍树（版本 "), action_logs)
         self.assertEqual(captured["chop_hits"], 4)
         self.assertAlmostEqual(float(captured["chop_interval_s"]), 1.25)
         for raw, want in ((None, 1.7), ("", 1.7), ("abc", 1.7), ("nan", 1.7), (" 2.5 ", 2.5), ("0.1", 0.5), (9, 5.0)):
