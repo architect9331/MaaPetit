@@ -1,6 +1,8 @@
 pub mod commands;
 pub mod events;
 pub mod hdr;
+#[cfg(target_os = "macos")]
+pub mod macos_capture;
 pub mod mouse_guard;
 pub mod mxu_actions;
 pub mod screenshot_service;

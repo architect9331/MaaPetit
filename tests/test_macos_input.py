@@ -149,9 +149,14 @@ class TestMacInput(TestCase):
 
 class TestMacFocus(TestCase):
     def test_same_pid_different_window_does_not_receive_input(self):
-        windows = [{"kCGWindowNumber": 2, "kCGWindowOwnerPID": 12, "kCGWindowLayer": 0},
-                   {"kCGWindowNumber": 1, "kCGWindowOwnerPID": 12, "kCGWindowLayer": 0}]
-        with mock.patch.object(window, "all_windows", return_value=windows):
+        windows = [
+            {"kCGWindowNumber": 2, "kCGWindowOwnerPID": 12, "kCGWindowLayer": 0, "kCGWindowIsOnscreen": True},
+            {"kCGWindowNumber": 1, "kCGWindowOwnerPID": 12, "kCGWindowLayer": 0, "kCGWindowIsOnscreen": True},
+        ]
+        by_id = {w["kCGWindowNumber"]: w for w in windows}
+        above = {2: [], 1: windows[:1]}
+        with mock.patch.object(window, "window_info", side_effect=lambda wid: by_id.get(wid)), \
+             mock.patch.object(window, "windows_above", side_effect=lambda wid: above.get(wid, [])):
             with mock.patch.object(window, "frontmost_pid", return_value=12):
                 self.assertFalse(window.foreground(1))
                 self.assertTrue(window.foreground(2))
@@ -160,11 +165,14 @@ class TestMacFocus(TestCase):
 
     def test_elevated_fullscreen_layer_counts_as_foreground_only_for_frontmost_pid(self):
         windows = [
-            {"kCGWindowNumber": 7683, "kCGWindowOwnerPID": 37879, "kCGWindowLayer": 26},
-            {"kCGWindowNumber": 7, "kCGWindowOwnerPID": 626, "kCGWindowLayer": 20},
-            {"kCGWindowNumber": 7860, "kCGWindowOwnerPID": 50310, "kCGWindowLayer": 0},
+            {"kCGWindowNumber": 7683, "kCGWindowOwnerPID": 37879, "kCGWindowLayer": 26, "kCGWindowIsOnscreen": True},
+            {"kCGWindowNumber": 7, "kCGWindowOwnerPID": 626, "kCGWindowLayer": 20, "kCGWindowIsOnscreen": True},
+            {"kCGWindowNumber": 7860, "kCGWindowOwnerPID": 50310, "kCGWindowLayer": 0, "kCGWindowIsOnscreen": True},
         ]
-        with mock.patch.object(window, "all_windows", return_value=windows):
+        by_id = {w["kCGWindowNumber"]: w for w in windows}
+        above = {7683: [], 7860: windows[:2]}
+        with mock.patch.object(window, "window_info", side_effect=lambda wid: by_id.get(wid)), \
+             mock.patch.object(window, "windows_above", side_effect=lambda wid: above.get(wid, [])):
             with mock.patch.object(window, "frontmost_pid", return_value=37879):
                 self.assertTrue(window.foreground(7683))
             with mock.patch.object(window, "frontmost_pid", return_value=50310):
@@ -203,6 +211,38 @@ class TestMacFocus(TestCase):
         self.assertEqual(sum(e[2]["delta"][0] for e in events), 1500)
         self.assertEqual(sum(e[2]["delta"][1] for e in events), -240)
         self.assertTrue(all(e[2]["held"] == 0 for e in events))
+
+    def test_is_macos_controller_info_accepts_native_and_scstream_custom_proxy(self):
+        from maapetit.agent.navigation.controller import is_macos_controller_info
+
+        self.assertTrue(is_macos_controller_info({"type": "macos", "window_id": 7683}))
+        self.assertTrue(is_macos_controller_info({
+            "type": "custom",
+            "window_id": 7683,
+            "macos_scstream": True,
+        }))
+        self.assertFalse(is_macos_controller_info({"type": "custom", "hwnd": 12345}))
+        self.assertFalse(is_macos_controller_info({"type": "macos", "window_id": 0}))
+
+    def test_ort_default_intra_op_threads_tuned_for_macos(self):
+        from maapetit.agent import ort_ctypes
+
+        with mock.patch.object(ort_ctypes.sys, "platform", "darwin"), \
+             mock.patch.object(ort_ctypes.os, "cpu_count", return_value=8):
+            self.assertEqual(ort_ctypes._default_intra_op_threads(), 6)
+        with mock.patch.object(ort_ctypes.sys, "platform", "darwin"), \
+             mock.patch.object(ort_ctypes.os, "cpu_count", return_value=14):
+            self.assertEqual(ort_ctypes._default_intra_op_threads(), 6)
+        with mock.patch.object(ort_ctypes.sys, "platform", "win32"):
+            self.assertEqual(ort_ctypes._default_intra_op_threads(), 0)
+            self.assertFalse(ort_ctypes._default_use_coreml())
+        with mock.patch.object(ort_ctypes.sys, "platform", "darwin"), \
+             mock.patch.dict(ort_ctypes.os.environ, {}, clear=False):
+            ort_ctypes.os.environ.pop("MAAPETIT_ORT_DISABLE_COREML", None)
+            self.assertTrue(ort_ctypes._default_use_coreml())
+        with mock.patch.object(ort_ctypes.sys, "platform", "darwin"), \
+             mock.patch.dict(ort_ctypes.os.environ, {"MAAPETIT_ORT_DISABLE_COREML": "1"}):
+            self.assertFalse(ort_ctypes._default_use_coreml())
 
 
 if __name__ == "__main__":

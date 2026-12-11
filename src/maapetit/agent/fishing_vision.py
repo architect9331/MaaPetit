@@ -163,6 +163,28 @@ GUIDE_CONFIRM_FORBID_KEYWORDS = (
 )
 
 CENTER_TOAST_ROI = (260, 110, 760, 250)
+
+
+def has_center_toast_cue(frame) -> bool:
+    """Fast (<0.5ms) pre-filter before running CENTER_TOAST_ROI OCR during patrol.
+
+    Avoids triggering full PaddleOCR every 3s over the left quest tracker when no
+    centered dark/cream toast banner is present on screen. Non-ndarray or tiny
+    mock frames safely return True so unit tests still exercise the OCR path.
+    """
+    if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.shape[0] < 360 or frame.shape[1] < 1020:
+        return True
+    crop = frame[120:300, 430:850]
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    bright_low_sat = (hsv[:, :, 2] >= 215) & (hsv[:, :, 1] <= 55)
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    sobel_x = cv2.Sobel(gray, cv2.CV_16S, 1, 0, ksize=3)
+    row_edges = (np.abs(sobel_x) >= 90).sum(axis=1)
+    row_bright = bright_low_sat.sum(axis=1)
+    win_edges = np.convolve(row_edges, np.ones(28, dtype=np.int32), mode="valid")
+    win_bright = np.convolve(row_bright, np.ones(28, dtype=np.int32), mode="valid")
+    best_i = int(np.argmax(win_edges))
+    return int(win_edges[best_i]) >= 220 and int(win_bright[best_i]) >= 90
 BLOCKING_PROMPT_ROI = (300, 540, 680, 175)
 BLOCKING_MODAL_ROI = (200, 90, 880, 480)
 BLOCKING_DISMISS_POINT = (640, 675)

@@ -447,6 +447,36 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
             for call in matches:
                 self.assertIn("roi=CENTER_TOAST_ROI", call, f"{rel}: {call}")
 
+    def test_has_center_toast_cue_prefilter(self) -> None:
+        import cv2
+        import numpy as np
+        from maapetit.agent.fishing_vision import has_center_toast_cue
+
+        # Clean ocean/beach scene has no center toast banner.
+        clean = np.full((720, 1280, 3), (185, 165, 110), dtype=np.uint8)
+        self.assertFalse(has_center_toast_cue(clean))
+
+        # Dark translucent toast banner with bright white text in upper-center triggers OCR.
+        dark_toast = clean.copy()
+        dark_toast[165:210, 500:780] = (32, 30, 28)
+        cv2.putText(
+            dark_toast, "VITALITY EXHAUSTED", (520, 196),
+            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (245, 245, 245), 2, cv2.LINE_AA,
+        )
+        self.assertTrue(has_center_toast_cue(dark_toast))
+
+        # Bright cream toast banner with dark text in upper-center triggers OCR.
+        cream_toast = clean.copy()
+        cream_toast[165:210, 500:780] = (232, 240, 246)
+        cv2.putText(
+            cream_toast, "VITALITY EXHAUSTED", (520, 196),
+            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (45, 40, 35), 2, cv2.LINE_AA,
+        )
+        self.assertTrue(has_center_toast_cue(cream_toast))
+
+        # Non-ndarray mock frames fail open so unit tests using stub frames still run OCR.
+        self.assertTrue(has_center_toast_cue(object()))
+
 
 class TestCoastalCastStrategyOption(unittest.TestCase):
     def test_normalize_and_resolve_cast_strategy(self) -> None:

@@ -117,6 +117,16 @@ def is_win32_controller_info(info: object) -> bool:
     return _parse_win32_controller_info(info) is not None
 
 
+def is_macos_controller_info(info: object) -> bool:
+    """Return True if `controller.info` points to a valid macOS window (native or SCStream proxy)."""
+    if not isinstance(info, dict):
+        return False
+    window_id = info.get("window_id")
+    if type(window_id) is not int or window_id <= 0:
+        return False
+    return info.get("type") in ("macos", "custom")
+
+
 def is_linux_controller_info(info: object) -> bool:
     """Return True if `controller.info` describes a Maa Linux/WlRoots controller."""
     if not isinstance(info, dict):
@@ -1730,8 +1740,7 @@ def adapt_controller(controller):
         if isinstance(controller, MacController):
             return controller
         info = getattr(controller, "info", None)
-        if (isinstance(info, dict) and info.get("type") == "macos"
-                and type(info.get("window_id")) is int and info["window_id"] > 0):
+        if is_macos_controller_info(info):
             return MacController(controller)
     return controller
 

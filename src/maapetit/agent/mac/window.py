@@ -78,6 +78,15 @@ def window_info(window_id: int) -> dict | None:
     return dict(windows[0]) if windows else None
 
 
+def windows_above(window_id: int) -> list[dict]:
+    if Quartz is None:
+        return []
+    return list(Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenAboveWindow | Quartz.kCGWindowListExcludeDesktopElements,
+        int(window_id),
+    ) or [])
+
+
 def bounds(window_id: int) -> tuple[float, float, float, float] | None:
     info = window_info(window_id)
     rect = info.get("kCGWindowBounds", {}) if info else {}
@@ -101,19 +110,26 @@ def foreground(window_id: int) -> bool:
     """Require both keyboard ownership and the selected game window on top.
 
     A Wine process can own several windows. PID alone does not identify which
-    window receives input. Window-server ordering keeps AX off the input path
-    while accepting Wine's elevated fullscreen window layer (26) for the
-    frontmost process.
+    window receives input. Querying only the target window and windows above it
+    avoids full-screen WindowServer scans that can stall 60-150ms under Metal
+    load while still accepting Wine's elevated fullscreen layer (26).
     """
     front_pid = frontmost_pid()
     if front_pid is None:
         return False
-    for item in all_windows(onscreen=True):
+    info = window_info(window_id)
+    if not info or not info.get("kCGWindowIsOnscreen", True):
+        return False
+    owner_pid = int(info.get("kCGWindowOwnerPID", 0))
+    owner_layer = int(info.get("kCGWindowLayer", 0))
+    if owner_pid != front_pid or not (0 <= owner_layer <= GAME_WINDOW_MAX_LAYER):
+        return False
+    for item in windows_above(window_id):
         layer = int(item.get("kCGWindowLayer", 0))
         pid = int(item.get("kCGWindowOwnerPID", 0))
         if layer == 0 or (pid == front_pid and 0 < layer <= GAME_WINDOW_MAX_LAYER):
-            return int(item.get("kCGWindowNumber", 0)) == window_id and pid == front_pid
-    return False
+            return False
+    return True
 
 
 def _attribute(element, name):

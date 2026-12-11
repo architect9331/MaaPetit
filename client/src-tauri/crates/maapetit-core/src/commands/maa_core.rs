@@ -1820,8 +1820,32 @@ pub async fn connect_controller_impl(
                 handle,
                 screencap_method,
                 input_method,
-                ..
-            } => create_macos_controller(*handle, *screencap_method, *input_method)?.into(),
+                display_short_side,
+            } => {
+                let native = create_macos_controller(*handle, *screencap_method, *input_method)?;
+                #[cfg(target_os = "macos")]
+                {
+                    let window_id = macos_window_id(*handle)?;
+                    match crate::macos_capture::MacOSStreamControllerHandle::wrap(
+                        native.clone(),
+                        window_id,
+                        *screencap_method,
+                        *input_method,
+                        display_short_side.unwrap_or(720),
+                    ) {
+                        Ok(h) => crate::hdr::ManagedController::MacOSCustom(h),
+                        Err(err) => {
+                            warn!("macOS SCStream CustomController 包装失败，回退原生 MacOSController: {err}");
+                            native.into()
+                        }
+                    }
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = display_short_side;
+                    native.into()
+                }
+            }
             ControllerConfig::WlRoots {
                 wlr_socket_path,
                 use_win32_vk_code,
