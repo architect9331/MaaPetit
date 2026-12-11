@@ -94,7 +94,7 @@ pnpm --dir client run build:app
 - Wayland 下若 WebKitGTK 出现空白窗口，可用 `WEBKIT_DISABLE_DMABUF_RENDERER=1 MAAFW_LINUX_DIR=... scripts/linux-dev.sh run` 重试。
 - 若 `libMaaFramework.so` 文件存在但日志显示 `dlopen` 加载失败，先确认 `MAAFW_LINUX_DIR` 解压完整；界面本身仍可打开。但在 release 构建下若缺失 `.build/linux-dev/maafw/libMaaFramework.so` 文件，启动完整性校验会弹出提示并阻止继续加载。
 - 只运行 `cargo build --release` 或 `cargo build` 得到的是仍指向 Vite dev server 的调试版前端（窗口里显示 `Could not connect to localhost:1420`）；请使用 `scripts/linux-dev.sh build`（内部调用 `tauri build --no-bundle --debug`）或发布级构建 `pnpm --dir client run build:app`（即 `tauri build --no-bundle`）。
-- Fedora 45 起系统 OpenSSL 升到 4.0，而 `Cargo.lock` 锁定的 `openssl-sys 0.9.111`（经 `native-tls` 引入）只支持到 OpenSSL 3.x，`cargo check` 会在该依赖的 build script 直接中止。请用 OpenSSL 3.x 的发行版构建（Fedora 44、Debian 13 等已验证），或在本地对应环境中按需调整 OpenSSL 3.x 兼容工具链。
+- 若系统 OpenSSL 为 4.x（如 Fedora 45+）而 `cargo check` 在 `openssl-sys`（经 `native-tls` 引入）的 build script 中止，通常是本地 `Cargo.lock` 落后：执行 `cargo update -p openssl --precise 0.10.82` 后重试。当前锁定的 `openssl 0.10.82` / `openssl-sys 0.9.118` 已支持 OpenSSL 4.x，OpenSSL 3.x 与 4.x 发行版均可直接构建。
 - 控制器选型、Flatpak 启动器配合 Gamescope 包装以及 Portal 权限排错见[连接、画面与 HDR](../manual/connection.md#linuxgnome-wayland连接与验证)与[常见问题与排障](../manual/faq.md#linuxgnome-wayland常见问题)。
 
 ## 使用 `scripts/build.ps1` 构建
