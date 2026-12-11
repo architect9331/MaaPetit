@@ -132,6 +132,17 @@ fn state_lock() -> &'static Mutex<OverlayState> {
     OVERLAY_STATE.get_or_init(|| Mutex::new(OverlayState::default()))
 }
 
+/// 当前平台是否支持钓鱼悬浮窗。
+///
+/// Linux 没有游戏窗口枚举、没有全局指针坐标、也没有截图排除能力，悬浮窗既无法可靠锚定，
+/// 也无法做抬头命中与智能穿透（还会拦截 Agent 注入的点击），因此整体不支持：
+/// 所有公开入口在 Linux 上一律退化为无副作用的空操作，只有 `destroy_overlay` 保留可用，
+/// 用于清理可能残留的窗口与 tracker 线程。
+#[inline]
+fn overlay_supported() -> bool {
+    !cfg!(target_os = "linux")
+}
+
 fn compute_anchor_position(
     anchor: ScreenRect,
     width_px: i32,
@@ -706,6 +717,12 @@ pub async fn sync_fishing_overlay(
     app: AppHandle,
     options: FishingOverlayOptions,
 ) -> Result<(), String> {
+    // Linux 不支持悬浮窗：不建窗、不启 tracker，也不写回任何状态。
+    if !overlay_supported() {
+        destroy_overlay(&app);
+        return Ok(());
+    }
+
     if !options.enabled || !options.visible {
         {
             let mut st = state_lock().lock().unwrap();
@@ -745,8 +762,17 @@ pub async fn sync_fishing_overlay(
 }
 
 /// 悬浮窗启动完成后拉取当前配置快照
+///
+/// `app` 仅用于在 Linux 上兜底销毁残留窗口，前端 `invoke('get_fishing_overlay_config')`
+/// 无需传参（Tauri 自动注入 `AppHandle`）。
 #[tauri::command]
-pub fn get_fishing_overlay_config() -> FishingOverlayOptions {
+pub fn get_fishing_overlay_config(app: AppHandle) -> FishingOverlayOptions {
+    // Linux 不支持悬浮窗：返回默认快照，不暴露也不会被改写的内部状态。
+    if !overlay_supported() {
+        destroy_overlay(&app);
+        return FishingOverlayOptions::default();
+    }
+
     state_lock().lock().unwrap().options.clone()
 }
 
@@ -758,6 +784,12 @@ pub fn fishing_overlay_set_size(
     height: f64,
     header_height: Option<f64>,
 ) -> Result<(), String> {
+    // Linux 不支持悬浮窗：不写内部尺寸状态，也不调整窗口。
+    if !overlay_supported() {
+        destroy_overlay(&app);
+        return Ok(());
+    }
+
     let safe_w = width.clamp(220.0, 760.0).ceil();
     let safe_h = height.clamp(30.0, 680.0).ceil();
     {
@@ -778,6 +810,12 @@ pub fn fishing_overlay_set_size(
 /// 开始鼠标拖动悬浮窗：暂停自动锚定并保持交互
 #[tauri::command]
 pub fn fishing_overlay_begin_drag(app: AppHandle) -> Result<(), String> {
+    // Linux 不支持悬浮窗：不进入拖动状态。
+    if !overlay_supported() {
+        destroy_overlay(&app);
+        return Ok(());
+    }
+
     {
         let mut st = state_lock().lock().unwrap();
         st.dragging = true;
@@ -791,6 +829,12 @@ pub fn fishing_overlay_begin_drag(app: AppHandle) -> Result<(), String> {
 /// 结束鼠标拖动：记录相对游戏窗口/工作区的逻辑偏移并通知主窗口持久化
 #[tauri::command]
 pub fn fishing_overlay_finish_drag(app: AppHandle) -> Result<Option<FishingOverlayDragResult>, String> {
+    // Linux 不支持悬浮窗：不读取窗口位置，也不回写自定义偏移（否则会污染持久化配置）。
+    if !overlay_supported() {
+        destroy_overlay(&app);
+        return Ok(None);
+    }
+
     let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
         let mut st = state_lock().lock().unwrap();
         st.dragging = false;
@@ -829,12 +873,19 @@ pub fn fishing_overlay_finish_drag(app: AppHandle) -> Result<Option<FishingOverl
 /// 点击抬头展开/收起或锁穿透后，立即将前台焦点归还游戏窗口，防止触发挂机失焦暂停
 #[tauri::command]
 pub fn fishing_overlay_focus_game() -> bool {
-    win32_overlay::focus_game_window()
+    // Linux 不支持悬浮窗，也不存在需要归还焦点的悬浮窗交互。
+    overlay_supported() && win32_overlay::focus_game_window()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_supported_matches_target_os() {
+        // Linux 禁用钓鱼悬浮窗，其余平台保持既有能力。
+        assert_eq!(overlay_supported(), !cfg!(target_os = "linux"));
+    }
 
     #[test]
     fn computes_all_corner_and_center_anchors() {

@@ -8,7 +8,7 @@ import { useAppStore } from '@/stores/appStore';
 import type { TaskRunStatus } from '@/stores/types';
 import type { FishingOverlayShowMode } from '@/types/config';
 import type { Instance, ProjectInterface, SelectedTask } from '@/types/interface';
-import { isTauri } from '@/utils/paths';
+import { isLinux, isTauri } from '@/utils/paths';
 import { loggers } from '@/utils/logger';
 
 const FISHING_TASK_ENTRIES = new Set([
@@ -129,7 +129,8 @@ export function useFishingOverlaySync(ready: boolean) {
 
   // 监听悬浮窗内的交互回写（拖动位置、点击抬头展开/收起、切换穿透锁定）
   useEffect(() => {
-    if (!isTauri() || !ready) return;
+    // Linux 禁用钓鱼悬浮窗：不监听悬浮窗回写，避免悬浮窗不存在时的无效事件订阅。
+    if (!isTauri() || !ready || isLinux()) return;
     let disposed = false;
     const unlisteners: Array<() => void> = [];
 
@@ -175,7 +176,8 @@ export function useFishingOverlaySync(ready: boolean) {
 
   // 同步最新配置与显示态到 Rust 悬浮窗控制器
   useEffect(() => {
-    if (!isTauri() || !ready) return;
+    // Linux 禁用钓鱼悬浮窗：不 invoke `sync_fishing_overlay`（Rust 侧同样为空操作）。
+    if (!isTauri() || !ready || isLinux()) return;
     const visible = shouldShowFishingOverlay(
       fishingOverlay.enabled,
       fishingOverlay.showMode,

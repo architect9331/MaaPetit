@@ -13,6 +13,17 @@ export const isTauri = () => {
   return typeof window !== 'undefined' && '__TAURI__' in window;
 };
 
+/**
+ * 检测是否运行在 Linux 上（Tauri 与浏览器环境统一判断）。
+ *
+ * 平台判断集中在这里，避免各处重复写 UA 正则；`navigator.platform` 在部分浏览器已废弃，
+ * 因此与 `userAgent` 一并匹配。
+ */
+export const isLinux = () => {
+  if (typeof navigator === 'undefined') return false;
+  return /linux/i.test(`${navigator.platform} ${navigator.userAgent}`);
+};
+
 // 缓存数据目录路径
 let cachedDataPath: string | null = null;
 

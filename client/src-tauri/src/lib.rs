@@ -238,6 +238,11 @@ pub fn run() {
                 builder.build()?;
             }
 
+            // Linux 禁用钓鱼悬浮窗（见 `commands::fishing_overlay::overlay_supported`）：
+            // 启动时清理可能由历史版本残留的悬浮窗窗口与 tracker 线程，其他平台不受影响。
+            #[cfg(target_os = "linux")]
+            commands::fishing_overlay::destroy_overlay(app.handle());
+
             // 初始化系统托盘
             if let Err(e) = tray::init_tray(app.handle()) {
                 log::error!("Failed to initialize system tray: {}", e);

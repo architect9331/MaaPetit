@@ -5,6 +5,7 @@ import '@fontsource-variable/noto-sans-sc';
 import App from './App';
 import { FishingOverlayApp } from './components/FishingOverlayApp';
 import { installAutoTruncateTitle } from './utils/autoTruncateTitle';
+import { isLinux } from './utils/paths';
 import './i18n';
 import './index.css';
 import './maapetit.css';
@@ -22,7 +23,8 @@ if (isFishingOverlay) {
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     {isFishingOverlay ? (
-      <FishingOverlayApp />
+      // Linux 禁用钓鱼悬浮窗（Rust 侧同样不会创建该窗口），收到请求也不渲染 HUD。
+      !isLinux() && <FishingOverlayApp />
     ) : (
       <AppTooltipProvider delayDuration={300}>
         <App />
