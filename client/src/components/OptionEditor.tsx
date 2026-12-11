@@ -381,8 +381,9 @@ function InputField({
         ) : input.input_type === 'key' ? (
           <GameKeyInput value={value} onChange={onChange} placeholder={inputPlaceholder}
             disabled={disabled} className={controlClassName} />
-        ) : input.input_type === 'file' ? (
+        ) : input.input_type === 'file' || input.input_type === 'directory' ? (
           <FileInput
+            directory={input.input_type === 'directory'}
             value={value}
             onChange={onChange}
             placeholder={inputPlaceholder}
