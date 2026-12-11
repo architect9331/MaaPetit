@@ -32,7 +32,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 import math
 import time as wall_time
-from typing import TypedDict
+from typing import TypedDict, assert_never
 
 import cv2
 import numpy as np
@@ -89,7 +89,13 @@ from maapetit.agent.daily.exploration import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent import debug_hud
 from maapetit.agent.game_view import DisplayProfile
-from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.network_recovery import (
+    NetworkFatal,
+    NetworkOk,
+    NetworkReconnectGuard,
+    NetworkRecovered,
+    NetworkStopped,
+)
 from maapetit.agent.fishing_shared import (
     BaseFishingAction,
     CastReelPolicy,
@@ -3252,17 +3258,24 @@ class CoastalFishingAction(BaseFishingAction):
             init_net = _shared_check_network_guard(
                 network_guard, runtime, init_frame, fishing_vision, adapter, hooks=self._runtime_hooks(),
             )
-            if init_net.fatal:
-                network_error_reason = init_net.message
-                stop_reason = init_net.message
-                return False
-            if init_net.status == "stopped" or runtime.stopped:
-                return False
-            if init_net.recovered:
-                if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+            match init_net:
+                case NetworkFatal(message=msg):
+                    network_error_reason = msg
+                    stop_reason = msg
                     return False
-                self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=200)
-                init_frame = runtime.capture()
+                case NetworkStopped():
+                    return False
+                case NetworkRecovered() | NetworkOk() if runtime.stopped:
+                    return False
+                case NetworkRecovered():
+                    if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                        return False
+                    self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=200)
+                    init_frame = runtime.capture()
+                case NetworkOk():
+                    pass
+                case _ as unreachable:
+                    assert_never(unreachable)
             init_hud_checkable = (
                 fishing_vision.tool_tab_ready
                 if patrol_only
@@ -3360,33 +3373,40 @@ class CoastalFishingAction(BaseFishingAction):
                     net_res = _shared_check_network_guard(
                         network_guard, runtime, frame, fishing_vision, adapter, hooks=self._runtime_hooks(),
                     )
-                    if net_res.fatal:
-                        _sync_sprint(frame, now, want=False)
-                        _stop_walking()
-                        network_error_reason = net_res.message
-                        stop_reason = net_res.message
-                        break
-                    if net_res.status == "stopped" or runtime.stopped:
-                        return False
-                    if net_res.recovered:
-                        _stop_walking()
-                        if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                    match net_res:
+                        case NetworkFatal(message=msg):
+                            _sync_sprint(frame, now, want=False)
+                            _stop_walking()
+                            network_error_reason = msg
+                            stop_reason = msg
+                            break
+                        case NetworkStopped():
                             return False
-                        self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=200)
-                        retract_attempts = 0
-                        hidden_hud_miss_streak = 0
-                        hidden_hud_diag_logged = False
-                        consecutive_skip_ticks = 0
-                        stall_ticks = 0
-                        lost_coast_ticks = 0
-                        turn_in_place_ticks = 0
-                        turn_in_place_yaw_accum = 0
-                        fish_confirm_streak = 0
-                        prev_motion_frame = None
-                        place_history.clear()
-                        place_warned = False
-                        stall_grace_until = task_time.monotonic() + 2.5
-                        continue
+                        case NetworkRecovered() | NetworkOk() if runtime.stopped:
+                            return False
+                        case NetworkRecovered():
+                            _stop_walking()
+                            if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                                return False
+                            self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=200)
+                            retract_attempts = 0
+                            hidden_hud_miss_streak = 0
+                            hidden_hud_diag_logged = False
+                            consecutive_skip_ticks = 0
+                            stall_ticks = 0
+                            lost_coast_ticks = 0
+                            turn_in_place_ticks = 0
+                            turn_in_place_yaw_accum = 0
+                            fish_confirm_streak = 0
+                            prev_motion_frame = None
+                            place_history.clear()
+                            place_warned = False
+                            stall_grace_until = task_time.monotonic() + 2.5
+                            continue
+                        case NetworkOk():
+                            pass
+                        case _ as unreachable:
+                            assert_never(unreachable)
 
                 # 1. Periodic multiplayer vitality stop guard (scoped to toast ROI to avoid full-screen OCR stalls).
                 if (not patrol_only) and now - last_bag_check_at >= 3.0:
@@ -3540,23 +3560,30 @@ class CoastalFishingAction(BaseFishingAction):
                                         force_ocr=True,
                                         dismiss_overlay_fn=lambda img: bool(dismiss_fishing_blocking_popup(runtime, img)[0]),
                                     )
-                                    if fallback_net.fatal:
-                                        network_error_reason = fallback_net.message
-                                        stop_reason = fallback_net.message
-                                        break
-                                    if fallback_net.status == "stopped" or runtime.stopped:
-                                        return False
-                                    if fallback_net.recovered:
-                                        if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                                    match fallback_net:
+                                        case NetworkFatal(message=msg):
+                                            network_error_reason = msg
+                                            stop_reason = msg
+                                            break
+                                        case NetworkStopped():
                                             return False
-                                        self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=200)
-                                        hidden_hud_miss_streak = 0
-                                        hidden_hud_diag_logged = False
-                                        prev_motion_frame = None
-                                        place_history.clear()
-                                        place_warned = False
-                                        stall_grace_until = task_time.monotonic() + 2.5
-                                        continue
+                                        case NetworkRecovered() | NetworkOk() if runtime.stopped:
+                                            return False
+                                        case NetworkRecovered():
+                                            if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                                                return False
+                                            self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=200)
+                                            hidden_hud_miss_streak = 0
+                                            hidden_hud_diag_logged = False
+                                            prev_motion_frame = None
+                                            place_history.clear()
+                                            place_warned = False
+                                            stall_grace_until = task_time.monotonic() + 2.5
+                                            continue
+                                        case NetworkOk():
+                                            pass
+                                        case _ as unreachable:
+                                            assert_never(unreachable)
                                     runtime.diagnostic("coastal_hidden_hud_stuck", "主界面工具栏持续被未知界面遮挡")
                                     recovered = recover_unknown_fishing_overlay(
                                         runtime, rechk,

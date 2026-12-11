@@ -1270,8 +1270,8 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 cast_idx=1,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
                 network_guard=SimpleNamespace(
-                    check_and_recover=lambda *_a, **_kw: SimpleNamespace(
-                        fatal=False, status="none", recovered=False, frame=None, message=""
+                    check_and_recover=lambda *_a, **_kw: cf_mod.NetworkOk(
+                        frame=np.zeros((1, 1, 3), dtype=np.uint8)
                     )
                 ),
             )

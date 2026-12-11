@@ -8,11 +8,14 @@ from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 from maapetit.agent import fishing_shared as fs
 from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
 from maapetit.agent.action import coastal_fishing as cf_mod
 from maapetit.agent.action import fishing as f_mod
 from maapetit.agent.fishing_vision import NO_STAMINA_KEYWORDS
+from maapetit.agent.network_recovery import NetworkFatal, NetworkOk
 
 
 class _FakeRuntime:
@@ -43,6 +46,8 @@ class _FakeRuntime:
         self.logs.append(msg)
 
     def find_text(self, keywords, *, roi=None, frame=None, ignore_case=True):
+        if not self._texts or isinstance(frame, np.ndarray):
+            return None
         matched = self._texts.get(frame)
         if matched is None:
             return None
@@ -335,17 +340,20 @@ class FishingSharedTests(unittest.TestCase):
         self.assertTrue(res.cast_cancelled)
         self.assertLessEqual(rt_tab._idx, 4)
 
+        net_frame = np.zeros((1, 1, 3), dtype=np.uint8)
         guard = SimpleNamespace(
-            check_and_recover=lambda *_a, **_kw: SimpleNamespace(fatal=True, message="断线超时", status="failed", recovered=False, frame=None)
+            check_and_recover=lambda *_a, **_kw: NetworkFatal(
+                reason="reconnect_timeout", message="断线超时", frame=net_frame
+            )
         )
         with patch.object(fs.task_time, "monotonic", side_effect=_FakeClock(0.6).monotonic):
             net_res = fs.wait_for_bite(
-                _FakeRuntime(["f1", "f2", "f3"]),
+                _FakeRuntime([net_frame, net_frame, net_frame]),
                 _FakeAdapter(),
                 vision,
                 detector,
                 _FakeFoodVision(ready=False),
-                initial_frame="f0",
+                initial_frame=net_frame,
                 bite_timeout=20.0,
                 network_guard=guard,
                 hooks=fs.FishingRuntimeHooks(has_fishing_blocking_popup_cue=lambda _f: False),
@@ -488,7 +496,7 @@ class FishingSharedTests(unittest.TestCase):
             capture_vertical_scale = 1.0
 
             def __init__(self):
-                super().__init__(["f0"])
+                super().__init__([np.zeros((1, 1, 3), dtype=np.uint8)])
                 self._adapter = _SpotFakeAdapter()
 
             def _foreground_input(self):
@@ -526,7 +534,7 @@ class FishingSharedTests(unittest.TestCase):
                 coastal_vision = SimpleNamespace(reticle_ready=False)
                 food_vision = SimpleNamespace(ready=False)
                 detector = SimpleNamespace(detect=lambda _f: None)
-                net_ok = SimpleNamespace(fatal=False, recovered=False, status="ok", message="")
+                net_ok = NetworkOk(frame=np.zeros((1, 1, 3), dtype=np.uint8))
                 net_guard = SimpleNamespace(check_and_recover=lambda *_a, **_kw: net_ok)
                 bite_res = fs.BiteWaitResult(
                     "bite",
@@ -665,8 +673,6 @@ class FishingSharedTests(unittest.TestCase):
             def finish(self, **kw) -> None:
                 self.finished = {**kw, "fish": Counter(kw["fish"])}
 
-        import numpy as np
-
         dummy_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         dummy_mask = np.zeros((720, 1280), dtype=np.uint8)
         rt = _CoastalFakeRuntime(dummy_frame)
@@ -697,7 +703,7 @@ class FishingSharedTests(unittest.TestCase):
             finish=lambda: None,
         )
         aim_res = SimpleNamespace(status="hit_cast", drop_xy=(500.0, 300.0), cancel_reason=None, frame=None)
-        net_ok = SimpleNamespace(fatal=False, recovered=False, status="ok", message="")
+        net_ok = NetworkOk(frame=dummy_frame)
         net_guard = SimpleNamespace(check_and_recover=lambda *_a, **_kw: net_ok)
         submitted_samples: list[dict] = []
 

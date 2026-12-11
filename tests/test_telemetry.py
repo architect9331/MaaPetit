@@ -240,9 +240,7 @@ class TestStructuredTelemetry(unittest.TestCase):
             flush=lambda *_a, **_kw: False,
         )
         network_guard = SimpleNamespace(
-            check_and_recover=lambda *_a, **_kw: SimpleNamespace(
-                fatal=False, status="none", recovered=False, frame=None, message=""
-            ),
+            check_and_recover=lambda *_a, **_kw: bf_mod.NetworkOk(frame=frame),
         )
         with (
             patch.object(bf_mod, "detect_bazaar_canal_fish", side_effect=lambda *a, **kw: next(fish_calls, [])),

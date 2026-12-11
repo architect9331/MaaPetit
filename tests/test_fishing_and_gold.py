@@ -1845,8 +1845,8 @@ class TestBazaarCompetitionAvoidance(unittest.TestCase):
             flush=lambda *_a, **_kw: False,
         )
         network_guard = SimpleNamespace(
-            check_and_recover=lambda *_a, **_kw: SimpleNamespace(
-                fatal=False, status="none", recovered=False, frame=None, message=""
+            check_and_recover=lambda *_a, **_kw: bf_mod.NetworkOk(
+                frame=np.zeros((1, 1, 3), dtype=np.uint8)
             ),
         )
 

@@ -9,6 +9,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
+from maapetit.agent.network_recovery import NetworkRecovered
 from maapetit.agent.action.shop_bulk_buy import (
     ITEM_CN_NAME,
     ITEM_ORDER,
@@ -720,8 +721,9 @@ class TestShopBulkBuy(unittest.TestCase):
 
         # NetworkReconnectGuard recovery that lands back in 3D world (shop closed) aborts safely
         rt_net = self._make_runtime(grid, reward, modals, tab_mode="no_shop")
+        stale_frame = np.zeros((16, 16, 3), dtype=np.uint8)
         fake_guard_rec = SimpleNamespace(
-            check_and_recover=lambda *_a, **_kw: SimpleNamespace(fatal=False, recovered=True, status="recovered")
+            check_and_recover=lambda *_a, **_kw: NetworkRecovered(frame=stale_frame, retries_in_window=1)
         )
         res_net = run_shop_bulk_buy(
             rt_net,
