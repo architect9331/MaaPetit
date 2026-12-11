@@ -2775,9 +2775,12 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             calls: list[tuple[tuple[str, ...], float, bool]] = []
             yaws: list[tuple[int, int]] = []
             released = []
+            blank_f = np.zeros((10, 10, 3), dtype=np.uint8)
+            empty_m = np.zeros((10, 10), dtype=np.uint8)
             runtime = SimpleNamespace(
                 stopped=False,
                 controller=object(),
+                capture=lambda: blank_f,
                 sleep=lambda _s: True,
             )
             adapter = SimpleNamespace(release=lambda: released.append(True))
@@ -2790,6 +2793,9 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             with (
                 patch.object(action, "_walk_guarded", side_effect=_fake_walk),
                 patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: yaws.append((dx, dy))),
+                patch.object(cf_mod, "segment_coastal_scene", return_value=(empty_m, empty_m)),
+                patch.object(cf_mod, "extend_ocean_with_surf", return_value=empty_m),
+                patch.object(cf_mod, "analyze_coastline", return_value=SimpleNamespace(ocean_ratio=0.30, steer_err_x=0.0)),
             ):
                 stage = action._try_inland_edge_nudge(runtime, adapter, ocean_side)
 
@@ -3188,6 +3194,8 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             return SimpleNamespace(
                 ocean_ratio=0.30,
                 front_ocean_ratio=0.05,
+                ahead_x=None,
+                side_x=None,
                 steer_err_x=10.0,
                 has_ahead_coast=True,
                 inland_ocean_ratio=0.0,
@@ -3556,6 +3564,8 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 return SimpleNamespace(
                     ocean_ratio=0.30,
                     front_ocean_ratio=0.05,
+                    ahead_x=None,
+                    side_x=None,
                     steer_err_x=10.0,
                     has_ahead_coast=True,
                     inland_ocean_ratio=0.0,

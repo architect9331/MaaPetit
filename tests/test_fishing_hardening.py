@@ -1156,7 +1156,8 @@ class TestManualStopSummary(unittest.TestCase):
         self.frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         self.summaries: list[str] = []
         adapter = SimpleNamespace(
-            bindings={}, capture_requires_foreground=False, check=lambda: None, release=lambda: None,
+            bindings={}, capture_requires_foreground=False, foreground=lambda: False, check=lambda: None,
+            release=lambda: None, release_key=lambda _code: None,
             _down=lambda _binding: None, _up=lambda _binding: None,
         )
         self.runtime = _make_stub_runtime()

@@ -12,6 +12,7 @@ import numpy as np
 from maapetit.agent.action import coastal_fishing as cf_mod
 from maapetit.agent import coastal_ai as ai_mod
 from maapetit.agent import coastal_vision as cv_mod
+from maapetit.agent.game_keys import Binding
 
 
 class _FakeNet:
@@ -956,8 +957,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
         class _FakePierLoc:
             ready = True
 
-            def estimate_pose(self, *_a, **_kw):
-                return next(pose_seq, None)
+            def estimate_pose_tracked(self, *_a, **_kw):
+                return (next(pose_seq, None), None)
 
         tiny_oc = np.zeros((720, 1280), dtype=np.uint8)
         tiny_oc[:180, 1175:] = 255
@@ -1055,8 +1056,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
         class _FakePierLoc:
             ready = True
 
-            def estimate_pose(self, *_a, **_kw):
-                return next(pose_seq, None)
+            def estimate_pose_tracked(self, *_a, **_kw):
+                return (next(pose_seq, None), None)
 
         tiny_oc = np.zeros((720, 1280), dtype=np.uint8)
         shore_oc = np.zeros((720, 1280), dtype=np.uint8)
@@ -1187,7 +1188,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 _StrictAdapter(),
                 "left",
                 init_pose,
-                SimpleNamespace(ready=True),
+                SimpleNamespace(ready=True, estimate_pose_tracked=lambda *_a, **_kw: (None, None)),
                 desired_offset_px=45.0,
             )
         self.assertTrue(released[0])
@@ -1302,8 +1303,9 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
             def _foreground_input(self):
                 return SimpleNamespace(
-                    bindings={"forward": "W"},
+                    bindings={"forward": Binding("key", ord("W"))},
                     release=lambda: None,
+                    release_key=lambda _code: None,
                     check=lambda: None,
                 )
 
@@ -2051,7 +2053,10 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
         fake_loc = SimpleNamespace(
             ready=True,
-            estimate_pose=lambda *_a, **_kw: pp.PierPose(x=180.0, y=320.0, yaw_deg=175.0, inliers=20, keyframe="v2_0060"),
+            estimate_pose_tracked=lambda *_a, **_kw: (
+                pp.PierPose(x=180.0, y=320.0, yaw_deg=175.0, inliers=20, keyframe="v2_0060"),
+                None,
+            ),
         )
         with (
             patch.object(cf_mod, "get_coastal_pier_localizer", return_value=fake_loc),
@@ -2084,12 +2089,24 @@ class TestCoastalAIHelpers(unittest.TestCase):
             return t_now[0]
 
         class _ShuttleAdapter:
-            bindings = {"forward": "W", "backward": "S", "left": "A", "right": "D", "sprint": "Shift"}
+            bindings = {
+                "forward": Binding("key", ord("W")),
+                "backward": Binding("key", ord("S")),
+                "left": Binding("key", ord("A")),
+                "right": Binding("key", ord("D")),
+                "sprint": Binding("key", 0xA0),
+            }
+
+            def foreground(self):
+                return False
 
             def check(self):
                 pass
 
             def release(self):
+                pass
+
+            def release_key(self, _code):
                 pass
 
             def _down(self, _k):
@@ -2212,7 +2229,10 @@ class TestCoastalAIHelpers(unittest.TestCase):
             return t_a[0]
 
         rt_a = SimpleNamespace(stopped=False, controller=object(), capture=lambda: frame, sleep=lambda _s: None, log=lambda *a, **kw: None)
-        loc_a = SimpleNamespace(ready=True, estimate_pose=lambda *_a, **_kw: next(poses_moving, None))
+        loc_a = SimpleNamespace(
+            ready=True,
+            estimate_pose_tracked=lambda *_a, **_kw: (next(poses_moving, None), None),
+        )
         with (
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(segs_moving, (right_oc, empty))),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
@@ -2246,7 +2266,10 @@ class TestCoastalAIHelpers(unittest.TestCase):
             return t_b[0]
 
         rt_b = SimpleNamespace(stopped=False, controller=object(), capture=lambda: frame, sleep=lambda _s: None, log=lambda *a, **kw: None)
-        loc_b = SimpleNamespace(ready=True, estimate_pose=_jitter_pose)
+        loc_b = SimpleNamespace(
+            ready=True,
+            estimate_pose_tracked=lambda *_a, **_kw: (_jitter_pose(), None),
+        )
         with (
             patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, p_ahead)),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),

@@ -68,14 +68,22 @@ class _FakeSprintAdapter:
     def click_window_key(self, vk: int, seconds: float = 0.04) -> None: self.events.append(("bg_key", (vk, seconds)))
     def _down(self, b: object) -> None: self.events.append(("down", b))
     def _up(self, b: object) -> None: self.events.append(("up", b))
+    def release_key(self, code: int) -> None: self.events.append(("up", Binding("key", code)))
 
 
 class _FakeTurnAdapter:
     def __init__(self) -> None:
-        self.bindings = {"forward": "W", "backward": "S", "left": "A", "right": "D"}
+        self.bindings = {
+            "forward": Binding("key", ord("W")),
+            "backward": Binding("key", ord("S")),
+            "left": Binding("key", ord("A")),
+            "right": Binding("key", ord("D")),
+        }
         self.events: list[tuple[str, object]] = []
 
+    def foreground(self) -> bool: return False
     def release(self) -> None: self.events.append(("release", None))
+    def release_key(self, code: int) -> None: self.events.append(("release_key", code))
     def check(self) -> None: pass
     def _down(self, b: object) -> None: self.events.append(("down", b))
     def _up(self, b: object) -> None: self.events.append(("up", b))
@@ -316,6 +324,8 @@ class TestSmoothTurnStallStreakAndBackoff(unittest.TestCase):
             return SimpleNamespace(
                 ocean_ratio=0.30,
                 front_ocean_ratio=0.05,
+                ahead_x=None,
+                side_x=None,
                 steer_err_x=250.0 if side == "left" else -250.0,
                 has_ahead_coast=True,
                 inland_ocean_ratio=0.0,
@@ -474,7 +484,11 @@ class TestSmoothTurnUnwindAndVerify(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg_low_post),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "detect_ocean_side", return_value="right"),
-            patch.object(cf_mod, "analyze_coastline", return_value=SimpleNamespace(has_ahead_coast=True, steer_err_x=15.0, inland_ocean_ratio=0.0)),
+            patch.object(
+                cf_mod,
+                "analyze_coastline",
+                return_value=SimpleNamespace(ocean_ratio=0.25, has_ahead_coast=True, steer_err_x=15.0, inland_ocean_ratio=0.0),
+            ),
             patch.object(action, "_pitch_to_top_down"),
         ):
             side2, ok2 = action._smooth_turn_around(rt, _FakeTurnAdapter(), "left", desired_offset_px=45.0, config=cfg, step_sleep_s=0.0)
@@ -494,7 +508,11 @@ class TestSmoothTurnUnwindAndVerify(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", return_value=(empty_oc, empty_oc)),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=_ext_surf),
             patch.object(cf_mod, "detect_ocean_side", return_value="right"),
-            patch.object(cf_mod, "analyze_coastline", return_value=SimpleNamespace(has_ahead_coast=True, steer_err_x=10.0, inland_ocean_ratio=0.0)),
+            patch.object(
+                cf_mod,
+                "analyze_coastline",
+                return_value=SimpleNamespace(ocean_ratio=0.25, has_ahead_coast=True, steer_err_x=10.0, inland_ocean_ratio=0.0),
+            ),
             patch.object(action, "_pitch_to_top_down"),
         ):
             side3, ok3 = action._smooth_turn_around(rt, _FakeTurnAdapter(), "left", desired_offset_px=45.0, config=cfg, step_sleep_s=0.0)
@@ -514,9 +532,9 @@ class TestSmoothTurnUnwindAndVerify(unittest.TestCase):
         rt = SimpleNamespace(stopped=False, controller=object(), capture=lambda: frame, sleep=lambda _s: None, log=lambda *a, **kw: None)
 
         bad_cases = (
-            ("no_ahead_coast", good_oc, SimpleNamespace(has_ahead_coast=False, steer_err_x=10.0, inland_ocean_ratio=0.0)),
-            ("high_inland_ratio", good_oc, SimpleNamespace(has_ahead_coast=True, steer_err_x=10.0, inland_ocean_ratio=cfg.max_inland_ocean_ratio)),
-            ("high_ahead_water", wide_ahead_oc, SimpleNamespace(has_ahead_coast=True, steer_err_x=10.0, inland_ocean_ratio=0.0)),
+            ("no_ahead_coast", good_oc, SimpleNamespace(ocean_ratio=0.25, has_ahead_coast=False, steer_err_x=10.0, inland_ocean_ratio=0.0)),
+            ("high_inland_ratio", good_oc, SimpleNamespace(ocean_ratio=0.25, has_ahead_coast=True, steer_err_x=10.0, inland_ocean_ratio=cfg.max_inland_ocean_ratio)),
+            ("high_ahead_water", wide_ahead_oc, SimpleNamespace(ocean_ratio=0.25, has_ahead_coast=True, steer_err_x=10.0, inland_ocean_ratio=0.0)),
             ("far_inland_err", good_oc, SimpleNamespace(has_ahead_coast=True, steer_err_x=-302.0, inland_ocean_ratio=0.0, ocean_ratio=0.045)),
         )
         for tag, post_oc, post_coast in bad_cases:

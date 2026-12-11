@@ -302,12 +302,18 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
         key_ops: list[str] = []
 
         class _WalkAd:
-            bindings = {"forward": "W", "backward": "S", "left": "A", "right": "D"}
+            bindings = {
+                "forward": Binding("key", ord("W")),
+                "backward": Binding("key", ord("S")),
+                "left": Binding("key", ord("A")),
+                "right": Binding("key", ord("D")),
+            }
             def foreground(self): return True
             def check(self): pass
             def release(self): key_ops.append("release")
-            def _down(self, b): key_ops.append(f"down:{b}")
-            def _up(self, b): key_ops.append(f"up:{b}")
+            def release_key(self, code): key_ops.append(f"up:{chr(code)}")
+            def _down(self, b): key_ops.append(f"down:{chr(b.code)}")
+            def _up(self, b): key_ops.append(f"up:{chr(b.code)}")
 
         tick = {"n": 0}
         rt = SimpleNamespace(
@@ -329,7 +335,15 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
             ready=True,
             inspect=lambda _f: FoodStatus(hud_visible=True, hunger_zero=(tick["n"] == 3), food_configured=True),
         )
-        coast_ok = SimpleNamespace(ocean_ratio=0.25, steer_err_x=10.0, front_ocean_ratio=0.05, has_ahead_coast=True, inland_ocean_ratio=0.0)
+        coast_ok = SimpleNamespace(
+            ocean_ratio=0.25,
+            ahead_x=None,
+            side_x=None,
+            steer_err_x=10.0,
+            front_ocean_ratio=0.05,
+            has_ahead_coast=True,
+            inland_ocean_ratio=0.0,
+        )
         with (
             patch.object(cf_mod, "Runtime", return_value=rt),
             patch.object(cf_mod, "FishingVision", return_value=SimpleNamespace(bite_ready=True, tool_tab_ready=False, rod_action_ready=False)),
