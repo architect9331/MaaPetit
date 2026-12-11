@@ -625,6 +625,102 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         self.assertLess(moves[0][0], 0)
         self.assertLess(moves[1][0], 0)
 
+    def test_aim_reanchors_after_large_camera_shift_from_corner_to_center(self) -> None:
+        pre_aim_corner = _fish(1043, 522, dist=416, is_gold=False, source="ai_fish")
+        shifted_center = _fish(760, 380, dist=126, is_gold=False, source="ai_fish")
+
+        ret_seq = iter([
+            CastReticle("miss", 820, 420, 0.9, 0.4, 8, 80),
+            CastReticle("miss", 910, 470, 0.9, 0.4, 8, 80),
+            CastReticle("hit", 765, 382, 0.95, 0.95, 0, 120),
+        ])
+        coastal = SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(ret_seq, None))
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+            sleep=lambda _s: None,
+            find_text=lambda *a, **kw: None,
+            log=lambda *a, **kw: None,
+        )
+        adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
+        fvision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
+        moves: list[tuple[int, int]] = []
+
+        with (
+            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "segment_open_ocean", return_value=np.ones((720, 1280), dtype=np.uint8) * 255),
+            patch.object(cv_mod, "detect_fish_shadows", return_value=[shifted_center]),
+        ):
+            res = cv_mod.aim_and_cast_reticle(
+                rt,
+                adapter,
+                coastal,
+                fvision,
+                mode="strict",
+                initial_target=pre_aim_corner,
+                ocean_side="right",
+                target_quality="all",
+            )
+
+        self.assertEqual(res.status, "hit_cast")
+        self.assertEqual(res.drop_xy, (765, 382))
+        self.assertGreaterEqual(len(moves), 2)
+        # Frame 1 still steps toward stale bottom-right; Frame 2 re-anchors onto (760, 380) and reverses left/up.
+        self.assertGreater(moves[0][0], 0)
+        self.assertGreater(moves[0][1], 0)
+        self.assertLess(moves[1][0], 0)
+        self.assertLess(moves[1][1], 0)
+
+    def test_aim_camera_shift_reanchor_never_switches_gold_target_to_ordinary_fish(self) -> None:
+        pre_aim_gold = _fish(1043, 522, dist=416, is_gold=True, source="ai_gold")
+        shifted_ordinary = _fish(760, 380, dist=126, is_gold=False, source="ai_fish")
+
+        ret_seq = iter([
+            CastReticle("miss", 900, 470, 0.9, 0.4, 8, 80),
+            CastReticle("miss", 900, 470, 0.9, 0.4, 8, 80),
+            CastReticle("miss", 900, 470, 0.9, 0.4, 8, 80),
+            CastReticle("miss", 900, 470, 0.9, 0.4, 8, 80),
+            CastReticle("red", 500, 420, 0.2, 0.6, 0, 500),
+        ])
+        coastal = SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(ret_seq, None))
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+            sleep=lambda _s: None,
+            find_text=lambda *a, **kw: None,
+            log=lambda *a, **kw: None,
+        )
+        adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
+        fvision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
+        moves: list[tuple[int, int]] = []
+
+        with (
+            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "segment_open_ocean", return_value=np.ones((720, 1280), dtype=np.uint8) * 255),
+            patch.object(cv_mod, "detect_fish_shadows", return_value=[shifted_ordinary]),
+        ):
+            res = cv_mod.aim_and_cast_reticle(
+                rt,
+                adapter,
+                coastal,
+                fvision,
+                mode="strict",
+                initial_target=pre_aim_gold,
+                ocean_side="right",
+                target_quality="gold_only",
+            )
+
+        self.assertEqual(res.status, "cancelled")
+        self.assertEqual(res.cancel_reason, "out_of_range")
+        # Never steered left/up toward the shifted ordinary fish before cancelling.
+        self.assertTrue(all(dx > 0 for dx, _ in moves[:3]))
+
     def test_glowing_blue_surf_band_excluded_from_ocean_and_fish_detection(self) -> None:
         if not hasattr(cv_mod.cv2, "cvtColor"):
             self.skipTest("requires real OpenCV runtime")

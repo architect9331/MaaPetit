@@ -128,6 +128,7 @@ FISH_TARGET_QUALITIES = ("all", "gold_priority", "gold_only")
 RECAST_SEARCH_RADIUS_PX = 260.0
 COASTAL_FISH_MAX_Y = 665
 _CAST_TARGET_SNAP_RADIUS = 210.0
+_CAST_TARGET_CAMERA_SHIFT_REANCHOR_RADIUS = 460.0
 _CAST_TARGET_HIT_RADIUS = 135.0
 _COASTAL_CAST_VERIFY_RADIUS = 100.0  # Screen pixels at the normalized 1280x720 resolution.
 _COASTAL_CAST_RECHECK_DRIFT = 40.0
@@ -3432,6 +3433,7 @@ def aim_and_cast_reticle(
     # Holding LMB pans/zooms the aiming camera in both coastal and Bazaar modes, so
     # `initial_target` is in pre-aim coordinates until re-anchored on the locked aiming camera.
     first_live_snap = True
+    first_snap_miss_streak = 0
     live_fish_synced = False
     last_frame = runtime.capture()
     vertical_scale = runtime.capture_vertical_scale
@@ -3844,6 +3846,31 @@ def aim_and_cast_reticle(
                     dt_f = now_t - last_fish_at
                     radius = _CAST_TARGET_SNAP_RADIUS if first_live_snap else _fish_tracking_radius(dt_f)
                     matched = match_fish_shadow(fishes, xy, max_distance=radius, is_gold=target_is_gold)
+                    if matched is None and first_live_snap:
+                        # Entering LMB aiming pans/zooms the camera, which can shift edge/corner
+                        # pre-aim targets by > _CAST_TARGET_SNAP_RADIUS toward screen center.
+                        # If the stale pre-aim neighborhood stays empty for 2 consecutive frames
+                        # while a quality-compatible live fish is visible on the locked aiming
+                        # camera, re-anchor instead of clamping onto stale corner coordinates.
+                        first_snap_miss_streak += 1
+                        if first_snap_miss_streak >= 2:
+                            require_gold_reanchor = target_is_gold or quality_policy == "gold_only"
+                            reanchor = match_fish_shadow(
+                                fishes,
+                                xy,
+                                max_distance=_CAST_TARGET_CAMERA_SHIFT_REANCHOR_RADIUS,
+                                is_gold=True if require_gold_reanchor else None,
+                            )
+                            if reanchor is not None:
+                                matched = reanchor
+                                first_snap_miss_streak = 0
+                                clamped_streak = 0
+                                runtime.log(
+                                    f"抛竿态镜头偏移较大，已重锚至当前画面鱼影（{int(reanchor.cx)},{int(reanchor.cy)}）继续瞄准。",
+                                    detail=True,
+                                )
+                    elif matched is not None:
+                        first_snap_miss_streak = 0
                     if matched is None and target_is_gold and not first_live_snap:
                         # The gold outline can flicker. Keep a close match without changing its grade.
                         matched = match_fish_shadow(all_fishes, xy, max_distance=55.0)
