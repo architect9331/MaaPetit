@@ -546,6 +546,10 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
         fake_task_time = SimpleNamespace(monotonic=clock.monotonic, sleep=lambda s: clock.advance_active(s))
         fake_aim_res = SimpleNamespace(status="hit_cast", drop_xy=(640, 360), cancel_reason=None, frame=None, rejected_sources=(), target_is_gold=False, target_source="cv", target_box=None, target_conf=None)
 
+        dummy_ocean = np.pad(np.full((720, 640), 255, dtype=np.uint8), ((0, 0), (640, 0)))
+        dummy_coast = cf_mod.analyze_coastline(runtime._frame, "right", ocean_mask=dummy_ocean)
+        dummy_contour = cf_mod.plan_coastal_contour_2d(dummy_ocean, "right")
+
         patches = [
             patch.object(cf_mod, "Runtime", return_value=runtime),
             patch.object(cf_mod, "FishingVision", return_value=_FakeFishingVision(tool_visible_fn=lambda _f: True)),
@@ -557,8 +561,11 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
             patch.object(cf_mod, "ensure_fishing_rod_equipped", return_value=True),
             patch.object(cf_mod, "segment_open_ocean", return_value=np.zeros((720, 1280), dtype=np.uint8)),
             patch.object(cf_mod, "detect_ocean_side", return_value="right"),
-            patch.object(cf_mod, "segment_coastal_scene", return_value=(np.pad(np.full((720, 640), 255, dtype=np.uint8), ((0, 0), (640, 0))), None)),
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(dummy_ocean, None)),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "analyze_coastline", return_value=dummy_coast),
+            patch.object(cf_mod, "plan_coastal_contour_2d", return_value=dummy_contour),
+            patch.object(cf_mod, "has_fishing_blocking_popup_cue", return_value=False),
             patch.object(cf_mod, "detect_fish_shadows", return_value=[fish_shadow]),
             patch.object(cf_mod, "select_fish_shadows", side_effect=lambda fishes, **_kw: fishes),
             patch.object(cf_mod, "detect_incoming_call_popup", return_value=None),

@@ -132,7 +132,7 @@ jobs:
       - name: Run ty type check
         run: uv run --frozen ty check
       - name: Run Python unit tests
-        run: uv run --frozen pytest -v
+        run: uv run --frozen pytest -n auto --dist worksteal -v
 
   client-checks:
     name: Client Typecheck & Build
