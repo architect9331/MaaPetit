@@ -378,7 +378,11 @@ class ForegroundWindowInfoTests(unittest.TestCase):
             def GetClassNameW(self, *_args) -> int:
                 raise AssertionError("GetClassNameW must not be called for null hwnd")
 
-        adapter_null = self._make_win32_adapter(_NullFgUser32(), None)
+        class _UnusedKernel32:
+            def OpenProcess(self, *_args) -> int:
+                raise AssertionError("OpenProcess must not be called for null hwnd")
+
+        adapter_null = self._make_win32_adapter(_NullFgUser32(), _UnusedKernel32())
         self.assertEqual(
             adapter_null.foreground_window_info(),
             {

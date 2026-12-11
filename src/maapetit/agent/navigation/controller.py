@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
@@ -8,10 +8,43 @@ import logging
 import os
 import re
 import time as wall_time
+from typing import Protocol
 from maapetit.agent.task_control import task_time as time
 
 from .models import GameWindowClosed, NavigationError
 from maapetit.agent.game_keys import Binding, GameKeys, MACRO_KEYS
+
+
+class _JobLike(Protocol):
+    @property
+    def succeeded(self) -> bool: ...
+    def wait(self) -> _JobLike: ...
+
+
+class ControllerProtocol(Protocol):
+    @property
+    def info(self) -> object: ...
+    @property
+    def connected(self) -> bool: ...
+    def post_click(self, x: int, y: int, contact: int = 0, pressure: int = 1) -> _JobLike: ...
+    def post_click_key(self, key: int) -> _JobLike: ...
+    def post_key_down(self, key: int) -> _JobLike: ...
+    def post_key_up(self, key: int) -> _JobLike: ...
+    def post_touch_down(self, x: int, y: int, contact: int = 0, pressure: int = 1) -> _JobLike: ...
+    def post_touch_move(self, x: int, y: int, contact: int = 0, pressure: int = 1) -> _JobLike: ...
+    def post_touch_up(self, contact: int = 0) -> _JobLike: ...
+    def post_swipe(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        duration: int,
+        contact: int = 0,
+        pressure: int = 1,
+    ) -> _JobLike: ...
+    def post_scroll(self, dx: int, dy: int) -> _JobLike: ...
+    def post_relative_move(self, dx: int, dy: int) -> _JobLike: ...
 
 
 MAX_CAMERA_PIXELS = 8192
@@ -104,10 +137,16 @@ class ForegroundInput:
             return super().__new__(target)
         return super().__new__(cls)
 
-    def __init__(self, controller, stopped: Callable[[], bool], ready=lambda: True, bindings=None):
+    def __init__(
+        self,
+        controller: ControllerProtocol,
+        stopped: Callable[[], bool],
+        ready: Callable[[], bool] = lambda: True,
+        bindings: GameKeys | None = None,
+    ):
         self.controller = controller
         self.stopped: Callable[[], bool] = stopped
-        self.ready = ready
+        self.ready: Callable[[], bool] = ready
         self.held: set[int] = set()
         self.buttons: set[int] = set()
         self._bg_left_held = False
@@ -192,6 +231,11 @@ class ForegroundInput:
 
     def bg_left_up(self) -> bool:
         raise NotImplementedError
+
+    @contextmanager
+    def restore_cursor(self) -> Generator[None]:
+        """Preserve and restore OS cursor position around a foreground click when supported."""
+        yield
 
     def release(self):
         # Maa Seize's key_up can refocus the game. Direct ups on focus loss avoid
@@ -361,7 +405,13 @@ class LinuxForegroundInput(ForegroundInput):
     user32: None = None
     kernel32: None = None
 
-    def __init__(self, controller, stopped, ready=lambda: True, bindings=None):
+    def __init__(
+        self,
+        controller: ControllerProtocol,
+        stopped: Callable[[], bool],
+        ready: Callable[[], bool] = lambda: True,
+        bindings: GameKeys | None = None,
+    ):
         super().__init__(controller, stopped, ready=ready, bindings=bindings)
         try:
             info = controller.info
@@ -377,8 +427,8 @@ class LinuxForegroundInput(ForegroundInput):
 
     def window_alive(self) -> bool:
         try:
-            return bool(getattr(self.controller, "connected", True))
-        except (OSError, RuntimeError, ValueError, AttributeError):
+            return bool(self.controller.connected)
+        except (OSError, RuntimeError, ValueError):
             return False
 
     def minimized(self) -> bool:
@@ -586,7 +636,13 @@ class Win32ForegroundInput(ForegroundInput):
     user32: ctypes.WinDLL
     kernel32: ctypes.WinDLL
 
-    def __init__(self, controller, stopped, ready=lambda: True, bindings=None):
+    def __init__(
+        self,
+        controller: ControllerProtocol,
+        stopped: Callable[[], bool],
+        ready: Callable[[], bool] = lambda: True,
+        bindings: GameKeys | None = None,
+    ):
         super().__init__(controller, stopped, ready=ready, bindings=bindings)
         # Controller.info is forwarded by MaaAgentServer; Toolkit enumeration
         # is not. Bind to the client's actual HWND, never an independently found
@@ -700,11 +756,10 @@ class Win32ForegroundInput(ForegroundInput):
 
     def _process_basename(self, pid: int) -> str | None:
         """Return only the executable basename for a PID (never full user paths)."""
-        kernel32 = getattr(self, "kernel32", None)
-        if not pid or kernel32 is None:
+        if not pid:
             return None
         try:
-            handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+            handle = self.kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
         except Exception:
             return None
         if not handle:
@@ -712,7 +767,7 @@ class Win32ForegroundInput(ForegroundInput):
         try:
             buf = ctypes.create_unicode_buffer(2048)
             size = wintypes.DWORD(len(buf))
-            if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            if self.kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
                 raw = str(buf.value).strip()
                 if raw:
                     return raw.replace("/", "\\").rsplit("\\", 1)[-1] or None
@@ -721,20 +776,18 @@ class Win32ForegroundInput(ForegroundInput):
             return None
         finally:
             try:
-                kernel32.CloseHandle(handle)
+                self.kernel32.CloseHandle(handle)
             except Exception:
                 pass
 
     def foreground_window_info(self) -> dict[str, object]:
         """Collect privacy-safe metadata for the active OS foreground window."""
-        user32 = getattr(self, "user32", None)
-        expected_hwnd = self.hwnd if type(self.hwnd) is int and self.hwnd > 0 else None
+        expected_hwnd = self.hwnd
         minimized = False
-        if user32 is not None and expected_hwnd is not None:
-            try:
-                minimized = bool(user32.IsIconic(expected_hwnd))
-            except Exception:
-                minimized = False
+        try:
+            minimized = bool(self.user32.IsIconic(expected_hwnd))
+        except Exception:
+            minimized = False
         info: dict[str, object] = {
             "expected_hwnd": expected_hwnd,
             "expected_minimized": minimized,
@@ -743,10 +796,8 @@ class Win32ForegroundInput(ForegroundInput):
             "fg_pid": None,
             "fg_process": None,
         }
-        if user32 is None:
-            return info
         try:
-            fg_hwnd = int(user32.GetForegroundWindow() or 0)
+            fg_hwnd = int(self.user32.GetForegroundWindow() or 0)
         except Exception:
             return info
         if not fg_hwnd:
@@ -754,7 +805,7 @@ class Win32ForegroundInput(ForegroundInput):
         info["fg_hwnd"] = fg_hwnd
         try:
             class_buf = ctypes.create_unicode_buffer(257)
-            if user32.GetClassNameW(fg_hwnd, class_buf, len(class_buf)):
+            if self.user32.GetClassNameW(fg_hwnd, class_buf, len(class_buf)):
                 class_name = class_buf.value.strip()
                 if class_name:
                     info["fg_class"] = class_name[:128]
@@ -762,7 +813,7 @@ class Win32ForegroundInput(ForegroundInput):
             pass
         try:
             pid = wintypes.DWORD(0)
-            user32.GetWindowThreadProcessId(fg_hwnd, ctypes.byref(pid))
+            self.user32.GetWindowThreadProcessId(fg_hwnd, ctypes.byref(pid))
             fg_pid = int(pid.value)
         except Exception:
             fg_pid = 0
@@ -770,6 +821,24 @@ class Win32ForegroundInput(ForegroundInput):
             info["fg_pid"] = fg_pid
             info["fg_process"] = self._process_basename(fg_pid)
         return info
+
+    @contextmanager
+    def restore_cursor(self) -> Generator[None]:
+        saved_pos: tuple[int, int] | None = None
+        try:
+            pt = wintypes.POINT()
+            if self.user32.GetCursorPos(ctypes.byref(pt)):
+                saved_pos = (int(pt.x), int(pt.y))
+        except Exception:
+            saved_pos = None
+        try:
+            yield
+        finally:
+            if saved_pos is not None:
+                try:
+                    self.user32.SetCursorPos(saved_pos[0], saved_pos[1])
+                except Exception:
+                    pass
 
     def check(self) -> None:
         if self.stopped():
@@ -1144,7 +1213,7 @@ class Win32ForegroundInput(ForegroundInput):
                     return False
                 # Let unfocused Unity EventSystem / InputSystem update hover coordinates before DOWN.
                 wall_time.sleep(0.06 if with_cursor_pos else 0.01)
-                if with_cursor_pos and hasattr(cursor_ok, "renew"):
+                if with_cursor_pos:
                     cursor_ok.renew(350)
                 if not self._send_window_message(_WM_LBUTTONDOWN, _MK_LBUTTON, lparam, "后台鼠标点击"):
                     return False
@@ -1313,8 +1382,7 @@ class Win32ForegroundInput(ForegroundInput):
             for idx in range(repeat):
                 if self.stopped() or not self.capturable():
                     return False
-                if hasattr(cursor_ok, "renew"):
-                    cursor_ok.renew(350)
+                cursor_ok.renew(350)
                 if dy:
                     delta_y = max(-32768, min(32767, round(dy)))
                     if not self._send_window_message(_WM_MOUSEWHEEL, (delta_y & 0xFFFF) << 16, screen_lparam, "后台滚轮消息"):
@@ -1456,7 +1524,7 @@ class Win32ForegroundInput(ForegroundInput):
         return send_mouse(self.user32, 0x0001, dx=dx, dy=dy)
 
 
-def relative_camera(controller, dx: int, dy: int) -> bool:
+def relative_camera(controller: ControllerProtocol, dx: int, dy: int) -> bool:
     """Prefer native Maa relative motion; bounded fallback for older Seize builds.
 
     This is part of the application, not a computer-use testing workaround.
@@ -1481,18 +1549,18 @@ def relative_camera(controller, dx: int, dy: int) -> bool:
 
 
 def swipe_controller(
-    controller,
+    controller: ControllerProtocol,
     begin: tuple[int, int],
     end: tuple[int, int],
     *,
     duration_ms: int = 160,
     end_hold_ms: int = 0,
     contact: int = 0,
-    stopped=None,
-    ready=None,
-    now_fn=None,
-    sleep_fn=None,
-    release_fallback=None,
+    stopped: Callable[[], bool] | None = None,
+    ready: Callable[[], bool] | None = None,
+    now_fn: Callable[[], float] | None = None,
+    sleep_fn: Callable[[float], object] | None = None,
+    release_fallback: Callable[[], object] | None = None,
 ) -> bool:
     """Perform a foreground swipe; when `end_hold_ms > 0`, use fast ease-out drag + hold to cancel ScrollRect inertia."""
     is_stopped = stopped or (lambda: False)
@@ -1510,12 +1578,7 @@ def swipe_controller(
     dur_ms = max(80, min(1500, int(duration_ms or 160)))
     hold_ms = max(0, min(1000, int(end_hold_ms or 0)))
 
-    can_touch = (
-        hasattr(controller, "post_touch_down")
-        and hasattr(controller, "post_touch_move")
-        and hasattr(controller, "post_touch_up")
-    )
-    if hold_ms <= 0 or not can_touch:
+    if hold_ms <= 0:
         return bool(controller.post_swipe(sx1, sy1, sx2, sy2, max(100, dur_ms)).wait().succeeded)
 
     # Hover start point first so Unity EventSystem updates pointer position before LMB down.
@@ -1611,7 +1674,7 @@ def swipe_controller(
 
 
 def scroll_controller(
-    controller,
+    controller: ControllerProtocol,
     x: int,
     y: int,
     dx: int = 0,
@@ -1619,26 +1682,25 @@ def scroll_controller(
     *,
     steps: int = 1,
     step_interval: float = 0.025,
-    stopped=None,
-    ready=None,
-    sleep_fn=None,
+    stopped: Callable[[], bool] | None = None,
+    ready: Callable[[], bool] | None = None,
+    sleep_fn: Callable[[float], object] | None = None,
 ) -> bool:
     """Hover `(x, y)` inside the target scroll viewport and send foreground mouse-wheel ticks (zero inertia)."""
     is_stopped = stopped or (lambda: False)
     is_ready = ready or (lambda: True)
     slp = sleep_fn or wall_time.sleep
 
-    if is_stopped() or not is_ready() or not hasattr(controller, "post_scroll"):
+    if is_stopped() or not is_ready():
         return False
 
     sx = max(0, min(1279, int(x)))
     sy = max(0, min(719, int(y)))
-    if hasattr(controller, "post_touch_move"):
-        if not controller.post_touch_move(sx, sy).wait().succeeded:
-            return False
-        # Give Unity EventSystem ~2 frames to update pointer hover over the scrollable viewport.
-        if slp(0.03) is False or is_stopped() or not is_ready():
-            return False
+    if not controller.post_touch_move(sx, sy).wait().succeeded:
+        return False
+    # Give Unity EventSystem ~2 frames to update pointer hover over the scrollable viewport.
+    if slp(0.03) is False or is_stopped() or not is_ready():
+        return False
 
     repeat = max(1, min(12, int(steps or 1)))
     gap = max(0.0, min(0.2, float(step_interval)))
