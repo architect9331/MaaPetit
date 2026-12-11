@@ -347,6 +347,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 desired_offset_px=150.0,
                 near_feet_px=3000,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
+                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
             )
 
         self.assertTrue(ok)
@@ -422,6 +424,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
             ok = action._bypass_pier_obstacle(
                 _FakeRuntime(), _FakeAdapter(), "right", desired_offset_px=150.0, near_feet_px=0,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
+                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
             )
 
         self.assertTrue(ok)
@@ -483,6 +487,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 desired_offset_px=150.0,
                 near_feet_px=0,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
+                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
             )
 
         self.assertFalse(ok)
@@ -558,6 +564,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 desired_offset_px=140.0,
                 near_feet_px=0,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
+                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
             )
 
         self.assertFalse(ok)
@@ -643,6 +651,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 desired_offset_px=55.0,
                 near_feet_px=30000,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
+                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
             )
 
         self.assertTrue(ok)
@@ -733,6 +743,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 desired_offset_px=55.0,
                 near_feet_px=0,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
+                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
             )
 
         self.assertTrue(ok)
@@ -833,6 +845,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 desired_offset_px=55.0,
                 near_feet_px=0,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
+                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
             )
 
         self.assertTrue(ok)
@@ -999,6 +1013,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 desired_offset_px=55.0,
                 near_feet_px=0,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
+                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
             )
 
         self.assertTrue(ok)
@@ -1101,6 +1117,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 desired_offset_px=55.0,
                 near_feet_px=0,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
+                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
             )
 
         self.assertTrue(ok)
@@ -2004,6 +2022,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 desired_offset_px=55.0,
                 near_feet_px=0,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
+                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
             )
 
         self.assertTrue(ok)
@@ -2093,6 +2113,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 desired_offset_px=55.0,
                 near_feet_px=30000,  # stale pre-pose on-deck value!,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                init_frame=np.zeros((720, 1280, 3), dtype=np.uint8),
+                init_ocean=np.zeros((720, 1280), dtype=np.uint8),
             )
 
         self.assertTrue(ok)

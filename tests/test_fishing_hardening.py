@@ -33,6 +33,7 @@ from maapetit.agent.fishing_vision import (
     is_map_overlay_frame,
 )
 from maapetit.agent import food_vision as food_mod
+from maapetit.agent.game_keys import GameKeys
 from maapetit.agent.food_vision import FoodStatus, VK_Z, perform_safe_eat
 from maapetit.agent.game_keys import Binding, GameKeys
 from maapetit.agent.game_view import DisplayProfile
@@ -638,7 +639,7 @@ class TestCoastalFishingSafety(unittest.TestCase):
             patch.object(cf_mod, "coastal_scene_motion", return_value=5.0),
         ):
             with self.assertRaises(RuntimeError):
-                action._bypass_pier_obstacle(rt, _BoomAdapter(), "left", tracker=cf_mod.CoastalAdaptiveTracker(), desired_offset_px=140.0)
+                action._bypass_pier_obstacle(rt, _BoomAdapter(), "left", tracker=cf_mod.CoastalAdaptiveTracker(), desired_offset_px=140.0, init_frame=np.zeros((720, 1280, 3), dtype=np.uint8), init_ocean=np.zeros((720, 1280), dtype=np.uint8))
 
         self.assertEqual(release_calls, 2)
 
@@ -1006,6 +1007,7 @@ class TestFishingStaminaRetry(unittest.TestCase):
                 SimpleNamespace(ready=False), bite_timeout=10.0, reel_timeout=10.0,
                 record_harvest=False, harvest_counts=Counter(), cast_idx=1,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                network_guard=cf_mod.NetworkReconnectGuard(),
             )
         self.assertEqual(outcome, "stamina")
         self.assertIs(interruption, frame)
@@ -1167,6 +1169,7 @@ class TestFishingRecastAfterRetraction(unittest.TestCase):
                         SimpleNamespace(ready=False), bite_timeout=8.0, reel_timeout=15.0,
                         record_harvest=False, harvest_counts=Counter(), cast_idx=1,
                         tracker=cf_mod.CoastalAdaptiveTracker(),
+                        network_guard=cf_mod.NetworkReconnectGuard(),
                     )
                 take_in_line.assert_called_once()
                 self.assertEqual(outcome, "miss")
@@ -1186,7 +1189,7 @@ class TestManualStopSummary(unittest.TestCase):
         self.frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         self.summaries: list[str] = []
         adapter = SimpleNamespace(
-            bindings={}, capture_requires_foreground=False, foreground=lambda: False, check=lambda: None,
+            bindings=GameKeys(), capture_requires_foreground=False, foreground=lambda: False, check=lambda: None,
             release=lambda: None, release_key=lambda _code: None,
             _down=lambda _binding: None, _up=lambda _binding: None,
         )

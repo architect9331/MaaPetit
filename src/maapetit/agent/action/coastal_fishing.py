@@ -148,6 +148,11 @@ def _cancel_fish_cooldown_s(cancel_reason: str | None) -> float:
 _VK_LSHIFT = 160
 _LSHIFT_BINDING = Binding("key", _VK_LSHIFT)
 _SMOOTH_TURN_BACKOFF_S = 0.48
+_DEFAULT_SMOOTH_TURN_CONFIG = SmoothTurnConfig()
+
+
+def _never_expired() -> bool:
+    return False
 
 
 def _next_quick_stall_streak(
@@ -249,7 +254,7 @@ def _should_patrol_sprint(
     err_x: float | None,
     ocean_ratio: float,
     front_ocean_ratio: float = 0.0,
-    ahead_corridor_ratio: float | None = None,
+    ahead_corridor_ratio: float = 0.0,
     has_fish_candidate: bool = False,
     fish_confirm_streak: int = 0,
     pier_seen_ticks: int = 0,
@@ -259,6 +264,7 @@ def _should_patrol_sprint(
     straight_patrol_ticks: int = 3,
 ) -> bool:
     """判定海钓巡逻当前帧是否应开启无体力奔跑（直道收紧 `95 / 125 px` + 连续直道确认，弯道/正前方脚前深水提前降速）。"""
+    del front_ocean_ratio
     if (
         (not walking)
         or has_fish_candidate
@@ -271,14 +277,9 @@ def _should_patrol_sprint(
     min_ocean = 0.14 if currently_sprinting else 0.18
     if float(ocean_ratio) < min_ocean:
         return False
-    if ahead_corridor_ratio is not None:
-        max_corridor = 0.28 if currently_sprinting else 0.18
-        if float(ahead_corridor_ratio) >= max_corridor:
-            return False
-    else:
-        max_front = 0.35 if currently_sprinting else 0.25
-        if float(front_ocean_ratio) >= max_front:
-            return False
+    max_corridor = 0.28 if currently_sprinting else 0.18
+    if float(ahead_corridor_ratio) >= max_corridor:
+        return False
     if (not currently_sprinting) and int(straight_patrol_ticks) < 3:
         return False
     if err_x is None:
@@ -531,7 +532,7 @@ def _apply_concave_bay_steering(
     front_ocean_ratio: float,
     ahead_x: float | None = None,
     side_x: float | None = None,
-    ahead_corridor_ratio: float | None = None,
+    ahead_corridor_ratio: float,
 ) -> float:
     """仅当脚前直行走廊真正被 90° 内凹深水挡死时原地向内陆过弯；常规斜对海面贴边保持流畅步行蹭边。"""
     inland_sign = 1.0 if ocean_side == "left" else -1.0
@@ -539,12 +540,8 @@ def _apply_concave_bay_steering(
     if ahead_x is not None and side_x is not None:
         inward_bend = (float(ahead_x) - float(side_x)) * inland_sign
     fr = float(front_ocean_ratio)
-    if ahead_corridor_ratio is not None:
-        cor = float(ahead_corridor_ratio)
-        if (cor >= 0.45 and fr >= 0.58) or (cor >= 0.35 and fr >= 0.58 and inward_bend >= 240.0):
-            if err_x * inland_sign < 230.0:
-                return inland_sign * max(abs(err_x), 230.0)
-    elif fr >= 0.58 and inward_bend >= 240.0:
+    cor = float(ahead_corridor_ratio)
+    if (cor >= 0.45 and fr >= 0.58) or (cor >= 0.35 and fr >= 0.58 and inward_bend >= 240.0):
         if err_x * inland_sign < 230.0:
             return inland_sign * max(abs(err_x), 230.0)
     if fr >= 0.68 and err_x * inland_sign < 145.0:
@@ -564,10 +561,10 @@ def _ensure_patrol_sprint(
     want_sprint: bool,
     min_interval_s: float = 1.8,
     stop_debounce_s: float = 0.40,
-    last_stop_at: float | None = None,
+    last_stop_at: float = -999.0,
     hold_s: float = 0.04,
-    is_sprinting_fn: Callable[[Frame], bool] | None = None,
-    sleep_fn: Callable[[float], object] | None = None,
+    is_sprinting_fn: Callable[[Frame], bool] = _safe_is_sprinting,
+    sleep_fn: Callable[[float], object] = wall_time.sleep,
 ) -> float:
     """按右下角金色冲刺光晕切换奔跑/步行。
 
@@ -581,25 +578,22 @@ def _ensure_patrol_sprint(
         if (now - last_toggle_at) < min_interval_s:
             return last_toggle_at
     else:
-        stop_ref = last_toggle_at if last_stop_at is None else last_stop_at
-        if (now - stop_ref) < stop_debounce_s:
+        if (now - last_stop_at) < stop_debounce_s:
             return last_toggle_at
 
     if not adapter.foreground():
         return last_toggle_at
-    chk_fn = _safe_is_sprinting if is_sprinting_fn is None else is_sprinting_fn
-    if bool(chk_fn(frame)) == bool(want_sprint):
+    if bool(is_sprinting_fn(frame)) == bool(want_sprint):
         return last_toggle_at
 
     sprint_b = adapter.bindings.get("sprint")
-    bind = sprint_b if (sprint_b is not None and sprint_b.kind == "key") else _LSHIFT_BINDING
+    bind = sprint_b if sprint_b.kind == "key" else _LSHIFT_BINDING
     vk = bind.code
 
     action_cn = "开启" if want_sprint else "退出"
-    sleeper = wall_time.sleep if sleep_fn is None else sleep_fn
     adapter._down(bind)
     try:
-        sleeper(hold_s)
+        sleep_fn(hold_s)
     finally:
         _safe_release_binding(adapter, bind)
     runtime.log(f"海岸巡逻自动{action_cn}奔跑（vk={vk}，前台）。", detail=True)
@@ -623,8 +617,8 @@ class _PatrolSprintSync:
         cur_now: float,
         *,
         want: bool,
-        is_sprinting_fn: Callable[[Frame], bool] | None = None,
-        sleep_fn: Callable[[float], object] | None = None,
+        is_sprinting_fn: Callable[[Frame], bool] = _safe_is_sprinting,
+        sleep_fn: Callable[[float], object] = wall_time.sleep,
     ) -> bool:
         if cur_frame is self.last_toggled_frame:
             return False
@@ -651,8 +645,8 @@ class _PatrolSprintSync:
         self,
         cur_now: float,
         *,
-        is_sprinting_fn: Callable[[Frame], bool] | None = None,
-        sleep_fn: Callable[[float], object] | None = None,
+        is_sprinting_fn: Callable[[Frame], bool] = _safe_is_sprinting,
+        sleep_fn: Callable[[float], object] = wall_time.sleep,
     ) -> bool:
         """重新抓取实时画面并按需刹车，避免复用绕行/钓鱼前的过期旧截图。"""
         if self._runtime.stopped:
@@ -717,13 +711,11 @@ class CoastalFishingAction(CustomAction):
         runtime: Runtime,
         counts: Counter[str],
         *,
-        dialogue_frame: Frame | None = None,
         toast_frames: Sequence[Frame] = (),
         live_fallback: bool = True,
     ) -> CatchOcrResult:
         info = recognize_catch_info(
             runtime,
-            dialogue_frame=dialogue_frame,
             toast_frames=toast_frames,
             live_fallback=live_fallback,
         )
@@ -796,10 +788,11 @@ class CoastalFishingAction(CustomAction):
         if not auto_eat or exhausted_recoveries >= MAX_EAT_ATTEMPTS:
             runtime.log(f"{reason}，海岸巡逻钓鱼安全停止。")
             return (False, False, exhausted_recoveries)
-        st_now = food_vision.inspect(ref_frame) if food_vision.ready else None
-        if st_now is not None and st_now.hud_visible and not st_now.food_configured:
-            runtime.log("检测到角色没有力气且快捷栏未配置食物，海岸巡逻钓鱼安全停止。")
-            return (False, False, exhausted_recoveries)
+        if food_vision.ready:
+            st_now = food_vision.inspect(ref_frame)
+            if st_now.hud_visible and not st_now.food_configured:
+                runtime.log("检测到角色没有力气且快捷栏未配置食物，海岸巡逻钓鱼安全停止。")
+                return (False, False, exhausted_recoveries)
         retracted_frame = retract_if_line_still_active(
             runtime, adapter, fishing_vision, ref_frame, retract_fn=retract_cast_and_wait
         )
@@ -942,8 +935,8 @@ class CoastalFishingAction(CustomAction):
         drop_xy: tuple[int, int] | None = None,
         tracker: CoastalAdaptiveTracker,
         detect_reticle: Callable[[Frame], CastReticle | None] | None = None,
-        duration_expired_fn: Callable[[], bool] | None = None,
-        network_guard: NetworkReconnectGuard | None = None,
+        duration_expired_fn: Callable[[], bool] = _never_expired,
+        network_guard: NetworkReconnectGuard,
     ) -> tuple[str, Frame | None]:
         """Confirm cast, wait for golden hook bite, reel in, and dismiss catch dialogue.
 
@@ -1009,12 +1002,12 @@ class CoastalFishingAction(CustomAction):
             return cleared_net
 
         while task_time.monotonic() < bite_deadline and not runtime.stopped:
-            if duration_expired_fn is not None and duration_expired_fn():
+            if duration_expired_fn():
                 duration_expired_waiting = True
                 break
             frame = runtime.capture()
             now_b = task_time.monotonic()
-            if network_guard is not None and (now_b - last_net_check_at) >= 1.0:
+            if (now_b - last_net_check_at) >= 1.0:
                 last_net_check_at = now_b
                 net_res = network_guard.check_and_recover(
                     runtime,
@@ -1066,22 +1059,21 @@ class CoastalFishingAction(CustomAction):
                 if vision.is_tool_visible(frame):
                     tab_return_streak += 1
                     if tab_return_streak >= 3:
-                        if network_guard is not None:
-                            tab_net = network_guard.check_and_recover(
-                                runtime,
-                                frame,
-                                fishing_vision=vision,
-                                adapter=adapter,
-                                require_visual_hint=True,
-                                dismiss_overlay_fn=_dismiss_overlay_for_net,
-                            )
-                            if tab_net.fatal:
-                                self._last_network_error = tab_net.message
-                                return ("network_failed", None)
-                            if tab_net.status == "stopped":
-                                return ("stopped", None)
-                            if tab_net.recovered:
-                                return ("network_recovered", tab_net.frame)
+                        tab_net = network_guard.check_and_recover(
+                            runtime,
+                            frame,
+                            fishing_vision=vision,
+                            adapter=adapter,
+                            require_visual_hint=True,
+                            dismiss_overlay_fn=_dismiss_overlay_for_net,
+                        )
+                        if tab_net.fatal:
+                            self._last_network_error = tab_net.message
+                            return ("network_failed", None)
+                        if tab_net.status == "stopped":
+                            return ("stopped", None)
+                        if tab_net.recovered:
+                            return ("network_recovered", tab_net.frame)
                         if vision.rod_action_ready and not vision.is_fishing_rod_equipped(frame):
                             cleared_tab, _ = dismiss_fishing_blocking_popup(runtime, frame)
                             if cleared_tab:
@@ -1125,11 +1117,11 @@ class CoastalFishingAction(CustomAction):
             return ("stopped", None)
 
         if cast_cancelled:
-            if duration_expired_waiting or (duration_expired_fn is not None and duration_expired_fn()):
+            if duration_expired_waiting or duration_expired_fn():
                 return ("duration_reached", None)
             return ("stamina", frame) if cancelled_by_stamina else ("miss", None)
 
-        if duration_expired_waiting or (bite_hit is None and not early_dialogue and duration_expired_fn is not None and duration_expired_fn()):
+        if duration_expired_waiting or (bite_hit is None and not early_dialogue and duration_expired_fn()):
             retract_cast_and_wait(runtime, adapter, vision)
             return ("duration_reached", None)
 
@@ -1161,8 +1153,6 @@ class CoastalFishingAction(CustomAction):
                 return cleared_reel
 
             def _check_reel_network(img: Frame) -> str | None:
-                if network_guard is None:
-                    return None
                 net_res = network_guard.check_and_recover(
                     runtime,
                     img,
@@ -1193,7 +1183,7 @@ class CoastalFishingAction(CustomAction):
                 allow_background=False,
                 red_line_bounds=COAST_RED_LINE_ROI,
                 dismiss_blocking_popup=_dismiss_reel_popup,
-                check_network_disconnect=_check_reel_network if network_guard is not None else None,
+                check_network_disconnect=_check_reel_network,
             )
             reel_outcome = reel_result.outcome
             red_pauses = reel_result.red_events
@@ -1270,7 +1260,7 @@ class CoastalFishingAction(CustomAction):
         duration_s: float,
     ) -> None:
         """Hold one or more movement bindings simultaneously for `duration_s`, always releasing cleanly."""
-        bindings = [b for name in key_names if (b := adapter.bindings.get(name)) is not None]
+        bindings = [adapter.bindings.get(name) for name in key_names]
         if not bindings:
             return
         pressed = []
@@ -1316,7 +1306,7 @@ class CoastalFishingAction(CustomAction):
 
         Returns `"stopped" | "ocean" | "ocean_lost" | "stalled" | "done"`.
         """
-        bindings = [b for name in key_names if (b := adapter.bindings.get(name)) is not None]
+        bindings = [adapter.bindings.get(name) for name in key_names]
         if not bindings:
             return "done"
         max_steps = max(1, int(round(max_duration_s / max(0.05, step_s))))
@@ -1592,7 +1582,6 @@ class CoastalFishingAction(CustomAction):
         *,
         desired_offset_px: float,
         tracker: CoastalAdaptiveTracker,
-        player_name: str | None = None,
         allow_map_return: bool = True,
     ) -> tuple[str | None, bool]:
         """Recover when deep ocean completely leaves view (e.g., wide shoal or inland drift).
@@ -1647,11 +1636,10 @@ class CoastalFishingAction(CustomAction):
 
         # 1.5. 仅在巡逻中途确认过海岸（allow_map_return=True）且原地扫海无果时，复用大地图定位并追踪返海。
         if allow_map_return:
-            cur_name = player_name if player_name is not None else self._cached_player_name
             map_side, map_ok, updated_name = return_to_coast_via_map(
                 runtime,
                 adapter,
-                player_name=cur_name,
+                player_name=self._cached_player_name,
                 segment_fn=lambda f: segment_coastal_scene(f, tracker=tracker)[0],
                 label="海岸巡逻自动钓鱼",
                 **_tracker_px_per_deg_kwargs(tracker),
@@ -1751,8 +1739,7 @@ class CoastalFishingAction(CustomAction):
             )
         except BaseException:
             # _walk_guarded 内部 _up() 在失焦/停止时可能因 check() 抛错，此处走 release_key 防止卡键。
-            if back_b is not None:
-                _safe_release_binding(adapter, back_b)
+            _safe_release_binding(adapter, back_b)
             raise
 
     def _smooth_turn_around(
@@ -1765,7 +1752,7 @@ class CoastalFishingAction(CustomAction):
         tracker: CoastalAdaptiveTracker,
         close_to_rock: bool = False,
         label: str = "海岸尽头岩石",
-        config: SmoothTurnConfig | None = None,
+        config: SmoothTurnConfig = _DEFAULT_SMOOTH_TURN_CONFIG,
         step_sleep_s: float = 0.035,
     ) -> tuple[str, bool]:
         """基于 `SmoothTurnServo` 的 S-curve 平滑 180° 转镜掉头，返回 `(new_side, ok)`。
@@ -1780,7 +1767,7 @@ class CoastalFishingAction(CustomAction):
         self._last_smooth_turn_net_yaw_dx = 0
         if old_ocean_side not in ("left", "right") or runtime.stopped:
             return (old_ocean_side, False)
-        cfg = SmoothTurnConfig() if config is None else config
+        cfg = config
         servo = SmoothTurnServo(old_ocean_side, config=cfg, close_to_rock=bool(close_to_rock))
         t0 = task_time.monotonic()
         final_reason = ""
@@ -1934,7 +1921,6 @@ class CoastalFishingAction(CustomAction):
                             post_side = obs_chk
             if post_side is None or post_side == old_ocean_side or post_side != servo.new_side:
                 servo.invalidate_lock("post_pitch_verify_failed")
-                final_side = None
                 runtime.log(
                     f"平滑掉头压俯角复核未通过（post_side={post_side}，obs={obs_chk}，期望={servo.new_side}，"
                     f"海面 {post_ocean_px}px / {post_ocean_ratio * 100:.1f}%，"
@@ -1972,7 +1958,7 @@ class CoastalFishingAction(CustomAction):
         tracker: CoastalAdaptiveTracker,
         backoff_s: float = _SMOOTH_TURN_BACKOFF_S,
         label: str = "海岸尽头障碍",
-        config: SmoothTurnConfig | None = None,
+        config: SmoothTurnConfig = _DEFAULT_SMOOTH_TURN_CONFIG,
     ) -> tuple[str, str, int]:
         """按 9s 连续卡阻规则分流平滑掉头与常规升级脱困，返回 `(outcome, new_side, next_streak)`。
 
@@ -2043,8 +2029,6 @@ class CoastalFishingAction(CustomAction):
         seaward_key = "left" if ocean_side == "left" else "right"
         inland_b = adapter.bindings.get(inland_key)
         seaward_b = adapter.bindings.get(seaward_key)
-        if fwd_b is None or seaward_b is None:
-            return "lost"
 
         wps = plan_pier_bypass_waypoints(ocean_side, init_pose)
         wp_idx = 0
@@ -2109,11 +2093,7 @@ class CoastalFishingAction(CustomAction):
                 init_eff_yaw,
                 keep_forward=not is_pose_on_pier_deck(init_pose),
             )
-            init_want = {
-                b
-                for k in init_keys
-                if (b := adapter.bindings.get(k)) is not None
-            }
+            init_want = {adapter.bindings.get(k) for k in init_keys}
             if init_want:
                 _set_keys(init_want)
                 last_valid_keys = set(init_want)
@@ -2296,11 +2276,7 @@ class CoastalFishingAction(CustomAction):
                         eff_yaw,
                         keep_forward=not is_pose_on_pier_deck(pose),
                     )
-                    want = {
-                        b
-                        for k in key_names
-                        if (b := adapter.bindings.get(k)) is not None
-                    }
+                    want = {adapter.bindings.get(k) for k in key_names}
                     # On the final return leg, never cut seaward while the ramp is still in side-front,
                     # but ignore offshore dock extensions once well past the ramp (`well_past_ramp`).
                     if on_return_leg and return_side_blocked:
@@ -2435,8 +2411,8 @@ class CoastalFishingAction(CustomAction):
         desired_offset_px: float,
         tracker: CoastalAdaptiveTracker,
         near_feet_px: int = 0,
-        init_frame: Frame | None = None,
-        init_ocean: Frame | None = None,
+        init_frame: Frame,
+        init_ocean: Frame,
     ) -> bool:
         """Proactively glide around a wooden coastal pier (3-DOF SIFT pose first, mask servo fallback).
 
@@ -2456,16 +2432,14 @@ class CoastalFishingAction(CustomAction):
         seaward_key = "left" if ocean_side == "left" else "right"
         inland_b = adapter.bindings.get(inland_key)
         seaward_b = adapter.bindings.get(seaward_key)
-        if fwd_b is None or inland_b is None or seaward_b is None:
-            return False
 
         # Prefer metric 3-DOF Bird's-Eye SIFT pier pose bypass when available and locked.
         self._last_pier_bypass_mode = "blocked"
         pose_lost_midway = False
         pier_loc = get_coastal_pier_localizer()
 
-        def _probe_pier_pose(frame: Frame, ocean_mask: Frame | None) -> tuple[PierPose | None, PierVoAnchor | None]:
-            if pier_loc is None or not pier_loc.ready:
+        def _probe_pier_pose(frame: Frame, ocean_mask: Frame) -> tuple[PierPose | None, PierVoAnchor | None]:
+            if pier_loc is None:
                 return (None, None)
             pose, anchor = pier_loc.estimate_pose_tracked(
                 frame,
@@ -2477,9 +2451,8 @@ class CoastalFishingAction(CustomAction):
                 return (None, None)
             return (pose, anchor)
 
-        if pier_loc is not None and pier_loc.ready and not runtime.stopped:
-            probe_f = init_frame if init_frame is not None else runtime.capture()
-            init_pose, init_vo_anchor = _probe_pier_pose(probe_f, init_ocean)
+        if pier_loc is not None and not runtime.stopped:
+            init_pose, init_vo_anchor = _probe_pier_pose(init_frame, init_ocean)
             if init_pose is not None:
                 pose_outcome = self._bypass_pier_with_pose(
                     runtime,
@@ -2521,31 +2494,30 @@ class CoastalFishingAction(CustomAction):
         #    If merely grazing the lower edge on sand (`2500..11999`), step back-inland briefly.
         if near_feet_px >= 12000:
             back_b = adapter.bindings.get("backward")
-            if back_b is not None:
-                prev_b = runtime.capture()
-                t_b0 = task_time.monotonic()
-                back_stalls = 0
-                adapter._down(back_b)
-                try:
-                    while not runtime.stopped and (task_time.monotonic() - t_b0) < 1.4:
-                        runtime.sleep(0.14)
-                        if runtime.stopped:
+            prev_b = runtime.capture()
+            t_b0 = task_time.monotonic()
+            back_stalls = 0
+            adapter._down(back_b)
+            try:
+                while not runtime.stopped and (task_time.monotonic() - t_b0) < 1.4:
+                    runtime.sleep(0.14)
+                    if runtime.stopped:
+                        break
+                    cur_b = runtime.capture()
+                    oc_b, pr_b = segment_coastal_scene(cur_b, tracker=tracker)
+                    if analyze_pier_obstacle(pr_b).near_feet_px < 4000:
+                        break
+                    if coastal_scene_motion(prev_b, cur_b, ocean_side=ocean_side, ocean_mask=oc_b) < 1.1:
+                        back_stalls += 1
+                        if back_stalls >= 3:
                             break
-                        cur_b = runtime.capture()
-                        oc_b, pr_b = segment_coastal_scene(cur_b, tracker=tracker)
-                        if analyze_pier_obstacle(pr_b).near_feet_px < 4000:
-                            break
-                        if coastal_scene_motion(prev_b, cur_b, ocean_side=ocean_side, ocean_mask=oc_b) < 1.1:
-                            back_stalls += 1
-                            if back_stalls >= 3:
-                                break
-                        else:
-                            back_stalls = 0
-                        prev_b = cur_b
-                finally:
-                    adapter._up(back_b)
-                if runtime.stopped:
-                    return False
+                    else:
+                        back_stalls = 0
+                    prev_b = cur_b
+            finally:
+                adapter._up(back_b)
+            if runtime.stopped:
+                return False
         elif near_feet_px >= 2500:
             self._hold_keys_timed(adapter, ("backward", inland_key), 0.30)
             if runtime.stopped:
@@ -2618,7 +2590,6 @@ class CoastalFishingAction(CustomAction):
                 if (
                     (not pose_lost_midway)
                     and pier_loc is not None
-                    and pier_loc.ready
                     and reprobe_attempts < 12
                     and has_pier
                     and (p_st.ahead_px >= 16000 or p_st.total_px >= 25000)
@@ -3039,14 +3010,9 @@ class CoastalFishingAction(CustomAction):
         the coast instead of aborting inland. If the seaward diagonal grazes the upper lip and
         stalls, releases seaward and glides pure forward briefly to finish clearing it.
         """
-        bindings = adapter.bindings
-        if not bindings:
-            return
-        fwd_b = bindings.get("forward")
+        fwd_b = adapter.bindings.get("forward")
         seaward_key = "left" if ocean_side == "left" else "right"
-        seaward_b = bindings.get(seaward_key)
-        if fwd_b is None or seaward_b is None:
-            return
+        seaward_b = adapter.bindings.get(seaward_key)
 
         held: set[Binding] = set()
 
@@ -3423,8 +3389,11 @@ class CoastalFishingAction(CustomAction):
         reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
         auto_eat = False if patrol_only else bool(params.get("auto_eat", True))
         record_harvest = False if patrol_only else bool(params.get("record_harvest", True))
-        auto_claim_footprints = False if patrol_only else bool(params.get("auto_claim_footprints", False))
-        footprints_vision = CollectionAssistVision() if auto_claim_footprints else None
+        footprints_vision = (
+            CollectionAssistVision()
+            if (not patrol_only and bool(params.get("auto_claim_footprints", False)))
+            else None
+        )
         footprints_state = HudFootprintsClaimState()
         target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
         cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
@@ -3464,7 +3433,7 @@ class CoastalFishingAction(CustomAction):
                 else (" + 优先金边高品质鱼" if target_quality == "gold_priority" else "")
             )
             eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
-            fp_note = " + 自动领足迹" if (auto_claim_footprints and footprints_vision is not None and footprints_vision.ready) else ""
+            fp_note = " + 自动领足迹" if (footprints_vision is not None and footprints_vision.ready) else ""
             runtime.log(
                 f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 抛竿策略：{cast_strategy.label_zh}{quality_note}{eat_note}{fp_note}）……"
             )
@@ -3594,7 +3563,7 @@ class CoastalFishingAction(CustomAction):
             if runtime.stopped:
                 return False
 
-            if auto_claim_footprints and footprints_vision is not None:
+            if footprints_vision is not None:
                 maybe_claim_hud_footprints(
                     runtime,
                     runtime.capture(),
@@ -4145,11 +4114,7 @@ class CoastalFishingAction(CustomAction):
                                                 if coastal_vision.reticle_ready
                                                 else None
                                             ),
-                                            duration_expired_fn=(
-                                                stop_ctrl.is_duration_reached
-                                                if stop_policy.max_duration_seconds > 0.0
-                                                else None
-                                            ),
+                                            duration_expired_fn=stop_ctrl.is_duration_reached,
                                             network_guard=network_guard,
                                         )
                                     if outcome in ("duration_reached", "network_failed", "network_recovered"):
@@ -4341,7 +4306,6 @@ class CoastalFishingAction(CustomAction):
                                 self._pitch_to_top_down(runtime, adapter, steps=3, dy_step=160)
                                 if (
                                     outcome == "caught"
-                                    and auto_claim_footprints
                                     and footprints_vision is not None
                                     and not runtime.stopped
                                 ):
@@ -4421,13 +4385,12 @@ class CoastalFishingAction(CustomAction):
                         priority=True,
                     )
 
-                def _do_turnaround(*, sample_frame: Frame | None = None, _streak_updated: bool = False) -> bool:
+                def _do_turnaround(*, _streak_updated: bool = False) -> bool:
                     nonlocal walking, ocean_side, turnarounds, lost_coast_ticks, stall_ticks
                     nonlocal turn_in_place_ticks, turn_in_place_yaw_accum, place_warned, prev_motion_frame, stall_grace_until
                     nonlocal last_turnaround_walk, quick_stall_streak
-                    if sample_frame is not None:
-                        sampler.submit(sample_frame, "turnaround", meta={"frame_kind": "patrol", "ocean_side": ocean_side})
-                    # 绕行或平滑掉头失败后可能已耗时数秒，必须抓实时画面检查是否仍在奔跑，绝不复用旧 sample_frame。
+                    sampler.submit(frame, "turnaround", meta={"frame_kind": "patrol", "ocean_side": ocean_side})
+                    # 绕行或平滑掉头失败后可能已耗时数秒，必须抓实时画面检查是否仍在奔跑，绝不复用旧 frame。
                     _brake_live_sprint()
                     walking = False
                     if not _streak_updated:
@@ -4468,7 +4431,7 @@ class CoastalFishingAction(CustomAction):
                             return True
                         if not runtime.stopped:
                             sampler.submit(
-                                sample_frame if sample_frame is not None else frame,
+                                frame,
                                 "ocean_not_found",
                                 meta={"sub_event": "lost_coast_abort", "frame_kind": "patrol", "ocean_side": ocean_side},
                                 priority=True,
@@ -4479,7 +4442,6 @@ class CoastalFishingAction(CustomAction):
 
                 def _turn_with_smooth_fallback(
                     *,
-                    sample_frame: Frame | None = None,
                     backoff_s: float = _SMOOTH_TURN_BACKOFF_S,
                     label: str = "海岸尽头障碍",
                 ) -> bool:
@@ -4489,7 +4451,7 @@ class CoastalFishingAction(CustomAction):
                     if _check_stop_reached() is not None:
                         return False
                     if legacy_steering:
-                        return _do_turnaround(sample_frame=sample_frame)
+                        return _do_turnaround()
                     _brake_live_sprint()
                     if walking:
                         adapter._up(fwd_b)
@@ -4513,12 +4475,11 @@ class CoastalFishingAction(CustomAction):
                     quick_stall_streak = next_streak
                     last_turnaround_walk = walk_clock.elapsed
                     if outcome == "smooth_turned":
-                        if sample_frame is not None:
-                            sampler.submit(
-                                sample_frame,
-                                "turnaround",
-                                meta={"sub_event": "smooth_turn", "frame_kind": "patrol", "ocean_side": ocean_side},
-                            )
+                        sampler.submit(
+                            frame,
+                            "turnaround",
+                            meta={"sub_event": "smooth_turn", "frame_kind": "patrol", "ocean_side": ocean_side},
+                        )
                         ocean_side = new_side
                         turnarounds += 1
                         lost_coast_ticks = 0
@@ -4528,7 +4489,7 @@ class CoastalFishingAction(CustomAction):
                         prev_motion_frame = None
                         stall_grace_until = task_time.monotonic() + 2.0
                         return True
-                    return _do_turnaround(sample_frame=sample_frame, _streak_updated=True)
+                    return _do_turnaround(_streak_updated=True)
 
                 # 6.5. Proactive wooden-pier bypass: steer inland around approaching piers before bumping & stalling.
                 # Enabled in both legacy and 2D contour modes so raised wooden piers/stairs/posts are bypassed
@@ -4546,7 +4507,6 @@ class CoastalFishingAction(CustomAction):
                         quick_stall_streak = 0
                         runtime.log("已驶离木码头一段距离，自动平滑掉头折返准备下一轮绕码头测试……")
                         if not _turn_with_smooth_fallback(
-                            sample_frame=None,
                             backoff_s=0.0,
                             label="往返测试折返点",
                         ):
@@ -4569,7 +4529,6 @@ class CoastalFishingAction(CustomAction):
                         quick_stall_streak = 0
                         runtime.log("开局 12s 内未遇到木码头，自动掉头沿反方向寻找木码头……")
                         if not _turn_with_smooth_fallback(
-                            sample_frame=None,
                             backoff_s=0.0,
                             label="开局寻码头折返",
                         ):
@@ -4656,7 +4615,7 @@ class CoastalFishingAction(CustomAction):
                             )
                         else:
                             runtime.log("码头内陆绕行受阻，回退为安全掉头。", detail=True)
-                        if not _do_turnaround(sample_frame=None if pier_shuttle_test else frame):
+                        if not _do_turnaround():
                             break
                         continue
                 else:
@@ -4909,11 +4868,11 @@ class CoastalFishingAction(CustomAction):
                                         detail=True,
                                     )
                                     continue
-                            if not _turn_with_smooth_fallback(sample_frame=frame, label="内凹湾或礁石"):
+                            if not _turn_with_smooth_fallback(label="内凹湾或礁石"):
                                 break
                         continue
                     if turn_in_place_ticks >= 10:
-                        if not _turn_with_smooth_fallback(sample_frame=frame, label="急弯死角"):
+                        if not _turn_with_smooth_fallback(label="急弯死角"):
                             break
                         continue
                     runtime.sleep(0.10)
@@ -5160,7 +5119,7 @@ class CoastalFishingAction(CustomAction):
                                     detail=True,
                                 )
                             continue
-                    if not _turn_with_smooth_fallback(sample_frame=frame, label="海岸尽头障碍"):
+                    if not _turn_with_smooth_fallback(label="海岸尽头障碍"):
                         break
                     continue
 

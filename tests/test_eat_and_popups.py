@@ -1098,6 +1098,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 harvest_counts=Counter(),
                 cast_idx=1,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                network_guard=cf_mod.NetworkReconnectGuard(),
             )
         self.assertEqual(outcome, "caught")
         self.assertEqual(observed, [True, False, False])
@@ -1268,6 +1269,11 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
                 harvest_counts=Counter(),
                 cast_idx=1,
                 tracker=cf_mod.CoastalAdaptiveTracker(),
+                network_guard=SimpleNamespace(
+                    check_and_recover=lambda *_a, **_kw: SimpleNamespace(
+                        fatal=False, status="none", recovered=False, frame=None, message=""
+                    )
+                ),
             )
         self.assertEqual(dismiss_calls["n"], 1)
         self.assertEqual(outcome, "caught")
