@@ -1,0 +1,14 @@
+{
+  "task": [
+    {
+      "name": "auto_recovery",
+      "label": "$task.auto_recovery.label",
+      "description": "$task.auto_recovery.description",
+      "group": ["special"],
+      "default_check": false,
+      "entry": "MaaPetit_AutoRecovery",
+      "controller": ["petit_windows", "petit_linux_gamescope", "petit_linux_portal"],
+      "option": []
+    }
+  ]
+}

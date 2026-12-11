@@ -20,6 +20,7 @@ if not os.environ.get("MAAFW_BINARY_PATH"):
 from maa.agent.agent_server import AgentServer
 from maa.tasker import Tasker
 
+import maapetit.agent.action.auto_recovery
 import maapetit.agent.action.bazaar_bridge_fishing
 import maapetit.agent.action.claim_tasks
 import maapetit.agent.action.close_game
