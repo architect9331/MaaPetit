@@ -189,9 +189,9 @@ DEFAULT_CHOP_TILE_NAME = "tan_square"
 DEFAULT_TILE_PRESET_NAME = "fan_stone_tan"
 
 # Independently selectable single-tile catalog (calibrated across 24h Day, Sunset & Night on Island & Home Planet):
-# - `fan_stone`: cool blue-grey fan stone in daylight (`H in [36, 118], S in [10, 76], V in [92, 228]`)
+# - `fan_stone` (build menu "扇形拼砖路"): cool blue-grey fan stone in daylight (`H in [36, 118], S in [10, 76], V in [92, 228]`)
 #   plus slate-blue / lavender / moonlit blue stone at sunset & night (`H in [100, 168], S in [18, 196], V in [82, 228]`).
-# - `tan_square`: golden-tan square in daylight (`H in [15, 25], S in [98, 232], V in [92, 238], G - R <= -25`),
+# - `tan_square` (build menu "原始沙土路"): golden-tan square in daylight (`H in [15, 25], S in [98, 232], V in [92, 238], G - R <= -25`),
 #   sunset & lantern-lit warm tan (`H in [7, 16], S in [88, 166], V in [88, 188], G - R <= -24`),
 #   and cold-moonlit mocha/grey-brown tan at night (`H in [173..179, 0..8], S in [40, 72], V in [66, 96]`).
 # - `square_stone`: the build menu's grey "四方砖路" (swatch `S 6-17, V 136-191, G - R ~ -3, B - R ~ -8`).
@@ -203,7 +203,7 @@ DEFAULT_TILE_PRESET_NAME = "fan_stone_tan"
 TILE_STYLES: dict[str, SingleTileStyle] = {
     "square_stone": SingleTileStyle(
         name="square_stone",
-        label_zh="灰色四方砖路",
+        label_zh="四方砖路",
         ranges=(
             # Neutral / shaded cool grey (also the build-menu swatch).
             TileColorRange(
@@ -237,7 +237,7 @@ TILE_STYLES: dict[str, SingleTileStyle] = {
     ),
     "fan_stone": SingleTileStyle(
         name="fan_stone",
-        label_zh="浅蓝扇纹石砖",
+        label_zh="扇形拼砖路",
         ranges=(
             TileColorRange(
                 h_min=36,
@@ -271,7 +271,7 @@ TILE_STYLES: dict[str, SingleTileStyle] = {
     ),
     "tan_square": SingleTileStyle(
         name="tan_square",
-        label_zh="米黄方砖",
+        label_zh="原始沙土路",
         ranges=(
             TileColorRange(
                 h_min=15,
@@ -319,13 +319,13 @@ TILE_STYLES: dict[str, SingleTileStyle] = {
 TILE_PRESETS: dict[str, TilePreset] = {
     "fan_stone_tan": TilePreset(
         name="fan_stone_tan",
-        label_zh="浅蓝扇纹石砖（路径）+ 米黄方砖（任务点）",
+        label_zh="扇形拼砖路（路径）+ 原始沙土路（任务点）",
         path_ranges=TILE_STYLES["fan_stone"].ranges,
         chop_ranges=TILE_STYLES["tan_square"].ranges,
     ),
     "square_stone_tan": TilePreset(
         name="square_stone_tan",
-        label_zh="灰色四方砖路（路径）+ 米黄方砖（任务点）",
+        label_zh="四方砖路（路径）+ 原始沙土路（任务点）",
         path_ranges=TILE_STYLES["square_stone"].ranges,
         chop_ranges=TILE_STYLES["tan_square"].ranges,
         lab_a_tol=TILE_STYLES["square_stone"].lab_a_tol,
