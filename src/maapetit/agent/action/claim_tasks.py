@@ -152,12 +152,10 @@ def _load_bgr(rel_path: str) -> Frame | None:
 
 def _match_template_center(
     frame: Frame,
-    template: Frame | None,
+    template: Frame,
     roi: tuple[int, int, int, int],
     threshold: float = 0.78,
 ) -> tuple[int, int] | None:
-    if template is None:
-        return None
     rx, ry, rw, rh = roi
     crop = frame[ry : ry + rh, rx : rx + rw]
     th, tw = template.shape[:2]
@@ -172,17 +170,17 @@ def _match_template_center(
 
 def _is_main_hud(runtime: Runtime, frame: Frame) -> bool:
     tool_tpl = _load_bgr("fishing/tool_tab.png")
-    if _match_template_center(frame, tool_tpl, (1175, 570, 90, 60), threshold=0.75) is not None:
+    if tool_tpl is not None and _match_template_center(frame, tool_tpl, (1175, 570, 90, 60), threshold=0.75) is not None:
         return True
     return runtime.find_text(MAIN_HUD_KEYWORDS, roi=(950, 0, 330, 120), frame=frame) is not None
 
 
 def _is_phone_open(runtime: Runtime, frame: Frame) -> bool:
     mail_tpl = _load_bgr("ui/phone_mail.png")
-    if _match_template_center(frame, mail_tpl, PHONE_DOCK_ROI, threshold=0.78) is not None:
+    if mail_tpl is not None and _match_template_center(frame, mail_tpl, PHONE_DOCK_ROI, threshold=0.78) is not None:
         return True
     gear_tpl = _load_bgr("ui/phone_settings.png")
-    if _match_template_center(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.78) is not None:
+    if gear_tpl is not None and _match_template_center(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.78) is not None:
         return True
     return runtime.find_text(PHONE_APP_KEYWORDS, roi=PHONE_APPS_ROI, frame=frame, exact=True) is not None
 
@@ -236,7 +234,7 @@ def _ensure_phone_open(runtime: Runtime) -> bool:
             continue
         # Some other sub-page is open: close via top-right X or Esc.
         close_tpl = _load_bgr("ui/close_x.png")
-        pt = _match_template_center(frame, close_tpl, CLOSE_X_ROI, threshold=0.78)
+        pt = _match_template_center(frame, close_tpl, CLOSE_X_ROI, threshold=0.78) if close_tpl is not None else None
         if pt is not None:
             runtime.click(pt[0], pt[1], post_delay=0.7)
         else:
@@ -260,7 +258,7 @@ def _return_to_main_hud(runtime: Runtime) -> bool:
             else:
                 runtime.press_key(27, post_delay=0.65)
             continue
-        pt = _match_template_center(frame, close_tpl, CLOSE_X_ROI, threshold=0.78)
+        pt = _match_template_center(frame, close_tpl, CLOSE_X_ROI, threshold=0.78) if close_tpl is not None else None
         if pt is not None:
             runtime.click(pt[0], pt[1], post_delay=0.65)
         else:
@@ -279,7 +277,7 @@ def _finish_phone_subpage(runtime: Runtime) -> bool:
         frame = runtime.capture()
         if _is_phone_open(runtime, frame) or _is_main_hud(runtime, frame):
             return True
-        pt = _match_template_center(frame, close_tpl, CLOSE_X_ROI, threshold=0.78)
+        pt = _match_template_center(frame, close_tpl, CLOSE_X_ROI, threshold=0.78) if close_tpl is not None else None
         if pt is not None:
             runtime.click(pt[0], pt[1], post_delay=0.65)
         else:
@@ -329,7 +327,10 @@ class ClaimMailAction(CustomAction):
                 runtime.log("未能打开手机界面，跳过领取飞件箱。")
                 return False
             frame = runtime.capture()
-            mail_pt = _match_template_center(frame, mail_tpl, PHONE_DOCK_ROI, threshold=0.74) or PHONE_MAIL_FALLBACK
+            mail_pt = (
+                (_match_template_center(frame, mail_tpl, PHONE_DOCK_ROI, threshold=0.74) if mail_tpl is not None else None)
+                or PHONE_MAIL_FALLBACK
+            )
             runtime.click(mail_pt[0], mail_pt[1], post_delay=0.9)
             if runtime.wait_for_text(("飞件箱", "日常飞件", "系统飞件"), roi=(20, 15, 480, 120), timeout=4.0) is None:
                 runtime.log("未检测到飞件箱界面，已安全返回。")
@@ -544,7 +545,11 @@ class ClaimBazaarDailyAction(CustomAction):
 
         # Close 街市导览 cleanly
         close_tpl = _load_bgr("ui/close_x.png")
-        pt = _match_template_center(after_frame, close_tpl, CLOSE_X_ROI, threshold=0.75)
+        pt = (
+            _match_template_center(after_frame, close_tpl, CLOSE_X_ROI, threshold=0.75)
+            if close_tpl is not None
+            else None
+        )
         if pt is not None:
             runtime.click(pt[0], pt[1], post_delay=0.6)
         else:
@@ -555,7 +560,7 @@ class ClaimBazaarDailyAction(CustomAction):
         return True
 
 
-def _find_gift_badges(frame: Frame, tpl: Frame | None, roi: tuple[int, int, int, int]) -> list[tuple[int, int]]:
+def _find_gift_badges(frame: Frame, tpl: Frame, roi: tuple[int, int, int, int]) -> list[tuple[int, int]]:
     return find_gift_badges_roi(frame, tpl, roi, threshold=0.78, prioritize_sub_x=102)
 
 
@@ -581,7 +586,7 @@ class ClaimFootprintsAction(CustomAction):
     @staticmethod
     def _wait_daily_orbit_badge(
         runtime: Runtime,
-        badge_tpl: Frame | None,
+        badge_tpl: Frame,
         *,
         max_wait: float = 4.5,
     ) -> tuple[Frame, list[tuple[int, int]]]:
@@ -612,7 +617,7 @@ class ClaimFootprintsAction(CustomAction):
         return (frame, [])
 
     @classmethod
-    def _claim_daily_orbit_rewards(cls, runtime: Runtime, badge_tpl: Frame | None) -> int:
+    def _claim_daily_orbit_rewards(cls, runtime: Runtime, badge_tpl: Frame) -> int:
         """Switch to the 「每日」 tab (when unlocked) and claim all ready orbit reward bubbles."""
         frame = runtime.capture()
         daily_tab = runtime.find_text("每日", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
@@ -743,7 +748,7 @@ class ClaimFootprintsAction(CustomAction):
                 last_scroll_frame = None
                 continue
 
-            badges = _find_gift_badges(frame, badge_tpl, FOOTPRINTS_SIDEBAR_ROI)
+            badges = _find_gift_badges(frame, badge_tpl, FOOTPRINTS_SIDEBAR_ROI) if badge_tpl is not None else []
             if not badges and not (has_up or has_down):
                 break
 
@@ -795,7 +800,7 @@ class ClaimFootprintsAction(CustomAction):
             runtime.click(target_x, target_y, post_delay=0.75)
 
         claimed_daily = 0
-        if not runtime.stopped:
+        if not runtime.stopped and badge_tpl is not None:
             claimed_daily = self._claim_daily_orbit_rewards(runtime, badge_tpl)
 
         _finish_phone_subpage(runtime)
@@ -1107,7 +1112,10 @@ class RedeemCodesAction(CustomAction):
                     runtime.log("未能打开手机界面，跳过兑换码兑换。")
                     return False
                 frame = runtime.capture()
-                gear_pt = _match_template_center(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.74) or PHONE_SETTINGS_FALLBACK
+                gear_pt = (
+                    (_match_template_center(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.74) if gear_tpl is not None else None)
+                    or PHONE_SETTINGS_FALLBACK
+                )
                 runtime.click(gear_pt[0], gear_pt[1], post_delay=0.9)
                 if runtime.wait_for_text("设置", roi=SETTINGS_HEADER_ROI, timeout=4.0) is None:
                     runtime.log("未能进入设置界面，已安全返回。")
@@ -1117,7 +1125,10 @@ class RedeemCodesAction(CustomAction):
             # Click Account tab (5th icon in top-center pill)
             frame = runtime.capture()
             if runtime.find_text("前往兑换", roi=REDEEM_GO_ROI, frame=frame) is None:
-                acct_pt = _match_template_center(frame, acct_tpl, SETTINGS_TOP_PILL_ROI, threshold=0.72) or SETTINGS_ACCOUNT_FALLBACK
+                acct_pt = (
+                    (_match_template_center(frame, acct_tpl, SETTINGS_TOP_PILL_ROI, threshold=0.72) if acct_tpl is not None else None)
+                    or SETTINGS_ACCOUNT_FALLBACK
+                )
                 runtime.click(acct_pt[0], acct_pt[1], post_delay=0.75)
                 if runtime.wait_for_text("前往兑换", roi=REDEEM_GO_ROI, timeout=3.5) is None:
                     runtime.log("未在设置→账号页找到「前往兑换」，已安全返回。")
@@ -1230,7 +1241,7 @@ class RedeemCodesAction(CustomAction):
 
 def _find_gift_badges_roi(
     frame: Frame,
-    tpl: Frame | None,
+    tpl: Frame,
     roi: tuple[int, int, int, int],
     *,
     threshold: float = 0.76,
@@ -1355,7 +1366,11 @@ class ClaimEncyclopediaAction(CustomAction):
             if not _is_encyclopedia_main_header(runtime, frame):
                 runtime.click(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], post_delay=0.8)
                 continue
-            badges = _find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MAIN_BADGE_ROI, threshold=0.76)
+            badges = (
+                _find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MAIN_BADGE_ROI, threshold=0.76)
+                if badge_tpl is not None
+                else []
+            )
             next_target: tuple[str, int, int] | None = None
             for bx, by in badges:
                 name, tx, ty = _encyclopedia_main_target(bx, by)

@@ -1868,10 +1868,10 @@ class Exploration(Runtime):
         bg_key_stall_count = 0
         bg_key_last_sig: Frame | None = None
         bg_use_click_fallback = False
-        fp_reject_sig: Frame | None = None
-        fp_stalled_sig: Frame | None = None
-        enc_reject_sig: Frame | None = None
-        enc_stalled_sig: Frame | None = None
+        fp_reject_sig: I16Array | None = None
+        fp_stalled_sig: I16Array | None = None
+        enc_reject_sig: I16Array | None = None
+        enc_stalled_sig: I16Array | None = None
         bg_capable_names = frozenset({"dialogue", "fishing", "rhythm", "cooking", "crafting"})
         choice_cache = _ChoiceMenuCache()
 

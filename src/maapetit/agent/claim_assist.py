@@ -16,7 +16,7 @@ import time as wall_time
 import cv2
 import numpy as np
 
-from maapetit.agent.img_types import Frame
+from maapetit.agent.img_types import Frame, I16Array
 from maapetit.agent.daily.runtime import RESOURCE
 
 # Calibrated 1280x720 ROIs for 足迹手册 (Loomi Footprints).
@@ -189,15 +189,15 @@ def filter_badges_in_roi(
 
 
 def find_gift_badges_roi(
-    frame: Frame | None,
-    tpl: Frame | None,
+    frame: Frame,
+    tpl: Frame,
     roi: tuple[int, int, int, int],
     *,
     threshold: float = 0.76,
     prioritize_sub_x: int | None = None,
 ) -> list[tuple[int, int]]:
     """Detect deduplicated orange gift badges inside `roi` across 16:9 and 16:10 aspect scales."""
-    if frame is None or tpl is None or frame.ndim != 3:
+    if frame.ndim != 3:
         return []
     rx, ry, rw, rh = roi
     if rw <= 0 or rh <= 0 or frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
@@ -307,9 +307,9 @@ def find_gift_badges_roi(
     return deduped
 
 
-def has_orange_jump_btn(frame: Frame | None, roi: tuple[int, int, int, int]) -> bool:
+def has_orange_jump_btn(frame: Frame, roi: tuple[int, int, int, int]) -> bool:
     """Detect the floating orange gift jump arrow on the right edge of 足迹手册."""
-    if frame is None or frame.ndim != 3:
+    if frame.ndim != 3:
         return False
     rx, ry, rw, rh = roi
     if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
@@ -340,17 +340,17 @@ def encyclopedia_main_target(bx: int, by: int) -> tuple[str, int, int]:
     return ("分类", max(40, bx - 46), min(680, by + 30))
 
 
-def is_encyclopedia_bar_expanded(frame: Frame | None) -> bool:
+def is_encyclopedia_bar_expanded(frame: Frame) -> bool:
     """Expanded bottom milestone progress bar fills (380..1160, 640..688) with dark brown."""
-    if frame is None or frame.ndim != 3 or frame.shape[0] < 688 or frame.shape[1] < 1160:
+    if frame.ndim != 3 or frame.shape[0] < 688 or frame.shape[1] < 1160:
         return False
     hsv = cv2.cvtColor(frame[640:688, 380:1160], cv2.COLOR_BGR2HSV)
     return float(np.mean(hsv[:, :, 2] < 95)) >= 0.55
 
 
-def is_encyclopedia_top_tab_selected(frame: Frame | None, tab_x: int) -> bool:
+def is_encyclopedia_top_tab_selected(frame: Frame, tab_x: int) -> bool:
     """Selected top sub-tab circle shows bright yellow in its lower half (y=45..63)."""
-    if frame is None or frame.ndim != 3 or frame.shape[0] < 63:
+    if frame.ndim != 3 or frame.shape[0] < 63:
         return False
     x1 = max(0, tab_x - 14)
     x2 = min(frame.shape[1], tab_x + 14)
@@ -384,18 +384,20 @@ class CollectionAssistVision:
     def badge_template(self) -> Frame | None:
         return self._badge_tpl
 
-    def scan_gift_badges(self, frame: Frame | None, *, threshold: float = 0.76) -> list[tuple[int, int]]:
+    def scan_gift_badges(self, frame: Frame, *, threshold: float = 0.76) -> list[tuple[int, int]]:
         """Run a single deduplicated orange gift-badge scan across the shared UI union ROI."""
+        if self._badge_tpl is None:
+            return []
         return find_gift_badges_roi(frame, self._badge_tpl, BADGE_SCAN_ROI, threshold=threshold)
 
     def has_footprints_cue(
         self,
-        frame: Frame | None,
+        frame: Frame,
         *,
         badges: list[tuple[int, int]] | None = None,
     ) -> bool:
         """Fast zero-OCR pre-check for claimable 足迹手册 cues (jump arrows or sidebar/daily badges)."""
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+        if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return False
         if has_orange_jump_btn(frame, FOOTPRINTS_JUMP_UP_ROI) or has_orange_jump_btn(
             frame, FOOTPRINTS_JUMP_DOWN_ROI
@@ -412,12 +414,12 @@ class CollectionAssistVision:
 
     def has_encyclopedia_cue(
         self,
-        frame: Frame | None,
+        frame: Frame,
         *,
         badges: list[tuple[int, int]] | None = None,
     ) -> bool:
         """Fast zero-OCR pre-check for claimable 万象收藏 cues (main desk or category badges)."""
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+        if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return False
         all_badges = self.scan_gift_badges(frame) if badges is None else badges
         if not all_badges:
@@ -431,8 +433,8 @@ class CollectionAssistVision:
         )
 
     @staticmethod
-    def header_signature(frame: Frame | None, roi: tuple[int, int, int, int]) -> Frame | None:
-        if frame is None or frame.ndim != 3:
+    def header_signature(frame: Frame, roi: tuple[int, int, int, int]) -> I16Array | None:
+        if frame.ndim != 3:
             return None
         rx, ry, rw, rh = roi
         if rw <= 0 or rh <= 0 or frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
@@ -441,16 +443,14 @@ class CollectionAssistVision:
         return cv2.resize(gray, (32, 12), interpolation=cv2.INTER_AREA).astype(np.int16)
 
     @staticmethod
-    def sig_changed(prev: Frame | None, curr: Frame | None) -> bool:
+    def sig_changed(prev: I16Array | None, curr: I16Array | None) -> bool:
         if prev is None or curr is None:
             return True
         return float(np.abs(prev - curr).mean()) >= 4.0
 
 
-def has_reward_popup(runtime, frame: Frame | None, *, include_title: bool = True) -> bool:
+def has_reward_popup(runtime, frame: Frame, *, include_title: bool = True) -> bool:
     """Detect modal reward overlays strictly in centered prompt/title zones."""
-    if frame is None:
-        return False
     if runtime.find_text(REWARD_POPUP_PROMPT_KEYWORDS, roi=REWARD_POPUP_PROMPT_ROI, frame=frame) is not None:
         return True
     if include_title and runtime.find_text(REWARD_POPUP_TITLE_KEYWORDS, roi=REWARD_POPUP_TITLE_ROI, frame=frame) is not None:
@@ -537,6 +537,8 @@ def wait_daily_orbit_badge(
     prev_frame: Frame | None = None
     quiet_polls = 0
     frame = cap()
+    if badge_tpl is None:
+        return (frame, [])
     while not stopped() and frame is not None:
         badges = find_gift_badges_roi(frame, badge_tpl, FOOTPRINTS_DAILY_REWARD_ROI, threshold=0.78)
         if badges:
@@ -579,7 +581,7 @@ def claim_footprints_daily_orbit(
     stopped = is_stopped or (lambda: runtime.stopped)
 
     frame = cap()
-    if frame is None:
+    if frame is None or badge_tpl is None:
         return 0
     daily_tab = runtime.find_text("每日", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
     if daily_tab is None:
@@ -776,8 +778,12 @@ def claim_footprints_current_page(
             last_scroll_frame = None
             continue
 
-        badges = find_gift_badges_roi(
-            frame, badge_tpl, FOOTPRINTS_SIDEBAR_ROI, threshold=0.78, prioritize_sub_x=102
+        badges = (
+            find_gift_badges_roi(
+                frame, badge_tpl, FOOTPRINTS_SIDEBAR_ROI, threshold=0.78, prioritize_sub_x=102
+            )
+            if badge_tpl is not None
+            else []
         )
         if not badges and not (has_up or has_down):
             break
@@ -847,20 +853,16 @@ def claim_footprints_current_page(
     return (claimed_perm, claimed_daily)
 
 
-def is_encyclopedia_main_header(runtime, frame: Frame | None) -> bool:
+def is_encyclopedia_main_header(runtime, frame: Frame) -> bool:
     """Return True only on the 万象收藏 main desk header (never on the 万象收藏值 sub-page)."""
-    if frame is None:
-        return False
     hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
     if hit is None:
         return False
     return "收藏值" not in (getattr(hit, "text", "") or "")
 
 
-def is_encyclopedia_value_header(runtime, frame: Frame | None) -> bool:
+def is_encyclopedia_value_header(runtime, frame: Frame) -> bool:
     """Return True on the 万象收藏值 milestone sub-page header."""
-    if frame is None:
-        return False
     hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
     if hit is None:
         return False
@@ -885,8 +887,8 @@ def _frame_animating(prev: Frame | None, curr: Frame) -> bool:
     return int(np.count_nonzero(max_ch > 20)) >= 150
 
 
-def _find_encyclopedia_settle_confirm(runtime, frame: Frame | None):
-    if frame is None or frame.ndim != 3:
+def _find_encyclopedia_settle_confirm(runtime, frame: Frame):
+    if frame.ndim != 3:
         return None
     confirm_roi = _right_anchored_roi(frame, ENCYCLOPEDIA_SETTLE_CONFIRM_ROI)
     return runtime.find_text("确认", roi=confirm_roi, frame=frame, exact=True)
@@ -1040,7 +1042,11 @@ def claim_encyclopedia_collection_value_page(
             dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
             claimed += 1
             continue
-        badges = find_gift_badges_roi(frame, badge_tpl, (80, 90, 1120, 600), threshold=0.76)
+        badges = (
+            find_gift_badges_roi(frame, badge_tpl, (80, 90, 1120, 600), threshold=0.76)
+            if badge_tpl is not None
+            else []
+        )
         if badges:
             bx, by = badges[0]
             clk(max(60, bx - 24), min(685, by + 20), 0.75)
@@ -1123,7 +1129,11 @@ def claim_encyclopedia_category_page(
         # 1. Expanded bottom milestone bar -> click golden ticket circle center (bottom-left of badge).
         bar_expanded = is_encyclopedia_bar_expanded(frame)
         if bar_expanded:
-            bar_badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MILESTONE_BAR_ROI, threshold=0.76)
+            bar_badges = (
+                find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MILESTONE_BAR_ROI, threshold=0.76)
+                if badge_tpl is not None
+                else []
+            )
             untried_bar = next(
                 (pt for pt in bar_badges if bar_badge_attempts.get((pt[0] // 16, pt[1] // 16), 0) < 2),
                 None,
@@ -1162,7 +1172,11 @@ def claim_encyclopedia_category_page(
                 continue
             # Only expand the collapsed bottom-left 收集度 capsule immediately when the capsule
             # itself displays an orange gift badge (avoids needlessly expanding an empty tab).
-            capsule_badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_CAPSULE_ROI, threshold=0.76)
+            capsule_badges = (
+                find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_CAPSULE_ROI, threshold=0.76)
+                if badge_tpl is not None
+                else []
+            )
             if capsule_badges:
                 expanded_bar_this_tab = True
                 bar_settle_polls_left = 2
@@ -1172,7 +1186,11 @@ def claim_encyclopedia_category_page(
 
         # 2. Content-area gift icons carrying an orange gift badge (covers both far-right per-group
         #    chests at x~=1140 and multi-column grid cards such as 服饰->套装 across all 6 columns).
-        content_badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_CONTENT_GIFT_ROI, threshold=0.76)
+        content_badges = (
+            find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_CONTENT_GIFT_ROI, threshold=0.76)
+            if badge_tpl is not None
+            else []
+        )
         untried_content = next(
             (
                 pt
@@ -1206,7 +1224,11 @@ def claim_encyclopedia_category_page(
             continue
 
         # 3. Top center sub-tab pill for sub-tabs carrying an orange gift badge.
-        top_badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_TOP_PILL_ROI, threshold=0.76)
+        top_badges = (
+            find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_TOP_PILL_ROI, threshold=0.76)
+            if badge_tpl is not None
+            else []
+        )
         selected_has_badge = False
         next_tab: tuple[int, int] | None = None
         for bx, by in top_badges:
@@ -1319,7 +1341,11 @@ def claim_encyclopedia_main_page(
                 break
             clk(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], 0.8)
             continue
-        badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MAIN_BADGE_ROI, threshold=0.76)
+        badges = (
+            find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MAIN_BADGE_ROI, threshold=0.76)
+            if badge_tpl is not None
+            else []
+        )
         next_target: tuple[str, int, int] | None = None
         for bx, by in badges:
             name, tx, ty = encyclopedia_main_target(bx, by)
@@ -1401,8 +1427,8 @@ def _right_anchored_roi(frame: Frame, roi: tuple[int, int, int, int]) -> tuple[i
 
 def find_hud_footprints_badge(
     runtime,
-    frame: Frame | None,
-    badge_tpl: Frame | None,
+    frame: Frame,
+    badge_tpl: Frame,
     *,
     threshold: float = FOOTPRINTS_HUD_BADGE_THRESHOLD,
 ) -> tuple[int, int] | None:
@@ -1417,7 +1443,7 @@ def find_hud_footprints_badge(
 
     Returns the safe button click center `(cx, cy)` when confirmed, else `None`.
     """
-    if frame is None or badge_tpl is None or frame.ndim != 3:
+    if frame.ndim != 3:
         return None
     fh, fw = frame.shape[:2]
     if fh < 90 or fw < 420:
@@ -1446,8 +1472,8 @@ def find_hud_footprints_badge(
     return None
 
 
-def _is_footprints_main_hud(runtime, frame: Frame | None) -> bool:
-    if frame is None or frame.ndim != 3:
+def _is_footprints_main_hud(runtime, frame: Frame) -> bool:
+    if frame.ndim != 3:
         return False
     if runtime.find_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, frame=frame) is not None:
         return False
@@ -1474,13 +1500,14 @@ def _close_footprints_to_main_hud(runtime) -> bool:
             fh, fw = frame.shape[:2]
             cx = max(20, fw - (1280 - FOOTPRINTS_HUD_CLOSE_X_FALLBACK[0]))
             runtime.click(cx, FOOTPRINTS_HUD_CLOSE_X_FALLBACK[1], post_delay=0.7)
-    return _is_footprints_main_hud(runtime, runtime.capture())
+    final = runtime.capture()
+    return final is not None and _is_footprints_main_hud(runtime, final)
 
 
 def maybe_claim_hud_footprints(
     runtime,
-    frame: Frame | None,
-    vision: CollectionAssistVision | None,
+    frame: Frame,
+    vision: CollectionAssistVision,
     state: HudFootprintsClaimState,
     *,
     adapter=None,
@@ -1497,14 +1524,15 @@ def maybe_claim_hud_footprints(
     - Reuses `claim_footprints_current_page` (permanent milestones + daily orbit rewards) and
       closes cleanly back to the main HUD before returning.
     """
-    if runtime.stopped or vision is None or not vision.ready or frame is None:
+    badge_tpl = vision.badge_template
+    if runtime.stopped or badge_tpl is None:
         return HudFootprintsClaimResult(triggered=False, reason="not_ready")
 
     now = float(now_fn())
     if now < state.cooldown_until:
         return HudFootprintsClaimResult(triggered=False, reason="cooldown")
 
-    entry_pt = find_hud_footprints_badge(runtime, frame, vision.badge_template)
+    entry_pt = find_hud_footprints_badge(runtime, frame, badge_tpl)
     if entry_pt is None:
         return HudFootprintsClaimResult(triggered=False, reason="no_badge")
 
