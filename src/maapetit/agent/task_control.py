@@ -23,6 +23,9 @@ _MOUSE_MOTION_SPEEDS = {"instant", "brisk", "natural", "relaxed"}
 _MOUSE_MOTION_SPEEDS = {"instant", "brisk", "natural", "relaxed"}
 
 
+_MOUSE_MOTION_SPEEDS = {"instant", "brisk", "natural", "relaxed"}
+
+
 class TaskStopped(NavigationError):
     pass
 
