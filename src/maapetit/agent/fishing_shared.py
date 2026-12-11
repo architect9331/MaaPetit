@@ -48,7 +48,7 @@ class FishingRuntimeHooks:
     recognize_catch_info: Callable[..., Any] = _fv.recognize_catch_info
     relative_camera: Callable[..., Any] = _nav_ctrl.relative_camera
     retract_cast_and_wait: Callable[..., bool] = _fv.retract_cast_and_wait
-    retract_if_line_still_active: Callable[..., Any] = _fv.retract_if_line_still_active
+    retract_if_line_still_active: Callable[..., Frame] = _fv.retract_if_line_still_active
     run_reel_loop: Callable[..., Any] = _fv.run_reel_loop
 
     @classmethod
@@ -102,7 +102,7 @@ def pitch_to_top_down(
 
 def ensure_stamina(
     runtime: Runtime, adapter: ForegroundInput, food_vision: FoodVision, frame: Frame, *,
-    auto_eat: bool, mode_label: str, fishing_vision: FishingVision | None = None,
+    auto_eat: bool, mode_label: str, fishing_vision: FishingVision,
     dialogue_detector: DialogueDetector | None = None, hooks: FishingRuntimeHooks | None = None,
 ) -> tuple[bool, int, Frame, bool]:
     """Ensure character is not at 0 hunger; returns `(can_continue, eats_added, latest_frame, released)`."""
@@ -142,9 +142,9 @@ class FallbackEatResult:
 
 
 def try_fallback_eat(
-    runtime: Runtime, food_vision: FoodVision, ref_frame: Frame | None, *,
+    runtime: Runtime, food_vision: FoodVision, ref_frame: Frame, *,
     auto_eat: bool, exhausted_recoveries: int, reason: str, mode_label: str,
-    continue_on_unconfirmed: bool = False, fishing_vision: FishingVision | None = None,
+    continue_on_unconfirmed: bool = False, fishing_vision: FishingVision,
     adapter: ForegroundInput | None = None, dialogue_detector: DialogueDetector | None = None,
     hooks: FishingRuntimeHooks | None = None,
 ) -> FallbackEatResult:
@@ -155,7 +155,7 @@ def try_fallback_eat(
     if not auto_eat or exhausted_recoveries >= MAX_EAT_ATTEMPTS:
         runtime.log(f"{reason}，{mode_label}安全停止。")
         return FallbackEatResult(False, False, 0, exhausted_recoveries)
-    st_now = food_vision.inspect(ref_frame) if (food_vision.ready and ref_frame is not None) else None
+    st_now = food_vision.inspect(ref_frame) if food_vision.ready else None
     if st_now is not None and st_now.hud_visible and not st_now.food_configured:
         runtime.log(f"检测到角色没有力气且快捷栏未配置食物，{mode_label}安全停止。")
         return FallbackEatResult(False, False, 0, exhausted_recoveries)
@@ -577,7 +577,7 @@ class BaseFishingAction(CustomAction):
                 return FishingRuntimeHooks.from_namespace(ns)
         return DEFAULT_HOOKS
 
-    def _ensure_stamina(self, runtime: Runtime, adapter: ForegroundInput, food_vision: FoodVision, frame: Frame, *, auto_eat: bool, fishing_vision: FishingVision | None = None, dialogue_detector: DialogueDetector | None = None) -> tuple[bool, int, Frame]:
+    def _ensure_stamina(self, runtime: Runtime, adapter: ForegroundInput, food_vision: FoodVision, frame: Frame, *, auto_eat: bool, fishing_vision: FishingVision, dialogue_detector: DialogueDetector | None = None) -> tuple[bool, int, Frame]:
         can_continue, eats_added, latest, released = ensure_stamina(
             runtime, adapter, food_vision, frame, auto_eat=auto_eat, mode_label=self._FISHING_MODE_LABEL,
             fishing_vision=fishing_vision, dialogue_detector=dialogue_detector, hooks=self._runtime_hooks(),

@@ -147,10 +147,12 @@ class FishingSharedTests(unittest.TestCase):
         self.assertEqual(len(moves2), 2)
 
     def test_ensure_stamina_branches(self) -> None:
+        stub_vision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
         rt = _FakeRuntime()
         ad = _FakeAdapter()
         ok, eats, frame, released = fs.ensure_stamina(
             rt, ad, _FakeFoodVision(hunger_zero=False), "f0", auto_eat=True, mode_label="海岸巡逻钓鱼",
+            fishing_vision=stub_vision,
         )
         self.assertEqual((ok, eats, frame, released), (True, 0, "f0", False))
         self.assertEqual(ad.released, 0)
@@ -159,6 +161,7 @@ class FishingSharedTests(unittest.TestCase):
         ad_no_auto = _FakeAdapter()
         ok, eats, _, released = fs.ensure_stamina(
             rt_no_auto, ad_no_auto, _FakeFoodVision(hunger_zero=True), "f0", auto_eat=False, mode_label="街市绕桥钓鱼",
+            fishing_vision=stub_vision,
         )
         self.assertEqual((ok, eats, released), (False, 0, True))
         self.assertEqual(ad_no_auto.released, 1)
@@ -167,11 +170,11 @@ class FishingSharedTests(unittest.TestCase):
         rt_no_cfg = _FakeRuntime()
         ok, _, _, released = fs.ensure_stamina(
             rt_no_cfg, _FakeAdapter(), _FakeFoodVision(food_configured=False), "f0", auto_eat=True, mode_label="海岸巡逻钓鱼",
+            fishing_vision=stub_vision,
         )
         self.assertEqual((ok, released), (False, True))
         self.assertTrue(any("未配置食物" in m for m in rt_no_cfg.logs))
 
-        stub_vision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
         rt_eat = _FakeRuntime()
         hooks_ok = fs.FishingRuntimeHooks(perform_safe_eat=lambda *_a, **_kw: (True, 1, "f_after"))
         ok, eats, latest, released = fs.ensure_stamina(

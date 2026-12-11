@@ -1882,19 +1882,19 @@ def is_cast_line_active(vision: FishingVision, frame: Frame) -> bool:
 def retract_if_line_still_active(
     runtime: _RetractRuntime,
     adapter: ForegroundInput | None,
-    vision: FishingVision | None,
-    ref_frame: Frame | None,
+    vision: FishingVision,
+    ref_frame: Frame,
     *,
     settle_s: float = 0.18,
     retract_fn: Callable[[_RetractRuntime, ForegroundInput, FishingVision], bool] | None = None,
-) -> Frame | None:
+) -> Frame:
     """松键后二次核验鱼线是否真正在水中；仅确认仍激活时才收竿，返回最新帧。
 
     为什么绝不只凭旧 `ref_frame` 或仅 `Tab` 隐藏直接调用 `retract_cast_and_wait`：
     瞄准阶段提示「没有力气」的截图采自松开左键之前，零体力空挥拒抛也会短暂隐藏 `Tab`；
     而 `retract_cast_and_wait` 首轮直接点左键，若误触发会对已回到空闲的角色二次空抛。
     """
-    if adapter is None or vision is None or ref_frame is None:
+    if adapter is None:
         return ref_frame
     if not vision.rod_action_ready:
         return ref_frame
