@@ -33,6 +33,14 @@ class TestDailyQuotaStore(unittest.TestCase):
             dq.DailyQuotaStore(once_flag_key="date")  # type: ignore[arg-type]
         with self.assertRaises(ValueError):
             dq.DailyQuotaStore(once_flag_key="")  # type: ignore[arg-type]
+        for bad_len in (0, -1):
+            with self.subTest(bad_max_version_len=bad_len):
+                with self.assertRaises(ValueError):
+                    dq.DailyQuotaStore(max_version_len=bad_len)
+                with self.assertRaises(ValueError):
+                    dq.normalize_app_version("0.1.0", max_len=bad_len)
+                with self.assertRaises(ValueError):
+                    dq.current_app_version(max_len=bad_len)
 
         sample_store = dq.DailyQuotaStore(max_version_len=32)
         telemetry_store = dq.DailyQuotaStore(max_version_len=24, once_flag_key="env_sent")

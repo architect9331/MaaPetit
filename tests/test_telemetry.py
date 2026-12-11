@@ -929,5 +929,74 @@ class TestStructuredTelemetry(unittest.TestCase):
                 self.assertEqual(c2._lighting_baseline, cs._LightingBaseline("sunset_warm", 172.0, 22.0))
 
 
+    def test_telemetry_reuses_sample_client_id_via_dynamic_default_fallback(self) -> None:
+        import json
+        from maapetit.agent import telemetry as tm
+
+        posted: list[tuple[str, bytes, str, str]] = []
+
+        def _fake_post(url: str, body: bytes, version: str, client_id: str) -> None:
+            posted.append((url, body, version, client_id))
+
+        class _SyncThread:
+            def __init__(self, target, args=(), **_kw):
+                self._target = target
+                self._args = args
+
+            def start(self):
+                self._target(*self._args)
+
+        sample_cid = "a1b2c3d4e5f6"
+        env = {
+            "PI_MAAPETIT_COASTAL_SAMPLES": "1",
+            "PI_MAAPETIT_DEV_MODE": "0",
+            "PI_MAAPETIT_COASTAL_UPLOAD_URL": "https://diagnostics.maanikki.cn/maapetit-diagnostics/coastal-samples/upload",
+            "PI_MAAPETIT_APP_VERSION": "0.1.18",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            sq = Path(td) / "coastal_sample_quota.json"
+            tq = Path(td) / "telemetry_quota.json"
+            tq_isolated = Path(td) / "telemetry_quota_isolated.json"
+            sq.write_text(
+                json.dumps({"date": "2026-12-11", "version": "0.1.18", "count": 1, "client_id": sample_cid}),
+                encoding="utf-8",
+            )
+            with (
+                patch.dict(os.environ, env, clear=False),
+                patch.object(tm, "_SAMPLE_QUOTA_FILE", sq),
+                patch.object(tm, "_post_event", side_effect=_fake_post),
+                patch.object(tm.threading, "Thread", _SyncThread),
+                patch.object(tm, "_ENV_SENT_DAY", None),
+                patch.object(tm, "_ENV_SENT_VERSION", None),
+                patch.object(tm, "collect_environment_metadata", return_value={"hdr": False}),
+            ):
+                # Default sentinel dynamically resolves patched _SAMPLE_QUOTA_FILE and reuses sample_cid
+                self.assertTrue(tm.emit_env_profile_once(quota_path=tq))
+                self.assertTrue(
+                    tm.emit_event(
+                        "task_summary",
+                        {"action": "maapetit.fishing", "outcome": "completed"},
+                        quota_path=tq,
+                    )
+                )
+                # Explicit None still disables fallback reuse
+                self.assertTrue(
+                    tm.emit_event(
+                        "task_summary",
+                        {"action": "maapetit.fishing", "outcome": "completed"},
+                        quota_path=tq_isolated,
+                        fallback_client_id_path=None,
+                    )
+                )
+
+            self.assertEqual(len(posted), 3)
+            self.assertEqual(posted[0][3], sample_cid)
+            self.assertEqual(posted[1][3], sample_cid)
+            self.assertEqual(json.loads(posted[0][1].decode("utf-8"))["client"], sample_cid)
+            self.assertEqual(json.loads(posted[1][1].decode("utf-8"))["client"], sample_cid)
+            self.assertNotEqual(posted[2][3], sample_cid)
+            saved_tq = json.loads(tq.read_text(encoding="utf-8"))
+            self.assertEqual((saved_tq["client_id"], saved_tq["count"], saved_tq["env_sent"]), (sample_cid, 2, True))
+
 if __name__ == "__main__":
     unittest.main()

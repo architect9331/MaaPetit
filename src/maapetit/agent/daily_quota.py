@@ -16,6 +16,8 @@ from typing import Literal
 
 from maapetit.agent.file_io import write_json
 
+__all__ = ["DailyQuotaStore", "current_app_version"]
+
 _CLIENT_ID_LEN = 12
 _HEX_CHARS = frozenset("0123456789abcdef")
 OnceFlagKey = Literal["env_sent"]
@@ -23,6 +25,8 @@ _VALID_ONCE_FLAGS = frozenset({"env_sent"})
 
 
 def normalize_app_version(version: str, *, max_len: int = 32) -> str:
+    if max_len <= 0:
+        raise ValueError(f"max_len must be positive, got {max_len!r}")
     return version.strip()[:max_len]
 
 
@@ -79,6 +83,8 @@ class DailyQuotaStore:
         max_version_len: int = 32,
         once_flag_key: OnceFlagKey | None = None,
     ) -> None:
+        if max_version_len <= 0:
+            raise ValueError(f"max_version_len must be positive, got {max_version_len!r}")
         if once_flag_key is not None and once_flag_key not in _VALID_ONCE_FLAGS:
             raise ValueError(f"Invalid once_flag_key: {once_flag_key!r}")
         self._max_version_len = max_version_len
@@ -188,6 +194,6 @@ class DailyQuotaStore:
             )
             try:
                 write_json(path, updated.to_json_dict(once_flag_key=self._once_flag_key))
-            except Exception:
+            except (OSError, ValueError):
                 return None
             return updated.client_id

@@ -15,11 +15,13 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import ctypes
 import datetime
+import enum
 import json
 import os
 from pathlib import Path
 import re
 import threading
+from typing import Final, Literal
 import urllib.request
 
 from maapetit.agent.coastal_samples import (
@@ -32,8 +34,16 @@ from maapetit.paths import app_root
 
 ROOT = app_root()
 _TELEMETRY_QUOTA_FILE = ROOT / "config" / "telemetry_quota.json"
-_TELEMETRY_QUOTA = DailyQuotaStore(max_version_len=24, once_flag_key="env_sent")
+_MAX_VERSION_LEN = 24
+_TELEMETRY_QUOTA = DailyQuotaStore(max_version_len=_MAX_VERSION_LEN, once_flag_key="env_sent")
 DAILY_EVENT_LIMIT = 24
+
+
+class _FallbackSentinel(enum.Enum):
+    USE_DEFAULT = enum.auto()
+
+
+_DEFAULT_FALLBACK_CLIENT_ID_PATH: Final = _FallbackSentinel.USE_DEFAULT
 UPLOAD_TIMEOUT_SEC = 6.0
 MAX_EVENT_BYTES = 4096
 
@@ -235,7 +245,7 @@ def _post_event(url: str, body: bytes, version: str, client_id: str) -> None:
             method="POST",
             headers={
                 "Content-Type": "application/json",
-                "X-Telemetry-Version": version[:24],
+                "X-Telemetry-Version": version[:_MAX_VERSION_LEN],
                 "X-Telemetry-Client": client_id[:12],
                 "User-Agent": f"MaaPetit/{version or '0.0.0'}",
             },
@@ -251,20 +261,25 @@ def emit_event(
     data: Mapping[str, object],
     *,
     quota_path: Path = _TELEMETRY_QUOTA_FILE,
-    fallback_client_id_path: Path | None = _SAMPLE_QUOTA_FILE,
+    fallback_client_id_path: Path | None | Literal[_FallbackSentinel.USE_DEFAULT] = _DEFAULT_FALLBACK_CLIENT_ID_PATH,
 ) -> bool:
     """Queue a single sanitized JSON telemetry event in a background daemon thread."""
     if kind not in ALLOWED_KINDS or not telemetry_enabled():
         return False
     url = resolve_telemetry_url()
-    raw_version = current_app_version(max_len=24)
+    raw_version = current_app_version(max_len=_MAX_VERSION_LEN)
     version = raw_version or "0.0.0"
+    resolved_fallback = (
+        _SAMPLE_QUOTA_FILE
+        if fallback_client_id_path is _DEFAULT_FALLBACK_CLIENT_ID_PATH
+        else fallback_client_id_path
+    )
     client_id = _TELEMETRY_QUOTA.reserve(
         quota_path,
         version=raw_version,
         limit=DAILY_EVENT_LIMIT,
         mark_once=(kind == "env_profile"),
-        fallback_client_id_path=fallback_client_id_path,
+        fallback_client_id_path=resolved_fallback,
     )
     if client_id is None:
         return False
@@ -272,7 +287,7 @@ def emit_event(
     clean_data = _sanitize_value(data) or {}
     envelope = {
         "kind": kind,
-        "version": version[:24],
+        "version": version[:_MAX_VERSION_LEN],
         "client": client_id,
         "data": clean_data,
     }
@@ -297,14 +312,14 @@ def emit_env_profile_once(
     *,
     quota_path: Path = _TELEMETRY_QUOTA_FILE,
     controller: _InfoController | None = None,
-    fallback_client_id_path: Path | None = _SAMPLE_QUOTA_FILE,
+    fallback_client_id_path: Path | None | Literal[_FallbackSentinel.USE_DEFAULT] = _DEFAULT_FALLBACK_CLIENT_ID_PATH,
 ) -> bool:
     """Emit at most one anonymous environment + performance profile per day (and per app version)."""
     global _ENV_SENT_DAY, _ENV_SENT_VERSION
     if not telemetry_enabled():
         return False
     today = datetime.date.today().isoformat()
-    cur_ver = current_app_version(max_len=24)
+    cur_ver = current_app_version(max_len=_MAX_VERSION_LEN)
     if _ENV_SENT_DAY == today and (not cur_ver or _ENV_SENT_VERSION == cur_ver):
         return False
     _ENV_SENT_DAY = today
