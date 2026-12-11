@@ -234,7 +234,9 @@ class CoastalPierLocalizer:
         *,
         ocean_mask: Frame | None = None,
     ) -> tuple[Frame, Frame | None]:
-        assert self._h_ipm is not None
+        h_ipm = self._h_ipm
+        if h_ipm is None:
+            return (np.zeros((0, 2), dtype=np.float32), None)
         im = bgr if (bgr.shape[1] == 1280 and bgr.shape[0] == 720) else cv2.resize(bgr, (1280, 720))
         mask = np.full((720, 1280), 255, dtype=np.uint8)
         mask[:92, :180] = 0
@@ -251,8 +253,8 @@ class CoastalPierLocalizer:
             )
             mask[oc > 0] = 0
         bev_w, bev_h = self._bev_size
-        bev = cv2.warpPerspective(im, self._h_ipm, (bev_w, bev_h), flags=cv2.INTER_LINEAR)
-        m_bev = cv2.warpPerspective(mask, self._h_ipm, (bev_w, bev_h), flags=cv2.INTER_NEAREST)
+        bev = cv2.warpPerspective(im, h_ipm, (bev_w, bev_h), flags=cv2.INTER_LINEAR)
+        m_bev = cv2.warpPerspective(mask, h_ipm, (bev_w, bev_h), flags=cv2.INTER_NEAREST)
         m_bev = cv2.erode(m_bev, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
         gray = self._clahe.apply(cv2.cvtColor(bev, cv2.COLOR_BGR2GRAY))
         kps, desc = self._sift.detectAndCompute(gray, m_bev)

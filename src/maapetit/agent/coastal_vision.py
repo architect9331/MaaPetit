@@ -1385,11 +1385,8 @@ def extend_ocean_with_surf(
     keeps coastline steering on walkable sand instead of driving head-first into the water wall.
     """
     if (
-        bgr is None
-        or ocean_mask is None
-        or bgr.size == 0
+        bgr.size == 0
         or ocean_mask.size == 0
-        or not hasattr(cv2, "connectedComponentsWithStats")
         or int(np.count_nonzero(ocean_mask)) < 15000
     ):
         return ocean_mask

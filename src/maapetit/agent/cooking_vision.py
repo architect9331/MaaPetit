@@ -365,10 +365,10 @@ class CookingVision:
         _, max_val, _, max_loc = cv2.minMaxLoc(res)
         return (float(max_val), int(max_loc[0]), int(max_loc[1]))
 
-    def detect_skip(self, frame: Frame | None) -> CookingHit | None:
+    def detect_skip(self, frame: Frame) -> CookingHit | None:
         """Detect top-right `[Esc] 跳过 ⏭` on the cooking cutscene."""
         skip = self._skip
-        if skip is None or frame is None or frame.ndim != 3:
+        if skip is None or frame.ndim != 3:
             return None
         rx, ry, rw, rh = SKIP_ROI
         if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
@@ -467,10 +467,10 @@ class CookingVision:
                             return (min(sc_i, sc_j), (est_x, est_y, tw, th))
         return None
 
-    def detect_reward_title(self, frame: Frame | None) -> float | None:
+    def detect_reward_title(self, frame: Frame) -> float | None:
         """Detect the golden `获得物品` banner alone (e.g., while `点击屏幕继续` is fading in)."""
         title_tpl = self._reward_title
-        if title_tpl is None or frame is None or frame.ndim != 3:
+        if title_tpl is None or frame.ndim != 3:
             return None
         tx0, ty0, tw, th = REWARD_TITLE_ROI
         if frame.shape[0] < ty0 + th or frame.shape[1] < tx0 + tw:
@@ -478,11 +478,11 @@ class CookingVision:
         title_match = self._match_reward_title(frame[ty0 : ty0 + th, tx0 : tx0 + tw], title_tpl)
         return title_match[0] if title_match is not None else None
 
-    def detect_reward(self, frame: Frame | None) -> CookingHit | None:
+    def detect_reward(self, frame: Frame) -> CookingHit | None:
         """Detect `获得物品` + `点击屏幕继续` cooking result screen."""
         title_tpl = self._reward_title
         continue_gray = self._continue_gray
-        if title_tpl is None or continue_gray is None or frame is None or frame.ndim != 3:
+        if title_tpl is None or continue_gray is None or frame.ndim != 3:
             return None
         cx0, cy0, cw, ch = REWARD_CONTINUE_ROI
         tx0, ty0, tw, th = REWARD_TITLE_ROI
@@ -513,10 +513,10 @@ class CookingVision:
             box=(abs_cx, abs_cy, tpl_w, tpl_h),
         )
 
-    def detect_showcase(self, frame: Frame | None) -> CookingHit | None:
+    def detect_showcase(self, frame: Frame) -> CookingHit | None:
         """Detect bottom-left leaf vignette of the dish-showcase & proficiency screen."""
         showcase_gray = self._showcase_gray
-        if showcase_gray is None or frame is None or frame.ndim != 3:
+        if showcase_gray is None or frame.ndim != 3:
             return None
         rx, ry, rw, rh = SHOWCASE_LEAVES_ROI
         if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
@@ -543,13 +543,13 @@ class CookingVision:
 
     def detect(
         self,
-        frame: Frame | None,
+        frame: Frame,
         *,
         allow_reward: bool = True,
         allow_showcase: bool = True,
     ) -> CookingHit | None:
         """Return a `CookingHit` for cooking skip, reward, or showcase screens."""
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+        if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         hit = self.detect_skip(frame)
         if hit is not None:
@@ -562,11 +562,10 @@ class CookingVision:
             return self.detect_showcase(frame)
         return None
 
-    def detect_cook_button(self, frame: Frame | None) -> CookStartButton | None:
+    def detect_cook_button(self, frame: Frame) -> CookStartButton | None:
         """Detect bottom-right `开始烹饪` (normal or HQ-tinted) or disabled `食材不足` button."""
         if (
             (self._start_btn_gray is None and self._start_btn_hq_gray is None)
-            or frame is None
             or frame.ndim != 3
         ):
             return None
@@ -637,9 +636,9 @@ class CookingVision:
                     )
         return None
 
-    def detect_explore_button(self, frame: Frame | None) -> CookingHit | None:
+    def detect_explore_button(self, frame: Frame) -> CookingHit | None:
         """Detect bottom-right `? 探索菜肴` button on unmastered recipe exploration screens."""
-        if self._explore_btn_gray is None or frame is None or frame.ndim != 3:
+        if self._explore_btn_gray is None or frame.ndim != 3:
             return None
         rx, ry, rw, rh = COOK_START_BTN_ROI
         if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
@@ -743,14 +742,14 @@ class CookingVision:
 
     def inspect_slots(
         self,
-        frame: Frame | None,
+        frame: Frame,
         *,
         max_quality: str = DEFAULT_COOK_MAX_QUALITY,
     ) -> SlotSafetyReport:
         """Locate all right-column circular ingredient slots and verify all are within `max_quality`."""
         tier = normalize_cook_max_quality(max_quality)
         allowed_rarities = COOK_MAX_QUALITY_ALLOWED[tier]
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+        if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return SlotSafetyReport(slots=(), allowed=False, blocked_reason="no_slots", max_quality=tier)
 
         f = frame.astype(np.float32)
@@ -844,12 +843,12 @@ class CookingVision:
 
     def detect_high_quality_warning(
         self,
-        frame: Frame | None,
+        frame: Frame,
         *,
         allow_structural_fallback: bool = False,
     ) -> HighQualityWarningHit | None:
         """Detect `本次烹饪会使用高品质的食材，是否确认？` modal and locate its `取消` button."""
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+        if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
 
         title_cc = 0.0
@@ -960,7 +959,7 @@ class CookingSkipController:
 
     def step(
         self,
-        frame: Frame | None,
+        frame: Frame,
         now: float,
         *,
         tab_visible: bool = False,
@@ -969,7 +968,7 @@ class CookingSkipController:
         allow_standalone_reward: bool = False,
         check_menu_guards: bool = True,
     ) -> CookingStepDecision:
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+        if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return CookingStepDecision("none", self.phase)
 
         if dialogue_active:

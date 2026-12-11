@@ -114,7 +114,7 @@ class ToolCatchVision:
         candidates: list[tuple[int, int, int, int]] | None = None,
     ) -> CatchHit | None:
         """Detect the yellow teardrop catch-ready icon in the central screen."""
-        if not self._catch_templates or frame is None or frame.ndim != 3:
+        if not self._catch_templates or frame.ndim != 3:
             return None
         rx, ry, rw, rh = CATCH_SEARCH_ROI
         if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:

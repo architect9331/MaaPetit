@@ -165,9 +165,9 @@ class CraftingVision:
             return None
         return yellow_ratio
 
-    def detect_confirm_button(self, frame: Frame | None) -> CraftingHit | None:
+    def detect_confirm_button(self, frame: Frame) -> CraftingHit | None:
         """Detect bottom-right `确认制作` button on the crafting detail screen."""
-        if self._confirm_gray is None or frame is None or frame.ndim != 3:
+        if self._confirm_gray is None or frame.ndim != 3:
             return None
         rx, ry, rw, rh = CONFIRM_BTN_ROI
         if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
@@ -192,9 +192,9 @@ class CraftingVision:
             box=(abs_x, abs_y, tw, th),
         )
 
-    def detect_skip(self, frame: Frame | None) -> CraftingHit | None:
+    def detect_skip(self, frame: Frame) -> CraftingHit | None:
         """Detect top-right `[Esc] 跳过 ⏭` on the crafting cutscene."""
-        if not self.skip_ready or frame is None or frame.ndim != 3:
+        if not self.skip_ready or frame.ndim != 3:
             return None
         hit = self._skip_vision.detect_skip(frame)
         if hit is None:
@@ -207,10 +207,10 @@ class CraftingVision:
             box=hit.box,
         )
 
-    def detect_complete(self, frame: Frame | None) -> CraftingHit | None:
+    def detect_complete(self, frame: Frame) -> CraftingHit | None:
         """Detect `制作完成` top-left golden banner + bottom-right `继续制作` button."""
         complete = self._complete
-        if complete is None or frame is None or frame.ndim != 3:
+        if complete is None or frame.ndim != 3:
             return None
         tx, ty, tw_roi, th_roi = DONE_TITLE_ROI
         cx, cy, cw_roi, ch_roi = CONTINUE_BTN_ROI
@@ -314,13 +314,13 @@ class CraftingSkipController:
 
     def step(
         self,
-        frame: Frame | None,
+        frame: Frame,
         now: float,
         *,
         tab_visible: bool = False,
         dialogue_active: bool = False,
     ) -> CraftingStepDecision:
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+        if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return CraftingStepDecision("none", self.phase)
 
         if dialogue_active:

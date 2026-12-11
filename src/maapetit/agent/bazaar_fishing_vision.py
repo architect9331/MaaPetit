@@ -45,9 +45,9 @@ BAZAAR_CAST_RX = 345.0
 BAZAAR_CAST_RY = 248.0
 
 
-def measure_far_wall_bottom_y(bgr: Frame, water_mask: Frame | None = None) -> float | None:
+def measure_far_wall_bottom_y(bgr: Frame, water_mask: Frame) -> float | None:
     """Measure the bottom Y of the bright cobalt far underwater wall along the canal top."""
-    water = segment_bazaar_canal(bgr) if water_mask is None else water_mask
+    water = water_mask
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     hh = hsv[:, :, 0]
     vv = hsv[:, :, 2]
@@ -726,15 +726,14 @@ def detect_bazaar_canal_fish(
     return candidates
 
 
-def is_bazaar_canal_water(bgr: Frame, water_mask: Frame | None = None) -> bool:
+def is_bazaar_canal_water(bgr: Frame, water_mask: Frame) -> bool:
     """Return True when the frame shows Galactic Bazaar's artificial royal-blue pool/canal.
 
     Distinguishes Galactic Bazaar's saturated royal-blue pools (H_med >= 99.5, S_med >= 230,
     R_med <= 10 — where real fish shift teal and lamppost/wall shadows shift deep indigo)
     from natural coastal ocean water (H_med <= 98.5 — where real fish shift indigo).
     """
-    water = segment_bazaar_canal(bgr) if water_mask is None else water_mask
-    wpx = water > 0
+    wpx = water_mask > 0
     if float(np.mean(wpx)) < 0.12:
         return False
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
@@ -763,7 +762,7 @@ def bazaar_scene_motion(prev: Frame | None, curr: Frame) -> float:
 def detect_bazaar_bobber(
     bgr: Frame,
     *,
-    water_mask: Frame | None = None,
+    water_mask: Frame,
 ) -> tuple[float, float] | None:
     """Locate the floating coral-red fishing bobber on the royal-blue Bazaar canal.
 
@@ -773,7 +772,7 @@ def detect_bazaar_bobber(
     and cleanly ignores yellow player nicknames (`R ~ G`) and gold fish rims (`G > R`).
     """
     h, w = bgr.shape[:2]
-    water = segment_bazaar_canal(bgr) if water_mask is None else water_mask
+    water = water_mask
     hud = build_bazaar_hud_mask(h, w)
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     b = bgr[:, :, 0].astype(np.float32)
@@ -1120,8 +1119,7 @@ class BazaarBridgeLocalizer:
     def ready(self) -> bool:
         return self._h_ipm is not None and bool(self._keyframes)
 
-    def _extract_bev_features(self, bgr: Frame) -> tuple[Frame, Frame | None]:
-        assert self._h_ipm is not None
+    def _extract_bev_features(self, bgr: Frame, h_ipm: Frame) -> tuple[Frame, Frame | None]:
         im = bgr if (bgr.shape[1] == 1280 and bgr.shape[0] == 720) else cv2.resize(bgr, (1280, 720))
         mask = np.full((720, 1280), 255, dtype=np.uint8)
         mask[:92, :180] = 0
@@ -1138,8 +1136,8 @@ class BazaarBridgeLocalizer:
             & (im[:, :, 2] <= 25)
         )
         mask[water] = 0
-        bev = cv2.warpPerspective(im, self._h_ipm, (800, 600), flags=cv2.INTER_LINEAR)
-        m_bev = cv2.warpPerspective(mask, self._h_ipm, (800, 600), flags=cv2.INTER_NEAREST)
+        bev = cv2.warpPerspective(im, h_ipm, (800, 600), flags=cv2.INTER_LINEAR)
+        m_bev = cv2.warpPerspective(mask, h_ipm, (800, 600), flags=cv2.INTER_NEAREST)
         m_bev = cv2.erode(m_bev, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
         gray = self._clahe.apply(cv2.cvtColor(bev, cv2.COLOR_BGR2GRAY))
         kps, desc = self._sift.detectAndCompute(gray, m_bev)
@@ -1204,9 +1202,10 @@ class BazaarBridgeLocalizer:
         min_inliers: int = 10,
     ) -> BazaarPose | None:
         """Estimate exact player world pose `(x, y, yaw_deg)` in unified bridge coordinates."""
-        if not self.ready:
+        h_ipm = self._h_ipm
+        if h_ipm is None or not self._keyframes:
             return None
-        qpts, qdesc = self._extract_bev_features(bgr)
+        qpts, qdesc = self._extract_bev_features(bgr, h_ipm)
         if qdesc is None or len(qpts) < min_inliers:
             return None
 

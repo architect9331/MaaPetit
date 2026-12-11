@@ -212,7 +212,6 @@ class TestCookingVision(unittest.TestCase):
         self.assertIsNone(self.vision.detect(frame, allow_reward=False, allow_showcase=False))
 
     def test_blank_and_invalid_frames_safe(self) -> None:
-        self.assertIsNone(self.vision.detect(None))
         self.assertIsNone(self.vision.detect(np.zeros((100, 100, 3), dtype=np.uint8)))
         self.assertIsNone(self.vision.detect(np.zeros((720, 1280, 3), dtype=np.uint8)))
         self.assertIsNone(self.vision.detect(np.full((720, 1280, 3), 255, dtype=np.uint8)))

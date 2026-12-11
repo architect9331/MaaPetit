@@ -87,7 +87,10 @@ class PierObstacleState:
     side_front_px: int | None = None
 
 
-def _load_onnx_net(model_path: Path, *, prefer_ort: bool = True):
+_OnnxNet = OrtCtypesSession | cv2.dnn.Net
+
+
+def _load_onnx_net(model_path: Path, *, prefer_ort: bool = True) -> _OnnxNet | None:
     """Load an ONNX network from bytes so non-ASCII Windows paths never fail.
 
     Prefers MaaFramework's bundled ONNX Runtime library via `ctypes` for ~2x faster
@@ -103,22 +106,20 @@ def _load_onnx_net(model_path: Path, *, prefer_ort: bool = True):
         ort_sess = create_ort_session(raw)
         if ort_sess is not None:
             return ort_sess
-    if not hasattr(cv2, "dnn") or not hasattr(cv2.dnn, "readNetFromONNX"):
-        return None
     net = cv2.dnn.readNetFromONNX(np.frombuffer(raw, dtype=np.uint8))
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
     return net
 
 
-def _infer_net(net, blob: Frame) -> Frame:
-    if hasattr(net, "run"):
+def _infer_net(net: _OnnxNet, blob: Frame) -> Frame:
+    if isinstance(net, OrtCtypesSession):
         return net.run(blob)
     net.setInput(blob)
     return net.forward()
 
 
-def _net_backend_name(net) -> str:
+def _net_backend_name(net: _OnnxNet | None) -> str:
     if net is None:
         return "none"
     if isinstance(net, OrtCtypesSession):
@@ -186,7 +187,7 @@ class FishDetectorAI:
         pier_mask: Frame | None = None,
         player_xy: tuple[float, float] = _DEFAULT_PLAYER_XY,
     ) -> list[FishDetection]:
-        if self._net is None or bgr is None or bgr.size == 0:
+        if self._net is None or bgr.size == 0:
             return []
 
         h, w = bgr.shape[:2]
@@ -344,7 +345,7 @@ class CoastalSegmenterAI:
         ocean_thr: float = 0.50,
         pier_thr: float = 0.50,
     ) -> CoastalSegResult | None:
-        if self._net is None or bgr is None or bgr.size == 0:
+        if self._net is None or bgr.size == 0:
             return None
 
         h, w = bgr.shape[:2]
@@ -474,7 +475,7 @@ class ReticleClassifierAI:
         *,
         vertical_scale: float = 1.0,
     ) -> ReticleClassification | None:
-        if self._net is None or bgr is None or bgr.ndim != 3:
+        if self._net is None or bgr.ndim != 3:
             return None
         h, w = bgr.shape[:2]
         if h < 32 or w < 32:
