@@ -418,7 +418,6 @@ def detect_bazaar_canal_fish(
     bgr: Frame,
     *,
     water_mask: Frame | None = None,
-    bridge_mask: Frame | None = None,
     active_side: str | None = None,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
     use_ai: bool = True,
@@ -437,7 +436,7 @@ def detect_bazaar_canal_fish(
     """
     h, w = bgr.shape[:2]
     water = segment_bazaar_canal(bgr) if water_mask is None else water_mask
-    bridge = segment_bazaar_bridge(bgr) if bridge_mask is None else bridge_mask
+    bridge = segment_bazaar_bridge(bgr)
 
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     h_u8 = hsv[:, :, 0]
@@ -843,18 +842,16 @@ class BazaarOtherCastCache:
 def build_bazaar_other_cast_cache(
     bgr: Frame,
     *,
-    water_mask: Frame | None = None,
-    bridge_mask: Frame | None = None,
-    active_side: str | None = None,
+    active_side: str,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
     aiming: bool = False,
 ) -> BazaarOtherCastCache | None:
     """Precompute static canal, bridge, and active-side masks for fast other-cast checks."""
     h, w = bgr.shape[:2]
-    water = segment_bazaar_canal(bgr) if water_mask is None else water_mask
+    water = segment_bazaar_canal(bgr)
     if int(np.count_nonzero(water)) < 12000:
         return None
-    bridge = segment_bazaar_bridge(bgr) if bridge_mask is None else bridge_mask
+    bridge = segment_bazaar_bridge(bgr)
     hud = build_bazaar_hud_mask(h, w)
     dist_water = cv2.distanceTransform(water, cv2.DIST_L2, 5)
     if int(np.count_nonzero(bridge)) > 0:
@@ -894,9 +891,7 @@ def build_bazaar_other_cast_cache(
 def detect_bazaar_other_player_cast(
     bgr: Frame,
     *,
-    active_side: str | None = None,
-    water_mask: Frame | None = None,
-    bridge_mask: Frame | None = None,
+    active_side: str,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
     exclude_reticle_xy: tuple[float, float] | None = None,
     allow_line_check: bool = True,
@@ -917,8 +912,6 @@ def detect_bazaar_other_player_cast(
     if ctx is None:
         ctx = build_bazaar_other_cast_cache(
             bgr,
-            water_mask=water_mask,
-            bridge_mask=bridge_mask,
             active_side=active_side,
             player_xy=player_xy,
             aiming=exclude_reticle_xy is not None,
