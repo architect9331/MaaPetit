@@ -37,22 +37,31 @@ def on_screen(window_id: int) -> bool:
     return bool(info and info.get("kCGWindowIsOnscreen"))
 
 
+# Normal desktop windows live at layer 0, while Wine/MacGacha borderless
+# fullscreen game windows are elevated to NSMainMenuWindowLevel + 2 (layer 26)
+# while active so they cover the menu bar and Dock.
+GAME_WINDOW_MAX_LAYER = 30
+
+
 def foreground(window_id: int) -> bool:
-    """Require both keyboard ownership and the selected normal window on top.
+    """Require both keyboard ownership and the selected game window on top.
 
     A Wine process can own several windows. PID alone does not identify which
-    window receives input. Window-server ordering keeps AX off the input path.
+    window receives input. Window-server ordering keeps AX off the input path
+    while accepting Wine's elevated fullscreen window layer (26) for the
+    frontmost process.
     """
     if AppKit is None:
         return False
     app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
     if app is None:
         return False
+    front_pid = app.processIdentifier()
     for item in all_windows(onscreen=True):
-        if int(item.get("kCGWindowLayer", 0)) != 0:
-            continue
-        return (int(item.get("kCGWindowNumber", 0)) == window_id
-                and int(item.get("kCGWindowOwnerPID", 0)) == app.processIdentifier())
+        layer = int(item.get("kCGWindowLayer", 0))
+        pid = int(item.get("kCGWindowOwnerPID", 0))
+        if layer == 0 or (pid == front_pid and 0 < layer <= GAME_WINDOW_MAX_LAYER):
+            return int(item.get("kCGWindowNumber", 0)) == window_id and pid == front_pid
     return False
 
 

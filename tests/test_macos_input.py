@@ -149,6 +149,21 @@ class TestMacFocus(TestCase):
             app.processIdentifier = lambda: 99
             self.assertFalse(window.foreground(2))
 
+    def test_elevated_fullscreen_layer_counts_as_foreground_only_for_frontmost_pid(self):
+        app = SimpleNamespace(processIdentifier=lambda: 37879)
+        appkit = SimpleNamespace(NSWorkspace=SimpleNamespace(
+            sharedWorkspace=lambda: SimpleNamespace(frontmostApplication=lambda: app)))
+        windows = [
+            {"kCGWindowNumber": 7683, "kCGWindowOwnerPID": 37879, "kCGWindowLayer": 26},
+            {"kCGWindowNumber": 7, "kCGWindowOwnerPID": 626, "kCGWindowLayer": 20},
+            {"kCGWindowNumber": 7860, "kCGWindowOwnerPID": 50310, "kCGWindowLayer": 0},
+        ]
+        with mock.patch.object(window, "AppKit", appkit), mock.patch.object(window, "all_windows", return_value=windows):
+            self.assertTrue(window.foreground(7683))
+            app.processIdentifier = lambda: 50310
+            self.assertFalse(window.foreground(7683))
+            self.assertTrue(window.foreground(7860))
+
     def test_long_relative_camera_motion_stays_inside_window(self):
         events = []
         quartz = SimpleNamespace(CGWarpMouseCursorPosition=lambda point: 0)

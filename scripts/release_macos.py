@@ -140,7 +140,8 @@ def prepare(output):
     interface = release.read_json(output/"interface.json")
     interface["agent"]["child_exec"] = "./python/bin/python3"
     (output/"interface.json").write_text(json.dumps(interface, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
-    for name in ("README.md", "README.en.md", "docs/macos.md", "docs/macos.en.md"):
+    shutil.copytree(ROOT/"docs", output/"docs", ignore=release.runtime_ignored, dirs_exist_ok=True)
+    for name in ("README.md", "README.en.md"):
         destination = output/"docs"/Path(name).name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT/name, destination)

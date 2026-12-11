@@ -210,6 +210,14 @@ fn catch_toolkit_ffi<T>(api: &str, call: impl FnOnce() -> T) -> Result<T, String
     })
 }
 
+/// Exclude macOS built-in system/utility bundles (e.g. Finder folders named "星布谷地")
+/// and MaaPetit itself when scanning by title without an explicit class_regex.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_ignored_macos_window_class(class_name: &str) -> bool {
+    let lower = class_name.trim().to_ascii_lowercase();
+    lower.starts_with("com.apple.") || lower == "org.maapetit.desktop"
+}
+
 #[cfg(target_os = "macos")]
 fn check_macos_permission(
     permission: MacOSPermission,
@@ -1127,6 +1135,13 @@ async fn discover_desktop_windows(
 
             windows
                 .into_iter()
+                .filter(|w| {
+                    #[cfg(target_os = "macos")]
+                    if class_re.is_none() && is_ignored_macos_window_class(&w.class_name) {
+                        return false;
+                    }
+                    true
+                })
                 .map(|w| DesktopWindowCandidate {
                     handle: w.hwnd as u64,
                     class_name: w.class_name,
@@ -2824,6 +2839,18 @@ mod linux_controller_tests {
         assert!(linux_maafw_version_supported("v5.13.0-beta.3"));
         assert!(!linux_maafw_version_supported("5.12.1"));
         assert!(!linux_maafw_version_supported("garbage"));
+    }
+
+    #[test]
+    fn macos_window_filter_excludes_apple_system_apps_and_self() {
+        assert!(is_ignored_macos_window_class("com.apple.finder"));
+        assert!(is_ignored_macos_window_class("com.apple.Safari"));
+        assert!(is_ignored_macos_window_class("org.maapetit.desktop"));
+        assert!(!is_ignored_macos_window_class(
+            "com.lo7ted.macgacha.game.petit-planet-cn"
+        ));
+        assert!(!is_ignored_macos_window_class("com.mihoyo.PetitPlanet"));
+        assert!(!is_ignored_macos_window_class(""));
     }
 }
 

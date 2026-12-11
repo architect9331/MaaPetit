@@ -51,12 +51,13 @@ class MacGameHost(ABC):
         """Verify that native PID belongs to this host's configured game environment."""
 
     def windows(self, *, game: bool = True) -> list[dict]:
-        """Return matching layer-0 windows owned by this host; reject ambiguity."""
+        """Return matching game windows owned by this host; reject ambiguity."""
         if not game:
             return []
         matches = []
         for item in window.all_windows():
-            if int(item.get("kCGWindowLayer", 0)) != 0:
+            layer = int(item.get("kCGWindowLayer", 0))
+            if not (0 <= layer <= window.GAME_WINDOW_MAX_LAYER):
                 continue
             title = item.get("kCGWindowName", "")
             if not GAME_TITLE.fullmatch(title):

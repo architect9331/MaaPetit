@@ -134,6 +134,10 @@ class TestMacGachaHost(unittest.TestCase):
              mock.patch.object(MacGachaHost, "owns_pid", return_value=True):
             with self.assertRaises(RuntimeError):
                 self.host.game_window()
+        fullscreen = dict(game, kCGWindowLayer=26)
+        with mock.patch.object(window, "all_windows", return_value=[fullscreen]), \
+             mock.patch.object(MacGachaHost, "owns_pid", side_effect=lambda pid: pid == 7):
+            self.assertEqual(self.host.game_window(), (42, "MacOS"))
 
     def test_close_rejects_wrong_owner_or_title_and_honors_stop(self):
         for title, owned in (("星布谷地", False), ("MacGacha", True)):
