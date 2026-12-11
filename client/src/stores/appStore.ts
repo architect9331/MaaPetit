@@ -656,14 +656,14 @@ export const useAppStore = create<AppState>()(
     activeInstanceId: null,
     nextInstanceNumber: 1,
 
-    createInstance: (name, exactName) => {
+    createInstance: (name, exactName, options) => {
       const id = generateId();
       const instanceNumber = get().nextInstanceNumber;
       const pi = get().projectInterface;
 
-      // 只添加 default_check 为 true 的任务
+      // 新建空白实例时保持 0 任务；否则按 default_check 预填默认任务
       const defaultTasks: SelectedTask[] = [];
-      if (pi) {
+      if (pi && !options?.blank) {
         // 获取默认控制器名称，用于检查任务兼容性
         const defaultControllerName = pi.controller[0]?.name;
 

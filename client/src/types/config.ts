@@ -344,8 +344,8 @@ export interface MxuConfig {
 
 // 默认窗口大小
 export const defaultWindowSize: WindowSize = {
-  width: 1000,
-  height: 618,
+  width: 1280,
+  height: 800,
 };
 
 // 默认 MirrorChyan 设置

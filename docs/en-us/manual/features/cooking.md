@@ -6,7 +6,7 @@
 
 1. Open **Add Task -> Fishing & Cooking** and add **Auto-Cooking** to your current tab.
 2. Expand the task options to configure **Ingredient Quality Range** and **Max Cooking Rounds**:
-   - **Ingredient Quality Range**: `Blue & Below (Default)`, `Purple & Below`, or `Gold & Below`
+   - **Ingredient Quality Range**: `White Only (Normal)`, `Blue & Below (Default)`, `Purple & Below`, or `Gold & Below`
    - **Max Cooking Rounds**: `Unlimited (stop when out of mats or quality exceeds limit)` (default), or `5`, `10`, `20`, `50` rounds
 3. Inside *Petit Planet*, interact with a stove to open the cooking screen and click the recipe you want to make.
 4. Check **Auto-Cooking** in MaaPetit and click **Start Tasks** (default hotkey `F10`).
@@ -22,7 +22,7 @@ Game stoves automatically fill ingredient slots with higher-rarity items once lo
 
 1. **Two-Frame Slot Quality Verification**: Before clicking *Start Cooking*, MaaPetit samples the quality background color of every active ingredient slot on the right across two consecutive frames. If any slot exceeds your chosen quality cap—or shows an ambiguous/occluded background—the task halts immediately without starting the stove.
 2. **High-Quality Confirmation Popup Handling**: When the game opens the *"This cooking session will use high-quality ingredients. Confirm?"* dialog:
-   - Under **Blue & Below (Default)**, MaaPetit immediately clicks **Cancel** and stops safely (also catching mixed stacks in multi-portion batches).
+   - Under **White Only (Normal)** or **Blue & Below (Default)**, MaaPetit immediately clicks **Cancel** and stops safely (also catching mixed stacks in multi-portion batches).
    - Under **Purple & Below** or **Gold & Below**, MaaPetit automatically clicks **Start Cooking** inside the popup to continue cooking.
 
 > [!NOTE]

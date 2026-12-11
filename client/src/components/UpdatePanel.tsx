@@ -16,7 +16,10 @@ export function UpdatePanel({
 }) {
   const { t } = useTranslation();
   const panel = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ top: 40, right: 8 });
+  const [position, setPosition] = useState<{ top?: number; bottom?: number; right: number }>({
+    top: 40,
+    right: 8,
+  });
   const {
     updateInfo,
     downloadStatus,
@@ -41,10 +44,19 @@ export function UpdatePanel({
   const openUpdateSettings = useOpenUpdateSettings();
 
   useEffect(() => {
-    const rect = anchorRef.current?.getBoundingClientRect();
-    if (rect) {
-      setPosition({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
-    }
+    const updatePosition = () => {
+      const rect = anchorRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const right = Math.max(8, Math.round(window.innerWidth - rect.right));
+      // When anchored to the bottom StatusBar (Chapter 8 B2), open upward above the bar
+      if (rect.top > window.innerHeight / 2) {
+        setPosition({ bottom: Math.max(8, Math.round(window.innerHeight - rect.top + 8)), right });
+      } else {
+        setPosition({ top: Math.round(rect.bottom + 6), right });
+      }
+    };
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
 
     const outside = (event: MouseEvent) => {
       if (!panel.current?.contains(event.target as Node) && !anchorRef.current?.contains(event.target as Node)) {
@@ -61,6 +73,7 @@ export function UpdatePanel({
     document.addEventListener('mousedown', outside);
     document.addEventListener('keydown', escape);
     return () => {
+      window.removeEventListener('resize', updatePosition);
       document.removeEventListener('mousedown', outside);
       document.removeEventListener('keydown', escape);
     };
@@ -102,7 +115,7 @@ export function UpdatePanel({
         ref={panel}
         role="dialog"
         aria-label={t('mirrorChyan.title')}
-        className="mxu-overlay-surface fixed z-50 w-80 max-w-[calc(100vw-16px)] rounded-xl border border-border bg-bg-secondary text-text-primary shadow-xl overflow-hidden"
+        className="mxu-overlay-surface fixed z-[145] w-80 max-w-[calc(100vw-16px)] rounded-xl border border-border bg-bg-secondary text-text-primary shadow-xl overflow-hidden"
         style={position}
       >
         <header className="px-4 py-3 flex items-center justify-between border-b border-border">

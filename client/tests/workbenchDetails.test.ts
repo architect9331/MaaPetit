@@ -124,17 +124,14 @@ describe('workbench detail navigation', () => {
     }
   });
 
-  it('uses high-contrast text and accent borders for handbook badges and selected controls', async () => {
+  it('uses high-contrast pills and active styles for handbook cards and selected controls', async () => {
     await render(React.createElement(NeighborWorkbenchModal, { open: true, onClose }));
-    const badge = dom.document.body.elements('span').find((element) => text(element) === '敲矿高手');
-    expect(badge?.className).toContain('text-text-primary');
-    expect(badge?.className).toContain('border-accent');
+    const badge = dom.document.body.elements('span').find((element) => text(element).includes('敲矿高手'));
+    expect(badge?.className).toContain('mp-pill');
     const selected = buttons().filter((element) => element.getAttribute('aria-pressed') === 'true');
     expect(selected).toHaveLength(2);
     for (const control of selected) {
-      expect(control.className).toContain('text-text-primary');
-      expect(control.className).toContain('border-accent');
-      expect(control.className).toContain('bg-accent/15');
+      expect(control.className).toContain('is-active');
     }
   });
 
@@ -154,7 +151,7 @@ describe('workbench detail navigation', () => {
     await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
     expectBackCount(0);
     for (let i = 0; i < 3; i++) {
-      await click(button(/^小麦handbook.price$/));
+      await click(button(/^小麦$/));
       expectBackCount(1);
       await click(button(BACK));
       expectBackCount(0);

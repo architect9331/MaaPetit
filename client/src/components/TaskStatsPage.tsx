@@ -5,24 +5,23 @@ import clsx from 'clsx';
 import { toast } from 'sonner';
 import {
   ArrowLeft,
-  Award,
-  BarChart3,
-  CalendarHeart,
-  Clock,
-  Fish,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Download,
   RefreshCw,
   Search,
-  Sparkles,
   User,
 } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
+import { petitServerDayKey } from '@/stores/accountStateStore';
+import { useOptionalShell } from '@/components/shell/ShellContext';
 import { useExplorationStore } from '@/services/explorationService';
 import { apiGet, apiPost } from '@/utils/backendApi';
 import { isTauri } from '@/utils/paths';
 import {
   calcCatchesPerHour,
   FishingReportPanel,
-  FishRarityBadge,
   formatDateTime,
   formatDuration,
   MODE_META,
@@ -32,17 +31,18 @@ import {
 } from './FishingReportPanel';
 import {
   countFishMapByRarity,
-  FISH_RARITY_META,
   getFishRarity,
   raritySortRank,
   type FishRarity,
 } from '@/utils/fishRarity';
 import {
   buildFishingStatsApiPath,
+  buildFishingStatsExportFilename,
   formatFishingAccountOption,
   resolvePreferredAccountKey,
   sortFishingAccounts,
 } from '@/utils/fishingAccounts';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Segmented } from './ui/FeaturePage';
 
 const MODE_ORDER: readonly FishingMode[] = ['coastal', 'bazaar_bridge', 'spot', 'assist'];
@@ -57,14 +57,26 @@ function companionDays(firstIso?: string | null, activeDaysCount = 0): number {
 }
 
 export function TaskStatsPage({ onClose }: { onClose: () => void }) {
+  const shell = useOptionalShell();
+  const isDesktopShell = Boolean(shell);
+  const tauriRuntime = isTauri();
+  const todayKey = petitServerDayKey();
   const anyTaskRunning = useAppStore((state) => state.instances.some((inst) => inst.isRunning));
   const assistRunning = useExplorationStore((state) => state.enabled && state.status === 'running');
   const liveActive = anyTaskRunning || assistRunning;
 
   const [activeTab, setActiveTab] = useState<'daily' | 'overview'>('daily');
+  const [monthKey, setMonthKey] = useState<string>(() => todayKey.slice(0, 7));
+  const [selectedDay, setSelectedDay] = useState<string>(todayKey);
+  const [pendingClearTarget, setPendingClearTarget] = useState<{
+    key: string;
+    label: string | null;
+    scoped: boolean;
+  } | null>(null);
   const [data, setData] = useState<FishingStatsResponse | null>(null);
   const [selectedAccountKey, setSelectedAccountKey] = useState<string | null>(null);
   const selectedAccountKeyRef = useRef<string | null>(null);
+  const requestSeqRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState('');
@@ -78,13 +90,18 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       : await apiGet<FishingStatsResponse>(buildFishingStatsApiPath('/fishing-stats', accountKey));
   }, []);
 
+  const foregroundLoadSeqRef = useRef(0);
+
   const loadStats = useCallback(
     async (silent = false, targetAccountKey?: string | null) => {
+      const seq = ++requestSeqRef.current;
+      const fgSeq = silent ? foregroundLoadSeqRef.current : ++foregroundLoadSeqRef.current;
       if (!silent) setLoading(true);
       try {
         const requestedKey =
           targetAccountKey !== undefined ? targetAccountKey : selectedAccountKeyRef.current;
         let res = await fetchStatsByKey(requestedKey);
+        if (seq !== requestSeqRef.current) return;
         const preferredKey = resolvePreferredAccountKey(
           res.accounts ?? [],
           requestedKey,
@@ -92,15 +109,19 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         );
         if (preferredKey !== res.selected_key) {
           res = await fetchStatsByKey(preferredKey);
+          if (seq !== requestSeqRef.current) return;
         }
         selectedAccountKeyRef.current = res.selected_key;
         setSelectedAccountKey(res.selected_key);
         setData(res);
         setError('');
       } catch (err) {
+        if (seq !== requestSeqRef.current) return;
         setError(String(err));
       } finally {
-        if (!silent) setLoading(false);
+        if (seq === requestSeqRef.current || (!silent && fgSeq === foregroundLoadSeqRef.current)) {
+          setLoading(false);
+        }
       }
     },
     [fetchStatsByKey],
@@ -115,44 +136,61 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     [loadStats],
   );
 
-  const handleClear = useCallback(async () => {
-    setClearing(true);
-    try {
-      const activeKey = selectedAccountKeyRef.current ?? data?.selected_key ?? null;
-      const activeLabel = data?.accounts.find((acc) => acc.key === activeKey)?.label;
-      const hasMultipleAccounts = (data?.accounts.length ?? 0) > 1;
-      const res = isTauri()
-        ? await invoke<FishingStatsResponse>('clear_fishing_stats', { accountKey: activeKey })
-        : await apiPost<FishingStatsResponse>(
-            buildFishingStatsApiPath('/fishing-stats/clear', activeKey),
-            {},
-          );
-      selectedAccountKeyRef.current = res.selected_key;
-      setSelectedAccountKey(res.selected_key);
-      setData(res);
-      setError('');
-      toast.success(
-        activeLabel && (hasMultipleAccounts || activeKey !== 'default')
-          ? `已清空「${activeLabel}」的本地钓鱼统计`
-          : '已清空本地钓鱼统计',
-      );
-    } catch (err) {
-      toast.error(`清空失败：${String(err)}`);
-    } finally {
-      setClearing(false);
-    }
-  }, [data?.accounts, data?.selected_key]);
+  const handleClear = useCallback(
+    async (lockedAccountKey: string, lockedAccountLabel?: string) => {
+      const seq = ++requestSeqRef.current;
+      setClearing(true);
+      try {
+        const hasMultipleAccounts = (data?.accounts.length ?? 0) > 1;
+        const res = isTauri()
+          ? await invoke<FishingStatsResponse>('clear_fishing_stats', {
+              accountKey: lockedAccountKey,
+            })
+          : await apiPost<FishingStatsResponse>(
+              buildFishingStatsApiPath('/fishing-stats/clear', lockedAccountKey),
+              {},
+            );
+        if (seq === requestSeqRef.current) {
+          selectedAccountKeyRef.current = res.selected_key;
+          setSelectedAccountKey(res.selected_key);
+          setData(res);
+          setError('');
+        }
+        toast.success(
+          lockedAccountLabel && (hasMultipleAccounts || lockedAccountKey !== 'default')
+            ? `已清空「${lockedAccountLabel}」的本地钓鱼统计`
+            : '已清空本地钓鱼统计',
+        );
+      } catch (err) {
+        toast.error(`清空失败：${String(err)}`);
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
+        setClearing(false);
+      }
+    },
+    [data?.accounts.length],
+  );
 
   useEffect(() => {
     void loadStats();
     if (!isTauri()) return;
+    let disposed = false;
     let dispose: (() => void) | undefined;
     void listen('fishing-stats-changed', () => {
-      void loadStats(true);
+      if (!disposed) void loadStats(true);
     }).then((fn) => {
-      dispose = fn;
+      if (disposed) {
+        fn();
+      } else {
+        dispose = fn;
+      }
     });
-    return () => dispose?.();
+    return () => {
+      disposed = true;
+      dispose?.();
+    };
   }, [loadStats]);
 
   // 钓鱼任务或常驻辅助运行中时每 5 秒轻量刷新一次，实时展示最新渔获
@@ -235,11 +273,6 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     });
   }, [allSpeciesRows, speciesQuery, speciesRarityFilter, speciesSort]);
 
-  const maxSpeciesCount = useMemo(
-    () => speciesRows.reduce((maxVal, item) => Math.max(maxVal, item.count), 1),
-    [speciesRows],
-  );
-
   const namedTotal = useMemo(
     () => Object.values(totals?.fish ?? {}).reduce((sum, item) => sum + (item.count ?? 0), 0),
     [totals?.fish],
@@ -302,40 +335,98 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     [activeAccountKey, sortedAccounts],
   );
 
+  const availableDayKeys = useMemo(() => Object.keys(data?.stats?.days ?? {}).sort(), [data?.stats?.days]);
+  const latestRecordedDay = availableDayKeys[availableDayKeys.length - 1];
+  const hasAnyStats = availableDayKeys.length > 0 || totalCatches > 0 || totalSessions > 0;
+  const isScopedAccount =
+    (data?.accounts.length ?? 0) > 1 || Boolean(data?.selected_key && data?.selected_key !== 'default');
+
+  const shiftMonth = (base: string, delta: number) => {
+    const [y, m] = base.split('-').map(Number);
+    const d = new Date(Date.UTC(y, (m || 1) - 1 + delta, 1));
+    return d.toISOString().slice(0, 7);
+  };
+  const formatMonth = (base: string) => {
+    const [y, m] = base.split('-').map(Number);
+    return `${y} 年 ${m} 月`;
+  };
+  const handleExportJson = () => {
+    if (!data?.stats || data.selected_key !== activeAccountKey) return;
+    const blob = new Blob([JSON.stringify(data.stats, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = buildFishingStatsExportFilename(data.selected_key, todayKey);
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+  const openClearDialog = () => {
+    if (!data || data.selected_key !== activeAccountKey) return;
+    setPendingClearTarget({
+      key: data.selected_key,
+      label: activeAccount?.label ?? null,
+      scoped: isScopedAccount,
+    });
+  };
+  const goToFlows = () => {
+    if (shell) shell.navigateRootPage('main');
+    else onClose();
+  };
+  const goToAssist = () => {
+    if (shell) shell.navigateRootPage('assist');
+  };
+
   return (
-    <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-bg-primary text-text-primary">
-      {/* 页面顶栏 */}
-      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-bg-secondary px-4 py-1.5">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="返回主界面"
-            className="rounded-lg p-1.5 hover:bg-bg-hover"
-          >
-            <ArrowLeft className="h-5 w-5 text-text-secondary" />
-          </button>
-          <BarChart3 className="h-5 w-5 text-accent" />
-          <h1 className="text-base font-semibold text-text-primary">运行统计与渔获日报</h1>
-          {liveActive && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
-              实时同步中
-            </span>
+    <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-bg-canvas text-text-primary">
+      {/* Chapter 8 Unified 56px Page Header: Left [.mp-rail + UID + live pill] / Right [Date stepper + Today + Export + Refresh + Clear] */}
+      <header className="mp-page-header">
+        <div className="mp-page-header-left">
+          {!isDesktopShell && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="返回主界面"
+              className="rounded-lg p-1.5 hover:bg-bg-hover"
+            >
+              <ArrowLeft className="h-5 w-5 text-text-secondary" />
+            </button>
           )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+          <div role="tablist" aria-label="统计视图" className="mp-rail">
+            <div className="mp-rail-scroll">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'daily'}
+                onClick={() => setActiveTab('daily')}
+                className={clsx('mp-rail-tab', activeTab === 'daily' && 'active')}
+              >
+                渔获日报
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'overview'}
+                onClick={() => setActiveTab('overview')}
+                className={clsx('mp-rail-tab', activeTab === 'overview' && 'active')}
+              >
+                累计总览
+              </button>
+            </div>
+          </div>
+
           {sortedAccounts.length > 1 ? (
-            <label className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg-primary px-2 py-1 text-xs text-text-secondary">
+            <label className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border-strong bg-bg-elevated px-2.5 text-xs text-text-secondary">
               <User className="h-3.5 w-3.5 shrink-0 text-accent" />
               <select
                 aria-label="切换统计账号"
                 value={activeAccountKey}
                 onChange={(e) => handleAccountChange(e.target.value)}
-                className="bg-transparent text-xs font-medium text-text-primary outline-none"
+                className="bg-transparent text-xs font-semibold text-text-primary outline-none"
               >
                 {sortedAccounts.map((acc) => (
-                  <option key={acc.key} value={acc.key} className="bg-bg-secondary text-text-primary">
+                  <option key={acc.key} value={acc.key} className="bg-bg-elevated text-text-primary">
                     {formatFishingAccountOption(acc)}
                   </option>
                 ))}
@@ -343,73 +434,142 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             </label>
           ) : (
             activeAccount?.uid && (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg-primary px-2.5 py-1 text-xs font-medium text-text-secondary">
+              <span className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border bg-bg-elevated px-2.5 text-xs font-medium text-text-secondary tabular-nums">
                 <User className="h-3.5 w-3.5 text-accent" />
                 <span>{activeAccount.label}</span>
               </span>
             )
           )}
-          <Segmented
-            label="统计视图"
-            value={activeTab}
-            onChange={setActiveTab}
-            options={
-              [
-                ['daily', '渔获日报'],
-                ['overview', '累计总览'],
-              ] as const
-            }
-          />
-          {activeTab === 'overview' && (
-            <button
-              type="button"
-              onClick={() => void loadStats()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg-primary px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-hover"
-            >
-              <RefreshCw className={clsx('h-3.5 w-3.5', loading && 'animate-spin')} />
-              <span>刷新</span>
-            </button>
+
+          {liveActive && (
+            <span className="mp-pill mp-pill-accent shrink-0">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
+              实时同步中
+            </span>
           )}
         </div>
-      </div>
+
+        <div className="mp-page-header-right">
+          {activeTab === 'daily' && (
+            <>
+              <div className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-border bg-bg-elevated px-1 shadow-[var(--mp-shadow-ctrl)]">
+                <button
+                  type="button"
+                  onClick={() => setMonthKey((prev) => shiftMonth(prev, -1))}
+                  aria-label="上个月"
+                  className="w-6 h-6 rounded-[4px] inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <span className="inline-flex items-center gap-1.5 px-1.5 text-[13px] font-semibold tabular-nums text-text-primary whitespace-nowrap">
+                  <Calendar className="h-3.5 w-3.5 text-text-muted" />
+                  <span>{formatMonth(monthKey)}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMonthKey((prev) => shiftMonth(prev, 1))}
+                  aria-label="下个月"
+                  className="w-6 h-6 rounded-[4px] inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMonthKey(todayKey.slice(0, 7));
+                  setSelectedDay(todayKey);
+                }}
+                className="mp-btn mp-btn-sm"
+              >
+                今天
+              </button>
+              {latestRecordedDay && latestRecordedDay !== selectedDay && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMonthKey(latestRecordedDay.slice(0, 7));
+                    setSelectedDay(latestRecordedDay);
+                  }}
+                  className="mp-btn mp-btn-sm hidden xl:inline-flex"
+                >
+                  最近记录
+                </button>
+              )}
+              <span className="w-px h-4 bg-border-strong mx-0.5" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={handleExportJson}
+                disabled={!availableDayKeys.length || data?.selected_key !== activeAccountKey}
+                title="导出本地钓鱼统计 JSON"
+                className="mp-btn mp-btn-sm"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>导出</span>
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadStats()}
+            disabled={loading}
+            className="mp-btn mp-btn-sm"
+          >
+            <RefreshCw className={clsx('h-3.5 w-3.5', loading && 'animate-spin')} />
+            <span>刷新</span>
+          </button>
+          <button
+            type="button"
+            onClick={openClearDialog}
+            disabled={clearing || !availableDayKeys.length || data?.selected_key !== activeAccountKey}
+            className="mp-btn mp-btn-sm mp-btn-ghost text-error"
+          >
+            清空统计
+          </button>
+        </div>
+      </header>
 
       {/* 主滚动区域 */}
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 flex flex-col">
         {activeTab === 'daily' ? (
-          <div className="mx-auto max-w-5xl">
-            <FishingReportPanel
-              key={activeAccountKey}
-              data={data}
-              loading={loading}
-              error={error}
-              onRefresh={() => void loadStats()}
-              onClear={handleClear}
-              clearing={clearing}
-            />
-          </div>
+          <FishingReportPanel
+            key={activeAccountKey}
+            data={data}
+            expectedAccountKey={activeAccountKey}
+            loading={loading}
+            error={error}
+            onRefresh={() => void loadStats()}
+            onClear={handleClear}
+            clearing={clearing}
+            monthKey={monthKey}
+            onMonthKeyChange={setMonthKey}
+            selectedDay={selectedDay}
+            onSelectedDayChange={setSelectedDay}
+            hideToolbar
+            onNavigateFlows={goToFlows}
+            onNavigateAssist={goToAssist}
+            canOpenAssist={tauriRuntime}
+          />
         ) : (
-          <div className="mx-auto max-w-5xl space-y-5">
-            {/* 累计里程碑卡片 */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-xl border border-border bg-bg-secondary p-4">
-                <div className="flex items-center gap-2 text-xs text-text-muted">
-                  <Fish className="h-4 w-4 text-accent" />
-                  <span>累计钓获总数</span>
+          <div className="w-full flex-1 flex flex-col gap-4 min-h-0">
+            {/* 4 张核心 KPI 白卡（去多余图标，#107 焕彩为 0 常驻） */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 shrink-0">
+              <div className="mp-card p-4 flex flex-col gap-2">
+                <span className="text-xs font-medium text-text-muted">累计渔获</span>
+                <div className="text-2xl font-bold leading-7 tabular-nums text-text-primary flex items-baseline gap-1">
+                  <span>{totalCatches.toLocaleString('zh-CN')}</span>
+                  <span className="text-[13px] font-medium text-text-secondary">条</span>
                 </div>
-                <div className="mt-2 text-2xl font-bold tabular-nums text-text-primary">
-                  {totalCatches.toLocaleString('zh-CN')}{' '}
-                  <span className="text-sm font-normal text-text-secondary">条</span>
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-text-muted">
-                  <span className={clsx('font-medium', FISH_RARITY_META.gold.textClass)}>
+                <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-text-muted tabular-nums">
+                  <span className="font-semibold text-[#b45309] dark:text-amber-300">
                     金色 {raritySummary.goldCount.toLocaleString('zh-CN')}
                   </span>
                   <span>·</span>
-                  <span className={clsx('font-medium', FISH_RARITY_META.purple.textClass)}>
+                  <span className="font-semibold text-[#7c3aed] dark:text-purple-300">
                     紫色 {raritySummary.purpleCount.toLocaleString('zh-CN')}
                   </span>
                   <span>·</span>
-                  <span className="font-medium text-fuchsia-700 dark:text-fuchsia-300">
+                  <span className="font-semibold text-[#c026d3] dark:text-fuchsia-300">
                     焕彩 {totalRadiant.toLocaleString('zh-CN')}
                   </span>
                   {totalGold > 0 && (
@@ -429,263 +589,280 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
 
-              <div className="rounded-xl border border-border bg-bg-secondary p-4">
-                <div className="flex items-center gap-2 text-xs text-text-muted">
-                  <Clock className="h-4 w-4 text-accent" />
-                  <span>累计垂钓时长与效率</span>
-                </div>
-                <div className="mt-2 text-2xl font-bold tabular-nums text-text-primary">
+              <div className="mp-card p-4 flex flex-col gap-2">
+                <span className="text-xs font-medium text-text-muted">累计垂钓时长与效率</span>
+                <div className="text-2xl font-bold leading-7 tabular-nums text-text-primary">
                   {formatDuration(totalDuration)}
                 </div>
-                <div className="mt-1 text-xs text-text-muted">
+                <div className="text-xs text-text-muted tabular-nums">
                   {avgCph > 0
                     ? `平均 ${avgCph} 条/时 · 单轮最佳 ${bestCph > 0 ? `${bestCph} 条/时` : '—'}`
-                    : '累计时长随垂钓自动汇总'}
+                    : '平均 0 条/时 · 单轮最佳 0 条/时'}
                 </div>
               </div>
 
-              <div className="rounded-xl border border-border bg-bg-secondary p-4">
-                <div className="flex items-center gap-2 text-xs text-text-muted">
-                  <CalendarHeart className="h-4 w-4 text-accent" />
-                  <span>相伴与垂钓场次</span>
+              <div className="mp-card p-4 flex flex-col gap-2">
+                <span className="text-xs font-medium text-text-muted">相伴与垂钓场次</span>
+                <div className="text-2xl font-bold leading-7 tabular-nums text-text-primary flex items-baseline gap-1">
+                  <span>{totalSessions.toLocaleString('zh-CN')}</span>
+                  <span className="text-[13px] font-medium text-text-secondary">次垂钓</span>
                 </div>
-                <div className="mt-2 text-2xl font-bold tabular-nums text-text-primary">
-                  {totalSessions.toLocaleString('zh-CN')}{' '}
-                  <span className="text-sm font-normal text-text-secondary">次垂钓</span>
-                </div>
-                <div className="mt-1 text-xs text-text-muted">
+                <div className="text-xs text-text-muted tabular-nums">
                   {activeDays > 0
-                    ? `已记录 ${daysWithUser} 天（活跃 ${activeDays} 天）· 综合收竿率 ${catchRate}%`
-                    : '开始钓鱼后自动记录里程碑'}
+                    ? `已记录 ${daysWithUser} 天（活跃 ${activeDays} 天）· 收竿率 ${catchRate}%`
+                    : '已记录 0 天（活跃 0 天）· 收竿率 0%'}
                 </div>
               </div>
 
-              <div className="rounded-xl border border-border bg-bg-secondary p-4">
-                <div className="flex items-center gap-2 text-xs text-text-muted">
-                  <Award className="h-4 w-4 text-accent" />
-                  <span>已识别鱼种收藏</span>
+              <div className="mp-card p-4 flex flex-col gap-2">
+                <span className="text-xs font-medium text-text-muted">已识别鱼种收藏</span>
+                <div className="text-2xl font-bold leading-7 tabular-nums text-text-primary flex items-baseline gap-1">
+                  <span>{Object.keys(totals?.fish ?? {}).length}</span>
+                  <span className="text-[13px] font-medium text-text-secondary">种</span>
                 </div>
-                <div className="mt-2 text-2xl font-bold tabular-nums text-text-primary">
-                  {Object.keys(totals?.fish ?? {}).length}{' '}
-                  <span className="text-sm font-normal text-text-secondary">种</span>
+                <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-text-muted tabular-nums">
+                  <span className="font-semibold text-[#b45309] dark:text-amber-300">
+                    金色 {raritySummary.goldSpecies} 种
+                  </span>
+                  <span>·</span>
+                  <span className="font-semibold text-[#7c3aed] dark:text-purple-300">
+                    紫色 {raritySummary.purpleSpecies} 种
+                  </span>
+                  <span>·</span>
+                  <span>已识别 {namedTotal.toLocaleString('zh-CN')} 条</span>
                 </div>
-                <div className="mt-1 text-xs text-text-muted">
-                  {namedTotal > 0 ? (
-                    <span className="inline-flex flex-wrap items-center gap-x-1.5">
-                      <span className={clsx('font-medium', FISH_RARITY_META.gold.textClass)}>
-                        金色 {raritySummary.goldSpecies} 种
-                      </span>
-                      <span>·</span>
-                      <span className={clsx('font-medium', FISH_RARITY_META.purple.textClass)}>
-                        紫色 {raritySummary.purpleSpecies} 种
-                      </span>
-                      <span>·</span>
-                      <span>已识 {namedTotal.toLocaleString('zh-CN')} 条</span>
-                    </span>
-                  ) : (
-                    '开启鱼名识别后自动汇总全鱼种排行'
+              </div>
+            </div>
+
+            {!loading && !hasAnyStats ? (
+              <section className="flex-1 min-h-56 rounded-[8px] border border-dashed border-border-strong bg-bg-elevated flex flex-col items-center justify-center text-center gap-3 p-8">
+                <h2 className="text-base font-bold text-text-primary">暂无钓鱼统计记录</h2>
+                <p className="text-[13px] leading-5 text-text-muted max-w-[440px]">
+                  开始运行定点钓鱼、海岸巡逻、街市绕桥或常驻自动提竿后，这里会自动累计每日战报、紫金与焕彩产出、以及全周期鱼种排行。
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button type="button" onClick={goToFlows} className="mp-btn mp-btn-sm mp-btn-primary">
+                    前往自动流配置钓鱼任务
+                  </button>
+                  {tauriRuntime && (
+                    <button type="button" onClick={goToAssist} className="mp-btn mp-btn-sm">
+                      打开常驻辅助
+                    </button>
                   )}
                 </div>
-              </div>
-            </div>
-
-            {/* 鱼种累计排行榜 */}
-            <div className="rounded-xl border border-border bg-bg-secondary p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-text-primary">全周期鱼种排行榜</h2>
-                  <p className="mt-0.5 text-xs text-text-muted">
-                    统计全部钓鱼模式（含常驻辅助自动提竿）累计识别到的鱼类数量与占比，并高亮紫色与金色品质鱼种。
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
-                    <input
-                      type="text"
-                      value={speciesQuery}
-                      onChange={(e) => setSpeciesQuery(e.target.value)}
-                      placeholder="搜索鱼名…"
-                      className="w-36 rounded-lg border border-border bg-bg-primary py-1 pl-8 pr-2.5 text-xs text-text-primary outline-none focus:border-accent"
-                    />
-                  </div>
-                  <Segmented
-                    label="品质筛选"
-                    value={speciesRarityFilter}
-                    onChange={setSpeciesRarityFilter}
-                    options={
-                      [
-                        ['all', '全部'],
-                        ['rare', '紫·金'],
-                        ['gold', '金色'],
-                        ['purple', '紫色'],
-                        ['radiant', '焕彩'],
-                      ] as const
-                    }
-                  />
-                  <Segmented
-                    label="鱼种排序"
-                    value={speciesSort}
-                    onChange={setSpeciesSort}
-                    options={
-                      [
-                        ['count', '按数量'],
-                        ['rarity', '按品质'],
-                        ['recent', '按最近'],
-                      ] as const
-                    }
-                  />
-                </div>
-              </div>
-
-              {loading && !data ? (
-                <div className="py-10 text-center text-sm text-text-muted">正在读取统计数据…</div>
-              ) : speciesRows.length === 0 ? (
-                <div className="mt-4 rounded-lg border border-dashed border-border bg-bg-primary/40 p-6 text-center text-xs text-text-muted">
-                  <Sparkles className="mx-auto mb-2 h-6 w-6 text-text-muted/60" />
-                  <p>
-                    {speciesQuery || speciesRarityFilter !== 'all'
-                      ? '当前搜索或品质筛选条件下暂无匹配的鱼种记录。'
-                      : '暂无鱼种统计记录。开始钓鱼后，这里会自动累计每种鱼的钓获数量与最近钓获时间。'}
-                  </p>
-                </div>
-              ) : (
-                <div className="mt-4 divide-y divide-border">
-                  {speciesRows.map((row, idx) => {
-                    const sharePct =
-                      namedTotal > 0 ? Math.round((row.count / namedTotal) * 1000) / 10 : 0;
-                    const barPct =
-                      namedTotal > 0
-                        ? Math.min(100, Math.max(3, Math.round((row.count / maxSpeciesCount) * 100)))
-                        : 0;
-                    const rareMeta = row.rarity !== 'normal' ? FISH_RARITY_META[row.rarity] : null;
-                    return (
-                      <div key={row.name} className="py-3 first:pt-0 last:pb-0">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                          <div className="flex items-center gap-2">
-                            <span className="w-6 text-xs font-semibold tabular-nums text-text-muted">
-                              #{idx + 1}
-                            </span>
-                            <FishRarityBadge rarity={row.rarity} verbose />
-                            <span
-                              className={clsx(
-                                'font-medium',
-                                rareMeta ? rareMeta.textClass : 'text-text-primary',
-                              )}
-                            >
-                              {row.name}
-                            </span>
-                            <RadiantBadge count={row.radiantCount} />
-                          </div>
-                          <div className="flex items-center gap-4 text-xs tabular-nums text-text-secondary">
-                            <span>
-                              <strong
-                                className={
-                                  rareMeta ? rareMeta.countClass : 'font-semibold text-accent'
-                                }
-                              >
-                                {row.count.toLocaleString('zh-CN')}
-                              </strong>{' '}
-                              条（{sharePct}%）
-                            </span>
-                            <span className="text-text-muted">
-                              最近：{formatDateTime(row.lastCaughtAt)}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-bg-tertiary">
-                          <div
-                            className={clsx(
-                              'h-full rounded-full transition-all',
-                              rareMeta ? rareMeta.barClass : 'bg-accent',
-                            )}
-                            style={{ width: `${barPct}%` }}
-                          />
-                        </div>
+              </section>
+            ) : (
+              <>
+                {/* 全周期鱼种排行榜白卡（4 列 .mp-table，符合 stats-01-overview.html） */}
+                <section className="mp-card flex flex-col">
+                  <div className="mp-card-head flex-wrap">
+                    <h2 className="mp-card-title">全周期鱼种排行榜</h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
+                        <input
+                          type="text"
+                          value={speciesQuery}
+                          onChange={(e) => setSpeciesQuery(e.target.value)}
+                          placeholder="搜索鱼种名称"
+                          className="w-44 h-8 rounded-[8px] border border-border-strong bg-bg-elevated pl-8 pr-2.5 text-xs text-text-primary outline-none focus:border-accent"
+                        />
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* 分模式效率对比 */}
-            <div className="rounded-xl border border-border bg-bg-secondary p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-text-primary">各钓鱼模式统计对比</h2>
-                  <p className="mt-0.5 text-xs text-text-muted">
-                    对比定点、海岸巡逻、星空街市绕桥与常驻自动提竿的累计渔获、紫金品质产出与单位时间效率。
-                  </p>
-                </div>
-                {totals?.first_recorded_at && (
-                  <span className="text-xs text-text-muted">
-                    首次记录：{formatDateTime(totals.first_recorded_at)}
-                  </span>
-                )}
-              </div>
-
-              <div className="mt-4 divide-y divide-border rounded-lg border border-border bg-bg-primary px-4">
-                {modeRows.map(
-                  ({ mode, meta, record, goldQuality, purpleQuality, cph, goldRate: modeGoldRate }) => (
-                    <div
-                      key={mode}
-                      className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className={clsx('rounded px-1.5 py-0.5 text-[11px] font-medium', meta.tone)}>
-                            {meta.shortLabel}
-                          </span>
-                          <span className="font-medium text-text-primary">{meta.label}</span>
-                          <span className="rounded-md bg-bg-tertiary px-2 py-0.5 text-xs tabular-nums text-text-secondary">
-                            {record.sessions} 次
-                          </span>
-                        </div>
-                        <p className="mt-0.5 text-xs text-text-muted">{meta.desc}</p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-text-secondary">
-                        <span>
-                          钓获{' '}
-                          <strong className="font-semibold text-accent">
-                            {record.catches.toLocaleString('zh-CN')}
-                          </strong>{' '}
-                          条
-                        </span>
-                        {goldQuality > 0 && (
-                          <span className={clsx('font-medium', FISH_RARITY_META.gold.textClass)}>
-                            金色 {goldQuality.toLocaleString('zh-CN')}
-                          </span>
-                        )}
-                        {purpleQuality > 0 && (
-                          <span className={clsx('font-medium', FISH_RARITY_META.purple.textClass)}>
-                            紫色 {purpleQuality.toLocaleString('zh-CN')}
-                          </span>
-                        )}
-                        {(record.radiant_catches ?? 0) > 0 && (
-                          <span className="font-medium text-fuchsia-700 dark:text-fuchsia-300">
-                            焕彩 {record.radiant_catches!.toLocaleString('zh-CN')}
-                          </span>
-                        )}
-                        {record.gold_catches > 0 && (
-                          <span className="font-medium text-amber-700 dark:text-amber-300">
-                            金边 {record.gold_catches}（{modeGoldRate}%）
-                          </span>
-                        )}
-                        {cph > 0 && <span>{cph} 条/小时</span>}
-                        <span>耗时 {formatDuration(record.duration_secs)}</span>
-                        <span className="text-text-muted">
-                          最近：{formatDateTime(record.last_run_at)}
-                        </span>
-                      </div>
+                      <Segmented
+                        label="品质筛选"
+                        value={speciesRarityFilter}
+                        onChange={setSpeciesRarityFilter}
+                        options={
+                          [
+                            ['all', '全部'],
+                            ['rare', '紫·金'],
+                            ['gold', '金色'],
+                            ['purple', '紫色'],
+                            ['radiant', '焕彩'],
+                          ] as const
+                        }
+                      />
+                      <Segmented
+                        label="鱼种排序"
+                        value={speciesSort}
+                        onChange={setSpeciesSort}
+                        options={
+                          [
+                            ['count', '按数量'],
+                            ['rarity', '按品质'],
+                            ['recent', '按最近'],
+                          ] as const
+                        }
+                      />
                     </div>
-                  ),
-                )}
-              </div>
-            </div>
+                  </div>
+
+                  {loading && !data ? (
+                    <div className="py-10 text-center text-sm text-text-muted">正在读取统计数据…</div>
+                  ) : speciesRows.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-text-muted">
+                      {speciesQuery || speciesRarityFilter !== 'all'
+                        ? '当前搜索或品质筛选条件下暂无匹配的鱼种记录。'
+                        : '暂无鱼种统计记录。'}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="mp-table table-fixed w-full min-w-[600px]">
+                        <colgroup>
+                          <col className="w-[34%]" />
+                          <col className="w-[18%]" />
+                          <col className="w-[24%]" />
+                          <col className="w-[24%]" />
+                        </colgroup>
+                        <thead>
+                          <tr>
+                            <th className="!pl-4">鱼种名称</th>
+                            <th>稀有度</th>
+                            <th className="r">累计数量 / 占比</th>
+                            <th className="r !pr-4">最近钓获</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {speciesRows.map((row) => {
+                            const sharePct =
+                              namedTotal > 0 ? Math.round((row.count / namedTotal) * 1000) / 10 : 0;
+                            return (
+                              <tr key={row.name}>
+                                <td className="!pl-4">
+                                  <span className="inline-flex items-center gap-2 font-medium text-text-primary">
+                                    <span>{row.name}</span>
+                                    <RadiantBadge count={row.radiantCount} />
+                                  </span>
+                                </td>
+                                <td>
+                                  <span
+                                    className={clsx(
+                                      'mp-pill',
+                                      row.rarity === 'gold'
+                                        ? 'mp-pill-gold'
+                                        : row.rarity === 'purple'
+                                          ? 'mp-pill-purple'
+                                          : 'mp-pill-neutral',
+                                    )}
+                                  >
+                                    {row.rarity === 'gold'
+                                      ? '金色'
+                                      : row.rarity === 'purple'
+                                        ? '紫色'
+                                        : '普通'}
+                                  </span>
+                                </td>
+                                <td className="r tabular-nums">
+                                  <span className="font-semibold text-text-primary">
+                                    {row.count.toLocaleString('zh-CN')}
+                                  </span>
+                                  <span className="inline-block w-12 text-xs text-text-muted ml-2">
+                                    {sharePct}%
+                                  </span>
+                                </td>
+                                <td className="r !pr-4 font-mono text-xs text-text-muted tabular-nums">
+                                  {formatDateTime(row.lastCaughtAt)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+
+                {/* 分模式效率对比 */}
+                <section className="mp-card">
+                  <div className="mp-card-head flex-wrap">
+                    <h2 className="mp-card-title">各钓鱼模式统计对比</h2>
+                    {totals?.first_recorded_at && (
+                      <span className="text-xs text-text-muted tabular-nums">
+                        首次记录：{formatDateTime(totals.first_recorded_at)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="divide-y divide-border">
+                    {modeRows.map(
+                      ({ mode, meta, record, goldQuality, purpleQuality, cph, goldRate: modeGoldRate }) => (
+                        <div
+                          key={mode}
+                          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="mp-pill mp-pill-accent">{meta.shortLabel}</span>
+                              <span className="font-medium text-text-primary">{meta.label}</span>
+                              <span className="mp-pill mp-pill-neutral">{record.sessions} 次</span>
+                            </div>
+                            <p className="mt-1 text-xs text-text-muted">{meta.desc}</p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-text-secondary">
+                            <span>
+                              钓获{' '}
+                              <strong className="font-semibold text-text-primary">
+                                {record.catches.toLocaleString('zh-CN')}
+                              </strong>{' '}
+                              条
+                            </span>
+                            {goldQuality > 0 && (
+                              <span className="font-semibold text-[#b45309] dark:text-amber-300">
+                                金色 {goldQuality.toLocaleString('zh-CN')}
+                              </span>
+                            )}
+                            {purpleQuality > 0 && (
+                              <span className="font-semibold text-[#7c3aed] dark:text-purple-300">
+                                紫色 {purpleQuality.toLocaleString('zh-CN')}
+                              </span>
+                            )}
+                            {(record.radiant_catches ?? 0) > 0 && (
+                              <span className="font-semibold text-[#c026d3] dark:text-fuchsia-300">
+                                焕彩 {record.radiant_catches!.toLocaleString('zh-CN')}
+                              </span>
+                            )}
+                            {record.gold_catches > 0 && (
+                              <span>
+                                金边 {record.gold_catches}（{modeGoldRate}%）
+                              </span>
+                            )}
+                            {cph > 0 && <span>{cph} 条/时</span>}
+                            <span>耗时 {formatDuration(record.duration_secs)}</span>
+                            <span className="text-text-muted">
+                              最近：{formatDateTime(record.last_run_at)}
+                            </span>
+                          </div>
+                        </div>
+                      ),
+                    )}
+                  </div>
+                </section>
+              </>
+            )}
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={pendingClearTarget !== null}
+        title="清空本地钓鱼统计"
+        message={
+          pendingClearTarget?.scoped && pendingClearTarget.label
+            ? `确定要清空「${pendingClearTarget.label}」的本地钓鱼统计记录吗？不会影响其他账号的记录，此操作无法撤销，建议先点击「导出」备份。`
+            : '确定要清空所有本地钓鱼统计记录吗？此操作无法撤销，建议先点击「导出」备份。'
+        }
+        confirmText="确认清空"
+        cancelText="取消"
+        destructive
+        onConfirm={() => {
+          const target = pendingClearTarget;
+          setPendingClearTarget(null);
+          if (target) {
+            void handleClear(target.key, target.label ?? undefined);
+          }
+        }}
+        onCancel={() => setPendingClearTarget(null)}
+      />
     </div>
   );
 }

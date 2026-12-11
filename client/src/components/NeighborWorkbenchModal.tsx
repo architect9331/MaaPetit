@@ -1,15 +1,27 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
 import { daysUntilBirthday, handbookName } from '@/utils/handbook';
 import { cuisineByName } from '@/utils/handbookCooking';
 import { filterNeighbors, neighborById, neighbors } from '@/utils/handbookNeighbors';
 import { isletById } from '@/utils/handbookStarsea';
+import { DialogFrame } from './ui/DialogFrame';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import {
-  HandbookCard, HandbookChoice, HandbookHero, HandbookLayoutToggle, HandbookLink,
-  HandbookModal, HandbookSearch, HandbookSection, handbookControl, handbookGrid,
-  type HandbookLayout, type ProgressFilter,
+  HandbookCard,
+  HandbookChoice,
+  HandbookHero,
+  HandbookLayoutToggle,
+  HandbookLink,
+  HandbookMark,
+  HandbookModal,
+  HandbookProgressPill,
+  HandbookSearch,
+  HandbookSection,
+  handbookControl,
+  handbookGrid,
+  type HandbookLayout,
+  type ProgressFilter,
 } from './handbook/HandbookUI';
 
 const neighborIds = new Set(neighborById.keys());
@@ -17,19 +29,49 @@ const neighborIds = new Set(neighborById.keys());
 interface Props {
   open: boolean;
   onClose: () => void;
+  variant?: 'modal' | 'page';
+  backBanner?: ReactNode;
   initialNeighborId?: string | null;
+  jumpSeq?: number;
   onJumpToRecipe?: (recipeId: string) => void;
   onJumpToStarsea?: (isletId: string) => void;
 }
 
-export function NeighborWorkbenchModal({ open, onClose, initialNeighborId, onJumpToRecipe, onJumpToStarsea }: Props) {
+export function NeighborWorkbenchModal({
+  open,
+  onClose,
+  variant = 'modal',
+  backBanner,
+  initialNeighborId,
+  jumpSeq,
+  onJumpToRecipe,
+  onJumpToStarsea,
+}: Props) {
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
+  const isPage = variant === 'page';
   const [id, setId] = useState(initialNeighborId);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<ProgressFilter>('all');
   const [layout, setLayout] = useState<HandbookLayout>('grid');
-  const { owned, saveFailed, toggle, mark } = useHandbookProgress('maapetit-neighbor-met-v1', neighborIds, open);
+  const { owned, saveFailed, toggle, mark } = useHandbookProgress(
+    'maapetit-neighbor-met-v1',
+    neighborIds,
+    open,
+  );
+
+  const lastAppliedJumpSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!open) return;
+    if (isPage && jumpSeq !== undefined) {
+      if (jumpSeq === 0 || jumpSeq === lastAppliedJumpSeqRef.current) return;
+      lastAppliedJumpSeqRef.current = jumpSeq;
+    }
+    if (initialNeighborId !== undefined) {
+      setId(initialNeighborId);
+    }
+  }, [open, isPage, jumpSeq, initialNeighborId]);
 
   const neighbor = id ? neighborById.get(id) : undefined;
   const visible = filterNeighbors(query, mode, owned);
@@ -38,108 +80,324 @@ export function NeighborWorkbenchModal({ open, onClose, initialNeighborId, onJum
   const friend = neighbor?.friendId ? neighborById.get(neighbor.friendId) : undefined;
   const birthday = neighbor ? daysUntilBirthday(neighbor.birthday.month, neighbor.birthday.day) : 0;
 
-  return (
-    <HandbookModal open={open} onClose={onClose} onBack={neighbor ? () => setId(null) : undefined}
-      title={t('handbook.neighborsTitle')} saveFailed={saveFailed}>
-      {neighbor && name ? (
-        <div key={neighbor.id} className="space-y-4">
-          <HandbookHero name={name} icon={neighbor.names['zh-CN']} caption={`${neighbor.names.en} · ${neighbor.names['zh-TW']} · ${neighbor.nickname}`}>
-            <p className="text-sm">{neighbor.hobbies.map((hobby) => hobby.endsWith('高手') ? `☆ ${hobby}` : hobby).join(' · ')}</p>
-            <p className="text-sm text-text-secondary">{neighbor.playerNicknames.join(' · ')}</p>
-            <button type="button" onClick={() => toggle(neighbor.id)} aria-pressed={owned.has(neighbor.id)} className={handbookControl}>
-              {t(owned.has(neighbor.id) ? 'handbook.met' : 'handbook.markMet')}
-            </button>
-          </HandbookHero>
-          <HandbookSection title={t('handbook.gifts')}>
-            <div className="grid gap-3 md:grid-cols-3">
-              {(['love', 'like', 'dislike'] as const).map((kind) => (
-                <div key={kind} className="min-w-0 space-y-2 rounded-lg bg-bg-secondary p-3">
-                  <h4 className="text-sm font-semibold">{t(`handbook.${kind}`)}</h4>
-                  {neighbor.gifts[kind]?.map((gift) => gift.kind === 'tag' ? (
-                    <div key={gift.name} className="rounded-md bg-bg-tertiary p-2 text-xs">
-                      <p><strong>#{gift.name}</strong> · {t('handbook.itemCount', { count: gift.itemCount ?? 0 })}</p>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {gift.preview?.map((name, index) => <span key={`${name}-${index}`} title={name}><HandbookItemIcon name={name} size={24} /></span>)}
-                      </div>
+  const detailContent = neighbor && name && (
+    <div key={neighbor.id} className="space-y-4">
+      <HandbookHero
+        name={name}
+        icon={neighbor.names['zh-CN']}
+        caption={`${neighbor.names.en} · ${neighbor.names['zh-TW']} · ${neighbor.nickname}`}
+      >
+        <p className="text-sm">
+          {neighbor.hobbies
+            .map((hobby) => (hobby.endsWith('高手') ? `☆ ${hobby}` : hobby))
+            .join(' · ')}
+        </p>
+        <p className="text-sm text-text-secondary">{neighbor.playerNicknames.join(' · ')}</p>
+        <button
+          type="button"
+          onClick={() => toggle(neighbor.id)}
+          aria-pressed={owned.has(neighbor.id)}
+          className={handbookControl}
+        >
+          {t(owned.has(neighbor.id) ? 'handbook.met' : 'handbook.markMet')}
+        </button>
+      </HandbookHero>
+
+      <HandbookSection title={t('handbook.gifts')}>
+        <div className="grid gap-3 md:grid-cols-3">
+          {(['love', 'like', 'dislike'] as const).map((kind) => (
+            <div
+              key={kind}
+              className="min-w-0 space-y-2 rounded-[8px] border border-border bg-bg-canvas p-3"
+            >
+              <h4 className="text-sm font-semibold">{t(`handbook.${kind}`)}</h4>
+              {neighbor.gifts[kind]?.map((gift) =>
+                gift.kind === 'tag' ? (
+                  <div
+                    key={gift.name}
+                    className="rounded-[6px] border border-border bg-bg-elevated p-2 text-xs"
+                  >
+                    <p>
+                      <strong>{gift.name.replace(/^#/, '')}</strong> ·{' '}
+                      {t('handbook.itemCount', { count: gift.itemCount ?? 0 })}
+                    </p>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {gift.preview?.map((itemName, index) => (
+                        <span key={`${itemName}-${index}`} title={itemName}>
+                          <HandbookItemIcon name={itemName} size={24} />
+                        </span>
+                      ))}
                     </div>
-                  ) : <HandbookLink key={gift.name} icon={gift.name}>{gift.name}</HandbookLink>)}
-                </div>
-              ))}
+                  </div>
+                ) : (
+                  <HandbookLink key={gift.name} icon={gift.name}>
+                    {gift.name}
+                  </HandbookLink>
+                ),
+              )}
             </div>
-            <p className="text-xs text-text-secondary">{t('handbook.giftTags')}</p>
-          </HandbookSection>
-          <HandbookSection title={t('handbook.signatureRecipe')}>
-            <HandbookLink icon={neighbor.recipe.names['zh-CN']} onClick={recipe && onJumpToRecipe ? () => onJumpToRecipe(recipe.id) : undefined}>
-              {handbookName(neighbor.recipe.names, language)} · {neighbor.recipe.names.en} {recipe && onJumpToRecipe ? ` · ${t('handbook.viewRecipe')} ›` : ''}
-            </HandbookLink>
-          </HandbookSection>
-          <HandbookSection title={t('handbook.birthdaySchedule')}>
-            <div className="flex flex-wrap gap-3 text-sm">
-              <span>{t('handbook.birthday', neighbor.birthday)} · {birthday ? t('handbook.daysUntil', { count: birthday }) : t('handbook.today')}</span>
-              {neighbor.schedule ? <>
-                <span>{t('handbook.out', { time: neighbor.schedule.out })}</span>
-                <span>{t('handbook.home', { time: neighbor.schedule.home })}</span>
-              </> : <span className="text-text-secondary">{t('handbook.scheduleUnknown')}</span>}
-            </div>
-            {neighbor.bestieOutfit && <HandbookLink icon={neighbor.bestieOutfit.names['zh-CN']}>
-              {handbookName(neighbor.bestieOutfit.names, language)} · {neighbor.bestieOutfit.names.en}
-            </HandbookLink>}
-          </HandbookSection>
-          <HandbookSection title={t('handbook.abilities')}>
-            <ul className="grid gap-2 sm:grid-cols-2">
-              {neighbor.abilities.map((ability) => (
-                <li key={ability.name} className={`rounded-lg p-2 text-sm ${ability.common ? 'bg-bg-secondary' : 'border border-accent/40 bg-accent/10'}`}>
-                  <strong>Lv.{ability.level} · {ability.name}</strong>
-                  <p className="text-text-secondary">{ability.desc}</p>
-                </li>
-              ))}
-            </ul>
-          </HandbookSection>
-          <HandbookSection title={t('handbook.bond')}>
-            <ul className="space-y-1 text-sm">
-              {neighbor.bond.map(({ level, unlock }) => <li key={level}>Lv.{level} · {unlock}</li>)}
-            </ul>
-            {neighbor.rewards.length > 0 && <div className="flex flex-wrap gap-2">
-              {neighbor.rewards.map(({ level, name }, index) => <HandbookLink key={index} icon={name}>Lv.{level} · {name}</HandbookLink>)}
-            </div>}
-            {friend && <HandbookLink icon={friend.names['zh-CN']} onClick={() => setId(friend.id)}>
-              {t('handbook.friend')} · {handbookName(friend.names, language)} ›
-            </HandbookLink>}
-          </HandbookSection>
-          <HandbookSection title={t('handbook.encounters')}>
-            <div className="flex flex-wrap gap-2">
-              {neighbor.encounterIsletIds.length ? neighbor.encounterIsletIds.map((isletId) => {
-                const islet = isletById.get(isletId);
-                return islet && <HandbookLink key={isletId} onClick={onJumpToStarsea && (() => onJumpToStarsea(isletId))}>
-                  {handbookName(islet.names, language)} ›
-                </HandbookLink>;
-              }) : <p className="text-sm text-text-secondary">{t('handbook.noResults')}</p>}
-            </div>
-          </HandbookSection>
+          ))}
         </div>
+        <p className="text-xs text-text-secondary">{t('handbook.giftTags')}</p>
+      </HandbookSection>
+
+      <HandbookSection title={t('handbook.signatureRecipe')}>
+        <HandbookLink
+          icon={neighbor.recipe.names['zh-CN']}
+          onClick={recipe && onJumpToRecipe ? () => onJumpToRecipe(recipe.id) : undefined}
+        >
+          {handbookName(neighbor.recipe.names, language)} · {neighbor.recipe.names.en}
+          {recipe && onJumpToRecipe ? ` · ${t('handbook.viewRecipe')} ›` : ''}
+        </HandbookLink>
+      </HandbookSection>
+
+      <HandbookSection title={t('handbook.birthdaySchedule')}>
+        <div className="flex flex-wrap gap-3 text-sm">
+          <span>
+            {t('handbook.birthday', neighbor.birthday)} ·{' '}
+            {birthday ? t('handbook.daysUntil', { count: birthday }) : t('handbook.today')}
+          </span>
+          {neighbor.schedule ? (
+            <>
+              <span>{t('handbook.out', { time: neighbor.schedule.out })}</span>
+              <span>{t('handbook.home', { time: neighbor.schedule.home })}</span>
+            </>
+          ) : (
+            <span className="text-text-secondary">{t('handbook.scheduleUnknown')}</span>
+          )}
+        </div>
+        {neighbor.bestieOutfit && (
+          <HandbookLink icon={neighbor.bestieOutfit.names['zh-CN']}>
+            {handbookName(neighbor.bestieOutfit.names, language)} · {neighbor.bestieOutfit.names.en}
+          </HandbookLink>
+        )}
+      </HandbookSection>
+
+      <HandbookSection title={t('handbook.abilities')}>
+        <ul className="grid gap-2 sm:grid-cols-2">
+          {neighbor.abilities.map((ability) => (
+            <li
+              key={ability.name}
+              className={`rounded-[8px] border p-2.5 text-sm ${ability.common ? 'border-border bg-bg-canvas' : 'border-accent/40 bg-[var(--mp-accent-soft)]'}`}
+            >
+              <strong>
+                Lv.{ability.level} · {ability.name}
+              </strong>
+              <p className="mt-0.5 text-xs text-text-secondary">{ability.desc}</p>
+            </li>
+          ))}
+        </ul>
+      </HandbookSection>
+
+      <HandbookSection title={t('handbook.bond')}>
+        <ul className="divide-y divide-border rounded-[8px] border border-border bg-bg-canvas">
+          {neighbor.bond.map(({ level, unlock }) => {
+            const reward = neighbor.rewards.find((r) => r.level === level);
+            return (
+              <li
+                key={level}
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="inline-flex w-11 shrink-0 font-semibold tabular-nums text-accent">
+                    Lv.{level}
+                  </span>
+                  <span className="text-text-primary">{unlock}</span>
+                </div>
+                {reward && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-text-secondary shrink-0">
+                    <HandbookItemIcon name={reward.name} size={22} />
+                    <span>{reward.name}</span>
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {friend && (
+          <HandbookLink icon={friend.names['zh-CN']} onClick={() => setId(friend.id)}>
+            {t('handbook.friend')} · {handbookName(friend.names, language)} ›
+          </HandbookLink>
+        )}
+      </HandbookSection>
+
+      <HandbookSection title={t('handbook.encounters')}>
+        <div className="flex flex-wrap gap-2">
+          {neighbor.encounterIsletIds.length ? (
+            neighbor.encounterIsletIds.map((isletId) => {
+              const islet = isletById.get(isletId);
+              return (
+                islet && (
+                  <HandbookLink
+                    key={isletId}
+                    onClick={onJumpToStarsea && (() => onJumpToStarsea(isletId))}
+                  >
+                    {handbookName(islet.names, language)} ›
+                  </HandbookLink>
+                )
+              );
+            })
+          ) : (
+            <p className="text-sm text-text-secondary">{t('handbook.noResults')}</p>
+          )}
+        </div>
+      </HandbookSection>
+    </div>
+  );
+
+  return (
+    <HandbookModal
+      open={open}
+      onClose={onClose}
+      variant={variant}
+      backBanner={backBanner}
+      onBack={!isPage && neighbor ? () => setId(null) : undefined}
+      title={isPage ? t('handbook.neighbors', '友邻手册') : t('handbook.neighborsTitle')}
+      saveFailed={saveFailed}
+      headerExtra={
+        isPage ? (
+          <HandbookProgressPill
+            label={t('handbook.met')}
+            current={owned.size}
+            total={neighbors.length}
+            tone="ok"
+          />
+        ) : undefined
+      }
+    >
+      {!isPage && detailContent ? (
+        detailContent
       ) : (
         <div className="space-y-4">
-          <HandbookChoice value={mode} label={t('handbook.progress')} onChange={setMode} options={[
-            { id: 'all', label: `${t('handbook.all')} (${neighbors.length})` },
-            { id: 'missing', label: `${t('handbook.unmet')} (${neighbors.length - owned.size})` },
-            { id: 'owned', label: `${t('handbook.met')} (${owned.size})` },
-          ]} />
-          <div className="flex flex-wrap gap-2">
-            <HandbookSearch value={query} onChange={setQuery} />
-            <HandbookLayoutToggle value={layout} onChange={setLayout} />
-            {visible.length > 0 && <button type="button" className={handbookControl}
-              onClick={() => mark(visible.map((item) => item.id), visible.some((item) => !owned.has(item.id)))}>
-              {t(visible.every((item) => owned.has(item.id)) ? 'handbook.unmarkAll' : 'handbook.markAll')}
-            </button>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+              <HandbookSearch
+                value={query}
+                onChange={setQuery}
+                placeholder={isPage ? '搜索友邻姓名、昵称或特长' : undefined}
+              />
+              <HandbookChoice
+                value={mode}
+                label={t('handbook.progress')}
+                onChange={setMode}
+                options={[
+                  { id: 'all', label: `${t('handbook.all')} ${neighbors.length}` },
+                  { id: 'missing', label: `${t('handbook.unmet')} ${neighbors.length - owned.size}` },
+                  { id: 'owned', label: `${t('handbook.met')} ${owned.size}` },
+                ]}
+              />
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {visible.length > 0 && (
+                <button
+                  type="button"
+                  className="mp-btn mp-btn-sm"
+                  onClick={() =>
+                    mark(
+                      visible.map((item) => item.id),
+                      visible.some((item) => !owned.has(item.id)),
+                    )
+                  }
+                >
+                  {t(
+                    visible.every((item) => owned.has(item.id))
+                      ? 'handbook.unmarkAll'
+                      : 'handbook.markAll',
+                  )}
+                </button>
+              )}
+              <HandbookLayoutToggle value={layout} onChange={setLayout} />
+            </div>
           </div>
-          {visible.length ? <div className={layout === 'grid' ? handbookGrid : 'space-y-2'}>
-            {visible.map((item) => <HandbookCard key={item.id} name={handbookName(item.names, language)} icon={item.names['zh-CN']}
-              layout={layout} onOpen={() => setId(item.id)}
-              badge={item.hobbies.find((hobby) => hobby.includes('高手')) ?? item.hobbies[0]}
-              subtitle={<>{item.names.en} · {item.nickname}<br/>{t('handbook.birthday', item.birthday)} · {handbookName(item.recipe.names, language)}</>}
-              mark={{ checked: owned.has(item.id), label: `${t('handbook.markMet')} · ${handbookName(item.names, language)}`, onToggle: () => toggle(item.id) }} />)}
-          </div> : <p className="text-sm text-text-secondary">{t('handbook.noResults')}</p>}
+
+          {visible.length ? (
+            layout === 'list' ? (
+              <div className="space-y-2">
+                {visible.map((item) => (
+                  <HandbookCard
+                    key={item.id}
+                    name={handbookName(item.names, language)}
+                    icon={item.names['zh-CN']}
+                    layout="list"
+                    onOpen={() => setId(item.id)}
+                    badge={item.hobbies.slice(0, 2).join(' · ')}
+                    subtitle={
+                      <>
+                        {item.nickname} · {t('handbook.birthday', item.birthday)} ·{' '}
+                        {handbookName(item.recipe.names, language)}
+                      </>
+                    }
+                    mark={{
+                      checked: owned.has(item.id),
+                      label: `${t('handbook.markMet')} · ${handbookName(item.names, language)}`,
+                      onToggle: () => toggle(item.id),
+                    }}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className={handbookGrid}>
+                {visible.map((item) => {
+                  const displayName = handbookName(item.names, language);
+                  const recipeName = handbookName(item.recipe.names, language);
+                  return (
+                    <article key={item.id} className="mp-dex-card">
+                      <div className="mp-dex-card-top !items-center">
+                        <div className="mp-dex-thumb round">
+                          <HandbookItemIcon name={item.names['zh-CN']} size={40} rounded />
+                        </div>
+                        <div className="mp-dex-card-info">
+                          <button
+                            type="button"
+                            onClick={() => setId(item.id)}
+                            className="mp-dex-card-title text-left after:absolute after:inset-0 after:rounded-[8px]"
+                          >
+                            {displayName}
+                          </button>
+                          <div className="mp-dex-card-meta">
+                            <span>{item.nickname}</span>
+                            <span>·</span>
+                            <span>{t('handbook.birthday', item.birthday)}</span>
+                          </div>
+                          <div className="mp-dex-card-meta !flex-nowrap text-text-secondary">
+                            <HandbookItemIcon name={item.recipe.names['zh-CN']} size={16} />
+                            <span className="truncate">{recipeName}</span>
+                          </div>
+                          <div className="mp-dex-card-meta">
+                            <span className="mp-pill neutral truncate max-w-full">
+                              {item.hobbies.slice(0, 2).join(' · ')}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="relative z-10 self-start">
+                          <HandbookMark
+                            checked={owned.has(item.id)}
+                            label={`${t('handbook.markMet')} · ${displayName}`}
+                            onToggle={() => toggle(item.id)}
+                          />
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            <p className="py-10 text-center text-sm text-text-secondary">{t('handbook.noResults')}</p>
+          )}
         </div>
+      )}
+
+      {isPage && detailContent && name && (
+        <DialogFrame
+          open
+          onClose={() => setId(null)}
+          title={name}
+          width={760}
+          closeLabel={t('common.close')}
+        >
+          {detailContent}
+        </DialogFrame>
       )}
     </HandbookModal>
   );

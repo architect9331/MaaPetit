@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.img_types import Frame
-from maapetit.agent.daily.runtime import OCRHit, RESOURCE
+from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, RESOURCE
 from maapetit.agent.fish_rarity import (
     ALL_KNOWN_FISH_NAMES,
     CHINESE_FISH_ALIASES,
@@ -77,25 +77,8 @@ class _InfoController(Protocol):
     def info(self) -> object: ...
 
 
-BAG_FULL_KEYWORDS = (
-    "背包已满", "背包空间不足", "背包满了", "鱼竿损坏", "工具耐久", "鱼饵不足", "没有鱼饵",
-    "backpack is full", "inventory is full", "bag is full", "not enough space in your backpack",
-    "fishing rod is broken", "out of bait",
-)
-NO_STAMINA_KEYWORDS = (
-    "没有力气", "无法使用工具", "食用食物", "体力不足", "饱食度不足",
-    "out of strength", "not enough strength",
-)
-REJECT_CAST_KEYWORDS = (
-    "离水面近一点", "无法钓鱼", "不可钓鱼", "不能钓鱼", "太远",
-    "bobber is out of position",
-)
-# The red-line warning says "about to snap". Match completed actions only.
-LINE_SNAP_KEYWORDS = (
-    "鱼线断了", "鱼线崩断", "断线", "鱼跑了", "逃走了", "脱钩",
-    "line has snapped", "line snapped", "line has broken", "line broke",
-    "fish got away", "fish escaped", "fish has escaped",
-)
+MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS = ("联机生机值已耗尽",)
+NO_STAMINA_KEYWORDS = ("没有力气时无法使用工具", "out of strength")
 BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
     "点击任意处领取奖励",
     "点击任意位置领取奖励",
@@ -1603,22 +1586,28 @@ class FishingVision:
         # configs; under Unity URP ACES Filmic + sunset grading, bright emissive danger red shifts
         # up to H=5..8 (V~250) while non-danger orange struggle states sit at H=13..20.
         # Tier 1 (vivid red, day/sunset/night):
-        # - High hue [166, 179]: cool/water-blended red; excludes purple Bazaar tiles (H<=162)
-        #   and dull dark wet shoreline sand borders (S<=95, V<=135).
+        # - High hue [166, 179]: cool/water-blended red; excludes dull dark wet shoreline sand
+        #   borders (S<=95, V<=135).
         # - Pure red [0, 2]: matches linear/sRGB and gamma-blended red core.
         # - Warm red [3, 8]: high saturation & brightness catches sunset ACES-skewed danger red
         #   while the two-sided continuous redness-ridge check rejects sunset sand gradients.
         # Tier 2 (bright AA pure red): catches thin 1.5-2px anti-aliased red lines over sunlit teal
         # water, white caustics, and surf foam where saturation dips to 75..110 while brightness stays high.
+        # Tier 3 (cool water-blended crimson/magenta): thin danger red lines alpha-blended over
+        # cyan-blue ocean water (especially at 720p low graphics without bloom, peak crimson at
+        # 1080p high, or cyan night/aurora water) retain blue from the water while depressing green,
+        # shifting hue into [146, 165]. Requiring S>=85, V>=165, and R-G>=50 keeps muted purple
+        # Bazaar bridge edges (H~155, S~78, V~160, R-G=49) strictly excluded.
         mask_high_vivid = cv2.inRange(hsv, np.array([166, 110, 140], dtype=np.uint8), np.array([179, 255, 255], dtype=np.uint8))
         mask_pure_vivid = cv2.inRange(hsv, np.array([0, 130, 150], dtype=np.uint8), np.array([2, 255, 255], dtype=np.uint8))
         mask_warm_vivid = cv2.inRange(hsv, np.array([3, 185, 180], dtype=np.uint8), np.array([8, 255, 255], dtype=np.uint8))
         mask_high_aa = cv2.inRange(hsv, np.array([170, 75, 165], dtype=np.uint8), np.array([179, 255, 255], dtype=np.uint8))
         mask_pure_aa = cv2.inRange(hsv, np.array([0, 95, 180], dtype=np.uint8), np.array([2, 255, 255], dtype=np.uint8))
-        raw_red_mask = cv2.bitwise_or(cv2.bitwise_or(mask_high_vivid, mask_pure_vivid), mask_warm_vivid)
-        raw_red_mask = cv2.bitwise_or(raw_red_mask, cv2.bitwise_or(mask_high_aa, mask_pure_aa))
+        mask_cool_hsv = cv2.inRange(hsv, np.array([146, 85, 165], dtype=np.uint8), np.array([165, 255, 255], dtype=np.uint8))
+        raw_core_mask = cv2.bitwise_or(cv2.bitwise_or(mask_high_vivid, mask_pure_vivid), mask_warm_vivid)
+        raw_core_mask = cv2.bitwise_or(raw_core_mask, cv2.bitwise_or(mask_high_aa, mask_pure_aa))
 
-        if int(cv2.countNonZero(raw_red_mask)) < 60:
+        if int(cv2.countNonZero(cv2.bitwise_or(raw_core_mask, mask_cool_hsv))) < 60:
             return None
 
         # Continuous redness map R - max(G, B): a glowing 1D fishing line forms a sharp two-sided
@@ -1629,6 +1618,11 @@ class FishingVision:
         b_ch = roi[:, :, 0].astype(np.int16)
         g_ch = roi[:, :, 1].astype(np.int16)
         r_ch = roi[:, :, 2].astype(np.int16)
+        mask_cool_crimson = cv2.bitwise_and(mask_cool_hsv, ((r_ch - g_ch) >= 50).astype(np.uint8) * 255)
+        raw_red_mask = cv2.bitwise_or(raw_core_mask, mask_cool_crimson)
+        if int(cv2.countNonZero(raw_red_mask)) < 60:
+            return None
+
         redness = r_ch - np.maximum(g_ch, b_ch)
         redness_u8 = np.clip(redness + 128, 0, 255).astype(np.uint8)
         tophat_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
@@ -2420,14 +2414,6 @@ def run_reel_loop(
     )
 
 
-def is_line_snap_after_reel(runtime: Runtime, *, toast_detected: bool) -> bool:
-    """Check center toast for line-snap/escape prompts when no real fish toast was seen."""
-    if toast_detected:
-        return False
-    snap_frame = runtime.capture()
-    return runtime.find_text(LINE_SNAP_KEYWORDS, roi=CENTER_TOAST_ROI, frame=snap_frame, ignore_case=True) is not None
-
-
 def _resolve_tool_ring_vk(runtime: Runtime) -> int:
     """Resolve the configured tool-wheel virtual key code, defaulting to Tab."""
     try:
@@ -2907,6 +2893,7 @@ def dismiss_fishing_blocking_popup(
     frame: Frame | None = None,
     *,
     max_steps: int = 6,
+    defer_monthly_card_with_skip: bool = False,
 ) -> tuple[bool, Frame]:
     """Safely claim/dismiss daily-reset monthly card, item-reward, friend-summary, overeat, phone-menu, quick-food, or feature-guide popups.
 
@@ -3029,6 +3016,13 @@ def dismiss_fishing_blocking_popup(
             curr = runtime.capture()
             continue
 
+        if kind == "monthly_card" and defer_monthly_card_with_skip:
+            # A full-screen guide can intercept the monthly card's usual click.
+            # Give that stack to the bounded recovery loop instead of clicking through it.
+            hits = runtime.ocr(roi=FULL_ROI, frame=curr)
+            if any(normalize_english_ocr_text(hit.text) in _OVERLAY_SKIP_BUTTONS for hit in hits):
+                return (False, curr)
+
         if kind == prev_overlay_kind:
             same_overlay_attempts += 1
         else:
@@ -3050,6 +3044,79 @@ def dismiss_fishing_blocking_popup(
         runtime.log(f"检测到{label}遮挡画面，已自动点击领取/关闭并继续挂机。", detail=True)
         curr = runtime.capture()
     return (dismissed_any, curr)
+
+
+_OVERLAY_SKIP_BUTTONS = frozenset(("跳过", "skip"))
+_UNKNOWN_OVERLAY_BUTTONS = _OVERLAY_SKIP_BUTTONS | {"继续", "下一个", "下一步", "continue", "next"}
+_UNKNOWN_OVERLAY_FORBIDDEN = GUIDE_CONFIRM_FORBID_KEYWORDS + (
+    "付款", "付费", "抽卡", "抽奖", "兑换", "使用道具", "丢弃", "出售", "注销", "登出",
+)
+_UNKNOWN_OVERLAY_ENGLISH_FORBIDDEN_RE = re.compile(
+    r"\b(?:cancel|discard|delete|sell|redeem|consume|destroy|spend|gacha)\b"
+)
+
+
+def _unknown_overlay_unsafe(labels: Sequence[str]) -> bool:
+    joined = " ".join(labels)
+    return bool(
+        any(word in joined for word in _UNKNOWN_OVERLAY_FORBIDDEN)
+        or _ENGLISH_OVERLAY_FORBID_RE.search(joined)
+        or _UNKNOWN_OVERLAY_ENGLISH_FORBIDDEN_RE.search(joined)
+    )
+
+
+def _unknown_overlay_button_xy(
+    hits: Sequence[OCRHit], labels: Sequence[str], allowed: frozenset[str],
+) -> tuple[int, int] | None:
+    """Choose a single bounded button label, never a substring in surrounding text."""
+    candidates = set()
+    for hit, label in zip(hits, labels):
+        if label not in allowed or getattr(hit, "score", 1.0) < 0.70:
+            continue
+        box = getattr(hit, "box", None)
+        if not box or len(box) != 4:
+            continue
+        x, y, w, h = box
+        if 0 <= x < x + w <= 1280 and 380 <= y < y + h <= 720 and w <= 240 and h <= 80:
+            candidates.add((x + w // 2, y + h // 2))
+    return next(iter(candidates)) if len(candidates) == 1 else None
+
+
+def recover_unknown_fishing_overlay(runtime, frame, *, is_blocked) -> bool:
+    """Recheck the HUD after at most five OCR rounds; never click without a safe label."""
+    skipped_stacked_guide = False
+    for _ in range(5):
+        if runtime.stopped:
+            return False
+        if not is_blocked(frame):
+            return True
+        xy = None
+        skipping_stacked_guide = False
+        if frame is not None and not is_map_overlay_frame(frame):
+            hits = runtime.ocr(roi=FULL_ROI, frame=frame)
+            texts = [hit.text for hit in hits]
+            labels = [normalize_english_ocr_text(t) for t in texts]
+            if not _unknown_overlay_unsafe(labels):
+                monthly_card = _matches_blocking_overlay_texts(texts) == "monthly_card"
+                if monthly_card and _OVERLAY_SKIP_BUTTONS.intersection(labels):
+                    xy = _unknown_overlay_button_xy(hits, labels, _OVERLAY_SKIP_BUTTONS)
+                    skipping_stacked_guide = xy is not None
+                elif monthly_card and skipped_stacked_guide:
+                    # The upper Skip button is absent on this fresh frame. Claim the
+                    # now-visible daily reward using the existing monthly-card point.
+                    xy = BLOCKING_DISMISS_POINT
+                elif not monthly_card:
+                    xy = _unknown_overlay_button_xy(hits, labels, _UNKNOWN_OVERLAY_BUTTONS)
+        if runtime.stopped:
+            return False
+        if xy is not None and runtime.click(*xy, post_delay=0.45, hold_alt=True):
+            skipped_stacked_guide |= skipping_stacked_guide
+        else:
+            runtime.sleep(0.45)
+        if runtime.stopped:
+            return False
+        frame = runtime.capture()
+    return not runtime.stopped and not is_blocked(frame)
 
 
 def ensure_fishing_rod_equipped(

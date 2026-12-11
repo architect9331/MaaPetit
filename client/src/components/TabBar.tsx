@@ -1,5 +1,22 @@
-import { useState, useCallback, useRef, useEffect, Suspense, lazy } from 'react';
+import { useState, useCallback, useRef, useEffect, Suspense, lazy, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type Modifier,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  horizontalListSortingStrategy,
+  useSortable,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { resolveThemeMode } from '@/themes';
 import {
   Plus,
@@ -43,19 +60,187 @@ const LazyRecentlyClosedPanel = lazy(async () => {
   return { default: module.RecentlyClosedPanel };
 });
 
+const restrictToHorizontalAxis: Modifier = ({ transform }) => ({ ...transform, y: 0 });
+
+interface SortableTabItemProps {
+  instanceId: string;
+  name: string;
+  isRunning: boolean;
+  isActive: boolean;
+  isAnimatingIn: boolean;
+  isClosing: boolean;
+  isEditing: boolean;
+  canReorder: boolean;
+  canClose: boolean;
+  editName: string;
+  onEditNameChange: (val: string) => void;
+  onKeyDown: (e: React.KeyboardEvent) => void;
+  onSaveEdit: () => void;
+  onCancelEdit: () => void;
+  onSelect: () => void;
+  onDoubleClick: (e: React.MouseEvent) => void;
+  onContextMenu: (e: React.MouseEvent) => void;
+  onAnimationEnd: () => void;
+  onClose: (e: React.MouseEvent) => void;
+  dragHint?: string;
+  renameHint: string;
+  closeHint?: string;
+}
+
+function SortableTabItem({
+  instanceId,
+  name,
+  isRunning,
+  isActive,
+  isAnimatingIn,
+  isClosing,
+  isEditing,
+  canReorder,
+  canClose,
+  editName,
+  onEditNameChange,
+  onKeyDown,
+  onSaveEdit,
+  onCancelEdit,
+  onSelect,
+  onDoubleClick,
+  onContextMenu,
+  onAnimationEnd,
+  onClose,
+  dragHint,
+  renameHint,
+  closeHint,
+}: SortableTabItemProps) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: instanceId,
+    disabled: !canReorder || isEditing,
+  });
+
+  const style: CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      onClick={onSelect}
+      onDoubleClick={onDoubleClick}
+      onContextMenu={onContextMenu}
+      onAnimationEnd={onAnimationEnd}
+      className={clsx(
+        'group relative flex items-center gap-1 h-full px-2 cursor-pointer border-r border-border min-w-[120px] max-w-[200px]',
+        isActive
+          ? 'bg-bg-primary text-accent border-b-2 border-b-accent'
+          : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover border-b-2 border-b-transparent',
+        isDragging && 'z-20 opacity-90 shadow-md',
+        isAnimatingIn && 'tab-fade-in',
+        isClosing && 'tab-fade-out',
+        !isAnimatingIn && !isClosing && !isDragging && 'transition-colors',
+      )}
+    >
+      {/* 拖拽手柄 - 单标签时禁用 */}
+      {!isEditing && (
+        <button
+          type="button"
+          {...(canReorder ? attributes : {})}
+          {...(canReorder ? listeners : {})}
+          disabled={!canReorder}
+          onClick={(e) => e.stopPropagation()}
+          className={clsx(
+            'drag-handle p-0.5 transition-opacity',
+            canReorder
+              ? 'cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100'
+              : 'cursor-not-allowed opacity-30',
+          )}
+          title={dragHint}
+          aria-label={dragHint}
+        >
+          <GripVertical className="w-3 h-3" />
+        </button>
+      )}
+
+      {isEditing ? (
+        <div
+          className="flex-1 flex items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <input
+            type="text"
+            value={editName}
+            onChange={(e) => onEditNameChange(e.target.value)}
+            onKeyDown={onKeyDown}
+            onBlur={onSaveEdit}
+            autoFocus
+            className={clsx(
+              'flex-1 w-full px-1 py-0.5 text-sm rounded-lg border border-accent',
+              'bg-bg-primary text-text-primary',
+              'focus:outline-none',
+            )}
+          />
+          <button
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onSaveEdit();
+            }}
+            className="p-0.5 rounded-lg hover:bg-success/10 text-success"
+          >
+            <Check className="w-3 h-3" />
+          </button>
+          <button
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onCancelEdit();
+            }}
+            className="p-0.5 rounded-lg hover:bg-error/10 text-error"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      ) : (
+        <>
+          {isRunning && (
+            <span className="w-2 h-2 rounded-full bg-accent task-running-indicator flex-shrink-0" />
+          )}
+          <span className="flex-1 truncate text-[15px]" title={renameHint}>
+            {name}
+          </span>
+          {!isClosing && (
+            <button
+              onClick={onClose}
+              disabled={!canClose}
+              className={clsx(
+                'p-0.5 rounded-lg transition-all',
+                canClose
+                  ? 'opacity-0 group-hover:opacity-100 text-text-muted hover:bg-error/10 hover:text-error'
+                  : 'opacity-30 cursor-not-allowed',
+              )}
+              title={closeHint}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function TabBar() {
   const { t } = useTranslation();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [closeConfirm, setCloseConfirm] = useState<CloseConfirmData>(null);
-  const [dragState, setDragState] = useState<{
-    isDragging: boolean;
-    draggedIndex: number;
-    dragOverIndex: number | null;
-  }>({ isDragging: false, draggedIndex: -1, dragOverIndex: null });
   const [showRecentlyClosedPanel, setShowRecentlyClosedPanel] = useState(false);
-  const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const recentlyClosedButtonRef = useRef<HTMLButtonElement>(null);
+
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   const {
     instances,
@@ -115,7 +300,7 @@ export function TabBar() {
 
   const handleNewTab = () => {
     setCurrentPage('main');
-    createInstance(t('instance.defaultName'));
+    createInstance(t('instance.defaultName'), false, { blank: true });
   };
 
   const requestCloseTabs = (ids: string[], name?: string) => {
@@ -206,7 +391,7 @@ export function TabBar() {
           id: 'new',
           label: t('contextMenu.newTab'),
           icon: Plus,
-          onClick: () => { setCurrentPage('main'); createInstance(t('instance.defaultName')); },
+          onClick: () => { setCurrentPage('main'); createInstance(t('instance.defaultName'), false, { blank: true }); },
         },
         {
           id: 'duplicate',
@@ -336,181 +521,76 @@ export function TabBar() {
     ],
   );
 
-  // 基于鼠标事件的拖拽实现（更可靠，兼容 Tauri）
-  const handleMouseDown = useCallback((e: React.MouseEvent, index: number) => {
-    // 只响应拖拽手柄的点击
-    if (!(e.target as HTMLElement).closest('.drag-handle')) return;
-
-    e.preventDefault();
-    setDragState({ isDragging: true, draggedIndex: index, dragOverIndex: null });
-  }, []);
-
-  const handleMouseMove = useCallback(
-    (e: MouseEvent) => {
-      if (!dragState.isDragging) return;
-
-      // 找出鼠标当前位置对应的标签索引
-      let newDragOverIndex: number | null = null;
-      tabRefs.current.forEach((el, id) => {
-        const rect = el.getBoundingClientRect();
-        if (e.clientX >= rect.left && e.clientX <= rect.right) {
-          const idx = instances.findIndex((inst) => inst.id === id);
-          if (idx !== -1 && idx !== dragState.draggedIndex) {
-            newDragOverIndex = idx;
-          }
-        }
-      });
-
-      if (newDragOverIndex !== dragState.dragOverIndex) {
-        setDragState((prev) => ({ ...prev, dragOverIndex: newDragOverIndex }));
+  const handleTabDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      const { active, over } = event;
+      if (!over || active.id === over.id) return;
+      const oldIndex = instances.findIndex((inst) => inst.id === active.id);
+      const newIndex = instances.findIndex((inst) => inst.id === over.id);
+      if (oldIndex !== -1 && newIndex !== -1 && oldIndex !== newIndex) {
+        reorderInstances(oldIndex, newIndex);
       }
     },
-    [dragState.isDragging, dragState.draggedIndex, dragState.dragOverIndex, instances],
+    [instances, reorderInstances],
   );
-
-  const handleMouseUp = useCallback(() => {
-    if (!dragState.isDragging) return;
-
-    if (dragState.dragOverIndex !== null && dragState.draggedIndex !== dragState.dragOverIndex) {
-      reorderInstances(dragState.draggedIndex, dragState.dragOverIndex);
-    }
-    setDragState({ isDragging: false, draggedIndex: -1, dragOverIndex: null });
-  }, [dragState, reorderInstances]);
-
-  // 全局鼠标事件监听
-  useEffect(() => {
-    if (dragState.isDragging) {
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
-      return () => {
-        window.removeEventListener('mousemove', handleMouseMove);
-        window.removeEventListener('mouseup', handleMouseUp);
-      };
-    }
-  }, [dragState.isDragging, handleMouseMove, handleMouseUp]);
 
   return (
     <div className="flex shrink-0 items-center h-12 bg-bg-secondary border-b border-border select-none">
       {/* 标签页区域 */}
       <div id="tab-bar-area" className="min-w-0 flex-1 flex items-center h-full overflow-x-auto">
-        {instances.map((instance, index) => {
-          const isAnimatingIn = animatingTabIds.includes(instance.id);
-          const isClosing = closingTabIds.includes(instance.id);
+        <DndContext
+          sensors={dndSensors}
+          collisionDetection={closestCenter}
+          modifiers={[restrictToHorizontalAxis]}
+          onDragEnd={handleTabDragEnd}
+        >
+          <SortableContext
+            items={instances.map((i) => i.id)}
+            strategy={horizontalListSortingStrategy}
+          >
+            {instances.map((instance) => {
+              const isAnimatingIn = animatingTabIds.includes(instance.id);
+              const isClosing = closingTabIds.includes(instance.id);
 
-          return (
-            <div
-              key={instance.id}
-              ref={(el) => {
-                if (el) tabRefs.current.set(instance.id, el);
-                else tabRefs.current.delete(instance.id);
-              }}
-              onMouseDown={(e) => handleMouseDown(e, index)}
-              onClick={() => { if (!isClosing) { setCurrentPage('main'); setActiveInstance(instance.id); } }}
-              onDoubleClick={(e) => handleDoubleClick(e, instance.id, instance.name)}
-              onContextMenu={(e) => handleTabContextMenu(e, instance.id, instance.name)}
-              onAnimationEnd={() => {
-                if (isAnimatingIn) {
-                  removeAnimatingTabId(instance.id);
-                }
-              }}
-              className={clsx(
-                'group flex items-center gap-1 h-full px-2 cursor-pointer border-r border-border min-w-[120px] max-w-[200px]',
-                instance.id === activeInstanceId && currentPage === 'main'
-                  ? 'bg-bg-primary text-accent border-b-2 border-b-accent'
-                  : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover border-b-2 border-b-transparent',
-                dragState.isDragging &&
-                  dragState.draggedIndex === index &&
-                  'opacity-50 bg-accent/10',
-                dragState.isDragging &&
-                  dragState.dragOverIndex === index &&
-                  'border-l-2 border-l-accent',
-                isAnimatingIn && 'tab-fade-in',
-                isClosing && 'tab-fade-out',
-                !isAnimatingIn && !isClosing && 'transition-all',
-              )}
-            >
-              {/* 拖拽手柄 - 单标签时禁用 */}
-              {editingId !== instance.id && (
-                <div
-                  className={clsx(
-                    'drag-handle p-0.5 transition-opacity',
-                    instances.length > 1
-                      ? 'cursor-grab opacity-0 group-hover:opacity-60 hover:!opacity-100'
-                      : 'cursor-not-allowed opacity-30',
-                  )}
-                  title={instances.length > 1 ? t('titleBar.dragToReorder') : undefined}
-                >
-                  <GripVertical className="w-3 h-3" />
-                </div>
-              )}
-
-              {editingId === instance.id ? (
-                <div
-                  className="flex-1 flex items-center gap-1"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <input
-                    type="text"
-                    value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    onKeyDown={handleKeyDown}
-                    onBlur={handleSaveEdit}
-                    autoFocus
-                    className={clsx(
-                      'flex-1 w-full px-1 py-0.5 text-sm rounded-lg border border-accent',
-                      'bg-bg-primary text-text-primary',
-                      'focus:outline-none',
-                    )}
-                  />
-                  <button
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleSaveEdit();
-                    }}
-                    className="p-0.5 rounded-lg hover:bg-success/10 text-success"
-                  >
-                    <Check className="w-3 h-3" />
-                  </button>
-                  <button
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleCancelEdit();
-                    }}
-                    className="p-0.5 rounded-lg hover:bg-error/10 text-error"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ) : (
-                <>
-                  {instance.isRunning && (
-                    <span className="w-2 h-2 rounded-full bg-accent task-running-indicator flex-shrink-0" />
-                  )}
-                  <span className="flex-1 truncate text-[15px]" title={t('titleBar.renameInstance')}>
-                    {instance.name}
-                  </span>
-                  {!isClosing && (
-                    <button
-                      onClick={(e) => handleCloseTab(e, instance.id)}
-                      disabled={instances.length <= 1}
-                      className={clsx(
-                        'p-0.5 rounded-lg transition-all',
-                        instances.length > 1
-                          ? 'opacity-0 group-hover:opacity-100 text-text-muted hover:bg-error/10 hover:text-error'
-                          : 'opacity-30 cursor-not-allowed',
-                      )}
-                      title={instances.length > 1 ? t('titleBar.closeTab') : undefined}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          );
-        })}
+              return (
+                <SortableTabItem
+                  key={instance.id}
+                  instanceId={instance.id}
+                  name={instance.name}
+                  isRunning={instance.isRunning}
+                  isActive={instance.id === activeInstanceId && currentPage === 'main'}
+                  isAnimatingIn={isAnimatingIn}
+                  isClosing={isClosing}
+                  isEditing={editingId === instance.id}
+                  canReorder={instances.length > 1}
+                  canClose={instances.length > 1}
+                  editName={editName}
+                  onEditNameChange={setEditName}
+                  onKeyDown={handleKeyDown}
+                  onSaveEdit={handleSaveEdit}
+                  onCancelEdit={handleCancelEdit}
+                  onSelect={() => {
+                    if (!isClosing) {
+                      setCurrentPage('main');
+                      setActiveInstance(instance.id);
+                    }
+                  }}
+                  onDoubleClick={(e) => handleDoubleClick(e, instance.id, instance.name)}
+                  onContextMenu={(e) => handleTabContextMenu(e, instance.id, instance.name)}
+                  onAnimationEnd={() => {
+                    if (isAnimatingIn) {
+                      removeAnimatingTabId(instance.id);
+                    }
+                  }}
+                  onClose={(e) => handleCloseTab(e, instance.id)}
+                  dragHint={instances.length > 1 ? t('titleBar.dragToReorder') : undefined}
+                  renameHint={t('titleBar.renameInstance')}
+                  closeHint={instances.length > 1 ? t('titleBar.closeTab') : undefined}
+                />
+              );
+            })}
+          </SortableContext>
+        </DndContext>
 
         {/* 新建标签按钮 */}
         <button

@@ -47,7 +47,23 @@ export interface LogEntry {
 
 export type Theme = 'light' | 'dark' | 'system';
 export type Language = 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR';
-export type PageView = 'main' | 'settings' | 'statistics' | 'blessing' | 'exploration' | 'resonance' | 'wardrobe' | 'routes' | 'aggregator';
+export type PageView =
+  | 'main'
+  | 'settings'
+  | 'statistics'
+  | 'blessing'
+  | 'exploration'
+  | 'resonance'
+  | 'wardrobe'
+  | 'routes'
+  | 'aggregator'
+  | 'crop'
+  | 'flower'
+  | 'cooking'
+  | 'neighbor'
+  | 'creature'
+  | 'starsea'
+  | 'assist';
 
 // 定时执行状态信息
 export interface ScheduleExecutionInfo {
@@ -224,7 +240,7 @@ export interface AppState {
   instances: Instance[];
   activeInstanceId: string | null;
   nextInstanceNumber: number;
-  createInstance: (name?: string, exactName?: boolean) => string;
+  createInstance: (name?: string, exactName?: boolean, options?: { blank?: boolean }) => string;
   removeInstance: (id: string) => void;
   setActiveInstance: (id: string) => void;
   updateInstance: (id: string, updates: Partial<Instance>) => void;

@@ -72,15 +72,20 @@ DOTS_CC_THRESHOLD = 0.75
 
 # Calibrated 1280x720 ROIs for `[F]` interact prompt column (actual game labels from TagButtonInfoData).
 INTERACT_F_ROI = (830, 340, 50, 180)
+# Broader ROI & fade-tolerant SQ floor used only while suppressing dialogue detection when
+# overworld `[F]` prompts (possibly stacked or mid fade-in) overlap `CHOICE_ROI`.
+DIALOGUE_INTERACT_F_ROI = (820, 220, 70, 300)
 PICKUP_PILL_X = 865
 PICKUP_PILL_W = 220
 INTERACT_F_CC_THRESHOLD = 0.84
 INTERACT_F_SQ_THRESHOLD = 0.86
+DIALOGUE_INTERACT_F_SQ_THRESHOLD = 0.80
 PICKUP_TEXT_CC_THRESHOLD = 0.86
 PICKUP_TEXT_SQ_THRESHOLD = 0.88
 PICKUP_LABEL_PICK = "拾取"
 PICKUP_LABEL_HARVEST = "采摘"
 PICKUP_LABEL_SNOWBALL = "拾取雪球"
+PICKUP_LABEL_OPEN = "打开"
 DEFAULT_PICKUP_EXACT_LABELS: tuple[str, ...] = (PICKUP_LABEL_PICK,)
 DEFAULT_DIALOGUE_CHOICE_BLACKLIST: tuple[str, ...] = (
     # 友邻（邻居）一级入口与日常互动菜单（覆盖解包全部随机句式变体）
@@ -909,13 +914,20 @@ class DialogueDetector:
         detection prevents clicking `[F] <NeighborName>` as a fake choice pill or pressing `F`
         on the fading bubble and immediately re-entering the conversation.
         """
-        tpl = self._interact_f_for_scale(vertical_scale)
-        if tpl is None:
+        raw_tpl = getattr(self, "_interact_f_template", None)
+        if raw_tpl is None:
             return False
-        fx, fy, fw, fh = INTERACT_F_ROI
+        scaled_tpl = self._interact_f_for_scale(vertical_scale)
+        candidates = [scaled_tpl] if scaled_tpl is not None else []
+        if raw_tpl is not scaled_tpl:
+            candidates.append(raw_tpl)
+        fx, fy, fw, fh = DIALOGUE_INTERACT_F_ROI
         crop = frame[fy : fy + fh, fx : fx + fw]
-        sq, cc, _, _ = PickupDetector._match_bgr(crop, tpl)
-        return cc >= INTERACT_F_CC_THRESHOLD and sq >= INTERACT_F_SQ_THRESHOLD
+        for tpl in candidates:
+            sq, cc, _, _ = PickupDetector._match_bgr(crop, tpl)
+            if cc >= INTERACT_F_CC_THRESHOLD and sq >= DIALOGUE_INTERACT_F_SQ_THRESHOLD:
+                return True
+        return False
 
     def detect(
         self,
@@ -1030,8 +1042,6 @@ class Exploration(Runtime):
     CHOICE_COOLDOWN = 0.16
     SAME_TEARDROP_RETRY_GUARD = 0.45
     SAME_CHOICE_RETRY_GUARD = 0.48
-    CLOSING_LINE_GUARD = 1.0
-    TYPING_RETRY_GUARD = 1.2
     PICKUP_MODES = ("tap", "hold", "step_forward")
     PICKUP_MODE_LABELS = {
         "tap": "点按拾取",
@@ -1064,12 +1074,25 @@ class Exploration(Runtime):
         frame: Frame,
         vertical_scale: float = 1.0,
     ) -> I16Array | None:
+        """Compute a fade-invariant (16x64) ink signature inside the dialogue bubble.
+
+        Measuring BGR deviation from the bubble's own cream median and normalizing
+        peak ink contrast prevents alpha-fading closing bubbles from looking like new
+        text to `_bubble_text_changed`, while preserving sensitivity to typing reveals,
+        colored text, and short 1-line page turns.
+        """
         if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         x, y, w, h = scale_bottom_anchored_roi((370, 540, 530, 128), vertical_scale)
         crop = frame[y : y + h, x : x + w]
-        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-        return cv2.resize(gray, (64, 16), interpolation=cv2.INTER_AREA).astype(np.int16)
+        bg = np.median(crop[::4, ::4].reshape(-1, 3), axis=0).astype(np.int16)
+        ink = np.max(np.abs(crop.astype(np.int16) - bg), axis=2)
+        ink_clean = np.maximum(0, ink - 30).astype(np.float32)
+        small = cv2.resize(ink_clean, (64, 16), interpolation=cv2.INTER_AREA)
+        peak = float(small.max())
+        if peak < 2.0:
+            return np.zeros((16, 64), dtype=np.int16)
+        return np.rint(np.clip(small / peak, 0.0, 1.0) * 255.0).astype(np.int16)
 
     @staticmethod
     def _sig_changed(prev: I16Array, curr: I16Array) -> bool:
@@ -1512,6 +1535,7 @@ class Exploration(Runtime):
         else:
             # Backward compatibility for configs saved with legacy skip_snowball.
             allow_snowball = not bool(params.get("skip_snowball", True))
+        allow_open = bool(params.get("allow_open", False))
         exact_labels: list[str] = []
         if allow_pick:
             exact_labels.append(PICKUP_LABEL_PICK)
@@ -1519,6 +1543,8 @@ class Exploration(Runtime):
             exact_labels.append(PICKUP_LABEL_HARVEST)
         if allow_snowball:
             exact_labels.append(PICKUP_LABEL_SNOWBALL)
+        if allow_open:
+            exact_labels.append(PICKUP_LABEL_OPEN)
         blacklist = parse_pickup_keywords(params.get("blacklist", ""))
         extra_whitelist = parse_pickup_keywords(params.get("whitelist", ""))
         return (tuple(exact_labels), blacklist, extra_whitelist)
@@ -1824,7 +1850,6 @@ class Exploration(Runtime):
         last_teardrop_sig: I16Array | None = None
         last_teardrop_at = 0.0
         typing_acted_sig: I16Array | None = None
-        typing_acted_at = 0.0
         last_choice_sig: I16Array | None = None
         last_choice_at = 0.0
         bg_key_stall_count = 0
@@ -1847,7 +1872,7 @@ class Exploration(Runtime):
             nonlocal eat_stall_streak, eat_pending_verify, eat_started_from_zero
             nonlocal last_eat_at, eat_confirmed_at, eat_cooldown_until, last_dialogue_seen_at
             nonlocal dialogue_burst_active, dialogue_miss_since
-            nonlocal last_teardrop_sig, last_teardrop_at, typing_acted_sig, typing_acted_at
+            nonlocal last_teardrop_sig, last_teardrop_at, typing_acted_sig
             nonlocal last_choice_sig, last_choice_at
             nonlocal bg_key_stall_count, bg_key_last_sig, bg_use_click_fallback
             nonlocal fp_reject_sig, fp_stalled_sig, enc_reject_sig, enc_stalled_sig
@@ -2017,22 +2042,19 @@ class Exploration(Runtime):
                         hit = self._detector.detect(frame, include_waiting=True)
                         now_d = wall_time.monotonic()
                         if hit is None:
-                            last_teardrop_sig = None
-                            last_teardrop_at = 0.0
-                            typing_acted_sig = None
-                            typing_acted_at = 0.0
                             last_choice_sig = None
                             last_choice_at = 0.0
                             bg_key_stall_count = 0
                             bg_key_last_sig = None
                             bg_use_click_fallback = False
                             _reset_choice_cache()
-                            if dialogue_burst_active:
-                                if dialogue_miss_since is None:
-                                    dialogue_miss_since = now_d
-                                elif (now_d - dialogue_miss_since) >= self.DIALOGUE_BURST_GRACE:
-                                    dialogue_burst_active = False
-                                    dialogue_miss_since = None
+                            if dialogue_miss_since is None:
+                                dialogue_miss_since = now_d
+                            elif (now_d - dialogue_miss_since) >= self.DIALOGUE_BURST_GRACE:
+                                last_teardrop_sig = None
+                                last_teardrop_at = 0.0
+                                typing_acted_sig = None
+                                dialogue_burst_active = False
                         elif not self.stopped and adapter.window_alive():
                             dialogue_active_now = True
                             last_dialogue_seen_at = now_d
@@ -2042,13 +2064,11 @@ class Exploration(Runtime):
                                 last_teardrop_sig = None
                                 last_teardrop_at = 0.0
                                 typing_acted_sig = None
-                                typing_acted_at = 0.0
                                 last_choice_sig = None
                                 last_choice_at = 0.0
                                 _reset_choice_cache()
                             elif hit.kind == "choice":
                                 typing_acted_sig = None
-                                typing_acted_at = 0.0
                                 should_pick = (
                                     choice_mode == "first"
                                     or (choice_mode == "single" and hit.choice_count == 1)
@@ -2092,6 +2112,10 @@ class Exploration(Runtime):
                                                     dialogue_burst_active = True
                                                 else:
                                                     dialogue_burst_active = False
+                                                    last_teardrop_sig = self._bubble_text_sig(
+                                                        frame, self.capture_vertical_scale
+                                                    )
+                                                    last_teardrop_at = now_d
                                                     if matched_kw and choice_cache.logged_kw != matched_kw:
                                                         choice_cache.logged_kw = matched_kw
                                                         choice_blocks += 1
@@ -2115,8 +2139,8 @@ class Exploration(Runtime):
                                 else:
                                     choice_cache.settle_boxes = None
                                     dialogue_burst_active = False
-                                    last_teardrop_sig = None
-                                    last_teardrop_at = 0.0
+                                    last_teardrop_sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                    last_teardrop_at = now_d
                             elif hit.kind == "teardrop":
                                 _reset_choice_cache()
                                 last_choice_sig = None
@@ -2152,7 +2176,6 @@ class Exploration(Runtime):
                                         last_teardrop_sig = sig
                                         last_teardrop_at = wall_time.monotonic()
                                         typing_acted_sig = None
-                                        typing_acted_at = 0.0
                                         schedule.cooldowns["dialogue"] = self.TEARDROP_COOLDOWN
                             elif hit.kind == "typing":
                                 _reset_choice_cache()
@@ -2161,12 +2184,10 @@ class Exploration(Runtime):
                                 sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
                                 is_closing_same_line = (
                                     last_teardrop_sig is not None
-                                    and (now_d - last_teardrop_at) < self.CLOSING_LINE_GUARD
                                     and not self._bubble_text_changed(last_teardrop_sig, sig)
                                 )
                                 already_sped = (
                                     typing_acted_sig is not None
-                                    and (now_d - typing_acted_at) < self.TYPING_RETRY_GUARD
                                     and not self._bubble_text_changed(typing_acted_sig, sig)
                                 )
                                 if not is_closing_same_line and not already_sped:
@@ -2177,7 +2198,6 @@ class Exploration(Runtime):
                                     )
                                     if acted:
                                         typing_acted_sig = sig
-                                        typing_acted_at = wall_time.monotonic()
                                         last_teardrop_sig = None
                                         last_teardrop_at = 0.0
                                         schedule.cooldowns["dialogue"] = self.TYPING_COOLDOWN
@@ -2698,19 +2718,17 @@ class Exploration(Runtime):
                                     self,
                                     self._collection_vision.badge_template,
                                     resident_mode=True,
-                                    io=claim_helpers.ClaimIO(
-                                        capture=self._capture_assist,
-                                        click=lambda x, y, d: self._assist_click(adapter, x, y, d),
-                                        scroll=lambda x, y, dy, st, d: self._assist_scroll(
-                                            adapter, x, y, dy, st, d
-                                        ),
-                                        swipe=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
-                                            adapter, x1, y1, x2, y2, dur, d
-                                        ),
-                                        sleep=self._assist_pause,
-                                        now=wall_time.monotonic,
-                                        is_stopped=lambda: self.stopped or not adapter.foreground(),
+                                    capture_fn=self._capture_assist,
+                                    click_fn=lambda x, y, d: self._assist_click(adapter, x, y, d),
+                                    scroll_fn=lambda x, y, dy, st, d: self._assist_scroll(
+                                        adapter, x, y, dy, st, d
                                     ),
+                                    swipe_fn=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
+                                        adapter, x1, y1, x2, y2, dur, d
+                                    ),
+                                    sleep_fn=self._assist_pause,
+                                    now_fn=wall_time.monotonic,
+                                    is_stopped=lambda: self.stopped or not adapter.foreground(),
                                 )
                                 total_fp = perm_got + daily_got
                                 if total_fp > 0:
@@ -2788,39 +2806,49 @@ class Exploration(Runtime):
                                 enc_reject_sig = hdr_sig
                             else:
                                 enc_reject_sig = None
-                                enc_io = claim_helpers.ClaimIO(
-                                    capture=self._capture_assist,
-                                    click=lambda x, y, d: self._assist_click(adapter, x, y, d),
-                                    scroll=lambda x, y, dy, st, d: self._assist_scroll(
-                                        adapter, x, y, dy, st, d
-                                    ),
-                                    swipe=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
-                                        adapter, x1, y1, x2, y2, dur, d
-                                    ),
-                                    sleep=self._assist_pause,
-                                    now=wall_time.monotonic,
-                                    is_stopped=lambda: self.stopped or not adapter.foreground(),
+                                enc_click = lambda x, y, d: self._assist_click(adapter, x, y, d)
+                                enc_scroll = lambda x, y, dy, st, d: self._assist_scroll(
+                                    adapter, x, y, dy, st, d
                                 )
+                                enc_swipe = lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
+                                    adapter, x1, y1, x2, y2, dur, d
+                                )
+                                enc_stopped = lambda: self.stopped or not adapter.foreground()
                                 if in_main:
                                     got = claim_helpers.claim_encyclopedia_main_page(
                                         self,
                                         self._collection_vision.badge_template,
                                         resident_mode=True,
-                                        io=enc_io,
+                                        capture_fn=self._capture_assist,
+                                        click_fn=enc_click,
+                                        scroll_fn=enc_scroll,
+                                        swipe_fn=enc_swipe,
+                                        sleep_fn=self._assist_pause,
+                                        now_fn=wall_time.monotonic,
+                                        is_stopped=enc_stopped,
                                     )
                                 elif in_value_page:
                                     got = claim_helpers.claim_encyclopedia_collection_value_page(
                                         self,
                                         self._collection_vision.badge_template,
                                         return_to_main=False,
-                                        io=enc_io,
+                                        capture_fn=self._capture_assist,
+                                        click_fn=enc_click,
+                                        sleep_fn=self._assist_pause,
+                                        now_fn=wall_time.monotonic,
+                                        is_stopped=enc_stopped,
                                     )
                                 else:
                                     got = claim_helpers.claim_encyclopedia_category_page(
                                         self,
                                         self._collection_vision.badge_template,
                                         return_to_main=False,
-                                        io=enc_io,
+                                        capture_fn=self._capture_assist,
+                                        click_fn=enc_click,
+                                        scroll_fn=enc_scroll,
+                                        swipe_fn=enc_swipe,
+                                        sleep_fn=self._assist_pause,
+                                        is_stopped=enc_stopped,
                                     )
                                 if got > 0:
                                     enc_acted = True
