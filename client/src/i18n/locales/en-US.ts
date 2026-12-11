@@ -2034,10 +2034,10 @@ export default {
     rowsN: '{{n}} Rows',
     colsN: '{{n}} Cols',
     clearGarden: 'Clear Flowers',
-    cellBlockedTooltip: '{{name}}: No adjacent empty cross-tile; cannot trigger breeding!',
+    cellBlockedTooltip: '{{name}}: No empty tile in its 3×3 neighborhood (8 surrounding tiles); cannot trigger breeding!',
     cellActiveTooltip: '{{name}}: {{target}} target checks{{byproduct}}',
     cellByproductSuffix: ' · {{count}} byproduct checks',
-    emptyCellTooltip: 'Empty tile (provides budding space for adjacent cross flowers)',
+    emptyCellTooltip: 'Empty tile (provides budding space for surrounding 3×3 flowers)',
     obstacleCellTooltip: 'Obstacle (river/cliff/building/path: cannot plant or spawn buds; right-click to clear)',
     blockedBadge: 'Blocked',
     emptyBadge: 'Empty',
@@ -2095,7 +2095,7 @@ export default {
       'Solves for open grass or custom irregular terrain with parent counts, byproduct avoidance, slot collisions, and compact footprint.',
     generate: 'Select',
     blockedWarning:
-      '{{count}} flower(s) have no empty orthogonal neighbor (up/down/left/right) and will not breed today.',
+      '{{count}} flower(s) have no empty tile in their 8-tile (3×3) neighborhood and will not breed today.',
     collectionTitle: 'Flower Catalog Collection Progress',
     collectionDesc:
       'Check off colors you already own to automatically see which new hybrids you can breed next.',

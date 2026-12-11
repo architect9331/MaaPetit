@@ -1358,6 +1358,19 @@ class Exploration(Runtime):
             self._assist_pause(post_delay)
         return ok
 
+    def _assist_press_key(self, adapter: ForegroundInput, key: int, post_delay: float = 0.65) -> bool:
+        if self.stopped or not adapter.foreground():
+            return False
+        code = int(key)
+        ok = (
+            self._press_escape(adapter, True)
+            if code == 27
+            else bool(self.controller.post_click_key(code).wait().succeeded)
+        )
+        if ok and post_delay > 0:
+            self._assist_pause(post_delay)
+        return ok
+
     def _assist_swipe(
         self,
         adapter: ForegroundInput,
@@ -2812,6 +2825,7 @@ class Exploration(Runtime):
                                 enc_swipe = lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
                                     adapter, x1, y1, x2, y2, dur, d
                                 )
+                                enc_press_key = lambda k, d: self._assist_press_key(adapter, k, d)
                                 enc_stopped = lambda: self.stopped or not adapter.foreground()
                                 if in_main:
                                     got = claim_helpers.claim_encyclopedia_main_page(
@@ -2822,6 +2836,7 @@ class Exploration(Runtime):
                                         click_fn=enc_click,
                                         scroll_fn=enc_scroll,
                                         swipe_fn=enc_swipe,
+                                        press_key_fn=enc_press_key,
                                         sleep_fn=self._assist_pause,
                                         now_fn=wall_time.monotonic,
                                         is_stopped=enc_stopped,
@@ -2833,6 +2848,7 @@ class Exploration(Runtime):
                                         return_to_main=False,
                                         capture_fn=self._capture_assist,
                                         click_fn=enc_click,
+                                        press_key_fn=enc_press_key,
                                         sleep_fn=self._assist_pause,
                                         now_fn=wall_time.monotonic,
                                         is_stopped=enc_stopped,
@@ -2846,6 +2862,7 @@ class Exploration(Runtime):
                                         click_fn=enc_click,
                                         scroll_fn=enc_scroll,
                                         swipe_fn=enc_swipe,
+                                        press_key_fn=enc_press_key,
                                         sleep_fn=self._assist_pause,
                                         is_stopped=enc_stopped,
                                     )
