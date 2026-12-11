@@ -29,6 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 import time as wall_time
+from typing import TYPE_CHECKING, Protocol
 
 import cv2
 import numpy as np
@@ -36,6 +37,23 @@ import numpy as np
 from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.game_view import REFERENCE_SIZE, scale_vertical_roi
+
+if TYPE_CHECKING:
+    from maapetit.agent.navigation.controller import ForegroundInput
+
+
+class _WaitJob(Protocol):
+    @property
+    def succeeded(self) -> bool: ...
+
+
+class _PostHandle(Protocol):
+    def wait(self) -> _WaitJob: ...
+
+
+class _RhythmController(Protocol):
+    def post_key_down(self, key: int) -> _PostHandle: ...
+    def post_key_up(self, key: int) -> _PostHandle: ...
 
 
 # Normalized 1280x720 ROIs calibrated from full 《星布谷地》 rhythm-challenge captures.
@@ -625,8 +643,8 @@ def _precision_wait(
 
 
 def run_rhythm_session(
-    adapter,
-    controller,
+    adapter: ForegroundInput,
+    controller: _RhythmController,
     vision: RhythmVision,
     *,
     capture_frame: Callable[[], Frame | None],
@@ -656,10 +674,6 @@ def run_rhythm_session(
     rounds = 0
     notes_played = 0
     bar_durations: list[float] = []
-    has_split_key = (
-        hasattr(controller, "post_key_down")
-        and hasattr(controller, "post_key_up")
-    )
 
     def _record_host(frame: Frame, ts: float) -> None:
         crop = vision.extract_host_crop(frame)
@@ -679,22 +693,20 @@ def run_rhythm_session(
         if vk is None or is_stopped():
             return False
         if adapter.foreground():
-            if has_split_key:
-                down_job = controller.post_key_down(vk).wait()
-                if not down_job.succeeded:
-                    return False
-                try:
-                    _precision_wait(
-                        now_fn() + RHYTHM_KEY_HOLD_SEC,
-                        now_fn=now_fn,
-                        sleep_fn=sleep_fn,
-                        is_stopped=is_stopped,
-                        real_clock=real_clock,
-                    )
-                finally:
-                    controller.post_key_up(vk).wait()
-                return True
-            return bool(controller.post_click_key(vk).wait().succeeded)
+            down_job = controller.post_key_down(vk).wait()
+            if not down_job.succeeded:
+                return False
+            try:
+                _precision_wait(
+                    now_fn() + RHYTHM_KEY_HOLD_SEC,
+                    now_fn=now_fn,
+                    sleep_fn=sleep_fn,
+                    is_stopped=is_stopped,
+                    real_clock=real_clock,
+                )
+            finally:
+                controller.post_key_up(vk).wait()
+            return True
         if not adapter.capture_requires_foreground and adapter.capturable():
             return bool(adapter.click_window_key(vk, sleep_fn, seconds=RHYTHM_KEY_HOLD_SEC))
         return False

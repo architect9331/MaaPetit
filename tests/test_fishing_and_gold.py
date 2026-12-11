@@ -589,10 +589,11 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
             CastReticle("hit", 260, 300, 0.95, 0.95, 0, 120),
         ])
 
-        coastal = SimpleNamespace(detect_cast_reticle=lambda _f: next(ret_seq, None))
+        coastal = SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(ret_seq, None))
         rt = SimpleNamespace(
             stopped=False,
             controller=object(),
+            capture_vertical_scale=1.0,
             capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
             sleep=lambda _s: None,
             find_text=lambda *a, **kw: None,
@@ -813,6 +814,7 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
         rt = SimpleNamespace(
             stopped=False,
             controller=object(),
+            capture_vertical_scale=1.0,
             capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
             sleep=lambda _s: None,
             find_text=lambda *a, **kw: None,
@@ -833,7 +835,7 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
             CastReticle("miss", 428, 332, 0.9, 0.4, 8, 50),
             CastReticle("red", 900, 300, 0.2, 0.6, 0, 500),
         ])
-        coastal_miss = SimpleNamespace(detect_cast_reticle=lambda _f: next(ret_miss, None))
+        coastal_miss = SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(ret_miss, None))
         with (
             patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
@@ -862,7 +864,7 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
             CastReticle("miss", 450, 320, 0.9, 0.4, 8, 50),
             CastReticle("red", 900, 320, 0.2, 0.6, 0, 500),
         ])
-        coastal_clamp = SimpleNamespace(detect_cast_reticle=lambda _f: next(ret_clamp, None))
+        coastal_clamp = SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(ret_clamp, None))
         with (
             patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
@@ -893,7 +895,7 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
             CastReticle("miss", 428, 332, 0.9, 0.4, 8, 50),
             CastReticle("hit", 320, 300, 0.95, 0.95, 0, 120),
         ])
-        coastal_stat = SimpleNamespace(detect_cast_reticle=lambda _f: next(ret_stat, None))
+        coastal_stat = SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(ret_stat, None))
         with (
             patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
@@ -1069,10 +1071,11 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
             CastReticle("miss", 620, 300, 0.9, 0.4, 8, 50),
             CastReticle("hit", 775, 300, 0.95, 0.95, 0, 120),
         ])
-        coastal = SimpleNamespace(detect_cast_reticle=lambda _f: next(ret_seq, None))
+        coastal = SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(ret_seq, None))
         rt = SimpleNamespace(
             stopped=False,
             controller=object(),
+            capture_vertical_scale=1.0,
             capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
             sleep=lambda _s: None,
             find_text=lambda *a, **kw: None,
@@ -1223,6 +1226,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         rt = SimpleNamespace(
             stopped=False,
             controller=object(),
+            capture_vertical_scale=1.0,
             capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
             sleep=_sleep,
             find_text=lambda *a, **kw: None,
@@ -1410,6 +1414,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         rt = SimpleNamespace(
             stopped=False,
             controller=object(),
+            capture_vertical_scale=1.0,
             capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
             sleep=_sleep,
             find_text=lambda *a, **kw: None,
@@ -1677,6 +1682,7 @@ class TestBazaarCompetitionAvoidance(unittest.TestCase):
         rt = SimpleNamespace(
             stopped=False,
             controller=object(),
+            capture_vertical_scale=1.0,
             capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
             sleep=lambda _s: None,
             find_text=lambda *a, **kw: None,
@@ -2161,6 +2167,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         rt = SimpleNamespace(
             stopped=False,
             controller=object(),
+            capture_vertical_scale=1.0,
             capture=lambda: frame,
             sleep=_sleep,
             log=lambda *a, **kw: None,

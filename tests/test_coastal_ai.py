@@ -1385,6 +1385,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         rt = SimpleNamespace(
             stopped=False,
             controller=object(),
+            capture_vertical_scale=1.0,
             capture=lambda: frame,
             sleep=_sleep,
             find_text=lambda *a, **kw: None,
@@ -1481,6 +1482,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         rt = SimpleNamespace(
             stopped=False,
             controller=object(),
+            capture_vertical_scale=1.0,
             capture=lambda: frame,
             sleep=_sleep,
             find_text=lambda *a, **kw: None,
@@ -1560,6 +1562,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         rt = SimpleNamespace(
             stopped=False,
             controller=object(),
+            capture_vertical_scale=1.0,
             capture=lambda: frame,
             sleep=_sleep,
             find_text=lambda *a, **kw: None,
@@ -1613,6 +1616,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         rt = SimpleNamespace(
             stopped=False,
             controller=object(),
+            capture_vertical_scale=1.0,
             capture=lambda: frame,
             sleep=_sleep,
             find_text=lambda *a, **kw: None,
@@ -1756,6 +1760,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         rt = SimpleNamespace(
             stopped=False,
             controller=object(),
+            capture_vertical_scale=1.0,
             capture=lambda: frame,
             sleep=_sleep,
             find_text=lambda *a, **kw: None,

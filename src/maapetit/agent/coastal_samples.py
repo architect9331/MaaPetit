@@ -18,7 +18,7 @@ import secrets
 import struct
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 import urllib.request
 from pathlib import Path
 
@@ -28,6 +28,25 @@ import numpy as np
 from maapetit.agent.img_types import Frame
 from maapetit.agent.diagnostics import diagnostic_image
 from maapetit.paths import app_root
+
+if TYPE_CHECKING:
+    from maapetit.agent.coastal_vision import AimResult, FishShadow
+
+
+class _InfoController(Protocol):
+    @property
+    def info(self) -> Any: ...
+
+
+class _AimSampler(Protocol):
+    def submit(
+        self,
+        frame: Frame | None,
+        event: str,
+        *,
+        meta: Mapping[str, Any] | None = None,
+        priority: bool | None = None,
+    ) -> object: ...
 
 ROOT = app_root()
 DAILY_SAMPLE_LIMIT = 10
@@ -345,7 +364,7 @@ def _is_windows_hdr_enabled() -> bool | None:
         return None
 
 
-def _read_controller_hdr_info(controller) -> tuple[bool | None, bool | None]:
+def _read_controller_hdr_info(controller: _InfoController | None) -> tuple[bool | None, bool | None]:
     """Read `(hdr_monitor_active, hdr_tonemap)` booleans from `controller.info` if available."""
     if controller is None:
         return None, None
@@ -363,7 +382,7 @@ def _read_controller_hdr_info(controller) -> tuple[bool | None, bool | None]:
     )
 
 
-def collect_environment_metadata(controller=None) -> dict[str, Any]:
+def collect_environment_metadata(controller: _InfoController | None = None) -> dict[str, Any]:
     """Collect compact, strictly PII-free graphics & display context for sample telemetry."""
     out: dict[str, Any] = {}
     gfx = _read_game_graphics_settings()
@@ -582,7 +601,8 @@ class CoastalSampleCollector:
         *,
         mode: str = "coastal",
         quota_path: Path = _QUOTA_FILE,
-        controller=None,
+        controller: _InfoController | None = None,
+        enabled: bool | None = None,
     ) -> None:
         enabled_env = os.environ.get("PI_MAAPETIT_COASTAL_SAMPLES", "0").strip()
         dev_env = os.environ.get("PI_MAAPETIT_DEV_MODE", "0").strip()
@@ -593,9 +613,13 @@ class CoastalSampleCollector:
         self.quota_path = quota_path
         self.controller = controller
         self.enabled = (
-            enabled_env == "1"
-            and dev_env != "1"
-            and url.startswith("https://")
+            bool(enabled)
+            if enabled is not None
+            else (
+                enabled_env == "1"
+                and dev_env != "1"
+                and url.startswith("https://")
+            )
         )
         self._event_counts: dict[str, int] = {}
         self._last_event_at: dict[str, float] = {}
@@ -613,7 +637,7 @@ class CoastalSampleCollector:
         *,
         meta: Mapping[str, Any] | None = None,
         priority: bool | None = None,
-        controller=None,
+        controller: _InfoController | None = None,
     ) -> bool:
         """Queue a single UID-masked frame if opt-in, per-run caps, and daily quota allow."""
         if not self.enabled or frame is None or frame.size == 0 or event not in _VALID_EVENTS:
@@ -678,9 +702,9 @@ class CoastalSampleCollector:
         thread.start()
         return True
 
-    def maybe_capture_lighting_shift(self, frame: Frame | None) -> bool:
+    def maybe_capture_lighting_shift(self, frame: Frame) -> bool:
         """Capture a sample if >= 15 min elapsed and weather/time-of-day lighting shifted."""
-        if not self.enabled or frame is None or frame.size == 0:
+        if not self.enabled or frame.size == 0:
             return False
         now = time.monotonic()
         if now - self._last_climate_check_at < LIGHTING_CHECK_INTERVAL_SEC:
@@ -702,11 +726,11 @@ class CoastalSampleCollector:
 
 
 def submit_aim_samples(
-    sampler,
-    aim_res,
+    sampler: _AimSampler,
+    aim_res: AimResult,
     *,
     pre_aim_frame: Frame | None = None,
-    target=None,
+    target: FishShadow | None = None,
     bite_outcome: str | None = None,
     catch_name: str | None = None,
     catch_rarity: str | None = None,
@@ -714,7 +738,7 @@ def submit_aim_samples(
     extra_meta: Mapping[str, Any] | None = None,
 ) -> None:
     """Submit paired pre-aim & reticle-state samples from an `AimResult` with unified metadata."""
-    if sampler is None or aim_res is None or aim_res.status in ("stamina", "stopped"):
+    if aim_res.status in ("stamina", "stopped"):
         return
 
     meta: dict[str, Any] = {}
@@ -724,20 +748,20 @@ def submit_aim_samples(
         meta["area_px"] = int(target.area_px)
         src = str(aim_res.target_source or target.source)
         meta["source"] = src
-        meta["is_gold"] = bool(target.is_gold or getattr(aim_res, "target_is_gold", False))
+        meta["is_gold"] = bool(target.is_gold or aim_res.target_is_gold)
         if target.source in ("ai_fish", "ai_gold"):
             meta["ai_conf"] = round(float(target.peak_contrast) / 100.0, 3)
-        elif getattr(aim_res, "target_conf", None) is not None:
+        elif aim_res.target_conf is not None:
             meta["ai_conf"] = round(float(aim_res.target_conf), 3)
     else:
-        if getattr(aim_res, "target_box", None) is not None:
+        if aim_res.target_box is not None:
             bx, by, bw, bh = aim_res.target_box
             meta["box"] = [int(bx), int(by), int(bw), int(bh)]
             meta["target_xy"] = [round(bx + bw * 0.5, 1), round(by + bh * 0.5, 1)]
         if aim_res.target_source:
             meta["source"] = str(aim_res.target_source)
-        meta["is_gold"] = bool(getattr(aim_res, "target_is_gold", False))
-        if getattr(aim_res, "target_conf", None) is not None:
+        meta["is_gold"] = bool(aim_res.target_is_gold)
+        if aim_res.target_conf is not None:
             meta["ai_conf"] = round(float(aim_res.target_conf), 3)
 
     if aim_res.drop_xy is not None:
@@ -803,8 +827,8 @@ def submit_aim_samples(
                     meta={**cancel_meta, "frame_kind": "pre_aim"},
                     priority=True,
                 )
-            miss_frame = getattr(aim_res, "miss_frame", None)
-            miss_xy = getattr(aim_res, "miss_xy", None)
+            miss_frame = aim_res.miss_frame
+            miss_xy = aim_res.miss_xy
             if miss_frame is not None and miss_xy is not None:
                 sampler.submit(
                     miss_frame,
@@ -825,8 +849,8 @@ def submit_aim_samples(
             )
     elif aim_res.status == "fallback_cast":
         if aim_res.rejected_sources:
-            miss_frame = getattr(aim_res, "miss_frame", None)
-            miss_xy = getattr(aim_res, "miss_xy", None)
+            miss_frame = aim_res.miss_frame
+            miss_xy = aim_res.miss_xy
             src_frame = miss_frame if miss_frame is not None else pre_aim_frame
             fk = "reticle_miss" if miss_frame is not None else "pre_aim"
             miss_meta = {
@@ -839,8 +863,8 @@ def submit_aim_samples(
             if src_frame is not None:
                 sampler.submit(src_frame, "reticle_miss", meta=miss_meta, priority=True)
 
-    red_frame = getattr(aim_res, "red_frame", None)
-    red_xy = getattr(aim_res, "red_xy", None)
+    red_frame = aim_res.red_frame
+    red_xy = aim_res.red_xy
     if red_frame is not None and red_xy is not None:
         sampler.submit(
             red_frame,

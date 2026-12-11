@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 import math
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
@@ -27,6 +28,11 @@ import numpy as np
 from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
 from maapetit.agent.daily.runtime import RESOURCE
+
+if TYPE_CHECKING:
+    from maapetit.agent.daily.runtime import Runtime
+    from maapetit.agent.fishing_vision import FishingVision
+    from maapetit.agent.navigation.controller import ForegroundInput
 
 
 COAST_RED_LINE_ROI = (80, 100, 1120, 480)
@@ -225,7 +231,7 @@ def match_fish_shadow(
 
 
 def reacquire_nearby_fish(
-    runtime,
+    runtime: Runtime,
     target: FishShadow,
     detect_candidates: Callable[[Frame], Iterable[FishShadow]],
     *,
@@ -348,6 +354,7 @@ class CoastalAdaptiveTracker:
         self.branch_bias: dict[str, float] = {b: 1.0 for b in ADAPTIVE_FISH_BRANCHES}
         self.hit_count: int = 0
         self.false_positive_count: int = 0
+        self.px_per_deg: float | None = None
         self.verify_reject_streak: int = 0
         self._verify_reject_source: str | None = None
         self.last_activity_at: float | None = None
@@ -3301,17 +3308,14 @@ class CoastalVision:
 
 
 def detect_runtime_reticle(
-    coastal: CoastalVision, runtime, frame: Frame, *, hint_xy: tuple[int, int] | None = None,
+    coastal: CoastalVision,
+    runtime: Runtime,
+    frame: Frame,
+    *,
+    hint_xy: tuple[int, int] | None = None,
 ) -> CastReticle | None:
-    scale = getattr(runtime, "capture_vertical_scale", 1.0)
-    if scale != 1.0:
-        return coastal.detect_cast_reticle(frame, hint_xy=hint_xy, vertical_scale=scale)
-    if hint_xy is not None:
-        try:
-            return coastal.detect_cast_reticle(frame, hint_xy=hint_xy)
-        except TypeError:
-            pass
-    return coastal.detect_cast_reticle(frame)
+    scale = runtime.capture_vertical_scale
+    return coastal.detect_cast_reticle(frame, hint_xy=hint_xy, vertical_scale=scale)
 
 
 def _fish_tracking_radius(dt: float) -> float:
@@ -3355,10 +3359,10 @@ class _ReticleHistory:
 
 
 def aim_and_cast_reticle(
-    runtime,
-    adapter,
+    runtime: Runtime,
+    adapter: ForegroundInput,
     coastal: CoastalVision,
-    fishing_vision,
+    fishing_vision: FishingVision,
     *,
     mode: str = "stationary",
     initial_target: FishShadow | None = None,
@@ -3369,7 +3373,7 @@ def aim_and_cast_reticle(
     fish_detector: Callable[[Frame], list[FishShadow]] | None = None,
     cancel_direction: str | None = None,
     tracker: CoastalAdaptiveTracker | None = None,
-    abort_check=None,
+    abort_check: Callable[[Frame, CastReticle | None], str | None] | None = None,
     verify_fish_before_release: bool = False,
     predictive_lead: bool = True,
 ) -> AimResult:
@@ -3464,7 +3468,7 @@ def aim_and_cast_reticle(
     first_live_snap = True
     live_fish_synced = False
     last_frame = runtime.capture()
-    vertical_scale = getattr(runtime, "capture_vertical_scale", 1.0)
+    vertical_scale = runtime.capture_vertical_scale
     gain_y /= vertical_scale
 
     def _reanchor_live_fish(fish: FishShadow) -> None:
@@ -4316,7 +4320,7 @@ def aim_and_cast_reticle(
         if runtime.stopped:
             return AimResult("stopped", chk, drop_xy)
         if not cancelled_on_red:
-            if getattr(fishing_vision, "rod_action_ready", False):
+            if fishing_vision.rod_action_ready:
                 chk = retract_if_line_still_active(runtime, adapter, fishing_vision, chk)
             elif (
                 last_ret is not None
