@@ -429,6 +429,7 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
 
         # _is_auto_eat_hud_clear 拦截地图/来电/抛竿激活态。
         exp = object.__new__(exp_mod.Exploration)
+        exp._detector = SimpleNamespace(ready=False)
         exp._fishing_vision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=True, is_tool_visible=lambda _f: True, is_fishing_rod_equipped=lambda _f: True, is_fishing_rod_active=lambda _f: True)
         blank = np.zeros((720, 1280, 3), dtype=np.uint8)
         self.assertFalse(exp._is_auto_eat_hud_clear(blank, tab_visible=False))
@@ -456,6 +457,7 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
                 self.assertTrue(vision.is_tool_visible(frame))
                 with patch.object(fv_mod, "is_map_overlay_frame", return_value=True):
                     exp = object.__new__(exp_mod.Exploration)
+                    exp._detector = SimpleNamespace(ready=False)
                     exp._fishing_vision = vision
                     self.assertTrue(exp._is_tab_hud_visible(frame))
                     self.assertFalse(exp._is_auto_eat_hud_clear(frame, tab_visible=True))

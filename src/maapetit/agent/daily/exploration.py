@@ -16,7 +16,7 @@ Design follows MaaNikki's resident exploration architecture:
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import time as wall_time
@@ -27,7 +27,8 @@ import numpy as np
 
 from maapetit.agent.img_types import Frame, I16Array, MaskBool
 from maapetit.agent.client_config import node_action_params
-from maapetit.agent.daily.runtime import RESOURCE, Runtime
+from maapetit.agent.daily.runtime import OCRHit, RESOURCE, Runtime
+from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import DisplayProfile, GameFrameSizeError, require_game_frame, scale_bottom_anchored_roi
 from maapetit.agent.mouse_guard import has_unmodified_key_down, is_any_key_down
 from maapetit.agent.navigation.beacon_nav import VK_LSHIFT, sprint_button_state
@@ -37,7 +38,14 @@ from maapetit.agent.scheduling import PeriodicSchedule
 from maapetit.agent.task_control import TaskStopped, active_session
 
 if TYPE_CHECKING:
+    from maapetit.agent.claim_assist import CollectionAssistVision
     from maapetit.agent.coastal_vision import CoastalVision
+    from maapetit.agent.cooking_vision import CookingVision
+    from maapetit.agent.crafting_vision import CraftingVision
+    from maapetit.agent.fishing_vision import FishingVision
+    from maapetit.agent.food_vision import FoodVision
+    from maapetit.agent.rhythm_vision import RhythmVision
+    from maapetit.agent.tongs_vision import BugNetVision, TongsVision
 
 
 # Normalized 1280x720 ROIs calibrated from launch-day 《星布谷地》 screenshots.
@@ -265,13 +273,10 @@ def match_dialogue_choice_blacklist(
     blacklist: Iterable[str],
 ) -> str | None:
     """Return the first blacklisted keyword hit by any visible choice text line, else None."""
-    norm_rules = [(_normalize_choice_text(kw), kw) for kw in blacklist if isinstance(kw, str)]
-    norm_rules = [(nkw, raw) for nkw, raw in norm_rules if nkw]
+    norm_rules = [(nkw, kw) for kw in blacklist if (nkw := _normalize_choice_text(kw))]
     if not norm_rules:
         return None
     for text in texts:
-        if not isinstance(text, str):
-            continue
         norm = _normalize_choice_text(text)
         if not norm:
             continue
@@ -304,8 +309,7 @@ def choice_menu_roi(
 class _AssistFrameCache:
     tab_visible_resolved: bool = False
     tab_visible_value: bool | None = None
-    yellow_candidates_computed: bool = False
-    yellow_candidates_value: list[tuple[int, int, int, int]] = field(default_factory=list)
+    yellow_candidates: list[tuple[int, int, int, int]] | None = None
     eat_checked: bool = False
     eat_blocks_stamina_tools: bool = False
 
@@ -319,10 +323,9 @@ class _AssistFrameCache:
         self,
         resolve: Callable[[], list[tuple[int, int, int, int]]],
     ) -> list[tuple[int, int, int, int]]:
-        if not self.yellow_candidates_computed:
-            self.yellow_candidates_value = resolve()
-            self.yellow_candidates_computed = True
-        return self.yellow_candidates_value
+        if self.yellow_candidates is None:
+            self.yellow_candidates = resolve()
+        return self.yellow_candidates
 
     def begin_eat_check(self, initial_blocked: bool) -> None:
         self.eat_checked = False
@@ -337,7 +340,7 @@ class _AssistFrameCache:
 
 @dataclass
 class _ChoiceMenuCache:
-    sig: Frame | None = None
+    sig: I16Array | None = None
     matched: str | None = None
     empty_streak: int = 0
     logged_kw: str | None = None
@@ -378,7 +381,7 @@ class PickupDetector:
         self._exact_labels: tuple[str, ...] = ()
         self._blacklist: tuple[str, ...] = ()
         self._extra_whitelist: tuple[str, ...] = ()
-        self._last_rejected_sig: Frame | None = None
+        self._last_rejected_sig: I16Array | None = None
         self._last_rejected_at: float = 0.0
         self.configure_filter(
             exact_labels=exact_labels,
@@ -493,24 +496,23 @@ class PickupDetector:
         self._last_rejected_at = 0.0
 
     @staticmethod
-    def _pill_row_hits[T](row_hits: list[T]) -> list[T]:
+    def _pill_row_hits(row_hits: list[OCRHit]) -> list[OCRHit]:
         """Keep the leftmost contiguous OCR cluster belonging to the `[F]` interact pill."""
         if len(row_hits) <= 1:
             return row_hits
         pill_hits = [row_hits[0]]
-        prev_box = getattr(row_hits[0], "box", None)
+        prev_box = row_hits[0].box
         for hit in row_hits[1:]:
-            box = getattr(hit, "box", None)
-            if prev_box and len(prev_box) >= 4 and box and len(box) >= 4:
-                gap = box[0] - (prev_box[0] + prev_box[2])
-                if gap > 24:
-                    break
+            box = hit.box
+            gap = box[0] - (prev_box[0] + prev_box[2])
+            if gap > 24:
+                break
             pill_hits.append(hit)
             prev_box = box
         return pill_hits
 
-    def detect(self, frame: Frame | None, runtime: Runtime | None = None) -> PickupHit | None:
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+    def detect(self, frame: Frame, runtime: Runtime | None = None) -> PickupHit | None:
+        if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         if not self._exact_labels and not self._extra_whitelist:
             return None
@@ -564,16 +566,9 @@ class PickupDetector:
             row_hits = [
                 h
                 for h in hits
-                if getattr(h, "text", "").strip()
-                and (
-                    not getattr(h, "box", None)
-                    or len(h.box) < 4
-                    or abs((h.box[1] + h.box[3] / 2.0) - fy) <= 18.0
-                )
+                if h.text.strip() and abs((h.box[1] + h.box[3] / 2.0) - fy) <= 18.0
             ]
-            row_hits.sort(
-                key=lambda h: h.box[0] if getattr(h, "box", None) and len(h.box) >= 4 else 0
-            )
+            row_hits.sort(key=lambda h: h.box[0])
             pill_hits = self._pill_row_hits(row_hits)
             combined_label = _normalize_pickup_text("".join(h.text for h in pill_hits))
             if combined_label and (
@@ -700,10 +695,7 @@ class DialogueDetector:
     ]:
         if abs(vertical_scale - 1.0) < 1e-6:
             return (self._quote_template, self._arrow_templates, self._dots_templates)
-        cache = getattr(self, "_scaled_templates", None)
-        if cache is None:
-            cache = {}
-            self._scaled_templates = cache
+        cache = self._scaled_templates
         cached = cache.get(vertical_scale)
         if cached is not None:
             return cached
@@ -888,15 +880,12 @@ class DialogueDetector:
         return False
 
     def _interact_f_for_scale(self, vertical_scale: float) -> Frame | None:
-        tpl = getattr(self, "_interact_f_template", None)
+        tpl = self._interact_f_template
         if tpl is None:
             return None
         if abs(vertical_scale - 1.0) < 1e-6:
             return tpl
-        cache = getattr(self, "_scaled_interact_f", None)
-        if cache is None:
-            cache = {}
-            self._scaled_interact_f = cache
+        cache = self._scaled_interact_f
         cached = cache.get(vertical_scale)
         if cached is not None:
             return cached
@@ -930,12 +919,12 @@ class DialogueDetector:
 
     def detect(
         self,
-        frame: Frame | None,
+        frame: Frame,
         *,
         include_waiting: bool = False,
         vertical_scale: float | None = None,
     ) -> DialogueHit | None:
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+        if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         v_scale = self._resolve_vertical_scale(vertical_scale)
         if not self._has_cream_bubble_body(frame, vertical_scale=v_scale):
@@ -1057,14 +1046,14 @@ class Exploration(Runtime):
         super().__init__(context)
         self._detector = DialogueDetector(vertical_scale_fn=lambda: self.capture_vertical_scale)
         self._pickup = PickupDetector()
-        self._fishing_vision = None
-        self._food_vision = None
-        self._tongs_vision = None
-        self._bug_vision = None
-        self._rhythm_vision = None
-        self._cooking_vision = None
-        self._crafting_vision = None
-        self._collection_vision = None
+        self._fishing_vision: FishingVision | None = None
+        self._food_vision: FoodVision | None = None
+        self._tongs_vision: TongsVision | None = None
+        self._bug_vision: BugNetVision | None = None
+        self._rhythm_vision: RhythmVision | None = None
+        self._cooking_vision: CookingVision | None = None
+        self._crafting_vision: CraftingVision | None = None
+        self._collection_vision: CollectionAssistVision | None = None
         self._tool_tab_tpl: Frame | None = None
         self._last_frame_size_error: str | None = None
         self._coastal_reticle_checked: bool = False
@@ -1083,13 +1072,11 @@ class Exploration(Runtime):
         return cv2.resize(gray, (64, 16), interpolation=cv2.INTER_AREA).astype(np.int16)
 
     @staticmethod
-    def _sig_changed(prev: Frame | None, curr: Frame | None) -> bool:
-        if prev is None or curr is None:
-            return True
+    def _sig_changed(prev: I16Array, curr: I16Array) -> bool:
         return float(np.abs(prev - curr).mean()) >= 3.5
 
     @staticmethod
-    def _bubble_text_changed(prev: Frame | None, curr: Frame | None) -> bool:
+    def _bubble_text_changed(prev: I16Array | None, curr: I16Array | None) -> bool:
         """Detect text changes inside the opaque cream bubble, including short 1-line pages.
 
         A single short line occupies only ~1.5-2.5% of the bubble interior, so replacing
@@ -1197,7 +1184,7 @@ class Exploration(Runtime):
             return (cache.matched is not None, cache.matched)
 
         ocr_hits = self.ocr(roi=menu_roi, frame=frame)
-        texts = [h.text for h in ocr_hits if isinstance(h.text, str) and h.text.strip()]
+        texts = [h.text for h in ocr_hits if h.text.strip()]
         if not texts:
             next_empty = empty_streak + 1
             if next_empty < 2:
@@ -1288,26 +1275,8 @@ class Exploration(Runtime):
         cx, cy = viewport.to_capture(*point)
         if not foreground:
             return adapter.click_window_pos(cx, cy, self._assist_pause, seconds=seconds, ref_size=viewport.frame_size)
-        user32 = getattr(adapter, "user32", None)
-        saved_pos: tuple[int, int] | None = None
-        if user32 is not None and hasattr(user32, "GetCursorPos") and hasattr(user32, "SetCursorPos"):
-            try:
-                import ctypes
-                from ctypes import wintypes
-
-                pt = wintypes.POINT()
-                if user32.GetCursorPos(ctypes.byref(pt)):
-                    saved_pos = (int(pt.x), int(pt.y))
-            except Exception:
-                saved_pos = None
-        try:
+        with adapter.restore_cursor():
             return bool(self.controller.post_click(cx, cy).wait().succeeded)
-        finally:
-            if saved_pos is not None and user32 is not None:
-                try:
-                    user32.SetCursorPos(saved_pos[0], saved_pos[1])
-                except Exception:
-                    pass
 
     def _press_escape(self, adapter: ForegroundInput, foreground: bool) -> bool:
         if foreground:
@@ -1325,12 +1294,12 @@ class Exploration(Runtime):
             self._tool_tab_tpl = np.ascontiguousarray(raw)
         return self._tool_tab_tpl
 
-    def _is_tab_hud_visible(self, frame: Frame | None) -> bool | None:
+    def _is_tab_hud_visible(self, frame: Frame) -> bool | None:
         """Fast (<0.08ms) check for whether the 3D idle HUD (`Tab` tool badge) is visible.
 
         Returns True/False when the template is loaded, or None when unavailable.
         """
-        if frame is None or frame.ndim != 3 or frame.shape[0] < 630 or frame.shape[1] < 1265:
+        if frame.ndim != 3 or frame.shape[0] < 630 or frame.shape[1] < 1265:
             return None
         if self._fishing_vision is not None and self._fishing_vision.tool_tab_ready:
             return self._fishing_vision.is_tool_visible(frame)
@@ -1353,23 +1322,20 @@ class Exploration(Runtime):
             is_map_overlay_frame,
         )
 
-        fv = getattr(self, "_fishing_vision", None)
+        fv = self._fishing_vision
         if fv is not None:
             if is_cast_line_active(fv, frame):
                 return False
-            if getattr(fv, "rod_action_ready", False):
-                is_act = getattr(fv, "is_fishing_rod_active", None)
-                if callable(is_act) and is_act(frame):
-                    return False
+            if fv.rod_action_ready and fv.is_fishing_rod_active(frame):
+                return False
         if (
             is_map_overlay_frame(frame)
             or detect_incoming_call_popup(frame) is not None
             or detect_friend_summary_popup(frame) is not None
         ):
             return False
-        detector = getattr(self, "_detector", None)
         return not (
-            detector is not None and detector.ready and detector.detect(frame, include_waiting=True) is not None
+            self._detector.ready and self._detector.detect(frame, include_waiting=True) is not None
         )
 
     def _assist_click(self, adapter: ForegroundInput, x: int, y: int, post_delay: float = 0.65) -> bool:
@@ -1437,7 +1403,7 @@ class Exploration(Runtime):
             self._assist_pause(post_delay)
         return ok
 
-    def _tap_binding(self, adapter: ForegroundInput, binding) -> bool:
+    def _tap_binding(self, adapter: ForegroundInput, binding: Binding) -> bool:
         if binding.kind == "mouse":
             return adapter.click_mouse(binding.code, seconds=0.04)
         return bool(self.controller.post_click_key(binding.code).wait().succeeded)
@@ -1445,22 +1411,18 @@ class Exploration(Runtime):
     def _hold_binding_interruptible(
         self,
         adapter: ForegroundInput,
-        binding,
+        binding: Binding,
         seconds: float,
     ) -> bool:
         if binding.kind == "mouse":
             return adapter.click_mouse(binding.code, seconds=min(max(float(seconds), 0.01), 1.0))
-        post_down = getattr(self.controller, "post_key_down", None)
-        post_up = getattr(self.controller, "post_key_up", None)
-        if not (callable(post_down) and callable(post_up)):
-            return bool(self.controller.post_click_key(binding.code).wait().succeeded)
         code = binding.code
         if code in adapter.held:
             return False
         adapter.held.add(code)
         pressed = False
         try:
-            pressed = bool(post_down(code).wait().succeeded)
+            pressed = bool(self.controller.post_key_down(code).wait().succeeded)
             if not pressed:
                 return False
             deadline = wall_time.monotonic() + max(0.0, float(seconds))
@@ -1509,7 +1471,7 @@ class Exploration(Runtime):
             return True
         return self._tap_binding(adapter, binding)
 
-    def _run_auto_reel(self, adapter: ForegroundInput, vision):
+    def _run_auto_reel(self, adapter: ForegroundInput, vision: FishingVision):
         """Reel a hooked fish with initial lift hold, red-line pulsing, and background support."""
         from maapetit.agent.coastal_vision import CoastalVision, detect_runtime_reticle
         from maapetit.agent.fishing_vision import run_reel_loop
@@ -1859,14 +1821,14 @@ class Exploration(Runtime):
         last_dialogue_seen_at = 0.0
         dialogue_burst_active = False
         dialogue_miss_since: float | None = None
-        last_teardrop_sig: Frame | None = None
+        last_teardrop_sig: I16Array | None = None
         last_teardrop_at = 0.0
-        typing_acted_sig: Frame | None = None
+        typing_acted_sig: I16Array | None = None
         typing_acted_at = 0.0
-        last_choice_sig: Frame | None = None
+        last_choice_sig: I16Array | None = None
         last_choice_at = 0.0
         bg_key_stall_count = 0
-        bg_key_last_sig: Frame | None = None
+        bg_key_last_sig: I16Array | None = None
         bg_use_click_fallback = False
         fp_reject_sig: I16Array | None = None
         fp_stalled_sig: I16Array | None = None
@@ -1986,7 +1948,9 @@ class Exploration(Runtime):
                 frame_cache = _AssistFrameCache()
 
                 def _get_tab_visible() -> bool | None:
-                    return frame_cache.get_tab_visible(lambda: self._is_tab_hud_visible(frame))
+                    return frame_cache.get_tab_visible(
+                        lambda: self._is_tab_hud_visible(frame) if frame is not None else None
+                    )
 
                 if "rhythm" in due and self._rhythm_vision is not None and run_rhythm_session is not None:
                     rhythm_acted = False
@@ -2440,10 +2404,9 @@ class Exploration(Runtime):
                                 )
                                 detected_account_key = detect_account_key(self, frame=uid_probe_frame)
                                 if assist_fishing_tracker is not None and detected_account_key is not None:
-                                    current_key = str(getattr(assist_fishing_tracker, "account_key", "default") or "default")
+                                    current_key = assist_fishing_tracker.account_key or "default"
                                     if current_key == "default":
-                                        bind_fn = getattr(assist_fishing_tracker, "bind_account_key", None)
-                                        if callable(bind_fn) and bind_fn(detected_account_key):
+                                        if assist_fishing_tracker.bind_account_key(detected_account_key):
                                             current_key = detected_account_key
                                     if current_key != detected_account_key:
                                         assist_fishing_tracker.finish(

@@ -1,7 +1,6 @@
 """Offline regression tests for resident auto-pickup sub-toggles & blacklist/whitelist filtering."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 import unittest
 
 import numpy as np
@@ -14,16 +13,11 @@ from maapetit.agent.daily.exploration import (
     PickupDetector,
     parse_pickup_keywords,
 )
-
-
-@dataclass
-class _FakeOcrHit:
-    text: str
-    box: tuple[int, int, int, int] | None = None
+from maapetit.agent.daily.runtime import OCRHit
 
 
 class _FakeRuntime:
-    def __init__(self, hits: list[_FakeOcrHit]) -> None:
+    def __init__(self, hits: list[OCRHit]) -> None:
         self._hits = hits
         self.ocr_calls = 0
 
@@ -125,8 +119,8 @@ class TestPickupFilter(unittest.TestCase):
         canvas = _draw_f_and_pickup_frame(detector, trailing_text_ink=True)
         # Even with empty blacklist and split OCR tokens ["拾取", "雪球"], must not trigger as bare "拾取".
         rt_split = _FakeRuntime([
-            _FakeOcrHit("拾取", (882, 434, 38, 22)),
-            _FakeOcrHit("雪球", (922, 434, 38, 22)),
+            OCRHit("拾取", (882, 434, 38, 22)),
+            OCRHit("雪球", (922, 434, 38, 22)),
         ])
         self.assertIsNone(detector.detect(canvas, runtime=rt_split))
         self.assertEqual(rt_split.ocr_calls, 1)
@@ -142,8 +136,8 @@ class TestPickupFilter(unittest.TestCase):
         detector = PickupDetector(exact_labels=(PICKUP_LABEL_HARVEST,))
         canvas = _draw_f_and_pickup_frame(detector, include_pickup_tpl=False)
         rt = _FakeRuntime([
-            _FakeOcrHit("采摘", (882, 434, 38, 22)),
-            _FakeOcrHit("莫白", (1010, 434, 36, 22)),
+            OCRHit("采摘", (882, 434, 38, 22)),
+            OCRHit("莫白", (1010, 434, 36, 22)),
         ])
         hit = detector.detect(canvas, runtime=rt)
         self.assertIsNotNone(hit)

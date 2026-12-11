@@ -862,11 +862,12 @@ class TestCookingVision(unittest.TestCase):
                 restored.append((x, y))
                 return 1
 
+        from maapetit.agent.navigation.controller import Win32ForegroundInput
+
         bg_calls: list[tuple[int, int]] = []
-        adapter = SimpleNamespace(
-            user32=_FakeUser32(),
-            click_window_pos=lambda x, y, pause, seconds, ref_size: (bg_calls.append((x, y)) or True),
-        )
+        adapter = Win32ForegroundInput.__new__(Win32ForegroundInput)
+        adapter.user32 = _FakeUser32()
+        adapter.click_window_pos = lambda x, y, pause, seconds, ref_size: (bg_calls.append((x, y)) or True)
 
         self.assertTrue(exp._click_point_restore_cursor(adapter, SAFE_CONTINUE_CLICK, foreground=True))
         self.assertEqual(fg_clicks, [SAFE_CONTINUE_CLICK])
