@@ -165,7 +165,7 @@ class StartGameAction(CustomAction):
                 if net_res.recovered:
                     runtime.log("已进入《星布谷地》游戏主页。")
                     return True
-                if net_res.status == "handback" and net_res.frame is not None:
+                if net_res.status == "handback":
                     frame = net_res.frame
 
                 # 1. Already inside the 3D world / playable HUD -> done!
@@ -220,22 +220,25 @@ class StartGameAction(CustomAction):
                                 # if the dialog is already gone, hand off to prepare_game()'s 15s HWND teardown wait.
                                 try:
                                     cap_job = runtime.controller.post_screencap().wait()
-                                    raw_frame = runtime.controller.cached_image if cap_job.succeeded else None
-                                    viewport, valid_frame = parse_game_frame(raw_frame, runtime.display_profile)
+                                    if not cap_job.succeeded:
+                                        raise RuntimeError("screencap failed")
+                                    viewport, valid_frame = parse_game_frame(
+                                        runtime.controller.cached_image, runtime.display_profile
+                                    )
                                     check_frame = viewport.normalize(valid_frame)
                                 except Exception:
-                                    check_frame = None
-                                if (
-                                    check_frame is not None
-                                    and _is_hwnd_alive(runtime)
-                                    and runtime.find_text(RESTART_KEYWORDS, roi=CENTER_DIALOG_ROI, frame=check_frame) is not None
-                                ):
-                                    retry_btn = runtime.find_text(CONFIRM_KEYWORDS, roi=CENTER_DIALOG_ROI, frame=check_frame) or btn
-                                    rx, ry, rw, rh = retry_btn.box
-                                    runtime.controller.post_click(
-                                        *viewport.to_capture(rx + rw // 2, ry + rh // 2)
-                                    ).wait()
-                                    _wait_window_closed_stoppable(runtime, 2.0)
+                                    pass
+                                else:
+                                    if (
+                                        _is_hwnd_alive(runtime)
+                                        and runtime.find_text(RESTART_KEYWORDS, roi=CENTER_DIALOG_ROI, frame=check_frame) is not None
+                                    ):
+                                        retry_btn = runtime.find_text(CONFIRM_KEYWORDS, roi=CENTER_DIALOG_ROI, frame=check_frame) or btn
+                                        rx, ry, rw, rh = retry_btn.box
+                                        runtime.controller.post_click(
+                                            *viewport.to_capture(rx + rw // 2, ry + rh // 2)
+                                        ).wait()
+                                        _wait_window_closed_stoppable(runtime, 2.0)
                             self.restart_requested = True
                             context.tasker.post_stop()
                             return False

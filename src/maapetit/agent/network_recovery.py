@@ -39,7 +39,7 @@ class _NetworkRuntime(Protocol):
     def stopped(self) -> bool: ...
     @property
     def capture_vertical_scale(self) -> float: ...
-    def capture(self) -> Frame | None: ...
+    def capture(self) -> Frame: ...
     def ocr(
         self,
         *,
@@ -191,7 +191,7 @@ class NetworkModalMatch:
 @dataclass(frozen=True)
 class NetworkRecoveryResult:
     status: str
-    frame: Frame | None = None
+    frame: Frame
     message: str = ""
     retries_in_window: int = 0
 
@@ -626,10 +626,10 @@ class NetworkReconnectGuard:
         self,
         config: NetworkReconnectConfig | None = None,
         *,
-        now_fn: Callable[[], float] | None = None,
+        now_fn: Callable[[], float] = task_time.monotonic,
     ) -> None:
         self.config = config or NetworkReconnectConfig()
-        self._now_fn = now_fn or task_time.monotonic
+        self._now_fn = now_fn
         self._retry_timestamps: list[float] = []
 
     @classmethod
@@ -638,9 +638,8 @@ class NetworkReconnectGuard:
         context: _NodeDataContext | None = None,
         *,
         params: dict[str, object] | None = None,
-        now_fn: Callable[[], float] | None = None,
     ) -> "NetworkReconnectGuard":
-        return cls(load_network_reconnect_config(context, params=params), now_fn=now_fn)
+        return cls(load_network_reconnect_config(context, params=params))
 
     def _prune_window(self, now: float) -> None:
         cutoff = now - max(1.0, float(self.config.window_seconds))
@@ -658,7 +657,7 @@ class NetworkReconnectGuard:
         category: str,
         message: str,
         *,
-        frame: Frame | None = None,
+        frame: Frame,
         retries: int = 0,
     ) -> NetworkRecoveryResult:
         runtime.log(message)
@@ -684,7 +683,7 @@ class NetworkReconnectGuard:
     def check_and_recover(
         self,
         runtime: _NetworkRuntime,
-        frame: Frame | None = None,
+        frame: Frame,
         *,
         fishing_vision: FishingVision | None = None,
         adapter: _Releasable | None = None,
@@ -695,9 +694,7 @@ class NetworkReconnectGuard:
         handback_on_update: bool = False,
     ) -> NetworkRecoveryResult:
         """Detect a network disconnect modal and attempt bounded reconnect back into the 3D world."""
-        curr = runtime.capture() if frame is None else frame
-        if curr is None:
-            return NetworkRecoveryResult("none", frame=curr)
+        curr = frame
 
         modal = detect_network_disconnect_modal(
             runtime,
@@ -756,7 +753,7 @@ class NetworkReconnectGuard:
         ready_streak = 0
         last_ready_at = -1e9
 
-        def _timeout_result(latest_frame: Frame | None) -> NetworkRecoveryResult:
+        def _timeout_result(latest_frame: Frame) -> NetworkRecoveryResult:
             return self._fail(
                 runtime,
                 "reconnect_timeout",
@@ -775,9 +772,6 @@ class NetworkReconnectGuard:
             now = float(self._now_fn())
             if now >= deadline:
                 return _timeout_result(curr)
-            if curr is None:
-                runtime.sleep(min(0.5, max(0.05, deadline - now)))
-                continue
 
             # 1. Check whether a network disconnect modal is still present or re-appeared.
             modal_again = detect_network_disconnect_modal(runtime, curr, require_visual_hint=False)
