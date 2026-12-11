@@ -401,14 +401,13 @@ class Runtime:
         self,
         *,
         roi: Sequence[int] = FULL_ROI,
-        expected: Sequence[str] | None = None,
         frame: Frame | None = None,
     ) -> list[OCRHit]:
         image = self.capture() if frame is None else frame
         override = {
             "MaaPetit_Daily_OCR": {
                 "roi": [int(v) for v in roi],
-                "expected": list(expected) if expected else [".*"],
+                "expected": [".*"],
             }
         }
         t0 = _wall_time.perf_counter()

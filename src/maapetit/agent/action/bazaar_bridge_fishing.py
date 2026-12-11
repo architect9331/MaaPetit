@@ -251,13 +251,12 @@ class BazaarBridgeFishingAction(CustomAction):
             pre_eat_ready_fn=make_pre_eat_ready_fn(fishing_vision, dialogue_detector=dialogue_detector),
             pre_eat_settle_s=0.12,
         )
-        final_frame = latest if latest is not None else frame
         if ate_ok:
             if eaten_now > 0:
                 runtime.log("检测到饥饿值为 0，已自动按 Z 补充食物。", detail=True)
-            return (True, eaten_now, final_frame)
+            return (True, eaten_now, latest)
         runtime.log("连续 2 次按 Z 后饥饿值仍为 0（餐食已耗尽或处于冷却），街市绕桥钓鱼安全停止。")
-        return (False, 0, final_frame)
+        return (False, 0, latest)
 
     def _try_fallback_eat(
         self,

@@ -361,8 +361,7 @@ class FishingAction(CustomAction):
                                 pre_eat_ready_fn=make_pre_eat_ready_fn(vision, dialogue_detector=detector),
                                 pre_eat_settle_s=0.12,
                             )
-                            if after_eat is not None:
-                                pre_frame = after_eat
+                            pre_frame = after_eat
                             if ate_ok:
                                 post_eat_hunger_grace_until = task_time.monotonic() + 5.0
                                 if eaten_now > 0:
