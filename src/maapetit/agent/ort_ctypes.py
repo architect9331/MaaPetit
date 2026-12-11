@@ -385,12 +385,12 @@ class OrtCtypesSession:
         self.backend_device: str = "cpu"  # [gpu patch] "cpu" 或 "dml:<设备号>"
         # [gpu patch] 候选顺序：DirectML（按设备号逐个探测）→ CPU（最后兜底）
         dml_devices = _dml_device_candidates() if _dml_enabled() else []
-        attempts = [(True, d) for d in dml_devices] + [(False, None)]
+        attempts: list[int | None] = [*dml_devices, None]
         buf = (ctypes.c_ubyte * len(model_bytes)).from_buffer_copy(model_bytes)
-        tried_dml = []
+        tried_dml: list[int] = []
         created = False
-        last_error = None
-        for use_dml, dev in attempts:
+        last_error: Exception | None = None
+        for dev in attempts:
             sess_ptr = ctypes.c_void_p(0)
             opts = ctypes.c_void_p(0)
             try:
@@ -402,7 +402,7 @@ class OrtCtypesSession:
                 spin_val = b"1" if allow_spinning else b"0"
                 runtime.check_status(runtime.AddSessionConfigEntry(opts, b"session.intra_op.allow_spinning", spin_val))
                 runtime.check_status(runtime.AddSessionConfigEntry(opts, b"session.inter_op.allow_spinning", spin_val))
-                if use_dml:
+                if dev is not None:
                     tried_dml.append(int(dev))
                     if not _append_dml(runtime, opts, int(dev)):
                         continue
@@ -427,7 +427,7 @@ class OrtCtypesSession:
                 if not sess_ptr.value:
                     continue
                 self._session = sess_ptr
-                self.backend_device = ("dml:%d" % int(dev)) if use_dml else "cpu"
+                self.backend_device = f"dml:{int(dev)}" if dev is not None else "cpu"
                 created = True
                 break
             finally:
@@ -486,6 +486,7 @@ class OrtCtypesSession:
                 except Exception:
                     pass
                 self._session = ctypes.c_void_p(0)
+                self._closed = False
                 self.backend_device = "cpu"
                 opts = ctypes.c_void_p(0)
                 try:
@@ -512,17 +513,24 @@ class OrtCtypesSession:
                         )
                     )
                     self._session = sess_ptr
+                except Exception:
+                    self.close()
+                    raise
                 finally:
                     if opts.value:
                         runtime.ReleaseSessionOptions(opts)
-                in_cnt = ctypes.c_size_t(0)
-                out_cnt = ctypes.c_size_t(0)
-                runtime.check_status(runtime.SessionGetInputCount(self._session, ctypes.byref(in_cnt)))
-                runtime.check_status(runtime.SessionGetOutputCount(self._session, ctypes.byref(out_cnt)))
-                self.input_name = self._query_io_name(is_input=True, index=0)
-                self.output_name = self._query_io_name(is_input=False, index=0)
-                self._in_names = (ctypes.c_char_p * 1)(self.input_name)
-                self._out_names = (ctypes.c_char_p * 1)(self.output_name)
+                try:
+                    in_cnt = ctypes.c_size_t(0)
+                    out_cnt = ctypes.c_size_t(0)
+                    runtime.check_status(runtime.SessionGetInputCount(self._session, ctypes.byref(in_cnt)))
+                    runtime.check_status(runtime.SessionGetOutputCount(self._session, ctypes.byref(out_cnt)))
+                    self.input_name = self._query_io_name(is_input=True, index=0)
+                    self.output_name = self._query_io_name(is_input=False, index=0)
+                    self._in_names = (ctypes.c_char_p * 1)(self.input_name)
+                    self._out_names = (ctypes.c_char_p * 1)(self.output_name)
+                except Exception:
+                    self.close()
+                    raise
 
     def _query_io_name(self, *, is_input: bool, index: int) -> bytes:
         name_ptr = ctypes.c_void_p(0)
@@ -762,6 +770,7 @@ def _dxgi_hardware_adapters() -> list[int]:
             adapter = ctypes.c_void_p(0)
             if enum_adapters1(factory, idx, ctypes.byref(adapter)) != 0 or not adapter:
                 break
+            release_adapter = None
             try:
                 avtbl = ctypes.cast(ctypes.cast(adapter, ctypes.POINTER(ctypes.c_void_p))[0],
                                     ctypes.POINTER(ctypes.c_void_p))
@@ -773,9 +782,14 @@ def _dxgi_hardware_adapters() -> list[int]:
                     is_software = (int(desc.Flags) & 0x2) != 0 or "Basic Render" in desc.Description
                     if not is_software:
                         out.append(idx)
-                release_adapter(adapter)
             except Exception:
                 pass
+            finally:
+                if release_adapter is not None and adapter.value:
+                    try:
+                        release_adapter(adapter)
+                    except Exception:
+                        pass
             idx += 1
         return out
     except Exception as exc:
@@ -792,7 +806,7 @@ def _dxgi_hardware_adapters() -> list[int]:
 
 
 def _dml_device_candidates() -> list[int]:
-    """设备优先级：显式指定的 → DXGI 枚举到的硬件设备（默认 0 号优先）→ 0..3 兜底。"""
+    """设备优先级：显式指定的 → DXGI 枚举到的硬件设备（默认 0 号优先）；仅当枚举为空时回退 0..3。"""
     raw = os.environ.get("MAAPETIT_DML_DEVICE", "").strip()
     out: list[int] = []
     try:
@@ -800,10 +814,8 @@ def _dml_device_candidates() -> list[int]:
             out.append(int(raw))
     except ValueError:
         pass
-    for d in _dxgi_hardware_adapters():
-        if d not in out:
-            out.append(d)
-    for d in (0, 1, 2, 3):
+    hw = _dxgi_hardware_adapters()
+    for d in (hw if hw else (0, 1, 2, 3)):
         if d not in out:
             out.append(d)
     return out

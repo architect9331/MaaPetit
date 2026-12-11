@@ -1,14 +1,10 @@
 """DirectML 可选开关的离线单测（不依赖真实显卡/DLL）。"""
 
 import os
-import sys
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "maapetit" / "agent"))
-
-import ort_ctypes
+from maapetit.agent import ort_ctypes
 
 
 class TestDmlGating(unittest.TestCase):
@@ -36,6 +32,14 @@ class TestDmlGating(unittest.TestCase):
         with patch.dict(os.environ, {"MAAPETIT_DML_DEVICE": "2"}):
             cands = ort_ctypes._dml_device_candidates()
         self.assertEqual(cands[0], 2)
+
+    def test_device_candidates_excludes_software_fallback_when_dxgi_succeeds(self):
+        with (
+            patch.dict(os.environ, {"MAAPETIT_DML_DEVICE": ""}),
+            patch.object(ort_ctypes, "_dxgi_hardware_adapters", return_value=[0]),
+        ):
+            os.environ.pop("MAAPETIT_DML_DEVICE", None)
+            self.assertEqual(ort_ctypes._dml_device_candidates(), [0])
 
 
 if __name__ == "__main__":
