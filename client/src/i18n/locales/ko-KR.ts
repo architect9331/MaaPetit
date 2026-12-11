@@ -1789,7 +1789,7 @@ export default {
     welcomeTitle: 'MaaPetit에 오신 것을 환영합니다',
     welcomeSubtitle: '데스크톱 자동화 및 재배 플래너. {{count}}단계만 마치면 바로 시작할 수 있습니다.',
     githubRepo: '공식 GitHub 저장소',
-    qqGroup: '공식 QQ 그룹: 1131051992 (마감) / 1139251633 / 1129074063',
+    qqGroup: '공식 QQ 그룹: 1131051992 / 1139251633 / 1129074063',
     agreeContinue: '동의하고 계속',
     createQueueTitle: '첫 작업 대기열 만들기',
     recommended: '추천',

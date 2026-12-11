@@ -1030,7 +1030,7 @@ export default {
     freeNoticeTitle: '免费开源防骗声明',
     freeNoticeBody:
       'MaaPetit 完全免费开源，官方从未在闲鱼、淘宝、拼多多等任何平台售卖，也不存在付费卡密或激活码。如果你是通过付费购买获得的本软件，请立即申请退款并举报商家！',
-    freeNoticeChannels: '官方 QQ 群：1131051992（已满） / 1139251633 / 1129074063 · 官方仓库：',
+    freeNoticeChannels: '官方 QQ 群：1131051992 / 1139251633 / 1129074063 · 官方仓库：',
     freeNoticeMirrorNote:
       '注：Mirror酱 仅为可选第三方高速下载通道，软件本体 100% 免费，与任何收费商家无关。',
   },
@@ -1766,7 +1766,7 @@ export default {
     welcomeTitle: '欢迎使用 MaaPetit',
     welcomeSubtitle: '《星布谷地》桌面自动化与种植规划伴侣，完成 {{count}} 步即可开始日常挂机。',
     githubRepo: 'GitHub 官方仓库',
-    qqGroup: '官方 QQ 群：1131051992（已满） / 1139251633 / 1129074063',
+    qqGroup: '官方 QQ 群：1131051992 / 1139251633 / 1129074063',
     agreeContinue: '同意并继续',
     createQueueTitle: '创建第一个任务队列',
     recommended: '推荐',

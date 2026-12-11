@@ -1803,7 +1803,7 @@ export default {
     welcomeTitle: 'MaaPetit へようこそ',
     welcomeSubtitle: 'プチプラネット向け自動化・栽培プランナー。{{count}} ステップで準備完了です。',
     githubRepo: '公式 GitHub リポジトリ',
-    qqGroup: '公式 QQ グループ：1131051992（満員） / 1139251633 / 1129074063',
+    qqGroup: '公式 QQ グループ：1131051992 / 1139251633 / 1129074063',
     agreeContinue: '同意して続行',
     createQueueTitle: '最初のタスクキューを作成',
     recommended: 'おすすめ',

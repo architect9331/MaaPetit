@@ -1763,7 +1763,7 @@ export default {
     welcomeTitle: '歡迎使用 MaaPetit',
     welcomeSubtitle: '《星布谷地》桌面自動化與種植規劃夥伴，完成 {{count}} 步即可開始日常掛機。',
     githubRepo: 'GitHub 官方儲存庫',
-    qqGroup: '官方 QQ 群：1131051992（已滿） / 1139251633 / 1129074063',
+    qqGroup: '官方 QQ 群：1131051992 / 1139251633 / 1129074063',
     agreeContinue: '同意並繼續',
     createQueueTitle: '建立第一個任務佇列',
     recommended: '推薦',
