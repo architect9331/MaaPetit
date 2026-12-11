@@ -799,11 +799,12 @@ STAND_W_TAP_MIN_PX: float = 33.0
 BACKWARD_TURN_S: float = 0.135
 # "进站挥斧": the task tile sits between the road and the trunk, and the axe only reaches the trunk from the
 # tile (live 00:35 run, from the road: no wood from the first 9 big trees, and each whiff's ~1.1 s stumble
-# swallowed the next swing). Step sideways onto it: the trunk right behind the tile stops the walk, so the
-# hold carries a margin, and walking that way also turns the character to the tree.
+# swallowed the next swing). Step sideways onto it: walking that way also turns the character to the tree,
+# and the trunk often stops the walk early (live 01:05 run: blocked ~50 px off the road, a second tap did
+# not move), so a step that ends >= `SPUR_ON_TILE_MIN_PX` out is taken as arrived.
 SPUR_TILE_OFFSET_PX: float = 88.0
-SPUR_ON_TILE_MIN_PX: float = 58.0
-SPUR_STEP_MARGIN_S: float = 0.08
+SPUR_ON_TILE_MIN_PX: float = 46.0
+SPUR_STEP_MARGIN_S: float = 0.04
 SPUR_STEP_MIN_S: float = 0.12
 SPUR_STEP_MAX_S: float = 0.70
 SPUR_STEP_SETTLE_S: float = 0.12
@@ -833,6 +834,24 @@ CRUISE_STEP_S: float = 0.45
 # old 160 px/s model a 58 px offset was trimmed 90 px to the other side). No trim within `TRIM_DEADBAND_PX`.
 LATERAL_STEER_PX_PER_S: float = 300.0
 TRIM_DEADBAND_PX: float = 14.0
+# A corner leg hidden under a tree canopy (live 09:31 and 09:43 runs: the road turned right under a canopy; the
+# runs stopped there as "route end", the 09:43 one after canopy probes had walked ~1.5 cells into the woods):
+# turn anyway when road shows further out within about a row of the feet (live corners: 83-129 columns, plain
+# road: < 30), else peek by rotating the camera toward that side once before calling the end.
+HIDDEN_CORNER_MIN_COLS: int = 50
+HIDDEN_CORNER_MIN_DY: int = -110
+HIDDEN_CORNER_MAX_DY: int = 70
+HIDDEN_CORNER_ROW_TOL_PX: float = 25.0
+# Right after a corner the old leg still shows on the back side within the hidden-corner band.
+HIDDEN_BACK_MIN_PROGRESS_PX: float = 200.0
+PEEK_SIDE_MIN_COLS: int = 20
+# Canopy probes: a few blind steps; more while the road is known to go on under the canopy.
+CANOPY_PROBE_MAX: int = 3
+CANOPY_PROBE_KNOWN_MAX: int = 7
+PROBE_FAR_ROAD_MIN_PX: int = 150
+LEG_CONFIRMED_PROBE_PX: float = 400.0
+PEEK_AHEAD_MIN_PX: int = 400
+PEEK_FAR_MIN_PX: int = 1200
 # A stalled walk (a trunk corner catching the body) trims toward the road column from this offset on.
 STALL_TRIM_MIN_PX: float = 4.0
 LATERAL_TRIM_GAIN: float = 0.8
@@ -1379,6 +1398,15 @@ def run_tree_chopping_loop(
         speed_probe: tuple[float, tuple[ForwardChopTile, ...], float | None] | None = None
         walk_chain = 0
         lateral_facing: str | None = None  # Side the last standing `A`/`D` walked toward.
+        trees_at_yaw_check = 0
+        peek_step = -1
+        # Canopy probes walk forward blind; if they find no road they are walked back (once per road end).
+        probe_walk_s = 0.0
+        canopy_probe_blocked = False
+        # Road known to continue under the canopy ahead: seen further up during the probes, or the leg was
+        # found by its far part (hidden corner / camera peek). Then the probes go on instead of walking back.
+        probe_saw_road = False
+        leg_confirmed = False
         ox, oy = PLAYER_TILE_CENTER_XY
         step_cap = max(1, int(max_grid_steps))
         tree_cap = max(0, int(max_trees))
@@ -1459,17 +1487,29 @@ def run_tree_chopping_loop(
                 if cal_rail is not None and abs(cal_rail - float(ox)) <= RAIL_OFF_ROAD_PX:
                     calibration = _refresh_calibration(frame, preset, calibration, rail_x=cal_rail)
 
-            if align_camera and grid_steps > 0 and grid_steps % 5 == 0:
+            grid = analyze_tile_grid(frame, preset=preset, calibration=calibration)
+            view = observe_forward_view(frame, preset=preset, calibration=calibration)
+            # The game camera also turns by itself (live 01:07 run: ~20 deg right after a tree fell, and once
+            # after a plain `W` step), and a skewed view reads as "off the road" / "chop tile under the
+            # feet". Re-check the grid yaw every 5 steps, and right away whenever the view looks off.
+            view_off = (
+                view.rail_x is None
+                or abs(view.rail_x - float(ox)) > RAIL_OFF_ROAD_PX
+                or grid.center.kind != "path"
+                or trees_chopped != trees_at_yaw_check
+            )
+            if align_camera and ((grid_steps > 0 and grid_steps % 5 == 0) or view_off):
+                trees_at_yaw_check = trees_chopped
                 drift = estimate_grid_skew_deg(frame, preset=preset, calibration=calibration)
                 if drift is not None and abs(drift) > YAW_DRIFT_RETRIM_DEG:
+                    runtime.log(f"镜头偏转 {drift:+.1f}°，先按主路地砖回正镜头。", detail=True)
                     _align_camera_grid_yaw(runtime, adapter, preset, max_iters=3, calibration=calibration)
                     prev_rail_x = None
                     refreshed = runtime.capture()
                     if refreshed is not None:
                         frame = refreshed
-
-            grid = analyze_tile_grid(frame, preset=preset, calibration=calibration)
-            view = observe_forward_view(frame, preset=preset, calibration=calibration)
+                        grid = analyze_tile_grid(frame, preset=preset, calibration=calibration)
+                        view = observe_forward_view(frame, preset=preset, calibration=calibration)
             # Re-measure the walk speed from chop tiles seen before and after the last cruise step.
             if probe is not None and stall_streak == 0:
                 p_dur, p_tiles, p_rail = probe
@@ -1559,7 +1599,10 @@ def run_tree_chopping_loop(
 
             # A. Inline chop tile under the feet (route start / route tip) that was never chopped before.
             remembered_under_feet = any(math.hypot(m.pred_dx, m.pred_dy) <= 60.0 for m in memories)
-            if grid.center.kind == "chop" and not inline_done and not remembered_under_feet:
+            # A side spur next to the feet can bleed into the center cell (skewed view, falling tree): only an
+            # inline tile that also reads as `center` against the road column counts.
+            inline_seen = view.rail_x is None or any(t.side == "center" for t in view.tiles)
+            if grid.center.kind == "chop" and inline_seen and not inline_done and not remembered_under_feet:
                 end_confirm_streak = 0
                 grid, centered_frame = _fine_center_on_chop_tile(runtime, adapter, preset, grid)
                 active_frame = centered_frame if centered_frame is not None else frame
@@ -1645,7 +1688,9 @@ def run_tree_chopping_loop(
                 final_rail, moved_side = _recenter_on_rail(
                     runtime, adapter, preset, calibration, first_turn_s=REVERSE_TURN_S, log_tag="砍树后"
                 )
-                lateral_facing = moved_side or ready_tile.side
+                # The pickup auto-walk usually turns the character back toward the road (live 01:07 run): without
+                # a walk-back tap the facing is unknown, and a turn allowance on the next step overshot ~50 px.
+                lateral_facing = moved_side
                 rail_shift = (
                     final_rail - view.rail_x if final_rail is not None and view.rail_x is not None else 0.0
                 )
@@ -1699,6 +1744,8 @@ def run_tree_chopping_loop(
             if forward_ok or ahead_inline:
                 end_confirm_streak = 0
                 canopy_probe_count = 0
+                probe_walk_s = 0.0
+                probe_saw_road = False
                 # Lateral trim onto the road column, steered while walking (see `_walk_forward_with_trim`).
                 trim_key: str | None = None
                 trim_s = 0.0
@@ -1756,26 +1803,53 @@ def run_tree_chopping_loop(
                 if grid.neighbors[d].kind == "path"
                 and not (d == back_dir and progress_since_corner < 75.0)
             ]
+            hidden_turn = False
+            if not turn_cands:
+                hidden = [
+                    d for d in ("west", "east")
+                    if view.side_far_cols(d) >= HIDDEN_CORNER_MIN_COLS
+                    and HIDDEN_CORNER_MIN_DY <= (view.side_far_dy(d) or 0) <= HIDDEN_CORNER_MAX_DY
+                    and not (d == back_dir and progress_since_corner < HIDDEN_BACK_MIN_PROGRESS_PX)
+                ]
+                if hidden:
+                    turn_cands = [max(hidden, key=view.side_far_cols)]
+                    hidden_turn = True
             if turn_cands:
                 end_confirm_streak = 0
                 canopy_probe_count = 0
+                probe_walk_s = 0.0
+                canopy_probe_blocked = False
+                probe_saw_road = False
+                leg_confirmed = hidden_turn
                 reach = grid.branch_reach_px or {}
-                turn_dir = max(turn_cands, key=lambda d: int(reach.get(d, 0)))
-                # Center on the corner row first.
+                turn_dir = turn_cands[0] if hidden_turn else max(turn_cands, key=lambda d: int(reach.get(d, 0)))
+                # Center on the corner row first (a hidden leg: on the road strip seen further out).
+                c_view = view
                 for _ in range(2):
-                    cxy = grid.neighbors[turn_dir].centroid_xy
-                    if cxy is None or abs(cxy[1] - float(oy)) <= 12.0:
-                        break
-                    dy_c = cxy[1] - float(oy)
+                    if hidden_turn:
+                        hdy = c_view.side_far_dy(turn_dir)
+                        if hdy is None or abs(hdy) <= HIDDEN_CORNER_ROW_TOL_PX:
+                            break
+                        dy_c = float(hdy)
+                    else:
+                        cxy = grid.neighbors[turn_dir].centroid_xy
+                        if cxy is None or abs(cxy[1] - float(oy)) <= 12.0:
+                            break
+                        dy_c = cxy[1] - float(oy)
                     if dy_c < 0.0:
                         _hold_binding_timed(adapter, "forward", max(0.08, min(0.14, abs(dy_c) / FORWARD_PX_PER_S)))
                     else:
-                        _hold_binding_timed(adapter, "backward", max(0.05, min(0.12, abs(dy_c) / FORWARD_PX_PER_S)))
+                        back_turn_s = BACKWARD_TURN_S if hidden_turn else 0.0
+                        _hold_binding_timed(
+                            adapter, "backward", back_turn_s + max(0.05, min(0.12, abs(dy_c) / FORWARD_PX_PER_S))
+                        )
                     runtime.sleep(0.05)
                     c_frame = runtime.capture()
                     if c_frame is None:
                         break
                     grid = analyze_tile_grid(c_frame, preset=preset, calibration=calibration)
+                    if hidden_turn:
+                        c_view = observe_forward_view(c_frame, preset=preset, calibration=calibration)
 
                 q_corner = 1 if turn_dir == "east" else -1
                 _rotate_camera_quarter_turn(runtime, adapter, preset, q_corner, calibration=calibration)
@@ -1788,18 +1862,45 @@ def run_tree_chopping_loop(
                 calibration = _refresh_calibration(post_turn_f, preset, calibration)
                 grid_steps += 1
                 runtime.log(
-                    f"主路到达 90° 转角（向{'右' if turn_dir == 'east' else '左'}转），已同步旋转镜头保持主路竖直朝前。",
+                    f"主路到达 90° 转角（向{'右' if turn_dir == 'east' else '左'}转"
+                    f"{'，拐角被树冠遮住、按远处露出的路判定' if hidden_turn else ''}），已同步旋转镜头保持主路竖直朝前。",
                     detail=True,
                 )
                 continue
 
-            # E. Canopy hiding the next road tile ahead -> probe forward a few times.
-            if canopy_probe_count < 3 and north_nb.canopy_ratio >= CANOPY_OCCLUSION_MIN_RATIO:
+            # E. Canopy hiding the next road tile ahead -> probe forward a few times (further when the road is
+            #    known to go on under it).
+            if view.far_ahead_path_px >= PROBE_FAR_ROAD_MIN_PX:
+                probe_saw_road = True
+            road_known_ahead = probe_saw_road or (leg_confirmed and progress_since_corner < LEG_CONFIRMED_PROBE_PX)
+            if (
+                not canopy_probe_blocked
+                and canopy_probe_count < (CANOPY_PROBE_KNOWN_MAX if road_known_ahead else CANOPY_PROBE_MAX)
+                and north_nb.canopy_ratio >= CANOPY_OCCLUSION_MIN_RATIO
+            ):
                 canopy_probe_count += 1
                 prev_walk_frame = frame
                 _hold_binding_timed(adapter, "forward", float(walk_step_s))
                 runtime.sleep(0.06)
                 pending_progress_px += fwd_speed * max(0.0, float(walk_step_s) - WALK_DEAD_S)
+                probe_walk_s += max(0.0, float(walk_step_s) - WALK_DEAD_S)
+                grid_steps += 1
+                continue
+
+            # E2. The canopy probes found no road and none was ever seen past the canopy: walk them back to the
+            #     road's last tile before deciding (the 09:43 run decided from the woods, where nothing at all
+            #     could be seen any more).
+            if probe_walk_s > 0.0 and not road_known_ahead:
+                back_s = min(1.2, BACKWARD_TURN_S + WALK_DEAD_S + probe_walk_s)
+                runtime.log(f"树冠下往前试探没找到路，退回 S{back_s:.2f} 到路的尽头再判断。", detail=True)
+                _hold_binding_timed(adapter, "backward", back_s)
+                runtime.sleep(0.08)
+                pending_progress_px -= fwd_speed * probe_walk_s
+                probe_walk_s = 0.0
+                canopy_probe_blocked = True
+                end_confirm_streak = 0
+                prev_rail_x = None
+                prev_walk_frame = None
                 grid_steps += 1
                 continue
 
@@ -1810,6 +1911,63 @@ def run_tree_chopping_loop(
                     _pitch_to_top_down(runtime, adapter, steps=2, dy_step=150)
                 runtime.sleep(0.16)
                 continue
+
+            # F2. Last look before calling the end: a canopy beside the feet may hide a corner leg that shows
+            #     from another camera angle -> rotate toward it once, look up the road, rotate back if none.
+            if align_camera and peek_step != grid_steps:
+                peek_step = grid_steps
+                peek_sides = sorted(
+                    (
+                        d for d in ("west", "east")
+                        if (
+                            grid.neighbors[d].canopy_ratio >= CANOPY_OCCLUSION_MIN_RATIO
+                            or view.side_far_cols(d) >= PEEK_SIDE_MIN_COLS
+                        )
+                        and not (d == back_dir and progress_since_corner < HIDDEN_BACK_MIN_PROGRESS_PX)
+                    ),
+                    key=lambda d: (-view.side_far_cols(d), -grid.neighbors[d].canopy_ratio),
+                )
+                found: tuple[str, int, np.ndarray] | None = None
+                for side in peek_sides:
+                    q_peek = 1 if side == "east" else -1
+                    _rotate_camera_quarter_turn(runtime, adapter, preset, q_peek, calibration=calibration)
+                    peek_frame = runtime.capture()
+                    if peek_frame is not None:
+                        p_view = observe_forward_view(peek_frame, preset=preset, calibration=calibration)
+                        p_grid = analyze_tile_grid(peek_frame, preset=preset, calibration=calibration)
+                        runtime.log(
+                            f"终点前转镜头查看{'右' if side == 'east' else '左'}侧：N={p_grid.neighbors['north'].kind} "
+                            f"ahead={p_view.ahead_path_px} far={p_view.far_ahead_path_px}",
+                            detail=True,
+                        )
+                        if (
+                            p_grid.neighbors["north"].kind == "path"
+                            or p_view.ahead_path_px >= PEEK_AHEAD_MIN_PX
+                            or p_view.far_ahead_path_px >= PEEK_FAR_MIN_PX
+                        ):
+                            found = (side, q_peek, peek_frame)
+                            break
+                    _rotate_camera_quarter_turn(runtime, adapter, preset, -q_peek, calibration=calibration)
+                if found is not None:
+                    side, q_peek, peek_frame = found
+                    _rotate_chop_memories(memories, q_peek)
+                    ahead_target_dy = None
+                    back_dir = rotate_cardinal_dir("south", q_peek) or "south"
+                    progress_since_corner = 0.0
+                    prev_rail_x = None
+                    calibration = _refresh_calibration(peek_frame, preset, calibration)
+                    grid_steps += 1
+                    end_confirm_streak = 0
+                    canopy_probe_count = 0
+                    probe_walk_s = 0.0
+                    canopy_probe_blocked = False
+                    probe_saw_road = False
+                    leg_confirmed = True
+                    runtime.log(
+                        f"主路在此被树冠遮住，转镜头后发现向{'右' if side == 'east' else '左'}还有路，继续沿路前进。",
+                        detail=True,
+                    )
+                    continue
 
             _save_trace_snapshot("03_route_end", frame)
             nb_summary = ", ".join(

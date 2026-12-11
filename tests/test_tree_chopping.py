@@ -103,11 +103,13 @@ class _VirtualTileWorld:
         start_xy: tuple[float, float] = (0.0, 0.0),
         axe_equipped: bool = True,
         occluded_canopy_cells: set[tuple[int, int]] | None = None,
+        start_view_canopy_cells: set[tuple[int, int]] | None = None,
         tree_cells: set[tuple[int, int]] | None = None,
         camera_yaw_deg: float = 0.0,
         enable_camera_yaw: bool = False,
         pickup_walks_onto_spur: bool = False,
         slide_after_pickups: tuple[int, float] | None = None,
+        yaw_kick_after_pickups: tuple[int, float] | None = None,
         speed_cells_s: float = 2.15,
         key_dead_s: float = 0.0,
         lateral_gain: float = 1.0,
@@ -142,11 +144,16 @@ class _VirtualTileWorld:
         self._captures = 0
         # Live game: `W` into a trunk slides the character sideways once (screen-lateral grid units).
         self.slide_after_pickups = slide_after_pickups
+        # Live 01:07 run: the game camera turned ~20 deg by itself right after a tree fell.
+        self.yaw_kick_after_pickups = yaw_kick_after_pickups
+        self.forward_yaws: list[float] = []  # Camera yaw at every `W` press.
         self._slide_armed: float | None = None
         self._slide_done = False
         # Live game: holding `F` auto-walks the character to the dropped log, i.e. onto the chopped spur.
         self.pickup_walks_onto_spur = bool(pickup_walks_onto_spur)
         self.occluded_canopy_cells = set(occluded_canopy_cells or ())
+        # Crowns that hide these cells only from the starting camera angle (seen from the side they don't).
+        self.start_view_canopy_cells = set(start_view_canopy_cells or ())
         self.tree_cells = set(tree_cells or ())
         self.camera_yaw_deg = float(camera_yaw_deg)
         self.enable_camera_yaw = bool(enable_camera_yaw)
@@ -240,6 +247,8 @@ class _VirtualTileWorld:
         self._key_glide[code] = 0.0
         if code == ord("F"):
             self.stand_lateral.append(code)
+        if code == ord("W"):
+            self.forward_yaws.append(self.camera_yaw_deg)
         if code not in _MOVE_CODES:
             return
         if moving:  # Steering while already walking never turns in place and does not glide.
@@ -288,6 +297,8 @@ class _VirtualTileWorld:
                 dxs = eff * speed * self.lateral_gain
             elif code == ord("F"):
                 self.interact_holds.append(dur)
+                if self.yaw_kick_after_pickups is not None and len(self.interact_holds) == self.yaw_kick_after_pickups[0]:
+                    self.camera_yaw_deg += float(self.yaw_kick_after_pickups[1])
                 if (
                     self.slide_after_pickups is not None
                     and not self._slide_done
@@ -399,13 +410,17 @@ class _VirtualTileWorld:
                 cv2.circle(frame, (cx, cy - 38), 64, (62, 122, 75), -1)  # Emerald canopy
 
         # Render opaque emerald tree canopy over any occluded cells unless the player has stepped right onto it.
-        for gx, gy in self.occluded_canopy_cells:
+        start_view = abs(((self.camera_yaw_deg + 180.0) % 360.0) - 180.0) < 45.0
+        for gx, gy in self.occluded_canopy_cells | (self.start_view_canopy_cells if start_view else set()):
             if math.hypot(gx - self.wx, gy - self.wy) <= 0.38:
                 continue
-            cx = int(round(ox + (gx - self.wx) * GRID_STEP_X))
-            cy = int(round(oy + (gy - self.wy) * GRID_STEP_Y))
+            rel_x, rel_y = float(gx) - float(self.wx), float(gy) - float(self.wy)
+            cx = int(round(ox + (rel_x * cos_g + rel_y * sin_g) * GRID_STEP_X))
+            cy = int(round(oy + (-rel_x * sin_g + rel_y * cos_g) * GRID_STEP_Y))
             x0, x1 = max(0, cx - 48), min(1280, cx + 48)
             y0, y1 = max(0, cy - 36), min(720, cy + 36)
+            if x1 <= x0 or y1 <= y0:
+                continue  # Off screen (a negative bound would slice from the far edge instead).
             # Emerald canopy foliage: BGR (62, 122, 75) -> HSV ~(53, 126, 122)
             frame[y0:y1, x0:x1] = (62, 122, 75)
 
@@ -1360,6 +1375,146 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertLessEqual(abs(world.wy - (-9.0)), 0.6)
         speeds = [float(x.split("速度=")[1].split()[0]) for x in world.logs if "速度=" in x]
         self.assertGreater(speeds[-1], 250.0, speeds)
+
+    def test_camera_turning_by_itself_after_a_chop_is_realigned_before_moving_on(self) -> None:
+        # Live 01:07 run: right after a tree fell the game camera turned ~20 deg by itself; the skewed view
+        # read the side spur next to the feet as a chop tile under them (a bogus "north" chop), and later a
+        # skewed road read as "off the road". The yaw is now re-checked as soon as the view looks off.
+        cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -10, -1)}
+        spur_to_tree = {
+            (-1, -2): (-2, -2),
+            (1, -2): (2, -2),
+            (-1, -5): (-2, -5),
+            (1, -5): (2, -5),
+            (1, -8): (2, -8),
+        }
+        for sp in spur_to_tree:
+            cells[sp] = "chop"
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            tree_cells=set(spur_to_tree.values()),
+            enable_camera_yaw=True,
+            pickup_walks_onto_spur=True,
+            pickup_walk_fraction=0.4,
+            yaw_kick_after_pickups=(1, 20.0),
+        )
+        swing_records = _install_swing_recorder(world)
+        with _patched_camera(world):
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=140)
+
+        self.assertEqual(res.stop_reason, "route_end", world.logs[-6:])
+        self.assertEqual(res.trees_chopped, 5, world.logs)
+        _assert_each_spur_chopped_once_facing_it(self, swing_records, spur_to_tree)
+        self.assertAlmostEqual(world.camera_yaw_deg % 360.0, 0.0, delta=5.0)
+        self.assertLessEqual(abs(world.wx), 0.6)
+        # Never walked `W` through a skewed view (it heads diagonally off the route).
+        skewed = [round(y, 1) for y in world.forward_yaws if abs((y + 45.0) % 90.0 - 45.0) > 8.0]
+        self.assertFalse(skewed, world.forward_yaws)
+
+    def test_corner_hidden_under_canopy_is_turned_when_road_shows_further_out(self) -> None:
+        # Live 09:31 run: the road turned right right under a tree canopy; the corner's east neighbor read as
+        # canopy, nothing showed ahead, and the run stopped as "route end" although the road continued (it
+        # showed again past the canopy on the same row).
+        cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -7, -1)}
+        for x in range(1, 7):
+            cells[(x, -6)] = "path"
+        spur_to_tree = {(1, -2): (2, -2), (4, -7): (4, -8)}
+        for sp in spur_to_tree:
+            cells[sp] = "chop"
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            tree_cells=set(spur_to_tree.values()),
+            enable_camera_yaw=True,
+            occluded_canopy_cells={(1, -6)},
+        )
+        swing_records = _install_swing_recorder(world)
+        with _patched_camera(world):
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=120)
+
+        self.assertEqual(res.stop_reason, "route_end", world.logs[-8:])
+        self.assertEqual(res.trees_chopped, 2, world.logs)
+        _assert_each_spur_chopped_once_facing_it(self, swing_records, spur_to_tree)
+        self.assertAlmostEqual(world.camera_yaw_deg, 90.0, delta=6.0)
+        self.assertGreaterEqual(world.wx, 5.4)
+        self.assertLessEqual(abs(world.wy - (-6.0)), 0.6)
+
+    def test_corner_leg_fully_hidden_from_this_camera_angle_is_found_by_turning_the_camera(self) -> None:
+        # A row of trees just south of the next leg hides all of it from the current camera angle (crowns are
+        # drawn upward on screen). Rotating the camera toward it shows the leg before calling the end.
+        cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -7, -1)}
+        for x in range(1, 8):
+            cells[(x, -6)] = "path"
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            tree_cells={(x, -5) for x in range(1, 9)},
+            enable_camera_yaw=True,
+        )
+        with _patched_camera(world):
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=120)
+
+        self.assertEqual(res.stop_reason, "route_end", world.logs[-8:])
+        self.assertAlmostEqual(world.camera_yaw_deg, 90.0, delta=6.0, msg=world.logs[-8:])
+        self.assertGreaterEqual(world.wx, 6.4)
+        self.assertLessEqual(abs(world.wy - (-6.0)), 0.6)
+
+    def test_hidden_corner_with_canopy_past_the_road_end_turns_instead_of_probing_into_the_woods(self) -> None:
+        # Live 09:43 run: the road turned right under a canopy and more canopy stood past the road's end. Canopy
+        # probes walked ~1.5 cells into the woods, nothing could be seen from there and the run ended there.
+        # The leg showed further out on the feet's row about one row ahead / behind of where the walk stopped.
+        cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -7, -1)}
+        for x in range(1, 7):
+            cells[(x, -6)] = "path"
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            enable_camera_yaw=True,
+            occluded_canopy_cells={(1, -6), (2, -6), (3, -6), (4, -6), (0, -7), (0, -8), (1, -7)},
+        )
+        min_wy = [0.0]
+        orig_move = world._move
+
+        def _tracking_move(dxs: float, dys: float) -> None:
+            orig_move(dxs, dys)
+            min_wy[0] = min(min_wy[0], world.wy)
+
+        world._move = _tracking_move  # type: ignore[method-assign]
+        with _patched_camera(world):
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=120)
+
+        self.assertEqual(res.stop_reason, "route_end", world.logs[-8:])
+        self.assertAlmostEqual(world.camera_yaw_deg, 90.0, delta=6.0, msg=world.logs[-8:])
+        self.assertGreaterEqual(world.wx, 5.4, world.logs[-8:])
+        self.assertLessEqual(abs(world.wy - (-6.0)), 0.6)
+        self.assertGreater(min_wy[0], -6.7, "walked past the corner into the canopy")
+
+    def test_canopy_probes_that_find_no_road_are_walked_back_before_looking_around(self) -> None:
+        # Same corner, but the new leg is hidden from this camera angle altogether and canopy stands past the
+        # road's end: the probes walk into it and find nothing. They must be walked back to the road's last
+        # tile, where turning the camera shows the leg.
+        cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -7, -1)}
+        for x in range(1, 8):
+            cells[(x, -6)] = "path"
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            enable_camera_yaw=True,
+            start_view_canopy_cells={(x, -6) for x in range(1, 8)} | {(0, -7), (0, -8), (1, -7)},
+        )
+        with _patched_camera(world):
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=120)
+
+        self.assertEqual(res.stop_reason, "route_end", world.logs[-8:])
+        self.assertAlmostEqual(world.camera_yaw_deg, 90.0, delta=6.0, msg=world.logs[-10:])
+        self.assertGreaterEqual(world.wx, 6.4, world.logs[-8:])
+        self.assertLessEqual(abs(world.wy - (-6.0)), 0.6)
 
     def test_bag_full_after_pickup_stops_cleanly(self) -> None:
         world = _VirtualTileWorld(

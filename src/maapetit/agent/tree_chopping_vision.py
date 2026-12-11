@@ -1398,6 +1398,12 @@ class CardinalViewVisibility:
 FORWARD_SIDE_MIN_DX: float = 50.0
 FORWARD_SIDE_MAX_DX: float = 180.0
 FORWARD_TILE_MIN_DY: float = -185.0
+# Hidden-corner probe band: about one row ahead of / behind the feet, beyond the west/east neighbor cells (the
+# walk can stop up to a row short of or past a corner whose own tiles hide under a canopy).
+SIDE_FAR_ROW_TOP_DY: int = 100
+SIDE_FAR_ROW_BOTTOM_DY: int = 80
+SIDE_FAR_MIN_DX: int = 120
+SIDE_FAR_COL_MIN_PX: int = 24  # Columns crossed by a road strip (~60-75 px tall on screen), not stray specks.
 FORWARD_TILE_MAX_DY: float = 95.0
 AHEAD_ROW_TOP_DY: int = 130
 AHEAD_ROW_BOTTOM_DY: int = 68
@@ -1473,6 +1479,16 @@ class ForwardView:
     rail_x: float | None
     ahead_path_px: int
     far_ahead_path_px: int = 0
+    # Road seen beyond the west/east neighbor cells within about one row of the feet, per side:
+    # `(side, road_columns, row_dy)` where `row_dy` is the road strip's vertical offset from the feet. A corner
+    # leg whose first tiles hide under a tree canopy still shows further out.
+    side_far_paths: tuple[tuple[str, int, int | None], ...] = ()
+
+    def side_far_cols(self, side: str) -> int:
+        return next((n for s, n, _ in self.side_far_paths if s == side), 0)
+
+    def side_far_dy(self, side: str) -> int | None:
+        return next((dy for s, _, dy in self.side_far_paths if s == side), None)
 
     def side_tiles(self) -> list[ForwardChopTile]:
         return [t for t in self.tiles if t.side in ("west", "east")]
@@ -1599,11 +1615,28 @@ def observe_forward_view(
             )
         )
     tiles.sort(key=lambda t: abs(t.dy))
+
+    # 4. Road within about one row of the feet further out than the neighbor cells (hidden-corner evidence).
+    sy0, sy1 = max(0, oy - SIDE_FAR_ROW_TOP_DY), min(h, oy + SIDE_FAR_ROW_BOTTOM_DY)
+    side_paths: list[tuple[str, int, int | None]] = []
+    for side_name, (sx0, sx1) in (
+        ("west", (0, max(0, ox - SIDE_FAR_MIN_DX))),
+        ("east", (min(w, ox + SIDE_FAR_MIN_DX), w)),
+    ):
+        n_cols, row_dy = 0, None
+        if sx1 > sx0 and sy1 > sy0:
+            band = path_free[sy0:sy1, sx0:sx1] > 0
+            col_mask = np.count_nonzero(band, axis=0) >= SIDE_FAR_COL_MIN_PX
+            n_cols = int(np.count_nonzero(col_mask))
+            if n_cols:
+                row_dy = int(np.median(np.nonzero(band[:, col_mask])[0])) + sy0 - oy
+        side_paths.append((side_name, n_cols, row_dy))
     return ForwardView(
         tiles=tuple(tiles),
         rail_x=rail_x,
         ahead_path_px=ahead_path_px,
         far_ahead_path_px=far_ahead_path_px,
+        side_far_paths=tuple(side_paths),
     )
 
 
