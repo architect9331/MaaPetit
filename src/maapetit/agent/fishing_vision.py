@@ -42,7 +42,6 @@ class _OcrRuntime(Protocol):
         self,
         *,
         roi: Sequence[int] = ...,
-        expected: Sequence[str] | None = None,
         frame: Frame | None = None,
     ) -> Sequence[OCRHit]: ...
 
@@ -50,7 +49,7 @@ class _OcrRuntime(Protocol):
 class _CatchOcrRuntime(_OcrRuntime, Protocol):
     @property
     def capture_vertical_scale(self) -> float: ...
-    def capture(self) -> Frame | None: ...
+    def capture(self) -> Frame: ...
 
 
 class _DialogueSettleRuntime(Protocol):
@@ -59,7 +58,7 @@ class _DialogueSettleRuntime(Protocol):
     @property
     def stopped(self) -> bool: ...
     def sleep(self, seconds: float) -> None: ...
-    def capture(self) -> Frame | None: ...
+    def capture(self) -> Frame: ...
 
 
 class _FinishCatchDialogueRuntime(_CatchOcrRuntime, _DialogueSettleRuntime, Protocol):
@@ -70,7 +69,7 @@ class _RetractRuntime(Protocol):
     @property
     def stopped(self) -> bool: ...
     def sleep(self, seconds: float) -> None: ...
-    def capture(self) -> Frame | None: ...
+    def capture(self) -> Frame: ...
 
 
 class _InfoController(Protocol):
@@ -793,18 +792,17 @@ def recognize_catch_info(
 
     if live_fallback and best_name is None:
         live = runtime.capture()
-        if live is not None:
-            l_hits = runtime.ocr(roi=CATCH_TOAST_ROI, frame=live)
-            l_texts = filter_catch_ocr_hits(
-                l_hits,
-                roi=CATCH_TOAST_ROI,
-                min_score=CATCH_TOAST_MIN_OCR_SCORE,
-                single_line=True,
-            )
-            info = extract_catch_info(l_texts)
-            is_radiant = is_radiant or info.is_radiant
-            if _is_known_fish_name(info.name):
-                return CatchOcrResult(name=info.name, is_radiant=is_radiant)
+        l_hits = runtime.ocr(roi=CATCH_TOAST_ROI, frame=live)
+        l_texts = filter_catch_ocr_hits(
+            l_hits,
+            roi=CATCH_TOAST_ROI,
+            min_score=CATCH_TOAST_MIN_OCR_SCORE,
+            single_line=True,
+        )
+        info = extract_catch_info(l_texts)
+        is_radiant = is_radiant or info.is_radiant
+        if _is_known_fish_name(info.name):
+            return CatchOcrResult(name=info.name, is_radiant=is_radiant)
     return CatchOcrResult(name=best_name, is_radiant=is_radiant)
 
 
@@ -831,15 +829,13 @@ def _dialogue_text_changed(
 def wait_for_catch_dialogue_settle(
     runtime: _DialogueSettleRuntime,
     detect_dialogue: Callable[[Frame], DialogueHit | None],
-    frame: Frame | None,
+    frame: Frame,
     hit: DialogueHit | None = None,
     *,
     max_polls: int = 12,
     poll_s: float = 0.18,
-) -> tuple[Frame | None, DialogueHit | None]:
+) -> tuple[Frame, DialogueHit | None]:
     """Wait until a catch/radiant dialogue finishes typewriter animation before OCRing it."""
-    if frame is None:
-        return frame, hit
     if hit is None:
         hit = detect_dialogue(frame)
     v_scale = runtime.capture_vertical_scale
@@ -849,8 +845,6 @@ def wait_for_catch_dialogue_settle(
             break
         runtime.sleep(poll_s)
         newer = runtime.capture()
-        if newer is None:
-            continue
         newer_hit = detect_dialogue(newer)
         if newer_hit is None:
             # Dialogue vanished while waiting (e.g. user dismissed it); keep the last bubble frame.
@@ -880,7 +874,7 @@ def finish_catch_dialogue(
 ) -> CatchOcrResult:
     """Read every catch page before dismissing it and accumulate a single catch result."""
     frame = dialogue_frame if dialogue_frame is not None else runtime.capture()
-    hit = detect_dialogue(frame) if frame is not None else None
+    hit = detect_dialogue(frame)
     name = None
     radiant = False
     for _ in range(8):
@@ -890,7 +884,7 @@ def finish_catch_dialogue(
         frame, hit = wait_for_catch_dialogue_settle(runtime, detect_dialogue, frame, hit)
         if runtime.stopped:
             break
-        info = _read_catch_dialogue(runtime, frame) if frame is not None else CatchOcrResult()
+        info = _read_catch_dialogue(runtime, frame)
         name = _pick_better_catch_name(name, info.name)
         radiant |= info.is_radiant
 
@@ -898,11 +892,11 @@ def finish_catch_dialogue(
         if runtime.stopped:
             break
         frame = runtime.capture()
-        hit = detect_dialogue(frame) if frame is not None else None
-        if hit is None and (frame is None or not is_idle_hud(vision, frame)):
+        hit = detect_dialogue(frame)
+        if hit is None and not is_idle_hud(vision, frame):
             runtime.sleep(0.35)
             frame = runtime.capture()
-            hit = detect_dialogue(frame) if frame is not None else None
+            hit = detect_dialogue(frame)
         if hit is None:
             break
 
@@ -1585,7 +1579,7 @@ class FishingVision:
     @staticmethod
     def detect_red_line(
         frame: Frame,
-        region: tuple[int, int, int, int] | None = None,
+        region: tuple[int, int, int, int] = RED_LINE_ROI,
         *,
         ignore_segments: Iterable[tuple[int, int, int, int]] = (),
     ) -> tuple[int, int, int, int] | None:
@@ -1596,7 +1590,7 @@ class FishingVision:
         props that binary masks slice into thin contours) plus optional static-background
         segment exclusion learned during the guaranteed white-line hookset lift.
         """
-        rx, ry, rw, rh = region if region is not None else RED_LINE_ROI
+        rx, ry, rw, rh = region
         fh, fw = frame.shape[:2]
         rx = max(0, min(fw - 1, int(rx)))
         ry = max(0, min(fh - 1, int(ry)))
@@ -1789,7 +1783,7 @@ class FishingVision:
     def has_red_line(
         cls,
         frame: Frame,
-        region: tuple[int, int, int, int] | None = None,
+        region: tuple[int, int, int, int] = RED_LINE_ROI,
     ) -> bool:
         """Boolean wrapper around `detect_red_line`."""
         return cls.detect_red_line(frame, region=region) is not None
@@ -1918,8 +1912,6 @@ def retract_if_line_still_active(
     if runtime.stopped:
         return ref_frame
     live_frame = runtime.capture()
-    if live_frame is None:
-        return None
     if not is_idle_hud(vision, live_frame) and vision.is_fishing_rod_active(live_frame):
         call_retract = retract_cast_and_wait if retract_fn is None else retract_fn
         call_retract(runtime, adapter, vision)
@@ -1953,7 +1945,7 @@ def retract_cast_and_wait(
             return False
         if attempt > 0 and hud_checkable:
             pre = runtime.capture()
-            if pre is not None and is_idle_hud(vision, pre):
+            if is_idle_hud(vision, pre):
                 return True
         adapter.click_mouse(0, seconds=0.08)
         if not hud_checkable:
@@ -1963,7 +1955,7 @@ def retract_cast_and_wait(
         while task_time.monotonic() < deadline and not runtime.stopped:
             runtime.sleep(0.15)
             frame = runtime.capture()
-            if frame is not None and is_idle_hud(vision, frame):
+            if is_idle_hud(vision, frame):
                 # The idle rod icon can reappear ~0.2-0.3s before the Tab badge finishes fading in.
                 # Give Tab a brief settle window so subsequent patrol checks never see a half-faded HUD.
                 if tool_tab_ready and not vision.is_tool_visible(frame):
@@ -1971,7 +1963,7 @@ def retract_cast_and_wait(
                     while task_time.monotonic() < settle_until and not runtime.stopped:
                         runtime.sleep(0.10)
                         settle_frame = runtime.capture()
-                        if settle_frame is not None and vision.is_tool_visible(settle_frame):
+                        if vision.is_tool_visible(settle_frame):
                             break
                 return True
     return False
@@ -2027,8 +2019,6 @@ def run_reel_loop(
     initial_lift_s: float = INITIAL_LIFT_HOLD_S,
     red_tap_interval: float = RED_TAP_INTERVAL_S,
     red_tap_pulse: float = RED_TAP_PULSE_S,
-    red_hold_s: float | None = None,
-    red_release_s: float | None = None,
     red_line_bounds: tuple[int, int, int, int] = RED_LINE_ROI,
     hdr_guard: bool | None = None,
     heartbeat_hold_s: float = HDR_HEARTBEAT_HOLD_S,
@@ -2043,9 +2033,9 @@ def run_reel_loop(
     - Red danger phase: continuous input snaps at 0.80s, ANY single non-input render frame resets
       the snap timer to 0.0s and unlocks state exit once duration elapses, while pulling during
       red always slows fish escape (or even reels easy fish in). Therefore:
-        1. On red entry (if held >= 80ms): immediately release for a crisp `red_release_s` (45ms,
-           spanning >=1 frame at 30 FPS and >=2 frames at 60 FPS) to flush the snap timer.
-        2. While red persists: hold up to `red_hold_s` (160ms, ~78% duty cycle) while continuing
+        1. On red entry (if held >= 80ms): immediately release for a crisp flush (45ms,
+           spanning >=1 frame at 30 FPS and >=2 frames at 60 FPS) to reset the snap timer.
+        2. While red persists: hold up to `red_tap_pulse` (160ms, ~78% duty cycle) while continuing
            to capture frames every ~50ms for instant catch/dialogue detection, then flush 45ms.
         3. On red clear: resume continuous hold immediately with zero dead-release wait.
     - HDR red-blind failsafe: enabled automatically ONLY when Windows HDR is active (or
@@ -2057,15 +2047,8 @@ def run_reel_loop(
       rod icon) or catch dialogue has returned, and immediately abort if a cast-aiming reticle
       appears during a non-red hold.
     """
-    eff_red_hold = max(0.04, float(red_hold_s if red_hold_s is not None else red_tap_pulse))
-    eff_red_release = max(
-        0.035,
-        float(
-            red_release_s
-            if red_release_s is not None
-            else max(0.035, float(red_tap_interval) - eff_red_hold)
-        ),
-    )
+    eff_red_hold = max(0.04, float(red_tap_pulse))
+    eff_red_release = max(0.035, float(red_tap_interval) - eff_red_hold)
     use_hdr_heartbeat = (
         _detect_windows_hdr_active(adapter.controller)
         if hdr_guard is None
@@ -2858,16 +2841,14 @@ def _matches_friendship_completion(runtime: Runtime, frame: Frame) -> bool:
     return any(phrase in footer for phrase in ("clickanywheretoclose", "tapanywheretoclose"))
 
 
-def _dismiss_friendship_completion(runtime: Runtime, *, max_attempts: int) -> tuple[bool, Frame | None]:
+def _dismiss_friendship_completion(runtime: Runtime, frame: Frame, *, max_attempts: int) -> tuple[bool, Frame]:
     """Click the confirmation's empty lower band and verify that its text has cleared."""
-    latest: Frame | None = None
+    latest = frame
     for attempt in range(max(1, max_attempts)):
         if runtime.stopped:
             break
         runtime.click(*BLOCKING_DISMISS_POINT, hold_alt=attempt > 0, post_delay=0.75)
         latest = runtime.capture()
-        if latest is None:
-            break
         if not _matches_friendship_completion(runtime, latest):
             runtime.log("已关闭「成为好友」遮罩，继续自动钓鱼。", detail=True)
             return True, latest
@@ -2926,7 +2907,7 @@ def dismiss_fishing_blocking_popup(
     frame: Frame | None = None,
     *,
     max_steps: int = 6,
-) -> tuple[bool, Frame | None]:
+) -> tuple[bool, Frame]:
     """Safely claim/dismiss daily-reset monthly card, item-reward, friend-summary, overeat, phone-menu, quick-food, or feature-guide popups.
 
     Intended to be called only when the normal fishing HUD is missing/blocked or when a fast visual
@@ -2935,8 +2916,6 @@ def dismiss_fishing_blocking_popup(
     from maapetit.agent.food_vision import VK_ESCAPE, dismiss_overeat_confirm
 
     curr = runtime.capture() if frame is None else frame
-    if curr is None:
-        return (False, curr)
 
     dismissed_any = False
     friend_summary_attempts = 0
@@ -2946,14 +2925,14 @@ def dismiss_fishing_blocking_popup(
     same_overlay_attempts = 0
     steps = max(1, int(max_steps))
     for step in range(steps):
-        if runtime.stopped or curr is None:
+        if runtime.stopped:
             break
         if _is_map_blocking(runtime, curr):
             runtime.log("检测到当前处于 M 大地图界面，跳过弹窗点击避免误点地图。", detail=True)
             break
 
         if _has_friendship_completion_cue(curr) and _matches_friendship_completion(runtime, curr):
-            closed, curr = _dismiss_friendship_completion(runtime, max_attempts=min(steps - step, 2))
+            closed, curr = _dismiss_friendship_completion(runtime, curr, max_attempts=min(steps - step, 2))
             if not closed:
                 break
             dismissed_any = True
@@ -3010,10 +2989,7 @@ def dismiss_fishing_blocking_popup(
             else:
                 runtime.press_key(VK_ESCAPE, post_delay=0.60)
             guide_attempts += 1
-            after_guide = runtime.capture()
-            if after_guide is None:
-                break
-            curr = after_guide
+            curr = runtime.capture()
             # Only report a dismissal once the dialog is really gone, so callers keep retrying otherwise.
             if _matches_guide_confirm_lines(
                 [h.text for h in runtime.ocr(roi=BLOCKING_PROMPT_ROI, frame=curr)]
@@ -3122,7 +3098,7 @@ def ensure_fishing_rod_equipped(
     # before trying to open the tool wheel.
     if vision.tool_tab_ready and not vision.is_tool_visible(curr):
         cleared, refreshed = dismiss_fishing_blocking_popup(runtime, curr)
-        if cleared and refreshed is not None:
+        if cleared:
             curr = refreshed
             if vision.is_fishing_rod_equipped(curr):
                 return True
@@ -3205,7 +3181,7 @@ def ensure_fishing_rod_equipped(
                     return True
                 if vision.tool_tab_ready and not vision.is_tool_visible(retry_frame):
                     cleared, refreshed = dismiss_fishing_blocking_popup(runtime, retry_frame)
-                    if cleared and refreshed is not None and vision.is_fishing_rod_equipped(refreshed):
+                    if cleared and vision.is_fishing_rod_equipped(refreshed):
                         return True
             continue
 

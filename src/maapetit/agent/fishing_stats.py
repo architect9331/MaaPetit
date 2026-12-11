@@ -43,7 +43,7 @@ class _UidOcrRuntime(Protocol):
         roi: Sequence[int],
         frame: Frame | None = None,
     ) -> Sequence[OCRHit]: ...
-    def capture(self) -> Frame | None: ...
+    def capture(self) -> Frame: ...
 
 ROOT = app_root()
 SCHEMA_VERSION = 1
@@ -113,7 +113,7 @@ def detect_account_key(
     """
     try:
         img = runtime.capture() if frame is None else frame
-        if img is None or img.ndim != 3:
+        if img.ndim != 3:
             return None
         h, w = img.shape[:2]
         if h < 40 or w < 120:
@@ -927,17 +927,11 @@ class FishingSessionTracker:
         casts: int | None = None,
         catches: int | None = None,
         gold_catches: int | None = None,
-        purple_catches: int | None = None,
-        gold_rarity_catches: int | None = None,
-        radiant_catches: int | None = None,
         new_catches: int | None = None,
         eats: int | None = None,
         escaped: int | None = None,
         timeouts: int | None = None,
-        red_pauses: int | None = None,
         fish: Counter[str] | dict[str, int] | None = None,
-        fish_rarity: dict[str, str] | None = None,
-        radiant_fish: Counter[str] | dict[str, int] | None = None,
         meta: Mapping[str, Any] | None = None,
     ) -> None:
         if casts is not None:
@@ -951,12 +945,6 @@ class FishingSessionTracker:
                 self._hourly_catches[f"{cur_dt.hour:02d}"] += delta_catches
         if gold_catches is not None:
             self.gold_catches = max(0, int(gold_catches))
-        if purple_catches is not None:
-            self.purple_catches = max(0, int(purple_catches))
-        if gold_rarity_catches is not None:
-            self.gold_rarity_catches = max(0, int(gold_rarity_catches))
-        if radiant_catches is not None:
-            self.radiant_catches = max(0, int(radiant_catches))
         if new_catches is not None:
             self.new_catches = max(0, int(new_catches))
         if eats is not None:
@@ -965,22 +953,14 @@ class FishingSessionTracker:
             self.escaped = max(0, int(escaped))
         if timeouts is not None:
             self.timeouts = max(0, int(timeouts))
-        if red_pauses is not None:
-            self.red_pauses = max(0, int(red_pauses))
         if fish is not None:
             self.fish = Counter({str(k): int(v) for k, v in fish.items() if int(v) > 0})
-        if fish_rarity:
-            for k, v in _sanitize_fish_rarity(fish_rarity).items():
-                if v == "gold" or k not in self.fish_rarity:
-                    self.fish_rarity[k] = v
-        if radiant_fish is not None:
-            self.radiant_fish = Counter({str(k): int(v) for k, v in radiant_fish.items() if int(v) > 0})
         if meta:
             self.meta.update(meta)
 
     def record_catch(
         self,
-        fish_name: str | None = None,
+        fish_name: str | None,
         *,
         is_gold: bool = False,
         rarity: str | None = None,
@@ -989,7 +969,6 @@ class FishingSessionTracker:
         red_pauses: int = 0,
         casts: int | None = None,
         eats: int | None = None,
-        escaped: int | None = None,
         timeouts: int | None = None,
         meta: Mapping[str, Any] | None = None,
     ) -> None:
@@ -1007,7 +986,7 @@ class FishingSessionTracker:
         if fish_name:
             self.fish[fish_name] += 1
         resolved_rarity = self.note_catch_rarity(fish_name, rarity)
-        self.sync(casts=casts, eats=eats, escaped=escaped, timeouts=timeouts, meta=meta)
+        self.sync(casts=casts, eats=eats, timeouts=timeouts, meta=meta)
         self.note_last_catch(
             fish_name,
             rarity=resolved_rarity,
@@ -1067,15 +1046,10 @@ class FishingSessionTracker:
         casts: int | None = None,
         catches: int | None = None,
         gold_catches: int | None = None,
-        purple_catches: int | None = None,
-        gold_rarity_catches: int | None = None,
-        radiant_catches: int | None = None,
         eats: int | None = None,
         escaped: int | None = None,
         timeouts: int | None = None,
         fish: Counter[str] | dict[str, int] | None = None,
-        fish_rarity: dict[str, str] | None = None,
-        radiant_fish: Counter[str] | dict[str, int] | None = None,
         meta: Mapping[str, Any] | None = None,
     ) -> bool:
         if self._finished:
@@ -1085,15 +1059,10 @@ class FishingSessionTracker:
             casts=casts,
             catches=catches,
             gold_catches=gold_catches,
-            purple_catches=purple_catches,
-            gold_rarity_catches=gold_rarity_catches,
-            radiant_catches=radiant_catches,
             eats=eats,
             escaped=escaped,
             timeouts=timeouts,
             fish=fish,
-            fish_rarity=fish_rarity,
-            radiant_fish=radiant_fish,
             meta=meta,
         )
         ended_iso = datetime.now().astimezone().isoformat(timespec="seconds")
