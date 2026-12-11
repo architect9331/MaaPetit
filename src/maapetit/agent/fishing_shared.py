@@ -314,6 +314,22 @@ def wait_for_bite(
     frame = initial_frame
     dismiss_overlay = make_overlay_dismisser(runtime, hooks=h)
 
+    def _map_network_outcome(
+        outcome: NetworkRecoveryOutcome,
+        current_frame: Frame,
+    ) -> BiteWaitResult | None:
+        match outcome:
+            case NetworkFatal(message=msg):
+                return BiteWaitResult("network_failed", frame=current_frame, network_error=msg)
+            case NetworkStopped():
+                return BiteWaitResult("stopped")
+            case NetworkRecovered(frame=rec_frame):
+                return BiteWaitResult("network_recovered", frame=rec_frame)
+            case NetworkOk():
+                return None
+            case _ as unreachable:
+                assert_never(unreachable)
+
     while task_time.monotonic() < bite_deadline and not runtime.stopped:
         if duration_expired_fn is not None and duration_expired_fn():
             duration_expired_waiting = True
@@ -323,17 +339,9 @@ def wait_for_bite(
         if network_guard is not None and (now_b - last_net_check_at) >= 1.0:
             last_net_check_at = now_b
             net_res = check_network_guard(network_guard, runtime, frame, vision, adapter, dismiss_overlay_fn=dismiss_overlay)
-            match net_res:
-                case NetworkFatal(message=msg):
-                    return BiteWaitResult("network_failed", frame=frame, network_error=msg)
-                case NetworkStopped():
-                    return BiteWaitResult("stopped")
-                case NetworkRecovered(frame=rec_frame):
-                    return BiteWaitResult("network_recovered", frame=rec_frame)
-                case NetworkOk():
-                    pass
-                case _ as unreachable:
-                    assert_never(unreachable)
+            early_net = _map_network_outcome(net_res, frame)
+            if early_net is not None:
+                return early_net
 
         hit = vision.detect_bite(frame)
         if hit is not None:
@@ -391,17 +399,9 @@ def wait_for_bite(
                 if tab_return_streak >= 3:
                     if network_guard is not None:
                         tab_net = check_network_guard(network_guard, runtime, frame, vision, adapter, dismiss_overlay_fn=dismiss_overlay)
-                        match tab_net:
-                            case NetworkFatal(message=msg):
-                                return BiteWaitResult("network_failed", frame=frame, network_error=msg)
-                            case NetworkStopped():
-                                return BiteWaitResult("stopped")
-                            case NetworkRecovered(frame=rec_frame):
-                                return BiteWaitResult("network_recovered", frame=rec_frame)
-                            case NetworkOk():
-                                pass
-                            case _ as unreachable:
-                                assert_never(unreachable)
+                        early_tab = _map_network_outcome(tab_net, frame)
+                        if early_tab is not None:
+                            return early_tab
                     if vision.rod_action_ready and not vision.is_fishing_rod_equipped(frame):
                         cleared_tab, _ = h.dismiss_fishing_blocking_popup(runtime, frame)
                         if cleared_tab:

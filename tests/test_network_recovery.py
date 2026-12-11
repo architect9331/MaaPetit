@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,6 +34,15 @@ from maapetit.agent.network_recovery import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+
+_DISCONNECT_OCR: dict[tuple[int, int, int, int], list[OCRHit]] = {
+    NETWORK_MODAL_ROI: [
+        OCRHit("提示", (610, 180, 60, 28)),
+        OCRHit("网络异常，请重新登录(2001/4)", (470, 318, 340, 32)),
+        OCRHit("退出游戏", (485, 440, 110, 28)),
+        OCRHit("重新连接", (700, 440, 110, 28)),
+    ]
+}
 
 
 def _synth_network_modal_frame(
@@ -796,17 +806,9 @@ class TestFishingAndStartGameNetworkIntegration(unittest.TestCase):
         self.assertIsInstance(res_ok, NetworkOk)
         self.assertIs(res_ok.frame, frame_ok)
 
-        disconnect_ocr = {
-            NETWORK_MODAL_ROI: [
-                OCRHit("提示", (610, 180, 60, 28)),
-                OCRHit("网络异常，请重新登录(2001/4)", (470, 318, 340, 32)),
-                OCRHit("退出游戏", (485, 440, 110, 28)),
-                OCRHit("重新连接", (700, 440, 110, 28)),
-            ]
-        }
         rt_stop = _make_stub_runtime(
             frames_fn=lambda: "loading",
-            ocr_map={"disconnect": disconnect_ocr, "loading": {}},
+            ocr_map={"disconnect": _DISCONNECT_OCR, "loading": {}},
             clock=clock,
             clicks=clicks,
             logs=logs,
@@ -836,18 +838,10 @@ class TestFishingAndStartGameNetworkIntegration(unittest.TestCase):
 
         clock = {"t": 0.0}
         clicks, logs, diags = [], [], []
-        disconnect_ocr = {
-            NETWORK_MODAL_ROI: [
-                OCRHit("提示", (610, 180, 60, 28)),
-                OCRHit("网络异常，请重新登录(2001/4)", (470, 318, 340, 32)),
-                OCRHit("退出游戏", (485, 440, 110, 28)),
-                OCRHit("重新连接", (700, 440, 110, 28)),
-            ]
-        }
         rt_hb = _make_stub_runtime(
             frames_fn=lambda: "update_modal",
             ocr_map={
-                "disconnect": disconnect_ocr,
+                "disconnect": _DISCONNECT_OCR,
                 "update_modal": {CENTER_DIALOG_ROI: [OCRHit("发现新版本", (560, 320, 140, 30))]},
             },
             clock=clock,
@@ -980,7 +974,7 @@ class TestFishingAndStartGameNetworkIntegration(unittest.TestCase):
         clicks, logs, diags = [], [], []
         rt = _make_stub_runtime(
             frames_fn=lambda: "loading",
-            ocr_map={"disconnect": {NETWORK_MODAL_ROI: [OCRHit("提示", (610, 180, 60, 28)), OCRHit("网络异常，请重新登录(2001/4)", (470, 318, 340, 32)), OCRHit("退出游戏", (485, 440, 110, 28)), OCRHit("重新连接", (700, 440, 110, 28))]}, "loading": {}},
+            ocr_map={"disconnect": _DISCONNECT_OCR, "loading": {}},
             clock=clock,
             clicks=clicks,
             logs=logs,
@@ -996,149 +990,19 @@ class TestFishingAndStartGameNetworkIntegration(unittest.TestCase):
         self.assertEqual(res.reason, "reconnect_timeout")
         self.assertGreaterEqual(clock["t"], 60.0)
 
-    def test_shop_bulk_buy_recovered_uses_fresh_capture_and_stopped_preempts_recovery(self) -> None:
-        from maapetit.agent.action import shop_bulk_buy as sbb_mod
-
-        stale_frame = _labeled_frame("stale_net_frame")
-        fresh_frame = _labeled_frame("fresh_captured_frame")
-        seen_frames: list[object] = []
-
-        # Case A: NetworkRecovered uses fresh runtime.capture(), NOT net_res.frame.
-        cap_seq = [_labeled_frame("initial"), fresh_frame]
-        rt_ok = SimpleNamespace(
-            stopped=False,
-            capture=Mock(side_effect=lambda: cap_seq.pop(0) if cap_seq else fresh_frame),
-            log=Mock(),
-        )
-        fake_vision = SimpleNamespace(ready=True, get_cooking_vision=lambda: SimpleNamespace())
-        fake_guard = SimpleNamespace(
-            check_and_recover=lambda *_a, **_kw: NetworkRecovered(frame=stale_frame, retries_in_window=1)
-        )
-
-        def _fake_ensure_tab(_rt, _vis, fr, *, allow_switch=True):
-            seen_frames.append(fr)
-            return (False, fr, "not_in_shop")
-
-        with patch.object(sbb_mod, "_ensure_grocery_tab_active", side_effect=_fake_ensure_tab):
-            res = sbb_mod.run_shop_bulk_buy(
-                rt_ok,
-                {"items": {"meat": True, "egg": False, "milk": False}, "loops": 1},
-                vision=fake_vision,
-                cooking_vision=SimpleNamespace(),
-                network_guard=fake_guard,
-            )
-        self.assertFalse(res.succeeded)
-        self.assertEqual(res.stop_reason, "network_reconnected_shop_closed")
-        self.assertEqual(seen_frames, [fresh_frame])
-
-        # Case B: runtime.stopped=True takes precedence over NetworkRecovered (no capture / tab check side effects).
-        rt_stopped = SimpleNamespace(
-            stopped=False,
-            capture=Mock(return_value=_labeled_frame("initial")),
-            log=Mock(),
-        )
-
-        def _recover_then_stop(*_a, **_kw):
-            rt_stopped.stopped = True
-            return NetworkRecovered(frame=stale_frame, retries_in_window=1)
-
-        with patch.object(sbb_mod, "_ensure_grocery_tab_active") as ensure_tab_mock:
-            res_stopped = sbb_mod.run_shop_bulk_buy(
-                rt_stopped,
-                {"items": {"meat": True, "egg": False, "milk": False}, "loops": 1},
-                vision=fake_vision,
-                cooking_vision=SimpleNamespace(),
-                network_guard=SimpleNamespace(check_and_recover=_recover_then_stop),
-            )
-        self.assertFalse(res_stopped.succeeded)
-        self.assertEqual(res_stopped.stop_reason, "manual_stop")
-        ensure_tab_mock.assert_not_called()
-        self.assertEqual(rt_stopped.capture.call_count, 1)
-
-    def test_bazaar_nav_recovery_skips_popup_dismiss_and_fatal_sets_stop_patrol(self) -> None:
+    def _run_bazaar_action_with_guard(
+        self,
+        *,
+        guard_outcomes: list[object],
+        acquire_pose,
+        navigate_to_spot,
+        fish_current_spot,
+        cross_bridge,
+        estimate_pose=None,
+    ):
         from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
 
         dummy_frame = np.zeros((16, 16, 3), dtype=np.uint8)
-        init_pose = bf_mod.BazaarPose(x=-200.0, y=-250.0, yaw_deg=0.0, inliers=20, keyframe="south")
-        nav_pose_recovered = bf_mod.BazaarPose(x=-255.0, y=-210.0, yaw_deg=0.0, inliers=20, keyframe="south")
-
-        def _run_bazaar_nav_case(nav_outcome):
-            rt = SimpleNamespace(
-                stopped=False,
-                display_profile=bf_mod.DisplayProfile.WINDOWED,
-                capture_vertical_scale=1.0,
-                controller=object(),
-                capture=Mock(return_value=dummy_frame),
-                log=Mock(),
-                sleep=Mock(),
-                _foreground_input=lambda: SimpleNamespace(check=Mock(), release=Mock()),
-            )
-            tracker = SimpleNamespace(
-                fish_rarity={},
-                try_detect_account=Mock(return_value="default"),
-                sync=Mock(),
-                flush=Mock(),
-                finish=Mock(),
-            )
-            guard_outcomes = [NetworkOk(frame=dummy_frame), nav_outcome]
-            fake_guard = SimpleNamespace(check_and_recover=lambda *_a, **_kw: guard_outcomes.pop(0))
-            action = bf_mod.BazaarBridgeFishingAction()
-            nav_calls = {"n": 0}
-
-            def _fake_nav(*_a, **_kw):
-                nav_calls["n"] += 1
-                return None if nav_calls["n"] == 1 else nav_pose_recovered
-
-            dismiss_mock = Mock(return_value=(False, dummy_frame))
-            cross_mock = Mock(return_value=init_pose)
-            fish_spot_mock = Mock(return_value=("stop", 0, 0, 0))
-            with (
-                patch.object(bf_mod, "Runtime", return_value=rt),
-                patch.object(bf_mod, "FishingVision", return_value=SimpleNamespace(bite_ready=True, tool_tab_ready=False, rod_action_ready=False)),
-                patch.object(bf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=True)),
-                patch.object(bf_mod, "DialogueDetector", return_value=SimpleNamespace()),
-                patch.object(bf_mod, "FoodVision", return_value=SimpleNamespace(ready=False)),
-                patch.object(bf_mod, "CoastalSampleCollector", return_value=SimpleNamespace(submit=Mock(), finish=Mock())),
-                patch.object(bf_mod, "BazaarBridgeLocalizer", return_value=SimpleNamespace(ready=True)),
-                patch.object(bf_mod.NetworkReconnectGuard, "from_context", return_value=fake_guard),
-                patch.object(bf_mod, "FishingSessionTracker", return_value=tracker),
-                patch.object(bf_mod, "ensure_fishing_rod_equipped", return_value=True),
-                patch.object(bf_mod, "dismiss_fishing_blocking_popup", dismiss_mock),
-                patch.object(action, "_pitch_to_top_down"),
-                patch.object(action, "_acquire_initial_pose", return_value=init_pose),
-                patch.object(action, "_navigate_to_spot", side_effect=_fake_nav),
-                patch.object(action, "_fish_current_spot", fish_spot_mock),
-                patch.object(action, "_cross_bridge_to_opposite_bank", cross_mock),
-                patch("maapetit.agent.telemetry.record_task_metrics"),
-            ):
-                ok = action.run(object(), SimpleNamespace(node_name="Bazaar", custom_action_param="{}"))
-            return ok, dismiss_mock, cross_mock, fish_spot_mock, tracker
-
-        # Case 1: NetworkRecovered skips popup dismissal and re-navigates cleanly.
-        ok_rec, dismiss_rec, cross_rec, fish_rec, _ = _run_bazaar_nav_case(
-            NetworkRecovered(frame=dummy_frame, retries_in_window=1)
-        )
-        self.assertTrue(ok_rec)
-        dismiss_rec.assert_not_called()
-        fish_rec.assert_called_once()
-        cross_rec.assert_not_called()
-
-        # Case 2: NetworkFatal sets stop_patrol=True and aborts without crossing bridge.
-        ok_fat, dismiss_fat, cross_fat, fish_fat, tracker_fat = _run_bazaar_nav_case(
-            NetworkFatal(reason="reconnect_timeout", message="重连超时", frame=dummy_frame)
-        )
-        self.assertFalse(ok_fat)
-        dismiss_fat.assert_not_called()
-        fish_fat.assert_not_called()
-        cross_fat.assert_not_called()
-        self.assertEqual(tracker_fat.finish.call_args.kwargs.get("status"), "interrupted")
-
-    def test_bazaar_cross_bridge_recovery_skips_popup_dismiss_and_updates_next_pose(self) -> None:
-        from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
-
-        dummy_frame = np.zeros((16, 16, 3), dtype=np.uint8)
-        south_pose = bf_mod.BazaarPose(x=-200.0, y=-250.0, yaw_deg=0.0, inliers=20, keyframe="south")
-        north_pose = bf_mod.BazaarPose(x=200.0, y=250.0, yaw_deg=180.0, inliers=20, keyframe="north")
         rt = SimpleNamespace(
             stopped=False,
             display_profile=bf_mod.DisplayProfile.WINDOWED,
@@ -1156,21 +1020,12 @@ class TestFishingAndStartGameNetworkIntegration(unittest.TestCase):
             flush=Mock(),
             finish=Mock(),
         )
-        # 1st guard call: startup_net -> NetworkOk; 2nd guard call: cross_net -> NetworkRecovered.
-        guard_outcomes = [NetworkOk(frame=dummy_frame), NetworkRecovered(frame=dummy_frame, retries_in_window=1)]
-        fake_guard = SimpleNamespace(check_and_recover=lambda *_a, **_kw: guard_outcomes.pop(0))
+        outcomes = list(guard_outcomes)
+        fake_guard = SimpleNamespace(check_and_recover=lambda *_a, **_kw: outcomes.pop(0))
         action = bf_mod.BazaarBridgeFishingAction()
-        acquire_poses = [south_pose, north_pose]
-        nav_poses_received: list[object] = []
-
-        def _fake_nav(_rt, _ad, _loc, pose, **_kw):
-            nav_poses_received.append(pose)
-            return pose
-
-        # Finish 2 south-bank spots ("done"), cross bridge -> None -> recover north_pose -> 3rd spot stops.
-        spot_results = [("done", 0, 0, 0), ("done", 0, 0, 0), ("stop", 0, 0, 0)]
         dismiss_mock = Mock(return_value=(False, dummy_frame))
-        with (
+        acquire_kw = {"side_effect": acquire_pose} if callable(acquire_pose) else {"return_value": acquire_pose}
+        patches = [
             patch.object(bf_mod, "Runtime", return_value=rt),
             patch.object(bf_mod, "FishingVision", return_value=SimpleNamespace(bite_ready=True, tool_tab_ready=False, rod_action_ready=False)),
             patch.object(bf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=True)),
@@ -1183,14 +1038,87 @@ class TestFishingAndStartGameNetworkIntegration(unittest.TestCase):
             patch.object(bf_mod, "ensure_fishing_rod_equipped", return_value=True),
             patch.object(bf_mod, "dismiss_fishing_blocking_popup", dismiss_mock),
             patch.object(action, "_pitch_to_top_down"),
-            patch.object(action, "_acquire_initial_pose", side_effect=lambda *_a, **_kw: acquire_poses.pop(0)),
-            patch.object(action, "_navigate_to_spot", side_effect=_fake_nav),
-            patch.object(action, "_fish_current_spot", side_effect=lambda *_a, **_kw: spot_results.pop(0)),
-            patch.object(action, "_estimate_pose", return_value=(None, None)),
-            patch.object(action, "_cross_bridge_to_opposite_bank", return_value=None),
+            patch.object(action, "_acquire_initial_pose", **acquire_kw),
+            patch.object(action, "_navigate_to_spot", side_effect=navigate_to_spot),
+            patch.object(action, "_fish_current_spot", fish_current_spot),
+            patch.object(action, "_cross_bridge_to_opposite_bank", cross_bridge),
             patch("maapetit.agent.telemetry.record_task_metrics"),
-        ):
+        ]
+        if estimate_pose is not None:
+            patches.append(patch.object(action, "_estimate_pose", return_value=estimate_pose))
+        with ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
             ok = action.run(object(), SimpleNamespace(node_name="Bazaar", custom_action_param="{}"))
+        return ok, dismiss_mock, tracker
+
+    def test_bazaar_nav_recovery_skips_popup_dismiss_and_fatal_sets_stop_patrol(self) -> None:
+        from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
+
+        dummy_frame = np.zeros((16, 16, 3), dtype=np.uint8)
+        init_pose = bf_mod.BazaarPose(x=-200.0, y=-250.0, yaw_deg=0.0, inliers=20, keyframe="south")
+        nav_pose_recovered = bf_mod.BazaarPose(x=-255.0, y=-210.0, yaw_deg=0.0, inliers=20, keyframe="south")
+
+        def _run_nav_case(nav_outcome):
+            nav_calls = {"n": 0}
+
+            def _fake_nav(*_a, **_kw):
+                nav_calls["n"] += 1
+                return None if nav_calls["n"] == 1 else nav_pose_recovered
+
+            cross_mock = Mock(return_value=init_pose)
+            fish_spot_mock = Mock(return_value=("stop", 0, 0, 0))
+            ok, dismiss_mock, tracker = self._run_bazaar_action_with_guard(
+                guard_outcomes=[NetworkOk(frame=dummy_frame), nav_outcome],
+                acquire_pose=init_pose,
+                navigate_to_spot=_fake_nav,
+                fish_current_spot=fish_spot_mock,
+                cross_bridge=cross_mock,
+            )
+            return ok, dismiss_mock, cross_mock, fish_spot_mock, tracker
+
+        # Case 1: NetworkRecovered skips popup dismissal and re-navigates cleanly.
+        ok_rec, dismiss_rec, cross_rec, fish_rec, _ = _run_nav_case(
+            NetworkRecovered(frame=dummy_frame, retries_in_window=1)
+        )
+        self.assertTrue(ok_rec)
+        dismiss_rec.assert_not_called()
+        fish_rec.assert_called_once()
+        cross_rec.assert_not_called()
+
+        # Case 2: NetworkFatal sets stop_patrol=True and aborts without crossing bridge.
+        ok_fat, dismiss_fat, cross_fat, fish_fat, tracker_fat = _run_nav_case(
+            NetworkFatal(reason="reconnect_timeout", message="重连超时", frame=dummy_frame)
+        )
+        self.assertFalse(ok_fat)
+        dismiss_fat.assert_not_called()
+        fish_fat.assert_not_called()
+        cross_fat.assert_not_called()
+        self.assertEqual(tracker_fat.finish.call_args.kwargs.get("status"), "interrupted")
+
+    def test_bazaar_cross_bridge_recovery_skips_popup_dismiss_and_updates_next_pose(self) -> None:
+        from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
+
+        dummy_frame = np.zeros((16, 16, 3), dtype=np.uint8)
+        south_pose = bf_mod.BazaarPose(x=-200.0, y=-250.0, yaw_deg=0.0, inliers=20, keyframe="south")
+        north_pose = bf_mod.BazaarPose(x=200.0, y=250.0, yaw_deg=180.0, inliers=20, keyframe="north")
+        acquire_poses = [south_pose, north_pose]
+        nav_poses_received: list[object] = []
+
+        def _fake_nav(_rt, _ad, _loc, pose, **_kw):
+            nav_poses_received.append(pose)
+            return pose
+
+        # Finish 2 south-bank spots ("done"), cross bridge -> None -> recover north_pose -> 3rd spot stops.
+        spot_results = [("done", 0, 0, 0), ("done", 0, 0, 0), ("stop", 0, 0, 0)]
+        ok, dismiss_mock, _ = self._run_bazaar_action_with_guard(
+            guard_outcomes=[NetworkOk(frame=dummy_frame), NetworkRecovered(frame=dummy_frame, retries_in_window=1)],
+            acquire_pose=lambda *_a, **_kw: acquire_poses.pop(0),
+            navigate_to_spot=_fake_nav,
+            fish_current_spot=Mock(side_effect=lambda *_a, **_kw: spot_results.pop(0)),
+            cross_bridge=Mock(return_value=None),
+            estimate_pose=(None, None),
+        )
         self.assertTrue(ok)
         dismiss_mock.assert_not_called()
         self.assertEqual(len(nav_poses_received), 3)

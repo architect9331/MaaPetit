@@ -651,10 +651,8 @@ class NetworkReconnectGuard:
         cls,
         context: _NodeDataContext | None,
         params: Mapping[str, object],
-        *,
-        now_fn: Callable[[], float] | None = None,
     ) -> NetworkReconnectGuard:
-        return cls(load_network_reconnect_config(context, params=params), now_fn=now_fn)
+        return cls(load_network_reconnect_config(context, params=params))
 
     def _prune_window(self, now: float) -> None:
         cutoff = now - max(1.0, float(self._config.window_seconds))
