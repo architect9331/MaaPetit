@@ -16,20 +16,34 @@ Design highlights (aligned with MaaNikki's adventure report architecture):
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 import os
 from pathlib import Path
 import re
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
 from maapetit.agent.daily.clock import server_day_key, server_now
 from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.fish_rarity import RARE_TIERS, resolve_fish_rarity
+from maapetit.agent.img_types import Frame
 from maapetit.paths import app_root
+
+if TYPE_CHECKING:
+    from maapetit.agent.daily.runtime import OCRHit
+
+
+class _UidOcrRuntime(Protocol):
+    def ocr(
+        self,
+        *,
+        roi: Sequence[int],
+        frame: Frame | None = None,
+    ) -> Sequence[OCRHit]: ...
+    def capture(self) -> Frame | None: ...
 
 ROOT = app_root()
 SCHEMA_VERSION = 1
@@ -71,7 +85,7 @@ def compute_uid_ocr_roi(frame_shape: tuple[int, ...]) -> tuple[int, int, int, in
 
 def extract_uid_from_texts(texts: Iterable[str]) -> str | None:
     """Extract a player UID string from bottom-right HUD OCR texts, requiring an explicit `UID` prefix."""
-    lines = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
+    lines = [t.strip() for t in texts if t.strip()]
     if not lines:
         return None
     for line in lines:
@@ -88,8 +102,8 @@ def extract_uid_from_texts(texts: Iterable[str]) -> str | None:
 
 
 def detect_account_key(
-    runtime,
-    frame=None,
+    runtime: _UidOcrRuntime,
+    frame: Frame | None = None,
     *,
     min_score: float = UID_OCR_MIN_SCORE,
 ) -> str | None:
@@ -97,33 +111,21 @@ def detect_account_key(
 
     Never raises and never logs the raw UID to preserve telemetry/diagnostic privacy boundaries.
     """
-    ocr_fn = getattr(runtime, "ocr", None)
-    if not callable(ocr_fn):
-        return None
     try:
-        img = frame
-        if img is None:
-            capture_fn = getattr(runtime, "capture", None)
-            if callable(capture_fn):
-                img = capture_fn()
-        if img is None or getattr(img, "ndim", 0) != 3:
+        img = runtime.capture() if frame is None else frame
+        if img is None or img.ndim != 3:
             return None
         h, w = img.shape[:2]
         if h < 40 or w < 120:
             return None
         roi = compute_uid_ocr_roi((h, w))
-        hits = ocr_fn(roi=roi, frame=img) or ()
+        hits = runtime.ocr(roi=roi, frame=img)
         ordered: list[tuple[int, str]] = []
         for hit in hits:
-            text = getattr(hit, "text", None)
-            if not isinstance(text, str) or not text.strip():
+            text = hit.text.strip()
+            if not text or float(hit.score) < min_score:
                 continue
-            score = float(getattr(hit, "score", 1.0) or 0.0)
-            if score < min_score:
-                continue
-            box = getattr(hit, "box", None)
-            bx = int(box[0]) if isinstance(box, (tuple, list)) and len(box) == 4 else 0
-            ordered.append((bx, text.strip()))
+            ordered.append((int(hit.box[0]), text))
         if not ordered:
             return None
         ordered.sort(key=lambda item: item[0])
@@ -884,7 +886,11 @@ class FishingSessionTracker:
         self.account_key = normalized
         return True
 
-    def try_detect_account(self, runtime, frame=None) -> str:
+    def try_detect_account(
+        self,
+        runtime: _UidOcrRuntime,
+        frame: Frame | None = None,
+    ) -> str:
         """Best-effort UID detection from bottom-right HUD before the first flush."""
         if self.account_key == "default" and not self._flushed_once:
             detected = detect_account_key(runtime, frame=frame)

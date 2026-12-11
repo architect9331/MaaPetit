@@ -7,17 +7,77 @@ without re-running `@agent_action`.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 import math
 from pathlib import Path
 import time as wall_time
+from typing import TYPE_CHECKING, Any, Protocol
 
 import cv2
 import numpy as np
 
 from maapetit.agent.img_types import Frame, I16Array
 from maapetit.agent.daily.runtime import RESOURCE
+
+if TYPE_CHECKING:
+    from maapetit.agent.daily.runtime import OCRHit
+
+
+class _FindTextRuntime(Protocol):
+    def find_text(
+        self,
+        patterns: str | Iterable[str],
+        *,
+        roi: Sequence[int],
+        frame: Frame | None = None,
+        exact: bool = False,
+    ) -> OCRHit | None: ...
+
+
+class _Releasable(Protocol):
+    def release(self) -> Any: ...
+
+
+class _ClaimRuntime(_FindTextRuntime, Protocol):
+    @property
+    def stopped(self) -> bool: ...
+    def capture(self) -> Frame | None: ...
+    def click(self, x: int, y: int, *, post_delay: float = 0.45) -> bool: ...
+    def scroll(
+        self,
+        x: int,
+        y: int,
+        *,
+        dy: int = -120,
+        steps: int = 1,
+        post_delay: float = 0.25,
+    ) -> bool: ...
+    def swipe(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        *,
+        duration_ms: int = 160,
+        end_hold_ms: int = 300,
+        post_delay: float = 0.35,
+    ) -> bool: ...
+    def press_key(self, target: str | int, *, post_delay: float = 0.4) -> bool: ...
+    def sleep(self, seconds: float) -> None: ...
+    def log(self, text: str, *, detail: bool = False) -> None: ...
+
+
+class _HudClaimRuntime(_ClaimRuntime, Protocol):
+    def _use_background_input(self) -> bool: ...
+    def wait_for_text(
+        self,
+        patterns: str | Iterable[str],
+        *,
+        roi: Sequence[int],
+        timeout: float = 5.0,
+    ) -> OCRHit | None: ...
 
 # Calibrated 1280x720 ROIs for 足迹手册 (Loomi Footprints).
 FOOTPRINTS_HEADER_ROI = (30, 15, 260, 75)
@@ -449,7 +509,7 @@ class CollectionAssistVision:
         return float(np.abs(prev - curr).mean()) >= 4.0
 
 
-def has_reward_popup(runtime, frame: Frame, *, include_title: bool = True) -> bool:
+def has_reward_popup(runtime: _FindTextRuntime, frame: Frame, *, include_title: bool = True) -> bool:
     """Detect modal reward overlays strictly in centered prompt/title zones."""
     if runtime.find_text(REWARD_POPUP_PROMPT_KEYWORDS, roi=REWARD_POPUP_PROMPT_ROI, frame=frame) is not None:
         return True
@@ -459,7 +519,7 @@ def has_reward_popup(runtime, frame: Frame, *, include_title: bool = True) -> bo
 
 
 def dismiss_reward_popup(
-    runtime,
+    runtime: _ClaimRuntime,
     screen_anchor: tuple[str, ...],
     anchor_roi: tuple[int, int, int, int],
     *,
@@ -491,7 +551,7 @@ def dismiss_reward_popup(
 
 
 def dismiss_encyclopedia_reward(
-    runtime,
+    runtime: _ClaimRuntime,
     *,
     capture_fn: Callable[[], Frame | None] | None = None,
     click_fn: Callable[[int, int, float], bool] | None = None,
@@ -518,7 +578,7 @@ def dismiss_encyclopedia_reward(
 
 
 def wait_daily_orbit_badge(
-    runtime,
+    runtime: _ClaimRuntime,
     badge_tpl: Frame | None,
     *,
     max_wait: float = 4.5,
@@ -565,7 +625,7 @@ def wait_daily_orbit_badge(
 
 
 def claim_footprints_daily_orbit(
-    runtime,
+    runtime: _ClaimRuntime,
     badge_tpl: Frame | None,
     *,
     only_if_badged: bool = False,
@@ -646,7 +706,7 @@ def claim_footprints_daily_orbit(
 
 
 def claim_footprints_current_page(
-    runtime,
+    runtime: _ClaimRuntime,
     badge_tpl: Frame | None,
     *,
     resident_mode: bool = False,
@@ -670,7 +730,7 @@ def claim_footprints_current_page(
     cap = capture_fn or runtime.capture
     clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
     scr = scroll_fn
-    if scr is None and swipe_fn is None and hasattr(runtime, "scroll"):
+    if scr is None and swipe_fn is None:
         scr = lambda x, y, dy, st, d: runtime.scroll(x, y, dy=dy, steps=st, post_delay=d)
     swp = swipe_fn or (
         lambda x1, y1, x2, y2, dur, d: runtime.swipe(
@@ -853,20 +913,20 @@ def claim_footprints_current_page(
     return (claimed_perm, claimed_daily)
 
 
-def is_encyclopedia_main_header(runtime, frame: Frame) -> bool:
+def is_encyclopedia_main_header(runtime: _FindTextRuntime, frame: Frame) -> bool:
     """Return True only on the 万象收藏 main desk header (never on the 万象收藏值 sub-page)."""
     hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
     if hit is None:
         return False
-    return "收藏值" not in (getattr(hit, "text", "") or "")
+    return "收藏值" not in hit.text
 
 
-def is_encyclopedia_value_header(runtime, frame: Frame) -> bool:
+def is_encyclopedia_value_header(runtime: _FindTextRuntime, frame: Frame) -> bool:
     """Return True on the 万象收藏值 milestone sub-page header."""
     hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
     if hit is None:
         return False
-    return "收藏值" in (getattr(hit, "text", "") or "")
+    return "收藏值" in hit.text
 
 
 def _frame_animating(prev: Frame | None, curr: Frame) -> bool:
@@ -887,7 +947,7 @@ def _frame_animating(prev: Frame | None, curr: Frame) -> bool:
     return int(np.count_nonzero(max_ch > 20)) >= 150
 
 
-def _find_encyclopedia_settle_confirm(runtime, frame: Frame):
+def _find_encyclopedia_settle_confirm(runtime: _FindTextRuntime, frame: Frame) -> OCRHit | None:
     if frame.ndim != 3:
         return None
     confirm_roi = _right_anchored_roi(frame, ENCYCLOPEDIA_SETTLE_CONFIRM_ROI)
@@ -895,7 +955,7 @@ def _find_encyclopedia_settle_confirm(runtime, frame: Frame):
 
 
 def _settle_encyclopedia_value_intro(
-    runtime,
+    runtime: _ClaimRuntime,
     *,
     max_wait: float = 15.0,
     capture_fn: Callable[[], Frame | None] | None = None,
@@ -934,8 +994,7 @@ def _settle_encyclopedia_value_intro(
             x, y, w, h = confirm_hit.box
             clk(x + w // 2, y + h // 2, 0.9)
             confirm_clicks += 1
-            if hasattr(runtime, "log"):
-                runtime.log("检测到万象收藏值新增记录结算界面，已自动点击「确认」。", detail=True)
+            runtime.log("检测到万象收藏值新增记录结算界面，已自动点击「确认」。", detail=True)
             prev_frame = None
             quiet_polls = 0
             splash_static_polls = 0
@@ -978,7 +1037,7 @@ def _settle_encyclopedia_value_intro(
 
 
 def claim_encyclopedia_collection_value_page(
-    runtime,
+    runtime: _ClaimRuntime,
     badge_tpl: Frame | None,
     *,
     return_to_main: bool = True,
@@ -1078,7 +1137,7 @@ def claim_encyclopedia_collection_value_page(
 
 
 def claim_encyclopedia_category_page(
-    runtime,
+    runtime: _ClaimRuntime,
     badge_tpl: Frame | None,
     *,
     return_to_main: bool = True,
@@ -1092,16 +1151,14 @@ def claim_encyclopedia_category_page(
     cap = capture_fn or runtime.capture
     clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
     scr = scroll_fn
-    if scr is None and swipe_fn is None and hasattr(runtime, "scroll"):
+    if scr is None and swipe_fn is None:
         scr = lambda x, y, dy, st, d: runtime.scroll(x, y, dy=dy, steps=st, post_delay=d)
     swp = swipe_fn or (
         lambda x1, y1, x2, y2, dur, d: runtime.swipe(
             x1, y1, x2, y2, duration_ms=dur, end_hold_ms=FOOTPRINTS_SCROLL_END_HOLD_MS, post_delay=d
         )
     )
-    slp = sleep_fn or (
-        (lambda s: (runtime.sleep(s), True)[1]) if hasattr(runtime, "sleep") else (lambda _s: True)
-    )
+    slp = sleep_fn or (lambda s: (runtime.sleep(s), True)[1])
     stopped = is_stopped or (lambda: runtime.stopped)
 
     claimed = 0
@@ -1311,7 +1368,7 @@ def claim_encyclopedia_category_page(
 
 
 def claim_encyclopedia_main_page(
-    runtime,
+    runtime: _ClaimRuntime,
     badge_tpl: Frame | None,
     *,
     resident_mode: bool = False,
@@ -1426,7 +1483,7 @@ def _right_anchored_roi(frame: Frame, roi: tuple[int, int, int, int]) -> tuple[i
 
 
 def find_hud_footprints_badge(
-    runtime,
+    runtime: _FindTextRuntime,
     frame: Frame,
     badge_tpl: Frame,
     *,
@@ -1463,7 +1520,7 @@ def find_hud_footprints_badge(
         hit = runtime.find_text(FOOTPRINTS_HUD_ENTRY_KEYWORDS, roi=(lx, ly, lw, lh), frame=frame)
         if hit is None:
             continue
-        matched_text = str(getattr(hit, "text", "") or "")
+        matched_text = hit.text
         if any(bad in matched_text for bad in FOOTPRINTS_HUD_FORBID_KEYWORDS):
             continue
         click_x = max(20, min(fw - 20, bx - 24))
@@ -1472,7 +1529,7 @@ def find_hud_footprints_badge(
     return None
 
 
-def _is_footprints_main_hud(runtime, frame: Frame) -> bool:
+def _is_footprints_main_hud(runtime: _FindTextRuntime, frame: Frame) -> bool:
     if frame.ndim != 3:
         return False
     if runtime.find_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, frame=frame) is not None:
@@ -1481,7 +1538,7 @@ def _is_footprints_main_hud(runtime, frame: Frame) -> bool:
     return runtime.find_text(FOOTPRINTS_HUD_MAIN_KEYWORDS, roi=hud_roi, frame=frame) is not None
 
 
-def _close_footprints_to_main_hud(runtime) -> bool:
+def _close_footprints_to_main_hud(runtime: _ClaimRuntime) -> bool:
     """Close 足迹手册 (and any trailing reward popup) and confirm return to main HUD."""
     for attempt in range(5):
         if runtime.stopped:
@@ -1505,12 +1562,12 @@ def _close_footprints_to_main_hud(runtime) -> bool:
 
 
 def maybe_claim_hud_footprints(
-    runtime,
+    runtime: _HudClaimRuntime,
     frame: Frame,
     vision: CollectionAssistVision,
     state: HudFootprintsClaimState,
     *,
-    adapter=None,
+    adapter: _Releasable | None = None,
     now_fn: Callable[[], float] = wall_time.monotonic,
     after_claim_cooldown_s: float = 25.0,
     zero_claim_cooldown_s: float = 300.0,
@@ -1544,7 +1601,7 @@ def maybe_claim_hud_footprints(
 
     state.attempts += 1
     opened = False
-    use_bg = bool(getattr(runtime, "_use_background_input", lambda: False)())
+    use_bg = bool(runtime._use_background_input())
     if not use_bg:
         runtime.press_key(ord("L"), post_delay=0.9)
         opened = (

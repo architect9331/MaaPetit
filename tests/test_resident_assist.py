@@ -505,6 +505,9 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         class _WideRuntime:
             stopped = False
 
+            def log(self, *_a, **_kw) -> None:
+                pass
+
             def find_text(self, keywords, *, roi=None, frame=None, exact=False):
                 del frame, exact
                 kws = (keywords,) if isinstance(keywords, str) else tuple(keywords)
