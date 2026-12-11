@@ -957,24 +957,30 @@ pub fn compute_storage_usage(
     }
 }
 
-/// 仅按分区容量上限裁剪超标日志与调试产物（不受按天保留策略影响）。
-#[tauri::command]
-pub async fn trim_log_budgets(exclude_file_name: Option<String>) -> Result<CleanupStats, String> {
+/// 仅按分区容量上限裁剪超标日志与调试产物（无 Tauri 依赖，不受按天保留策略影响）。
+pub async fn trim_log_budgets_impl(
+    exclude_file_name: Option<String>,
+) -> Result<CleanupStats, String> {
     let data_dir = get_app_data_dir()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         enforce_log_size_budgets_at(&data_dir, exclude_file_name.as_deref(), SystemTime::now())
     })
     .await
     .map_err(|e| e.to_string())
 }
 
-/// 查询当前本地日志与缓存空间占用统计。
+/// 仅按分区容量上限裁剪超标日志与调试产物（不受按天保留策略影响）。
 #[tauri::command]
-pub async fn get_storage_usage(
+pub async fn trim_log_budgets(exclude_file_name: Option<String>) -> Result<CleanupStats, String> {
+    trim_log_budgets_impl(exclude_file_name).await
+}
+
+/// 查询当前本地日志与缓存空间占用统计（无 Tauri 依赖）。
+pub async fn get_storage_usage_impl(
     pending_update_path: Option<String>,
 ) -> Result<StorageUsageReport, String> {
     let data_dir = get_app_data_dir()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let pending = pending_update_path
             .as_deref()
             .filter(|s| !s.trim().is_empty())
@@ -985,20 +991,24 @@ pub async fn get_storage_usage(
     .map_err(|e| e.to_string())
 }
 
-/// 清理 `cache/` 目录中的孤立下载文件与可重建缓存。
+/// 查询当前本地日志与缓存空间占用统计。
 #[tauri::command]
-pub async fn cleanup_cache_artifacts(
-    app: tauri::AppHandle,
+pub async fn get_storage_usage(
+    pending_update_path: Option<String>,
+) -> Result<StorageUsageReport, String> {
+    get_storage_usage_impl(pending_update_path).await
+}
+
+/// 清理 `cache/` 目录中的孤立下载文件与可重建缓存（无 Tauri 依赖）。
+pub async fn cleanup_cache_artifacts_impl(
     pending_update_path: Option<String>,
     force_manual: Option<bool>,
+    pearpal_window_open: bool,
 ) -> Result<CacheCleanupResult, String> {
-    use tauri::Manager;
-
     let data_dir = get_app_data_dir()?;
-    let pearpal_window_open = app.get_webview_window("pearpal-login").is_some();
     let manual = force_manual.unwrap_or(false);
 
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let pending = pending_update_path
             .as_deref()
             .filter(|s| !s.trim().is_empty())
@@ -1015,9 +1025,21 @@ pub async fn cleanup_cache_artifacts(
     .map_err(|e| e.to_string())
 }
 
-/// 手动删除当前未使用的独立 WebView2 运行时目录（`cache/webview2_runtime`）。
+/// 清理 `cache/` 目录中的孤立下载文件与可重建缓存。
 #[tauri::command]
-pub async fn clear_unused_webview2_runtime(confirmed: bool) -> Result<CleanupStats, String> {
+pub async fn cleanup_cache_artifacts(
+    app: tauri::AppHandle,
+    pending_update_path: Option<String>,
+    force_manual: Option<bool>,
+) -> Result<CacheCleanupResult, String> {
+    use tauri::Manager;
+
+    let pearpal_window_open = app.get_webview_window("pearpal-login").is_some();
+    cleanup_cache_artifacts_impl(pending_update_path, force_manual, pearpal_window_open).await
+}
+
+/// 手动删除当前未使用的独立 WebView2 运行时目录（无 Tauri 依赖）。
+pub async fn clear_unused_webview2_runtime_impl(confirmed: bool) -> Result<CleanupStats, String> {
     if !confirmed {
         return Err("请在设置中确认删除未使用的 WebView2 运行时".to_string());
     }
@@ -1025,7 +1047,7 @@ pub async fn clear_unused_webview2_runtime(confirmed: bool) -> Result<CleanupSta
     if is_local_webview2_runtime_in_use(&data_dir) {
         return Err("当前正在使用该 WebView2 运行时，无法删除".to_string());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let runtime_dir = data_dir.join(CACHE_DIR).join(WEBVIEW_RUNTIME_SUBDIR);
         let mut stats = CleanupStats::default();
         remove_dir_tree_counted(&runtime_dir, &mut stats);
@@ -1033,6 +1055,12 @@ pub async fn clear_unused_webview2_runtime(confirmed: bool) -> Result<CleanupSta
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// 手动删除当前未使用的独立 WebView2 运行时目录（`cache/webview2_runtime`）。
+#[tauri::command]
+pub async fn clear_unused_webview2_runtime(confirmed: bool) -> Result<CleanupStats, String> {
+    clear_unused_webview2_runtime_impl(confirmed).await
 }
 
 #[cfg(test)]

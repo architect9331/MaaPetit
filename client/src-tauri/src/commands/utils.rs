@@ -2,52 +2,27 @@
 //!
 //! 提供路径处理和其他通用工具函数
 
-use super::types::{MaaCallbackEvent, MaaState, StateChangedEvent};
-use crate::ws_broadcast::{WsBroadcast, WsEvent};
+use super::types::MaaState;
+use crate::events::{CoreEvent, EventBus};
 use std::path::PathBuf;
-use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager};
+use std::sync::{Arc, OnceLock};
 
-/// 发送回调事件到前端（Tauri WebView + WebSocket 浏览器客户端）
-pub fn emit_callback_event<S: Into<String>>(app: &AppHandle, message: S, details: S) {
-    let message = message.into();
-    let details = details.into();
-
-    // 广播到所有 WebSocket 客户端
-    if let Some(ws) = app.try_state::<Arc<WsBroadcast>>() {
-        ws.send(WsEvent::MaaCallback {
-            message: message.clone(),
-            details: details.clone(),
-        });
-    }
-
-    // 发送到 Tauri WebView
-    let event = MaaCallbackEvent { message, details };
-    if let Err(e) = app.emit("maa-callback", event) {
-        log::error!("Failed to emit maa-callback: {}", e);
-    }
+/// 发送回调事件（经统一事件总线分发到 WebSocket 与可选桌面宿主）
+pub fn emit_callback_event<S: Into<String>>(events: &EventBus, message: S, details: S) {
+    events.emit(CoreEvent::MaaCallback {
+        message: message.into(),
+        details: details.into(),
+    });
 }
 
-/// 发送实例状态变更事件（双通道：WS 浏览器客户端 + Tauri WebView）
+/// 发送实例状态变更事件（经统一事件总线分发到 WebSocket 与可选桌面宿主）
 ///
-/// Tauri 端和 WebUI 端都会收到此事件，用于刷新 `isRunning`、连接状态等运行时信息。
-pub fn emit_state_changed(app: &AppHandle, instance_id: &str, kind: &str) {
-    // 广播到所有 WebSocket 客户端
-    if let Some(ws) = app.try_state::<Arc<WsBroadcast>>() {
-        ws.send(WsEvent::StateChanged {
-            instance_id: instance_id.to_string(),
-            kind: kind.to_string(),
-        });
-    }
-
-    // 发送到 Tauri WebView
-    let event = StateChangedEvent {
+/// 桌面端和 WebUI 端都会收到此事件，用于刷新 `isRunning`、连接状态等运行时信息。
+pub fn emit_state_changed(events: &EventBus, instance_id: &str, kind: &str) {
+    events.emit(CoreEvent::StateChanged {
         instance_id: instance_id.to_string(),
         kind: kind.to_string(),
-    };
-    if let Err(e) = app.emit("state-changed", event) {
-        log::error!("Failed to emit state-changed: {}", e);
-    }
+    });
 }
 
 /// 处理 MaaFramework 任务回调，在 Rust 侧更新 TaskRunState（单一真相来源）
@@ -57,7 +32,7 @@ pub fn emit_state_changed(app: &AppHandle, instance_id: &str, kind: &str) {
 /// 更新 `overall_status` 并发射 `tasks-completed` 事件。
 pub fn handle_task_callback(
     maa_state: &Arc<MaaState>,
-    app: &AppHandle,
+    events: &EventBus,
     instance_id: &str,
     message: &str,
     details: &str,
@@ -132,17 +107,17 @@ pub fn handle_task_callback(
         super::telemetry::on_task_start(instance_id, task_id);
     } else {
         super::telemetry::on_task_finished(instance_id, task_id, is_succeeded);
-        let _ = app.emit("fishing-stats-changed", ());
-        let _ = app.emit("redeem-codes-changed", ());
+        events.emit(CoreEvent::FishingStatsChanged);
+        events.emit(CoreEvent::RedeemCodesChanged);
     }
     if all_done {
         super::telemetry::on_run_finished(instance_id);
     }
 
     // 通知前端刷新状态
-    emit_state_changed(app, instance_id, "task-progress");
+    emit_state_changed(events, instance_id, "task-progress");
     if all_done {
-        emit_state_changed(app, instance_id, "tasks-completed");
+        emit_state_changed(events, instance_id, "tasks-completed");
 
         // 实例内全部任务结束后清理旧 agent，避免 agent 进程跨轮累积
         if let Err(e) = super::maa_agent::stop_agent_impl(maa_state, instance_id) {
@@ -154,19 +129,11 @@ pub fn handle_task_callback(
     }
 }
 
-/// 发送配置变更事件（双通道：WS 浏览器客户端 + Tauri WebView）
+/// 发送配置变更事件（经统一事件总线分发到 WebSocket 与可选桌面宿主）
 ///
 /// 各客户端收到后应重新拉取配置并 `importConfig`（需配合 `consumeSelfSave` 跳过自身触发）。
-pub fn emit_config_changed(app: &AppHandle) {
-    // 广播到所有 WebSocket 客户端
-    if let Some(ws) = app.try_state::<Arc<WsBroadcast>>() {
-        ws.send(WsEvent::ConfigChanged);
-    }
-
-    // 发送到 Tauri WebView
-    if let Err(e) = app.emit("config-changed-external", ()) {
-        log::error!("Failed to emit config-changed-external: {}", e);
-    }
+pub fn emit_config_changed(events: &EventBus) {
+    events.emit(CoreEvent::ConfigChanged);
 }
 
 /// 获取应用数据目录
@@ -304,13 +271,32 @@ pub fn maa_library_filename() -> &'static str {
     return "libMaaFramework.so";
 }
 
+/// 运行时标识（由宿主在启动时注入，如 `Tauri/2.x.x`；无头模式下默认 `Headless`）。
+static USER_AGENT_RUNTIME: OnceLock<String> = OnceLock::new();
+
+/// 设置 `build_user_agent` 使用的运行时标识（仅首次调用生效）。
+pub fn set_user_agent_runtime(runtime: impl Into<String>) {
+    let _ = USER_AGENT_RUNTIME.set(runtime.into());
+}
+
+/// 获取当前宿主运行时版本标识（桌面壳下从 `Tauri/<version>` 提取版本号，无头模式下回退为 `headless`）。
+pub fn runtime_version() -> String {
+    match USER_AGENT_RUNTIME.get().map(String::as_str) {
+        Some(runtime) => runtime.strip_prefix("Tauri/").unwrap_or(runtime).to_string(),
+        None => "headless".to_string(),
+    }
+}
+
 /// 构建 User-Agent 字符串
 pub fn build_user_agent() -> String {
     let version = env!("CARGO_PKG_VERSION");
     let os = std::env::consts::OS;
     let arch = std::env::consts::ARCH;
-    let tauri_version = tauri::VERSION;
-    format!("MXU/{} ({}; {}) Tauri/{}", version, os, arch, tauri_version)
+    let runtime = USER_AGENT_RUNTIME
+        .get()
+        .map(String::as_str)
+        .unwrap_or("Headless");
+    format!("MXU/{} ({}; {}) {}", version, os, arch, runtime)
 }
 
 /// 原子写入文件：先写入同目录 `.tmp` 临时文件并落盘 (`sync_all`)，再原子重命名覆盖目标文件。

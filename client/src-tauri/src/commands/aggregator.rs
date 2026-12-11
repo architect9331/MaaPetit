@@ -1522,42 +1522,94 @@ fn fallback(
     }
 }
 
+/// 聚合查询核心实现（不依赖 Tauri）。
+pub async fn aggregator_fetch_impl(
+    state: &Arc<AggregatorState>,
+    request: AggregatorFetchRequest,
+) -> Result<AggregatorFetchResponse, String> {
+    state.fetch(request).await.map_err(|e| {
+        serde_json::to_string(&json!({"error": e})).unwrap_or_else(|_| "Aggregator error".into())
+    })
+}
+
+/// 聚合写入核心实现（不依赖 Tauri）。
+pub async fn aggregator_mutate_impl(
+    state: &AggregatorState,
+    request: AggregatorMutateRequest,
+) -> Result<AggregatorMutateResponse, AggregatorError> {
+    state.mutate(request).await
+}
+
+/// 聚合图标 Base64 响应。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AggregatorIconResponse {
+    pub mime_type: &'static str,
+    pub data_base64: String,
+}
+
+/// 获取聚合图标（Base64 编码）核心实现（不依赖 Tauri）。
+pub async fn aggregator_get_icon_impl(
+    state: &Arc<AggregatorState>,
+    name: &str,
+) -> Result<AggregatorIconResponse, String> {
+    let icon = state.get_icon(name).await.map_err(|e| e.message)?;
+    Ok(AggregatorIconResponse {
+        mime_type: icon.mime_type,
+        data_base64: base64::engine::general_purpose::STANDARD.encode(&icon.bytes),
+    })
+}
+
+/// 查询聚合缓存状态核心实现（不依赖 Tauri）。
+pub async fn aggregator_cache_status_impl(state: &AggregatorState) -> AggregatorCacheStatus {
+    state.status().await
+}
+
+/// 清理聚合缓存核心实现（不依赖 Tauri）。
+pub async fn aggregator_clear_cache_impl(
+    state: &AggregatorState,
+    endpoint: Option<String>,
+) -> Result<AggregatorCacheStatus, String> {
+    state.clear(endpoint).await.map_err(|e| e.message)
+}
+
 #[tauri::command]
 pub async fn aggregator_fetch(
     state: tauri::State<'_, Arc<AggregatorState>>,
     request: AggregatorFetchRequest,
 ) -> Result<AggregatorFetchResponse, String> {
-    state.inner().fetch(request).await.map_err(|e| {
-        serde_json::to_string(&json!({"error":e})).unwrap_or_else(|_| "Aggregator error".into())
-    })
+    aggregator_fetch_impl(state.inner(), request).await
 }
+
 #[tauri::command]
 pub async fn aggregator_mutate(
     state: tauri::State<'_, Arc<AggregatorState>>,
     request: AggregatorMutateRequest,
 ) -> Result<AggregatorMutateResponse, AggregatorError> {
-    state.mutate(request).await
+    aggregator_mutate_impl(&state, request).await
 }
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AggregatorIconResponse { mime_type: &'static str, data_base64: String }
+
 #[tauri::command]
-pub async fn aggregator_get_icon(state: tauri::State<'_, Arc<AggregatorState>>, name: String) -> Result<AggregatorIconResponse, String> {
-    let icon = state.inner().get_icon(&name).await.map_err(|e| e.message)?;
-    Ok(AggregatorIconResponse { mime_type: icon.mime_type, data_base64: base64::engine::general_purpose::STANDARD.encode(&icon.bytes) })
+pub async fn aggregator_get_icon(
+    state: tauri::State<'_, Arc<AggregatorState>>,
+    name: String,
+) -> Result<AggregatorIconResponse, String> {
+    aggregator_get_icon_impl(state.inner(), &name).await
 }
+
 #[tauri::command]
 pub async fn aggregator_cache_status(
     state: tauri::State<'_, Arc<AggregatorState>>,
 ) -> Result<AggregatorCacheStatus, String> {
-    Ok(state.status().await)
+    Ok(aggregator_cache_status_impl(&state).await)
 }
+
 #[tauri::command]
 pub async fn aggregator_clear_cache(
     state: tauri::State<'_, Arc<AggregatorState>>,
     endpoint: Option<String>,
 ) -> Result<AggregatorCacheStatus, String> {
-    state.clear(endpoint).await.map_err(|e| e.message)
+    aggregator_clear_cache_impl(&state, endpoint).await
 }
 
 #[cfg(test)]

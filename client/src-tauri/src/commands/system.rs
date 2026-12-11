@@ -5,6 +5,7 @@
 use super::types::MaaState;
 use super::types::SystemInfo;
 use super::types::WebView2DirInfo;
+use crate::events::EventBus;
 use clap::Parser;
 use log::info;
 #[cfg(windows)]
@@ -192,18 +193,30 @@ pub fn is_workstation_locked() -> bool {
     }
 }
 
-/// 退出或重启前的统一收尾：清理 Agent 子进程、释放 Web 服务器监听端口、关闭鼠标守护并刷新遥测。
+/// 核心退出收尾（无 Tauri 依赖）：清理 Agent 子进程、释放 Web 服务器监听端口、关闭鼠标守护并刷新遥测。
+///
+/// 各子步骤均幂等，可安全在无头守护进程退出或桌面壳退出/重启中重复调用。
+pub fn cleanup_core_before_exit(maa_state: Option<&MaaState>) {
+    if let Some(state) = maa_state {
+        state.cleanup_all_agent_children();
+    }
+    crate::web_server::shutdown_web_server();
+    crate::mouse_guard::shutdown_server();
+    super::telemetry::on_app_exit();
+}
+
+/// 退出或重启前的统一收尾：在核心清理之外一并销毁桌面悬浮窗。
 ///
 /// 各子步骤均幂等，可安全在 `restart_app`、`restart_as_admin` 与 `RunEvent::Exit` 中重复调用。
 pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
-    if let Some(state) = app_handle.try_state::<Arc<MaaState>>() {
-        state.cleanup_all_agent_children();
-    }
+    cleanup_core_before_exit(
+        app_handle
+            .try_state::<Arc<MaaState>>()
+            .as_deref()
+            .map(Arc::as_ref),
+    );
     super::fishing_overlay::destroy_overlay(app_handle);
-    crate::web_server::shutdown_web_server();
-    crate::mouse_guard::shutdown_server();
     super::debug_overlay::destroy_overlay(app_handle);
-    super::telemetry::on_app_exit();
 }
 
 /// 优雅重启应用：先清理 Agent 子进程并等待 Web 服务器关闭监听套接字，再拉起新进程。
@@ -262,16 +275,21 @@ pub fn restart_as_admin(app_handle: tauri::AppHandle) -> Result<(), String> {
     }
 }
 
-/// 设置全局选项 - 保存调试图像
-#[tauri::command]
-pub fn maa_set_save_draw(state: State<'_, Arc<MaaState>>, enabled: bool) -> Result<bool, String> {
-    super::maa_library::ensure_loaded(&state)?;
+/// 设置全局选项 - 保存调试图像（无 Tauri 依赖）
+pub fn maa_set_save_draw_impl(state: &MaaState, enabled: bool) -> Result<bool, String> {
+    super::maa_library::ensure_loaded(state)?;
     maa_framework::set_save_draw(enabled)
         .map(|_| {
             info!("保存调试图像: {}", if enabled { "启用" } else { "禁用" });
             true
         })
         .map_err(|e| format!("设置保存调试图像失败: {}", e))
+}
+
+/// 设置全局选项 - 保存调试图像
+#[tauri::command]
+pub fn maa_set_save_draw(state: State<'_, Arc<MaaState>>, enabled: bool) -> Result<bool, String> {
+    maa_set_save_draw_impl(&state, enabled)
 }
 
 /// 运行程序并等待其退出
@@ -520,14 +538,9 @@ pub fn get_process_path_from_hwnd(hwnd: u64) -> Result<String, String> {
     }
 }
 
-/// Run pre-action (launch program and optionally wait for exit)
-/// program: 程序路径
-/// args: 附加参数（空格分隔）
-/// cwd: 工作目录（可选，默认为程序所在目录）
-/// wait_for_exit: 是否等待进程退出
-#[tauri::command]
-pub fn set_pre_action_stop(
-    state: State<Arc<MaaState>>,
+/// 设置前置动作停止标志（无 Tauri 依赖）
+pub fn set_pre_action_stop_impl(
+    state: &MaaState,
     instance_id: String,
     stop: bool,
 ) -> Result<(), String> {
@@ -543,9 +556,23 @@ pub fn set_pre_action_stop(
     Ok(())
 }
 
+/// Run pre-action (launch program and optionally wait for exit)
+/// program: 程序路径
+/// args: 附加参数（空格分隔）
+/// cwd: 工作目录（可选，默认为程序所在目录）
+/// wait_for_exit: 是否等待进程退出
 #[tauri::command]
-pub async fn run_action(
+pub fn set_pre_action_stop(
     state: State<'_, Arc<MaaState>>,
+    instance_id: String,
+    stop: bool,
+) -> Result<(), String> {
+    set_pre_action_stop_impl(&state, instance_id, stop)
+}
+
+/// 执行前置动作（无 Tauri 依赖）
+pub async fn run_action_impl(
+    state: &MaaState,
     instance_id: String,
     program: String,
     args: String,
@@ -625,14 +652,35 @@ pub async fn run_action(
     }
 }
 
-/// 执行 PI v2.7.0 pretask（预任务）外部程序，在连接 Controller 前调用。
+#[tauri::command]
+pub async fn run_action(
+    state: State<'_, Arc<MaaState>>,
+    instance_id: String,
+    program: String,
+    args: String,
+    cwd: Option<String>,
+    wait_for_exit: bool,
+    use_cmd: Option<bool>,
+) -> Result<i32, String> {
+    run_action_impl(
+        &state,
+        instance_id,
+        program,
+        args,
+        cwd,
+        wait_for_exit,
+        use_cmd,
+    )
+    .await
+}
+
+/// 执行 PI v2.7.0 pretask（预任务）外部程序核心实现（无 Tauri 依赖），在连接 Controller 前调用。
 ///
 /// 与 `run_action` 不同：`args` 直接以数组形式传入，不做 shell 分词，从而完整保留
 /// 由 option 序列化得到的单行紧凑 JSON 参数（含引号、花括号）。始终等待进程退出，
 /// 并复用 `pre_action_stop_requests` 支持前置阶段的取消。
-#[tauri::command]
-pub async fn run_pretask(
-    state: State<'_, Arc<MaaState>>,
+pub async fn run_pretask_impl(
+    state: &MaaState,
     instance_id: String,
     program: String,
     args: Vec<String>,
@@ -713,18 +761,43 @@ pub async fn run_pretask(
     }
 }
 
+/// 执行 PI v2.7.0 pretask（预任务）外部程序，在连接 Controller 前调用。
+#[tauri::command]
+pub async fn run_pretask(
+    state: State<'_, Arc<MaaState>>,
+    instance_id: String,
+    program: String,
+    args: Vec<String>,
+    cwd: Option<String>,
+    cancel_on_stop: Option<bool>,
+) -> Result<i32, String> {
+    run_pretask_impl(&state, instance_id, program, args, cwd, cancel_on_stop).await
+}
+
+/// 重新尝试加载 MaaFramework 库（无 Tauri 依赖）
+pub fn retry_load_maa_library_impl(state: &MaaState) -> Result<String, String> {
+    info!("retry_load_maa_library");
+    super::maa_library::load(state, None)
+}
+
 /// 重新尝试加载 MaaFramework 库
 #[tauri::command]
 pub async fn retry_load_maa_library(state: State<'_, Arc<MaaState>>) -> Result<String, String> {
-    info!("retry_load_maa_library");
-    super::maa_library::load(&state, None)
+    retry_load_maa_library_impl(&state)
+}
+
+/// 获取 MaaFramework 动态库加载失败诊断信息（无 Tauri 依赖）
+pub fn get_maa_library_failure_impl(
+    state: &MaaState,
+) -> Result<Option<super::library_diagnostics::FailureNotice>, String> {
+    super::maa_library::failure_notice(state)
 }
 
 #[tauri::command]
 pub fn get_maa_library_failure(
     state: State<'_, Arc<MaaState>>,
 ) -> Result<Option<super::library_diagnostics::FailureNotice>, String> {
-    super::maa_library::failure_notice(&state)
+    get_maa_library_failure_impl(&state)
 }
 
 /// 检查是否检测到 VC++ 运行库缺失（检查后自动清除标记）
@@ -960,9 +1033,8 @@ pub fn get_os() -> String {
     std::env::consts::OS.to_string()
 }
 
-/// 获取系统信息
-#[tauri::command]
-pub fn get_system_info() -> SystemInfo {
+/// 获取系统信息（无 Tauri 依赖，由调用方传入宿主运行时版本标识）
+pub fn get_system_info_with_runtime(tauri_version: String) -> SystemInfo {
     // 获取操作系统名称
     let os = std::env::consts::OS.to_string();
 
@@ -973,15 +1045,23 @@ pub fn get_system_info() -> SystemInfo {
     // 获取系统架构
     let arch = detect_host_arch();
 
-    // 获取 Tauri 框架版本（来自 Tauri 常量）
-    let tauri_version = tauri::VERSION.to_string();
-
     SystemInfo {
         os,
         os_version,
         arch,
         tauri_version,
     }
+}
+
+/// 获取系统信息（无 Tauri 依赖，使用 `utils::runtime_version()` 作为运行时版本标识）
+pub fn get_system_info_core() -> SystemInfo {
+    get_system_info_with_runtime(super::utils::runtime_version())
+}
+
+/// 获取系统信息
+#[tauri::command]
+pub fn get_system_info() -> SystemInfo {
+    get_system_info_with_runtime(tauri::VERSION.to_string())
 }
 
 /// 获取 Web 服务器实际监听端口
@@ -1045,15 +1125,14 @@ unsafe extern "system" {
     fn GetAsyncKeyState(vkey: i32) -> i16;
 }
 
-/// 注册全局鼠标按键快捷键（仅支持中键 0x04 与侧键 0x05/0x06）。
-#[tauri::command]
-pub fn set_mouse_hotkeys(
-    #[allow(unused_variables)] app: tauri::AppHandle,
+/// 注册全局鼠标按键快捷键核心实现（无 Tauri 依赖，仅支持中键 0x04 与侧键 0x05/0x06）。
+pub fn set_mouse_hotkeys_impl(
+    #[allow(unused_variables)] events: Arc<EventBus>,
     #[allow(unused_variables)] bindings: Vec<MouseHotkeyBinding>,
 ) {
     #[cfg(windows)]
     {
-        use tauri::Emitter;
+        use crate::events::CoreEvent;
         let allowed: Vec<(String, i32)> = bindings
             .into_iter()
             .filter(|b| matches!(b.vk, 0x04 | 0x05 | 0x06))
@@ -1082,7 +1161,9 @@ pub fn set_mouse_hotkeys(
                         if down && !prev_down[idx] {
                             for (action, bound_vk) in &snapshot {
                                 if bound_vk == vk {
-                                    let _ = app.emit("mxu-mouse-hotkey", action.clone());
+                                    let _ = events.emit(CoreEvent::MouseHotkey {
+                                        action: action.clone(),
+                                    });
                                 }
                             }
                         }
@@ -1093,4 +1174,10 @@ pub fn set_mouse_hotkeys(
             });
         }
     }
+}
+
+/// 注册全局鼠标按键快捷键（仅支持中键 0x04 与侧键 0x05/0x06）。
+#[tauri::command]
+pub fn set_mouse_hotkeys(events: State<'_, Arc<EventBus>>, bindings: Vec<MouseHotkeyBinding>) {
+    set_mouse_hotkeys_impl(events.inner().clone(), bindings);
 }

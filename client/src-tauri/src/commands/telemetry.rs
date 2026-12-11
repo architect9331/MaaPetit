@@ -513,22 +513,30 @@ fn publish_config(config: TelemetryInitConfig) -> Option<u64> {
     })
 }
 
-/// 前端校正遥测配置；启动期已初始化时仅更新缓存与开关，不重复建客户端。
-#[tauri::command]
-pub async fn telemetry_init(config: TelemetryInitConfig) {
+/// 校正遥测配置的核心实现（不依赖 Tauri）；启动期已初始化时仅更新缓存与开关，不重复建客户端。
+pub async fn telemetry_init_impl(config: TelemetryInitConfig) {
     if let Some(sequence) = publish_config(config) {
         reconcile_in_background(sequence).await;
     }
 }
 
-/// 运行时切换遥测子开关（错误与运行诊断 / 路线与坐标调优）。
+/// 前端校正遥测配置；启动期已初始化时仅更新缓存与开关，不重复建客户端。
 #[tauri::command]
-pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
+pub async fn telemetry_init(config: TelemetryInitConfig) {
+    telemetry_init_impl(config).await;
+}
+
+/// 运行时切换遥测子开关的核心实现（不依赖 Tauri）。
+pub async fn telemetry_set_enabled_impl(enabled: bool, route_telemetry_enabled: Option<bool>) {
     let sequence = LIFECYCLE.request(|| {
         let route_enabled = route_telemetry_enabled
             .unwrap_or_else(|| ROUTE_TELEMETRY_ENABLED.load(Ordering::SeqCst));
         sync_feature_flags(enabled, route_enabled);
-        if let Some(config) = TELEMETRY_CONFIG.lock().unwrap().as_mut() {
+        if let Some(config) = TELEMETRY_CONFIG
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_mut()
+        {
             config.enabled = enabled;
             config.route_telemetry_enabled = route_enabled;
         }
@@ -538,9 +546,14 @@ pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Optio
     }
 }
 
+/// 运行时切换遥测子开关（错误与运行诊断 / 路线与坐标调优）。
+#[tauri::command]
+pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
+    telemetry_set_enabled_impl(enabled, route_telemetry_enabled).await;
+}
+
 async fn reconcile_in_background(sequence: u64) {
-    if let Err(err) = tauri::async_runtime::spawn_blocking(move || reconcile_telemetry(sequence)).await
-    {
+    if let Err(err) = tokio::task::spawn_blocking(move || reconcile_telemetry(sequence)).await {
         log::warn!("[telemetry] 无法更新客户端启停状态: {err}");
     }
 }

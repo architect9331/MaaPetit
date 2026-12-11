@@ -43,7 +43,9 @@ fn has_running_tasks(state: &MaaState) -> Result<bool, String> {
         .any(|instance| instance.tasker.as_ref().is_some_and(|tasker| tasker.running())))
 }
 
-fn try_begin_update_install(state: &MaaState) -> Result<bool, String> {
+/// 尝试获取更新安装锁的核心实现（不依赖 Tauri）。
+/// 若已有更新在进行或存在启动中/运行中的任务，返回 `Ok(false)`。
+pub fn try_begin_update_install(state: &MaaState) -> Result<bool, String> {
     let mut activity = state.update_activity.lock().map_err(|e| e.to_string())?;
     if activity.installing || activity.starting_tasks > 0 || has_running_tasks(state)? {
         return Ok(false);
@@ -52,15 +54,22 @@ fn try_begin_update_install(state: &MaaState) -> Result<bool, String> {
     Ok(true)
 }
 
+/// 释放更新安装锁的核心实现（不依赖 Tauri）。
+pub fn end_update_install_impl(state: &MaaState) -> Result<(), String> {
+    state.update_activity.lock().map_err(|e| e.to_string())?.installing = false;
+    Ok(())
+}
+
+/// 尝试获取更新安装锁（Tauri 命令封装）。
 #[tauri::command]
 pub fn begin_update_install(state: State<'_, Arc<MaaState>>) -> Result<bool, String> {
     try_begin_update_install(&state)
 }
 
+/// 释放更新安装锁（Tauri 命令封装）。
 #[tauri::command]
 pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String> {
-    state.update_activity.lock().map_err(|e| e.to_string())?.installing = false;
-    Ok(())
+    end_update_install_impl(&state)
 }
 
 pub(super) fn verify_update_restart(state: &MaaState) -> Result<(), String> {

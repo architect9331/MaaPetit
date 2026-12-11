@@ -37,7 +37,10 @@ use crate::commands::{
     types::{AgentConfig, ControllerConfig, ControllerInfo, MaaState, TaskConfig},
     utils::{emit_callback_event, emit_config_changed, emit_state_changed, normalize_path},
 };
-use crate::ws_broadcast::WsBroadcast;
+use crate::events::EventBus;
+
+/// 外部宿主注入的“以管理员权限重启”回调（桌面壳挂载；无头模式可为 `None`）。
+pub type RestartAsAdminHook = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 /// Web 服务器默认监听端口
 pub const DEFAULT_PORT: u16 = 12701;
@@ -310,8 +313,8 @@ struct WebState {
     aggregator: Arc<AggregatorState>,
     app_config: Arc<AppConfigState>,
     maa_state: Arc<MaaState>,
-    app_handle: tauri::AppHandle,
-    ws_broadcast: Arc<WsBroadcast>,
+    events: Arc<EventBus>,
+    on_restart_as_admin: Option<RestartAsAdminHook>,
     actual_port: u16,
     allow_lan_access: bool,
 }
@@ -571,17 +574,17 @@ fn is_allowed_background_image_ext(ext: &str) -> bool {
     )
 }
 
-/// 启动 Web 服务器（在独立的 tokio 任务中运行，不阻塞 Tauri 启动）
+/// 启动 Web 服务器（在独立的 tokio 任务中运行，不阻塞宿主启动）
 ///
 /// `allow_lan_access` 为 true 时绑定 0.0.0.0（局域网可访问），否则绑定 127.0.0.1（仅本机）。
 pub async fn start_web_server(
     app_config: Arc<AppConfigState>,
     maa_state: Arc<MaaState>,
-    app_handle: tauri::AppHandle,
-    ws_broadcast: Arc<WsBroadcast>,
+    events: Arc<EventBus>,
     aggregator: Arc<AggregatorState>,
     port: u16,
     allow_lan_access: bool,
+    on_restart_as_admin: Option<RestartAsAdminHook>,
 ) {
     let Some((mut shutdown_rx, _running_guard)) = server_lifecycle().register() else {
         log::info!("Web server startup skipped because shutdown was already requested");
@@ -685,8 +688,8 @@ pub async fn start_web_server(
         aggregator,
         app_config,
         maa_state,
-        app_handle,
-        ws_broadcast,
+        events,
+        on_restart_as_admin,
         actual_port,
         allow_lan_access,
     };
@@ -891,25 +894,27 @@ async fn handle_ws_upgrade(
 /// - 每 30 秒发送一次 Ping 保活
 /// - 客户端断开或发送 Close 帧后退出
 async fn handle_ws_connection(mut socket: WebSocket, state: WebState) {
-    let mut rx = state.ws_broadcast.subscribe();
+    let mut rx = state.events.subscribe();
     let mut ping_interval = tokio::time::interval(std::time::Duration::from_secs(30));
     // 跳过第一次立即触发
     ping_interval.tick().await;
 
     loop {
         tokio::select! {
-            // 从 broadcast channel 收到事件后转发给客户端
+            // 从事件总线收到事件后筛选并转发给 WebSocket 客户端
             result = rx.recv() => {
                 match result {
                     Ok(event) => {
-                        match serde_json::to_string(&event) {
-                            Ok(json) => {
-                                if socket.send(Message::Text(json.into())).await.is_err() {
-                                    break; // 客户端已断开
+                        if let Some(ws_event) = event.to_ws_event() {
+                            match serde_json::to_string(&ws_event) {
+                                Ok(json) => {
+                                    if socket.send(Message::Text(json.into())).await.is_err() {
+                                        break; // 客户端已断开
+                                    }
                                 }
-                            }
-                            Err(e) => {
-                                log::warn!("WS: failed to serialize event: {}", e);
+                                Err(e) => {
+                                    log::warn!("WS: failed to serialize event: {}", e);
+                                }
                             }
                         }
                     }
@@ -1012,8 +1017,8 @@ async fn handle_put_config(
 ) -> impl IntoResponse {
     match state.app_config.save_config(new_config) {
         Ok(()) => {
-            // 通知所有客户端（WS 浏览器 + Tauri 桌面端）配置已变更
-            emit_config_changed(&state.app_handle);
+            // 通知所有客户端（WS 浏览器 + 桌面端宿主）配置已变更
+            emit_config_changed(&state.events);
             (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response()
         }
         Err(e) => (
@@ -1201,14 +1206,14 @@ async fn handle_connect_controller(
 
     ensure_instance_exists(&state.maa_state, &instance_id);
 
-    let app_handle = state.app_handle.clone();
+    let events = state.events.clone();
     let on_event = Arc::new(move |msg: &str, detail: &str| {
-        emit_callback_event(&app_handle, msg, detail);
+        emit_callback_event(&events, msg, detail);
     });
 
     match connect_controller_impl(state.maa_state, instance_id.clone(), config, on_event).await {
         Ok(conn_id) => {
-            emit_state_changed(&state.app_handle, &instance_id, "connected");
+            emit_state_changed(&state.events, &instance_id, "connected");
             Json(serde_json::json!({ "connId": conn_id })).into_response()
         }
         Err(e) => (
@@ -1265,10 +1270,10 @@ async fn handle_load_resource(
             .into_response();
     }
 
-    let app_handle = state.app_handle.clone();
+    let events = state.events.clone();
     let on_event: Arc<dyn Fn(&str, &str) + Send + Sync + 'static> =
         Arc::new(move |msg: &str, detail: &str| {
-            emit_callback_event(&app_handle, msg, detail);
+            emit_callback_event(&events, msg, detail);
         });
 
     match load_resource_impl(
@@ -1276,10 +1281,10 @@ async fn handle_load_resource(
         &instance_id,
         &paths,
         on_event,
-        Some(&state.app_handle),
+        Some(&state.events),
     ) {
         Ok(res_ids) => {
-            emit_state_changed(&state.app_handle, &instance_id, "resource-loading");
+            emit_state_changed(&state.events, &instance_id, "resource-loading");
             Json(serde_json::json!({ "resIds": res_ids })).into_response()
         }
         Err(e) => (
@@ -1303,7 +1308,7 @@ async fn handle_run_task(
 
     for task in &tasks {
         match run_task_impl(
-            &state.app_handle,
+            &state.events,
             &maa,
             &instance_id,
             &task.entry,
@@ -1321,7 +1326,7 @@ async fn handle_run_task(
         }
     }
 
-    emit_state_changed(&state.app_handle, &instance_id, "task-started");
+    emit_state_changed(&state.events, &instance_id, "task-started");
 
     Json(serde_json::json!({ "taskIds": task_ids })).into_response()
 }
@@ -1400,7 +1405,7 @@ async fn handle_start_tasks(
     ensure_instance_exists(&state.maa_state, &instance_id);
 
     match start_tasks_impl(
-        state.app_handle,
+        state.events.clone(),
         &state.maa_state,
         instance_id,
         body.tasks,
@@ -1430,7 +1435,7 @@ async fn handle_stop_task(
 ) -> impl IntoResponse {
     match stop_task_impl(&state.maa_state, &instance_id) {
         Ok(()) => {
-            emit_state_changed(&state.app_handle, &instance_id, "task-stopped");
+            emit_state_changed(&state.events, &instance_id, "task-stopped");
             Json(serde_json::json!({ "ok": true })).into_response()
         }
         Err(e) => (
@@ -1758,7 +1763,14 @@ async fn handle_is_elevated() -> impl IntoResponse {
 /// POST /api/system/restart-as-admin
 /// 以管理员权限重启应用
 async fn handle_restart_as_admin(State(state): State<WebState>) -> impl IntoResponse {
-    match crate::commands::system::restart_as_admin(state.app_handle) {
+    let Some(cb) = &state.on_restart_as_admin else {
+        return (
+            StatusCode::NOT_IMPLEMENTED,
+            Json(serde_json::json!({ "error": "当前运行模式不支持以管理员身份重启" })),
+        )
+            .into_response();
+    };
+    match cb() {
         Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1769,7 +1781,7 @@ async fn handle_restart_as_admin(State(state): State<WebState>) -> impl IntoResp
 }
 
 async fn handle_get_account_state() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::account_state::get_account_state()
+    crate::commands::account_state::get_account_state_impl()
         .await
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
@@ -1794,18 +1806,21 @@ struct RedeemCodeStatusPayload {
 async fn handle_get_redeem_codes_state(
     Query(query): Query<RedeemCodesQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::redeem_codes::get_redeem_codes_state(query.account_key, query.force_refresh)
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+    crate::commands::redeem_codes::get_redeem_codes_state_impl(
+        query.account_key,
+        query.force_refresh,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
 async fn handle_set_redeem_code_status(
     State(state): State<WebState>,
     Json(payload): Json<RedeemCodeStatusPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::redeem_codes::set_redeem_code_status(
-        state.app_handle,
+    crate::commands::redeem_codes::set_redeem_code_status_impl(
+        &state.events,
         payload.account_key,
         payload.code,
         payload.redeemed,
@@ -1824,7 +1839,7 @@ struct FishingStatsQuery {
 async fn handle_get_fishing_stats(
     Query(query): Query<FishingStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::fishing_stats::get_fishing_stats(query.account_key)
+    crate::commands::fishing_stats::get_fishing_stats_impl(query.account_key)
         .await
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
@@ -1834,7 +1849,7 @@ async fn handle_clear_fishing_stats(
     State(state): State<WebState>,
     Query(query): Query<FishingStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::fishing_stats::clear_fishing_stats(state.app_handle, query.account_key)
+    crate::commands::fishing_stats::clear_fishing_stats_impl(&state.events, query.account_key)
         .await
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))

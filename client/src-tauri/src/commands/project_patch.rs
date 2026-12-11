@@ -269,13 +269,13 @@ fn apply(extract: &Path, target: &Path, new_version: &str) -> Result<(), String>
     Ok(())
 }
 
-#[tauri::command]
-pub async fn apply_project_patch(
+/// 应用项目文件级增量补丁的核心实现（不依赖 Tauri）。
+pub async fn apply_project_patch_impl(
     extract_dir: String,
     target_dir: String,
     new_version: String,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let extract = std::fs::canonicalize(extract_dir).map_err(|e| e.to_string())?;
         let target = std::fs::canonicalize(target_dir).map_err(|e| e.to_string())?;
         apply(&extract, &target, &new_version)?;
@@ -286,4 +286,14 @@ pub async fn apply_project_patch(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// 应用项目文件级增量补丁（Tauri 命令封装）。
+#[tauri::command]
+pub async fn apply_project_patch(
+    extract_dir: String,
+    target_dir: String,
+    new_version: String,
+) -> Result<(), String> {
+    apply_project_patch_impl(extract_dir, target_dir, new_version).await
 }

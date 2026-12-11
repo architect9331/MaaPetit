@@ -441,7 +441,7 @@ pub struct ChangesJson {
 }
 
 /// 下载进度事件数据
-#[derive(Clone, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct DownloadProgressEvent {
     pub session_id: u64,
     pub source_name: String,

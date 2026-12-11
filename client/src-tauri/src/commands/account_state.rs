@@ -121,9 +121,15 @@ fn read_account_state() -> Result<Value, String> {
     }))
 }
 
-#[tauri::command]
-pub async fn get_account_state() -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(read_account_state)
+/// 读取当前激活账号状态快照的核心实现（不依赖 Tauri）。
+pub async fn get_account_state_impl() -> Result<Value, String> {
+    tokio::task::spawn_blocking(read_account_state)
         .await
         .map_err(|error| error.to_string())?
+}
+
+/// 读取当前激活账号状态快照（Tauri 命令封装）。
+#[tauri::command]
+pub async fn get_account_state() -> Result<Value, String> {
+    get_account_state_impl().await
 }

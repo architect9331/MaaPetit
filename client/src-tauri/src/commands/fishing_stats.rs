@@ -1,9 +1,12 @@
 //! Local 06:00-game-day fishing statistics reader and management commands.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter};
+use tauri::State;
+
+use crate::events::{CoreEvent, EventBus};
 
 use super::account_state::{read_json, valid_account_key};
 use super::utils::{get_app_data_dir, write_atomic};
@@ -153,21 +156,36 @@ pub fn clear_fishing_stats_file(account_key: Option<String>) -> Result<Value, St
     build_fishing_stats_response(Some(selected_key))
 }
 
-#[tauri::command]
-pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || build_fishing_stats_response(account_key))
+/// 获取本地钓鱼统计数据的核心实现（不依赖 Tauri）。
+pub async fn get_fishing_stats_impl(account_key: Option<String>) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || build_fishing_stats_response(account_key))
         .await
         .map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
-pub async fn clear_fishing_stats(
-    app: AppHandle,
+/// 清空指定账号钓鱼统计并通过事件总线广播变更的核心实现（不依赖 Tauri）。
+pub async fn clear_fishing_stats_impl(
+    events: &EventBus,
     account_key: Option<String>,
 ) -> Result<Value, String> {
-    let result = tauri::async_runtime::spawn_blocking(move || clear_fishing_stats_file(account_key))
+    let result = tokio::task::spawn_blocking(move || clear_fishing_stats_file(account_key))
         .await
         .map_err(|error| error.to_string())??;
-    let _ = app.emit("fishing-stats-changed", ());
+    events.emit(CoreEvent::FishingStatsChanged);
     Ok(result)
+}
+
+/// 获取本地钓鱼统计数据（Tauri 命令封装）。
+#[tauri::command]
+pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, String> {
+    get_fishing_stats_impl(account_key).await
+}
+
+/// 清空指定账号的钓鱼统计数据（Tauri 命令封装）。
+#[tauri::command]
+pub async fn clear_fishing_stats(
+    events: State<'_, Arc<EventBus>>,
+    account_key: Option<String>,
+) -> Result<Value, String> {
+    clear_fishing_stats_impl(&events, account_key).await
 }

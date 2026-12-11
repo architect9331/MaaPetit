@@ -28,6 +28,17 @@ fn snapshot_instance_state(instance: &mut InstanceRuntime) -> InstanceState {
     }
 }
 
+/// 获取单个实例的运行时状态（供 Tauri 命令与 HTTP Web 服务共用）
+pub fn get_instance_state_impl(
+    state: &MaaState,
+    instance_id: &str,
+) -> Result<InstanceState, String> {
+    let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
+    let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
+
+    Ok(snapshot_instance_state(instance))
+}
+
 /// 获取单个实例的运行时状态
 #[tauri::command]
 pub fn maa_get_instance_state(
@@ -38,13 +49,7 @@ pub fn maa_get_instance_state(
         "maa_get_instance_state called, instance_id: {}",
         instance_id
     );
-
-    let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
-    let instance = instances
-        .get_mut(&instance_id)
-        .ok_or("Instance not found")?;
-
-    Ok(snapshot_instance_state(instance))
+    get_instance_state_impl(&state, &instance_id)
 }
 
 /// 获取所有实例的状态快照（供 Tauri 命令与 HTTP Web 服务共用）
@@ -86,13 +91,29 @@ pub fn maa_get_all_states(state: State<Arc<MaaState>>) -> Result<AllInstanceStat
     get_all_states_impl(&state)
 }
 
-/// 由前端调用，将已格式化的日志行输出到 stdout
-#[tauri::command]
-pub fn log_to_stdout(message: String) {
+/// 将已格式化的日志行输出到 stdout（供 Tauri 命令与外部调用共用）
+pub fn log_to_stdout_impl(message: &str) {
     let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S.%3f");
     for line in message.lines() {
         println!("[{timestamp}] {line}");
     }
+}
+
+/// 由前端调用，将已格式化的日志行输出到 stdout
+#[tauri::command]
+pub fn log_to_stdout(message: String) {
+    log_to_stdout_impl(&message);
+}
+
+/// 推送一条运行日志到后端缓冲区（供 Tauri 命令与 HTTP Web 服务共用）
+pub fn push_log_impl(
+    state: &MaaState,
+    instance_id: &str,
+    entry: super::types::LogEntryDto,
+) -> Result<(), String> {
+    let mut buffer = state.log_buffer.lock().map_err(|e| e.to_string())?;
+    buffer.push(instance_id, entry);
+    Ok(())
 }
 
 /// 前端推送一条运行日志到后端缓冲区
@@ -102,15 +123,12 @@ pub fn push_log(
     instance_id: String,
     entry: super::types::LogEntryDto,
 ) -> Result<(), String> {
-    let mut buffer = state.log_buffer.lock().map_err(|e| e.to_string())?;
-    buffer.push(&instance_id, entry);
-    Ok(())
+    push_log_impl(&state, &instance_id, entry)
 }
 
-/// 获取所有实例的运行日志（用于页面刷新后恢复）
-#[tauri::command]
-pub fn get_all_logs(
-    state: State<Arc<MaaState>>,
+/// 获取所有实例的运行日志（供 Tauri 命令与 HTTP Web 服务共用）
+pub fn get_all_logs_impl(
+    state: &MaaState,
 ) -> Result<HashMap<String, Vec<super::types::LogEntryDto>>, String> {
     let buffer = state.log_buffer.lock().map_err(|e| e.to_string())?;
     Ok(buffer
@@ -120,10 +138,23 @@ pub fn get_all_logs(
         .collect())
 }
 
+/// 获取所有实例的运行日志（用于页面刷新后恢复）
+#[tauri::command]
+pub fn get_all_logs(
+    state: State<Arc<MaaState>>,
+) -> Result<HashMap<String, Vec<super::types::LogEntryDto>>, String> {
+    get_all_logs_impl(&state)
+}
+
+/// 清空指定实例的运行日志（供 Tauri 命令与 HTTP Web 服务共用）
+pub fn clear_instance_logs_impl(state: &MaaState, instance_id: &str) -> Result<(), String> {
+    let mut buffer = state.log_buffer.lock().map_err(|e| e.to_string())?;
+    buffer.clear_instance(instance_id);
+    Ok(())
+}
+
 /// 清空指定实例的运行日志
 #[tauri::command]
 pub fn clear_instance_logs(state: State<Arc<MaaState>>, instance_id: String) -> Result<(), String> {
-    let mut buffer = state.log_buffer.lock().map_err(|e| e.to_string())?;
-    buffer.clear_instance(&instance_id);
-    Ok(())
+    clear_instance_logs_impl(&state, &instance_id)
 }

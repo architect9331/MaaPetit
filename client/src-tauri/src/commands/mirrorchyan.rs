@@ -48,13 +48,12 @@ fn configured_proxy_url(state: &AppConfigState) -> Option<String> {
     })
 }
 
-/// 检查 MirrorChyan 更新。
+/// 检查 MirrorChyan 更新的核心实现（不依赖 Tauri）。
 ///
 /// 返回原始 `{ code, msg, data }`，由前端复用既有的版本比较与 7001-7005
 /// 错误码展示逻辑（保持 PR #67 的 UI 语义不变）。
-#[tauri::command]
-pub async fn check_mirrorchyan_update(
-    state: State<'_, Arc<AppConfigState>>,
+pub async fn check_mirrorchyan_update_impl(
+    state: &AppConfigState,
     resource_id: String,
     current_version: String,
     channel: Option<String>,
@@ -67,10 +66,10 @@ pub async fn check_mirrorchyan_update(
 
     // 未配置 CDK 时仍允许查询版本（只是拿不到下载链接），与旧行为一致；
     // 只有“配置过但凭据库不可用”才明确报错。
-    let cdk = credential::get_credential_if_configured(&state, CredentialKind::Cdk)?
+    let cdk = credential::get_credential_if_configured(state, CredentialKind::Cdk)?
         .filter(|value| !value.trim().is_empty());
 
-    let proxy_url = configured_proxy_url(&state);
+    let proxy_url = configured_proxy_url(state);
     let client = super::download::build_http_client(
         proxy_url.as_deref(),
         Duration::from_secs(6),
@@ -144,6 +143,21 @@ pub async fn check_mirrorchyan_update(
         return Ok(value);
     }
     Err(last_error.unwrap_or_else(|| "Mirror酱连接失败或超时".to_string()))
+}
+
+/// 检查 MirrorChyan 更新（Tauri 命令封装）。
+///
+/// 返回原始 `{ code, msg, data }`，由前端复用既有的版本比较与 7001-7005
+/// 错误码展示逻辑（保持 PR #67 的 UI 语义不变）。
+#[tauri::command]
+pub async fn check_mirrorchyan_update(
+    state: State<'_, Arc<AppConfigState>>,
+    resource_id: String,
+    current_version: String,
+    channel: Option<String>,
+    user_agent: Option<String>,
+) -> Result<Value, String> {
+    check_mirrorchyan_update_impl(&state, resource_id, current_version, channel, user_agent).await
 }
 
 #[cfg(test)]

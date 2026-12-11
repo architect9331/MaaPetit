@@ -2,12 +2,14 @@
 //!
 //! 提供 MXU 特有的自定义动作实现，如 MXU_SLEEP 等
 
+use std::sync::Arc;
+
 use chrono::TimeZone;
 use log::{info, warn};
 use maa_framework::custom::FnAction;
 use maa_framework::resource::Resource;
-use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+
+use crate::events::{CoreEvent, EventBus};
 
 // ============================================================================
 // MXU_SLEEP Custom Action
@@ -434,32 +436,27 @@ fn mxu_notify_action_fn(
 /// MXU_KILLPROC 动作名称常量
 const MXU_KILLPROC_ACTION: &str = "MXU_KILLPROC_ACTION";
 
-const MXU_SELF_STOP_REQUESTED_EVENT: &str = "mxu-self-stop-requested";
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SelfStopRequestedEvent {
-    instance_id: String,
-}
-
-fn emit_self_stop_requested(app_handle: &AppHandle, instance_id: &str) -> bool {
-    if let Err(e) = app_handle.emit(
-        MXU_SELF_STOP_REQUESTED_EVENT,
-        SelfStopRequestedEvent {
-            instance_id: instance_id.to_string(),
-        },
-    ) {
-        log::error!("[MXU_KILLPROC] Failed to emit self-stop event: {}", e);
-        false
-    } else {
+/// 向外部宿主派发自停请求事件；仅在存在桌面宿主接收器且投递成功时返回 `true`。
+fn emit_self_stop_requested(events: &EventBus, instance_id: &str) -> bool {
+    if !events.has_sink() {
+        warn!("[MXU_KILLPROC] No host event sink attached for self-stop event");
+        return false;
+    }
+    if events.emit(CoreEvent::SelfStopRequested {
+        instance_id: instance_id.to_string(),
+    }) {
         true
+    } else {
+        log::error!("[MXU_KILLPROC] Failed to emit self-stop event");
+        false
     }
 }
 
+/// `MXU_KILLPROC` 自定义动作实现。
 fn mxu_killproc_action_impl(
     ctx: &maa_framework::context::Context,
     args: &maa_framework::custom::ActionArgs,
-    app_handle: Option<&AppHandle>,
+    events: Option<&EventBus>,
     instance_id: Option<&str>,
 ) -> bool {
     let param_str = args.param;
@@ -489,10 +486,10 @@ fn mxu_killproc_action_impl(
             );
         }
 
-        return match (app_handle, instance_id) {
-            (Some(app), Some(id)) => emit_self_stop_requested(app, id),
+        return match (events, instance_id) {
+            (Some(bus), Some(id)) => emit_self_stop_requested(bus, id),
             _ => {
-                warn!("[MXU_KILLPROC] Missing app handle or instance id for self-stop event");
+                warn!("[MXU_KILLPROC] Missing event bus or instance id for self-stop event");
                 false
             }
         };
@@ -979,7 +976,7 @@ fn execute_power_set_mute(muted: bool) -> bool {
 /// 在资源创建后调用此函数
 pub fn register_all_mxu_actions(
     resource: &Resource,
-    app_handle: &AppHandle,
+    events: &Arc<EventBus>,
     instance_id: &str,
 ) -> Result<(), String> {
     let mut failed_count = 0;
@@ -1021,7 +1018,7 @@ pub fn register_all_mxu_actions(
     reg_action!(MXU_NOTIFY_ACTION, mxu_notify_action_fn);
     reg_action!(MXU_POWER_ACTION, mxu_power_action_fn);
 
-    let killproc_app_handle = app_handle.clone();
+    let killproc_events = Arc::clone(events);
     let killproc_instance_id = instance_id.to_string();
     let killproc_wrapper = move |ctx: &maa_framework::context::Context,
                                  args: &maa_framework::custom::ActionArgs|
@@ -1030,7 +1027,7 @@ pub fn register_all_mxu_actions(
             mxu_killproc_action_impl(
                 ctx,
                 args,
-                Some(&killproc_app_handle),
+                Some(killproc_events.as_ref()),
                 Some(&killproc_instance_id),
             )
         }))

@@ -1,12 +1,15 @@
 //! Online redeem-code catalog (with local cache + built-in fallback) and UID-scoped redemption state.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, Emitter};
+use tauri::State;
+
+use crate::events::{CoreEvent, EventBus};
 
 use super::account_state::{read_json, valid_account_key};
 use super::utils::{build_user_agent, get_app_data_dir, get_exe_directory, write_atomic};
@@ -793,8 +796,8 @@ fn update_code_status_file(
     Ok(target_key)
 }
 
-#[tauri::command]
-pub async fn get_redeem_codes_state(
+/// 获取兑换码目录与当前账号兑换状态的核心实现（不依赖 Tauri）。
+pub async fn get_redeem_codes_state_impl(
     account_key: Option<String>,
     force_refresh: Option<bool>,
 ) -> Result<Value, String> {
@@ -802,16 +805,16 @@ pub async fn get_redeem_codes_state(
     let exe_dir = get_exe_directory()?;
     let catalog = resolve_catalog(&root, &exe_dir, force_refresh.unwrap_or(false), true).await;
     let now_utc = Utc::now();
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         build_state_response(&root, catalog, account_key, now_utc)
     })
     .await
     .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub async fn set_redeem_code_status(
-    app: AppHandle,
+/// 更新指定账号的兑换码状态并通过事件总线广播变更的核心实现（不依赖 Tauri）。
+pub async fn set_redeem_code_status_impl(
+    events: &EventBus,
     account_key: Option<String>,
     code: String,
     redeemed: bool,
@@ -819,7 +822,7 @@ pub async fn set_redeem_code_status(
     let root = get_app_data_dir()?;
     let exe_dir = get_exe_directory()?;
     let root_write = root.clone();
-    let target_key = tauri::async_runtime::spawn_blocking(move || {
+    let target_key = tokio::task::spawn_blocking(move || {
         update_code_status_file(&root_write, account_key, &code, redeemed)
     })
     .await
@@ -827,13 +830,33 @@ pub async fn set_redeem_code_status(
 
     let catalog = resolve_catalog(&root, &exe_dir, false, false).await;
     let now_utc = Utc::now();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || {
         build_state_response(&root, catalog, Some(target_key), now_utc)
     })
     .await
     .map_err(|e| e.to_string())?;
-    let _ = app.emit("redeem-codes-changed", ());
+    events.emit(CoreEvent::RedeemCodesChanged);
     Ok(result)
+}
+
+/// 获取兑换码目录与当前账号兑换状态（Tauri 命令封装）。
+#[tauri::command]
+pub async fn get_redeem_codes_state(
+    account_key: Option<String>,
+    force_refresh: Option<bool>,
+) -> Result<Value, String> {
+    get_redeem_codes_state_impl(account_key, force_refresh).await
+}
+
+/// 更新指定账号的兑换码状态（Tauri 命令封装）。
+#[tauri::command]
+pub async fn set_redeem_code_status(
+    events: State<'_, Arc<EventBus>>,
+    account_key: Option<String>,
+    code: String,
+    redeemed: bool,
+) -> Result<Value, String> {
+    set_redeem_code_status_impl(&events, account_key, code, redeemed).await
 }
 
 #[cfg(test)]

@@ -12,8 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use chrono::Local;
-use tauri::{Emitter, Manager, State};
+use tauri::State;
 
+use crate::events::{CoreEvent, EventBus};
 use crate::hdr::{BoundAgentClient, BoundTasker, ManagedController};
 use maa_framework::agent_client::AgentClient;
 use maa_framework::resource::Resource;
@@ -108,16 +109,18 @@ struct AgentOutputBatchState {
     flush_running: bool,
 }
 
+/// Agent 输出批处理器，合并 1ms 窗口内的连续输出行以降低事件发送频率。
 pub(crate) struct AgentOutputBatcher {
-    app: tauri::AppHandle,
+    events: Arc<EventBus>,
     instance_id: String,
     state: Mutex<AgentOutputBatchState>,
 }
 
 impl AgentOutputBatcher {
-    pub(crate) fn new(app: tauri::AppHandle, instance_id: String) -> Arc<Self> {
+    /// 创建绑定到指定事件总线与实例的批处理器。
+    pub(crate) fn new(events: Arc<EventBus>, instance_id: String) -> Arc<Self> {
         Arc::new(Self {
-            app,
+            events,
             instance_id,
             state: Mutex::new(AgentOutputBatchState {
                 lines: Vec::new(),
@@ -129,9 +132,10 @@ impl AgentOutputBatcher {
         })
     }
 
+    /// 入队一行 stdout/stderr 输出并在需要时拉起后台刷新线程。
     pub(crate) fn enqueue(self: &Arc<Self>, stream: &str, line: &str) {
         let should_spawn = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.lines.push(line.to_string());
             match state.first_stream.as_ref() {
                 None => state.first_stream = Some(stream.to_string()),
@@ -157,7 +161,7 @@ impl AgentOutputBatcher {
     fn flush_loop(self: Arc<Self>) {
         loop {
             let deadline = {
-                let state = self.state.lock().unwrap();
+                let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 match state.flush_deadline {
                     Some(deadline) => deadline,
                     None => {
@@ -175,7 +179,7 @@ impl AgentOutputBatcher {
             }
 
             let payload = {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 match state.flush_deadline {
                     Some(current_deadline) if Instant::now() >= current_deadline => {
                         if state.lines.is_empty() {
@@ -208,11 +212,11 @@ impl AgentOutputBatcher {
 
             match payload {
                 Some((stream, merged_line)) => {
-                    emit_agent_output(&self.app, &self.instance_id, &stream, &merged_line);
+                    emit_agent_output(&self.events, &self.instance_id, &stream, &merged_line);
                 }
                 None => {
                     let should_exit = {
-                        let state = self.state.lock().unwrap();
+                        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                         !state.flush_running
                     };
                     if should_exit {
@@ -224,33 +228,19 @@ impl AgentOutputBatcher {
     }
 
     fn finish_flush_loop(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.flush_running = false;
     }
 }
 
-/// 发送 Agent 输出事件（Tauri WebView + WebSocket 浏览器客户端）
-fn emit_agent_output(app: &tauri::AppHandle, instance_id: &str, stream: &str, line: &str) {
+/// 发送 Agent 输出事件（经统一事件总线分发到 WebSocket 与可选桌面宿主）
+fn emit_agent_output(events: &EventBus, instance_id: &str, stream: &str, line: &str) {
     let clean_line = strip_ansi_escapes(line);
-
-    // 广播到所有 WebSocket 客户端
-    if let Some(ws) = app.try_state::<Arc<crate::ws_broadcast::WsBroadcast>>() {
-        ws.send(crate::ws_broadcast::WsEvent::AgentOutput {
-            instance_id: instance_id.to_string(),
-            stream: stream.to_string(),
-            line: clean_line.clone(),
-        });
-    }
-
-    // 发送到 Tauri WebView
-    let event = AgentOutputEvent {
+    events.emit(CoreEvent::AgentOutput {
         instance_id: instance_id.to_string(),
         stream: stream.to_string(),
         line: clean_line,
-    };
-    if let Err(e) = app.emit("maa-agent-output", event) {
-        log::error!("[agent_output] Failed to emit event: {}", e);
-    }
+    });
 }
 
 /// 移除 ANSI 转义序列
@@ -707,7 +697,7 @@ fn classify_runtime_probe(
 
 /// 启动单个 Agent 子进程并完成连接
 async fn start_single_agent(
-    app: tauri::AppHandle,
+    events: Arc<EventBus>,
     agent: AgentConfig,
     agent_index: usize,
     instance_id: String,
@@ -721,7 +711,7 @@ async fn start_single_agent(
     info!("[agent#{}] Starting agent: {:?}", agent_index, agent);
 
     // 将整个启动过程移入 spawn_blocking，避免阻塞 async runtime 线程
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let create_client = || -> Result<AgentClient, String> {
             if tcp_compat_mode {
                 debug!("[agent#{}] Creating TCP agent client...", agent_index);
@@ -864,7 +854,7 @@ async fn start_single_agent(
         let log_filename = format!("mxu-agent-{}-{}.log", agent_index, pid);
         let agent_log_path = Arc::new(get_logs_dir().join(&log_filename));
         let log_file: Arc<Mutex<Option<std::fs::File>>> = Arc::new(Mutex::new(None));
-        let output_batcher = AgentOutputBatcher::new(app.clone(), instance_id.clone());
+        let output_batcher = AgentOutputBatcher::new(events, instance_id.clone());
         let recent_output = recent_output_new();
 
         // 在单独线程中读取 stdout
@@ -1027,7 +1017,7 @@ async fn start_single_agent(
 
 /// 启动任务的核心实现（Tauri invoke 和 HTTP handler 共享）
 pub async fn start_tasks_impl(
-    app: tauri::AppHandle,
+    events: Arc<EventBus>,
     maa_state: &Arc<MaaState>,
     instance_id: String,
     tasks: Vec<TaskConfig>,
@@ -1100,32 +1090,32 @@ pub async fn start_tasks_impl(
 
             // 添加回调 Sink，用于接收任务状态通知并更新后端 TaskRunState
             debug!("[start_tasks] Adding tasker sink...");
-            let app_handle = app.clone();
+            let events_for_sink = Arc::clone(&events);
             let maa_state_for_sink = Arc::clone(maa_state);
             let inst_id_for_sink = instance_id.clone();
             t.add_sink(move |msg, detail| {
                 // 先更新后端 TaskRunState（单一真相来源）
                 handle_task_callback(
                     &maa_state_for_sink,
-                    &app_handle,
+                    &events_for_sink,
                     &inst_id_for_sink,
                     msg,
                     detail,
                 );
                 // 再转发原始回调到前端
-                emit_callback_event(&app_handle, msg, detail);
+                emit_callback_event(&events_for_sink, msg, detail);
             })
             .map_err(|e| e.to_string())?;
             debug!("[start_tasks] Tasker sink added");
 
             // 添加 Context Sink，用于接收 Node 级别的通知（包含 focus 消息）
             debug!("[start_tasks] Adding tasker context sink...");
-            let app_handle = app.clone();
+            let events_for_ctx_sink = Arc::clone(&events);
             let inst_id_for_ctx_sink = instance_id.clone();
             t.add_context_sink(move |msg, detail| {
                 // 遥测：把失败节点挂到任务 Span 下，形成失败链路
                 super::telemetry::on_node_event(&inst_id_for_ctx_sink, msg, detail);
-                emit_callback_event(&app_handle, msg, detail);
+                emit_callback_event(&events_for_ctx_sink, msg, detail);
             })
             .map_err(|e| e.to_string())?;
             debug!("[start_tasks] Tasker context sink added");
@@ -1140,7 +1130,7 @@ pub async fn start_tasks_impl(
             debug!("[start_tasks] Using existing initialized tasker");
         }
 
-        let t = instance.tasker.as_ref().unwrap().clone();
+        let t = instance.tasker.as_ref().ok_or("Tasker not created")?.clone();
         (res, ctrl, t, start_generation)
     };
     debug!("[start_tasks] Resource, controller and tasker acquired, proceeding...");
@@ -1210,13 +1200,13 @@ pub async fn start_tasks_impl(
                 let res_clone = resource.clone();
                 let ctrl_clone = controller.clone();
                 let tasker_clone = tasker.clone();
-                let app_handle = app.clone();
+                let events_clone = Arc::clone(&events);
                 let inst_id = instance_id.clone();
                 let cwd_clone = cwd.clone();
                 let pi_envs_clone = Arc::clone(&pi_envs);
 
                 match start_single_agent(
-                    app_handle,
+                    events_clone,
                     config.clone(),
                     idx,
                     inst_id,
@@ -1406,7 +1396,7 @@ pub async fn start_tasks_impl(
     }
 
     // 通知所有客户端：任务已启动，需刷新运行时状态
-    super::utils::emit_state_changed(&app, &instance_id, "task-started");
+    super::utils::emit_state_changed(&events, &instance_id, "task-started");
 
     info!(
         "[start_tasks] start_tasks_impl completed successfully, returning {} task_ids",
@@ -1419,7 +1409,7 @@ pub async fn start_tasks_impl(
 /// 启动任务（支持多个 Agent）— Tauri invoke 入口，委托给 start_tasks_impl
 #[tauri::command]
 pub async fn maa_start_tasks(
-    app: tauri::AppHandle,
+    events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
     tasks: Vec<TaskConfig>,
@@ -1431,7 +1421,7 @@ pub async fn maa_start_tasks(
     controller_info: Option<ControllerInfo>,
 ) -> Result<Vec<i64>, String> {
     start_tasks_impl(
-        app,
+        events.inner().clone(),
         &state,
         instance_id,
         tasks,

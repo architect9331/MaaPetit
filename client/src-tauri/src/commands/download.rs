@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tauri::{Emitter, State};
+use tauri::State;
+
+use crate::events::{CoreEvent, EventBus};
 
 use super::app_config::AppConfigState;
 use super::credential::{self, CredentialKind};
@@ -464,6 +466,29 @@ fn build_github_routes(
     routes
 }
 
+/// 获取 GitHub Release 列表的核心实现（不依赖 Tauri）。
+///
+/// PAT 由 Rust 侧从系统凭据库读取，前端不再传递明文 Token。
+pub async fn get_github_releases_impl(
+    state: &AppConfigState,
+    owner: String,
+    repo: String,
+    proxy_url: Option<String>,
+    custom_mirrors: Option<Vec<String>>,
+    custom_mirrors_only: Option<bool>,
+) -> Result<Vec<GitHubRelease>, GitHubFetchError> {
+    let github_pat = resolve_github_pat(state)?;
+    get_github_releases_with_pat(
+        owner,
+        repo,
+        github_pat.as_deref(),
+        proxy_url,
+        custom_mirrors,
+        custom_mirrors_only,
+    )
+    .await
+}
+
 /// 获取 GitHub Release 列表。
 ///
 /// PAT 由 Rust 侧从系统凭据库读取，前端不再传递明文 Token。
@@ -476,11 +501,10 @@ pub async fn get_github_releases(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Vec<GitHubRelease>, GitHubFetchError> {
-    let github_pat = resolve_github_pat(&state)?;
-    get_github_releases_with_pat(
+    get_github_releases_impl(
+        &state,
         owner,
         repo,
-        github_pat.as_deref(),
         proxy_url,
         custom_mirrors,
         custom_mirrors_only,
@@ -792,6 +816,31 @@ async fn fetch_release_from_sha256sums(
     }
 }
 
+/// 根据版本号获取 GitHub Release 的核心实现（不依赖 Tauri）。
+/// 当 GitHub API 触发限流或不可用时，自动回退读取官方发布的 `SHA256SUMS.txt` 清单。
+/// PAT 由 Rust 侧从系统凭据库读取，前端不再传递明文 Token。
+pub async fn get_github_release_by_version_impl(
+    state: &AppConfigState,
+    owner: String,
+    repo: String,
+    target_version: String,
+    proxy_url: Option<String>,
+    custom_mirrors: Option<Vec<String>>,
+    custom_mirrors_only: Option<bool>,
+) -> Result<Option<GitHubRelease>, GitHubFetchError> {
+    let github_pat = resolve_github_pat(state)?;
+    get_github_release_by_version_with_pat(
+        owner,
+        repo,
+        target_version,
+        github_pat.as_deref(),
+        proxy_url,
+        custom_mirrors,
+        custom_mirrors_only,
+    )
+    .await
+}
+
 /// 根据版本号获取 GitHub Release，供 Mirror酱查询版本后的下载流程复用。
 /// 当 GitHub API 触发限流或不可用时，自动回退读取官方发布的 `SHA256SUMS.txt` 清单。
 /// PAT 由 Rust 侧从系统凭据库读取，前端不再传递明文 Token。
@@ -805,12 +854,11 @@ pub async fn get_github_release_by_version(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Option<GitHubRelease>, GitHubFetchError> {
-    let github_pat = resolve_github_pat(&state)?;
-    get_github_release_by_version_with_pat(
+    get_github_release_by_version_impl(
+        &state,
         owner,
         repo,
         target_version,
-        github_pat.as_deref(),
         proxy_url,
         custom_mirrors,
         custom_mirrors_only,
@@ -907,17 +955,17 @@ pub(crate) async fn get_github_release_by_version_with_pat(
     Ok(None)
 }
 
-/// 流式下载文件，支持进度回调和取消
+/// 流式下载文件核心实现，支持进度回调和取消（不依赖 Tauri）。
 ///
 /// 使用 reqwest 进行流式下载，直接写入文件而不经过内存缓冲，
-/// 解决 JavaScript 下载大文件时的性能问题
+/// 解决 JavaScript 下载大文件时的性能问题。
 ///
-/// 返回 DownloadResult，包含 session_id 和实际保存路径
+/// 返回 DownloadResult，包含 session_id 和实际保存路径。
 /// 如果检测到重定向后的 URL 或 Content-Disposition 包含正确的文件名，
-/// 会使用该文件名保存（替换原始 save_path 的文件名部分）
-#[tauri::command]
-pub async fn download_file(
-    app: tauri::AppHandle,
+/// 会使用该文件名保存（替换原始 save_path 的文件名部分）。
+#[allow(clippy::too_many_arguments)]
+pub async fn download_file_impl(
+    events: Arc<EventBus>,
     url: String,
     save_path: String,
     total_size: Option<u64>,
@@ -1074,17 +1122,14 @@ pub async fn download_file(
             .is_some_and(|asset| asset.size > 1024 * 1024)
         && probe_count > 1
     {
-        let _ = app.emit(
-            "download-progress",
-            DownloadProgressEvent {
-                session_id,
-                source_name: "正在选择下载线路".into(),
-                downloaded_size: 0,
-                total_size: expected.as_ref().map_or(0, |asset| asset.size),
-                speed: 0,
-                progress: 0.0,
-            },
-        );
+        events.emit(CoreEvent::DownloadProgress(DownloadProgressEvent {
+            session_id,
+            source_name: "正在选择下载线路".into(),
+            downloaded_size: 0,
+            total_size: expected.as_ref().map_or(0, |asset| asset.size),
+            speed: 0,
+            progress: 0.0,
+        }));
         tokio::select! {
             _ = download_cancelled(session_id) => return Err("下载已取消".into()),
             _ = rank_download_sources(
@@ -1108,7 +1153,7 @@ pub async fn download_file(
             candidates.len()
         );
         let result = download_file_attempt(
-            app.clone(),
+            Arc::clone(&events),
             source.clone(),
             name.clone(),
             save_path.clone(),
@@ -1140,6 +1185,32 @@ pub async fn download_file(
         }
     }
     Err(format!("所有下载线路均不可用: {}", errors.join("; ")))
+}
+
+/// 流式下载文件，支持进度回调和取消（Tauri 命令封装）。
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn download_file(
+    events: State<'_, Arc<EventBus>>,
+    url: String,
+    save_path: String,
+    total_size: Option<u64>,
+    proxy_url: Option<String>,
+    expected_sha256: Option<String>,
+    custom_mirrors: Option<Vec<String>>,
+    custom_mirrors_only: Option<bool>,
+) -> Result<DownloadResult, String> {
+    download_file_impl(
+        Arc::clone(events.inner()),
+        url,
+        save_path,
+        total_size,
+        proxy_url,
+        expected_sha256,
+        custom_mirrors,
+        custom_mirrors_only,
+    )
+    .await
 }
 
 struct DownloadSource {
@@ -1256,8 +1327,9 @@ async fn download_cancelled(session_id: u64) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn download_file_attempt(
-    app: tauri::AppHandle,
+    events: Arc<EventBus>,
     url: String,
     source_name: String,
     save_path: String,
@@ -1383,7 +1455,7 @@ async fn download_file_attempt(
     let downloaded_for_emitter = downloaded_shared.clone();
 
     // 启动独立任务定期上报进度，避免在下载循环中因 emit 阻塞导致”卡卡停停”
-    let app_for_emitter = app.clone();
+    let events_for_emitter = Arc::clone(&events);
     let source_for_emitter = source_name.clone();
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
     let progress_guard = ProgressEmitterGuard(Some(stop_tx));
@@ -1424,17 +1496,14 @@ async fn download_file_attempt(
                         0.0
                     };
 
-                    let _ = app_for_emitter.emit(
-                        "download-progress",
-                        DownloadProgressEvent {
-                            session_id,
-                            source_name: source_for_emitter.clone(),
-                            downloaded_size: downloaded,
-                            total_size: total,
-                            speed: smoothed_speed as u64,
-                            progress,
-                        },
-                    );
+                    events_for_emitter.emit(CoreEvent::DownloadProgress(DownloadProgressEvent {
+                        session_id,
+                        source_name: source_for_emitter.clone(),
+                        downloaded_size: downloaded,
+                        total_size: total,
+                        speed: smoothed_speed as u64,
+                        progress,
+                    }));
 
                     last_downloaded = downloaded;
                     last_instant = now;
@@ -1573,17 +1642,14 @@ async fn download_file_attempt(
     }
 
     // 发送最终进度
-    let _ = app.emit(
-        "download-progress",
-        DownloadProgressEvent {
-            session_id,
-            source_name,
-            downloaded_size: downloaded,
-            total_size: if total > 0 { total } else { downloaded },
-            speed: 0,
-            progress: 100.0,
-        },
-    );
+    events.emit(CoreEvent::DownloadProgress(DownloadProgressEvent {
+        session_id,
+        source_name,
+        downloaded_size: downloaded,
+        total_size: if total > 0 { total } else { downloaded },
+        speed: 0,
+        progress: 100.0,
+    }));
 
     // 将可能存在的旧文件移动到 old 文件夹
     if actual_save_path_obj.exists() {

@@ -1,17 +1,102 @@
 pub mod commands;
+pub mod events;
 pub mod hdr;
 pub mod mouse_guard;
 mod mxu_actions;
 pub mod screenshot_service;
 mod tray;
 mod web_server;
-pub mod ws_broadcast;
 
 use commands::{AppConfigState, MaaState};
 use std::sync::Arc;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
-use ws_broadcast::WsBroadcast;
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SelfStopRequestedEvent {
+    instance_id: String,
+}
+
+/// Tauri 桌面宿主事件接收器：将核心层 [`events::CoreEvent`] 桥接到原 Tauri 事件名与载荷。
+struct TauriEventSink(tauri::AppHandle);
+
+impl events::EventSink for TauriEventSink {
+    fn emit(&self, event: &events::CoreEvent) -> bool {
+        let (event_name, result) = match event {
+            events::CoreEvent::MaaCallback { message, details } => (
+                "maa-callback",
+                self.0.emit(
+                    "maa-callback",
+                    commands::types::MaaCallbackEvent {
+                        message: message.clone(),
+                        details: details.clone(),
+                    },
+                ),
+            ),
+            events::CoreEvent::AgentOutput {
+                instance_id,
+                stream,
+                line,
+            } => (
+                "maa-agent-output",
+                self.0.emit(
+                    "maa-agent-output",
+                    commands::maa_agent::AgentOutputEvent {
+                        instance_id: instance_id.clone(),
+                        stream: stream.clone(),
+                        line: line.clone(),
+                    },
+                ),
+            ),
+            events::CoreEvent::ConfigChanged => (
+                "config-changed-external",
+                self.0.emit("config-changed-external", ()),
+            ),
+            events::CoreEvent::StateChanged { instance_id, kind } => (
+                "state-changed",
+                self.0.emit(
+                    "state-changed",
+                    commands::types::StateChangedEvent {
+                        instance_id: instance_id.clone(),
+                        kind: kind.clone(),
+                    },
+                ),
+            ),
+            events::CoreEvent::SelfStopRequested { instance_id } => (
+                "mxu-self-stop-requested",
+                self.0.emit(
+                    "mxu-self-stop-requested",
+                    SelfStopRequestedEvent {
+                        instance_id: instance_id.clone(),
+                    },
+                ),
+            ),
+            events::CoreEvent::FishingStatsChanged => (
+                "fishing-stats-changed",
+                self.0.emit("fishing-stats-changed", ()),
+            ),
+            events::CoreEvent::RedeemCodesChanged => (
+                "redeem-codes-changed",
+                self.0.emit("redeem-codes-changed", ()),
+            ),
+            events::CoreEvent::DownloadProgress(progress) => (
+                "download-progress",
+                self.0.emit("download-progress", progress.clone()),
+            ),
+            events::CoreEvent::MouseHotkey { action } => (
+                "mxu-mouse-hotkey",
+                self.0.emit("mxu-mouse-hotkey", action.clone()),
+            ),
+        };
+        if let Err(e) = result {
+            log::error!("Failed to emit Tauri event {}: {}", event_name, e);
+            false
+        } else {
+            true
+        }
+    }
+}
 
 /// 探测当前图形会话类型（仅 Linux 有意义），返回 `x11` / `wayland` / `unknown`。
 ///
@@ -103,14 +188,20 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
+            // 注入桌面壳运行时标识，供 User-Agent 与系统环境信息复用
+            commands::utils::set_user_agent_runtime(format!("Tauri/{}", tauri::VERSION));
+
             // 创建 MaaState 并注册为 Tauri 管理状态
             let maa_state = Arc::new(MaaState::default());
 
             // 创建 AppConfigState：加载 interface.json 和配置文件
             let app_config = Arc::new(AppConfigState::default());
 
-            // 创建 WebSocket 广播器（容量 256，被 emit_callback_event/emit_agent_output 共用）
-            let ws_broadcast = Arc::new(WsBroadcast::new(256));
+            // 创建统一领域事件总线（容量 256，同时桥接 Tauri WebView 与 WebSocket 客户端）
+            let events = Arc::new(events::EventBus::with_sink(
+                256,
+                Arc::new(TauriEventSink(app.handle().clone())),
+            ));
 
             // 加载 interface.json（含 import 处理和翻译）
             match commands::utils::get_exe_directory() {
@@ -151,7 +242,7 @@ pub fn run() {
             commands::telemetry::init_at_startup(&app_config);
 
             // 先注册共享状态，再启动依赖这些状态的后台任务，避免启动竞态
-            app.manage(ws_broadcast.clone());
+            app.manage(events.clone());
             app.manage(app_config.clone());
             let aggregator = Arc::new(
                 commands::aggregator::AggregatorState::new(
@@ -167,9 +258,9 @@ pub fn run() {
             {
                 let maa_clone = maa_state.clone();
                 let cfg_clone = app_config.clone();
-                let ws_clone = ws_broadcast.clone();
+                let events_clone = events.clone();
                 let aggregator_clone = aggregator.clone();
-                let app_handle = app.handle().clone();
+                let restart_handle = app.handle().clone();
 
                 let settings = app_config.config.lock().unwrap();
                 let settings_obj = settings.get("settings");
@@ -200,11 +291,13 @@ pub fn run() {
                         web_server::start_web_server(
                             cfg_clone,
                             maa_clone,
-                            app_handle,
-                            ws_clone,
+                            events_clone,
                             aggregator_clone,
                             web_port,
                             allow_lan_access,
+                            Some(Arc::new(move || {
+                                commands::system::restart_as_admin(restart_handle.clone())
+                            })),
                         )
                         .await;
                     });

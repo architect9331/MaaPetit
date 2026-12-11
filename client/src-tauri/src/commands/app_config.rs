@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::State;
 
+use crate::events::EventBus;
+
 /// 备份目录（位于 `{data_path}/cache/` 下）
 const BACKUP_SUBDIR: &str = "config_backup";
 /// 备份文件名与 `.corrupt-` 后缀共用的时间戳格式
@@ -367,37 +369,61 @@ impl AppConfigState {
 }
 
 // ============================================================================
-// Tauri 命令
+// 核心命令实现（无 Tauri 依赖）
 // ============================================================================
 
 /// 通知后端配置已变更（任一客户端保存后调用）
 ///
-/// 更新 `AppConfigState` 内存缓存，并通过双通道（WS + Tauri 事件）广播 `ConfigChanged`，
+/// 更新 `AppConfigState` 内存缓存，并通过统一事件总线广播 `ConfigChanged`，
 /// 使所有其他客户端（浏览器 WebUI 和 Tauri 桌面端）重新拉取最新配置。
 /// 各端需配合 `consumeSelfSave` 跳过自身触发的通知。
-#[tauri::command]
-pub fn notify_config_changed(
-    app: tauri::AppHandle,
-    state: State<Arc<AppConfigState>>,
+pub fn notify_config_changed_impl(
+    events: &EventBus,
+    state: &AppConfigState,
     config: serde_json::Value,
 ) -> Result<(), String> {
     *state.config.lock().map_err(|e| e.to_string())? = config;
 
-    super::utils::emit_config_changed(&app);
+    super::utils::emit_config_changed(events);
 
     Ok(())
 }
 
 /// 取走并清空配置自愈通知（前端启动时调用一次）
-#[tauri::command]
-pub fn take_config_recovery_notice(
-    state: State<Arc<AppConfigState>>,
+pub fn take_config_recovery_notice_impl(
+    state: &AppConfigState,
 ) -> Result<Option<ConfigRecoveryNotice>, String> {
     Ok(state
         .recovery_notice
         .lock()
         .map_err(|e| e.to_string())?
         .take())
+}
+
+// ============================================================================
+// Tauri 命令
+// ============================================================================
+
+/// 通知后端配置已变更（任一客户端保存后调用）
+///
+/// 更新 `AppConfigState` 内存缓存，并通过统一事件总线广播 `ConfigChanged`，
+/// 使所有其他客户端（浏览器 WebUI 和 Tauri 桌面端）重新拉取最新配置。
+/// 各端需配合 `consumeSelfSave` 跳过自身触发的通知。
+#[tauri::command]
+pub fn notify_config_changed(
+    events: State<'_, Arc<EventBus>>,
+    state: State<'_, Arc<AppConfigState>>,
+    config: serde_json::Value,
+) -> Result<(), String> {
+    notify_config_changed_impl(&events, &state, config)
+}
+
+/// 取走并清空配置自愈通知（前端启动时调用一次）
+#[tauri::command]
+pub fn take_config_recovery_notice(
+    state: State<'_, Arc<AppConfigState>>,
+) -> Result<Option<ConfigRecoveryNotice>, String> {
+    take_config_recovery_notice_impl(&state)
 }
 
 // ============================================================================

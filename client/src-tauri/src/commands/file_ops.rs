@@ -828,7 +828,7 @@ pub async fn cleanup_expired_logs(
         return Err("日志保留时间应为 0、7、14、30 或 90 天".to_string());
     }
     let data_dir = get_app_data_dir()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         super::storage_cleanup::cleanup_logs_with_policy_at(
             &data_dir,
             retention_days,
@@ -1372,7 +1372,7 @@ fn sanitize_manifest_field(value: &str) -> String {
 
 /// 采集系统/客户端环境。WebView2 只保留 `system` / `bundled`（非 Windows 为 `n/a`），绝不写入目录路径。
 fn collect_export_environment(project_name: Option<&str>) -> ExportEnvironment {
-    let system = super::system::get_system_info();
+    let system = super::system::get_system_info_core();
     #[cfg(windows)]
     let webview2_mode = if super::system::get_webview2_dir().system {
         "system".to_string()
