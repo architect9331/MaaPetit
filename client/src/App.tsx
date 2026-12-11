@@ -1,4 +1,5 @@
 import { useAccountStateStore } from '@/stores/accountStateStore';
+import { useFishingOverlaySync } from '@/hooks/useFishingOverlaySync';
 import {
   initializeExploration,
   monitorExploration,
@@ -67,7 +68,8 @@ async function getGlobalShortcut() {
   }
   return _globalShortcutModule;
 }
-import { loggers } from '@/utils/logger';
+import { flushFileLogs, logClientDiagnosticContext, loggers } from '@/utils/logger';
+import { collectRuntimeDiagnosticContext } from '@/utils/diagnosticContext';
 import { setBackendPort, getApiBase, apiGet } from '@/utils/backendApi';
 import { getAllLogsFromBackend, type LogEntryDto } from '@/utils/logStdout';
 import { cleanupExpiredLogs, cleanupOrphanCache, trimLogBudgets } from '@/utils/logRetention';
@@ -178,6 +180,7 @@ function App() {
   }, []);
   useEffect(() => monitorExploration(), []);
   const [loadingState, setLoadingState] = useState<LoadingState>('loading');
+  useFishingOverlaySync(loadingState === 'success');
   useEffect(() => {
     if (loadingState !== 'success' || !isTauri()) return;
     const runLogMaintenance = async () => {
@@ -891,6 +894,10 @@ function App() {
       setLoadingState('success');
       // 完成配置加载后，允许后续状态变更自动保存
       setConfigPersistenceReady(true);
+      // 白名单环境与客户端配置摘要：写入会话日志，导出时再由 Rust 写入清单。
+      void collectRuntimeDiagnosticContext()
+        .then((snapshot) => logClientDiagnosticContext(snapshot))
+        .catch((err) => log.warn('采集排障环境快照失败:', err));
       if (isTauri()) {
         initializeExploration(useAppStore.getState().explorationEnabled);
       }
@@ -985,7 +992,9 @@ function App() {
                     if (prevIsRunning && !isRunning) {
                       log.info('自动执行任务完成，关闭自身');
                       unsub();
-                      import('@tauri-apps/plugin-process').then(({ exit }) => exit(0));
+                      void flushFileLogs(1500).then(() =>
+                        import('@tauri-apps/plugin-process').then(({ exit }) => exit(0)),
+                      );
                     }
                   },
                 );

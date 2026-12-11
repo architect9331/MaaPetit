@@ -111,6 +111,21 @@ PHONE_MENU_APP_KEYWORDS = (
     "小街角",
 )
 QUICK_FOOD_PANEL_KEYWORDS = ("力气耗尽时可依次食用",)
+# Feature-guide dialogs (e.g. 「什么是「印象灯塔」？」) end in a single safe acknowledgement pill.
+# Matched as a whole OCR line (never as a substring) so ordinary body text can never trigger it.
+GUIDE_CONFIRM_BUTTON_KEYWORDS = (
+    "学会了",
+    "知道了",
+    "我知道了",
+    "明白了",
+    "好的",
+    "gotit",
+)
+# Any of these next to an acknowledgement pill means the dialog is not a read-only guide.
+GUIDE_CONFIRM_FORBID_KEYWORDS = (
+    "购买", "续费", "充值", "支付", "前往", "退出游戏", "确定退出",
+    "取消", "消耗", "分解", "删除", "放弃",
+)
 
 CENTER_TOAST_ROI = (260, 110, 760, 250)
 BLOCKING_PROMPT_ROI = (300, 540, 680, 175)
@@ -123,6 +138,9 @@ FRIEND_SUMMARY_CLOSE_POINT = (1062, 123)
 FRIENDSHIP_STARS_ROI = (530, 120, 220, 136)
 FRIENDSHIP_TITLE_ROI = (386, 309, 508, 104)
 FRIENDSHIP_PROMPT_ROI = (365, 550, 550, 148)
+# Centered feature-guide acknowledgement pill (1280x720): measured at x 535..746, y 565..615.
+GUIDE_CONFIRM_ROI = (440, 500, 400, 160)
+GUIDE_CONFIRM_BUTTON_POINT = (640, 590)
 # Left-side item gain toast (1280x720 verified on real catch recordings):
 # Circular fish icon sits at x=22..62, y=390..432; bold white fish name starts at x≈69, y≈400.
 # Long English names extend farther right than the original Chinese crop.
@@ -918,7 +936,9 @@ def format_harvest_summary(
 # tolerance for ~21-25 px bordered-window titlebar/DPI capture offsets).
 BITE_SEARCH_ROI = (80, 40, 1120, 620)
 TOOL_TAB_ROI = (1160, 535, 110, 95)
-ROD_ACTION_ROI = (1104, 598, 90, 114)
+# Covers both bordered windowed (x~1127..1176) and fullscreen 16:9 (x~1157..1200) idle rod
+# positions without reaching the jump icon (x>=1218) or the shifted active cast rod (x~1203..1246).
+ROD_ACTION_ROI = (1104, 598, 108, 114)
 # While aiming (holding LMB) or with the line cast in water, jump & Tab hide and
 # the same white fishing-rod action silhouette shifts +70 px to the right (x: 1133 -> 1203).
 ROD_ACTION_ACTIVE_ROI = (1176, 598, 90, 114)
@@ -937,7 +957,9 @@ ASSIST_DIM_ROD_BITE_SQ_THRESHOLD = 0.92
 TOOL_TAB_CC_THRESHOLD = 0.75
 TOOL_TAB_SQ_THRESHOLD = 0.75
 ROD_ACTION_CC_THRESHOLD = 0.62
-FULLSCREEN_ROD_SCALES = (1.0, 0.95, 0.90, 0.85)
+ROD_ACTION_SCALES = (1.0, 0.95, 0.90, 0.85)
+FULLSCREEN_ROD_SCALES = ROD_ACTION_SCALES
+WHEEL_ROD_SCALES = (1.05, 1.0, 0.95, 0.90, 0.85)
 DIM_ROD_MIN_BRIGHTNESS = 170
 DIM_ROD_CC_THRESHOLD = 0.80
 WHEEL_ROD_CC_THRESHOLD = 0.62
@@ -1127,6 +1149,7 @@ class FishingVision:
         self._tool_tab: np.ndarray | None = None
         self._rod_action_templates: list[np.ndarray] = []
         self._wheel_rod_mask: np.ndarray | None = None
+        self._wheel_rod_templates: list[np.ndarray] = []
         self._load_templates()
 
     def _load_bgr(self, filename: str) -> np.ndarray | None:
@@ -1169,13 +1192,25 @@ class FishingVision:
         self._tool_tab = self._load_bgr("tool_tab.png")
         rod_action = self._load_gray("rod_action_icon.png")
         if rod_action is not None:
-            scales = FULLSCREEN_ROD_SCALES if self._fullscreen else (1.0,)
             self._rod_action_templates = [
                 rod_action if scale == 1.0 else
                 cv2.resize(rod_action, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-                for scale in scales
+                for scale in ROD_ACTION_SCALES
             ]
-        self._wheel_rod_mask = self._load_gray("wheel_rod_icon.png")
+        wheel_rod = self._load_gray("wheel_rod_icon.png")
+        self._wheel_rod_mask = wheel_rod
+        if wheel_rod is not None:
+            self._wheel_rod_templates = [
+                wheel_rod if scale == 1.0 else
+                cv2.resize(
+                    wheel_rod,
+                    None,
+                    fx=scale,
+                    fy=scale,
+                    interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC,
+                )
+                for scale in WHEEL_ROD_SCALES
+            ]
 
     @property
     def bite_ready(self) -> bool:
@@ -1454,12 +1489,17 @@ class FishingVision:
 
     def find_wheel_rod_slot(self, frame: np.ndarray) -> tuple[int, int] | None:
         """Locate the fishing rod icon inside an open Tab radial tool wheel (1280x720)."""
-        if self._wheel_rod_mask is None:
-            return None
+        templates = self._wheel_rod_templates
+        if not templates:
+            if self._wheel_rod_mask is None:
+                return None
+            templates = [self._wheel_rod_mask]
         rx, ry, rw, rh = WHEEL_SEARCH_ROI
         crop = frame[ry : ry + rh, rx : rx + rw]
-        th, tw = self._wheel_rod_mask.shape[:2]
-        if crop.shape[0] < th or crop.shape[1] < tw:
+        if not crop.size:
+            return None
+        ch, cw = crop.shape[:2]
+        if not any(ch >= tpl.shape[0] and cw >= tpl.shape[1] for tpl in templates):
             return None
         hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
         bright_bg = (hsv[:, :, 2] >= 170).astype(np.uint8) * 255
@@ -1467,11 +1507,21 @@ class FishingVision:
         glyph_mask = ((hsv[:, :, 2] < 135) & (bright_dil > 0)).astype(np.uint8) * 255
         if int(np.count_nonzero(glyph_mask)) < 120:
             return None
-        res = cv2.matchTemplate(glyph_mask, self._wheel_rod_mask, cv2.TM_CCOEFF_NORMED)
-        _, max_val, _, max_loc = cv2.minMaxLoc(res)
-        if float(max_val) < WHEEL_ROD_CC_THRESHOLD:
+        best_val = -1.0
+        best_center: tuple[int, int] | None = None
+        for tpl in templates:
+            th, tw = tpl.shape[:2]
+            if ch < th or cw < tw:
+                continue
+            res = cv2.matchTemplate(glyph_mask, tpl, cv2.TM_CCOEFF_NORMED)
+            _, max_val, _, max_loc = cv2.minMaxLoc(res)
+            score = float(max_val)
+            if score > best_val:
+                best_val = score
+                best_center = (rx + int(max_loc[0]) + tw // 2, ry + int(max_loc[1]) + th // 2)
+        if best_center is None or best_val < WHEEL_ROD_CC_THRESHOLD:
             return None
-        return (rx + int(max_loc[0]) + tw // 2, ry + int(max_loc[1]) + th // 2)
+        return best_center
 
     @staticmethod
     def is_wheel_slot_highlighted(frame: np.ndarray, slot_xy: tuple[int, int]) -> bool:
@@ -1530,8 +1580,25 @@ class FishingVision:
         mask_warm_vivid = cv2.inRange(hsv, np.array([3, 185, 180], dtype=np.uint8), np.array([8, 255, 255], dtype=np.uint8))
         mask_high_aa = cv2.inRange(hsv, np.array([170, 75, 165], dtype=np.uint8), np.array([179, 255, 255], dtype=np.uint8))
         mask_pure_aa = cv2.inRange(hsv, np.array([0, 95, 180], dtype=np.uint8), np.array([2, 255, 255], dtype=np.uint8))
-        red_mask = cv2.bitwise_or(cv2.bitwise_or(mask_high_vivid, mask_pure_vivid), mask_warm_vivid)
-        red_mask = cv2.bitwise_or(red_mask, cv2.bitwise_or(mask_high_aa, mask_pure_aa))
+        raw_red_mask = cv2.bitwise_or(cv2.bitwise_or(mask_high_vivid, mask_pure_vivid), mask_warm_vivid)
+        raw_red_mask = cv2.bitwise_or(raw_red_mask, cv2.bitwise_or(mask_high_aa, mask_pure_aa))
+
+        if int(cv2.countNonZero(raw_red_mask)) < 60:
+            return None
+
+        # Continuous redness map R - max(G, B): a glowing 1D fishing line forms a sharp two-sided
+        # ridge above BOTH perpendicular flanks, whereas large solid pink/red surfaces (sunset pink
+        # beach, dusk reflections, red outfits) and smooth sand gradients have near-zero local
+        # top-hat contrast. Filtering solid 2D blobs before HoughLinesP prevents hundreds of long
+        # interior chords on sunset pink sand from starving the real fishing line out of candidates.
+        b_ch = roi[:, :, 0].astype(np.int16)
+        g_ch = roi[:, :, 1].astype(np.int16)
+        r_ch = roi[:, :, 2].astype(np.int16)
+        redness = r_ch - np.maximum(g_ch, b_ch)
+        redness_u8 = np.clip(redness + 128, 0, 255).astype(np.uint8)
+        tophat_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+        red_tophat = cv2.morphologyEx(redness_u8, cv2.MORPH_TOPHAT, tophat_kernel)
+        red_mask = cv2.bitwise_and(raw_red_mask, (red_tophat >= 28).astype(np.uint8) * 255)
 
         if int(cv2.countNonZero(red_mask)) < 60:
             return None
@@ -1558,20 +1625,12 @@ class FishingVision:
             reverse=True,
         )
         ignored = tuple(ignore_segments) if ignore_segments is not None else ()
-
-        # Continuous redness map R - max(G, B): a glowing 1D fishing line forms a sharp two-sided
-        # ridge above BOTH perpendicular flanks, whereas smooth sunset sand isocontours and step
-        # edges (shorelines, bridges, lanterns) have near-zero contrast on at least one side.
-        b_ch = roi[:, :, 0].astype(np.int16)
-        g_ch = roi[:, :, 1].astype(np.int16)
-        r_ch = roi[:, :, 2].astype(np.int16)
-        redness = r_ch - np.maximum(g_ch, b_ch)
         ys: np.ndarray | None = None
         xs: np.ndarray | None = None
         checked = 0
 
         for best_len, (x1, y1, x2, y2) in candidates:
-            if best_len < 75.0 or checked >= 4:
+            if best_len < 75.0 or checked >= 12:
                 break
             global_seg = (rx + x1, ry + y1, rx + x2, ry + y2)
             if ignored and any(_segments_match_static_bg(global_seg, bg) for bg in ignored):
@@ -1794,7 +1853,7 @@ def make_pre_eat_ready_fn(
             return False
         if check_call_popup and (
             detect_incoming_call_popup(frame) is not None
-            or has_fishing_social_popup(frame)
+            or has_fishing_blocking_popup_cue(frame)
         ):
             return False
         if detect_dialogue is not None and detect_dialogue(frame) is not None:
@@ -2147,6 +2206,7 @@ def run_reel_loop(
                 outcome = "focus_lost"
                 break
 
+            loop_start = now_fn()
             frame = capture_frame()
             if frame is None:
                 if sleep_fn(0.05) is False:
@@ -2221,7 +2281,7 @@ def run_reel_loop(
                 else:
                     tab_visible_streak = 0
 
-            # Priority 2.5: Blocking social modal occluding the water during reeling.
+            # Priority 2.5: Blocking social/guide modal occluding the water during reeling.
             # Note: the game hides both the idle Tab badge and active cast-rod icon during
             # side-view reeling, so HUD absence must NEVER be treated as popup occlusion here.
             if (
@@ -2230,7 +2290,7 @@ def run_reel_loop(
                 and now >= next_popup_check_at
             ):
                 next_popup_check_at = now + 1.0
-                if has_fishing_social_popup(frame):
+                if has_fishing_blocking_popup_cue(frame):
                     _hold(False)
                     if dismiss_blocking_popup(frame):
                         tab_visible_streak = 0
@@ -2346,15 +2406,19 @@ def run_reel_loop(
                     if not _hold(True):
                         outcome = "focus_lost"
                         break
+                    iter_s = max(0.0, now_fn() - loop_start)
                     wait_s = min(0.055, max(0.015, eff_hb_hold - held_s))
-                    if sleep_fn(wait_s) is False:
+                    adaptive_wait_s = max(0.005, wait_s - iter_s)
+                    if sleep_fn(adaptive_wait_s) is False:
                         outcome = "stopped"
                         break
                 else:
                     if not _hold(True):
                         outcome = "focus_lost"
                         break
-                    if sleep_fn(0.055) is False:
+                    iter_s = max(0.0, now_fn() - loop_start)
+                    adaptive_wait_s = max(0.005, 0.055 - iter_s)
+                    if sleep_fn(adaptive_wait_s) is False:
                         outcome = "stopped"
                         break
     finally:
@@ -2611,8 +2675,24 @@ def _is_map_blocking(runtime, frame) -> bool:
     return True
 
 
+def _normalize_guide_button_line(text: str) -> str:
+    """Strip OCR punctuation/space noise so an acknowledgement pill reads as one comparable token."""
+    return re.sub(r"[\s·・.,，。！!？?「」『』【】()（）\-—_~]", "", str(text)).casefold()
+
+
+def _matches_guide_confirm_lines(texts: Iterable[str]) -> bool:
+    """Return True when a whole OCR line is a safe read-only acknowledgement pill label."""
+    lines = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
+    if not lines:
+        return False
+    joined = "".join(lines)
+    if any(bad in joined for bad in GUIDE_CONFIRM_FORBID_KEYWORDS):
+        return False
+    return any(_normalize_guide_button_line(line) in GUIDE_CONFIRM_BUTTON_KEYWORDS for line in lines)
+
+
 def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
-    """Return overlay kind ('monthly_card' | 'reward_overlay' | 'friend_summary' | 'phone_menu' | 'quick_food_panel') if OCR matches a safe AFK blocking popup."""
+    """Return overlay kind ('monthly_card' | 'reward_overlay' | 'friend_summary' | 'phone_menu' | 'quick_food_panel' | 'guide_confirm') if OCR matches a safe AFK blocking popup."""
     lines = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
     if not lines:
         return None
@@ -2625,6 +2705,8 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
         return "phone_menu"
     if any(kw in joined for kw in QUICK_FOOD_PANEL_KEYWORDS):
         return "quick_food_panel"
+    if _matches_guide_confirm_lines(lines):
+        return "guide_confirm"
     if any(bad in joined for bad in BLOCKING_PURCHASE_FORBID_KEYWORDS):
         return None
     # Explicit daily-claim cues (e.g. 种星月卡每日福利 / 点击空白处领取奖励) stay claimable
@@ -2675,6 +2757,98 @@ def _has_friendship_completion_cue(frame: np.ndarray | None) -> bool:
 def has_fishing_social_popup(frame: np.ndarray | None) -> bool:
     """Gate OCR for the two social popups that can cover the fishing HUD."""
     return detect_friend_summary_popup(frame) is not None or _has_friendship_completion_cue(frame)
+
+
+def detect_guide_confirm_popup(bgr: np.ndarray | None) -> tuple[int, int] | None:
+    """Fast (<0.3ms, zero-OCR) detector for a centered feature-guide dialog; returns its 1280x720 pill XY.
+
+    Only reports the bright cream acknowledgement pill sitting on a dimmed modal backdrop, so open
+    scenery, reeling water and ordinary HUD toasts never trigger the OCR pass. Callers must still
+    confirm the pill text through OCR before clicking anything.
+    """
+    if bgr is None or not isinstance(bgr, np.ndarray) or bgr.ndim != 3 or bgr.size == 0 or bgr.shape[2] < 3:
+        return None
+    fh, fw = bgr.shape[:2]
+    if fh < 120 or fw < 160:
+        return None
+
+    def _crop_norm(rx: int, ry: int, rw: int, rh: int) -> np.ndarray:
+        if fh == 720 and fw == 1280:
+            return bgr[ry : ry + rh, rx : rx + rw]
+        sx = fw / 1280.0
+        sy = fh / 720.0
+        x0 = max(0, min(fw - 1, int(round(rx * sx))))
+        y0 = max(0, min(fh - 1, int(round(ry * sy))))
+        x1 = max(x0 + 1, min(fw, int(round((rx + rw) * sx))))
+        y1 = max(y0 + 1, min(fh, int(round((ry + rh) * sy))))
+        crop = bgr[y0:y1, x0:x1]
+        interp = cv2.INTER_AREA if (x1 - x0 >= rw and y1 - y0 >= rh) else cv2.INTER_LINEAR
+        return cv2.resize(crop, (rw, rh), interpolation=interp)
+
+    rx, ry, rw, rh = GUIDE_CONFIRM_ROI
+    win = _crop_norm(rx, ry, rw, rh)
+    if win.size == 0:
+        return None
+    win_hsv = cv2.cvtColor(win, cv2.COLOR_BGR2HSV)
+    cream = ((win_hsv[:, :, 1] <= 60) & (win_hsv[:, :, 2] >= 200)).astype(np.uint8)
+    num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(cream)
+    if num_lbl <= 1:
+        return None
+
+    best: tuple[float, int, int] | None = None
+    for idx in range(1, num_lbl):
+        bx, by, bw, bh, area = (int(v) for v in stats[idx])
+        if not (140 <= bw <= 300 and 28 <= bh <= 80 and area >= 5000):
+            continue
+        aspect = bw / float(max(1, bh))
+        if not (2.2 <= aspect <= 7.0):
+            continue
+        cx = rx + bx + bw // 2
+        cy = ry + by + bh // 2
+        # The pill is horizontally centered; reject off-center bright panels.
+        if abs(cx - 640) > 70:
+            continue
+        # The pill interior must be uniformly bright (a flat capsule, not a bright scenery patch).
+        pill_v = win_hsv[by : by + bh, bx : bx + bw, 2]
+        if float(np.median(pill_v)) < 200.0:
+            continue
+        # Every side of the pill must be a dimmed modal backdrop, never bright open scenery.
+        px0, py0 = rx + bx, ry + by
+        px1, py1 = px0 + bw, py0 + bh
+        surrounds = (
+            _crop_norm(px0 - 110, py0, 90, bh),      # left
+            _crop_norm(px1 + 20, py0, 90, bh),       # right
+            _crop_norm(px0, py0 - 70, bw, 55),       # above
+            _crop_norm(px0, py1 + 15, bw, 55),       # below
+        )
+        dimmed = True
+        for band in surrounds:
+            if band.size == 0:
+                dimmed = False
+                break
+            if float(np.median(cv2.cvtColor(band, cv2.COLOR_BGR2HSV)[:, :, 2])) > 115.0:
+                dimmed = False
+                break
+        if not dimmed:
+            continue
+        score = float(area) * float(np.median(pill_v))
+        if best is None or score > best[0]:
+            best = (score, cx, cy)
+    return (best[1], best[2]) if best is not None else None
+
+
+def has_fishing_guide_popup(frame: np.ndarray | None) -> bool:
+    """Gate OCR for the centered feature-guide dialogs that can cover the fishing HUD."""
+    return detect_guide_confirm_popup(frame) is not None
+
+
+def has_fishing_blocking_popup_cue(frame: np.ndarray | None) -> bool:
+    """Zero-OCR gate for every popup kind that can cover the fishing HUD.
+
+    Used by the cast / bite-wait / reel loops to decide when the OCR-backed
+    `dismiss_fishing_blocking_popup(...)` pass is worth its cost.
+    """
+    return has_fishing_social_popup(frame) or has_fishing_guide_popup(frame)
 
 
 def _matches_friendship_completion(runtime, frame: np.ndarray) -> bool:
@@ -2737,6 +2911,25 @@ def _find_safe_prompt_click_xy(hits: Sequence[object]) -> tuple[int, int] | None
     return None
 
 
+def _find_guide_confirm_click_xy(hits: Sequence[object]) -> tuple[int, int] | None:
+    """Return the center of an acknowledgement pill OCR hit inside `BLOCKING_PROMPT_ROI`, if any."""
+    px0, py0, pw, ph = BLOCKING_PROMPT_ROI
+    for hit in hits:
+        text = str(getattr(hit, "text", "") or "").strip()
+        box = getattr(hit, "box", None)
+        if not text or not box or len(box) != 4:
+            continue
+        if _normalize_guide_button_line(text) not in GUIDE_CONFIRM_BUTTON_KEYWORDS:
+            continue
+        bx, by, bw, bh = (int(v) for v in box)
+        if bw <= 0 or bh <= 0:
+            continue
+        cx, cy = bx + bw // 2, by + bh // 2
+        if px0 <= cx <= (px0 + pw) and py0 <= cy <= (py0 + ph):
+            return (cx, cy)
+    return None
+
+
 def _default_friend_summary_close_xy(runtime) -> tuple[int, int]:
     """Compute fallback 1280x720 close-button coordinates scaled for 16:9 / 16:10 viewports."""
     raw_scale = getattr(runtime, "capture_vertical_scale", 1.0)
@@ -2752,7 +2945,7 @@ def dismiss_fishing_blocking_popup(
     *,
     max_steps: int = 6,
 ) -> tuple[bool, np.ndarray | None]:
-    """Safely claim/dismiss daily-reset monthly card, item-reward, friend-summary, overeat, phone-menu, or quick-food popups.
+    """Safely claim/dismiss daily-reset monthly card, item-reward, friend-summary, overeat, phone-menu, quick-food, or feature-guide popups.
 
     Intended to be called only when the normal fishing HUD is missing/blocked or when a fast visual
     popup detector triggers, so normal gameplay incurs 0 OCR cost.
@@ -2765,6 +2958,8 @@ def dismiss_fishing_blocking_popup(
 
     dismissed_any = False
     friend_summary_attempts = 0
+    guide_attempts = 0
+    guide_hint_logged = False
     prev_overlay_kind: str | None = None
     same_overlay_attempts = 0
     steps = max(1, int(max_steps))
@@ -2787,6 +2982,7 @@ def dismiss_fishing_blocking_popup(
         visual_close_xy = detect_friend_summary_popup(curr) if isinstance(curr, np.ndarray) else None
         kind: str | None = None
         prompt_click_xy: tuple[int, int] | None = None
+        guide_click_xy: tuple[int, int] | None = None
         if visual_close_xy is not None:
             title_hits = runtime.ocr(roi=FRIEND_SUMMARY_TITLE_ROI, frame=curr)
             title_texts = [getattr(h, "text", "") for h in title_hits]
@@ -2804,6 +3000,8 @@ def dismiss_fishing_blocking_popup(
             modal_texts = [getattr(h, "text", "") for h in modal_hits]
             kind = _matches_blocking_overlay_texts((*prompt_texts, *modal_texts))
             prompt_click_xy = _find_safe_prompt_click_xy(prompt_hits)
+            if kind == "guide_confirm":
+                guide_click_xy = _find_guide_confirm_click_xy((*prompt_hits, *modal_hits))
             if kind == "phone_menu":
                 left_joined = "".join(
                     getattr(h, "text", "")
@@ -2813,7 +3011,46 @@ def dismiss_fishing_blocking_popup(
                 if sum(1 for kw in PHONE_MENU_APP_KEYWORDS if kw in left_joined) < 2:
                     kind = None
         if kind is None:
+            # A pill was seen but no safe acknowledgement label was read: never click blindly.
+            if (
+                not guide_hint_logged
+                and isinstance(curr, np.ndarray)
+                and detect_guide_confirm_popup(curr) is not None
+            ):
+                guide_hint_logged = True
+                runtime.log("检测到疑似功能引导弹窗，但未识别到安全的确认按钮文字，暂不点击。", detail=True)
             break
+
+        if kind == "guide_confirm":
+            prev_overlay_kind = None
+            same_overlay_attempts = 0
+            target_xy = guide_click_xy if guide_click_xy is not None else GUIDE_CONFIRM_BUTTON_POINT
+            if guide_attempts == 0:
+                runtime.click(target_xy[0], target_xy[1], post_delay=0.60)
+            elif guide_attempts == 1:
+                try:
+                    runtime.click(target_xy[0], target_xy[1], post_delay=0.60, hold_alt=True)
+                except TypeError:
+                    runtime.click(target_xy[0], target_xy[1], post_delay=0.60)
+            else:
+                press_fn = getattr(runtime, "press_key", None)
+                if callable(press_fn):
+                    press_fn(VK_ESCAPE, post_delay=0.60)
+                else:
+                    runtime.click(target_xy[0], target_xy[1], post_delay=0.60)
+            guide_attempts += 1
+            after_guide = runtime.capture()
+            if after_guide is None:
+                break
+            curr = after_guide
+            # Only report a dismissal once the dialog is really gone, so callers keep retrying otherwise.
+            if _matches_guide_confirm_lines(
+                [getattr(h, "text", "") for h in runtime.ocr(roi=BLOCKING_PROMPT_ROI, frame=curr)]
+            ):
+                continue
+            dismissed_any = True
+            runtime.log("检测到功能引导弹窗遮挡画面，已自动点击确认按钮并继续挂机。", detail=True)
+            continue
 
         if kind in ("phone_menu", "quick_food_panel"):
             prev_overlay_kind = None

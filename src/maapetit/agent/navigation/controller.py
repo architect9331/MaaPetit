@@ -28,6 +28,7 @@ _SMTO_NORMAL = 0x0000
 _ERROR_TIMEOUT = 1460
 _WINDOW_SEND_TIMEOUT_MS = 2000
 _MONITOR_DEFAULTTONEAREST = 2
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -125,6 +126,9 @@ class ForegroundInput:
         raise NotImplementedError
 
     def foreground(self) -> bool:
+        raise NotImplementedError
+
+    def foreground_window_info(self) -> dict[str, object]:
         raise NotImplementedError
 
     def check(self) -> None:
@@ -232,7 +236,7 @@ class ForegroundInput:
         return {"hold_seconds": hold, "settle_seconds": settle,
                 "forward_input_seconds": released_at-started}
 
-    def release_key(self, key):
+    def release_key(self, key, *, strict: bool = False):
         raise NotImplementedError
 
     def release_mouse(self, button):
@@ -382,6 +386,10 @@ class LinuxForegroundInput(ForegroundInput):
     def foreground(self) -> bool:
         return self.window_alive()
 
+    def foreground_window_info(self) -> dict[str, object]:
+        """Collect privacy-safe metadata for the active OS foreground window."""
+        return {"platform": "linux", "connected": self.window_alive()}
+
     def check(self) -> None:
         if self.stopped():
             raise NavigationError("已停止导航。")
@@ -509,16 +517,27 @@ class LinuxForegroundInput(ForegroundInput):
     def bg_left_up(self) -> bool:
         return True
 
-    def release_key(self, key):
+    def release_key(self, key, *, strict: bool = False):
         if key not in self.held:
             return
-        try:
+        if not strict:
             try:
-                self.controller.post_key_up(key).wait()
-            except (OSError, RuntimeError, ValueError):
-                pass
-        finally:
-            self.held.discard(key)
+                try:
+                    self.controller.post_key_up(key).wait()
+                except (OSError, RuntimeError, ValueError):
+                    pass
+            finally:
+                self.held.discard(key)
+            return
+        last_error: Exception | None = None
+        for _ in range(2):
+            try:
+                if bool(self.controller.post_key_up(key).wait().succeeded):
+                    self.held.discard(key)
+                    return
+            except (OSError, RuntimeError, ValueError) as exc:
+                last_error = exc
+        raise NavigationError(f"Linux 按键释放失败 (vk={key})。") from last_error
 
     def release_mouse(self, button):
         if button not in self.buttons:
@@ -590,6 +609,17 @@ class Win32ForegroundInput(ForegroundInput):
         self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         self.kernel32.GetCurrentThreadId.argtypes = []
         self.kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+        self.kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        self.kernel32.OpenProcess.restype = wintypes.HANDLE
+        self.kernel32.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        self.kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        self.kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.kernel32.CloseHandle.restype = wintypes.BOOL
         self.user32.GetForegroundWindow.argtypes = []
         self.user32.GetForegroundWindow.restype = wintypes.HWND
         self.user32.SetForegroundWindow.argtypes = [wintypes.HWND]
@@ -666,6 +696,79 @@ class Win32ForegroundInput(ForegroundInput):
 
     def foreground(self) -> bool:
         return bool(self.user32.IsWindow(self.hwnd) and self.user32.GetForegroundWindow() == self.hwnd)
+
+    def _process_basename(self, pid: int) -> str | None:
+        """Return only the executable basename for a PID (never full user paths)."""
+        kernel32 = getattr(self, "kernel32", None)
+        if not pid or kernel32 is None:
+            return None
+        try:
+            handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        except Exception:
+            return None
+        if not handle:
+            return None
+        try:
+            buf = ctypes.create_unicode_buffer(2048)
+            size = wintypes.DWORD(len(buf))
+            if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                raw = buf.value.strip()
+                if raw:
+                    return raw.replace("/", "\\").rsplit("\\", 1)[-1] or None
+            return None
+        except Exception:
+            return None
+        finally:
+            try:
+                kernel32.CloseHandle(handle)
+            except Exception:
+                pass
+
+    def foreground_window_info(self) -> dict[str, object]:
+        """Collect privacy-safe metadata for the active OS foreground window."""
+        user32 = getattr(self, "user32", None)
+        expected_hwnd = self.hwnd if type(self.hwnd) is int and self.hwnd > 0 else None
+        minimized = False
+        if user32 is not None and expected_hwnd is not None:
+            try:
+                minimized = bool(user32.IsIconic(expected_hwnd))
+            except Exception:
+                minimized = False
+        info: dict[str, object] = {
+            "expected_hwnd": expected_hwnd,
+            "expected_minimized": minimized,
+            "fg_hwnd": None,
+            "fg_class": None,
+            "fg_pid": None,
+            "fg_process": None,
+        }
+        if user32 is None:
+            return info
+        try:
+            fg_hwnd = int(user32.GetForegroundWindow() or 0)
+        except Exception:
+            return info
+        if not fg_hwnd:
+            return info
+        info["fg_hwnd"] = fg_hwnd
+        try:
+            class_buf = ctypes.create_unicode_buffer(257)
+            if user32.GetClassNameW(fg_hwnd, class_buf, len(class_buf)):
+                class_name = class_buf.value.strip()
+                if class_name:
+                    info["fg_class"] = class_name[:128]
+        except Exception:
+            pass
+        try:
+            pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(fg_hwnd, ctypes.byref(pid))
+            fg_pid = int(pid.value)
+        except Exception:
+            fg_pid = 0
+        if fg_pid > 0:
+            info["fg_pid"] = fg_pid
+            info["fg_process"] = self._process_basename(fg_pid)
+        return info
 
     def check(self) -> None:
         if self.stopped():
@@ -1280,7 +1383,7 @@ class Win32ForegroundInput(ForegroundInput):
             return True
         return self._post_bg_left_up(self._bg_left_lparam)
 
-    def release_key(self, key):
+    def release_key(self, key, *, strict: bool = False):
         if key not in self.held:
             return
         try:

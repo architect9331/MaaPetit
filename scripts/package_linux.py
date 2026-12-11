@@ -317,7 +317,7 @@ def verify_linux_runtime(runtime_dir: Path, *, check_agent: bool = True) -> None
 
     check_core = """
 import pathlib
-import cv2, numpy, scipy, strenum
+import cv2, numpy
 from maa.resource import Resource
 from maa.tasker import Tasker
 from maapetit.agent.ort_ctypes import find_onnxruntime_dll

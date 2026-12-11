@@ -97,6 +97,7 @@ jobs:
           docs_re = re.compile(
               r"^(docs|ai|licenses|changelog\.d)/"
               r"|^(README(\.en)?\.md|CHANGELOG\.md|LICENSE|THIRD_PARTY_NOTICES\.md)$"
+              r"|^src/maapetit/mcp\.py$"
               r"|^tests/test_docs_and_mcp\.py$"
           )
           yaml_re = re.compile(r"^\.github/.*\.ya?ml$")
@@ -137,7 +138,7 @@ jobs:
             ruby -ryaml -e 'Dir.glob(".github/**/*.{yml,yaml}").sort.each { |f| d = YAML.safe_load_file(f, permitted_classes: [Date, Time], aliases: true); raise "#{f}: not a mapping" unless d.is_a?(Hash); puts "YAML OK: #{f}" }'
           fi
       - name: Run lightweight docs & MCP tests
-        if: steps.changes.outputs.docs == 'true' && steps.changes.outputs.python != 'true'
+        if: steps.changes.outputs.docs == 'true'
         run: PYTHONPATH=src uv run --no-project --with pytest pytest tests/test_docs_and_mcp.py -v
 
   python-checks:

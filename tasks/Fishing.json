@@ -566,6 +566,36 @@
         }
       ]
     },
+    "CoastalFishing_CastStrategy": {
+      "type": "select",
+      "label": "$option.CoastalFishing_CastStrategy.label",
+      "description": "$option.CoastalFishing_CastStrategy.description",
+      "default_case": "center_recheck",
+      "cases": [
+        {
+          "name": "center_recheck",
+          "label": "$option.CoastalFishing_CastStrategy.case.center_recheck",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "cast_strategy": "center_recheck"
+              }
+            }
+          }
+        },
+        {
+          "name": "classic",
+          "label": "$option.CoastalFishing_CastStrategy.case.classic",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "cast_strategy": "classic"
+              }
+            }
+          }
+        }
+      ]
+    },
     "BazaarFishing_MaxCatches": {
       "type": "select",
       "label": "$option.CoastalFishing_MaxCatches.label",
@@ -929,6 +959,7 @@
         "CoastalFishing_MaxCatches",
         "CoastalFishing_CustomStop",
         "CoastalFishing_TargetQuality",
+        "CoastalFishing_CastStrategy",
         "CoastalFishing_AutoEat",
         "CoastalFishing_RecordHarvest",
         "CoastalFishing_AutoClaimFootprints"

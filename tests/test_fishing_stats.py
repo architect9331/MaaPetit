@@ -827,6 +827,149 @@ class FishingStatsPauseClockTests(unittest.TestCase):
             self.assertEqual(len(day_doc["sessions"]), 1)
             self.assertEqual(day_doc["sessions"][0]["duration_secs"], 20)
 
+    def test_hourly_buckets_and_last_catch_aggregation(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        tz = timezone(timedelta(hours=8))
+        clock = _FakeClock()
+        clock.now = 100.0
+        current_dt = [datetime(2026, 12, 10, 10, 50, 0, tzinfo=tz)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(fs_mod.FishingSessionTracker, "_now_dt", lambda _self: current_dt[0]):
+                tracker = fs_mod.FishingSessionTracker(
+                    "coastal", root=root, min_flush_interval_s=0.0, clock=clock.monotonic,
+                )
+                # 10 minutes active in 10:00 hour -> 10:50..11:00, plus 5 minutes in 11:00 -> 11:05
+                clock.now = 700.0
+                current_dt[0] = datetime(2026, 12, 10, 11, 0, 0, tzinfo=tz)
+                tracker.record_catch("黄脚立", casts=10)
+
+                clock.now = 1000.0
+                current_dt[0] = datetime(2026, 12, 10, 11, 5, 0, tzinfo=tz)
+                tracker.note_last_catch("彩虹仙女龙鱼", rarity="gold", is_radiant=True, cast_no=11)
+                tracker.sync(casts=11, catches=2, fish={"黄脚立": 1, "彩虹仙女龙鱼": 1})
+                tracker.flush(force=True)
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            day_doc = doc["days"]["2026-12-10"]
+            self.assertEqual(day_doc["hourly"]["10"]["active_secs"], 600)
+            self.assertEqual(day_doc["hourly"]["11"]["catches"], 2)
+            self.assertEqual(day_doc["hourly"]["11"]["active_secs"], 300)
+            self.assertEqual(day_doc["last_catch"]["name"], "彩虹仙女龙鱼")
+            self.assertEqual(day_doc["last_catch"]["rarity"], "gold")
+            self.assertTrue(day_doc["last_catch"]["radiant"])
+            self.assertEqual(day_doc["last_catch"]["cast_no"], 11)
+
+
+class FishingStatsMultiAccountUidTests(unittest.TestCase):
+    def test_normalize_account_key_and_roi_scaling(self) -> None:
+        self.assertEqual(fs_mod.normalize_account_key(None), "default")
+        self.assertEqual(fs_mod.normalize_account_key(""), "default")
+        self.assertEqual(fs_mod.normalize_account_key("default"), "default")
+        self.assertEqual(fs_mod.normalize_account_key("CN:123456789"), "CN:123456789")
+        self.assertEqual(fs_mod.normalize_account_key("123456789"), "CN:123456789")
+        self.assertEqual(fs_mod.normalize_account_key("CN:../etc"), "default")
+        self.assertEqual(fs_mod.normalize_account_key("12345"), "default")
+
+        # 16:9 720p, 16:10 800p, 16:9 1080p, and ultrawide 720p all anchor cleanly to bottom-right.
+        self.assertEqual(fs_mod.compute_uid_ocr_roi((720, 1280)), (1040, 680, 240, 40))
+        self.assertEqual(fs_mod.compute_uid_ocr_roi((800, 1280)), (1040, 760, 240, 40))
+        self.assertEqual(fs_mod.compute_uid_ocr_roi((1080, 1920)), (1560, 1020, 360, 60))
+        self.assertEqual(fs_mod.compute_uid_ocr_roi((720, 1603)), (1363, 680, 240, 40))
+
+    def test_extract_uid_from_texts_requires_explicit_prefix(self) -> None:
+        for texts, expected in (
+            (["UID: 123456789"], "123456789"),
+            (["UID：123456789"], "123456789"),
+            (["UID:123456789"], "123456789"),
+            (["JID:123456789"], "123456789"),
+            (["U1D 200000002"], "200000002"),
+            (["UID:", "123456789"], "123456789"),
+            # Bare numbers without UID label must never fabricate an account file.
+            (["123456789"], None),
+            (["FPS 120", "99999999"], None),
+            (["UID: 12345"], None),
+            (["沙丁鱼"], None),
+        ):
+            with self.subTest(texts=texts):
+                self.assertEqual(fs_mod.extract_uid_from_texts(texts), expected)
+
+    def test_detect_account_key_and_isolated_account_ledgers(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        roi = fs_mod.compute_uid_ocr_roi(frame.shape)
+
+        rt_a = _FakeRuntime({roi: [_FakeHit("UID: 123456789", (1120, 697, 130, 18), 0.99)]}, live_frame=frame)
+        rt_b = _FakeRuntime({roi: [_FakeHit("UID: 200000002", (1120, 697, 130, 18), 0.97)]}, live_frame=frame)
+        rt_none = _FakeRuntime({roi: [_FakeHit("12345678", (1120, 697, 90, 18), 0.99)]}, live_frame=frame)
+
+        self.assertEqual(fs_mod.detect_account_key(rt_a, frame=frame), "CN:123456789")
+        self.assertEqual(fs_mod.detect_account_key(rt_b), "CN:200000002")
+        self.assertIsNone(fs_mod.detect_account_key(rt_none, frame=frame))
+        # Test stubs without `.ocr` or `.try_detect_account` fail safely without raising.
+        self.assertIsNone(fs_mod.detect_account_key(SimpleNamespace(), frame=frame))
+        self.assertEqual(fs_mod.try_bind_tracker_account(SimpleNamespace(), rt_a, frame=frame), "default")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tracker_a = fs_mod.FishingSessionTracker("coastal", root=root, min_flush_interval_s=0.0)
+            self.assertEqual(tracker_a.try_detect_account(rt_a, frame=frame), "CN:123456789")
+            tracker_a.record_catch("月亮鱼", is_radiant=True, casts=2)
+            tracker_a.finish(status="completed")
+
+            tracker_b = fs_mod.FishingSessionTracker(
+                "spot", root=root, min_flush_interval_s=0.0, account_key="CN:200000002",
+            )
+            tracker_b.record_catch("蓝唐王鱼", casts=1)
+            # Once flushed, rebinding must not split the active session across files.
+            self.assertFalse(tracker_b.bind_account_key("CN:123456789"))
+            tracker_b.finish(status="completed")
+
+            tracker_default = fs_mod.FishingSessionTracker("assist", root=root, min_flush_interval_s=0.0)
+            tracker_default.try_detect_account(rt_none, frame=frame)
+            tracker_default.record_catch("红衫鱼", casts=1)
+            tracker_default.finish(status="completed")
+
+            doc_a = json.loads(fs_mod.stats_path(root, "CN:123456789").read_text(encoding="utf-8"))
+            doc_b = json.loads(fs_mod.stats_path(root, "CN:200000002").read_text(encoding="utf-8"))
+            doc_def = json.loads(fs_mod.stats_path(root, "default").read_text(encoding="utf-8"))
+
+            self.assertEqual(doc_a["account_key"], "CN:123456789")
+            self.assertEqual(doc_a["totals"]["total_catches"], 1)
+            self.assertEqual(list(doc_a["totals"]["fish"].keys()), ["月亮鱼"])
+
+            self.assertEqual(doc_b["account_key"], "CN:200000002")
+            self.assertEqual(doc_b["totals"]["total_catches"], 1)
+            self.assertEqual(list(doc_b["totals"]["fish"].keys()), ["蓝唐王鱼"])
+
+            self.assertEqual(doc_def["account_key"], "default")
+            self.assertEqual(doc_def["totals"]["total_catches"], 1)
+            self.assertEqual(list(doc_def["totals"]["fish"].keys()), ["红衫鱼"])
+
+    def test_sync_and_finish_do_not_overwrite_new_catches_with_total_catches(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tracker = fs_mod.FishingSessionTracker("coastal", root=root, min_flush_interval_s=0.0)
+
+            # 模拟巡海/绕桥钓鱼：普通上鱼不递增 new_catches，仅通过 sync(catches=...) 同步总数
+            tracker.sync(casts=3, catches=3, fish={"沙丁鱼": 3})
+            self.assertEqual(tracker.catches, 3)
+            self.assertEqual(tracker.new_catches, 0)
+
+            # 显式同时传 catches 和 new_catches 时，两者应独立生效、互不覆盖
+            tracker.sync(casts=5, catches=5, new_catches=1, fish={"沙丁鱼": 4, "花尾燕魟": 1})
+            self.assertEqual(tracker.catches, 5)
+            self.assertEqual(tracker.new_catches, 1)
+
+            # 结束结算传入 catches 时，也不应把 new_catches 改写成总上鱼数
+            tracker.finish(status="completed", casts=6, catches=6, fish={"沙丁鱼": 5, "花尾燕魟": 1})
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            self.assertEqual(doc["totals"]["total_catches"], 6)
+            self.assertEqual(doc["totals"]["total_new_catches"], 1)
+            day_doc = next(iter(doc["days"].values()))
+            self.assertEqual(day_doc["sessions"][0]["new_catches"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

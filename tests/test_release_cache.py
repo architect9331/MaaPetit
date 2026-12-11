@@ -76,6 +76,43 @@ class ReleaseCacheTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing license notice"):
                 release.validate_client_cache(cache_dir)
 
+    def test_validate_client_cache_rejects_modified_compile_time_embedded_inputs(self):
+        import publish_release
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp) / "repo"
+            (fake_root / "client").mkdir(parents=True)
+            (fake_root / "client/package.json").write_text('{"version":"1.0.0"}\n', encoding="utf-8")
+            (fake_root / "build").mkdir(parents=True)
+            (fake_root / "build/update-mirrors.json").write_text('{"repository":"a/b"}\n', encoding="utf-8")
+            (fake_root / "resource/data").mkdir(parents=True)
+            (fake_root / "resource/data/diagnostic_images.json").write_text('{"mask":1}\n', encoding="utf-8")
+
+            exe = Path(tmp) / "mxu.exe"
+            exe.write_bytes(b"MZ-embedded-test")
+            licenses = self._make_fake_licenses(Path(tmp) / "stage")
+            cache_dir = Path(tmp) / "client-cache"
+
+            with mock.patch.object(release, "ROOT", fake_root):
+                release.save_client_cache(cache_dir, exe, licenses)
+                release.validate_client_cache(cache_dir)
+
+                # Changing update-mirrors.json must invalidate the prebuilt client cache.
+                (fake_root / "build/update-mirrors.json").write_text('{"repository":"a/c"}\n', encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "embedded input"):
+                    release.validate_client_cache(cache_dir)
+
+                # Re-save, then changing diagnostic_images.json must also invalidate the cache.
+                release.save_client_cache(cache_dir, exe, licenses)
+                (fake_root / "resource/data/diagnostic_images.json").write_text('{"mask":2}\n', encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "embedded input"):
+                    release.validate_client_cache(cache_dir)
+
+        workflow = (ROOT / ".github/workflows/build-windows.yml").read_text(encoding="utf-8")
+        for rel in release.CLIENT_EMBEDDED_INPUTS:
+            self.assertIn(rel, workflow)
+            self.assertIn(rel, publish_release.CLIENT_CHANGE_PATHS)
+
     def test_collect_dependency_licenses_supports_compressed_crate_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake_root = Path(tmp) / "repo"

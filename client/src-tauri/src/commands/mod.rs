@@ -26,6 +26,7 @@ mod diagnostic_images;
 mod diagnostic_upload;
 pub mod download;
 pub mod file_ops;
+pub mod fishing_overlay;
 pub mod fishing_stats;
 mod library_diagnostics;
 pub mod maa_agent;
@@ -51,8 +52,6 @@ pub use types::MaaState;
 
 // 重新导出辅助函数（供 lib.rs 使用）
 pub use update::cleanup_dir_contents;
-pub use utils::get_maafw_dir;
 
 // 重新导出 Tauri 命令（供 lib.rs 直接调用的函数）
 pub use file_ops::get_data_dir;
-pub use file_ops::get_exe_dir;

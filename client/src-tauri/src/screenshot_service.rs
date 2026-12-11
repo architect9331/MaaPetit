@@ -106,19 +106,6 @@ impl ScreenshotService {
             stream.subscribers.lock().unwrap().remove(subscriber_id);
         }
     }
-
-    /// 刷新订阅者的活跃时间戳，防止被 30s 超时清理。
-    ///
-    /// Web UI 可在每次 GET /screenshot 时调用，也可不调用（依赖显式 unsubscribe）。
-    pub fn touch(&self, instance_id: &str, subscriber_id: &str) {
-        let streams = self.streams.lock().unwrap();
-        if let Some(stream) = streams.get(instance_id) {
-            let mut subs = stream.subscribers.lock().unwrap();
-            if let Some(sub) = subs.get_mut(subscriber_id) {
-                sub.last_active = Instant::now();
-            }
-        }
-    }
 }
 
 // ============================================================================

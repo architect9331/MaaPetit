@@ -187,6 +187,18 @@ def has_unmodified_key_down(key_codes: tuple[int, ...]) -> bool:
     )
 
 
+def is_any_key_down(key_codes: tuple[int, ...]) -> bool | None:
+    """Check whether any key in `key_codes` is physically held, regardless of modifiers.
+
+    Returns `None` on platforms where physical key state cannot be probed.
+    """
+    apis = _apis()
+    if apis is None:
+        return None
+    u32, _ = apis
+    return any(bool(u32.GetAsyncKeyState(vk) & 0x8000) for vk in key_codes)
+
+
 def _is_host_client_foreground(u32) -> bool:
     fg = int(u32.GetForegroundWindow() or 0)
     if not fg:
