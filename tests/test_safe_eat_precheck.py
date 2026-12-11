@@ -182,8 +182,7 @@ class TestPerformSafeEatPrecheck(unittest.TestCase):
 class TestMakePreEatReadyFn(unittest.TestCase):
     """2. make_pre_eat_ready_fn 校验空闲、Tab 隐藏、抛竿激活、M 地图、来电弹窗与对话气泡。"""
 
-    def test_blocks_all_non_idle_states_and_degrades_when_none(self) -> None:
-        self.assertIsNone(fv_mod.make_pre_eat_ready_fn(None))
+    def test_blocks_all_non_idle_states(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         state = {"tab": True, "rod_act": False, "map": False, "call": None, "dlg": None}
         vision = SimpleNamespace(

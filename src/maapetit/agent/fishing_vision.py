@@ -1845,7 +1845,7 @@ def make_idle_hud_ready_fn(vision: FishingVision) -> Callable[[Frame], bool] | N
 
 
 def make_pre_eat_ready_fn(
-    vision: FishingVision | None,
+    vision: FishingVision,
     *,
     dialogue_detector: DialogueDetector | None = None,
     check_map: bool = True,
@@ -1853,16 +1853,14 @@ def make_pre_eat_ready_fn(
 ) -> Callable[[Frame], bool] | None:
     """构造按 `Z` 进食前的零 OCR 空闲检查器（`<0.3ms`），确认未在使用工具且无界面/弹窗遮挡。
 
-    当 `vision` 为 `None` 且未提供 `dialogue_detector`（或既无模板也关闭了所有检查项）时安全退化为 `None`。
+    当既无模板也关闭了所有检查项时安全退化为 `None`。
     """
-    has_hud_tpl = bool(vision is not None and (vision.tool_tab_ready or vision.rod_action_ready))
-    if vision is None and dialogue_detector is None:
-        return None
+    has_hud_tpl = bool(vision.tool_tab_ready or vision.rod_action_ready)
     if not (has_hud_tpl or dialogue_detector is not None or check_map or check_call_popup):
         return None
 
     def _ready(frame: Frame) -> bool:
-        if has_hud_tpl and vision is not None:
+        if has_hud_tpl:
             if not is_idle_hud(vision, frame):
                 return False
             if is_cast_line_active(vision, frame):

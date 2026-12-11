@@ -32,7 +32,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 import math
 import time as wall_time
-from typing import Any, TypedDict
+from typing import TypedDict
 
 import cv2
 import numpy as np
@@ -167,11 +167,11 @@ class _PxPerDegKwargs(TypedDict, total=False):
 
 def _tracker_px_per_deg_kwargs(tracker: CoastalAdaptiveTracker | None) -> _PxPerDegKwargs:
     """仅当 tracker 存在有限正数 `px_per_deg` 时返回透传参数，保持调用签名兼容。"""
-    raw = getattr(tracker, "px_per_deg", None)
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        val = float(raw)
-        if np.isfinite(val) and val > 0.0:
-            return {"px_per_deg": val}
+    if tracker is None or tracker.px_per_deg is None:
+        return {}
+    val = float(tracker.px_per_deg)
+    if np.isfinite(val) and val > 0.0:
+        return {"px_per_deg": val}
     return {}
 
 
@@ -672,13 +672,13 @@ class _NoopSampleCollector(CoastalSampleCollector):
         frame: Frame | None,
         event: str,
         *,
-        meta: Mapping[str, Any] | None = None,
+        meta: Mapping[str, object] | None = None,
         priority: bool | None = None,
-        controller: Any = None,
+        controller: object = None,
     ) -> bool:
         return False
 
-    def maybe_capture_lighting_shift(self, frame: Frame | None) -> bool:
+    def maybe_capture_lighting_shift(self, frame: Frame) -> bool:
         return False
 
 
