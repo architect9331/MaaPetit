@@ -1411,7 +1411,7 @@ export function FishingReportPanel({
                             </span>
                             {session.status === 'running' && (
                               <span className="mp-pill mp-pill-ok">
-                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
+                                <span className="h-1.5 w-1.5 rounded-full bg-success" />
                                 进行中
                               </span>
                             )}
