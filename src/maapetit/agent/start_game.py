@@ -516,8 +516,8 @@ def prepare_game(timeout, record):
                 action.callback_finished.wait()
                 tasker.post_stop().wait()
             record["stage"] = "enter_game"
-        remaining -= getattr(action, "elapsed_seconds", 0.0)
-        if not getattr(action, "restart_requested", False):
+        remaining -= action.elapsed_seconds
+        if not action.restart_requested:
             if result and result.status.succeeded:
                 record.update(success=True, stage="ready", restarts=restarts,
                               game_hwnd=hwnd, game_class=game_class)

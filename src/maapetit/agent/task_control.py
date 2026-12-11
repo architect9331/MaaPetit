@@ -8,7 +8,7 @@ import threading
 import time as wall_time
 import traceback
 from collections.abc import Callable
-from typing import Protocol
+from typing import Any, Protocol
 from weakref import WeakSet
 
 from maapetit.agent.img_types import Frame
@@ -43,6 +43,8 @@ def active_session() -> ForegroundSession | None:
 
 class _WindowAdapter(Protocol):
     stopped: Callable[[], bool]
+    capture_requires_foreground: bool
+    controller: Any
     def window_alive(self) -> bool: ...
     def minimized(self) -> bool: ...
     def foreground_window_info(self) -> dict[str, object]: ...
@@ -233,7 +235,7 @@ class ForegroundSession:
                 paused += now - self._pause_started_at
         return now - paused
 
-    def parse_frame(self, frame) -> tuple[GameViewport, Frame]:
+    def parse_frame(self, frame: Frame | None) -> tuple[GameViewport, Frame]:
         """Reject incompatible coordinates once, before any recovery can click."""
         if self._frame_failure:
             raise TaskStopped(self._frame_failure)
@@ -262,7 +264,7 @@ class ForegroundSession:
         self.frame_validated = True
         return (viewport, valid_frame)
 
-    def validate_frame(self, frame) -> GameViewport:
+    def validate_frame(self, frame: Frame | None) -> GameViewport:
         return self.parse_frame(frame)[0]
 
     def _focus_lost_mode(self):
@@ -341,7 +343,13 @@ class ForegroundSession:
             self._observed_foreground = None
             self.generation += 1
 
-    def wait(self, adapter=None, *, require_foreground=False, allow_background=False):
+    def wait(
+        self,
+        adapter: _WindowAdapter | None = None,
+        *,
+        require_foreground: bool = False,
+        allow_background: bool = False,
+    ) -> None:
         if self.waiting:
             return
         if adapter is None:

@@ -297,7 +297,11 @@ class TestStructuredTelemetry(unittest.TestCase):
                 reg_mod._ACTION_TYPES.pop("test.stop_outcome", None)
 
             tasker = SimpleNamespace(stopping=stopping, controller=None)
-            context = SimpleNamespace(tasker=tasker, run_task=lambda *_a: None)
+            context = SimpleNamespace(
+                tasker=tasker,
+                run_task=lambda *_a: None,
+                get_node_data=lambda _name: None,
+            )
             with (
                 patch.object(reg_mod, "emit_event") as emit,
                 patch.object(reg_mod, "emit_env_profile_once"),

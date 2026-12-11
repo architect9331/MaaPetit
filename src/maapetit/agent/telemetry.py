@@ -25,6 +25,7 @@ import threading
 import urllib.request
 
 from maapetit.agent.coastal_samples import (
+    _InfoController,
     _QUOTA_FILE as _SAMPLE_QUOTA_FILE,
     _load_quota_state as _load_sample_quota_state,
     collect_environment_metadata,
@@ -120,7 +121,7 @@ def _sanitize_value(value, *, depth: int = 0):
         return _sanitize_str(value)
     if isinstance(value, (list, tuple)):
         return [_sanitize_value(v, depth=depth + 1) for v in list(value)[:20]]
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         out: dict[str, object] = {}
         for k, v in list(value.items())[:32]:
             ks = str(k).strip()[:40]
@@ -315,7 +316,7 @@ def _post_event(url: str, body: bytes, version: str, client_id: str) -> None:
 
 def emit_event(kind: str, data: Mapping[str, object], *, quota_path: Path = _TELEMETRY_QUOTA_FILE) -> bool:
     """Queue a single sanitized JSON telemetry event in a background daemon thread."""
-    if kind not in ALLOWED_KINDS or not isinstance(data, dict) or not telemetry_enabled():
+    if kind not in ALLOWED_KINDS or not telemetry_enabled():
         return False
     url = resolve_telemetry_url()
     raw_version = _current_app_version()
@@ -352,7 +353,11 @@ def emit_event(kind: str, data: Mapping[str, object], *, quota_path: Path = _TEL
     return True
 
 
-def emit_env_profile_once(*, quota_path: Path = _TELEMETRY_QUOTA_FILE, controller=None) -> bool:
+def emit_env_profile_once(
+    *,
+    quota_path: Path = _TELEMETRY_QUOTA_FILE,
+    controller: _InfoController | None = None,
+) -> bool:
     """Emit at most one anonymous environment + performance profile per day (and per app version)."""
     global _ENV_SENT_DAY, _ENV_SENT_VERSION
     if not telemetry_enabled():

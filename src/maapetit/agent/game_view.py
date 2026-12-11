@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any, Protocol
 
 import cv2
 import numpy as np
@@ -25,9 +26,11 @@ class GameFrameSizeError(NavigationError):
     pass
 
 
-def display_profile(context) -> DisplayProfile:
-    if not hasattr(context, "get_node_data"):
-        return DisplayProfile.WINDOWED
+class _NodeDataContext(Protocol):
+    def get_node_data(self, name: str) -> Any: ...
+
+
+def display_profile(context: _NodeDataContext) -> DisplayProfile:
     value = node_action_params(context, DISPLAY_PROFILE_NODE).get("profile")
     return DisplayProfile.FULLSCREEN if value == DisplayProfile.FULLSCREEN else DisplayProfile.WINDOWED
 
