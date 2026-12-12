@@ -278,6 +278,15 @@
     },
     "timeout": 3600000
   },
+  "MaaPetit_RhythmStage": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.rhythm_stage",
+    "custom_action_param": {
+      "max_rounds": 0
+    },
+    "timeout": 7200000
+  },
   "MaaPetit_ShopBulkBuy": {
     "recognition": "DirectHit",
     "action": "Custom",
