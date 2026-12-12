@@ -219,6 +219,110 @@ class UnknownFishingOverlayTests(unittest.TestCase):
         self.runtime.click.assert_called_with(1134, 654, post_delay=0.45, hold_alt=True)
         self.assertEqual(self.runtime.ocr.call_args.kwargs["roi"], FULL_ROI)
 
+    def test_daily_card_prompt_handles_single_double_and_missing_titles(self) -> None:
+        for titles, prompt in (
+            (["种星月卡每日福利", "季卡每日赠礼"], "点击任意处领取奖励"),
+            (["季卡每日赠礼"], "点击空白处领取奖励。"),
+            (["种星月卡每日福利"], "点击空白处领取"),
+            ([], "点击任意处领取奖励"),
+        ):
+            with self.subTest(titles=titles, prompt=prompt):
+                self.runtime.click.reset_mock()
+                self.runtime.ocr.return_value = [
+                    *(OCRHit(title, (380 + i * 300, 230, 180, 30)) for i, title in enumerate(titles)),
+                    OCRHit(prompt, (530, 620, 200, 30)),
+                ]
+                self.runtime.capture.return_value = self.idle
+                self.assertTrue(self.recover())
+                self.runtime.click.assert_called_once_with(630, 635, post_delay=0.45, hold_alt=True)
+
+    def test_daily_card_rechecks_before_dismissing_item_reward(self) -> None:
+        reward = np.full_like(self.blocked, 20)
+        self.runtime.ocr.side_effect = [
+            [OCRHit("季卡每日赠礼", (520, 220, 180, 30))],
+            [OCRHit("获得物品", (550, 180, 160, 35)), OCRHit("点击屏幕继续", (555, 640, 170, 32))],
+        ]
+        self.runtime.capture.side_effect = [reward, self.idle]
+        self.assertTrue(self.recover())
+        self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(640, 675), (640, 656)])
+        self.assertIs(self.runtime.ocr.call_args.kwargs["frame"], reward)
+
+    def test_daily_card_retry_is_bounded_and_requires_fresh_safe_evidence(self) -> None:
+        claim = OCRHit("点击空白处领取奖励", (540, 637, 200, 28))
+        self.runtime.ocr.return_value = [claim]
+        self.assertFalse(self.recover())
+        self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(640, 651), (640, 675)])
+        self.runtime.click.reset_mock()
+        self.runtime.ocr.side_effect = [[claim]] + [[claim, OCRHit("立即购买", self.box)]] * 4
+        self.assertFalse(self.recover())
+        self.runtime.click.assert_called_once_with(640, 651, post_delay=0.45, hold_alt=True)
+
+    def test_daily_card_rejects_ambiguous_unrelated_and_unsafe_text(self) -> None:
+        box = (540, 640, 200, 28)
+        claim = OCRHit("点击任意处领取奖励", box)
+        title = OCRHit("季卡每日赠礼", (420, 220, 160, 25))
+        for hits in (
+            [OCRHit("季卡", self.box)], [OCRHit("领取奖励", box)],
+            [OCRHit("说明：点击任意处领取奖励后继续", box)],
+            [OCRHit(claim.text, box, 0.4)], [OCRHit(claim.text, (510, 220, 200, 28))],
+            [claim, OCRHit("点击空白处领取奖励", (545, 580, 200, 28))],
+            [title, OCRHit("跳过", self.box, 0.3), claim],
+            [title, claim, OCRHit("兑换", self.box)], [claim, OCRHit("充值", self.box)],
+            [title, OCRHit("立即续费", self.box)], [claim, OCRHit("支付", self.box)],
+            [claim, OCRHit("抽奖", self.box)], [claim, OCRHit("退出游戏", self.box)],
+        ):
+            with self.subTest(hits=hits):
+                self.runtime.ocr.return_value = hits
+                self.assertFalse(self.recover())
+                self.runtime.click.assert_not_called()
+
+    def test_coastal_daily_card_prefers_prompt_and_rejects_full_screen_risks(self) -> None:
+        claim = OCRHit("点击任意处领取奖励", (510, 628, 200, 30))
+        title = OCRHit("季卡每日赠礼", (430, 240, 200, 30))
+        self.runtime.log = Mock()
+        self.runtime.capture.return_value = self.idle
+        for risky in (True, False):
+            def ocr(*, roi, frame):
+                if frame is self.idle:
+                    return []
+                if roi == BLOCKING_PROMPT_ROI:
+                    return [claim]
+                if roi == BLOCKING_MODAL_ROI:
+                    return [title]
+                if roi == FULL_ROI:
+                    return [title, claim, OCRHit("兑换", self.box)] if risky else [title, claim]
+                return []
+
+            self.runtime.ocr.side_effect = ocr
+            cleared, _ = dismiss_fishing_blocking_popup(
+                self.runtime, self.blocked, defer_monthly_card_with_skip=True,
+            )
+            self.assertEqual(cleared, not risky)
+            if risky:
+                self.runtime.click.assert_not_called()
+            else:
+                self.runtime.click.assert_called_once_with(610, 643, post_delay=0.75, hold_alt=False)
+
+    def test_coastal_card_that_stays_visible_is_not_reported_as_cleared(self) -> None:
+        self.runtime.log = Mock()
+        self.runtime.ocr.return_value = [OCRHit("点击任意处领取奖励", (520, 620, 200, 30))]
+        cleared, latest = dismiss_fishing_blocking_popup(
+            self.runtime, self.blocked, defer_monthly_card_with_skip=True,
+        )
+        self.assertFalse(cleared)
+        self.assertIs(latest, self.blocked)
+        self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(620, 635), (640, 675)])
+        self.assertEqual(self.runtime.capture.call_count, 2)
+
+    def test_title_does_not_override_an_ambiguous_claim_prompt(self) -> None:
+        self.runtime.ocr.return_value = [
+            OCRHit("季卡每日赠礼", (540, 220, 180, 25)),
+            OCRHit("点击任意处领取奖励", (530, 640, 200, 28)),
+            OCRHit("点击空白处领取奖励", (530, 580, 200, 28)),
+        ]
+        self.assertFalse(self.recover())
+        self.runtime.click.assert_not_called()
+
     def test_stacked_guide_is_skipped_before_claiming_monthly_card(self) -> None:
         monthly = np.full_like(self.blocked, 20)
         title = OCRHit("种星月卡每日福利", (630, 270, 160, 25))
