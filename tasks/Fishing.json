@@ -616,6 +616,36 @@
         }
       ]
     },
+    "CoastalFishing_PierBypassMode": {
+      "type": "select",
+      "label": "$option.CoastalFishing_PierBypassMode.label",
+      "description": "$option.CoastalFishing_PierBypassMode.description",
+      "default_case": "contour_2d",
+      "cases": [
+        {
+          "name": "contour_2d",
+          "label": "$option.CoastalFishing_PierBypassMode.case.contour_2d",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "pier_bypass_mode": "contour_2d"
+              }
+            }
+          }
+        },
+        {
+          "name": "3dof",
+          "label": "$option.CoastalFishing_PierBypassMode.case.3dof",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "pier_bypass_mode": "3dof"
+              }
+            }
+          }
+        }
+      ]
+    },
     "BazaarFishing_MaxCatches": {
       "type": "select",
       "label": "$option.CoastalFishing_MaxCatches.label",
@@ -856,6 +886,36 @@
         }
       ]
     },
+    "PierBypassTest_Mode": {
+      "type": "select",
+      "label": "$option.CoastalFishing_PierBypassMode.label",
+      "description": "$option.CoastalFishing_PierBypassMode.description",
+      "default_case": "contour_2d",
+      "cases": [
+        {
+          "name": "contour_2d",
+          "label": "$option.CoastalFishing_PierBypassMode.case.contour_2d",
+          "pipeline_override": {
+            "MaaPetit_PierBypassTest": {
+              "custom_action_param": {
+                "pier_bypass_mode": "contour_2d"
+              }
+            }
+          }
+        },
+        {
+          "name": "3dof",
+          "label": "$option.CoastalFishing_PierBypassMode.case.3dof",
+          "pipeline_override": {
+            "MaaPetit_PierBypassTest": {
+              "custom_action_param": {
+                "pier_bypass_mode": "3dof"
+              }
+            }
+          }
+        }
+      ]
+    },
     "PierBypassTest_PostPassDistance": {
       "type": "select",
       "label": "$option.PierBypassTest_PostPassDistance.label",
@@ -981,6 +1041,7 @@
         "CoastalFishing_NoCatchStop",
         "CoastalFishing_TargetQuality",
         "CoastalFishing_CastStrategy",
+        "CoastalFishing_PierBypassMode",
         "CoastalFishing_AutoEat",
         "CoastalFishing_RecordHarvest",
         "CoastalFishing_AutoClaimFootprints"
@@ -1027,6 +1088,23 @@
       ]
     },
     {
+      "name": "coastal_fishing_sprint_test",
+      "label": "$task.coastal_fishing_sprint_test.label",
+      "description": "$task.coastal_fishing_sprint_test.description",
+      "group": [
+        "developer"
+      ],
+      "developer_only": true,
+      "default_check": false,
+      "entry": "MaaPetit_CoastalFishingSprintTest",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal"
+      ],
+      "option": []
+    },
+    {
       "name": "pier_bypass_test",
       "label": "$task.pier_bypass_test.label",
       "description": "$task.pier_bypass_test.description",
@@ -1042,6 +1120,7 @@
         "petit_linux_portal"
       ],
       "option": [
+        "PierBypassTest_Mode",
         "PierBypassTest_PostPassDistance"
       ]
     },

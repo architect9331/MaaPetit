@@ -1561,15 +1561,18 @@ def plan_coastal_contour_2d(
     *,
     pier_mask: Frame | None = None,
     desired_offset_px: float = 55.0,
+    pier_extra_pad_px: float = 16.0,
+    allow_pier_only: bool = False,
     lookahead_px: float = 165.0,
     preview_px: float = 280.0,
     player_xy: tuple[float, float] = (640.0, 420.0),
 ) -> Contour2DPlan | None:
     """基于 2D 欧氏距离场等高线与有向弧长纯追踪计算海岸巡逻转向目标。
 
-    相比传统一维水平扫描线，此方法在俯视 2D 平面内直接提取距深海与木码头 `desired_offset_px`
-    的等高线，按 `ocean_side` 利用距离场梯度确定唯一顺/逆时针巡逻方向，再沿等高线向前量取
-    固定弧长的前瞻点：天然统一处理尖峰岬角、圆弧半岛、90° 内凹直角湾与岸边木码头。
+    相比传统一维水平扫描线，此方法在俯视 2D 平面内直接提取距深海 `desired_offset_px`、
+    距木码头 `desired_offset_px + pier_extra_pad_px` 的安全等高线，按 `ocean_side`
+    利用距离场梯度确定唯一顺/逆时针巡逻方向，再沿等高线向前量取固定弧长的前瞻点：
+    天然统一处理尖峰岬角、圆弧半岛、90° 内凹直角湾与岸边木码头。
     """
     if ocean_mask.ndim < 2 or ocean_mask.size == 0:
         return None
@@ -1596,10 +1599,12 @@ def plan_coastal_contour_2d(
         if x0 <= 1 or y0 <= 1 or (x0 + bw) >= (sw - 1) or (y0 + bh) >= (sh - 1):
             border_s[lbl_o == lbl] = 255
     blocked_s = border_s if int(np.count_nonzero(border_s)) >= min_oc_s else fallback_s
-    if int(np.count_nonzero(blocked_s)) < min_oc_s:
+    has_ocean = int(np.count_nonzero(blocked_s)) >= min_oc_s
+    if not has_ocean and not allow_pier_only:
         return None
 
-    # 2. 合并木码头障碍并轻微膨胀约 20px，使等高线自然沿码头内陆侧平滑绕过。
+    # 2. 合并木码头障碍并按 `pier_extra_pad_px` 整体均匀外扩，使等高线自然沿码头安全外缘平滑绕过。
+    has_pier = False
     if pier_mask is not None and pier_mask.ndim >= 2 and pier_mask.size > 0:
         pr_s = cv2.resize((pier_mask > 0).astype(np.uint8) * 255, (sw, sh), interpolation=cv2.INTER_NEAREST)
         num_p, lbl_p, stats_p, _ = cv2.connectedComponentsWithStats(pr_s)
@@ -1609,8 +1614,17 @@ def plan_coastal_contour_2d(
             if int(stats_p[lbl, cv2.CC_STAT_AREA]) >= min_pr_s:
                 clean_pr[lbl_p == lbl] = 255
         if np.any(clean_pr):
-            clean_pr = cv2.dilate(clean_pr, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+            has_pier = True
+            if float(pier_extra_pad_px) > 0.0:
+                pad_r = max(1, int(round(float(pier_extra_pad_px) * scale)))
+                k_sz = pad_r * 2 + 1
+                clean_pr = cv2.dilate(
+                    clean_pr, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_sz, k_sz))
+                )
             blocked_s = cv2.bitwise_or(blocked_s, clean_pr)
+
+    if not has_ocean and not has_pier:
+        return None
 
     # 3. 2D 欧氏距离场：每个陆地像素到最近深海/木码头的真实像素距离（1/4 尺度）。
     dist = cv2.distanceTransform((blocked_s == 0).astype(np.uint8), cv2.DIST_L2, 5)
