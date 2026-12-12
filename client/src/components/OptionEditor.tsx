@@ -296,6 +296,7 @@ function OptionDescription({
 /** 输入字段组件，支持验证 */
 function InputField({
   input,
+  screenshotFolder,
   value,
   onChange,
   langKey,
@@ -309,6 +310,7 @@ function InputField({
   t,
 }: {
   input: InputItem;
+  screenshotFolder?: string;
   value: string;
   onChange: (val: string) => void;
   langKey: string;
@@ -385,6 +387,7 @@ function InputField({
         ) : input.input_type === 'file' || input.input_type === 'directory' ? (
           <FileInput
             directory={input.input_type === 'directory'}
+            screenshotFolder={screenshotFolder}
             value={value}
             onChange={onChange}
             placeholder={inputPlaceholder}
@@ -846,6 +849,11 @@ export function OptionEditor({
             <InputField
               key={input.name}
               input={input}
+              screenshotFolder={
+                optionKey === 'AutoCook_MiracleFeastScreenshotDir' || optionKey === 'CoastalFishing_RadiantScreenshotDir'
+                  ? input.placeholder
+                  : undefined
+              }
               labelContent={inline ? labelContent : undefined}
               value={inputValue}
               isHotkey={isHotkey}
