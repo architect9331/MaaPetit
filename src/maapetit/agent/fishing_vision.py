@@ -3112,7 +3112,7 @@ def dismiss_fishing_blocking_popup(
             if card_attempts >= _DAILY_CARD_MAX_CLICKS:
                 return (False, curr)
             hits = runtime.ocr(roi=FULL_ROI, frame=curr)
-            labels = [normalize_english_ocr_text(hit.text) for hit in hits]
+            labels = [_overlay_label(hit.text) for hit in hits]
             if runtime.stopped or _OVERLAY_SKIP_BUTTONS.intersection(labels):
                 return (False, curr)
             target_xy = _daily_card_target(hits, labels, retry=card_attempts > 0)
@@ -3127,16 +3127,18 @@ def dismiss_fishing_blocking_popup(
                 return (False, curr)
             prev_overlay_kind = None
             same_overlay_attempts = 0
+            # The next pass only scans limited ROIs. Check the whole new frame for risks
+            # before allowing any follow-up action or reporting a successful dismissal.
+            remaining = runtime.ocr(roi=FULL_ROI, frame=curr)
+            remaining_labels = [_overlay_label(hit.text) for hit in remaining]
+            if runtime.stopped or _OVERLAY_SKIP_BUTTONS.intersection(remaining_labels):
+                return (False, curr)
+            remaining_kind = _matches_blocking_overlay_texts(hit.text for hit in remaining)
+            if _unknown_overlay_unsafe(remaining_labels):
+                if remaining_kind != "monthly_card" or _daily_card_target(remaining, remaining_labels, retry=True) is None:
+                    return (False, curr)
             if step == steps - 1:
-                # No next iteration to check the new frame. Verify without spending another click.
-                remaining = runtime.ocr(roi=FULL_ROI, frame=curr)
-                remaining_labels = [normalize_english_ocr_text(hit.text) for hit in remaining]
-                cleared = (
-                    not runtime.stopped
-                    and not _unknown_overlay_unsafe(remaining_labels)
-                    and _matches_blocking_overlay_texts(hit.text for hit in remaining) is None
-                )
-                return (cleared, curr)
+                return (remaining_kind is None, curr)
             runtime.log("检测到月卡/季卡每日领奖提示，已点击并重新检查画面。", detail=True)
             dismissed_any = True
             continue
@@ -3177,6 +3179,13 @@ _UNKNOWN_OVERLAY_FORBIDDEN = GUIDE_CONFIRM_FORBID_KEYWORDS + (
 _UNKNOWN_OVERLAY_ENGLISH_FORBIDDEN_RE = re.compile(
     r"\b(?:cancel|discard|delete|sell|redeem|consume|destroy|spend|gacha)\b"
 )
+
+
+def _overlay_label(text: str) -> str:
+    """Fold OCR gaps in a whole Skip label without joining other English words."""
+    label = normalize_english_ocr_text(text)
+    compact = label.replace(" ", "")
+    return compact if compact in _OVERLAY_SKIP_BUTTONS else label
 
 
 def _unknown_overlay_unsafe(labels: Sequence[str]) -> bool:
@@ -3262,21 +3271,23 @@ def recover_unknown_fishing_overlay(
         if not is_map_overlay_frame(frame):
             hits = runtime.ocr(roi=FULL_ROI, frame=frame)
             texts = [hit.text for hit in hits]
-            labels = [normalize_english_ocr_text(t) for t in texts]
+            labels = [_overlay_label(t) for t in texts]
             kind = _matches_blocking_overlay_texts(texts)
-            if kind == "monthly_card" and not _OVERLAY_SKIP_BUTTONS.intersection(labels):
-                if claim_attempts < _DAILY_CARD_MAX_CLICKS:
+            if kind == "monthly_card":
+                if _OVERLAY_SKIP_BUTTONS.intersection(labels):
+                    # A verified claim can excuse a time-left reminder, not a purchase
+                    # action. While the guide is visible, only its Skip button is eligible.
+                    if not _unknown_overlay_unsafe(labels) or _daily_card_target(hits, labels, retry=False) is not None:
+                        xy = _unknown_overlay_button_xy(hits, labels, _OVERLAY_SKIP_BUTTONS)
+                        skipping_stacked_guide = xy is not None
+                elif claim_attempts < _DAILY_CARD_MAX_CLICKS:
                     xy = _daily_card_target(hits, labels, retry=skipped_stacked_guide or claim_attempts > 0)
                     claiming_card = xy is not None
             elif not _unknown_overlay_unsafe(labels):
-                if kind == "monthly_card":
-                    xy = _unknown_overlay_button_xy(hits, labels, _OVERLAY_SKIP_BUTTONS)
-                    skipping_stacked_guide = xy is not None
-                else:
-                    actions = _UNKNOWN_OVERLAY_ACTIONS
-                    if claim_attempts and kind == "reward_overlay" and {"获得物品", "恭喜获得"}.intersection(labels):
-                        actions = actions.union(_REWARD_CONTINUE_PROMPTS)
-                    xy = _unknown_overlay_button_xy(hits, labels, actions)
+                actions = _UNKNOWN_OVERLAY_ACTIONS
+                if claim_attempts and kind == "reward_overlay" and {"获得物品", "恭喜获得"}.intersection(labels):
+                    actions = actions.union(_REWARD_CONTINUE_PROMPTS)
+                xy = _unknown_overlay_button_xy(hits, labels, actions)
         if runtime.stopped:
             return False
         if claiming_card:

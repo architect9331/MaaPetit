@@ -393,6 +393,66 @@ class UnknownFishingOverlayTests(unittest.TestCase):
         self.assertFalse(self.recover())
         self.runtime.click.assert_not_called()
 
+    def test_spaced_skip_defers_claim_even_when_skip_is_unreadable(self) -> None:
+        self.runtime.log = Mock()
+        card = [OCRHit("种星月卡每日福利", (450, 220, 200, 30)), OCRHit("点击空白处领取奖励", (520, 620, 200, 30))]
+        for skip, valid in (
+            (OCRHit("跳 过", self.box), True),
+            (OCRHit("S kip", self.box), True),
+            (OCRHit("跳 过", self.box, 0.3), False),
+            (OCRHit("跳 过", (440, 180, 60, 25)), False),
+        ):
+            with self.subTest(skip=skip):
+                self.runtime.click.reset_mock()
+                self.runtime.ocr.return_value = [*card, skip]
+                cleared, _ = dismiss_fishing_blocking_popup(
+                    self.runtime, self.blocked, defer_monthly_card_with_skip=True,
+                )
+                self.assertFalse(cleared)
+                self.runtime.click.assert_not_called()
+                self.assertFalse(self.recover())
+                self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(1134, 654)] * 5 if valid else [])
+
+    def test_renewal_hint_under_guide_requires_verified_card_before_skip(self) -> None:
+        title = OCRHit("种星月卡每日福利", (450, 220, 200, 30))
+        hint = OCRHit("剩余3天可前往续费", (450, 320, 250, 30))
+        claim = OCRHit("点击空白处领取奖励", (520, 620, 200, 30))
+        skip = OCRHit("跳过", self.box)
+        card = [title, hint, claim]
+        for hits in ([title, hint], [hint, claim], [*card, OCRHit("立即续费", self.box)],
+                     [*card, OCRHit("支付", self.box)], [title, hint, OCRHit(claim.text, claim.box, 0.4)]):
+            with self.subTest(hits=hits):
+                self.runtime.ocr.return_value = [*hits, skip]
+                self.assertFalse(self.recover())
+                self.runtime.click.assert_not_called()
+        self.runtime.ocr.side_effect = [[*card, skip], card]
+        self.runtime.capture.side_effect = [np.full_like(self.blocked, 20), self.idle]
+        self.assertTrue(self.recover())
+        self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(1134, 654), (620, 635)])
+
+    def test_risk_after_claim_is_not_a_success_even_outside_modal(self) -> None:
+        self.runtime.log = Mock()
+        after = np.full_like(self.blocked, 20)
+        self.runtime.capture.return_value = after
+        claim = OCRHit("点击空白处领取奖励", (520, 620, 200, 30))
+        for steps in (1, 6):
+            for risk in ("支付", "立即续费", "Purchase"):
+                with self.subTest(steps=steps, risk=risk):
+                    self.runtime.click.reset_mock()
+
+                    def ocr(*, roi, frame):
+                        if frame is after:
+                            return [OCRHit(risk, self.box)] if roi == FULL_ROI else []
+                        return [claim] if roi in (BLOCKING_PROMPT_ROI, FULL_ROI) else []
+
+                    self.runtime.ocr.side_effect = ocr
+                    cleared, latest = dismiss_fishing_blocking_popup(
+                        self.runtime, self.blocked, max_steps=steps, defer_monthly_card_with_skip=True,
+                    )
+                    self.assertFalse(cleared)
+                    self.assertIs(latest, after)
+                    self.runtime.click.assert_called_once_with(620, 635, post_delay=0.75, hold_alt=False)
+
     def test_stacked_guide_is_skipped_before_claiming_monthly_card(self) -> None:
         monthly = np.full_like(self.blocked, 20)
         title = OCRHit("种星月卡每日福利", (630, 270, 160, 25))
