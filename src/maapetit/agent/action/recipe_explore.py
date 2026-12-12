@@ -1,7 +1,16 @@
 """Explore pending cooking cards through the visible Windows cooking UI."""
 from contextlib import contextmanager
-from itertools import permutations
-import hashlib
+from uuid import uuid4
+from maapetit.agent import diagnostics
+from maapetit.agent.recipe_history import history_path, load_names, save_names
+from maapetit.agent.recipe_result import finish_cooking, RejectedIngredient, rejected_ingredient
+from maapetit.agent.recipe_inventory import (
+    INVENTORY_TABS, QUALITY_KEYS, QUALITY_LABELS, category_index, inventory_tabs,
+    single_portion, usable_stock, within_reserve, slot_ranks, stack_count, batch_candidates, conflicting_plan, alternative_recipes,
+)
+from maapetit.agent.recipe_vision import (
+    IngredientAtlas, _color_mask, inventory, verified_tray, selected_ingredients,
+)
 import json
 import sys
 
@@ -15,139 +24,6 @@ from maapetit.agent.cooking_vision import CookingVision, normalize_cook_max_qual
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
 from maapetit.agent.recipe_survey import read_exploration_picker
 from maapetit.agent.registration import agent_action
-
-
-def _color_mask(image, low, high):
-    return cv2.inRange(image, np.asarray(low, dtype=np.uint8), np.asarray(high, dtype=np.uint8))
-
-
-class IngredientAtlas:
-    def __init__(self, path):
-        with np.load(path) as data:
-            self.names = data["names"].tolist()
-            self.templates = []
-            for icon in data["icons"]:
-                small = cv2.resize(icon, (24, 24), interpolation=cv2.INTER_AREA)
-                self.templates.append(small)
-        templates = np.asarray(self.templates, dtype=np.float32)[:, 5:19, 2:22]
-        alpha = templates[:, :, :, 3:] / 255
-        self.backgrounds = {
-            color: templates[:, :, :, :3] * alpha + np.asarray(color, np.float32) * (1 - alpha)
-            for color in SWATCHES
-        }
-
-    def identify(self, frame, center, color):
-        x, y = center
-        expected = self.backgrounds[tuple(color)]
-        scores = np.full(len(expected), np.inf)
-        for side in (50, 54, 58, 62, 66):
-            crop = frame[y-side//2:y+side//2, x-side//2:x+side//2]
-            if crop.shape[:2] != (side, side):
-                continue
-            actual = cv2.resize(crop, (24, 24), interpolation=cv2.INTER_AREA)[5:19, 2:22]
-            scores = np.minimum(scores, np.abs(expected - actual).mean(axis=(1, 2, 3)))
-        a, b = np.argsort(scores)[:2]
-        if scores[a] < 16 and scores[b] - scores[a] > 3:
-            return self.names[a]
-        return None
-
-
-SWATCHES = [(198,203,203), (187,181,132), (165,133,159), (60,166,207)]
-
-
-QUALITY_KEYS = ("white", "blue", "purple", "gold")
-SLOT_QUALITY = ("normal", "blue", "purple", "gold")
-QUALITY_LABELS = ("白色", "蓝色", "紫色", "金色")
-
-
-def slot_ranks(requirement, limit):
-    if requirement == "normal":
-        return tuple(range(limit + 1))
-    if requirement in SLOT_QUALITY:
-        rank = SLOT_QUALITY.index(requirement)
-        if rank <= limit:
-            return (rank,)
-    return ()
-
-
-def verified_slots(report, ranks, limit):
-    return (report.allowed and len(report.slots) == len(ranks)
-            and all(0 <= rank <= limit for rank in ranks)
-            and sorted(slot.rarity for slot in report.slots) == sorted(SLOT_QUALITY[r] for r in ranks))
-
-
-def selected_ingredients(frame, atlas, allowed, limit=1):
-    """A selected stack has an orange minus badge that breaks its colour contour."""
-    mask = _color_mask(frame[136:658, 99:378], (40, 90, 195), (100, 165, 255))
-    for contour in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
-        left, top, w, h = cv2.boundingRect(contour)
-        if not (19 <= w <= 25 and 16 <= h <= 22):
-            continue
-        x, y = left + 99 + w // 2 - 13, top + 136 + h // 2 + 23
-        if not (169 <= y <= 625 and 130 <= x <= 345):
-            continue
-        rim = frame[y, [x-31, x+31]].astype(np.int16)
-        if np.max(np.abs(rim - (225, 254, 255))) > 16:
-            continue
-        for rank, color in enumerate(SWATCHES[:limit+1]):
-            sides = frame[y, [x-25, x+25]].astype(np.int16)
-            if np.max(np.abs(sides - color)) > 14:
-                continue
-            name = atlas.identify(frame, (x, y), np.array(color, dtype=np.float32))
-            if name in allowed and not any(word in name for word in ("巨型", "巨大", "特大")):
-                yield rank, name, (x, y)
-
-
-def inventory(frame, atlas, allowed, *, limit=1):
-    yield from selected_ingredients(frame, atlas, allowed, limit)
-    area = frame[136:658, 79:377]
-    for rank, color in enumerate(SWATCHES):
-        if rank > limit:
-            break
-        mask = _color_mask(area, tuple(v-14 for v in color), tuple(v+14 for v in color))
-        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        for contour in contours:
-            x,y,w,h = cv2.boundingRect(contour)
-            if not (51 <= w <= 62 and 51 <= h <= 62):
-                continue
-            center = (79+x+w//2, 136+y+h//2)
-            name = atlas.identify(frame, center, np.array(color, dtype=np.float32))
-            if name in allowed and not any(word in name for word in ("巨型","巨大","特大")):
-                yield rank, name, center
-
-
-# Category bar positions relative to its first fully visible icon.
-INVENTORY_TABS = (
-    ("全部", set()),
-    ("水果类", set("any_fruit apple avocado blue_fruit blueberry cactus_fruit dragon_fruit green_fruit mango melon passion_fruit pineapple plum red_fruit strawberry yellow_fruit".split())),
-    ("鲜花", {"flower"}),
-    ("水生生物", {"any_fish", "freshwater_fish", "sea_fish"}),
-    ("海岸生物", {"any_seafood", "crab", "lobster", "sea_urchin", "shellfish", "shrimp"}),
-    ("谷物", {"any_grain", "corn", "rice", "wheat"}),
-    ("蔬菜类", set("any_veg bamboo_shoot cabbage carrot chili cucumber eggplant garlic green_veg mushroom potato red_veg tomato yellow_veg".split())),
-    ("其他", {"egg", "meat", "milk"}),
-)
-
-
-TAB_ALIASES = {
-    "水果": 1, "鲜花类": 2, "花卉": 2, "鱼类": 3,
-    "赶海生物": 4, "海鲜": 4, "拾潮生物": 4,
-    "谷物类": 5, "蔬菜": 6, "其他食材": 7,
-}
-
-
-def category_index(text):
-    return next((i for i, (label, _) in enumerate(INVENTORY_TABS) if label == text),
-                TAB_ALIASES.get(text))
-
-
-def inventory_tabs(accepts):
-    """A slot can allow multiple categories. Never include the unfiltered list."""
-    tags = set(accepts)
-    if tags & {"veg_dish", "meat_dish"}:
-        # Mixed dishes accept ingredients from all groups. Try short lists first.
-        return (1, 5, 6, 2, 7, 4, 3)
-    return tuple(i for i, (_, group) in enumerate(INVENTORY_TABS) if tags & group)
 
 
 def tab_position(frame, current, target, free):
@@ -305,7 +181,8 @@ def native_inventory_input(rt, x, y, wheel=0):
 def scroll_inventory(rt, capture, frame, *, free=False, upward=False):
     """Advance only after seeing the thumb move in the requested direction."""
     thumb = inventory_thumb(frame)
-    top = 140 if free else 213
+    # Free cooking has a shorter panel. Its track ends at y=616, not y=656.
+    top, bottom = (140, 616) if free else (213, 656)
     if not thumb:
         track = frame[216:624, 385, :3].astype(np.int16)
         if np.count_nonzero(np.max(np.abs(track - (204, 225, 228)), axis=1) <= 3) > 80:
@@ -314,11 +191,11 @@ def scroll_inventory(rt, capture, frame, *, free=False, upward=False):
     lo, hi = thumb
     if upward and lo <= top:
         return frame
-    if not upward and hi >= 654:
+    if not upward and hi >= bottom - 2:
         return None
     mid = (lo + hi) // 2
     step = max(10, int((hi - lo) * .68))
-    end = top - 5 if upward else min(656, mid + step)
+    end = top - 5 if upward else min(bottom, mid + step)
     dy = 120 if upward else -120
     # Four ticks leave at least one row of overlap at the reference scale.
     ticks = 8 if upward else 4
@@ -336,7 +213,11 @@ def scroll_inventory(rt, capture, frame, *, free=False, upward=False):
             continue
         refreshed = capture()
         after = inventory_thumb(refreshed)
-        if not after or (sent and after == thumb):
+        # At an edge the thumb can briefly shrink before the list springs back.
+        for attempt in range(3):
+            if after and abs((after[1] - after[0]) - (hi - lo)) <= 4:
+                if after != thumb or attempt:
+                    break
             rt.sleep(.14)
             refreshed = capture()
             after = inventory_thumb(refreshed)
@@ -369,6 +250,21 @@ def inventory_pages(rt, capture, frame, free):
     raise InventoryStalled("食材列表未到底，已达到翻页上限。")
 
 
+def finish_batch(rt, show, mode, reason, completed=0, skipped=0):
+    """Keep the final summary visible while the overlay is still alive."""
+    if rt.stopped:
+        return False
+    counts = f"解锁 {completed} 道 · 跳过 {skipped} 道"
+    rt.log(f"{mode}正常结束：{reason}。{counts}。")
+    message = f"{mode} · 已完成\n{reason}\n{counts}"
+    for _ in range(20):
+        if rt.stopped:
+            return False
+        show(message)
+        rt.sleep(.25)
+    return not rt.stopped
+
+
 @contextmanager
 def progress_overlay(runtime):
     info = runtime.controller.info
@@ -397,13 +293,6 @@ def progress_overlay(runtime):
         overlay.close()
 
 
-def matches_combination(chosen, groups):
-    return len(chosen) == len(groups) and any(
-        all(item in group for item, group in zip(order, groups))
-        for order in permutations(chosen)
-    )
-
-
 def remove_button(frame, center):
     """Confirm both the orange badge and its horizontal cream minus."""
     x, y = center
@@ -419,6 +308,24 @@ def remove_button(frame, center):
         if cv2.countNonZero(_color_mask(bar, (160, 205, 220), (255, 255, 255))) >= 24:
             return x0 + cx, y0 + cy
     return None
+
+
+def portion_confirmed(frame, lines, *, free, button, report, planned):
+    """Free cooking shows one removable slot per unit instead of a batch counter.
+
+    The caller already verified the tray contents and the appliance. Reject any
+    partial or conflicting count, even when the selection looks correct.
+    """
+    if not free:
+        return single_portion(lines)
+    if any(line for line in lines) and not single_portion(lines):
+        return False
+    if not button or not button.enabled or button.kind != "start" or not report.allowed:
+        return False
+    if not 1 <= planned <= 3 or len(report.slots) != planned:
+        return False
+    badges = {remove_button(frame, slot.center) for slot in report.slots}
+    return None not in badges and len(badges) == planned
 
 
 def clear_ingredients(rt, vision, capture, frame):
@@ -572,6 +479,10 @@ def catalog_walk(rt, capture, frame, down):
         current = capture() if down else frame
         frame = shift_catalog(rt, capture, current, down)
         if frame is None:
+            edge = catalog_thumb(current)
+            if (not rt.stopped and edge and (edge[1] < 651 if down else edge[0] > 94)
+                    and catalog_cards(current)):
+                raise InventoryStalled("菜谱滚动未到边界，保留原待掌握记录。")
             return
 
 
@@ -600,7 +511,7 @@ def settled_catalog(rt, capture, frame):
 
 
 def scan_catalog(rt, vision, is_catalog, selected, pending, show, *, recipes=None,
-                 records=None, read=None, on_record=None):
+                 records=None, read=None, on_record=None, missed=None):
     """In unlock mode, inspect only cards with a pending ribbon. Only deduplicate by confirmed name, never by icon."""
     if records is None:
         records = {}
@@ -689,6 +600,8 @@ def scan_catalog(rt, vision, is_catalog, selected, pending, show, *, recipes=Non
                 show(f"{title} · 第 {page} 屏\n正在核对第 {index}/{len(cards)} 张 · 已记录 {len(found)} 道")
                 result = inspect(cx, cy)
                 if not result:
+                    if missed is not None:
+                        missed.append((label, page, index))
                     continue
                 name, is_pending = result
                 if name in records:
@@ -735,123 +648,6 @@ def back_to_catalog(rt, vision, name, header, is_catalog):
     return False
 
 
-def skip_cutscene(rt, vision, frame):
-    if rt.stopped or not vision.detect_skip(frame) or vision.detect_cook_button(frame):
-        return False
-    # Another cooking helper can dismiss the cutscene between frames.
-    current = rt.capture()
-    return bool(not rt.stopped and vision.detect_skip(current) and not vision.detect_cook_button(current)
-                and rt.press_key(0x1B, post_delay=.2))
-
-
-def plan_ingredients(groups, stock, accept=None, *, requirements=None, limit=1):
-    """Reserve units for constrained slots first so flexible slots cannot use them up."""
-    if requirements is None:
-        requirements = ["normal"] * len(groups)
-    if len(requirements) != len(groups):
-        return None
-    choices = [sorted(key for key, count in stock.items()
-                      if count > 0 and key[1] in group and key[0] in slot_ranks(req, limit))
-               for group, req in zip(groups, requirements)]
-    order = sorted(range(len(groups)), key=lambda i: len(choices[i]))
-    if any(not options for options in choices):
-        return None
-    remaining = stock.copy()
-    plan: list[tuple[int, str]] = [(-1, "")] * len(groups)
-
-    tried = set()
-
-    def reserve(pos):
-        if len(tried) >= 256:
-            return False
-        if pos == len(order):
-            if accept is None:
-                return True
-            items = tuple(sorted(plan))
-            if items in tried:
-                return False
-            tried.add(items)
-            return accept(items)
-        i = order[pos]
-        for key in choices[i]:
-            if remaining[key] <= 0:
-                continue
-            plan[i] = key
-            remaining[key] -= 1
-            if reserve(pos + 1):
-                return True
-            remaining[key] += 1
-        return False
-
-    return plan if reserve(0) else None
-
-
-def stack_count(frame, center, read):
-    x, y = center
-    number = read(frame, (x + 10, y + 8, 23, 18))
-    return int(number) if number.isdecimal() and 0 < int(number) <= 9999 else 1
-
-
-def alternative_recipes(name, recipes, slots):
-    """Only consider competitors requiring the same or higher ingredient quality."""
-    dish = recipes[name]
-    tier = max(SLOT_QUALITY.index(i["quality"]) for i in dish["ingredients"])
-    conflicts = []
-    for other, groups in slots.items():
-        if other == name or other not in recipes or len(groups) != len(slots[name]):
-            continue
-        recipe = recipes[other]
-        if recipe["appliance"] != dish["appliance"]:
-            continue
-        if any("veg_dish" in i["accepts"] for i in recipe["ingredients"]):
-            continue
-        requirements = [i["quality"] for i in recipe["ingredients"]]
-        if requirements and max(SLOT_QUALITY.index(q) for q in requirements) >= tier:
-            conflicts.append((groups, requirements))
-    return conflicts
-
-
-def conflicting_plan(plan, conflicts):
-    for groups, requirements in conflicts:
-        if any(all(item in group and rank in slot_ranks(req, 3)
-                   for (rank, item), group, req in zip(order, groups, requirements))
-               for order in permutations(plan)):
-            return True
-    return False
-
-
-def drink_ingredients(recipes, slots):
-    """For mixed drinks use foods explicitly listed by ordinary juicer recipes."""
-    allowed = set()
-    for name, recipe in recipes.items():
-        if recipe["appliance"] != "juicer":
-            continue
-        for slot, group in zip(recipe["ingredients"], slots.get(name, [])):
-            tabs = inventory_tabs(slot["accepts"])
-            if tabs and set(tabs) <= {1, 2, 5, 6, 7}:
-                allowed.update(group)
-    return allowed
-
-
-def batch_candidates(recipes, slots, stock, excluded, supported, limit=1, *, blocked=None):
-    drink_items = drink_ingredients(recipes, slots)
-    candidates = []
-    for name, recipe in recipes.items():
-        if name in excluded or not supported(name):
-            continue
-        conflicts = alternative_recipes(name, recipes, slots)
-        generic = any("veg_dish" in i["accepts"] for i in recipe["ingredients"])
-        rejected = (blocked or {}).get(recipe["appliance"], set())
-        available = {k: count for k, count in stock.items() if k[1] not in rejected}
-        if generic and recipe["appliance"] == "juicer":
-            available = {k: count for k, count in available.items() if k[1] in drink_items}
-        plan = plan_ingredients(slots[name], available, lambda items: not conflicting_plan(items, conflicts),
-                                requirements=[i["quality"] for i in recipe["ingredients"]], limit=limit)
-        if plan:
-            candidates.append((generic, len(plan), sum(k[0] for k in plan), name, plan))
-    return [(name, plan) for _, _, _, name, plan in sorted(candidates)]
-
-
 def scan_free_inventory(rt, capture, read_category, atlas, read, show, limit):
     """Visit each specific tab once, without a preliminary all-items pass."""
     allowed = set(atlas.names)
@@ -873,13 +669,16 @@ def scan_free_inventory(rt, capture, read_category, atlas, read, show, limit):
                 if rt.stopped:
                     raise InventoryStalled("已停止盘点。")
                 count = stack_count(frame, center, read)
+                if not count:
+                    rt.log(f"{item} 数量未确认，跳过该格。")
+                    continue
                 if rank > limit:
                     quality = QUALITY_LABELS[rank]
                     show(f"{title}\n{item} ×{count} · {quality}跳过\n已记录 {len(stock)} 种可用食材")
                     continue
                 key = (rank, item)
                 # Avoid counting the same stack on overlapping pages twice.
-                stock[key] = max(count, stock.get(key, 0))
+                stock[key] = min(count, stock.get(key, count))
                 recent.append(f"{item} ×{count} · {QUALITY_LABELS[rank]}")
                 show("\n".join([title, f"正在核对：{recent[-1]}", *recent[-4:-1],
                                 f"已记录 {len(stock)} 种可用食材"]))
@@ -890,124 +689,24 @@ def scan_free_inventory(rt, capture, read_category, atlas, read, show, limit):
         try:
             scan(tab)
         except InventoryStalled as missing:
-            if rt.stopped:
-                raise
-            rt.log(f"「{INVENTORY_TABS[tab][0]}」盘点不完整：{missing}")
+            raise InventoryStalled(f"「{INVENTORY_TABS[tab][0]}」盘点中断：{missing}") from missing
     return stock
 
 
-def history_path(uid):
-    if not uid.startswith("uid") or not uid[3:].isdecimal() or len(uid) < 9:
-        return None
-    key = hashlib.sha256(uid.encode()).hexdigest()[:20]
-    return RESOURCE.parent / "config" / "recipe_history" / (key + ".json")
-
-
-def load_names(path):
-    if not path.exists():
-        return set()
-    names = json.loads(path.read_text(encoding="utf8"))
-    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
-        raise ValueError("菜谱记录格式错误")
-    return set(names)
-
-
-def save_names(path, names):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(sorted(names), ensure_ascii=False), encoding="utf8")
-    tmp.replace(path)
+def confirm_selection(frame, atlas, best, chosen, reserve, read, limit, before):
+    rank, name, (x, y) = best
+    for quality, actual, center in selected_ingredients(frame, atlas, {name}, limit):
+        if (quality, actual) != (rank, name) or max(abs(x-center[0]), abs(y-center[1])) > 4:
+            continue
+        count = stack_count(frame, center, read)
+        return count in (before, before - 1) and within_reserve(count, chosen, best[:2], reserve)
+    return False
 
 
 def ingredient_missing(label, ingredient, ranks, observed):
     quality = "、".join(QUALITY_LABELS[i] for i in ranks)
     found = "、".join(sorted(observed)) or "无"
-    return f"「{label}」未识别到{ingredient}（要求{quality}），同类已识别品质：{found}。"
-
-
-def result_page(vision, frame, texts, name):
-    """Recognize only screens shown after a confirmed cooking click."""
-    reward = vision.detect_reward(frame)
-    if reward:
-        return "获得物品", reward.click_point, False
-    if vision.detect_cook_button(frame) or vision.detect_explore_button(frame):
-        return None
-    if "探索成功" in texts(frame, (28, 26, 190, 65)):
-        title = "".join(texts(frame, (129, 156, 309, 47)))
-        return "探索成功", (970, 420), recipe_key(name) == title
-    message = "".join(texts(frame, (352, 539, 575, 50)))
-    if "第一次做出" in message and recipe_key(name) in message:
-        return "首次制作", (640, 610), True
-    return None
-
-
-class RejectedIngredient(Exception):
-    """The game explicitly declined the submission without cooking."""
-
-
-def rejected_ingredient(message, appliance, plan):
-    item, separator, tail = message.partition("无法放入")
-    if separator and tail.startswith(appliance) and item in {name for _, name in plan}:
-        return item
-    return None
-
-
-def finish_cooking(rt, vision, name, texts, show, returned, free, *, allow_rare=False,
-                   check_rejection=None):
-    sent_escape = verified = confirmed_rare = False
-    clicks = {}
-    last = -10
-    for step in range(70):
-        if rt.stopped:
-            return False
-        frame = rt.capture()
-        warning = vision.detect_high_quality_warning(frame)
-        if warning:
-            if not allow_rare or confirmed_rare or clicks:
-                rt.log("高品质提示与已核实的食材不符，已停止。")
-                return False
-            fresh = vision.detect_high_quality_warning(rt.capture())
-            if not fresh:
-                continue
-            if rt.stopped or fresh.confirm_point != warning.confirm_point or not rt.click(*fresh.confirm_point):
-                return False
-            confirmed_rare = True
-            rt.log("已核实槽位符合食材品质上限，确认高品质制作。")
-            continue
-        if check_rejection and not clicks and not sent_escape and vision.detect_cook_button(frame):
-            rejected = check_rejection(frame)
-            if rejected:
-                raise RejectedIngredient(rejected)
-        if not clicks and not sent_escape and skip_cutscene(rt, vision, frame):
-            sent_escape = True
-            rt.log("已按 Esc 跳过制作动画。")
-            continue
-        page = result_page(vision, frame, texts, name)
-        if page:
-            label, point, matched = page
-            verified |= matched
-            if clicks.get(label, 0) < 3 and (label not in clicks or step - last >= 4):
-                # Recheck before clicking in case the resident cooking helper advanced it.
-                fresh = rt.capture()
-                if (not rt.stopped and not vision.detect_high_quality_warning(fresh)
-                        and result_page(vision, fresh, texts, name) == page):
-                    show(f"{name} · {label}\n正在自动继续")
-                    if rt.click(*point):
-                        rt.log(f"已点击「{label}」继续。")
-                        clicks[label] = clicks.get(label, 0) + 1
-                        last = step
-        elif returned(frame) and (not free or verified or clicks or sent_escape):
-            if free and not verified:
-                if "获得物品" not in clicks:
-                    rt.sleep(.3)
-                    continue
-                rt.log("已领取产物，未确认新解锁。")
-                return "unverified"
-            rt.log(f"已验证制作结果：{name}")
-            return True
-        rt.sleep(.3)
-    rt.log("本次已发出一次制作指令，未确认结算完成。")
-    return False
+    return f"「{label}」未识别到{ingredient}（要求{quality}），同类已识别品质：{found}。请检查库存数字及保留量。"
 
 
 def wait_for_cooking(rt, show, ready):
@@ -1027,29 +726,50 @@ def wait_for_cooking(rt, show, ready):
     return False
 
 
+def automatic_quality(params):
+    """Enforce consent before selecting ingredients, even if the game never prompts."""
+    requested = "white" if params.get("ordinary_only") is True else normalize_cook_max_quality(params.get("max_quality"))
+    if params.get("confirm_rare") is not True and requested in ("purple", "gold"):
+        return "blue"
+    return requested
+
+
 @agent_action("maapetit.recipe_explore")
 class RecipeExploreAction(CustomAction):
     def run(self, context, argv):
         params = parse_custom_param(argv.custom_action_param)
-        if params.get("mode") == "hint":
+        if params.get("mode") not in ("catalog", "pending", "current"):
             return RecipeHintAction().run_overlay(context)
         # Sequential pipeline overrides replace custom_action_param as a whole.
         # Use attach for the independent quality selector so it cannot reset the mode.
         node = context.get_node_data(argv.node_name) or {}
         settings = node.get("attach") or {}
-        if "max_quality" in settings:
-            params = {**params, "max_quality": settings["max_quality"]}
+        for key in ("max_quality", "reserve", "max_runs", "confirm_rare", "rescan"):
+            if key in settings:
+                params = {**params, key: settings[key]}
         rt = Runtime(context)
         with progress_overlay(rt) as show:
             return self.explore(rt, params, show)
 
     def explore(self, rt, params, show):
         verify_entry = params.get("verify_entry") is True
+        try:
+            reserve = int(str(params.get("reserve", 1)))
+            max_runs = int(str(params.get("max_runs", 5)))
+            if not (0 <= reserve <= 999 and 1 <= max_runs <= 999):
+                raise ValueError
+        except ValueError:
+            rt.log("食材保留量或制作上限无效，已停止。")
+            return False
+        runs = 0
+        evidence = 0
         free_target = None
         mode = params.get("mode", "current")
         batch = mode == "catalog" and not params.get("one_dish")
         pending_batch = mode == "pending"
-        max_quality = "white" if params.get("ordinary_only") is True else normalize_cook_max_quality(params.get("max_quality"))
+        max_quality = automatic_quality(params)
+        if params.get("confirm_rare") is not True:
+            rt.log("未允许自动消耗高品质食材，跳过紫色和金色食材。")
         limit = QUALITY_KEYS.index(max_quality)
         rt.log(f"本次食材品质上限：{QUALITY_LABELS[limit]}。")
         rt.log("开始批量自由烹饪。" if batch else "开始批量解锁菜谱。" if pending_batch else "开始单道制作。")
@@ -1089,13 +809,31 @@ class RecipeExploreAction(CustomAction):
             return enlarged_text(frame, roi)
 
         failure_reason = ""
+        unsafe = False
 
         def is_catalog(frame):
             return "烹饪能力" in texts(frame, (1038, 12, 115, 35))
 
-        def stop(message):
-            nonlocal failure_reason
+        def snapshot():
+            nonlocal evidence
+            if rt.stopped or evidence >= 5:
+                return
+            evidence += 1
+            try:
+                frame = rt.capture()
+                if isinstance(frame, np.ndarray):
+                    path = RESOURCE.parent / "debug" / "recipe_explore" / (uuid4().hex + ".jpg")
+                    diagnostics.save_image(path, frame, full_frame=True)
+                    rt.log(f"已保存隐藏 UID 的诊断图：{path.name}")
+            except (ValueError, OSError, RuntimeError, cv2.error) as error:
+                rt.log(f"诊断图保存失败：{type(error).__name__}")
+
+        def stop(message, *, halt=False):
+            nonlocal failure_reason, unsafe
+            unsafe |= halt
             failure_reason = message
+            show(message)
+            snapshot()
             rt.log(message)
             return False
 
@@ -1110,7 +848,7 @@ class RecipeExploreAction(CustomAction):
             )
 
         def explore_one(plan=None, expected=None):
-            nonlocal submitted, history_error
+            nonlocal submitted, history_error, runs
             submitted = False
             frame = rt.capture()
             if free_target:
@@ -1129,7 +867,7 @@ class RecipeExploreAction(CustomAction):
                 if not name or not entry:
                     return stop("请选中一道待掌握的菜谱后启动自动探索。")
             if expected and name != expected:
-                return stop("菜谱选择发生变化，取消本次选料。")
+                return stop("菜谱选择发生变化，取消本次选料。", halt=True)
             rt.log(f"正在探索：{name}")
             recipe = recipes[name]
             groups = slots.get(name, [])
@@ -1162,17 +900,17 @@ class RecipeExploreAction(CustomAction):
                 rt.log(f"已进入「{name}」的探索选料页。")
                 return True
             if not clear_ingredients(rt, vision, capture, frame):
-                return stop("未能确认食材槽已清空，本菜不再继续投料。")
+                return stop("未能确认食材槽已清空，本菜不再继续投料。", halt=True)
             tool = recipe["appliance"]
             if not prepare_appliance(rt, capture, appliance, tool):
-                return stop("厨具切换或收起失败，请检查底部厨具选择栏。")
+                return stop("厨具切换或收起失败，请检查底部厨具选择栏。", halt=True)
             conflicts = alternative_recipes(name, recipes, slots) if free_target else []
             chosen = []
             for i, group in enumerate(groups):
                 show(f"{card}\n正在寻找第 {i+1}/{len(groups)} 份食材")
                 frame = capture()
                 if len(vision.inspect_slots(frame).slots) != i:
-                    return stop("食材槽数量与本次选择不符。")
+                    return stop("食材槽数量与本次选择不符。", halt=True)
                 if plan:
                     group = [plan[i][1]]
                 ingredient = recipe["ingredients"][i]
@@ -1204,7 +942,8 @@ class RecipeExploreAction(CustomAction):
                     def candidates_on(page):
                         items = list(inventory(page, atlas, group, limit=3))
                         observed.update(QUALITY_LABELS[r] for r, _, _ in items)
-                        return [item for item in items if item[0] in ranks]
+                        return [item for item in items if item[0] in ranks and within_reserve(
+                            stack_count(page, item[2], enlarged_text), chosen, item[:2], reserve)]
 
                     best = min(candidates_on(frame), default=None)
                     if best and (best[0] == ranks[0] or not inventory_thumb(frame)):
@@ -1213,7 +952,7 @@ class RecipeExploreAction(CustomAction):
                     # Only revisit the list if its best stack has scrolled out of view.
                     for frame in inventory_pages(rt, capture, frame, bool(free_target)):
                         if category_index(inventory_category(frame)) != tab:
-                            return stop("食材分类发生变化。")
+                            return stop("食材分类发生变化。", halt=True)
                         current = min(candidates_on(frame), default=None)
                         if current and (not best or current[0] <= best[0]):
                             best = current
@@ -1224,7 +963,7 @@ class RecipeExploreAction(CustomAction):
                         best = None
                         for frame in inventory_pages(rt, capture, frame, bool(free_target)):
                             if category_index(inventory_category(frame)) != tab:
-                                return stop("食材分类发生变化。")
+                                return stop("食材分类发生变化。", halt=True)
                             best = min((item for item in candidates_on(frame)
                                         if item[0] == target_rank), default=None)
                             if best:
@@ -1235,7 +974,7 @@ class RecipeExploreAction(CustomAction):
                     rt.sleep(.4)
                     frame = capture()
                     if category_index(inventory_category(frame)) != tab:
-                        return stop("复查时食材分类发生变化。")
+                        return stop("复查时食材分类发生变化。", halt=True)
                     best = min(candidates_on(frame), default=None)
                 if not best and len(tabs) == 1 and searched:
                     # Let the inventory settle after a category switch or a stack change.
@@ -1243,38 +982,59 @@ class RecipeExploreAction(CustomAction):
                     rt.sleep(.4)
                     frame = capture()
                     if category_index(inventory_category(frame)) != tab:
-                        return stop("复查时食材分类发生变化。")
-                    best = min((item for item in inventory(frame, atlas, group, limit=limit)
-                                if item[0] in ranks), default=None)
+                        return stop("复查时食材分类发生变化。", halt=True)
+                    best = min(candidates_on(frame), default=None)
                 if not best and len(searched) != len(tabs):
                     return stop(f"未能查完「{ingredient['label']}」的指定分类，请检查左侧分类栏。")
                 if best:
                     confirmed = capture()
-                    if category_index(inventory_category(confirmed)) != tab or best not in inventory(confirmed, atlas, group, limit=limit):
-                        return stop("分类或食材位置已变化。")
+                    if category_index(inventory_category(confirmed)) != tab or best not in candidates_on(confirmed):
+                        return stop("分类或食材位置已变化。", halt=True)
                 if not best:
                     return stop(ingredient_missing("、".join(searched), ingredient["label"], ranks, observed))
-                rt.click(*best[2])
-                report = vision.inspect_slots(capture(),max_quality=max_quality)
+                before = stack_count(confirmed, best[2], enlarged_text)
+                if not within_reserve(before, chosen, best[:2], reserve):
+                    return stop("库存变化或数量未确认。", halt=True)
+                if best[0] > limit:
+                    return stop("食材超过本次自动投料上限。", halt=True)
+                if rt.stopped or not rt.click(*best[2]):
+                    return stop("未能点击食材。", halt=True)
+                after = capture()
+                if not confirm_selection(after, atlas, best, chosen, reserve, enlarged_text, limit, before):
+                    return stop(f"{best[1]} 选中标记、食材名称或库存未确认，取消制作。", halt=True)
+                report = vision.inspect_slots(after, max_quality=max_quality)
                 chosen.append(best[:2])
-                if not verified_slots(report, [rank for rank, _ in chosen], limit):
-                    return stop("选料后槽位或品质不符。")
+                if not verified_tray(after, atlas, report, chosen, limit):
+                    return stop("选料后未确认托盘食材名称、数量和品质。", halt=True)
                 rt.log(f"已选第 {i+1} 份食材：{best[1]}（{QUALITY_LABELS[best[0]]}）")
             frame = capture()
             btn = vision.detect_cook_button(frame)
             report = vision.inspect_slots(frame,max_quality=max_quality)
             ranks_used = [rank for rank, _ in chosen]
             if (not btn or not btn.enabled or len(chosen) != len(groups)
-                    or not verified_slots(report, ranks_used, limit) or APPLIANCES[tool] not in appliance(frame)):
-                return stop("未确认制作条件。")
-            if any("份" in t and t!="可烹饪1份" for t in texts(frame,(1000,575,240,67))):
-                return stop("检测到多份制作，请切换为一份。")
+                    or not verified_tray(frame, atlas, report, chosen, limit) or APPLIANCES[tool] not in appliance(frame)):
+                return stop("未确认制作条件。", halt=True)
+            portions = texts(frame, (1000, 575, 240, 67))
+            if not portions:
+                portions = [enlarged_text(frame, (1060, 590, 155, 50))]
+            if not portion_confirmed(frame, portions, free=bool(free_target), button=btn,
+                                     report=report, planned=len(groups)):
+                reason = "自由烹饪的投料数量或槽位标记未确认" if free_target else "未明确识别到「可烹饪1份」"
+                return stop(f"{reason}，已取消制作。", halt=True)
+            if free_target:
+                rt.log(f"已核对自由烹饪单份配方，托盘共 {len(chosen)} 格，食材和品质均匹配。")
+            if any(rank >= 2 for rank in ranks_used) and params.get("confirm_rare") is not True:
+                return stop("未允许自动消耗紫色或金色食材。", halt=True)
+            if runs >= max_runs or rt.stopped:
+                return False
             if free_target and conflicting_plan(chosen, conflicts):
                 return stop("这组食材可能做出其他菜肴，已停在制作前。")
             show(f"{card}\n投料 · " + "、".join(item for _, item in chosen))
-            if not rt.click(*btn.click_point):
-                return stop("开始烹饪的点击未成功。")
+            if rt.stopped or not rt.click(*btn.click_point):
+                return stop("开始烹饪的点击未成功。", halt=True)
             submitted = True
+            runs += 1
+            rt.log(f"本次已提交 {runs}/{max_runs} 次制作。")
             if free_target:
                 attempted.add(name)
                 try:
@@ -1294,9 +1054,11 @@ class RecipeExploreAction(CustomAction):
                 return rejected_ingredient(message, APPLIANCES[tool], chosen)
 
             result = finish_cooking(rt, vision, name, texts, show, returned, bool(free_target),
-                                    allow_rare=limit >= 2 and any(r >= 2 for r in ranks_used),
+                                    allow_rare=params.get("confirm_rare") is True and limit >= 2 and any(r >= 2 for r in ranks_used),
                                     check_rejection=rejection if free_target else None)
-            if result is True and not free_target:
+            if result is not True:
+                return stop("制作结果未确认，停止继续投料。")
+            if not free_target:
                 remember(name, False)
             return result
 
@@ -1352,6 +1114,7 @@ class RecipeExploreAction(CustomAction):
         history = set()
         archived = set()
         records = {}
+        missed = []
 
         def remember(name, waiting):
             if not waiting and name not in history:
@@ -1377,7 +1140,7 @@ class RecipeExploreAction(CustomAction):
                 except (ValueError, OSError) as error:
                     return stop(f"读取账号菜谱记录失败（{type(error).__name__}），暂停以免重复制作。")
                 history = archived.copy()
-                reuse = batch and pending_file.is_file()
+                reuse = batch and pending_file.is_file() and params.get("rescan") is not True
                 if reuse:
                     try:
                         waiting = load_names(pending_file) - history
@@ -1400,7 +1163,7 @@ class RecipeExploreAction(CustomAction):
                 if not enter_catalog():
                     return stop("无法确认普通菜谱界面，停止批量操作。")
                 catalog = scan_catalog(rt, vision, is_catalog, selected, pending_batch, show,
-                                       recipes=recipes, records=records, read=texts, on_record=remember)
+                                       recipes=recipes, records=records, read=texts, on_record=remember, missed=missed)
             if pending_batch:
                 completed = skipped = 0
                 for dish in catalog:
@@ -1411,22 +1174,27 @@ class RecipeExploreAction(CustomAction):
                     try:
                         result = explore_one(expected=dish)
                     except InventoryStalled as error:
-                        result = stop(str(error))
+                        result = stop(str(error), halt=True)
+                    if unsafe or (submitted and result is not True):
+                        return False
                     if result is True:
                         completed += 1
+                        if runs >= max_runs:
+                            return finish_batch(rt, show, "批量解锁", "已达到本次制作上限", completed, skipped)
                         continue
                     rt.log(f"跳过「{dish}」：{failure_reason}")
                     show(f"跳过「{dish}」\n{failure_reason}")
                     if not back_to_catalog(rt, vision, dish, header, is_catalog):
                         return stop("未确认已返回菜谱列表，停止继续选料。")
                     skipped += 1
-                rt.log(f"批量解锁完成：解锁 {completed} 道，跳过 {skipped} 道。")
             elif not reuse:
                 for _ in catalog:
                     pass
             if rt.stopped:
                 return False
-            if not reuse and account and records:
+            if missed:
+                return stop(f"有 {len(missed)} 张卡片未核实，未覆盖待掌握清单，请重新扫描。")
+            if not reuse and account and (records or pending_batch):
                 remaining = {name for name, waiting in records.items() if waiting} - history
                 try:
                     save_names(account, archived | history)
@@ -1435,7 +1203,8 @@ class RecipeExploreAction(CustomAction):
                     return stop(f"保存本轮菜谱记录失败（{type(error).__name__}）。")
                 rt.log(f"已保存本次核对的 {len(records)} 道菜谱，仍待掌握 {len(remaining)} 道。")
             if pending_batch:
-                return True
+                reason = "本轮待掌握菜谱已处理完" if completed or skipped else "未发现待掌握菜谱"
+                return finish_batch(rt, show, "批量解锁", reason, completed, skipped)
         except InventoryStalled as error:
             return stop(str(error))
         except (ValueError, OSError) as error:
@@ -1455,7 +1224,10 @@ class RecipeExploreAction(CustomAction):
         except InventoryStalled as error:
             return stop(str(error))
         if not stock:
-            return stop("本次未识别到可用食材，没有开始制作。")
+            return stop("未能确认可用库存，请检查食材识别和品质上限。")
+        stock = usable_stock(stock, reserve)
+        if not stock:
+            return finish_batch(rt, show, "自由烹饪", f"每组保留 {reserve} 个后无可用食材")
 
         for dish, groups in slots.items():
             if dish not in recipes:
@@ -1465,7 +1237,7 @@ class RecipeExploreAction(CustomAction):
                 if len(tabs) == 1:
                     for item in group:
                         item_tabs[item] = tabs
-        completed = uncertain = skipped = 0
+        completed = skipped = 0
         rt.log(f"盘点完成：{len(stock)} 种可用食材。综合菜谱和本地记录，排除 {len(history | attempted)} 道。")
         # Never infer an unlearned catalog dish from missing OCR or level-locked pages.
         visible_categories = {category for _, category, _ in CATALOG_TABS}
@@ -1476,15 +1248,13 @@ class RecipeExploreAction(CustomAction):
 
         queue = batch_candidates(recipes, slots, stock, history | attempted, eligible, limit)
         if not queue:
-            reason = "当前库存、品质上限和解锁记录下没有可制作的新菜谱，本次未消耗食材。"
-            rt.log(reason)
-            show(f"盘点完成 · 可用食材 {len(stock)} 种\n没有匹配的新菜谱 · 未消耗食材")
-            rt.sleep(2)
-            return True
+            return finish_batch(rt, show, "自由烹饪", "当前库存和设置下无可解锁菜谱")
         rt.log(f"根据现有食材匹配到 {len(queue)} 道候选菜谱，逐道核对。")
         blocked = {}
         retried = set()
         for name, initial_plan in queue:
+            if runs >= max_runs:
+                return finish_batch(rt, show, "自由烹饪", "已达到本次制作上限", completed, skipped)
             if rt.stopped:
                 return False
             plan = initial_plan
@@ -1503,6 +1273,7 @@ class RecipeExploreAction(CustomAction):
             try:
                 result = explore_one(plan)
             except RejectedIngredient as error:
+                snapshot()
                 item = str(error)
                 attempted.discard(name)
                 try:
@@ -1511,7 +1282,7 @@ class RecipeExploreAction(CustomAction):
                     return stop("无法撤销被拒绝的制作记录，暂停选料。")
                 blocked.setdefault(tool, set()).add(item)
                 reason = f"{item}无法放入{APPLIANCES[tool]}"
-                rt.log(f"「{name}」{reason}，未计为制作。")
+                rt.log(f"「{name}」{reason}，已计入提交次数，未计入解锁。")
                 show(f"{name} · {reason}\n清空槽位并重新配料")
                 try:
                     if not clear_ingredients(rt, vision, free_capture, free_capture()):
@@ -1530,11 +1301,13 @@ class RecipeExploreAction(CustomAction):
                 rt.log(f"「{name}」无可用替代或已重试，继续下一道。")
                 continue
             except InventoryStalled as error:
-                result = stop(str(error))
+                result = stop(str(error), halt=True)
             if rt.stopped:
                 return False
             if not result:
-                if submitted or not free_screen(rt.capture()):
+                if unsafe or submitted:
+                    return False
+                if not free_screen(rt.capture()):
                     return stop("无法确认结算或当前界面，已停止继续投料。")
                 skipped += 1
                 rt.log(f"跳过「{name}」：{failure_reason}")
@@ -1543,10 +1316,6 @@ class RecipeExploreAction(CustomAction):
                 stock[key] -= 1
             if history_error:
                 return stop("无法保存本地尝试记录，请检查目录写入权限。")
-            if result == "unverified":
-                rt.log(f"「{name}」已尝试，未确认新解锁，后续不重复制作。")
-                uncertain += 1
-                continue
             completed += 1
             history.add(name)
             attempted.discard(name)
@@ -1556,5 +1325,5 @@ class RecipeExploreAction(CustomAction):
                 save_names(pending_file, {n for n, waiting in records.items() if waiting} - history)
             except OSError:
                 return stop("无法更新本地菜谱记录，暂停后续制作。")
-        rt.log(f"自由烹饪结束：确认 {completed} 道，未核实 {uncertain} 道，跳过 {skipped} 道。")
-        return True
+        reason = "本轮候选已处理完" if skipped else "当前没有更多可解锁菜谱"
+        return finish_batch(rt, show, "自由烹饪", reason, completed, skipped)

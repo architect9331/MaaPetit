@@ -9,11 +9,19 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
+from maapetit.agent.recipe_vision import selected_ingredients, verified_slots, verified_tray
+from maapetit.agent.recipe_result import finish_cooking, skip_cutscene, rejected_ingredient, RejectedIngredient
+from maapetit.agent.recipe_history import load_names, save_names, history_path
+from maapetit.agent.recipe_inventory import (
+    INVENTORY_TABS, category_index, inventory_tabs, slot_ranks, stack_count, batch_candidates,
+    matches_combination, plan_ingredients, single_portion, usable_stock, within_reserve,
+)
+
 from maapetit.agent.action.recipe_explore import (
-    INVENTORY_TABS, load_names, save_names, settled_catalog, ingredient_missing, InventoryStalled, category_index, inventory_pages, inventory_tabs, inventory_thumb,
-    back_to_catalog, batch_candidates, clear_ingredients, history_path, scan_free_inventory, matches_combination, prepare_appliance, selected_ingredients,
-    select_inventory_tab, skip_cutscene, tab_position, finish_cooking, plan_ingredients,
-    RejectedIngredient, rejected_ingredient, RecipeExploreAction, stack_count, catalog_cards, scan_catalog, slot_ranks, verified_slots,
+    automatic_quality, finish_batch, settled_catalog, portion_confirmed, confirm_selection, ingredient_missing, InventoryStalled, inventory_pages, inventory_thumb,
+    back_to_catalog, clear_ingredients, scan_free_inventory, prepare_appliance,
+    select_inventory_tab, tab_position,
+    RecipeExploreAction, catalog_cards, scan_catalog,
     shift_catalog, catalog_moved, catalog_walk, locked_rows, wait_for_cooking,
 )
 from maapetit.agent.cooking_vision import IngredientSlotInspection
@@ -24,6 +32,98 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RecipeHintTests(unittest.TestCase):
+    def test_batch_summary_visible_for_five_seconds_and_interruptible(self):
+        rt, show = Mock(stopped=False), Mock()
+        self.assertTrue(finish_batch(rt, show, "自由烹饪", "当前没有更多可解锁菜谱", 1, 0))
+        self.assertIn("正常结束", rt.log.call_args.args[0])
+        self.assertIn("解锁 1 道", show.call_args.args[0])
+        self.assertEqual(sum(c.args[0] for c in rt.sleep.call_args_list), 5)
+        rt.sleep.reset_mock()
+        rt.sleep.side_effect = lambda _: setattr(rt, "stopped", True)
+        self.assertFalse(finish_batch(rt, show, "批量解锁", "未发现待掌握菜谱"))
+        rt.sleep.assert_called_once()
+
+    def test_reserve_is_per_stack_and_repeated_slots_accumulate(self):
+        key = (1, "小麦")
+        self.assertEqual(usable_stock({key: 3, (2, "小麦"): 1}, 1), {key: 2})
+        self.assertTrue(within_reserve(3, [key], key, 1))
+        self.assertFalse(within_reserve(2, [key], key, 1))
+        self.assertFalse(within_reserve(0, [], key, 0))
+        self.assertTrue(within_reserve(1, [], key, 0))
+
+    @patch("maapetit.agent.action.recipe_explore.selected_ingredients")
+    def test_readback_requires_nearby_marker_and_consistent_stock(self, selected):
+        best = (1, "小麦", (272, 243))
+        selected.return_value = [best]
+        for count, expected in [("4", True), ("3", True), ("2", False), ("", False), ("8", False)]:
+            read = Mock(return_value=count)
+            self.assertEqual(confirm_selection(None, None, best, [], 1, read, 1, 4), expected)
+        selected.return_value = [(1, "小麦", (204, 243))]
+        self.assertFalse(confirm_selection(None, None, best, [], 1, Mock(return_value="4"), 1, 4))
+
+    @patch("maapetit.agent.action.recipe_explore.remove_button")
+    def test_free_portion_requires_individual_verified_slots(self, badge):
+        slots = [IngredientSlotInspection((1204, y), "normal") for y in (278, 372, 464)]
+        report = SimpleNamespace(slots=slots, allowed=True)
+        btn = SimpleNamespace(kind="start", enabled=True)
+        badge.side_effect = lambda _, center: center
+
+        def check(lines, free=True, planned=3):
+            return portion_confirmed(None, lines, free=free, button=btn, report=report, planned=planned)
+
+        self.assertTrue(check([""]))
+        self.assertFalse(check([], free=False))
+        self.assertTrue(check(["可烹饪1份"], free=False))
+        self.assertFalse(check(["可烹饪2份"]))
+        self.assertFalse(check(["2"]))
+        self.assertFalse(check([], planned=2))
+        btn.enabled = False
+        self.assertFalse(check([]))
+        btn.enabled = True
+        badge.side_effect = lambda _, center: None if center[1] == 372 else center
+        self.assertFalse(check([]))
+
+    def test_portion_requires_positive_unambiguous_evidence(self):
+        self.assertTrue(single_portion(["可烹饪1份"]))
+        for result in ([], [""], ["1"], ["可烹饪11份"], ["可烹饪1份", "2份"]):
+            self.assertFalse(single_portion(result))
+
+    @patch("maapetit.agent.recipe_vision.selected_icon")
+    def test_same_quality_wrong_item_or_duplicate_is_blocked(self, identify):
+        slot = IngredientSlotInspection((1204, 278), "blue")
+        report = SimpleNamespace(allowed=True, slots=[slot, slot])
+        chosen = [(1, "小麦"), (1, "水稻")]
+        for items, ok in [(["小麦","小麦"], False), (["水稻",None], False), (["水稻","小麦"], True)]:
+            identify.side_effect = items
+            self.assertEqual(verified_tray(None, None, report, chosen, 1), ok)
+
+    def test_result_retries_partial_title_without_resubmitting(self):
+        rt, vision = Mock(stopped=False), Mock()
+        rt.capture.side_effect = ["early", "ready", "ready", "free"]
+        vision.detect_high_quality_warning.return_value = vision.detect_skip.return_value = None
+        vision.detect_reward.return_value = vision.detect_cook_button.return_value = None
+        vision.detect_explore_button.return_value = None
+
+        def read(frame, roi):
+            if frame == "free":
+                return []
+            if roi[0] == 28:
+                return ["探索成功"]
+            return ["2" if frame == "early" else "多彩萃蔬汁"]
+
+        self.assertTrue(finish_cooking(rt, vision, "多彩萃蔬汁", read, Mock(), lambda f: f == "free", True))
+        rt.click.assert_called_once_with(970, 420)
+        rt.press_key.assert_not_called()
+
+    def test_wrong_result_stops_before_click(self):
+        rt, vision = Mock(stopped=False), Mock()
+        vision.detect_high_quality_warning.return_value = vision.detect_skip.return_value = None
+        vision.detect_reward.return_value = vision.detect_cook_button.return_value = None
+        vision.detect_explore_button.return_value = None
+        read = lambda _, roi: ["探索成功"] if roi[0] == 28 else ["其他菜"]
+        self.assertFalse(finish_cooking(rt, vision, "汤", read, Mock(), Mock(), True))
+        rt.click.assert_not_called()
+
     def test_reads_title_on_pending_card(self):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         runtime = Mock()
@@ -70,7 +170,8 @@ class RecipeHintTests(unittest.TestCase):
         cooking = json.loads((ROOT / "tasks/Cooking.json").read_text(encoding="utf-8"))
         self.assertEqual([task["name"] for task in cooking["task"] if task["name"].startswith("recipe_")], ["recipe_explore"])
         task = next(task for task in cooking["task"] if task["name"] == "recipe_explore")
-        self.assertEqual(task["option"], ["RecipeExplore_Mode", "RecipeExplore_MaxQuality"])
+        self.assertEqual(task["option"], ["RecipeExplore_Mode", "RecipeExplore_MaxQuality",
+            "RecipeExplore_Reserve", "RecipeExplore_MaxRuns", "RecipeExplore_ConfirmRare", "RecipeExplore_Rescan"])
         quality = cooking["option"]["RecipeExplore_MaxQuality"]
         self.assertEqual(quality["default_case"], "blue")
         self.assertEqual([case["name"] for case in quality["cases"]], ["white","blue","purple","gold"])
@@ -133,7 +234,7 @@ class RecipeHintTests(unittest.TestCase):
         self.assertEqual(plan_ingredients([["小麦"], ["小麦"]], {wheat: 2}), [wheat, wheat])
         self.assertEqual(stock[wheat], 1)
         self.assertEqual(stack_count(None, (136, 243), Mock(return_value="26")), 26)
-        self.assertEqual(stack_count(None, (136, 243), Mock(return_value="")), 1)
+        self.assertEqual(stack_count(None, (136, 243), Mock(return_value="")), 0)
 
     @patch("maapetit.agent.action.recipe_explore.RecipeHintAction")
     @patch("maapetit.agent.action.recipe_explore.Runtime")
@@ -199,6 +300,35 @@ class RecipeHintTests(unittest.TestCase):
         argv = SimpleNamespace(node_name="MaaPetit_RecipeExplore", custom_action_param='{"mode":"pending"}')
         RecipeExploreAction.run.__wrapped__(task, context, argv)
         self.assertEqual(task.explore.call_args.args[1], {"mode":"pending", "max_quality":"purple"})
+        settings = dict(max_quality="gold", max_runs=3, reserve=2, confirm_rare=False, rescan=True)
+        context.get_node_data.return_value = {"attach": settings}
+        RecipeExploreAction.run.__wrapped__(task, context, argv)
+        self.assertEqual(task.explore.call_args.args[1], dict(mode="pending", **settings))
+
+    def test_rare_selection_needs_explicit_consent_even_without_a_dialog(self):
+        for requested, restricted in (("white", "white"), ("blue", "blue"),
+                                      ("purple", "blue"), ("gold", "blue")):
+            for consent in (False, None, "true", "false", 1):
+                self.assertEqual(automatic_quality(dict(max_quality=requested, confirm_rare=consent)), restricted)
+            self.assertEqual(automatic_quality(dict(max_quality=requested, confirm_rare=True)), requested)
+        self.assertEqual(automatic_quality({"max_quality": "gold"}), "blue")
+        self.assertEqual(automatic_quality(dict(max_quality="gold", confirm_rare=True, ordinary_only=True)), "white")
+
+    def test_fish_soup_plan_excludes_purple_fish_when_consent_off(self):
+        recipes = {r["name"]: r for r in json.loads((ROOT / "resource/data/cuisine_recipes.json").read_text(encoding="utf8"))}
+        slots = json.loads((ROOT / "resource/data/cuisine_slot_items.json").read_text(encoding="utf8"))
+        stock = {(0, "竹笋"): 2, (2, "东星斑"): 1}
+        for enabled in (False, True):
+            cap = automatic_quality(dict(max_quality="purple", confirm_rare=enabled))
+            plans = batch_candidates(recipes, slots, stock, set(), lambda n: n == "鲜笃鱼汤",
+                                     ("white", "blue", "purple", "gold").index(cap))
+            self.assertEqual(bool(plans), enabled)
+
+    @patch("maapetit.agent.action.recipe_explore.select_inventory_tab", return_value=None)
+    def test_lost_inventory_tab_stops_before_planning(self, select):
+        with self.assertRaises(InventoryStalled):
+            scan_free_inventory(Mock(stopped=False), Mock(), Mock(), SimpleNamespace(names=[]), Mock(), Mock(), 1)
+        select.assert_called_once()
 
     def test_quality_cap_applies_to_required_slots_and_inventory(self):
         group = [["小麦"]]
@@ -341,9 +471,25 @@ class RecipeHintTests(unittest.TestCase):
             save_names(path.return_value.with_suffix(".pending.json"), set())
             self.assertTrue(run(None, rt, {"mode": "catalog", "verify_entry": True}, Mock()))
             scan.assert_called_once()
+            opts = {"mode": "catalog", "verify_entry": True, "rescan": True}
+            self.assertTrue(run(None, rt, opts, Mock()))
+            self.assertEqual(scan.call_count, 2)
+            pending = path.return_value.with_suffix(".pending.json")
+            self.assertEqual(load_names(pending), {"烤米布丁"})
+            def missed(*args, **kwargs):
+                kwargs["missed"].append(("简单", 1, 1))
+                return iter(())
+            scan.side_effect = missed
+            self.assertFalse(run(None, rt, opts, Mock()))
+            self.assertEqual(load_names(pending), {"烤米布丁"})
+            scan.side_effect = lambda *a, **k: iter(())
+            self.assertTrue(run(None, rt, {"mode": "pending"}, Mock()))
+            self.assertEqual(load_names(pending), set())
+            scan.reset_mock()
+            scan.side_effect = visit
             path.return_value = Path(folder) / "second-account.json"
             self.assertTrue(run(None, rt, {"mode": "catalog", "verify_entry": True}, Mock()))
-            self.assertEqual(scan.call_count, 2)
+            self.assertEqual(scan.call_count, 1)
             rt.click.assert_not_called()
 
     def test_settle_uses_final_scroll_position(self):
@@ -585,6 +731,27 @@ class RecipeHintTests(unittest.TestCase):
         frame[209:657, 385] = (204, 225, 228)
         frame[y:y+93, 385] = (184, 207, 212)
         return frame
+
+    def test_free_inventory_settles_at_shorter_track_without_extra_scroll(self):
+        def frame(y, height=216):
+            image = np.zeros((720, 1280, 3), dtype=np.uint8)
+            image[137:617, 385] = (204, 225, 228)
+            image[y:y+height, 385] = (184, 207, 212)
+            return image
+
+        rt = Mock(stopped=False)
+        capture = Mock(side_effect=[frame(265), frame(393), frame(425, 191), frame(400)])
+        pages = list(inventory_pages(rt, capture, frame(137), True))
+        self.assertEqual([inventory_thumb(f)[0] for f in pages], [137, 265, 393, 400])
+        self.assertEqual(rt.scroll.call_count, 3)
+        rt.swipe.assert_not_called()
+
+    def test_persistent_thumb_distortion_still_stops(self):
+        start = self.inventory_frame(209)
+        short = start.copy()
+        short[280:302, 385] = (204, 225, 228)
+        with self.assertRaisesRegex(InventoryStalled, "异常变化"):
+            list(inventory_pages(Mock(stopped=False), Mock(return_value=short), start, False))
 
     def test_inventory_scrolls_until_bottom_and_rewinds(self):
         rt = Mock(stopped=False)
