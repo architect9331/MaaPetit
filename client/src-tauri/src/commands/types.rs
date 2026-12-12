@@ -292,13 +292,6 @@ impl Default for LogBuffer {
 }
 
 impl LogBuffer {
-    pub fn new(max_per_instance: usize) -> Self {
-        Self {
-            logs: HashMap::new(),
-            max_per_instance: max_per_instance.max(100),
-        }
-    }
-
     pub fn push(&mut self, instance_id: &str, entry: LogEntryDto) {
         let entries = self.logs.entry(instance_id.to_string()).or_default();
         entries.push_back(entry);
@@ -315,10 +308,6 @@ impl LogBuffer {
         if let Some(entries) = self.logs.get_mut(instance_id) {
             entries.clear();
         }
-    }
-
-    pub fn set_max(&mut self, max: usize) {
-        self.max_per_instance = max.max(100);
     }
 }
 
@@ -348,6 +337,8 @@ pub struct MaaState {
     pub log_buffer: Mutex<LogBuffer>,
     /// 后端统一截图服务（确保每实例只有一份 post_screencap 在运行）
     pub screenshot_service: crate::screenshot_service::ScreenshotService,
+    /// 开始任务期间对游戏窗口的占用（桌面端与 WebUI 共用），空闲断开时跳过被占用的实例
+    pub window_holds: Mutex<super::window_hold::WindowHolds>,
 }
 
 impl MaaState {

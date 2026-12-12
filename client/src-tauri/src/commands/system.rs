@@ -202,6 +202,7 @@ pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
     super::fishing_overlay::destroy_overlay(app_handle);
     crate::web_server::shutdown_web_server();
     crate::mouse_guard::shutdown_server();
+    super::debug_overlay::destroy_overlay(app_handle);
     super::telemetry::on_app_exit();
 }
 
@@ -1005,10 +1006,12 @@ pub async fn get_web_server_port() -> u16 {
     0
 }
 
-/// 获取本机局域网 IP（用于 Web UI 显示可访问的地址）
+/// 查询实际监听状态和当前网卡，避免在主线程枚举网卡。
 #[tauri::command]
-pub fn get_local_lan_ip() -> Option<String> {
-    crate::web_server::get_local_ip().map(|s| s.to_string())
+pub async fn get_web_server_info() -> Result<crate::web_server::WebServerInfo, String> {
+    tokio::task::spawn_blocking(crate::web_server::web_server_info)
+        .await
+        .map_err(|err| err.to_string())
 }
 
 /// 获取当前使用的 WebView2 目录
