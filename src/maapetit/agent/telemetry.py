@@ -10,29 +10,40 @@ or chat text, and silently ignores any network errors.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 import ctypes
 import datetime
+import enum
 import json
 import os
 from pathlib import Path
 import re
-import secrets
 import threading
+from typing import Final, Literal
 import urllib.request
 
 from maapetit.agent.coastal_samples import (
+    _InfoController,
     _QUOTA_FILE as _SAMPLE_QUOTA_FILE,
-    _load_quota_state as _load_sample_quota_state,
     collect_environment_metadata,
 )
+from maapetit.agent.daily_quota import DailyQuotaStore, current_app_version
 from maapetit.paths import app_root
 
 ROOT = app_root()
 _TELEMETRY_QUOTA_FILE = ROOT / "config" / "telemetry_quota.json"
-_TELEMETRY_LOCK = threading.Lock()
+_MAX_VERSION_LEN = 24
+_TELEMETRY_QUOTA = DailyQuotaStore(max_version_len=_MAX_VERSION_LEN, once_flag_key="env_sent")
 DAILY_EVENT_LIMIT = 24
+
+
+class _FallbackSentinel(enum.Enum):
+    USE_DEFAULT = enum.auto()
+
+
+_DEFAULT_FALLBACK_CLIENT_ID_PATH: Final = _FallbackSentinel.USE_DEFAULT
 UPLOAD_TIMEOUT_SEC = 6.0
 MAX_EVENT_BYTES = 4096
 
@@ -47,7 +58,7 @@ ALLOWED_KINDS = frozenset(
     }
 )
 
-_TASK_METRICS: ContextVar[dict | None] = ContextVar("maapetit_task_metrics", default=None)
+_TASK_METRICS: ContextVar[dict[str, object] | None] = ContextVar("maapetit_task_metrics", default=None)
 
 _PERF_LOCK = threading.Lock()
 _CAPTURE_MS: deque[float] = deque(maxlen=64)
@@ -118,7 +129,7 @@ def _sanitize_value(value, *, depth: int = 0):
         return _sanitize_str(value)
     if isinstance(value, (list, tuple)):
         return [_sanitize_value(v, depth=depth + 1) for v in list(value)[:20]]
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         out: dict[str, object] = {}
         for k, v in list(value.items())[:32]:
             ks = str(k).strip()[:40]
@@ -146,7 +157,7 @@ def _classify_aspect(w: int, h: int) -> str:
     return f"{ratio:.2f}:1"
 
 
-def _read_display_metrics() -> dict:
+def _read_display_metrics() -> dict[str, object]:
     if os.name != "nt":
         return {}
     out: dict[str, object] = {}
@@ -186,7 +197,7 @@ def _percentile(values: list[float], pct: float) -> float | None:
     return round(ordered[idx], 1)
 
 
-def get_perf_summary() -> dict:
+def get_perf_summary() -> dict[str, object]:
     with _PERF_LOCK:
         caps = list(_CAPTURE_MS)
         ocrs = list(_OCR_MS)
@@ -226,72 +237,6 @@ def record_task_metrics(**kwargs) -> None:
             bag[str(k)] = v
 
 
-def _current_app_version() -> str:
-    return os.environ.get("PI_MAAPETIT_APP_VERSION", "").strip()[:24]
-
-
-def _load_telemetry_quota(path: Path, *, version: str | None = None) -> dict:
-    today = datetime.date.today().isoformat()
-    cur_ver = _current_app_version() if version is None else str(version).strip()[:24]
-    sample_client_id = ""
-    try:
-        sample_state = _load_sample_quota_state(_SAMPLE_QUOTA_FILE)
-        sample_client_id = str(sample_state.get("client_id") or "")
-    except Exception:
-        pass
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(raw, dict):
-            cid = str(raw.get("client_id") or sample_client_id).strip()
-            if len(cid) != 12 or any(c not in "0123456789abcdef" for c in cid):
-                cid = secrets.token_hex(6)
-            stored_ver = str(raw.get("version") or "").strip()[:24]
-            same_day = raw.get("date") == today
-            same_version = (not cur_ver) or (stored_ver == cur_ver)
-            if same_day and same_version:
-                return {
-                    "date": today,
-                    "version": cur_ver or stored_ver,
-                    "count": max(0, int(raw.get("count", 0))),
-                    "env_sent": bool(raw.get("env_sent", False)),
-                    "client_id": cid,
-                }
-            return {
-                "date": today,
-                "version": cur_ver or stored_ver,
-                "count": 0,
-                "env_sent": False,
-                "client_id": cid,
-            }
-    except Exception:
-        pass
-    cid = sample_client_id if len(sample_client_id) == 12 else secrets.token_hex(6)
-    return {"date": today, "version": cur_ver, "count": 0, "env_sent": False, "client_id": cid}
-
-
-def _reserve_telemetry_slot(
-    *,
-    is_env_profile: bool = False,
-    path: Path = _TELEMETRY_QUOTA_FILE,
-    version: str | None = None,
-) -> str | None:
-    with _TELEMETRY_LOCK:
-        state = _load_telemetry_quota(path, version=version)
-        if is_env_profile and state.get("env_sent"):
-            return None
-        if state["count"] >= DAILY_EVENT_LIMIT:
-            return None
-        state["count"] += 1
-        if is_env_profile:
-            state["env_sent"] = True
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-        except Exception:
-            return None
-        return str(state["client_id"])
-
-
 def _post_event(url: str, body: bytes, version: str, client_id: str) -> None:
     try:
         req = urllib.request.Request(
@@ -300,7 +245,7 @@ def _post_event(url: str, body: bytes, version: str, client_id: str) -> None:
             method="POST",
             headers={
                 "Content-Type": "application/json",
-                "X-Telemetry-Version": version[:24],
+                "X-Telemetry-Version": version[:_MAX_VERSION_LEN],
                 "X-Telemetry-Client": client_id[:12],
                 "User-Agent": f"MaaPetit/{version or '0.0.0'}",
             },
@@ -311,17 +256,30 @@ def _post_event(url: str, body: bytes, version: str, client_id: str) -> None:
         return
 
 
-def emit_event(kind: str, data: dict, *, quota_path: Path = _TELEMETRY_QUOTA_FILE) -> bool:
+def emit_event(
+    kind: str,
+    data: Mapping[str, object],
+    *,
+    quota_path: Path = _TELEMETRY_QUOTA_FILE,
+    fallback_client_id_path: Path | None | Literal[_FallbackSentinel.USE_DEFAULT] = _DEFAULT_FALLBACK_CLIENT_ID_PATH,
+) -> bool:
     """Queue a single sanitized JSON telemetry event in a background daemon thread."""
-    if kind not in ALLOWED_KINDS or not isinstance(data, dict) or not telemetry_enabled():
+    if kind not in ALLOWED_KINDS or not telemetry_enabled():
         return False
     url = resolve_telemetry_url()
-    raw_version = _current_app_version()
+    raw_version = current_app_version(max_len=_MAX_VERSION_LEN)
     version = raw_version or "0.0.0"
-    client_id = _reserve_telemetry_slot(
-        is_env_profile=(kind == "env_profile"),
-        path=quota_path,
+    resolved_fallback = (
+        _SAMPLE_QUOTA_FILE
+        if fallback_client_id_path is _DEFAULT_FALLBACK_CLIENT_ID_PATH
+        else fallback_client_id_path
+    )
+    client_id = _TELEMETRY_QUOTA.reserve(
+        quota_path,
         version=raw_version,
+        limit=DAILY_EVENT_LIMIT,
+        mark_once=(kind == "env_profile"),
+        fallback_client_id_path=resolved_fallback,
     )
     if client_id is None:
         return False
@@ -329,7 +287,7 @@ def emit_event(kind: str, data: dict, *, quota_path: Path = _TELEMETRY_QUOTA_FIL
     clean_data = _sanitize_value(data) or {}
     envelope = {
         "kind": kind,
-        "version": version[:24],
+        "version": version[:_MAX_VERSION_LEN],
         "client": client_id,
         "data": clean_data,
     }
@@ -350,23 +308,24 @@ def emit_event(kind: str, data: dict, *, quota_path: Path = _TELEMETRY_QUOTA_FIL
     return True
 
 
-def emit_env_profile_once(*, quota_path: Path = _TELEMETRY_QUOTA_FILE, controller=None) -> bool:
+def emit_env_profile_once(
+    *,
+    quota_path: Path = _TELEMETRY_QUOTA_FILE,
+    controller: _InfoController | None = None,
+    fallback_client_id_path: Path | None | Literal[_FallbackSentinel.USE_DEFAULT] = _DEFAULT_FALLBACK_CLIENT_ID_PATH,
+) -> bool:
     """Emit at most one anonymous environment + performance profile per day (and per app version)."""
     global _ENV_SENT_DAY, _ENV_SENT_VERSION
     if not telemetry_enabled():
         return False
     today = datetime.date.today().isoformat()
-    cur_ver = _current_app_version()
+    cur_ver = current_app_version(max_len=_MAX_VERSION_LEN)
     if _ENV_SENT_DAY == today and (not cur_ver or _ENV_SENT_VERSION == cur_ver):
         return False
     _ENV_SENT_DAY = today
     _ENV_SENT_VERSION = cur_ver
 
-    env_meta = (
-        collect_environment_metadata(controller=controller)
-        if controller is not None
-        else collect_environment_metadata()
-    )
+    env_meta = collect_environment_metadata(controller=controller)
     perf = get_perf_summary()
     disp = _read_display_metrics()
     payload: dict[str, object] = {
@@ -383,4 +342,9 @@ def emit_env_profile_once(*, quota_path: Path = _TELEMETRY_QUOTA_FILE, controlle
         res = env_meta["gfx"].get("res") if isinstance(env_meta["gfx"], dict) else None
         if "aspect" not in payload and isinstance(res, list) and len(res) == 2:
             payload["aspect"] = _classify_aspect(int(res[0]), int(res[1]))
-    return emit_event("env_profile", payload, quota_path=quota_path)
+    return emit_event(
+        "env_profile",
+        payload,
+        quota_path=quota_path,
+        fallback_client_id_path=fallback_client_id_path,
+    )

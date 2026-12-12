@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-const dialogHook = vi.hoisted(() => ({ ref: { current: null as HTMLDivElement | null } }));
+const dialogHook = vi.hoisted(() => ({ refs: [] as Array<{ current: unknown }>, index: 0 }));
 vi.mock('react', async importOriginal => {
   const actual = await importOriginal<typeof import('react')>();
-  return { ...actual, useRef: () => dialogHook.ref };
+  return {
+    ...actual,
+    useId: () => 'test-dialog-id',
+    useRef: (initial: unknown) => {
+      const idx = dialogHook.index++;
+      if (!dialogHook.refs[idx]) dialogHook.refs[idx] = { current: initial };
+      return dialogHook.refs[idx];
+    },
+  };
 });
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/components/ui/Modal', () => ({ ModalPortal: ({ children }: { children: unknown }) => children, useModalFocusTrap: vi.fn() }));
@@ -33,8 +41,16 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('R96 backdrop mouse gesture', () => {
   const mouse = (target: object, currentTarget: object) => ({ target, currentTarget }) as never;
-  const backdropOf = (closeOnBackdrop: boolean, callbacks: { onClose: () => void; onBackdropBlocked?: () => void; busy?: boolean }) =>
-    (AggregatorDialog({ title: 'Publish', closeOnBackdrop, ...callbacks }) as { props: { children: { props: Record<string, unknown> } } }).props.children.props;
+  const backdropOf = (closeOnBackdrop: boolean, callbacks: { onClose: () => void; onBackdropBlocked?: () => void; busy?: boolean }) => {
+    dialogHook.refs = [];
+    dialogHook.index = 0;
+    const dialogEl = AggregatorDialog({ title: 'Publish', closeOnBackdrop, children: null, ...callbacks }) as {
+      type: (props: Record<string, unknown>) => { props: { children: { props: Record<string, (e: unknown) => void> } } };
+      props: Record<string, unknown>;
+    };
+    const rendered = typeof dialogEl.type === 'function' ? dialogEl.type(dialogEl.props) : dialogEl;
+    return (rendered as { props: { children: { props: Record<string, (e: unknown) => void> } } }).props.children.props;
+  };
   it('closes for direct down and click on an untouched backdrop', () => {
     const onClose = vi.fn(), backdrop = backdropOf(true, { onClose });
     backdrop.onMouseDown(mouse(backdrop, backdrop)); backdrop.onClick(mouse(backdrop, backdrop));

@@ -5,6 +5,7 @@ import path from "path";
 import { readFileSync, readdirSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import type { Plugin } from "vite";
+import { devProjectFiles } from "./devProjectFiles";
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
@@ -63,7 +64,7 @@ function aggregatorLocalIcons(): Plugin {
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-  plugins: [aggregatorLocalIcons(), react(), tailwindcss()],
+  plugins: [devProjectFiles(path.resolve(__dirname, "..")), aggregatorLocalIcons(), react(), tailwindcss()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

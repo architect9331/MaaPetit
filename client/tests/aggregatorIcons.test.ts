@@ -64,7 +64,7 @@ describe('compact card/list visual and error fallback', () => {
       state.failed = new Set();
       const html = renderToStaticMarkup(createElement(AggregatorItemVisual, { icons: icons.slice(0, count) }));
       expect(html).toContain('loading="lazy"'); expect(html).toContain('decoding="async"'); expect(html).toContain('referrerPolicy="no-referrer"');
-      expect(html).toContain(count === 1 ? 'w-[68px]' : count === 2 ? 'w-[76px]' : 'w-[72px]');
+      expect(html).toContain('w-[72px]');
       expect(html.match(/<img/g)).toHaveLength(count > 4 ? 3 : count);
       if (count === 6) expect(html).toContain('+3');
       if (count === 3) expect(html).toContain('col-span-2 justify-self-center');
@@ -72,7 +72,7 @@ describe('compact card/list visual and error fallback', () => {
     expect(getItemVisualLayout(icons, 'list').shown).toHaveLength(3);
     expect(getItemVisualLayout(icons, 'list').remaining).toBe(3);
   });
-  it('onError tries fallback once, then hides failed images and removes the empty visual', async () => {
+  it('onError tries fallback once, then hides failed images and falls back to neutral card placeholder or empty list slot', async () => {
     state.failed = new Set(); state.update.mockClear();
     const tree = AggregatorItemVisual({ icons });
     const images = tree!.props.children[0];
@@ -85,7 +85,10 @@ describe('compact card/list visual and error fallback', () => {
     expect(target.hidden).toBe(true);
     const next = state.update.mock.calls[0][0](new Set()); expect(next.has(icons[0].url)).toBe(true);
     state.failed = new Set(icons.map(i => i.url));
-    expect(renderToStaticMarkup(createElement(AggregatorItemVisual, { icons }))).toBe('');
-    state.failed = new Set(); expect(renderToStaticMarkup(createElement(AggregatorItemVisual, { icons: [] }))).toBe('');
+    expect(renderToStaticMarkup(createElement(AggregatorItemVisual, { icons }))).toContain('data-item-visual-empty="true"');
+    expect(renderToStaticMarkup(createElement(AggregatorItemVisual, { icons, variant: 'list' }))).toBe('');
+    state.failed = new Set();
+    expect(renderToStaticMarkup(createElement(AggregatorItemVisual, { icons: [] }))).toContain('data-item-visual-empty="true"');
+    expect(renderToStaticMarkup(createElement(AggregatorItemVisual, { icons: [], variant: 'list' }))).toBe('');
   });
 });

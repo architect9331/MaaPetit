@@ -86,6 +86,15 @@
               }
             },
             {
+              "slug": "manual/features/tree-chopping",
+              "file": "manual/features/tree-chopping.md",
+              "title": { "zh-cn": "自动砍树", "en-us": "Auto Tree Chopping" },
+              "description": {
+                "zh-cn": "沿白线路线自动砍树：路线铺法、灌木让掉落物落在路边、参数选项与排障。",
+                "en-us": "Line-route tree chopping: route layout, shrubs that keep logs on the road side, options, and troubleshooting."
+              }
+            },
+            {
               "slug": "manual/features/resident-assist",
               "file": "manual/features/resident-assist.md",
               "title": { "zh-cn": "常驻辅助（12 项）", "en-us": "Resident Assist (12 Items)" },
@@ -214,6 +223,15 @@
           "description": {
             "zh-cn": "编写自定义 Action / Recognition、前后台协同控制、寻路与 ONNX 推理模块。",
             "en-us": "Writing custom actions and recognitions, cooperative task control, navigation, and ONNX inference."
+          }
+        },
+        {
+          "slug": "develop/notification-delivery-ipc",
+          "file": "develop/notification-delivery-ipc.md",
+          "title": { "zh-cn": "外部通知投递 IPC v2", "en-us": "External Notification Delivery IPC v2" },
+          "description": {
+            "zh-cn": "外部通知的 IPC 返回结构、QQ 回执与投递截止语义。",
+            "en-us": "IPC result fields, QQ acknowledgments, and delivery deadlines for external notifications."
           }
         },
         {

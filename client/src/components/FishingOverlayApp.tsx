@@ -5,6 +5,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ChevronDown, ChevronUp, Fish, GripHorizontal, Lock, Sparkles, Unlock } from 'lucide-react';
 
 import type { FishingStatsResponse } from '@/components/FishingReportPanel';
+import { resolvePreferredAccountKey } from '@/utils/fishingAccounts';
 import {
   buildFishingOverlayViewModel,
   type OverlaySpeciesItem,
@@ -94,7 +95,15 @@ export function FishingOverlayApp() {
 
   const loadStats = useCallback(async () => {
     try {
-      const res = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey: null });
+      let res = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey: null });
+      const preferredKey = resolvePreferredAccountKey(
+        res.accounts ?? [],
+        null,
+        res.selected_key,
+      );
+      if (preferredKey !== res.selected_key) {
+        res = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey: preferredKey });
+      }
       setStats(res);
       setNowTick(Date.now());
     } catch {
@@ -259,7 +268,8 @@ export function FishingOverlayApp() {
   );
 
   const bgAlpha = Math.max(0.45, Math.min(0.95, config.opacity > 1 ? config.opacity / 100 : config.opacity));
-  const isLive = config.fishingActive || vm.isLiveSession;
+  // 以主窗口实时下发的挂机态为准，避免旧账本异常退出残留的 status="running" 让抬头一直卡在「挂机中」
+  const isLive = config.fishingActive;
 
   // 鱼种双栏（列优先，使左栏自然排布金/紫稀有鱼、右栏排布普通鱼）
   const maxShownSpecies = 16;

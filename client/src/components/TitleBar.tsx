@@ -6,16 +6,25 @@ import { useShallow } from 'zustand/react/shallow';
 import { getInterfaceLangKey } from '@/i18n';
 import { loadIconAsDataUrl } from '@/services/contentResolver';
 import { flushFileLogs, loggers } from '@/utils/logger';
-import { TopBarUpdateIndicator, hasCustomTitleBar } from './TopBarUpdateIndicator';
+import { hasCustomTitleBar } from './TopBarUpdateIndicator';
 import { isTauri } from '@/utils/paths';
 
 // 平台类型
 type Platform = 'windows' | 'macos' | 'linux' | 'unknown';
 
+function detectPlatform(): Platform {
+  if (typeof navigator === 'undefined') return 'unknown';
+  const ua = navigator.userAgent.toLowerCase();
+  if (ua.includes('win')) return 'windows';
+  if (ua.includes('mac')) return 'macos';
+  if (ua.includes('linux')) return 'linux';
+  return 'unknown';
+}
+
 export function TitleBar() {
   const { t } = useTranslation();
   const [isMaximized, setIsMaximized] = useState(false);
-  const [platform, setPlatform] = useState<Platform>('unknown');
+  const [platform] = useState<Platform>(detectPlatform);
   const [iconUrl, setIconUrl] = useState<string | undefined>(undefined);
 
   const { projectInterface, language, resolveI18nText, basePath, interfaceTranslations } =
@@ -32,13 +41,19 @@ export function TitleBar() {
   const langKey = getInterfaceLangKey(language);
   const translations = interfaceTranslations[langKey];
 
-  // 检测平台（通过 userAgent）
+  const showCustomTitleBar = isTauri() && platform !== 'macos' && platform !== 'linux';
+
+  // 同步自定义标题栏高度变量，供全屏引导、拦截页与弹窗遮罩避让顶部 32px 标题栏
   useEffect(() => {
-    const ua = navigator.userAgent.toLowerCase();
-    if (ua.includes('win')) setPlatform('windows');
-    else if (ua.includes('mac')) setPlatform('macos');
-    else if (ua.includes('linux')) setPlatform('linux');
-  }, []);
+    if (typeof document === 'undefined') return;
+    document.documentElement.style.setProperty(
+      '--mp-titlebar-height',
+      showCustomTitleBar ? '32px' : '0px',
+    );
+    return () => {
+      document.documentElement.style.setProperty('--mp-titlebar-height', '0px');
+    };
+  }, [showCustomTitleBar]);
 
   // 异步加载图标（Tauri 环境下需要转换为 data URL）
   useEffect(() => {
@@ -125,13 +140,14 @@ export function TitleBar() {
 
   // 浏览器环境不渲染自定义标题栏（标题栏仅用于 Tauri 窗口控制按钮）
   // macOS/Linux 使用原生标题栏，也不渲染
-  if (!hasCustomTitleBar()) {
+  if (!showCustomTitleBar || !hasCustomTitleBar()) {
     return null;
   }
 
   return (
     <div
-      className="h-8 flex items-center justify-between bg-bg-secondary border-b border-border select-none shrink-0"
+      data-tauri-drag-region
+      className="relative z-[200] h-8 flex items-center justify-between bg-bg-chrome border-b border-border-chrome select-none shrink-0"
     >
       {/* 左侧：窗口图标和标题 */}
       <div className="flex items-center h-full flex-1 min-w-0" data-tauri-drag-region>
@@ -149,10 +165,9 @@ export function TitleBar() {
         </span>
       </div>
 
-      {/* 右侧：窗口控制按钮（仅 Windows/Linux 显示） */}
+      {/* 右侧：窗口控制按钮（仅 Windows/Linux 显示；更新入口统一收口到状态栏） */}
       {isTauri() && (
         <div className="flex h-full items-center">
-          <TopBarUpdateIndicator placement="titlebar" />
           <button
             onClick={handleMinimize}
             className="w-12 h-full flex items-center justify-center text-text-secondary hover:bg-bg-hover transition-colors"
