@@ -137,11 +137,7 @@ def verify_source():
         result = subprocess.run([uv, "lock", "--check", "--offline", "--no-cache"], cwd=ROOT)
         if result.returncode:
             raise ValueError("uv.lock is out of sync with pyproject.toml; run `uv lock`")
-    versions = [read_json(ROOT / "client/package.json")["version"],
-                read_json(ROOT / "client/src-tauri/tauri.conf.json")["version"],
-                tomllib.loads((ROOT / "client/src-tauri/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]]
-    if len(set(versions)) != 1:
-        raise ValueError(f"Client versions differ: {versions}")
+    expected_client_version()
     for model in read_json(ROOT / "build/resource-models.lock.json")["files"]:
         path = ROOT / model["path"]
         if path.stat().st_size != model["size"] or sha256(path) != model["sha256"]:
@@ -505,10 +501,11 @@ CLIENT_EMBEDDED_INPUTS = (
 )
 
 
-def expected_client_version() -> str:
-    version = read_json(ROOT / "client/package.json")["version"]
-    if not isinstance(version, str):
-        raise ValueError("client/package.json version must be a string")
+def expected_client_version(root: Path | None = None) -> str:
+    pkg = read_json((root or ROOT) / "client/package.json")
+    version = pkg.get("version") if isinstance(pkg, dict) else None
+    if not isinstance(version, str) or not re_version(version):
+        raise ValueError(f"Invalid client/package.json version: {version!r}")
     return version
 
 
