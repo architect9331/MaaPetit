@@ -253,14 +253,15 @@ export async function applyUpdateAndRestart(
   }
   let suspendedAssist = false;
   if (isAppBusyForUpdate()) {
-    if (!automatic || !assistIsOnlyBlocker(updateBlockers())) {
+    // The resident assist never goes idle on its own, so it must not veto the install —
+    // neither the automatic one nor the one the user explicitly asked for. Anything
+    // actually running (tasks, daily run, fishing) keeps the wait-until-idle behaviour.
+    if (!assistIsOnlyBlocker(updateBlockers())) {
       if (!automatic) {
         toast.warning(i18n.t('silentUpdate.busy'));
       }
       return false;
     }
-    // Pre-empt the never-idle resident assist so the update does not deadlock in
-    // "wait for idle" forever. Anything actually running keeps the old wait-behaviour.
     try {
       suspendedAssist = await suspendExplorationForUpdate();
     } catch (error) {
@@ -269,6 +270,9 @@ export async function applyUpdateAndRestart(
     }
     if (isAppBusyForUpdate()) {
       if (suspendedAssist) resumeExplorationAfterUpdate();
+      if (!automatic) {
+        toast.warning(i18n.t('silentUpdate.busy'));
+      }
       return false;
     }
   }

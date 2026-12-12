@@ -15,6 +15,8 @@ const fixture = vi.hoisted(() => ({
   clear: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
+  suspend: vi.fn(),
+  resume: vi.fn(),
   download: vi.fn(),
   check: vi.fn(),
   platformCanInstall: true,
@@ -45,6 +47,8 @@ vi.mock('@/utils/paths', () => ({
 vi.mock('@/services/explorationService', () => ({
   explorationOwnsWindow: () => fixture.busy,
   dailyWindowReserved: () => fixture.dailyReserved,
+  suspendExplorationForUpdate: fixture.suspend,
+  resumeExplorationAfterUpdate: fixture.resume,
 }));
 vi.mock('@/services/fishingService', () => ({ fishingBusy: () => fixture.fishing }));
 vi.mock('@/i18n', () => ({
@@ -115,6 +119,14 @@ beforeEach(() => {
   fixture.dailyReserved = false;
   fixture.fishing = false;
   fixture.desktop = true;
+  // 暂停常驻辅助成功后窗口就不再被它占用，用来复现真实的「暂停 → 安装」流程。
+  fixture.suspend.mockImplementation(async () => {
+    fixture.busy = false;
+    return true;
+  });
+  fixture.resume.mockImplementation(() => {
+    fixture.busy = true;
+  });
   fixture.invoke.mockImplementation(async (cmd: string) => (cmd === 'begin_update_install' ? true : undefined));
   fixture.state = {
     downloadStatus: 'completed',
@@ -310,14 +322,14 @@ describe('Linux has no installable update package', () => {
 });
 
 describe('mandatory auto-update and idle install controller', () => {
-  it.each(['task', 'exploration', 'fishing', 'dailyWindow'])('refuses to interrupt %s', async kind => {
+  it.each(['task', 'fishing', 'dailyWindow'])('refuses to interrupt %s', async kind => {
     fixture.state.instances = kind === 'task' ? [{ isRunning: true }] : [];
-    fixture.busy = kind === 'exploration';
     fixture.fishing = kind === 'fishing';
     fixture.dailyReserved = kind === 'dailyWindow';
 
     await applyUpdateAndRestart();
 
+    expect(fixture.suspend).not.toHaveBeenCalled();
     expect(fixture.warning).toHaveBeenCalledOnce();
     expect(fixture.install).not.toHaveBeenCalled();
 
@@ -325,6 +337,28 @@ describe('mandatory auto-update and idle install controller', () => {
     await expect(tryAutoInstallUpdate()).resolves.toBe(false);
     expect(fixture.warning).not.toHaveBeenCalled();
     expect(fixture.install).not.toHaveBeenCalled();
+  });
+
+  it('pre-empts the resident assist for a manual install instead of refusing', async () => {
+    // 用户点了「安装」而只有常驻辅助在跑：不该再弹「请先关闭」把请求挡回去。
+    fixture.busy = true;
+
+    await applyUpdateAndRestart();
+
+    expect(fixture.suspend).toHaveBeenCalledOnce();
+    expect(fixture.warning).not.toHaveBeenCalled();
+    expect(fixture.install).toHaveBeenCalledOnce();
+    expect(fixture.restart).toHaveBeenCalledWith({ afterUpdate: true });
+  });
+
+  it('pre-empts the resident assist for the automatic install as well', async () => {
+    fixture.busy = true;
+
+    await expect(tryAutoInstallUpdate()).resolves.toBe(true);
+
+    expect(fixture.suspend).toHaveBeenCalledOnce();
+    expect(fixture.warning).not.toHaveBeenCalled();
+    expect(fixture.install).toHaveBeenCalledOnce();
   });
 
   it('serializes duplicate install triggers and restarts with afterUpdate guard', async () => {
