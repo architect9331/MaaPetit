@@ -8,6 +8,7 @@ import { isTauri } from '@/utils/paths';
 import { loggers } from '@/utils/logger';
 import {
   dailyWindowReserved,
+  explorationEnabled,
   explorationOwnsWindow,
   resumeExplorationAfterUpdate,
   suspendExplorationForUpdate,
@@ -252,37 +253,48 @@ export async function applyUpdateAndRestart(
     return false;
   }
   let suspendedAssist = false;
-  if (isAppBusyForUpdate()) {
-    // The resident assist never goes idle on its own, so it must not veto the install —
-    // neither the automatic one nor the one the user explicitly asked for. Anything
-    // actually running (tasks, daily run, fishing) keeps the wait-until-idle behaviour.
-    if (!assistIsOnlyBlocker(updateBlockers())) {
-      if (!automatic) {
-        toast.warning(i18n.t('silentUpdate.busy'));
-      }
-      return false;
-    }
-    try {
-      suspendedAssist = await suspendExplorationForUpdate();
-    } catch (error) {
-      loggers.app.warn('更新前暂停常驻辅助失败:', error);
-      return false;
-    }
-    if (isAppBusyForUpdate()) {
-      if (suspendedAssist) resumeExplorationAfterUpdate();
-      if (!automatic) {
-        toast.warning(i18n.t('silentUpdate.busy'));
-      }
-      return false;
-    }
-  }
-  applying = true;
   let reserved = false;
+  // Claim the install slot before ANY await: suspending the assist notifies the store,
+  // and its subscriber calls tryAutoInstallUpdate() synchronously — a second call must
+  // see `applying` already set instead of hijacking the lock mid-install.
+  applying = true;
   try {
-    // The assist task may take a beat to report stopped even after stop() resolved.
-    for (let attempt = 0; attempt < 3 && !reserved; attempt += 1) {
+    const blockers = updateBlockers();
+    if (
+      blockers.autoTaskLaunchPending
+      || blockers.runningTasks
+      || blockers.dailyWindow
+      || blockers.fishing
+    ) {
+      // Real work keeps the wait-until-idle behaviour; only the assist may be pre-empted.
+      if (!automatic) {
+        toast.warning(i18n.t('silentUpdate.busy'));
+      }
+      return false;
+    }
+    // The resident assist never goes idle on its own and is the one busy source we may
+    // pre-empt. The switch alone is enough: `starting`/`waiting` states do not own the
+    // window yet, but the 1s monitor could start a task while begin_update_install runs.
+    if (blockers.assist || explorationEnabled()) {
+      try {
+        suspendedAssist = await suspendExplorationForUpdate();
+      } catch (error) {
+        loggers.app.warn('更新前暂停常驻辅助失败:', error);
+        return false;
+      }
+      if (isAppBusyForUpdate()) {
+        if (suspendedAssist) resumeExplorationAfterUpdate();
+        if (!automatic) {
+          toast.warning(i18n.t('silentUpdate.busy'));
+        }
+        return false;
+      }
+    }
+    // Only a suspended task can take a beat to report stopped; otherwise retry adds nothing.
+    const attempts = suspendedAssist ? 3 : 1;
+    for (let attempt = 0; attempt < attempts && !reserved; attempt += 1) {
       reserved = await invoke<boolean>('begin_update_install');
-      if (!reserved && suspendedAssist) {
+      if (!reserved && attempt < attempts - 1) {
         await new Promise(resolve => setTimeout(resolve, 400));
       }
     }

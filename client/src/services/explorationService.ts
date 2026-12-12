@@ -78,14 +78,15 @@ class Superseded extends Error {}
 
 async function reconcile() {
   const desired = useExplorationStore.getState();
-  if (updateSuspended) {
-    await stop();
-    if (useExplorationStore.getState().enabled) useExplorationStore.setState({ status: 'paused' });
-    return;
-  }
+  // 用户关掉辅助优先于「更新暂停」：暂停期间关开关也要真的 stop(true) 并落到 off。
   if (!desired.enabled) {
     await stop(true);
     useExplorationStore.setState({ status: 'off' });
+    return;
+  }
+  if (updateSuspended) {
+    await stop();
+    useExplorationStore.setState({ status: 'paused' });
     return;
   }
   if (dailyBusy()) {
@@ -257,6 +258,11 @@ export function initializeExploration(enabled: boolean) {
 
 export function explorationOwnsWindow() {
   return needsStop;
+}
+
+/** 常驻辅助开关是否打开（含 starting / waiting：尚未占用窗口，但轮询随时会拉起任务）。 */
+export function explorationEnabled() {
+  return useExplorationStore.getState().enabled;
 }
 
 /**
