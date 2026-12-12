@@ -111,6 +111,29 @@ export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
     });
   }, []);
 
+  // 数字输入的草稿：手机端退格会先经过空串，若立刻把 0 写进库存，配合「只看已填」整块花色会当场消失、
+  // 输入框也跟着失焦。这里先只改草稿，输入合法数字才落库，空串留到 blur 再按 0 处理。
+  const [qtyDraft, setQtyDraft] = useState<Record<string, string>>({});
+
+  const commitDraft = useCallback(
+    (family: FlowerFamilyId, color: FlowerColorId, raw: string) => {
+      const key = flowerKey(family, color);
+      setQtyDraft((prev) => {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      if (raw.trim() === '') {
+        setQty(family, color, 0);
+        return;
+      }
+      const value = Number(raw);
+      if (Number.isFinite(value)) setQty(family, color, value);
+    },
+    [setQty],
+  );
+
   const ownedKinds = Object.keys(inventory).length;
 
   const recommendations = useMemo<BreedRecommendation[]>(
@@ -172,7 +195,10 @@ export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
             </h3>
             <button
               type="button"
-              onClick={() => setInventory({})}
+              onClick={() => {
+                setInventory({});
+                setQtyDraft({});
+              }}
               className="rounded-lg border border-border bg-bg-primary px-2.5 py-1 text-xs text-text-primary hover:border-accent/60"
             >
               <Eraser className="mr-1 inline h-3 w-3" />
@@ -208,9 +234,22 @@ export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
                             min={0}
                             max={99}
                             inputMode="numeric"
-                            value={inventory[flowerKey(family.id, tier.color)] ?? ''}
+                            value={
+                              qtyDraft[flowerKey(family.id, tier.color)]
+                                ?? (inventory[flowerKey(family.id, tier.color)] ?? '')
+                            }
                             placeholder="0"
-                            onChange={(event) => setQty(family.id, tier.color, Number(event.target.value))}
+                            onChange={(event) => {
+                              const key = flowerKey(family.id, tier.color);
+                              const raw = event.target.value;
+                              setQtyDraft((prev) => ({ ...prev, [key]: raw }));
+                              // 只有合法数字才即时落库；空串/半截输入先只留在草稿里，避免花色当场消失。
+                              if (raw.trim() !== '') {
+                                const value = Number(raw);
+                                if (Number.isFinite(value)) setQty(family.id, tier.color, value);
+                              }
+                            }}
+                            onBlur={(event) => commitDraft(family.id, tier.color, event.target.value)}
                             className="w-16 rounded-md border border-border bg-bg-primary px-2 py-1 text-right text-sm tabular-nums text-text-primary"
                           />
                         </label>
