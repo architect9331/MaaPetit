@@ -238,14 +238,84 @@ class UnknownFishingOverlayTests(unittest.TestCase):
 
     def test_daily_card_rechecks_before_dismissing_item_reward(self) -> None:
         reward = np.full_like(self.blocked, 20)
-        self.runtime.ocr.side_effect = [
-            [OCRHit("季卡每日赠礼", (520, 220, 180, 30))],
-            [OCRHit("获得物品", (550, 180, 160, 35)), OCRHit("点击屏幕继续", (555, 640, 170, 32))],
-        ]
-        self.runtime.capture.side_effect = [reward, self.idle]
+        for prompt in ("点击屏幕继续", "点击空白处继续", "点击空白处关闭", "点击任意处继续", "继续"):
+            with self.subTest(prompt=prompt):
+                self.runtime.click.reset_mock()
+                self.runtime.ocr.side_effect = [
+                    [OCRHit("季卡每日赠礼", (520, 220, 180, 30))],
+                    [OCRHit("获得物品", (550, 180, 160, 35)), OCRHit(prompt, (555, 640, 170, 32))],
+                ]
+                self.runtime.capture.side_effect = [reward, self.idle]
+                self.assertTrue(self.recover())
+                self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(640, 675), (640, 656)])
+                self.assertIs(self.runtime.ocr.call_args.kwargs["frame"], reward)
+
+    def test_coastal_card_variants_recheck_the_last_click(self) -> None:
+        self.runtime.log = Mock()
+        self.runtime.capture.return_value = self.idle
+        for titles, prompt in (
+            (["PLANET NURTURING PASS", "Daily Rewards"], "Click anywhere to claim"),
+            (["种星月卡每日福利", "剩余3天可前往续费"], "点击空白处领取奖励"),
+            (["种星月卡", "每日福利"], ""),
+            (["每日福利领取"], ""),
+            (["Loomix Co. 季卡 每日赠礼"], ""),
+            ([], "点击任意处 领取奖励"),
+            ([], "点击领取奖励"),
+            ([], "领取今日奖励"),
+        ):
+            with self.subTest(titles=titles, prompt=prompt):
+                self.runtime.click.reset_mock()
+                modal = [OCRHit(label, (440, 160 + i * 60, 300, 32)) for i, label in enumerate(titles)]
+                bottom = [OCRHit(prompt, (510, 620, 240, 30))] if prompt else []
+
+                def ocr(*, roi, frame):
+                    if frame is self.idle:
+                        return []
+                    return {BLOCKING_MODAL_ROI: modal, BLOCKING_PROMPT_ROI: bottom, FULL_ROI: modal + bottom}.get(roi, [])
+
+                self.runtime.ocr.side_effect = ocr
+                cleared, latest = dismiss_fishing_blocking_popup(
+                    self.runtime, self.blocked, defer_monthly_card_with_skip=True, max_steps=1,
+                )
+                self.assertTrue(cleared)
+                self.assertIs(latest, self.idle)
+                self.runtime.click.assert_called_once()
+                self.assertEqual(self.runtime.click.call_args.args, (630, 635) if prompt else (640, 675))
+                self.assertIs(self.runtime.ocr.call_args.kwargs["frame"], self.idle)
+
+    def test_last_click_does_not_clear_a_stuck_card(self) -> None:
+        self.runtime.log = Mock()
+        self.runtime.ocr.return_value = [OCRHit("点击空白处领取奖励", (510, 620, 240, 30))]
+        cleared, _ = dismiss_fishing_blocking_popup(
+            self.runtime, self.blocked, defer_monthly_card_with_skip=True, max_steps=1,
+        )
+        self.assertFalse(cleared)
+        self.runtime.click.assert_called_once()
+
+    def test_english_claim_after_stacked_guide(self) -> None:
+        card = [OCRHit("Planet Nurturing Pass", (410, 170, 320, 30)),
+                OCRHit("Daily Rewards", (480, 260, 200, 30)), OCRHit("Tap anywhere to collect", (490, 630, 280, 30))]
+        self.runtime.ocr.side_effect = [[*card, OCRHit("Skip", self.box)], card]
+        self.runtime.capture.side_effect = [self.blocked, self.idle]
         self.assertTrue(self.recover())
-        self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(640, 675), (640, 656)])
-        self.assertIs(self.runtime.ocr.call_args.kwargs["frame"], reward)
+        self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(1134, 654), (640, 675)])
+
+    def test_renewal_reminder_requires_title_and_prompt_and_never_overrides_risk(self) -> None:
+        title = OCRHit("种星月卡每日福利", (480, 220, 210, 30))
+        prompt = OCRHit("点击空白处领取奖励", (510, 620, 240, 30))
+        reminder = OCRHit("剩余 3 天可前往续费", (450, 340, 300, 30))
+        for hits in ([title, reminder], [prompt, reminder], [title, prompt, OCRHit("立即续费", self.box)],
+                     [title, prompt, reminder, OCRHit("支 付", self.box)],
+                     [title, prompt, reminder, OCRHit("兑换", self.box)],
+                     [title, prompt, reminder, OCRHit("购买", self.box)]):
+            with self.subTest(hits=hits):
+                self.runtime.ocr.return_value = hits
+                self.assertFalse(self.recover())
+                self.runtime.click.assert_not_called()
+        self.runtime.ocr.return_value = [title, reminder, prompt]
+        self.runtime.capture.return_value = self.idle
+        self.assertTrue(self.recover())
+        self.runtime.click.assert_called_once_with(630, 635, post_delay=0.45, hold_alt=True)
 
     def test_daily_card_retry_is_bounded_and_requires_fresh_safe_evidence(self) -> None:
         claim = OCRHit("点击空白处领取奖励", (540, 637, 200, 28))

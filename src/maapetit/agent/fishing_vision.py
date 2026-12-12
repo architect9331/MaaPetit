@@ -94,6 +94,7 @@ _DAILY_CARD_TITLES = (
     "月卡每日福利",
     "每日月卡福利",
     "季卡每日赠礼",
+    "每日福利领取",
 )
 _DAILY_CARD_PROMPTS = (
     "点击任意处领取奖励",
@@ -106,11 +107,10 @@ _DAILY_CARD_PROMPTS = (
     "点击任意区域领取",
     "点击空白处领取",
     "点击屏幕领取",
-)
-BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
-    *_DAILY_CARD_PROMPTS,
     "点击领取奖励",
     "领取今日奖励",
+)
+_REWARD_CONTINUE_PROMPTS = (
     "点击屏幕继续",
     "点击空白处继续",
     "点击任意位置继续",
@@ -118,13 +118,8 @@ BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
     "点击任意区域继续",
     "点击继续",
 )
-BLOCKING_MONTHLY_CARD_CLAIM_KEYWORDS = (
-    *_DAILY_CARD_TITLES,
-    "每日福利领取",
-    *_DAILY_CARD_PROMPTS,
-    "点击领取奖励",
-    "领取今日奖励",
-)
+BLOCKING_OVERLAY_PROMPT_KEYWORDS = _DAILY_CARD_PROMPTS + _REWARD_CONTINUE_PROMPTS
+BLOCKING_MONTHLY_CARD_CLAIM_KEYWORDS = _DAILY_CARD_TITLES + _DAILY_CARD_PROMPTS
 BLOCKING_PURCHASE_FORBID_KEYWORDS = ("购买", "充值", "支付")
 BLOCKING_OVERLAY_FORBID_KEYWORDS = ("购买", "续费", "充值", "支付", "前往", "退出游戏", "确定退出")
 BLOCKING_EXIT_FORBID_KEYWORDS = ("退出游戏", "确定退出")
@@ -276,7 +271,8 @@ class CatchOcrResult:
 def is_radiant_catch_text(texts: Iterable[str]) -> bool:
     """Return True when catch OCR lines indicate a radiant (`焕彩`) individual."""
     lines = list(texts)
-    joined = "".join("".join(lines).split()).replace("煥", "焕").replace("發", "发")
+    joined = "".join(lines)
+    compact = "".join(joined.split()).replace("煥", "焕").replace("發", "发")
     if any(kw in joined for kw in _RADIANT_KEYWORDS):
         return True
     if _ENGLISH_RADIANT_CATCH_RE.search(normalize_english_ocr_text(" ".join(lines))):
@@ -2755,7 +2751,8 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
     if not lines:
         return None
     joined = "".join(lines)
-    if any(bad in joined for bad in BLOCKING_EXIT_FORBID_KEYWORDS):
+    compact = "".join(joined.split())
+    if any(bad in compact for bad in BLOCKING_EXIT_FORBID_KEYWORDS):
         return None
     if any(kw in joined for kw in FRIEND_SUMMARY_KEYWORDS):
         return "friend_summary"
@@ -2765,13 +2762,13 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
         return "quick_food_panel"
     if _matches_guide_confirm_lines(lines):
         return "guide_confirm"
-    if any(bad in joined for bad in BLOCKING_PURCHASE_FORBID_KEYWORDS):
+    if any(bad in compact for bad in BLOCKING_PURCHASE_FORBID_KEYWORDS):
         return None
     # Explicit daily-claim cues (e.g. 种星月卡每日福利 / 点击空白处领取奖励) stay claimable
     # even when a low-days renewal reminder ("续费"/"前往") also appears on the card.
-    if any(kw in joined for kw in BLOCKING_MONTHLY_CARD_CLAIM_KEYWORDS):
+    if any(kw in compact for kw in BLOCKING_MONTHLY_CARD_CLAIM_KEYWORDS):
         return "monthly_card"
-    if any(bad in joined for bad in BLOCKING_OVERLAY_FORBID_KEYWORDS):
+    if any(bad in compact for bad in BLOCKING_OVERLAY_FORBID_KEYWORDS):
         return None
     if any(kw in joined for kw in ("种星月卡", "每日福利")):
         return "monthly_card"
@@ -3117,7 +3114,7 @@ def dismiss_fishing_blocking_popup(
                 return (False, curr)
             hits = runtime.ocr(roi=FULL_ROI, frame=curr)
             labels = [normalize_english_ocr_text(hit.text) for hit in hits]
-            if runtime.stopped or _OVERLAY_SKIP_BUTTONS.intersection(labels) or _unknown_overlay_unsafe(labels):
+            if runtime.stopped or _OVERLAY_SKIP_BUTTONS.intersection(labels):
                 return (False, curr)
             target_xy = _daily_card_target(hits, labels, retry=card_attempts > 0)
             if target_xy is None:
@@ -3129,6 +3126,18 @@ def dismiss_fishing_blocking_popup(
             curr = runtime.capture()
             if not clicked:
                 return (False, curr)
+            prev_overlay_kind = None
+            same_overlay_attempts = 0
+            if step == steps - 1:
+                # No next iteration to check the new frame. Verify without spending another click.
+                remaining = runtime.ocr(roi=FULL_ROI, frame=curr)
+                remaining_labels = [normalize_english_ocr_text(hit.text) for hit in remaining]
+                cleared = (
+                    not runtime.stopped
+                    and not _unknown_overlay_unsafe(remaining_labels)
+                    and _matches_blocking_overlay_texts(hit.text for hit in remaining) is None
+                )
+                return (cleared, curr)
             runtime.log("检测到月卡/季卡每日领奖提示，已点击并重新检查画面。", detail=True)
             dismissed_any = True
             continue
@@ -3173,8 +3182,9 @@ _UNKNOWN_OVERLAY_ENGLISH_FORBIDDEN_RE = re.compile(
 
 def _unknown_overlay_unsafe(labels: Sequence[str]) -> bool:
     joined = " ".join(labels)
+    compact = joined.replace(" ", "")
     return bool(
-        any(word in joined for word in _UNKNOWN_OVERLAY_FORBIDDEN)
+        any(word in compact for word in _UNKNOWN_OVERLAY_FORBIDDEN)
         or _ENGLISH_OVERLAY_FORBID_RE.search(joined)
         or _UNKNOWN_OVERLAY_ENGLISH_FORBIDDEN_RE.search(joined)
     )
@@ -3198,7 +3208,27 @@ def _daily_card_target(
     hits: Sequence[OCRHit], labels: Sequence[str], *, retry: bool,
 ) -> tuple[int, int] | None:
     """Prefer one verified bottom prompt. Only daily titles justify a missing prompt."""
-    prompts = [hit for hit, label in zip(hits, labels) if label in _DAILY_CARD_PROMPTS]
+    compact = [label.replace(" ", "") for label in labels]
+    x, y, w, h = BLOCKING_MODAL_ROI
+    titles = {
+        label.removeprefix("loomixco") for hit, label in zip(hits, compact)
+        if hit.score >= 0.70 and x <= hit.center[0] < x + w and y <= hit.center[1] < y + h
+    }
+    titled = bool(titles.intersection(_DAILY_CARD_TITLES)) or {"种星月卡", "每日福利"} <= titles
+    # Only a time-left notice on a verified card can be ignored, never a renewal action.
+    checked = [
+        label for label, key in zip(labels, compact)
+        if not (titled and re.fullmatch(r"剩余[0-9]+天可?(?:前往)?续费", key))
+    ]
+    if _unknown_overlay_unsafe(checked):
+        return None
+    renewal_hint = len(checked) != len(labels)
+    english = " ".join(labels)
+    english_card = "planet nurturing pass" in english and "daily reward" in english
+    prompts = [
+        hit for hit, label, key in zip(hits, labels, compact)
+        if key in _DAILY_CARD_PROMPTS or (english_card and _ENGLISH_OVERLAY_PROMPT_RE.fullmatch(label))
+    ]
     if prompts:
         if len(prompts) != 1:
             return None
@@ -3209,13 +3239,8 @@ def _daily_card_target(
                 and 0 <= bx < bx + bw <= 1280 and 0 <= by < by + bh <= 720
                 and x <= hit.center[0] < x + w and y <= hit.center[1] < y + h):
             return None
-        return BLOCKING_DISMISS_POINT if retry else hit.center
-    x, y, w, h = BLOCKING_MODAL_ROI
-    for hit, label in zip(hits, labels):
-        if (label in _DAILY_CARD_TITLES and hit.score >= 0.70
-                and x <= hit.center[0] < x + w and y <= hit.center[1] < y + h):
-            return BLOCKING_DISMISS_POINT
-    return None
+        return BLOCKING_DISMISS_POINT if retry and not renewal_hint else hit.center
+    return BLOCKING_DISMISS_POINT if titled and not renewal_hint else None
 
 
 def recover_unknown_fishing_overlay(
@@ -3239,19 +3264,20 @@ def recover_unknown_fishing_overlay(
             hits = runtime.ocr(roi=FULL_ROI, frame=frame)
             texts = [hit.text for hit in hits]
             labels = [normalize_english_ocr_text(t) for t in texts]
-            if not _unknown_overlay_unsafe(labels):
-                kind = _matches_blocking_overlay_texts(texts)
+            kind = _matches_blocking_overlay_texts(texts)
+            if kind == "monthly_card" and not _OVERLAY_SKIP_BUTTONS.intersection(labels):
+                if claim_attempts < _DAILY_CARD_MAX_CLICKS:
+                    xy = _daily_card_target(hits, labels, retry=skipped_stacked_guide or claim_attempts > 0)
+                    claiming_card = xy is not None
+            elif not _unknown_overlay_unsafe(labels):
                 if kind == "monthly_card":
-                    if _OVERLAY_SKIP_BUTTONS.intersection(labels):
-                        xy = _unknown_overlay_button_xy(hits, labels, _OVERLAY_SKIP_BUTTONS)
-                        skipping_stacked_guide = xy is not None
-                    elif claim_attempts < _DAILY_CARD_MAX_CLICKS:
-                        xy = _daily_card_target(hits, labels, retry=skipped_stacked_guide or claim_attempts > 0)
-                        claiming_card = xy is not None
-                elif claim_attempts and kind == "reward_overlay" and {"获得物品", "恭喜获得"}.intersection(labels):
-                    xy = _unknown_overlay_button_xy(hits, labels, frozenset(("点击屏幕继续", "点击空白处继续")))
+                    xy = _unknown_overlay_button_xy(hits, labels, _OVERLAY_SKIP_BUTTONS)
+                    skipping_stacked_guide = xy is not None
                 else:
-                    xy = _unknown_overlay_button_xy(hits, labels, _UNKNOWN_OVERLAY_ACTIONS)
+                    actions = _UNKNOWN_OVERLAY_ACTIONS
+                    if claim_attempts and kind == "reward_overlay" and {"获得物品", "恭喜获得"}.intersection(labels):
+                        actions = actions.union(_REWARD_CONTINUE_PROMPTS)
+                    xy = _unknown_overlay_button_xy(hits, labels, actions)
         if runtime.stopped:
             return False
         if claiming_card:
