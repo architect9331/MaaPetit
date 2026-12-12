@@ -7,11 +7,11 @@
 
 ## 图例
 
-![图例：白线路、砍树点、树、灌木、起点、终点、草地与错误位置标记](../../../images/tree-chopping-legend.png)
+![图例：白线路、砍树点、树、灌木、起点、终点、草地与错误位置标记](../../../images/tree-chopping/legend.png)
 
 ## 一行的结构
 
-![一行的结构：灌木、树、砍树点、白线路、砍树点、树、灌木](../../../images/tree-chopping-row.png)
+![一行的结构：灌木、树、砍树点、白线路、砍树点、树、灌木](../../../images/tree-chopping/row.png)
 
 路两侧各砍一棵树的一行（俯视）。树干离白线路正好隔 1 格，中间就是砍树点。
 
@@ -30,7 +30,7 @@
 
 ## 完整示例
 
-![完整示例：起点、白线路、砍树点、树、灌木、直角弯与终点](../../../images/tree-chopping-example.png)
+![完整示例：起点、白线路、砍树点、树、灌木、直角弯与终点](../../../images/tree-chopping/example.png)
 
 1. **起点**：人站在白线路的第一格上，镜头转到白线朝屏幕上方，再开始任务。
 2. **砍树点（原始沙土路）**：左右紧贴白线路。
@@ -46,9 +46,9 @@
 
 路在树的右边时，灌木放在树左边一列的三格；路在树的下边时，灌木放在树上面一行的三格。
 
-![路在树的右边：灌木放在树左边一列的三格](../../../images/tree-chopping-shrub-column.png)
+![路在树的右边：灌木放在树左边一列的三格](../../../images/tree-chopping/shrub-column.png)
 
-![路在树的下边：灌木放在树上面一行的三格](../../../images/tree-chopping-shrub-row.png)
+![路在树的下边：灌木放在树上面一行的三格](../../../images/tree-chopping/shrub-row.png)
 
 > [!TIP]
 > 树倒下后木材会散落在树的周围。如果树背后是空地，木材容易滚到树后面，角色站在砍树点上捡不到。在左后、正后、右后这三格都放上灌木，木材就会留在路这一侧，捡起来更稳。
@@ -59,9 +59,9 @@
 
 ## 转弯
 
-![直角弯：白线在拐角那一格跟着拐](../../../images/tree-chopping-turn-right-angle.png)
+![直角弯：白线在拐角那一格跟着拐](../../../images/tree-chopping/turn-right-angle.png)
 
-![Z 字弯：白线往旁边挪一格再接着往前](../../../images/tree-chopping-turn-z.png)
+![Z 字弯：白线往旁边挪一格再接着往前](../../../images/tree-chopping/turn-z.png)
 
 - **直角弯**：拐角那一格的白线也要拐过去，跟前后两段连起来。角色走到拐角会先对齐，再把镜头转 90 度，新的一段继续朝屏幕上方走。
 - **Z 字弯**：路往旁边错开一格后继续朝同一个方向走，也能识别，角色会直接横跨到下一段。
@@ -72,49 +72,49 @@
 
 ### 岔路
 
-![岔路：路中间分出另一条道](../../../images/tree-chopping-mistake-fork.png)
+![岔路：路中间分出另一条道](../../../images/tree-chopping/mistake-fork.png)
 
 路上分出岔口，程序不知道往哪走。整条路只能是一条线。
 
 ### 首尾相连成一圈
 
-![环形路：起点与终点接在一起](../../../images/tree-chopping-mistake-loop.png)
+![环形路：起点与终点接在一起](../../../images/tree-chopping/mistake-loop.png)
 
 环形路没有尽头，任务停不下来。路要有头有尾。
 
 ### 白线断了或漏印
 
-![白线断了：中间一格忘了印绿茵场](../../../images/tree-chopping-mistake-line-gap.png)
+![白线断了：中间一格忘了印绿茵场](../../../images/tree-chopping/mistake-line-gap.png)
 
 某一格忘了印「绿茵场」，走到这里会被当成尽头提前结束。
 
 ### 路铺了两格宽
 
-![路铺了两格宽：旁边多出一条平行的土路](../../../images/tree-chopping-mistake-road-wide.png)
+![路铺了两格宽：旁边多出一条平行的土路](../../../images/tree-chopping/mistake-road-wide.png)
 
 路只能一格宽，旁边多出来的土路会影响认路和找砍树点。
 
 ### 同侧砍树点挨在一起
 
-![同侧砍树点紧挨：两块原始沙土路连成一片](../../../images/tree-chopping-mistake-points-adjacent.png)
+![同侧砍树点紧挨：两块原始沙土路连成一片](../../../images/tree-chopping/mistake-points-adjacent.png)
 
 同一侧两个砍树点之间至少空 1 格。
 
 ### 砍树点放在拐角旁
 
-![砍树点放在拐角旁：拐角那格旁边铺了原始沙土路](../../../images/tree-chopping-mistake-point-corner.png)
+![砍树点放在拐角旁：拐角那格旁边铺了原始沙土路](../../../images/tree-chopping/mistake-point-corner.png)
 
 拐角那一格的旁边不要放砍树点，放到直路段上。
 
 ### 树没有紧贴砍树点
 
-![树与砍树点之间空了一格](../../../images/tree-chopping-mistake-tree-gap.png)
+![树与砍树点之间空了一格](../../../images/tree-chopping/mistake-tree-gap.png)
 
 树干要紧挨砍树点外侧，中间不能空格；也不要把树直接种在路边。
 
 ### 路边放了白色家具
 
-![路边放了白色家具：躺椅被认成白线](../../../images/tree-chopping-mistake-white-furniture.png)
+![路边放了白色家具：躺椅被认成白线](../../../images/tree-chopping/mistake-white-furniture.png)
 
 白色躺椅等家具晚上会被认成白线。路上和路边都不要放家具、装饰。
 
