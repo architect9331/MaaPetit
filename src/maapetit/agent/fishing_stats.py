@@ -50,6 +50,8 @@ SCHEMA_VERSION = 1
 MAX_DAYS = 400
 MAX_SESSIONS_PER_DAY = 200
 VALID_MODES = ("spot", "coastal", "bazaar_bridge", "assist")
+# Stop reason written on the slice a session leaves behind when the 06:00 reset splits it.
+DAY_ROLLOVER_REASON = "day_rollover"
 # Bottom-right HUD UID strip (verified on 16:9 / 16:10 / ultrawide captures: "UID: 123456789").
 UID_OCR_REF_SIZE = (1280, 720)
 UID_OCR_REF_BOX = (240, 40)
@@ -1078,6 +1080,7 @@ class FishingSessionTracker:
         self._hourly_catches: Counter[str] = Counter()
         self._hourly_active_secs: dict[str, float] = {}
         self.last_catch: dict[str, Any] | None = None
+        self._slice_base = self._counter_marks()
 
     def _now_dt(self) -> datetime:
         return server_now()
@@ -1119,11 +1122,13 @@ class FishingSessionTracker:
         return cur_dt
 
     def _build_hourly_snapshot(self) -> dict[str, dict[str, int]]:
+        base_catches = self._slice_base["hourly_catches"]
+        base_secs = self._slice_base["hourly_active_secs"]
         keys = set(self._hourly_catches.keys()) | set(self._hourly_active_secs.keys())
         snapshot: dict[str, dict[str, int]] = {}
         for key in sorted(keys):
-            c = max(0, int(self._hourly_catches.get(key, 0)))
-            s = max(0, int(round(self._hourly_active_secs.get(key, 0.0))))
+            c = max(0, int(self._hourly_catches.get(key, 0) - base_catches.get(key, 0)))
+            s = max(0, int(round(self._hourly_active_secs.get(key, 0.0) - base_secs.get(key, 0.0))))
             if c > 0 or s > 0:
                 snapshot[key] = {"catches": c, "active_secs": s}
         return snapshot
@@ -1150,7 +1155,62 @@ class FishingSessionTracker:
         }
 
     def _elapsed_secs(self) -> int:
-        return max(1, int(round(self._clock() - self._start_clock)))
+        return max(1, int(round(self._clock() - self._slice_base["clock"])))
+
+    def _counter_marks(self) -> dict[str, Any]:
+        """Snapshot the running counters, so the next game day reports only its own counts."""
+        return {
+            "casts": self.casts,
+            "catches": self.catches,
+            "gold_catches": self.gold_catches,
+            "purple_catches": self.purple_catches,
+            "gold_rarity_catches": self.gold_rarity_catches,
+            "radiant_catches": self.radiant_catches,
+            "new_catches": self.new_catches,
+            "eats": self.eats,
+            "escaped": self.escaped,
+            "timeouts": self.timeouts,
+            "red_pauses": self.red_pauses,
+            "fish": Counter(self.fish),
+            "radiant_fish": Counter(self.radiant_fish),
+            "hourly_catches": Counter(self._hourly_catches),
+            "hourly_active_secs": dict(self._hourly_active_secs),
+            "clock": self._clock(),
+        }
+
+    def _slice_delta(self, name: str) -> int:
+        return max(0, int(getattr(self, name)) - int(self._slice_base[name]))
+
+    def _slice_fish(self, name: str) -> dict[str, int]:
+        base = self._slice_base[name]
+        return {
+            fish_name: qty - base.get(fish_name, 0)
+            for fish_name, qty in getattr(self, name).items()
+            if qty - base.get(fish_name, 0) > 0
+        }
+
+    def _roll_over_if_needed(self, now_dt: datetime) -> bool:
+        """Split the running session at the 06:00 reset so each game day keeps its own counts.
+
+        The action loops hand `sync()` session totals, so the counters keep climbing across the
+        boundary. Each day reads them minus the marks taken here, and the slice left behind is
+        closed with `DAY_ROLLOVER_REASON` before the new one starts.
+        """
+        target_day = server_day_key(now_dt)
+        if target_day == self.day_key:
+            return False
+        if self._slice_delta("casts") > 0 or self._slice_delta("catches") > 0:
+            self._upsert_slice(
+                status="completed",
+                stop_reason=DAY_ROLLOVER_REASON,
+                ended_at=now_dt.isoformat(timespec="seconds"),
+            )
+        self.day_key = target_day
+        self.session_id = f"{self.mode}-{uuid4().hex[:10]}"
+        self.started_at = now_dt.isoformat(timespec="seconds")
+        self.last_catch = None
+        self._slice_base = self._counter_marks()
+        return True
 
     def bind_account_key(self, account_key: str | None) -> bool:
         """Bind a detected `CN:<uid>` key before the first ledger flush."""
@@ -1209,6 +1269,7 @@ class FishingSessionTracker:
         fish: Counter[str] | dict[str, int] | None = None,
         meta: Mapping[str, Any] | None = None,
     ) -> None:
+        self._roll_over_if_needed(server_now(self._now_dt()))
         if casts is not None:
             self.casts = max(0, int(casts))
         if catches is not None:
@@ -1247,6 +1308,7 @@ class FishingSessionTracker:
         timeouts: int | None = None,
         meta: Mapping[str, Any] | None = None,
     ) -> None:
+        self._roll_over_if_needed(server_now(self._now_dt()))
         cur_dt = self._advance_hourly_time()
         self.catches += 1
         self._hourly_catches[f"{cur_dt.hour:02d}"] += 1
@@ -1271,36 +1333,31 @@ class FishingSessionTracker:
         )
         self.flush(force=True)
 
-    def flush(self, *, force: bool = False, status: str = "running", stop_reason: str = "", ended_at: str | None = None) -> bool:
-        if self.casts <= 0 and self.catches <= 0 and not self._flushed_once:
-            return False
-        now_m = time.monotonic()
-        if not force and (now_m - self._last_flush_mono) < self.min_flush_interval_s:
-            return False
+    def _upsert_slice(self, *, status: str, stop_reason: str, ended_at: str | None) -> bool:
         self._advance_hourly_time()
-        ok = try_upsert_fishing_session(
+        return try_upsert_fishing_session(
             session_id=self.session_id,
             mode=self.mode,
             started_at=self.started_at,
             day_key=self.day_key,
-            casts=self.casts,
-            catches=self.catches,
-            gold_catches=self.gold_catches,
-            purple_catches=self.purple_catches,
-            gold_rarity_catches=self.gold_rarity_catches,
-            radiant_catches=self.radiant_catches,
-            new_catches=self.new_catches,
-            eats=self.eats,
-            escaped=self.escaped,
-            timeouts=self.timeouts,
-            red_pauses=self.red_pauses,
+            casts=self._slice_delta("casts"),
+            catches=self._slice_delta("catches"),
+            gold_catches=self._slice_delta("gold_catches"),
+            purple_catches=self._slice_delta("purple_catches"),
+            gold_rarity_catches=self._slice_delta("gold_rarity_catches"),
+            radiant_catches=self._slice_delta("radiant_catches"),
+            new_catches=self._slice_delta("new_catches"),
+            eats=self._slice_delta("eats"),
+            escaped=self._slice_delta("escaped"),
+            timeouts=self._slice_delta("timeouts"),
+            red_pauses=self._slice_delta("red_pauses"),
             duration_secs=self._elapsed_secs(),
             status=status,
             stop_reason=stop_reason,
             record_harvest=self.record_harvest,
-            fish=self.fish,
+            fish=self._slice_fish("fish"),
             fish_rarity=self.fish_rarity,
-            radiant_fish=self.radiant_fish,
+            radiant_fish=self._slice_fish("radiant_fish"),
             hourly=self._build_hourly_snapshot(),
             last_catch=self.last_catch,
             meta=self.meta,
@@ -1308,6 +1365,15 @@ class FishingSessionTracker:
             root=self.root,
             account_key=self.account_key,
         )
+
+    def flush(self, *, force: bool = False, status: str = "running", stop_reason: str = "", ended_at: str | None = None) -> bool:
+        self._roll_over_if_needed(server_now(self._now_dt()))
+        if self._slice_delta("casts") <= 0 and self._slice_delta("catches") <= 0:
+            return False
+        now_m = time.monotonic()
+        if not force and (now_m - self._last_flush_mono) < self.min_flush_interval_s:
+            return False
+        ok = self._upsert_slice(status=status, stop_reason=stop_reason, ended_at=ended_at)
         if ok:
             self._last_flush_mono = now_m
             self._flushed_once = True

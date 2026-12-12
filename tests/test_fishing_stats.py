@@ -891,6 +891,82 @@ class FishingStatsPauseClockTests(unittest.TestCase):
             self.assertEqual(day_doc["last_catch"]["cast_no"], 11)
 
 
+class FishingStatsDayRolloverTests(unittest.TestCase):
+    def test_a_hang_across_six_am_is_split_between_the_two_game_days(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        tz = timezone(timedelta(hours=8))
+        clock = _FakeClock()
+        current_dt = [datetime(2026, 12, 11, 5, 50, 0, tzinfo=tz)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(fs_mod.FishingSessionTracker, "_now_dt", lambda _self: current_dt[0]):
+                tracker = fs_mod.FishingSessionTracker(
+                    "spot", root=root, min_flush_interval_s=0.0, clock=clock.monotonic,
+                )
+                clock.now = 300.0
+                tracker.record_catch("沙丁鱼", casts=3)
+
+                # The next cast lands after the 06:00 reset, so it belongs to the new game day.
+                current_dt[0] = datetime(2026, 12, 11, 6, 10, 0, tzinfo=tz)
+                clock.now = 1500.0
+                tracker.record_catch("黄脚立", casts=8)
+                tracker.finish(status="completed")
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            # A 05:50 start already belongs to the game day that began at 06:00 the day before.
+            self.assertEqual(sorted(doc["days"]), ["2026-12-10", "2026-12-11"])
+            before = doc["days"]["2026-12-10"]
+            after = doc["days"]["2026-12-11"]
+            self.assertEqual(before["summary"]["catches"], 1)
+            self.assertEqual(before["summary"]["casts"], 3)
+            self.assertEqual(before["fish"], {"沙丁鱼": 1})
+            self.assertEqual(after["summary"]["catches"], 1)
+            self.assertEqual(after["summary"]["casts"], 5)
+            self.assertEqual(after["fish"], {"黄脚立": 1})
+            self.assertNotEqual(before["sessions"][0]["session_id"], after["sessions"][0]["session_id"])
+            self.assertEqual(before["sessions"][0]["status"], "completed")
+            self.assertEqual(before["sessions"][0]["stop_reason"], fs_mod.DAY_ROLLOVER_REASON)
+            self.assertEqual(doc["totals"]["total_catches"], 2)
+            self.assertEqual(doc["totals"]["total_casts"], 8)
+            self.assertEqual(doc["totals"]["total_sessions"], 2)
+
+    def test_the_boundary_is_honoured_when_only_a_flush_crosses_it(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        tz = timezone(timedelta(hours=8))
+        clock = _FakeClock()
+        current_dt = [datetime(2026, 12, 11, 5, 58, 0, tzinfo=tz)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(fs_mod.FishingSessionTracker, "_now_dt", lambda _self: current_dt[0]):
+                tracker = fs_mod.FishingSessionTracker(
+                    "coastal", root=root, min_flush_interval_s=0.0, clock=clock.monotonic,
+                )
+                clock.now = 120.0
+                tracker.sync(casts=4, catches=1, fish={"黄脚立": 1})
+                tracker.flush(force=True)
+
+                current_dt[0] = datetime(2026, 12, 11, 6, 2, 0, tzinfo=tz)
+                clock.now = 360.0
+                tracker.sync(casts=9, catches=3, fish={"黄脚立": 3})
+                tracker.flush(force=True)
+                tracker.finish(status="completed", casts=10, catches=3)
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            before = doc["days"]["2026-12-10"]
+            after = doc["days"]["2026-12-11"]
+            self.assertEqual(before["summary"]["catches"], 1)
+            self.assertEqual(before["summary"]["casts"], 4)
+            self.assertEqual(after["summary"]["catches"], 2)
+            self.assertEqual(after["summary"]["casts"], 6)
+            self.assertEqual(after["fish"], {"黄脚立": 2})
+            self.assertEqual(doc["totals"]["total_catches"], 3)
+            self.assertEqual(doc["totals"]["total_casts"], 10)
+
+
 class FishingStatsMultiAccountUidTests(unittest.TestCase):
     def test_normalize_account_key_and_roi_scaling(self) -> None:
         self.assertEqual(fs_mod.normalize_account_key(None), "default")
