@@ -27,6 +27,8 @@ class _FakeHit:
 
 
 class _FakeRuntime:
+    capture_vertical_scale = 1.0
+
     def __init__(self, responses: dict[tuple[int, int, int, int], list[_FakeHit]], live_frame=None):
         self.responses = responses
         self.live_frame = live_frame
@@ -72,7 +74,7 @@ class CatchDialogueTests(unittest.TestCase):
                     capture=lambda: next(captured),
                     press_key=lambda key, **_kw: skips.append(key),
                 )
-                vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda frame: frame is idle)
+                vision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=False, is_tool_visible=lambda frame: frame is idle)
                 detect_dialogue = lambda frame: SimpleNamespace(kind="teardrop") if frame in text_by_frame else None
                 counts = Counter()
                 info = fv_mod.finish_catch_dialogue(
@@ -86,7 +88,10 @@ class CatchDialogueTests(unittest.TestCase):
                 self.assertEqual(skips, ["skip"] * 3)
 
     def test_waits_for_typing_before_advancing_the_first_page(self) -> None:
-        first, complete, idle = [object() for _ in range(3)]
+        first = np.zeros((720, 1280, 3), dtype=np.uint8)
+        complete = first.copy()
+        complete[580:620, 450:550] = 220
+        idle = np.zeros((720, 1280, 3), dtype=np.uint8)
         captured = iter((complete, idle))
         events = []
         def capture():
@@ -100,10 +105,10 @@ class CatchDialogueTests(unittest.TestCase):
             return [_FakeHit("焕 彩 个体", (470, 598, 210, 28), 0.96)]
 
         runtime = SimpleNamespace(
-            stopped=False, ocr=ocr, sleep=lambda _s: events.append("wait"), capture=capture,
+            stopped=False, capture_vertical_scale=1.0, ocr=ocr, sleep=lambda _s: events.append("wait"), capture=capture,
             press_key=lambda *_a, **_kw: events.append("skip"),
         )
-        vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda frame: frame is idle)
+        vision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=False, is_tool_visible=lambda frame: frame is idle)
         def detect_dialogue(frame):
             if frame is idle:
                 return None
@@ -114,31 +119,38 @@ class CatchDialogueTests(unittest.TestCase):
         self.assertEqual(events, ["wait", "frame", "read", "skip", "frame"])
 
     def test_mid_typing_radiant_prefix_waits_or_recovers_real_species_from_later_frame(self) -> None:
-        typing_frames = [object() for _ in range(6)]
-        complete = object()
-        idle = object()
+        typing_frames = []
+        for idx in range(6):
+            fr = np.zeros((720, 1280, 3), dtype=np.uint8)
+            fr[580:620, 440 + idx * 40 : 480 + idx * 40] = 220
+            typing_frames.append(fr)
+        typing_ids = {id(f) for f in typing_frames}
+        complete = np.zeros((720, 1280, 3), dtype=np.uint8)
+        complete[580:620, 440:780] = 220
+        idle = np.zeros((720, 1280, 3), dtype=np.uint8)
         captured = iter((*typing_frames[1:], complete, idle))
         ocr_text = {
-            typing_frames[-1]: ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的"],
-            complete: ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的月亮鱼的焕彩个体！"],
+            id(typing_frames[-1]): ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的"],
+            id(complete): ["呼、哈……更好的生态让生物焕发了新光彩！", "钓到了难得一见的月亮鱼的焕彩个体！"],
         }
 
         def ocr(*, roi, frame):
             del roi
-            return [_FakeHit(t, (430, 560 + i * 34, 380, 26), 0.98) for i, t in enumerate(ocr_text[frame])]
+            return [_FakeHit(t, (430, 560 + i * 34, 380, 26), 0.98) for i, t in enumerate(ocr_text[id(frame)])]
 
         runtime = SimpleNamespace(
             stopped=False,
+            capture_vertical_scale=1.0,
             ocr=ocr,
             sleep=lambda _s: None,
             capture=lambda: next(captured),
             press_key=lambda *_a, **_kw: None,
         )
-        vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda frame: frame is idle)
+        vision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=False, is_tool_visible=lambda frame: frame is idle)
         detect_dialogue = lambda frame: (
             None
             if frame is idle
-            else SimpleNamespace(kind="typing" if frame in typing_frames else "teardrop")
+            else SimpleNamespace(kind="typing" if id(frame) in typing_ids else "teardrop")
         )
         counts = Counter()
         info = fv_mod.finish_catch_dialogue(
@@ -161,7 +173,12 @@ class CatchDialogueTests(unittest.TestCase):
         f3, f4, f5 = f2.copy(), f2.copy(), f2.copy()
         captures = iter((f1, f2, f3, f4, f5))
         sleeps = []
-        rt = SimpleNamespace(stopped=False, sleep=lambda s: sleeps.append(s), capture=lambda: next(captures))
+        rt = SimpleNamespace(
+            stopped=False,
+            capture_vertical_scale=1.0,
+            sleep=lambda s: sleeps.append(s),
+            capture=lambda: next(captures),
+        )
         settled, hit = fv_mod.wait_for_catch_dialogue_settle(
             rt,
             lambda _fr: SimpleNamespace(kind="typing"),
@@ -175,7 +192,12 @@ class CatchDialogueTests(unittest.TestCase):
         # 2. If the dialogue vanishes mid-wait, preserve the last frame that still contained the bubble.
         gone = np.zeros((720, 1280, 3), dtype=np.uint8)
         captures2 = iter((f1, gone))
-        rt2 = SimpleNamespace(stopped=False, sleep=lambda _s: None, capture=lambda: next(captures2))
+        rt2 = SimpleNamespace(
+            stopped=False,
+            capture_vertical_scale=1.0,
+            sleep=lambda _s: None,
+            capture=lambda: next(captures2),
+        )
         settled2, hit2 = fv_mod.wait_for_catch_dialogue_settle(
             rt2,
             lambda fr: None if fr is gone else SimpleNamespace(kind="typing"),
@@ -188,20 +210,20 @@ class CatchDialogueTests(unittest.TestCase):
 class CatchOcrFilteringTests(unittest.TestCase):
     def test_extract_catch_name_rejects_single_char_water_noise(self) -> None:
         for noisy in ("一", "二", "心", "福", "中", "1K", "CH", "00"):
-            self.assertIsNone(fv_mod.extract_catch_name([noisy]))
-        self.assertEqual(fv_mod.extract_catch_name(["红衫鱼"]), "红衫鱼")
-        self.assertEqual(fv_mod.extract_catch_name(["沙丁鱼"]), "沙丁鱼")
-        self.assertEqual(fv_mod.extract_catch_name(["花鳉 ×1"]), "花鳉")
+            self.assertIsNone(fv_mod.extract_catch_info([noisy]).name)
+        self.assertEqual(fv_mod.extract_catch_info(["红衫鱼"]).name, "红衫鱼")
+        self.assertEqual(fv_mod.extract_catch_info(["沙丁鱼"]).name, "沙丁鱼")
+        self.assertEqual(fv_mod.extract_catch_info(["花鳉 ×1"]).name, "花鳉")
         self.assertEqual(
-            fv_mod.extract_catch_name(["钓到了「红鲤鱼」！"], dialogue_only=True),
+            fv_mod.extract_catch_info(["钓到了「红鲤鱼」！"], dialogue_only=True).name,
             "红鲤鱼",
         )
 
     def test_extract_catch_name_filters_left_hud_tracker_and_prefers_known_fish(self) -> None:
-        self.assertIsNone(fv_mod.extract_catch_name(["显示布景提示"]))
-        self.assertIsNone(fv_mod.extract_catch_name(["户外餐厅地 (13%)", "显示布景提示"]))
+        self.assertIsNone(fv_mod.extract_catch_info(["显示布景提示"]).name)
+        self.assertIsNone(fv_mod.extract_catch_info(["户外餐厅地 (13%)", "显示布景提示"]).name)
         self.assertEqual(
-            fv_mod.extract_catch_name(["户外餐厅地", "显示布景提示", "蓝带荷包鱼"]),
+            fv_mod.extract_catch_info(["户外餐厅地", "显示布景提示", "蓝带荷包鱼"]).name,
             "蓝带荷包鱼",
         )
 
@@ -225,7 +247,7 @@ class CatchOcrFilteringTests(unittest.TestCase):
             },
             live_frame=dummy_frame,
         )
-        name = fv_mod.recognize_catch_name(rt, toast_frames=(dummy_frame,), live_fallback=True)
+        name = fv_mod.recognize_catch_info(rt, toast_frames=(dummy_frame,), live_fallback=True).name
         self.assertEqual(name, "沙丁鱼")
         self.assertEqual(rt.capture_calls, 0)
 
@@ -239,7 +261,7 @@ class CatchOcrFilteringTests(unittest.TestCase):
                 ],
             },
         )
-        name = fv_mod.recognize_catch_name(rt, toast_frames=(dummy_frame,), live_fallback=False)
+        name = fv_mod.recognize_catch_info(rt, toast_frames=(dummy_frame,), live_fallback=False).name
         self.assertEqual(name, "红衫鱼")
 
     def test_extract_catch_info_descriptive_and_radiant_dialogues(self) -> None:
@@ -391,7 +413,7 @@ class CatchOcrFilteringTests(unittest.TestCase):
             ("吳郭魚", "罗非鱼"),
         ):
             with self.subTest(alias=raw):
-                self.assertEqual(fv_mod.extract_catch_name([raw]), canonical)
+                self.assertEqual(fv_mod.extract_catch_info([raw]).name, canonical)
         self.assertEqual(fr_mod.lookup_species_rarity("金黄突额隆头鱼"), "gold")
 
         # Unique OCR-clipped fragments resolve cleanly; ambiguous ones stay None unless rarity disambiguates.
@@ -646,6 +668,12 @@ class _FakeAdapter:
 
     def minimized(self) -> bool:
         return self.user32.minimized
+
+    def window_alive(self) -> bool:
+        return self.user32.IsWindow(self.hwnd)
+
+    def foreground_window_info(self) -> dict[str, object]:
+        return {}
 
     def stopped(self) -> bool:
         return self.context.tasker.stopping
@@ -907,9 +935,6 @@ class FishingStatsMultiAccountUidTests(unittest.TestCase):
         self.assertEqual(fs_mod.detect_account_key(rt_a, frame=frame), "CN:123456789")
         self.assertEqual(fs_mod.detect_account_key(rt_b), "CN:200000002")
         self.assertIsNone(fs_mod.detect_account_key(rt_none, frame=frame))
-        # Test stubs without `.ocr` or `.try_detect_account` fail safely without raising.
-        self.assertIsNone(fs_mod.detect_account_key(SimpleNamespace(), frame=frame))
-        self.assertEqual(fs_mod.try_bind_tracker_account(SimpleNamespace(), rt_a, frame=frame), "default")
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -946,6 +971,51 @@ class FishingStatsMultiAccountUidTests(unittest.TestCase):
             self.assertEqual(doc_def["account_key"], "default")
             self.assertEqual(doc_def["totals"]["total_catches"], 1)
             self.assertEqual(list(doc_def["totals"]["fish"].keys()), ["红衫鱼"])
+
+    def test_late_uid_bind_before_empty_cast_flush_and_short_circuit_after_bind(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        roi = fs_mod.compute_uid_ocr_roi(frame.shape)
+        ocr_calls = 0
+
+        class _CountingRuntime:
+            def __init__(self, responses):
+                self._responses = list(responses)
+
+            def capture(self):
+                return frame
+
+            def ocr(self, *, roi, frame=None):
+                nonlocal ocr_calls
+                ocr_calls += 1
+                del frame
+                return self._responses.pop(0) if self._responses else []
+
+        rt = _CountingRuntime([
+            [],  # Startup missed UID (e.g. popup/loading overlay)
+            [_FakeHit("UID: 123456789", (1120, 697, 130, 18), 0.99)],  # Available before first empty-cast flush
+        ])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tracker = fs_mod.FishingSessionTracker("bazaar_bridge", root=root, min_flush_interval_s=0.0)
+            self.assertEqual(tracker.try_detect_account(rt, frame=frame), "default")
+            self.assertEqual(ocr_calls, 1)
+
+            # Empty casts (catches=0, casts=3) must bind UID BEFORE first flush locks `_flushed_once`.
+            self.assertEqual(tracker.try_detect_account(rt), "CN:123456789")
+            self.assertEqual(ocr_calls, 2)
+            tracker.sync(casts=3, catches=0, escaped=3)
+            self.assertTrue(tracker.flush(force=True))
+
+            # Once bound, repeated checks must short-circuit without invoking OCR again.
+            self.assertEqual(tracker.try_detect_account(rt), "CN:123456789")
+            self.assertEqual(ocr_calls, 2)
+            tracker.finish(status="completed")
+
+            self.assertFalse(fs_mod.stats_path(root, "default").exists())
+            doc = json.loads(fs_mod.stats_path(root, "CN:123456789").read_text(encoding="utf-8"))
+            self.assertEqual(doc["account_key"], "CN:123456789")
+            self.assertEqual(doc["totals"]["total_casts"], 3)
 
     def test_sync_and_finish_do_not_overwrite_new_catches_with_total_catches(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

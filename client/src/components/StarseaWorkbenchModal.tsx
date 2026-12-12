@@ -23,6 +23,8 @@ import {
   type Islet,
 } from '@/utils/handbookStarsea';
 import { DialogFrame } from './ui/DialogFrame';
+import { useIsMobile } from '@/hooks/useIsMobile';
+import { MobileSheet } from './shell/MobileSheet';
 import {
   HandbookCard,
   HandbookChoice,
@@ -57,6 +59,7 @@ type DetailProps = Pick<Props, 'onJumpToCreature' | 'onJumpToFlower' | 'onJumpTo
   islet: Islet;
   visited: boolean;
   compact?: boolean;
+  hideHeader?: boolean;
   getRegion: (region: string) => string;
   onVisit: () => void;
   onHighlight: (id: string) => void;
@@ -68,6 +71,7 @@ function IsletDetails({
   islet,
   visited,
   compact = false,
+  hideHeader = false,
   getRegion,
   onVisit,
   onHighlight,
@@ -108,51 +112,58 @@ function IsletDetails({
   if (compact) {
     return (
       <div className="flex flex-col h-full min-h-0">
-        {/* Sticky non-nested Drawer Header (matches dex-starsea-01-optb-h83.html) */}
-        <header className="shrink-0 flex items-start justify-between gap-2 border-b border-border px-4 py-3.5">
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-accent">
-              {getRegion(islet.region ?? 'encounter')} · {label(islet.type)}
-              {islet.plus ? '（进阶）' : ''}
-            </p>
-            <h3 className="mt-1 text-base font-bold text-text-primary leading-tight truncate">
-              {name}
-            </h3>
-            {islet.unlockVisits != null && (
-              <p className="mt-0.5 text-xs text-text-secondary">
-                {t('handbook.unlockVisits', { count: islet.unlockVisits })}
+        {/* Sticky non-nested Drawer Header (omitted inside MobileSheet where Sheet header carries title/subtitle/action) */}
+        {!hideHeader && (
+          <header className="shrink-0 flex items-start justify-between gap-2 border-b border-border px-4 py-3.5">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-accent">
+                {getRegion(islet.region ?? 'encounter')} · {label(islet.type)}
+                {islet.plus ? '（进阶）' : ''}
               </p>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              aria-pressed={visited}
-              onClick={onVisit}
-              className={clsx(
-                'mp-btn mp-btn-sm',
-                visited &&
-                  '!border-success/45 !bg-success/12 !text-success font-semibold',
+              <h3 className="mt-1 text-base font-bold text-text-primary leading-tight truncate">
+                {name}
+              </h3>
+              {islet.unlockVisits != null && (
+                <p className="mt-0.5 text-xs text-text-secondary">
+                  {t('handbook.unlockVisits', { count: islet.unlockVisits })}
+                </p>
               )}
-            >
-              {visited && <Check className="w-3.5 h-3.5 shrink-0" />}
-              <span>{t(visited ? 'handbook.visited' : 'handbook.markVisited')}</span>
-            </button>
-            {onCloseDrawer && (
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={onCloseDrawer}
-                aria-label={t('common.close')}
-                className="mp-icon-btn !w-8 !h-8"
+                aria-pressed={visited}
+                onClick={onVisit}
+                className={clsx(
+                  'mp-btn mp-btn-sm',
+                  visited &&
+                    '!border-success/45 !bg-success/12 !text-success font-semibold',
+                )}
               >
-                <X className="w-4 h-4" />
+                {visited && <Check className="w-3.5 h-3.5 shrink-0" />}
+                <span>{t(visited ? 'handbook.visited' : 'handbook.markVisited')}</span>
               </button>
-            )}
-          </div>
-        </header>
+              {onCloseDrawer && (
+                <button
+                  type="button"
+                  onClick={onCloseDrawer}
+                  aria-label={t('common.close')}
+                  className="mp-icon-btn !w-8 !h-8"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </header>
+        )}
 
         {/* Scrollable flat Drawer Body (zero nested boxes) */}
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-5">
+          {hideHeader && islet.unlockVisits != null && (
+            <p className="text-xs text-text-secondary">
+              {t('handbook.unlockVisits', { count: islet.unlockVisits })}
+            </p>
+          )}
           {/* 能遇到的生物 */}
           <section id={sectionId + 'creatures'} className="space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -565,6 +576,7 @@ export function StarseaWorkbenchModal({
         ? 'grid'
         : 'map',
   );
+  const isMobile = useIsMobile();
   const [query, setQuery] = useState('');
   const detailSectionId = useId();
   const { owned, saveFailed, toggle } = useHandbookProgress('maapetit-starsea-visited-v1', IDS, open);
@@ -666,35 +678,39 @@ export function StarseaWorkbenchModal({
         title={t('handbook.starsea')}
         saveFailed={saveFailed}
         headerLeft={
-          <div className="mp-rail" role="tablist" aria-label={t('handbook.labels.area')}>
-            <div className="mp-rail-scroll">
-              {regionTabs.map((id) => {
-                const active = region === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => changeRegion(id)}
-                    className={clsx('mp-rail-tab', active && 'is-active')}
-                  >
-                    <span>
-                      {getRegion(id)} ({filterIslets(id, '').length})
-                    </span>
-                  </button>
-                );
-              })}
+          !isMobile ? (
+            <div className="mp-rail" role="tablist" aria-label={t('handbook.labels.area')}>
+              <div className="mp-rail-scroll">
+                {regionTabs.map((id) => {
+                  const active = region === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => changeRegion(id)}
+                      className={clsx('mp-rail-tab', active && 'is-active')}
+                    >
+                      <span>
+                        {getRegion(id)} ({filterIslets(id, '').length})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          ) : undefined
         }
         headerExtra={
           <>
-            <HandbookProgressPill
-              label="星屿探访"
-              current={owned.size}
-              total={IDS.size}
-            />
+            {!isMobile && (
+              <HandbookProgressPill
+                label="星屿探访"
+                current={owned.size}
+                total={IDS.size}
+              />
+            )}
             <div className="mp-segmented" role="group" aria-label={t('handbook.layout')}>
               {viewModes.map((id) => (
                 <button
@@ -714,9 +730,34 @@ export function StarseaWorkbenchModal({
           </>
         }
       >
+        {isMobile && (
+          <div className="shrink-0 border-b border-border bg-bg-canvas px-3 py-2">
+            <div className="mp-rail w-full" role="tablist" aria-label={t('handbook.labels.area')}>
+              <div className="mp-rail-scroll">
+                {regionTabs.map((id) => {
+                  const active = region === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => changeRegion(id)}
+                      className={clsx('mp-rail-tab', active && 'is-active')}
+                    >
+                      <span>
+                        {getRegion(id)} ({filterIslets(id, '').length})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {/* Left Stage: Search + Region visited count + Option B Map (or Grid/List for encounters) */}
-          <div className="flex-1 min-w-0 flex flex-col overflow-y-auto px-6 py-4 gap-3.5">
+          <div className="flex-1 min-w-0 flex flex-col overflow-y-auto px-3 py-3 md:px-6 md:py-4 gap-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2.5 flex-1 min-w-[200px] max-w-[360px]">
                 <HandbookSearch
@@ -798,8 +839,8 @@ export function StarseaWorkbenchModal({
             )}
           </div>
 
-          {/* Non-blocking right compact data-only drawer (map view only, collapsed when unselected) */}
-          {map && effectiveView === 'map' && islet && (
+          {/* Non-blocking right compact data-only drawer on desktop; Mobile uses bottom MobileSheet so star map stays full-width */}
+          {!isMobile && map && effectiveView === 'map' && islet && (
             <aside
               aria-label={handbookName(islet.names, locale)}
               className="w-[360px] max-w-[42vw] shrink-0 border-l border-border bg-bg-elevated flex flex-col overflow-hidden"
@@ -820,8 +861,54 @@ export function StarseaWorkbenchModal({
           )}
         </div>
 
-        {/* Centered DialogFrame for Grid/List/Encounter islet details */}
-        {effectiveView !== 'map' && islet && (
+        {/* Mobile bottom sheet for all islet details (unified single-layer header + body) */}
+        {isMobile && islet && (
+          <MobileSheet
+            open
+            onClose={() => setSelected(null)}
+            title={handbookName(islet.names, locale)}
+            subtitle={
+              <span className="font-semibold text-accent">
+                {getRegion(islet.region ?? 'encounter')} ·{' '}
+                {t(`handbook.labels.${islet.type}`, { defaultValue: islet.type })}
+                {islet.plus ? '（进阶）' : ''}
+              </span>
+            }
+            headerRight={
+              <button
+                type="button"
+                aria-pressed={owned.has(islet.id)}
+                onClick={() => toggle(islet.id)}
+                className={clsx(
+                  'mp-btn mp-btn-sm',
+                  owned.has(islet.id) &&
+                    '!border-success/45 !bg-success/12 !text-success font-semibold',
+                )}
+              >
+                {owned.has(islet.id) && <Check className="w-3.5 h-3.5 shrink-0" />}
+                <span>{t(owned.has(islet.id) ? 'handbook.visited' : 'handbook.markVisited')}</span>
+              </button>
+            }
+            maxHeight="72dvh"
+            bodyClassName="overflow-hidden"
+          >
+            <IsletDetails
+              key={islet.id}
+              islet={islet}
+              visited={owned.has(islet.id)}
+              compact
+              hideHeader
+              getRegion={getRegion}
+              onVisit={() => toggle(islet.id)}
+              onSelect={selectIslet}
+              onHighlight={showHighlight}
+              {...links}
+            />
+          </MobileSheet>
+        )}
+
+        {/* Centered DialogFrame for Desktop Grid/List/Encounter islet details */}
+        {!isMobile && effectiveView !== 'map' && islet && (
           <DialogFrame
             open
             onClose={() => setSelected(null)}
