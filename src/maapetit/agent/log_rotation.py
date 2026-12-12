@@ -122,7 +122,8 @@ class AgentLogRotator:
         switched = False
         rotated = False
         try:
-            self._set_log_dir(str(staging_dir))
+            if self._set_log_dir(str(staging_dir)) is False:
+                return False
             switched = True
             backup_path = _next_backup_path(self.log_dir, self._now_factory())
             try:
@@ -134,12 +135,16 @@ class AgentLogRotator:
             return False
         finally:
             if switched:
+                restored = False
                 try:
-                    self._set_log_dir(str(self.log_dir))
+                    restored = self._set_log_dir(str(self.log_dir)) is not False
                 except Exception:
-                    pass
-                _rescue_non_maafw_entries(staging_dir, self.log_dir)
-            shutil.rmtree(staging_dir, ignore_errors=True)
+                    restored = False
+                if restored:
+                    _rescue_non_maafw_entries(staging_dir, self.log_dir)
+                    shutil.rmtree(staging_dir, ignore_errors=True)
+            else:
+                shutil.rmtree(staging_dir, ignore_errors=True)
         return rotated
 
 

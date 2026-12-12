@@ -520,12 +520,26 @@ fn collect_files_recursively(dir: &Path, archive_prefix: &str) -> Result<Vec<Exp
     let mut stack = vec![dir.to_path_buf()];
 
     while let Some(current_dir) = stack.pop() {
-        let entries = std::fs::read_dir(&current_dir)
-            .map_err(|e| format!("读取目录失败 [{}]: {}", current_dir.display(), e))?;
+        let entries = match std::fs::read_dir(&current_dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound && current_dir.as_path() != dir => {
+                continue;
+            }
+            Err(e) => {
+                return Err(format!("读取目录失败 [{}]: {}", current_dir.display(), e));
+            }
+        };
 
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
+                if path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| name == super::storage_cleanup::ROTATE_STAGING_DIR_NAME)
+                {
+                    continue;
+                }
                 stack.push(path);
                 continue;
             }
@@ -597,6 +611,9 @@ fn collect_debug_subdir_files(
         let Some(dir_name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
             continue;
         };
+        if dir_name == super::storage_cleanup::ROTATE_STAGING_DIR_NAME {
+            continue;
+        }
 
         for export in collect_files_recursively(&path, &dir_name)? {
             if has_extension(&export.source_path, extensions) {
@@ -811,6 +828,7 @@ pub fn clear_log_files(
     // 先将主进程当前打开的 debug/maafw.log 轮转为 .bak 以释放 Windows 文件句柄，确保手动清空后能真正释放空间。
     super::storage_cleanup::rotate_active_maafw_log_if_oversized(&state, &debug_dir, 1);
 
+    let _cleanup_guard = super::storage_cleanup::lock_log_cleanup();
     let mut deleted = clear_log_dirs(
         &debug_dir,
         &data_dir.join(DEBUG_EXPORTS_DIR),

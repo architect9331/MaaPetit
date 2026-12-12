@@ -40,8 +40,18 @@ pub const ACTIVE_MAAFW_LOG_ROTATE_BYTES: u64 = 48 * 1024 * 1024;
 /// 自动清理的近期保护窗口：最近 10 分钟内修改的文件跳过，避免影响正在进行的排查或诊断上报
 pub const RECENT_FILE_GRACE_SECS: u64 = 10 * 60;
 
-const ROTATE_STAGING_DIR_NAME: &str = ".rotate_staging";
+pub const ROTATE_STAGING_DIR_NAME: &str = ".rotate_staging";
 static ACTIVE_LOG_ROTATE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static LOG_CLEANUP_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+/// 串行化日志清理入口（启动异步预算裁剪、定时清理、容量裁剪与手动清空），
+/// 防止多线程同时扫描同一批旧文件时因 `NotFound` 漏扣减而突破最小保留下限。
+pub fn lock_log_cleanup() -> std::sync::MutexGuard<'static, ()> {
+    LOG_CLEANUP_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// WebView2 纯缓存自动清理触发阈值：150 MB
 pub const WEBVIEW_AUTO_PRUNE_THRESHOLD_BYTES: u64 = 150 * 1024 * 1024;
@@ -181,7 +191,7 @@ fn collect_files_recursive(dir: &Path, skip_subdir_names: &[&str], out: &mut Vec
         let path = entry.path();
         if ft.is_dir() {
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if skip_subdir_names.contains(&name) {
+                if name == ROTATE_STAGING_DIR_NAME || skip_subdir_names.contains(&name) {
                     continue;
                 }
             }
@@ -269,6 +279,13 @@ pub fn remove_empty_subdirs(dir: &Path) {
             continue;
         }
         let path = entry.path();
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| name == ROTATE_STAGING_DIR_NAME)
+        {
+            continue;
+        }
         remove_empty_subdirs(&path);
         let _ = std::fs::remove_dir(&path);
     }
@@ -382,12 +399,12 @@ where
     // 3. 无论重命名是否成功，必须切回 `debug_dir`，让框架打开全新的 `debug/maafw.log`
     let restore_result = set_log_dir(debug_dir);
 
-    // 4. 迁回极短窗口内可能落入临时目录的非 maafw 产物，再删除临时目录中的过渡日志
+    // 4. 仅在确认已切回 `debug_dir` 后再迁回产物并删除临时目录，避免恢复失败时删掉仍在写入的目录
+    restore_result?;
     rescue_non_maafw_entries(&staging_dir, debug_dir);
     let mut ignored = CleanupStats::default();
     remove_dir_tree_counted(&staging_dir, &mut ignored);
 
-    restore_result?;
     match rename_result {
         Ok(()) => Ok(true),
         Err(err) => {
@@ -803,6 +820,15 @@ pub fn enforce_log_size_budgets_at(
     exclude_file_name: Option<&str>,
     now: SystemTime,
 ) -> CleanupStats {
+    let _guard = lock_log_cleanup();
+    enforce_log_size_budgets_unlocked(data_dir, exclude_file_name, now)
+}
+
+fn enforce_log_size_budgets_unlocked(
+    data_dir: &Path,
+    exclude_file_name: Option<&str>,
+    now: SystemTime,
+) -> CleanupStats {
     let mut stats = CleanupStats::default();
     let debug_dir = data_dir.join(DEBUG_DIR);
     let logs_dir = data_dir.join(LOGS_DIR);
@@ -831,11 +857,7 @@ pub fn enforce_log_size_budgets_at(
     );
 
     let mut other_log_files = Vec::new();
-    collect_files_recursive(
-        &debug_dir,
-        &["vision", "on_error", ROTATE_STAGING_DIR_NAME],
-        &mut other_log_files,
-    );
+    collect_files_recursive(&debug_dir, &["vision", "on_error"], &mut other_log_files);
     collect_files_recursive(&logs_dir, &[], &mut other_log_files);
     trim_files_to_budget(
         other_log_files,
@@ -872,6 +894,7 @@ pub fn cleanup_logs_with_policy_at(
     exclude_file_name: Option<&str>,
     now: SystemTime,
 ) -> CleanupStats {
+    let _guard = lock_log_cleanup();
     let mut stats = CleanupStats::default();
     let debug_dir = data_dir.join(DEBUG_DIR);
     let logs_dir = data_dir.join(LOGS_DIR);
@@ -900,7 +923,7 @@ pub fn cleanup_logs_with_policy_at(
     }
 
     // 2. 分区容量上限兜底 + 回收空子目录（始终执行）
-    let budget_stats = enforce_log_size_budgets_at(data_dir, exclude_file_name, now);
+    let budget_stats = enforce_log_size_budgets_unlocked(data_dir, exclude_file_name, now);
     stats.deleted_files = stats
         .deleted_files
         .saturating_add(budget_stats.deleted_files);
@@ -1756,6 +1779,90 @@ mod tests {
             .collect();
         assert_eq!(backups.len(), 1);
         assert_eq!(fs::metadata(&backups[0]).unwrap().len(), 2048);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn collect_files_recursive_skips_nested_rotate_staging_dirs() {
+        let root = temp_root("skip_nested_staging");
+        let now = SystemTime::now();
+        let debug_dir = root.join(DEBUG_DIR);
+
+        let root_staging = debug_dir.join(ROTATE_STAGING_DIR_NAME).join("maafw.log");
+        let agent_staging = debug_dir
+            .join("agent")
+            .join(ROTATE_STAGING_DIR_NAME)
+            .join("maafw.log");
+        let agent_log = debug_dir.join("agent").join("maafw.log");
+        write_sized_file(&root_staging, 100, 3600, now);
+        write_sized_file(&agent_staging, 100, 3600, now);
+        write_sized_file(&agent_log, 100, 3600, now);
+
+        let mut files = Vec::new();
+        collect_files_recursive(&debug_dir, &["vision", "on_error"], &mut files);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, agent_log);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rotate_maafw_log_in_dir_preserves_staging_if_restore_fails_and_recovers_on_rename_err() {
+        let root = temp_root("rotate_maafw_edges");
+        let debug_dir = root.join(DEBUG_DIR);
+        let active_log = debug_dir.join("maafw.log");
+        write_sized_file(&active_log, 2048, 0, SystemTime::now());
+
+        // 1. 重命名失败时（例如活动文件在切换期间消失或被占用）应切回 debug_dir、清理 staging 并返回 Ok(false)
+        let mut calls = Vec::new();
+        let rotated = rotate_maafw_log_in_dir(&debug_dir, 1024, |dir| {
+            calls.push(dir.to_path_buf());
+            if dir.ends_with(ROTATE_STAGING_DIR_NAME) {
+                let _ = fs::remove_file(&active_log);
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(!rotated);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1], debug_dir);
+        assert!(!debug_dir.join(ROTATE_STAGING_DIR_NAME).exists());
+
+        // 2. 切回 debug_dir 失败时，不应删掉框架仍可能指向的 staging 目录
+        write_sized_file(&active_log, 2048, 0, SystemTime::now());
+        let err = rotate_maafw_log_in_dir(&debug_dir, 1024, |dir| {
+            if dir == debug_dir {
+                Err("restore failed".to_string())
+            } else {
+                Ok(())
+            }
+        });
+        assert!(err.is_err());
+        assert!(debug_dir.join(ROTATE_STAGING_DIR_NAME).is_dir());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn log_cleanup_entries_serialize_via_process_lock() {
+        let root = temp_root("cleanup_lock_serial");
+        let now = SystemTime::now();
+        write_sized_file(&root.join("debug/sample.log"), 64, 3600, now);
+
+        let guard = lock_log_cleanup();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let root_clone = root.clone();
+        let worker = std::thread::spawn(move || {
+            let _ = enforce_log_size_budgets_at(&root_clone, None, now);
+            let _ = tx.send(());
+        });
+
+        // 持锁期间另一线程必须阻塞等待，不能并发进入清理逻辑
+        assert!(rx.recv_timeout(Duration::from_millis(80)).is_err());
+        drop(guard);
+        assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok());
+        worker.join().unwrap();
 
         let _ = fs::remove_dir_all(&root);
     }

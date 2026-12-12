@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from maapetit.agent.log_rotation import AgentLogRotator
 
@@ -71,6 +72,42 @@ class TestAgentLogRotation(unittest.TestCase):
             self.assertFalse((log_dir / ".rotate_staging").exists())
             self.assertTrue((log_dir / "on_error" / "cap.jpg").is_file())
 
+    def test_aborts_when_initial_set_log_dir_raises_or_returns_false(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log_dir = Path(tmp)
+            active = log_dir / "maafw.log"
+            active.write_bytes(b"b" * 2048)
+
+            def raising_set_log_dir(_target: str) -> None:
+                raise RuntimeError("transient error")
+
+            rotator_raise = AgentLogRotator(
+                log_dir,
+                raising_set_log_dir,
+                max_bytes=1024,
+                check_interval_secs=0.0,
+            )
+            self.assertFalse(rotator_raise.maybe_rotate())
+            self.assertTrue(active.is_file())
+            self.assertFalse((log_dir / ".rotate_staging").exists())
+
+            calls: list[str] = []
+
+            def returning_false(target: str) -> bool:
+                calls.append(target)
+                return False
+
+            rotator_false = AgentLogRotator(
+                log_dir,
+                returning_false,
+                max_bytes=1024,
+                check_interval_secs=0.0,
+            )
+            self.assertFalse(rotator_false.maybe_rotate())
+            self.assertEqual(calls, [str(log_dir / ".rotate_staging")])
+            self.assertTrue(active.is_file())
+            self.assertFalse((log_dir / ".rotate_staging").exists())
+
     def test_restores_log_dir_if_rename_fails_without_raising(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             log_dir = Path(tmp)
@@ -78,20 +115,43 @@ class TestAgentLogRotation(unittest.TestCase):
             active.write_bytes(b"b" * 2048)
             calls: list[str] = []
 
-            def failing_set_log_dir(target: str) -> None:
+            def ok_set_log_dir(target: str) -> bool:
                 calls.append(target)
-                if len(calls) == 1:
-                    raise RuntimeError("transient error")
+                return True
 
             rotator = AgentLogRotator(
                 log_dir,
-                failing_set_log_dir,
+                ok_set_log_dir,
                 max_bytes=1024,
                 check_interval_secs=0.0,
             )
-            self.assertFalse(rotator.maybe_rotate())
+            with patch.object(Path, "rename", side_effect=PermissionError("locked")):
+                self.assertFalse(rotator.maybe_rotate())
+
+            self.assertEqual(calls, [str(log_dir / ".rotate_staging"), str(log_dir)])
             self.assertTrue(active.is_file())
             self.assertFalse((log_dir / ".rotate_staging").exists())
+
+    def test_preserves_staging_dir_if_restore_returns_false(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log_dir = Path(tmp)
+            active = log_dir / "maafw.log"
+            active.write_bytes(b"c" * 2048)
+            calls: list[str] = []
+
+            def fail_on_restore(target: str) -> bool:
+                calls.append(target)
+                return Path(target) != log_dir
+
+            rotator = AgentLogRotator(
+                log_dir,
+                fail_on_restore,
+                max_bytes=1024,
+                check_interval_secs=0.0,
+            )
+            self.assertTrue(rotator.maybe_rotate())
+            self.assertEqual(calls, [str(log_dir / ".rotate_staging"), str(log_dir)])
+            self.assertTrue((log_dir / ".rotate_staging").is_dir())
 
 
 if __name__ == "__main__":
