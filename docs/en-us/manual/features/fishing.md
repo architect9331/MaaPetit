@@ -37,6 +37,7 @@ Coastal Patrol is built for long AFK sessions across starter and expanded Level 
 | **Auto-Eat Food at 0 Stamina** | All 3 modes | `Enabled` (default), `Disabled` | Eats quick-slot food (`Z`) at `0` stamina before casting; stops safely when no food remains |
 | **Log Caught Fish Names** | All 3 modes | `Enabled` (default), `Disabled` | Recognizes caught species names and writes session totals to logs and the Fishing Report |
 | **Custom Stop Condition** | Coastal Patrol & Spot Auto-Fishing | `Disabled` (default), `Enabled` (Target Catches / Max Duration in minutes) | Enter one or both positive integers; whichever is reached first ends the task safely (focus-loss pause and queue wait are excluded from duration; empty casts and line snaps are excluded from catches) |
+| **Stop When No Fish Are Caught** | Coastal Patrol | Minutes (default: 5; 0 disables) | Stops the task with an error after this long without a successful catch. The timer starts with the task and resets on each catch, excluding queue time and focus-loss pauses. |
 | **Auto-Claim Loomi Footprints** | Coastal Patrol & Spot Auto-Fishing | `Disabled` (default), `Enabled` | Checks the top-right Loomi Footprints gift badge on startup and between catches, claims ready permanent/daily rewards, and restores the camera to keep fishing |
 
 ## Shared Protections
@@ -47,6 +48,8 @@ Coastal Patrol is built for long AFK sessions across starter and expanded Level 
 ## Radiant Catches & Fishing Report
 
 MaaPetit parses both standard catch toasts and descriptive dialogue bubbles shown on first-time catches or **Radiant** specimens, recording exact species names alongside purple, gold, golden-rim, and **Radiant** flags.
+
+In **Coastal Patrol Fishing**, enable **Auto-save Radiant Catch Screenshots (experimental)** to save one PNG per detected Radiant catch before fishing resumes, even when species-name tracking is off. **Hide UID in Screenshots** is on by default; turn it off to keep the original frame. Use the folder picker to change the destination, or leave it blank to use `config/fishing_screenshots/` under the MaaPetit project folder. The option is off by default.
 
 Click **Statistics & Fishing Report** (bar-chart icon in the top-right title bar) to inspect:
 

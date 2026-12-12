@@ -18,8 +18,6 @@ use tauri::{AppHandle, State};
 use super::app_config::AppConfigState;
 use super::credential_store as store;
 
-/// 凭据库服务名（与 credential_store 中的常量保持一致）。
-pub const SERVICE_NAME: &str = store::SERVICE;
 /// 元数据版本。后续若更换存储后端/账户命名，可据此迁移。
 pub const CREDENTIAL_VERSION: u32 = 1;
 

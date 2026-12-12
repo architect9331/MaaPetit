@@ -18,6 +18,25 @@ const genericNames = new Set(['种子', '家具', '服饰', '物品', '围栏', 
 const aliases: Readonly<Record<string, string>> = {
   '雏菊': '黄雏菊', '月季': '粉月季', '百合': '白百合', '帝王花': '红帝王花', '向日葵': '黄向日葵', '朱顶红': '红朱顶红',
 };
+/** Explicit representative icon mappings for structured non-aggregator UI surfaces (no substring fallback). */
+export const STRUCTURED_ITEM_ALIASES: Readonly<Record<string, string>> = {
+  '海鱼': '蓝鳍金枪鱼',
+  '淡水鱼': '虹鳟',
+  '任意鱼类': '红月雷龙',
+  '虾类': '天使红虾',
+  '贝类': '油画海扇蛤',
+  '龙虾': '波纹龙虾',
+  '蘑菇': '平菇',
+  '水果类': '草莓',
+  '鲜花': '黄雏菊',
+  '香槟雏菊': '淡粉雏菊',
+  '小丽花': '淡粉小丽花',
+  '风铃草': '淡蓝风铃草',
+  '美人蕉': '红美人蕉',
+  '大花马齿苋': '白大花马齿苋',
+  '百子莲': '紫百子莲',
+  '冰凌花': '浅蓝冰凌花',
+};
 const cache = new Map<string, readonly AggregatorItemIcon[]>();
 const normalize = (name: string) => name.normalize('NFKC').trim().replace(/\s+/g, ' ');
 const socialOnly = (name: string) => /^(?:互刷|互赞|互访|交友|求好友|加好友|求赞|帮刷|求帮刷|蹲好友)/.test(name);
@@ -26,6 +45,18 @@ function exact(name: string): AggregatorItemIcon | undefined {
   const label = Object.prototype.hasOwnProperty.call(paths, name) ? name : Object.prototype.hasOwnProperty.call(aliases, name) ? aliases[name] : name.replace(/色(?=雏菊|月季|百合|帝王花|向日葵|朱顶红)/g, '');
   const path = Object.prototype.hasOwnProperty.call(paths, label) ? paths[label] : '';
   return WIKI_ICON_PATH.test(path) ? { label, url: `${typeof window === 'undefined' ? '/api' : getApiBase()}/aggregator/icon?name=${encodeURIComponent(label)}`, fallbackUrl: WIKI_ICON_BASE + path } : undefined;
+}
+/** Strict exact-match + explicit structured alias lookup for crops, flowers, recipes and fishing UI. */
+export function resolveExactItemIcon(rawName: string): AggregatorItemIcon | undefined {
+  const name = normalize(rawName).slice(0, 128);
+  if (!name) return undefined;
+  const direct = exact(name);
+  if (direct) return { ...direct };
+  if (Object.prototype.hasOwnProperty.call(STRUCTURED_ITEM_ALIASES, name)) {
+    const mapped = exact(STRUCTURED_ITEM_ALIASES[name]);
+    if (mapped) return { ...mapped };
+  }
+  return undefined;
 }
 /** Invoked only after the local HTTP image fails. No work happens during matching. */
 export async function aggregatorIconFallback(icon: AggregatorItemIcon): Promise<string> {
