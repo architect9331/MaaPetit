@@ -313,7 +313,6 @@
     "ShopBuy_CustomLoops": {
       "type": "input",
       "label": "$option.ShopBuy_CustomLoops.label",
-      "description": "$option.ShopBuy_CustomLoops.description",
       "inputs": [
         {
           "name": "custom_loops",
