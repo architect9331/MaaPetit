@@ -1,3 +1,4 @@
+import { beginDelivery, finishDelivery } from '@/utils/notificationDeliveryHistory';
 import i18n, { getInterfaceLangKey, setLanguage as setI18nLanguage } from '@/i18n';
 import { saveConfig } from '@/services/configService';
 import {
@@ -32,10 +33,12 @@ import {
   clampAddTaskPanelHeight,
   DEFAULT_MAX_LOGS_PER_INSTANCE,
   defaultAddTaskPanelHeight,
+  defaultDebugOverlaySettings,
   defaultExternalNotificationSettings,
   defaultFishingOverlaySettings,
   defaultMirrorChyanSettings,
   normalizeAutoUpdateInterval,
+  normalizeDebugOverlaySettings,
   defaultWindowSize,
   normalizeAddTaskPanelHeight,
 } from '@/types/config';
@@ -656,14 +659,14 @@ export const useAppStore = create<AppState>()(
     activeInstanceId: null,
     nextInstanceNumber: 1,
 
-    createInstance: (name, exactName) => {
+    createInstance: (name, exactName, options) => {
       const id = generateId();
       const instanceNumber = get().nextInstanceNumber;
       const pi = get().projectInterface;
 
-      // 只添加 default_check 为 true 的任务
+      // 新建空白实例时保持 0 任务；否则按 default_check 预填默认任务
       const defaultTasks: SelectedTask[] = [];
-      if (pi) {
+      if (pi && !options?.blank) {
         // 获取默认控制器名称，用于检查任务兼容性
         const defaultControllerName = pi.controller[0]?.name;
 
@@ -1673,6 +1676,7 @@ export const useAppStore = create<AppState>()(
           localLayout?.connectionPanelExpanded ?? config.settings.connectionPanelExpanded ?? true,
         welcomeShownHash: config.settings.welcomeShownHash ?? '',
         devMode: config.settings.devMode ?? false,
+        debugOverlay: normalizeDebugOverlaySettings(config.settings.debugOverlay),
         tcpCompatMode: config.settings.tcpCompatMode ?? false,
         allowLanAccess: config.settings.allowLanAccess ?? false,
         webServerEnabled: config.settings.webServerEnabled ?? false,
@@ -1681,6 +1685,7 @@ export const useAppStore = create<AppState>()(
         autoRunOnLaunch: config.settings.autoRunOnLaunch ?? false,
         autoStartRemovedInstanceName: config.settings.autoStartRemovedInstanceName,
         minimizeToTray: config.settings.minimizeToTray ?? false,
+        releaseWindowWhenIdle: config.settings.releaseWindowWhenIdle ?? true,
         hdrCaptureMode: normalizeHdrCaptureMode(config.settings.hdrCaptureMode),
         hdrBrightness: clampHdrBrightness(config.settings.hdrBrightness),
         fishingOverlay: normalizeFishingOverlaySettings(config.settings.fishingOverlay),
@@ -1778,9 +1783,13 @@ export const useAppStore = create<AppState>()(
     instanceCurrentTaskId: {},
     instanceTaskStatus: {},
 
-    setInstanceConnectionStatus: (instanceId, status) => {
+    setInstanceConnectionStatus: (instanceId, status, options) => {
       const previousStatus = get().instanceConnectionStatus[instanceId];
-      if (previousStatus === 'Connected' && status === 'Disconnected') {
+      if (
+        previousStatus === 'Connected' &&
+        status === 'Disconnected' &&
+        !options?.keepRuntimeState
+      ) {
         get().clearControllerRuntimeState(instanceId);
       }
 
@@ -2059,6 +2068,13 @@ export const useAppStore = create<AppState>()(
           }
         }
 
+        // 前端正在连接、后端还没连上（或实例还没创建）时保留「正在连接」，由连接流程收尾
+        for (const [instanceId, status] of Object.entries(currentState.instanceConnectionStatus)) {
+          if (status === 'Connecting' && connectionStatus[instanceId] !== 'Connected') {
+            connectionStatus[instanceId] = 'Connecting';
+          }
+        }
+
         return {
           instances: updatedInstances,
           instanceConnectionStatus: connectionStatus,
@@ -2239,6 +2255,13 @@ export const useAppStore = create<AppState>()(
     devMode: false,
     setDevMode: (devMode) => set({ devMode }),
 
+    // 独立调试信息悬浮窗
+    debugOverlay: { ...defaultDebugOverlaySettings },
+    setDebugOverlay: (patch) =>
+      set((state) => ({
+        debugOverlay: normalizeDebugOverlaySettings({ ...state.debugOverlay, ...patch }),
+      })),
+
     // 通信兼容模式
     tcpCompatMode: false,
     explorationEnabled: false,
@@ -2296,6 +2319,10 @@ export const useAppStore = create<AppState>()(
         loggers.app.error('设置托盘选项失败:', err);
       }
     },
+
+    // 没有任务时断开游戏窗口
+    releaseWindowWhenIdle: true,
+    setReleaseWindowWhenIdle: (enabled) => set({ releaseWindowWhenIdle: enabled }),
 
     // Windows HDR 画面兼容设置（亮度与 auto<->force 热更新，无需重连）
     hdrCaptureMode: 'auto',
@@ -2377,8 +2404,16 @@ export const useAppStore = create<AppState>()(
           configs: state.externalNotification.configs.filter((c) => c.id !== id),
         },
       })),
-    lastNotificationDispatch: null,
-    setLastNotificationDispatch: (value) => set({ lastNotificationDispatch: value }),
+    notificationDeliveryHistory: { generation: 0, pendingTests: new Map(), channels: {}, latest: null },
+    beginNotificationDispatch: (ids, source) => {
+      const history = beginDelivery(get().notificationDeliveryHistory, ids, source);
+      set({ notificationDeliveryHistory: history });
+      return history.generation;
+    },
+    finishNotificationDispatch: (generation, results, source) =>
+      set((state) => ({
+        notificationDeliveryHistory: finishDelivery(state.notificationDeliveryHistory, generation, results, source, Date.now()),
+      })),
 
     // 前置动作连接延迟（默认 5 秒）
     preActionConnectDelaySec: 5,
@@ -2799,6 +2834,7 @@ function generateConfig(): MxuConfig {
           proxy: state.proxySettings,
           welcomeShownHash: state.welcomeShownHash,
           devMode: state.devMode,
+          debugOverlay: state.debugOverlay,
           tcpCompatMode: state.tcpCompatMode,
           explorationEnabled: state.explorationEnabled,
           exploration: state.explorationSettings,
@@ -2809,6 +2845,7 @@ function generateConfig(): MxuConfig {
           autoRunOnLaunch: state.autoRunOnLaunch,
           autoStartRemovedInstanceName: state.autoStartRemovedInstanceName,
           minimizeToTray: state.minimizeToTray,
+          releaseWindowWhenIdle: state.releaseWindowWhenIdle,
           hdrCaptureMode: state.hdrCaptureMode,
           hdrBrightness: state.hdrBrightness,
           fishingOverlay: state.fishingOverlay,
@@ -2980,6 +3017,7 @@ useAppStore.subscribe(
       proxySettings: state.proxySettings,
       welcomeShownHash: state.welcomeShownHash,
       devMode: state.devMode,
+      debugOverlay: state.debugOverlay,
       tcpCompatMode: state.tcpCompatMode,
       explorationEnabled: state.explorationEnabled,
       explorationSettings: state.explorationSettings,
@@ -2990,6 +3028,7 @@ useAppStore.subscribe(
       autoRunOnLaunch: state.autoRunOnLaunch,
       autoStartRemovedInstanceName: state.autoStartRemovedInstanceName,
       minimizeToTray: state.minimizeToTray,
+      releaseWindowWhenIdle: state.releaseWindowWhenIdle,
       hdrCaptureMode: state.hdrCaptureMode,
       hdrBrightness: state.hdrBrightness,
       fishingOverlay: state.fishingOverlay,

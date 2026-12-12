@@ -9,7 +9,7 @@
   },
   "name": "MaaPetit",
   "label": "MaaPetit",
-  "version": "0.2.6-beta.1",
+  "version": "0.2.6-beta.3",
   "welcome": "$interface.welcome",
   "description": "$interface.description",
   "contact": "$interface.contact",
@@ -127,6 +127,11 @@
       "icon": "Compass"
     },
     {
+      "name": "experimental",
+      "label": "$group.experimental.label",
+      "icon": "FlaskConical"
+    },
+    {
       "name": "daily",
       "label": "$group.daily.label",
       "description": "$group.daily.description",
@@ -146,10 +151,12 @@
     "tasks/Routine.json",
     "tasks/Fishing.json",
     "tasks/Cooking.json",
+    "tasks/TreeChopping.json",
     "tasks/CloseGame.json",
     "tasks/Daily.json",
     "tasks/Exploration.json",
-    "tasks/Presets.json"
+    "tasks/Presets.json",
+    "tasks/AutoRecovery.json"
   ],
   "task": []
 }

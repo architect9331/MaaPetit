@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { CheckCircle, Loader2, X } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
 import { clearUpdateCompleteInfo, setLastSeenAppVersion } from '@/services/updateService';
 import { simpleMarkdownToHtml } from '@/services/contentResolver';
 import { ModalPortal, useModalFocusTrap } from './ui/Modal';
+import { DialogFrame } from './ui/DialogFrame';
 
 /** Shows non-dismissible installing overlay during auto-update and release notes after restart. */
 export function InstallConfirmModal() {
@@ -13,15 +14,21 @@ export function InstallConfirmModal() {
   const open = useAppStore(state => state.showInstallConfirmModal);
   const installStatus = useAppStore(state => state.installStatus);
   const updateInfo = useAppStore(state => state.updateInfo);
-  const ref = useRef<HTMLDivElement>(null);
+  const installingRef = useRef<HTMLDivElement>(null);
+  const isInstalling = installStatus === 'installing' && Boolean(updateInfo);
+
+  useModalFocusTrap({
+    active: isInstalling,
+    containerRef: installingRef,
+    initialFocusRef: installingRef,
+    onEscape: () => {},
+  });
 
   const close = useCallback(() => {
     if (info) setLastSeenAppVersion(info.newVersion);
     useAppStore.getState().setShowInstallConfirmModal(false);
     useAppStore.getState().setJustUpdatedInfo(null);
   }, [info]);
-
-  useModalFocusTrap({ containerRef: ref, active: Boolean(info) && open, onEscape: close });
 
   useEffect(() => {
     if (info && open) {
@@ -30,16 +37,21 @@ export function InstallConfirmModal() {
     }
   }, [info, open]);
 
-  if (installStatus === 'installing' && updateInfo) {
+  if (isInstalling && updateInfo) {
     return (
       <ModalPortal>
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+        <div
+          data-mp-blocking-modal="true"
+          className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-[160] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+        >
           <div
+            ref={installingRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-labelledby="update-installing-title"
             data-testid="update-installing"
-            className="mxu-overlay-surface w-full max-w-md rounded-xl border border-border bg-bg-secondary text-text-primary shadow-2xl p-6 flex flex-col items-center gap-4 text-center"
+            className="mxu-overlay-surface w-full max-w-md rounded-[8px] border border-border bg-bg-elevated text-text-primary shadow-2xl p-6 flex flex-col items-center gap-4 text-center outline-none focus:outline-none"
           >
             <Loader2 className="w-10 h-10 text-accent animate-spin" aria-hidden="true" />
             <div className="space-y-1.5">
@@ -59,61 +71,31 @@ export function InstallConfirmModal() {
   if (!info || !open) return null;
 
   return (
-    <ModalPortal>
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-        onMouseDown={event => {
-          if (event.target === event.currentTarget) close();
-        }}
-      >
-        <div
-          ref={ref}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="update-changelog-title"
-          data-testid="update-changelog"
-          className="mxu-overlay-surface w-full max-w-xl max-h-[78vh] flex flex-col overflow-hidden rounded-xl border border-border bg-bg-secondary text-text-primary shadow-2xl"
-        >
-          <header className="px-5 py-4 border-b border-border flex items-start gap-3 shrink-0">
-            <CheckCircle className="w-6 h-6 mt-0.5 text-success shrink-0" aria-hidden="true" />
-            <div className="flex-1 min-w-0">
-              <h2 id="update-changelog-title" className="font-semibold">
-                {t('silentUpdate.updated', { version: info.newVersion })}
-              </h2>
-              <p className="text-xs text-text-secondary font-mono mt-1">
-                {info.previousVersion} → {info.newVersion}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={close}
-              aria-label={t('common.close')}
-              className="p-1.5 rounded-lg hover:bg-bg-hover"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </header>
-          <div className="p-5 overflow-y-auto min-h-0 text-sm leading-relaxed">
-            {info.releaseNote ? (
-              <div
-                className="prose prose-sm max-w-none text-text-secondary"
-                dangerouslySetInnerHTML={{ __html: simpleMarkdownToHtml(info.releaseNote) }}
-              />
-            ) : (
-              <p className="text-text-muted">{t('mirrorChyan.noReleaseNotes')}</p>
-            )}
-          </div>
-          <footer className="px-5 py-3 border-t border-border shrink-0 flex justify-end">
-            <button
-              type="button"
-              onClick={close}
-              className="px-4 py-2 rounded-lg bg-accent text-on-accent text-sm font-medium"
-            >
-              {t('silentUpdate.gotIt')}
-            </button>
-          </footer>
+    <DialogFrame
+      open
+      onClose={close}
+      width={560}
+      title={t('silentUpdate.updated', { version: info.newVersion })}
+      closeLabel={t('common.close')}
+      footer={
+        <button type="button" onClick={close} className="mp-btn mp-btn-sm mp-btn-primary">
+          {t('silentUpdate.gotIt')}
+        </button>
+      }
+    >
+      <div data-testid="update-changelog" className="space-y-3 text-sm leading-relaxed">
+        <div className="inline-flex items-center rounded-full border border-border bg-bg-panel px-2.5 py-0.5 text-xs font-mono text-text-secondary">
+          {info.previousVersion} → {info.newVersion}
         </div>
+        {info.releaseNote ? (
+          <div
+            className="prose prose-sm max-w-none text-text-secondary"
+            dangerouslySetInnerHTML={{ __html: simpleMarkdownToHtml(info.releaseNote) }}
+          />
+        ) : (
+          <p className="text-text-muted">{t('mirrorChyan.noReleaseNotes')}</p>
+        )}
       </div>
-    </ModalPortal>
+    </DialogFrame>
   );
 }

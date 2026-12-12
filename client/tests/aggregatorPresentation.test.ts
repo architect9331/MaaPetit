@@ -77,6 +77,19 @@ describe('F-03 player grouping retains all original interactions', () => {
     expect(groups[1].items.map(i => i.id)).toEqual(['b', 'a']);
     expect(groups[1].crops.map(c => c.price)).toEqual([19, 24]);
   });
+  it('uses crop names as vegetable card title and hides redundant upstream star-code/UID content notes', () => {
+    fixture.channel = 'vegetable_price';
+    fixture.view = 'card';
+    fixture.response = response('vegetable_prices', [
+      { id: 'v1', author_name: 'Millet', star_code: 'NQHY2P8G', crops_data: '辣椒:24', content: '星空码: NQHY2P8G' },
+      { id: 'v2', author_name: 'Alice', star_code: 'AB12CD34', crops_data: '番茄:46', content: '开岛到晚市前' },
+    ]);
+    const html = renderToStaticMarkup(createElement(AggregatorPage));
+    expect(html).toContain('<h3 class="font-semibold text-sm leading-5 break-words line-clamp-3">辣椒</h3>');
+    expect(html).toContain('<h3 class="font-semibold text-sm leading-5 break-words line-clamp-3">番茄</h3>');
+    expect(html).not.toContain('星空码: NQHY2P8G');
+    expect(html).toContain('开岛到晚市前');
+  });
 });
 describe('F-05 scoped theme contrast', () => {
   const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
@@ -84,12 +97,13 @@ describe('F-05 scoped theme contrast', () => {
   const rgb = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
   const luminance = (color: number[]) => color.reduce((sum, c, i) => sum + [.2126, .7152, .0722][i] * (c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4), 0);
   const contrast = (a: number[], b: number[]) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
-  it('limits overrides to the page and portal surface and binds the measured mix to CSS', () => {
+  it('limits overrides to the page and portal surface and binds unified CTA tokens to CSS', () => {
     expect(css).toContain(":is([data-testid='aggregator-page'], .aggregator-surface)");
     expect(css).toContain('--aggregator-accent-text: color-mix(in srgb, var(--color-accent-hover) 88%, var(--color-text-primary))');
-    expect(css).toContain('--aggregator-on-accent: var(--color-bg-secondary)');
-    expect(css).toContain('--aggregator-accent-fill: var(--color-accent)');
+    expect(css).toContain('--aggregator-on-accent: var(--color-cta-text, var(--color-on-accent))');
+    expect(css).toContain('--aggregator-accent-fill: var(--color-cta-bg, var(--color-accent))');
     expect(css).toContain('.aggregator-primary {');
+    expect(css).toContain('background: var(--aggregator-accent-fill) !important;');
     const html = renderToStaticMarkup(createElement(AggregatorPage));
     expect(html).toContain('aggregator-primary');
     expect(html).not.toContain('!bg-accent !text-on-accent');

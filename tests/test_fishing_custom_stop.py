@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+from maapetit.agent import fishing_shared as fs_mod
 from maapetit.agent import fishing_stop
 from maapetit.agent import fishing_vision as fv_mod
 from maapetit import mcp as mcp_server
@@ -110,6 +111,9 @@ class _FakeRuntime:
         if self.clock is not None and post_delay > 0:
             self.clock.advance_active(post_delay)
 
+    def ocr(self, *, roi=None, frame=None):
+        return []
+
     def find_text(self, keywords, *, roi=None, frame=None, ignore_case=False):
         if self._find_text_fn is not None:
             return self._find_text_fn(keywords, roi=roi, frame=frame)
@@ -153,6 +157,9 @@ class _FakeStatsTracker:
     def finish(self, **kwargs) -> None:
         self.finished_kwargs = kwargs
 
+    def try_detect_account(self, *args, **kwargs) -> str:
+        return "default"
+
 
 class _FakeSampler:
     def __init__(self, *args, **kwargs) -> None:
@@ -177,6 +184,9 @@ class _FakeFishingVision:
     def is_tool_visible(self, frame, *args, **kwargs) -> bool:
         if self._tool_visible_fn is not None:
             return bool(self._tool_visible_fn(frame))
+        return False
+
+    def is_fishing_rod_equipped(self, _frame) -> bool:
         return False
 
     def is_fishing_rod_active(self, _frame) -> bool:
@@ -385,27 +395,20 @@ class SpotFishingCustomStopTests(unittest.TestCase):
         summary_logs = [line for line in runtime.logs if "定点自动钓鱼结束" in line]
         self.assertTrue(any("已达到 30 分钟" in line and "完成收竿 12 次" in line for line in summary_logs))
 
-    def test_spot_catches_only_excludes_empty_casts_and_line_snaps_past_20_casts(self) -> None:
-        # Target 13 catches only, with empty casts (bite_timeout) + line snaps + record_harvest=False
+    def test_spot_catches_only_excludes_empty_casts_and_reel_timeouts_past_20_casts(self) -> None:
+        # Target 13 catches only, with empty casts (bite_timeout) + reel timeouts + record_harvest=False
         # Total casts exceed 20, must NOT stop at legacy max_casts=20!
         clock = _FakeClock()
         cast_seq = iter(
-            ["empty", "snap", "catch"] * 10 + ["catch"] * 10
+            ["empty", "reel_timeout", "catch"] * 10 + ["catch"] * 10
         )
-        current_kind = ["catch"]
 
         def _bite_fn(_frame):
             kind = next(cast_seq)
-            current_kind[0] = kind
             if kind == "empty":
                 clock.advance_active(20.0)
                 return None
             return SimpleNamespace(scale=1.0, cc_score=0.9, sq_score=0.1)
-
-        def _find_text(keywords, *, roi=None, frame=None):
-            if keywords is fv_mod.LINE_SNAP_KEYWORDS and current_kind[0] == "snap":
-                return SimpleNamespace(text="鱼线断了")
-            return None
 
         result, runtime, _adapter, stats, _ = self._run_spot(
             {
@@ -417,9 +420,8 @@ class SpotFishingCustomStopTests(unittest.TestCase):
                 "custom_max_duration_minutes": 0,
             },
             clock=clock,
-            reel_outcomes=["caught"],
+            reel_outcomes=["timeout", "caught"] * 10 + ["caught"],
             bite_fn=_bite_fn,
-            find_text_fn=_find_text,
         )
         self.assertTrue(result)
         self.assertEqual(stats.finished_kwargs["catches"], 13)
@@ -537,10 +539,11 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
                 clock.advance_active(per_outcome_active_s)
             if pause_after_outcome and call_idx in pause_after_outcome:
                 clock.advance_paused(pause_after_outcome[call_idx])
-            action._last_catch_info = (None, None, None)
-            action._last_catch_radiant = False
-            action._last_catch_new = False
-            return (outcome, None)
+            if outcome == "caught":
+                return fs_mod.CastCaught()
+            if outcome == "escaped":
+                return fs_mod.CastEscaped()
+            return fs_mod.CastMiss()
 
         fake_task_time = SimpleNamespace(monotonic=clock.monotonic, sleep=lambda s: clock.advance_active(s))
         fake_aim_res = SimpleNamespace(status="hit_cast", drop_xy=(640, 360), cancel_reason=None, frame=None, rejected_sources=(), target_is_gold=False, target_source="cv", target_box=None, target_conf=None)
@@ -567,10 +570,10 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
             patch.object(cf_mod, "relative_camera", lambda *a, **kw: None),
             patch.object(cf_mod, "task_time", fake_task_time),
             patch.object(fishing_stop, "task_time", fake_task_time),
-            patch.object(action, "_pitch_to_top_down", lambda *a, **kw: None),
+            patch.object(cf_mod, "pitch_to_top_down", lambda *a, **kw: None),
             patch.object(action, "_verify_fish_multi_angle", return_value=(fish_shadow, 0)),
             patch.object(action, "_finish_cast_and_reel", side_effect=_fake_finish_cast_and_reel),
-            patch.object(action, "_ensure_stamina", return_value=(True, 0, runtime._frame)),
+            patch.object(cf_mod, "ensure_stamina", return_value=fs_mod.StaminaReady(frame=runtime._frame)),
             patch("maapetit.agent.telemetry.record_task_metrics", lambda **kw: None),
         ]
         with ExitStack() as stack:
@@ -658,6 +661,62 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
         self.assertEqual(stats.finished_kwargs["catches"], 5)
         self.assertEqual(stats.finished_kwargs["stop_reason"], "已达到 25 分钟")
 
+    def test_coastal_default_stops_with_error_after_five_minutes_without_catches(self) -> None:
+        result, runtime, adapter, stats = self._run_coastal(
+            {"record_harvest": False}, clock=_FakeClock(),
+            outcomes=["miss", "escaped"], per_outcome_active_s=100.0,
+        )
+        self.assertFalse(result)
+        self.assertGreaterEqual(adapter.released, 1)
+        self.assertEqual(stats.finished_kwargs["casts"], 3)
+        self.assertEqual(stats.finished_kwargs["catches"], 0)
+        self.assertEqual(stats.finished_kwargs["status"], "interrupted")
+        self.assertEqual(stats.finished_kwargs["stop_reason"], "连续 5 分钟未有鱼获")
+        self.assertTrue(any("异常停止：连续 5 分钟未有鱼获" in log for log in runtime.logs))
+
+    def test_coastal_successful_catch_resets_timer_without_fish_name_tracking(self) -> None:
+        result, _runtime, _adapter, stats = self._run_coastal(
+            {"max_catches": 2, "record_harvest": False}, clock=_FakeClock(),
+            outcomes=["miss", "caught", "miss", "caught"], per_outcome_active_s=80.0,
+            pause_after_outcome={1: 3600.0},
+        )
+        self.assertTrue(result)
+        self.assertEqual(stats.finished_kwargs["catches"], 2)
+        self.assertEqual(stats.finished_kwargs["stop_reason"], "已钓够 2 条")
+
+    def test_no_catch_limit_can_be_disabled_and_does_not_apply_to_other_modes(self) -> None:
+        clock = _FakeClock()
+        for mode, params, patrol_only in (
+            ("coastal", {"no_catch_stop_minutes": "0"}, False),
+            ("coastal", {"no_catch_stop_minutes": "1"}, True),
+            ("spot", {"no_catch_stop_minutes": "1"}, False),
+        ):
+            with self.subTest(mode=mode, params=params, patrol_only=patrol_only):
+                policy = fishing_stop.parse_fishing_stop_policy(params, mode=mode, patrol_only=patrol_only)
+                controller = fishing_stop.FishingStopController(policy, now_fn=clock.monotonic)
+                controller.start()
+                clock.advance_active(3600.0)
+                self.assertIsNone(controller.timed_stop())
+
+    def test_coastal_no_catch_and_duration_use_the_earlier_deadline(self) -> None:
+        for no_catch_minutes, duration_minutes, expected in (
+            (1, 2, "no_catch_reached"), (2, 1, "duration_reached"),
+        ):
+            with self.subTest(no_catch_minutes=no_catch_minutes):
+                clock = _FakeClock()
+                policy = fishing_stop.parse_fishing_stop_policy({
+                    "no_catch_stop_minutes": no_catch_minutes, "custom_stop": True,
+                    "custom_max_duration_minutes": duration_minutes,
+                }, mode="coastal")
+                controller = fishing_stop.FishingStopController(policy, now_fn=clock.monotonic)
+                controller.start()
+                clock.advance_active(59.9)
+                self.assertIsNone(controller.timed_stop())
+                clock.advance_paused(120.0)
+                self.assertIsNone(controller.timed_stop())
+                clock.advance_active(61.0)
+                self.assertEqual(controller.timed_stop(), expected)
+
     def test_coastal_legacy_max_catches_preserved(self) -> None:
         clock = _FakeClock()
         result, _runtime, _adapter, stats = self._run_coastal(
@@ -679,6 +738,15 @@ class FishingCustomStopSchemaAndMcpTests(unittest.TestCase):
         self.assertNotIn("Fishing_CustomStop", tasks["fishing_bazaar_bridge"]["option"])
         self.assertNotIn("CoastalFishing_CustomStop", tasks["fishing_bazaar_bridge"]["option"])
         self.assertFalse(any("CustomStop" in opt for opt in tasks["fishing_bazaar_bridge"]["option"]))
+
+    def test_only_coastal_exposes_the_no_catch_timeout_option(self) -> None:
+        data = json.loads((ROOT / "tasks/Fishing.json").read_text(encoding="utf-8"))
+        key = "CoastalFishing_NoCatchStop"
+        self.assertEqual([task["name"] for task in data["task"] if key in task.get("option", [])], ["fishing_coastal"])
+        option = data["option"][key]
+        self.assertEqual(option["inputs"][0]["default"], "5")
+        self.assertEqual(option["pipeline_override"]["MaaPetit_CoastalFishing"]["custom_action_param"],
+                         {"no_catch_stop_minutes": "{minutes}"})
 
     def test_mcp_checked_value_validates_custom_stop_limits(self) -> None:
         interface = mcp_server.load_interface()
