@@ -279,6 +279,19 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
         self.assertFalse(st_other.low_stamina_toast)
         self.assertFalse(st_other.should_eat)
 
+    def test_tool_rejection_is_distinct_from_a_low_stamina_message(self) -> None:
+        vision = FoodVision()
+        frame = np.full((720, 1280, 3), 180, np.uint8)
+        frame[162:208, 530:750] = (47, 49, 53)
+        frame[171:198, 549:731] = vision._ui_blocked_gray[:, :, None]
+        self.assertTrue(vision.eat_rejected(frame))
+        self.assertFalse(vision.inspect(frame).low_stamina_toast)
+        frame[162:208, 410:872] = (66, 72, 79)
+        h, w = vision._no_stamina_gray.shape
+        frame[173:173 + h, 432:432 + w] = vision._no_stamina_gray[:, :, None]
+        self.assertTrue(vision.inspect(frame).low_stamina_toast)
+        self.assertFalse(vision.eat_rejected(frame))
+
     def test_shifted_watering_and_fullscreen_food_hud(self) -> None:
         vision = FoodVision()
         self.assertTrue(vision.ready)
@@ -316,6 +329,87 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
                 self.assertFalse(status.food_configured)
                 self.assertFalse(status.should_eat)
                 self.assertFalse(vision.inspect(frame_for(key_xy, scale_y=scale_y, extra_digit=True)).should_eat)
+
+    def test_resident_idle_zero_without_toast_handles_dim_and_warm_scenes(self) -> None:
+        vision = FoodVision()
+        key = vision._z_tpl
+        zero = vision._zero_shape
+
+        def render(background, digit, *, extra_digit=False, empty=False, eight=False):
+            frame = np.full((720, 1280, 3), background, dtype=np.uint8)
+            frame[592:592 + key.shape[0], 1080:1080 + key.shape[1]] = key
+            glyph = frame[564:580, 1025:1036]
+            glyph[zero > 0] = digit
+            if extra_digit:
+                frame[564:580, 1019:1023] = digit
+            if eight:
+                glyph[7:9] = digit
+            if empty:
+                icon = vision._empty_gray
+                frame[557:557 + icon.shape[0], 1075:1075 + icon.shape[1]] = icon[:, :, None]
+            return frame
+
+        for background, digit in (((74, 90, 80), (22, 63, 123)), ((65, 131, 184), (43, 119, 220))):
+            with self.subTest(background=background):
+                frame = render(background, digit)
+                self.assertFalse(vision.inspect(frame).should_eat)
+                self.assertFalse(vision.inspect_resident(frame, hud_clear=True, now=1.0).should_eat)
+                self.assertFalse(vision.inspect_resident(frame, hud_clear=False, now=1.6).should_eat)
+                self.assertFalse(vision.inspect_resident(frame, hud_clear=True, now=2.2).should_eat)
+                self.assertFalse(vision.inspect_resident(frame, hud_clear=True, now=6.0).should_eat)
+                status = vision.inspect_resident(frame, hud_clear=True, now=6.6)
+                self.assertTrue(status.should_eat)
+                self.assertFalse(status.low_stamina_toast)
+                for kwargs in ({"extra_digit": True}, {"empty": True}, {"eight": True}):
+                    bad = render(background, digit, **kwargs)
+                    for now in (7.2, 7.8):
+                        self.assertFalse(vision.inspect_resident(bad, hud_clear=True, now=now).should_eat, kwargs)
+
+    def test_resident_zero_on_amber_ground_or_with_a_blended_edge(self) -> None:
+        # 75-food HUD at 1440p, downsampled. '+' is a partially covered
+        # boundary pixel that makes the apparent digit one column wider.
+        glyph = np.array([list(row) for row in (
+            "....###+....", "..#######...", ".#########..", ".###+..###+.",
+            "+###....###.", "###.....###.", "###.....###.", "###.....###+",
+            "###.....###+", "###.....###+", "###.....###.", "###+....###.",
+            "+###...+###.", ".#########..", ".+########..", "...######...",
+        )])
+        for background in ((37, 109, 45), (45, 139, 194)):
+            with self.subTest(background=background):
+                vision = FoodVision()
+                frame = np.full((720, 1280, 3), background, dtype=np.uint8)
+                key = vision._z_tpl
+                frame[592:592 + key.shape[0], 1080:1080 + key.shape[1]] = key
+                patch = frame[564:580, 1026:1038]
+                patch[glyph == "#"] = (42, 98, 191)
+                patch[glyph == "+"] = (48, 98, 139)
+                self.assertFalse(vision.inspect(frame).should_eat)
+                self.assertFalse(vision.inspect_resident(frame, hud_clear=True, now=0).should_eat)
+                self.assertTrue(vision.inspect_resident(frame, hud_clear=True, now=0.6).should_eat)
+
+                for x0, y0, x1, y1 in ((1020, 564, 1024, 580), (1028, 571, 1036, 574)):
+                    # A neighboring digit (10) or a second hole (8) must not trigger.
+                    bad = frame.copy()
+                    bad[y0:y1, x0:x1] = (42, 98, 191)
+                    for now in (1.2, 1.8):
+                        self.assertFalse(vision.inspect_resident(bad, hud_clear=True, now=now).should_eat)
+
+    def test_resident_thick_zero_on_yellow_grass_with_no_toast(self) -> None:
+        # Downsampled 1440p axe HUD. Only the digit silhouette is needed.
+        rows = (
+            "...######...", "..########..", ".##########.", ".####..####.",
+            "####...#####", *(["####....####"] * 7), "####...####.",
+            ".##########.", ".#########..", "..########..", "....####....",
+        )
+        mask = np.array([[pixel == "#" for pixel in row] for row in rows])
+        vision = FoodVision()
+        frame = np.full((720, 1280, 3), (107, 219, 236), dtype=np.uint8)
+        key = vision._z_tpl
+        frame[593:593 + key.shape[0], 1080:1080 + key.shape[1]] = key
+        frame[564:581, 1025:1037][mask] = (42, 98, 191)
+        self.assertFalse(vision.inspect(frame).should_eat)
+        self.assertFalse(vision.inspect_resident(frame, hud_clear=True, now=0.0).should_eat)
+        self.assertTrue(vision.inspect_resident(frame, hud_clear=True, now=0.6).should_eat)
 
     def test_perform_safe_eat_waits_for_slow_animation_without_double_z(self) -> None:
         # Hunger stays 0 for 3 polls while chewing (~1.5-2.0s), then updates to >0 on poll 4.
