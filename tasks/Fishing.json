@@ -646,6 +646,36 @@
         }
       ]
     },
+    "CoastalFishing_SprintMode": {
+      "type": "select",
+      "label": "$option.CoastalFishing_SprintMode.label",
+      "description": "$option.CoastalFishing_SprintMode.description",
+      "default_case": "smart",
+      "cases": [
+        {
+          "name": "smart",
+          "label": "$option.CoastalFishing_SprintMode.case.smart",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "always_sprint": false
+              }
+            }
+          }
+        },
+        {
+          "name": "always",
+          "label": "$option.CoastalFishing_SprintMode.case.always",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "always_sprint": true
+              }
+            }
+          }
+        }
+      ]
+    },
     "BazaarFishing_MaxCatches": {
       "type": "select",
       "label": "$option.CoastalFishing_MaxCatches.label",
@@ -1042,6 +1072,7 @@
         "CoastalFishing_TargetQuality",
         "CoastalFishing_CastStrategy",
         "CoastalFishing_PierBypassMode",
+        "CoastalFishing_SprintMode",
         "CoastalFishing_AutoEat",
         "CoastalFishing_RecordHarvest",
         "CoastalFishing_AutoClaimFootprints"
@@ -1086,23 +1117,6 @@
       "option": [
         "CoastalPatrolTest_Profile"
       ]
-    },
-    {
-      "name": "coastal_fishing_sprint_test",
-      "label": "$task.coastal_fishing_sprint_test.label",
-      "description": "$task.coastal_fishing_sprint_test.description",
-      "group": [
-        "developer"
-      ],
-      "developer_only": true,
-      "default_check": false,
-      "entry": "MaaPetit_CoastalFishingSprintTest",
-      "controller": [
-        "petit_windows",
-        "petit_linux_gamescope",
-        "petit_linux_portal"
-      ],
-      "option": []
     },
     {
       "name": "pier_bypass_test",

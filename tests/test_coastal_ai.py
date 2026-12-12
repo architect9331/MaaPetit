@@ -2435,7 +2435,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             return [] if tick[0] == 1 else [fish_hit]
 
         fake_argv = SimpleNamespace(
-            node_name="MaaPetit_CoastalFishingSprintTest",
+            node_name="MaaPetit_CoastalFishing",
             custom_action_param='{"always_sprint": true, "auto_eat": false, "record_harvest": false}',
         )
         with (

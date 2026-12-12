@@ -218,25 +218,7 @@
       "max_catches": 0,
       "patrol_profile": "contour_2d",
       "pier_bypass_mode": "contour_2d",
-      "bite_timeout": 18.0,
-      "reel_timeout": 45.0,
-      "auto_eat": true,
-      "target_quality": "all",
-      "cast_strategy": "center_recheck",
-      "record_harvest": true,
-      "coast_offset_px": 45
-    },
-    "timeout": 7200000
-  },
-  "MaaPetit_CoastalFishingSprintTest": {
-    "recognition": "DirectHit",
-    "action": "Custom",
-    "custom_action": "maapetit.coastal_fishing",
-    "custom_action_param": {
-      "max_catches": 0,
-      "patrol_profile": "contour_2d",
-      "pier_bypass_mode": "contour_2d",
-      "always_sprint": true,
+      "always_sprint": false,
       "bite_timeout": 18.0,
       "reel_timeout": 45.0,
       "auto_eat": true,

@@ -3073,7 +3073,7 @@ class CoastalFishingAction(BaseFishingAction):
         pier_bypass_mode = str(params.get("pier_bypass_mode", "contour_2d")).strip().lower()
         if pier_bypass_mode not in ("contour_2d", "3dof"):
             pier_bypass_mode = "contour_2d"
-        always_sprint = bool(params.get("always_sprint", False)) or node_name == "MaaPetit_CoastalFishingSprintTest"
+        always_sprint = bool(params.get("always_sprint", False))
         patrol_only = pier_shuttle_test or bool(params.get("patrol_only", False)) or node_name == "MaaPetit_CoastalPatrolTest"
         shuttle_post_pass_s = max(0.8, min(12.0, float(params.get("shuttle_post_pass_s", 2.5))))
         if pier_shuttle_test:
