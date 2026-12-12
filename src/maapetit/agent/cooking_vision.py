@@ -88,6 +88,9 @@ SLOT_RARE_BLOCK_RATIO = 0.20
 SLOT_RARE_CONTAMINATION_MAX = 0.08
 
 COOK_START_CC_THRESHOLD = 0.72
+DISABLED_FORK_WIDTH = 30
+DISABLED_FORK_CC_THRESHOLD = 0.88
+DISABLED_FORK_MAX_ERROR = 0.045
 COOK_START_YELLOW_MIN_RATIO = 0.45
 COOK_START_YELLOW_MIN_SAT = 75
 COOK_START_DIMMED_MIN_SAT = 65
@@ -486,24 +489,33 @@ class CookingVision:
                 dimmed_yellow_ratio=dimmed_yellow_ratio,
             )
 
-        if self._insufficient_btn_gray is not None:
-            ins_cc, lx, ly = self._safe_match_max(crop_gray, self._insufficient_btn_gray)
-            if ins_cc >= COOK_START_CC_THRESHOLD:
-                th, tw = self._insufficient_btn_gray.shape[:2]
-                patch_gray = crop_gray[ly : ly + th, lx : lx + tw]
-                if float(patch_gray.std()) >= 10.0:
-                    abs_x = rx + lx
-                    abs_y = ry + ly
-                    return CookStartButton(
-                        click_point=(int(abs_x + tw // 2), int(abs_y + th // 2)),
-                        box=(abs_x, abs_y, tw, th),
-                        score=ins_cc,
-                        yellow_ratio=0.0,
-                        enabled=False,
-                        kind="insufficient",
-                        dimmed_yellow_ratio=0.0,
-                    )
-        return None
+        disabled = self._insufficient_btn_gray
+        if disabled is None:
+            return None
+        th, tw = disabled.shape[:2]
+        score, lx, ly = self._safe_match_max(crop_gray, disabled)
+        if score < COOK_START_CC_THRESHOLD:
+            # Localized labels differ. The fork badge remains in place, but also
+            # appears on enabled buttons, so require its disabled brightness too.
+            fork = disabled[:, :DISABLED_FORK_WIDTH]
+            score, lx, ly = self._safe_match_max(crop_gray[:, : rw - tw + DISABLED_FORK_WIDTH], fork)
+            if score < DISABLED_FORK_CC_THRESHOLD:
+                return None
+            badge = crop_gray[ly : ly + th, lx : lx + DISABLED_FORK_WIDTH]
+            error = cv2.matchTemplate(badge, fork, cv2.TM_SQDIFF_NORMED)
+            if error[0, 0] > DISABLED_FORK_MAX_ERROR:
+                return None
+        if float(crop_gray[ly : ly + th, lx : lx + tw].std()) < 10.0:
+            return None
+        x, y = rx + lx, ry + ly
+        return CookStartButton(
+            click_point=(x + tw // 2, y + th // 2),
+            box=(x, y, tw, th),
+            score=score,
+            yellow_ratio=0.0,
+            enabled=False,
+            kind="insufficient",
+        )
 
     def detect_explore_button(self, frame: Frame) -> CookingHit | None:
         """Detect bottom-right `? 探索菜肴` button on unmastered recipe exploration screens."""

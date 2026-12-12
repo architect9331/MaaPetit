@@ -133,6 +133,17 @@ class TestCookingVision(unittest.TestCase):
         self.assertEqual(rt.clicks, [(1154, 668), (590, 660)])
         self.assertEqual(rt.keys, [27])
 
+    def test_disabled_fork_with_localized_label_and_bright_lookalike(self) -> None:
+        frame = self._make_main_screen([], button_variant="insufficient")
+        frame[647:689, 1082:1232] = (60, 75, 92)
+        cv2.putText(frame, "Not Enough", (1090, 675), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (190, 210, 220), 2)
+        button = self.vision.detect_cook_button(frame)
+        assert button is not None
+        self.assertEqual(button.kind, "insufficient")
+        self.assertFalse(button.enabled)
+        frame[647:689, 1052:1082] = cv2.add(frame[647:689, 1052:1082], (70, 70, 70, 0))
+        self.assertIsNone(self.vision.detect_cook_button(frame))
+
     def test_english_title_does_not_pair_with_chinese_prompt(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         frame[158:188, 539:744] = self.english_title
