@@ -15,7 +15,7 @@
   "group.game_control.label": "游戏启停",
   "group.game_control.description": "自动启动游戏与任务结束后关闭游戏",
   "group.periodic.label": "自动钓鱼、做菜与砍树",
-  "group.periodic.description": "定点、海岸巡逻、星空街市自动钓鱼、自动做菜与地砖路线自动砍树任务",
+  "group.periodic.description": "定点、海岸巡逻、星空街市自动钓鱼、自动做菜与白线路线自动砍树任务",
   "group.daily.label": "日常（开发中）",
   "group.daily.description": "日常一条龙与周期占位任务（开启开发者模式可见）",
   "group.developer.label": "开发与调试",

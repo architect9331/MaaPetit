@@ -15,7 +15,7 @@
   "group.game_control.label": "Game Control",
   "group.game_control.description": "Automatically launch the game or close it after tasks finish",
   "group.periodic.label": "Fishing, Cooking & Chopping",
-  "group.periodic.description": "Spot, coastal patrol, and Galactic Bazaar auto-fishing, auto-cooking, and tile-guided tree chopping",
+  "group.periodic.description": "Spot, coastal patrol, and Galactic Bazaar auto-fishing, auto-cooking, and line-guided tree chopping",
   "group.daily.label": "Daily (In Development)",
   "group.daily.description": "All-in-one daily routine placeholders (visible in Developer Mode)",
   "group.developer.label": "Development & Debug",
