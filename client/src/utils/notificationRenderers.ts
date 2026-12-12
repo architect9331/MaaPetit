@@ -151,7 +151,7 @@ function renderReport(
   }
   if (report.fishing && settings.includeFishingStats !== false) {
     lines.push('');
-    if (markdown) lines.push(...qqFishingLines(report.fishing));
+    if (markdown) lines.push(...qqFishingLines(report.fishing, isCompact));
     else lines.push(formatFishingSummary(report.fishing, isCompact));
   }
   return finish(title);

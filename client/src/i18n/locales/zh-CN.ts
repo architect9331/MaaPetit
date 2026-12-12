@@ -2018,6 +2018,7 @@ export default {
     qqFishing: '钓鱼小结',
     qqDuration: '钓鱼用时 {{value}}',
     qqCounts: '{{sessions}} 场 · 抛竿 {{casts}} · 渔获 {{catches}} · 逃脱 {{escaped}} · 超时 {{timeouts}}',
+    qqCompactQuality: '🟨金色 {{gold}} · 🟪紫色 {{purple}}',
     qqQuality: '🟨金色 {{gold}} · 🟪紫色 {{purple}} · 金边 {{edge}} · 新鱼种 {{fresh}}',
     qqBindHint: '通过腾讯官方扫码绑定创建一个仅属于你的 QQ 机器人：用接收通知的 QQ 扫码完成绑定，绑定后请在 QQ 中添加该机器人为好友，否则通知发送会失败。任务结束时机器人会通过私聊发送结果。',
     qqScanTip: '请用手机 QQ 扫描二维码',

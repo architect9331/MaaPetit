@@ -1,8 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { ChannelDeliveryResult, DeliverySource } from '@/stores/types';
-import type { ExternalNotificationConfig } from '@/types/config';
-import type { ExternalNotificationDeliverySettings } from '@/types/config';
+import type { ExternalNotificationConfig, ExternalNotificationDeliverySettings } from '@/types/config';
+import { withFieldDefaults } from '@/utils/notificationConfig';
 import type { NotificationReport } from '@/utils/notificationReport';
 import { escapeQqLine, renderQqMarkdown } from '@/utils/notificationRenderers';
 import { notificationSecrets, sanitizeNotificationText } from '@/utils/notificationText';
@@ -39,7 +39,8 @@ export function dispatchExternalNotification(
 ): Promise<void> {
   return deliver(configs, source, () => {
     let markdown: string | undefined;
-    const channels = configs.map((config) => {
+    const channels = configs.map((raw) => {
+      const config = withFieldDefaults(raw);
       if (config.type !== 'qqBot' || config.format !== 'markdown') return config;
       markdown ??= context
         ? renderQqMarkdown(context.report, context.delivery)
@@ -54,6 +55,6 @@ export function dispatchExternalNotification(
 export async function testExternalNotification(config: ExternalNotificationConfig, locale?: string): Promise<void> {
   if (useAppStore.getState().notificationDeliveryHistory.pendingTests.has(config.id)) return;
   return deliver([config], 'test', async () => [
-    await invoke<ChannelDeliveryResult>('test_external_notification_v2', { config, locale }),
+    await invoke<ChannelDeliveryResult>('test_external_notification_v2', { config: withFieldDefaults(config), locale }),
   ]);
 }

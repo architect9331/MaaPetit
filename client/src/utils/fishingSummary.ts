@@ -539,24 +539,37 @@ function stopLine(aggregate: FishingAggregate): string {
   return i18n.t('taskRuntime.notifyFishingStopReason', { reason });
 }
 
-export function qqFishingLines(a: FishingAggregate): string[] {
+export function qqFishingLines(a: FishingAggregate, compact: boolean): string[] {
   const core = [a.casts, a.catches, a.durationSecs];
   const partial = core.some((m) => m.status !== 'complete') && core.some((m) => m.status !== 'missing');
-  return [
+  const header = [
     '🎣 ' + i18n.t('notification.qqFishing'),
     '⏱️ ' + i18n.t('notification.qqDuration', { value: formatDurationValue(a.durationSecs) }),
+  ];
+  const notes = [i18n.t('taskRuntime.notifyFishingOverlapNote')];
+  if (partial) notes.push(i18n.t('notification.qqPartial'));
+  const quality = { gold: formatValue(a.goldRarity), purple: formatValue(a.purple) };
+  if (compact) {
+    return [
+      ...header,
+      i18n.t('notificationReport.fishingCompactCatches', { value: formatValue(a.catches) }),
+      i18n.t('notification.qqCompactQuality', quality),
+      ...notes,
+    ];
+  }
+  return [
+    ...header,
     i18n.t('notification.qqCounts', {
       sessions: a.sessions, casts: formatValue(a.casts), catches: formatValue(a.catches),
       escaped: formatValue(a.escaped), timeouts: formatValue(a.timeouts),
     }),
     i18n.t('notification.qqQuality', {
-      gold: formatValue(a.goldRarity), purple: formatValue(a.purple),
+      ...quality,
       edge: formatValue(a.goldEdge), fresh: formatValue(a.newFish),
     }),
     rareLine(a, true) ?? i18n.t('taskRuntime.notifyFishingRareUnknown'),
     stopLine(a),
-    i18n.t('taskRuntime.notifyFishingOverlapNote'),
-    ...(partial ? [i18n.t('notification.qqPartial')] : []),
+    ...notes,
     ...fishNameNotes(a),
   ];
 }

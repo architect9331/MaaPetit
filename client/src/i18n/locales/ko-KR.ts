@@ -2039,6 +2039,7 @@ export default {
     qqFishing: '낚시 요약',
     qqDuration: '낚시 시간 {{value}}',
     qqCounts: '{{sessions}}회 · 투척 {{casts}} · 어획 {{catches}} · 도주 {{escaped}} · 시간 초과 {{timeouts}}',
+    qqCompactQuality: '🟨금색 {{gold}} · 🟪보라색 {{purple}}',
     qqQuality: '🟨금색 {{gold}} · 🟪보라색 {{purple}} · 금테 {{edge}} · 신규 {{fresh}}',
     qqBindHint: 'Tencent 공식 QR 연동으로 본인 전용 QQ 봇을 만듭니다. 알림을 받을 QQ로 스캔하여 연동하세요. 연동 후 QQ에서 해당 봇을 친구로 추가하지 않으면 전송에 실패합니다. 실행이 끝나면 봇이 개인 채팅으로 결과를 보냅니다.',
     qqScanTip: '모바일 QQ로 QR 코드를 스캔하세요',

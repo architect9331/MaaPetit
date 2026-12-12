@@ -204,7 +204,7 @@ it('distinguishes missing and partial metrics in compact QQ reports', async () =
   const text = renderQqMarkdown(sample, { detailLevel: 'compact' });
   expect(text).toContain('无法确认本轮所有任务');
   expect(text).toContain('钓鱼用时 未记录');
-  expect(text).toContain('渔获 3（1\\/2 场有记录）');
+  expect(text).toContain('渔获：3（1\\/2 场有记录）');
   expect(text).toContain('不代表本轮实际渔获的下限');
 });
 
@@ -235,5 +235,24 @@ it('separates the fishing summary and sign-off by one blank line', async () => {
       expect(body.endsWith('\n\nMaaPetit敬上')).toBe(true);
       expect(body).not.toContain('\n\n\n');
     }
+  }
+});
+
+it('keeps fish names and stop reasons out of both compact formats', async () => {
+  await i18n.changeLanguage('zh-CN');
+  const report = buildNotificationPreview();
+  if (report.kind !== 'run_result' || !report.fishing) throw Error('Missing fishing data');
+  report.fishing.fishNames.status = 'complete';
+  report.fishing.rareFish = [{ name: '专属鱼名', rarity: 'gold', count: 1 }];
+  report.fishing.stopReason = '专属停止原因';
+  const compact = { detailLevel: 'compact' } as const;
+  for (const body of [renderPlain(report, compact).content, renderQqMarkdown(report, compact)]) {
+    expect(body).not.toMatch(/专属鱼名|专属停止原因|金边|抛竿|新鱼种|鱼名未记录/);
+    expect(body).toContain('渔获：8');
+  }
+  expect(renderQqMarkdown(report, compact)).toContain('🟨金色 0 · 🟪紫色 0');
+  for (const body of [renderPlain(report).content, renderQqMarkdown(report)]) {
+    expect(body).toContain('专属鱼名');
+    expect(body).toContain('专属停止原因');
   }
 });

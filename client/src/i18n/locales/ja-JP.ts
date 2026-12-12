@@ -2053,6 +2053,7 @@ export default {
     qqFishing: '釣りのまとめ',
     qqDuration: '釣り時間 {{value}}',
     qqCounts: '{{sessions}} 回 · 投げ {{casts}} · 釣果 {{catches}} · 逃げ {{escaped}} · 時間切れ {{timeouts}}',
+    qqCompactQuality: '🟨金 {{gold}} · 🟪紫 {{purple}}',
     qqQuality: '🟨金 {{gold}} · 🟪紫 {{purple}} · 金枠 {{edge}} · 新種 {{fresh}}',
     qqBindHint: 'Tencent 公式の QR 連携で、あなた専用の QQ ボットを作成します。通知を受け取る QQ でスキャンして連携してください。連携後、QQ でそのボットを友達追加しないと送信に失敗します。実行終了時にボットがプライベートチャットで結果を送信します。',
     qqScanTip: 'モバイル QQ で QR コードをスキャンしてください',

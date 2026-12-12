@@ -224,11 +224,14 @@ describe('external notification config migration and normalization', () => {
     const wrongTypes = loadExternalNotificationSettings({
       externalNotification: {
         configs: [
-          { id: 123, type: 'customWebhook', url: 456, headers: true, body: null },
-          { id: 'q1', type: 'qqBot', appId: 999, appSecret: 's', userOpenid: 'o' },
+          { id: 123, type: 'customWebhook', url: 456, headers: true, body: null, format: 123 },
+          { id: 'q1', type: 'qqBot', format: 42, qqMarkdown: false, appId: 999, appSecret: 's', userOpenid: 'o' },
         ],
       } as unknown as ExternalNotificationSettings,
     } as AppSettings);
+    expect(wrongTypes.configs[0]).not.toHaveProperty('format');
+    expect(wrongTypes.configs[1]).toMatchObject({ format: 'plain' });
+    expect(wrongTypes.configs[1]).not.toHaveProperty('qqMarkdown');
     expect(typeof wrongTypes.configs[0].id).toBe('string');
     expect(wrongTypes.configs[0].id).not.toBe('123');
     if (wrongTypes.configs[0].type === 'customWebhook') {

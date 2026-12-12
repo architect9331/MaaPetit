@@ -37,3 +37,18 @@ it('keeps plain and webhook channels unchanged in a single batch', async () => {
     title: 'title', content: 'content',
   });
 });
+
+it('isolates invalid fields from neighboring channels and test sends', async () => {
+  const plain = { ...qq, format: 'plain' } as const;
+  const hook = { id: 'hook', type: 'customWebhook', url: 'https://example.org', headers: '', body: '' } as const;
+  const invalidHook = { ...hook, format: 123, qqMarkdown: false };
+  const invalidPlain = { ...plain, qqMarkdown: false };
+  invoke.mockClear().mockResolvedValueOnce([]);
+  await dispatchExternalNotification([invalidHook, invalidPlain], 'title', 'body');
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('send_external_notifications_v2', {
+    configs: [hook, plain], title: 'title', content: 'body',
+  });
+  invoke.mockClear().mockResolvedValueOnce({ id: 'q', type: 'qqBot', success: true });
+  await testExternalNotification(invalidPlain, 'zh-CN');
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('test_external_notification_v2', { config: plain, locale: 'zh-CN' });
+});
