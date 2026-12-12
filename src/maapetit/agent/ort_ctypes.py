@@ -384,7 +384,8 @@ class OrtCtypesSession:
 
         self.backend_device: str = "cpu"  # [gpu patch] "cpu" 或 "dml:<设备号>"
         # [gpu patch] 候选顺序：DirectML（按设备号逐个探测）→ CPU（最后兜底）
-        dml_devices = _dml_device_candidates() if _dml_enabled() else []
+        dml_requested = _dml_enabled()
+        dml_devices = _dml_device_candidates() if dml_requested else []
         attempts: list[int | None] = [*dml_devices, None]
         buf = (ctypes.c_ubyte * len(model_bytes)).from_buffer_copy(model_bytes)
         tried_dml: list[int] = []
@@ -439,13 +440,13 @@ class OrtCtypesSession:
                 f"ONNX session creation failed: DML devices {tried_dml or 'none'} and CPU all unavailable{detail}"
             )
         with _DML_LOCK:
-            _first_log = not _BACKEND_LOGGED["done"]
-            if _first_log:
-                _BACKEND_LOGGED["done"] = True
+            log_key = (dml_requested, self.backend_device)
+            _first_log = log_key not in _BACKEND_LOGGED
+            _BACKEND_LOGGED.add(log_key)
         if _first_log:
             if self.backend_device.startswith("dml"):
                 _LOG.warning("DirectML 推理已启用（%s，ORT %s）", self.backend_device, self._rt.version)
-            elif _dml_enabled():
+            elif dml_requested:
                 # 仅当用户显式开启 DirectML 却失败时才告警，默认 CPU 配置保持安静
                 _LOG.warning(
                     "DirectML 不可用（已尝试设备 %s），自动回退 CPU 推理（ORT %s）",
@@ -713,13 +714,19 @@ def create_ort_session(
 
 # --- [gpu patch] DirectML GPU 推理（可选，默认关闭） ---
 _DML_LOCK = threading.Lock()
-_BACKEND_LOGGED: dict[str, bool] = {"done": False}
+_BACKEND_LOGGED: set[tuple[bool, str]] = set()
 _DML_FATAL: dict[str, str | None] = {"reason": None}
 
 
 def _dml_enabled() -> bool:
-    """默认关闭；只有显式设置 `MAAPETIT_ORT_DML=1` 才尝试 DirectML。"""
-    return os.environ.get("MAAPETIT_ORT_DML", "0").strip().lower() in ("1", "true", "yes", "on")
+    """Use the task option unless the legacy launch-time override is set."""
+    override = os.environ.get("MAAPETIT_ORT_DML", "").strip().lower()
+    if override:
+        return override in ("1", "true", "yes", "on")
+    from maapetit.agent.task_control import active_session
+
+    session = active_session()
+    return session is not None and session.directml_enabled
 
 
 def _dxgi_hardware_adapters() -> list[int]:

@@ -249,6 +249,23 @@ pub fn run() {
                         stats.freed_bytes
                     );
                 }
+
+                // 异步执行一次日志分区容量兜底裁剪，不阻塞主窗口创建，也不受前端常驻辅助或自动启动任务状态影响
+                let startup_cleanup_dir = data_dir.clone();
+                std::thread::spawn(move || {
+                    let log_stats = commands::storage_cleanup::enforce_log_size_budgets_at(
+                        &startup_cleanup_dir,
+                        None,
+                        std::time::SystemTime::now(),
+                    );
+                    if log_stats.deleted_files > 0 {
+                        log::info!(
+                            "Startup log budget cleanup: {} files deleted, {} bytes freed",
+                            log_stats.deleted_files,
+                            log_stats.freed_bytes
+                        );
+                    }
+                });
             }
 
             // 显式创建主窗口并指定便携数据目录，避免 Tauri 在 Windows 下回退创建
@@ -343,6 +360,9 @@ pub fn run() {
             commands::maa_core::maa_find_gamescope_instances,
             commands::maa_core::maa_create_instance,
             commands::maa_core::maa_destroy_instance,
+            commands::maa_core::maa_release_controller,
+            commands::window_hold::maa_acquire_window_hold,
+            commands::window_hold::maa_release_window_hold,
             commands::maa_core::maa_connect_controller,
             commands::maa_core::maa_get_connection_status,
             commands::maa_core::maa_load_resource,
@@ -411,7 +431,9 @@ pub fn run() {
             commands::download::cancel_download,
             // 外部通知命令
             commands::notification::send_external_notifications,
+            commands::notification::send_external_notifications_v2,
             commands::notification::test_external_notification,
+            commands::notification::test_external_notification_v2,
             commands::notification::qq_bind_start,
             commands::notification::qq_bind_poll,
             // 系统相关命令

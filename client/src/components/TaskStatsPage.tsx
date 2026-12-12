@@ -492,7 +492,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
 
           {!isMobile && liveActive && (
             <span className="mp-pill mp-pill-accent shrink-0">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" />
               实时同步中
             </span>
           )}
@@ -635,7 +635,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               )}
               {liveActive && (
                 <span className="mp-pill mp-pill-accent shrink-0">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent" />
                   实时
                 </span>
               )}

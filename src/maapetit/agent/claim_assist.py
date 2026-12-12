@@ -570,6 +570,7 @@ class _HudClaimRuntime(ClaimOCRRuntime, Protocol):
     @property
     def stopped(self) -> bool: ...
     def capture(self) -> Frame: ...
+    def sleep(self, seconds: float) -> None: ...
     def click(self, x: int, y: int, /, *, post_delay: float = ...) -> object: ...
     def press_key(self, key: int | str, /, *, post_delay: float = ...) -> object: ...
     def wait_for_text(
@@ -2006,33 +2007,42 @@ def find_hud_footprints_badge(
     return None
 
 
-def _is_footprints_main_hud(runtime: ClaimOCRRuntime, frame: Frame | None) -> bool:
-    if frame is None or frame.ndim != 3:
-        return False
-    if runtime.find_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, frame=frame) is not None:
-        return False
-    hud_roi = _right_anchored_roi(frame, FOOTPRINTS_HUD_ENTRY_ROI)
-    return runtime.find_text(FOOTPRINTS_HUD_MAIN_KEYWORDS, roi=hud_roi, frame=frame) is not None
-
-
 def _close_footprints_to_main_hud(runtime: _HudClaimRuntime) -> bool:
-    """Close 足迹手册 (and any trailing reward popup) and confirm return to main HUD."""
-    for attempt in range(5):
+    """Close Footprints without sending Esc to an unconfirmed screen."""
+    esc_sent = False
+    close_clicked = False
+    header_streak = 0
+    for _ in range(9):
         if runtime.stopped:
             return False
         frame = runtime.capture()
+        if runtime.stopped:
+            return False
         if has_reward_popup(runtime, frame):
+            header_streak = 0
             runtime.click(640, 675, post_delay=0.55)
             continue
-        if _is_footprints_main_hud(runtime, frame):
-            return True
-        if attempt < 3:
+        header = runtime.find_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, frame=frame)
+        if header is None:
+            header_streak = 0
+            hud_roi = _right_anchored_roi(frame, FOOTPRINTS_HUD_ENTRY_ROI)
+            if runtime.find_text(FOOTPRINTS_HUD_MAIN_KEYWORDS, roi=hud_roi, frame=frame) is not None:
+                return True
+        elif not esc_sent:
+            esc_sent = True
             runtime.press_key(27, post_delay=0.65)
-        else:
-            fh, fw = frame.shape[:2]
-            cx = max(20, fw - (1280 - FOOTPRINTS_HUD_CLOSE_X_FALLBACK[0]))
-            runtime.click(cx, FOOTPRINTS_HUD_CLOSE_X_FALLBACK[1], post_delay=0.7)
-    return _is_footprints_main_hud(runtime, runtime.capture())
+            continue
+        elif not close_clicked:
+            header_streak += 1
+            if header_streak >= 2:
+                # A missed HUD OCR is not proof that Footprints is still open. Only
+                # retry after two positive title reads, and use X instead of another Esc.
+                close_clicked = True
+                x, y = _right_anchored_point(frame, FOOTPRINTS_HUD_CLOSE_X_FALLBACK)
+                runtime.click(x, y, post_delay=0.7)
+                continue
+        runtime.sleep(0.2)
+    return False
 
 
 def maybe_claim_hud_footprints(

@@ -32,10 +32,12 @@ use crate::commands::{
         find_adb_devices_impl, find_gamescope_instances_impl, find_win32_windows_impl,
         find_wlroots_sockets_impl,
         get_cached_image_impl, load_resource_impl, override_pipeline_impl, post_click_impl,
-        post_screencap_impl, run_task_impl, stop_task_impl,
+        post_screencap_impl, release_controller_impl, run_task_impl, stop_task_impl,
+        ReleaseControllerOutcome,
     },
     types::{AgentConfig, ControllerConfig, ControllerInfo, MaaState, TaskConfig},
     utils::{emit_callback_event, emit_config_changed, emit_state_changed, normalize_path},
+    window_hold::{acquire_window_hold, release_window_hold},
 };
 use crate::ws_broadcast::WsBroadcast;
 
@@ -736,6 +738,18 @@ pub async fn start_web_server(
             axum::routing::post(handle_connect_controller),
         )
         .route(
+            "/maa/instances/:id/disconnect",
+            axum::routing::post(handle_release_controller),
+        )
+        .route(
+            "/maa/instances/:id/window-hold",
+            axum::routing::post(handle_acquire_window_hold),
+        )
+        .route(
+            "/maa/instances/:id/window-hold/:hold_id",
+            axum::routing::delete(handle_release_window_hold),
+        )
+        .route(
             "/maa/instances/:id/resource/load",
             axum::routing::post(handle_load_resource),
         )
@@ -1152,6 +1166,62 @@ async fn handle_destroy_instance(
     axum::extract::Path(instance_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
     match destroy_instance_impl(&state.maa_state, &instance_id) {
+        Ok(()) => {
+            emit_state_changed(&state.app_handle, &instance_id, "destroyed");
+            Json(serde_json::json!({ "ok": true })).into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+/// POST /api/maa/instances/:id/disconnect
+/// 只断开游戏窗口，保留实例、资源、日志和任务结果，与 Tauri invoke `maa_release_controller` 使用同一套实现
+async fn handle_release_controller(
+    State(state): State<WebState>,
+    axum::extract::Path(instance_id): axum::extract::Path<String>,
+) -> impl IntoResponse {
+    match release_controller_impl(&state.maa_state, &instance_id) {
+        Ok(outcome) => {
+            if outcome == ReleaseControllerOutcome::Released {
+                emit_state_changed(&state.app_handle, &instance_id, "disconnected");
+            }
+            Json(serde_json::json!({ "outcome": outcome })).into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+/// POST /api/maa/instances/:id/window-hold
+/// 开始任务期间占用游戏窗口，避免桌面端空闲断开；返回占用 ID
+async fn handle_acquire_window_hold(
+    State(state): State<WebState>,
+    axum::extract::Path(instance_id): axum::extract::Path<String>,
+) -> impl IntoResponse {
+    match acquire_window_hold(&state.maa_state, &instance_id) {
+        Ok(hold_id) => Json(serde_json::json!({ "holdId": hold_id })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+/// DELETE /api/maa/instances/:id/window-hold/:hold_id
+/// 释放开始任务期间的窗口占用
+async fn handle_release_window_hold(
+    State(state): State<WebState>,
+    axum::extract::Path((_instance_id, hold_id)): axum::extract::Path<(String, u64)>,
+) -> impl IntoResponse {
+    match release_window_hold(&state.maa_state, hold_id) {
         Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,

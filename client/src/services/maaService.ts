@@ -12,6 +12,7 @@ import type {
   TaskConfig,
   ControllerTelemetryInfo,
   InstanceRuntimeInfo,
+  ReleaseControllerOutcome,
 } from '@/types/maa';
 import { loggers } from '@/utils/logger';
 import { redactSecretsInText } from '@/utils/passwordOptionValues';
@@ -322,6 +323,45 @@ export const maaService = {
     }
     await invoke('maa_destroy_instance', { instanceId });
     log.info('销毁实例成功:', instanceId);
+  },
+
+  /**
+   * 只断开游戏窗口，保留实例、已加载的资源、运行日志和任务结果
+   * @param instanceId 实例 ID
+   */
+  async releaseController(instanceId: string): Promise<ReleaseControllerOutcome> {
+    const outcome = isTauri()
+      ? await invoke<ReleaseControllerOutcome>('maa_release_controller', { instanceId })
+      : (
+          await apiPost<{ outcome: ReleaseControllerOutcome }>(
+            `/maa/instances/${instanceId}/disconnect`,
+            {},
+          )
+        ).outcome;
+    if (outcome === 'released') log.info('已断开游戏窗口:', instanceId);
+    return outcome;
+  },
+
+  /**
+   * 开始任务期间占用游戏窗口，避免桌面端在中途空闲断开
+   * @param instanceId 实例 ID
+   * @returns 释放占用的函数（可重复调用）
+   */
+  async holdWindow(instanceId: string): Promise<() => Promise<void>> {
+    const holdId = isTauri()
+      ? await invoke<number>('maa_acquire_window_hold', { instanceId })
+      : (await apiPost<{ holdId: number }>(`/maa/instances/${instanceId}/window-hold`, {}))
+          .holdId;
+    let released = false;
+    return async () => {
+      if (released) return;
+      released = true;
+      if (isTauri()) {
+        await invoke('maa_release_window_hold', { holdId });
+      } else {
+        await apiDelete(`/maa/instances/${instanceId}/window-hold/${holdId}`);
+      }
+    };
   },
 
   /**

@@ -99,6 +99,9 @@ export default {
     "itemCount": "{{count}} items",
     "giftTags": "A #tag applies to items in that category.",
     "signatureRecipe": "Signature recipe",
+    "recipePeekIngredients": "Ingredients",
+    "recipePeekBuff": "Effect",
+    "recipePeekOpen": "Open in cooking workbench ›",
     "birthdaySchedule": "Birthday and schedule",
     "birthday": "{{month}}/{{day}}",
     "daysUntil": "In {{count}} days",
@@ -534,6 +537,9 @@ export default {
     hotkeysGlobalRegisterFailed: 'Failed to register global hotkey {{combo}}: {{error}}',
     minimizeToTray: 'Minimize to tray on close',
     minimizeToTrayHint: 'Hide to system tray instead of exiting when clicking close button',
+    releaseWindowWhenIdle: 'Release game window when idle',
+    releaseWindowWhenIdleHint:
+      'Connect to the game window only while tasks run and disconnect when they finish, reducing frame drops on screens like the tool wheel or planet building.',
     autoStart: 'Launch at startup',
     autoStartHint: 'Automatically start this application when the system boots',
     autoStartInstance: 'Auto-execute on startup',
@@ -921,6 +927,12 @@ export default {
     refresh: 'Refresh Devices',
     connect: 'Connect',
     disconnect: 'Disconnect',
+    idleReleased:
+      'Disconnected from the game window. Starting a task reconnects automatically.',
+    idleStandby: 'Idle',
+    idleStandbyHint:
+      'Not connected while idle. Starting a task connects to the game window automatically. You can turn this off in Settings.',
+    disconnectBusy: 'A task is running or starting, so the window cannot be disconnected yet.',
     selectDevice: 'Select a device',
     selectWindow: 'Select a window',
     noDevices: 'No devices found',
@@ -1313,6 +1325,43 @@ export default {
     githubRateLimited:
       'The GitHub route is rate-limited. Please try again later; you can configure a GitHub Token.',
     githubTokenInvalid: 'The GitHub Token is invalid or expired. Please check your settings.',
+    githubTokenGuideEntry: 'How to get a token?',
+    githubTokenGuideTitle: 'How to get a GitHub Token',
+    githubTokenGuideSubtitle:
+      'With a token, GitHub update checks get 5,000 requests per hour instead of 60.',
+    githubTokenGuideWhyTitle: 'Why you need it',
+    githubTokenGuideWhy:
+      'Unauthenticated GitHub API requests are limited to 60 per hour per IP address, so shared networks hit the limit easily. A token raises this to 5,000 per hour per account. The token is optional — you only need it when you see "The GitHub route is rate-limited".',
+    githubTokenGuideFineTitle: 'Option 1: fine-grained token (recommended)',
+    githubTokenGuideFineStep1: 'Sign in to GitHub, click your avatar in the top right, then choose Settings.',
+    githubTokenGuideFineStep2: 'In the left sidebar, scroll to the bottom and click Developer settings.',
+    githubTokenGuideFineStep3:
+      'Click Personal access tokens, then Fine-grained tokens.',
+    githubTokenGuideFineStep4: 'Click Generate new token.',
+    githubTokenGuideFineStep5:
+      'Enter any Token name, for example MaaPetit-Update. For Expiration, pick 90 days or 1 year. Under Repository access, choose Public repositories (read-only).',
+    githubTokenGuideFineStep6:
+      'Under Permissions you do not need to select anything: reading public release metadata falls under public read-only access and requires no extra permission. Finally click Generate token and copy the string starting with github_pat_. It is shown only once, so copy it immediately.',
+    githubTokenGuideOpenLink: 'Open the GitHub token creation page (name pre-filled)',
+    githubTokenGuideClassicTitle: 'Option 2: classic token (quickest)',
+    githubTokenGuideClassicStep1:
+      'Go to Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic).',
+    githubTokenGuideClassicStep2:
+      'Enter MaaPetit-Update as the Note. For Expiration, pick 90 days.',
+    githubTokenGuideClassicStep3:
+      'Leave every Scope unchecked: a token with no scopes can only read public information, which is all this app needs. Never check repo, which grants read and write access to all your private repositories.',
+    githubTokenGuideNotesTitle: 'Good to know',
+    githubTokenGuideNote1:
+      'The token is stored in your OS credential store (Windows Credential Manager, macOS Keychain, or Linux Secret Service). Configuration files and backups never contain the full token.',
+    githubTokenGuideNote2:
+      'If you suspect a leak, deleting it here is not enough — also revoke it on the GitHub token list page.',
+    githubTokenGuideNote3:
+      '"The GitHub Token is invalid or expired" usually means a stray space when pasting, or that the token expired or was revoked. Adjusting permissions will not help; generate a new token instead.',
+    githubTokenGuideNote4:
+      'GitHub automatically deletes tokens unused for one year. When yours expires, delete it here and save a new one.',
+    githubTokenGuideWhereToPaste:
+      'Paste the token into the field on the right and click Save. The field clears on success and shows "Token saved (last four xxxx)".',
+    githubTokenGuideGotIt: 'Got it',
     openFolder: 'Open Folder',
     retry: 'Retry',
     preparingDownload: 'Preparing download...',
@@ -1967,6 +2016,9 @@ export default {
     reportDispatchError: 'The notification command failed. Check the notification settings.',
   },
   notification: {
+    deliveryStatus: { accepted: "Accepted", failed: "Failed", partial: "Partially accepted", unknown: "Unknown", not_attempted: "Not attempted" },
+    deliveryPhase: { validation: "Validation", token: "Token", connect: "Connection setup", send: "Sending", response: "Response", finished: "Finished" },
+    deliverySegments: "{{accepted}}/{{total}} segments accepted",
     title: 'Notifications',
     enable: 'Enable external notifications',
     enableHint: 'Push run results to the channels below when a run ends. Nothing is sent when you stop a run manually.',
@@ -2160,6 +2212,13 @@ export default {
     byproductTag: 'Byproduct',
     judgmentsCount: '{{count}} checks',
     targetRecipeTitle: 'Target Recipe',
+    multiRecipeHint: 'Click "+" on connected recipes to enable 3–5 color star or chain mixing',
+    multiRecipeBadgeStar: '{{colors}}-Color Shared Mix',
+    multiRecipeBadgeChain: '{{colors}}-Color Chain Mix',
+    multiRecipeAddTitle: 'Add to multi-color mix',
+    multiRecipeRemoveTitle: 'Remove from mix',
+    multiRecipeReset: 'Single Recipe',
+    hubParentTag: 'Shared',
     quantityConstraintTitle: 'Quantity & Solver Constraints',
     quantityLimitLabel: 'Max',
     quantityLimitHint: 'Manually set the plant quantity upper limit ({{min}}–{{max}})',
@@ -2172,6 +2231,8 @@ export default {
     totalCountLabel: 'Total Parent Plants',
     unitPlant: '{{count}}',
     recommendedSplit: 'Best split: {{countA}} {{nameA}} + {{countB}} {{nameB}}',
+    recommendedSplitMulti: 'Best split: {{items}}',
+    perTargetYieldTitle: 'Expected Daily Yield per Target',
     unlimitedCustomHint: 'Fill mode: maximizes breeding checks across all playable tiles in your custom terrain.',
     objectiveLabel: 'Priority',
     objectiveJudgments: 'Max Target Checks',

@@ -117,16 +117,33 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
     def test_analyze_pier_obstacle_distinguishes_ahead_pier_from_empty_or_tiny_noise(self) -> None:
         empty = np.zeros((720, 1280), dtype=np.uint8)
-        self.assertFalse(ai_mod.analyze_pier_obstacle(empty).detected)
+        empty_st = ai_mod.analyze_pier_obstacle(empty)
+        self.assertIsInstance(empty_st, ai_mod.PierAbsent)
+        self.assertEqual(empty_st.total_px, 0)
 
         tiny = np.zeros((720, 1280), dtype=np.uint8)
         tiny[120:160, 500:540] = 255
-        self.assertFalse(ai_mod.analyze_pier_obstacle(tiny).detected)
+        tiny_st = ai_mod.analyze_pier_obstacle(tiny)
+        self.assertIsInstance(tiny_st, ai_mod.PierAbsent)
+        self.assertEqual(tiny_st.total_px, 1600)
+
+        side_only = np.zeros((720, 1280), dtype=np.uint8)
+        side_only[480:680, 0:120] = 255  # 24,000 px far to the side/behind feet
+        side_st = ai_mod.analyze_pier_obstacle(side_only)
+        self.assertIsInstance(side_st, ai_mod.PierDetected)
+        assert isinstance(side_st, ai_mod.PierDetected)
+        self.assertFalse(side_st.triggers_bypass)
+        self.assertEqual(side_st.total_px, 24000)
+        self.assertIsInstance(side_st.pier_left_x, float)
+        self.assertIsInstance(side_st.pier_top_y, float)
+        self.assertIsInstance(side_st.side_front_px, int)
 
         ahead_pier = np.zeros((720, 1280), dtype=np.uint8)
         ahead_pier[140:380, 480:780] = 255
         st = ai_mod.analyze_pier_obstacle(ahead_pier)
-        self.assertTrue(st.detected)
+        self.assertIsInstance(st, ai_mod.PierDetected)
+        assert isinstance(st, ai_mod.PierDetected)
+        self.assertTrue(st.triggers_bypass)
         self.assertTrue(st.blocking_center)
         self.assertGreater(st.ahead_px, 40000)
 
@@ -1284,7 +1301,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(s_iter)),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "detect_ocean_side", return_value="right"),
-            patch.object(action, "_pitch_to_top_down", side_effect=lambda *_a, **_kw: pitch_restores.__setitem__(0, pitch_restores[0] + 1)),
+            patch.object(cf_mod, "pitch_to_top_down", side_effect=lambda *_a, **_kw: pitch_restores.__setitem__(0, pitch_restores[0] + 1)),
             patch.object(action, "_walk_guarded", side_effect=lambda _rt, _ad, keys, *_a, **_kw: walks_b.append(tuple(keys)) or "ocean"),
         ):
             side_b, ok_b = action._reacquire_lost_coast(rt_b, ad_b, "left", desired_offset_px=45.0, allow_map_return=False, tracker=cf_mod.CoastalAdaptiveTracker())
@@ -1354,9 +1371,9 @@ class TestCoastalAIHelpers(unittest.TestCase):
             ),
             patch.object(cf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=True)),
             patch.object(cf_mod, "FoodVision", return_value=SimpleNamespace(ready=False)),
-            patch.object(cf_mod, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *a, **kw: None)),
+            patch.object(cf_mod, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *a, **kw: None, maybe_capture_lighting_shift=lambda *a, **kw: None)),
             patch.object(cf_mod, "FishingSessionTracker", return_value=SimpleNamespace(finish=lambda *a, **kw: None, try_detect_account=lambda *a, **kw: "default", fish_rarity={})),
-            patch.object(action, "_pitch_to_top_down"),
+            patch.object(cf_mod, "pitch_to_top_down"),
             patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_c.append((dx, dy)), True)[1]),
             patch.object(cf_mod, "segment_open_ocean", side_effect=_seg_open_c),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
@@ -1391,7 +1408,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg_d),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "detect_ocean_side", return_value="left"),
-            patch.object(action, "_pitch_to_top_down", side_effect=lambda *_a, **kw: restore_steps_d.append(int(kw.get("steps", 0)))),
+            patch.object(cf_mod, "pitch_to_top_down", side_effect=lambda *_a, **kw: restore_steps_d.append(int(kw.get("steps", 0)))),
             patch.object(action, "_walk_guarded", return_value="ocean"),
         ):
             side_d, ok_d, _ = action._scan_360_in_place(
@@ -1554,9 +1571,9 @@ class TestCoastalAIHelpers(unittest.TestCase):
         # Step 1 (far, uncalibrated) capped <= 360; step 2 (near dist=60px) finely damped << step 1!
         self.assertEqual(moves_1[0][0], 360)
         self.assertLess(moves_1[1][0], 110)
-        self.assertIsNotNone(tracker.reticle_gain_x)
-        assert tracker.reticle_gain_x is not None
-        self.assertLess(tracker.reticle_gain_x, 2.8)
+        self.assertIsNotNone(tracker.reticle_gain)
+        assert tracker.reticle_gain is not None
+        self.assertLess(tracker.reticle_gain[0], 2.8)
 
         # Cast 2: reuses persisted gain_x from tracker immediately on step 1 -> smaller, accurate coarse step!
         moves_2: list[tuple[int, int]] = []
@@ -1578,7 +1595,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
         self.assertEqual(res2.status, "hit_cast")
         self.assertEqual(len(moves_2), 1)
-        expected_dx = int(round(200.0 * tracker.reticle_gain_x * 0.92))
+        expected_dx = int(round(200.0 * tracker.reticle_gain[0] * 0.92))
         self.assertLessEqual(abs(moves_2[0][0] - expected_dx), 35)
 
     def test_aim_reticle_ai_center_nudge_rolls_back_immediately_when_slipping_off_solid(self) -> None:
@@ -1922,27 +1939,29 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
         # Verify hemisphere filtering only queries matching ocean_side keyframes.
         queried_names: list[str] = []
-        fake_pts = np.zeros((20, 2), dtype=np.float32)
-        fake_desc = np.zeros((20, 128), dtype=np.float32)
+        fake_feats = pp._BevFeatures(
+            pts=np.zeros((20, 2), dtype=np.float32),
+            desc=np.zeros((20, 128), dtype=np.float32),
+        )
 
-        def _rec_match(_qp, _qd, kf, **_kw):
-            queried_names.append(kf[0])
+        def _rec_match(_feats, kf, **_kw):
+            queried_names.append(kf.name)
             return None
 
         with (
-            patch.object(loc, "_extract_bev_features", return_value=(fake_pts, fake_desc)),
+            patch.object(loc, "_extract_bev_features", return_value=fake_feats),
             patch.object(loc, "_match_keyframe", side_effect=_rec_match),
         ):
             loc.estimate_pose(np.zeros((720, 1280, 3), dtype=np.uint8), ocean_side="left")
         left_count = len(queried_names)
         self.assertGreater(left_count, 0)
         self.assertLess(left_count, loc.keyframe_count)
-        kf_yaws = {k[0]: k[1][2] for k in loc._keyframes}
+        kf_yaws = {k.name: k.yaw_deg for k in loc.keyframes}
         self.assertTrue(all(abs(kf_yaws[n]) >= 80.0 for n in queried_names))
 
         queried_names.clear()
         with (
-            patch.object(loc, "_extract_bev_features", return_value=(fake_pts, fake_desc)),
+            patch.object(loc, "_extract_bev_features", return_value=fake_feats),
             patch.object(loc, "_match_keyframe", side_effect=_rec_match),
         ):
             loc.estimate_pose(np.zeros((720, 1280, 3), dtype=np.uint8), ocean_side="right")
@@ -2031,12 +2050,11 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertIn(frozenset({"forward"}), snapshots)
 
     def test_pitch_to_top_down_default_stroke_covers_low_dpi_mice(self) -> None:
-        action = cf_mod.CoastalFishingAction()
         moves: list[tuple[int, int]] = []
         rt = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: None)
         ad = SimpleNamespace(check=lambda: None)
         with patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves.append((dx, dy)), True)[1]):
-            action._pitch_to_top_down(rt, ad)
+            cf_mod.pitch_to_top_down(rt, ad, cf_mod._COASTAL_MODE_CONFIG, hooks=cf_mod._runtime_hooks())
         total_dy = sum(dy for _, dy in moves)
         self.assertGreaterEqual(total_dy, 2400)
 
@@ -2199,7 +2217,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
         fake_argv = SimpleNamespace(
             node_name="MaaPetit_PierBypassTest",
-            custom_action_param='{"patrol_only": true, "pier_shuttle_test": true, "shuttle_post_pass_s": 1.8}',
+            custom_action_param='{"patrol_only": true, "pier_shuttle_test": true, "shuttle_post_pass_s": 1.8, "pier_bypass_mode": "3dof"}',
         )
         with (
             patch.object(cf_mod, "Runtime", return_value=rt),
@@ -2220,7 +2238,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "is_idle_hud", return_value=True),
             patch.object(cf_mod, "relative_camera"),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
-            patch.object(action, "_pitch_to_top_down"),
+            patch.object(cf_mod, "pitch_to_top_down"),
             patch.object(action, "_bypass_pier_obstacle", side_effect=_fake_bypass),
             patch.object(action, "_try_smooth_turn_with_streak", side_effect=_fake_smooth),
         ):
@@ -2230,6 +2248,308 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(bypass_calls, ["right"])
         self.assertEqual(turn_calls, ["right"])
         self.assertTrue(any("3-DOF 闭环 1 次" in m for m in logs))
+
+    def test_unified_contour_2d_pier_passes_smoothly_without_interrupt_and_flips_in_shuttle(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        right_oc = np.zeros((720, 1280), dtype=np.uint8)
+        right_oc[:, 760:] = 255
+        empty = np.zeros((720, 1280), dtype=np.uint8)
+        pier_ahead = np.zeros((720, 1280), dtype=np.uint8)
+        pier_ahead[110:270, 420:1060] = 255
+        # Pier 90px to right of player: large near_feet_px (>13k) yet 0% under feet [390:460, 590:690].
+        pier_beside = np.zeros((720, 1280), dtype=np.uint8)
+        pier_beside[160:480, 730:1220] = 255
+
+        t_now = [0.0]
+
+        def _fake_mono() -> float:
+            t_now[0] += 0.65
+            return t_now[0]
+
+        logs: list[str] = []
+        turn_calls: list[str] = []
+        plan_kwargs: list[dict[str, object]] = []
+
+        class _ShuttleAdapter:
+            bindings = SimpleNamespace(get=lambda k, default=None: k)
+
+            def check(self) -> None:
+                pass
+
+            def foreground(self) -> bool:
+                return True
+
+            def release(self) -> None:
+                pass
+
+            def _down(self, _b) -> None:
+                pass
+
+            def _up(self, _b) -> None:
+                pass
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            display_profile=cf_mod.DisplayProfile.WINDOWED,
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _s: None,
+            log=lambda m, **kw: logs.append(str(m)),
+            _foreground_input=lambda: _ShuttleAdapter(),
+        )
+
+        # Ticks 1-2: pier ahead; Tick 3: pier-only beside (0% ocean);
+        # Ticks 4-5: 2-frame flicker (empty, empty) -> held pier mask prevents lost_coast;
+        # Ticks 6+: pier cleared & back on right coastline -> logs pass -> walks runout -> flips!
+        seg_step = [0]
+
+        def _seg(_f, **_kw):
+            seg_step[0] += 1
+            if seg_step[0] <= 2:
+                return (right_oc, pier_ahead)
+            if seg_step[0] == 3:
+                return (empty, pier_beside)
+            if seg_step[0] in (4, 5):
+                return (empty, empty)
+            return (right_oc, empty)
+
+        real_plan = cf_mod.plan_coastal_contour_2d
+
+        def _spy_plan(*args, **kwargs):
+            plan_kwargs.append(dict(kwargs))
+            return real_plan(*args, **kwargs)
+
+        def _fake_smooth(_rt, _ad, old_side, **_kw):
+            turn_calls.append(old_side)
+            rt.stopped = True
+            return ("smooth_turned", "left" if old_side == "right" else "right", 0)
+
+        fake_argv = SimpleNamespace(
+            node_name="MaaPetit_PierBypassTest",
+            custom_action_param='{"patrol_only": true, "pier_shuttle_test": true, "shuttle_post_pass_s": 1.8}',
+        )
+        with (
+            patch.object(cf_mod, "Runtime", return_value=rt),
+            patch.object(
+                cf_mod,
+                "FishingVision",
+                return_value=SimpleNamespace(bite_ready=False, tool_tab_ready=False, rod_action_ready=False),
+            ),
+            patch.object(cf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=False)),
+            patch.object(cf_mod, "FoodVision", return_value=SimpleNamespace(ready=False)),
+            patch.object(cf_mod, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *a, **kw: None, maybe_capture_lighting_shift=lambda *a, **kw: None)),
+            patch.object(cf_mod, "DialogueDetector", return_value=SimpleNamespace(detect=lambda _f: None)),
+            patch.object(cf_mod, "segment_open_ocean", return_value=right_oc),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", return_value="right"),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=12.0),
+            patch.object(cf_mod, "is_idle_hud", return_value=True),
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod, "plan_coastal_contour_2d", side_effect=_spy_plan),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+            patch.object(cf_mod, "pitch_to_top_down"),
+            patch.object(
+                action,
+                "_bypass_pier_obstacle",
+                side_effect=AssertionError("unified contour_2d mode must not interrupt into _bypass_pier_obstacle"),
+            ),
+            patch.object(action, "_try_smooth_turn_with_streak", side_effect=_fake_smooth),
+        ):
+            ok = action.run(object(), fake_argv)
+
+        self.assertTrue(ok)
+        self.assertEqual(turn_calls, ["right"])
+        self.assertTrue(any(kw.get("pier_extra_pad_px") == 52.0 and kw.get("allow_pier_only") is True for kw in plan_kwargs))
+        held_pier_calls = [kw for kw in plan_kwargs if kw.get("pier_mask") is not None]
+        self.assertGreaterEqual(len(held_pier_calls), 5)
+        self.assertTrue(any("贴边绿线转视角" in m for m in logs))
+        self.assertTrue(any("2D 绿线贴边 1 次" in m for m in logs))
+        self.assertFalse(any("3-DOF 闭环" in m for m in logs))
+        self.assertFalse(any("踩上码头桥面" in m for m in logs))
+        self.assertFalse(any("丢海" in m or "暂未看到深海" in m for m in logs))
+
+    def test_unified_contour_deck_backoff_caps_at_3_and_falls_back_to_turnaround(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        right_oc = np.zeros((720, 1280), dtype=np.uint8)
+        right_oc[:, 760:] = 255
+        pier_under_feet = np.zeros((720, 1280), dtype=np.uint8)
+        pier_under_feet[350:520, 500:780] = 255  # 100% coverage under [390:460, 590:690]
+
+        t_now = [0.0]
+
+        def _fake_mono() -> float:
+            t_now[0] += 0.5
+            return t_now[0]
+
+        back_downs = [0]
+        turn_calls: list[str] = []
+
+        class _DeckAdapter:
+            bindings = SimpleNamespace(get=lambda k, default=None: cf_mod.Binding("key", 83 if k == "backward" else 87))
+
+            def check(self) -> None:
+                pass
+
+            def foreground(self) -> bool:
+                return True
+
+            def release(self) -> None:
+                pass
+
+            def release_key(self, _code: int) -> None:
+                pass
+
+            def _down(self, b) -> None:
+                if getattr(b, "code", None) == 83:
+                    back_downs[0] += 1
+
+            def _up(self, _b) -> None:
+                pass
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            display_profile=cf_mod.DisplayProfile.WINDOWED,
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _s: None,
+            log=lambda *a, **kw: None,
+            _foreground_input=lambda: _DeckAdapter(),
+        )
+
+        def _fake_smooth(_rt, _ad, old_side, *, label="", **_kw):
+            turn_calls.append(label)
+            rt.stopped = True
+            return ("smooth_turned", "left" if old_side == "right" else "right", 0)
+
+        fake_argv = SimpleNamespace(
+            node_name="MaaPetit_PierBypassTest",
+            custom_action_param='{"patrol_only": true, "pier_shuttle_test": true}',
+        )
+        with (
+            patch.object(cf_mod, "Runtime", return_value=rt),
+            patch.object(cf_mod, "FishingVision", return_value=SimpleNamespace(bite_ready=False, tool_tab_ready=False, rod_action_ready=False)),
+            patch.object(cf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=False)),
+            patch.object(cf_mod, "FoodVision", return_value=SimpleNamespace(ready=False)),
+            patch.object(cf_mod, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *a, **kw: None, maybe_capture_lighting_shift=lambda *a, **kw: None)),
+            patch.object(cf_mod, "DialogueDetector", return_value=SimpleNamespace(detect=lambda _f: None)),
+            patch.object(cf_mod, "segment_open_ocean", return_value=right_oc),
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(right_oc, pier_under_feet)),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", return_value="right"),
+            patch.object(cf_mod, "is_idle_hud", return_value=True),
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+            patch.object(cf_mod, "pitch_to_top_down"),
+            patch.object(action, "_try_smooth_turn_with_streak", side_effect=_fake_smooth),
+        ):
+            action.run(object(), fake_argv)
+
+        # Two bounded straight backoffs, then the 3rd trigger hands off to turnaround instead of looping S forever.
+        self.assertEqual(back_downs[0], 2)
+        self.assertEqual(turn_calls, ["码头桥面脱困"])
+
+    def test_coastal_fishing_always_sprint_keeps_shift_on_during_curves_and_brakes_on_fish(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        left_oc = np.zeros((720, 1280), dtype=np.uint8)
+        left_oc[:, :460] = 255
+        empty = np.zeros((720, 1280), dtype=np.uint8)
+        sprint_wants: list[tuple[bool, float]] = []
+        tick = [0]
+
+        class _SprintAdapter:
+            bindings = SimpleNamespace(get=lambda k, default=None: k)
+
+            def check(self) -> None:
+                pass
+
+            def foreground(self) -> bool:
+                return True
+
+            def release(self) -> None:
+                pass
+
+            def _down(self, _b) -> None:
+                pass
+
+            def _up(self, _b) -> None:
+                pass
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            display_profile=cf_mod.DisplayProfile.WINDOWED,
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _s: None,
+            find_text=lambda *a, **kw: None,
+            log=lambda *a, **kw: None,
+            _foreground_input=lambda: _SprintAdapter(),
+        )
+
+        class _SpySprintSync:
+            def __init__(self, *_a, **_kw) -> None:
+                pass
+
+            def sync(self, _f, _now, *, want: bool, min_interval_s: float = 1.8, **_kw) -> bool:
+                sprint_wants.append((bool(want), float(min_interval_s)))
+                if not want and tick[0] >= 2:
+                    rt.stopped = True
+                return True
+
+            def brake_live(self, *_a, **_kw) -> None:
+                pass
+
+        curved_plan = cv_mod.Contour2DPlan(
+            bearing_deg=28.0,
+            preview_bearing_deg=35.0,
+            dist_to_lane_px=15.0,
+            player_ocean_dist_px=60.0,
+        )
+        fish_hit = cv_mod.FishShadow(360.0, 260.0, 900, 85.0, (340, 245, 40, 30), 300.0, False, "ai_fish")
+
+        def _detect_fish(*_a, **_kw):
+            tick[0] += 1
+            return [] if tick[0] == 1 else [fish_hit]
+
+        fake_argv = SimpleNamespace(
+            node_name="MaaPetit_CoastalFishing",
+            custom_action_param='{"always_sprint": true, "auto_eat": false, "record_harvest": false}',
+        )
+        with (
+            patch.object(cf_mod, "Runtime", return_value=rt),
+            patch.object(cf_mod, "FishingVision", return_value=SimpleNamespace(bite_ready=True, tool_tab_ready=False, rod_action_ready=False)),
+            patch.object(cf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=True)),
+            patch.object(cf_mod, "FoodVision", return_value=SimpleNamespace(ready=False)),
+            patch.object(cf_mod, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *a, **kw: None, maybe_capture_lighting_shift=lambda *a, **kw: None)),
+            patch.object(cf_mod, "DialogueDetector", return_value=SimpleNamespace(detect=lambda _f: None)),
+            patch.object(cf_mod, "FishingSessionTracker", return_value=SimpleNamespace(finish=lambda *a, **kw: None, try_detect_account=lambda *a, **kw: "default", fish_rarity={})),
+            patch.object(cf_mod, "ensure_fishing_rod_equipped", return_value=True),
+            patch.object(cf_mod, "dismiss_fishing_blocking_popup", return_value=(False, None)),
+            patch.object(cf_mod, "detect_incoming_call_popup", return_value=None),
+            patch.object(cf_mod, "is_map_overlay_frame", return_value=False),
+            patch.object(cf_mod, "is_cast_line_active", return_value=False),
+            patch.object(cf_mod, "segment_open_ocean", return_value=left_oc),
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(left_oc, empty)),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", return_value="left"),
+            patch.object(cf_mod, "detect_fish_shadows", side_effect=_detect_fish),
+            patch.object(cf_mod, "plan_coastal_contour_2d", return_value=curved_plan),
+            patch.object(cf_mod, "_PatrolSprintSync", _SpySprintSync),
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod, "pitch_to_top_down"),
+        ):
+            action.run(object(), fake_argv)
+
+        # Tick 1 (curved 28° patrol): still requests sprint ON with fast 0.6s cooldown;
+        # Tick 2 (fish spotted): immediately brakes sprint OFF before aiming.
+        self.assertIn((True, 0.6), sprint_wants)
+        self.assertIn((False, 0.6), sprint_wants)
 
     def test_pier_3dof_pose_progress_prevents_smooth_sand_false_stall_while_jitter_stalls(self) -> None:
         from maapetit.agent import coastal_pier_pose as pp
@@ -2354,12 +2674,23 @@ class TestCoastalAIHelpers(unittest.TestCase):
             cv2.rectangle(base, (cx - rad, cy - rad // 2), (cx + rad // 2, cy + rad), (255 - col[0], col[1], 255 - col[2]), 2)
 
         # Keep localizer ready with an unreachable dummy atlas keyframe so atlas lookup misses.
+        from dataclasses import replace
+
         dummy_pts = np.zeros((12, 2), dtype=np.float32)
         dummy_desc = np.zeros((12, 128), dtype=np.float32)
-        loc._keyframes = [("dummy_far", (999.0, 999.0, 180.0), dummy_pts, dummy_desc)]
+        assert isinstance(loc._atlas, pp._LoadedPierAtlas)
+        loc._atlas = replace(
+            loc._atlas,
+            keyframes=(
+                pp.PierKeyframe("dummy_far", 999.0, 999.0, 180.0, dummy_pts, dummy_desc),
+            ),
+        )
 
         # Seed anchor from base frame at known left-ocean entry pose (+150, +250, 180°).
-        qpts0, qdesc0 = loc._extract_bev_features(base)
+        feats0 = loc._extract_bev_features(base)
+        self.assertIsNotNone(feats0)
+        assert feats0 is not None
+        qpts0, qdesc0 = feats0.pts, feats0.desc
         self.assertGreaterEqual(len(qpts0), 40)
         p0 = pp.PierPose(x=150.0, y=250.0, yaw_deg=180.0, inliers=40, keyframe="tl_nt_l1")
         anchor0 = pp.PierVoAnchor(pose=p0, pts=qpts0, desc=qdesc0, hops=0)
@@ -2513,17 +2844,26 @@ class TestCoastalAIHelpers(unittest.TestCase):
         if not loc.ready:
             self.skipTest("pier atlas missing")
 
+        from dataclasses import replace
+
         p0 = pp.PierPose(x=300.0, y=-400.0, yaw_deg=-12.0, inliers=13, keyframe="tl_nt_r3")
         pts = np.zeros((32, 2), dtype=np.float32)
         desc = np.zeros((32, 128), dtype=np.float32)
+        feats = pp._BevFeatures(pts=pts, desc=desc)
         anchor0 = pp.PierVoAnchor(pose=p0, pts=pts, desc=desc, hops=0)
         dummy_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        loc._keyframes = [("dummy_far", (999.0, 999.0, 0.0), pts[:12], desc[:12])]
+        assert isinstance(loc._atlas, pp._LoadedPierAtlas)
+        loc._atlas = replace(
+            loc._atlas,
+            keyframes=(
+                pp.PierKeyframe("dummy_far", 999.0, 999.0, 0.0, pts[:12], desc[:12]),
+            ),
+        )
 
         # Small 30px step with night-typical 17 inliers must NOT burn a VO hop.
         p_small = pp.PierPose(x=275.0, y=-385.0, yaw_deg=-10.0, inliers=17, keyframe="live_vo")
         with (
-            patch.object(loc, "_extract_bev_features", return_value=(pts, desc)),
+            patch.object(loc, "_extract_bev_features", return_value=feats),
             patch.object(loc, "_match_keyframe", return_value=None),
             patch.object(loc, "_match_live_vo_anchor", return_value=p_small),
         ):
@@ -2540,7 +2880,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         # Low inliers (13 < 15) with real displacement (30px >= 25px) DOES promote cleanly.
         p_low = pp.PierPose(x=275.0, y=-385.0, yaw_deg=-10.0, inliers=13, keyframe="live_vo")
         with (
-            patch.object(loc, "_extract_bev_features", return_value=(pts, desc)),
+            patch.object(loc, "_extract_bev_features", return_value=feats),
             patch.object(loc, "_match_keyframe", return_value=None),
             patch.object(loc, "_match_live_vo_anchor", return_value=p_low),
         ):
@@ -2557,7 +2897,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         # Large >= 65px step with strong inliers DOES promote cleanly.
         p_far = pp.PierPose(x=240.0, y=-350.0, yaw_deg=-10.0, inliers=28, keyframe="live_vo")
         with (
-            patch.object(loc, "_extract_bev_features", return_value=(pts, desc)),
+            patch.object(loc, "_extract_bev_features", return_value=feats),
             patch.object(loc, "_match_keyframe", return_value=None),
             patch.object(loc, "_match_live_vo_anchor", return_value=p_far),
         ):
@@ -2650,10 +2990,10 @@ class TestCoastalAIHelpers(unittest.TestCase):
         loc = pp.CoastalPierLocalizer()
         self.assertTrue(loc.ready)
 
-        left_legacy = [k for k in loc._keyframes if abs(k[1][2]) >= 80.0 and not k[0].startswith("p2_")]
-        left_p2 = [k for k in loc._keyframes if abs(k[1][2]) >= 80.0 and k[0].startswith("p2_")]
-        right_legacy = [k for k in loc._keyframes if abs(k[1][2]) <= 100.0 and not k[0].startswith("p2_")]
-        right_p2 = [k for k in loc._keyframes if abs(k[1][2]) <= 100.0 and k[0].startswith("p2_")]
+        left_legacy = [k for k in loc.keyframes if abs(k.yaw_deg) >= 80.0 and not k.name.startswith("p2_")]
+        left_p2 = [k for k in loc.keyframes if abs(k.yaw_deg) >= 80.0 and k.name.startswith("p2_")]
+        right_legacy = [k for k in loc.keyframes if abs(k.yaw_deg) <= 100.0 and not k.name.startswith("p2_")]
+        right_p2 = [k for k in loc.keyframes if abs(k.yaw_deg) <= 100.0 and k.name.startswith("p2_")]
         self.assertGreaterEqual(len(left_legacy), 10)
         self.assertGreaterEqual(len(right_legacy), 15)
         self.assertGreaterEqual(len(left_p2), 8)
@@ -2663,40 +3003,65 @@ class TestCoastalAIHelpers(unittest.TestCase):
         # ALL legacy and upgraded keyframes searchable without skin classification or truncation.
         right_ordered = loc._select_ordered_keyframes(hint_xy=(292.0, -414.0), ocean_side="right")
         self.assertEqual(len(right_ordered), len(right_legacy) + len(right_p2))
-        self.assertTrue(any(k[0].startswith("p2_") for k in right_ordered))
-        self.assertTrue(any(not k[0].startswith("p2_") for k in right_ordered))
+        self.assertTrue(any(k.name.startswith("p2_") for k in right_ordered))
+        self.assertTrue(any(not k.name.startswith("p2_") for k in right_ordered))
 
         left_ordered = loc._select_ordered_keyframes(hint_xy=(170.0, 312.0), ocean_side="left")
         self.assertEqual(len(left_ordered), len(left_legacy) + len(left_p2))
-        self.assertTrue(any(k[0].startswith("p2_") for k in left_ordered))
-        self.assertTrue(any(not k[0].startswith("p2_") for k in left_ordered))
+        self.assertTrue(any(k.name.startswith("p2_") for k in left_ordered))
+        self.assertTrue(any(not k.name.startswith("p2_") for k in left_ordered))
+
+    def test_pier_localizer_missing_atlas_stays_unavailable_and_preserves_anchor(self) -> None:
+        from pathlib import Path
+        import tempfile
+        from maapetit.agent import coastal_pier_pose as pp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            loc = pp.CoastalPierLocalizer(atlas_path=Path(tmp) / "missing_atlas.npz")
+        self.assertFalse(loc.ready)
+        self.assertIsInstance(loc._atlas, pp._PierAtlasUnavailable)
+        self.assertEqual(loc.keyframe_count, 0)
+        self.assertEqual(loc.keyframes, ())
+        self.assertEqual(loc._select_ordered_keyframes(hint_xy=None, ocean_side="left"), [])
+
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        self.assertIsNone(loc.estimate_pose(frame, ocean_side="left"))
+        anchor = pp.PierVoAnchor(
+            pose=pp.PierPose(x=10.0, y=20.0, yaw_deg=0.0, inliers=20, keyframe="kf"),
+            pts=np.zeros((16, 2), dtype=np.float32),
+            desc=np.zeros((16, 128), dtype=np.float32),
+            hops=1,
+        )
+        pose, next_anchor = loc.estimate_pose_tracked(frame, ocean_side="left", vo_anchor=anchor)
+        self.assertIsNone(pose)
+        self.assertIs(next_anchor, anchor)
 
     def test_pier_3dof_clears_upgraded_bevel_and_never_orbits_return_wp3(self) -> None:
         from maapetit.agent import coastal_pier_pose as pp
-        from maapetit.agent.coastal_ai import PierObstacleState
+        from maapetit.agent.coastal_ai import PierDetected
 
         # 1. Tiny far-seaward dock sliver above feet (`side_front_px=404`) must not falsely
         #    hold `pier_in_side_front` once the main pier body is behind the player.
-        sliver_st = PierObstacleState(
-            detected=False,
+        sliver_st = PierDetected(
             ahead_px=0,
             near_feet_px=0,
             total_px=6328,
             pier_bottom_y=714.0,
             blocking_center=False,
+            triggers_bypass=False,
             pier_left_x=209.0,
             pier_right_x=422.0,
             pier_top_y=41.0,
             side_front_px=404,
         )
         self.assertFalse(cf_mod._is_pier_in_side_front(sliver_st))
-        real_wall_st = PierObstacleState(
-            detected=False,
+        real_wall_st = PierDetected(
             ahead_px=0,
             near_feet_px=0,
             total_px=40000,
             pier_bottom_y=620.0,
             blocking_center=False,
+            triggers_bypass=False,
             pier_left_x=180.0,
             pier_right_x=520.0,
             pier_top_y=360.0,
@@ -2828,13 +3193,13 @@ class TestCoastalAIHelpers(unittest.TestCase):
         #    and exit cleanly once back on the shoreline lane.
         held_history.clear()
         active.clear()
-        offshore_dock_st = PierObstacleState(
-            detected=True,
+        offshore_dock_st = PierDetected(
             ahead_px=25000,
             near_feet_px=0,
             total_px=104000,
             pier_bottom_y=512.0,
             blocking_center=False,
+            triggers_bypass=True,
             pier_left_x=0.0,
             pier_right_x=380.0,
             pier_top_y=76.0,
@@ -2938,11 +3303,43 @@ class TestCoastalAIHelpers(unittest.TestCase):
         wps_past_r = pp.plan_pier_bypass_waypoints(
             "right", pp.PierPose(x=48.0, y=228.0, yaw_deg=28.0, inliers=27, keyframe="p2_r10")
         )
-        self.assertEqual(wps_past_r, [(185.0, 245.0)])
+        self.assertEqual(wps_past_r, [(185.0, 225.0)])
         wps_past_l = pp.plan_pier_bypass_waypoints(
             "left", pp.PierPose(x=40.0, y=-145.0, yaw_deg=-175.0, inliers=24, keyframe="p2_l08")
         )
-        self.assertEqual(wps_past_l, [(210.0, -280.0)])
+        self.assertEqual(wps_past_l, [(195.0, -225.0)])
+
+    def test_pier_localizer_rejects_weak_atlas_teleport_and_keeps_live_vo(self) -> None:
+        from maapetit.agent import coastal_pier_pose as pp
+
+        loc = pp.get_coastal_pier_localizer()
+        if loc is None or not loc.ready:
+            self.skipTest("pier atlas unavailable")
+        p0 = pp.PierPose(x=210.0, y=-510.0, yaw_deg=15.0, inliers=16, keyframe="p2_r00")
+        pts = np.zeros((32, 2), dtype=np.float32)
+        desc = np.zeros((32, 128), dtype=np.float32)
+        feats = pp._BevFeatures(pts=pts, desc=desc)
+        anchor0 = pp.PierVoAnchor(pose=p0, pts=pts, desc=desc, hops=0)
+        dummy_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+        # Weak 13-inlier spurious atlas match teleporting >400 units away must be rejected in favor of live_vo.
+        teleport_cand = pp.PierPose(x=31.0, y=-77.0, yaw_deg=42.0, inliers=13, keyframe="p2_r06")
+        vo_good = pp.PierPose(x=185.0, y=-460.0, yaw_deg=12.0, inliers=22, keyframe="live_vo")
+        with (
+            patch.object(loc, "_extract_bev_features", return_value=feats),
+            patch.object(loc, "_match_keyframe", return_value=teleport_cand),
+            patch.object(loc, "_match_live_vo_anchor", return_value=vo_good),
+        ):
+            pose, _ = loc.estimate_pose_tracked(
+                dummy_frame,
+                hint_xy=(p0.x, p0.y),
+                ocean_side="right",
+                vo_anchor=anchor0,
+            )
+        self.assertIsNotNone(pose)
+        assert pose is not None
+        self.assertEqual(pose.keyframe, "live_vo")
+        self.assertAlmostEqual(pose.y, -460.0)
 
 
 if __name__ == "__main__":
