@@ -97,7 +97,7 @@ export function renderPlain(
       { name });
   }
 
-  if (!isCompact) {
+  if (!isCompact && report.status !== 'progress') {
     lines.push(t('notificationReport.reportCounts', { success: successes.length, failed, conflicts }));
   }
   const label = (name: string) => name || t('taskRuntime.notifyUnnamedTask');
@@ -115,7 +115,7 @@ export function renderPlain(
   if (failures.length > 5) {
     lines.push(t('notificationReport.reportMoreFailures', { count: failures.length - 5 }));
   }
-  if (!isCompact) {
+  if (!isCompact && report.status !== 'progress') {
     if (failures.length > 0) lines.push(t('notificationReport.reportFailureAdvice'));
     lines.push(t('notificationReport.reportCompletenessUnknown'));
   }

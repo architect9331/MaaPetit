@@ -240,18 +240,10 @@ describe('external notification config migration and normalization', () => {
   });
 });
 
-it('persists custom triggers and rejects seconds and invalid minutes', () => {
-  const delivery = {
-    ...defaultExternalNotificationSettings.delivery,
-    sendWhenStopped: true, dailyEnabled: true, dailyTime: '23:59',
-    intervalEnabled: true, intervalMinutes: 17,
-  };
-  const externalNotification = serializeExternalNotificationSettings({ delivery, configs: [] });
-  expect(loadExternalNotificationSettings({ externalNotification }).delivery).toEqual(delivery);
-  for (const intervalMinutes of [0, -1, 1.5]) {
-    const invalid = { ...delivery, dailyTime: '09:00:30', intervalMinutes };
-    const saved = serializeExternalNotificationSettings({ configs: [], delivery: invalid });
-    expect(saved.delivery.dailyTime).toBe('09:00');
-    expect(saved.delivery.intervalMinutes).toBe(30);
-  }
+it('keeps manual stop notifications off by default and persists opt-in', () => {
+  const settings = loadExternalNotificationSettings({});
+  expect(settings.delivery.sendWhenStopped).toBe(false);
+  settings.delivery.sendWhenStopped = true;
+  const externalNotification = serializeExternalNotificationSettings(settings);
+  expect(loadExternalNotificationSettings({ externalNotification }).delivery.sendWhenStopped).toBe(true);
 });

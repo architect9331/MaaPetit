@@ -122,13 +122,6 @@ function normalizeSettings(
       sendWhenComplete: raw.delivery?.sendWhenComplete ?? true,
       sendWhenError: raw.delivery?.sendWhenError ?? true,
       sendWhenStopped: raw.delivery?.sendWhenStopped === true,
-      dailyEnabled: raw.delivery?.dailyEnabled === true,
-      dailyTime: typeof raw.delivery?.dailyTime === 'string' &&
-        /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.delivery.dailyTime)
-        ? raw.delivery.dailyTime : defaultExternalNotificationSettings.delivery.dailyTime,
-      intervalEnabled: raw.delivery?.intervalEnabled === true,
-      intervalMinutes: Number.isSafeInteger(raw.delivery?.intervalMinutes) && raw.delivery.intervalMinutes > 0
-        ? raw.delivery.intervalMinutes : defaultExternalNotificationSettings.delivery.intervalMinutes,
       detailLevel: raw.delivery?.detailLevel === 'compact' ? 'compact' : 'detailed',
       includeFishingStats: raw.delivery?.includeFishingStats !== false,
     },

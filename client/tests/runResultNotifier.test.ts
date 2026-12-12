@@ -645,35 +645,49 @@ describe('自定义通知', () => {
     expect(firstReport().title).toContain('任务已手动停止');
   });
 
-  it('定时与间隔同分钟只发一份进度，保留最终结算，停机后不再推送', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 0, 1, 8, 59));
-    setNotification({ dailyEnabled: true, dailyTime: '09:00', intervalEnabled: true, intervalMinutes: 1 });
+  function startFishing(minutes: string, enabled = true, taskName = 'fishing_coastal') {
+    setNotification();
     startNotifier();
-    startInstances();
-    mapTasks({ 1: FIRST_TASK_SELECTED_ID });
-    fire(SUCCEEDED, 1);
-    await vi.advanceTimersByTimeAsync(59_999);
+    startInstances([buildInstance({ selectedTasks: [buildSelectedTask(FIRST_TASK_SELECTED_ID, {
+      taskName,
+      optionValues: {
+        CoastalFishing_IntervalNotify: { type: 'switch', value: enabled },
+        CoastalFishing_IntervalMinutes: { type: 'input', values: { minutes } },
+      },
+    })] })]);
+  }
+
+  function status(value: 'running' | 'pending' | 'succeeded') {
+    useAppStore.setState({ instanceTaskRunStatus: { [INSTANCE_ID]: { [FIRST_TASK_SELECTED_ID]: value } } });
+  }
+
+  it('仅在海岸巡逻实际运行期间计时，切换任务后立即停止', async () => {
+    vi.useFakeTimers();
+    startFishing('2');
+    status('pending');
+    await vi.advanceTimersByTimeAsync(180_000);
+    status('running');
+    await vi.advanceTimersByTimeAsync(119_999);
     expect(h.dispatch).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(60_001);
+    status('running');
+    await vi.advanceTimersByTimeAsync(120_001);
     expect(h.dispatch).toHaveBeenCalledTimes(2);
-    expect(firstReport().title).toContain('任务运行中');
-    stopInstances();
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(h.dispatch).toHaveBeenCalledTimes(3);
-    expect(h.dispatch.mock.calls[2][1]).not.toContain('任务运行中');
+    expect(firstReport().title).toContain('海岸巡逻钓鱼中');
+    status('succeeded');
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(h.dispatch).toHaveBeenCalledTimes(2);
   });
 
-  it('每日只在指定时分推送，关闭总开关后静默', async () => {
+  it.each([
+    ['1', false, 'fishing_coastal'],
+    ['0', true, 'fishing_coastal'],
+    ['1.5', true, 'fishing_coastal'],
+    ['1', true, 'fishing'],
+  ] as const)('关闭、非法间隔或非巡逻任务不发送 %s %s %s', async (minutes, enabled, name) => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 0, 1, 23, 59));
-    setNotification({ dailyEnabled: true, dailyTime: '00:00' });
-    startNotifier();
-    startInstances();
-    await vi.advanceTimersByTimeAsync(130_000);
-    expect(h.dispatch).toHaveBeenCalledTimes(1);
-    setNotification({ enable: false, intervalEnabled: true, intervalMinutes: 1 });
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(h.dispatch).toHaveBeenCalledTimes(1);
+    startFishing(minutes, enabled, name);
+    status('running');
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(h.dispatch).not.toHaveBeenCalled();
   });
 });

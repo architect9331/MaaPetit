@@ -311,15 +311,14 @@ export function createRunResultNotifier(): () => void {
     const latest = useAppStore.getState();
     const { delivery, configs } = latest.externalNotification;
     const instance = latest.instances.find((item) => item.id === instanceId);
-    const generation = runGeneration.get(instanceId);
+    const progress = timers.get(instanceId);
     const endedAt = Date.now();
     const fishing = startedAt !== undefined && delivery.includeFishingStats !== false
       ? await loadFishingAggregate(startedAt, endedAt)
       : null;
     const current = useAppStore.getState();
     if (cancelled || current.externalNotification !== latest.externalNotification) return;
-    if (status === 'progress' && (runGeneration.get(instanceId) !== generation ||
-      !current.instances.some((item) => item.id === instanceId && item.isRunning))) return;
+    if (status === 'progress' && (!progress || timers.get(instanceId) !== progress)) return;
     const report = buildNotificationReport({
       status,
       kind: 'run_result',
@@ -338,40 +337,54 @@ export function createRunResultNotifier(): () => void {
     await dispatchExternalNotification(configs, title, content);
   }
 
-  // Only the desktop notifier owns the clock. Progress reads a snapshot without
-  // consuming the schedule marker or the evidence needed for final settlement.
-  const clocks = new Map<string, { next: number; interval: number; lastMinute?: number }>();
-  const tick = () => {
-    const { instances, externalNotification: { delivery, configs } } = useAppStore.getState();
-    if (!delivery.enable || !configs.length || (!delivery.dailyEnabled && !delivery.intervalEnabled)) {
-      clocks.clear();
-      return;
-    }
-    const now = Date.now();
-    const date = new Date(now);
-    const minute = Math.floor(now / 60_000);
-    const daily = delivery.dailyEnabled &&
-      delivery.dailyTime === date.toTimeString().slice(0, 5);
-    const interval = delivery.intervalEnabled ? delivery.intervalMinutes * 60_000 : 0;
-    for (const { id, isRunning } of instances) {
-      if (!isRunning) continue;
-      const startedAt = runStartedAt.get(id) ?? now;
-      runStartedAt.set(id, startedAt);
-      const clock = clocks.get(id) ?? { interval, next: startedAt + interval };
-      clocks.set(id, clock);
-      if (clock.interval !== interval) {
-        clock.interval = interval;
-        clock.next = now + interval;
+  // The queue can contain several tasks. Start the interval only when the
+  // backend marks this particular Coastal Patrol task as running.
+  const timers = new Map<string, {
+    taskId: string;
+    minutes: number;
+    handle: ReturnType<typeof setInterval>;
+  }>();
+  const stopProgress = (id: string) => {
+    const timer = timers.get(id);
+    if (timer) clearInterval(timer.handle);
+    timers.delete(id);
+  };
+  const syncProgress = () => {
+    const { instances, instanceTaskRunStatus, externalNotification } = useAppStore.getState();
+    const active = new Set<string>();
+    if (externalNotification.delivery.enable && externalNotification.configs.length) {
+      for (const { id, isRunning, selectedTasks } of instances) {
+        if (!isRunning) continue;
+        const task = selectedTasks.find((item) => item.taskName === 'fishing_coastal' &&
+          instanceTaskRunStatus[id]?.[item.id] === 'running');
+        if (!task) continue;
+        const toggle = task.optionValues.CoastalFishing_IntervalNotify;
+        if (toggle?.type !== 'switch' || !toggle.value) continue;
+        const input = task.optionValues.CoastalFishing_IntervalMinutes;
+        const value = input?.type === 'input' ? input.values.minutes ?? '30' : '30';
+        if (!/^[1-9][0-9]{0,3}$/.test(value)) continue;
+        const minutes = Number(value);
+        active.add(id);
+        const previous = timers.get(id);
+        if (previous?.taskId === task.id && previous.minutes === minutes) continue;
+        stopProgress(id);
+        const startedAt = Date.now();
+        const handle = setInterval(() => {
+          void sendReport(id, startedAt, [], 'progress');
+        }, minutes * 60_000);
+        timers.set(id, { taskId: task.id, minutes, handle });
       }
-      const due = interval > 0 && now >= clock.next;
-      if (due) clock.next += (1 + Math.floor((now - clock.next) / interval)) * interval;
-      if ((!daily && !due) || clock.lastMinute === minute) continue;
-      clock.lastMinute = minute;
-      const tasks = Array.from(results.get(id)?.tasks.values() ?? [], (task) => ({ ...task }));
-      void sendReport(id, startedAt, tasks, 'progress');
+    }
+    for (const id of timers.keys()) {
+      if (!active.has(id)) stopProgress(id);
     }
   };
-  const progressTimer = setInterval(tick, 5_000);
+  const unsubscribeProgress = useAppStore.subscribe((state, previous) => {
+    if (state.instances !== previous.instances ||
+        state.instanceTaskRunStatus !== previous.instanceTaskRunStatus ||
+        state.externalNotification !== previous.externalNotification) syncProgress();
+  });
+  syncProgress();
 
   /** 停止事件入口：还有回调没归属时先挂起，等回放或超时后再结算。 */
   const maybeSettle = (instanceId: string) => {
@@ -449,7 +462,6 @@ export function createRunResultNotifier(): () => void {
         if (!instance.isRunning) continue;
         if (previous.find((item) => item.id === instance.id)?.isRunning) continue;
         const instanceId = instance.id;
-        clocks.delete(instanceId);
         clearManualStopRequested(instanceId);
         finishedSettlements.delete(instanceId);
         // 新一轮开始：上一轮若还挂在等待结算（宽限计时器 + 残留结果）必须整体作废。
@@ -476,7 +488,6 @@ export function createRunResultNotifier(): () => void {
         if (!instance.isRunning) continue;
         if (instances.find((item) => item.id === instance.id)?.isRunning) continue;
         const instanceId = instance.id;
-        clocks.delete(instanceId);
         // 结算必须等同一任务内的同步更新全部落地后再读状态：停止链路
         // （taskStopService.cleanupTaskState、Toolbar 启动失败分支）会先置
         // isRunning=false、再置 instanceTaskStatus，两次 set 同步连续发生。
@@ -494,7 +505,8 @@ export function createRunResultNotifier(): () => void {
 
   return () => {
     cancelled = true;
-    clearInterval(progressTimer);
+    unsubscribeProgress();
+    for (const id of timers.keys()) stopProgress(id);
     unlisten?.();
     unsubscribeMapping();
     unsubscribe();

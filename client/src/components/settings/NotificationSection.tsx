@@ -10,7 +10,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { generateId } from '@/stores/helpers';
 import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
 import { isTauri } from '@/utils/paths';
-import { SwitchButton, TimeInput } from '@/components/FormControls';
+import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { buildNotificationPreview } from '@/utils/notificationReport';
 import { renderPlain } from '@/utils/notificationRenderers';
@@ -348,49 +348,21 @@ export function NotificationSection() {
             />
           </div>
         </div>
-        {(['sendWhenStopped', 'dailyEnabled', 'intervalEnabled'] as const).map((key) => {
-          const label = t(key === 'dailyEnabled' ? 'notification.daily'
-            : key === 'intervalEnabled' ? 'notification.interval' : 'notification.sendWhenStopped');
-          const disabled = !delivery.enable || !delivery[key];
-          return (
-            <div key={key} className="mp-set-row">
-              <div className="mp-set-row-left">
-                <div className={clsx('mp-set-row-label', !delivery.enable && '!text-text-muted')}>
-                  {label}
-                </div>
-              </div>
-              <div className="mp-set-row-right gap-2">
-                {key === 'dailyEnabled' && (
-                  <label>
-                    <span className="sr-only">{label}</span>
-                    <TimeInput value={delivery.dailyTime} disabled={disabled}
-                      onChange={(dailyTime) => {
-                        if (dailyTime) setExternalNotificationDelivery({ dailyTime });
-                      }} />
-                  </label>
-                )}
-                {key === 'intervalEnabled' && (
-                  <label className="flex items-center gap-2 text-sm">
-                    <input type="number" min={1} step={1} disabled={disabled}
-                      aria-label={label} defaultValue={delivery.intervalMinutes}
-                      className="w-20 rounded-lg border border-border bg-bg-secondary px-2 py-1.5 disabled:opacity-60"
-                      onChange={({ currentTarget }) => {
-                        const intervalMinutes = currentTarget.valueAsNumber;
-                        if (Number.isSafeInteger(intervalMinutes) && intervalMinutes > 0)
-                          setExternalNotificationDelivery({ intervalMinutes });
-                      }}
-                      onBlur={({ currentTarget }) => {
-                        currentTarget.value = String(delivery.intervalMinutes);
-                      }} />
-                    {t('notification.minutes')}
-                  </label>
-                )}
-                <SwitchButton ariaLabel={label} value={delivery[key]} disabled={!delivery.enable}
-                  onChange={(v) => setExternalNotificationDelivery({ [key]: v })} />
-              </div>
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className={clsx('mp-set-row-label', !delivery.enable && '!text-text-muted')}>
+              <span>{t('notification.sendWhenStopped')}</span>
             </div>
-          );
-        })}
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              ariaLabel={t('notification.sendWhenStopped')}
+              value={delivery.sendWhenStopped}
+              onChange={(v) => setExternalNotificationDelivery({ sendWhenStopped: v })}
+              disabled={!delivery.enable}
+            />
+          </div>
+        </div>
       </div>
 
       {/* 报告详略与预览 */}
