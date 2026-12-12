@@ -148,9 +148,7 @@ class EnglishFishingStatusTests(unittest.TestCase):
             detect_bite=lambda _frame: SimpleNamespace(scale=1.0),
         )
         network_guard = SimpleNamespace(
-            check_and_recover=lambda *_a, **_kw: SimpleNamespace(
-                fatal=False, status="none", recovered=False, frame=frame, message=""
-            ),
+            check_and_recover=lambda *_a, **_kw: bazaar.NetworkOk(frame=frame),
         )
         reel = vision.ReelResult("caught", 0, False)
         with patch.object(bazaar, "run_reel_loop", return_value=reel):

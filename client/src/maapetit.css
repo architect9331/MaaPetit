@@ -1337,6 +1337,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .task-running-indicator, .task-item-running, .animate-bell-shake,
+  .animate-bell-shake,
   .animate-pulse-glow-accent { animation: none; }
 }

@@ -217,6 +217,8 @@
     "custom_action_param": {
       "max_catches": 0,
       "patrol_profile": "contour_2d",
+      "pier_bypass_mode": "contour_2d",
+      "always_sprint": false,
       "bite_timeout": 18.0,
       "reel_timeout": 45.0,
       "auto_eat": true,
@@ -247,6 +249,7 @@
     "custom_action_param": {
       "patrol_only": true,
       "pier_shuttle_test": true,
+      "pier_bypass_mode": "contour_2d",
       "shuttle_post_pass_s": 2.5,
       "patrol_profile": "contour_2d",
       "auto_eat": false,

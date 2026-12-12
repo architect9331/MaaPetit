@@ -99,6 +99,9 @@ export default {
     "itemCount": "{{count}}개",
     "giftTags": "#태그는 해당 분류에 속하는 물품을 뜻합니다.",
     "signatureRecipe": "전용 레시피",
+    "recipePeekIngredients": "필요한 재료",
+    "recipePeekBuff": "효과",
+    "recipePeekOpen": "요리 워크벤치에서 열기 ›",
     "birthdaySchedule": "생일과 일정",
     "birthday": "{{month}}월 {{day}}일",
     "daysUntil": "{{count}}일 남음",
@@ -1305,6 +1308,43 @@ export default {
     githubRateLimited:
       'GitHub 경로가 속도 제한되었습니다. 잠시 후 다시 시도하세요. GitHub Token을 설정할 수 있습니다.',
     githubTokenInvalid: 'GitHub Token이 유효하지 않거나 만료되었습니다. 설정을 확인하세요.',
+    githubTokenGuideEntry: 'Token 발급 방법',
+    githubTokenGuideTitle: 'GitHub Token 발급 가이드',
+    githubTokenGuideSubtitle:
+      'Token을 설정하면 GitHub 업데이트 확인 한도가 시간당 60회에서 5000회로 늘어납니다.',
+    githubTokenGuideWhyTitle: '필요한 이유',
+    githubTokenGuideWhy:
+      'GitHub API의 익명 요청은 IP당 시간당 60회로 제한되므로, 같은 네트워크를 공유하면 한도에 도달하기 쉽습니다. Token을 설정하면 계정당 시간당 5000회로 늘어납니다. Token은 필수가 아니며 "GitHub 경로가 속도 제한되었습니다"라는 안내가 나올 때만 설정하면 됩니다.',
+    githubTokenGuideFineTitle: '방법 1: 세분화된 토큰 (권장)',
+    githubTokenGuideFineStep1: 'GitHub에 로그인하고 오른쪽 위 프로필 사진을 클릭한 뒤 [Settings]를 선택합니다.',
+    githubTokenGuideFineStep2: '왼쪽 사이드바 맨 아래에서 [Developer settings]를 클릭합니다.',
+    githubTokenGuideFineStep3:
+      '[Personal access tokens]를 클릭한 다음 [세분화된 토큰]을 클릭합니다.',
+    githubTokenGuideFineStep4: '[새 토큰 생성]을 클릭합니다.',
+    githubTokenGuideFineStep5:
+      '[토큰 이름]에 원하는 이름(예: MaaPetit-Update)을 입력합니다. [만료일]은 90일 또는 1년을 권장합니다. [리포지토리 액세스]에서 [공용 리포지토리](읽기 전용)를 선택합니다.',
+    githubTokenGuideFineStep6:
+      '[권한]에서는 아무것도 선택하지 않아도 됩니다. 공용 리포지토리의 릴리스 정보 읽기는 공개 읽기 전용 범위에 포함되므로 추가 권한이 필요하지 않습니다. 마지막으로 [토큰 생성]을 클릭하고 github_pat_로 시작하는 문자열을 복사합니다. 이 값은 한 번만 표시되므로 즉시 복사해야 합니다.',
+    githubTokenGuideOpenLink: 'GitHub 토큰 생성 페이지 열기 (이름 미리 입력됨)',
+    githubTokenGuideClassicTitle: '방법 2: 클래식 토큰 (가장 간단)',
+    githubTokenGuideClassicStep1:
+      '[Developer settings] → [Personal access tokens] → [토큰(클래식)] → [새 토큰 생성(클래식)] 순서로 클릭합니다.',
+    githubTokenGuideClassicStep2:
+      '[참고]에 MaaPetit-Update를 입력합니다. [만료일]은 90일을 권장합니다.',
+    githubTokenGuideClassicStep3:
+      '[범위]는 아무것도 선택하지 마세요. 범위가 없는 토큰은 공개 정보만 읽을 수 있으며 이 앱에는 그것으로 충분합니다. repo는 절대 선택하지 마세요. 모든 비공개 리포지토리에 대한 읽기 및 쓰기 권한이 부여됩니다.',
+    githubTokenGuideNotesTitle: '알아두실 점',
+    githubTokenGuideNote1:
+      'Token은 운영 체제 자격 증명 저장소(Windows 자격 증명 관리자 / macOS 키체인 / Linux Secret Service)에 보관됩니다. 설정 파일과 백업에는 전체 Token이 포함되지 않습니다.',
+    githubTokenGuideNote2:
+      '유출이 의심되면 여기서 삭제하는 것만으로는 부족하며, GitHub 토큰 목록 페이지에서 반드시 취소해야 합니다.',
+    githubTokenGuideNote3:
+      '"GitHub Token이 유효하지 않거나 만료되었습니다"는 대개 붙여넣을 때 공백이 들어갔거나, Token이 만료되었거나 취소된 경우입니다. 권한을 조정해도 해결되지 않으므로 Token을 새로 생성하세요.',
+    githubTokenGuideNote4:
+      'GitHub는 1년 동안 사용하지 않은 토큰을 자동으로 삭제합니다. 만료되면 여기서 삭제하고 새로 저장하면 됩니다.',
+    githubTokenGuideWhereToPaste:
+      '발급한 Token을 오른쪽 입력란에 붙여넣고 [저장]을 클릭하세요. 성공하면 입력란이 비워지고 "Token 저장됨(끝 4자리 xxxx)"이 표시됩니다.',
+    githubTokenGuideGotIt: '확인',
     openFolder: '폴더 열기',
     retry: '재시도',
     preparingDownload: '다운로드 준비 중...',
@@ -1935,6 +1975,9 @@ export default {
     reportDispatchError: '알림 명령 실행 실패. 알림 설정을 확인하세요.',
   },
   notification: {
+    deliveryStatus: { accepted: "수락됨", failed: "실패", partial: "일부 수락", unknown: "결과 불명", not_attempted: "시도하지 않음" },
+    deliveryPhase: { validation: "검증", token: "토큰", connect: "연결 준비", send: "전송", response: "응답", finished: "완료" },
+    deliverySegments: "{{accepted}}/{{total}}개 구간 수락",
     title: '알림 설정',
     enable: '외부 알림 사용',
     enableHint: '실행이 끝나면 결과를 아래 채널로 보냅니다(수동 중지 시 미전송).',
@@ -2105,6 +2148,13 @@ export default {
     byproductTag: '부산물',
     judgmentsCount: '{{count}}회 판정',
     targetRecipeTitle: '목표 교배 레시피',
+    multiRecipeHint: '오른쪽 "+" 버튼으로 부모를 공유하는 레시피를 추가해 3~5색 공유·연쇄 혼식을 계산할 수 있습니다',
+    multiRecipeBadgeStar: '{{colors}}색 공유 혼식',
+    multiRecipeBadgeChain: '{{colors}}색 연쇄 혼식',
+    multiRecipeAddTitle: '다색 혼식에 추가',
+    multiRecipeRemoveTitle: '혼식에서 제거',
+    multiRecipeReset: '단일 레시피로',
+    hubParentTag: '공통',
     quantityConstraintTitle: '수량 및 솔버 제약',
     quantityLimitLabel: '상한',
     quantityLimitHint: '수량 슬라이더 상한을 수동으로 설정 ({{min}}~{{max}}그루)',
@@ -2117,6 +2167,8 @@ export default {
     totalCountLabel: '총 부모 꽃 수',
     unitPlant: '{{count}}그루',
     recommendedSplit: '최적 배분 추천: {{nameA}} {{countA}}그루 + {{nameB}} {{countB}}그루',
+    recommendedSplitMulti: '최적 배분 추천: {{items}}',
+    perTargetYieldTitle: '목표 꽃별 일일 기대 수확',
     unlimitedCustomHint: '무제한 채우기 모드: 현재 지정한 지형 내 모든 가능 칸에 최대 판정 배치를 자동 생성합니다.',
     objectiveLabel: '계산 우선순위',
     objectiveJudgments: '최대 목표 판정',

@@ -77,10 +77,22 @@ class CatchDialogueTests(unittest.TestCase):
                 vision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=False, is_tool_visible=lambda frame: frame is idle)
                 detect_dialogue = lambda frame: SimpleNamespace(kind="teardrop") if frame in text_by_frame else None
                 counts = Counter()
-                info = fv_mod.finish_catch_dialogue(
-                    runtime, vision, detect_dialogue,
-                    dialogue_frame=first, harvest_counts=counts if record_names else None,
-                )
+                directory = Path("test-screenshots")
+
+                def save(rt, frame, destination, *, mask_uid):
+                    self.assertTrue(mask_uid)
+                    self.assertEqual(destination, directory)
+                    self.assertIs(rt, runtime)
+                    self.assertIs(frame, second)
+                    self.assertEqual(skips, ["skip"])  # Save before advancing the radiant page.
+
+                with patch.object(fv_mod, "_save_radiant_screenshot", side_effect=save) as screenshot:
+                    info = fv_mod.finish_catch_dialogue(
+                        runtime, vision, detect_dialogue,
+                        dialogue_frame=first, harvest_counts=counts if record_names else None,
+                        screenshot_dir=directory,
+                    )
+                screenshot.assert_called_once_with(runtime, second, directory, mask_uid=True)
                 self.assertTrue(info.is_radiant)
                 self.assertEqual(info.name, "蓝唐王鱼" if record_names else None)
                 self.assertEqual(counts, {"蓝唐王鱼": 1} if record_names else {})
@@ -330,6 +342,73 @@ class CatchOcrFilteringTests(unittest.TestCase):
             live_fallback=False,
         )
         self.assertEqual(info, fv_mod.CatchOcrResult(name="青鱼", is_radiant=True))
+
+    def test_radiant_toast_saves_the_matching_frame_without_recapturing(self) -> None:
+        frame = np.full((720, 1280, 3), 127, dtype=np.uint8)
+        rt = _FakeRuntime({fv_mod.CATCH_TOAST_ROI: [
+            _FakeHit("Regal Tang (Radiant) x1", (68, 400, 160, 22), 0.99),
+        ]})
+        messages = []
+        rt.log = messages.append
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fv_mod, "app_root", return_value=Path(tmp)):
+            directory = fv_mod.radiant_screenshot_dir("  ")
+            self.assertEqual(directory, Path(tmp) / "config" / "fishing_screenshots")
+            info = fv_mod.recognize_catch_info(rt, toast_frames=(frame,), screenshot_dir=directory)
+            paths = list(directory.glob("*.png"))
+            self.assertEqual(len(paths), 1)
+            saved = fv_mod.cv2.imdecode(np.fromfile(paths[0], dtype=np.uint8), fv_mod.cv2.IMREAD_COLOR)
+            # Compare to the same full-size frame, independently of any diagnostic UID crop changes.
+            self.assertEqual(saved.shape, frame.shape)
+            np.testing.assert_array_equal(saved[:680], frame[:680])
+            self.assertFalse(saved[-1, -1].any())
+            self.assertTrue(frame[-1, -1].all())
+            self.assertIn(paths[0].name, messages[0])
+        self.assertEqual(info, fv_mod.CatchOcrResult(name="蓝唐王鱼", is_radiant=True))
+        self.assertEqual(rt.capture_calls, 0)
+
+    def test_radiant_screenshot_can_keep_uid_pixels(self) -> None:
+        frame = np.full((720, 1280, 3), 127, dtype=np.uint8)
+        rt = _FakeRuntime({fv_mod.CATCH_TOAST_ROI: [
+            _FakeHit("青鱼（焕彩）", (68, 400, 100, 22), 0.99),
+        ]})
+        rt.log = lambda _message: None
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            info = fv_mod.recognize_catch_info(
+                rt, toast_frames=(frame,), screenshot_dir=directory, mask_screenshot_uid=False,
+            )
+            self.assertTrue(info.is_radiant)
+            saved_path, = directory.glob("*.png")
+            saved = fv_mod.cv2.imdecode(np.fromfile(saved_path, dtype=np.uint8), fv_mod.cv2.IMREAD_COLOR)
+            np.testing.assert_array_equal(saved, frame)
+
+    def test_disabled_screenshot_still_recognizes_radiant(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rt = _FakeRuntime({fv_mod.CATCH_TOAST_ROI: [
+            _FakeHit("青鱼（焕彩）", (68, 400, 100, 22), 0.99),
+        ]})
+        with patch.object(fv_mod, "_save_radiant_screenshot") as save:
+            info = fv_mod.recognize_catch_info(rt, toast_frames=(frame,))
+        self.assertTrue(info.is_radiant)
+        save.assert_not_called()
+
+    def test_custom_screenshot_directory_resolves_absolute_and_relative_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fv_mod, "app_root", return_value=Path(tmp)):
+            custom = Path(tmp) / "自选截图库"
+            self.assertEqual(fv_mod.radiant_screenshot_dir(str(custom)), custom)
+            self.assertEqual(fv_mod.radiant_screenshot_dir("my captures"), Path(tmp) / "my captures")
+
+    def test_radiant_screenshot_failure_does_not_discard_catch(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rt = _FakeRuntime({fv_mod.CATCH_TOAST_ROI: [
+            _FakeHit("青鱼（焕彩）", (68, 400, 100, 22), 0.99),
+        ]})
+        messages = []
+        rt.log = messages.append
+        with patch.object(fv_mod, "save_image", side_effect=OSError("disk full")):
+            info = fv_mod.recognize_catch_info(rt, toast_frames=(frame,), screenshot_dir=Path("unused"))
+        self.assertEqual(info, fv_mod.CatchOcrResult(name="青鱼", is_radiant=True))
+        self.assertIn("截图保存失败", messages[0])
 
     def test_extract_catch_info_rejects_incomplete_radiant_prefixes_and_handles_color_splits(self) -> None:
         # All real mid-typing radiant dialogue prefixes must never be recorded as species names.
@@ -689,7 +768,7 @@ class ForegroundSessionClockTests(unittest.TestCase):
     def _session(self):
         context = _FakeContext()
         session = tc_mod.ForegroundSession(context)
-        session.started = True
+        session.mark_started()
         return context, session
 
     def test_foreground_pause_is_excluded_from_active_seconds(self) -> None:
@@ -718,12 +797,12 @@ class ForegroundSessionClockTests(unittest.TestCase):
         _, session = self._session()
         clock.now = 10.0
         with self._fake_time(clock):
-            self.assertTrue(session._begin_pause())
-            self.assertFalse(session._begin_pause())
+            self.assertIsNotNone(session.begin_pause())
+            self.assertIsNone(session.begin_pause())
             clock.now = 70.0
             self.assertEqual(session.active_seconds(), 10.0)
             self.assertTrue(session.waiting)
-            session._end_pause()
+            session.end_pause()
             self.assertAlmostEqual(session.paused_seconds, 60.0)
             self.assertEqual(session.active_seconds(), 10.0)
             self.assertFalse(session.waiting)
@@ -735,13 +814,13 @@ class ForegroundSessionClockTests(unittest.TestCase):
         _, session = self._session()
         with self._fake_time(clock):
             clock.now = 5.0
-            session._begin_pause()
+            session.begin_pause()
             clock.now = 15.0
-            session._end_pause()
+            session.end_pause()
             clock.now = 25.0
-            session._begin_pause()
+            session.begin_pause()
             clock.now = 35.0
-            session._end_pause()
+            session.end_pause()
             self.assertAlmostEqual(session.paused_seconds, 20.0)
             clock.now = 40.0
             self.assertEqual(session.active_seconds(), 20.0)
@@ -839,13 +918,13 @@ class FishingStatsPauseClockTests(unittest.TestCase):
                 )
                 clock.now = 10.0
                 tracker.record_catch("沙丁鱼", casts=1)
-                session._begin_pause()
+                session.begin_pause()
                 clock.now = 70.0
                 tracker.flush(force=True)
                 mid_doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
                 mid_session = next(iter(mid_doc["days"].values()))["sessions"][0]
                 self.assertEqual(mid_session["duration_secs"], 10)
-                session._end_pause()
+                session.end_pause()
                 clock.now = 80.0
                 self.assertTrue(tracker.finish(status="completed", casts=1, catches=1))
                 self.assertFalse(tracker.finish(status="completed"))

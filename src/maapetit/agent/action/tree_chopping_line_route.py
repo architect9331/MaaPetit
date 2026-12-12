@@ -27,6 +27,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass
+from typing import assert_never
 
 import numpy as np
 
@@ -35,7 +36,13 @@ from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import dismiss_fishing_blocking_popup
 from maapetit.agent.food_vision import FoodVision
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
-from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.network_recovery import (
+    NetworkFatal,
+    NetworkOk,
+    NetworkReconnectGuard,
+    NetworkRecovered,
+    NetworkStopped,
+)
 from maapetit.agent.tree_chopping_line import (
     LineBranch,
     LineLight,
@@ -322,8 +329,8 @@ def _landmark_progress(prev: LineRouteView, view: LineRouteView, expect_px: floa
 
 def _light_zh(light: LineLight) -> str:
     """Start-log words for the light the route reads by."""
-    hour = game_hour_now()
-    clock = f"服务器时间 {int(hour):02d}:{int(hour * 60) % 60:02d}"
+    total_mins = int(game_hour_now() * 60 + 1e-6) % (24 * 60)
+    clock = f"服务器时间 {total_mins // 60:02d}:{total_mins % 60:02d}"
     if not light.sun:
         return f"{clock}，日照 0"
     return (
@@ -505,14 +512,19 @@ def run_line_route(
                 return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "empty_frame")
 
             rec_res = net_guard.check_and_recover(runtime, frame, adapter=adapter, require_visual_hint=True)
-            if rec_res.status == "recovered":
-                if align_camera:
-                    tc._pitch_to_top_down(runtime, adapter, steps=4, dy_step=180)
-                    _align_camera_to_line(runtime, adapter, max_iters=4)
-                prev_rail_x = None
-                continue
-            if rec_res.status not in ("none", "recovered"):
-                return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "network_disconnected")
+            match rec_res:
+                case NetworkOk():
+                    pass
+                case NetworkRecovered():
+                    if align_camera:
+                        tc._pitch_to_top_down(runtime, adapter, steps=4, dy_step=180)
+                        _align_camera_to_line(runtime, adapter, max_iters=4)
+                    prev_rail_x = None
+                    continue
+                case NetworkFatal() | NetworkStopped():
+                    return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "network_disconnected")
+                case _ as unreachable:
+                    assert_never(unreachable)
 
             if (
                 vision.tool_tab_ready

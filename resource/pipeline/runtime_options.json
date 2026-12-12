@@ -23,6 +23,14 @@
       "speed": "instant"
     }
   },
+  "MaaPetit_DirectMLAcceleration": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.feature_settings",
+    "custom_action_param": {
+      "enabled": false
+    }
+  },
   "MaaPetit_NetworkReconnect": {
     "recognition": "DirectHit",
     "action": "Custom",

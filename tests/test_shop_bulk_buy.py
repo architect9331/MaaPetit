@@ -9,6 +9,8 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
+from maapetit.agent.network_recovery import NetworkRecovered
+from maapetit.agent.action import shop_bulk_buy as shop_bulk_buy_mod
 from maapetit.agent.action.shop_bulk_buy import (
     ITEM_CN_NAME,
     ITEM_ORDER,
@@ -719,19 +721,63 @@ class TestShopBulkBuy(unittest.TestCase):
         self.assertEqual(metrics_mock.call_args.kwargs.get("stop_reason"), "")
 
         # NetworkReconnectGuard recovery that lands back in 3D world (shop closed) aborts safely
+        # and validates the tab using a fresh capture (NOT the stale frame carried in NetworkRecovered).
         rt_net = self._make_runtime(grid, reward, modals, tab_mode="no_shop")
+        initial_frame = grid.copy()
+        fresh_frame = np.full_like(grid, 90)
+        stale_frame = np.zeros((16, 16, 3), dtype=np.uint8)
+        cap_seq = [initial_frame, fresh_frame]
+        rt_net.capture = lambda: cap_seq.pop(0) if cap_seq else fresh_frame
+        seen_tab_frames: list[object] = []
+        orig_ensure_tab = shop_bulk_buy_mod._ensure_grocery_tab_active
+
+        def _spy_ensure_tab(rt, vis, fr, *, allow_switch=True):
+            seen_tab_frames.append(fr)
+            return orig_ensure_tab(rt, vis, fr, allow_switch=allow_switch)
+
         fake_guard_rec = SimpleNamespace(
-            check_and_recover=lambda *_a, **_kw: SimpleNamespace(fatal=False, recovered=True, status="recovered")
+            check_and_recover=lambda *_a, **_kw: NetworkRecovered(frame=stale_frame, retries_in_window=1)
         )
-        res_net = run_shop_bulk_buy(
-            rt_net,
-            {"from_ui": True, "items": {"meat": True, "egg": False, "milk": False}, "loops": 1},
-            vision=self.vision,
-            cooking_vision=self.cooking_vision,
-            network_guard=fake_guard_rec,
-        )
+        with patch.object(shop_bulk_buy_mod, "_ensure_grocery_tab_active", side_effect=_spy_ensure_tab):
+            res_net = run_shop_bulk_buy(
+                rt_net,
+                {"from_ui": True, "items": {"meat": True, "egg": False, "milk": False}, "loops": 1},
+                vision=self.vision,
+                cooking_vision=self.cooking_vision,
+                network_guard=fake_guard_rec,
+            )
         self.assertFalse(res_net.succeeded)
         self.assertEqual(res_net.stop_reason, "network_reconnected_shop_closed")
+        self.assertEqual(len(seen_tab_frames), 1)
+        self.assertIs(seen_tab_frames[0], fresh_frame)
+
+        # Manual stop (runtime.stopped=True) must preempt NetworkRecovered without extra capture or tab check.
+        rt_stopped = self._make_runtime(grid, reward, modals, tab_mode="no_shop")
+        stop_captures = {"n": 0}
+        orig_stop_capture = rt_stopped.capture
+
+        def _count_capture():
+            stop_captures["n"] += 1
+            return orig_stop_capture()
+
+        rt_stopped.capture = _count_capture
+
+        def _recover_then_stop(*_a, **_kw):
+            rt_stopped.stopped = True
+            return NetworkRecovered(frame=stale_frame, retries_in_window=1)
+
+        with patch.object(shop_bulk_buy_mod, "_ensure_grocery_tab_active") as ensure_tab_mock:
+            res_stopped = run_shop_bulk_buy(
+                rt_stopped,
+                {"from_ui": True, "items": {"meat": True, "egg": False, "milk": False}, "loops": 1},
+                vision=self.vision,
+                cooking_vision=self.cooking_vision,
+                network_guard=SimpleNamespace(check_and_recover=_recover_then_stop),
+            )
+        self.assertFalse(res_stopped.succeeded)
+        self.assertEqual(res_stopped.stop_reason, "manual_stop")
+        ensure_tab_mock.assert_not_called()
+        self.assertEqual(stop_captures["n"], 1)
 
 
 if __name__ == "__main__":

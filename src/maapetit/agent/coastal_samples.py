@@ -11,10 +11,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 import ctypes
 import ctypes.wintypes
+from dataclasses import dataclass
 import datetime
 import json
 import os
-import secrets
 import struct
 import threading
 import time
@@ -25,8 +25,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from maapetit.agent.img_types import Frame
+from maapetit.agent.daily_quota import DailyQuotaStore
 from maapetit.agent.diagnostics import diagnostic_image
+from maapetit.agent.img_types import Frame
 from maapetit.paths import app_root
 
 if TYPE_CHECKING:
@@ -59,8 +60,8 @@ _JPEG_META_PREFIX = b"MPGT1:"
 _MAX_META_BYTES = 2048
 _LOW_CONF_PRIORITY_MAX = 0.45
 
-_QUOTA_LOCK = threading.Lock()
 _QUOTA_FILE = ROOT / "config" / "coastal_sample_quota.json"
+_SAMPLE_QUOTA = DailyQuotaStore(max_version_len=32)
 
 _VALID_EVENTS = frozenset(
     {
@@ -398,58 +399,6 @@ def collect_environment_metadata(controller: _InfoController | None = None) -> d
     return out
 
 
-def _current_app_version() -> str:
-    return os.environ.get("PI_MAAPETIT_APP_VERSION", "").strip()[:32]
-
-
-def _load_quota_state(path: Path, *, version: str | None = None) -> dict[str, Any]:
-    today = datetime.date.today().isoformat()
-    cur_ver = _current_app_version() if version is None else str(version).strip()[:32]
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(raw, dict):
-            client_id = str(raw.get("client_id") or "").strip()
-            if len(client_id) != 12 or any(c not in "0123456789abcdef" for c in client_id):
-                client_id = secrets.token_hex(6)
-            stored_ver = str(raw.get("version") or "").strip()[:32]
-            same_day = raw.get("date") == today
-            same_version = (not cur_ver) or (stored_ver == cur_ver)
-            if same_day and same_version:
-                count = max(0, int(raw.get("count", 0)))
-            else:
-                count = 0
-            return {
-                "date": today,
-                "version": cur_ver or stored_ver,
-                "count": count,
-                "client_id": client_id,
-            }
-    except Exception:
-        pass
-    return {"date": today, "version": cur_ver, "count": 0, "client_id": secrets.token_hex(6)}
-
-
-def _reserve_daily_slot(
-    path: Path = _QUOTA_FILE,
-    *,
-    version: str | None = None,
-    limit: int | None = None,
-) -> str | None:
-    """Atomically reserve one of today's daily upload slots; return anonymous client_id or None."""
-    cap = DAILY_SAMPLE_LIMIT if limit is None else max(0, int(limit))
-    with _QUOTA_LOCK:
-        state = _load_quota_state(path, version=version)
-        if state["count"] >= cap:
-            return None
-        state["count"] += 1
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-        except Exception:
-            return None
-        return str(state["client_id"])
-
-
 def _is_priority_sample(
     event: str,
     lighting: str,
@@ -593,6 +542,20 @@ def _upload_masked_frame(
         return
 
 
+@dataclass(frozen=True, slots=True)
+class _LightingBaseline:
+    bucket: str
+    mean_v: float
+    warm_diff: float
+
+    def has_shifted(self, bucket: str, mean_v: float, warm_diff: float) -> bool:
+        return (
+            bucket != self.bucket
+            or abs(mean_v - self.mean_v) >= 22.0
+            or abs(warm_diff - self.warm_diff) >= 18.0
+        )
+
+
 class CoastalSampleCollector:
     """Per-run throttled collector for UID-masked fishing scene & reticle samples."""
 
@@ -625,9 +588,7 @@ class CoastalSampleCollector:
         self._last_event_at: dict[str, float] = {}
         self._last_climate_at = 0.0
         self._last_climate_check_at = 0.0
-        self._last_bucket: str | None = None
-        self._last_v: float | None = None
-        self._last_warm: float | None = None
+        self._lighting_baseline: _LightingBaseline | None = None
         self._env_cache: dict[str, Any] | None = None
 
     def submit(
@@ -660,8 +621,8 @@ class CoastalSampleCollector:
         )
         meta_copy["priority"] = is_priority
         slot_limit = DAILY_SAMPLE_LIMIT if is_priority else DAILY_ROUTINE_LIMIT
-        client_id = _reserve_daily_slot(
-            path=self.quota_path,
+        client_id = _SAMPLE_QUOTA.reserve(
+            self.quota_path,
             version=self.version,
             limit=slot_limit,
         )
@@ -672,9 +633,11 @@ class CoastalSampleCollector:
         self._last_event_at[throttle_key] = now
         if event in ("startup_ocean", "bazaar_startup", "lighting_shift") and meta_copy.get("sub_event") != "no_fish_patrol":
             self._last_climate_at = now
-            self._last_bucket = bucket
-            self._last_v = mean_v
-            self._last_warm = warm_diff
+            self._lighting_baseline = _LightingBaseline(
+                bucket=bucket,
+                mean_v=mean_v,
+                warm_diff=warm_diff,
+            )
 
         if self._env_cache is None:
             self._env_cache = collect_environment_metadata(controller=self.controller)
@@ -708,13 +671,8 @@ class CoastalSampleCollector:
             return False
 
         bucket, mean_v, warm_diff = _scene_lighting_metrics(frame)
-        shifted = (
-            self._last_bucket is None
-            or bucket != self._last_bucket
-            or (self._last_v is not None and abs(mean_v - self._last_v) >= 22.0)
-            or (self._last_warm is not None and abs(warm_diff - self._last_warm) >= 18.0)
-        )
-        if not shifted:
+        baseline = self._lighting_baseline
+        if baseline is not None and not baseline.has_shifted(bucket, mean_v, warm_diff):
             return False
         return self.submit(frame, "lighting_shift", meta={"frame_kind": "patrol"})
 

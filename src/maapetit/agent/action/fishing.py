@@ -21,6 +21,7 @@ Built on verified 《星布谷地》 fishing mechanics (referencing `mywen35-bee
 from __future__ import annotations
 
 from collections import Counter
+from typing import assert_never
 
 from maapetit.agent.img_types import Frame
 from maapetit.agent.bazaar_fishing_vision import (
@@ -57,7 +58,13 @@ from maapetit.agent.fishing_shared import (
     wait_for_bite as _shared_wait_for_bite,
 )
 from maapetit.agent.fishing_stats import FishingSessionTracker
-from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.network_recovery import (
+    NetworkFatal,
+    NetworkOk,
+    NetworkReconnectGuard,
+    NetworkRecovered,
+    NetworkStopped,
+)
 from maapetit.agent.fishing_stop import (
     FishingStopController,
     format_stop_reason_tag,
@@ -239,18 +246,26 @@ class FishingAction(BaseFishingAction):
                 pre_net = _shared_check_network_guard(
                     network_guard, runtime, pre_frame, vision, adapter, hooks=self._runtime_hooks(),
                 )
-                if pre_net.fatal:
-                    network_error_reason = pre_net.message
-                    stop_reason = pre_net.message
-                    break
-                if pre_net.status == "stopped" or runtime.stopped:
-                    stop_reason = "手动停止"
-                    return False
-                if pre_net.recovered:
-                    if vision.tool_tab_ready:
-                        if not ensure_fishing_rod_equipped(runtime, adapter, vision):
-                            return False
-                    continue
+                match pre_net:
+                    case NetworkFatal(message=msg):
+                        network_error_reason = msg
+                        stop_reason = msg
+                        break
+                    case NetworkStopped():
+                        stop_reason = "手动停止"
+                        return False
+                    case NetworkRecovered() | NetworkOk() if runtime.stopped:
+                        stop_reason = "手动停止"
+                        return False
+                    case NetworkRecovered():
+                        if vision.tool_tab_ready:
+                            if not ensure_fishing_rod_equipped(runtime, adapter, vision):
+                                return False
+                        continue
+                    case NetworkOk():
+                        pass
+                    case _ as unreachable:
+                        assert_never(unreachable)
 
                 if runtime.find_text(MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS, roi=CENTER_TOAST_ROI, frame=pre_frame, ignore_case=True) is not None:
                     stop_reason = "联机生机值已耗尽"

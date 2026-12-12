@@ -144,6 +144,8 @@ jobs:
     permissions:
       contents: write
       actions: write
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -186,3 +188,13 @@ jobs:
       ref: ${{ needs.prepare.outputs.sha }}
       tag: v${{ needs.prepare.outputs.version }}
     secrets: inherit
+
+  linux:
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.should_build == 'true' && needs.publish.outputs.published == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      release_tag: v${{ needs.prepare.outputs.version }}

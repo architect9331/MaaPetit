@@ -99,6 +99,9 @@ export default {
     "itemCount": "{{count}} 件",
     "giftTags": "#标签表示符合相应类别的物品。",
     "signatureRecipe": "专属菜谱",
+    "recipePeekIngredients": "所需食材",
+    "recipePeekBuff": "效果",
+    "recipePeekOpen": "在烹饪工作台打开 ›",
     "birthdaySchedule": "生日与作息",
     "birthday": "{{month}} 月 {{day}} 日",
     "daysUntil": "还有 {{count}} 天",
@@ -1281,6 +1284,41 @@ export default {
     credentialSaveFailed: '保存凭据失败：{{error}}',
     githubRateLimited: 'GitHub 线路已限流，请稍后重试；可配置 GitHub Token 使用。',
     githubTokenInvalid: 'GitHub Token 无效或已过期，请检查设置。',
+    githubTokenGuideEntry: '如何获取 Token？',
+    githubTokenGuideTitle: 'GitHub Token 获取指南',
+    githubTokenGuideSubtitle:
+      '配置 Token 后，GitHub 更新检查的额度从每小时 60 次提升到 5000 次。',
+    githubTokenGuideWhyTitle: '为什么需要它',
+    githubTokenGuideWhy:
+      'GitHub API 的匿名请求按 IP 计 60 次/小时，多人共用出口 IP 时很容易被限流。配置 Token 后按账号计 5000 次/小时。Token 不是必填项，只有遇到「GitHub 线路已限流」时才需要配置。',
+    githubTokenGuideFineTitle: '方式一：细粒度令牌（推荐）',
+    githubTokenGuideFineStep1: '登录 GitHub，点击右上角头像，选择「Settings」（设置）。',
+    githubTokenGuideFineStep2: '在左侧边栏最下方点击「Developer settings」（开发者设置）。',
+    githubTokenGuideFineStep3:
+      '点击「Personal access tokens」（个人访问令牌），再点击「Fine-grained tokens」（精细化令牌）。',
+    githubTokenGuideFineStep4: '点击「Generate new token」（生成新令牌）。',
+    githubTokenGuideFineStep5:
+      '「Token name」（令牌名称）填任意名称，例如 MaaPetit-Update；「Expiration」（过期时间）建议选 90 天或 1 年；「Repository access」（存储库访问权限）选「Public repositories」（公共存储库，只读）。',
+    githubTokenGuideFineStep6:
+      '「Permissions」（权限）无需勾选任何项目：读取公开存储库的发布信息属于公开只读范围，不需要额外权限。最后点击「Generate token」（生成令牌），复制以 github_pat_ 开头的字符串——该值只显示一次，请立即复制。',
+    githubTokenGuideOpenLink: '打开 GitHub 创建页面（已预填名称）',
+    githubTokenGuideClassicTitle: '方式二：经典令牌（最省事）',
+    githubTokenGuideClassicStep1:
+      '「Developer settings」→「Personal access tokens」→「Tokens (classic)」（令牌（经典））→「Generate new token (classic)」（生成新令牌（经典））。',
+    githubTokenGuideClassicStep2:
+      '「Note」（备注）填 MaaPetit-Update；「Expiration」（过期时间）建议选 90 天。',
+    githubTokenGuideClassicStep3:
+      '「Scopes」（作用域）一个都不要勾：无作用域的令牌只能读取公开信息，正好够用。切勿勾选 repo，那会授予全部私有存储库的读写权限。',
+    githubTokenGuideNotesTitle: '注意事项',
+    githubTokenGuideNote1:
+      'Token 保存在系统凭据库（Windows 凭据管理器 / macOS 钥匙串 / Linux Secret Service），配置文件和备份中不含完整 Token。',
+    githubTokenGuideNote2: '怀疑泄露时，除了在此处删除，务必到 GitHub 的令牌列表页 Revoke（撤销）掉。',
+    githubTokenGuideNote3:
+      '提示「Token 无效或已过期」通常是粘贴时带了空格、Token 已过期或已被撤销；调整权限无法解决，请重新生成一个 Token。',
+    githubTokenGuideNote4: 'GitHub 会自动删除一年未使用的 Token，到期后在应用里删旧换新即可。',
+    githubTokenGuideWhereToPaste:
+      '生成后，粘贴到右侧输入框并点击「保存」。成功后输入框会清空，旁边显示「已保存 Token（末四位 xxxx）」。',
+    githubTokenGuideGotIt: '知道了',
     openFolder: '打开目录',
     retry: '重试',
     preparingDownload: '准备下载...',
@@ -1918,6 +1956,9 @@ export default {
     reportDispatchError: '通知命令执行失败，请检查通知设置。',
   },
   notification: {
+    deliveryStatus: { accepted: "已受理", failed: "失败", partial: "部分受理", unknown: "结果未知", not_attempted: "未尝试" },
+    deliveryPhase: { validation: "校验", token: "获取令牌", connect: "连接准备", send: "发送", response: "响应", finished: "完成" },
+    deliverySegments: "已受理 {{accepted}}/{{total}} 段",
     title: '通知设置',
     enable: '启用外部通知',
     enableHint: '运行结束后将结果推送到下方配置的渠道，手动停止时不发送。',
@@ -2092,6 +2133,13 @@ export default {
     byproductTag: '串色',
     judgmentsCount: '{{count}} 次判定',
     targetRecipeTitle: '目标杂交配方',
+    multiRecipeHint: '点击右侧「+」可叠加共享亲本配方（支持 3～5 色星形及链式混种）',
+    multiRecipeBadgeStar: '{{colors}} 色共享混种',
+    multiRecipeBadgeChain: '{{colors}} 色链式混种',
+    multiRecipeAddTitle: '加入多色混种',
+    multiRecipeRemoveTitle: '移出混种',
+    multiRecipeReset: '切回单配方',
+    hubParentTag: '公共',
     quantityConstraintTitle: '数量与求解约束',
     quantityLimitLabel: '数量上限',
     quantityLimitHint: '手动设置数量滑块上限（{{min}}–{{max}} 株）',
@@ -2104,6 +2152,8 @@ export default {
     totalCountLabel: '总亲本株数',
     unitPlant: '{{count}} 株',
     recommendedSplit: '最优配比推荐：{{nameA}} {{countA}} 株 + {{nameB}} {{countB}} 株',
+    recommendedSplitMulti: '最优配比推荐：{{items}}',
+    perTargetYieldTitle: '各目标花色预计日产',
     unlimitedCustomHint: '不限株数模式：将在当前圈定地形内自动铺设最高判定阵型。',
     objectiveLabel: '求解优先级',
     objectiveJudgments: '最高目标判定',

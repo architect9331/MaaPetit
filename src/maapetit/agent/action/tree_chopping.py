@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import math
 import os
 import time
-from typing import Any, Callable, Iterable, Mapping, Protocol
+from typing import Any, Callable, Iterable, Mapping, Protocol, assert_never
 
 import cv2
 import numpy as np
@@ -47,7 +47,13 @@ from maapetit.agent.game_view import display_profile
 from maapetit.agent.navigation.beacon_nav import VK_LSHIFT, _is_sprinting
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.navigation.models import NavigationError
-from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.network_recovery import (
+    NetworkFatal,
+    NetworkOk,
+    NetworkReconnectGuard,
+    NetworkRecovered,
+    NetworkStopped,
+)
 from maapetit.agent.registration import agent_action
 from maapetit.agent.tree_chopping_vision import (
     CANOPY_OCCLUSION_MIN_RATIO,
@@ -1848,15 +1854,20 @@ def _run_tree_chopping_route(
                 adapter=adapter,
                 require_visual_hint=True,
             )
-            if rec_res.status == "recovered":
-                if align_camera:
-                    _pitch_to_top_down(runtime, adapter, steps=4, dy_step=180)
-                    _align_camera_grid_yaw(runtime, adapter, preset, max_iters=4, calibration=calibration)
-                prev_walk_frame = None
-                prev_rail_x = None
-                continue
-            if rec_res.status not in ("none", "recovered"):
-                return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "network_disconnected")
+            match rec_res:
+                case NetworkOk():
+                    pass
+                case NetworkRecovered():
+                    if align_camera:
+                        _pitch_to_top_down(runtime, adapter, steps=4, dy_step=180)
+                        _align_camera_grid_yaw(runtime, adapter, preset, max_iters=4, calibration=calibration)
+                    prev_walk_frame = None
+                    prev_rail_x = None
+                    continue
+                case NetworkFatal() | NetworkStopped():
+                    return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "network_disconnected")
+                case _ as unreachable:
+                    assert_never(unreachable)
 
             if (
                 vision.tool_tab_ready

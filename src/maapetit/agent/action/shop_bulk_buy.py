@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, assert_never
 
 import cv2
 import numpy as np
@@ -14,7 +14,13 @@ from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.cooking_vision import CookingVision
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
 from maapetit.agent.img_types import Frame
-from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.network_recovery import (
+    NetworkFatal,
+    NetworkOk,
+    NetworkReconnectGuard,
+    NetworkRecovered,
+    NetworkStopped,
+)
 from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import task_time
 from maapetit.agent.telemetry import record_task_metrics
@@ -787,19 +793,25 @@ def run_shop_bulk_buy(
         if network_guard is None:
             return (True, curr_frame, "")
         net_res = network_guard.check_and_recover(runtime, curr_frame, require_visual_hint=True)
-        if net_res.fatal:
-            return (False, curr_frame, "network_disconnect")
-        if net_res.status == "stopped" or runtime.stopped:
-            return (False, curr_frame, "manual_stop")
-        if net_res.recovered:
-            after_frame = runtime.capture()
-            if not recover_to_shop:
-                return (False, after_frame, "network_reconnected_shop_closed")
-            in_shop, checked_frame, _ = _ensure_grocery_tab_active(runtime, vision, after_frame, allow_switch=True)
-            if not in_shop:
-                return (False, checked_frame, "network_reconnected_shop_closed")
-            return (True, checked_frame, "")
-        return (True, curr_frame, "")
+        match net_res:
+            case NetworkFatal():
+                return (False, curr_frame, "network_disconnect")
+            case NetworkStopped():
+                return (False, curr_frame, "manual_stop")
+            case NetworkRecovered() | NetworkOk() if runtime.stopped:
+                return (False, curr_frame, "manual_stop")
+            case NetworkRecovered():
+                after_frame = runtime.capture()
+                if not recover_to_shop:
+                    return (False, after_frame, "network_reconnected_shop_closed")
+                in_shop, checked_frame, _ = _ensure_grocery_tab_active(runtime, vision, after_frame, allow_switch=True)
+                if not in_shop:
+                    return (False, checked_frame, "network_reconnected_shop_closed")
+                return (True, checked_frame, "")
+            case NetworkOk():
+                return (True, curr_frame, "")
+            case _ as unreachable:
+                assert_never(unreachable)
 
     # 1. Pre-flight: network recovery + clean residual reward/dialog overlays
     frame = runtime.capture()
