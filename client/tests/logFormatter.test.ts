@@ -117,6 +117,7 @@ describe('conservative redaction', () => {
       cdkEncrypted: 'enc-value',
       appSecret: 'qq-secret',
       userOpenid: 'openid-value',
+      sendKey: 'plain-sendkey',
       runResultWebhook: 'https://hooks.example/secret',
     });
 
@@ -126,6 +127,7 @@ describe('conservative redaction', () => {
     expect(output).not.toContain('enc-value');
     expect(output).not.toContain('qq-secret');
     expect(output).not.toContain('openid-value');
+    expect(output).not.toContain('plain-sendkey');
     expect(output).not.toContain('hooks.example');
     expect(output.match(/\*\*\*/g)?.length).toBeGreaterThanOrEqual(7);
   });
@@ -137,6 +139,7 @@ describe('conservative redaction', () => {
     expect(redactSensitiveText('https://alice:pa55@example.com/path')).toBe(
       'https://***@example.com/path',
     );
+    expect(redactSensitiveText('failed for scx-10331-abcDEF123')).toBe('failed for ***');
     expect(redactSensitiveText('token ghp_abcdefghijklmnopqrstuvwxyz')).not.toContain('ghp_');
     expect(redactSensitiveText('token github_pat_abcdefghijklmnopqrstuvwxyz')).not.toContain(
       'github_pat_',

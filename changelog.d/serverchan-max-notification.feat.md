@@ -1,0 +1,1 @@
+- (通知设置) 新增 Server酱 Max 通知渠道，填写 SendKey 即可接收运行结果和外部通知；SendKey 混淆保存，导出日志时自动隐去。 @6078HITHEDAY

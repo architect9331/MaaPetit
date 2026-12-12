@@ -42,6 +42,7 @@ const SENSITIVE_KEY_NAMES: Record<string, true> = {
   secret: true,
   token: true,
   apikey: true,
+  sendkey: true,
   accesskey: true,
   authorization: true,
   cookie: true,
@@ -90,7 +91,7 @@ const AUTHORIZATION_SCHEME_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
 const DIGEST_AUTH_PATTERN = /\b(Digest)\s+(?=[A-Za-z_-]+\s*=)[^\r\n]+/gi;
 const URL_CREDENTIALS_PATTERN = /((?:https?|socks5h?):\/\/)[^\s/@:]+:[^\s/@]*@/gi;
 const KNOWN_TOKEN_PATTERN =
-  /\b(?:ghp_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|gho_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{16,})\b/g;
+  /\b(?:ghp_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|gho_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{16,}|scx-\d+-[A-Za-z0-9_-]+)\b/g;
 const KEY_VALUE_SECRET_PATTERN =
   /\b((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization|cookie|credential|cdk|github[_-]?pat)\b"?)(\s*[:=：]\s*)(?!(?:Bearer|Basic|Digest)\b)("[^"]*"|'[^']*'|[^\s,;，；}]+)/gi;
 

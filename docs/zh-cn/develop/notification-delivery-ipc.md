@@ -10,11 +10,13 @@
 | `phase` | `validation`、`token`、`connect`、`send`、`response`、`finished`。默认 `validation`。`connect` 表示本地已准备好发起请求。 |
 | `acceptedSegments`, `totalSegments` | 已确认段数初始为 0。分段或单段请求准备完成前，`totalSegments` 为 null。 |
 | `currentSegment` | `index` 从 1 开始，准备首段之前为 null。`state` 为 `not_started`、`in_flight`、`accepted`、`rejected` 或 `unknown`。初始为 `not_started`，冻结快照时在途段转为 `unknown`。 |
-| `safeErrorCode` | 无错误时为 null。白名单为 `invalid_config`、`invalid_url`、`client_init`、`token_failed`、`deadline`、`request_failed`、`webhook_http_error`、`qq_rejected`、`qq_response_unconfirmed`、`response_read_failed`、`interrupted`。 |
+| `safeErrorCode` | 无错误时为 null。白名单为 `invalid_config`、`invalid_url`、`client_init`、`token_failed`、`deadline`、`request_failed`、`webhook_http_error`、`qq_rejected`、`qq_response_unconfirmed`、`server_chan_response_unconfirmed`、`response_read_failed`、`interrupted`。 |
 
 旧批量接口仍返回 `id`、`type`、`success`、`error`。旧测试接口继续接收标题及正文，返回原有成功或错误形状。前端按发起时分配的代次更新整批和每个渠道的最近结果。
 
-Webhook 的受理以 HTTP 2xx 为准。Windows 真机测试中，扫码绑定的 QQ 机器人成功向绑定者发送测试通知。接口返回 HTTP 200，JSON 含字符串类型的 `id` 和 `timestamp`，未返回 `code`、`retcode` 或 `errcode`。
+Webhook 的受理以 HTTP 2xx 为准。Server酱 Max 的受理需要 HTTP 200，且响应 JSON 同时包含非空字符串 `pushid` 与 `message_id`；其他 2xx 响应返回 `unknown`，错误码为 `server_chan_response_unconfirmed`。
+
+Windows 真机测试中，扫码绑定的 QQ 机器人成功向绑定者发送测试通知。接口返回 HTTP 200，JSON 含字符串类型的 `id` 和 `timestamp`，未返回 `code`、`retcode` 或 `errcode`。
 
 QQ 投递需要收到 2xx 和有效的 UTF-8 JSON 回执。`id` 必须为非空字符串，`timestamp` 必须为非空字符串或整数，所有出现的业务错误码必须为零。回执关键字段重复时，视为无法确认受理。每段确认受理后才继续下一段。已发起但无法确认受理的请求返回 `unknown`，停止后续段和自动补发。回执无消息 ID 且返回已知的明确拒收码时，返回 `qq_rejected`，并按先前是否有分段已受理显示失败或部分受理。失效令牌从缓存中移除，下次投递重新获取。旧命令也采用这些判定。
 

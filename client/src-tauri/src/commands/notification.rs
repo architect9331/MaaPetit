@@ -1485,8 +1485,8 @@ async fn send_webhook(
     }
     let request_end = request_deadline(deadline);
     let response = send_request(operation, &client, request, request_end, progress).await?;
+    let status = response.status();
     let serverchan_response = if config.kind == "serverChanMax" {
-        let status = response.status();
         let body = before_deadline(request_end, response.bytes())
             .await?
             .map_err(|error| {
@@ -1501,13 +1501,13 @@ async fn send_webhook(
                     "无法读取 Server酱 Max 响应".into(),
                 )
             })?;
-        Some((status, body))
+        Some(body)
     } else {
         None
     };
     let mut progress = progress.lock().unwrap();
     progress.phase = DeliveryPhase::Response;
-    if let Some((status, body)) = serverchan_response {
+    if let Some(body) = serverchan_response {
         if status == reqwest::StatusCode::OK && serverchan_max_received(&body) {
             progress.accept();
             return Ok(());
@@ -1527,7 +1527,7 @@ async fn send_webhook(
         ));
         return Ok(());
     }
-    if response.status().is_success() {
+    if status.is_success() {
         progress.accept();
         Ok(())
     } else {
@@ -1535,7 +1535,7 @@ async fn send_webhook(
         // A Webhook rejection is scoped to HTTP status, independently of downstream delivery.
         let failure = (
             DeliveryCode::WebhookHttpError,
-            status_error(response.status()),
+            status_error(status),
         );
         progress.failure = Some(failure);
         Ok(())

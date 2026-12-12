@@ -206,7 +206,8 @@ describe('external notification config migration and normalization', () => {
     );
   });
 
-  it('obfuscates only appSecret for qqBot while keeping appId and userOpenid readable', () => {    const runtime = loadExternalNotificationSettings({
+  it('obfuscates only appSecret for qqBot while keeping appId and userOpenid readable', () => {
+    const runtime = loadExternalNotificationSettings({
       externalNotification: {
         delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },
         configs: [
