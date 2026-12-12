@@ -1,1 +1,1 @@
-- (Coastal Patrol Fishing) Added an aurora background pulse and a compact Radiant Catch alert for confirmed Radiant catches. External delivery follows the existing notification master switch. @CoffeeRong
+- (海岸巡逻自动钓鱼) 钓到焕彩鱼时，窗口会短暂泛起虹彩。开启外部通知后，还会收到一条焕彩鱼获提醒。 @CoffeeRong

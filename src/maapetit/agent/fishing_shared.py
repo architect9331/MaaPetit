@@ -58,6 +58,7 @@ class _FinishCatchDialogueFn(Protocol):
         dialogue_frame: Frame | None = None,
         toast_frames: Sequence[Frame] = (),
         recognize_name: bool = False,
+        detect_radiant: bool = False,
         screenshot_dir: Path | None = None,
         mask_screenshot_uid: bool = True,
     ) -> CatchOcrResult: ...
@@ -920,6 +921,7 @@ def settle_catch_outcome(
             dialogue_frame=dialogue_frame,
             toast_frames=toast_frames,
             recognize_name=record_harvest,
+            detect_radiant=detect_radiant,
             screenshot_dir=screenshot_dir,
             mask_screenshot_uid=mask_screenshot_uid,
         )

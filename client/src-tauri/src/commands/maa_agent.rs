@@ -335,9 +335,7 @@ fn emit_agent_output(app: &tauri::AppHandle, instance_id: &str, stream: &str, li
 
 fn emit_agent_event(app: &tauri::AppHandle, event: AgentEventPayload) {
     if let Some(ws) = app.try_state::<Arc<crate::ws_broadcast::WsBroadcast>>() {
-        ws.send(crate::ws_broadcast::WsEvent::AgentEvent {
-            payload: event.clone(),
-        });
+        ws.send(crate::ws_broadcast::WsEvent::AgentEvent(event.clone()));
     }
 
     if let Err(err) = app.emit("maa-agent-event", event) {

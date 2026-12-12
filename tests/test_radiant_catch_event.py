@@ -120,6 +120,37 @@ class CoastalRadiantEmissionTests(unittest.TestCase):
         self.assertTrue(result.is_radiant)
         self.assertIsNone(result.name)
 
+    def test_dialogue_miss_checks_toast_without_recording_or_screenshots(self) -> None:
+        runtime = Mock(stopped=False, capture_vertical_scale=1.0)
+        vision = Mock(tool_tab_ready=True)
+        vision.is_tool_visible.return_value = True
+        detector = Mock()
+        detector.detect.side_effect = [SimpleNamespace(kind="teardrop"), None]
+        toast_frames = ("toast",)
+        with (
+            patch.object(fv, "_read_catch_dialogue", return_value=fv.CatchOcrResult("青鱼")),
+            patch.object(fv, "recognize_catch_info", return_value=fv.CatchOcrResult("青鱼", True)) as fallback,
+        ):
+            result = fs.settle_catch_outcome(
+                runtime,
+                vision,
+                detector,
+                reel_outcome="new_catch",
+                cast_idx=1,
+                red_pauses=0,
+                record_harvest=False,
+                detect_radiant=True,
+                dialogue_frame="dialogue",
+                toast_frames=toast_frames,
+                hooks=fs.FishingRuntimeHooks(inspect_catch_toast_rarity=lambda _frames: (None, None)),
+            )
+
+        fallback.assert_called_once_with(
+            runtime, toast_frames=toast_frames, live_fallback=False, screenshot_dir=None, mask_screenshot_uid=True
+        )
+        self.assertTrue(result.is_radiant)
+        self.assertIsNone(result.name)
+
     def test_harvest_recording_off_still_skips_ocr_without_radiant_detection(self) -> None:
         recognize = Mock()
         hooks = fs.FishingRuntimeHooks(
