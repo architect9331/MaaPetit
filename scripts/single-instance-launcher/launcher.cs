@@ -130,11 +130,14 @@ internal static class Program
     {
         try
         {
+            // 必须走 ShellExecute：CreateProcess(UseShellExecute=false) 会以
+            // STARTF_USESHOWWINDOW + wShowWindow=SW_HIDE 启动子进程，破坏该应用
+            // 窗口的显示/隐藏状态机（X 收托盘后托盘图标无法恢复窗口）。
             var psi = new ProcessStartInfo
             {
                 FileName = core,
                 WorkingDirectory = _dir,
-                UseShellExecute = false,
+                UseShellExecute = true,
                 Arguments = string.Join(" ", Array.ConvertAll(args, QuoteArg)),
             };
             Process.Start(psi);
