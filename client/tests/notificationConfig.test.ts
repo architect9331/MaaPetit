@@ -137,6 +137,39 @@ describe('external notification config migration and normalization', () => {
     }
   });
 
+  it('obfuscates the ServerChan Max sendKey on save and round-trips cleanly', () => {
+    const runtime = loadExternalNotificationSettings({
+      externalNotification: {
+        delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },
+        configs: [{ id: 's1', type: 'serverChanMax', sendKey: 'scx-10331-secret' }],
+      },
+    });
+    expect(runtime.configs[0].type).toBe('serverChanMax');
+
+    const saved = serializeExternalNotificationSettings(runtime);
+    const savedCfg = saved.configs[0];
+    expect(savedCfg.type).toBe('serverChanMax');
+    if (savedCfg.type === 'serverChanMax') {
+      expect(savedCfg.sendKey.startsWith('enc:v1:')).toBe(true);
+    }
+
+    const back = loadExternalNotificationSettings({ externalNotification: saved });
+    const backCfg = back.configs[0];
+    expect(backCfg.type === 'serverChanMax' && backCfg.sendKey).toBe('scx-10331-secret');
+  });
+
+  it('keeps serverChanMax while filtering genuinely unknown channel types', () => {
+    const s = loadExternalNotificationSettings({
+      externalNotification: {
+        configs: [
+          { id: 's1', type: 'serverChanMax', sendKey: 'scx-1-k' },
+          { id: 'x1', type: 'serverChan', sendKey: 'k' },
+        ],
+      } as unknown as ExternalNotificationSettings,
+    });
+    expect(s.configs.map((config) => config.id)).toEqual(['s1']);
+  });
+
   it('reads unprefixed plaintext fields and preserves undecryptable values without clearing', () => {
     const plain = loadExternalNotificationSettings({
       externalNotification: {
@@ -173,8 +206,7 @@ describe('external notification config migration and normalization', () => {
     );
   });
 
-  it('obfuscates only appSecret for qqBot while keeping appId and userOpenid readable', () => {
-    const runtime = loadExternalNotificationSettings({
+  it('obfuscates only appSecret for qqBot while keeping appId and userOpenid readable', () => {    const runtime = loadExternalNotificationSettings({
       externalNotification: {
         delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },
         configs: [

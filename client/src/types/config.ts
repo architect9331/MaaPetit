@@ -272,6 +272,14 @@ export interface QqBotNotificationConfig {
   userOpenid: string;
 }
 
+/** Server酱 Max 新版推送：SendKey 形如 scx-uid-token，按官方 POST /v1/send 发送 */
+export interface ServerChanMaxNotificationConfig {
+  id: string;
+  type: 'serverChanMax';
+  /** Max SendKey (scx-uid-token), persisted with the notification secret obfuscation. */
+  sendKey: string;
+}
+
 /** 旧版「运行结果推送」迁移而来的 GET 模板地址，保留 {title} / {content} 占位符语义 */
 export interface LegacyWebhookNotificationConfig {
   id: string;
@@ -282,6 +290,7 @@ export interface LegacyWebhookNotificationConfig {
 export type ExternalNotificationConfig =
   | CustomWebhookNotificationConfig
   | QqBotNotificationConfig
+  | ServerChanMaxNotificationConfig
   | LegacyWebhookNotificationConfig;
 
 // 外部通知投递条件

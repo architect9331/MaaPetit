@@ -428,6 +428,13 @@ const MXU_EXTERNAL_NOTIFY_CHANNEL_DEF_INTERNAL: SelectOption = {
         [MXU_EXTERNAL_NOTIFY_ENTRY]: { custom_action_param: { channel: 'webhook' } },
       },
     },
+    {
+      name: 'serverChanMax',
+      label: 'specialTask.externalNotify.channelServerChanMax',
+      pipeline_override: {
+        [MXU_EXTERNAL_NOTIFY_ENTRY]: { custom_action_param: { channel: 'serverChanMax' } },
+      },
+    },
   ],
   default_case: 'all',
 };
