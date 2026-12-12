@@ -9,8 +9,7 @@
 // 行为：
 //   - 双击（无参数）：核心进程已在运行 → 写 code_reload.marker（运行中的巡逻任务
 //     数秒内优雅收尾，周期调度 30s 内重启加载新代码）；窗口已显示则置前台；
-//     窗口收在托盘则**单击一次托盘图标**，走应用自身的 show_main_window 恢复
-//     （不要双击——连发两次 show 会破坏内部窗口状态、X 失效）。不产生多开。
+//     窗口收在托盘时不动它（恢复请单击托盘图标，程序自身通道最稳）。不产生多开。
 //   - 核心未运行 → 启动核心（ShellExecute，与资源管理器双击一致）。
 //   - 带参数（如 --mouse-guard 内部派生）→ 原样转发给核心，不做任何拦截。
 using System;
@@ -18,7 +17,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
 
 internal static class Program
 {
@@ -32,20 +30,7 @@ internal static class Program
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] private static extern int GetWindowTextLength(IntPtr h);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
-    [DllImport("shell32.dll")] private static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT rect);
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int L, T, R, B; }
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct NOTIFYICONIDENTIFIER
-    {
-        public uint cbSize;
-        public IntPtr hWnd;
-        public uint uID;
-        public Guid guidItem;
-    }
-    private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
-    private const uint MOUSEEVENTF_LEFTUP = 0x0004;
 
     private static string _dir = "";
 
@@ -65,24 +50,9 @@ internal static class Program
         {
             WriteMarker();
             IntPtr main = FindMainWindow(corePid);
-            if (main == IntPtr.Zero) return;
-            if (IsWindowVisible(main))
+            if (main != IntPtr.Zero && IsWindowVisible(main))
             {
                 SetForegroundWindow(main);
-                return;
-            }
-            // 窗口收在托盘：单击托盘图标（一次），走应用自身的 show_main_window 恢复。
-            // 只发单击、不补发——双击会连发两次 show，破坏应用内部窗口状态（X 失效）。
-            RECT tray;
-            if (FindTrayIcon(corePid, out tray))
-            {
-                int cx = (tray.L + tray.R) / 2;
-                int cy = (tray.T + tray.B) / 2;
-                SetCursorPos(cx, cy);
-                Thread.Sleep(60);
-                mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
-                Thread.Sleep(40);
-                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
             }
             return;
         }
@@ -131,40 +101,6 @@ internal static class Program
             catch { }
         }
         return IntPtr.Zero;
-    }
-
-    // 遍历核心进程的所有窗口，用 Shell_NotifyIconGetRect 找出真实托盘图标位置。
-    private static RECT _trayRect;
-    private static bool _trayHit;
-
-    private static bool FindTrayIcon(int pid, out RECT found)
-    {
-        _trayHit = false;
-        _trayRect = default(RECT);
-        EnumWindows(delegate (IntPtr h, IntPtr lp)
-        {
-            if (_trayHit) return true;
-            uint wpid;
-            GetWindowThreadProcessId(h, out wpid);
-            if (wpid != (uint)pid) return true;
-            for (uint uid = 0; uid <= 16; uid++)
-            {
-                NOTIFYICONIDENTIFIER id = new NOTIFYICONIDENTIFIER();
-                id.cbSize = (uint)Marshal.SizeOf(typeof(NOTIFYICONIDENTIFIER));
-                id.hWnd = h;
-                id.uID = uid;
-                RECT r;
-                if (Shell_NotifyIconGetRect(ref id, out r) != 0 && (r.R - r.L) > 0 && (r.B - r.T) > 0)
-                {
-                    _trayRect = r;
-                    _trayHit = true;
-                    return true;
-                }
-            }
-            return true;
-        }, IntPtr.Zero);
-        found = _trayRect;
-        return _trayHit;
     }
 
     private static void WriteMarker()
