@@ -175,6 +175,8 @@ class ClaimTaskRuntime(ClaimOCRRuntime, Protocol):
         allow_brief_focus: bool = ...,
     ) -> bool: ...
     def log(self, message: str, /, *, detail: bool = ...) -> None: ...
+    # `_wait_phone_render` 的宽限循环靠它做可中断的短睡眠（ty 需要显式声明才能通过）。
+    def sleep(self, seconds: float) -> None: ...
 
 
 def _is_main_hud(runtime: ClaimOCRRuntime, frame: Frame | None) -> bool:
@@ -253,6 +255,9 @@ def _ensure_phone_open(runtime: ClaimTaskRuntime) -> bool:
             runtime.click(pt[0], pt[1], post_delay=0.7)
         else:
             runtime.press_key(27, post_delay=0.7, allow_brief_focus=(attempt >= 1))
+    # #367 评审：四次重试都失败时也要先看停止标志，别在已被叫停的情况下再截图判定。
+    if runtime.stopped:
+        return False
     return _is_phone_open(runtime, runtime.capture())
 
 
