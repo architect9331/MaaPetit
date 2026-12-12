@@ -6,7 +6,12 @@ import type { DownloadStatus, InstallStatus, UpdateInfo } from '@/stores/types';
 import { normalizeAutoUpdateInterval } from '@/types/config';
 import { isTauri } from '@/utils/paths';
 import { loggers } from '@/utils/logger';
-import { dailyWindowReserved, explorationOwnsWindow } from './explorationService';
+import {
+  dailyWindowReserved,
+  explorationOwnsWindow,
+  resumeExplorationAfterUpdate,
+  suspendExplorationForUpdate,
+} from './explorationService';
 import { fishingBusy } from './fishingService';
 import { proxySettingsForUpdateDownload } from './proxyService';
 import {
@@ -32,15 +37,48 @@ let autoTaskLaunchPending = false;
 
 export const MANDATORY_AUTO_UPDATE_INTERVAL_MINUTES = 30;
 
-export function isAppBusyForUpdate(): boolean {
+export interface UpdateBlockers {
+  /** A queued run is about to start; starting now would race the restart. */
+  autoTaskLaunchPending: boolean;
+  /** User task queue, daily run or a manual instance is working. */
+  runningTasks: boolean;
+  dailyWindow: boolean;
+  /** Resident assist helpers are driving the game window. */
+  assist: boolean;
+  fishing: boolean;
+}
+
+export function updateBlockers(): UpdateBlockers {
   const state = useAppStore.getState();
-  return (
-    autoTaskLaunchPending
-    || state.instances.some(instance => instance.isRunning)
-    || dailyWindowReserved()
-    || explorationOwnsWindow()
-    || fishingBusy()
-  );
+  return {
+    autoTaskLaunchPending,
+    runningTasks: state.instances.some(instance => instance.isRunning),
+    dailyWindow: dailyWindowReserved(),
+    assist: explorationOwnsWindow(),
+    fishing: fishingBusy(),
+  };
+}
+
+/**
+ * The resident assist never finishes on its own, so waiting for it to go idle waits
+ * forever. It is the one busy source we may pre-empt: the updater restarts the app
+ * anyway, and the persist preference re-arms the assist after the restart.
+ */
+export function assistIsOnlyBlocker(blockers: UpdateBlockers): boolean {
+  return blockers.assist
+    && !blockers.autoTaskLaunchPending
+    && !blockers.runningTasks
+    && !blockers.dailyWindow
+    && !blockers.fishing;
+}
+
+export function isAppBusyForUpdate(): boolean {
+  const blockers = updateBlockers();
+  return blockers.autoTaskLaunchPending
+    || blockers.runningTasks
+    || blockers.dailyWindow
+    || blockers.assist
+    || blockers.fishing;
 }
 
 export function setAutoTaskLaunchPending(pending: boolean): void {
@@ -213,17 +251,39 @@ export async function applyUpdateAndRestart(
   ) {
     return false;
   }
+  let suspendedAssist = false;
   if (isAppBusyForUpdate()) {
-    if (!automatic) {
-      toast.warning(i18n.t('silentUpdate.busy'));
+    if (!automatic || !assistIsOnlyBlocker(updateBlockers())) {
+      if (!automatic) {
+        toast.warning(i18n.t('silentUpdate.busy'));
+      }
+      return false;
     }
-    return false;
+    // Pre-empt the never-idle resident assist so the update does not deadlock in
+    // "wait for idle" forever. Anything actually running keeps the old wait-behaviour.
+    try {
+      suspendedAssist = await suspendExplorationForUpdate();
+    } catch (error) {
+      loggers.app.warn('更新前暂停常驻辅助失败:', error);
+      return false;
+    }
+    if (isAppBusyForUpdate()) {
+      if (suspendedAssist) resumeExplorationAfterUpdate();
+      return false;
+    }
   }
   applying = true;
   let reserved = false;
   try {
-    reserved = await invoke<boolean>('begin_update_install');
+    // The assist task may take a beat to report stopped even after stop() resolved.
+    for (let attempt = 0; attempt < 3 && !reserved; attempt += 1) {
+      reserved = await invoke<boolean>('begin_update_install');
+      if (!reserved && suspendedAssist) {
+        await new Promise(resolve => setTimeout(resolve, 400));
+      }
+    }
     if (!reserved) {
+      if (suspendedAssist) resumeExplorationAfterUpdate();
       if (!automatic) {
         toast.warning(i18n.t('silentUpdate.busy'));
       }
@@ -258,6 +318,8 @@ export async function applyUpdateAndRestart(
       toast.info(i18n.t('mirrorChyan.installerOpened'));
       state.resetDownloadState();
       state.setInstallStatus('idle');
+      // An external installer takes over without restarting us, so the assist comes back.
+      if (suspendedAssist) resumeExplorationAfterUpdate();
     } else {
       await restartApp({ afterUpdate: true });
     }
@@ -268,6 +330,8 @@ export async function applyUpdateAndRestart(
     state.setInstallStatus('failed');
     toast.error(message);
     state.setInstallFallbackDir(error instanceof FallbackUpdateError ? error.fallbackDir : null);
+    // The install did not reach the restart, so hand the window back to the assist.
+    if (suspendedAssist) resumeExplorationAfterUpdate();
     return false;
   } finally {
     if (reserved) await invoke('end_update_install').catch(() => {});
