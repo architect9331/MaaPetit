@@ -33,11 +33,11 @@ Each task row offers inline controls on the right and additional actions in its 
 
 Select **Add Task → Experimental Tasks → Auto-Recovery** and expand the task to configure a movement list. Click **Add step** to append a row. Drag the left handle to reorder steps, edit durations in place, or use the buttons to duplicate or remove a step. Each step can move forward, backward, left or right, or wait in place for 0.01 to 30 seconds with up to two decimal places. Turn off Custom Movement After Returning Home to stay at the landing point while keeping the steps.
 
-Once the main HUD is stable after returning home, the default route moves backward for 2 seconds, right for 0.7 seconds, backward for 2.5 seconds and right for 2 seconds. Existing four-step settings are migrated to the list automatically. Camera angle and obstacles can affect the final position.
+Once the main HUD is stable after returning home, the default route moves backward for 2 seconds, right for 0.7 seconds, backward for 2.5 seconds and right for 2 seconds. Camera angle and obstacles can affect the final position.
 
 ## Adding Tasks & Special Actions
 
-Click **Add Task** on the bottom bar to append tasks from four feature groups (**Daily Claims**, **Game Control**, **Fishing & Cooking**, and **Experimental Tasks**), **Pre-tasks**, or **Special Tasks**:
+Click **Add Task** on the bottom bar to append tasks from four feature groups (**Daily Claims**, **Game Control**, **Fishing, Cooking & Chopping**, and **Experimental Tasks**), **Pre-tasks**, or **Special Tasks**:
 
 ![Add Task panel](../../../images/add-task.png)
 

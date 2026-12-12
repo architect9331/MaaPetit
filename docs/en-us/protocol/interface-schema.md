@@ -102,7 +102,7 @@ Any UI text field (`label`, `description`, `welcome`, `contact`, or `pattern_msg
 | Group `name` | English Label | Icon | Visibility |
 | --- | --- | --- | --- |
 | `routine` | Daily Claims & Navigation | `Gift` | User-visible |
-| `periodic` | Fishing & Cooking | `Compass` | User-visible |
+| `periodic` | Fishing, Cooking & Chopping | `Compass` | User-visible |
 | `game_control` | Game Launch & Exit | `Power` | User-visible |
 | `experimental` | Experimental Tasks | `FlaskConical` | Visible to all users |
 | `daily` | Daily Placeholders | `Calendar` | Development placeholders (`tasks/Daily.json`) |

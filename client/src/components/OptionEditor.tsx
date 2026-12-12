@@ -798,19 +798,6 @@ export function OptionEditor({
       />
     );
 
-    if (inline && (fields[0].input_type === 'movement_steps' || optionKey === 'AutoRecovery_Movements')) {
-      const field = fields[0];
-      return (
-        <MovementStepsEditor
-          label={labelContent}
-          value={inputValues[field.name] ?? field.default ?? '[]'}
-          error={resolveI18nText(field.pattern_msg, langKey)}
-          disabled={effectiveDisabled}
-          onChange={(steps) => commitOptionValue({ type: 'input', values: { [field.name]: steps } })}
-        />
-      );
-    }
-
     const minFilled = optionDef.type === 'input' ? getInputMinFilled(optionDef) : 0;
     const filledCount =
       optionDef.type === 'input' ? countFilledInputs(optionDef, inputValues) : 0;
@@ -838,6 +825,22 @@ export function OptionEditor({
           const rawVal = inputValues[input.name] ?? input.default ?? '';
           const inputValue = typeof rawVal === 'string' ? rawVal : normalizeInputFieldValue(rawVal);
           const isHotkey = optionDef.type === 'hotkey';
+          if (inline && input.input_type === 'movement_steps') {
+            return (
+              <MovementStepsEditor
+                key={input.name}
+                label={labelContent}
+                value={inputValue}
+                error={resolveI18nText(input.pattern_msg, langKey)}
+                disabled={effectiveDisabled}
+                onChange={(steps) => {
+                  if (!effectiveDisabled) {
+                    commitOptionValue({ type: 'input', values: { ...inputValues, [input.name]: steps } });
+                  }
+                }}
+              />
+            );
+          }
 
           return (
             <InputField

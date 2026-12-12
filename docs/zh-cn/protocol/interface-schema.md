@@ -88,7 +88,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | --- | --- | --- | --- |
 | `routine` | 日常领取 | `Gift` | 默认面向所有用户可见 |
 | `game_control` | 游戏启停 | `Power` | 默认面向所有用户可见 |
-| `periodic` | 自动钓鱼与做菜 | `Compass` | 默认面向所有用户可见 |
+| `periodic` | 自动钓鱼、做菜与砍树 | `Compass` | 默认面向所有用户可见 |
 | `experimental` | 实验性任务 | `FlaskConical` | 默认面向所有用户可见 |
 | `daily` | 日常（开发中） | `Calendar` | 任务带 `"developer_only": true`，仅客户端开启开发者模式时在界面显示，且会被 MCP 屏蔽 |
 | `developer` | 开发与调试 | `Wrench` | 任务带 `"developer_only": true`，且被 MCP 列入 `HIDDEN_GROUPS` 强制屏蔽 |
