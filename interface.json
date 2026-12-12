@@ -127,6 +127,10 @@
       "icon": "Compass"
     },
     {
+      "name": "special",
+      "label": "$group.special.label"
+    },
+    {
       "name": "daily",
       "label": "$group.daily.label",
       "description": "$group.daily.description",
@@ -149,7 +153,8 @@
     "tasks/CloseGame.json",
     "tasks/Daily.json",
     "tasks/Exploration.json",
-    "tasks/Presets.json"
+    "tasks/Presets.json",
+    "tasks/AutoRecovery.json"
   ],
   "task": []
 }

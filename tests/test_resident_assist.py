@@ -2521,6 +2521,9 @@ class TestHudFootprintsAutoClaim(unittest.TestCase):
             def capture(self):
                 return fp_screen if self.in_fp else hud_clean
 
+            def sleep(self, seconds):
+                pass
+
             def press_key(self, vk, post_delay=0.0):
                 self.keys.append(vk)
                 if vk == ord("L"):
@@ -2569,8 +2572,7 @@ class TestHudFootprintsAutoClaim(unittest.TestCase):
         self.assertEqual(res.claimed_daily, 1)
         self.assertTrue(res.returned_to_hud)
         self.assertEqual(adapter.released, 1)
-        self.assertIn(ord("L"), rt.keys)
-        self.assertIn(27, rt.keys)
+        self.assertEqual(rt.keys, [ord("L"), 27])
         self.assertEqual(state.total_claimed, 3)
 
         # 2. Immediate re-check inside cooldown is skipped without opening UI.
@@ -2586,6 +2588,54 @@ class TestHudFootprintsAutoClaim(unittest.TestCase):
         self.assertTrue(res_zero.triggered)
         self.assertEqual(res_zero.reason, "nothing_claimed")
         self.assertGreaterEqual(state.cooldown_until, 429.0)
+
+    def test_footprints_exit_waits_on_ocr_miss_and_only_clicks_x_on_confirmed_page(self) -> None:
+        from maapetit.agent.claim_assist import (
+            FOOTPRINTS_HEADER_ROI,
+            FOOTPRINTS_HUD_CLOSE_X_FALLBACK,
+            FOOTPRINTS_HUD_ENTRY_ROI,
+            REWARD_POPUP_PROMPT_ROI,
+            _close_footprints_to_main_hud,
+        )
+
+        for states, expected_keys, expected_clicks, returned in (
+            (("page", "unknown", "unknown", "hud"), [27], [], True),
+            (("page", "unknown", "page", "hud"), [27], [], True),
+            (("reward", "page", "page", "page", "hud"), [27], [(640, 675), FOOTPRINTS_HUD_CLOSE_X_FALLBACK], True),
+            (("page", "unknown"), [27], [], False),
+            (("unknown",), [], [], False),
+        ):
+            with self.subTest(states=states):
+                frames = iter(states)
+                state = "unknown"
+                keys = []
+                clicks = []
+
+                def capture():
+                    nonlocal state
+                    state = next(frames, "unknown")
+                    return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+                def find_text(_keywords, *, roi, frame):
+                    if (state, roi) in (
+                        ("page", FOOTPRINTS_HEADER_ROI),
+                        ("hud", FOOTPRINTS_HUD_ENTRY_ROI),
+                        ("reward", REWARD_POPUP_PROMPT_ROI),
+                    ):
+                        return SimpleNamespace(text=state)
+                    return None
+
+                runtime = SimpleNamespace(
+                    stopped=False,
+                    capture=capture,
+                    find_text=find_text,
+                    press_key=lambda key, **_: keys.append(key),
+                    click=lambda x, y, **_: clicks.append((x, y)),
+                    sleep=lambda _seconds: None,
+                )
+                self.assertEqual(_close_footprints_to_main_hud(runtime), returned)
+                self.assertEqual(keys, expected_keys)
+                self.assertEqual(clicks, expected_clicks)
 
     def test_fishing_task_options_default_auto_claim_footprints_off(self) -> None:
         cfg = json.loads((ROOT / "tasks" / "Fishing.json").read_text(encoding="utf-8"))

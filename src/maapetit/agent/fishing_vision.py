@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import math
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 import cv2
 import numpy as np
@@ -36,6 +36,9 @@ if TYPE_CHECKING:
     from maapetit.agent.daily.runtime import Runtime
     from maapetit.agent.food_vision import OCRHitLike
     from maapetit.agent.navigation.controller import ForegroundInput
+
+
+type ReelNetworkStatus = Literal["failed", "recovered", "stopped"]
 
 
 class _OcrRuntime(Protocol):
@@ -1976,7 +1979,7 @@ def run_reel_loop(
     heartbeat_hold_s: float = HDR_HEARTBEAT_HOLD_S,
     heartbeat_release_s: float = HDR_HEARTBEAT_RELEASE_S,
     dismiss_blocking_popup: Callable[[Frame], bool] | None = None,
-    check_network_disconnect: Callable[[Frame], str | None] | None = None,
+    check_network_disconnect: Callable[[Frame], ReelNetworkStatus | None] | None = None,
 ) -> ReelResult:
     """Shared reeling state machine for all fishing modes and resident assist.
 
@@ -2155,7 +2158,7 @@ def run_reel_loop(
                     if net_status == "recovered":
                         outcome = "network_recovered"
                         return False
-                    if net_status in ("failed", "disabled", "too_many_disconnects", "reconnect_timeout", "manual_login_required"):
+                    if net_status == "failed":
                         outcome = "network_failed"
                         return False
                     if net_status == "stopped":
@@ -2219,7 +2222,7 @@ def run_reel_loop(
                     if net_status == "recovered":
                         outcome = "network_recovered"
                         break
-                    if net_status in ("failed", "disabled", "too_many_disconnects", "reconnect_timeout", "manual_login_required"):
+                    if net_status == "failed":
                         outcome = "network_failed"
                         break
                     if net_status == "stopped":
@@ -2241,7 +2244,7 @@ def run_reel_loop(
                             if net_status == "recovered":
                                 outcome = "network_recovered"
                                 break
-                            if net_status in ("failed", "disabled", "too_many_disconnects", "reconnect_timeout", "manual_login_required"):
+                            if net_status == "failed":
                                 outcome = "network_failed"
                                 break
                             if net_status == "stopped":

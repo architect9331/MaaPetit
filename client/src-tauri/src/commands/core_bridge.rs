@@ -21,7 +21,8 @@ use maapetit_core::commands::{
     file_ops::{self, ExportClientContext},
     fishing_stats, maa_agent, maa_core, mirrorchyan,
     notification::{
-        self, NotificationChannelResult, NotificationConfig, QqBindPollResult, QqBindStartResult,
+        self, ChannelDeliveryResult, NotificationChannelResult, NotificationConfig,
+        QqBindPollResult, QqBindStartResult,
     },
     project_patch, redeem_codes, state as core_state,
     storage_cleanup::{self, CacheCleanupResult, CleanupStats, StorageUsageReport},
@@ -495,16 +496,22 @@ pub fn get_data_dir() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn clear_log_files(exclude_file_name: Option<String>, confirmed: bool) -> Result<u64, String> {
-    file_ops::clear_log_files(exclude_file_name, confirmed)
+pub fn clear_log_files(
+    state: State<'_, Arc<MaaState>>,
+    exclude_file_name: Option<String>,
+    confirmed: bool,
+) -> Result<u64, String> {
+    file_ops::clear_log_files(&state, exclude_file_name, confirmed)
 }
 
 #[tauri::command]
 pub async fn cleanup_expired_logs(
+    state: State<'_, Arc<MaaState>>,
     retention_days: u32,
     exclude_file_name: Option<String>,
 ) -> Result<u64, String> {
-    file_ops::cleanup_expired_logs(retention_days, exclude_file_name).await
+    file_ops::cleanup_expired_logs(Arc::clone(state.inner()), retention_days, exclude_file_name)
+        .await
 }
 
 #[tauri::command]
@@ -532,8 +539,11 @@ pub async fn export_logs(
 }
 
 #[tauri::command]
-pub async fn trim_log_budgets(exclude_file_name: Option<String>) -> Result<CleanupStats, String> {
-    storage_cleanup::trim_log_budgets_impl(exclude_file_name).await
+pub async fn trim_log_budgets(
+    state: State<'_, Arc<MaaState>>,
+    exclude_file_name: Option<String>,
+) -> Result<CleanupStats, String> {
+    storage_cleanup::trim_log_budgets_impl(Arc::clone(state.inner()), exclude_file_name).await
 }
 
 #[tauri::command]
@@ -824,12 +834,29 @@ pub async fn send_external_notifications(
 }
 
 #[tauri::command]
+pub async fn send_external_notifications_v2(
+    configs: Vec<NotificationConfig>,
+    title: String,
+    content: String,
+) -> Vec<ChannelDeliveryResult> {
+    notification::send_external_notifications_v2(configs, title, content).await
+}
+
+#[tauri::command]
 pub async fn test_external_notification(
     config: NotificationConfig,
     title: String,
     content: String,
 ) -> Result<(), String> {
     notification::test_external_notification(config, title, content).await
+}
+
+#[tauri::command]
+pub async fn test_external_notification_v2(
+    config: NotificationConfig,
+    locale: Option<String>,
+) -> ChannelDeliveryResult {
+    notification::test_external_notification_v2(config, locale).await
 }
 
 #[tauri::command]

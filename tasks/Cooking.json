@@ -115,6 +115,68 @@
         }
       ]
     },
+    "AutoCook_MiracleFeastScreenshot": {
+      "type": "switch",
+      "label": "$option.AutoCook_MiracleFeastScreenshot.label",
+      "description": "$option.AutoCook_MiracleFeastScreenshot.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "option": ["AutoCook_MiracleFeastScreenshotDir", "AutoCook_MiracleFeastScreenshotMaskUid"],
+          "pipeline_override": {
+            "MaaPetit_AutoCook": { "custom_action_param": { "auto_miracle_feast_screenshot": true } }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoCook": { "custom_action_param": { "auto_miracle_feast_screenshot": false } }
+          }
+        }
+      ]
+    },
+    "AutoCook_MiracleFeastScreenshotDir": {
+      "type": "input",
+      "label": "$option.AutoCook_MiracleFeastScreenshotDir.label",
+      "description": "$option.AutoCook_MiracleFeastScreenshotDir.description",
+      "inputs": [
+        {
+          "name": "directory",
+          "default": "",
+          "placeholder": "config/cooking_screenshots/miracle_feast",
+          "input_type": "directory",
+          "pipeline_type": "string"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_AutoCook": { "custom_action_param": { "miracle_feast_screenshot_dir": "{directory}" } }
+      }
+    },
+    "AutoCook_MiracleFeastScreenshotMaskUid": {
+      "type": "switch",
+      "label": "$option.AutoCook_MiracleFeastScreenshotMaskUid.label",
+      "description": "$option.AutoCook_MiracleFeastScreenshotMaskUid.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_AutoCook": { "custom_action_param": { "miracle_feast_screenshot_mask_uid": true } }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoCook": { "custom_action_param": { "miracle_feast_screenshot_mask_uid": false } }
+          }
+        }
+      ]
+    },
     "ShopBuy_Items": {
       "type": "checkbox",
       "label": "$option.ShopBuy_Items.label",
@@ -290,7 +352,8 @@
       ],
       "option": [
         "AutoCook_MaxQuality",
-        "AutoCook_MaxRounds"
+        "AutoCook_MaxRounds",
+        "AutoCook_MiracleFeastScreenshot"
       ]
     },
     {

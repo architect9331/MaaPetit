@@ -382,6 +382,7 @@ interface FileInputProps {
   disabled?: boolean;
   filters?: { name: string; extensions: string[] }[];
   browseTitle?: string;
+  directory?: boolean;
   className?: string;
 }
 
@@ -397,6 +398,7 @@ export function FileInput({
   disabled,
   filters = defaultFileFilters,
   browseTitle,
+  directory = false,
   className,
 }: FileInputProps) {
   const { t } = useTranslation();
@@ -407,7 +409,8 @@ export function FileInput({
     try {
       const selected = await open({
         multiple: false,
-        filters,
+        directory,
+        ...(directory ? {} : { filters }),
       });
 
       if (selected && typeof selected === 'string') {
@@ -429,6 +432,7 @@ export function FileInput({
       />
       {isTauri() && (
         <button
+          type="button"
           onClick={handleSelectFile}
           disabled={disabled}
           className={clsx(
