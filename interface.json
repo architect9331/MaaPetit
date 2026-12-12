@@ -127,8 +127,9 @@
       "icon": "Compass"
     },
     {
-      "name": "special",
-      "label": "$group.special.label"
+      "name": "experimental",
+      "label": "$group.experimental.label",
+      "icon": "FlaskConical"
     },
     {
       "name": "daily",

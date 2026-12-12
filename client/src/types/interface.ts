@@ -277,7 +277,7 @@ export interface InputItem {
   /**
    * MXU 扩展：输入控件类型，'file' / 'directory' 渲染文件 / 文件夹选择器，'time' 渲染时间选择器
    */
-  input_type?: 'text' | 'file' | 'directory' | 'time' | 'key';
+  input_type?: 'text' | 'file' | 'directory' | 'time' | 'key' | 'movement_steps';
   /** MXU 扩展：输入框占位提示文本（i18n key） */
   placeholder?: string;
   /** MXU 扩展：密码字段；启用后 UI 掩码显示，配置加密存储，日志/遥测脱敏 */

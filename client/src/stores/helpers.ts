@@ -8,6 +8,7 @@ import type {
   TaskItem,
 } from '@/types/interface';
 import { findSwitchCase } from '@/utils/optionHelpers';
+import { migrateRecoverySteps } from '@/utils/movementSteps';
 import type { AppState } from './types';
 
 /** 生成唯一 ID */
@@ -174,7 +175,11 @@ export const sanitizeOptionValues = (
   warn?: OptionValueSanitizeLogger,
 ): Record<string, OptionValue> => {
   const cleaned: Record<string, OptionValue> = {};
-  for (const [optionKey, value] of Object.entries(optionValues)) {
+  const movements = allOptions.AutoRecovery_Movements;
+  const values = movements?.type === 'input'
+    ? migrateRecoverySteps(optionValues, movements.inputs[0]?.default ?? '')
+    : optionValues;
+  for (const [optionKey, value] of Object.entries(values)) {
     const sanitized = sanitizeOptionValue(optionKey, value, allOptions, warn);
     if (sanitized) {
       cleaned[optionKey] = sanitized;

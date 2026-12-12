@@ -38,6 +38,7 @@ import {
 import { stripInlineRichText } from '@/utils/richText';
 import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
 import { GameKeyInput } from './GameKeyInput';
+import { MovementStepsEditor } from './MovementStepsEditor';
 import {
   SelectDropdown,
   useDropdownPosition,
@@ -796,6 +797,19 @@ export function OptionEditor({
         inactiveHint={inactiveHint}
       />
     );
+
+    if (inline && (fields[0].input_type === 'movement_steps' || optionKey === 'AutoRecovery_Movements')) {
+      const field = fields[0];
+      return (
+        <MovementStepsEditor
+          label={labelContent}
+          value={inputValues[field.name] ?? field.default ?? '[]'}
+          error={resolveI18nText(field.pattern_msg, langKey)}
+          disabled={effectiveDisabled}
+          onChange={(steps) => commitOptionValue({ type: 'input', values: { [field.name]: steps } })}
+        />
+      );
+    }
 
     const minFilled = optionDef.type === 'input' ? getInputMinFilled(optionDef) : 0;
     const filledCount =

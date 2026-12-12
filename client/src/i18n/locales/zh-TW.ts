@@ -826,6 +826,26 @@ export default {
   },
 
   // 選項編輯器
+  movementSteps: {
+    hint: '拖動左側把手調整順序，步驟由上到下執行。',
+    drag: '拖動排序',
+    copy: '複製',
+    summary: '{{count}} 步 · {{time}} 秒',
+    forward: '前進',
+    backward: '後退',
+    left: '左移',
+    right: '右移',
+    wait: '原地等待',
+    off: '關閉',
+    add: '新增步驟',
+    up: '上移',
+    down: '下移',
+    remove: '刪除',
+    seconds: '秒',
+    direction: '方向',
+    empty: '尚無步驟，回家後會停在落地點。',
+    clear: '清除無效路線',
+  },
   optionEditor: {
     loadingDescription: '載入描述中...',
     loadedFromFile: '內容来自本機檔案',

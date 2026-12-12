@@ -835,6 +835,26 @@ export default {
   },
 
   // Option Editor
+  movementSteps: {
+    hint: 'Drag the left handle to reorder steps. Steps run from top to bottom.',
+    drag: 'Drag to reorder',
+    copy: 'Duplicate',
+    summary: 'Steps: {{count}} · {{time}} s',
+    forward: 'Forward',
+    backward: 'Backward',
+    left: 'Left',
+    right: 'Right',
+    wait: 'Wait',
+    off: 'Disabled',
+    add: 'Add step',
+    up: 'Move up',
+    down: 'Move down',
+    remove: 'Delete',
+    seconds: 'Seconds',
+    direction: 'Direction',
+    empty: 'No steps. Stay at the landing point.',
+    clear: 'Clear invalid route',
+  },
   optionEditor: {
     loadingDescription: 'Loading description...',
     loadedFromFile: 'Content loaded from local file',

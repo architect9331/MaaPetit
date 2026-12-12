@@ -825,6 +825,26 @@ export default {
   },
 
   // 选项编辑器
+  movementSteps: {
+    hint: '拖动左侧手柄调整顺序，步骤从上到下执行。',
+    drag: '拖动排序',
+    copy: '复制',
+    summary: '{{count}} 步 · {{time}} 秒',
+    forward: '前进',
+    backward: '后退',
+    left: '左移',
+    right: '右移',
+    wait: '原地等待',
+    off: '关闭',
+    add: '添加步骤',
+    up: '上移',
+    down: '下移',
+    remove: '删除',
+    seconds: '秒',
+    direction: '方向',
+    empty: '暂无步骤，回家后会停在落地点。',
+    clear: '清空无效路线',
+  },
   optionEditor: {
     loadingDescription: '加载描述中...',
     loadedFromFile: '内容来自本地文件',

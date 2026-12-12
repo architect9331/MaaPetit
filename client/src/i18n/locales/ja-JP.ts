@@ -835,6 +835,26 @@ export default {
   },
 
   // オプションエディタ
+  movementSteps: {
+    hint: '左のハンドルで並べ替えます。上から順に実行します。',
+    drag: 'ドラッグして並べ替え',
+    copy: '複製',
+    summary: '{{count}} ステップ · {{time}} 秒',
+    forward: '前進',
+    backward: '後退',
+    left: '左移動',
+    right: '右移動',
+    wait: '待機',
+    off: '無効',
+    add: '手順を追加',
+    up: '上へ',
+    down: '下へ',
+    remove: '削除',
+    seconds: '秒',
+    direction: '方向',
+    empty: '手順がないため、帰宅後はその場に留まります。',
+    clear: '無効なルートを消去',
+  },
   optionEditor: {
     loadingDescription: '説明を読み込み中...',
     loadedFromFile: 'ローカルファイルから読み込み',

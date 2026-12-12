@@ -831,6 +831,26 @@ export default {
   },
 
   // 옵션 에디터
+  movementSteps: {
+    hint: '왼쪽 핸들을 끌어 순서를 바꾸세요. 위에서 아래로 실행됩니다.',
+    drag: '드래그하여 정렬',
+    copy: '복제',
+    summary: '{{count}}단계 · {{time}}초',
+    forward: '전진',
+    backward: '후진',
+    left: '왼쪽',
+    right: '오른쪽',
+    wait: '대기',
+    off: '끄기',
+    add: '단계 추가',
+    up: '위로',
+    down: '아래로',
+    remove: '삭제',
+    seconds: '초',
+    direction: '방향',
+    empty: '단계가 없어 귀가 후 제자리에 머뭅니다.',
+    clear: '잘못된 경로 지우기',
+  },
   optionEditor: {
     loadingDescription: '설명 로딩 중...',
     loadedFromFile: '로컬 파일에서 로드됨',
