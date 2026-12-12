@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import importlib.util
+import inspect
 import json
 from pathlib import Path
 import struct
@@ -104,7 +105,9 @@ def _install_missing_stubs() -> None:
 _install_missing_stubs()
 
 from maapetit.agent import rhythm_stage_vision as rev  # noqa: E402
-from maapetit.agent.action.rhythm_stage import run_rhythm_stage_loop  # noqa: E402
+from maapetit.agent.action.rhythm_stage import _ContinuousWalker, run_rhythm_stage_loop  # noqa: E402
+from maapetit.agent.game_keys import Binding  # noqa: E402
+from maapetit.agent.task_control import task_time  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -806,6 +809,57 @@ class TestRhythmStageStateMachine(unittest.TestCase):
 
         main_src = (ROOT / "src" / "maapetit" / "agent" / "main.py").read_text(encoding="utf-8")
         self.assertIn("import maapetit.agent.action.rhythm_stage", main_src)
+
+    def test_pause_aware_default_clock_and_walker_focus_recovery(self) -> None:
+        self.assertEqual(inspect.signature(run_rhythm_stage_loop).parameters["now_fn"].default, task_time.monotonic)
+
+        down_calls: list[int] = []
+        up_calls: list[int] = []
+        release_key_calls: list[int] = []
+
+        class _FocusAdapter:
+            def __init__(self) -> None:
+                self.bindings = {"forward": Binding("key", 0x57)}
+                self.held: set[int] = set()
+
+            def _down(self, binding: Binding) -> None:
+                down_calls.append(binding.code)
+                self.held.add(binding.code)
+
+            def _up(self, binding: Binding) -> None:
+                up_calls.append(binding.code)
+                self.held.discard(binding.code)
+
+            def release_key(self, key: int) -> None:
+                release_key_calls.append(key)
+                self.held.discard(key)
+
+            def release(self) -> None:
+                self.held.clear()
+
+        adapter = _FocusAdapter()
+        rt = SimpleNamespace(_foreground_input=lambda: adapter, hold_key=lambda *a, **kw: True)
+        walker = _ContinuousWalker(rt, lambda _sec: None)
+
+        walker.start()
+        self.assertEqual(down_calls, [0x57])
+        self.assertEqual(adapter.held, {0x57})
+
+        # Simulate ForegroundSession releasing keys on focus loss while walker.walking is True.
+        adapter.release()
+        self.assertEqual(adapter.held, set())
+        self.assertTrue(walker.walking)
+
+        # Returning from focus loss must re-press forward instead of assuming it is still held.
+        walker.start()
+        self.assertEqual(down_calls, [0x57, 0x57])
+        self.assertEqual(adapter.held, {0x57})
+
+        walker.stop()
+        self.assertEqual(release_key_calls, [0x57])
+        self.assertEqual(up_calls, [])
+        self.assertEqual(adapter.held, set())
+        self.assertFalse(walker.walking)
 
 
 if __name__ == "__main__":

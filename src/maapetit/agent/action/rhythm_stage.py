@@ -108,6 +108,7 @@ def _default_run_dance(
     initial_frame: Any,
     initial_ts: float,
 ) -> Any:
+    del initial_ts
     from maapetit.agent.rhythm_vision import run_rhythm_session
 
     adapter = runtime._foreground_input()
@@ -121,7 +122,7 @@ def _default_run_dance(
         now_fn=wall_time.monotonic,
         initial_phase=initial_phase,
         initial_frame=initial_frame,
-        initial_ts=initial_ts,
+        initial_ts=wall_time.monotonic(),
         log_fn=lambda msg: runtime.log(msg, detail=True),
     )
 
@@ -276,22 +277,43 @@ class _ContinuousWalker:
                 self._adapter = None
                 self._fwd_binding = None
 
+    def _is_forward_held(self) -> bool:
+        if self._adapter is None or self._fwd_binding is None:
+            return self.walking
+        kind = getattr(self._fwd_binding, "kind", None)
+        code = getattr(self._fwd_binding, "code", None)
+        if kind == "key":
+            held = getattr(self._adapter, "held", None)
+            if isinstance(held, set):
+                return code in held
+        elif kind == "mouse":
+            buttons = getattr(self._adapter, "buttons", None)
+            if isinstance(buttons, set):
+                return code in buttons
+        return self.walking
+
     def start(self) -> None:
         if self._adapter is not None and self._fwd_binding is not None:
-            if not self.walking:
+            if not self._is_forward_held():
                 self._adapter._down(self._fwd_binding)
-                self.walking = True
+            self.walking = True
         else:
             self.walking = True
             self.runtime.hold_key("forward", 0.35)
 
     def stop(self) -> None:
-        if not self.walking:
+        if not self.walking and not self._is_forward_held():
             return
         self.walking = False
         if self._adapter is not None and self._fwd_binding is not None:
+            kind = getattr(self._fwd_binding, "kind", None)
+            code = getattr(self._fwd_binding, "code", None)
+            release_key = getattr(self._adapter, "release_key", None)
             try:
-                self._adapter._up(self._fwd_binding)
+                if kind == "key" and code is not None and callable(release_key):
+                    release_key(code)
+                else:
+                    self._adapter._up(self._fwd_binding)
             except Exception:
                 self._adapter.release()
 
@@ -780,7 +802,7 @@ def run_rhythm_stage_loop(
     stage_busy_wait_sec: float = STAGE_BUSY_WAIT_SEC,
     early_start_initial_delay_sec: float = EARLY_START_INITIAL_DELAY_SEC,
     early_start_retry_sec: float = EARLY_START_RETRY_SEC,
-    now_fn: Callable[[], float] = wall_time.monotonic,
+    now_fn: Callable[[], float] = task_time.monotonic,
     sleep_fn: Callable[[float], None] = task_time.sleep,
     turn_camera_fn: Callable[[Runtime, int, int], bool] = _default_turn_camera,
     run_dance_fn: Callable[..., Any] | None = None,
@@ -796,7 +818,7 @@ def run_rhythm_stage_loop(
     dance_runner = run_dance_fn or _default_run_dance
     rounds_cap = parse_max_rounds(max_rounds)
     limit_desc = f"上限 {rounds_cap} 轮" if rounds_cap > 0 else "无上限"
-    runtime.log(f"自动音游活动已启动（默认第一首·简单节奏，循环轮数：{limit_desc}）。")
+    runtime.log(f"阿莱舞台自动节奏挑战已启动（默认第一首·简单节奏，循环轮数：{limit_desc}）。")
 
     completed_rounds = 0
     consecutive_approach_failures = 0
@@ -934,7 +956,7 @@ def run_rhythm_stage_loop(
 
         if state == "PLAYING":
             consecutive_approach_failures = 0
-            runtime.log(f"开始第 {completed_rounds + 1} 轮音游自动演奏。")
+            runtime.log(f"开始第 {completed_rounds + 1} 轮节奏挑战自动演奏。")
             dance_result = dance_runner(
                 runtime,
                 rhythm_vision,
@@ -943,7 +965,7 @@ def run_rhythm_stage_loop(
                 initial_ts=d_ts,
             )
             if dance_result.outcome == "window_lost":
-                runtime.log(f"游戏窗口已关闭或失联（已完成 {completed_rounds} 轮），自动音游活动结束。")
+                runtime.log(f"游戏窗口已关闭或失联（已完成 {completed_rounds} 轮），阿莱舞台自动节奏挑战结束。")
                 return RhythmStageResult(False, completed_rounds, "window_lost")
             if dance_result.outcome == "stopped" or runtime.stopped:
                 break
@@ -951,10 +973,10 @@ def run_rhythm_stage_loop(
             completed_rounds += 1
             bar_note = f"，平均小节 {dance_result.avg_bar_sec:.2f}s" if dance_result.avg_bar_sec > 0 else ""
             runtime.log(
-                f"第 {completed_rounds} 轮音游结束（完成 {dance_result.rounds} 小节，按键 {dance_result.notes_played} 次{bar_note}）。"
+                f"第 {completed_rounds} 轮节奏挑战结束（完成 {dance_result.rounds} 小节，按键 {dance_result.notes_played} 次{bar_note}）。"
             )
             if rounds_cap > 0 and completed_rounds >= rounds_cap:
-                runtime.log(f"已完成设定的 {completed_rounds} 轮音游活动，任务安全结束。")
+                runtime.log(f"已完成设定的 {completed_rounds} 轮节奏挑战，任务安全结束。")
                 return RhythmStageResult(True, completed_rounds, "max_rounds_reached")
 
             stage_busy_until = 0.0
@@ -979,7 +1001,7 @@ def run_rhythm_stage_loop(
                 next_state = "APPROACH_SIGN"
             continue
 
-    runtime.log(f"自动音游活动已手动停止（共完成 {completed_rounds} 轮）。")
+    runtime.log(f"阿莱舞台自动节奏挑战已手动停止（共完成 {completed_rounds} 轮）。")
     return RhythmStageResult(True, completed_rounds, "stopped")
 
 
@@ -990,7 +1012,7 @@ class RhythmStageAction(CustomAction):
     def run(self, context, argv):
         from maapetit.agent.rhythm_vision import RhythmVision
 
-        params = parse_custom_param(argv.custom_action_param, "自动音游活动参数")
+        params = parse_custom_param(argv.custom_action_param, "阿莱舞台自动节奏挑战参数")
         max_rounds = parse_max_rounds(params.get("max_rounds", 0))
         runtime = Runtime(context)
         event_vision = RhythmStageVision(
