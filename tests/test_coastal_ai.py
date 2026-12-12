@@ -2367,8 +2367,92 @@ class TestCoastalAIHelpers(unittest.TestCase):
         held_pier_calls = [kw for kw in plan_kwargs if kw.get("pier_mask") is not None]
         self.assertGreaterEqual(len(held_pier_calls), 5)
         self.assertTrue(any("贴边绿线转视角" in m for m in logs))
+        self.assertTrue(any("2D 绿线贴边 1 次" in m for m in logs))
+        self.assertFalse(any("3-DOF 闭环" in m for m in logs))
         self.assertFalse(any("踩上码头桥面" in m for m in logs))
         self.assertFalse(any("丢海" in m or "暂未看到深海" in m for m in logs))
+
+    def test_unified_contour_deck_backoff_caps_at_3_and_falls_back_to_turnaround(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        right_oc = np.zeros((720, 1280), dtype=np.uint8)
+        right_oc[:, 760:] = 255
+        pier_under_feet = np.zeros((720, 1280), dtype=np.uint8)
+        pier_under_feet[350:520, 500:780] = 255  # 100% coverage under [390:460, 590:690]
+
+        t_now = [0.0]
+
+        def _fake_mono() -> float:
+            t_now[0] += 0.5
+            return t_now[0]
+
+        back_downs = [0]
+        turn_calls: list[str] = []
+
+        class _DeckAdapter:
+            bindings = SimpleNamespace(get=lambda k, default=None: cf_mod.Binding("key", 83 if k == "backward" else 87))
+
+            def check(self) -> None:
+                pass
+
+            def foreground(self) -> bool:
+                return True
+
+            def release(self) -> None:
+                pass
+
+            def release_key(self, _code: int) -> None:
+                pass
+
+            def _down(self, b) -> None:
+                if getattr(b, "code", None) == 83:
+                    back_downs[0] += 1
+
+            def _up(self, _b) -> None:
+                pass
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            display_profile=cf_mod.DisplayProfile.WINDOWED,
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _s: None,
+            log=lambda *a, **kw: None,
+            _foreground_input=lambda: _DeckAdapter(),
+        )
+
+        def _fake_smooth(_rt, _ad, old_side, *, label="", **_kw):
+            turn_calls.append(label)
+            rt.stopped = True
+            return ("smooth_turned", "left" if old_side == "right" else "right", 0)
+
+        fake_argv = SimpleNamespace(
+            node_name="MaaPetit_PierBypassTest",
+            custom_action_param='{"patrol_only": true, "pier_shuttle_test": true}',
+        )
+        with (
+            patch.object(cf_mod, "Runtime", return_value=rt),
+            patch.object(cf_mod, "FishingVision", return_value=SimpleNamespace(bite_ready=False, tool_tab_ready=False, rod_action_ready=False)),
+            patch.object(cf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=False)),
+            patch.object(cf_mod, "FoodVision", return_value=SimpleNamespace(ready=False)),
+            patch.object(cf_mod, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *a, **kw: None, maybe_capture_lighting_shift=lambda *a, **kw: None)),
+            patch.object(cf_mod, "DialogueDetector", return_value=SimpleNamespace(detect=lambda _f: None)),
+            patch.object(cf_mod, "segment_open_ocean", return_value=right_oc),
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(right_oc, pier_under_feet)),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", return_value="right"),
+            patch.object(cf_mod, "is_idle_hud", return_value=True),
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+            patch.object(action, "_pitch_to_top_down"),
+            patch.object(action, "_try_smooth_turn_with_streak", side_effect=_fake_smooth),
+        ):
+            action.run(object(), fake_argv)
+
+        # Two bounded straight backoffs, then the 3rd trigger hands off to turnaround instead of looping S forever.
+        self.assertEqual(back_downs[0], 2)
+        self.assertEqual(turn_calls, ["码头桥面脱困"])
 
     def test_coastal_fishing_always_sprint_keeps_shift_on_during_curves_and_brakes_on_fish(self) -> None:
         action = cf_mod.CoastalFishingAction()
