@@ -496,6 +496,8 @@ class TestCookingVision(unittest.TestCase):
                     self.assertIs(frame, showcase)
                     self.assertEqual(rt.keys, [27])
                     self.assertNotIn(SAFE_CONTINUE_CLICK, rt.clicks)
+                    self.assertRegex("Miracle Feast", pattern)
+                    self.assertRegex("奇迹的盛宴", pattern)
                     ocr_calls.append(pattern)
                     return SimpleNamespace(text="奇迹的盛宴")
 
