@@ -810,21 +810,16 @@ pub async fn start_web_server(
         app = app.fallback(serve_vite_proxy);
     }
 
-    // release 构建：优先从 exe 同目录的 dist/ 提供前端页面（方便热更新前端），
-    // 否则使用编译时内嵌的前端资源
+    // release 构建：优先从基础目录（默认 exe 同目录，可被无头宿主 --base-dir 覆盖）的 dist/
+    // 提供前端页面（方便热更新前端），否则使用编译时内嵌的前端资源
     #[cfg(not(debug_assertions))]
     {
-        let exe_dir = std::env::current_exe()
+        let external_dist = crate::commands::utils::get_exe_directory()
             .ok()
-            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+            .map(|dir| dir.join("dist"))
+            .filter(|dir| dir.exists());
 
-        let has_external_dist = exe_dir
-            .as_ref()
-            .map(|dir| dir.join("dist").exists())
-            .unwrap_or(false);
-
-        if has_external_dist {
-            let dist_dir = exe_dir.unwrap().join("dist");
+        if let Some(dist_dir) = external_dist {
             log::info!("Web server: serving static files from {:?}", dist_dir);
             app = app.fallback_service(
                 tower_http::services::ServeDir::new(&dist_dir)

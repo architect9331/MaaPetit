@@ -136,10 +136,51 @@ pub fn emit_config_changed(events: &EventBus) {
     events.emit(CoreEvent::ConfigChanged);
 }
 
-/// 获取应用数据目录
-/// - macOS: ~/Library/Application Support/MXU/
-/// - Windows/Linux: exe 所在目录（保持便携式部署）
-pub fn get_app_data_dir() -> Result<PathBuf, String> {
+/// 运行时项目基础目录覆盖（由无头宿主在启动时按 `--base-dir` 注入）。
+static BASE_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
+/// 运行时应用数据目录覆盖（由无头宿主在启动时按 `--data-dir` 注入）。
+static DATA_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
+/// 设置运行时项目基础目录与数据目录覆盖（每项仅首次调用生效）。
+///
+/// 供无头守护进程在启动早期将 `--base-dir` / `--data-dir` 注入核心路径决议；
+/// 桌面端不调用本函数，继续使用平台默认目录解析。
+pub fn set_runtime_dirs(base_dir: Option<PathBuf>, data_dir: Option<PathBuf>) {
+    if let Some(dir) = base_dir {
+        let _ = BASE_DIR_OVERRIDE.set(normalize_runtime_dir(&dir));
+    }
+    if let Some(dir) = data_dir {
+        let _ = DATA_DIR_OVERRIDE.set(normalize_runtime_dir(&dir));
+    }
+}
+
+/// 决议单个运行时目录：优先返回已注入覆盖路径，否则执行默认回退逻辑。
+fn resolve_dir_with_override<F>(
+    override_dir: Option<&std::path::Path>,
+    fallback: F,
+) -> Result<PathBuf, String>
+where
+    F: FnOnce() -> Result<PathBuf, String>,
+{
+    match override_dir {
+        Some(dir) => Ok(dir.to_path_buf()),
+        None => fallback(),
+    }
+}
+
+/// 规范化运行时目录覆盖路径，保留非 UTF-8 字节并避免将 `.` 折叠为空路径。
+fn normalize_runtime_dir(path: &std::path::Path) -> PathBuf {
+    let normalized = normalize_path_ref(path);
+    if normalized.as_os_str().is_empty() && !path.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        normalized
+    }
+}
+
+/// 获取默认应用数据目录（未设置覆盖时的平台约定路径）。
+fn default_app_data_dir() -> Result<PathBuf, String> {
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var("HOME").map_err(|_| "无法获取 HOME 环境变量".to_string())?;
@@ -152,17 +193,26 @@ pub fn get_app_data_dir() -> Result<PathBuf, String> {
 
     #[cfg(not(target_os = "macos"))]
     {
-        // Windows/Linux 保持便携式，使用 exe 所在目录
+        // Windows/Linux 保持便携式，使用基础目录（默认 exe 所在目录）
         get_exe_directory()
     }
 }
 
-/// 规范化路径：移除冗余的 `.`、处理 `..`、统一分隔符
-/// 使用 Path::components() 解析，不需要路径实际存在
-pub fn normalize_path(path: &str) -> PathBuf {
-    use std::path::{Component, Path};
+/// 获取应用数据目录
+/// - 若宿主已注入覆盖路径（如 `maapetitd --data-dir`），优先返回覆盖路径
+/// - macOS: ~/Library/Application Support/MXU/
+/// - Windows/Linux: exe 所在目录（保持便携式部署）
+pub fn get_app_data_dir() -> Result<PathBuf, String> {
+    resolve_dir_with_override(
+        DATA_DIR_OVERRIDE.get().map(PathBuf::as_path),
+        default_app_data_dir,
+    )
+}
 
-    let path = Path::new(path);
+/// 规范化 `Path`：移除冗余的 `.`、折叠 `..`，保留非 UTF-8 路径字节。
+fn normalize_path_ref(path: &std::path::Path) -> PathBuf {
+    use std::path::Component;
+
     let mut components = Vec::new();
 
     for component in path.components() {
@@ -186,6 +236,12 @@ pub fn normalize_path(path: &str) -> PathBuf {
     components.into_iter().collect()
 }
 
+/// 规范化路径：移除冗余的 `.`、处理 `..`、统一分隔符
+/// 使用 Path::components() 解析，不需要路径实际存在
+pub fn normalize_path(path: &str) -> PathBuf {
+    normalize_path_ref(std::path::Path::new(path))
+}
+
 /// 获取日志目录（应用数据目录下的 debug 子目录）
 pub fn get_logs_dir() -> PathBuf {
     get_app_data_dir()
@@ -200,8 +256,8 @@ pub fn get_logs_dir() -> PathBuf {
         .join("debug")
 }
 
-/// 获取 exe 所在目录路径（内部使用）
-pub fn get_exe_directory() -> Result<PathBuf, String> {
+/// 获取默认项目基础目录（未设置覆盖时的开发/发布约定路径）。
+fn default_exe_directory() -> Result<PathBuf, String> {
     #[cfg(debug_assertions)]
     {
         // Lets a debug build run against a separate home, such as sample data for screenshots.
@@ -219,6 +275,14 @@ pub fn get_exe_directory() -> Result<PathBuf, String> {
             .map(|p| p.to_path_buf())
             .ok_or_else(|| "无法获取 exe 所在目录".to_string())
     }
+}
+
+/// 获取项目基础目录（默认 exe 所在目录；若宿主通过 `set_runtime_dirs` 注入覆盖则优先返回覆盖路径）
+pub fn get_exe_directory() -> Result<PathBuf, String> {
+    resolve_dir_with_override(
+        BASE_DIR_OVERRIDE.get().map(PathBuf::as_path),
+        default_exe_directory,
+    )
 }
 
 #[cfg(debug_assertions)]
@@ -376,4 +440,41 @@ pub fn build_launch_command(
     }
 
     cmd
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn resolve_dir_with_override_prefers_override_without_calling_fallback() {
+        let overridden = Path::new("/srv/maapetit/custom");
+        let resolved = resolve_dir_with_override(Some(overridden), || {
+            Err("fallback should not be invoked when override is set".to_string())
+        })
+        .expect("override should take precedence");
+
+        assert_eq!(resolved, overridden);
+    }
+
+    #[test]
+    fn resolve_dir_with_override_uses_fallback_when_unset() {
+        let resolved =
+            resolve_dir_with_override(None, || Ok(PathBuf::from("/opt/maapetit/default")))
+                .expect("fallback should resolve when override is unset");
+        assert_eq!(resolved, PathBuf::from("/opt/maapetit/default"));
+
+        let err = resolve_dir_with_override(None, || Err("missing default dir".to_string()));
+        assert_eq!(err, Err("missing default dir".to_string()));
+    }
+
+    #[test]
+    fn normalize_runtime_dir_collapses_dots_and_preserves_current_dir() {
+        assert_eq!(
+            normalize_runtime_dir(Path::new("/srv/app/./sub/../data")),
+            PathBuf::from("/srv/app/data")
+        );
+        assert_eq!(normalize_runtime_dir(Path::new(".")), PathBuf::from("."));
+    }
 }

@@ -269,6 +269,10 @@ async fn serve_until_shutdown(
 
 /// 初始化核心状态并运行守护进程主循环。
 fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
+    core_commands::utils::set_runtime_dirs(
+        Some(dirs.base_dir.clone()),
+        Some(dirs.data_dir.clone()),
+    );
     core_commands::utils::set_user_agent_runtime("Headless");
 
     log::info!(
