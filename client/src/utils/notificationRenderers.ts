@@ -104,7 +104,11 @@ function renderReport(
   const conflicts = failures.filter((task) => task.seenSucceeded).length;
   const failed = failures.length - conflicts;
   let title: string;
-  if (failed > 0 && conflicts > 0) {
+  if (report.status) {
+    const status = t(report.status === 'progress' ? 'notification.progressTitle' : 'notification.stoppedTitle');
+    title = name ? name + ' · ' + status : status;
+    lines.unshift(status);
+  } else if (failed > 0 && conflicts > 0) {
     title = t(name ? 'notificationReport.reportNamedMixedTitle' : 'taskRuntime.notifyMixedTitle',
       { date, name, failed, conflicts });
   } else if (failed > 0) {
@@ -118,7 +122,7 @@ function renderReport(
       { date, name });
   }
 
-  if (!isCompact) {
+  if (!isCompact && report.status !== 'progress') {
     lines.push(t('notificationReport.reportCounts', { success: successes.length, failed, conflicts }));
   }
   const label = (name: string) => name || t('taskRuntime.notifyUnnamedTask');
@@ -136,7 +140,7 @@ function renderReport(
   if (failures.length > 5) {
     lines.push(t('notificationReport.reportMoreFailures', { count: failures.length - 5 }));
   }
-  if (!isCompact) {
+  if (!isCompact && report.status !== 'progress') {
     if (failures.length > 0) lines.push(t('notificationReport.reportFailureAdvice'));
   }
   if (!isCompact || markdown) lines.push(t('notificationReport.reportCompletenessUnknown'));
