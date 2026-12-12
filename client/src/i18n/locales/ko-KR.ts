@@ -2055,7 +2055,7 @@ export default {
     boardSelfTimes: '×2',
     boardSearch: '꽃 검색',
     boardOnlyOwned: '입력한 것만',
-  boardGoSimulate: '배치 짜기',
+    boardGoSimulate: '배치 짜기',
     boardNoMatch: '일치하는 꽃이 없습니다',
     baseSeed: '기본 씨앗',
     hybridColor: '교배 색상',

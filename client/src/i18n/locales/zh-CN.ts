@@ -2041,7 +2041,7 @@ export default {
     boardSelfTimes: '×2',
     boardSearch: '搜索花种',
     boardOnlyOwned: '只看已填',
-  boardGoSimulate: '去排阵',
+    boardGoSimulate: '去排阵',
     boardNoMatch: '没有匹配的花种',
     baseSeed: '基础花种',
     hybridColor: '杂交花色',

@@ -2069,7 +2069,7 @@ export default {
     boardSelfTimes: '×2',
     boardSearch: '花を検索',
     boardOnlyOwned: '入力済みのみ',
-  boardGoSimulate: '配置へ',
+    boardGoSimulate: '配置へ',
     boardNoMatch: '該当する花がありません',
     baseSeed: '基本の種',
     hybridColor: '交配花色',

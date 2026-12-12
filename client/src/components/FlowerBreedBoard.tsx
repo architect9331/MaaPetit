@@ -20,6 +20,7 @@ import {
   getColorName,
   getFamilyColorTiers,
   getFamilyName,
+  getFlowerDisplayName,
   type FlowerColorId,
   type FlowerFamilyId,
   type FlowerRecipe,
@@ -38,6 +39,11 @@ interface Props {
   ) => void;
 }
 
+/** 全部已知「花系:颜色」键，用来把废弃/伪造的库存键挡在计算之外。 */
+const KNOWN_FLOWER_KEYS = new Set<string>(FLOWER_FAMILIES.flatMap(({ id }) =>
+  getFamilyColorTiers(id).map(({ color }) => flowerKey(id, color)),
+));
+
 /** 读取本地库存；坏数据一律当空，别让看板起不来。 */
 function readInventory(): Inventory {
   if (typeof window === 'undefined') return {};
@@ -45,10 +51,13 @@ function readInventory(): Inventory {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return {};
+    // JSON 数组同样是 object，必须先挡掉；否则下标键会混进库存。
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const next: Inventory = {};
     for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      const qty = Math.trunc(Number(value));
+      // 只认已知花色键 + 真正的 number（布尔/字符串一律丢弃，避免 Number(true) === 1 的幽灵计数）。
+      if (!KNOWN_FLOWER_KEYS.has(key) || typeof value !== 'number') continue;
+      const qty = Math.trunc(value);
       if (Number.isFinite(qty) && qty > 0) next[key] = Math.min(99, qty);
     }
     return next;
@@ -68,13 +77,17 @@ function ColorDot({ color }: { color: FlowerColorId }) {
     <span
       aria-hidden
       className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-border"
-      style={{ backgroundColor: swatch?.bg ?? 'transparent' }}
+      style={{
+        background: swatch?.accent
+          ? `linear-gradient(135deg, ${swatch.bg} 55%, ${swatch.accent} 100%)`
+          : swatch?.bg ?? 'transparent',
+      }}
     />
   );
 }
 
 export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [inventory, setInventory] = useState<Inventory>(readInventory);
   const [query, setQuery] = useState('');
   const [onlyOwned, setOnlyOwned] = useState(false);
@@ -106,29 +119,35 @@ export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
   );
 
   const normalizedQuery = query.trim().toLowerCase();
+  const language = i18n.language;
   const visibleFamilies = useMemo(() => {
     return FLOWER_FAMILIES.filter((family) => {
       const tiers = getFamilyColorTiers(family.id);
       const matchesQuery = normalizedQuery.length === 0
         || getFamilyName(family.id).toLowerCase().includes(normalizedQuery)
-        || tiers.some((tier) => getColorName(family.id, tier.color).toLowerCase().includes(normalizedQuery));
+        || tiers.some((tier) =>
+          getColorName(family.id, tier.color).toLowerCase().includes(normalizedQuery)
+          // 完整花名（如「青百合」/「White Daisy」）也要能搜到，别只匹配花系名和颜色名。
+          || getFlowerDisplayName(family.id, tier.color).toLowerCase().includes(normalizedQuery));
       if (!matchesQuery) return false;
       if (!onlyOwned) return true;
       return tiers.some((tier) => (inventory[flowerKey(family.id, tier.color)] ?? 0) > 0);
     });
-  }, [inventory, normalizedQuery, onlyOwned]);
+    // language 进依赖：花系/颜色名是随界面语言变化的，切语言要重算。
+  }, [inventory, normalizedQuery, onlyOwned, language]);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-sm text-text-secondary">{t('flowerWorkbench.boardHint')}</p>
-        <label className="flex items-center gap-1.5 rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-sm">
-          <Search className="h-3.5 w-3.5 text-text-secondary" />
+        <label className="flex items-center gap-1.5 rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-sm focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/30">
+          <Search className="h-3.5 w-3.5 text-text-secondary" aria-hidden />
           <input
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t('flowerWorkbench.boardSearch')}
+            aria-label={t('flowerWorkbench.boardSearch')}
             className="w-32 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-secondary sm:w-40"
           />
         </label>
@@ -144,7 +163,67 @@ export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.85fr)] lg:items-start">
-        {/* 推荐区：窄屏提到最前，宽屏在右侧并吸顶，滚动库存时始终可见 */}
+        {/* 库存区：DOM 顺序第一位，宽屏落在左侧宽栏，Tab 顺序也先走库存输入 */}
+        <section className="space-y-3 rounded-2xl border border-border bg-bg-primary p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-base font-bold text-text-primary">
+              <Sprout className="h-4 w-4 text-accent" />
+              {t('flowerWorkbench.boardInventory')}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setInventory({})}
+              className="rounded-lg border border-border bg-bg-primary px-2.5 py-1 text-xs text-text-primary hover:border-accent/60"
+            >
+              <Eraser className="mr-1 inline h-3 w-3" />
+              {t('flowerWorkbench.boardClear')}
+            </button>
+          </div>
+
+          {visibleFamilies.length === 0 ? (
+            <p className="py-8 text-center text-sm text-text-secondary">
+              {t('flowerWorkbench.boardNoMatch')}
+            </p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {visibleFamilies.map((family) => {
+                const tiers = getFamilyColorTiers(family.id);
+                return (
+                  <div key={family.id} className="rounded-xl border border-border bg-bg-secondary p-3">
+                    <h4 className="mb-2 text-sm font-semibold text-text-primary">
+                      {getFamilyName(family.id)}
+                    </h4>
+                    <div className="space-y-1.5">
+                      {tiers.map((tier) => (
+                        <label
+                          key={tier.color}
+                          className="flex items-center justify-between gap-2 text-sm text-text-primary"
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <ColorDot color={tier.color} />
+                            <span className="truncate">{getColorName(family.id, tier.color)}</span>
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={99}
+                            inputMode="numeric"
+                            value={inventory[flowerKey(family.id, tier.color)] ?? ''}
+                            placeholder="0"
+                            onChange={(event) => setQty(family.id, tier.color, Number(event.target.value))}
+                            className="w-16 rounded-md border border-border bg-bg-primary px-2 py-1 text-right text-sm tabular-nums text-text-primary"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* 推荐区：窄屏用 order-first 提到最前，宽屏 lg:order-none 回到右栏并吸顶，滚动库存时始终可见 */}
         <section className="order-first space-y-3 rounded-2xl border border-border bg-bg-primary p-4 sm:p-5 lg:order-none lg:sticky lg:top-4 lg:max-h-[calc(100vh-9rem)] lg:overflow-y-auto">
           <h3 className="flex items-center gap-2 text-base font-bold text-text-primary">
             {t('flowerWorkbench.boardRecommend')}
@@ -204,66 +283,6 @@ export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
                 </li>
               ))}
             </ul>
-          )}
-        </section>
-
-        {/* 库存区 */}
-        <section className="space-y-3 rounded-2xl border border-border bg-bg-primary p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-base font-bold text-text-primary">
-              <Sprout className="h-4 w-4 text-accent" />
-              {t('flowerWorkbench.boardInventory')}
-            </h3>
-            <button
-              type="button"
-              onClick={() => setInventory({})}
-              className="rounded-lg border border-border bg-bg-primary px-2.5 py-1 text-xs text-text-primary hover:border-accent/60"
-            >
-              <Eraser className="mr-1 inline h-3 w-3" />
-              {t('flowerWorkbench.boardClear')}
-            </button>
-          </div>
-
-          {visibleFamilies.length === 0 ? (
-            <p className="py-8 text-center text-sm text-text-secondary">
-              {t('flowerWorkbench.boardNoMatch')}
-            </p>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {visibleFamilies.map((family) => {
-                const tiers = getFamilyColorTiers(family.id);
-                return (
-                  <div key={family.id} className="rounded-xl border border-border bg-bg-secondary p-3">
-                    <h4 className="mb-2 text-sm font-semibold text-text-primary">
-                      {getFamilyName(family.id)}
-                    </h4>
-                    <div className="space-y-1.5">
-                      {tiers.map((tier) => (
-                        <label
-                          key={tier.color}
-                          className="flex items-center justify-between gap-2 text-sm text-text-primary"
-                        >
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <ColorDot color={tier.color} />
-                            <span className="truncate">{getColorName(family.id, tier.color)}</span>
-                          </span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={99}
-                            inputMode="numeric"
-                            value={inventory[flowerKey(family.id, tier.color)] ?? ''}
-                            placeholder="0"
-                            onChange={(event) => setQty(family.id, tier.color, Number(event.target.value))}
-                            className="w-16 rounded-md border border-border bg-bg-primary px-2 py-1 text-right text-sm tabular-nums text-text-primary"
-                          />
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
           )}
         </section>
       </div>

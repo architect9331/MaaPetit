@@ -2094,7 +2094,7 @@ export default {
     boardSelfTimes: '×2',
     boardSearch: 'Search flowers',
     boardOnlyOwned: 'Only filled',
-  boardGoSimulate: 'Plan layout',
+    boardGoSimulate: 'Plan layout',
     boardNoMatch: 'No flowers match',
     baseSeed: 'Base Seed',
     hybridColor: 'Hybrid Color',
