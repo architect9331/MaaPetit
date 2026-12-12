@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, cast
 import zlib
 
 import cv2
@@ -25,7 +25,7 @@ from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.fishing_vision import (
     DIM_ROD_CC_THRESHOLD,
     DIM_ROD_MIN_BRIGHTNESS,
-    FULLSCREEN_ROD_SCALES,
+    ROD_ACTION_SCALES,
     ROD_ACTION_ROI,
     TOOL_TAB_CC_THRESHOLD,
     TOOL_TAB_ROI,
@@ -36,6 +36,7 @@ from maapetit.agent.fishing_vision import (
     dismiss_fishing_blocking_popup,
 )
 from maapetit.agent.game_view import DisplayProfile, scale_bottom_anchored_roi
+from maapetit.agent.img_types import Frame, MaskBool
 
 
 # Canonical 1280x720 top-down tile grid geometry calibrated on real screenshots:
@@ -132,9 +133,9 @@ class TileColorRange:
 
     def match(
         self,
-        hsv: np.ndarray,
-        bgr: np.ndarray,
-    ) -> np.ndarray:
+        hsv: Frame,
+        bgr: Frame,
+    ) -> MaskBool:
         h_ch = hsv[:, :, 0]
         s_ch = hsv[:, :, 1]
         v_ch = hsv[:, :, 2]
@@ -488,30 +489,31 @@ def resolve_tile_preset(
     if isinstance(preset_spec, TilePreset):
         return preset_spec
     if isinstance(preset_spec, Mapping):
-        base_name = str(preset_spec.get("base", DEFAULT_TILE_PRESET_NAME))
+        spec = cast(Mapping[str, Any], preset_spec)
+        base_name = str(spec.get("base", DEFAULT_TILE_PRESET_NAME))
         base = TILE_PRESETS.get(base_name, TILE_PRESETS[DEFAULT_TILE_PRESET_NAME])
-        raw_path = preset_spec.get("path_ranges")
-        raw_chop = preset_spec.get("chop_ranges")
+        raw_path = spec.get("path_ranges")
+        raw_chop = spec.get("chop_ranges")
         path_ranges = (
-            tuple(_parse_color_range_dict(item) for item in raw_path if isinstance(item, Mapping))
+            tuple(_parse_color_range_dict(cast(Mapping[str, Any], item)) for item in raw_path if isinstance(item, Mapping))
             if isinstance(raw_path, (list, tuple)) and raw_path
             else base.path_ranges
         )
         chop_ranges = (
-            tuple(_parse_color_range_dict(item) for item in raw_chop if isinstance(item, Mapping))
+            tuple(_parse_color_range_dict(cast(Mapping[str, Any], item)) for item in raw_chop if isinstance(item, Mapping))
             if isinstance(raw_chop, (list, tuple)) and raw_chop
             else base.chop_ranges
         )
         return TilePreset(
-            name=str(preset_spec.get("name", "custom")),
-            label_zh=str(preset_spec.get("label_zh", "自定义地砖配色")),
+            name=str(spec.get("name", "custom")),
+            label_zh=str(spec.get("label_zh", "自定义地砖配色")),
             path_ranges=path_ranges,
             chop_ranges=chop_ranges,
             chop_min_component_area=int(
-                preset_spec.get("chop_min_component_area", base.chop_min_component_area)
+                spec.get("chop_min_component_area", base.chop_min_component_area)
             ),
             chop_max_component_area=int(
-                preset_spec.get("chop_max_component_area", base.chop_max_component_area)
+                spec.get("chop_max_component_area", base.chop_max_component_area)
             ),
             lab_a_tol=base.lab_a_tol,
             lab_b_tol=base.lab_b_tol,
@@ -521,7 +523,7 @@ def resolve_tile_preset(
     return TILE_PRESETS.get(key, TILE_PRESETS[DEFAULT_TILE_PRESET_NAME])
 
 
-def build_chop_hud_mask(h: int, w: int) -> np.ndarray:
+def build_chop_hud_mask(h: int, w: int) -> Frame:
     """Return uint8 mask (`255` = static HUD corner to ignore) for normalized `1280x720` frames."""
     hud = np.zeros((h, w), dtype=np.uint8)
     sy = h / 720.0
@@ -533,7 +535,7 @@ def build_chop_hud_mask(h: int, w: int) -> np.ndarray:
     return hud
 
 
-def build_player_sprite_mask(h: int, w: int) -> np.ndarray:
+def build_player_sprite_mask(h: int, w: int) -> Frame:
     """Return uint8 mask (`255` = 3D character head/torso/boots silhouette) in normalized `1280x720`.
 
     Prevents yellow/tan/orange player outfits (e.g. dinosaur costume at sunset) from ever generating
@@ -641,8 +643,8 @@ def active_path_ranges(resolved: TilePreset, lighting: str | None) -> tuple[Tile
 
 
 def _detect_path_lighting_hsv(
-    hsv: np.ndarray,
-    bgr: np.ndarray,
+    hsv: Frame,
+    bgr: Frame,
     resolved: TilePreset,
     origin_xy: tuple[int, int],
 ) -> str | None:
@@ -685,7 +687,7 @@ def _detect_path_lighting_hsv(
 
 
 def detect_path_lighting(
-    frame: np.ndarray | None,
+    frame: Frame | None,
     preset: TilePreset | str | Mapping[str, Any] | None = None,
     *,
     origin_xy: tuple[int, int] = PLAYER_TILE_CENTER_XY,
@@ -703,7 +705,7 @@ def detect_path_lighting(
 
 
 def calibrate_path_lab_anchor(
-    frame: np.ndarray | None,
+    frame: Frame | None,
     preset: TilePreset | str | Mapping[str, Any] | None = None,
     *,
     origin_xy: tuple[int, int] = PLAYER_TILE_CENTER_XY,
@@ -763,16 +765,16 @@ def calibrate_path_lab_anchor(
     )
 
 
-_SEGMENT_CACHE: list[tuple[Any, tuple[np.ndarray, np.ndarray, np.ndarray]]] = []
+_SEGMENT_CACHE: list[tuple[Any, tuple[Frame, Frame, Frame]]] = []
 _SEGMENT_CACHE_SIZE = 3
 
 
 def segment_tiles_and_canopy(
-    frame: np.ndarray,
+    frame: Frame,
     preset: TilePreset | str | Mapping[str, Any] | None = None,
     *,
     calibration: TileLabCalibration | None = None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[Frame, Frame, Frame]:
     """Return `(path_mask, chop_mask, canopy_mask)` as read-only `uint8` (`0`/`255`) arrays.
 
     Results for the last few frames are cached, so the several per-frame analyses in one loop iteration
@@ -806,11 +808,11 @@ def segment_tiles_and_canopy(
 
 
 def _segment_tiles_and_canopy_uncached(
-    frame: np.ndarray,
+    frame: Frame,
     preset: TilePreset | str | Mapping[str, Any] | None = None,
     *,
     calibration: TileLabCalibration | None = None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[Frame, Frame, Frame]:
     """Return `(path_mask, chop_mask, canopy_mask)` as `uint8` (`0`/`255`) arrays."""
     resolved = resolve_tile_preset(preset)
     h, w = frame.shape[:2]
@@ -971,7 +973,7 @@ def _segment_tiles_and_canopy_uncached(
 
 
 def _mask_centroid_in_box(
-    mask: np.ndarray,
+    mask: Frame,
     cx: int,
     cy: int,
     half_w: int,
@@ -991,7 +993,7 @@ def _mask_centroid_in_box(
 
 
 def _mask_bbox_center_in_box(
-    mask: np.ndarray,
+    mask: Frame,
     cx: int,
     cy: int,
     half_w: int,
@@ -1018,9 +1020,9 @@ def _mask_bbox_center_in_box(
 
 
 def _observe_cell(
-    path_mask: np.ndarray,
-    chop_mask: np.ndarray,
-    canopy_mask: np.ndarray,
+    path_mask: Frame,
+    chop_mask: Frame,
+    canopy_mask: Frame,
     cx: int,
     cy: int,
     half_w: int,
@@ -1067,9 +1069,9 @@ def _observe_cell(
 
 
 def _observe_cardinal_corridor(
-    path_mask: np.ndarray,
-    chop_mask: np.ndarray,
-    canopy_mask: np.ndarray,
+    path_mask: Frame,
+    chop_mask: Frame,
+    canopy_mask: Frame,
     d_name: str,
     ox: int,
     oy: int,
@@ -1204,7 +1206,7 @@ def _observe_cardinal_corridor(
 
 
 def analyze_tile_grid(
-    frame: np.ndarray,
+    frame: Frame,
     preset: TilePreset | str | Mapping[str, Any] | None = None,
     *,
     origin_xy: tuple[int, int] = PLAYER_TILE_CENTER_XY,
@@ -1448,7 +1450,7 @@ def analyze_tile_grid(
 
 
 def estimate_grid_skew_deg(
-    frame: np.ndarray,
+    frame: Frame,
     preset: TilePreset | str | Mapping[str, Any] | None = None,
     *,
     calibration: TileLabCalibration | None = None,
@@ -1510,7 +1512,7 @@ def estimate_grid_skew_deg(
 
 
 def detect_cardinal_tree_direction(
-    frame: np.ndarray,
+    frame: Frame,
     grid: TileGridSnapshot | None = None,
     *,
     origin_xy: tuple[int, int] = PLAYER_TILE_CENTER_XY,
@@ -1576,9 +1578,10 @@ def choose_next_grid_direction(
     if len(chop_candidates) == 1:
         return chop_candidates[0]
     # If started 1-2 tiles inside the route (multiple open branches at startup), follow the longer branch.
-    if last_move_dir is None and len(candidates) > 1 and snapshot.branch_reach_px:
-        best_dir = max(candidates, key=lambda d: int(snapshot.branch_reach_px.get(d, 0)))
-        if int(snapshot.branch_reach_px.get(best_dir, 0)) > 0:
+    reach = snapshot.branch_reach_px
+    if last_move_dir is None and len(candidates) > 1 and reach:
+        best_dir = max(candidates, key=lambda d: int(reach.get(d, 0)))
+        if int(reach.get(best_dir, 0)) > 0:
             return best_dir
     if chop_candidates:
         return chop_candidates[0]
@@ -1657,7 +1660,7 @@ SPRITE_DEBRIS_BOTTOM_DY: int = 50
 SPRITE_DEBRIS_MAX_AREA: int = 1400
 
 
-def drop_sprite_debris(path_free: np.ndarray, origin_xy: tuple[int, int] = PLAYER_TILE_CENTER_XY) -> np.ndarray:
+def drop_sprite_debris(path_free: MaskBool, origin_xy: tuple[int, int] = PLAYER_TILE_CENTER_XY) -> MaskBool:
     """Return `path_free` without isolated small road-colored blobs hugging the character sprite.
 
     Live 23:48 run: at the route end the axe blade flickered in and out of the "road ahead" window
@@ -1735,7 +1738,7 @@ class ForwardView:
 
 
 def observe_forward_view(
-    frame: np.ndarray,
+    frame: Frame,
     preset: TilePreset | str | Mapping[str, Any] | None = None,
     *,
     calibration: TileLabCalibration | None = None,
@@ -1914,7 +1917,7 @@ def observe_forward_view(
 
 
 def path_ratio_under_feet(
-    frame: np.ndarray,
+    frame: Frame,
     preset: TilePreset | str | Mapping[str, Any] | None = None,
     *,
     calibration: TileLabCalibration | None = None,
@@ -1959,7 +1962,7 @@ def choose_forward_quarter_turns(
 
 
 def evaluate_view_visibility(
-    frame: np.ndarray,
+    frame: Frame,
     preset: TilePreset | str | Mapping[str, Any] | None = None,
     *,
     origin_xy: tuple[int, int] = PLAYER_TILE_CENTER_XY,
@@ -2015,7 +2018,7 @@ def _normalize_vec(dx: float, dy: float) -> tuple[float, float] | None:
 
 
 def any_tile_near_player(
-    frame: np.ndarray,
+    frame: Frame,
     preset: TilePreset | str | Mapping[str, Any] | None = None,
     *,
     origin_xy: tuple[int, int] = PLAYER_TILE_CENTER_XY,
@@ -2037,7 +2040,7 @@ def any_tile_near_player(
 
 
 def inspect_standing_chop_tile(
-    frame: np.ndarray,
+    frame: Frame,
     preset: TilePreset | str | Mapping[str, Any] | None = None,
     *,
     origin_xy: tuple[int, int] = PLAYER_TILE_CENTER_XY,
@@ -2080,7 +2083,7 @@ def inspect_standing_chop_tile(
 
 
 def detect_adjacent_tree_trunk_xy(
-    frame: np.ndarray,
+    frame: Frame,
     *,
     origin_xy: tuple[int, int] = PLAYER_TILE_CENTER_XY,
     preset: TilePreset | str | Mapping[str, Any] | None = None,
@@ -2137,7 +2140,7 @@ def detect_adjacent_tree_trunk_xy(
 
 
 def find_next_tile_waypoint(
-    frame: np.ndarray,
+    frame: Frame,
     preset: TilePreset | str | Mapping[str, Any] | None = None,
     travel_dir_xy: tuple[float, float] | None = None,
     *,
@@ -2308,13 +2311,13 @@ class TreeChoppingVision:
         self._image_root = image_root
         self._fishing_image_root = fishing_image_root
         self._fullscreen = profile == DisplayProfile.FULLSCREEN
-        self._tool_tab: np.ndarray | None = None
-        self._axe_action_templates: list[np.ndarray] = []
-        self._wheel_axe_mask: np.ndarray | None = None
+        self._tool_tab: Frame | None = None
+        self._axe_action_templates: list[Frame] = []
+        self._wheel_axe_mask: Frame | None = None
         self._load_templates()
 
     @staticmethod
-    def _load_bgr_path(path: Path) -> np.ndarray | None:
+    def _load_bgr_path(path: Path) -> Frame | None:
         if not path.is_file():
             return None
         raw = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
@@ -2323,7 +2326,7 @@ class TreeChoppingVision:
         return np.ascontiguousarray(raw[:, :, :3])
 
     @staticmethod
-    def _load_gray_path(path: Path) -> np.ndarray | None:
+    def _load_gray_path(path: Path) -> Frame | None:
         if not path.is_file():
             return None
         raw = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
@@ -2335,7 +2338,7 @@ class TreeChoppingVision:
         self._tool_tab = self._load_bgr_path(self._fishing_image_root / "tool_tab.png")
         axe_action = self._load_gray_path(self._image_root / "axe_action_icon.png")
         if axe_action is not None:
-            scales = FULLSCREEN_ROD_SCALES if self._fullscreen else (1.0,)
+            scales = ROD_ACTION_SCALES if self._fullscreen else (1.0,)
             self._axe_action_templates = [
                 axe_action
                 if scale == 1.0
@@ -2356,7 +2359,7 @@ class TreeChoppingVision:
     def wheel_axe_ready(self) -> bool:
         return self._wheel_axe_mask is not None
 
-    def is_tool_visible(self, frame: np.ndarray | None, runtime=None) -> bool:
+    def is_tool_visible(self, frame: Frame | None, runtime=None) -> bool:
         """Confirm bottom-right `Tab` tool badge is visible (3D idle HUD active)."""
         if frame is None or frame.ndim != 3:
             return False
@@ -2382,7 +2385,7 @@ class TreeChoppingVision:
 
     def axe_action_score(
         self,
-        frame: np.ndarray | None,
+        frame: Frame | None,
         *,
         roi: tuple[int, int, int, int] = ROD_ACTION_ROI,
         min_brightness: int = 195,
@@ -2399,7 +2402,7 @@ class TreeChoppingVision:
         s = hsv[:, :, 1]
         h, w = v.shape
 
-        def _match(mask: np.ndarray) -> float:
+        def _match(mask: Frame) -> float:
             if int(np.count_nonzero(mask)) < 80:
                 return 0.0
             return max(
@@ -2429,7 +2432,7 @@ class TreeChoppingVision:
                 best = max(best, _match(th_mask))
         return best
 
-    def is_axe_equipped(self, frame: np.ndarray | None, runtime=None) -> bool:
+    def is_axe_equipped(self, frame: Frame | None, runtime=None) -> bool:
         """Return True when the bottom-right HUD shows the axe as the active tool."""
         if frame is None:
             return False
@@ -2440,7 +2443,7 @@ class TreeChoppingVision:
             and self.axe_action_score(frame, min_brightness=DIM_ROD_MIN_BRIGHTNESS) >= DIM_ROD_CC_THRESHOLD
         )
 
-    def find_wheel_axe_slot(self, frame: np.ndarray | None) -> tuple[int, int] | None:
+    def find_wheel_axe_slot(self, frame: Frame | None) -> tuple[int, int] | None:
         """Locate the axe slot center `(x, y)` inside an open `Tab` radial tool wheel."""
         if frame is None or frame.ndim != 3 or self._wheel_axe_mask is None:
             return None
@@ -2462,7 +2465,7 @@ class TreeChoppingVision:
         return (rx + int(max_loc[0]) + tw // 2, ry + int(max_loc[1]) + th // 2)
 
     @staticmethod
-    def is_wheel_slot_highlighted(frame: np.ndarray | None, slot_xy: tuple[int, int]) -> bool:
+    def is_wheel_slot_highlighted(frame: Frame | None, slot_xy: tuple[int, int]) -> bool:
         """Return True when the `Tab` wheel slot at `slot_xy` shows golden hover selection fill."""
         if frame is None or frame.ndim != 3:
             return False
@@ -2487,7 +2490,7 @@ def ensure_axe_equipped(
     adapter,
     vision: TreeChoppingVision,
     *,
-    frame: np.ndarray | None = None,
+    frame: Frame | None = None,
     max_attempts: int = 3,
 ) -> bool:
     """Auto-switch to the axe via the `Tab` radial tool wheel if not currently holding an axe."""
@@ -2515,7 +2518,7 @@ def ensure_axe_equipped(
     tool_vk = _resolve_tool_ring_vk(runtime)
     attempts = max(1, int(max_attempts))
 
-    def _wheel_open(img: np.ndarray | None) -> bool:
+    def _wheel_open(img: Frame | None) -> bool:
         if img is None:
             return False
         if callable(getattr(runtime, "find_text", None)):
@@ -2523,7 +2526,7 @@ def ensure_axe_equipped(
                 return True
         return vision.find_wheel_axe_slot(img) is not None
 
-    def _axe_highlighted(img: np.ndarray | None, slot_xy: tuple[int, int]) -> bool:
+    def _axe_highlighted(img: Frame | None, slot_xy: tuple[int, int]) -> bool:
         if img is None:
             return False
         if vision.is_wheel_slot_highlighted(img, slot_xy):

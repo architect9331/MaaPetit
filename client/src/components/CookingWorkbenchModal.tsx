@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
+import { MobileNavTrigger } from './shell/MobileNavTrigger';
 import { ConfirmDialog } from './ConfirmDialog';
 import { CookingHandbookDetail } from './handbook/CookingHandbookDetail';
 import { HandbookBack, HandbookLayoutToggle, HandbookMark, HandbookProgressPill, handbookGrid, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
@@ -625,45 +626,53 @@ export function CookingWorkbenchModal({
         </p>
       )}
       {isPage ? (
-        <header className="mp-page-header">
-          <div className="mp-page-header-left">
-            {backBanner}
-            <div role="tablist" aria-label={t('cookingWorkbench.title')} className="mp-rail">
-              <div className="mp-rail-scroll">
-                {cookingTabs.map((item) => {
-                  const active = tab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => {
-                        setDetailId(null);
-                        setTab(item.id);
-                      }}
-                      className={clsx('mp-rail-tab', active && 'is-active')}
-                    >
-                      <span>{item.label}</span>
-                      {item.id === 'pantry' && selectedPantry.size > 0 && (
-                        <span className="ml-1 text-xs tabular-nums opacity-75">
-                          ({selectedPantry.size})
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+        <>
+          <header className="mp-page-header">
+            <div className="mp-page-header-left">
+              <MobileNavTrigger />
+              {backBanner && <span className="hidden md:inline-flex shrink-0">{backBanner}</span>}
+              <div role="tablist" aria-label={t('cookingWorkbench.title')} className="mp-rail min-w-0">
+                <div className="mp-rail-scroll">
+                  {cookingTabs.map((item) => {
+                    const active = tab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setDetailId(null);
+                          setTab(item.id);
+                        }}
+                        className={clsx('mp-rail-tab', active && 'is-active')}
+                      >
+                        <span>{item.label}</span>
+                        {item.id === 'pantry' && selectedPantry.size > 0 && (
+                          <span className="ml-1 text-xs tabular-nums opacity-75">
+                            ({selectedPantry.size})
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
-          </div>
-          <div className="mp-page-header-right">
-            <HandbookProgressPill
-              label="食谱收集"
-              current={owned.size}
-              total={totalRecipes}
-            />
-          </div>
-        </header>
+            <div className="mp-page-header-right">
+              <HandbookProgressPill
+                label="食谱收集"
+                current={owned.size}
+                total={totalRecipes}
+              />
+            </div>
+          </header>
+          {backBanner && (
+            <div className="md:hidden shrink-0 h-[34px] px-3 border-b border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] flex items-center">
+              {backBanner}
+            </div>
+          )}
+        </>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">
           <div className="flex items-center gap-3.5 min-w-0">
@@ -728,7 +737,7 @@ export function CookingWorkbenchModal({
       )}
 
       {/* 主体滚动区 */}
-      <div className="flex-1 min-h-0 flex flex-col overflow-y-auto px-6 py-5 space-y-5">
+      <div className="flex-1 min-h-0 flex flex-col overflow-y-auto px-3 py-3 md:px-6 md:py-5 space-y-4 md:space-y-5">
         {!isPage && detailRecipe ? <div key={detailRecipe.id}>
           <HandbookBack onBack={() => setDetailId(null)} />
           <CookingHandbookDetail recipe={detailRecipe} owned={owned} buff={<BuffBadge recipe={detailRecipe} />}
@@ -750,9 +759,9 @@ export function CookingWorkbenchModal({
               {/* 筛选条件卡片（匹配第八章 plan-cook-01-catalog.html 四行紧凑布局 + 右上视图切换） */}
               <div className="mp-card p-3 space-y-2">
                 {/* Row 1: 搜索框 + 排序分段 + 快捷筛选 + 右侧视图切换 */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-                    <div className="relative flex items-center h-8 min-w-[176px] flex-1 max-w-[260px] rounded-[8px] border border-border bg-bg-elevated px-2.5 gap-2 focus-within:border-accent transition-colors">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-2 w-full md:w-auto md:flex-1 md:min-w-[176px] md:max-w-[260px]">
+                    <div className="relative flex items-center h-8 flex-1 min-w-0 rounded-[8px] border border-border bg-bg-elevated px-2.5 gap-2 focus-within:border-accent transition-colors">
                       <Search className="h-3.5 w-3.5 text-text-muted shrink-0 pointer-events-none" />
                       <input
                         type="text"
@@ -772,72 +781,84 @@ export function CookingWorkbenchModal({
                         </button>
                       )}
                     </div>
-
-                    <div className="mp-segmented" role="group" aria-label={t('cookingWorkbench.sortDefault')}>
-                      {(
-                        [
-                          { id: 'default', label: t('cookingWorkbench.sortDefault') },
-                          { id: 'stamina_desc', label: t('cookingWorkbench.sortStamina') },
-                          { id: 'efficiency_desc', label: t('cookingWorkbench.sortEfficiency') },
-                          { id: 'price_desc', label: t('cookingWorkbench.sortPrice') },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setSortBy(opt.id)}
-                          className={clsx(
-                            'mp-segmented-item',
-                            sortBy === opt.id ? 'is-active text-text-primary' : 'text-text-secondary',
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
+                    <div className="md:hidden shrink-0">
+                      <HandbookLayoutToggle value={layout} onChange={setLayout} />
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setZeroRareOnly((v) => !v)}
-                      className={clsx('mp-dex-chip', zeroRareOnly && 'active')}
-                      title={t('cookingWorkbench.zeroRareTooltip')}
-                    >
-                      {t('cookingWorkbench.zeroRareOnly')}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setUnownedOnly((v) => !v)}
-                      className={clsx('mp-dex-chip', unownedOnly && 'active')}
-                      title={t('cookingWorkbench.unownedOnlyTooltip')}
-                    >
-                      {t('cookingWorkbench.unownedOnly')}
-                    </button>
-
-                    {customDishIds.size > 0 && (
-                      <button
-                        type="button"
-                        aria-pressed={customOnly}
-                        onClick={() => setCustomOnly((prev) => !prev)}
-                        className={clsx('mp-dex-chip', customOnly && 'active')}
-                      >
-                        仅看已自定义 ({customDishIds.size})
-                      </button>
-                    )}
-
-                    {hasActiveCatalogFilter && (
-                      <button
-                        type="button"
-                        onClick={resetCatalogFilters}
-                        className="mp-btn mp-btn-sm mp-btn-ghost"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        <span>{t('cookingWorkbench.reset')}</span>
-                      </button>
-                    )}
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div
+                    className="mp-segmented w-full md:w-auto max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    role="group"
+                    aria-label={t('cookingWorkbench.sortDefault')}
+                  >
+                    {(
+                      [
+                        { id: 'default', label: t('cookingWorkbench.sortDefault') },
+                        { id: 'stamina_desc', label: t('cookingWorkbench.sortStamina') },
+                        { id: 'efficiency_desc', label: t('cookingWorkbench.sortEfficiency') },
+                        { id: 'price_desc', label: t('cookingWorkbench.sortPrice') },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSortBy(opt.id)}
+                        className={clsx(
+                          'mp-segmented-item flex-1 md:flex-none !px-1.5 md:!px-2.5',
+                          sortBy === opt.id ? 'is-active text-text-primary' : 'text-text-secondary',
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setZeroRareOnly((v) => !v)}
+                    className={clsx('mp-dex-chip', zeroRareOnly && 'active')}
+                    title={t('cookingWorkbench.zeroRareTooltip')}
+                  >
+                    {t('cookingWorkbench.zeroRareOnly')}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setUnownedOnly((v) => !v)}
+                    className={clsx('mp-dex-chip', unownedOnly && 'active')}
+                    title={t('cookingWorkbench.unownedOnlyTooltip')}
+                  >
+                    {t('cookingWorkbench.unownedOnly')}
+                  </button>
+
+                  {customDishIds.size > 0 && (
+                    <button
+                      type="button"
+                      aria-pressed={customOnly}
+                      onClick={() => setCustomOnly((prev) => !prev)}
+                      className={clsx('mp-dex-chip', customOnly && 'active')}
+                    >
+                      仅看已自定义 ({customDishIds.size})
+                    </button>
+                  )}
+
+                  {hasActiveCatalogFilter && (
+                    <button
+                      type="button"
+                      onClick={resetCatalogFilters}
+                      className="mp-btn mp-btn-sm mp-btn-ghost"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>{t('cookingWorkbench.reset')}</span>
+                    </button>
+                  )}
+
+                  <div
+                    className={clsx(
+                      'items-center gap-2 shrink-0 md:ml-auto',
+                      customDishIds.size > 0 ? 'flex' : 'hidden md:flex',
+                    )}
+                  >
                     {customDishIds.size > 0 && (
                       <button
                         type="button"
@@ -848,7 +869,9 @@ export function CookingWorkbenchModal({
                         <span>重置全部自定义 ({customDishIds.size})</span>
                       </button>
                     )}
-                    <HandbookLayoutToggle value={layout} onChange={setLayout} />
+                    <div className="hidden md:block">
+                      <HandbookLayoutToggle value={layout} onChange={setLayout} />
+                    </div>
                   </div>
                 </div>
 

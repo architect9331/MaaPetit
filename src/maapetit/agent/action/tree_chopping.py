@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import math
 import os
 import time
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterable, Mapping, Protocol
 
 import cv2
 import numpy as np
@@ -36,8 +36,10 @@ from maapetit.agent.fishing_vision import (
     MAX_EAT_ATTEMPTS,
     MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS,
     NO_STAMINA_KEYWORDS,
+    detect_incoming_call_popup,
     dismiss_fishing_blocking_popup,
-    make_pre_eat_ready_fn,
+    has_fishing_blocking_popup_cue,
+    is_map_overlay_frame,
 )
 from maapetit.agent.food_vision import FoodVision, perform_safe_eat
 from maapetit.agent.game_keys import Binding
@@ -76,6 +78,7 @@ from maapetit.agent.tree_chopping_vision import (
     resolve_tile_preset,
     rotate_cardinal_dir,
 )
+from maapetit.agent.img_types import Frame
 
 
 _LSHIFT_BINDING = Binding("key", VK_LSHIFT)
@@ -138,7 +141,7 @@ class TreeChoppingResult:
     stop_reason: str
 
 
-def _frame_ground_mad(prev_bgr: np.ndarray | None, curr_bgr: np.ndarray | None) -> float:
+def _frame_ground_mad(prev_bgr: Frame | None, curr_bgr: Frame | None) -> float:
     """Measure mean absolute pixel difference in the central ground region to detect movement stall."""
     if (
         prev_bgr is None
@@ -198,7 +201,7 @@ def _walk_forward_with_trim(
     """
     dur = float(seconds)
     lat = float(lateral_s) if lateral_binding else 0.0
-    if lat < LATERAL_TRIM_MIN_S * 0.5 or dur <= 0.0:
+    if lateral_binding is None or lat < LATERAL_TRIM_MIN_S * 0.5 or dur <= 0.0:
         _hold_binding_timed(adapter, "forward", dur)
         return
     lat = max(LATERAL_TRIM_MIN_S, min(lat, dur))
@@ -246,7 +249,7 @@ def _pitch_to_top_down(
     runtime.sleep(0.08)
 
 
-def _ensure_walk_mode(runtime: Runtime, adapter: ForegroundInput, frame: np.ndarray | None) -> None:
+def _ensure_walk_mode(runtime: Runtime, adapter: ForegroundInput, frame: Frame | None) -> None:
     """Disable sprint if active so grid-cell micro-steps never overshoot corners."""
     if frame is None or not _is_sprinting(frame):
         return
@@ -279,7 +282,7 @@ def _trace_dir():
     return diagnostics.ROOT.joinpath(*TRACE_DIR_PARTS)
 
 
-def _save_trace_snapshot(tag: str, frame: np.ndarray | None) -> None:
+def _save_trace_snapshot(tag: str, frame: Frame | None) -> None:
     """Save a UID-masked overwrite-in-place diagnostic frame (developer mode only)."""
     if not _trace_frames_enabled() or frame is None or not getattr(frame, "size", 0):
         return
@@ -304,7 +307,7 @@ def _reset_trace_sequence() -> None:
         pass
 
 
-def _save_trace_step(step_idx: int, frame: np.ndarray | None) -> None:
+def _save_trace_step(step_idx: int, frame: Frame | None) -> None:
     """Keep the last `TRACE_SEQ_KEEP` loop frames as `chop_tree_trace_seq_NNN.jpg` (developer mode only).
 
     The index matches the `#NNN` detail log line.
@@ -397,10 +400,10 @@ def _ensure_unoccluded_cardinal_view(
     runtime: Runtime,
     adapter: ForegroundInput,
     preset: TilePreset,
-    frame: np.ndarray,
+    frame: Frame,
     *,
     max_quarter_turns: int = 2,
-) -> tuple[np.ndarray, int]:
+) -> tuple[Frame, int]:
     """If foreground/overhead tree canopies block the current 4-way camera angle, rotate `±90 deg` to open ground.
 
     Returns `(latest_frame, total_quarter_turns_cw)`.
@@ -428,7 +431,7 @@ def _ensure_unoccluded_cardinal_view(
 
 
 def _refresh_calibration(
-    frame: np.ndarray | None,
+    frame: Frame | None,
     preset: TilePreset,
     current: TileLabCalibration | None,
     *,
@@ -490,7 +493,7 @@ def _cell_log(cell) -> str:
     """
     if cell.kind == "none" and cell.canopy_ratio >= CANOPY_OCCLUSION_MIN_RATIO:
         return f"none/冠{cell.canopy_ratio:.2f}"
-    return cell.kind
+    return str(cell.kind)
 
 
 def _parse_chop_interval_s(value: object) -> float:
@@ -530,7 +533,7 @@ def chop_done_zh(chop_hits: int, chop_hold_s: float) -> str:
     return f"长按挥斧 {float(chop_hold_s):.1f}s" if chop_hold_s > 0.0 else f"挥斧 {max(1, int(chop_hits))} 次"
 
 
-def _has_vitality_exhausted_toast(runtime: Runtime, frame: np.ndarray | None) -> bool:
+def _has_vitality_exhausted_toast(runtime: Runtime, frame: Frame | None) -> bool:
     """Whether the game's "联机生机值已耗尽" toast is up (tool use on a friend's island has run out).
 
     Same stop check as the fishing tasks: the game shows no "bag full" style toast for this (upstream #260 / #265).
@@ -546,7 +549,7 @@ def _has_vitality_exhausted_toast(runtime: Runtime, frame: np.ndarray | None) ->
 def _has_low_stamina_signal(
     runtime: Runtime,
     food_vision: FoodVision,
-    frame: np.ndarray | None,
+    frame: Frame | None,
 ) -> bool:
     if frame is None:
         return False
@@ -560,7 +563,7 @@ def _has_low_stamina_signal(
     return False
 
 
-def _stamina_toast_visible(runtime: Runtime, food_vision: FoodVision, frame: np.ndarray | None) -> bool:
+def _stamina_toast_visible(runtime: Runtime, food_vision: FoodVision, frame: Frame | None) -> bool:
     """Whether the centre "没力气" toast is still on screen (template or OCR), for `perform_safe_eat`."""
     if frame is None:
         return False
@@ -578,15 +581,19 @@ def _make_axe_idle_ready_fn(
 ):
     """Build the single-argument `ready(frame)` callback expected by `perform_safe_eat`.
 
-    Reuses the shared fishing pre-eat guard (dialogue / map overlay / incoming-call popups) and adds the
-    axe HUD check: the bottom-right `Tab` tool badge must be visible (idle, not mid-swing or in a menu).
+    The same blocker checks as the fishing pre-eat guard (map overlay, incoming-call / blocking popups,
+    dialogue), without its fishing-rod HUD part, plus the axe HUD check: the bottom-right `Tab` tool badge
+    must be visible (idle, not mid-swing or in a menu).
     """
-    shared_guard = make_pre_eat_ready_fn(None, dialogue_detector=dialogue_detector)
 
-    def _ready(frame: np.ndarray | None) -> bool:
+    def _ready(frame: Frame | None) -> bool:
         if frame is None:
             return False
-        if shared_guard is not None and not shared_guard(frame):
+        if is_map_overlay_frame(frame):
+            return False
+        if detect_incoming_call_popup(frame) is not None or has_fishing_blocking_popup_cue(frame):
+            return False
+        if dialogue_detector is not None and dialogue_detector.detect(frame) is not None:
             return False
         if vision.tool_tab_ready and not vision.is_tool_visible(frame, runtime=runtime):
             return False
@@ -600,12 +607,12 @@ def _ensure_stamina(
     adapter: ForegroundInput,
     vision: TreeChoppingVision,
     food_vision: FoodVision,
-    frame: np.ndarray | None,
+    frame: Frame | None,
     *,
     auto_eat: bool,
     force_eat: bool = False,
     dialogue_detector: DialogueDetector | None = None,
-) -> tuple[bool, int, np.ndarray | None]:
+) -> tuple[bool, int, Frame | None]:
     """Check zero-hunger HUD (or forced low-stamina toast) and safely press `Z` to eat if enabled."""
     if frame is None:
         return (True, 0, frame)
@@ -680,11 +687,11 @@ def _fine_center_on_chop_tile(
     initial_grid: TileGridSnapshot,
     *,
     max_adjusts: int = 3,
-) -> tuple[TileGridSnapshot, np.ndarray | None]:
+) -> tuple[TileGridSnapshot, Frame | None]:
     """Fine-center the player onto the current chop tile `(640, 450)` using pure 4-way pulses."""
     ox, oy = PLAYER_TILE_CENTER_XY
     grid = initial_grid
-    latest_frame: np.ndarray | None = None
+    latest_frame: Frame | None = None
     for _ in range(max(0, int(max_adjusts))):
         if runtime.stopped:
             break
@@ -795,7 +802,7 @@ def _execute_chop_and_pickup(
     pickup_detector: PickupDetector | None,
     dialogue_detector: DialogueDetector | None,
     *,
-    ref_frame: np.ndarray | None,
+    ref_frame: Frame | None,
     grid: TileGridSnapshot | None,
     preset: TilePreset | None = None,
     forced_tree_dir: str | None = None,
@@ -804,7 +811,7 @@ def _execute_chop_and_pickup(
     chop_interval_s: float,
     pickup_hold_s: float,
     auto_eat: bool,
-    empty_tile_probe: Callable[[np.ndarray], bool] | None = None,
+    empty_tile_probe: Callable[[Frame], bool] | None = None,
     chop_hold_s: float = 0.0,
 ) -> tuple[str, int, str]:
     """Face the adjacent cardinal tree direction (`W` by default on North spurs), chop, and hold `F`.
@@ -971,7 +978,7 @@ def _hold_chop(
     hold_s: float,
     face_key: str,
     auto_eat: bool,
-    empty_tile_probe: Callable[[np.ndarray], bool] | None,
+    empty_tile_probe: Callable[[Frame], bool] | None,
 ) -> tuple[str | None, int]:
     """Hold the attack button for `hold_s` in total. Returns `(stop_outcome or None, food eaten)`.
 
@@ -1243,7 +1250,19 @@ def _rotate_chop_memories(memories: list[_ChopMemory], quarter_turns: int) -> No
 
 # Reads one frame into a view with `rail_x`, `tiles` and `side_tiles()`: `ForwardView` on tile-color routes,
 # `LineRouteView` on white-line routes.
-RouteObserver = Callable[[np.ndarray], Any]
+class RouteView(Protocol):
+    """What the shared stepping helpers read from a view, whichever route style produced it."""
+
+    @property
+    def rail_x(self) -> float | None: ...
+
+    @property
+    def tiles(self) -> tuple[ForwardChopTile, ...]: ...
+
+    def side_tiles(self) -> list[ForwardChopTile]: ...
+
+
+RouteObserver = Callable[[Frame], RouteView]
 
 
 def _route_observer(
@@ -1258,12 +1277,12 @@ def _route_observer(
 
 def _capture_settled_view(
     runtime: Runtime,
-    preset: TilePreset,
+    preset: TilePreset | None,
     calibration: TileLabCalibration | None,
     *,
     max_polls: int = 3,
     observe: RouteObserver | None = None,
-) -> tuple[np.ndarray, ForwardView] | None:
+) -> tuple[Frame, RouteView] | None:
     """Capture until the road column stops moving on screen; returns `(frame, view)`.
 
     Right after a pickup the game may still be auto-walking the character toward the dropped log, and a
@@ -1295,7 +1314,7 @@ def _capture_settled_view(
 def _recenter_on_rail(
     runtime: Runtime,
     adapter: ForegroundInput,
-    preset: TilePreset,
+    preset: TilePreset | None,
     calibration: TileLabCalibration | None,
     *,
     min_offset_px: float = RECENTER_MIN_OFFSET_PX,
@@ -1378,7 +1397,12 @@ def _measure_forward_progress(
     return float(np.median(moves)) if moves else None
 
 
-def _shift_chop_memories(memories: list[_ChopMemory], shift_dx: float, shift_dy: float = 0.0) -> None:
+class _OnScreenTile(Protocol):
+    pred_dx: float
+    pred_dy: float
+
+
+def _shift_chop_memories(memories: Iterable[_OnScreenTile], shift_dx: float, shift_dy: float = 0.0) -> None:
     """Move every chopped-tile memory by a measured on-screen ground shift (`px`)."""
     for mem in memories:
         mem.pred_dx += float(shift_dx)
@@ -1428,7 +1452,7 @@ def _follow_road_shift(
 
 def _locate_chopped_tile(
     runtime: Runtime,
-    preset: TilePreset,
+    preset: TilePreset | None,
     calibration: TileLabCalibration | None,
     expect_dx: float,
     expect_dy: float,
@@ -1483,10 +1507,10 @@ def _execute_side_spur_chop_transaction(
     pickup_detector: PickupDetector | None,
     dialogue_detector: DialogueDetector | None,
     *,
-    preset: TilePreset,
+    preset: TilePreset | None,
     calibration: TileLabCalibration | None,
     initial_tile: ForwardChopTile,
-    initial_frame: np.ndarray,
+    initial_frame: Frame,
     chop_hits: int,
     chop_interval_s: float,
     pickup_hold_s: float,
@@ -1594,7 +1618,7 @@ def _execute_side_spur_chop_transaction(
     # The chop faces `side` (`forced_tree_dir`): the tile grid is only read on tile-color routes.
     on_grid = analyze_tile_grid(curr, preset=preset, calibration=calibration) if observe is None else None
 
-    def _carried_past_tile(frame: np.ndarray) -> bool:
+    def _carried_past_tile(frame: Frame) -> bool:
         # Without a trusted on-tile reading (road lost, or found on the wrong side) there is nothing to compare.
         if stepped_off is None or stepped_off < SPUR_ON_TILE_MIN_PX:
             return False
@@ -1781,7 +1805,7 @@ def _run_tree_chopping_route(
         stall_streak = 0
         off_road_recoveries = 0
         prev_rail_x: float | None = None
-        prev_walk_frame: np.ndarray | None = None
+        prev_walk_frame: Frame | None = None
         # Forward walk speed `v` (see `WALK_DEAD_S`), re-measured from tiles across consecutive cruise steps.
         fwd_speed = WALK_SPEED_INIT_PX_S
         speed_probe: tuple[float, tuple[ForwardChopTile, ...], float | None] | None = None
@@ -1947,7 +1971,7 @@ def _run_tree_chopping_route(
             if ahead_fresh:
                 ahead_target_dy = max(t.dy for t in ahead_fresh)
             elif ahead_target_dy is not None:
-                ahead_target_dy += step_progress_px
+                ahead_target_dy = float(ahead_target_dy + step_progress_px)
             if ahead_target_dy is not None and ahead_target_dy > 20.0:
                 ahead_target_dy = None
 
@@ -1980,7 +2004,8 @@ def _run_tree_chopping_route(
                 final_rail, moved_side = _recenter_on_rail(
                     runtime, adapter, preset, calibration, min_offset_px=RAIL_OFF_ROAD_PX, log_tag="偏离主路后"
                 )
-                lateral_facing = moved_side or lateral_facing
+                if moved_side is not None:
+                    lateral_facing = moved_side
                 if final_rail is not None:
                     _shift_chop_memories(memories, final_rail - view.rail_x)
                 prev_rail_x = final_rail
@@ -2186,7 +2211,7 @@ def _run_tree_chopping_route(
                 prev_walk_frame = frame
                 walk_chain = chain_before + 1
                 if chain_before >= 1 and step_dur >= SPEED_SAMPLE_MIN_STEP_S:
-                    speed_probe = (step_dur, view.tiles, view.rail_x)
+                    speed_probe = (float(step_dur), view.tiles, view.rail_x)
                 _walk_forward_with_trim(adapter, step_dur, trim_key, trim_s)
                 runtime.sleep(0.05)
                 pending_progress_px += fwd_speed * max(0.0, step_dur - dead_s)
@@ -2320,7 +2345,7 @@ def _run_tree_chopping_route(
                     evaluate_view_visibility(frame, preset=preset, calibration=calibration),
                     skip_side=back_dir if progress_since_corner < HIDDEN_BACK_MIN_PROGRESS_PX else None,
                 )
-                found: tuple[str, int, np.ndarray] | None = None
+                found: tuple[str, int, Frame] | None = None
                 for side in peek_sides:
                     q_peek = 1 if side == "east" else -1
                     _rotate_camera_quarter_turn(runtime, adapter, preset, q_peek, calibration=calibration)

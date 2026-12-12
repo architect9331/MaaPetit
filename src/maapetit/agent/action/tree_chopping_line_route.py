@@ -43,6 +43,7 @@ from maapetit.agent.tree_chopping_vision import (
     TreeChoppingVision,
     ensure_axe_equipped,
 )
+from maapetit.agent.img_types import Frame
 
 from . import tree_chopping as tc
 from .tree_chopping import TreeChoppingResult
@@ -156,7 +157,7 @@ def _hidden_ready_tile(seen: list[_SeenTile]) -> ForwardChopTile | None:
     return ForwardChopTile((cx, cy), s.pred_dx, s.pred_dy, s.side, 0, int(cx) - 50, int(cx) + 50)
 
 
-def _line_skew(frame: np.ndarray) -> float | None:
+def _line_skew(frame: Frame) -> float | None:
     view = observe_line_route(frame)
     if view.skew_deg is not None and view.leg_rows >= LINE_SKEW_MIN_ROWS:
         return float(view.skew_deg)
@@ -221,7 +222,7 @@ def _turn_quarter(runtime: Runtime, adapter: ForegroundInput, quarter_turns: int
     return _align_camera_to_line(runtime, adapter, max_iters=6)
 
 
-def _capture_or(runtime: Runtime, fallback: np.ndarray) -> np.ndarray:
+def _capture_or(runtime: Runtime, fallback: Frame) -> Frame:
     frame = runtime.capture()
     return fallback if frame is None else frame
 
@@ -246,9 +247,10 @@ def _track_corner(
             b for b in view.branches
             if b.side == corner.side and b.side != skip_side and b.dy <= CORNER_BEHIND_SEEN_PX
         ]
-        near = [b for b in same_side if abs(b.dy - corner.dy) <= CORNER_MATCH_PX]
+        corner_dy = corner.dy
+        near = [b for b in same_side if abs(b.dy - corner_dy) <= CORNER_MATCH_PX]
         if near:
-            return min(near, key=lambda b: abs(b.dy - corner.dy))
+            return min(near, key=lambda b: abs(b.dy - corner_dy))
         if (
             not same_side
             and view.ahead_px >= LEG_GOES_ON_PX
@@ -315,6 +317,13 @@ def _view_log(view: LineRouteView) -> str:
         f"rail={rail} 偏角={skew} ahead={view.ahead_px:.0f} behind={view.behind_px:.0f} "
         f"脚下线={'有' if view.under_feet else '无'} 分叉={branches}{(' ' + flags) if flags else ''}"
     )
+
+
+def _settled_line_view(runtime: Runtime, observe: tc.RouteObserver) -> LineRouteView | None:
+    """A settled white-line view (see `tc._capture_settled_view`), or `None` when the capture failed."""
+    settled = tc._capture_settled_view(runtime, None, None, max_polls=2, observe=observe)
+    view = None if settled is None else settled[1]
+    return view if isinstance(view, LineRouteView) else None
 
 
 def run_line_route(
@@ -435,10 +444,13 @@ def run_line_route(
             prev_rail_x = None
             lateral_facing = None
 
-        def _back_onto_end(past: LineRouteView) -> None:
+        def _back_onto_end(seen: LineRouteView) -> None:
             """Walked past the line's end: `S` back onto its last tile (the end is `gap_behind_px` behind)."""
             nonlocal pending_progress_px, lateral_facing, end_confirmed, end_dy, back_steps
+            past: LineRouteView | None = seen
             for _ in range(3):
+                if past is None:
+                    break
                 gap = past.gap_behind_px
                 if gap is None or gap <= END_ON_TILE_GAP_PX:
                     break
@@ -446,10 +458,7 @@ def run_line_route(
                 dur = max(0.14, min(0.60, tc.BACKWARD_TURN_S + float(gap) / fwd_speed))
                 _walk("backward", dur)
                 pending_progress_px -= float(gap)
-                settled = tc._capture_settled_view(runtime, None, None, max_polls=2, observe=observe)
-                if settled is None:
-                    break
-                past = settled[1]
+                past = _settled_line_view(runtime, observe)
             lateral_facing = None
             end_confirmed = True
             end_dy = None  # Standing on it: never walk on toward an older estimate.
@@ -535,7 +544,7 @@ def run_line_route(
             fresh_tiles = tc._track_chop_memories(memories, list(view.tiles), pending_progress_px)
             _track_seen_tiles(seen_tiles, fresh_tiles, pending_progress_px, memories)
             if end_dy is not None:
-                end_dy += pending_progress_px
+                end_dy = float(end_dy + pending_progress_px)
             if corner is not None:
                 corner = LineBranch(corner.side, corner.dy + pending_progress_px, corner.reach_px)
             since_turn_px += max(0.0, pending_progress_px)
@@ -618,7 +627,8 @@ def run_line_route(
                         runtime, adapter, None, None,
                         min_offset_px=tc.RAIL_OFF_ROAD_PX, log_tag="偏离白线后", observe=observe,
                     )
-                    lateral_facing = moved_side or lateral_facing
+                    if moved_side is not None:
+                        lateral_facing = moved_side
                     if final_rail is not None:
                         tc._shift_chop_memories(memories, final_rail - view.rail_x)
                         tc._shift_chop_memories(seen_tiles, final_rail - view.rail_x)
@@ -688,7 +698,7 @@ def run_line_route(
                     if math.hypot(s.pred_dx - last.pred_dx, s.pred_dy - last.pred_dy) > tc.CHOP_MEMORY_MATCH_PX
                 ]
                 if end_dy is not None:
-                    end_dy += shift_dy
+                    end_dy = float(end_dy + shift_dy)
                 prev_rail_x = final_rail
                 grid_steps += 1
                 side_zh = "左侧 A" if ready_tile.side == "west" else "右侧 D"
@@ -777,7 +787,7 @@ def run_line_route(
                     trim_s = min(tc.LATERAL_TRIM_MAX_S, tc.LATERAL_TRIM_GAIN * abs(rail_dx) / tc.LATERAL_STEER_PX_PER_S)
                 walk_chain = chain_before + 1
                 if chain_before >= 1 and step_dur >= tc.SPEED_SAMPLE_MIN_STEP_S:
-                    speed_probe = (step_dur, view)
+                    speed_probe = (float(step_dur), view)
                 tc._walk_forward_with_trim(adapter, step_dur, trim_key, trim_s)
                 runtime.sleep(0.05)
                 pending_progress_px += fwd_speed * max(0.0, step_dur - dead_s) + WALK_GLIDE_PX
@@ -803,8 +813,7 @@ def run_line_route(
                 grid_steps += 1
                 _walk("forward", END_PROBE_S)
                 pending_progress_px += fwd_speed * max(0.0, END_PROBE_S - dead_s) + WALK_GLIDE_PX
-                settled = tc._capture_settled_view(runtime, None, None, max_polls=2, observe=observe)
-                after = None if settled is None else settled[1]
+                after = _settled_line_view(runtime, observe)
                 if after is None:
                     continue
                 if (

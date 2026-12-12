@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import math
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
+from maapetit.agent.img_types import Frame
 
 from .tree_chopping_vision import (
     GRID_STEP_X,
@@ -142,10 +144,10 @@ class LineRouteView:
         return min(found, key=lambda b: abs(b.dy)) if found else None
 
 
-_LINE_CACHE: list[tuple[object, tuple[np.ndarray, np.ndarray, np.ndarray]]] = []
+_LINE_CACHE: list[tuple[object, tuple[Frame, Frame, Frame]]] = []
 
 
-def segment_line_route(frame: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def segment_line_route(frame: Frame) -> tuple[Frame, Frame, Frame]:
     """Return read-only `uint8` masks `(line, soil, hsv)` for a `1280x720` frame (`hsv` is the converted frame)."""
     key: object = None
     try:
@@ -165,12 +167,12 @@ def segment_line_route(frame: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.nd
     return out
 
 
-def detect_route_line(frame: np.ndarray) -> np.ndarray:
+def detect_route_line(frame: Frame) -> Frame:
     """Return a read-only `uint8` mask (`255` = white route line) for a `1280x720` frame."""
     return segment_line_route(frame)[0]
 
 
-def _segment_line_route_uncached(frame: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _segment_line_route_uncached(frame: Frame) -> tuple[Frame, Frame, Frame]:
     h, w = frame.shape[:2]
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
@@ -197,14 +199,14 @@ def _segment_line_route_uncached(frame: np.ndarray) -> tuple[np.ndarray, np.ndar
     right = cv2.dilate(soil, np.ones((1, k), np.uint8), anchor=(0, 0))
     up = cv2.dilate(soil, np.ones((k, 1), np.uint8), anchor=(0, k - 1))
     down = cv2.dilate(soil, np.ones((k, 1), np.uint8), anchor=(0, 0))
-    flanked = ((left & right) | (up & down)).astype(bool)
+    flanked = cv2.bitwise_or(cv2.bitwise_and(left, right), cv2.bitwise_and(up, down)) > 0
 
     cand_u8 = cand.astype(np.uint8)
     seed = (cand & flanked).astype(np.uint8)
     # A corner joint has line (not soil) on two sides: grow the accepted line back into touching candidates.
     kernel = np.ones((5, 5), np.uint8)
     for _ in range(4):
-        grown = cv2.dilate(seed, kernel) & cand_u8
+        grown = cv2.bitwise_and(cv2.dilate(seed, kernel), cand_u8)
         if np.array_equal(grown, seed):
             break
         seed = grown
@@ -218,7 +220,7 @@ def _segment_line_route_uncached(frame: np.ndarray) -> tuple[np.ndarray, np.ndar
     return out, soil * 255, hsv
 
 
-def line_lighting(hsv: np.ndarray, line: np.ndarray) -> str:
+def line_lighting(hsv: Frame, line: Frame) -> str:
     """`"night"` when the line reads pale blue, else `"day"` (white)."""
     sel = line > 0
     if int(np.count_nonzero(sel)) < 200:
@@ -228,7 +230,7 @@ def line_lighting(hsv: np.ndarray, line: np.ndarray) -> str:
     return "night" if sat > LINE_WHITE_S_MAX and LINE_BLUE_H[0] <= hue <= LINE_BLUE_H[1] else "day"
 
 
-def detect_task_tiles(hsv: np.ndarray, lighting: str) -> np.ndarray:
+def detect_task_tiles(hsv: Frame, lighting: str) -> Frame:
     """`uint8` mask of 原始沙土路 task tiles under the given lighting (HUD and the player sprite removed)."""
     h, w = hsv.shape[:2]
     hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
@@ -247,7 +249,7 @@ def detect_task_tiles(hsv: np.ndarray, lighting: str) -> np.ndarray:
     return mask
 
 
-def _row_runs(row: np.ndarray, x_off: int) -> list[tuple[int, int]]:
+def _row_runs(row: Frame, x_off: int) -> list[tuple[int, int]]:
     """`[x0, x1)` runs of nonzero pixels in one mask row (`x_off` added)."""
     padded = np.concatenate(([0], (row > 0).astype(np.int8), [0]))
     edges = np.flatnonzero(np.diff(padded))
@@ -277,10 +279,10 @@ def _fit_leg(points: list[tuple[int, float]], ox: int, oy: int) -> tuple[float, 
             dy = ys[j] - ys[i]
             if abs(dy) < 20.0:
                 continue
-            b = (xs[j] - xs[i]) / dy
+            b = float((xs[j] - xs[i]) / dy)
             if abs(b) > 0.6:  # Steeper than ~24 deg yaw: not a leg running up the screen.
                 continue
-            a = xs[i] - b * ys[i]
+            a = float(xs[i] - b * ys[i])
             inl = np.abs(xs - (a + b * ys)) <= LEG_INLIER_PX
             cnt = int(np.count_nonzero(inl))
             if cnt < LEG_MIN_INLIER_ROWS:
@@ -306,7 +308,7 @@ def _fit_leg(points: list[tuple[int, float]], ox: int, oy: int) -> tuple[float, 
 
 
 def _resume_ahead(
-    visible: np.ndarray, leg_x: Callable[[float], float], oy: int, y_start: int, ahead: float
+    visible: Frame, leg_x: Callable[[float], float], oy: int, y_start: int, ahead: float
 ) -> float | None:
     """Rows to where the leg shows again further up, past a gap longer than `extent` bridges (a crown)."""
     h, w = visible.shape[:2]
@@ -333,7 +335,7 @@ def _resume_ahead(
     return None
 
 
-def observe_line_route(frame: np.ndarray) -> LineRouteView:
+def observe_line_route(frame: Frame) -> LineRouteView:
     """Read the route around the player from the white line.
 
     The character's sprite hides the line from its head down to its feet (`build_player_sprite_mask`): the
@@ -486,7 +488,7 @@ YAW_ROAD_NEAR_PX = 45  # Soil this close to the line is the road tile it is prin
 YAW_MIN_COHERENCE = 0.35
 
 
-def estimate_route_yaw_deg(frame: np.ndarray) -> float | None:
+def estimate_route_yaw_deg(frame: Frame) -> float | None:
     """Camera yaw off the route grid at any angle (modulo 90 deg), from the line and the road tiles under it.
 
     A leg is only fitted within ~24 deg of straight up the screen. At the start the camera may face any way, so
@@ -526,7 +528,7 @@ def estimate_route_yaw_deg(frame: np.ndarray) -> float | None:
     return float(math.degrees(0.25 * math.atan2(s4, c)))
 
 
-def _task_tiles(hsv: np.ndarray, lighting: str, leg_x) -> tuple[ForwardChopTile, ...]:
+def _task_tiles(hsv: Frame, lighting: str, leg_x) -> tuple[ForwardChopTile, ...]:
     ox, oy = PLAYER_TILE_CENTER_XY
     mask = detect_task_tiles(hsv, lighting)
     n, labels, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)

@@ -1889,7 +1889,10 @@ class TreeChoppingLoopTests(unittest.TestCase):
             captured.update(kwargs)
             return SimpleNamespace(succeeded=True)
 
-        fake_ctx = SimpleNamespace(tasker=SimpleNamespace(controller=SimpleNamespace(info={"type": "linux"})))
+        fake_ctx = SimpleNamespace(
+            tasker=SimpleNamespace(controller=SimpleNamespace(info={"type": "linux"})),
+            get_node_data=lambda name: {},  # No display-profile node: windowed.
+        )
         fake_argv = SimpleNamespace(
             node_name="MaaPetit_TreeChopping",
             custom_action_param=json.dumps(

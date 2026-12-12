@@ -241,31 +241,91 @@ export function ConnectionPanel({
     void startGlobalCallbackListener().catch(() => {});
   }, []);
 
-  // 点击外部关闭下拉框
+  // 点击外部、焦点移出或按 Escape / Tab / 方向键操作下拉框（捕获阶段消费 Escape，避免直接关闭父级连接 Sheet）
   useEffect(() => {
     if (!showDeviceDropdown && !showResourceDropdown) return;
 
+    const isInsideDevice = (node: Node | null) =>
+      Boolean(node && (deviceDropdownRef.current?.contains(node) || deviceMenuRef.current?.contains(node)));
+    const isInsideResource = (node: Node | null) =>
+      Boolean(node && (resourceDropdownRef.current?.contains(node) || resourceMenuRef.current?.contains(node)));
+
     const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as Node;
-      // 检查点击是否在触发按钮或下拉菜单内部
-      if (showDeviceDropdown) {
-        const inButton = deviceDropdownRef.current?.contains(target);
-        const inMenu = deviceMenuRef.current?.contains(target);
-        if (!inButton && !inMenu) {
-          setShowDeviceDropdown(false);
-        }
+      const target = e.target as Node | null;
+      if (showDeviceDropdown && !isInsideDevice(target)) {
+        setShowDeviceDropdown(false);
       }
-      if (showResourceDropdown) {
-        const inButton = resourceDropdownRef.current?.contains(target);
-        const inMenu = resourceMenuRef.current?.contains(target);
-        if (!inButton && !inMenu) {
+      if (showResourceDropdown && !isInsideResource(target)) {
+        setShowResourceDropdown(false);
+      }
+    };
+
+    const handleFocusIn = (e: FocusEvent) => {
+      const target = e.target as Node | null;
+      if (showDeviceDropdown && !isInsideDevice(target)) {
+        setShowDeviceDropdown(false);
+      }
+      if (showResourceDropdown && !isInsideResource(target)) {
+        setShowResourceDropdown(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (showDeviceDropdown) {
+          setShowDeviceDropdown(false);
+          deviceDropdownRef.current?.focus();
+        } else if (showResourceDropdown) {
           setShowResourceDropdown(false);
+          resourceDropdownRef.current?.focus();
         }
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        if (showDeviceDropdown) setShowDeviceDropdown(false);
+        if (showResourceDropdown) setShowResourceDropdown(false);
+        return;
+      }
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const activeNode = (document.activeElement as Node | null) ?? (e.target as Node | null);
+        const menuEl =
+          showDeviceDropdown && isInsideDevice(activeNode)
+            ? deviceMenuRef.current
+            : showResourceDropdown && isInsideResource(activeNode)
+              ? resourceMenuRef.current
+              : null;
+        if (!menuEl) return;
+        const buttons = Array.from(menuEl.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
+        if (buttons.length === 0) return;
+        e.preventDefault();
+        const active = document.activeElement as HTMLButtonElement | null;
+        const currentIdx = active ? buttons.indexOf(active) : -1;
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? currentIdx < 0 || currentIdx >= buttons.length - 1
+              ? 0
+              : currentIdx + 1
+            : currentIdx <= 0
+              ? buttons.length - 1
+              : currentIdx - 1;
+        buttons[nextIdx]?.focus();
       }
     };
 
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('focusin', handleFocusIn);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
   }, [showDeviceDropdown, showResourceDropdown]);
 
   // 获取当前实例 ID
@@ -2008,6 +2068,7 @@ export function ConnectionPanel({
                     ref={deviceDropdownRef}
                     onClick={() => {
                       if (!showDeviceDropdown) {
+                        setShowResourceDropdown(false);
                         setDeviceDropdownPos(calcDropdownPosition(deviceDropdownRef));
                       }
                       setShowDeviceDropdown(!showDeviceDropdown);
@@ -2167,6 +2228,7 @@ export function ConnectionPanel({
                     onClick={() => {
                       if (resourceDisabled) return;
                       if (!showResourceDropdown) {
+                        setShowDeviceDropdown(false);
                         setResourceDropdownPos(calcDropdownPositionUp(resourceDropdownRef));
                       }
                       setShowResourceDropdown(!showResourceDropdown);
