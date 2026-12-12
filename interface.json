@@ -153,6 +153,7 @@
     "tasks/CloseGame.json",
     "tasks/Daily.json",
     "tasks/Exploration.json",
+    "tasks/Gathering.json",
     "tasks/Presets.json",
     "tasks/AutoRecovery.json"
   ],
