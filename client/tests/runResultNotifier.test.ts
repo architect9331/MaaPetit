@@ -631,3 +631,49 @@ describe('通知正文的自定义字段与失败原因', () => {
     expect(content).not.toContain('raw error');
   });
 });
+
+describe('自定义通知', () => {
+  it.each(['desktop', 'web'])('手动停止独立发送，无需终态回调 (%s)', async (source) => {
+    setNotification({ sendWhenStopped: true, sendWhenComplete: false, sendWhenError: false });
+    startNotifier();
+    startInstances();
+    if (source === 'desktop') h.manualStop = true;
+    else h.stopRequests.add(INSTANCE_ID);
+    stopInstances();
+    await flush();
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+    expect(firstReport().title).toContain('任务已手动停止');
+  });
+
+  it('定时与间隔同分钟只发一份进度，保留最终结算，停机后不再推送', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 0, 1, 8, 59));
+    setNotification({ dailyEnabled: true, dailyTime: '09:00', intervalEnabled: true, intervalMinutes: 1 });
+    startNotifier();
+    startInstances();
+    mapTasks({ 1: FIRST_TASK_SELECTED_ID });
+    fire(SUCCEEDED, 1);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(h.dispatch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_001);
+    expect(h.dispatch).toHaveBeenCalledTimes(2);
+    expect(firstReport().title).toContain('任务运行中');
+    stopInstances();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(h.dispatch).toHaveBeenCalledTimes(3);
+    expect(h.dispatch.mock.calls[2][1]).not.toContain('任务运行中');
+  });
+
+  it('每日只在指定时分推送，关闭总开关后静默', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 0, 1, 23, 59));
+    setNotification({ dailyEnabled: true, dailyTime: '00:00' });
+    startNotifier();
+    startInstances();
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+    setNotification({ enable: false, intervalEnabled: true, intervalMinutes: 1 });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+  });
+});

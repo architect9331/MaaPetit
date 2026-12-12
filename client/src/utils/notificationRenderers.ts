@@ -79,7 +79,11 @@ export function renderPlain(
   const conflicts = failures.filter((task) => task.seenSucceeded).length;
   const failed = failures.length - conflicts;
   let title: string;
-  if (failed > 0 && conflicts > 0) {
+  if (report.status) {
+    const status = t(report.status === 'progress' ? 'notification.progressTitle' : 'notification.stoppedTitle');
+    title = name ? name + ' · ' + status : status;
+    lines.unshift(status);
+  } else if (failed > 0 && conflicts > 0) {
     title = t(name ? 'notificationReport.reportNamedMixedTitle' : 'taskRuntime.notifyMixedTitle',
       { name, failed, conflicts });
   } else if (failed > 0) {

@@ -84,11 +84,11 @@ const PENDING_REPLAY_GRACE_MS = 1_500;
  *   不完整的结果发送。
  * - 实例停止后若仍有未归属回调，结算挂起最多 1.5s；回放到的结果会并入本轮。
  * - 手动停止以后端记录为准：`stop_task_impl` 统一打标（桌面端与 Web UI 的停止都会经过），
- *   结算时 consume，命中即不发；前端的 isRunning / instanceTaskStatus 只作兜底。
+ *   结算时 consume，命中时只检查手动停止开关；前端的 isRunning / instanceTaskStatus 只作兜底。
  * - 结算过的实例记入 finishedSettlements，之后的迟到回调直接丢弃，不再污染下一轮。
  * - 每轮运行有独立的代次（runGeneration）：新一轮启动会作废上一轮未结算的缓存与计时器，
  *   结算过程中若代次变化则放弃旧轮，绝不删除新一轮已积累的结果。
- * - 没有任何任务结果时不发送；报告按「是否存在失败证据」选择 sendWhenError /
+ * - 自然结束且没有任何任务结果时不发送；报告按「是否存在失败证据」选择 sendWhenError /
  *   sendWhenComplete 门控，其中状态冲突按失败证据处理。
  * - 发送失败只记日志，不影响任务执行结果与状态结算。
  */
@@ -281,12 +281,13 @@ export function createRunResultNotifier(): () => void {
 
     const { externalNotification, instanceTaskStatus } = latest;
     const { delivery, configs } = externalNotification;
-    if (manualStop || backendStop || instanceTaskStatus[instanceId] === null) return;
-    if (!delivery.enable || configs.length === 0 || !result) return;
+    if (!delivery.enable || configs.length === 0) return;
+    const stopped = manualStop || backendStop;
+    if (stopped ? !delivery.sendWhenStopped : instanceTaskStatus[instanceId] === null || !result) return;
 
-    const evidence = Array.from(result.tasks.values());
+    const evidence = Array.from(result?.tasks.values() ?? []);
     const hasFailedEvidence = evidence.some((item) => item.seenFailed);
-    if (hasFailedEvidence ? !delivery.sendWhenError : !delivery.sendWhenComplete) return;
+    if (!stopped && (hasFailedEvidence ? !delivery.sendWhenError : !delivery.sendWhenComplete)) return;
     const signature = `${instanceId}|${startedAt ?? 'unknown'}|${evidence
       .map((item) => `${item.taskId}:${item.seenSucceeded ? 's' : ''}${item.seenFailed ? 'f' : ''}`)
       .join('\u0000')}`;
@@ -297,12 +298,30 @@ export function createRunResultNotifier(): () => void {
       if (Date.now() - at > 24 * 60 * 60 * 1000) settled.delete(key);
     }
 
+    await sendReport(instanceId, startedAt, evidence, stopped ? 'stopped' : undefined, scheduleMark);
+  };
+
+  async function sendReport(
+    instanceId: string,
+    startedAt: number | undefined,
+    evidence: TaskEvidence[],
+    status?: 'progress' | 'stopped',
+    scheduleMark?: ReturnType<typeof consumeScheduleTrigger>,
+  ) {
+    const latest = useAppStore.getState();
+    const { delivery, configs } = latest.externalNotification;
     const instance = latest.instances.find((item) => item.id === instanceId);
+    const generation = runGeneration.get(instanceId);
     const endedAt = Date.now();
     const fishing = startedAt !== undefined && delivery.includeFishingStats !== false
       ? await loadFishingAggregate(startedAt, endedAt)
       : null;
+    const current = useAppStore.getState();
+    if (cancelled || current.externalNotification !== latest.externalNotification) return;
+    if (status === 'progress' && (runGeneration.get(instanceId) !== generation ||
+      !current.instances.some((item) => item.id === instanceId && item.isRunning))) return;
     const report = buildNotificationReport({
+      status,
       kind: 'run_result',
       completeness: 'unknown',
       instanceName: instance?.name,
@@ -317,7 +336,42 @@ export function createRunResultNotifier(): () => void {
     }, notificationSecrets(configs));
     const { title, content } = renderPlain(report, delivery);
     await dispatchExternalNotification(configs, title, content);
+  }
+
+  // Only the desktop notifier owns the clock. Progress reads a snapshot without
+  // consuming the schedule marker or the evidence needed for final settlement.
+  const clocks = new Map<string, { next: number; interval: number; lastMinute?: number }>();
+  const tick = () => {
+    const { instances, externalNotification: { delivery, configs } } = useAppStore.getState();
+    if (!delivery.enable || !configs.length || (!delivery.dailyEnabled && !delivery.intervalEnabled)) {
+      clocks.clear();
+      return;
+    }
+    const now = Date.now();
+    const date = new Date(now);
+    const minute = Math.floor(now / 60_000);
+    const daily = delivery.dailyEnabled &&
+      delivery.dailyTime === date.toTimeString().slice(0, 5);
+    const interval = delivery.intervalEnabled ? delivery.intervalMinutes * 60_000 : 0;
+    for (const { id, isRunning } of instances) {
+      if (!isRunning) continue;
+      const startedAt = runStartedAt.get(id) ?? now;
+      runStartedAt.set(id, startedAt);
+      const clock = clocks.get(id) ?? { interval, next: startedAt + interval };
+      clocks.set(id, clock);
+      if (clock.interval !== interval) {
+        clock.interval = interval;
+        clock.next = now + interval;
+      }
+      const due = interval > 0 && now >= clock.next;
+      if (due) clock.next += (1 + Math.floor((now - clock.next) / interval)) * interval;
+      if ((!daily && !due) || clock.lastMinute === minute) continue;
+      clock.lastMinute = minute;
+      const tasks = Array.from(results.get(id)?.tasks.values() ?? [], (task) => ({ ...task }));
+      void sendReport(id, startedAt, tasks, 'progress');
+    }
   };
+  const progressTimer = setInterval(tick, 5_000);
 
   /** 停止事件入口：还有回调没归属时先挂起，等回放或超时后再结算。 */
   const maybeSettle = (instanceId: string) => {
@@ -395,6 +449,7 @@ export function createRunResultNotifier(): () => void {
         if (!instance.isRunning) continue;
         if (previous.find((item) => item.id === instance.id)?.isRunning) continue;
         const instanceId = instance.id;
+        clocks.delete(instanceId);
         clearManualStopRequested(instanceId);
         finishedSettlements.delete(instanceId);
         // 新一轮开始：上一轮若还挂在等待结算（宽限计时器 + 残留结果）必须整体作废。
@@ -421,6 +476,7 @@ export function createRunResultNotifier(): () => void {
         if (!instance.isRunning) continue;
         if (instances.find((item) => item.id === instance.id)?.isRunning) continue;
         const instanceId = instance.id;
+        clocks.delete(instanceId);
         // 结算必须等同一任务内的同步更新全部落地后再读状态：停止链路
         // （taskStopService.cleanupTaskState、Toolbar 启动失败分支）会先置
         // isRunning=false、再置 instanceTaskStatus，两次 set 同步连续发生。
@@ -438,6 +494,7 @@ export function createRunResultNotifier(): () => void {
 
   return () => {
     cancelled = true;
+    clearInterval(progressTimer);
     unlisten?.();
     unsubscribeMapping();
     unsubscribe();
