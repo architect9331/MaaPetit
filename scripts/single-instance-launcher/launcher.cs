@@ -25,14 +25,20 @@ internal static class Program
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc cb, IntPtr lp);
     private delegate bool EnumProc(IntPtr h, IntPtr lp);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] private static extern int GetWindowTextLength(IntPtr h);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr h, int cmd);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int L, T, R, B; }
+
+    private const uint WM_SYSCOMMAND = 0x0112;
+    private static readonly IntPtr SC_RESTORE = new IntPtr(0xF120);
 
     private static string _dir = "";
-    private static IntPtr _bestTitled, _bestVisible, _bestAny;
 
     private static void Main(string[] args)
     {
@@ -45,27 +51,67 @@ internal static class Program
             return;
         }
 
-        int corePid = FindPid(Path.GetFileNameWithoutExtension(CoreExeName));
+        int corePid = FindPid("MaaPetit.core");
         if (corePid > 0)
         {
             WriteMarker();
-            _bestTitled = _bestVisible = _bestAny = IntPtr.Zero;
-            EnumWindows(delegate (IntPtr h, IntPtr l)
+            IntPtr wnd = FindMainWindow(corePid);
+            if (wnd != IntPtr.Zero)
             {
-                uint pid;
-                GetWindowThreadProcessId(h, out pid);
-                if (pid == (uint)corePid)
-                {
-                    if (_bestTitled == IntPtr.Zero && GetWindowTextLength(h) > 0 && IsWindowVisible(h)) _bestTitled = h;
-                    if (_bestVisible == IntPtr.Zero && IsWindowVisible(h)) _bestVisible = h;
-                    if (_bestAny == IntPtr.Zero) _bestAny = h;
-                }
-                return true;
-            }, IntPtr.Zero);
-            Activate(_bestTitled != IntPtr.Zero ? _bestTitled : (_bestVisible != IntPtr.Zero ? _bestVisible : _bestAny));
+                // 托盘/最小化窗口对 ShowWindow(SW_RESTORE) 无响应，需补发 WM_SYSCOMMAND SC_RESTORE。
+                ShowWindow(wnd, 9);                                    // SW_RESTORE
+                SendMessage(wnd, WM_SYSCOMMAND, SC_RESTORE, IntPtr.Zero);
+                SetWindowPos(wnd, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040); // NOSIZE|NOMOVE|SHOWWINDOW
+                SetForegroundWindow(wnd);
+            }
             return;
         }
         StartCore(core, new string[0]);
+    }
+
+    // 主窗口选择：优先带标题的顶层窗口（托盘/最小化时标题仍在，且 .NET MainWindowHandle
+    // 可能选中无标题的附属小窗口），其次最大可见窗口，最后 MainWindowHandle。
+    private static IntPtr FindMainWindow(int pid)
+    {
+        IntPtr titled = IntPtr.Zero;
+        IntPtr largestVisible = IntPtr.Zero;
+        long bestArea = -1;
+        EnumWindows(delegate (IntPtr h, IntPtr lp)
+        {
+            uint wpid;
+            GetWindowThreadProcessId(h, out wpid);
+            if (wpid == (uint)pid)
+            {
+                if (titled == IntPtr.Zero && GetWindowTextLength(h) > 0)
+                    titled = h;
+                if (IsWindowVisible(h))
+                {
+                    RECT r;
+                    if (GetWindowRect(h, out r))
+                    {
+                        long area = (long)(r.R - r.L) * (r.B - r.T);
+                        if (area > bestArea)
+                        {
+                            largestVisible = h;
+                            bestArea = area;
+                        }
+                    }
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (titled != IntPtr.Zero) return titled;
+        if (largestVisible != IntPtr.Zero) return largestVisible;
+        foreach (Process p in Process.GetProcessesByName("MaaPetit.core"))
+        {
+            try
+            {
+                if (p.Id == pid && p.MainWindowHandle != IntPtr.Zero)
+                    return p.MainWindowHandle;
+            }
+            catch { }
+        }
+        return IntPtr.Zero;
     }
 
     private static void WriteMarker()
@@ -77,14 +123,6 @@ internal static class Program
             File.SetLastWriteTimeUtc(marker, DateTime.UtcNow);
         }
         catch { }
-    }
-
-    private static void Activate(IntPtr h)
-    {
-        if (h == IntPtr.Zero) return;
-        ShowWindow(h, 9);                          // SW_RESTORE
-        SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002);  // NOSIZE|NOMOVE 置顶一次
-        SetForegroundWindow(h);
     }
 
     private static int FindPid(string name)
