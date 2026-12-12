@@ -117,6 +117,7 @@ const LazyTaskStatsPage = lazy(async () => {
   return { default: module.TaskStatsPage };
 });
 const LazyAggregatorPage = lazy(() => import('@/components/AggregatorPage'));
+const LazyJournalPage = lazy(() => import('@/components/JournalPage'));
 
 const LazyAutoWelcomeDialog = lazy(async () => {
   const module = await import('@/components/WelcomeDialog');
@@ -1891,6 +1892,7 @@ function App() {
         topBanner={desktopTopBanner}
         globalModals={globalModals}
         mainWorkspace={<DesktopMainWorkspace />}
+        journalView={<LazyJournalPage />}
         aggregatorView={<LazyAggregatorPage />}
         statisticsView={
           <div key="statistics-page" className="flex-1 min-h-0 flex flex-col">

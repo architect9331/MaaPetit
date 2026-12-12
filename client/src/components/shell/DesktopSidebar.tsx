@@ -34,6 +34,7 @@ const HANDBOOK_ITEMS: SidebarNavItem[] = [
 ];
 
 const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
+  { page: 'journal', labelKey: 'journal.title', fallback: '每日手账', iconSrc: GAME_ICONS.homeWorld },
   { page: 'aggregator', labelKey: 'aggregator.tabTitle', fallback: '聚合站', iconSrc: GAME_ICONS.ticket },
   {
     page: 'assist',
