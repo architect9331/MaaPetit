@@ -368,8 +368,7 @@
   "option.ShopBuy_Loops.case.50": "50 次（每种 500 份）",
   "option.ShopBuy_Loops.case.custom": "自定义循环次数",
   "option.ShopBuy_CustomLoops.label": "自定义循环次数",
-  "option.ShopBuy_CustomLoops.description": "输入 1~999 之间的整数，作为每种食材拉满 10 份购买的循环次数。",
+  "option.ShopBuy_CustomLoops.description": "请输入 1 到 999 之间的整数。每种食材每次购买 10 份，例如循环 10 次，每种食材共购买 100 份。",
   "option.ShopBuy_CustomLoops.input.custom_loops.label": "循环次数",
-  "option.ShopBuy_CustomLoops.input.custom_loops.description": "每次自动拉满 10 份，10 次约买 100 份。",
   "option.ShopBuy_CustomLoops.input.custom_loops.pattern_msg": "请输入 1 到 999 之间的正整数。"
 }
