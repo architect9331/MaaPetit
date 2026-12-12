@@ -726,9 +726,13 @@ export function FlowerWorkbenchModal({
     recipe: FlowerRecipe,
     counts?: { a: number; b: number },
   ) => {
-    handleSelectSimRecipe(recipe);
+    // 看板只负责「切到这条配方的排阵」，不走多选配方的 toggle 语义
+    setSimFamily(recipe.family);
+    setActiveRecipeIds([recipe.id]);
+    setBrushColor(recipe.parentA);
+    setManualCells(null);
     if (counts) {
-      // 看板是按真实库存算的，带过来的数量要盖掉求解器里默认的 4 对 4
+      // 看板按真实库存算数量，带过来要盖掉求解器里默认的 4 对 4
       setQuantityMode('fixed_pair');
       setColorCounts((prev) => ({
         ...prev,
