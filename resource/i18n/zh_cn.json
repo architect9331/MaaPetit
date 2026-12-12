@@ -73,6 +73,8 @@
   "task.coastal_patrol_test.description": "开发者调试任务：复用海岸巡逻自动钓鱼的完整循岸、奔跑、绕障、平滑掉头与偏航返海逻辑，但不切钓竿、不扫描鱼影、不抛竿也不计入渔获统计，专门用于测试各类地形的绕海稳定性。",
   "task.pier_bypass_test.label": "木码头往返绕行测试（不钓鱼）",
   "task.pier_bypass_test.description": "开发者调试任务：在木码头附近海边启动后自动绕过木码头，过码头后再沿海岸续行一小段即自动平滑掉头折返，在木码头左右两侧持续来回跑并实时统计 3-DOF 位姿与兜底绕行成功率，不切钓竿也不钓鱼。",
+  "task.dev_reload.label": "热更新重启（开发者）",
+  "task.dev_reload.description": "一键触发运行中任务的热更新：写入刷新标记后，正在执行的海岸巡逻任务会在数秒内优雅收尾，周期调度会在 30 秒内自动重启任务并加载最新代码；无需手动停止任务或重启程序。",
   "task.inspect_daily_ui.label": "一键采图与 OCR 校准导出",
   "task.inspect_daily_ui.description": "保存当前 1280×720（自动遮挡 UID）截图及全屏 OCR 坐标到 debug/calibration/，便于快速校准模板。",
   "task.daily_routine.label": "日常一条龙（开发中占位）",

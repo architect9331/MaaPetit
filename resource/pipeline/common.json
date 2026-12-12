@@ -339,5 +339,12 @@
       "tag": "screen"
     },
     "timeout": 30000
+  },
+  "MaaPetit_DevReload": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.dev_reload",
+    "custom_action_param": {},
+    "timeout": 30000
   }
 }

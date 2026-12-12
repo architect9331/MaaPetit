@@ -31,6 +31,7 @@ import maapetit.agent.action.coastal_fishing
 import maapetit.agent.action.cooking
 import maapetit.agent.action.daily_config
 import maapetit.agent.action.daily_tasks
+import maapetit.agent.action.dev_reload
 import maapetit.agent.action.exploration
 import maapetit.agent.action.fishing
 import maapetit.agent.action.game_key

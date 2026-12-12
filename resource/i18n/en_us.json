@@ -73,6 +73,8 @@
   "task.coastal_patrol_test.description": "Developer test task: runs the full coastal shoreline patrol, auto-sprint, obstacle bypass, smooth turnaround, and lost-coast map return loop without equipping a rod, scanning fish, casting, or recording fishing stats.",
   "task.pier_bypass_test.label": "Wooden Pier Round-Trip Test (No Fishing)",
   "task.pier_bypass_test.description": "Developer test task: starts near a wooden coastal pier, bypasses it along the beach, walks a short run-out distance, then smoothly turns 180 degrees to shuttle back and forth across both sides of the pier while logging 3-DOF vs fallback pass stats without fishing.",
+  "task.dev_reload.label": "Hot-Reload Restart (Developer)",
+  "task.dev_reload.description": "One-click hot reload for the running task: writes the reload marker, the active coastal patrol task wraps up gracefully within seconds, and the periodic scheduler restarts it within 30 seconds with the latest code; no need to stop the task or restart the app manually.",
   "task.inspect_daily_ui.label": "Export UI Capture & OCR Calibration",
   "task.inspect_daily_ui.description": "Saves a 1280×720 UID-masked screenshot and full-screen OCR coordinates to debug/calibration/ for quick template calibration.",
   "task.daily_routine.label": "All-in-One Daily Routine (Dev Placeholder)",

@@ -1234,6 +1234,23 @@
       ]
     },
     {
+      "name": "dev_reload",
+      "label": "$task.dev_reload.label",
+      "description": "$task.dev_reload.description",
+      "group": [
+        "developer"
+      ],
+      "developer_only": true,
+      "default_check": false,
+      "entry": "MaaPetit_DevReload",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal"
+      ],
+      "option": []
+    },
+    {
       "name": "inspect_daily_ui",
       "label": "$task.inspect_daily_ui.label",
       "description": "$task.inspect_daily_ui.description",

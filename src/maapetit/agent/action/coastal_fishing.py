@@ -163,6 +163,7 @@ from maapetit.agent.game_keys import Binding
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.navigation.map_return import return_to_coast_via_map
 from maapetit.agent.navigation.smooth_turn import SmoothTurnConfig, SmoothTurnServo
+from maapetit.agent.hot_reload import manual_reload_requested
 from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import active_clock, task_time
 
@@ -3229,6 +3230,7 @@ class CoastalFishingAction(CustomAction):
         fish_confirm_streak = 0
         fish_miss_grace = 0
         skip_fish_until = 0.0
+        last_hot_check_at = 0.0
         prev_motion_frame = None
         prev_motion_at = 0.0
         place_history: list[tuple[float, ShoreFeatures]] = []
@@ -3455,6 +3457,15 @@ class CoastalFishingAction(CustomAction):
                 now = task_time.monotonic()
                 dt_loop = max(0.0, min(0.5, now - last_loop_at))
                 last_loop_at = now
+                # 热更新轮询（每 4s）：开发者任务或单实例启动器写入 code_reload.marker 后，
+                # 优雅收尾本局；周期调度（30s 轮询）自动重启任务加载新代码。
+                if now - last_hot_check_at >= 4.0:
+                    last_hot_check_at = now
+                    if manual_reload_requested():
+                        _stop_walking()
+                        stop_reason = "代码热更新"
+                        runtime.log("热更新触发（双击更新）：自动结束本局以加载新代码，周期调度将自动重启任务。")
+                        break
                 if walking:
                     walk_clock.advance(dt_loop)
 
