@@ -1578,7 +1578,14 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match listener.accept() {
-                Ok((stream, _)) => return Some(stream),
+                Ok((stream, _)) => {
+                    // Windows (Winsock) 上从非阻塞 TcpListener accept 得到的 TcpStream 会继承非阻塞模式，
+                    // 显式恢复阻塞模式并配置超时，避免后续 read/write 偶发 WouldBlock (10035) 或无限阻塞。
+                    stream.set_nonblocking(false).ok()?;
+                    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+                    stream.set_write_timeout(Some(Duration::from_secs(5))).ok()?;
+                    return Some(stream);
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     if Instant::now() >= deadline {
                         return None;
@@ -1597,7 +1604,11 @@ mod tests {
         let mut data = Vec::new();
         let mut buffer = [0u8; 1024];
         loop {
-            let read = stream.read(&mut buffer).expect("读取请求失败");
+            let read = match stream.read(&mut buffer) {
+                Ok(read) => read,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => panic!("读取请求失败: {error}"),
+            };
             if read == 0 {
                 break;
             }
