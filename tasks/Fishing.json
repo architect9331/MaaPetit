@@ -515,6 +515,36 @@
         }
       ]
     },
+    "CoastalFishing_AutoRecover": {
+      "type": "switch",
+      "label": "$option.CoastalFishing_AutoRecover.label",
+      "description": "$option.CoastalFishing_AutoRecover.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "auto_recover": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "auto_recover": false
+              }
+            }
+          }
+        }
+      ]
+    },
     "CoastalFishing_AutoClaimFootprints": {
       "type": "switch",
       "label": "$option.Fishing_AutoClaimFootprints.label",
@@ -979,6 +1009,7 @@
         "CoastalFishing_MaxCatches",
         "CoastalFishing_CustomStop",
         "CoastalFishing_NoCatchStop",
+        "CoastalFishing_AutoRecover",
         "CoastalFishing_TargetQuality",
         "CoastalFishing_CastStrategy",
         "CoastalFishing_AutoEat",

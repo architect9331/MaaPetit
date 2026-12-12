@@ -318,6 +318,8 @@
   "option.Fishing_CustomStop.label": "Custom Stop Condition",
   "option.Fishing_CustomStop.description": "When enabled, stop when either the custom catch count or max duration below is reached first, overriding the planned cast limit above.",
   "option.CoastalFishing_CustomStop.description": "When enabled, stop when either the custom catch count or max duration below is reached first, overriding the planned catch limit above.",
+  "option.CoastalFishing_AutoRecover.label": "Recover when the coast is lost",
+  "option.CoastalFishing_AutoRecover.description": "Off by default. If the initial sweep finds no coast or map recovery fails during patrol, request a friend visit, return home and look for the coast again. Requires a friend who allows visits. Stop if recovery or the new search fails.",
   "option.CoastalFishing_NoCatchStop.label": "Stop When No Fish Are Caught",
   "option.CoastalFishing_NoCatchStop.description": "Stop coastal patrol with an error if no fish are caught within this time. Each successful catch resets the timer. Set to 0 to disable.",
   "option.CoastalFishing_NoCatchStop.input.minutes.label": "No-catch limit (minutes)",

@@ -13,7 +13,7 @@ MaaPetit includes three dedicated auto-fishing tasks, each preconfigured as its 
 | **Spot Auto-Fishing** | **Freshwater rivers, ponds, pools, or fixed spots** | Stand facing water with a fishing rod equipped (or cast manually before clicking Start) | Auto-aims at visible fish shadows before releasing (or casts with a fixed charge duration), reels with red-line protection, and auto-switches to canal fish detection at royal-blue Galactic Bazaar pools |
 
 > [!IMPORTANT]
-> Do not start **Coastal Patrol Auto-Fishing** inside town plazas or beside inland freshwater rivers/ponds. If started in town or at a freshwater spot, Coastal Patrol stops safely in place and logs a prompt telling you to switch to **Spot Auto-Fishing** (or **Bazaar Bridge Auto-Fishing** at the Galactic Bazaar).
+> Do not start **Coastal Patrol Auto-Fishing** inside town plazas or beside inland freshwater rivers/ponds. By default, if started in town or at a freshwater spot, Coastal Patrol stops safely in place and logs a prompt telling you to switch to **Spot Auto-Fishing** (or **Bazaar Bridge Auto-Fishing** at the Galactic Bazaar).
 
 ## Coastal Patrol Navigation & Recovery
 
@@ -22,7 +22,8 @@ Coastal Patrol is built for long AFK sessions across starter and expanded Level 
 - **Adaptive Patrol Sprint & Instant Braking**: Sprints automatically along open stretches of shoreline to cover empty water faster, then brakes immediately as soon as a fish shadow, wooden pier, sharp corner, or obstacle enters range.
 - **Pier Gliding & Layered Obstacle Bypass**: Follows the water line at a steady seaward viewing angle, skirts around coastal wooden piers, and steps inland around small rocks or deep shallow-water bays before slanting back to the coast.
 - **Smooth 180-Degree Turnaround**: Uses an S-curve camera-turn servo when reversing direction at dead-end reefs or island boundaries, adapting to full-island coastlines and bright nearshore surf bands. If terrain blocks movement repeatedly, it escalates to unstuck recovery and recenters the camera before retrying.
-- **Map-Based Return to Sea (`M` Map Recovery)**: If obstacle detours push your character inland away from the water, MaaPetit opens the world map (`M`), runs multi-ring 2D coastline localization to find the nearest sea direction, walks back to the shore, and clears any temporary map tracking beacon automatically.
+- **Recover when the coast is lost** is off by default. If enabled, the helper requests a friend visit and returns home when the startup sweep finds no coast or both scanning and map recovery fail during patrol. A friend must allow visits.
+- **Resuming fishing**. After leaving the pier, the helper walks forward for one second, turns the camera about 90 degrees right, equips the rod and looks for the coast again, using the map if needed. If recovery or the new search fails, patrol stops. The no-catch and duration timers keep running during recovery.
 
 ## Fishing Options Reference
 

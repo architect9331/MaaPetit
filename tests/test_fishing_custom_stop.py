@@ -504,6 +504,8 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
         params: dict,
         *,
         clock: _FakeClock,
+        ocean_side=None,
+        incoming_call=None,
         outcomes: list[str],
         per_outcome_active_s: float = 0.0,
         pause_after_outcome: dict[int, float] | None = None,
@@ -556,12 +558,12 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
             patch.object(cf_mod, "FishingSessionTracker", side_effect=_make_stats),
             patch.object(cf_mod, "ensure_fishing_rod_equipped", return_value=True),
             patch.object(cf_mod, "segment_open_ocean", return_value=np.zeros((720, 1280), dtype=np.uint8)),
-            patch.object(cf_mod, "detect_ocean_side", return_value="right"),
+            patch.object(cf_mod, "detect_ocean_side", side_effect=ocean_side, return_value="right"),
             patch.object(cf_mod, "segment_coastal_scene", return_value=(np.pad(np.full((720, 640), 255, dtype=np.uint8), ((0, 0), (640, 0))), None)),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "detect_fish_shadows", return_value=[fish_shadow]),
             patch.object(cf_mod, "select_fish_shadows", side_effect=lambda fishes, **_kw: fishes),
-            patch.object(cf_mod, "detect_incoming_call_popup", return_value=None),
+            patch.object(cf_mod, "detect_incoming_call_popup", side_effect=incoming_call, return_value=None),
             patch.object(cf_mod, "is_idle_hud", return_value=True),
             patch.object(cf_mod, "aim_and_cast_reticle", return_value=fake_aim_res),
             patch.object(cf_mod, "submit_aim_samples", lambda *a, **kw: None),
@@ -581,6 +583,54 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
             result = action.run(SimpleNamespace(), argv)
 
         return result, runtime, adapter, stats_holder[0] if stats_holder else None
+
+    def test_pier_restarts_patrol_after_a_transient_miss_and_uses_map_as_last_resort(self) -> None:
+        miss = (None, False, None)
+        hit = ("right", True, None)
+        for initial, sweeps, map_side, expected_catches in (
+            (["left", "left"], [], None, 1),
+            (["left", None], [hit], None, 1),
+            ([None], [miss, hit], None, 1),
+            ([None], [miss, miss], "left", 1),
+            (["left", None], [miss, miss], None, 0),
+        ):
+            with (
+                self.subTest(initial=initial, sweeps=sweeps, map_side=map_side),
+                patch.object(cf_mod, "recover_position", return_value=True) as recover,
+                patch.object(cf_mod.CoastalFishingAction, "_scan_360_in_place", side_effect=[miss, miss, *sweeps]) as scan,
+                patch.object(cf_mod, "return_to_coast_via_map", return_value=(map_side, bool(map_side), None)) as map_return,
+            ):
+                result, runtime, _, stats = self._run_coastal(
+                    {"max_catches": 1, "auto_recover": True}, clock=_FakeClock(), outcomes=["caught"],
+                    ocean_side=[None, *initial],
+                )
+                recover.assert_called_once()
+                self.assertTrue(recover.call_args.kwargs["for_fishing"])
+                self.assertEqual([c.kwargs["raised"] for c in scan.call_args_list],
+                                 [False, True] + [False, True][:len(sweeps)])
+                self.assertEqual(map_return.call_count, int(sweeps == [miss, miss]))
+                self.assertTrue(any("重新进入海岸巡逻" in line for line in runtime.logs))
+                self.assertEqual(stats.finished_kwargs["catches"], expected_catches)
+                self.assertEqual(bool(getattr(result, "success", result)), bool(expected_catches))
+                if not expected_catches:
+                    self.assertEqual(stats.finished_kwargs["status"], "interrupted")
+
+    def test_incoming_call_on_the_beach_is_handled_before_rescanning(self) -> None:
+        miss = (None, False, None)
+        calls = iter([None, (1146, 160)])
+        with (
+            patch.object(cf_mod, "recover_position", return_value=True) as recover,
+            patch.object(_FakeRuntime, "click", create=True, return_value=True) as click,
+            patch.object(cf_mod.CoastalFishingAction, "_scan_360_in_place",
+                         side_effect=[miss, miss, ("right", True, None)]),
+        ):
+            _, _, _, stats = self._run_coastal(
+                {"max_catches": 1, "auto_recover": True}, clock=_FakeClock(), outcomes=["caught"],
+                ocean_side=[None, None], incoming_call=lambda frame: next(calls, None),
+            )
+        click.assert_called_once_with(1146, 160, post_delay=0.45, hold_alt=True)
+        recover.assert_called_once()
+        self.assertEqual(stats.finished_kwargs["catches"], 1)
 
     def test_coastal_catch_limit_wins_over_duration(self) -> None:
         clock = _FakeClock()
@@ -736,6 +786,17 @@ class FishingCustomStopSchemaAndMcpTests(unittest.TestCase):
         self.assertNotIn("Fishing_CustomStop", tasks["fishing_bazaar_bridge"]["option"])
         self.assertNotIn("CoastalFishing_CustomStop", tasks["fishing_bazaar_bridge"]["option"])
         self.assertFalse(any("CustomStop" in opt for opt in tasks["fishing_bazaar_bridge"]["option"]))
+
+    def test_friend_visits_are_opt_in_and_only_available_for_coastal_fishing(self) -> None:
+        data = json.loads((ROOT / "tasks/Fishing.json").read_text(encoding="utf-8"))
+        key = "CoastalFishing_AutoRecover"
+        self.assertEqual([t["name"] for t in data["task"] if key in t.get("option", [])], ["fishing_coastal"])
+        option = data["option"][key]
+        self.assertEqual(option["default_case"], "No")
+        self.assertEqual({
+            c["name"]: c["pipeline_override"]["MaaPetit_CoastalFishing"]["custom_action_param"]
+            for c in option["cases"]
+        }, {"Yes": {"auto_recover": True}, "No": {"auto_recover": False}})
 
     def test_only_coastal_exposes_the_no_catch_timeout_option(self) -> None:
         data = json.loads((ROOT / "tasks/Fishing.json").read_text(encoding="utf-8"))
