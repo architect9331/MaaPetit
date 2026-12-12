@@ -11,6 +11,7 @@ One decision per frame:
 2. a never-chopped task tile beside the current row: 进站 (step onto it toward the trunk, chop, pick up, walk
    back), shared with the tile-color route;
 3. the line turns at the feet: line the row up, then turn the camera 90 deg so the new leg runs up the screen;
+   at a Z bend (the line steps one tile aside and runs on the same way) step across onto the next leg instead;
 4. the line goes on ahead: walk `W` while steering onto the line, stepping just far enough for the next task
    tile, corner or road end;
 5. the line ends at the feet: short probe steps. Past the end (no line under the feet any more) walk back onto
@@ -35,8 +36,18 @@ from maapetit.agent.fishing_vision import dismiss_fishing_blocking_popup
 from maapetit.agent.food_vision import FoodVision
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.network_recovery import NetworkReconnectGuard
-from maapetit.agent.tree_chopping_line import LineBranch, LineRouteView, estimate_route_yaw_deg, observe_line_route
+from maapetit.agent.tree_chopping_line import (
+    LineBranch,
+    LineLight,
+    LineRouteView,
+    estimate_route_yaw_deg,
+    game_hour_now,
+    line_light,
+    observe_line_route,
+    set_line_light,
+)
 from maapetit.agent.tree_chopping_vision import (
+    GRID_STEP_X,
     GRID_STEP_Y,
     PLAYER_TILE_CENTER_XY,
     ForwardChopTile,
@@ -250,7 +261,9 @@ def _track_corner(
         corner_dy = corner.dy
         near = [b for b in same_side if abs(b.dy - corner_dy) <= CORNER_MATCH_PX]
         if near:
-            return min(near, key=lambda b: abs(b.dy - corner_dy))
+            match = min(near, key=lambda b: abs(b.dy - corner_dy))
+            # Up close the head can hide where a Z bend's next leg starts: once seen, it stays a Z bend.
+            return LineBranch(match.side, match.dy, match.reach_px, match.jog or corner.jog)
         if (
             not same_side
             and view.ahead_px >= LEG_GOES_ON_PX
@@ -307,6 +320,18 @@ def _landmark_progress(prev: LineRouteView, view: LineRouteView, expect_px: floa
     return float(np.median(samples)) if samples else None
 
 
+def _light_zh(light: LineLight) -> str:
+    """Start-log words for the light the route reads by."""
+    hour = game_hour_now()
+    clock = f"服务器时间 {int(hour):02d}:{int(hour * 60) % 60:02d}"
+    if not light.sun:
+        return f"{clock}，日照 0"
+    return (
+        f"{clock}，日照 {light.sun:.2f}（土路亮度上限 {light.soil_brown_v_max}，"
+        f"沙土砖亮度下限 {light.task_day_v_min}）"
+    )
+
+
 def _view_log(view: LineRouteView) -> str:
     ox = float(PLAYER_TILE_CENTER_XY[0])
     rail = "-" if view.rail_x is None else f"{view.rail_x - ox:+.0f}"
@@ -352,6 +377,8 @@ def run_line_route(
     net_guard = NetworkReconnectGuard() if reconnect_guard is None else reconnect_guard
     observe = observe_line_route
     ox, _ = PLAYER_TILE_CENTER_XY
+    light = line_light(game_hour_now())
+    set_line_light(light)  # Brightness limits follow the server clock (refreshed every step).
 
     trees_chopped = 0
     grid_steps = 0
@@ -393,7 +420,7 @@ def run_line_route(
         tc._save_trace_snapshot("01_aligned", frame)
         lighting_zh = "夜间" if view.lighting == "night" else "白天"
         runtime.log(
-            f"自动砍树已启动（白线路线：耕种土路 + 绿茵场白线，{lighting_zh}；"
+            f"自动砍树已启动（白线路线：耕种土路 + 绿茵场白线，{lighting_zh}，{_light_zh(light)}；"
             f"{tc.chop_plan_zh(chop_hits, chop_interval_s, chop_hold_s)}，长按拾取 {float(pickup_hold_s):.1f}s）。"
         )
 
@@ -469,6 +496,8 @@ def run_line_route(
 
         while grid_steps < step_cap and not runtime.stopped:
             t_loop = time.perf_counter()
+            light = line_light(game_hour_now())
+            set_line_light(light)
             probe, speed_probe = speed_probe, None
             chain_before, walk_chain = walk_chain, 0
             frame = runtime.capture()
@@ -546,7 +575,7 @@ def run_line_route(
             if end_dy is not None:
                 end_dy = float(end_dy + pending_progress_px)
             if corner is not None:
-                corner = LineBranch(corner.side, corner.dy + pending_progress_px, corner.reach_px)
+                corner = LineBranch(corner.side, corner.dy + pending_progress_px, corner.reach_px, corner.jog)
             since_turn_px += max(0.0, pending_progress_px)
             if since_turn_px >= GRID_STEP_Y:
                 came_from = None
@@ -733,8 +762,47 @@ def run_line_route(
                     lateral_facing = None
                     grid_steps += 1
                     continue
-                k = -1 if br_here.side == "west" else 1
                 remembered = br_here is corner and _branch_at_feet(view, came_from) is None
+                if br_here.jog:
+                    # Z bend: the next leg runs the same way one tile aside. One standing step across onto it;
+                    # turning there would face a one-tile leg the sprite hides whole.
+                    east = br_here.side == "east"
+                    runtime.log(
+                        f"白线在脚下向{'右' if east else '左'}错开一格后继续向前（Z 字弯），"
+                        f"横移一格接上{'（拐角此刻被挡住，按之前看到的位置）' if remembered else ''}，不转镜头。",
+                        detail=True,
+                    )
+                    sign = 1.0 if east else -1.0
+                    # The next leg runs a tile aside of this one: from where this leg reads at the feet (a short
+                    # first tap leaves the rest for the next look).
+                    next_leg_dx = (float(view.rail_x) - float(ox) if view.rail_x is not None else 0.0) + sign * float(
+                        GRID_STEP_X
+                    )
+                    tap_s = max(
+                        0.05, min(0.40, (abs(next_leg_dx) - tc.STAND_LATERAL_GLIDE_PX) / tc.STAND_LATERAL_PX_PER_S)
+                    )
+                    tc._hold_binding_timed(adapter, "right" if east else "left", tap_s)
+                    runtime.sleep(0.10)
+                    after = _settled_line_view(runtime, observe)
+                    # The ground's shift from where a leg reads now: the next one, or after a short tap still
+                    # this one (whichever the tap's nominal travel puts nearer). Unseen, that nominal travel.
+                    shift = -sign * (tc.STAND_LATERAL_GLIDE_PX + tc.STAND_LATERAL_PX_PER_S * tap_s)
+                    if after is not None and after.rail_x is not None:
+                        this_leg = float(ox) + next_leg_dx - sign * float(GRID_STEP_X)
+                        next_leg = float(ox) + next_leg_dx
+                        seen_x = float(after.rail_x)
+                        was = next_leg if abs(seen_x - (next_leg + shift)) <= abs(seen_x - (this_leg + shift)) else this_leg
+                        shift = seen_x - was
+                    tc._shift_chop_memories(memories, shift)
+                    tc._shift_chop_memories(seen_tiles, shift)
+                    _new_leg()
+                    lateral_facing = "east" if east else "west"
+                    prev_rail_x = None if after is None or after.rail_x is None else float(after.rail_x)
+                    # The stretch just crossed now leaves the feet on the other side: not a turn.
+                    came_from, since_turn_px = ("west" if east else "east"), 0.0
+                    grid_steps += 1
+                    continue
+                k = -1 if br_here.side == "west" else 1
                 if not align_camera:
                     runtime.log("白线在此转弯，但未开启自动转镜头，自动砍树停止。")
                     return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "corner_needs_camera")
@@ -872,4 +940,5 @@ def run_line_route(
             tc._log_stopped_summary(runtime, trees_chopped)
         raise
     finally:
+        set_line_light(LineLight())
         adapter.release()

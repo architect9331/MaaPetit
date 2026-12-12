@@ -9,7 +9,20 @@ import cv2
 import numpy as np
 
 from maapetit.agent.action.tree_chopping import TreeChoppingResult, run_tree_chopping_loop
-from maapetit.agent.tree_chopping_line import detect_route_line, estimate_route_yaw_deg, observe_line_route
+from datetime import datetime, timedelta, timezone
+
+from maapetit.agent.tree_chopping_line import (
+    SOIL_BROWN_V_MAX,
+    TASK_DAY_V_MIN,
+    LineLight,
+    detect_route_line,
+    estimate_route_yaw_deg,
+    game_hour_now,
+    line_light,
+    observe_line_route,
+    set_line_light,
+    sun_level,
+)
 from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY, TreeChoppingVision
 
 from .test_tree_chopping import _VirtualTileWorld, _assert_each_spur_chopped_once_facing_it, _install_swing_recorder
@@ -87,10 +100,39 @@ class LineRouteVisionTests(unittest.TestCase):
                 self.assertAlmostEqual(at_feet.branch("west").dy, 0.0, delta=12.0)
                 self.assertEqual(at_feet.ahead_px, 0.0)
 
+    def test_z_bend_is_a_jog_off_the_players_own_leg_and_a_corner_is_not(self) -> None:
+        # Live 12-12 12:00: close to a one-tile Z bend the next leg, seen above the head, won the fit and read as
+        # the player standing a tile off the line; the route then turned there and walked off it.
+        for lighting in ("day", "night"):
+            for py in (-1.0, -2.6, -3.3, -4.0):
+                with self.subTest(lighting=lighting, py=py):
+                    view = observe_line_route(_frame(_z_bend(), (0.0, py), lighting=lighting))
+                    self.assertAlmostEqual(view.rail_x, OX, delta=15)
+                    east = view.branch("east")
+                    self.assertIsNotNone(east)
+                    self.assertTrue(east.jog)
+                    self.assertAlmostEqual(east.dy, -75.0 * (4.0 + py), delta=12.0)
+        corner = {**{(0, y): "path" for y in range(0, -5, -1)}, **{(x, -4): "path" for x in range(1, 5)}}
+        for py in (-1.0, -3.3):
+            with self.subTest(corner=py):
+                self.assertFalse(observe_line_route(_frame(corner, (0.0, py))).branch("east").jog)
+
     def test_line_running_into_a_tree_crown_is_hidden_not_ended(self) -> None:
         view = observe_line_route(_frame(_straight(9), (0.0, 0.0), canopy={(0, -4), (0, -5), (0, -6)}))
         self.assertTrue(view.hidden_ahead)
         self.assertFalse(view.end_ahead)
+
+    def test_leaves_over_the_line_with_the_road_going_on_are_hidden_not_an_end(self) -> None:
+        # Live 12-12 11:48: ginkgo leaves hung over the line (not the whole road) and the run stopped there as
+        # if the route ended. The road's soil shows on past the leaves; a real end has grass there.
+        frame = _frame(_straight(9), (0.0, -2.0))
+        top = OY - 225
+        soil = tuple(int(c) for c in frame[top + 20, OX - 22])
+        cv2.rectangle(frame, (OX - 30, 0), (OX + 30, top), soil, -1)  # Line gone from here on, soil goes on.
+        cv2.ellipse(frame, (OX - 6, top - 50), (26, 20), 0, 0, 360, (40, 200, 230), -1)  # Sunlit leaves.
+        view = observe_line_route(frame)
+        self.assertFalse(view.end_ahead)
+        self.assertTrue(view.hidden_ahead)
 
     def test_task_tiles_beside_the_line_by_day_and_night(self) -> None:
         cells = {**_straight(), (1, -2): "chop", (-1, -3): "chop"}
@@ -122,6 +164,74 @@ class LineRouteVisionTests(unittest.TestCase):
         self.assertGreater(strip_on((10, 25, 80)), 1000)  # Shaded road.
         self.assertEqual(strip_on((149, 47, 117)), 0)  # 12-11 21:04: the night sand round the deck chair.
 
+    def test_weaker_sun_and_crown_shade_still_show_the_line_and_the_sand(self) -> None:
+        # Live 12-12 10:23: the sand read V ~150 (was >= 160 the night before) and the line in a ginkgo's
+        # shadow read cyan-grey (hue ~85, V ~140): both were missed, so only 1 of the trees was chopped.
+        def hsv_bgr(h: int, s: int, v: int) -> tuple[int, int, int]:
+            return tuple(int(c) for c in cv2.cvtColor(np.uint8([[[h, s, v]]]), cv2.COLOR_HSV2BGR)[0, 0])
+
+        frame = np.full((720, 1280, 3), hsv_bgr(45, 180, 85), np.uint8)  # Shaded grass.
+        cv2.rectangle(frame, (OX - 30, 60), (OX + 30, 700), hsv_bgr(17, 145, 68), -1)  # Shaded soil road.
+        cv2.rectangle(frame, (OX - 5, 60), (OX + 5, 700), hsv_bgr(88, 35, 140), -1)  # The line in shade.
+        for cx in (OX - 100, OX + 100):  # Sand tiles beside the road in the weaker sun.
+            cv2.rectangle(frame, (cx - 38, OY - 120), (cx + 38, OY - 68), hsv_bgr(19, 124, 150), -1)
+        view = observe_line_route(frame)
+        self.assertEqual(view.lighting, "day")
+        self.assertAlmostEqual(view.rail_x, OX, delta=3.0)
+        self.assertGreater(view.ahead_px, 300.0)
+        self.assertEqual(sorted(t.side for t in view.side_tiles()), ["east", "west"])
+
+        # At night the same dimness in the line's pale blue is a white lounger on the beach, not the line.
+        night = np.full((720, 1280, 3), hsv_bgr(130, 40, 80), np.uint8)
+        cv2.rectangle(night, (OX - 30, 60), (OX + 30, 700), hsv_bgr(130, 40, 60), -1)
+        cv2.rectangle(night, (OX - 5, 60), (OX + 5, 700), hsv_bgr(108, 40, 145), -1)
+        self.assertEqual(int(np.count_nonzero(detect_route_line(night))), 0)
+
+    def test_light_follows_the_server_clock_and_only_widens_the_defaults(self) -> None:
+        # Server time is UTC+8 whatever the device's zone: 12-11 22:32 at UTC-5 is 12-12 11:32 on the server.
+        device = datetime(2026, 12, 11, 22, 32, tzinfo=timezone(timedelta(hours=-5)))
+        self.assertAlmostEqual(game_hour_now(device), 11.0 + 32 / 60, places=3)
+        self.assertEqual(sun_level(3.0), 0.0)
+        self.assertEqual(sun_level(21.0), 0.0)
+        self.assertAlmostEqual(sun_level(12.0), 1.0)
+        self.assertEqual(line_light(None), LineLight())
+        self.assertEqual(line_light(23.0).soil_brown_v_max, SOIL_BROWN_V_MAX)
+        noon, morning, dusk = line_light(11.5), line_light(9.4), line_light(17.5)
+        # Fitted on the sunlit soil beside the line (98th pct V): 09:24 173 ... ~11:32 189, plus a 12 margin.
+        self.assertGreaterEqual(noon.soil_brown_v_max, 189 + 12)
+        self.assertGreaterEqual(morning.soil_brown_v_max, 173 + 10)
+        self.assertEqual(noon.task_day_v_min, TASK_DAY_V_MIN)
+        self.assertLess(dusk.task_day_v_min, TASK_DAY_V_MIN)  # Sand dims toward sunset.
+        for hour in [h / 4 for h in range(96)]:
+            light = line_light(hour)
+            self.assertGreaterEqual(light.soil_brown_v_max, SOIL_BROWN_V_MAX)
+            self.assertLessEqual(light.task_day_v_min, TASK_DAY_V_MIN)
+
+    def test_line_between_sunlit_soil_counts_at_noon_but_ginkgo_leaves_are_not_soil(self) -> None:
+        # Live 12-12 11:14 / ~11:32: the soil beside the line read V 180-189 in the noon sun (over the old
+        # ceiling of 170), so the line ahead was dropped: a false route end, and pacing back and forth.
+        def hsv_bgr(h: int, s: int, v: int) -> tuple[int, int, int]:
+            return tuple(int(c) for c in cv2.cvtColor(np.uint8([[[h, s, v]]]), cv2.COLOR_HSV2BGR)[0, 0])
+
+        def frame_with(flank_hsv: tuple[int, int, int]) -> np.ndarray:
+            frame = np.full((720, 1280, 3), hsv_bgr(45, 180, 120), np.uint8)  # Grass.
+            cv2.rectangle(frame, (OX - 30, 60), (OX + 30, 700), hsv_bgr(*flank_hsv), -1)
+            cv2.rectangle(frame, (OX - 5, 60), (OX + 5, 700), hsv_bgr(25, 40, 252), -1)  # The line in full sun.
+            return frame
+
+        sunlit_soil = frame_with((16, 172, 186))
+        leaves = frame_with((25, 195, 190))  # A white stripe between sunlit ginkgo leaves is not the route.
+        try:
+            set_line_light(line_light(11.5))
+            view = observe_line_route(sunlit_soil)
+            self.assertAlmostEqual(view.rail_x, OX, delta=3.0)
+            self.assertGreater(view.ahead_px, 300.0)
+            self.assertEqual(int(np.count_nonzero(detect_route_line(leaves))), 0)
+            set_line_light(LineLight())  # No time (or night): the old ceiling.
+            self.assertEqual(int(np.count_nonzero(detect_route_line(sunlit_soil))), 0)
+        finally:
+            set_line_light(LineLight())
+
     def test_any_angle_yaw_reads_the_grid_from_the_line_and_its_soil_squares(self) -> None:
         cells = {**_straight(6), **{(x, -5): "path" for x in range(-1, -4, -1)}}
         for yaw, want in ((5.0, -5.0), (-20.0, 20.0), (40.0, -40.0), (60.0, 30.0), (90.0, 0.0), (180.0, 0.0)):
@@ -147,6 +257,11 @@ class LineRouteVisionTests(unittest.TestCase):
 
 
 _SPURS = {(-1, -2): (-2, -2), (1, -3): (2, -3), (-1, -5): (-2, -5), (1, -5): (2, -5), (1, -8): (2, -8)}
+
+
+def _z_bend() -> dict[tuple[int, int], str]:
+    """Up five tiles, one tile east, up five more."""
+    return {**{(0, y): "path" for y in range(0, -5, -1)}, (1, -4): "path", **{(1, y): "path" for y in range(-5, -10, -1)}}
 
 
 def _straight_route() -> dict[tuple[int, int], str]:
@@ -236,6 +351,21 @@ class LineRouteLoopTests(unittest.TestCase):
                 res = self._run(world)
                 self._assert_done(res, world, 4, (5, -4))
                 _assert_each_spur_chopped_once_facing_it(self, records, spurs)
+
+    def test_z_bend_is_stepped_across_without_turning_the_camera(self) -> None:
+        spurs = {(-1, -2): (-2, -2), (2, -6): (3, -6), (0, -7): (-1, -7)}
+        for mirror in (1, -1):
+            with self.subTest(mirror=mirror):
+                cells = {(mirror * x, y): v for (x, y), v in _z_bend().items()}
+                cells.update({(mirror * x, y): "chop" for (x, y) in spurs})
+                mirrored = {(mirror * x, y): (mirror * tx, ty) for (x, y), (tx, ty) in spurs.items()}
+                world = _line_world(cells, mirrored, camera_yaw_deg=6.0)
+                records = _install_swing_recorder(world)
+                res = self._run(world)
+                self._assert_done(res, world, 3, (mirror, -9))
+                _assert_each_spur_chopped_once_facing_it(self, records, mirrored)
+                self.assertTrue(any("Z 字弯" in m for m in world.logs))
+                self.assertFalse(any("镜头转 90°" in m for m in world.logs), world.logs)
 
     def test_start_facing_away_or_at_45_degrees_turns_the_camera_onto_the_route(self) -> None:
         for start, yaw, end in (((0.0, -9.0), 183.0, (0, 0)), ((0.0, 0.0), 44.0, (0, -9))):

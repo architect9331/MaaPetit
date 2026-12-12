@@ -18,6 +18,7 @@ import math
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 import cv2
 import numpy as np
@@ -34,6 +35,9 @@ from .tree_chopping_vision import (
 
 # --- Line pixels -----------------------------------------------------------------------------------------
 LINE_V_MIN = 160  # Bright.
+# Daylight white in a crown's shadow reads cyan-grey (V ~140, hue ~85): white short of the night blue only has
+# to clear this. Anything bluer keeps `LINE_V_MIN`: at night a white beach lounger reads that blue, as dim.
+LINE_SHADE_V_MIN = 125
 LINE_WHITE_S_MAX = 70  # Daylight: white.
 LINE_BLUE_H = (96, 116)  # Night: pale blue.
 LINE_BLUE_S_MAX = 185
@@ -84,22 +88,102 @@ LEG_MAX_START_GAP_ROWS = 110  # Open rows between the sprite and the first sight
 BRANCH_MIN_REACH_PX = 40  # A sideways stretch must leave the leg by this much.
 BRANCH_TOUCH_PX = 16  # ...and start at the leg (or at the sprite edge hiding the joint).
 BRANCH_MIN_ROWS = 4
+BRANCH_AT_SPRITE_MIN_W = 28  # A leg's line is ~14-20 px wide on a row.
+# A Z bend: the line steps one tile sideways and runs on up the screen beside the leg it left (12-12 12:00 run).
+# Its sideways stretch is about a tile (~80 px far up the screen, ~105 px at the feet with the line's width).
+JOG_MAX_REACH_PX = 150
+JOG_ONWARD_TOL_PX = 22  # The next leg starts this close to the stretch's far end (inside its line width).
 UNDER_FEET_ROWS = 22  # Rows right below the sprite that show the line while standing on a road tile.
 # Where the route really ends, its last soil tile shows past the line's end (the line stops at the tile's
 # middle). A tree crown cuts line and soil alike, so nothing but foliage shows there.
 END_CAP_SOIL_MIN_RATIO = 0.45
+# ...and past that last tile is grass. Soil further on (0.6-1.1 tile past the line's end) means the road goes on
+# and only the line is covered: leaves of a crown hanging over it (12-12 11:48, ginkgo: 0.19-0.31; a real end
+# reads 0.0).
+END_BEYOND_SOIL_MAX = 0.15
 RESUME_MIN_ROWS = 8  # Rows of line seen again past a gap (a crown) for the leg to count as going on.
 
 # --- Task tiles (原始沙土路) beside the road ----------------------------------------------------------------
 # Daylight: tan, brighter and less saturated than the brown soil. Night: pale grey, far brighter than the soil.
 TASK_DAY_H = (7, 25)
-TASK_DAY_S = (70, 180)
-TASK_DAY_V_MIN = 160
+TASK_DAY_S = (70, 155)  # Sand S 113-149 (10th-90th); sunlit soil runs S 150-180.
+TASK_DAY_V_MIN = 130  # Sand reads V ~150 in weaker sunlight, ~175 in full sun.
 TASK_NIGHT_S_MAX = 40
 TASK_NIGHT_V = (96, 175)
 TASK_MIN_AREA_PX = 1200
+# One tile shows at most ~90x70 px: a bigger blob is sunlit bare ground or sky the weaker-sun floor lets in.
+TASK_MAX_BOX_PX = (130, 100)
 TASK_SIDE_DX = (45.0, 170.0)  # A spur's center sits about one tile (100 px) beside the line.
 TASK_INLINE_DX = 40.0
+
+# --- Light through the game's day (server time, UTC+8) ------------------------------------------------
+# The sun follows the server clock: `sun_level` is the height of its arc, 0 from sunset to sunrise, 1 at noon.
+# Sunrise and sunset are not measured yet (no frames between 01:00-09:00 or 11:40-21:00): 06:00 / 18:00.
+GAME_UTC_OFFSET_H = 8
+SUNRISE_H = 6.0
+SUNSET_H = 18.0
+# Sunlit soil beside the line (98th percentile V) climbs toward noon: 09:24 173, 10:23 178, 11:14 186,
+# ~11:32 189, i.e. V = 116 + 74 * sun. The brown-soil ceiling keeps a 12 px margin over that, and never drops
+# below `SOIL_BROWN_V_MAX` (checked over every case, day and night).
+SUN_SOIL_V = (128.0, 74.0)
+# ...but above `SOIL_BROWN_V_MAX` only the soil's own deep orange-brown counts (H 14-20, S >= 126): sunlit
+# ginkgo leaves (H 22-28) and sand (S <= 147, H 19-21) are as bright.
+SOIL_SUNLIT_H = (12, 20)
+SOIL_SUNLIT_S_MIN = 150
+# Sand dims toward sunrise and sunset (the tile route's sunset tan read V 88-188): below `SUN_FULL` its floor
+# slides from `TASK_DAY_V_MIN` down to `TASK_TWILIGHT_V_MIN` at the horizon.
+SUN_FULL = 0.75
+TASK_TWILIGHT_V_MIN = 100
+
+
+@dataclass(frozen=True)
+class LineLight:
+    """Brightness limits for one moment of the game's day (`sun` = `sun_level`, `None` = time unknown)."""
+
+    soil_brown_v_max: int = SOIL_BROWN_V_MAX
+    task_day_v_min: int = TASK_DAY_V_MIN
+    sun: float | None = None
+
+
+def game_hour_now(now: datetime | None = None) -> float:
+    """Server time of day in hours (UTC+8), whatever time zone the device is set to."""
+    t = (now or datetime.now(timezone.utc)).astimezone(timezone(timedelta(hours=GAME_UTC_OFFSET_H)))
+    return t.hour + t.minute / 60.0 + t.second / 3600.0
+
+
+def sun_level(hour: float) -> float:
+    """Height of the sun's arc at `hour` (server time): 0 outside sunrise..sunset, 1 midway."""
+    h = hour % 24.0
+    if not SUNRISE_H < h < SUNSET_H:
+        return 0.0
+    return math.sin(math.pi * (h - SUNRISE_H) / (SUNSET_H - SUNRISE_H))
+
+
+def line_light(hour: float | None) -> LineLight:
+    """Brightness limits at `hour` (server time). They only ever widen the time-free defaults; at night (and
+    with no time) the defaults stand, and the line's own color picks the night rules."""
+    if hour is None:
+        return LineLight()
+    sun = sun_level(hour)
+    if sun <= 0.0:
+        return LineLight(sun=0.0)
+    soil_v = max(SOIL_BROWN_V_MAX, round(SUN_SOIL_V[0] + SUN_SOIL_V[1] * sun))
+    dim = max(0.0, (SUN_FULL - sun) / SUN_FULL)
+    task_v = round(TASK_DAY_V_MIN - (TASK_DAY_V_MIN - TASK_TWILIGHT_V_MIN) * dim)
+    return LineLight(soil_brown_v_max=int(min(255, soil_v)), task_day_v_min=int(task_v), sun=sun)
+
+
+_light = LineLight()
+
+
+def set_line_light(light: LineLight) -> None:
+    """Use `light` for every following read (the route sets it from the server clock as it goes)."""
+    global _light
+    _light = light
+
+
+def current_line_light() -> LineLight:
+    return _light
 
 
 @dataclass(frozen=True)
@@ -109,6 +193,9 @@ class LineBranch:
     side: str  # "west" / "east"
     dy: float
     reach_px: int
+    # The stretch is one tile long and the line runs on up the screen from its far end: a sideways step onto
+    # the next leg, not a turn.
+    jog: bool = False
 
 
 @dataclass(frozen=True)
@@ -151,14 +238,14 @@ def segment_line_route(frame: Frame) -> tuple[Frame, Frame, Frame]:
     """Return read-only `uint8` masks `(line, soil, hsv)` for a `1280x720` frame (`hsv` is the converted frame)."""
     key: object = None
     try:
-        key = (frame.shape, frame.dtype.str, zlib.crc32(np.ascontiguousarray(frame)))
+        key = (frame.shape, frame.dtype.str, zlib.crc32(np.ascontiguousarray(frame)), _light)
     except Exception:
         key = None
     if key is not None:
         for cached_key, cached in _LINE_CACHE:
             if cached_key == key:
                 return cached
-    out = _segment_line_route_uncached(frame)
+    out = _segment_line_route_uncached(frame, _light)
     for m in out:
         m.flags.writeable = False
     if key is not None:
@@ -172,17 +259,16 @@ def detect_route_line(frame: Frame) -> Frame:
     return segment_line_route(frame)[0]
 
 
-def _segment_line_route_uncached(frame: Frame) -> tuple[Frame, Frame, Frame]:
+def _segment_line_route_uncached(frame: Frame, light: LineLight) -> tuple[Frame, Frame, Frame]:
     h, w = frame.shape[:2]
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
-    bright = val >= LINE_V_MIN
-    whiteish = sat <= LINE_WHITE_S_MAX
-    blueish = (hue >= LINE_BLUE_H[0]) & (hue <= LINE_BLUE_H[1]) & (sat <= LINE_BLUE_S_MAX)
+    whiteish = (sat <= LINE_WHITE_S_MAX) & ((val >= LINE_V_MIN) | ((val >= LINE_SHADE_V_MIN) & (hue < LINE_BLUE_H[0])))
+    blueish = (hue >= LINE_BLUE_H[0]) & (hue <= LINE_BLUE_H[1]) & (sat <= LINE_BLUE_S_MAX) & (val >= LINE_V_MIN)
     tophat = cv2.morphologyEx(
         val, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_RECT, (LINE_TOPHAT_KERNEL_PX,) * 2)
     )
-    cand = bright & (whiteish | blueish) & (tophat >= LINE_TOPHAT_MIN)
+    cand = (whiteish | blueish) & (tophat >= LINE_TOPHAT_MIN)
 
     purple = (hue >= SOIL_PURPLE_H[0]) & (hue <= SOIL_PURPLE_H[1]) & (sat >= SOIL_PURPLE_S_MIN)
     sand = (hue >= SOIL_SAND_H[0]) & (hue <= SOIL_SAND_H[1]) & (sat >= SOIL_SAND_S_MIN)
@@ -193,6 +279,14 @@ def _segment_line_route_uncached(frame: Frame) -> tuple[Frame, Frame, Frame]:
         & (sat >= SOIL_BROWN_S_MIN)
         & ((hue <= SOIL_BROWN_H_MAX) | (hue >= SOIL_RED_H_MIN))
     )
+    if light.soil_brown_v_max > SOIL_BROWN_V_MAX:  # Strong sun: the soil's own brown, brighter.
+        brown_soil |= (
+            (val > SOIL_BROWN_V_MAX)
+            & (val <= light.soil_brown_v_max)
+            & (sat >= SOIL_SUNLIT_S_MIN)
+            & (hue >= SOIL_SUNLIT_H[0])
+            & (hue <= SOIL_SUNLIT_H[1])
+        )
     soil = (dark_soil | brown_soil).astype(np.uint8)
     k = LINE_FLANK_PX
     left = cv2.dilate(soil, np.ones((1, k), np.uint8), anchor=(k - 1, 0))
@@ -230,7 +324,7 @@ def line_lighting(hsv: Frame, line: Frame) -> str:
     return "night" if sat > LINE_WHITE_S_MAX and LINE_BLUE_H[0] <= hue <= LINE_BLUE_H[1] else "day"
 
 
-def detect_task_tiles(hsv: Frame, lighting: str) -> Frame:
+def detect_task_tiles(hsv: Frame, lighting: str, light: LineLight | None = None) -> Frame:
     """`uint8` mask of 原始沙土路 task tiles under the given lighting (HUD and the player sprite removed)."""
     h, w = hsv.shape[:2]
     hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
@@ -240,7 +334,7 @@ def detect_task_tiles(hsv: Frame, lighting: str) -> Frame:
         m = (
             (hue >= TASK_DAY_H[0]) & (hue <= TASK_DAY_H[1])
             & (sat >= TASK_DAY_S[0]) & (sat <= TASK_DAY_S[1])
-            & (val >= TASK_DAY_V_MIN)
+            & (val >= (light or _light).task_day_v_min)
         )
     mask = m.astype(np.uint8) * 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
@@ -378,6 +472,12 @@ def observe_line_route(frame: Frame) -> LineRouteView:
             lighting=lighting, tiles=tiles, resume_ahead_px=resume,
         )
     a, b, leg_rows = fit
+    jog_row = _jog_row_below(visible, points, (a, b), ox, oy, sx0, sx1, sy0, sy1)
+    if jog_row is not None:
+        # The leg fitted runs on past a Z bend a tile aside; the player's own leg is the one up to the bend.
+        own = _fit_leg([p for p in points if p[0] > jog_row + JOG_ONWARD_TOL_PX], ox, oy)
+        if own is not None and abs(own[0] - ox) < abs(a - ox):
+            a, b, leg_rows = own
 
     def leg_x(y: float) -> float:
         return a + b * (y - oy)
@@ -459,7 +559,13 @@ def observe_line_route(frame: Frame) -> LineRouteView:
                 if cx1 > cx0 and cy1 > cy0
                 else 0.0
             )
-            end_ahead = cap >= END_CAP_SOIL_MIN_RATIO and resume_ahead is None
+            by0, by1 = int(max(0, y_top - 1.1 * GRID_STEP_Y)), int(max(0, y_top - 0.6 * GRID_STEP_Y))
+            beyond = (
+                float(np.count_nonzero(soil[by0:by1, cx0:cx1])) / float((cx1 - cx0) * (by1 - by0))
+                if cx1 > cx0 and by1 > by0
+                else 0.0
+            )
+            end_ahead = cap >= END_CAP_SOIL_MIN_RATIO and beyond <= END_BEYOND_SOIL_MAX and resume_ahead is None
             hidden_ahead = not end_ahead
     elif resume_ahead is not None:
         hidden_ahead = True
@@ -535,7 +641,7 @@ def _task_tiles(hsv: Frame, lighting: str, leg_x) -> tuple[ForwardChopTile, ...]
     out: list[ForwardChopTile] = []
     for i in range(1, n):
         area = int(stats[i, 4])
-        if area < TASK_MIN_AREA_PX:
+        if area < TASK_MIN_AREA_PX or stats[i, 2] > TASK_MAX_BOX_PX[0] or stats[i, 3] > TASK_MAX_BOX_PX[1]:
             continue
         cx, cy = float(cents[i][0]), float(cents[i][1])
         x_line = leg_x(cy) if leg_x is not None else float(ox)
@@ -554,30 +660,90 @@ def _task_tiles(hsv: Frame, lighting: str, leg_x) -> tuple[ForwardChopTile, ...]
 def _find_branches(visible, leg_x, oy: int, sx0: int, sx1: int, sy0: int, sy1: int) -> tuple[LineBranch, ...]:
     """Sideways stretches that start at the leg (or at the sprite edge where the sprite hides the joint)."""
     h, w = visible.shape[:2]
-    rows: dict[str, list[tuple[int, int]]] = {"west": [], "east": []}
+    rows: dict[str, list[tuple[int, int, bool]]] = {"west": [], "east": []}
     for y in range(93, h):
         x_leg = leg_x(y) if leg_x is not None else float(PLAYER_TILE_CENTER_XY[0])
         in_sprite_rows = sy0 <= y < sy1
         for r0, r1 in _row_runs(visible[y], 0):
-            if r1 - r0 <= LINE_RUN_MAX_W:
-                continue
-            touches_leg = r0 - BRANCH_TOUCH_PX <= x_leg <= r1 - 1 + BRANCH_TOUCH_PX
             # Joint hidden by the sprite: the stretch ends at the sprite's edge on this row.
             ends_at_sprite = in_sprite_rows and (abs(r1 - sx0) <= BRANCH_TOUCH_PX or abs(r0 - sx1) <= BRANCH_TOUCH_PX)
+            wide = r1 - r0 > LINE_RUN_MAX_W
+            # Only the far part of a stretch shows past the sprite: a Z bend's one tile can show narrower than
+            # a stretch in the open (still wider than a leg's line). Kept below only if it is one.
+            if not (wide or (ends_at_sprite and r1 - r0 > BRANCH_AT_SPRITE_MIN_W)):
+                continue
+            touches_leg = r0 - BRANCH_TOUCH_PX <= x_leg <= r1 - 1 + BRANCH_TOUCH_PX
             if not (touches_leg or ends_at_sprite):
                 continue
             if x_leg - r0 >= BRANCH_MIN_REACH_PX:
-                rows["west"].append((y, int(round(x_leg - r0))))
+                rows["west"].append((y, int(round(x_leg - r0)), wide))
             if r1 - 1 - x_leg >= BRANCH_MIN_REACH_PX:
-                rows["east"].append((y, int(round(r1 - 1 - x_leg))))
+                rows["east"].append((y, int(round(r1 - 1 - x_leg)), wide))
     out: list[LineBranch] = []
     for side, items in rows.items():
-        band: list[tuple[int, int]] = []
-        for y, reach in items + [(10**9, 0)]:
+        band: list[tuple[int, int, bool]] = []
+        for y, reach, wide in items + [(10**9, 0, False)]:
             if band and y - band[-1][0] > 4:
                 if len(band) >= BRANCH_MIN_ROWS:
                     ys = [r[0] for r in band]
-                    out.append(LineBranch(side, float(np.mean(ys)) - float(oy), max(r[1] for r in band)))
+                    br = LineBranch(side, float(np.mean(ys)) - float(oy), max(r[1] for r in band))
+                    br = LineBranch(br.side, br.dy, br.reach_px, _goes_on_up(visible, leg_x, oy, br))
+                    # A narrow piece beside the sprite with no leg going on from it: a task tile's pale edge at
+                    # night, say, not a stretch of line.
+                    if br.jog or sum(1 for r in band if r[2]) >= BRANCH_MIN_ROWS:
+                        out.append(br)
                 band = []
-            band.append((y, reach))
+            band.append((y, reach, wide))
     return tuple(sorted(out, key=lambda br: (br.side, br.dy)))
+
+
+def _goes_on_up(visible: Frame, leg_x, oy: int, br: LineBranch) -> bool:
+    """The line runs on up the screen from the far end of a one-tile sideways stretch (a Z bend)."""
+    if br.reach_px > JOG_MAX_REACH_PX:
+        return False
+    y_br = int(round(oy + br.dy))
+    x_leg = leg_x(y_br) if leg_x is not None else float(PLAYER_TILE_CENTER_XY[0])
+    x_far = x_leg + (br.reach_px if br.side == "east" else -br.reach_px)
+    hits = 0
+    # Past the stretch's own rows (it is the line's width tall), over the next tile.
+    for y in range(y_br - JOG_ONWARD_TOL_PX, max(92, y_br - GRID_STEP_Y), -1):
+        if any(
+            r1 - r0 <= LINE_RUN_MAX_W and r0 - JOG_ONWARD_TOL_PX <= x_far <= r1 - 1 + JOG_ONWARD_TOL_PX
+            for r0, r1 in _row_runs(visible[y], 0)
+        ):
+            hits += 1
+    return hits >= RESUME_MIN_ROWS
+
+
+def _jog_row_below(
+    visible: Frame,
+    points: list[tuple[int, float]],
+    fit: tuple[float, float],
+    ox: int,
+    oy: int,
+    sx0: int,
+    sx1: int,
+    sy0: int,
+    sy1: int,
+) -> int | None:
+    """Screen row of a Z bend when the leg fitted is the one past it, a tile aside of the player's column.
+
+    Walking up to a Z bend, the next leg shows above the head over more rows than the player's own leg (the
+    sprite hides most of that), so it wins the fit and reads as the player standing a tile off the line. It is
+    the next leg when it starts at a one-tile stretch that comes from the player's column, and nothing of it
+    runs below that stretch.
+    """
+    a, b = fit
+    if abs(a - ox) < BRANCH_MIN_REACH_PX:
+        return None
+    side = "east" if a > ox else "west"
+    for br in _find_branches(visible, None, oy, sx0, sx1, sy0, sy1):
+        if br.side != side or br.reach_px > JOG_MAX_REACH_PX:
+            continue
+        y_br = oy + br.dy
+        if abs(abs(a + b * br.dy - ox) - br.reach_px) > JOG_ONWARD_TOL_PX:
+            continue  # The stretch does not end at the fitted leg.
+        below = sum(1 for y, x in points if y > y_br + JOG_ONWARD_TOL_PX and abs(x - (a + b * (y - oy))) <= LEG_INLIER_PX)
+        if below < LEG_MIN_INLIER_ROWS // 2:
+            return int(round(y_br))
+    return None
