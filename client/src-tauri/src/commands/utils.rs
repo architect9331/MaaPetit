@@ -184,8 +184,14 @@ pub fn get_app_data_dir() -> Result<PathBuf, String> {
 
     #[cfg(not(target_os = "macos"))]
     {
-        // Windows/Linux 保持便携式，使用 exe 所在目录
-        get_exe_directory()
+        // Windows/Linux 保持便携式，使用 exe 所在目录。
+        // 桌面分身必须使用独立数据目录，尤其是 WebView2 的用户数据目录：
+        // 父实例和分身同时占用同一目录时，分身常常只能启动进程而无法创建页面。
+        let base_dir = normalize_path(&get_exe_directory()?.to_string_lossy());
+        if super::system::is_desktop_clone_instance() {
+            return Ok(base_dir.join("instances").join("desktop-clone"));
+        }
+        Ok(base_dir)
     }
 }
 

@@ -24,6 +24,8 @@
 # Desktop Clone Host build outputs
 /client/desktop-clone-host/bin/
 /client/desktop-clone-host/obj/
+/client/desktop-clone-host/.build/
+/instances/
 
 # Development logs and caches
 *.log

@@ -9,6 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "predev:app": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/build-desktop-clone-host.ps1",
+    "pretauri": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/build-desktop-clone-host.ps1",
     "tauri": "tauri",
     "build:app": "tauri build --no-bundle -- --locked",
     "dev:app": "tauri dev"

@@ -41,7 +41,9 @@ fn get_arch_info() -> Result<(&'static str, &'static str), String> {
 /// 获取 WebView2 固定版本运行时的目录路径（exe 同级 cache 目录下）
 pub fn get_webview2_runtime_dir() -> Result<PathBuf, String> {
     let project_dir = mxu_lib::commands::utils::get_exe_directory()?;
-    Ok(project_dir.join("cache").join("webview2_runtime"))
+    Ok(mxu_lib::commands::utils::normalize_path(
+        &project_dir.join("cache").join("webview2_runtime").to_string_lossy(),
+    ))
 }
 
 /// 验证运行时目录包含关键可执行文件

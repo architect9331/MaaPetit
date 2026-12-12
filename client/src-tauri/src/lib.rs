@@ -188,7 +188,6 @@ pub fn run() {
                     });
                 }
             }
-
             // 启动、手动初始化和安装运行库后的重试共用加载状态。
             if let Err(error) = commands::maa_library::load(&maa_state, None) {
                 log::error!("MaaFramework startup initialization failed: {}", error);
@@ -225,8 +224,8 @@ pub fn run() {
                 #[cfg(target_os = "windows")]
                 {
                     if let Ok(data_dir) = commands::utils::get_app_data_dir() {
-                        builder =
-                            builder.data_directory(data_dir.join("cache").join("webview_data"));
+                        builder = builder
+                            .data_directory(data_dir.join("cache").join("webview_data"));
                     }
                     // Windows 下移除系统标题栏（使用自定义标题栏）
                     builder = builder.decorations(false);
@@ -237,7 +236,13 @@ pub fn run() {
                 #[cfg(target_os = "linux")]
                 builder.build()?.show()?;
                 #[cfg(not(target_os = "linux"))]
-                builder.build()?;
+                {
+                    let window = builder.build()?;
+                    // 桌面分身由辅助程序启动，先显示外壳；页面加载完成后前端继续完成布局。
+                    if commands::system::is_desktop_clone_instance() {
+                        window.show()?;
+                    }
+                }
             }
 
             // 初始化系统托盘
@@ -420,6 +425,9 @@ pub fn run() {
         .run(|app_handle, event| {
             // 退出前统一清理 Agent 子进程、释放 Web 监听端口并收尾遥测
             if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(state) = app_handle.try_state::<DesktopCloneState>() {
+                    commands::desktop_clone::stop_before_exit(&state);
+                }
                 commands::system::cleanup_before_exit(app_handle);
             }
         });

@@ -658,6 +658,11 @@ def package(executable: Path, *, client_cache: Path | None = None, save_cache: P
     version = read_json(ROOT / "interface.json")["version"]
     stage = prepare(ROOT / ".build/staging" / uuid.uuid4().hex, verify=False)
     shutil.copy2(executable, stage / "MaaPetit.exe")
+    desktop_clone_helper = ROOT / "DesktopCloneHost.exe"
+    if not desktop_clone_helper.is_file():
+        raise FileNotFoundError(
+            f"Desktop clone helper is missing: {desktop_clone_helper}")
+    shutil.copy2(desktop_clone_helper, stage / "DesktopCloneHost.exe")
     if cached_licenses is not None:
         shutil.copytree(cached_licenses, stage / "licenses/dependencies", dirs_exist_ok=True)
         print(f"Reused verified prebuilt desktop client cache: {client_cache}", flush=True)

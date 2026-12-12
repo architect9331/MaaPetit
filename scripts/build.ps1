@@ -81,6 +81,12 @@ try {
         Invoke-BuildStep 'uv' @('run', '--no-project', 'python', 'scripts/release.py', 'prepare', '--output', $runtimeOutput)
         return
     }
+    if ($Action -in @('Build', 'Local', 'Package')) {
+        & (Join-Path $PSScriptRoot 'build-desktop-clone-host.ps1') -CopyToRoot
+        if ($LASTEXITCODE -ne 0) {
+            throw "Desktop clone helper build failed with exit code $LASTEXITCODE."
+        }
+    }
     if ($Action -eq 'Package' -and $ClientCache) {
         & uv run --no-project python scripts/release.py check-client-cache --dir $ClientCache
         if ($LASTEXITCODE -eq 0) {
