@@ -458,6 +458,14 @@ pub fn maa_get_cached_image(
 }
 
 #[tauri::command]
+pub fn maa_capture_frame_size(
+    state: State<'_, Arc<MaaState>>,
+    instance_id: String,
+) -> Result<[u32; 2], String> {
+    maa_core::capture_frame_size_impl(&state, &instance_id)
+}
+
+#[tauri::command]
 pub async fn maa_screenshot_subscribe(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
