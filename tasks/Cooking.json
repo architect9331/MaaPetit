@@ -1,5 +1,112 @@
 {
   "option": {
+    "RecipeExplore_Mode": {
+      "type": "select",
+      "label": "$option.RecipeExplore_Mode.label",
+      "default_case": "hint",
+      "cases": [
+        {
+          "name": "hint",
+          "label": "$option.RecipeExplore_Mode.case.hint",
+          "pipeline_override": {
+            "MaaPetit_RecipeExplore": {
+              "custom_action_param": {
+                "mode": "hint",
+                "one_dish": false
+              }
+            }
+          }
+        },
+        {
+          "name": "current",
+          "label": "$option.RecipeExplore_Mode.case.current",
+          "pipeline_override": {
+            "MaaPetit_RecipeExplore": {
+              "custom_action_param": {
+                "mode": "current",
+                "one_dish": true
+              }
+            }
+          }
+        },
+        {
+          "name": "pending",
+          "label": "$option.RecipeExplore_Mode.case.pending",
+          "pipeline_override": {
+            "MaaPetit_RecipeExplore": {
+              "custom_action_param": {
+                "mode": "pending",
+                "one_dish": false
+              }
+            }
+          }
+        },
+        {
+          "name": "catalog",
+          "label": "$option.RecipeExplore_Mode.case.catalog",
+          "pipeline_override": {
+            "MaaPetit_RecipeExplore": {
+              "custom_action_param": {
+                "mode": "catalog",
+                "one_dish": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "RecipeExplore_MaxQuality": {
+      "type": "select",
+      "label": "$option.RecipeExplore_MaxQuality.label",
+      "description": "$option.RecipeExplore_MaxQuality.description",
+      "default_case": "blue",
+      "cases": [
+        {
+          "name": "white",
+          "label": "$option.RecipeExplore_MaxQuality.case.white",
+          "pipeline_override": {
+            "MaaPetit_RecipeExplore": {
+              "attach": {
+                "max_quality": "white"
+              }
+            }
+          }
+        },
+        {
+          "name": "blue",
+          "label": "$option.RecipeExplore_MaxQuality.case.blue",
+          "pipeline_override": {
+            "MaaPetit_RecipeExplore": {
+              "attach": {
+                "max_quality": "blue"
+              }
+            }
+          }
+        },
+        {
+          "name": "purple",
+          "label": "$option.RecipeExplore_MaxQuality.case.purple",
+          "pipeline_override": {
+            "MaaPetit_RecipeExplore": {
+              "attach": {
+                "max_quality": "purple"
+              }
+            }
+          }
+        },
+        {
+          "name": "gold",
+          "label": "$option.RecipeExplore_MaxQuality.case.gold",
+          "pipeline_override": {
+            "MaaPetit_RecipeExplore": {
+              "attach": {
+                "max_quality": "gold"
+              }
+            }
+          }
+        }
+      ]
+    },
     "AutoCook_MaxQuality": {
       "type": "select",
       "label": "$option.AutoCook_MaxQuality.label",
@@ -334,6 +441,16 @@
     }
   },
   "task": [
+    {
+      "name": "recipe_explore",
+      "label": "$task.recipe_explore.label",
+      "description": "$task.recipe_explore.description",
+      "group": ["periodic"],
+      "default_check": false,
+      "entry": "MaaPetit_RecipeExplore",
+      "controller": ["petit_windows"],
+      "option": ["RecipeExplore_Mode", "RecipeExplore_MaxQuality"]
+    },
     {
       "name": "auto_cook",
       "label": "$task.auto_cook.label",
