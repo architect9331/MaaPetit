@@ -124,17 +124,14 @@ describe('workbench detail navigation', () => {
     }
   });
 
-  it('uses high-contrast text and accent borders for handbook badges and selected controls', async () => {
+  it('uses high-contrast pills and active styles for handbook cards and selected controls', async () => {
     await render(React.createElement(NeighborWorkbenchModal, { open: true, onClose }));
-    const badge = dom.document.body.elements('span').find((element) => text(element) === '敲矿高手');
-    expect(badge?.className).toContain('text-text-primary');
-    expect(badge?.className).toContain('border-accent');
+    const badge = dom.document.body.elements('span').find((element) => text(element).includes('敲矿高手'));
+    expect(badge?.className).toContain('mp-pill');
     const selected = buttons().filter((element) => element.getAttribute('aria-pressed') === 'true');
     expect(selected).toHaveLength(2);
     for (const control of selected) {
-      expect(control.className).toContain('text-text-primary');
-      expect(control.className).toContain('border-accent');
-      expect(control.className).toContain('bg-accent/15');
+      expect(control.className).toContain('is-active');
     }
   });
 
@@ -154,7 +151,7 @@ describe('workbench detail navigation', () => {
     await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'handbook' }));
     expectBackCount(0);
     for (let i = 0; i < 3; i++) {
-      await click(button(/^小麦handbook.price$/));
+      await click(button(/^小麦$/));
       expectBackCount(1);
       await click(button(BACK));
       expectBackCount(0);
@@ -292,5 +289,51 @@ describe('starsea creature references', () => {
       await click(section.elements('button').find((entry) => text(entry).endsWith('›'))!);
       expect(onJumpToCreature).toHaveBeenCalledWith('43004');
     }
+  });
+});
+
+describe('creature planner workbench navigation', () => {
+  it('plans co-occurring bycatch from creature detail and pins plans in modal variant', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await render(React.createElement(CreatureWorkbenchModal, {
+      open: true, onClose, initialCreatureId: '41009',
+    }));
+    expectBackCount(1);
+
+    await click(button(/handbook\.planForCreature/));
+    expectBackCount(0);
+
+    const planArticles = () => dom.document.body.elements('article');
+    expect(planArticles().length).toBeGreaterThan(0);
+
+    const pinButtons = buttons().filter((entry) => text(entry).includes('handbook.pinCurrentScenario'));
+    expect(pinButtons.length).toBeGreaterThan(0);
+    await click(pinButtons[0]);
+    expect(buttons().some((entry) => text(entry) === 'handbook.compareClear')).toBe(true);
+
+    expect(errors.mock.calls.flat().join(' ')).not.toContain('same key');
+  });
+
+  it('supports top-level page variant rail switching, dialog detail, and planner jump', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await render(React.createElement(CreatureWorkbenchModal, {
+      open: true, onClose, variant: 'page', initialCreatureId: '41009', jumpSeq: 1,
+    }));
+
+    // In page variant, detail opens inside DialogFrame; clicking planForCreature closes it and activates planner mode
+    await click(button(/handbook\.planForCreature/));
+    expect(dom.document.body.elements('article').length).toBeGreaterThan(0);
+
+    // Header rail switches area scope cleanly in planner mode
+    const hexiaTab = buttons().find((entry) => entry.getAttribute('role') === 'tab' && text(entry).includes('handbook.labels.hexia'));
+    expect(hexiaTab).toBeDefined();
+    await click(hexiaTab!);
+    expect(hexiaTab!.getAttribute('aria-selected')).toBe('true');
+
+    // Mode toggle switches back to condition search with mp-dex-card grid
+    await click(button('handbook.creatureBrowseTab'));
+    expect(dom.document.body.elements('article').length).toBeGreaterThan(0);
+
+    expect(errors.mock.calls.flat().join(' ')).not.toContain('same key');
   });
 });

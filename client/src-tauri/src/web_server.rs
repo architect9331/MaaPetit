@@ -32,10 +32,12 @@ use crate::commands::{
         find_adb_devices_impl, find_gamescope_instances_impl, find_win32_windows_impl,
         find_wlroots_sockets_impl,
         get_cached_image_impl, load_resource_impl, override_pipeline_impl, post_click_impl,
-        post_screencap_impl, run_task_impl, stop_task_impl,
+        post_screencap_impl, release_controller_impl, run_task_impl, stop_task_impl,
+        ReleaseControllerOutcome,
     },
     types::{AgentConfig, ControllerConfig, ControllerInfo, MaaState, TaskConfig},
     utils::{emit_callback_event, emit_config_changed, emit_state_changed, normalize_path},
+    window_hold::{acquire_window_hold, release_window_hold},
 };
 use crate::ws_broadcast::WsBroadcast;
 
@@ -701,6 +703,8 @@ pub async fn start_web_server(
         // 配置 & 接口
         .route("/interface", get(handle_get_interface))
         .route("/account-state", get(handle_get_account_state))
+        .route("/redeem-codes", get(handle_get_redeem_codes_state))
+        .route("/redeem-codes/status", post(handle_set_redeem_code_status))
         .route("/fishing-stats", get(handle_get_fishing_stats))
         .route("/fishing-stats/clear", post(handle_clear_fishing_stats))
         .route(
@@ -732,6 +736,18 @@ pub async fn start_web_server(
         .route(
             "/maa/instances/:id/connect",
             axum::routing::post(handle_connect_controller),
+        )
+        .route(
+            "/maa/instances/:id/disconnect",
+            axum::routing::post(handle_release_controller),
+        )
+        .route(
+            "/maa/instances/:id/window-hold",
+            axum::routing::post(handle_acquire_window_hold),
+        )
+        .route(
+            "/maa/instances/:id/window-hold/:hold_id",
+            axum::routing::delete(handle_release_window_hold),
         )
         .route(
             "/maa/instances/:id/resource/load",
@@ -1150,6 +1166,62 @@ async fn handle_destroy_instance(
     axum::extract::Path(instance_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
     match destroy_instance_impl(&state.maa_state, &instance_id) {
+        Ok(()) => {
+            emit_state_changed(&state.app_handle, &instance_id, "destroyed");
+            Json(serde_json::json!({ "ok": true })).into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+/// POST /api/maa/instances/:id/disconnect
+/// 只断开游戏窗口，保留实例、资源、日志和任务结果，与 Tauri invoke `maa_release_controller` 使用同一套实现
+async fn handle_release_controller(
+    State(state): State<WebState>,
+    axum::extract::Path(instance_id): axum::extract::Path<String>,
+) -> impl IntoResponse {
+    match release_controller_impl(&state.maa_state, &instance_id) {
+        Ok(outcome) => {
+            if outcome == ReleaseControllerOutcome::Released {
+                emit_state_changed(&state.app_handle, &instance_id, "disconnected");
+            }
+            Json(serde_json::json!({ "outcome": outcome })).into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+/// POST /api/maa/instances/:id/window-hold
+/// 开始任务期间占用游戏窗口，避免桌面端空闲断开；返回占用 ID
+async fn handle_acquire_window_hold(
+    State(state): State<WebState>,
+    axum::extract::Path(instance_id): axum::extract::Path<String>,
+) -> impl IntoResponse {
+    match acquire_window_hold(&state.maa_state, &instance_id) {
+        Ok(hold_id) => Json(serde_json::json!({ "holdId": hold_id })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+/// DELETE /api/maa/instances/:id/window-hold/:hold_id
+/// 释放开始任务期间的窗口占用
+async fn handle_release_window_hold(
+    State(state): State<WebState>,
+    axum::extract::Path((_instance_id, hold_id)): axum::extract::Path<(String, u64)>,
+) -> impl IntoResponse {
+    match release_window_hold(&state.maa_state, hold_id) {
         Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1771,6 +1843,46 @@ async fn handle_get_account_state() -> Result<Json<serde_json::Value>, (StatusCo
         .await
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(serde::Deserialize)]
+struct RedeemCodesQuery {
+    #[serde(rename = "accountKey")]
+    account_key: Option<String>,
+    #[serde(rename = "forceRefresh")]
+    force_refresh: Option<bool>,
+}
+
+#[derive(serde::Deserialize)]
+struct RedeemCodeStatusPayload {
+    #[serde(rename = "accountKey")]
+    account_key: Option<String>,
+    code: String,
+    redeemed: bool,
+}
+
+async fn handle_get_redeem_codes_state(
+    Query(query): Query<RedeemCodesQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    crate::commands::redeem_codes::get_redeem_codes_state(query.account_key, query.force_refresh)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+async fn handle_set_redeem_code_status(
+    State(state): State<WebState>,
+    Json(payload): Json<RedeemCodeStatusPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    crate::commands::redeem_codes::set_redeem_code_status(
+        state.app_handle,
+        payload.account_key,
+        payload.code,
+        payload.redeemed,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 #[derive(serde::Deserialize)]

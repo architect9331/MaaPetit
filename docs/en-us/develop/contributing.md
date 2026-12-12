@@ -14,7 +14,7 @@ Before starting implementation, please coordinate briefly so multiple contributo
 
 1. Fork `architect9331/MaaPetit` and create a focused topic branch off `main` (for example, `fix/fishing-bite-roi` or `docs/hdr-troubleshooting`).
 2. Keep each pull request scoped to **one logical change**. Do not bundle unrelated formatting sweeps, dependency bumps, or opportunistic refactors into a feature or bug-fix PR.
-3. Never commit personal AI editor instructions or workspace scratch files (`CLAUDE*.md`, `AGENTS*.md`, `GEMINI*.md`, `SKILL.md`, `.claude/`, `.cursor/`, `.codex/`, `.mcp.json`, `.build/`, `artifacts/`). `scripts/release.py` explicitly excludes local helper patterns; `ai/` is reserved solely for MaaPetit's shipped user setup MCP server.
+3. Never commit personal AI editor instructions or workspace scratch files (`AGENTS.override.md`, `AGENTS.local.md`, `CLAUDE*.md`, `GEMINI*.md`, `SKILL.md`, `.claude/`, `.cursor/`, `.codex/`, `.mcp.json`, `.build/`, `artifacts/`). `scripts/release.py` explicitly excludes local helper patterns; root `AGENTS.md` is the repository's shared public development guide, and `ai/` is reserved solely for MaaPetit's shipped user setup MCP server.
 
 ## Version, Lockfile & Localization Rules
 
@@ -34,12 +34,14 @@ Run all applicable automated checks locally before opening your pull request:
 uv run --frozen python scripts/release.py check
 uv run --frozen pytest
 
-# Run when modifying client/src/
-cd client && pnpm install --frozen-lockfile && pnpm run build
+# Run when modifying client/src/ (attach screenshots of the built UI in the PR)
+cd client && pnpm install --frozen-lockfile && pnpm run build && pnpm test
 
 # Run when modifying client/src-tauri/
 cd client/src-tauri && cargo check --locked && cargo test --locked
 ```
+
+Whenever a PR touches `client/src/` frontend code, you must attach screenshots of the built UI in the PR description.
 
 ### Mandatory In-Game Verification
 

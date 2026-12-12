@@ -61,6 +61,22 @@
       ]
     },
     {
+      "name": "AutoCook",
+      "label": "$preset.AutoCook.label",
+      "description": "$preset.AutoCook.description",
+      "icon": "ChefHat",
+      "task": [
+        {
+          "name": "auto_cook",
+          "enabled": true
+        },
+        {
+          "name": "close_game",
+          "enabled": false
+        }
+      ]
+    },
+    {
       "name": "BazaarBridgeFishing",
       "label": "$preset.BazaarBridgeFishing.label",
       "description": "$preset.BazaarBridgeFishing.description",

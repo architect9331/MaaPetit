@@ -22,6 +22,7 @@ pub mod aggregator;
 pub mod app_config;
 pub mod credential;
 pub(crate) mod credential_store;
+pub mod debug_overlay;
 mod diagnostic_images;
 mod diagnostic_upload;
 pub mod download;
@@ -35,6 +36,7 @@ pub mod maa_library;
 pub mod mirrorchyan;
 pub mod notification;
 pub mod project_patch;
+pub mod redeem_codes;
 pub mod state;
 pub mod storage_cleanup;
 pub mod system;
@@ -45,6 +47,7 @@ pub mod update;
 mod update_mirrors;
 pub mod user_routes;
 mod window_diagnostics;
+pub mod window_hold;
 
 // 重新导出类型（供 lib.rs 使用）
 pub use app_config::AppConfigState;
@@ -52,8 +55,6 @@ pub use types::MaaState;
 
 // 重新导出辅助函数（供 lib.rs 使用）
 pub use update::cleanup_dir_contents;
-pub use utils::get_maafw_dir;
 
 // 重新导出 Tauri 命令（供 lib.rs 直接调用的函数）
 pub use file_ops::get_data_dir;
-pub use file_ops::get_exe_dir;
