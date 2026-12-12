@@ -105,7 +105,11 @@ def _install_missing_stubs() -> None:
 _install_missing_stubs()
 
 from maapetit.agent import rhythm_stage_vision as rev  # noqa: E402
-from maapetit.agent.action.rhythm_stage import _ContinuousWalker, run_rhythm_stage_loop  # noqa: E402
+from maapetit.agent.action.rhythm_stage import (  # noqa: E402
+    SWEEP_LEFT_DX,
+    _ContinuousWalker,
+    run_rhythm_stage_loop,
+)
 from maapetit.agent.game_keys import Binding  # noqa: E402
 from maapetit.agent.task_control import task_time  # noqa: E402
 
@@ -504,7 +508,7 @@ class TestRhythmStageStateMachine(unittest.TestCase):
             ),
         )
         self.assertTrue(res.succeeded)
-        self.assertIn((1226, 209, True), rt.clicks)
+        self.assertIn((1238, 201, True), rt.clicks)
 
     def test_stacked_interact_scrolls_to_focus_signup(self) -> None:
         frames = [
@@ -712,7 +716,7 @@ class TestRhythmStageStateMachine(unittest.TestCase):
         self.assertTrue(res.succeeded)
         self.assertEqual(rt.down_calls, ["forward"])
         self.assertEqual(rt.up_calls, ["forward"])
-        self.assertFalse(any(dx == -260 for dx, _dy in rt.camera_turns))
+        self.assertFalse(any(dx == SWEEP_LEFT_DX for dx, _dy in rt.camera_turns))
 
     def test_approach_sign_recovers_unexpected_popup_and_circuit_breaks(self) -> None:
         frames = [
@@ -740,8 +744,9 @@ class TestRhythmStageStateMachine(unittest.TestCase):
         self.assertFalse(res.succeeded)
         self.assertEqual(res.stop_reason, "sign_not_found")
         self.assertIn("menu", rt.keys)
-        self.assertGreaterEqual(rt.now - start_t, 15.0)
-        self.assertLess(rt.now - start_t, 25.0)
+        self.assertGreaterEqual(rt.now - start_t, 30.0)
+        self.assertLess(rt.now - start_t, 40.0)
+        self.assertTrue(any("30 秒" in msg for msg in rt.logs))
 
     def test_approach_sign_levels_pitch_after_full_sweep(self) -> None:
         frames = [
@@ -767,21 +772,154 @@ class TestRhythmStageStateMachine(unittest.TestCase):
         )
         self.assertFalse(res.succeeded)
         self.assertEqual(res.stop_reason, "sign_not_found")
-        pitch_deltas = [dy for dx, dy in rt.camera_turns if dx == 0 and dy < 0]
+        pitch_deltas = [dy for dx, dy in rt.camera_turns if dx == 0 and dy != 0]
         self.assertTrue(pitch_deltas)
         self.assertTrue(all(abs(dy) <= 240 for dy in pitch_deltas))
-        self.assertEqual(sum(pitch_deltas), -1680)
+        down_deltas = [dy for dy in pitch_deltas if dy < 0]
+        up_deltas = [dy for dy in pitch_deltas if dy > 0]
+        self.assertEqual(sum(down_deltas), -1680)
+        self.assertEqual(sum(up_deltas), 480)
+        self.assertEqual(sum(pitch_deltas), -1200)
+        self.assertEqual(pitch_deltas, down_deltas + up_deltas)
+
+    def test_approach_sign_locked_target_continues_past_30s_and_succeeds(self) -> None:
+        frames = [
+            {
+                "ocr": [*_hud_hits()],
+                "bunny_sign": rev.SignHit(x=545, y=195, score=0.80, scale=0.78),
+                "interact_f_y": None,
+                "advance_after_captures": 18,
+            },
+            {
+                "ocr": [*_hud_hits(), _FakeHit("报名", (890, 430, 60, 32))],
+                "bunny_sign": rev.SignHit(x=545, y=210, score=0.90, scale=1.05),
+                "interact_f_y": 446,
+                "advance_on_key": "interact",
+            },
+            {
+                "ocr": [*_hud_hits(), _FakeHit("匹配中 1/4...", (110, 20, 120, 32))],
+                "banner": "LISTEN",
+            },
+        ]
+        rt = _FakeRuntime(frames)
+        start_t = rt.now
+        interact_time: list[float] = []
+        orig_press_key = rt.press_key
+
+        def track_press_key(target: str | int, *, post_delay: float = 0.4, allow_brief_focus: bool = False) -> bool:
+            if str(target) == "interact":
+                interact_time.append(rt.now)
+            return orig_press_key(target, post_delay=post_delay, allow_brief_focus=allow_brief_focus)
+
+        rt.press_key = track_press_key  # type: ignore[method-assign]
+
+        def step_sleep(sec: float) -> None:
+            rt.now += max(sec, 2.0)
+
+        res = run_rhythm_stage_loop(
+            rt,  # type: ignore[arg-type]
+            _FakeEventVision(),  # type: ignore[arg-type]
+            _FakeRhythmVision(),
+            max_rounds=1,
+            now_fn=lambda: rt.now,
+            sleep_fn=step_sleep,
+            turn_camera_fn=lambda r, dx, dy: rt.camera_turns.append((dx, dy)) or True,
+            run_dance_fn=lambda *_a, **_kw: SimpleNamespace(
+                rounds=1, notes_played=2, avg_bar_sec=2.0, outcome="completed"
+            ),
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 1)
+        self.assertEqual(len(interact_time), 1)
+        self.assertGreater(interact_time[0] - start_t, 30.0)
+        self.assertLess(interact_time[0] - start_t, 60.0)
+
+    def test_approach_sign_global_60s_hard_cap_when_target_stays_locked(self) -> None:
+        frames = [
+            {
+                "ocr": [*_hud_hits()],
+                "bunny_sign": rev.SignHit(x=545, y=200, score=0.82, scale=0.98),
+                "interact_f_y": None,
+            },
+        ]
+        rt = _FakeRuntime(frames)
+        start_t = rt.now
+
+        def step_sleep(sec: float) -> None:
+            rt.now += max(sec, 2.0)
+
+        res = run_rhythm_stage_loop(
+            rt,  # type: ignore[arg-type]
+            _FakeEventVision(),  # type: ignore[arg-type]
+            _FakeRhythmVision(),
+            max_rounds=1,
+            now_fn=lambda: rt.now,
+            sleep_fn=step_sleep,
+            turn_camera_fn=lambda r, dx, dy: rt.camera_turns.append((dx, dy)) or True,
+        )
+        self.assertFalse(res.succeeded)
+        self.assertEqual(res.stop_reason, "approach_timeout")
+        self.assertGreaterEqual(rt.now - start_t, 60.0)
+        self.assertLess(rt.now - start_t, 66.0)
+        self.assertTrue(any("60 秒" in msg for msg in rt.logs))
 
     def test_16x10_vertical_scale_accept_point(self) -> None:
         v_16_9 = rev.RhythmStageVision(vertical_scale_fn=lambda: 1.0)
         v_16_10 = rev.RhythmStageVision(vertical_scale_fn=lambda: 0.9)
-        self.assertEqual(v_16_9.accept_early_start_point(), (1226, 209))
-        self.assertEqual(v_16_10.accept_early_start_point(), (1226, 188))
+        self.assertEqual(v_16_9.accept_early_start_point(), (1238, 201))
+        self.assertEqual(v_16_10.accept_early_start_point(), (1238, 217))
+
+        import cv2
+        import numpy as np
+
+        if hasattr(cv2, "circle") and hasattr(np, "zeros"):
+            frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+            cv2.circle(frame, (1238, 215), 24, (90, 215, 245), -1)
+            # Thin countdown bar below the circle must be ignored in favor of the circle centroid.
+            cv2.rectangle(frame, (1185, 258), (1275, 263), (90, 215, 245), -1)
+            pt = v_16_10.find_yellow_accept_point(frame)
+            self.assertIsNotNone(pt)
+            assert pt is not None
+            self.assertLessEqual(abs(pt[0] - 1238), 2)
+            self.assertLessEqual(abs(pt[1] - 215), 2)
+            self.assertTrue(v_16_10.has_yellow_accept_circle(frame))
+
+    def test_16x10_bunny_sign_template_compensates_horizontal_stretch(self) -> None:
+        scale_box = [1.0]
+        vision = rev.RhythmStageVision(vertical_scale_fn=lambda: scale_box[0])
+        if vision._sign_front_tpl is None:
+            return
+        th, tw = vision._sign_front_tpl.shape[:2]
+        scale_box[0] = 0.9
+        rebuilt = vision._get_scaled_signs()
+        expected_w = round(tw * rev.SIGN_SCALES[0] / 0.9)
+        expected_h = round(th * rev.SIGN_SCALES[0])
+        self.assertEqual(rebuilt[0][2].shape[:2], (expected_h, expected_w))
+        self.assertGreater(expected_w, expected_h)
+        if vision._sign_tpl is not None:
+            ob_th, ob_tw = vision._sign_tpl.shape[:2]
+            ob_expected_w = round(ob_tw * rev.SIGN_SCALES[0])
+            ob_expected_h = round(ob_th * rev.SIGN_SCALES[0])
+            self.assertEqual(rebuilt[len(rev.SIGN_SCALES)][2].shape[:2], (ob_expected_h, ob_expected_w))
+
+        import cv2
+        import numpy as np
+
+        if hasattr(cv2, "resize") and hasattr(np, "zeros"):
+            stretched_w = round(tw / 0.9)
+            stretched = cv2.resize(vision._sign_front_tpl, (stretched_w, th), interpolation=cv2.INTER_LINEAR)
+            frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+            frame[180 : 180 + th, 400 : 400 + stretched_w] = stretched
+            hit = vision.detect_bunny_sign(frame)
+            self.assertIsNotNone(hit)
+            assert hit is not None
+            self.assertGreaterEqual(hit.score, 0.90)
 
     def test_task_config_pipeline_i18n_and_template_asset(self) -> None:
         self.assertEqual(rev.parse_max_rounds("unlimited"), 0)
         self.assertEqual(rev.parse_max_rounds("20"), 20)
         self.assertEqual(rev.parse_max_rounds(50), 50)
+        self.assertEqual(rev.parse_max_rounds(100), 100)
 
         tpl_path = ROOT / "resource" / "image" / "rhythm" / "sign_bunny_head.png"
         self.assertTrue(tpl_path.is_file())
@@ -802,7 +940,7 @@ class TestRhythmStageStateMachine(unittest.TestCase):
         self.assertIn("rhythm_stage", task_names)
         opt_cases = {c["name"]: c["pipeline_override"]["MaaPetit_RhythmStage"]["custom_action_param"]["max_rounds"]
                      for c in cfg["option"]["RhythmStage_MaxRounds"]["cases"]}
-        self.assertEqual(opt_cases, {"unlimited": 0, "10": 10, "20": 20, "50": 50})
+        self.assertEqual(opt_cases, {"unlimited": 0, "10": 10, "20": 20, "50": 50, "100": 100})
 
         common = json.loads((ROOT / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8-sig"))
         self.assertEqual(common["MaaPetit_RhythmStage"]["custom_action"], "maapetit.rhythm_stage")

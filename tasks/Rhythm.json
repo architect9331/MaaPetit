@@ -49,6 +49,17 @@
               }
             }
           }
+        },
+        {
+          "name": "100",
+          "label": "$option.RhythmStage_MaxRounds.case.100",
+          "pipeline_override": {
+            "MaaPetit_RhythmStage": {
+              "custom_action_param": {
+                "max_rounds": 100
+              }
+            }
+          }
         }
       ]
     }

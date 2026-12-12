@@ -71,10 +71,14 @@ STEER_DEADZONE_PX = 55
 STEER_GAIN = 0.26
 STEER_MAX_DX = 140
 STEER_STOP_ERR_PX = 380
-SWEEP_LEFT_DX = -260
-APPROACH_SIGN_TIMEOUT_SEC = 15.0
-SWEEP_PITCH_LEVEL_DY = -240
-SWEEP_PITCH_MAX_TOTAL_DY = 1680
+SWEEP_LEFT_DX = -150
+SWEEP_FULL_CIRCLE_STEPS = 24
+APPROACH_UNSEEN_TIMEOUT_SEC = 30.0
+APPROACH_GLOBAL_TIMEOUT_SEC = 60.0
+APPROACH_SIGN_TIMEOUT_SEC = APPROACH_UNSEEN_TIMEOUT_SEC
+SWEEP_PITCH_STEP_DY = 240
+SWEEP_PITCH_RESET_DOWN_TOTAL_DY = 1680
+SWEEP_PITCH_RAISE_BACK_TOTAL_DY = 480
 MAX_CONSECUTIVE_APPROACH_FAILURES = 1
 _EXIT_DIALOG_KEYWORDS = ("退出游戏", "返回登录", "确定退出", "离开游戏")
 _EXIT_CANCEL_KEYWORDS = ("取消", "继续游戏", "返回")
@@ -401,15 +405,25 @@ def _approach_sign(
     last_sign_hit = None
     lost_since: float | None = None
     sweep_steps = 0
-    pitch_leveled_dy = 0
+    pitch_reset_done = False
     prev_motion_frame: Any = None
     last_motion_at = now_fn()
     stall_count = 0
     close_since: float | None = None
-    deadline = now_fn() + APPROACH_SIGN_TIMEOUT_SEC
+    start_time = now_fn()
+    global_deadline = start_time + APPROACH_GLOBAL_TIMEOUT_SEC
+    last_seen_at = start_time
+    timeout_reason = "timeout_unseen"
 
     try:
-        while not runtime.stopped and now_fn() < deadline:
+        while not runtime.stopped:
+            now = now_fn()
+            if now >= global_deadline:
+                timeout_reason = "timeout_global"
+                break
+            if (now - last_seen_at) >= APPROACH_UNSEEN_TIMEOUT_SEC:
+                timeout_reason = "timeout_unseen"
+                break
             frame = runtime.capture()
             now = now_fn()
 
@@ -420,6 +434,7 @@ def _approach_sign(
             # Gate OCR strictly behind <2ms `[F]` template match so walking/sweeping runs zero OCR.
             if event_vision.detect_interact_f_y(frame) is not None:
                 if runtime.find_text(INTERACT_SIGNUP_KEYWORD, roi=INTERACT_LIST_ROI, frame=frame) is not None:
+                    last_seen_at = now
                     walker.stop()
                     outcome = _interact_with_signup_prompt(runtime, event_vision, frame, sleep_fn=sleep_fn)
                     if outcome in ("song_menu", "dialogue", "queue", "stopped"):
@@ -432,9 +447,9 @@ def _approach_sign(
 
             sign_hit = event_vision.detect_bunny_sign(frame, hint=last_sign_hit)
             if sign_hit is not None:
+                last_seen_at = now
                 lost_since = None
                 sweep_steps = 0
-                pitch_leveled_dy = 0
                 last_sign_hit = sign_hit
                 err_x = sign_hit.x - SIGN_TARGET_X
 
@@ -497,7 +512,7 @@ def _approach_sign(
                     last_sign_hit = None
                     turn_camera_fn(runtime, SWEEP_LEFT_DX, 0)
                     sweep_steps += 1
-                    if sweep_steps % 14 == 0:
+                    if sweep_steps % SWEEP_FULL_CIRCLE_STEPS == 0:
                         if _has_song_menu(runtime, frame):
                             return ("song_menu", frame)
                         if _has_signup_dialogue(runtime, frame):
@@ -505,21 +520,31 @@ def _approach_sign(
                         if _has_queue_ui(runtime, frame):
                             return ("queue", frame)
                         _recover_unexpected_ui(runtime, frame)
-                        step_budget = min(abs(SWEEP_PITCH_LEVEL_DY) * 3, SWEEP_PITCH_MAX_TOTAL_DY - pitch_leveled_dy)
-                        while step_budget > 0:
-                            chunk = min(abs(SWEEP_PITCH_LEVEL_DY), step_budget)
-                            turn_camera_fn(runtime, 0, -chunk)
-                            pitch_leveled_dy += chunk
-                            step_budget -= chunk
-                            if step_budget > 0 and not _sleep_stoppable(runtime, 0.04, sleep_fn):
-                                return ("stopped", None)
+                        if not pitch_reset_done:
+                            remaining_down = SWEEP_PITCH_RESET_DOWN_TOTAL_DY
+                            while remaining_down > 0:
+                                chunk = min(SWEEP_PITCH_STEP_DY, remaining_down)
+                                turn_camera_fn(runtime, 0, -chunk)
+                                remaining_down -= chunk
+                                if not _sleep_stoppable(runtime, 0.04, sleep_fn):
+                                    return ("stopped", None)
+                            remaining_up = SWEEP_PITCH_RAISE_BACK_TOTAL_DY
+                            while remaining_up > 0:
+                                chunk = min(SWEEP_PITCH_STEP_DY, remaining_up)
+                                turn_camera_fn(runtime, 0, chunk)
+                                remaining_up -= chunk
+                                if remaining_up > 0 and not _sleep_stoppable(runtime, 0.04, sleep_fn):
+                                    return ("stopped", None)
+                            pitch_reset_done = True
 
             if not _sleep_stoppable(runtime, 0.04, sleep_fn):
                 return ("stopped", None)
     finally:
         walker.release()
 
-    return ("retry", None)
+    if runtime.stopped:
+        return ("stopped", None)
+    return (timeout_reason, None)
 
 
 def _handle_dialogue_signup(
@@ -665,8 +690,11 @@ def _wait_in_queue(
                 "是否提前开始" in other_hit.text or event_vision.has_yellow_accept_circle(frame)
             ):
                 runtime.log("检测到队友发起「是否提前开始?」，点击右上角确认。")
-                accept_fn = getattr(event_vision, "accept_early_start_point", None)
-                accept_pt = accept_fn() if callable(accept_fn) else OTHER_EARLY_START_ACCEPT_PT
+                find_accept_fn = getattr(event_vision, "find_yellow_accept_point", None)
+                accept_pt = find_accept_fn(frame) if callable(find_accept_fn) else None
+                if accept_pt is None:
+                    accept_fn = getattr(event_vision, "accept_early_start_point", None)
+                    accept_pt = accept_fn() if callable(accept_fn) else OTHER_EARLY_START_ACCEPT_PT
                 runtime.click(
                     accept_pt[0],
                     accept_pt[1],
@@ -817,7 +845,7 @@ def run_rhythm_stage_loop(
 
     dance_runner = run_dance_fn or _default_run_dance
     rounds_cap = parse_max_rounds(max_rounds)
-    limit_desc = f"上限 {rounds_cap} 轮" if rounds_cap > 0 else "无上限"
+    limit_desc = f"上限 {rounds_cap} 轮" if rounds_cap > 0 else "无限循环"
     runtime.log(f"阿莱舞台自动节奏挑战已启动（默认第一首·简单节奏，循环轮数：{limit_desc}）。")
 
     completed_rounds = 0
@@ -886,7 +914,10 @@ def run_rhythm_stage_loop(
             else:
                 consecutive_approach_failures += 1
                 if max_approach_failures > 0 and consecutive_approach_failures >= max_approach_failures:
-                    runtime.log("超过 15 秒未找到「阿莱代班站牌」，已安全停机。")
+                    if outcome == "timeout_global":
+                        runtime.log("超过 60 秒未能到达「阿莱代班站牌」并完成报名交互，已安全停机。")
+                        return RhythmStageResult(False, completed_rounds, "approach_timeout")
+                    runtime.log("超过 30 秒未锁定「阿莱代班站牌」，已安全停机。")
                     return RhythmStageResult(False, completed_rounds, "sign_not_found")
             continue
 
