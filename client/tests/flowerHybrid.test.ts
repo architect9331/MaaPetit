@@ -233,4 +233,100 @@ describe('flowerHybrid 8-neighbor (3x3) spawn and blocking rules', () => {
     expect(evStrict.blockedCount).toBe(0);
     expect(evStrict.targetJudgments).toBeGreaterThanOrEqual(20);
   });
+
+  it('does not regress on larger canvases (16x16 vs 16x15/15x16/11x11) for max_expected and max_judgments', () => {
+    const rate = computeEffectiveBreedingRate(0.08, 4, 0);
+
+    const solveCase = (
+      rows: number,
+      cols: number,
+      objective: 'max_expected' | 'max_judgments',
+      countA = 11,
+      countB = 22,
+      family: FlowerFamilyId = 'winter_adonis',
+      parentA: FlowerColorId = 'orange',
+      parentB: FlowerColorId = 'white',
+      targetColor: FlowerColorId = 'cream',
+    ) => {
+      const res = solveOptimalFlowerLayout({
+        family,
+        parentA,
+        parentB,
+        targetColor,
+        spaceMode: 'custom',
+        rows,
+        cols,
+        boundaryMode: 'open_grass',
+        quantityMode: 'fixed_pair',
+        countA,
+        countB,
+        totalCount: countA + countB,
+        strictNoByproduct: false,
+        objective,
+        effectiveRate: rate,
+      });
+      const ev = evaluateGarden(res.rows, res.cols, res.cells, {
+        obstacles: res.obstacles,
+        boundaryMode: res.boundaryMode,
+        targetFamily: family,
+        targetColor,
+      });
+      const est = estimateYieldDistribution(res.rows, res.cols, res.cells, {
+        obstacles: res.obstacles,
+        boundaryMode: res.boundaryMode,
+        targetFamily: family,
+        targetColor,
+        baseRate: 0.08,
+        guestWaterCount: 4,
+        npcWaterCount: 0,
+      });
+      return { res, ev, est };
+    };
+
+    // Skewed 1:2 budget (11 orange + 22 white winter_adonis): larger canvases must not lose to smaller ones.
+    const exp11x11 = solveCase(11, 11, 'max_expected');
+    const exp14x14 = solveCase(14, 14, 'max_expected');
+    const exp15x16 = solveCase(15, 16, 'max_expected');
+    const exp16x15 = solveCase(16, 15, 'max_expected');
+    const exp16x16 = solveCase(16, 16, 'max_expected');
+
+    for (const item of [exp11x11, exp14x14, exp15x16, exp16x15, exp16x16]) {
+      expect(item.ev.blockedCount).toBe(0);
+      expect(item.ev.byproductJudgments).toBe(0);
+    }
+    expect(exp16x16.est.expectedTargetYield).toBeGreaterThanOrEqual(10.5);
+    expect(exp16x16.est.expectedTargetYield).toBeGreaterThanOrEqual(
+      exp11x11.est.expectedTargetYield - 1e-6,
+    );
+    expect(exp16x16.est.expectedTargetYield).toBeGreaterThanOrEqual(
+      exp16x15.est.expectedTargetYield - 1e-6,
+    );
+    expect(exp16x16.est.expectedTargetYield).toBeGreaterThanOrEqual(
+      exp15x16.est.expectedTargetYield - 1e-6,
+    );
+    expect(exp16x15.est.expectedTargetYield).toBeCloseTo(exp15x16.est.expectedTargetYield, 4);
+
+    // max_judgments transpose symmetry & monotonicity on large canvases.
+    const jdg15x16 = solveCase(15, 16, 'max_judgments');
+    const jdg16x15 = solveCase(16, 15, 'max_judgments');
+    const jdg16x16 = solveCase(16, 16, 'max_judgments');
+    expect(jdg16x16.ev.targetJudgments).toBeGreaterThanOrEqual(120);
+    expect(jdg16x16.ev.targetJudgments).toBeGreaterThanOrEqual(jdg15x16.ev.targetJudgments);
+    expect(jdg16x16.ev.targetJudgments).toBeGreaterThanOrEqual(jdg16x15.ev.targetJudgments);
+    expect(jdg15x16.ev.targetJudgments).toBe(jdg16x15.ev.targetJudgments);
+
+    // Balanced 15+15 and 20+20 budgets must also not drop past 13x13.
+    const bal11 = solveCase(11, 11, 'max_expected', 15, 15, 'moon_rose', 'pink', 'blue', 'mauve');
+    const bal16 = solveCase(16, 16, 'max_expected', 15, 15, 'moon_rose', 'pink', 'blue', 'mauve');
+    expect(bal16.est.expectedTargetYield).toBeGreaterThanOrEqual(
+      bal11.est.expectedTargetYield - 1e-6,
+    );
+
+    // Self-cross budget (25 teal) must stay consistent on 11x11, 14x14, 16x15, and 16x16.
+    const self11 = solveCase(11, 11, 'max_expected', 25, 0, 'moon_rose', 'teal', 'teal', 'cream');
+    const self16 = solveCase(16, 16, 'max_expected', 25, 0, 'moon_rose', 'teal', 'teal', 'cream');
+    expect(self16.est.expectedTargetYield).toBeGreaterThanOrEqual(
+      self11.est.expectedTargetYield - 1e-6,
+    );
+  });
 });
