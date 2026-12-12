@@ -9,6 +9,7 @@ import {
   Play,
   StopCircle,
   Loader2,
+  MonitorUp,
 } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -54,6 +55,11 @@ import { PermissionModal } from './toolbar/PermissionModal';
 import { PreflightDialog } from './PreflightDialog';
 import { preflightIssues, type PreflightIssue } from '@/utils/preflight';
 import { ScheduleButton } from './toolbar/ScheduleButton';
+
+import { desktopCloneService } from '@/services/desktopCloneService';
+import { DesktopCloneDialog } from './DesktopCloneDialog';
+
+
 import {
   startGlobalCallbackListener,
   waitForResResult,
@@ -173,7 +179,42 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
       globalOptionValues: state.globalOptionValues,
     })),
   );
+  
+  
+  // 桌面分身
+  const [desktopCloneAvailable, setDesktopCloneAvailable] = useState(false);
+  const [isDesktopCloneChild, setIsDesktopCloneChild] = useState(false);
+  const [showDesktopCloneDialog, setShowDesktopCloneDialog] = useState(false);
 
+  
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    Promise.all([
+      desktopCloneService.isSupported(),
+      desktopCloneService.isChildInstance(),
+    ])
+      .then(([supported, isChild]) => {
+        console.log('desktop clone supported:', supported);
+        console.log('desktop clone is child:', isChild);
+        if (!active) return;
+        setDesktopCloneAvailable(supported);
+        setIsDesktopCloneChild(isChild);
+        
+      })
+      .catch((error) => {
+        log.warn('检查桌面分身支持状态失败:', error);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  
+
+
+
+  //
   const [isStarting, setIsStarting] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [showSchedulePanel, setShowSchedulePanel] = useState(false);
@@ -1810,7 +1851,23 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
         >
           <Plus className="w-4 h-4" />
           <span className="hidden sm:inline">{t('taskList.addTask')}</span>
+
+        {/* 桌面分身 */}
         </button>
+          {desktopCloneAvailable && !isDesktopCloneChild && (
+          <button
+            type="button"
+            onClick={() => setShowDesktopCloneDialog(true)}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm transition-colors text-text-secondary hover:bg-bg-hover hover:text-text-primary"
+            title={t('desktopClone.open')}
+          >
+            <MonitorUp className="w-4 h-4" />
+            <span className="hidden sm:inline">{t('desktopClone.open')}</span>
+          </button>
+        )}
+        {showDesktopCloneDialog && (
+          <DesktopCloneDialog onClose={() => setShowDesktopCloneDialog(false)} />
+        )}
       </div>
 
       {/* 右侧执行按钮组 */}

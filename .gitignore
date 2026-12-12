@@ -21,6 +21,10 @@
 /venv/
 /client/src-tauri/gen/schemas/
 
+# Desktop Clone Host build outputs
+/client/desktop-clone-host/bin/
+/client/desktop-clone-host/obj/
+
 # Development logs and caches
 *.log
 *.tsbuildinfo

@@ -364,6 +364,22 @@ export default {
     reset: '重設',
   },
 
+  desktopClone: {
+    title: '桌面分身',
+    open: '桌面分身',
+    description: '在獨立 Windows 工作階段中執行 MaaPetit。分身使用獨立資料目錄，需在分身視窗中另行設定。',
+    profileNotice: '僅使用 Windows 官方 Child Session API；不會修改 RDP 服務、登錄檔、termsrv 或第三方修補程式。',
+    loading: '正在讀取桌面分身狀態…',
+    ready: 'Windows Child Session 已啟用，尚未連線。',
+    disabled: 'Windows 尚未啟用 Child Session。',
+    connecting: '正在連線至 Windows 子工作階段…',
+    connected: '已連線至 Windows 工作階段 {{sessionId}}。',
+    start: '啟動分身',
+    stop: '關閉分身',
+  },
+
+
+
   // 標題列
   titleBar: {
     newTab: '新標籤頁',

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use tauri::Manager;
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 use ws_broadcast::WsBroadcast;
+use crate::commands::desktop_clone::DesktopCloneState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -27,6 +28,7 @@ pub fn run() {
     commands::system::migrate_legacy_autostart();
 
     tauri::Builder::default()
+        .manage(DesktopCloneState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -365,6 +367,12 @@ pub fn run() {
             commands::system::retry_load_maa_library,
             commands::system::check_vcredist_missing,
             commands::system::get_maa_library_failure,
+            commands::desktop_clone::desktop_clone_is_supported,
+            commands::desktop_clone::desktop_clone_is_child_instance,
+            commands::desktop_clone::desktop_clone_status,
+            commands::desktop_clone::desktop_clone_start,
+            commands::desktop_clone::desktop_clone_stop,
+            commands::desktop_clone::desktop_clone_mark_ready,
             commands::system::autostart_enable,
             commands::system::autostart_disable,
             commands::system::autostart_is_enabled,

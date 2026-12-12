@@ -640,9 +640,14 @@ fn collect_recent_collection_files(data_dir: &Path) -> Result<Vec<ExportEntry>, 
 
 pub fn resolve_local_file_path(filename: &str) -> Result<PathBuf, String> {
     let exe_dir = get_exe_directory()?;
+    resolve_local_file_path_from_base(&exe_dir, filename)
+}
+
+fn resolve_local_file_path_from_base(exe_dir: &Path, filename: &str) -> Result<PathBuf, String> {
+    let normalized_exe_dir = normalize_path(&exe_dir.to_string_lossy());
     let file_path = normalize_path(&exe_dir.join(filename).to_string_lossy());
     // 防止路径穿越，确保仍在 exe 目录下
-    if !file_path.starts_with(&exe_dir) {
+    if !file_path.starts_with(&normalized_exe_dir) {
         return Err(format!("非法文件路径: {}", filename));
     }
     Ok(file_path)
@@ -693,6 +698,28 @@ pub fn get_exe_dir() -> Result<String, String> {
 pub fn get_data_dir() -> Result<String, String> {
     let data_dir = get_app_data_dir()?;
     Ok(data_dir.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod local_file_path_tests {
+    use super::*;
+
+    #[test]
+    fn allows_files_when_base_contains_parent_segments() {
+        let exe_dir = PathBuf::from("workspace/client/src-tauri/../..");
+
+        assert_eq!(
+            resolve_local_file_path_from_base(&exe_dir, "interface.json").unwrap(),
+            PathBuf::from("workspace/interface.json")
+        );
+    }
+
+    #[test]
+    fn rejects_paths_outside_normalized_base() {
+        let exe_dir = PathBuf::from("workspace/client/src-tauri/../..");
+
+        assert!(resolve_local_file_path_from_base(&exe_dir, "../outside.json").is_err());
+    }
 }
 
 /// 清空目录内容，保留目录本身。返回成功删除的条目数（子目录整体计 1 条）。

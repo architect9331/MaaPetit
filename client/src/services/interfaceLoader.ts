@@ -423,6 +423,21 @@ function getDirectoryFromPath(filePath: string): string {
   return filePath.substring(0, lastSlash);
 }
 
+function cleanPath(p: string): string {
+  const isWin = /^[A-Za-z]:/.test(p);
+  const sep = isWin ? '\\' : '/';
+  const parts = p.split(/[\\/]/);
+  const out: string[] = [];
+  for (const part of parts) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') out.pop();
+    else out.push(part);
+  }
+  return out.join(sep);
+}
+
+
+
 /**
  * 加载 interface.json
  *
@@ -439,6 +454,7 @@ export async function autoLoadInterface(): Promise<LoadResult> {
 
   // Tauri 环境：通过 Rust 读取本地文件
   if (isTauri()) {
+
     log.info('Tauri 环境，加载 interface.json');
     // 获取 exe 目录的绝对路径作为 basePath
     const exeDir = await getExeDir();
@@ -446,7 +462,7 @@ export async function autoLoadInterface(): Promise<LoadResult> {
     log.info('basePath (绝对路径):', basePath);
 
     // 获取数据目录（macOS 使用 Application Support，其他平台同 basePath）
-    const dataPath = await getDataDir();
+    const dataPath = cleanPath(await getDataDir());
     log.info('dataPath (数据目录):', dataPath);
 
     const pi = await loadInterfaceFromLocal(interfacePath);

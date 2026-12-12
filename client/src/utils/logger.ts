@@ -144,7 +144,7 @@ function createLogMethodFactory(isRoot: boolean): LoggingMethodFactory {
       const moduleName = isRoot ? '' : String(loggerName);
       const prefix = moduleName ? `[${timestamp}][${moduleName}]` : `[${timestamp}]`;
       rawMethod(prefix, ...args);
-
+      console.trace(...args);
       if (fileWriter.canAcceptLogs()) {
         fileWriter.enqueue(
           methodName,

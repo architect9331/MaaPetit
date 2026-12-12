@@ -364,6 +364,22 @@ export default {
     reset: '초기화',
   },
 
+
+  desktopClone: {
+    title: '데스크톱 분신',
+    open: '데스크톱 분신',
+    description: '별도의 Windows 세션에서 MaaPetit을 실행합니다. 분신은 별도 데이터 디렉터리를 사용하며 따로 설정해야 합니다.',
+    profileNotice: 'Windows 공식 Child Session API만 사용합니다. RDP 서비스, 레지스트리, termsrv 또는 타사 패치를 수정하지 않습니다.',
+    loading: '분신 상태를 확인하는 중…',
+    ready: 'Windows Child Session이 활성화되었지만 연결되지 않았습니다.',
+    disabled: 'Windows Child Session이 활성화되지 않았습니다.',
+    connecting: 'Windows 자식 세션에 연결하는 중…',
+    connected: 'Windows 세션 {{sessionId}}에 연결되었습니다.',
+    start: '분신 시작',
+    stop: '분신 종료',
+  },
+
+  
   // 타이틀바
   titleBar: {
     newTab: '새 탭',

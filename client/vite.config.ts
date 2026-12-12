@@ -135,9 +135,9 @@ export default defineConfig(async () => ({
   },
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
-    port: 1420,
+    port: 5179,
     strictPort: true,
-    host: host || (allowLanAccess ? "0.0.0.0" : false),
+    host: host || (allowLanAccess ? "0.0.0.0" : "127.0.0.1"),
     hmr: host
       ? {
           protocol: "ws",
@@ -153,7 +153,7 @@ export default defineConfig(async () => ({
       allow: [path.resolve(__dirname), path.resolve(__dirname, "../resource/data")],
     },
     // 开发时将 /api 代理到 axum 后端（port 12701）
-    // 用于浏览器直接打开 localhost:1420 时访问后端 API
+    // 用于浏览器直接打开 localhost:5179 时访问后端 API
     proxy: {
       "/xbgd-dev-api": {
         target: "https://xbgd.sanha2333.cn",

@@ -364,6 +364,22 @@ export default {
     desktopOnly: '仅桌面端可用',
   },
 
+  desktopClone: {
+    title: '桌面分身',
+    open: '桌面分身',
+    description: '在独立 Windows 会话中运行 MaaPetit。分身使用独立的数据目录，需要在分身窗口中单独配置。',
+    profileNotice: '仅调用 Windows 官方 Child Session API；不会修改 RDP 服务、注册表、termsrv 或第三方补丁。',
+    loading: '正在读取桌面分身状态…',
+    ready: 'Windows Child Session 已启用，尚未连接。',
+    disabled: 'Windows 尚未启用 Child Session。',
+    connecting: '正在连接 Windows 子会话…',
+    connected: '已连接 Windows 会话 {{sessionId}}。',
+    start: '启动分身',
+    stop: '关闭分身',
+  },
+
+
+
   // 标题栏
   titleBar: {
     newTab: '新标签页',

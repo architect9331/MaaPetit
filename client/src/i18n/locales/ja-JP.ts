@@ -364,6 +364,23 @@ export default {
     reset: 'リセット',
   },
 
+
+
+  desktopClone: {
+    title: 'デスクトップ分身',
+    open: 'デスクトップ分身',
+    description: '独立した Windows セッションで MaaPetit を実行します。分身は専用データ領域を使い、個別の設定が必要です。',
+    profileNotice: 'Windows 公式 Child Session API のみを使用します。RDP サービス、レジストリ、termsrv、第三者パッチは変更しません。',
+    loading: '分身の状態を確認中…',
+    ready: 'Windows Child Session は有効ですが、未接続です。',
+    disabled: 'Windows Child Session が有効になっていません。',
+    connecting: 'Windows 子セッションに接続中…',
+    connected: 'Windows セッション {{sessionId}} に接続しました。',
+    start: '分身を起動',
+    stop: '分身を終了',
+  },
+  
+
   // タイトルバー
   titleBar: {
     newTab: '新しいタブ',

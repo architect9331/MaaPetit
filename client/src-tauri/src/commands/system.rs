@@ -45,6 +45,8 @@ pub struct Cli {
     pub instance: Option<String>,
     #[arg(short = 'q', long = "quit-after-run")]
     pub quit_after_run: bool,
+    #[arg(long = "desktop-clone")]
+    pub desktop_clone: bool,
 }
 
 pub fn init_cli() -> &'static Cli {
@@ -68,6 +70,10 @@ pub fn init_cli() -> &'static Cli {
         }
         cli
     })
+}
+
+pub fn is_desktop_clone_instance() -> bool {
+    CLI.get().map(|cli| cli.desktop_clone).unwrap_or(false)
 }
 
 fn get_cli_help_text() -> String {
@@ -95,6 +101,9 @@ MXU 命令行参数
       以开机自启动模式运行，并触发自动执行逻辑
       通常由 MXU 创建的系统自启动任务自动传入
 
+  --desktop-clone
+      使用独立的数据目录运行桌面分身实例（仅内部启动使用）
+      
   -i, --instance <实例名>
       指定自动执行时使用的实例名
       仅在 --autostart 模式下生效

@@ -364,6 +364,21 @@ export default {
     desktopOnly: 'Desktop only',
   },
 
+
+  desktopClone: {
+    title: 'Desktop Clone',
+    open: 'Desktop Clone',
+    description: 'Run MaaPetit in a separate Windows session. The clone has its own data directory and must be configured separately.',
+    profileNotice: 'Uses only the official Windows Child Session API. It does not modify RDP services, the registry, termsrv, or third-party patches.',
+    loading: 'Reading desktop clone status…',
+    ready: 'Windows Child Session is enabled and disconnected.',
+    disabled: 'Windows Child Session is not enabled.',
+    connecting: 'Connecting to the Windows child session…',
+    connected: 'Connected to Windows session {{sessionId}}.',
+    start: 'Start clone',
+    stop: 'Close clone',
+  },
+
   // Title bar
   titleBar: {
     newTab: 'New Tab',

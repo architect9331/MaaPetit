@@ -615,6 +615,7 @@ function App() {
 
       // 加载用户配置（mxu-{项目名}.json）- 从数据目录加载
       const projectName = result.interface.name;
+      console.log('谁添加的../../?', result.dataPath);
       let config = await loadConfig(result.dataPath, projectName);
 
       // loadConfig 已保证返回结构有效，这里再兜一层，避免任何路径把非法值传到下游
@@ -1098,7 +1099,9 @@ function App() {
       setUpdateStartupReady(true);
     } catch (err) {
       log.error('加载 interface.json 失败:', err);
-      setErrorMessage(err instanceof Error ? err.message : t('taskRuntime.loadFailed'));
+      setErrorMessage(
+        err instanceof Error ? err.message : typeof err === 'string' ? err : t('taskRuntime.loadFailed'),
+      );
       setLoadingState('error');
       // 加载失败时保持禁用自动持久化，防止错误状态覆盖用户配置
       setConfigPersistenceReady(false);

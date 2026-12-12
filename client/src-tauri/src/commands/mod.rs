@@ -45,6 +45,8 @@ pub mod update;
 mod update_mirrors;
 pub mod user_routes;
 mod window_diagnostics;
+pub mod desktop_clone;
+
 
 // 重新导出类型（供 lib.rs 使用）
 pub use app_config::AppConfigState;
