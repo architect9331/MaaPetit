@@ -271,8 +271,7 @@ class CatchOcrResult:
 def is_radiant_catch_text(texts: Iterable[str]) -> bool:
     """Return True when catch OCR lines indicate a radiant (`焕彩`) individual."""
     lines = list(texts)
-    joined = "".join(lines)
-    compact = "".join(joined.split()).replace("煥", "焕").replace("發", "发")
+    joined = "".join("".join(lines).split()).replace("煥", "焕").replace("發", "发")
     if any(kw in joined for kw in _RADIANT_KEYWORDS):
         return True
     if _ENGLISH_RADIANT_CATCH_RE.search(normalize_english_ocr_text(" ".join(lines))):
