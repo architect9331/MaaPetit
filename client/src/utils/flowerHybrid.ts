@@ -2799,7 +2799,7 @@ function solveMultiColorOnCanvas(
   sideOf.fill(-1);
   const side0: number[] = [];
   const side1: number[] = [];
-  for (let start = 0; start < K; start++) {
+  for (let start = 0; start <= K; start++) {
     const root = start === 0 ? bfsRoot : start;
     if (root < 1 || root > K || sideOf[root] !== -1) continue;
     sideOf[root] = 0;
@@ -3501,7 +3501,8 @@ export function solveMultiRecipeFlowerLayout(params: SolveMultiRecipeParams): So
         (r) => (r.parentA === hub && r.parentB === repSec) || (r.parentA === repSec && r.parentB === hub),
       ) ?? recipes[0];
 
-    const baseRes = solveOptimalFlowerLayout({
+    const effectiveTotal = Math.max(parentColors.length, params.totalCount);
+    let baseRes = solveOptimalFlowerLayout({
       family: params.family,
       parentA: hub,
       parentB: repSec,
@@ -3514,11 +3515,31 @@ export function solveMultiRecipeFlowerLayout(params: SolveMultiRecipeParams): So
       quantityMode: effectiveQuantityMode,
       countA: reqHub,
       countB: sumReqSecs,
-      totalCount: Math.max(parentColors.length, params.totalCount),
+      totalCount: effectiveTotal,
       strictNoByproduct: params.strictNoByproduct && hubHasSelfByproduct,
       objective: params.objective,
       effectiveRate: params.effectiveRate,
     });
+    if (effectiveQuantityMode === 'auto_split' && baseRes.usedB < secondaries.length) {
+      baseRes = solveOptimalFlowerLayout({
+        family: params.family,
+        parentA: hub,
+        parentB: repSec,
+        targetColor: repRecipe.result,
+        spaceMode: params.spaceMode,
+        rows: params.rows,
+        cols: params.cols,
+        obstacles: params.obstacles,
+        boundaryMode: params.boundaryMode,
+        quantityMode: 'fixed_pair',
+        countA: Math.max(1, effectiveTotal - secondaries.length),
+        countB: secondaries.length,
+        totalCount: effectiveTotal,
+        strictNoByproduct: params.strictNoByproduct && hubHasSelfByproduct,
+        objective: params.objective,
+        effectiveRate: params.effectiveRate,
+      });
+    }
 
     // 按接触到的中心亲本邻接度，将骨架中的副亲本格均衡着色到各副亲本颜色
     const secCells: Array<{ idx: number; hubDeg: number }> = [];

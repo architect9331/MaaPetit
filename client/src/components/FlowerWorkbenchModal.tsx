@@ -490,7 +490,7 @@ export function FlowerWorkbenchModal({
     return out;
   }, [parentColors, colorCounts, maxFlowerCount, isSelfCross]);
 
-  const minTotalForAutoSplit = Math.max(2, parentColors.length);
+  const minTotalForAutoSplit = Math.min(maxFlowerCount, Math.max(2, parentColors.length));
   const effTotalCount = Math.max(minTotalForAutoSplit, Math.min(maxFlowerCount, totalCount));
   const deferredColorCounts = useDeferredValue(effColorCounts);
   const deferredTotalCount = useDeferredValue(effTotalCount);

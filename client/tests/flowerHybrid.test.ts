@@ -457,5 +457,35 @@ describe('flowerHybrid 8-neighbor (3x3) spawn and blocking rules', () => {
     expect(portEv.byproductJudgments).toBe(0);
     expect(portEv.blockedCount).toBe(0);
     expect(portEv.outcomeCounts.filter((o) => o.isTarget)).toHaveLength(2);
+
+    // 4. 5-color star in auto_split with small totalCount (5 and 6) must still include every selected color
+    for (const smallTotal of [5, 6]) {
+      const smallStar = solveMultiRecipeFlowerLayout({
+        family: 'winter_adonis',
+        recipes: winterRecs,
+        spaceMode: 'unbounded',
+        rows: 7,
+        cols: 7,
+        boundaryMode: 'open_grass',
+        quantityMode: 'auto_split',
+        colorCounts: {},
+        totalCount: smallTotal,
+        strictNoByproduct: false,
+        objective: 'max_expected',
+        effectiveRate: rate,
+      });
+      expect(smallStar.totalUsed).toBe(smallTotal);
+      for (const col of starTopo.parentColors) {
+        expect(smallStar.usedByColor[col]).toBeGreaterThanOrEqual(1);
+        expect(smallStar.bestSplitByColor?.[col]).toBeGreaterThanOrEqual(1);
+      }
+      const smallEv = evaluateGarden(smallStar.rows, smallStar.cols, smallStar.cells, {
+        obstacles: smallStar.obstacles,
+        boundaryMode: smallStar.boundaryMode,
+        targetFamily: 'winter_adonis',
+        targetColors: starTopo.targetColors,
+      });
+      expect(smallEv.outcomeCounts.filter((o) => o.isTarget)).toHaveLength(4);
+    }
   });
 });
