@@ -46,7 +46,7 @@ pub(super) fn upload(
         return Err("diagnostic upload cancelled".into());
     }
     ACTIVE_UPLOADS
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
             (count < 2).then_some(count + 1)
         })
         .map_err(|_| "diagnostic upload concurrency limit reached".to_string())?;

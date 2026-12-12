@@ -29,10 +29,10 @@ const MIN_MAAFW_VERSION: &str = "5.12.1";
 #[cfg(any(target_os = "linux", test))]
 const MIN_LINUX_MAAFW_VERSION: &str = "5.13.0-beta.3";
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 const MIN_MACOS_MAAFW_VERSION: &str = "5.10.0-beta.1";
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 const MIN_MACOS_VERSION_MAJOR: u64 = 14;
 
 /// ControllerPool 复用时的合成 conn_id（负数，避免与 MaaFramework 正数 ID 冲突）
@@ -42,13 +42,13 @@ fn next_synthetic_conn_id() -> i64 {
     SYNTHETIC_CONN_ID.fetch_sub(1, Ordering::Relaxed)
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn macos_window_id(handle: u64) -> Result<u32, String> {
     u32::try_from(handle)
         .map_err(|_| format!("Invalid macOS window handle '{handle}': value exceeds u32::MAX"))
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn macos_system_version_supported(current: &str) -> Result<bool, String> {
     let normalized = current.trim();
     if normalized.is_empty() {
@@ -134,7 +134,7 @@ fn ensure_macos_system_version() -> Result<(), String> {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn macos_maafw_version_supported(current: &str) -> bool {
     let Ok(current) = semver::Version::parse(current.trim().trim_start_matches('v')) else {
         return false;
