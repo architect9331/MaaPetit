@@ -2,7 +2,7 @@
 use serde::Deserialize;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::process::{Child, Command};
+
 use std::sync::Mutex;
 use tauri::State;
 
@@ -10,9 +10,19 @@ const ERROR_NOT_FOUND: i32 = 1168;
 
 #[derive(Default)]
 pub struct DesktopCloneState {
-    process: Mutex<Option<Child>>,
+    #[cfg(target_os = "windows")]
+    process: Mutex<Option<HelperProcess>>,
     session_id: Mutex<Option<u32>>,
 }
+
+#[cfg(target_os = "windows")]
+struct HelperProcess {
+    handle: isize,
+    process_id: u32,
+}
+
+#[cfg(target_os = "windows")]
+unsafe impl Send for HelperProcess {}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DesktopCloneStatus {
@@ -105,15 +115,14 @@ fn status_impl(state: &DesktopCloneState) -> Result<DesktopCloneStatus, String> 
             .process
             .lock()
             .map_err(|_| "桌面分身进程状态锁已损坏".to_string())?;
-        let helper_running = match process.as_mut() {
-            Some(child) => match child.try_wait() {
-                Ok(Some(_)) => {
-                    *process = None;
+        let helper_running = match process.as_ref() {
+            Some(helper) => match helper_process_running(helper)? {
+                true => true,
+                false => {
+                    if let Some(helper) = process.take() {
+                        close_helper_process(helper);
+                    }
                     false
-                }
-                Ok(None) => true,
-                Err(error) => {
-                    return Err(format!("检查桌面分身宿主进程失败：{error}"));
                 }
             },
             None => false,
@@ -174,38 +183,19 @@ fn start_impl(state: &DesktopCloneState) -> Result<(), String> {
             .process
             .lock()
             .map_err(|_| "桌面分身进程状态锁已损坏".to_string())?;
-        if let Some(child) = process.as_mut() {
-            match child.try_wait() {
-                Ok(None) => return Ok(()),
-                Ok(Some(_)) => *process = None,
-                Err(error) => {
-                    return Err(format!("检查桌面分身宿主进程失败：{error}"));
-                }
+        if let Some(helper) = process.as_ref() {
+            if helper_process_running(helper)? {
+                return Ok(());
+            }
+            if let Some(helper) = process.take() {
+                close_helper_process(helper);
             }
         }
 
-        if try_get_child_session_id()?.is_some() {
-            return Err(
-                "检测到现有 Windows Child Session。为避免接管其他程序的会话，请先关闭该会话后重试。"
-                    .to_string(),
-            );
-        }
-
-        unsafe {
-            if WTSEnableChildSessions(1) == 0 {
-                return Err(format!(
-                    "Windows 无法启用 Child Session：{}",
-                    std::io::Error::last_os_error()
-                ));
-            }
-        }
-        if !child_sessions_enabled()? {
-            return Err("Windows 未确认 Child Session 已启用。".to_string());
-        }
         clear_clone_ready_marker()?;
 
         let helper = helper_path().ok_or_else(|| {
-            "找不到 MaaPetit.exe，请重新构建或安装客户端。".to_string()
+            "找不到 DesktopCloneHost.exe，请先构建桌面分身辅助程序。".to_string()
         })?;
 
         let executable = crate::commands::utils::get_exe_directory()
@@ -218,17 +208,16 @@ fn start_impl(state: &DesktopCloneState) -> Result<(), String> {
             ));
         }
             
-        let child = Command::new(&helper)
-            .arg(executable)
-            .spawn()
-            .map_err(|error| format!("启动桌面分身宿主失败：{error}"))?;
+        // The helper manifest requires elevation. ShellExecuteEx("runas") is
+        // intentional: Command::spawn/CreateProcess cannot display the UAC prompt.
+        let helper_process = launch_helper_elevated(&helper, &executable)?;
 
         log::info!(
-            "Started desktop clone RDP host (pid={}, path={})",
-            child.id(),
+            "Started elevated desktop clone RDP host (pid={}, path={})",
+            helper_process.process_id,
             helper.display()
         );
-        *process = Some(child);
+        *process = Some(helper_process);
         *state
             .session_id
             .lock()
@@ -254,17 +243,8 @@ fn stop_impl(state: &DesktopCloneState) -> Result<(), String> {
             .process
             .lock()
             .map_err(|_| "桌面分身进程状态锁已损坏".to_string())?;
-        let helper_was_running = match process.as_mut() {
-            Some(child) => match child.try_wait() {
-                Ok(Some(_)) => {
-                    *process = None;
-                    false
-                }
-                Ok(None) => true,
-                Err(error) => {
-                    return Err(format!("检查桌面分身宿主进程失败：{error}"));
-                }
-            },
+        let helper_was_running = match process.as_ref() {
+            Some(helper) => helper_process_running(helper)?,
             None => false,
         };
         let tracked_session = *state
@@ -273,6 +253,9 @@ fn stop_impl(state: &DesktopCloneState) -> Result<(), String> {
             .map_err(|_| "桌面分身会话状态锁已损坏".to_string())?;
 
         if !helper_was_running && tracked_session.is_none() {
+            if let Some(helper) = process.take() {
+                close_helper_process(helper);
+            }
             return Ok(());
         }
 
@@ -302,15 +285,8 @@ fn stop_impl(state: &DesktopCloneState) -> Result<(), String> {
             .map_err(|_| "桌面分身会话状态锁已损坏".to_string())? = None;
         drop(process);
 
-        if let Some(mut child) = child {
-            if let Err(error) = child.kill() {
-                if error.kind() != std::io::ErrorKind::InvalidInput {
-                    return Err(format!("关闭桌面分身宿主失败：{error}"));
-                }
-            }
-            child
-                .wait()
-                .map_err(|error| format!("等待桌面分身宿主退出失败：{error}"))?;
+        if let Some(helper) = child {
+            terminate_helper_process(helper)?;
         }
         clear_clone_ready_marker()?;
         log::info!("Stopped MaaPetit desktop clone");
@@ -322,6 +298,126 @@ fn stop_impl(state: &DesktopCloneState) -> Result<(), String> {
         let _ = state;
         Err("桌面分身目前仅支持 Windows。".to_string())
     }
+}
+
+
+#[cfg(target_os = "windows")]
+fn launch_helper_elevated(helper: &std::path::Path, executable: &std::path::Path) -> Result<HelperProcess, String> {
+    use std::os::windows::ffi::OsStrExt;
+    let verb: Vec<u16> = "runas".encode_utf16().chain(Some(0)).collect();
+    let file: Vec<u16> = helper.as_os_str().encode_wide().chain(Some(0)).collect();
+    let parameters_text = format!("\"{}\"", executable.display());
+    let parameters: Vec<u16> = parameters_text.encode_utf16().chain(Some(0)).collect();
+    let directory: Vec<u16> = helper.parent().unwrap_or_else(|| std::path::Path::new("."))
+        .as_os_str().encode_wide().chain(Some(0)).collect();
+
+    let mut info: ShellExecuteInfoW = unsafe { std::mem::zeroed() };
+    info.cb_size = std::mem::size_of::<ShellExecuteInfoW>() as u32;
+    info.f_mask = SEE_MASK_NOCLOSEPROCESS;
+    info.verb = verb.as_ptr();
+    info.file = file.as_ptr();
+    info.parameters = parameters.as_ptr();
+    info.directory = directory.as_ptr();
+    info.show = SW_SHOWNORMAL;
+
+    unsafe {
+        if ShellExecuteExW(&mut info) == 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(1223) {
+                return Err("用户取消了 UAC 管理员权限请求，桌面分身未启动。".to_string());
+            }
+            return Err(format!("请求以管理员权限启动 DesktopCloneHost.exe 失败：{error}"));
+        }
+    }
+    if info.process.is_null() {
+        return Err("Windows 已启动辅助程序，但未返回可跟踪的进程句柄。".to_string());
+    }
+    let process_id = unsafe { GetProcessId(info.process) };
+    if process_id == 0 {
+        let error = std::io::Error::last_os_error();
+        unsafe { CloseHandle(info.process); }
+        return Err(format!("读取辅助程序 PID 失败：{error}"));
+    }
+    Ok(HelperProcess { handle: info.process as isize, process_id })
+}
+
+#[cfg(target_os = "windows")]
+fn helper_process_running(helper: &HelperProcess) -> Result<bool, String> {
+    let result = unsafe { WaitForSingleObject(helper.handle as *mut std::ffi::c_void, 0) };
+    match result {
+        WAIT_OBJECT_0 => Ok(false),
+        WAIT_TIMEOUT => Ok(true),
+        _ => Err(format!("检查桌面分身宿主进程失败：{}", std::io::Error::last_os_error())),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn close_helper_process(helper: HelperProcess) {
+    unsafe { CloseHandle(helper.handle as *mut std::ffi::c_void); }
+}
+
+#[cfg(target_os = "windows")]
+fn terminate_helper_process(helper: HelperProcess) -> Result<(), String> {
+    let handle = helper.handle as *mut std::ffi::c_void;
+    let running = helper_process_running(&helper)?;
+    if running {
+        unsafe {
+            if TerminateProcess(handle, 0) == 0 {
+                let error = std::io::Error::last_os_error();
+                CloseHandle(handle);
+                return Err(format!("强制关闭桌面分身宿主失败：{error}"));
+            }
+            let wait = WaitForSingleObject(handle, 10_000);
+            if wait != WAIT_OBJECT_0 {
+                let error = std::io::Error::last_os_error();
+                CloseHandle(handle);
+                return Err(format!("等待桌面分身宿主退出失败：{error}"));
+            }
+        }
+    }
+    unsafe { CloseHandle(handle); }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+const SEE_MASK_NOCLOSEPROCESS: u32 = 0x00000040;
+#[cfg(target_os = "windows")]
+const SW_SHOWNORMAL: i32 = 1;
+#[cfg(target_os = "windows")]
+const WAIT_OBJECT_0: u32 = 0;
+#[cfg(target_os = "windows")]
+const WAIT_TIMEOUT: u32 = 258;
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct ShellExecuteInfoW {
+    cb_size: u32,
+    f_mask: u32,
+    hwnd: *mut std::ffi::c_void,
+    verb: *const u16,
+    file: *const u16,
+    parameters: *const u16,
+    directory: *const u16,
+    show: i32,
+    h_inst_app: *mut std::ffi::c_void,
+    id_list: *mut std::ffi::c_void,
+    class: *const u16,
+    hkey_class: *mut std::ffi::c_void,
+    hot_key: u32,
+    icon_or_monitor: *mut std::ffi::c_void,
+    process: *mut std::ffi::c_void,
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "shell32")]
+extern "system" { fn ShellExecuteExW(info: *mut ShellExecuteInfoW) -> i32; }
+#[cfg(target_os = "windows")]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetProcessId(process: *mut std::ffi::c_void) -> u32;
+    fn WaitForSingleObject(handle: *mut std::ffi::c_void, milliseconds: u32) -> u32;
+    fn TerminateProcess(process: *mut std::ffi::c_void, exit_code: u32) -> i32;
+    fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
 }
 
 fn helper_path() -> Option<PathBuf> {
@@ -431,7 +527,6 @@ fn try_get_child_session_id() -> Result<Option<u32>, String> {
 #[cfg(target_os = "windows")]
 #[link(name = "wtsapi32")]
 extern "system" {
-    fn WTSEnableChildSessions(enable: i32) -> i32;
     fn WTSIsChildSessionsEnabled(enabled: *mut i32) -> i32;
     fn WTSGetChildSessionId(session_id: *mut u32) -> i32;
     fn WTSLogoffSession(server: *mut std::ffi::c_void, session_id: u32, wait: i32) -> i32;

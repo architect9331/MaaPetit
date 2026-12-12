@@ -26,10 +26,52 @@ namespace MaaPetit.DesktopCloneHost
                 return;
             }
 
+            try
+            {
+                EnableWindowsChildSessions();
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(
+                    exception.Message,
+                    "MaaPetit Desktop Clone",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+                return;
+            }
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new DesktopCloneForm(Path.GetFullPath(args[0])));
         }
+
+        private static void EnableWindowsChildSessions()
+        {
+            if (!WTSEnableChildSessions(true))
+            {
+                throw new Win32Exception(
+                    Marshal.GetLastWin32Error(),
+                    "Windows 无法启用 Child Session。请确认已通过 UAC 授予管理员权限。");
+            }
+
+            bool enabled;
+            if (!WTSIsChildSessionsEnabled(out enabled) || !enabled)
+            {
+                var error = Marshal.GetLastWin32Error();
+                throw new Win32Exception(
+                    error,
+                    "Windows 未确认 Child Session 已启用。请确认当前进程具有管理员权限。");
+            }
+        }
+
+        [DllImport("wtsapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool WTSEnableChildSessions(
+            [MarshalAs(UnmanagedType.Bool)] bool enable);
+
+        [DllImport("wtsapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool WTSIsChildSessionsEnabled(out bool enabled);
     }
 
     internal sealed class DesktopCloneForm : Form
@@ -388,17 +430,9 @@ namespace MaaPetit.DesktopCloneHost
             }
             finally
             {
-                if (taskRegistered && rootFolderObject != null)
+                if (taskRegistered)
                 {
-                    try
-                    {
-                        dynamic rootFolder = rootFolderObject;
-                        rootFolder.DeleteTask(taskName, 0);
-                    }
-                    catch (COMException)
-                    {
-                        Trace.WriteLine("Failed to remove temporary MaaPetit child-session task.");
-                    }
+                    ScheduleTaskCleanup(taskName);
                 }
 
                 ReleaseComObject(runningTaskObject);
@@ -436,7 +470,47 @@ namespace MaaPetit.DesktopCloneHost
             var state = Convert.ToInt32(registeredTask.State, CultureInfo.InvariantCulture);
             return state == TaskStateQueued || state == TaskStateRunning;
         }
+        private static void ScheduleTaskCleanup(string taskName)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    // 等待分身中的 MaaPetit 完成启动
+                    await Task.Delay(TimeSpan.FromSeconds(45));
 
+                    var schedulerType = Type.GetTypeFromProgID("Schedule.Service");
+                    if (schedulerType == null)
+                        return;
+
+                    object schedulerObject = null;
+                    object rootFolderObject = null;
+
+                    try
+                    {
+                        schedulerObject = Activator.CreateInstance(schedulerType);
+                        dynamic scheduler = schedulerObject;
+
+                        scheduler.Connect();
+
+                        rootFolderObject = scheduler.GetFolder("\\");
+                        dynamic rootFolder = rootFolderObject;
+
+                        rootFolder.DeleteTask(taskName, 0);
+                    }
+                    finally
+                    {
+                        ReleaseComObject(rootFolderObject);
+                        ReleaseComObject(schedulerObject);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    Trace.WriteLine(
+                        "Failed to remove temporary MaaPetit child-session task: " + exception);
+                }
+            });
+        }
         private static void WaitForMaaPetitProcess(uint sessionId, string executablePath, DateTime deadline)
         {
             var processName = Path.GetFileNameWithoutExtension(executablePath);
