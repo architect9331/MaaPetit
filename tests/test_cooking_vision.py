@@ -95,46 +95,56 @@ class TestCookingVision(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.vision = CookingVision()
         cls.tpl_dir = ROOT / "resource" / "image" / "exploration"
-        cls.esc_rgba = cv2.imdecode(
-            np.fromfile(str(cls.tpl_dir / "cook_skip_esc.png"), dtype=np.uint8),
-            cv2.IMREAD_UNCHANGED,
-        )
-        cls.ico_rgba = cv2.imdecode(
-            np.fromfile(str(cls.tpl_dir / "cook_skip_icon.png"), dtype=np.uint8),
-            cv2.IMREAD_UNCHANGED,
-        )
-        cls.title_bgr = cv2.imdecode(
-            np.fromfile(str(cls.tpl_dir / "cook_reward_title.png"), dtype=np.uint8),
-            cv2.IMREAD_COLOR,
-        )
-        cls.cont_bgr = cv2.imdecode(
-            np.fromfile(str(cls.tpl_dir / "cook_reward_continue.png"), dtype=np.uint8),
-            cv2.IMREAD_COLOR,
-        )
-        cls.start_btn_bgr = cv2.imdecode(
-            np.fromfile(str(cls.tpl_dir / "cook_start_btn.png"), dtype=np.uint8),
-            cv2.IMREAD_COLOR,
-        )
-        cls.start_btn_hq_bgr = cv2.imdecode(
-            np.fromfile(str(cls.tpl_dir / "cook_start_btn_hq.png"), dtype=np.uint8),
-            cv2.IMREAD_COLOR,
-        )
-        cls.insufficient_btn_bgr = cv2.imdecode(
-            np.fromfile(str(cls.tpl_dir / "cook_insufficient_btn.png"), dtype=np.uint8),
-            cv2.IMREAD_COLOR,
-        )
-        cls.explore_btn_bgr = cv2.imdecode(
-            np.fromfile(str(cls.tpl_dir / "cook_explore_btn.png"), dtype=np.uint8),
-            cv2.IMREAD_COLOR,
-        )
-        cls.hq_title_bgr = cv2.imdecode(
-            np.fromfile(str(cls.tpl_dir / "cook_hq_title.png"), dtype=np.uint8),
-            cv2.IMREAD_COLOR,
-        )
-        cls.hq_cancel_bgr = cv2.imdecode(
-            np.fromfile(str(cls.tpl_dir / "cook_hq_cancel.png"), dtype=np.uint8),
-            cv2.IMREAD_COLOR,
-        )
+        def template(name: str, flags: int = cv2.IMREAD_COLOR) -> np.ndarray:
+            path = cls.tpl_dir / f"cook_{name}.png"
+            return cv2.imdecode(np.fromfile(path, dtype=np.uint8), flags)
+
+        cls.esc_rgba = template("skip_esc", cv2.IMREAD_UNCHANGED)
+        cls.ico_rgba = template("skip_icon", cv2.IMREAD_UNCHANGED)
+        cls.title_bgr = template("reward_title")
+        cls.cont_bgr = template("reward_continue")
+        cls.start_btn_bgr = template("start_btn")
+        cls.start_btn_hq_bgr = template("start_btn_hq")
+        cls.insufficient_btn_bgr = template("insufficient_btn")
+        cls.explore_btn_bgr = template("explore_btn")
+        cls.hq_title_bgr = template("hq_title")
+        cls.hq_cancel_bgr = template("hq_cancel")
+        cls.english_start = template("start_btn_en")
+        cls.english_title = template("reward_title_en")
+        cls.english_prompt = template("reward_continue_en")
+        cls.english_explore = template("explore_btn_en")
+
+    def test_english_cooking_cycle_and_quality_guard(self) -> None:
+        menu = np.zeros((720, 1280, 3), dtype=np.uint8)
+        menu[652:684, 1118:1190] = self.english_start
+        _draw_slot(menu, 1206, 322, tuple(map(int, SLOT_SWATCH_NORMAL_BGR)))
+        blocked = menu.copy()
+        _draw_slot(blocked, 1206, 415, tuple(map(int, SLOT_SWATCH_PURPLE_BGR)))
+        reward = np.zeros_like(menu)
+        reward[158:188, 539:744] = self.english_title
+        reward[649:670, 564:716] = self.english_prompt
+        cv2.circle(reward, (640, 173), 17, (255, 255, 255), -1)
+        self.assertIsNotNone(self.vision.detect_reward(reward))
+        rt = _FakeAutoCookRuntime([menu, menu, menu, self._make_skip_screen(), reward, blocked, blocked])
+        tick = iter(i / 2 for i in range(100))
+        with patch("maapetit.agent.action.cooking.task_time.monotonic", side_effect=lambda: next(tick)):
+            result = run_auto_cook_loop(rt, self.vision, max_rounds=2)
+        self.assertEqual((result.rounds, result.stop_reason), (1, "purple_slot"))
+        self.assertEqual(rt.clicks, [(1154, 668), (590, 660)])
+        self.assertEqual(rt.keys, [27])
+
+    def test_english_title_does_not_pair_with_chinese_prompt(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[158:188, 539:744] = self.english_title
+        frame[649:670, 590:692] = self.cont_bgr
+        self.assertIsNotNone(self.vision.detect_reward_title(frame))
+        self.assertIsNone(self.vision.detect_reward(frame))
+
+    def test_discover_recipe_arms_skip_without_enabling_cook(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[655:681, 1082:1226] = self.english_explore
+        self.assertIsNone(self.vision.detect_cook_button(frame))
+        self.assertEqual(CookingSkipController(self.vision).step(frame, 1.0).kind, "cook_menu")
 
     def test_templates_loaded_and_ready(self) -> None:
         self.assertTrue(self.vision.skip_ready)
