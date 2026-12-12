@@ -451,6 +451,90 @@ class TestSmoothTurnUnwindAndVerify(unittest.TestCase):
         self.assertEqual(servo.locked_side, "")
         self.assertEqual(st_inv.net_yaw_dx, sum(sent))
 
+    def test_smooth_turn_post_pitch_trims_inland_on_curved_cove(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        # Ocean on right side (new_side="right" when turning from "left"):
+        # First post-pitch frame has curved cove extending into ahead corridor (`ahead_water=0.38 > 0.25`);
+        # after 1 inland trim (-120 dx), ahead corridor clears to 0.08 -> smooth turn succeeds on first try!
+        oc_curved = np.zeros((720, 1280), dtype=np.uint8)
+        oc_curved[:, 560:] = 255
+        oc_clear = np.zeros((720, 1280), dtype=np.uint8)
+        oc_clear[:, 860:] = 255
+        empty = np.zeros((720, 1280), dtype=np.uint8)
+
+        rt = SimpleNamespace(stopped=False, controller=object(), capture=lambda: frame, sleep=lambda _s: None, log=lambda *a, **kw: None)
+        ad = _FakeTurnAdapter()
+        yaws: list[int] = []
+        post_pitch_step = {"pitched": False, "n": 0}
+
+        def _fake_pitch(*_a, **_kw) -> None:
+            post_pitch_step["pitched"] = True
+
+        def _seg_fn(*_a, **_kw):
+            if not post_pitch_step["pitched"]:
+                return (oc_clear, empty)
+            post_pitch_step["n"] += 1
+            return (oc_curved, empty) if post_pitch_step["n"] == 1 else (oc_clear, empty)
+
+        with (
+            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: yaws.append(dx)),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg_fn),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", return_value="right"),
+            patch.object(action, "_pitch_to_top_down", side_effect=_fake_pitch),
+        ):
+            side, ok = action._smooth_turn_around(
+                rt,
+                ad,
+                "left",
+                desired_offset_px=45.0,
+                close_to_rock=False,
+                config=SmoothTurnConfig(min_turn_dx=100, converge_start_dx=80, max_total_dx=900, min_ocean_px=10000),
+                step_sleep_s=0.0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
+            )
+        self.assertTrue(ok)
+        self.assertEqual(side, "right")
+        self.assertIn(-120, yaws)
+        self.assertEqual(action._last_smooth_turn_net_yaw_dx, sum(yaws))
+
+        # Sub-case B: post-pitch faces too far INLAND (`steer_err_x = +260 > +215` for new_side="right") ->
+        # must trim SEAWARD (+120 dx), NOT further inland (-120 dx), and keep net_yaw_dx in sync!
+        yaws.clear()
+        post_pitch_step["pitched"] = False
+        post_pitch_step["n"] = 0
+        oc_inland = np.zeros((720, 1280), dtype=np.uint8)
+        oc_inland[:, 1000:] = 255  # far right edge (~1000 - (640 + 45) = +315 > +215, ahead_water=0)
+
+        def _seg_inland(*_a, **_kw):
+            if not post_pitch_step["pitched"]:
+                return (oc_clear, empty)
+            post_pitch_step["n"] += 1
+            return (oc_inland, empty) if post_pitch_step["n"] == 1 else (oc_clear, empty)
+
+        with (
+            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: yaws.append(dx)),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg_inland),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", return_value="right"),
+            patch.object(action, "_pitch_to_top_down", side_effect=_fake_pitch),
+        ):
+            side_b, ok_b = action._smooth_turn_around(
+                rt,
+                ad,
+                "left",
+                desired_offset_px=45.0,
+                close_to_rock=False,
+                config=SmoothTurnConfig(min_turn_dx=100, converge_start_dx=80, max_total_dx=900, min_ocean_px=10000),
+                step_sleep_s=0.0,
+                tracker=cf_mod.CoastalAdaptiveTracker(),
+            )
+        self.assertTrue(ok_b)
+        self.assertEqual(side_b, "right")
+        self.assertIn(120, yaws)
+        self.assertEqual(action._last_smooth_turn_net_yaw_dx, sum(yaws))
+
     def test_smooth_turn_unwinds_exact_yaw_on_timeout_and_low_post_pitch_ocean(self) -> None:
         action = cf_mod.CoastalFishingAction()
         frame = np.full((720, 1280, 3), 100, dtype=np.uint8)

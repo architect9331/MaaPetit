@@ -151,6 +151,7 @@
     "tasks/Routine.json",
     "tasks/Fishing.json",
     "tasks/Cooking.json",
+    "tasks/TreeChopping.json",
     "tasks/CloseGame.json",
     "tasks/Daily.json",
     "tasks/Exploration.json",
