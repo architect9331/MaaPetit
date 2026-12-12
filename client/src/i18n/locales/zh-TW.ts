@@ -1,5 +1,7 @@
 export default {
   handbook: {
+    advancedIslet: "進階",
+    notVisited: "未探訪",
     "candidateFormula": "候選配方",
     "freeCooking": "自由烹飪",
     "isletTierEstimate": "該島檔次未核實，圖中為常見比例。",
@@ -278,6 +280,14 @@ export default {
       "gotIt": "知道了"
   },
   aggregator: {
+    reportRiskAction: "虛假舉報須知",
+    reportRiskBannerTitle: "菜價上報與舉報提示",
+    reportRiskBannerBody: "提交或回報前請核對遊戲內即時菜價，避免誤報或虛假舉報。",
+    reportRiskDialogTitle: "菜價舉報須知",
+    reportRiskDialogBody: "此處僅提供風險提示，不會提交或記錄舉報。如需回報異常菜價，請核實後前往原站依其規則操作。",
+    reportRiskTarget: "目前條目",
+    reportRiskOpenSite: "前往原站",
+    reportRiskAcknowledge: "我知道了",
     "tabTitle": "聚合站",
     "channelsLabel": "聚合站頻道",
     "channels": {
@@ -537,6 +547,9 @@ export default {
     hotkeysGlobalRegisterFailed: '全域快捷鍵 {{combo}} 註冊失敗：{{error}}',
     minimizeToTray: '關閉時最小化到托盤',
     minimizeToTrayHint: '點選關閉按鈕時隱藏到系統托盤而非退出程式',
+    releaseWindowWhenIdle: '閒置時中斷遊戲視窗',
+    releaseWindowWhenIdleHint:
+      '僅在執行任務時連接遊戲視窗，任務結束後自動中斷，減少工具輪盤、星球建設等介面掉幀。',
     autoStart: '開機自啟動',
     autoStartHint: '系統啟動時自動執行本程式',
     autoStartInstance: '啟動後自動執行',
@@ -826,6 +839,26 @@ export default {
   },
 
   // 選項編輯器
+  movementSteps: {
+    hint: '拖動左側把手調整順序，步驟由上到下執行。',
+    drag: '拖動排序',
+    copy: '複製',
+    summary: '{{count}} 步 · {{time}} 秒',
+    forward: '前進',
+    backward: '後退',
+    left: '左移',
+    right: '右移',
+    wait: '原地等待',
+    off: '關閉',
+    add: '新增步驟',
+    up: '上移',
+    down: '下移',
+    remove: '刪除',
+    seconds: '秒',
+    direction: '方向',
+    empty: '尚無步驟，回家後會停在落地點。',
+    clear: '清除無效路線',
+  },
   optionEditor: {
     loadingDescription: '載入描述中...',
     loadedFromFile: '內容来自本機檔案',
@@ -912,6 +945,10 @@ export default {
     refresh: '重新整理裝置',
     connect: '連接',
     disconnect: '中斷連接',
+    idleReleased: '已中斷遊戲視窗，開始任務時會自動重新連接。',
+    idleStandby: '閒置',
+    idleStandbyHint: '閒置時不連接遊戲視窗，開始任務時會自動連接。可在設定中關閉。',
+    disconnectBusy: '任務正在執行或開始，暫時無法中斷連接。',
     selectDevice: '請選擇裝置',
     selectWindow: '請選擇視窗',
     noDevices: '未找到裝置',
@@ -1155,6 +1192,12 @@ export default {
   },
 
   webserver: {
+    running: '執行中',
+    notListening: '未監聽',
+    addressHint: '有多個位址時，請選擇與存取裝置位於同一網路的位址。選擇只影響複製和開啟。',
+    copy: '複製',
+    copied: '已複製',
+    open: '開啟',
     address: 'Web 服務地址',
     title: 'Web 服務',
     enabled: '啟用 Web 服務',
@@ -1285,6 +1328,41 @@ export default {
     credentialSaveFailed: '儲存憑證失敗：{{error}}',
     githubRateLimited: 'GitHub 線路已限流，請稍後重試；可設定 GitHub Token 使用。',
     githubTokenInvalid: 'GitHub Token 無效或已過期，請檢查設定。',
+    githubTokenGuideEntry: '如何取得 Token？',
+    githubTokenGuideTitle: 'GitHub Token 取得指南',
+    githubTokenGuideSubtitle:
+      '設定 Token 後，GitHub 更新檢查的額度從每小時 60 次提升到 5000 次。',
+    githubTokenGuideWhyTitle: '為什麼需要它',
+    githubTokenGuideWhy:
+      'GitHub API 的匿名請求依 IP 計算，每小時 60 次，多人共用出口 IP 時很容易被限流。設定 Token 後依帳號計算，每小時 5000 次。Token 並非必填項目，只有遇到「GitHub 線路已限流」時才需要設定。',
+    githubTokenGuideFineTitle: '方式一：精細化權杖（建議）',
+    githubTokenGuideFineStep1: '登入 GitHub，點擊右上角頭像，選擇「Settings」（設定）。',
+    githubTokenGuideFineStep2: '在左側邊欄最下方點擊「Developer settings」（開發人員設定）。',
+    githubTokenGuideFineStep3:
+      '點擊「Personal access tokens」（個人存取權杖），再點擊「Fine-grained tokens」（精細化權杖）。',
+    githubTokenGuideFineStep4: '點擊「Generate new token」（產生新權杖）。',
+    githubTokenGuideFineStep5:
+      '「Token name」（權杖名稱）填寫任意名稱，例如 MaaPetit-Update；「Expiration」（到期日）建議選擇 90 天或 1 年；「Repository access」（儲存庫存取權限）選擇「Public repositories」（公開儲存庫，唯讀）。',
+    githubTokenGuideFineStep6:
+      '「Permissions」（權限）無需勾選任何項目：讀取公開儲存庫的發佈資訊屬於公開唯讀範圍，不需要額外權限。最後點擊「Generate token」（產生權杖），複製以 github_pat_ 開頭的字串——該值只顯示一次，請立即複製。',
+    githubTokenGuideOpenLink: '開啟 GitHub 建立頁面（已預填名稱）',
+    githubTokenGuideClassicTitle: '方式二：經典權杖（最省事）',
+    githubTokenGuideClassicStep1:
+      '「Developer settings」→「Personal access tokens」→「Tokens (classic)」（權杖（經典））→「Generate new token (classic)」（產生新權杖（經典））。',
+    githubTokenGuideClassicStep2:
+      '「Note」（備註）填寫 MaaPetit-Update；「Expiration」（到期日）建議選擇 90 天。',
+    githubTokenGuideClassicStep3:
+      '「Scopes」（作用域）一個都不要勾：沒有作用域的權杖只能讀取公開資訊，正好夠用。切勿勾選 repo，那會授予全部私有儲存庫的讀寫權限。',
+    githubTokenGuideNotesTitle: '注意事項',
+    githubTokenGuideNote1:
+      'Token 儲存在系統憑證庫（Windows 認證管理員 / macOS 鑰匙圈 / Linux Secret Service），設定檔與備份中不含完整 Token。',
+    githubTokenGuideNote2: '懷疑洩露時，除了在此處刪除，務必到 GitHub 的權杖清單頁面 Revoke（撤銷）掉。',
+    githubTokenGuideNote3:
+      '提示「Token 無效或已過期」通常是貼上時帶了空白、Token 已過期或已被撤銷；調整權限無法解決，請重新產生一個 Token。',
+    githubTokenGuideNote4: 'GitHub 會自動刪除一年未使用的 Token，到期後在應用程式裡刪舊換新即可。',
+    githubTokenGuideWhereToPaste:
+      '產生後，貼到右側輸入框並點擊「儲存」。成功後輸入框會清空，旁邊顯示「已儲存 Token（末四位 xxxx）」。',
+    githubTokenGuideGotIt: '知道了',
     openFolder: '開啟目錄',
     retry: '重試',
     preparingDownload: '準備下載...',
@@ -1912,6 +1990,9 @@ export default {
     reportDispatchError: '通知指令執行失敗，請檢查通知設定。',
   },
   notification: {
+    deliveryStatus: { accepted: "已受理", failed: "失敗", partial: "部分受理", unknown: "結果未知", not_attempted: "未嘗試" },
+    deliveryPhase: { validation: "驗證", token: "取得權杖", connect: "連線準備", send: "傳送", response: "回應", finished: "完成" },
+    deliverySegments: "已受理 {{accepted}}/{{total}} 段",
     title: '通知設定',
     enable: '啟用外部通知',
     enableHint: '執行結束後將結果推送到下方設定的渠道，手動停止時不發送。',
@@ -2015,12 +2096,29 @@ export default {
 
   // 花朵雜交工作台
   flowerWorkbench: {
+    capacityReferenceTitle: "16×16 區塊花朵承載參考（上限 {{cap}} 朵）",
+    capacityReferenceLoad: "負載 {{load}} / {{limit}}",
+    capacityReferenceFlowers: "{{total}} / {{cap}} 朵",
+    capacityReferenceExceeded: "目前排陣共 {{total}} 朵，超過單區塊參考上限 {{cap}} 朵，請依實際位置檢查並分散擺放。",
     title: '花朵雜交工作台',
     subtitle: '全花系多代配方反查 · 空間＋數量雙約束最佳排陣 · 期望分佈估算 · 收集追蹤',
     closeAria: '關閉花朵雜交工作台',
     tabRecipes: '配方與反查',
     tabSimulator: '雙約束排陣計算器',
     tabCollection: '收集進度',
+    tabBoard: '種花看板',
+    boardHint: '勾選你手邊每種花的數量，下面會算出現在能配的組合（每次雜交兩個父本各消耗 1 朵，自交需要 2 朵）。',
+    boardInventory: '手邊花朵',
+    boardRecommend: '現在能配',
+    boardEmpty: '還沒有能配的組合，先把庫存填上。',
+    boardClear: '清空',
+    boardOwned: '已選 {{count}} 種',
+    boardCross: '×',
+    boardSelfTimes: '×2',
+    boardSearch: '搜尋花種',
+    boardOnlyOwned: '只看已填',
+    boardGoSimulate: '去排陣',
+    boardNoMatch: '沒有符合的花種',
     baseSeed: '基礎花種',
     hybridColor: '雜交花色',
     owned: '已擁有',
@@ -2082,6 +2180,13 @@ export default {
     byproductTag: '串色',
     judgmentsCount: '{{count}} 次判定',
     targetRecipeTitle: '目標雜交配方',
+    multiRecipeHint: '點擊右側「+」可疊加共享親本配方（支援 3～5 色星形及鏈式混種）',
+    multiRecipeBadgeStar: '{{colors}} 色共享混種',
+    multiRecipeBadgeChain: '{{colors}} 色鏈式混種',
+    multiRecipeAddTitle: '加入多色混種',
+    multiRecipeRemoveTitle: '移出混種',
+    multiRecipeReset: '切回單配方',
+    hubParentTag: '公共',
     quantityConstraintTitle: '數量與求解約束',
     quantityLimitLabel: '數量上限',
     quantityLimitHint: '手動設定數量滑桿上限（{{min}}–{{max}} 株）',
@@ -2094,6 +2199,8 @@ export default {
     totalCountLabel: '總親本株數',
     unitPlant: '{{count}} 株',
     recommendedSplit: '最佳配比推薦：{{nameA}} {{countA}} 株 + {{nameB}} {{countB}} 株',
+    recommendedSplitMulti: '最佳配比推薦：{{items}}',
+    perTargetYieldTitle: '各目標花色預計日產',
     unlimitedCustomHint: '不限株數模式：將在目前圈定地形內自動鋪設最高判定陣型。',
     objectiveLabel: '求解優先順序',
     objectiveJudgments: '最高目標判定',
@@ -2129,6 +2236,7 @@ export default {
 
   // 農作物與堆肥規劃工作台
   cropWorkbench: {
+    recommendationSafetyNote: "推薦配方額外預留分數餘量；下拉門檻與估算仍沿用現有分檔規則，請以遊戲實際產出為準。",
     exactFertilizerTier: '恰好達到目標檔位',
     fertilizerTierDiffers: '實際產量與目標 {{count}} 袋不同',
     title: '農作物與堆肥規劃工作台',
@@ -2225,6 +2333,9 @@ export default {
 
   // 料理食譜工作台
   cookingWorkbench: {
+    pantryExactOnly: "僅看明確指定該食材",
+    customizedBadge: "已自訂",
+    ingredientCost: "材料價 {{price}} 碎錢",
     title: '料理食譜工作台',
     subtitle: '全 {{count}} 道料理體力與 Buff 速查 · 手邊食材反查 · 圖鑑收集追蹤',
     closeAria: '關閉料理食譜工作台',

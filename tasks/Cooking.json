@@ -313,12 +313,10 @@
     "ShopBuy_CustomLoops": {
       "type": "input",
       "label": "$option.ShopBuy_CustomLoops.label",
-      "description": "$option.ShopBuy_CustomLoops.description",
       "inputs": [
         {
           "name": "custom_loops",
           "label": "$option.ShopBuy_CustomLoops.input.custom_loops.label",
-          "description": "$option.ShopBuy_CustomLoops.input.custom_loops.description",
           "default": "15",
           "placeholder": "15",
           "pipeline_type": "int",

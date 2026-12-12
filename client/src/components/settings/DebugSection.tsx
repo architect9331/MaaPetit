@@ -77,7 +77,9 @@ export function DebugSection() {
       downloadSavePath: state.downloadSavePath,
     })),
   );
-  const explorationEnabled = useExplorationStore((state) => state.enabled);
+  const explorationActive = useExplorationStore(
+    (state) => state.enabled && (state.status === 'starting' || state.status === 'running' || state.status === 'stopping'),
+  );
   const [confirmClearLogs, setConfirmClearLogs] = useState(false);
   const [clearingLogs, setClearingLogs] = useState(false);
   const [confirmClearCache, setConfirmClearCache] = useState(false);
@@ -88,7 +90,7 @@ export function DebugSection() {
   const [storageUsage, setStorageUsage] = useState<StorageUsageReport | null>(null);
   const [loadingStorage, setLoadingStorage] = useState(false);
 
-  const logsInUse = instances.some((instance) => instance.isRunning) || explorationEnabled;
+  const logsInUse = instances.some((instance) => instance.isRunning) || explorationActive;
   const cacheInUse = downloadStatus === 'downloading' || installStatus === 'installing';
 
   const refreshStorageUsage = useCallback(async () => {

@@ -231,7 +231,7 @@ def plan_pier_bypass_waypoints(
             if not (start_pose.y >= -95.0 and start_pose.x <= -28.0) and not is_pose_on_pier_deck(start_pose):
                 wps.append((-52.0, -105.0))
             wps.append((-52.0, 115.0))
-        wps.append((185.0, 245.0))
+        wps.append((185.0, 225.0))
     else:
         # Patrol advances toward -Y (south). If already south of the ramp (`y <= -105`),
         # skip both inland bypass waypoints and return directly seaward to the shoreline.
@@ -239,7 +239,7 @@ def plan_pier_bypass_waypoints(
             if not (start_pose.y <= 110.0 and start_pose.x <= -28.0) and not is_pose_on_pier_deck(start_pose):
                 wps.append((-52.0, 120.0))
             wps.append((-52.0, -110.0))
-        wps.append((210.0, -280.0))
+        wps.append((195.0, -225.0))
     return wps
 
 
@@ -318,11 +318,11 @@ class CoastalPierLocalizer:
         im = bgr if (bgr.shape[1] == 1280 and bgr.shape[0] == 720) else cv2.resize(bgr, (1280, 720))
         mask = np.full((720, 1280), 255, dtype=np.uint8)
         mask[:92, :180] = 0
-        mask[:395, :255] = 0
-        mask[:92, 830:] = 0
-        mask[610:, :225] = 0
-        mask[515:, 955:] = 0
-        cv2.circle(mask, (640, 415), 78, (0,), -1)
+        mask[:395, :265] = 0
+        mask[:96, 740:] = 0
+        mask[605:, :235] = 0
+        mask[510:, 945:] = 0
+        cv2.ellipse(mask, (640, 385), (92, 118), 0, 0, 360, (0,), -1)
         if ocean_mask is not None and ocean_mask.size > 0:
             oc = (
                 ocean_mask
@@ -490,6 +490,11 @@ class CoastalPierLocalizer:
                 if hint_xy is not None and idx >= 4 and best is not None and best.inliers >= 22:
                     break
 
+            if best is not None:
+                if hint_xy is not None:
+                    jump = math.hypot(best.x - float(hint_xy[0]), best.y - float(hint_xy[1]))
+                    if jump > 240.0 and best.inliers < 18:
+                        best = None
             if best is not None:
                 next_anchor = (
                     PierVoAnchor(pose=best, pts=features.pts, desc=features.desc, hops=0)

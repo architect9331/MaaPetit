@@ -1,10 +1,12 @@
+import json
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
 from maapetit.agent.action import auto_recovery
 from maapetit.agent.action.auto_recovery import open_recovery_friend_list, request_recovery_planet_visit
-from maapetit.agent.daily.runtime import FULL_ROI, OCRHit
+from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, Runtime
+from maapetit.agent.navigation.controller import LinuxForegroundInput, NavigationError
 
 
 class AutoRecoveryPhoneTests(TestCase):
@@ -255,10 +257,108 @@ class AutoRecoveryPhoneTests(TestCase):
         runtime.hold_key.assert_not_called()
         self.assertIn("未确认回家加载完成", runtime.log.call_args.args[0])
 
+    def test_custom_route_runs_in_order_after_return_and_skips_disabled_step(self):
+        runtime = self.make_runtime([])
+        events = Mock()
+        events.attach_mock(runtime.hold_key, "hold_key")
+        events.attach_mock(runtime.sleep, "sleep")
+        steps = [["forward", "1.25"], ["off", "bad"], ["wait", "0.01"],
+                 ["left", "30"], ["right", "2"], ["backward", "0.8"]]
+        argv = SimpleNamespace(custom_action_param=json.dumps({
+            "custom_movement": True, "movements": json.dumps(steps),
+        }))
+        with (
+            patch.object(auto_recovery, "Runtime", return_value=runtime),
+            patch.object(auto_recovery, "request_recovery_planet_visit", return_value=True),
+            patch.object(auto_recovery, "return_to_own_planet", return_value=True) as home,
+        ):
+            events.attach_mock(home, "home")
+            action = auto_recovery.AutoRecoveryAction()
+            self.assertTrue(action.run.__wrapped__(action, None, argv))
+        self.assertEqual(events.mock_calls, [
+            call.home(runtime), call.hold_key("forward", 1.25), call.sleep(0.01), call.hold_key("left", 30),
+            call.hold_key("right", 2), call.hold_key("backward", 0.8),
+        ])
+
+    def test_long_movement_holds_once_through_real_foreground_wait(self):
+        # Only the physical controller and clock are simulated. The real wait
+        # rejects individual intervals longer than eight seconds.
+        for duration in (8, 8.01, 16, 30):
+            with self.subTest(seconds=duration):
+                now = 0.0
+                device = Mock(info={"type": "Linux"}, connected=True)
+                device.post_key_down.return_value.wait.return_value.succeeded = True
+                device.post_key_up.return_value.wait.return_value.succeeded = True
+                adapter = LinuxForegroundInput(device, lambda: False)
+                runtime = Runtime.__new__(Runtime)
+                runtime.context = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
+                runtime._input = adapter
+                key = adapter.bindings.get("forward").code
+
+                def advance(seconds):
+                    nonlocal now
+                    self.assertIn(key, adapter.held)
+                    now += seconds
+
+                steps = auto_recovery._home_movements({"movements": [["forward", duration]]})
+                with (
+                    patch.object(auto_recovery.task_time, "monotonic", side_effect=lambda: now),
+                    patch.object(auto_recovery.task_time, "sleep", side_effect=advance),
+                    patch.object(runtime, "log"),
+                ):
+                    self.assertTrue(auto_recovery._move_after_return(runtime, steps))
+                self.assertAlmostEqual(now, duration)
+                device.post_key_down.assert_called_once_with(key)
+                device.post_key_up.assert_called_once_with(key)
+                self.assertFalse(adapter.held)
+
+    def test_movement_wait_limits_remain_bounded(self):
+        device = Mock(info={"type": "Linux"}, connected=True)
+        adapter = LinuxForegroundInput(device, lambda: False)
+        with self.assertRaises(NavigationError):
+            adapter.wait(8.01)
+        with self.assertRaises(NavigationError):
+            adapter.hold("forward", 30.01)
+        with self.assertRaises(NavigationError):
+            adapter.hold("jump", 8.01)
+        device.post_key_down.assert_not_called()
+
+    def test_all_disabled_stays_at_landing_point(self):
+        runtime = self.make_runtime([])
+        for params in ({"custom_movement": False, "movements": "invalid"},
+                       {"movements": "[]"}, {"movements": [["off", "1"]]}):
+            steps = auto_recovery._home_movements(params)
+            self.assertTrue(auto_recovery._move_after_return(runtime, steps))
+        runtime.hold_key.assert_not_called()
+        runtime.sleep.assert_not_called()
+
+    def test_invalid_step_rejected_before_visit(self):
+        runtime = self.make_runtime([])
+        invalid = [{"movements": [["forward", "1"], ["left", v]]}
+                   for v in ("", "0", -1, "0.001", "30.01", "nan", "inf", True, None)]
+        with (
+            patch.object(auto_recovery, "Runtime", return_value=runtime),
+            patch.object(auto_recovery, "request_recovery_planet_visit") as visit,
+        ):
+            action = auto_recovery.AutoRecoveryAction()
+            for params in [*invalid, {"movements": [["Esc", "1"]]}, {"movements": "{"},
+                           {"movements": [{}]}, {"movements": {}}, {"custom_movement": "false"}, "{"]:
+                with self.subTest(params=params):
+                    argv = SimpleNamespace(custom_action_param=params)
+                    self.assertFalse(action.run.__wrapped__(action, None, argv))
+            visit.assert_not_called()
+
+    def test_stop_during_wait_skips_remaining_movements(self):
+        runtime = self.make_runtime([])
+        runtime.sleep.side_effect = lambda _: setattr(runtime, "stopped", True)
+        steps = auto_recovery._home_movements({"movements": [["wait", "0.2"], ["left", "1"]]})
+        self.assertFalse(auto_recovery._move_after_return(runtime, steps))
+        runtime.hold_key.assert_not_called()
+
     def test_movement_stops_on_failed_input(self):
         runtime = self.make_runtime([])
         runtime.hold_key.side_effect = [True, False]
-        self.assertFalse(auto_recovery._move_after_return(runtime))
+        self.assertFalse(auto_recovery._move_after_return(runtime, auto_recovery._home_movements({})))
         self.assertEqual(runtime.hold_key.call_args_list, [call("backward", 2.0), call("right", 0.7)])
 
     def test_return_home_never_confirms_an_unrelated_dialog(self):

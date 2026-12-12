@@ -18,7 +18,7 @@ uv run --frozen python scripts/release.py check
 - `client/package.json`, `client/src-tauri/tauri.conf.json`, and `client/src-tauri/Cargo.toml` share the exact same client version string.
 - Every OCR file in `build/resource-models.lock.json` (`det.onnx`, `rec.onnx`, `keys.txt`) matches its pinned byte size and SHA-256 hash.
 - Every fragment in `interface.json` `import` and every locale dictionary in `interface.json` `languages` exists on disk.
-- Every changelog fragment in `changelog.d/` matches `<short-slug>.<feat|opt|fix|docs>.md` and contains valid single-level `- ` bullet entries.
+- Every changelog fragment in `changelog.d/` matches `<short-slug>.<feat|opt|fix|refactor|docs>.md` and contains valid single-level `- ` bullet entries.
 - Every tracked `.json` file (excluding JSONC `tsconfig*.json`) parses cleanly, every `.py` file passes `compile()`, and no tracked source file reaches GitHub's `100 MiB` limit.
 
 ### 2. Python Unit Test Suite (`pytest`)
@@ -58,6 +58,7 @@ Pop-Location
 | Workflow File | Trigger | Runner(s) | Purpose |
 | --- | --- | --- | --- |
 | `ci.yml` | `push` & `pull_request` on `main` | `ubuntu-24.04`, `windows-2022` | Runs `preflight`, path-filtered `python-checks` / `client-checks` / `rust-checks`, and aggregates them into the single required `CI Gate` check |
+| `pr-frontend-screenshot.yml` | `pull_request` on `main` (including body edits & labels) | `ubuntu-24.04` | Runs `.github/scripts/pr_frontend_screenshot_check.py` with read-only permissions to verify non-draft PRs touching `client/src/` or `client/index.html` include UI screenshots in the PR description (excludes test-only files; supports `no-ui-change: <reason>` or the `no-screenshot-needed` label) |
 | `tracking-issue-sync.yml` | `issues` events, `push` on `main`, or `workflow_dispatch` | `ubuntu-24.04` | Runs `.github/scripts/tracking_issue_sync.py` to keep tracking issue checklists and native sub-issues synchronized without `pull_request_target` |
 | `build-windows.yml` | `workflow_dispatch` on `main` or `release/*` | `ubuntu-24.04`, `windows-2022` | Finalizes `CHANGELOG.md` & versions (`prepare`), builds Windows x64 packages (`build`), creates tag/delta patches/GitHub Release (`publish`), and calls mirror sync (`mirrors`) |
 | `sync-update-mirrors.yml` | `workflow_call` or `workflow_dispatch` | `ubuntu-24.04` | Uploads full zip, `.patch.zip` files, checksums, and `releases.json` to SourceForge when `sourceforge_project` is configured |

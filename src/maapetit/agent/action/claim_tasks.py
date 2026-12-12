@@ -175,6 +175,8 @@ class ClaimTaskRuntime(ClaimOCRRuntime, Protocol):
         allow_brief_focus: bool = ...,
     ) -> bool: ...
     def log(self, message: str, /, *, detail: bool = ...) -> None: ...
+    # `_wait_phone_render` 的宽限循环靠它做可中断的短睡眠（ty 需要显式声明才能通过）。
+    def sleep(self, seconds: float) -> None: ...
 
 
 def _is_main_hud(runtime: ClaimOCRRuntime, frame: Frame | None) -> bool:
@@ -198,6 +200,29 @@ def _is_phone_open(runtime: ClaimOCRRuntime, frame: Frame | None) -> bool:
     return runtime.find_text(PHONE_APP_KEYWORDS, roi=PHONE_APPS_ROI, frame=frame, exact=True) is not None
 
 
+PHONE_RENDER_GRACE_S = 3.0
+
+
+def _wait_phone_render(runtime: ClaimTaskRuntime, timeout_s: float = PHONE_RENDER_GRACE_S) -> bool:
+    """等手机面板把内容渲染出来（#363 的空白加载帧窗口）。
+
+    手机面板弹出后会先出现一张空白/半渲染的卡片，此时画面既不是主界面、也认不出手机图标。
+    这里在独立的 deadline 循环里等待，可被 ``runtime.stopped`` 立即中断，返回 True 即表示
+    手机已可识别；返回 False 表示超时、被停止，或画面回到了主界面（Esc 没有生效）。
+    """
+    deadline = task_time.monotonic() + max(0.0, timeout_s)
+    while not runtime.stopped and task_time.monotonic() < deadline:
+        runtime.sleep(0.25)
+        if runtime.stopped:
+            return False
+        frame = runtime.capture()
+        if _is_phone_open(runtime, frame):
+            return True
+        if _is_main_hud(runtime, frame):
+            return False
+    return False
+
+
 def _ensure_phone_open(runtime: ClaimTaskRuntime) -> bool:
     """Ensure the in-game Phone menu is open (background: invisible Esc -> idle-yielded brief-focus Esc)."""
     close_tpl = load_resource_bgr("ui/close_x.png")
@@ -217,13 +242,22 @@ def _ensure_phone_open(runtime: ClaimTaskRuntime) -> bool:
                 # 3D locked-cursor mode ignores background keys: wait for user keyboard/mouse pause,
                 # pulse Esc briefly (~0.3s), and immediately restore the user's foreground window.
                 runtime.press_key(27, post_delay=0.8, allow_brief_focus=True)
+            # #363：等待渲染用独立的内层循环，不再通过 continue 消耗外层 4 次重试；
+            # 每次真正发过 Esc 都重新开始等待，后台 Esc 被游戏吞掉时这里会很快退出再重试一次。
+            if _wait_phone_render(runtime):
+                return True
             continue
+        if runtime.stopped:
+            return False
         # Some other sub-page is open: close via top-right X or Esc.
         pt = _match_template_center(frame, close_tpl, CLOSE_X_ROI, threshold=0.78)
         if pt is not None:
             runtime.click(pt[0], pt[1], post_delay=0.7)
         else:
             runtime.press_key(27, post_delay=0.7, allow_brief_focus=(attempt >= 1))
+    # #367 评审：四次重试都失败时也要先看停止标志，别在已被叫停的情况下再截图判定。
+    if runtime.stopped:
+        return False
     return _is_phone_open(runtime, runtime.capture())
 
 
@@ -836,8 +870,30 @@ class RedeemCodesAction(CustomAction):
                 if not _ensure_phone_open(runtime):
                     runtime.log("未能打开手机界面，跳过兑换码兑换。")
                     return False
-                frame = runtime.capture()
-                gear_pt = _match_template_center(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.74) or PHONE_SETTINGS_FALLBACK
+                # #363：手机面板弹出后会先出现一张空白加载帧，若此时直接点齿轮（或按坐标兜底）必然失败。
+                # 这里先等内容真正渲染出来（最长 5 秒），期间若手机被收起就重开一次。
+                # 全程使用 task_time + runtime.sleep，并随时响应停止，避免用户暂停后仍阻塞。
+                gear_pt = None
+                load_deadline = task_time.monotonic() + 5.0
+                while not runtime.stopped and task_time.monotonic() < load_deadline:
+                    frame = runtime.capture()
+                    if frame is not None:
+                        gear_pt = _match_template_center(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.74)
+                        if gear_pt is not None:
+                            break
+                        if _is_main_hud(runtime, frame) and not _ensure_phone_open(runtime):
+                            break
+                    runtime.sleep(0.25)
+                if runtime.stopped:
+                    return False
+                if gear_pt is None:
+                    # 模板始终没命中时，只有确认手机内容已就绪才用坐标兜底；
+                    # 仍是空白加载帧就安全退出，避免在空面板上盲点。
+                    if not _is_phone_open(runtime, runtime.capture()):
+                        runtime.log("手机界面未渲染出内容（空白加载帧），已安全返回。")
+                        _finish_phone_subpage(runtime)
+                        return False
+                    gear_pt = PHONE_SETTINGS_FALLBACK
                 runtime.click(gear_pt[0], gear_pt[1], post_delay=0.9)
                 if runtime.wait_for_text("设置", roi=SETTINGS_HEADER_ROI, timeout=4.0) is None:
                     runtime.log("未能进入设置界面，已安全返回。")

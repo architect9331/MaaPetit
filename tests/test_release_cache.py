@@ -200,6 +200,16 @@ class ReleaseCacheTests(unittest.TestCase):
             self.assertEqual(len(stages), 1)
             self.assertFalse(stages[0].exists())
 
+    def test_is_local_helper_allows_root_agents_md_and_filters_personal_overrides(self):
+        fake_root = Path("/repo")
+        self.assertFalse(release.is_local_helper(fake_root / "AGENTS.md", root=fake_root))
+        self.assertFalse(release.is_local_helper(fake_root / "ai/skills/maapetit-setup/SKILL.md", root=fake_root))
+        self.assertTrue(release.is_local_helper(fake_root / "AGENTS.override.md", root=fake_root))
+        self.assertTrue(release.is_local_helper(fake_root / "AGENTS.local.md", root=fake_root))
+        self.assertTrue(release.is_local_helper(fake_root / "docs/AGENTS.md", root=fake_root))
+        self.assertTrue(release.is_local_helper(fake_root / "CLAUDE.md", root=fake_root))
+        self.assertTrue(release.is_local_helper(fake_root / ".cursor/rules", root=fake_root))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import json
 import re
 from typing import Literal
 
 from maa.custom_action import CustomAction
 
+from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, Runtime
 from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import task_time
@@ -40,7 +42,7 @@ _HOME_LOAD_TIMEOUT_S = 30.0
 _HOME_POLL_INTERVAL_S = 0.35
 _HOME_READY_FRAMES = 2
 _HOME_READY_SETTLE_S = 1.0
-_HOME_MOVEMENTS = (("backward", 2.0), ("right", 0.7), ("backward", 2.5), ("right", 2.0))
+_DEFAULT_HOME_MOVEMENTS = (("backward", 2.0), ("right", 0.7), ("backward", 2.5), ("right", 2.0))
 # Six visible friend cards, top to bottom, on the reference screen. Exclude the
 # tabs and the separate "好友申请" entry directly below the list.
 _FRIEND_CARD_CENTERS_Y = (135, 229, 323, 417, 511, 605)
@@ -360,7 +362,7 @@ def _wait_for_home_loaded(runtime: Runtime) -> bool:
                 ready_since = now
             ready_frames += 1
             if ready_frames >= _HOME_READY_FRAMES and now - ready_since >= _HOME_READY_SETTLE_S:
-                runtime.log("自动复位：回家后的主界面已稳定，开始移动。")
+                runtime.log("自动复位：回家后的主界面已稳定。")
                 return True
         runtime.sleep(min(remaining, _HOME_POLL_INTERVAL_S))
     if not runtime.stopped:
@@ -368,17 +370,53 @@ def _wait_for_home_loaded(runtime: Runtime) -> bool:
     return False
 
 
-def _move_after_return(runtime: Runtime) -> bool:
-    for direction, seconds in _HOME_MOVEMENTS:
+def _home_movements(params: dict[str, object]) -> tuple[tuple[str, float], ...]:
+    enabled = params.get("custom_movement", True)
+    if not isinstance(enabled, bool):
+        raise ValueError("回家后自定义移动开关无效。")
+    if not enabled:
+        return ()
+    if "movements" not in params:
+        return _DEFAULT_HOME_MOVEMENTS
+    route = params["movements"]
+    if isinstance(route, str):
+        try:
+            route = json.loads(route)
+        except json.JSONDecodeError as error:
+            raise ValueError("移动步骤必须是 JSON 列表。") from error
+    if not isinstance(route, list):
+        raise ValueError("移动步骤必须是列表。")
+    steps = []
+    for index, step in enumerate(route, 1):
+        if not isinstance(step, list) or len(step) != 2:
+            raise ValueError(f"第 {index} 步格式无效。")
+        direction, duration = step
+        if not isinstance(direction, str) or not isinstance(duration, (str, int, float)):
+            raise ValueError(f"第 {index} 步格式无效。")
+        if direction == "off":
+            continue
+        if direction not in ("forward", "backward", "left", "right", "wait"):
+            raise ValueError(f"第 {index} 步方向无效。")
+        raw = str(duration).strip()
+        if not re.fullmatch(r"(?:0|[1-9][0-9]?)(?:[.][0-9]{1,2})?", raw) or not 0.01 <= float(raw) <= 30:
+            raise ValueError(f"第 {index} 步时长应为 0.01 到 30 秒，最多两位小数。")
+        steps.append((direction, float(raw)))
+    return tuple(steps)
+
+
+def _move_after_return(runtime: Runtime, steps: tuple[tuple[str, float], ...]) -> bool:
+    for direction, seconds in steps:
         if runtime.stopped:
             return False
-        if not runtime.hold_key(direction, seconds):
+        if direction == "wait":
+            runtime.sleep(seconds)
+        elif not runtime.hold_key(direction, seconds):
             if not runtime.stopped:
                 runtime.log("自动复位：回家后移动失败，停止任务。")
             return False
     if runtime.stopped:
         return False
-    runtime.log("自动复位：已完成回家后的移动，结束本次任务。")
+    runtime.log("自动复位：已完成回家后的移动，结束本次任务。" if steps else "自动复位：已回家，留在落地点。")
     return True
 
 
@@ -386,8 +424,14 @@ def _move_after_return(runtime: Runtime) -> bool:
 class AutoRecoveryAction(CustomAction):
     def run(self, context, argv):
         runtime = Runtime(context)
+        try:
+            params = parse_custom_param(getattr(argv, "custom_action_param", None), "自动复位参数")
+            steps = _home_movements(params)
+        except ValueError as error:
+            runtime.log(f"自动复位：{error}")
+            return False
         return (
             request_recovery_planet_visit(runtime)
             and return_to_own_planet(runtime)
-            and _move_after_return(runtime)
+            and _move_after_return(runtime, steps)
         )

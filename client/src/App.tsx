@@ -6,6 +6,7 @@ import {
   setExplorationEnabled,
   useExplorationStore,
 } from '@/services/explorationService';
+import { monitorIdleRelease } from '@/services/idleReleaseService';
 import { explorationFeatures } from '@/types/exploration';
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import {
@@ -167,6 +168,7 @@ function App() {
     return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
   }, []);
   useEffect(() => monitorExploration(), []);
+  useEffect(() => monitorIdleRelease(), []);
   const [loadingState, setLoadingState] = useState<LoadingState>('loading');
   useFishingOverlaySync(loadingState === 'success');
   useEffect(() => {
@@ -176,7 +178,7 @@ function App() {
       await trimLogBudgets();
     };
     void runLogMaintenance();
-    const timer = window.setInterval(() => { void runLogMaintenance(); }, 60 * 60 * 1000);
+    const timer = window.setInterval(() => { void runLogMaintenance(); }, 20 * 60 * 1000);
     return () => window.clearInterval(timer);
   }, [loadingState, logRetentionDays]);
   useEffect(() => {

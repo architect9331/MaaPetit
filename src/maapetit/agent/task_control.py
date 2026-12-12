@@ -18,6 +18,7 @@ from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
 from maapetit.agent.game_view import GameFrameSizeError, GameViewport, display_profile, parse_game_frame
 from maapetit.agent.message_log import write_message
 from maapetit.agent.diagnostics import FailureEvidence
+from maapetit.agent.log_rotation import maybe_rotate_agent_log
 from maapetit.agent.performance import count
 
 _MOUSE_MOTION_SPEEDS = {"instant", "brisk", "natural", "relaxed"}
@@ -467,6 +468,8 @@ class ForegroundSession:
         # Timestamp after the IPC response so slow queries do not immediately repeat.
         self._stop_cache = _StopCache(checked_at=wall_time.monotonic(), stopping=stopping)
         count("control.stop_queries")
+        if not stopping:
+            maybe_rotate_agent_log()
         return stopping
 
     @contextmanager

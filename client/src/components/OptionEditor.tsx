@@ -35,9 +35,11 @@ import {
   getInputMinFilled,
   normalizeInputFieldValue,
 } from '@/utils/inputOptionValidation';
+import { screenshotDirectories } from '@/utils/screenshotFolder';
 import { stripInlineRichText } from '@/utils/richText';
 import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
 import { GameKeyInput } from './GameKeyInput';
+import { MovementStepsEditor } from './MovementStepsEditor';
 import {
   SelectDropdown,
   useDropdownPosition,
@@ -295,6 +297,7 @@ function OptionDescription({
 /** 输入字段组件，支持验证 */
 function InputField({
   input,
+  defaultDirectory,
   value,
   onChange,
   langKey,
@@ -308,6 +311,7 @@ function InputField({
   t,
 }: {
   input: InputItem;
+  defaultDirectory?: string;
   value: string;
   onChange: (val: string) => void;
   langKey: string;
@@ -384,6 +388,7 @@ function InputField({
         ) : input.input_type === 'file' || input.input_type === 'directory' ? (
           <FileInput
             directory={input.input_type === 'directory'}
+            defaultDirectory={defaultDirectory}
             value={value}
             onChange={onChange}
             placeholder={inputPlaceholder}
@@ -824,11 +829,28 @@ export function OptionEditor({
           const rawVal = inputValues[input.name] ?? input.default ?? '';
           const inputValue = typeof rawVal === 'string' ? rawVal : normalizeInputFieldValue(rawVal);
           const isHotkey = optionDef.type === 'hotkey';
+          if (inline && input.input_type === 'movement_steps') {
+            return (
+              <MovementStepsEditor
+                key={input.name}
+                label={labelContent}
+                value={inputValue}
+                error={resolveI18nText(input.pattern_msg, langKey)}
+                disabled={effectiveDisabled}
+                onChange={(steps) => {
+                  if (!effectiveDisabled) {
+                    commitOptionValue({ type: 'input', values: { ...inputValues, [input.name]: steps } });
+                  }
+                }}
+              />
+            );
+          }
 
           return (
             <InputField
               key={input.name}
               input={input}
+              defaultDirectory={screenshotDirectories.get(optionKey)}
               labelContent={inline ? labelContent : undefined}
               value={inputValue}
               isHotkey={isHotkey}

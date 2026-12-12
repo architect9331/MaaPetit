@@ -124,6 +124,10 @@ def is_linux_controller_info(info: object) -> bool:
     return str(info.get("type") or "").lower() in ("linux", "wlroots")
 
 
+_MAX_WAIT_SECONDS = 8
+_MAX_MOVEMENT_SECONDS = 30
+
+
 class ForegroundInput:
     """Bounded Maa key pulses. Stop/focus loss always releases held keys."""
 
@@ -278,9 +282,17 @@ class ForegroundInput:
 
     def hold(self, key, seconds):
         """Press any registered game action, for route-authored key steps."""
+        movement = key in ("forward", "backward", "left", "right")
+        limit = _MAX_MOVEMENT_SECONDS if movement else _MAX_WAIT_SECONDS
+        if not 0 <= seconds <= limit:
+            raise NavigationError("动作等待时间超出限制。")
         binding = self.bindings.get(key)
         self._down(binding)
         try:
+            # Split the wait, not the input: keep the key down between chunks.
+            while seconds > _MAX_WAIT_SECONDS:
+                self.wait(_MAX_WAIT_SECONDS)
+                seconds -= _MAX_WAIT_SECONDS
             self.wait(seconds)
         finally:
             self._up(binding)
@@ -320,7 +332,7 @@ class ForegroundInput:
         self.buttons.discard(button)
 
     def wait(self, seconds, *, restore=True):
-        if not 0 <= seconds <= 8:
+        if not 0 <= seconds <= _MAX_WAIT_SECONDS:
             raise NavigationError("动作等待时间超出限制。")
         keys, buttons = set(self.held), set(self.buttons)
         generation = self.generation
