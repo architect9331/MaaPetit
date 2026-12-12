@@ -1987,6 +1987,7 @@ export default {
     reportNamedNoFailureTitle: '{{date}}：{{name}}，运行结束，未记录失败。',
     reportNamedScheduleFailedTitle: '{{date}}：{{name}}，定时启动未完成。',
     reportSignOff: 'MaaPetit敬上',
+    reportDateTitle: '{{date}}：{{title}}',
     reportNoFailureTitle: '{{date}}：运行结束，未记录失败',
     reportCounts: '已确认成功 {{success}} 项 · 失败 {{failed}} 项 · 状态冲突 {{conflicts}} 项',
     reportFailedItem: '失败：{{task}}（{{reason}}）',

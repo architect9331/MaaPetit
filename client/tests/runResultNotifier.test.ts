@@ -645,7 +645,8 @@ describe('自定义通知', () => {
     stopInstances();
     await flush();
     expect(h.dispatch).toHaveBeenCalledTimes(1);
-    expect(firstReport().title).toContain('任务已手动停止');
+    expect(firstReport().title).toBe('12-12：主账号 · 任务已手动停止');
+    expect(h.dispatch.mock.calls[0][4]).toMatchObject({ report: { status: 'stopped' } });
   });
 
   it.each([true, false])('读取渔获时重启，丢弃旧轮结算（手动停止 %s）', async (manual) => {
@@ -718,7 +719,9 @@ describe('自定义通知', () => {
     status('running');
     await vi.advanceTimersByTimeAsync(120_001);
     expect(h.dispatch).toHaveBeenCalledTimes(2);
-    expect(firstReport().title).toContain('海岸巡逻钓鱼中');
+    expect(firstReport().title).toBe('12-12：主账号 · 海岸巡逻钓鱼中');
+    expect(firstReport().content).not.toContain('无法确认本轮所有任务');
+    expect(h.dispatch.mock.calls[0][4]).toMatchObject({ report: { status: 'progress' } });
     status('succeeded');
     await vi.advanceTimersByTimeAsync(180_000);
     expect(h.dispatch).toHaveBeenCalledTimes(2);

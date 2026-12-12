@@ -2022,6 +2022,7 @@ export default {
     reportNamedNoFailureTitle: '{{date}}：{{name}}、実行終了、失敗は記録されていません。',
     reportNamedScheduleFailedTitle: '{{date}}：{{name}}、スケジュール起動が完了しませんでした。',
     reportSignOff: 'MaaPetit より',
+    reportDateTitle: '{{date}}：{{title}}',
     reportNoFailureTitle: '{{date}}：実行終了、失敗は記録されていません',
     reportCounts: '成功確認 {{success}} 件 · 失敗 {{failed}} 件 · 状態競合 {{conflicts}} 件',
     reportFailedItem: '失敗：{{task}}（{{reason}}）',

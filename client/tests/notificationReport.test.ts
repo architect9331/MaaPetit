@@ -256,3 +256,45 @@ it('keeps fish names and stop reasons out of both compact formats', async () => 
     expect(body).toContain('专属停止原因');
   }
 });
+
+it('dates progress and stopped titles and keeps completeness warnings out of progress reports', async () => {
+  await i18n.changeLanguage('zh-CN');
+  const time = {
+    startedAt: new Date(2026, 11, 12, 9, 0).getTime(),
+    endedAt: new Date(2026, 11, 12, 9, 30).getTime(),
+    approximate: true,
+  } as const;
+  const progress = buildNotificationReport({
+    kind: 'run_result',
+    status: 'progress',
+    completeness: 'unknown',
+    instanceName: '主账号',
+    time,
+    tasks: [],
+  });
+  for (const detailLevel of ['detailed', 'compact'] as const) {
+    const plain = renderPlain(progress, { detailLevel });
+    const md = renderQqMarkdown(progress, { detailLevel });
+    expect(plain.title).toBe('12-12：主账号 · 海岸巡逻钓鱼中');
+    expect(md.split('\n')[0]).toBe('**12-12：主账号 · 海岸巡逻钓鱼中**');
+    expect(plain.content).not.toContain('无法确认本轮所有任务');
+    expect(md).not.toContain('无法确认本轮所有任务');
+  }
+
+  const stopped = buildNotificationReport({
+    kind: 'run_result',
+    status: 'stopped',
+    completeness: 'unknown',
+    instanceName: '主账号',
+    time,
+    tasks: [],
+  });
+  expect(renderPlain(stopped).title).toBe('12-12：主账号 · 任务已手动停止');
+  expect(renderQqMarkdown(stopped).split('\n')[0]).toBe('**12-12：主账号 · 任务已手动停止**');
+  expect(renderPlain(stopped).content).toContain('无法确认本轮所有任务');
+  expect(renderQqMarkdown(stopped, { detailLevel: 'compact' })).toContain('无法确认本轮所有任务');
+
+  await i18n.changeLanguage('en-US');
+  expect(renderPlain(progress).title).toBe('12-12: 主账号 · Coastal Patrol fishing in progress');
+  expect(renderQqMarkdown(progress)).not.toContain('Overall task completion could not be verified.');
+});

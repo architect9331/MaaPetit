@@ -2008,6 +2008,7 @@ export default {
     reportNamedNoFailureTitle: '{{date}}: {{name}}, 실행 종료, 실패 기록 없음.',
     reportNamedScheduleFailedTitle: '{{date}}: {{name}}, 예약 시작 미완료.',
     reportSignOff: 'MaaPetit 드림',
+    reportDateTitle: '{{date}}: {{title}}',
     reportNoFailureTitle: '{{date}}: 실행 종료, 실패 기록 없음',
     reportCounts: '확인된 성공 {{success}}개 · 실패 {{failed}}개 · 상태 충돌 {{conflicts}}개',
     reportFailedItem: '실패: {{task}} ({{reason}})',

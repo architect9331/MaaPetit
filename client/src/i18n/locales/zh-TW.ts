@@ -1978,6 +1978,7 @@ export default {
     reportNamedNoFailureTitle: '{{date}}：{{name}}，執行結束，未記錄失敗。',
     reportNamedScheduleFailedTitle: '{{date}}：{{name}}，定時啟動未完成。',
     reportSignOff: 'MaaPetit敬上',
+    reportDateTitle: '{{date}}：{{title}}',
     reportNoFailureTitle: '{{date}}：執行結束，未記錄失敗',
     reportCounts: '已確認成功 {{success}} 項 · 失敗 {{failed}} 項 · 狀態衝突 {{conflicts}} 項',
     reportFailedItem: '失敗：{{task}}（{{reason}}）',

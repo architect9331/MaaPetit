@@ -2040,6 +2040,7 @@ export default {
     reportNamedNoFailureTitle: '{{date}}: {{name}}, run ended with no recorded failures.',
     reportNamedScheduleFailedTitle: '{{date}}: {{name}}, scheduled start did not finish.',
     reportSignOff: 'Regards, MaaPetit',
+    reportDateTitle: '{{date}}: {{title}}',
     reportNoFailureTitle: '{{date}}: Run ended with no recorded failures',
     reportCounts: 'Confirmed: {{success}} successful · {{failed}} failed · {{conflicts}} conflicting',
     reportFailedItem: 'Failed: {{task}} — {{reason}}',

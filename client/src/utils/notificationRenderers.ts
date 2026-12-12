@@ -106,7 +106,10 @@ function renderReport(
   let title: string;
   if (report.status) {
     const status = t(report.status === 'progress' ? 'notification.progressTitle' : 'notification.stoppedTitle');
-    title = name ? name + ' · ' + status : status;
+    title = t('notificationReport.reportDateTitle', {
+      date,
+      title: name ? name + ' · ' + status : status,
+    });
     lines.unshift(status);
   } else if (failed > 0 && conflicts > 0) {
     title = t(name ? 'notificationReport.reportNamedMixedTitle' : 'taskRuntime.notifyMixedTitle',
@@ -143,7 +146,9 @@ function renderReport(
   if (!isCompact && report.status !== 'progress') {
     if (failures.length > 0) lines.push(t('notificationReport.reportFailureAdvice'));
   }
-  if (!isCompact || markdown) lines.push(t('notificationReport.reportCompletenessUnknown'));
+  if (report.status !== 'progress' && (!isCompact || markdown)) {
+    lines.push(t('notificationReport.reportCompletenessUnknown'));
+  }
 
   if (successes.length > 0) {
     lines.push(t('notificationReport.reportSuccessfulTasks', {
