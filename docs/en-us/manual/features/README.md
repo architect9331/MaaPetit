@@ -45,7 +45,7 @@ Built-in **Special Tasks** let you chain custom workflow steps between game task
 
 - **Countdown** and **Wait Until**: Pause for a fixed number of seconds, or wait until a target wall-clock time (within 24 hours) before running subsequent rows.
 - **Custom Program** and **Kill Process**: Launch external scripts or helper tools (with optional `Wait for Exit`, `Skip if Running`, and `Launch via cmd`), or terminate a specified process or MaaPetit itself on completion.
-- **System Notification** and **Webhook**: Post a desktop notification or fire an HTTP request mid-queue.
+- **System Notification**, **External Notification**, and **Webhook**: Post a local desktop notification, send a custom title and body to the external channels configured under **Settings -> Notifications**, or fire a custom HTTP request mid-queue. External Notification can target all channels, QQ Bot only, or Webhook only (including legacy) via **Send To**, supports `{time}`, `{instance}`, and `{project}` placeholders and requires the master switch plus at least one matching channel.
 - **Power Action**: Trigger system `Sleep`, `Turn Off Screen`, `Mute` / `Unmute`, `Restart`, or `Shutdown` after an overnight run finishes.
 
 ## Auto Launch & Auto Close
@@ -55,10 +55,10 @@ Add these from **Add Task -> Game Control** (or **Pre-tasks**) for end-to-end un
 - **Launch Game** (`start_game`, Pre-task): Runs before regular queue items. Leave **Official Launcher Path** empty to auto-detect `launcher.exe` (or browse to it manually). Handles launcher updates, game restarts, and main-screen entry within **Launch Timeout (seconds)** (`30` to `900`, default `900`). The timeout clock pauses automatically whenever the game window loses focus.
 - **Close Game** (`close_game`): Place at the bottom of your queue. **Close Method** defaults to `Graceful close, force kill on timeout (Recommended)` (or `Graceful close only`). Force-termination targets only the specific *Petit Planet* process ID attached to the current session and never kills unrelated windows by name.
 
-## Schedules & Run Result Webhooks
+## Schedules & External Notifications
 
 - **Scheduled Tasks**: Click **Schedule** on the bottom bar to add one or more policies by **Repeat Days** and **Start Time** (evaluated in your PC's local timezone). Keep MaaPetit open or enable **Settings -> General -> Minimize to tray on close**. To run tasks automatically after Windows boots, configure **Launch at startup** and **Auto-execute on startup** under **Settings -> General**.
-- **Run Result Webhook**: Enter an HTTPS/HTTP endpoint under **Settings -> General -> Run Result Webhook** to receive an HTTP `GET` request whenever a task run finishes (skipped if you stop tasks manually). Use `{title}` and `{content}` placeholders in the URL, for example `https://api.day.app/YOUR_KEY/{title}/{content}` for Bark notifications.
+- **External Notifications**: Enable the master switch under **Settings -> Notifications** and configure Custom Webhook, QQ Bot, or legacy Webhook channels. A natural run completion can send a run report, schedule-start failure notice, or fishing summary according to the **send when complete / send when failed** conditions. The **External Notification** special task can also send a custom title and body at any queue position. Manual stops do not trigger run-result notifications. Custom Webhook body templates support `{title}`, `{content}`, and `{time}`; legacy Webhook URLs support `{title}` and `{content}`.
 
 ## Feature Guides
 

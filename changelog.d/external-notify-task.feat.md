@@ -1,0 +1,1 @@
+- (通知设置) 新增队列特殊任务「外部通知」，可自定义标题和正文，并选择发送到全部渠道、仅 QQ 机器人或仅 Webhook；支持 {time}、{instance}、{project} 占位符。 @fanxingstarry

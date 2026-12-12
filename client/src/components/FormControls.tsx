@@ -85,6 +85,46 @@ interface TextInputProps {
   integerOnly?: boolean;
 }
 
+interface TextAreaInputProps {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
+  hasError?: boolean;
+  className?: string;
+  rows?: number;
+}
+
+export function TextAreaInput({
+  value,
+  onChange,
+  placeholder,
+  disabled,
+  hasError,
+  className,
+  rows = 3,
+}: TextAreaInputProps) {
+  return (
+    <textarea
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      placeholder={placeholder}
+      disabled={disabled}
+      rows={rows}
+      className={clsx(
+        'px-3 py-2 text-sm rounded-lg border resize-y',
+        'bg-bg-secondary text-text-primary',
+        'focus:outline-none focus:ring-1',
+        disabled && 'opacity-60 cursor-not-allowed',
+        hasError
+          ? 'border-error focus:border-error focus:ring-error/20'
+          : 'border-border focus:border-accent focus:ring-accent/20',
+        className,
+      )}
+    />
+  );
+}
+
 interface HotkeyInputProps {
   value: string;
   onChange: (value: string) => void;

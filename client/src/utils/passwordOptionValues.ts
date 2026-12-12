@@ -7,8 +7,6 @@ import type {
 } from '@/types/interface';
 import { buildInputSecretKey, decryptSecret, encryptSecret } from '@/utils/secretCrypto';
 
-const REDACTED = '***';
-
 export function isPasswordInput(input: InputItem): boolean {
   return input.password === true;
 }
@@ -119,18 +117,6 @@ export function collectPasswordPlaintexts(
     }
   }
   return secrets;
-}
-
-export function redactSecretsInText(text: string, secrets: string[]): string {
-  if (!text || secrets.length === 0) return text;
-  let result = text;
-  const sorted = [...secrets].sort((a, b) => b.length - a.length);
-  for (const secret of sorted) {
-    if (secret.length > 0) {
-      result = result.split(secret).join(REDACTED);
-    }
-  }
-  return result;
 }
 
 /** 从任务定义收集该任务相关的 password 明文（含 globalOptionValues）。 */

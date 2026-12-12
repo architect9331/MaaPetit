@@ -428,6 +428,154 @@ fn mxu_notify_action_fn(
 }
 
 // ============================================================================
+// MXU_EXTERNAL_NOTIFY Custom Action
+// ============================================================================
+
+/// MXU_EXTERNAL_NOTIFY 动作名称常量
+const MXU_EXTERNAL_NOTIFY_ACTION: &str = "MXU_EXTERNAL_NOTIFY_ACTION";
+
+/// 单次扫描替换占位符，避免替换值中恰好包含其他占位符时被二次展开。
+fn substitute_notification_placeholders(template: &str, values: &[(&str, &str)]) -> String {
+    let mut rendered = String::with_capacity(template.len());
+    let mut rest = template;
+    while !rest.is_empty() {
+        let mut matched = false;
+        for (placeholder, value) in values {
+            if let Some(tail) = rest.strip_prefix(placeholder) {
+                rendered.push_str(value);
+                rest = tail;
+                matched = true;
+                break;
+            }
+        }
+        if matched {
+            continue;
+        }
+        let ch_len = rest.chars().next().map_or(1, |ch| ch.len_utf8());
+        rendered.push_str(&rest[..ch_len]);
+        rest = &rest[ch_len..];
+    }
+    rendered
+}
+
+fn expand_external_notification_template(
+    template: &str,
+    context: &crate::commands::notification::ExternalNotificationTaskContext,
+) -> String {
+    let time = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let instance = context
+        .instance_name
+        .as_deref()
+        .unwrap_or(context.instance_id.as_str());
+    let project = context.project_name.as_deref().unwrap_or("MaaPetit");
+    substitute_notification_placeholders(
+        template,
+        &[
+            ("{time}", &time),
+            ("{instance}", instance),
+            ("{project}", project),
+        ],
+    )
+}
+
+fn mxu_external_notify_action_impl(
+    ctx: &maa_framework::context::Context,
+    args: &maa_framework::custom::ActionArgs,
+    app_handle: &AppHandle,
+    instance_id: &str,
+) -> bool {
+    let json: serde_json::Value = match serde_json::from_str(args.param) {
+        Ok(value) => value,
+        Err(error) => {
+            warn!(
+                "[MXU_EXTERNAL_NOTIFY] Failed to parse param JSON: {}",
+                error
+            );
+            return false;
+        }
+    };
+
+    let title_template = json
+        .get("title")
+        .and_then(|value| value.as_str())
+        .unwrap_or("MaaPetit");
+    let body_template = json
+        .get("body")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+
+    let context = match crate::commands::notification::ChannelFilter::parse(
+        json.get("channel").and_then(|value| value.as_str()),
+    )
+    .and_then(|filter| {
+        crate::commands::notification::load_external_notification_task_context(
+            app_handle,
+            instance_id,
+            filter,
+        )
+    }) {
+        Ok(context) => context,
+        Err(error) => {
+            warn!("[MXU_EXTERNAL_NOTIFY] {}", error);
+            return false;
+        }
+    };
+
+    let title = expand_external_notification_template(title_template, &context);
+    let title = if title.trim().is_empty() {
+        "MaaPetit".to_string()
+    } else {
+        title
+    };
+    let body = expand_external_notification_template(body_template, &context);
+    let channel_count = context.configs.len();
+
+    // 不记录正文/标题原文：用户自定义内容可能包含凭据或私人信息。
+    info!(
+        "[MXU_EXTERNAL_NOTIFY] Sending to {} channel(s), title_len={}, body_len={}",
+        channel_count,
+        title.chars().count(),
+        body.chars().count()
+    );
+
+    let results = match crate::commands::notification::send_external_notifications_blocking(
+        context.configs,
+        title,
+        body,
+        || is_tasker_stopping(ctx),
+    ) {
+        Ok(results) => results,
+        Err(error) => {
+            warn!("[MXU_EXTERNAL_NOTIFY] {}", error);
+            return false;
+        }
+    };
+
+    for result in &results {
+        if result.is_accepted() {
+            info!("[MXU_EXTERNAL_NOTIFY] {}", result.log_summary());
+        } else {
+            warn!("[MXU_EXTERNAL_NOTIFY] {}", result.log_summary());
+        }
+    }
+
+    if is_tasker_stopping(ctx) {
+        warn!("[MXU_EXTERNAL_NOTIFY] Interrupted by stop request");
+        return false;
+    }
+
+    // 仅当所有渠道都明确未送达时才算任务失败；部分受理或结果未知不应诱导用户重发
+    let reached = results.iter().any(|result| result.may_have_reached());
+    if !reached {
+        warn!(
+            "[MXU_EXTERNAL_NOTIFY] All {} channel(s) failed",
+            results.len()
+        );
+    }
+    reached
+}
+
+// ============================================================================
 // MXU_KILLPROC Custom Action
 // ============================================================================
 
@@ -1021,6 +1169,52 @@ pub fn register_all_mxu_actions(
     reg_action!(MXU_NOTIFY_ACTION, mxu_notify_action_fn);
     reg_action!(MXU_POWER_ACTION, mxu_power_action_fn);
 
+    let external_notify_app_handle = app_handle.clone();
+    let external_notify_instance_id = instance_id.to_string();
+    let external_notify_wrapper = move |ctx: &maa_framework::context::Context,
+                                        args: &maa_framework::custom::ActionArgs|
+          -> bool {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            mxu_external_notify_action_impl(
+                ctx,
+                args,
+                &external_notify_app_handle,
+                &external_notify_instance_id,
+            )
+        }))
+        .unwrap_or_else(|e| {
+            let msg = if let Some(s) = e.downcast_ref::<&str>() {
+                s.to_string()
+            } else if let Some(s) = e.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "Unknown panic payload".to_string()
+            };
+            log::error!(
+                "[MXU] Custom action {} panicked: {}",
+                MXU_EXTERNAL_NOTIFY_ACTION,
+                msg
+            );
+            false
+        })
+    };
+
+    if let Err(e) = resource.register_custom_action(
+        MXU_EXTERNAL_NOTIFY_ACTION,
+        Box::new(FnAction::new(external_notify_wrapper)),
+    ) {
+        warn!(
+            "[MXU] Failed to register {}: {:?}",
+            MXU_EXTERNAL_NOTIFY_ACTION, e
+        );
+        failed_count += 1;
+    } else {
+        info!(
+            "[MXU] Custom action {} registered successfully",
+            MXU_EXTERNAL_NOTIFY_ACTION
+        );
+    }
+
     let killproc_app_handle = app_handle.clone();
     let killproc_instance_id = instance_id.to_string();
     let killproc_wrapper = move |ctx: &maa_framework::context::Context,
@@ -1072,4 +1266,35 @@ pub fn register_all_mxu_actions(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notification_placeholders_are_replaced_in_one_pass() {
+        let values = [
+            ("{time}", "2026-12-11 22:00:00"),
+            ("{instance}", "主账号"),
+            ("{project}", "MaaPetit"),
+        ];
+        assert_eq!(
+            substitute_notification_placeholders("[{time}] {instance} / {project}", &values),
+            "[2026-12-11 22:00:00] 主账号 / MaaPetit"
+        );
+    }
+
+    #[test]
+    fn notification_placeholder_values_are_not_expanded_again() {
+        let values = [
+            ("{time}", "{instance}"),
+            ("{instance}", "主账号"),
+            ("{project}", "MaaPetit"),
+        ];
+        assert_eq!(
+            substitute_notification_placeholders("{time} {project}", &values),
+            "{instance} MaaPetit"
+        );
+    }
 }

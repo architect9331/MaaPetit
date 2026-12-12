@@ -32,6 +32,7 @@ export interface MxuSpecialTaskDefinition {
     | 'Pause'
     | 'Play'
     | 'MessageSquare'
+    | 'Send'
     | 'XCircle'
     | 'Power';
   /** 图标颜色 CSS 类 */
@@ -62,6 +63,11 @@ export const MXU_WEBHOOK_ACTION = 'MXU_WEBHOOK_ACTION';
 export const MXU_NOTIFY_TASK_NAME = '__MXU_NOTIFY__';
 export const MXU_NOTIFY_ENTRY = 'MXU_NOTIFY';
 export const MXU_NOTIFY_ACTION = 'MXU_NOTIFY_ACTION';
+
+// MXU_EXTERNAL_NOTIFY 特殊任务常量
+export const MXU_EXTERNAL_NOTIFY_TASK_NAME = '__MXU_EXTERNAL_NOTIFY__';
+export const MXU_EXTERNAL_NOTIFY_ENTRY = 'MXU_EXTERNAL_NOTIFY';
+export const MXU_EXTERNAL_NOTIFY_ACTION = 'MXU_EXTERNAL_NOTIFY_ACTION';
 
 // MXU_KILLPROC 特殊任务常量
 export const MXU_KILLPROC_TASK_NAME = '__MXU_KILLPROC__';
@@ -381,6 +387,83 @@ const MXU_NOTIFY_OPTION_DEF_INTERNAL: InputOption = {
   },
 };
 
+// MXU_EXTERNAL_NOTIFY 任务定义
+const MXU_EXTERNAL_NOTIFY_TASK_DEF_INTERNAL: TaskItem = {
+  name: MXU_EXTERNAL_NOTIFY_TASK_NAME,
+  label: 'specialTask.externalNotify.label',
+  entry: MXU_EXTERNAL_NOTIFY_ENTRY,
+  option: ['__MXU_EXTERNAL_NOTIFY_CHANNEL__', '__MXU_EXTERNAL_NOTIFY_OPTION__'],
+  pipeline_override: {
+    [MXU_EXTERNAL_NOTIFY_ENTRY]: {
+      action: 'Custom',
+      custom_action: MXU_EXTERNAL_NOTIFY_ACTION,
+      target: MXU_NON_VISUAL_CUSTOM_TARGET,
+    },
+  },
+};
+
+// MXU_EXTERNAL_NOTIFY 渠道选项定义（按类型筛选；取值与 Rust 侧 ChannelFilter 对应）
+const MXU_EXTERNAL_NOTIFY_CHANNEL_DEF_INTERNAL: SelectOption = {
+  type: 'select',
+  label: 'specialTask.externalNotify.channelLabel',
+  cases: [
+    {
+      name: 'all',
+      label: 'specialTask.externalNotify.channelAll',
+      pipeline_override: {
+        [MXU_EXTERNAL_NOTIFY_ENTRY]: { custom_action_param: { channel: 'all' } },
+      },
+    },
+    {
+      name: 'qqBot',
+      label: 'specialTask.externalNotify.channelQqBot',
+      pipeline_override: {
+        [MXU_EXTERNAL_NOTIFY_ENTRY]: { custom_action_param: { channel: 'qqBot' } },
+      },
+    },
+    {
+      name: 'webhook',
+      label: 'specialTask.externalNotify.channelWebhook',
+      pipeline_override: {
+        [MXU_EXTERNAL_NOTIFY_ENTRY]: { custom_action_param: { channel: 'webhook' } },
+      },
+    },
+  ],
+  default_case: 'all',
+};
+
+// MXU_EXTERNAL_NOTIFY 输入选项定义（发送到通知设置中配置的外部渠道）
+const MXU_EXTERNAL_NOTIFY_OPTION_DEF_INTERNAL: InputOption = {
+  type: 'input',
+  label: 'specialTask.externalNotify.optionLabel',
+  description: 'specialTask.externalNotify.optionDescription',
+  inputs: [
+    {
+      name: 'title',
+      label: 'specialTask.externalNotify.titleLabel',
+      default: 'MaaPetit',
+      pipeline_type: 'string',
+      placeholder: 'specialTask.externalNotify.titlePlaceholder',
+    },
+    {
+      name: 'body',
+      label: 'specialTask.externalNotify.bodyLabel',
+      default: '',
+      pipeline_type: 'string',
+      input_type: 'textarea',
+      placeholder: 'specialTask.externalNotify.bodyPlaceholder',
+    },
+  ],
+  pipeline_override: {
+    [MXU_EXTERNAL_NOTIFY_ENTRY]: {
+      custom_action_param: {
+        title: '{title}',
+        body: '{body}',
+      },
+    },
+  },
+};
+
 // MXU_KILLPROC 任务定义
 const MXU_KILLPROC_TASK_DEF_INTERNAL: TaskItem = {
   name: MXU_KILLPROC_TASK_NAME,
@@ -583,6 +666,17 @@ export const MXU_SPECIAL_TASKS: Record<string, MxuSpecialTaskDefinition> = {
     },
     iconName: 'MessageSquare',
     iconColorClass: 'text-info/80',
+  },
+  [MXU_EXTERNAL_NOTIFY_TASK_NAME]: {
+    taskName: MXU_EXTERNAL_NOTIFY_TASK_NAME,
+    entry: MXU_EXTERNAL_NOTIFY_ENTRY,
+    taskDef: MXU_EXTERNAL_NOTIFY_TASK_DEF_INTERNAL,
+    optionDefs: {
+      __MXU_EXTERNAL_NOTIFY_CHANNEL__: MXU_EXTERNAL_NOTIFY_CHANNEL_DEF_INTERNAL,
+      __MXU_EXTERNAL_NOTIFY_OPTION__: MXU_EXTERNAL_NOTIFY_OPTION_DEF_INTERNAL,
+    },
+    iconName: 'Send',
+    iconColorClass: 'text-accent/80',
   },
   [MXU_LAUNCH_TASK_NAME]: {
     taskName: MXU_LAUNCH_TASK_NAME,

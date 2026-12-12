@@ -15,7 +15,7 @@ import type {
   ReleaseControllerOutcome,
 } from '@/types/maa';
 import { loggers } from '@/utils/logger';
-import { redactSecretsInText } from '@/utils/passwordOptionValues';
+import { formatPipelineOverrideForLog } from '@/utils/logRedaction';
 import { isTauri } from '@/utils/paths';
 import { randomUUID } from '@/utils/randomUUID';
 import i18n from '@/i18n';
@@ -636,10 +636,11 @@ export const maaService = {
     };
     log.info('启动任务, 实例:', instanceId, ', 任务数:', tasks.length, ', cwd:', cwd || '.');
     tasks.forEach((task, i) => {
-      const override =
-        logRedactSecrets && logRedactSecrets.length > 0
-          ? redactSecretsInText(task.pipeline_override, logRedactSecrets)
-          : task.pipeline_override;
+      const override = formatPipelineOverrideForLog(
+        task.entry,
+        task.pipeline_override,
+        logRedactSecrets,
+      );
       log.debug(`  任务[${i}]: entry=${task.entry}, pipelineOverride=${override}`);
     });
     if (agentConfigs && agentConfigs.length > 0) {

@@ -388,7 +388,7 @@ pub struct AgentConfig {
 }
 
 /// 任务配置
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct TaskConfig {
     pub entry: String,
     pub pipeline_override: String,
@@ -401,6 +401,27 @@ pub struct TaskConfig {
     /// 任务选项摘要（已由前端脱敏），仅用于遥测埋点
     #[serde(default)]
     pub options: Option<BTreeMap<String, String>>,
+}
+
+/// 「外部通知」特殊任务的入口名，与前端 `specialTasks.ts` 一致
+const EXTERNAL_NOTIFY_ENTRY: &str = "MXU_EXTERNAL_NOTIFY";
+
+/// 启动日志会输出整个任务配置；外部通知的标题和正文可能含凭据或私人信息，需隐去。
+impl std::fmt::Debug for TaskConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let pipeline_override = if self.entry == EXTERNAL_NOTIFY_ENTRY {
+            "***"
+        } else {
+            self.pipeline_override.as_str()
+        };
+        f.debug_struct("TaskConfig")
+            .field("entry", &self.entry)
+            .field("pipeline_override", &pipeline_override)
+            .field("selected_task_id", &self.selected_task_id)
+            .field("task_name", &self.task_name)
+            .field("options", &self.options)
+            .finish()
+    }
 }
 
 /// 当前 controller 描述（前端传入，仅用于遥测埋点）
@@ -498,4 +519,23 @@ pub struct GitHubRelease {
 pub struct WebView2DirInfo {
     pub path: String,
     pub system: bool,
+}
+
+#[cfg(test)]
+mod task_config_tests {
+    use super::TaskConfig;
+
+    #[test]
+    fn debug_output_hides_external_notification_text_only() {
+        let task = |entry: &str| TaskConfig {
+            entry: entry.into(),
+            pipeline_override: r#"[{"body":"private text"}]"#.into(),
+            selected_task_id: None,
+            task_name: None,
+            options: None,
+        };
+        let hidden = format!("{:?}", task("MXU_EXTERNAL_NOTIFY"));
+        assert!(hidden.contains("***") && !hidden.contains("private text"));
+        assert!(format!("{:?}", task("OTHER")).contains("private text"));
+    }
 }

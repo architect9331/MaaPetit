@@ -42,6 +42,7 @@ import {
   isResourceAllowed,
   isTaskBackgroundAllowed,
 } from '@/stores/helpers';
+import { formatPipelineOverrideForLog } from '@/utils/logRedaction';
 import { getProcessNameFromPath } from '@/utils/paths';
 import clsx from 'clsx';
 
@@ -368,7 +369,10 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
           useAppStore.getState().globalOptionValues,
         );
 
-        log.info(`运行中追加特殊任务 ${specialTask.entry}, pipelineOverride:`, pipelineOverride);
+        log.info(
+          `运行中追加特殊任务 ${specialTask.entry}, pipelineOverride:`,
+          formatPipelineOverrideForLog(specialTask.entry, pipelineOverride),
+        );
 
         // 调用 PostTask（使用注册表中的 entry）
         const maaTaskId = await maaService.runTask(

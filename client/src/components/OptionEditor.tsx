@@ -36,7 +36,7 @@ import {
   normalizeInputFieldValue,
 } from '@/utils/inputOptionValidation';
 import { stripInlineRichText } from '@/utils/richText';
-import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
+import { SwitchButton, TextInput, TextAreaInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
 import { GameKeyInput } from './GameKeyInput';
 import { MovementStepsEditor } from './MovementStepsEditor';
 import {
@@ -382,6 +382,15 @@ function InputField({
         ) : input.input_type === 'key' ? (
           <GameKeyInput value={value} onChange={onChange} placeholder={inputPlaceholder}
             disabled={disabled} className={controlClassName} />
+        ) : input.input_type === 'textarea' ? (
+          <TextAreaInput
+            value={value}
+            onChange={onChange}
+            placeholder={inputPlaceholder}
+            disabled={disabled}
+            hasError={!!validationError || forceError}
+            className={controlClassName}
+          />
         ) : input.input_type === 'file' || input.input_type === 'directory' ? (
           <FileInput
             directory={input.input_type === 'directory'}
