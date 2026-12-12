@@ -8,14 +8,17 @@
 //
 // 行为：
 //   - 双击（无参数）：核心进程已在运行 → 写 code_reload.marker（运行中的巡逻任务
-//     数秒内优雅收尾，周期调度 30s 内重启加载新代码）并激活既有窗口，不产生多开；
-//     核心未运行 → 启动核心。
+//     数秒内优雅收尾，周期调度 30s 内重启加载新代码）；窗口已显示则直接置前台，
+//     窗口收在托盘则模拟"双击托盘图标"由程序自身恢复（避免外部 ShowWindow 导致
+//     程序内部窗口状态脱节、X 按钮失灵）；不产生多开实例。
+//   - 核心未运行 → 启动核心。
 //   - 带参数（如 --mouse-guard 内部派生）→ 原样转发给核心，不做任何拦截。
 using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 internal static class Program
 {
@@ -28,15 +31,23 @@ internal static class Program
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] private static extern int GetWindowTextLength(IntPtr h);
-    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr h, int cmd);
-    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr h, int cmd);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);
-    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int L, T, R, B; }
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+    [DllImport("shell32.dll")] private static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT rect);
 
-    private const uint WM_SYSCOMMAND = 0x0112;
-    private static readonly IntPtr SC_RESTORE = new IntPtr(0xF120);
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int L, T, R, B; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NOTIFYICONIDENTIFIER
+    {
+        public uint cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public Guid guidItem;
+    }
+
+    private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+    private const uint MOUSEEVENTF_LEFTUP = 0x0004;
 
     private static string _dir = "";
 
@@ -55,22 +66,32 @@ internal static class Program
         if (corePid > 0)
         {
             WriteMarker();
-            IntPtr wnd = FindMainWindow(corePid);
-            if (wnd != IntPtr.Zero)
+            IntPtr main = FindMainWindow(corePid);
+            if (main == IntPtr.Zero) return;
+            if (IsWindowVisible(main))
             {
-                // 托盘/最小化窗口对 ShowWindow(SW_RESTORE) 无响应，需补发 WM_SYSCOMMAND SC_RESTORE。
-                ShowWindow(wnd, 9);                                    // SW_RESTORE
-                SendMessage(wnd, WM_SYSCOMMAND, SC_RESTORE, IntPtr.Zero);
-                SetWindowPos(wnd, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040); // NOSIZE|NOMOVE|SHOWWINDOW
-                SetForegroundWindow(wnd);
+                // 窗口已显示：只置前台，不动显示状态（避免脱节）。
+                SetForegroundWindow(main);
+                return;
+            }
+            // 窗口收在托盘：模拟双击托盘图标，由程序自身恢复（内部状态一致，X 不会失灵）。
+            RECT tray;
+            if (FindTrayIcon(corePid, out tray))
+            {
+                DoubleClickAt((tray.L + tray.R) / 2, (tray.T + tray.B) / 2);
+                Thread.Sleep(700);
+                if (!IsWindowVisible(main))
+                {
+                    // 有的托盘实现是单击显示：再补一发单击。
+                    ClickAt((tray.L + tray.R) / 2, (tray.T + tray.B) / 2);
+                }
             }
             return;
         }
         StartCore(core, new string[0]);
     }
 
-    // 主窗口选择：优先带标题的顶层窗口（托盘/最小化时标题仍在，且 .NET MainWindowHandle
-    // 可能选中无标题的附属小窗口），其次最大可见窗口，最后 MainWindowHandle。
+    // 主窗口选择：优先带标题的顶层窗口（.NET MainWindowHandle 可能选中无标题附属小窗口）。
     private static IntPtr FindMainWindow(int pid)
     {
         IntPtr titled = IntPtr.Zero;
@@ -112,6 +133,56 @@ internal static class Program
             catch { }
         }
         return IntPtr.Zero;
+    }
+
+    // 遍历核心进程的所有窗口，用 Shell_NotifyIconGetRect 找出真实托盘图标位置。
+    private static RECT _trayRect;
+    private static bool _trayHit;
+
+    private static bool FindTrayIcon(int pid, out RECT found)
+    {
+        _trayHit = false;
+        _trayRect = default(RECT);
+        EnumWindows(delegate (IntPtr h, IntPtr lp)
+        {
+            if (_trayHit) return true;
+            uint wpid;
+            GetWindowThreadProcessId(h, out wpid);
+            if (wpid != (uint)pid) return true;
+            for (uint uid = 0; uid <= 16; uid++)
+            {
+                NOTIFYICONIDENTIFIER id = new NOTIFYICONIDENTIFIER();
+                id.cbSize = (uint)Marshal.SizeOf(typeof(NOTIFYICONIDENTIFIER));
+                id.hWnd = h;
+                id.uID = uid;
+                RECT r;
+                if (Shell_NotifyIconGetRect(ref id, out r) != 0 && (r.R - r.L) > 0 && (r.B - r.T) > 0)
+                {
+                    _trayRect = r;
+                    _trayHit = true;
+                    return true;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        found = _trayRect;
+        return _trayHit;
+    }
+
+    private static void ClickAt(int x, int y)
+    {
+        SetCursorPos(x, y);
+        Thread.Sleep(60);
+        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
+        Thread.Sleep(40);
+        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+    }
+
+    private static void DoubleClickAt(int x, int y)
+    {
+        ClickAt(x, y);
+        Thread.Sleep(60);
+        ClickAt(x, y);
     }
 
     private static void WriteMarker()
