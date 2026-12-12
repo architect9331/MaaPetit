@@ -786,6 +786,9 @@ class _PatrolSprintSync:
     def __init__(self, runtime: Runtime, adapter: ForegroundInput) -> None:
         self._runtime = runtime
         self._adapter = adapter
+        self._scale_aware_is_sprinting = lambda frame: _safe_is_sprinting(
+            frame, horizontal_scale=getattr(self._runtime, "capture_horizontal_scale", 1.0)
+        )
         self.last_toggle_at: float = -999.0
         self.last_stop_at: float = -999.0
         # 记住“上一次命令后的目标状态”，不要每个 frame 都拿光晕重判。
@@ -813,6 +816,8 @@ class _PatrolSprintSync:
     ) -> bool:
         if cur_frame is self.last_toggled_frame:
             return False
+        if is_sprinting_fn is _safe_is_sprinting:
+            is_sprinting_fn = self._scale_aware_is_sprinting
         observed = bool(is_sprinting_fn(cur_frame))
         if self.commanded_sprinting is None:
             self.commanded_sprinting = observed
@@ -871,6 +876,8 @@ class _PatrolSprintSync:
         """重新抓取实时画面并按需刹车，避免复用绕行/钓鱼前的过期旧截图。"""
         if self._runtime.stopped:
             return False
+        if is_sprinting_fn is _safe_is_sprinting:
+            is_sprinting_fn = self._scale_aware_is_sprinting
         fresh = self._runtime.capture()
         return self.sync(fresh, cur_now, want=False, is_sprinting_fn=is_sprinting_fn, sleep_fn=sleep_fn)
 
@@ -5757,7 +5764,7 @@ class CoastalFishingAction(CustomAction):
                                 stall_ticks=stall_ticks,
                                 currently_sprinting=_safe_is_sprinting(
                                     frame,
-                                    horizontal_scale=getattr(self, "capture_horizontal_scale", 1.0),
+                                    horizontal_scale=getattr(runtime, "capture_horizontal_scale", 1.0),
                                 ),
                                 straight_patrol_ticks=straight_patrol_ticks,
                             )
