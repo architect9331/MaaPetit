@@ -168,13 +168,23 @@ class TestStructuredTelemetry(unittest.TestCase):
                 patch.object(tm, "_post_event", side_effect=_fake_post),
                 patch.object(tm.threading, "Thread", _SyncThread),
                 patch.object(tm, "_ENV_SENT_DAY", None),
+                patch.object(tm, "_ENV_SENT_VERSION", None),
                 patch.object(tm, "collect_environment_metadata", return_value={"hdr": False, "gfx": {"preset": 2, "res": [1920, 1080]}}),
             ):
-                self.assertTrue(tm.emit_event("task_summary", {"action": "maapetit.fishing", "outcome": "completed"}, quota_path=qpath))
-                self.assertFalse(tm.emit_event("invalid_kind", {"x": 1}, quota_path=qpath))
-                self.assertTrue(tm.emit_env_profile_once(quota_path=qpath))
+                self.assertTrue(
+                    tm.emit_event(
+                        "task_summary",
+                        {"action": "maapetit.fishing", "outcome": "completed"},
+                        quota_path=qpath,
+                        fallback_client_id_path=None,
+                    )
+                )
+                self.assertFalse(
+                    tm.emit_event("invalid_kind", {"x": 1}, quota_path=qpath, fallback_client_id_path=None)
+                )
+                self.assertTrue(tm.emit_env_profile_once(quota_path=qpath, fallback_client_id_path=None))
                 # Second call same day must be skipped.
-                self.assertFalse(tm.emit_env_profile_once(quota_path=qpath))
+                self.assertFalse(tm.emit_env_profile_once(quota_path=qpath, fallback_client_id_path=None))
             self.assertEqual(len(posted), 2)
 
     def test_bazaar_spot_stats_records_cancels_and_gold_without_breaking_signature(self):
@@ -240,9 +250,7 @@ class TestStructuredTelemetry(unittest.TestCase):
             flush=lambda *_a, **_kw: False,
         )
         network_guard = SimpleNamespace(
-            check_and_recover=lambda *_a, **_kw: SimpleNamespace(
-                fatal=False, status="none", recovered=False, frame=None, message=""
-            ),
+            check_and_recover=lambda *_a, **_kw: bf_mod.NetworkOk(frame=frame),
         )
         with (
             patch.object(bf_mod, "detect_bazaar_canal_fish", side_effect=lambda *a, **kw: next(fish_calls, [])),
@@ -357,24 +365,68 @@ class TestStructuredTelemetry(unittest.TestCase):
             )
 
             # Upgrading to 0.1.13 resets both quotas immediately while keeping client_id.
-            cid_t = tm._reserve_telemetry_slot(is_env_profile=True, path=tq_path, version="0.1.13")
-            cid_s = cs._reserve_daily_slot(path=sq_path, version="0.1.13")
+            cid_t = tm._TELEMETRY_QUOTA.reserve(
+                tq_path,
+                version="0.1.13",
+                limit=tm.DAILY_EVENT_LIMIT,
+                mark_once=True,
+                fallback_client_id_path=None,
+            )
+            cid_s = cs._SAMPLE_QUOTA.reserve(sq_path, version="0.1.13", limit=cs.DAILY_SAMPLE_LIMIT)
             self.assertEqual(cid_t, legacy_cid)
             self.assertEqual(cid_s, legacy_cid)
 
             # Same version on the same day keeps counting and enforces env_sent + daily cap.
-            self.assertIsNone(tm._reserve_telemetry_slot(is_env_profile=True, path=tq_path, version="0.1.13"))
+            self.assertIsNone(
+                tm._TELEMETRY_QUOTA.reserve(
+                    tq_path,
+                    version="0.1.13",
+                    limit=tm.DAILY_EVENT_LIMIT,
+                    mark_once=True,
+                    fallback_client_id_path=None,
+                )
+            )
             for _ in range(tm.DAILY_EVENT_LIMIT - 1):
-                self.assertEqual(tm._reserve_telemetry_slot(path=tq_path, version="0.1.13"), legacy_cid)
-            self.assertIsNone(tm._reserve_telemetry_slot(path=tq_path, version="0.1.13"))
+                self.assertEqual(
+                    tm._TELEMETRY_QUOTA.reserve(
+                        tq_path,
+                        version="0.1.13",
+                        limit=tm.DAILY_EVENT_LIMIT,
+                        fallback_client_id_path=None,
+                    ),
+                    legacy_cid,
+                )
+            self.assertIsNone(
+                tm._TELEMETRY_QUOTA.reserve(
+                    tq_path,
+                    version="0.1.13",
+                    limit=tm.DAILY_EVENT_LIMIT,
+                    fallback_client_id_path=None,
+                )
+            )
 
             for _ in range(cs.DAILY_SAMPLE_LIMIT - 1):
-                self.assertEqual(cs._reserve_daily_slot(path=sq_path, version="0.1.13"), legacy_cid)
-            self.assertIsNone(cs._reserve_daily_slot(path=sq_path, version="0.1.13"))
+                self.assertEqual(
+                    cs._SAMPLE_QUOTA.reserve(sq_path, version="0.1.13", limit=cs.DAILY_SAMPLE_LIMIT),
+                    legacy_cid,
+                )
+            self.assertIsNone(cs._SAMPLE_QUOTA.reserve(sq_path, version="0.1.13", limit=cs.DAILY_SAMPLE_LIMIT))
 
             # Upgrading again to 0.1.14 resets both quotas again and still preserves client_id.
-            self.assertEqual(tm._reserve_telemetry_slot(is_env_profile=True, path=tq_path, version="0.1.14"), legacy_cid)
-            self.assertEqual(cs._reserve_daily_slot(path=sq_path, version="0.1.14"), legacy_cid)
+            self.assertEqual(
+                tm._TELEMETRY_QUOTA.reserve(
+                    tq_path,
+                    version="0.1.14",
+                    limit=tm.DAILY_EVENT_LIMIT,
+                    mark_once=True,
+                    fallback_client_id_path=None,
+                ),
+                legacy_cid,
+            )
+            self.assertEqual(
+                cs._SAMPLE_QUOTA.reserve(sq_path, version="0.1.14", limit=cs.DAILY_SAMPLE_LIMIT),
+                legacy_cid,
+            )
 
             tq_saved = json.loads(tq_path.read_text(encoding="utf-8"))
             sq_saved = json.loads(sq_path.read_text(encoding="utf-8"))
@@ -410,11 +462,11 @@ class TestStructuredTelemetry(unittest.TestCase):
                 patch.object(tm, "collect_environment_metadata", return_value={"hdr": False}),
             ):
                 with patch.dict(os.environ, {**base_env, "PI_MAAPETIT_APP_VERSION": "0.1.12"}, clear=False):
-                    self.assertTrue(tm.emit_env_profile_once(quota_path=qpath))
-                    self.assertFalse(tm.emit_env_profile_once(quota_path=qpath))
+                    self.assertTrue(tm.emit_env_profile_once(quota_path=qpath, fallback_client_id_path=None))
+                    self.assertFalse(tm.emit_env_profile_once(quota_path=qpath, fallback_client_id_path=None))
                 with patch.dict(os.environ, {**base_env, "PI_MAAPETIT_APP_VERSION": "0.1.13"}, clear=False):
-                    self.assertTrue(tm.emit_env_profile_once(quota_path=qpath))
-                    self.assertFalse(tm.emit_env_profile_once(quota_path=qpath))
+                    self.assertTrue(tm.emit_env_profile_once(quota_path=qpath, fallback_client_id_path=None))
+                    self.assertFalse(tm.emit_env_profile_once(quota_path=qpath, fallback_client_id_path=None))
         self.assertEqual(posted, ["0.1.12", "0.1.13"])
 
     def test_coastal_sample_priority_quota_reserves_high_value_slots(self) -> None:
@@ -780,6 +832,169 @@ class TestStructuredTelemetry(unittest.TestCase):
                 self.assertEqual(metrics.get("mode"), "coastal")
                 self.assertEqual(metrics.get("cast_strategy"), expected_strategy)
 
+
+    def test_lighting_baseline_and_shift_detection(self) -> None:
+        from maapetit.agent import coastal_samples as cs
+
+        uploaded: list[tuple[str, dict | None]] = []
+
+        def _fake_upload(url, frame, event, lighting, version, client_id, meta, env_cache):
+            uploaded.append((event, meta))
+
+        class _SyncThread:
+            def __init__(self, target, args=(), **_kw):
+                self._target = target
+                self._args = args
+
+            def start(self):
+                self._target(*self._args)
+
+        frame = np.full((180, 320, 3), 120, dtype=np.uint8)
+        clock = [100.0]
+        metrics = [("day_bright", 150.0, 4.0)]
+        env = {
+            "PI_MAAPETIT_COASTAL_SAMPLES": "1",
+            "PI_MAAPETIT_DEV_MODE": "0",
+            "PI_MAAPETIT_COASTAL_UPLOAD_URL": "https://diagnostics.maanikki.cn/maapetit-diagnostics/coastal-samples/upload",
+            "PI_MAAPETIT_APP_VERSION": "0.1.17",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            qpath = Path(td) / "coastal_sample_quota.json"
+            with (
+                patch.dict(os.environ, env, clear=False),
+                patch.object(cs, "_upload_masked_frame", side_effect=_fake_upload),
+                patch.object(cs.threading, "Thread", _SyncThread),
+                patch.object(cs, "collect_environment_metadata", return_value={"hdr": False}),
+                patch.object(cs.time, "monotonic", side_effect=lambda: clock[0]),
+                patch.object(cs, "_scene_lighting_metrics", side_effect=lambda _f: metrics[0]),
+            ):
+                c = cs.CoastalSampleCollector(mode="coastal", quota_path=qpath)
+                self.assertIsNone(c._lighting_baseline)
+
+                # no_fish_patrol must not populate lighting baseline
+                self.assertTrue(c.submit(frame, "lighting_shift", meta={"sub_event": "no_fish_patrol"}))
+                self.assertIsNone(c._lighting_baseline)
+
+                # First check at t=100.0 (>= 60s) captures baseline when baseline is None
+                self.assertTrue(c.maybe_capture_lighting_shift(frame))
+                self.assertEqual(c._lighting_baseline, cs._LightingBaseline("day_bright", 150.0, 4.0))
+
+                # Within 60s check throttle -> skipped
+                clock[0] = 130.0
+                self.assertFalse(c.maybe_capture_lighting_shift(frame))
+
+                # Past 60s check throttle, within 900s interval -> skipped even if lighting changes
+                clock[0] = 500.0
+                metrics[0] = ("night_dark", 50.0, 0.0)
+                self.assertFalse(c.maybe_capture_lighting_shift(frame))
+
+                # Past 900s interval, no shift -> skipped
+                clock[0] = 1050.0
+                metrics[0] = ("day_bright", 160.0, 10.0)
+                self.assertFalse(c.maybe_capture_lighting_shift(frame))
+
+                # Past 900s + 60s check, mean_v shift >= 22.0 -> triggers and refreshes baseline
+                clock[0] = 1120.0
+                metrics[0] = ("day_bright", 172.0, 4.0)
+                self.assertTrue(c.maybe_capture_lighting_shift(frame))
+                self.assertEqual(c._lighting_baseline, cs._LightingBaseline("day_bright", 172.0, 4.0))
+
+                # Past 900s, warm_diff shift >= 18.0 -> triggers and refreshes baseline
+                clock[0] = 2100.0
+                metrics[0] = ("day_bright", 172.0, 22.0)
+                self.assertTrue(c.maybe_capture_lighting_shift(frame))
+                self.assertEqual(c._lighting_baseline, cs._LightingBaseline("day_bright", 172.0, 22.0))
+
+                # Fresh collector (avoiding per-run lighting_shift cap=3) verifies bucket shift & quota-exhausted guard
+                c2 = cs.CoastalSampleCollector(mode="coastal", quota_path=Path(td) / "quota_bucket.json")
+                clock[0] = 3100.0
+                metrics[0] = ("day_bright", 172.0, 22.0)
+                self.assertTrue(c2.maybe_capture_lighting_shift(frame))
+                self.assertEqual(c2._lighting_baseline, cs._LightingBaseline("day_bright", 172.0, 22.0))
+
+                # Past 900s, bucket shift -> triggers and refreshes baseline
+                clock[0] = 4100.0
+                metrics[0] = ("sunset_warm", 172.0, 22.0)
+                self.assertTrue(c2.maybe_capture_lighting_shift(frame))
+                self.assertEqual(c2._lighting_baseline, cs._LightingBaseline("sunset_warm", 172.0, 22.0))
+
+                # Past 900s, bucket shift -> blocked when quota exhausted, baseline remains unchanged
+                clock[0] = 5100.0
+                metrics[0] = ("night_dark", 172.0, 22.0)
+                with patch.object(cs._SAMPLE_QUOTA, "reserve", return_value=None) as mock_reserve:
+                    self.assertFalse(c2.maybe_capture_lighting_shift(frame))
+                mock_reserve.assert_called_once()
+                self.assertEqual(c2._lighting_baseline, cs._LightingBaseline("sunset_warm", 172.0, 22.0))
+
+
+    def test_telemetry_reuses_sample_client_id_via_dynamic_default_fallback(self) -> None:
+        import json
+        from maapetit.agent import telemetry as tm
+
+        posted: list[tuple[str, bytes, str, str]] = []
+
+        def _fake_post(url: str, body: bytes, version: str, client_id: str) -> None:
+            posted.append((url, body, version, client_id))
+
+        class _SyncThread:
+            def __init__(self, target, args=(), **_kw):
+                self._target = target
+                self._args = args
+
+            def start(self):
+                self._target(*self._args)
+
+        sample_cid = "a1b2c3d4e5f6"
+        env = {
+            "PI_MAAPETIT_COASTAL_SAMPLES": "1",
+            "PI_MAAPETIT_DEV_MODE": "0",
+            "PI_MAAPETIT_COASTAL_UPLOAD_URL": "https://diagnostics.maanikki.cn/maapetit-diagnostics/coastal-samples/upload",
+            "PI_MAAPETIT_APP_VERSION": "0.1.18",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            sq = Path(td) / "coastal_sample_quota.json"
+            tq = Path(td) / "telemetry_quota.json"
+            tq_isolated = Path(td) / "telemetry_quota_isolated.json"
+            sq.write_text(
+                json.dumps({"date": "2026-12-11", "version": "0.1.18", "count": 1, "client_id": sample_cid}),
+                encoding="utf-8",
+            )
+            with (
+                patch.dict(os.environ, env, clear=False),
+                patch.object(tm, "_SAMPLE_QUOTA_FILE", sq),
+                patch.object(tm, "_post_event", side_effect=_fake_post),
+                patch.object(tm.threading, "Thread", _SyncThread),
+                patch.object(tm, "_ENV_SENT_DAY", None),
+                patch.object(tm, "_ENV_SENT_VERSION", None),
+                patch.object(tm, "collect_environment_metadata", return_value={"hdr": False}),
+            ):
+                # Default sentinel dynamically resolves patched _SAMPLE_QUOTA_FILE and reuses sample_cid
+                self.assertTrue(tm.emit_env_profile_once(quota_path=tq))
+                self.assertTrue(
+                    tm.emit_event(
+                        "task_summary",
+                        {"action": "maapetit.fishing", "outcome": "completed"},
+                        quota_path=tq,
+                    )
+                )
+                # Explicit None still disables fallback reuse
+                self.assertTrue(
+                    tm.emit_event(
+                        "task_summary",
+                        {"action": "maapetit.fishing", "outcome": "completed"},
+                        quota_path=tq_isolated,
+                        fallback_client_id_path=None,
+                    )
+                )
+
+            self.assertEqual(len(posted), 3)
+            self.assertEqual(posted[0][3], sample_cid)
+            self.assertEqual(posted[1][3], sample_cid)
+            self.assertEqual(json.loads(posted[0][1].decode("utf-8"))["client"], sample_cid)
+            self.assertEqual(json.loads(posted[1][1].decode("utf-8"))["client"], sample_cid)
+            self.assertNotEqual(posted[2][3], sample_cid)
+            saved_tq = json.loads(tq.read_text(encoding="utf-8"))
+            self.assertEqual((saved_tq["client_id"], saved_tq["count"], saved_tq["env_sent"]), (sample_cid, 2, True))
 
 if __name__ == "__main__":
     unittest.main()

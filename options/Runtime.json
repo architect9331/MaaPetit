@@ -3,6 +3,7 @@
     "FocusLostBehavior",
     "GameDisplayProfile",
     "MouseMotionSpeed",
+    "DirectMLAcceleration",
     "NetworkReconnect"
   ],
   "setting": [
@@ -13,6 +14,7 @@
         "FocusLostBehavior",
         "GameDisplayProfile",
         "MouseMotionSpeed",
+        "DirectMLAcceleration",
         "NetworkReconnect"
       ],
       "default_expand": true
@@ -138,6 +140,28 @@
                 "speed": "relaxed"
               }
             }
+          }
+        }
+      ]
+    },
+    "DirectMLAcceleration": {
+      "type": "switch",
+      "label": "$option.DirectMLAcceleration.label",
+      "description": "$option.DirectMLAcceleration.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_DirectMLAcceleration": { "custom_action_param": { "enabled": true } }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_DirectMLAcceleration": { "custom_action_param": { "enabled": false } }
           }
         }
       ]

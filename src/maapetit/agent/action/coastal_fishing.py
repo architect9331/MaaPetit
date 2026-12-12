@@ -32,7 +32,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 import math
 import time as wall_time
-from typing import TypedDict
+from typing import TypedDict, assert_never
 
 import cv2
 import numpy as np
@@ -45,7 +45,7 @@ from maapetit.agent.claim_assist import (
     maybe_claim_hud_footprints,
 )
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.coastal_ai import PierObstacleState, analyze_pier_obstacle
+from maapetit.agent.coastal_ai import PierAbsent, PierDetected, PierObstacle, analyze_pier_obstacle
 from maapetit.agent.coastal_pier_pose import (
     CoastalPierLocalizer,
     PierPose,
@@ -90,7 +90,13 @@ from maapetit.agent.daily.exploration import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent import debug_hud
 from maapetit.agent.game_view import DisplayProfile
-from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.network_recovery import (
+    NetworkFatal,
+    NetworkOk,
+    NetworkReconnectGuard,
+    NetworkRecovered,
+    NetworkStopped,
+)
 from maapetit.agent.fishing_shared import (
     BaseFishingAction,
     CastReelPolicy,
@@ -361,23 +367,20 @@ _PIER_RETURN_CLEAR_FOOT_MARGIN_PX: float = 40.0
 
 
 def _is_pier_in_side_front(
-    pier_state: PierObstacleState,
+    pier_state: PierObstacle,
     *,
     player_feet_y: float = 420.0,
 ) -> bool:
     """判定木码头是否仍位于角色侧前方区域（尚未完全甩到身后，不可立即向海收拢）。"""
-    if pier_state.total_px < 3500:
+    if isinstance(pier_state, PierAbsent):
         return False
     if pier_state.blocking_center:
         return True
     if pier_state.ahead_px >= 4000:
         return True
-    if pier_state.side_front_px is not None and pier_state.side_front_px < 2000:
+    if pier_state.side_front_px < 2000:
         return False
-    return (
-        pier_state.pier_top_y is not None
-        and pier_state.pier_top_y < float(player_feet_y) + _PIER_RETURN_CLEAR_FOOT_MARGIN_PX
-    )
+    return pier_state.pier_top_y < float(player_feet_y) + _PIER_RETURN_CLEAR_FOOT_MARGIN_PX
 
 
 def _ocean_scan_ratio(
@@ -981,7 +984,9 @@ class CoastalFishingAction(BaseFishingAction):
                     front_corridor = oc[: int(oh * 0.58), int(ow * 0.25) : int(ow * 0.75)]
                     if stop_on_pier and pier_m is not None:
                         p_guard = analyze_pier_obstacle(pier_m)
-                        if p_guard.near_feet_px >= 2500 or p_guard.blocking_center:
+                        if isinstance(p_guard, PierDetected) and (
+                            p_guard.near_feet_px >= 2500 or p_guard.blocking_center
+                        ):
                             return "stalled"
                     if stop_on_front_ocean and _ahead_corridor_water_ratio(oc) >= 0.22:
                         return "ocean"
@@ -1893,7 +1898,8 @@ class CoastalFishingAction(BaseFishingAction):
                         or (ocean_side == "right" and pose.y >= 180.0)
                     )
                     return_side_blocked = pier_in_side_front and (
-                        bool(p_st.blocking_center) or not well_past_ramp
+                        (isinstance(p_st, PierDetected) and p_st.blocking_center)
+                        or not well_past_ramp
                     )
                     if on_return_leg and not is_pose_on_pier_deck(pose):
                         if shore_reacquired or (
@@ -1949,9 +1955,8 @@ class CoastalFishingAction(BaseFishingAction):
                 else:
                     pose_miss_ticks += 1
                     pier_visibly_behind = (
-                        p_st.total_px >= 3500
+                        isinstance(p_st, PierDetected)
                         and (not pier_in_side_front)
-                        and p_st.pier_top_y is not None
                         and p_st.pier_top_y >= player_feet_y
                     )
                     passed_ramp = pier_visibly_behind or (
@@ -1973,7 +1978,8 @@ class CoastalFishingAction(BaseFishingAction):
                             or (ocean_side == "right" and last_pose.y >= 180.0)
                         )
                         return_side_blocked = pier_in_side_front and (
-                            bool(p_st.blocking_center) or not well_past_ramp
+                            (isinstance(p_st, PierDetected) and p_st.blocking_center)
+                            or not well_past_ramp
                         )
                         if shore_reacquired or (
                             (not return_side_blocked)
@@ -2138,17 +2144,18 @@ class CoastalFishingAction(BaseFishingAction):
                 fresh_f = runtime.capture()
                 if fresh_f.size > 0:
                     _, fresh_pr = segment_coastal_scene(fresh_f, tracker=tracker)
-                    near_feet_px = analyze_pier_obstacle(fresh_pr).near_feet_px
+                    fresh_p = analyze_pier_obstacle(fresh_pr)
+                    near_feet_px = fresh_p.near_feet_px if isinstance(fresh_p, PierDetected) else 0
 
         player_x = 640.0
         player_feet_y = 420.0
         clear_margin_x = 75.0
         hug_min_x = 50.0
 
-        def _inland_clearance(p_st: PierObstacleState) -> float | None:
+        def _inland_clearance(p_st: PierDetected) -> float:
             if ocean_side == "left":
-                return (player_x - p_st.pier_right_x) if p_st.pier_right_x is not None else None
-            return (p_st.pier_left_x - player_x) if p_st.pier_left_x is not None else None
+                return player_x - p_st.pier_right_x
+            return p_st.pier_left_x - player_x
 
         # 0. If already standing ON TOP of the raised pier deck (`near_feet_px >= 12000`),
         #    you cannot step sideways off the pier drop-off onto the beach — back straight down
@@ -2167,7 +2174,8 @@ class CoastalFishingAction(BaseFishingAction):
                         break
                     cur_b = runtime.capture()
                     oc_b, pr_b = segment_coastal_scene(cur_b, tracker=tracker)
-                    if analyze_pier_obstacle(pr_b).near_feet_px < 4000:
+                    p_b = analyze_pier_obstacle(pr_b)
+                    if not isinstance(p_b, PierDetected) or p_b.near_feet_px < 4000:
                         break
                     if coastal_scene_motion(prev_b, cur_b, ocean_side=ocean_side, ocean_mask=oc_b) < 1.1:
                         back_stalls += 1
@@ -2229,15 +2237,14 @@ class CoastalFishingAction(BaseFishingAction):
                     # Diagonal (`forward + inland`) moves ~0.7x sideways per second compared to pure strafe.
                     inland_moved_s += dt * (0.7 if fwd_b in held_set else 1.0)
 
-                has_pier = p_st.total_px >= 3500
-                if has_pier and p_st.pier_bottom_y is not None and p_st.pier_bottom_y >= 310.0:
+                has_pier = isinstance(p_st, PierDetected)
+                if isinstance(p_st, PierDetected) and p_st.pier_bottom_y >= 310.0:
                     seen_pier_beside = True
 
                 # Done passing pier once its trailing edge visibly slips behind player's feet,
                 # OR it scrolled off the bottom after passing beside us, OR fallback forward time met.
                 trailing_passed = (
-                    has_pier
-                    and p_st.pier_top_y is not None
+                    isinstance(p_st, PierDetected)
                     and p_st.pier_top_y >= player_feet_y + 20.0
                     and forward_s >= 0.45
                 )
@@ -2253,7 +2260,7 @@ class CoastalFishingAction(BaseFishingAction):
                     (not pose_lost_midway)
                     and pier_loc is not None
                     and reprobe_attempts < 12
-                    and has_pier
+                    and isinstance(p_st, PierDetected)
                     and (p_st.ahead_px >= 16000 or p_st.total_px >= 25000)
                     and now_t >= next_reprobe_at
                     and (now_t - t_start) <= 6.50
@@ -2307,26 +2314,22 @@ class CoastalFishingAction(BaseFishingAction):
                     stalled = True
                     break
 
-                clr = _inland_clearance(p_st)
-                if not has_pier:
+                clr: float | None = None
+                if not isinstance(p_st, PierDetected):
                     # Pier temporarily out of side view while passing -> walk straight forward.
                     want = {fwd_b}
-                elif clr is not None and (
-                    clr < hug_min_x or (clr < clear_margin_x and inland_b in held_set)
-                ):
-                    # Glide diagonally (`forward + inland`) by default, dropping `forward` into
-                    # pure inland sidestep only when a close wide ramp extends far beyond the 45-deg
-                    # diagonal clearance cone (or diagonal motion just stalled against the ramp wall).
-                    wide_wall_ahead = (
-                        clr <= -220.0
-                        and p_st.pier_bottom_y is not None
-                        and p_st.pier_bottom_y >= 240.0
-                    )
-                    stalled_against_pier = stall_ticks >= 2 and clr < hug_min_x
-                    want = {inland_b} if (wide_wall_ahead or stalled_against_pier) else {fwd_b, inland_b}
                 else:
-                    # Horizontally clear of the ramp tip -> walk straight past the pier!
-                    want = {fwd_b}
+                    clr = _inland_clearance(p_st)
+                    if clr < hug_min_x or (clr < clear_margin_x and inland_b in held_set):
+                        # Glide diagonally (`forward + inland`) by default, dropping `forward` into
+                        # pure inland sidestep only when a close wide ramp extends far beyond the 45-deg
+                        # diagonal clearance cone (or diagonal motion just stalled against the ramp wall).
+                        wide_wall_ahead = clr <= -220.0 and p_st.pier_bottom_y >= 240.0
+                        stalled_against_pier = stall_ticks >= 2 and clr < hug_min_x
+                        want = {inland_b} if (wide_wall_ahead or stalled_against_pier) else {fwd_b, inland_b}
+                    else:
+                        # Horizontally clear of the ramp tip -> walk straight past the pier!
+                        want = {fwd_b}
 
                 _set_keys(want)
 
@@ -3265,17 +3268,24 @@ class CoastalFishingAction(BaseFishingAction):
             init_net = _shared_check_network_guard(
                 network_guard, runtime, init_frame, fishing_vision, adapter, hooks=self._runtime_hooks(),
             )
-            if init_net.fatal:
-                network_error_reason = init_net.message
-                stop_reason = init_net.message
-                return None
-            if init_net.status == "stopped" or runtime.stopped:
-                return None
-            if init_net.recovered:
-                if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+            match init_net:
+                case NetworkFatal(message=msg):
+                    network_error_reason = msg
+                    stop_reason = msg
                     return None
-                self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=200)
-                init_frame = runtime.capture()
+                case NetworkStopped():
+                    return None
+                case NetworkRecovered() | NetworkOk() if runtime.stopped:
+                    return None
+                case NetworkRecovered():
+                    if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                        return None
+                    self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=200)
+                    init_frame = runtime.capture()
+                case NetworkOk():
+                    pass
+                case _ as unreachable:
+                    assert_never(unreachable)
             call_xy = detect_incoming_call_popup(init_frame)
             if call_xy is not None and not runtime.stopped and not stop_pending():
                 runtime.log("寻岸前检测到友邻来电，挂断后重新获取游戏画面。")
@@ -3477,33 +3487,40 @@ class CoastalFishingAction(BaseFishingAction):
                     net_res = _shared_check_network_guard(
                         network_guard, runtime, frame, fishing_vision, adapter, hooks=self._runtime_hooks(),
                     )
-                    if net_res.fatal:
-                        _sync_sprint(frame, now, want=False)
-                        _stop_walking()
-                        network_error_reason = net_res.message
-                        stop_reason = net_res.message
-                        break
-                    if net_res.status == "stopped" or runtime.stopped:
-                        return False
-                    if net_res.recovered:
-                        _stop_walking()
-                        if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                    match net_res:
+                        case NetworkFatal(message=msg):
+                            _sync_sprint(frame, now, want=False)
+                            _stop_walking()
+                            network_error_reason = msg
+                            stop_reason = msg
+                            break
+                        case NetworkStopped():
                             return False
-                        self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=200)
-                        retract_attempts = 0
-                        hidden_hud_miss_streak = 0
-                        hidden_hud_diag_logged = False
-                        consecutive_skip_ticks = 0
-                        stall_ticks = 0
-                        lost_coast_ticks = 0
-                        turn_in_place_ticks = 0
-                        turn_in_place_yaw_accum = 0
-                        fish_confirm_streak = 0
-                        prev_motion_frame = None
-                        place_history.clear()
-                        place_warned = False
-                        stall_grace_until = task_time.monotonic() + 2.5
-                        continue
+                        case NetworkRecovered() | NetworkOk() if runtime.stopped:
+                            return False
+                        case NetworkRecovered():
+                            _stop_walking()
+                            if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                                return False
+                            self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=200)
+                            retract_attempts = 0
+                            hidden_hud_miss_streak = 0
+                            hidden_hud_diag_logged = False
+                            consecutive_skip_ticks = 0
+                            stall_ticks = 0
+                            lost_coast_ticks = 0
+                            turn_in_place_ticks = 0
+                            turn_in_place_yaw_accum = 0
+                            fish_confirm_streak = 0
+                            prev_motion_frame = None
+                            place_history.clear()
+                            place_warned = False
+                            stall_grace_until = task_time.monotonic() + 2.5
+                            continue
+                        case NetworkOk():
+                            pass
+                        case _ as unreachable:
+                            assert_never(unreachable)
 
                 # 1. Periodic multiplayer vitality stop guard (scoped to toast ROI to avoid full-screen OCR stalls).
                 if (not patrol_only) and now - last_bag_check_at >= 3.0:
@@ -3657,23 +3674,30 @@ class CoastalFishingAction(BaseFishingAction):
                                         force_ocr=True,
                                         dismiss_overlay_fn=lambda img: bool(dismiss_fishing_blocking_popup(runtime, img)[0]),
                                     )
-                                    if fallback_net.fatal:
-                                        network_error_reason = fallback_net.message
-                                        stop_reason = fallback_net.message
-                                        break
-                                    if fallback_net.status == "stopped" or runtime.stopped:
-                                        return False
-                                    if fallback_net.recovered:
-                                        if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                                    match fallback_net:
+                                        case NetworkFatal(message=msg):
+                                            network_error_reason = msg
+                                            stop_reason = msg
+                                            break
+                                        case NetworkStopped():
                                             return False
-                                        self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=200)
-                                        hidden_hud_miss_streak = 0
-                                        hidden_hud_diag_logged = False
-                                        prev_motion_frame = None
-                                        place_history.clear()
-                                        place_warned = False
-                                        stall_grace_until = task_time.monotonic() + 2.5
-                                        continue
+                                        case NetworkRecovered() | NetworkOk() if runtime.stopped:
+                                            return False
+                                        case NetworkRecovered():
+                                            if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                                                return False
+                                            self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=200)
+                                            hidden_hud_miss_streak = 0
+                                            hidden_hud_diag_logged = False
+                                            prev_motion_frame = None
+                                            place_history.clear()
+                                            place_warned = False
+                                            stall_grace_until = task_time.monotonic() + 2.5
+                                            continue
+                                        case NetworkOk():
+                                            pass
+                                        case _ as unreachable:
+                                            assert_never(unreachable)
                                     runtime.diagnostic("coastal_hidden_hud_stuck", "主界面工具栏持续被未知界面遮挡")
                                     recovered = recover_unknown_fishing_overlay(
                                         runtime, rechk,
@@ -4412,7 +4436,8 @@ class CoastalFishingAction(BaseFishingAction):
                 # Enabled in both legacy and 2D contour modes so raised wooden piers/stairs/posts are bypassed
                 # cleanly inland instead of hugging the L-shaped stair corner too tightly.
                 pier_state = analyze_pier_obstacle(pier_mask)
-                if pier_shuttle_test and not pier_state.detected:
+                pier_triggers_bypass = isinstance(pier_state, PierDetected) and pier_state.triggers_bypass
+                if pier_shuttle_test and not pier_triggers_bypass:
                     if shuttle_turn_at_walk is not None and walk_clock.elapsed >= shuttle_turn_at_walk:
                         shuttle_turn_at_walk = None
                         _sync_sprint(frame, now, want=False)
@@ -4453,7 +4478,11 @@ class CoastalFishingAction(BaseFishingAction):
                         pier_bypass_cooldown_until = 0.0
                         quick_stall_streak = 0
                         continue
-                if pier_state.detected and now >= pier_bypass_cooldown_until:
+                if (
+                    isinstance(pier_state, PierDetected)
+                    and pier_state.triggers_bypass
+                    and now >= pier_bypass_cooldown_until
+                ):
                     _sync_sprint(frame, now, want=False)
                     pier_seen_ticks += 1
                     if pier_seen_ticks >= 2:
@@ -4994,7 +5023,12 @@ class CoastalFishingAction(BaseFishingAction):
 
                 if trigger_turnaround:
                     _sync_sprint(frame, now, want=False)
-                    if use_contour_2d and pier_state.detected and now >= pier_bypass_cooldown_until:
+                    if (
+                        use_contour_2d
+                        and isinstance(pier_state, PierDetected)
+                        and pier_state.triggers_bypass
+                        and now >= pier_bypass_cooldown_until
+                    ):
                         if walking:
                             adapter._up(fwd_b)
                             walking = False

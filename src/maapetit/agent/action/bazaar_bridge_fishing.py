@@ -29,7 +29,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 import math
-from typing import NotRequired, TypedDict
+from typing import NotRequired, TypedDict, assert_never
 
 from maapetit.agent.img_types import Frame
 from maapetit.agent.bazaar_fishing_vision import (
@@ -63,7 +63,13 @@ from maapetit.agent.coastal_vision import (
 from maapetit.agent.daily.exploration import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import DisplayProfile
-from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.network_recovery import (
+    NetworkFatal,
+    NetworkOk,
+    NetworkReconnectGuard,
+    NetworkRecovered,
+    NetworkStopped,
+)
 from maapetit.agent.fishing_shared import (
     BaseFishingAction,
     CastReelPolicy,
@@ -851,13 +857,18 @@ class BazaarBridgeFishingAction(BaseFishingAction):
                 spot_net = _shared_check_network_guard(
                     network_guard, runtime, frame, fishing_vision, adapter, hooks=self._runtime_hooks(),
                 )
-                if spot_net.fatal:
-                    self._last_network_error = spot_net.message
-                    return counters.result("network_failed")
-                if spot_net.status == "stopped":
-                    return counters.result("stopped")
-                if spot_net.recovered:
-                    return counters.result("network_recovered")
+                match spot_net:
+                    case NetworkFatal(message=msg):
+                        self._last_network_error = msg
+                        return counters.result("network_failed")
+                    case NetworkStopped():
+                        return counters.result("stopped")
+                    case NetworkRecovered():
+                        return counters.result("network_recovered")
+                    case NetworkOk():
+                        pass
+                    case _ as unreachable:
+                        assert_never(unreachable)
             sampler.maybe_capture_lighting_shift(frame)
             if runtime.find_text(MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
                 runtime.log("检测到「联机生机值已耗尽」，街市绕桥钓鱼安全停止。")
@@ -1447,13 +1458,20 @@ class BazaarBridgeFishingAction(BaseFishingAction):
             startup_net = _shared_check_network_guard(
                 network_guard, runtime, startup_frame, fishing_vision, adapter, hooks=self._runtime_hooks(),
             )
-            if startup_net.fatal:
-                network_error_reason = startup_net.message
-                return False
-            if startup_net.status == "stopped" or runtime.stopped:
-                return False
-            if startup_net.recovered:
-                stats_tracker.try_detect_account(runtime)
+            match startup_net:
+                case NetworkFatal(message=msg):
+                    network_error_reason = msg
+                    return False
+                case NetworkStopped():
+                    return False
+                case NetworkRecovered() | NetworkOk() if runtime.stopped:
+                    return False
+                case NetworkRecovered():
+                    stats_tracker.try_detect_account(runtime)
+                case NetworkOk():
+                    pass
+                case _ as unreachable:
+                    assert_never(unreachable)
 
             if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
                 return False
@@ -1512,35 +1530,47 @@ class BazaarBridgeFishingAction(BaseFishingAction):
                     if runtime.stopped:
                         return False
                     if nav_pose is None:
+                        def _reacquire_and_navigate() -> BazaarPose | None:
+                            if runtime.stopped:
+                                return None
+                            recovered = self._acquire_initial_pose(runtime, adapter, localizer)
+                            if recovered is None:
+                                return None
+                            return self._navigate_to_spot(
+                                runtime,
+                                adapter,
+                                localizer,
+                                recovered,
+                                spot_x=spot["x"],
+                                spot_y=spot["y"],
+                                approach_y=plan["approach_y"],
+                                bank_yaw=plan["yaw"],
+                                approach_x=spot.get("approach_x"),
+                            )
+
                         nav_net = _shared_check_network_guard(
                             network_guard, runtime, runtime.capture(), fishing_vision, adapter,
                             require_visual_hint=False, hooks=self._runtime_hooks(),
                         )
-                        if nav_net.fatal:
-                            network_error_reason = nav_net.message
-                            stop_patrol = True
-                            break
-                        if nav_net.status == "stopped" or runtime.stopped:
-                            return False
-                        if nav_net.recovered:
-                            if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                        match nav_net:
+                            case NetworkFatal(message=msg):
+                                network_error_reason = msg
+                                stop_patrol = True
+                                break
+                            case NetworkStopped():
                                 return False
-                            self._pitch_to_top_down(runtime, adapter, steps=7, dy_step=200)
-                        cleared = nav_net.recovered or bool(dismiss_fishing_blocking_popup(runtime)[0])
-                        if cleared and not runtime.stopped:
-                            recovered = self._acquire_initial_pose(runtime, adapter, localizer)
-                            if recovered is not None:
-                                nav_pose = self._navigate_to_spot(
-                                    runtime,
-                                    adapter,
-                                    localizer,
-                                    recovered,
-                                    spot_x=spot["x"],
-                                    spot_y=spot["y"],
-                                    approach_y=plan["approach_y"],
-                                    bank_yaw=plan["yaw"],
-                                    approach_x=spot.get("approach_x"),
-                                )
+                            case NetworkRecovered() | NetworkOk() if runtime.stopped:
+                                return False
+                            case NetworkRecovered():
+                                if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                                    return False
+                                self._pitch_to_top_down(runtime, adapter, steps=7, dy_step=200)
+                                nav_pose = _reacquire_and_navigate()
+                            case NetworkOk():
+                                if dismiss_fishing_blocking_popup(runtime)[0]:
+                                    nav_pose = _reacquire_and_navigate()
+                            case _ as unreachable:
+                                assert_never(unreachable)
                     if nav_pose is None:
                         sampler.submit(runtime.capture(), "bazaar_pose_lost")
                         pose_lost_failure = True
@@ -1644,18 +1674,25 @@ class BazaarBridgeFishingAction(BaseFishingAction):
                         network_guard, runtime, runtime.capture(), fishing_vision, adapter,
                         require_visual_hint=False, hooks=self._runtime_hooks(),
                     )
-                    if cross_net.fatal:
-                        network_error_reason = cross_net.message
-                        break
-                    if cross_net.status == "stopped" or runtime.stopped:
-                        return False
-                    if cross_net.recovered:
-                        if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                    match cross_net:
+                        case NetworkFatal(message=msg):
+                            network_error_reason = msg
+                            break
+                        case NetworkStopped():
                             return False
-                        self._pitch_to_top_down(runtime, adapter, steps=7, dy_step=200)
-                    cleared = cross_net.recovered or bool(dismiss_fishing_blocking_popup(runtime)[0])
-                    if cleared and not runtime.stopped:
-                        next_pose = self._acquire_initial_pose(runtime, adapter, localizer)
+                        case NetworkRecovered() | NetworkOk() if runtime.stopped:
+                            return False
+                        case NetworkRecovered():
+                            if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+                                return False
+                            self._pitch_to_top_down(runtime, adapter, steps=7, dy_step=200)
+                            if not runtime.stopped:
+                                next_pose = self._acquire_initial_pose(runtime, adapter, localizer)
+                        case NetworkOk():
+                            if dismiss_fishing_blocking_popup(runtime)[0] and not runtime.stopped:
+                                next_pose = self._acquire_initial_pose(runtime, adapter, localizer)
+                        case _ as unreachable:
+                            assert_never(unreachable)
                 if next_pose is None:
                     sampler.submit(runtime.capture(), "bazaar_pose_lost")
                     pose_lost_failure = True

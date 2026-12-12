@@ -11,6 +11,7 @@ import numpy as np
 from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
 from maapetit.agent.action import coastal_fishing as cf_mod
 from maapetit.agent.action import fishing as f_mod
+from maapetit.agent.coastal_ai import PierAbsent
 from maapetit.agent.daily import exploration as exp_mod
 from maapetit.agent import fishing_vision as fv_mod
 from maapetit.agent import food_vision as food_mod
@@ -361,7 +362,7 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
             patch.object(cf_mod, "detect_ocean_side", return_value="left"),
             patch.object(cf_mod, "detect_fish_shadows", return_value=[]),
             patch.object(cf_mod, "analyze_coastline", return_value=coast_ok),
-            patch.object(cf_mod, "analyze_pier_obstacle", return_value=SimpleNamespace(detected=False)),
+            patch.object(cf_mod, "analyze_pier_obstacle", return_value=PierAbsent()),
             patch.object(cf_mod, "perform_safe_eat", return_value=(True, 0, blank)),
             patch("maapetit.agent.telemetry.record_task_metrics"),
         ):
@@ -373,7 +374,7 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
 class TestExplorationAutoEatGuard(unittest.TestCase):
     """4. exploration 常驻自动吃食物：tab_visible=False 跳过且不拉长到 8s 冷却；咬钩瞬间不吞 Z 丢鱼。"""
 
-    def _run_assist_case(self, *, tab_fn, bite_at_t=None, stop_at: float = 3.2, food_fn=None):
+    def _run_assist_case(self, *, tab_fn, bite_at_t=None, stop_at: float = 3.2, food_fn=None, rejected_fn=None):
         clock = [0.0]
 
         class _FakeClock:
@@ -421,7 +422,8 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
         fake_food_cls = lambda: SimpleNamespace(
             ready=True,
             is_hud_visible=lambda f: _inspect_food(f).hud_visible,
-            inspect=_inspect_food,
+            inspect_resident=lambda frame, **kwargs: _inspect_food(frame),
+            eat_rejected=lambda frame: rejected_fn is not None and rejected_fn(clock[0]),
         )
         fake_fish_cls = lambda **_kw: SimpleNamespace(
             bite_ready=True, tool_tab_ready=False, rod_action_ready=False,
@@ -511,6 +513,29 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
         self.assertGreaterEqual(len(keys_z), 2, keys_z)
         self.assertGreaterEqual(keys_z[1], 1.7)
         self.assertLess(keys_z[1] - keys_z[0], 3.0)
+
+    def test_new_rejection_after_eating_gets_one_early_retry(self) -> None:
+        # The generic rejection toast alone must never start an eating attempt.
+        for hungry_at_start, toast_at, expected in ((True, 0.7, 2), (False, 0.7, 0), (True, 0.0, 1)):
+            with self.subTest(hungry=hungry_at_start, toast=toast_at):
+                keys, _ = self._run_assist_case(
+                    tab_fn=lambda t: True, stop_at=1.7,
+                    food_fn=lambda t, pressed: FoodStatus(True, hungry_at_start and not pressed, True),
+                    rejected_fn=lambda t: t >= toast_at,
+                )
+                self.assertEqual(len(keys), expected, keys)
+                if expected == 2:
+                    self.assertLess(keys[1] - keys[0], 0.4)
+
+    def test_rejection_never_retries_into_a_hidden_tool_hud_or_empty_slot(self) -> None:
+        for blocked in ("hidden", "empty"):
+            with self.subTest(blocked=blocked):
+                keys, _ = self._run_assist_case(
+                    tab_fn=lambda t: t < 0.7 or blocked != "hidden", stop_at=1.1,
+                    food_fn=lambda t, pressed: FoodStatus(True, True, not pressed or blocked != "empty"),
+                    rejected_fn=lambda t: t >= 0.7,
+                )
+                self.assertEqual(keys, [0.6])
 
     def test_rejected_z_retries_shortly_without_long_cooldown_and_confirmed_eat_keeps_4_2s_guard(self) -> None:
         # 模拟前 2 次按 Z 被游戏以「当前状态无法打开界面」拒键（HUD 与饥饿 0 纹丝不动），

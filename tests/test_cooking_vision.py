@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -448,6 +451,68 @@ class TestCookingVision(unittest.TestCase):
         normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
         main_frame = self._make_main_screen([normal_bgr, normal_bgr])
         self.assertIsNone(self.vision.detect_high_quality_warning(main_frame, allow_structural_fallback=True))
+
+    def test_miracle_feast_screenshot_holds_stage2_and_saves_once(self) -> None:
+        from maapetit.agent.action.cooking import SAFE_CONTINUE_CLICK
+
+        normal = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        menu = self._make_main_screen([normal, normal])
+        skip = self._make_skip_screen()
+        showcase = np.zeros_like(menu)
+        screenshot = np.full_like(menu, 120)
+        reward = self._make_reward_screen()
+
+        for enabled, mask_uid in ((False, None), (True, None), (True, False)):
+            with self.subTest(enabled=enabled, mask_uid=mask_uid), TemporaryDirectory() as tmp:
+                # Keep the stage-2 result visible over two polls to exercise the once-per-round latch.
+                frames = [menu, menu, menu, skip, showcase, screenshot, showcase, reward, menu]
+                rt = _FakeAutoCookRuntime(frames)
+                ocr_calls = []
+                sleeps = []
+
+                def find_text(pattern, *, frame, regex):
+                    self.assertTrue(regex)
+                    self.assertIs(frame, showcase)
+                    self.assertEqual(rt.keys, [27])
+                    self.assertNotIn(SAFE_CONTINUE_CLICK, rt.clicks)
+                    ocr_calls.append(pattern)
+                    return SimpleNamespace(text="奇迹的盛宴")
+
+                rt.find_text = find_text
+                rt.sleep = sleeps.append
+                directory = Path(tmp) / "nested"
+                tick = iter(i / 5 for i in range(100))
+                mask_override = {} if mask_uid is None else {"miracle_feast_screenshot_mask_uid": mask_uid}
+                with patch("maapetit.agent.action.cooking.task_time.monotonic", side_effect=lambda: next(tick)):
+                    result = run_auto_cook_loop(rt, self.vision, max_rounds=1,
+                        miracle_feast_screenshot_dir=directory if enabled else None,
+                        settle_sec=0.0, double_check_sec=0.0, poll_sec=0.0, **mask_override)
+                self.assertEqual(result.rounds, 1)
+                self.assertIn(SAFE_CONTINUE_CLICK, rt.clicks)
+                self.assertEqual(len(ocr_calls), int(enabled))
+                files = list(directory.glob("*.png"))
+                self.assertEqual(len(files), int(enabled))
+                self.assertEqual(sleeps.count(0.5), int(enabled))
+                if enabled:
+                    saved = cv2.imdecode(np.fromfile(files[0], np.uint8), cv2.IMREAD_COLOR)
+                    np.testing.assert_array_equal(saved[:600], screenshot[:600])
+                    if mask_uid is False:
+                        np.testing.assert_array_equal(saved, screenshot)
+                    else:
+                        self.assertFalse(saved[-1, -1].any())
+
+    def test_miracle_feast_screenshot_failure_is_nonfatal(self) -> None:
+        from maapetit.agent.action.cooking import _MiracleFeastScreenshot
+
+        picture = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rt = _FakeAutoCookRuntime([picture])
+        rt.find_text = lambda *_a, **_kw: SimpleNamespace(text="奇迹的盛宴")
+        state = _MiracleFeastScreenshot(Path("unused"))
+        with patch("maapetit.agent.action.cooking.save_image", side_effect=OSError("disk full")) as save:
+            self.assertTrue(state.try_capture(rt, picture))
+            self.assertFalse(state.try_capture(rt, picture))
+            save.assert_called_once()
+        self.assertTrue(any("截图保存失败" in msg for msg in rt.logs))
 
     def test_auto_cook_loop_cooks_normal_then_halts_on_purple_slot(self) -> None:
         normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)

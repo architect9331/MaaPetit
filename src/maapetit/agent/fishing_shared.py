@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, fields
 import sys
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence, assert_never
 
 from maa.custom_action import CustomAction
 
@@ -22,12 +22,20 @@ from maapetit.agent.fishing_vision import (
     FishingVision,
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
+    ReelNetworkStatus,
 )
 from maapetit.agent.food_vision import FoodVision
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation import controller as _nav_ctrl
 from maapetit.agent.navigation.controller import ForegroundInput
-from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.network_recovery import (
+    NetworkFatal,
+    NetworkOk,
+    NetworkReconnectGuard,
+    NetworkRecovered,
+    NetworkRecoveryOutcome,
+    NetworkStopped,
+)
 from maapetit.agent.task_control import task_time
 
 
@@ -196,7 +204,7 @@ def check_network_guard(
     vision: FishingVision, adapter: ForegroundInput, *,
     require_visual_hint: bool = True, dismiss_overlay_fn: Callable[[Frame], bool] | None = None,
     hooks: FishingRuntimeHooks | None = None,
-):
+) -> NetworkRecoveryOutcome:
     """Run `network_guard.check_and_recover` with the standard fishing overlay dismisser."""
     overlay_fn = dismiss_overlay_fn if dismiss_overlay_fn is not None else make_overlay_dismisser(runtime, hooks=hooks)
     return network_guard.check_and_recover(
@@ -209,23 +217,29 @@ def make_reel_network_checker(
     runtime: Runtime, adapter: ForegroundInput, vision: FishingVision,
     network_guard: NetworkReconnectGuard | None, *, on_fatal: Callable[[str], None] | None = None,
     dismiss_overlay_fn: Callable[[Frame], bool] | None = None, hooks: FishingRuntimeHooks | None = None,
-) -> Callable[[Frame], str | None] | None:
+) -> Callable[[Frame], ReelNetworkStatus | None] | None:
     """Build the `check_network_disconnect` callback passed to `run_reel_loop`."""
     if network_guard is None:
         return None
     overlay_fn = dismiss_overlay_fn if dismiss_overlay_fn is not None else make_overlay_dismisser(runtime, hooks=hooks)
 
-    def _check(img: Frame) -> str | None:
+    def _check(img: Frame) -> ReelNetworkStatus | None:
         net_res = check_network_guard(
             network_guard, runtime, img, vision, adapter, require_visual_hint=True, dismiss_overlay_fn=overlay_fn,
         )
-        if net_res.fatal:
-            if on_fatal is not None:
-                on_fatal(net_res.message)
-            return "failed"
-        if net_res.recovered:
-            return "recovered"
-        return "stopped" if net_res.status == "stopped" else None
+        match net_res:
+            case NetworkFatal(message=msg):
+                if on_fatal is not None:
+                    on_fatal(msg)
+                return "failed"
+            case NetworkRecovered():
+                return "recovered"
+            case NetworkStopped():
+                return "stopped"
+            case NetworkOk():
+                return None
+            case _ as unreachable:
+                assert_never(unreachable)
 
     return _check
 
@@ -300,6 +314,22 @@ def wait_for_bite(
     frame = initial_frame
     dismiss_overlay = make_overlay_dismisser(runtime, hooks=h)
 
+    def _map_network_outcome(
+        outcome: NetworkRecoveryOutcome,
+        current_frame: Frame,
+    ) -> BiteWaitResult | None:
+        match outcome:
+            case NetworkFatal(message=msg):
+                return BiteWaitResult("network_failed", frame=current_frame, network_error=msg)
+            case NetworkStopped():
+                return BiteWaitResult("stopped")
+            case NetworkRecovered(frame=rec_frame):
+                return BiteWaitResult("network_recovered", frame=rec_frame)
+            case NetworkOk():
+                return None
+            case _ as unreachable:
+                assert_never(unreachable)
+
     while task_time.monotonic() < bite_deadline and not runtime.stopped:
         if duration_expired_fn is not None and duration_expired_fn():
             duration_expired_waiting = True
@@ -309,12 +339,9 @@ def wait_for_bite(
         if network_guard is not None and (now_b - last_net_check_at) >= 1.0:
             last_net_check_at = now_b
             net_res = check_network_guard(network_guard, runtime, frame, vision, adapter, dismiss_overlay_fn=dismiss_overlay)
-            if net_res.fatal:
-                return BiteWaitResult("network_failed", frame=frame, network_error=net_res.message)
-            if net_res.status == "stopped":
-                return BiteWaitResult("stopped")
-            if net_res.recovered:
-                return BiteWaitResult("network_recovered", frame=net_res.frame)
+            early_net = _map_network_outcome(net_res, frame)
+            if early_net is not None:
+                return early_net
 
         hit = vision.detect_bite(frame)
         if hit is not None:
@@ -372,12 +399,9 @@ def wait_for_bite(
                 if tab_return_streak >= 3:
                     if network_guard is not None:
                         tab_net = check_network_guard(network_guard, runtime, frame, vision, adapter, dismiss_overlay_fn=dismiss_overlay)
-                        if tab_net.fatal:
-                            return BiteWaitResult("network_failed", frame=frame, network_error=tab_net.message)
-                        if tab_net.status == "stopped":
-                            return BiteWaitResult("stopped")
-                        if tab_net.recovered:
-                            return BiteWaitResult("network_recovered", frame=tab_net.frame)
+                        early_tab = _map_network_outcome(tab_net, frame)
+                        if early_tab is not None:
+                            return early_tab
                     if vision.rod_action_ready and not vision.is_fishing_rod_equipped(frame):
                         cleared_tab, _ = h.dismiss_fishing_blocking_popup(runtime, frame)
                         if cleared_tab:
