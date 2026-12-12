@@ -20,7 +20,7 @@ interface RunResultFacts extends ReportContext {
   kind: 'run_result';
   tasks: readonly TaskReportEvidence[];
   completeness: 'unknown';
-  time?: { startedAt: number; endedAt: number; approximate: true };
+  time?: { startedAt?: number; endedAt: number; approximate: true };
   fishing?: FishingAggregate;
 }
 
@@ -29,7 +29,7 @@ type ReportTask = Omit<TaskReportEvidence, 'entry'> & {
   hintKey: ReturnType<typeof taskFailureHintKey>;
 };
 
-export type NotificationReport = { eventId: string } & (
+export type NotificationReport = { eventId: string; occurredAt: number } & (
   | (Omit<RunResultFacts, 'tasks'> & { tasks: readonly ReportTask[] })
   | (ReportContext & { kind: 'schedule_start_failed' })
 );
@@ -47,7 +47,8 @@ export function buildNotificationReport(
     policyName: clean(facts.source.policyName),
     slotLabel: clean(facts.source.slotLabel),
   };
-  const context = { eventId, instanceName: clean(facts.instanceName), source };
+  const occurredAt = facts.kind === 'run_result' ? facts.time?.endedAt ?? Date.now() : Date.now();
+  const context = { eventId, occurredAt, instanceName: clean(facts.instanceName), source };
   if (facts.kind === 'schedule_start_failed') return { ...facts, ...context };
   const fishing = facts.fishing && {
     ...facts.fishing,

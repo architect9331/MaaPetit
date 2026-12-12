@@ -102,7 +102,7 @@ export function createRunResultNotifier(): () => void {
   // task_id → 尚未能归属到实例的终态事件，等待 maaTaskIdMapping 同步后整组回放。
   const pendingCallbacks = new Map<number, TaskCallbackEvent[]>();
   // 已停止但回调还没到齐的实例：暂不结算，等回放或超时兜底。
-  const stoppedAwaitingSettle = new Set<string>();
+  const stoppedAwaitingSettle = new Map<string, number>();
   // 已结算过的实例：迟到回调据此丢弃，避免"已停止就丢"误伤尚未结算的轮次。
   const finishedSettlements = new Set<string>();
   const settleTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -253,6 +253,7 @@ export function createRunResultNotifier(): () => void {
   /** 结算一次运行；定时来源、手动停止与后端取消标记都在这里消费，不留给下一轮。 */
   const trySettle = async (instanceId: string) => {
     clearSettleTimer(instanceId);
+    const endedAt = stoppedAwaitingSettle.get(instanceId) ?? Date.now();
     stoppedAwaitingSettle.delete(instanceId);
     if (cancelled) return;
     const state = useAppStore.getState();
@@ -298,7 +299,6 @@ export function createRunResultNotifier(): () => void {
     }
 
     const instance = latest.instances.find((item) => item.id === instanceId);
-    const endedAt = Date.now();
     const fishing = startedAt !== undefined && delivery.includeFishingStats !== false
       ? await loadFishingAggregate(startedAt, endedAt)
       : null;
@@ -311,18 +311,18 @@ export function createRunResultNotifier(): () => void {
         policyName: scheduleMark.policyName,
         slotLabel: scheduleMark.slotLabel,
       } : undefined,
-      time: startedAt === undefined ? undefined : { startedAt, endedAt, approximate: true },
+      time: { startedAt, endedAt, approximate: true },
       tasks: evidence,
       fishing: fishing ?? undefined,
     }, notificationSecrets(configs));
     const { title, content } = renderPlain(report, delivery);
-    await dispatchExternalNotification(configs, title, content);
+    await dispatchExternalNotification(configs, title, content, 'run', { report, delivery });
   };
 
   /** 停止事件入口：还有回调没归属时先挂起，等回放或超时后再结算。 */
-  const maybeSettle = (instanceId: string) => {
+  const maybeSettle = (instanceId: string, endedAt: number) => {
     if (cancelled) return;
-    stoppedAwaitingSettle.add(instanceId);
+    stoppedAwaitingSettle.set(instanceId, endedAt);
     // 只要还有任何一条回调没能归属，就先等一个宽限期：短任务可能只到了部分结果，
     // 立即结算会把「成功 + 未到齐的失败」误报成全部成功。
     if (countPendingCallbacks() > 0) {
@@ -368,7 +368,8 @@ export function createRunResultNotifier(): () => void {
       touched.add(instanceId);
     }
     for (const instanceId of touched) {
-      if (stoppedAwaitingSettle.has(instanceId)) maybeSettle(instanceId);
+      const endedAt = stoppedAwaitingSettle.get(instanceId);
+      if (endedAt !== undefined) maybeSettle(instanceId, endedAt);
     }
   };
 
@@ -421,6 +422,8 @@ export function createRunResultNotifier(): () => void {
         if (!instance.isRunning) continue;
         if (instances.find((item) => item.id === instance.id)?.isRunning) continue;
         const instanceId = instance.id;
+        // 记录停止时刻，避免等待回调或读取渔获时跨过午夜。
+        const endedAt = Date.now();
         // 结算必须等同一任务内的同步更新全部落地后再读状态：停止链路
         // （taskStopService.cleanupTaskState、Toolbar 启动失败分支）会先置
         // isRunning=false、再置 instanceTaskStatus，两次 set 同步连续发生。
@@ -430,7 +433,7 @@ export function createRunResultNotifier(): () => void {
             useAppStore.getState().instances.find((item) => item.id === instanceId)?.isRunning
           )
             return;
-          maybeSettle(instanceId);
+          maybeSettle(instanceId, endedAt);
         });
       }
     },

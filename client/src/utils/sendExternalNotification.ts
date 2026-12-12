@@ -2,6 +2,10 @@ import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { ChannelDeliveryResult, DeliverySource } from '@/stores/types';
 import type { ExternalNotificationConfig } from '@/types/config';
+import type { ExternalNotificationDeliverySettings } from '@/types/config';
+import type { NotificationReport } from '@/utils/notificationReport';
+import { escapeQqLine, renderQqMarkdown } from '@/utils/notificationRenderers';
+import { notificationSecrets, sanitizeNotificationText } from '@/utils/notificationText';
 import i18n from '@/i18n';
 import { loggers } from '@/utils/logger';
 import { normalizeDeliveryResult, type LegacyChannelResult } from '@/utils/notificationDeliveryHistory';
@@ -31,10 +35,20 @@ export function dispatchExternalNotification(
   title: string,
   content: string,
   source: DeliverySource = 'run',
+  context?: { report: NotificationReport; delivery: ExternalNotificationDeliverySettings },
 ): Promise<void> {
-  return deliver(configs, source, () =>
-    invoke<ChannelDeliveryResult[]>('send_external_notifications_v2', { configs, title, content }),
-  );
+  return deliver(configs, source, () => {
+    let markdown: string | undefined;
+    const channels = configs.map((config) => {
+      if (config.type !== 'qqBot' || config.format !== 'markdown') return config;
+      markdown ??= context
+        ? renderQqMarkdown(context.report, context.delivery)
+        : [title, content].map((line) =>
+            escapeQqLine(sanitizeNotificationText(line, 256, notificationSecrets(configs)))).join('\n');
+      return { ...config, qqMarkdown: markdown };
+    });
+    return invoke<ChannelDeliveryResult[]>('send_external_notifications_v2', { configs: channels, title, content });
+  });
 }
 
 export async function testExternalNotification(config: ExternalNotificationConfig, locale?: string): Promise<void> {

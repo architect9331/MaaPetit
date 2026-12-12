@@ -82,7 +82,7 @@ function withFieldDefaults(config: ExternalNotificationConfig): ExternalNotifica
     case 'customWebhook':
       return { ...config, url: asString(config.url), headers: asString(config.headers), body: asString(config.body) };
     case 'qqBot':
-      return { ...config, appId: asString(config.appId), appSecret: asString(config.appSecret), userOpenid: asString(config.userOpenid) };
+      return { ...config, format: config.format === 'markdown' ? 'markdown' : 'plain', appId: asString(config.appId), appSecret: asString(config.appSecret), userOpenid: asString(config.userOpenid) };
     case 'legacyWebhook':
       return { ...config, url: asString(config.url) };
   }

@@ -189,18 +189,21 @@ describe('external notification config migration and normalization', () => {
       },
     });
     expect(runtime.configs).toHaveLength(1);
-    expect(runtime.configs[0].type).toBe('qqBot');
+    expect(runtime.configs[0]).toMatchObject({ type: 'qqBot', format: 'plain' });
+    if (runtime.configs[0].type === 'qqBot') runtime.configs[0].format = 'markdown';
 
     const saved = serializeExternalNotificationSettings(runtime);
     const savedQq = saved.configs[0];
     expect(savedQq.type).toBe('qqBot');
     if (savedQq.type === 'qqBot') {
+      expect(savedQq.format).toBe('markdown');
       expect(savedQq.appSecret.startsWith('enc:v1:')).toBe(true);
       expect(savedQq.appId).toBe('1024');
       expect(savedQq.userOpenid).toBe('OPENID_X');
     }
 
     const back = loadExternalNotificationSettings({ externalNotification: saved });
+    expect(back.configs[0]).toMatchObject({ format: 'markdown' });
     expect(back.configs[0].type === 'qqBot' && back.configs[0].appSecret).toBe('plain-secret');
   });
 
