@@ -211,8 +211,8 @@ class _FakeRuntime:
                 matched.add(h.text)
         if abs(x - rev.OTHER_EARLY_START_ACCEPT_PT[0]) <= 30 and abs(y - rev.OTHER_EARLY_START_ACCEPT_PT[1]) <= 30:
             matched.add("__ACCEPT_CIRCLE__")
-        if abs(x - rev.FIRST_SONG_PT[0]) <= 80 and abs(y - rev.FIRST_SONG_PT[1]) <= 40:
-            matched.add("__FIRST_SONG__")
+        if any(abs(x - sx) <= 80 and abs(y - sy) <= 40 for sx, sy in rev.SONG_SLOT_PTS):
+            matched.add("__SONG_SLOT__")
         if abs(x - rev.SAFE_CONTINUE_PT[0]) <= 120 and abs(y - rev.SAFE_CONTINUE_PT[1]) <= 60:
             matched.add("__SAFE_CONTINUE__")
         return matched
@@ -914,6 +914,132 @@ class TestRhythmStageStateMachine(unittest.TestCase):
             self.assertIsNotNone(hit)
             assert hit is not None
             self.assertGreaterEqual(hit.score, 0.90)
+
+    def test_song_menu_random_5_songs_and_3_difficulties_without_scrolling(self) -> None:
+        combos = [
+            (0, 0, (650, 670)),
+            (1, 1, (794, 670)),
+            (2, 2, (936, 670)),
+            (3, 1, (794, 670)),
+            (4, 0, (650, 670)),
+        ]
+        for song_idx, diff_idx, diff_center in combos:
+            frames = [
+                {
+                    "ocr": [
+                        _FakeHit("选择街舞音乐", (40, 18, 160, 40)),
+                        _FakeHit("简单节奏", (600, 654, 100, 32)),
+                        _FakeHit("中等节奏", (744, 654, 100, 32)),
+                        _FakeHit("困难节奏", (886, 654, 100, 32)),
+                        _FakeHit("确认报名", (1050, 646, 120, 36)),
+                    ],
+                    "advance_on_click": "确认报名",
+                },
+                {
+                    "banner": "LISTEN",
+                },
+            ]
+            rt = _FakeRuntime(frames)
+
+            def picker(seq, s_idx=song_idx, d_idx=diff_idx):
+                items = list(seq)
+                if len(items) == len(rev.SONG_SLOT_PTS):
+                    return items[s_idx]
+                return items[d_idx]
+
+            res = run_rhythm_stage_loop(
+                rt,  # type: ignore[arg-type]
+                rev.RhythmStageVision(vertical_scale_fn=lambda: 1.0),
+                _FakeRhythmVision(),
+                max_rounds=1,
+                now_fn=lambda: rt.now,
+                sleep_fn=rt.sleep,
+                turn_camera_fn=lambda r, dx, dy: True,
+                run_dance_fn=lambda *_a, **_kw: SimpleNamespace(
+                    rounds=2, notes_played=6, avg_bar_sec=2.0, outcome="completed"
+                ),
+                choose_fn=picker,
+            )
+            self.assertTrue(res.succeeded)
+            self.assertEqual(rt.scrolls, [])
+            sx, sy = rev.SONG_SLOT_PTS[song_idx]
+            self.assertIn((sx, sy, False), rt.clicks)
+            self.assertIn((diff_center[0], diff_center[1], False), rt.clicks)
+            self.assertIn((1110, 664, False), rt.clicks)
+
+    def test_16x10_song_slot_points_scale_around_center(self) -> None:
+        v_16_9 = rev.RhythmStageVision(vertical_scale_fn=lambda: 1.0)
+        v_16_10 = rev.RhythmStageVision(vertical_scale_fn=lambda: 0.9)
+        for i in range(len(rev.SONG_SLOT_PTS)):
+            self.assertEqual(v_16_9.song_slot_point(i), rev.SONG_SLOT_PTS[i])
+        self.assertEqual(v_16_10.song_slot_point(2), (281, 360))
+        self.assertEqual(v_16_10.song_slot_point(0), (315, 185))
+        self.assertEqual(v_16_10.song_slot_point(4), (340, 524))
+
+    def test_song_menu_ocr_first_picks_visible_song_titles_and_ignores_noise(self) -> None:
+        titles = [
+            ("新曲一号", (200, 134, 120, 28)),      # center (260, 148)
+            ("新曲二号", (200, 234, 120, 28)),      # center (260, 248)
+            ("新曲三号", (200, 334, 120, 28)),      # center (260, 348)
+            ("新曲四号测试", (200, 434, 130, 28)),  # center (265, 448)
+            ("新曲五号", (220, 518, 120, 28)),      # center (280, 532)
+        ]
+        for pick_idx, diff_idx, diff_kw, diff_center in (
+            (0, 0, "简单节奏", (650, 670)),
+            (3, 1, "中等节奏", (794, 670)),
+            (4, 2, "困难节奏", (936, 670)),
+        ):
+            frames = [
+                {
+                    "ocr": [
+                        _FakeHit("选择街舞音乐", (40, 18, 160, 40)),
+                        _FakeHit("J", (165, 137, 18, 22)),        # icon noise (<2 chars) on row 0
+                        _FakeHit("跳舞", (360, 436, 40, 26)),     # shorter fragment on row 3
+                        *[_FakeHit(name, box) for name, box in titles],
+                        _FakeHit("简单节奏", (600, 654, 100, 32)),
+                        _FakeHit("中等节奏", (744, 654, 100, 32)),
+                        _FakeHit("困难节奏", (886, 654, 100, 32)),
+                        _FakeHit("确认报名", (1050, 646, 120, 36)),
+                    ],
+                    "advance_on_click": "确认报名",
+                },
+                {
+                    "banner": "LISTEN",
+                },
+            ]
+            rt = _FakeRuntime(frames)
+
+            def picker(seq, p_idx=pick_idx, d_idx=diff_idx):
+                items = list(seq)
+                if len(items) == len(titles):
+                    return items[p_idx]
+                return items[d_idx]
+
+            res = run_rhythm_stage_loop(
+                rt,  # type: ignore[arg-type]
+                rev.RhythmStageVision(vertical_scale_fn=lambda: 1.0),
+                _FakeRhythmVision(),
+                max_rounds=1,
+                now_fn=lambda: rt.now,
+                sleep_fn=rt.sleep,
+                turn_camera_fn=lambda r, dx, dy: True,
+                run_dance_fn=lambda *_a, **_kw: SimpleNamespace(
+                    rounds=2, notes_played=6, avg_bar_sec=2.0, outcome="completed"
+                ),
+                choose_fn=picker,
+            )
+            self.assertTrue(res.succeeded)
+            self.assertEqual(rt.scrolls, [])
+            expected_box = titles[pick_idx][1]
+            expected_center = (
+                expected_box[0] + expected_box[2] // 2,
+                expected_box[1] + expected_box[3] // 2,
+            )
+            self.assertIn((expected_center[0], expected_center[1], False), rt.clicks)
+            self.assertIn((diff_center[0], diff_center[1], False), rt.clicks)
+            self.assertIn((1110, 664, False), rt.clicks)
+            expected_name = titles[pick_idx][0]
+            self.assertTrue(any(f"「{expected_name}」 · {diff_kw}" in msg for msg in rt.logs))
 
     def test_task_config_pipeline_i18n_and_template_asset(self) -> None:
         self.assertEqual(rev.parse_max_rounds("unlimited"), 0)

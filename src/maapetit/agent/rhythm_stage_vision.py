@@ -59,10 +59,27 @@ DIALOGUE_JOIN_KEYWORD = "报名参赛"
 
 SONG_MENU_TITLE_ROI = (0, 0, 260, 80)
 SONG_MENU_TITLE_KEYWORD = "选择街舞音乐"
-FIRST_SONG_PT = (315, 166)
+SONG_LIST_ROI = (120, 105, 390, 480)
+SONG_SLOT_PTS: tuple[tuple[int, int], ...] = (
+    (315, 166),  # 1st visible song
+    (295, 262),  # 2nd visible song
+    (281, 360),  # 3rd visible song
+    (293, 457),  # 4th visible song
+    (340, 542),  # 5th visible song
+)
+FIRST_SONG_PT = SONG_SLOT_PTS[0]
 DIFFICULTY_ROI = (580, 615, 440, 100)
 SIMPLE_DIFFICULTY_KEYWORD = "简单节奏"
-SIMPLE_DIFFICULTY_FALLBACK_PT = (650, 668)
+SIMPLE_DIFFICULTY_FALLBACK_PT = (652, 670)
+MEDIUM_DIFFICULTY_KEYWORD = "中等节奏"
+MEDIUM_DIFFICULTY_FALLBACK_PT = (794, 670)
+HARD_DIFFICULTY_KEYWORD = "困难节奏"
+HARD_DIFFICULTY_FALLBACK_PT = (936, 670)
+DIFFICULTY_CHOICES: tuple[tuple[str, tuple[int, int]], ...] = (
+    (SIMPLE_DIFFICULTY_KEYWORD, SIMPLE_DIFFICULTY_FALLBACK_PT),
+    (MEDIUM_DIFFICULTY_KEYWORD, MEDIUM_DIFFICULTY_FALLBACK_PT),
+    (HARD_DIFFICULTY_KEYWORD, HARD_DIFFICULTY_FALLBACK_PT),
+)
 CONFIRM_SIGNUP_ROI = (1000, 610, 240, 105)
 CONFIRM_SIGNUP_KEYWORD = "确认报名"
 CONFIRM_SIGNUP_FALLBACK_PT = (1120, 664)
@@ -302,6 +319,13 @@ class RhythmStageVision:
         scale = self._clamped_scale()
         y = max(0, min(719, round(360 + (OTHER_EARLY_START_ACCEPT_PT[1] - 360) * scale)))
         return (OTHER_EARLY_START_ACCEPT_PT[0], y)
+
+    def song_slot_point(self, index: int) -> tuple[int, int]:
+        """Return the 1280x720 click coordinate for one of the 5 visible song slots under 16:9 or 16:10."""
+        x, base_y = SONG_SLOT_PTS[index % len(SONG_SLOT_PTS)]
+        scale = self._clamped_scale()
+        y = max(0, min(719, round(360 + (base_y - 360) * scale)))
+        return (x, y)
 
     def detect_interact_f_y(self, frame: Frame) -> int | None:
         """Return the screen-space center Y of the active `[F]` keycap inside `INTERACT_F_ROI`."""

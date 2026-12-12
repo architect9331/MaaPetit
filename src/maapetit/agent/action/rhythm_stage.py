@@ -1,7 +1,8 @@
 """Standalone Alai Stage Rhythm Challenge loop task for Petit Planet."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+import random
 import time as wall_time
 from typing import Any
 
@@ -22,8 +23,8 @@ from maapetit.agent.rhythm_stage_vision import (
     DIALOGUE_CHOICE_ROI,
     DIALOGUE_JOIN_KEYWORD,
     DIALOGUE_SIGN_KEYWORDS,
+    DIFFICULTY_CHOICES,
     DIFFICULTY_ROI,
-    FIRST_SONG_PT,
     INTERACT_LIST_ROI,
     INTERACT_SIGNUP_KEYWORD,
     JOIN_CONFIRM_FALLBACK_PT,
@@ -46,10 +47,10 @@ from maapetit.agent.rhythm_stage_vision import (
     SETTLEMENT_KEYWORDS,
     SETTLEMENT_ROI,
     SIGN_TARGET_X,
-    SIMPLE_DIFFICULTY_FALLBACK_PT,
-    SIMPLE_DIFFICULTY_KEYWORD,
+    SONG_LIST_ROI,
     SONG_MENU_TITLE_KEYWORD,
     SONG_MENU_TITLE_ROI,
+    SONG_SLOT_PTS,
     STAGE_BUSY_KEYWORDS,
     STAGE_BUSY_TOAST_ROI,
     STAGE_INTRO_KEYWORDS,
@@ -581,6 +582,27 @@ def _handle_dialogue_signup(
     return ("approach", None)
 
 
+def _visible_song_hits(runtime: Runtime, frame: Any) -> list[Any]:
+    """Extract up to 5 distinct visible song-title OCR hits inside `SONG_LIST_ROI`."""
+    raw_hits = runtime.ocr(roi=SONG_LIST_ROI, frame=frame)
+    valid = []
+    for hit in raw_hits:
+        text = hit.text.strip()
+        if len(text) < 2 or SONG_MENU_TITLE_KEYWORD in text:
+            continue
+        valid.append(hit)
+    valid.sort(key=lambda h: h.center[1])
+    rows: list[Any] = []
+    for hit in valid:
+        if rows and abs(hit.center[1] - rows[-1].center[1]) < 45:
+            prev = rows[-1]
+            if (len(hit.text.strip()), hit.box[2]) > (len(prev.text.strip()), prev.box[2]):
+                rows[-1] = hit
+        else:
+            rows.append(hit)
+    return rows[: len(SONG_SLOT_PTS)]
+
+
 def _handle_song_menu(
     runtime: Runtime,
     rhythm_vision: Any,
@@ -588,17 +610,34 @@ def _handle_song_menu(
     now_fn: Callable[[], float],
     sleep_fn: Callable[[float], None],
     stage_busy_wait_sec: float,
+    event_vision: RhythmStageVision | None = None,
+    choose_fn: Callable[[Sequence[Any]], Any] | None = None,
 ) -> tuple[str, float, Any]:
-    """Select the first song + Simple difficulty, confirm signup, and handle join-existing popup."""
+    """Randomly select 1 of 5 visible songs (OCR-first) + 1 of 3 difficulties, confirm signup, and handle join-existing popup."""
+    picker = choose_fn or random.choice
+    menu_frame = runtime.capture()
+    song_hits = _visible_song_hits(runtime, menu_frame)
+    if song_hits:
+        chosen_song = picker(song_hits)
+        song_pt = chosen_song.center
+        song_desc = f"「{chosen_song.text.strip()}」"
+    else:
+        song_idx = int(picker(range(len(SONG_SLOT_PTS))))
+        slot_fn = getattr(event_vision, "song_slot_point", None)
+        song_pt = slot_fn(song_idx) if callable(slot_fn) else SONG_SLOT_PTS[song_idx]
+        song_desc = f"第 {song_idx + 1} 首"
+    diff_keyword, diff_fallback = picker(DIFFICULTY_CHOICES)
+    runtime.log(f"随机选歌：{song_desc} · {diff_keyword}。")
+
     while not runtime.stopped:
-        # 1. Pick first song + Simple difficulty + Confirm signup.
-        runtime.click(FIRST_SONG_PT[0], FIRST_SONG_PT[1], post_delay=0.25, hold_alt=False)
+        # 1. Pick selected song + difficulty + Confirm signup (never scroll the song list).
+        runtime.click(song_pt[0], song_pt[1], post_delay=0.25, hold_alt=False)
         frame = runtime.capture()
         _click_ocr_or_fallback(
             runtime,
-            SIMPLE_DIFFICULTY_KEYWORD,
+            diff_keyword,
             DIFFICULTY_ROI,
-            SIMPLE_DIFFICULTY_FALLBACK_PT,
+            diff_fallback,
             frame=frame,
             hold_alt=False,
             post_delay=0.25,
@@ -834,6 +873,7 @@ def run_rhythm_stage_loop(
     sleep_fn: Callable[[float], None] = task_time.sleep,
     turn_camera_fn: Callable[[Runtime, int, int], bool] = _default_turn_camera,
     run_dance_fn: Callable[..., Any] | None = None,
+    choose_fn: Callable[[Sequence[Any]], Any] | None = None,
 ) -> RhythmStageResult:
     """Execute the full Alai Stage rhythm loop until `max_rounds` is reached or stopped."""
     if not event_vision.ready:
@@ -846,7 +886,7 @@ def run_rhythm_stage_loop(
     dance_runner = run_dance_fn or _default_run_dance
     rounds_cap = parse_max_rounds(max_rounds)
     limit_desc = f"上限 {rounds_cap} 轮" if rounds_cap > 0 else "无限循环"
-    runtime.log(f"阿莱舞台自动节奏挑战已启动（默认第一首·简单节奏，循环轮数：{limit_desc}）。")
+    runtime.log(f"阿莱舞台自动节奏挑战已启动（随机 5 选 1 曲目·随机 3 选 1 难度，循环轮数：{limit_desc}）。")
 
     completed_rounds = 0
     consecutive_approach_failures = 0
@@ -951,6 +991,8 @@ def run_rhythm_stage_loop(
                 now_fn=now_fn,
                 sleep_fn=sleep_fn,
                 stage_busy_wait_sec=stage_busy_wait_sec,
+                event_vision=event_vision,
+                choose_fn=choose_fn,
             )
             if busy_ts > stage_busy_until:
                 stage_busy_until = busy_ts
