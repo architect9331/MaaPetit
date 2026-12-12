@@ -337,6 +337,8 @@ pub struct MaaState {
     pub log_buffer: Mutex<LogBuffer>,
     /// 后端统一截图服务（确保每实例只有一份 post_screencap 在运行）
     pub screenshot_service: crate::screenshot_service::ScreenshotService,
+    /// 开始任务期间对游戏窗口的占用（桌面端与 WebUI 共用），空闲断开时跳过被占用的实例
+    pub window_holds: Mutex<super::window_hold::WindowHolds>,
 }
 
 impl MaaState {

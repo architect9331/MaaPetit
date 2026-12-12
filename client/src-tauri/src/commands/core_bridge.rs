@@ -34,6 +34,7 @@ use maapetit_core::commands::{
     },
     update, user_routes,
     utils::{emit_callback_event, emit_state_changed},
+    window_hold,
 };
 use maapetit_core::events::EventBus;
 
@@ -223,11 +224,51 @@ pub fn maa_create_instance(
 
 #[tauri::command]
 pub fn maa_destroy_instance(
+    events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
 ) -> Result<(), String> {
     info!("maa_destroy_instance called, instance_id: {}", instance_id);
-    maa_core::destroy_instance_impl(&state, &instance_id)
+    maa_core::destroy_instance_impl(&state, &instance_id)?;
+    // 让 WebUI 等其他客户端同步连接状态
+    emit_state_changed(&events, &instance_id, "destroyed");
+    Ok(())
+}
+
+/// 只断开游戏窗口，保留实例、资源、日志和任务结果
+#[tauri::command]
+pub fn maa_release_controller(
+    events: State<'_, Arc<EventBus>>,
+    state: State<'_, Arc<MaaState>>,
+    instance_id: String,
+) -> Result<maa_core::ReleaseControllerOutcome, String> {
+    debug!(
+        "maa_release_controller called, instance_id: {}",
+        instance_id
+    );
+    let outcome = maa_core::release_controller_impl(&state, &instance_id)?;
+    if outcome == maa_core::ReleaseControllerOutcome::Released {
+        emit_state_changed(&events, &instance_id, "disconnected");
+    }
+    Ok(outcome)
+}
+
+/// 登记占用，返回占用 ID（开始任务的流程结束时用它释放）
+#[tauri::command]
+pub fn maa_acquire_window_hold(
+    state: State<'_, Arc<MaaState>>,
+    instance_id: String,
+) -> Result<u64, String> {
+    window_hold::acquire_window_hold(&state, &instance_id)
+}
+
+/// 释放占用
+#[tauri::command]
+pub fn maa_release_window_hold(
+    state: State<'_, Arc<MaaState>>,
+    hold_id: u64,
+) -> Result<(), String> {
+    window_hold::release_window_hold(&state, hold_id)
 }
 
 #[tauri::command]

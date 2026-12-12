@@ -874,6 +874,12 @@ html.dark .mp-conn-pill-connecting {
   border-color: var(--mp-warn-btn-border);
   color: var(--mp-warn-btn-text);
 }
+/* 空闲时断开：已选好游戏窗口，开始任务时才连接，不算异常 */
+.mp-conn-pill-idle {
+  background: var(--color-bg-elevated);
+  border-color: var(--color-border);
+  color: var(--color-text-secondary);
+}
 
 /* Chapter 8 8px hit-area resize handles with 2px accent guide line on hover */
 .mp-resize-v {

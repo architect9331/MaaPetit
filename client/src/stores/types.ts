@@ -360,7 +360,15 @@ export interface AppState {
   instanceCurrentTaskId: Record<string, number | null>;
   instanceTaskStatus: Record<string, TaskStatus | null>;
 
-  setInstanceConnectionStatus: (instanceId: string, status: ConnectionStatus) => void;
+  /**
+   * 设置连接状态。从「已连接」变为「未连接」时默认清空该实例的日志和任务结果；
+   * 只断开游戏窗口（实例和资源都还在）时传 keepRuntimeState 保留它们。
+   */
+  setInstanceConnectionStatus: (
+    instanceId: string,
+    status: ConnectionStatus,
+    options?: { keepRuntimeState?: boolean },
+  ) => void;
   setInstanceResourceLoaded: (instanceId: string, loaded: boolean) => void;
   setInstanceCurrentTaskId: (instanceId: string, taskId: number | null) => void;
   setInstanceTaskStatus: (instanceId: string, status: TaskStatus | null) => void;
@@ -520,6 +528,10 @@ export interface AppState {
   // 托盘设置
   minimizeToTray: boolean;
   setMinimizeToTray: (enabled: boolean) => void;
+
+  // 没有任务时断开游戏窗口（一直捕获画面会让游戏在显示鼠标的界面掉帧），开始任务时再连接
+  releaseWindowWhenIdle: boolean;
+  setReleaseWindowWhenIdle: (enabled: boolean) => void;
 
   // Windows HDR 画面兼容设置（自动 / 强制 FP16 / 关闭 + 50-150% 亮度补偿）
   hdrCaptureMode: 'auto' | 'force' | 'off';

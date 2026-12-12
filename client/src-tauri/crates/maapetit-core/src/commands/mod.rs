@@ -30,6 +30,7 @@ pub mod update;
 mod update_mirrors;
 pub mod user_routes;
 mod window_diagnostics;
+pub mod window_hold;
 
 // 重新导出类型与常用入口
 pub use app_config::AppConfigState;

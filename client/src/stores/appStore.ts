@@ -1685,6 +1685,7 @@ export const useAppStore = create<AppState>()(
         autoRunOnLaunch: config.settings.autoRunOnLaunch ?? false,
         autoStartRemovedInstanceName: config.settings.autoStartRemovedInstanceName,
         minimizeToTray: config.settings.minimizeToTray ?? false,
+        releaseWindowWhenIdle: config.settings.releaseWindowWhenIdle ?? true,
         hdrCaptureMode: normalizeHdrCaptureMode(config.settings.hdrCaptureMode),
         hdrBrightness: clampHdrBrightness(config.settings.hdrBrightness),
         fishingOverlay: normalizeFishingOverlaySettings(config.settings.fishingOverlay),
@@ -1782,9 +1783,13 @@ export const useAppStore = create<AppState>()(
     instanceCurrentTaskId: {},
     instanceTaskStatus: {},
 
-    setInstanceConnectionStatus: (instanceId, status) => {
+    setInstanceConnectionStatus: (instanceId, status, options) => {
       const previousStatus = get().instanceConnectionStatus[instanceId];
-      if (previousStatus === 'Connected' && status === 'Disconnected') {
+      if (
+        previousStatus === 'Connected' &&
+        status === 'Disconnected' &&
+        !options?.keepRuntimeState
+      ) {
         get().clearControllerRuntimeState(instanceId);
       }
 
@@ -2063,6 +2068,13 @@ export const useAppStore = create<AppState>()(
           }
         }
 
+        // 前端正在连接、后端还没连上（或实例还没创建）时保留「正在连接」，由连接流程收尾
+        for (const [instanceId, status] of Object.entries(currentState.instanceConnectionStatus)) {
+          if (status === 'Connecting' && connectionStatus[instanceId] !== 'Connected') {
+            connectionStatus[instanceId] = 'Connecting';
+          }
+        }
+
         return {
           instances: updatedInstances,
           instanceConnectionStatus: connectionStatus,
@@ -2307,6 +2319,10 @@ export const useAppStore = create<AppState>()(
         loggers.app.error('设置托盘选项失败:', err);
       }
     },
+
+    // 没有任务时断开游戏窗口
+    releaseWindowWhenIdle: true,
+    setReleaseWindowWhenIdle: (enabled) => set({ releaseWindowWhenIdle: enabled }),
 
     // Windows HDR 画面兼容设置（亮度与 auto<->force 热更新，无需重连）
     hdrCaptureMode: 'auto',
@@ -2829,6 +2845,7 @@ function generateConfig(): MxuConfig {
           autoRunOnLaunch: state.autoRunOnLaunch,
           autoStartRemovedInstanceName: state.autoStartRemovedInstanceName,
           minimizeToTray: state.minimizeToTray,
+          releaseWindowWhenIdle: state.releaseWindowWhenIdle,
           hdrCaptureMode: state.hdrCaptureMode,
           hdrBrightness: state.hdrBrightness,
           fishingOverlay: state.fishingOverlay,
@@ -3011,6 +3028,7 @@ useAppStore.subscribe(
       autoRunOnLaunch: state.autoRunOnLaunch,
       autoStartRemovedInstanceName: state.autoStartRemovedInstanceName,
       minimizeToTray: state.minimizeToTray,
+      releaseWindowWhenIdle: state.releaseWindowWhenIdle,
       hdrCaptureMode: state.hdrCaptureMode,
       hdrBrightness: state.hdrBrightness,
       fishingOverlay: state.fishingOverlay,
