@@ -7,11 +7,11 @@ Walks forward along a soil road printed with a white line, chops the trees on bo
 
 ## Legend
 
-![Legend: white-line road, chopping spot, tree, shrub, start, finish, grass and a wrong-position marker](../../../images/tree-chopping-legend.png)
+![Legend: white-line road, chopping spot, tree, shrub, start, finish, grass and a wrong-position marker](../../../images/tree-chopping-legend-en.png)
 
 ## Row Structure
 
-![Row structure: shrub, tree, chopping spot, white-line road, chopping spot, tree, shrub](../../../images/tree-chopping-row.png)
+![Row structure: shrub, tree, chopping spot, white-line road, chopping spot, tree, shrub](../../../images/tree-chopping-row-en.png)
 
 One row with a tree on each side (top-down). The trunk is exactly 1 tile from the road, with the chopping spot in between.
 
@@ -30,7 +30,7 @@ One row with a tree on each side (top-down). The trunk is exactly 1 tile from th
 
 ## Full Example
 
-![Full example: start, white-line road, chopping spots, trees, shrubs, right-angle turn and finish](../../../images/tree-chopping-example.png)
+![Full example: start, white-line road, chopping spots, trees, shrubs, right-angle turn and finish](../../../images/tree-chopping-example-en.png)
 
 1. **Start**: stand on the first road tile of the line, turn the camera so the line runs up the screen, then start the task.
 2. **Chopping spot (Raw Dirt Road)**: flush against the road on either side.
@@ -46,7 +46,7 @@ The stretch after a turn can also hold trees on both sides. Do not put a choppin
 
 When the road runs to the right of a tree, the shrubs go in the three tiles of the column to its left; when the road runs below a tree, they go in the three tiles of the row above it.
 
-![Road to the right of the tree: shrubs in the three tiles of the column to its left](../../../images/tree-chopping-shrub-column.png)
+![Road to the right of the tree: shrubs in the three tiles of the column to its left](../../../images/tree-chopping-shrub-column-en.png)
 
 ![Road below the tree: shrubs in the three tiles of the row above it](../../../images/tree-chopping-shrub-row.png)
 
@@ -59,9 +59,9 @@ When the road runs to the right of a tree, the shrubs go in the three tiles of t
 
 ## Turns
 
-![Right-angle turn: the line turns at the corner tile](../../../images/tree-chopping-turn-right-angle.png)
+![Right-angle turn: the line turns at the corner tile](../../../images/tree-chopping-turn-right-angle-en.png)
 
-![Z bend: the line shifts one tile sideways and continues](../../../images/tree-chopping-turn-z.png)
+![Z bend: the line shifts one tile sideways and continues](../../../images/tree-chopping-turn-z-en.png)
 
 - **Right-angle turn**: the line must also turn on the corner tile so it connects both stretches. On reaching the corner the character aligns first, the camera turns 90°, and the new stretch keeps running up the screen.
 - **Z bend**: the road shifts one tile sideways and keeps going in the same direction. This is recognized too, and the character crosses straight over to the next stretch.
@@ -72,49 +72,49 @@ When the road runs to the right of a tree, the shrubs go in the three tiles of t
 
 ### Fork
 
-![Fork: another road branches off the middle](../../../images/tree-chopping-mistake-fork.png)
+![Fork: another road branches off the middle](../../../images/tree-chopping-mistake-fork-en.png)
 
 The road branches and the task does not know which way to go. The whole route must be a single line.
 
 ### Closed Loop
 
-![Closed loop: the start and finish are joined](../../../images/tree-chopping-mistake-loop.png)
+![Closed loop: the start and finish are joined](../../../images/tree-chopping-mistake-loop-en.png)
 
 A loop has no end, so the task cannot stop. The road needs a head and a tail.
 
 ### Broken or Missing Line
 
-![Broken line: one tile was never printed with Green Field](../../../images/tree-chopping-mistake-line-gap.png)
+![Broken line: one tile was never printed with Green Field](../../../images/tree-chopping-mistake-line-gap-en.png)
 
 If one tile is missing the Green Field print, the task treats that tile as the end and stops early.
 
 ### Two-Tile-Wide Road
 
-![Two-tile-wide road: an extra parallel strip of soil road](../../../images/tree-chopping-mistake-road-wide.png)
+![Two-tile-wide road: an extra parallel strip of soil road](../../../images/tree-chopping-mistake-road-wide-en.png)
 
 The road must be one tile wide. Extra soil road beside it confuses both the line reading and the chopping-spot search.
 
 ### Adjacent Chopping Spots on One Side
 
-![Adjacent chopping spots: two Raw Dirt Road tiles form one block](../../../images/tree-chopping-mistake-points-adjacent.png)
+![Adjacent chopping spots: two Raw Dirt Road tiles form one block](../../../images/tree-chopping-mistake-points-adjacent-en.png)
 
 Leave at least 1 tile between two chopping spots on the same side.
 
 ### Chopping Spot Beside a Corner
 
-![Chopping spot beside a corner: Raw Dirt Road laid next to the corner tile](../../../images/tree-chopping-mistake-point-corner.png)
+![Chopping spot beside a corner: Raw Dirt Road laid next to the corner tile](../../../images/tree-chopping-mistake-point-corner-en.png)
 
 Do not put chopping spots beside the corner tile; keep them on straight stretches.
 
 ### Tree Not Flush With the Chopping Spot
 
-![A gap between the tree and the chopping spot](../../../images/tree-chopping-mistake-tree-gap.png)
+![A gap between the tree and the chopping spot](../../../images/tree-chopping-mistake-tree-gap-en.png)
 
 The trunk must be flush against the outer side of the chopping spot with no empty tile in between; never plant the tree directly beside the road.
 
 ### White Furniture Beside the Road
 
-![White furniture beside the road: a lounger read as the line](../../../images/tree-chopping-mistake-white-furniture.png)
+![White furniture beside the road: a lounger read as the line](../../../images/tree-chopping-mistake-white-furniture-en.png)
 
 White furniture such as loungers is mistaken for the white line at night. Keep furniture and decorations off the road and its edges.
 
