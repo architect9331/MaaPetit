@@ -22,8 +22,8 @@ Coastal Patrol is built for long AFK sessions across starter and expanded Level 
 - **Adaptive Patrol Sprint & Instant Braking**: Sprints automatically along open stretches of shoreline to cover empty water faster, then brakes immediately as soon as a fish shadow, wooden pier, sharp corner, or obstacle enters range.
 - **Pier Gliding & Layered Obstacle Bypass**: Follows the water line at a steady seaward viewing angle, skirts around coastal wooden piers, and steps inland around small rocks or deep shallow-water bays before slanting back to the coast.
 - **Smooth 180-Degree Turnaround**: Uses an S-curve camera-turn servo when reversing direction at dead-end reefs or island boundaries, adapting to full-island coastlines and bright nearshore surf bands. If terrain blocks movement repeatedly, it escalates to unstuck recovery and recenters the camera before retrying.
-- **Recover when the coast is lost** is off by default. If enabled, the helper requests a friend visit and returns home when the startup sweep finds no coast or both scanning and map recovery fail during patrol. A friend must allow visits.
-- **Resuming fishing**. After leaving the pier, the helper walks forward for one second, turns the camera about 90 degrees right, equips the rod and looks for the coast again, using the map if needed. If recovery or the new search fails, patrol stops. The no-catch and duration timers keep running during recovery.
+- **Recover on lost coast or no-catch timeout** is off by default. If enabled, the helper requests a friend visit and returns home when the startup sweep finds no coast, both scanning and map recovery fail during patrol, or the no-catch timer expires. A friend must allow visits.
+- **Resuming fishing**. After leaving the pier, the helper walks forward for one second, turns the camera about 90 degrees right, equips the rod and looks for the coast again, using the map if needed. If recovery or the new search fails, patrol stops. Recovery counts toward the session duration and preserves previous catches.
 
 ## Fishing Options Reference
 
@@ -38,7 +38,7 @@ Coastal Patrol is built for long AFK sessions across starter and expanded Level 
 | **Auto-Eat Food at 0 Stamina** | All 3 modes | `Enabled` (default), `Disabled` | Eats quick-slot food (`Z`) at `0` stamina before casting; stops safely when no food remains |
 | **Log Caught Fish Names** | All 3 modes | `Enabled` (default), `Disabled` | Recognizes caught species names and writes session totals to logs and the Fishing Report |
 | **Custom Stop Condition** | Coastal Patrol & Spot Auto-Fishing | `Disabled` (default), `Enabled` (Target Catches / Max Duration in minutes) | Enter one or both positive integers; whichever is reached first ends the task safely (focus-loss pause and queue wait are excluded from duration; empty casts and line snaps are excluded from catches) |
-| **Stop When No Fish Are Caught** | Coastal Patrol | Minutes (default: 5; 0 disables) | Stops the task with an error after this long without a successful catch. The timer starts with the task and resets on each catch, excluding queue time and focus-loss pauses. |
+| **Stop When No Fish Are Caught** | Coastal Patrol | Minutes (default: 5; 0 disables) | The timer starts with the task and resets on each catch, excluding queue time and focus-loss pauses. By default a timeout stops patrol. With recovery enabled, the first timeout starts a recovery or uses one already in progress. The timer restarts at the coast. Another timeout before the next catch stops patrol. Each catch restores one recovery attempt. |
 | **Auto-Claim Loomi Footprints** | Coastal Patrol & Spot Auto-Fishing | `Disabled` (default), `Enabled` | Checks the top-right Loomi Footprints gift badge on startup and between catches, claims ready permanent/daily rewards, and restores the camera to keep fishing |
 
 ## Shared Protections

@@ -722,6 +722,104 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
         self.assertEqual(stats.finished_kwargs["stop_reason"], "连续 5 分钟未有鱼获")
         self.assertTrue(any("异常停止：连续 5 分钟未有鱼获" in log for log in runtime.logs))
 
+    def test_no_catch_recovery_restarts_timer_at_shore_and_preserves_catches(self) -> None:
+        clock = _FakeClock()
+
+        def visit(runtime, *, expired, **kwargs):
+            clock.advance_active(350)
+            self.assertFalse(expired())
+            return True
+
+        with patch.object(cf_mod, "recover_position", side_effect=visit) as recover:
+            result, runtime, _, stats = self._run_coastal(
+                {"auto_recover": True, "max_catches": 2}, clock=clock,
+                outcomes=["caught", "miss", "miss", "duration_reached", "miss", "caught"],
+                per_outcome_active_s=100,
+            )
+        self.assertTrue(result)
+        recover.assert_called_once()
+        self.assertEqual(stats.finished_kwargs["catches"], 2)
+        self.assertEqual(stats.finished_kwargs["stop_reason"], "已钓够 2 条")
+        self.assertTrue(any("无鱼获计时已重置" in msg for msg in runtime.logs))
+        self.assertFalse(any("异常停止" in msg for msg in runtime.logs))
+
+    def test_no_catch_recovery_is_limited_to_once_until_a_real_catch(self) -> None:
+        for outcomes, visits in ((["miss"], 1), (["miss", "caught", "escaped"], 2)):
+            with self.subTest(outcomes=outcomes), patch.object(
+                cf_mod, "recover_position", return_value=True,
+            ) as recover:
+                result, _, _, stats = self._run_coastal(
+                    {"auto_recover": True, "no_catch_stop_minutes": 1}, clock=_FakeClock(),
+                    outcomes=outcomes, per_outcome_active_s=61,
+                )
+                self.assertFalse(result)
+                self.assertEqual(recover.call_count, visits)
+                self.assertEqual(stats.finished_kwargs["status"], "interrupted")
+                self.assertEqual(stats.finished_kwargs["stop_reason"], "连续 1 分钟未有鱼获")
+
+    def test_no_catch_timeout_during_startup_visit_does_not_request_another_visit(self) -> None:
+        clock = _FakeClock()
+
+        def visit(runtime, *, expired, **kwargs):
+            clock.advance_active(62)
+            self.assertFalse(expired())
+            return True
+
+        with (
+            patch.object(cf_mod, "recover_position", side_effect=visit) as recover,
+            patch.object(cf_mod.CoastalFishingAction, "_scan_360_in_place", return_value=(None, False, None)),
+        ):
+            result, _, _, stats = self._run_coastal(
+                {"auto_recover": True, "no_catch_stop_minutes": 1}, clock=clock,
+                outcomes=["miss"], per_outcome_active_s=61, ocean_side=[None, "right", "right"],
+            )
+        self.assertFalse(result)
+        recover.assert_called_once()
+        self.assertEqual(stats.finished_kwargs["casts"], 1)
+        self.assertEqual(stats.finished_kwargs["stop_reason"], "连续 1 分钟未有鱼获")
+
+    def test_manual_stop_during_no_catch_recovery_does_not_resume_patrol(self) -> None:
+        def stop(runtime, **kwargs):
+            runtime.stopped = True
+            return False
+
+        with patch.object(cf_mod, "recover_position", side_effect=stop) as recover:
+            result, _, _, stats = self._run_coastal(
+                {"auto_recover": True}, clock=_FakeClock(), outcomes=["miss"], per_outcome_active_s=301,
+            )
+        self.assertFalse(result)
+        recover.assert_called_once()
+        self.assertEqual(stats.finished_kwargs["casts"], 1)
+        self.assertEqual(stats.finished_kwargs["status"], "stopped")
+
+    def test_no_catch_recovery_failure_stops_immediately(self) -> None:
+        with patch.object(cf_mod, "recover_position", return_value=False) as recover:
+            result, _, _, stats = self._run_coastal(
+                {"auto_recover": True}, clock=_FakeClock(), outcomes=["miss"], per_outcome_active_s=301,
+            )
+        self.assertFalse(result)
+        recover.assert_called_once()
+        self.assertEqual(stats.finished_kwargs["stop_reason"], "码头自动脱离失败")
+
+    def test_no_catch_recovery_respects_total_duration_before_and_during_visit(self) -> None:
+        for minutes, visits in ((1, 0), (2, 1)):
+            clock = _FakeClock()
+
+            def visit(runtime, *, expired, **kwargs):
+                clock.advance_active(61)
+                self.assertTrue(expired())
+                return False
+
+            with self.subTest(minutes=minutes), patch.object(cf_mod, "recover_position", side_effect=visit) as recover:
+                result, _, _, stats = self._run_coastal(
+                    {"auto_recover": True, "no_catch_stop_minutes": 1,
+                     "custom_stop": True, "custom_max_duration_minutes": minutes},
+                    clock=clock, outcomes=["miss"], per_outcome_active_s=61,
+                )
+                self.assertTrue(result)
+                self.assertEqual(recover.call_count, visits)
+                self.assertEqual(stats.finished_kwargs["stop_reason"], f"已达到 {minutes} 分钟")
+
     def test_coastal_successful_catch_resets_timer_without_fish_name_tracking(self) -> None:
         result, _runtime, _adapter, stats = self._run_coastal(
             {"max_catches": 2, "record_harvest": False}, clock=_FakeClock(),
