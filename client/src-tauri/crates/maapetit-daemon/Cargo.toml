@@ -1,6 +1,6 @@
 [package]
 name = "maapetit-daemon"
-version = "2.7.1-maapetit.24"
+version.workspace = true
 description = "Tauri-free headless daemon binary for MaaPetit"
 authors = ["MaaPetit contributors"]
 edition = "2021"

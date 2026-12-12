@@ -67,6 +67,7 @@ jobs:
               - '.node-version'
               - '.github/workflows/ci.yml'
             rust:
+              - 'client/package.json'
               - 'client/src-tauri/**'
               - 'rust-toolchain.toml'
               - 'build/update-mirrors.json'

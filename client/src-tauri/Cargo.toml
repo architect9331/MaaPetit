@@ -2,9 +2,12 @@
 members = [".", "crates/maapetit-core", "crates/maapetit-daemon"]
 resolver = "2"
 
+[workspace.package]
+version = "2.7.1-maapetit.24"
+
 [package]
 name = "mxu"
-version = "2.7.1-maapetit.24"
+version.workspace = true
 description = "MaaPetit desktop client for Petit Planet automation, based on MXU"
 authors = ["MaaPetit contributors"]
 edition = "2021"

@@ -1,6 +1,6 @@
 [package]
 name = "maapetit-core"
-version = "2.7.1-maapetit.24"
+version.workspace = true
 description = "Tauri-free core runtime for MaaPetit (MaaFramework, Agent, WebUI server, config, updates, diagnostics)"
 authors = ["MaaPetit contributors"]
 edition = "2021"
