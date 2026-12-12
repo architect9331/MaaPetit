@@ -385,7 +385,7 @@ interface FileInputProps {
   filters?: { name: string; extensions: string[] }[];
   browseTitle?: string;
   directory?: boolean;
-  screenshotFolder?: string;
+  defaultDirectory?: string;
   className?: string;
 }
 
@@ -402,17 +402,17 @@ export function FileInput({
   filters = defaultFileFilters,
   browseTitle,
   directory = false,
-  screenshotFolder,
+  defaultDirectory,
   className,
 }: FileInputProps) {
   const { t } = useTranslation();
   const [opening, setOpening] = useState(false);
 
   const handleOpen = async () => {
-    if (!isTauri() || disabled || opening || !directory || !screenshotFolder) return;
+    if (!isTauri() || opening || !directory || !defaultDirectory) return;
     setOpening(true);
     try {
-      await openScreenshotFolder(value, screenshotFolder);
+      await openScreenshotFolder(value, defaultDirectory);
     } catch {
       toast.error(t('silentUpdate.openPathFailed'));
     } finally {
@@ -464,11 +464,11 @@ export function FileInput({
           <FolderOpen className="w-4 h-4" />
         </button>
       )}
-      {isTauri() && directory && screenshotFolder && (
+      {isTauri() && directory && defaultDirectory && (
         <button
           type="button"
           onClick={handleOpen}
-          disabled={disabled || opening}
+          disabled={opening}
           title={t('silentUpdate.openDirectory')}
           aria-label={t('silentUpdate.openDirectory')}
           className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-bg-secondary px-2.5 py-1.5 text-sm text-text-secondary transition-colors hover:bg-bg-hover disabled:cursor-not-allowed disabled:opacity-60"
