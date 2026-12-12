@@ -278,6 +278,32 @@
     },
     "timeout": 3600000
   },
+  "MaaPetit_AutoChopTree": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.auto_chop_tree",
+    "custom_action_param": {
+      "tree_count": 10,
+      "chop_mode": "until_drop",
+      "chop_count": 3,
+      "max_chops": 6,
+      "click_hold_s": 0.2,
+      "chop_period_s": 3.0,
+      "pickup_hold_s": 3.0,
+      "pickup_timeout_s": 1.2,
+      "pickup_sweeps": 3,
+      "direction": "left",
+      "step_count": 4,
+      "step_tap_s": 0.12,
+      "step_gap_s": 0.65,
+      "face_tap_s": 0.1,
+      "face_wait_s": 0.35,
+      "auto_eat": true,
+      "auto_pickup": true,
+      "stop_without_drop": true
+    },
+    "timeout": 1800000
+  },
   "MaaPetit_ShopBulkBuy": {
     "recognition": "DirectHit",
     "action": "Custom",

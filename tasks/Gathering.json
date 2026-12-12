@@ -1,0 +1,340 @@
+{
+  "option": {
+    "AutoChop_Mode": {
+      "type": "select",
+      "label": "$option.AutoChop_Mode.label",
+      "description": "$option.AutoChop_Mode.description",
+      "default_case": "until_drop",
+      "cases": [
+        {
+          "name": "until_drop",
+          "label": "$option.AutoChop_Mode.case.until_drop",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "chop_mode": "until_drop"
+              }
+            }
+          }
+        },
+        {
+          "name": "fixed",
+          "label": "$option.AutoChop_Mode.case.fixed",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "chop_mode": "fixed"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoChop_TreeCount": {
+      "type": "select",
+      "label": "$option.AutoChop_TreeCount.label",
+      "description": "$option.AutoChop_TreeCount.description",
+      "default_case": "10",
+      "cases": [
+        {
+          "name": "5",
+          "label": "$option.AutoChop_TreeCount.case.5",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "tree_count": 5
+              }
+            }
+          }
+        },
+        {
+          "name": "10",
+          "label": "$option.AutoChop_TreeCount.case.10",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "tree_count": 10
+              }
+            }
+          }
+        },
+        {
+          "name": "20",
+          "label": "$option.AutoChop_TreeCount.case.20",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "tree_count": 20
+              }
+            }
+          }
+        },
+        {
+          "name": "50",
+          "label": "$option.AutoChop_TreeCount.case.50",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "tree_count": 50
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoChop_Direction": {
+      "type": "select",
+      "label": "$option.AutoChop_Direction.label",
+      "description": "$option.AutoChop_Direction.description",
+      "default_case": "left",
+      "cases": [
+        {
+          "name": "left",
+          "label": "$option.AutoChop_Direction.case.left",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "direction": "left"
+              }
+            }
+          }
+        },
+        {
+          "name": "right",
+          "label": "$option.AutoChop_Direction.case.right",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "direction": "right"
+              }
+            }
+          }
+        },
+        {
+          "name": "forward",
+          "label": "$option.AutoChop_Direction.case.forward",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "direction": "forward"
+              }
+            }
+          }
+        },
+        {
+          "name": "backward",
+          "label": "$option.AutoChop_Direction.case.backward",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "direction": "backward"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoChop_ChopCount": {
+      "type": "select",
+      "label": "$option.AutoChop_ChopCount.label",
+      "description": "$option.AutoChop_ChopCount.description",
+      "default_case": "3",
+      "cases": [
+        {
+          "name": "2",
+          "label": "$option.AutoChop_ChopCount.case.2",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "chop_count": 2
+              }
+            }
+          }
+        },
+        {
+          "name": "3",
+          "label": "$option.AutoChop_ChopCount.case.3",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "chop_count": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "4",
+          "label": "$option.AutoChop_ChopCount.case.4",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "chop_count": 4
+              }
+            }
+          }
+        },
+        {
+          "name": "5",
+          "label": "$option.AutoChop_ChopCount.case.5",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "chop_count": 5
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoChop_StepCount": {
+      "type": "select",
+      "label": "$option.AutoChop_StepCount.label",
+      "description": "$option.AutoChop_StepCount.description",
+      "default_case": "4",
+      "cases": [
+        {
+          "name": "2",
+          "label": "$option.AutoChop_StepCount.case.2",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "step_count": 2
+              }
+            }
+          }
+        },
+        {
+          "name": "3",
+          "label": "$option.AutoChop_StepCount.case.3",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "step_count": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "4",
+          "label": "$option.AutoChop_StepCount.case.4",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "step_count": 4
+              }
+            }
+          }
+        },
+        {
+          "name": "5",
+          "label": "$option.AutoChop_StepCount.case.5",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "step_count": 5
+              }
+            }
+          }
+        },
+        {
+          "name": "6",
+          "label": "$option.AutoChop_StepCount.case.6",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "step_count": 6
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoChop_AutoEat": {
+      "type": "switch",
+      "label": "$option.AutoChop_AutoEat.label",
+      "description": "$option.AutoChop_AutoEat.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoChop_AutoPickup": {
+      "type": "switch",
+      "label": "$option.AutoChop_AutoPickup.label",
+      "description": "$option.AutoChop_AutoPickup.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on_recommended",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "auto_pickup": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_AutoChopTree": {
+              "custom_action_param": {
+                "auto_pickup": false
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "task": [
+    {
+      "name": "auto_chop_tree",
+      "label": "$task.auto_chop_tree.label",
+      "description": "$task.auto_chop_tree.description",
+      "group": [
+        "developer"
+      ],
+      "developer_only": true,
+      "default_check": false,
+      "entry": "MaaPetit_AutoChopTree",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal"
+      ],
+      "option": [
+        "AutoChop_Mode",
+        "AutoChop_TreeCount",
+        "AutoChop_Direction",
+        "AutoChop_ChopCount",
+        "AutoChop_StepCount",
+        "AutoChop_AutoEat",
+        "AutoChop_AutoPickup"
+      ]
+    }
+  ]
+}
