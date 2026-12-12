@@ -48,6 +48,14 @@ class AutoRecoveryPhoneTests(TestCase):
         runtime.hold_key.assert_not_called()
         self.assertEqual(runtime.click.call_count, 3)
 
+    def test_expiry_during_input_does_not_report_a_failed_recovery(self):
+        runtime = self.make_runtime([[]])
+        runtime.ui.is_main_hud.return_value = True
+        runtime.press_key.return_value = False
+        self.assertFalse(open_recovery_friend_list(runtime, expired=lambda: runtime.press_key.called))
+        runtime.press_key.assert_called_once()
+        runtime.log.assert_not_called()
+
     def test_opens_phone_with_escape_then_clicks_above_the_ocr_label(self):
         runtime = self.make_runtime([[], self.phone_grid + [self.friend]])
         runtime.ui.is_main_hud.return_value = True

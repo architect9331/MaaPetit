@@ -3158,7 +3158,7 @@ class CoastalFishingAction(CustomAction):
         else:
             target_note = stop_policy.startup_target_note()
             if stop_policy.no_catch_stop_minutes > 0:
-                action_note = "则自动复位一次，再次超时仍无鱼获则停止" if auto_recover else "则停止"
+                action_note = "则尝试复位，钓获前最多复位一次" if auto_recover else "则停止"
                 target_note += f"；{stop_ctrl.no_catch_reason_label()}{action_note}"
             quality_note = (
                 " + 仅钓金边高品质鱼"
@@ -3205,7 +3205,7 @@ class CoastalFishingAction(CustomAction):
         stop_reason = ""
         pier_recovery_failed = False
         no_catch_stopped = False
-        no_catch_recovery_used = False
+        recovery_used_since_catch = False
         harvest_counts: Counter[str] = Counter()
         stats_tracker = (
             None
@@ -3292,15 +3292,14 @@ class CoastalFishingAction(CustomAction):
             pier_mask_hold_ticks = 0
             pier_deck_backoff_streak = 0
 
-        def _check_stop_reached(timed_stop: str | None) -> str | None:
+        def _check_stop_reached(timed_stop: str | None = None) -> str | None:
             nonlocal stop_reason, no_catch_stopped
-            reason = stop_ctrl.catch_reason(catches)
-            if reason is None:
-                if timed_stop == "no_catch_reached":
-                    no_catch_stopped = True
-                    reason = stop_ctrl.no_catch_reason_label()
-                elif timed_stop == "duration_reached":
-                    reason = stop_ctrl.duration_reason_label()
+            # A cast or visit can span both deadlines. Meeting the session goal
+            # takes precedence over the earlier no-catch timeout.
+            reason = stop_ctrl.check(catches)
+            if reason is None and timed_stop == "no_catch_reached":
+                no_catch_stopped = True
+                reason = stop_ctrl.no_catch_reason_label()
             if reason is not None:
                 _stop_walking()
                 stop_reason = reason
@@ -3313,19 +3312,9 @@ class CoastalFishingAction(CustomAction):
         def _timed_stop_pending() -> bool:
             return stop_ctrl.timed_stop() is not None
 
-        def _pier_timeout() -> str | None:
-            # An ongoing visit also serves as the first no-catch recovery if the
-            # deadline passes while away. Never extend the overall session.
-            if no_catch_recovery_used:
-                return stop_ctrl.timed_stop()
-            return "duration_reached" if stop_ctrl.is_duration_reached() else None
-
-        def _pier_stop_pending() -> bool:
-            return _pier_timeout() is not None
-
         def _prepare_patrol_start(*, after_pier: bool) -> Frame | None:
             nonlocal network_error_reason, stop_reason
-            stop_pending = _pier_stop_pending if after_pier else _timed_stop_pending
+            stop_pending = stop_ctrl.is_duration_reached if after_pier else _timed_stop_pending
             # Auto-equip fishing rod via Tab tool wheel if holding another tool at startup.
             if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
                 return None
@@ -3393,7 +3382,7 @@ class CoastalFishingAction(CustomAction):
             return init_frame
 
         def _find_coast(frame: Frame, *, after_pier: bool = False) -> tuple[str | None, Frame]:
-            stop_pending = _pier_stop_pending if after_pier else _timed_stop_pending
+            stop_pending = stop_ctrl.is_duration_reached if after_pier else _timed_stop_pending
             ocean = segment_open_ocean(frame, tracker=adaptive_tracker)
             side = detect_ocean_side(frame, ocean_mask=ocean)
             if after_pier and side is not None and not runtime.stopped and not stop_pending():
@@ -3437,18 +3426,28 @@ class CoastalFishingAction(CustomAction):
             return None, frame
 
         def _recover_from_pier(*, trigger: str = "未能找到海岸") -> str | None:
-            nonlocal no_catch_recovery_used, stop_reason, pier_recovery_failed, last_patrol_frame, adaptive_tracker
+            nonlocal recovery_used_since_catch, stop_reason, pier_recovery_failed, last_patrol_frame, adaptive_tracker
+            nonlocal last_fish_seen_at, last_no_fish_hint_at
             nonlocal pier_seen_ticks, pier_bypass_cooldown_until, last_turnaround_walk, last_inland_nudge_walk
             nonlocal turn_in_place_ticks, turn_in_place_yaw_accum, last_err_x, fish_confirm_streak, fish_miss_grace
-            if runtime.stopped or _check_stop_reached(_pier_timeout()) is not None:
+            if runtime.stopped or _check_stop_reached() is not None:
                 return None
+            # Startup, both lost-coast paths and the no-catch timeout share one visit.
+            if recovery_used_since_catch:
+                pier_recovery_failed = True
+                stop_reason = "未钓获前已复位一次，再次寻岸失败"
+                runtime.log(f"{stop_reason}，停止海岸巡逻钓鱼。")
+                return None
+            recovery_used_since_catch = True
+            _brake_live_sprint()
             _stop_walking()
             adapter.release()
+            _reset_contour_pier_state()
             # The previous patrol frame belongs to the island we are leaving.
             last_patrol_frame = None
             runtime.log(f"{trigger}，开始码头自动脱离：拜访好友后回家。")
-            recovered = recover_position(runtime, expired=_pier_stop_pending, for_fishing=True)
-            if runtime.stopped or _check_stop_reached(_pier_timeout()) is not None:
+            recovered = recover_position(runtime, expired=stop_ctrl.is_duration_reached, for_fishing=True)
+            if runtime.stopped or _check_stop_reached() is not None:
                 return None
             if not recovered:
                 stop_reason = "码头自动脱离失败"
@@ -3466,17 +3465,17 @@ class CoastalFishingAction(CustomAction):
                 fish_confirm_streak = 0
                 fish_miss_grace = 0
                 fresh = _prepare_patrol_start(after_pier=True)
-                if runtime.stopped or _check_stop_reached(_pier_timeout()) is not None:
+                if runtime.stopped or _check_stop_reached() is not None:
                     return None
                 if fresh is None:
                     stop_reason = network_error_reason or "码头脱离后未能装备钓竿"
                 else:
                     side, _ = _find_coast(fresh, after_pier=True)
-                    if runtime.stopped or _check_stop_reached(_pier_timeout()) is not None:
+                    if runtime.stopped or _check_stop_reached() is not None:
                         return None
                     if side is not None:
+                        last_fish_seen_at = last_no_fish_hint_at = task_time.monotonic()
                         if stop_ctrl.timed_stop() == "no_catch_reached":
-                            no_catch_recovery_used = True
                             stop_ctrl.restart_no_catch_timer()
                             runtime.log("已重新到岸，无鱼获计时已重置。若再次超时仍未钓获，将停止巡逻。")
                         runtime.log("码头脱离后已重新识别海岸，继续海岸巡逻钓鱼。")
@@ -3508,7 +3507,10 @@ class CoastalFishingAction(CustomAction):
                 sampler.submit(init_frame, "ocean_not_found", meta={"frame_kind": "startup"}, priority=True)
                 detected_side = _recover_from_pier()
                 if detected_side is None:
-                    return not runtime.stopped and stop_ctrl.timed_stop() == "duration_reached"
+                    return (
+                        not runtime.stopped and not pier_recovery_failed and not network_error_reason
+                        and not no_catch_stopped and stop_ctrl.is_duration_reached()
+                    )
                 matched_startup_frame = runtime.capture()
             if detected_side is None:
                 sampler.submit(init_frame, "ocean_not_found", meta={"frame_kind": "startup"}, priority=True)
@@ -3537,7 +3539,7 @@ class CoastalFishingAction(CustomAction):
                 # Handle timeouts only at the loop boundary, after any cast or turn has unwound.
                 timed_stop = stop_ctrl.timed_stop()
                 if (
-                    auto_recover and not no_catch_recovery_used
+                    auto_recover and not recovery_used_since_catch
                     and timed_stop == "no_catch_reached"
                     and stop_ctrl.check(catches) is None
                 ):
@@ -3547,7 +3549,7 @@ class CoastalFishingAction(CustomAction):
                     if recovered_side is None:
                         break
                     ocean_side = recovered_side
-                    last_loop_at = last_fish_seen_at = last_no_fish_hint_at = task_time.monotonic()
+                    last_loop_at = task_time.monotonic()
                     prev_motion_frame = None
                     place_history.clear()
                     place_warned = False
@@ -4265,7 +4267,7 @@ class CoastalFishingAction(CustomAction):
                                     if record_harvest and loop_outcome.name:
                                         harvest_counts[loop_outcome.name] += 1
                                     stop_ctrl.note_catch()
-                                    no_catch_recovery_used = False
+                                    recovery_used_since_catch = False
                                     if best_fish.is_gold:
                                         gold_catches += 1
                                     stats_tracker.try_detect_account(runtime, frame=last_patrol_frame)

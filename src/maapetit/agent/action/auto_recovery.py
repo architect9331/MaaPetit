@@ -93,11 +93,12 @@ def open_recovery_friend_list(runtime: Runtime, *, expired: Callable[[], bool] =
     phone_open, hit = _phone_grid_matches(labels)
     if not phone_open:
         if not runtime.ui.is_main_hud(frame=frame) or expired() or runtime.stopped:
-            if not runtime.stopped:
+            if not expired() and not runtime.stopped:
                 runtime.log("自动复位：未确认当前界面可打开手机，未按 Esc。")
             return False
         if not runtime.press_key("Esc", post_delay=0.65):
-            runtime.log("自动复位：未能按 Esc 打开手机菜单。")
+            if not expired() and not runtime.stopped:
+                runtime.log("自动复位：未能按 Esc 打开手机菜单。")
             return False
 
     for attempt in range(6):
@@ -114,13 +115,13 @@ def open_recovery_friend_list(runtime: Runtime, *, expired: Callable[[], bool] =
                 if runtime.click(x, icon_y, post_delay=0.65) and not runtime.stopped:
                     runtime.log("自动复位：已点击手机菜单中的友呼图标。")
                     return True
-                if not runtime.stopped:
+                if not expired() and not runtime.stopped:
                     runtime.log("自动复位：点击友呼图标失败。")
                 return False
         if attempt < 5:
             runtime.sleep(0.4)
 
-    if not runtime.stopped:
+    if not expired() and not runtime.stopped:
         runtime.log("自动复位：未能确认手机菜单中的唯一友呼入口，未执行点击。")
     return False
 
@@ -145,7 +146,7 @@ def _click_friend_ui_label(
             return clicked
         if attempt < 5:
             runtime.sleep(0.4)
-    if not runtime.stopped:
+    if not expired() and not runtime.stopped:
         runtime.log(f"自动复位：未识别到唯一的「{label}」，停止本次操作。")
     return False
 
@@ -243,7 +244,7 @@ def request_recovery_planet_visit(runtime: Runtime, *, expired: Callable[[], boo
     for index, center_y in enumerate(_FRIEND_CARD_CENTERS_Y):
         if index > 0:
             if not _select_visible_friend(runtime, center_y, expired=expired):
-                if not runtime.stopped:
+                if not expired() and not runtime.stopped:
                     runtime.log("自动复位：无法确认下一个可见好友，停止本次操作。")
                 return False
             runtime.log(f"自动复位：尝试拜访第 {index + 1} 位好友。")
@@ -256,7 +257,7 @@ def request_recovery_planet_visit(runtime: Runtime, *, expired: Callable[[], boo
             return False
         if result == "arrived":
             if not runtime.press_key("Esc", post_delay=0.65) or runtime.stopped:
-                if not runtime.stopped:
+                if not expired() and not runtime.stopped:
                     runtime.log("自动复位：已确认拜访成功，但按 Esc 跳过失败。")
                 return False
             runtime.log("自动复位：已确认拜访成功，已按 Esc 跳过。")
@@ -269,10 +270,11 @@ def request_recovery_planet_visit(runtime: Runtime, *, expired: Callable[[], boo
             break
         # Don't let the previous request's still-visible toast reject the next one.
         if not _wait_for_visit_rejection_to_clear(runtime, expired=expired):
-            if not runtime.stopped:
+            if not expired() and not runtime.stopped:
                 runtime.log("自动复位：拜访失败提示持续未消失，停止本次操作。")
             return False
-    runtime.log("自动复位：已尝试当前页面的所有可见好友，未能拜访。")
+    if not expired() and not runtime.stopped:
+        runtime.log("自动复位：已尝试当前页面的所有可见好友，未能拜访。")
     return False
 
 
@@ -318,7 +320,7 @@ def _click_return_step(
         if point is not None:
             if runtime.click(*point, post_delay=0.65, hold_alt=hold_alt) and not runtime.stopped:
                 return True
-            if not runtime.stopped:
+            if not expired() and not runtime.stopped:
                 runtime.log(f"自动复位：未能点击「{label}」。")
             return False
         remaining = deadline - task_time.monotonic()
@@ -420,7 +422,7 @@ def _move_after_return(
         if direction == "wait":
             runtime.sleep(seconds)
         elif not runtime.hold_key(direction, seconds):
-            if not runtime.stopped:
+            if not expired() and not runtime.stopped:
                 runtime.log("自动复位：回家后移动失败，停止任务。")
             return False
     if expired() or runtime.stopped:
@@ -438,7 +440,7 @@ def _face_coast(runtime: Runtime, expired: Callable[[], bool]) -> bool:
         if expired() or runtime.stopped:
             return False
         if not relative_camera(runtime.controller, 240, 0):
-            if not runtime.stopped:
+            if not expired() and not runtime.stopped:
                 runtime.log("自动复位：向右转动视角失败，停止任务。")
             return False
         runtime.sleep(0.06)
