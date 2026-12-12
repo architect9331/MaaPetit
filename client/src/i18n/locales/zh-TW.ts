@@ -1941,6 +1941,11 @@ export default {
 
   // 任務執行狀態與通知
   // 外部通知設定
+  radiantCatch: {
+    notificationTitle: '✨ 煥彩魚獲 ✨',
+    notificationFish: '{{name}} · 海岸巡邏',
+    notificationFallback: '煥彩魚 · 海岸巡邏',
+  },
   notificationReport: {
     detailLevel: '通知詳略',
     detailCompact: '簡潔',
