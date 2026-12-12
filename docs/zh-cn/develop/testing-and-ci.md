@@ -66,6 +66,7 @@ cargo test --locked
 | 工作流文件 | 名称 | 触发条件 | 运行环境与职责 |
 | --- | --- | --- | --- |
 | `ci.yml` | `CI` | 针对 `main` 的 `push` 与 `pull_request` | 执行 `preflight` 并按改动范围并行运行 `python-checks`、`client-checks`、`rust-checks`，最终由 `CI Gate` 汇总门禁结果。普通推送和 PR 仅运行此检查，不触发安装包编译。 |
+| `pr-frontend-screenshot.yml` | `PR Frontend Screenshot Check` | 针对 `main` 的 `pull_request`（含编辑正文与标签变更） | 运行 `.github/scripts/pr_frontend_screenshot_check.py`，对改动 `client/src/` 或 `client/index.html` 的非 Draft PR 检查正文是否附带界面截图（纯单测自动放行，纯逻辑改动可用 `no-ui-change: <原因>` 或 `no-screenshot-needed` 标签豁免，仅需只读权限）。 |
 | `tracking-issue-sync.yml` | `Tracking Issue Sync` | Issue 变更、`main` 分支 `push` 及手动 `workflow_dispatch` | 运行 `.github/scripts/tracking_issue_sync.py`，自动同步追踪帖的 `Part of #N` 关联项、原生 Sub-issue 挂载与复选框状态（不依赖 `pull_request_target`）。 |
 | `build-windows.yml` | `Build Windows x64` | `main` 或 `release/*` 分支手动 `workflow_dispatch`（可选 `version` 参数） | 执行 `prepare`（定稿版本号与 `CHANGELOG.md`）-> `build`（`windows-2022` 带四层缓存运行 `scripts/build.ps1 -Action Package`）-> `publish`（校验哈希、生成增量包、创建 Git 标签并公开 GitHub Release）。 |
 | `sync-update-mirrors.yml` | `Sync update mirrors` | `workflow_call` 或手动 `workflow_dispatch`（可选 `tag` 参数） | 读取 `build/update-mirrors.json`，在启用 `sourceforge_project` 时通过 SSH 同步完整包、增量包、校验文件与 `releases.json`。 |

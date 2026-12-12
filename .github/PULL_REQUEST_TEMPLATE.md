@@ -10,4 +10,4 @@ Related issue: <!-- e.g. Closes #123, or remove if none -->
 
 ## Screenshots (Required for frontend changes)
 
-<!-- 只要改动涉及前端（client/src/），务必提交打包构建后的实际界面截图；涉及游戏画面请遮挡右下角 UID 与昵称。/ Required whenever changes touch the frontend (client/src/): attach screenshots of the built UI. Mask any in-game UID or nicknames before uploading. -->
+<!-- 只要改动涉及前端（client/src/），务必提交打包构建后的实际界面截图；纯非视觉改动可填写 `no-ui-change: <原因>` 豁免；涉及游戏画面请遮挡右下角 UID 与昵称。/ Required whenever changes touch the frontend (client/src/): attach screenshots of the built UI (or add `no-ui-change: <reason>` for non-visual changes). Mask any in-game UID or nicknames before uploading. -->
