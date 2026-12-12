@@ -1,4 +1,7 @@
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../../dist");
+
     // rust-embed 在编译期需要 folder 路径存在，
     // dev/test 模式下可能未运行 pnpm build 导致 ../../../dist 不存在，创建占位目录避免编译失败
     let dist_dir = std::path::Path::new("../../../dist");
