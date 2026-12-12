@@ -1,5 +1,7 @@
 export default {
   handbook: {
+    advancedIslet: "고급",
+    notVisited: "미방문",
     "candidateFormula": "후보 조합",
     "freeCooking": "자유 요리",
     "isletTierEstimate": "이 섬의 비율은 확인 중입니다. 차트는 일반적인 비율을 표시합니다.",
@@ -278,6 +280,14 @@ export default {
       "gotIt": "확인"
   },
   aggregator: {
+    reportRiskAction: "신고 유의사항",
+    reportRiskBannerTitle: "시세 등록 및 신고 안내",
+    reportRiskBannerBody: "오보나 허위 신고를 피하려면 등록 또는 신고 전에 게임 내 실제 시세를 확인해 주세요.",
+    reportRiskDialogTitle: "시세 신고 안내",
+    reportRiskDialogBody: "이 창은 안내만 표시하며 신고를 제출하거나 기록하지 않습니다. 이상 시세는 확인 후 원 사이트의 규칙에 따라 신고해 주세요.",
+    reportRiskTarget: "대상 항목",
+    reportRiskOpenSite: "원 사이트 열기",
+    reportRiskAcknowledge: "확인했습니다",
     "tabTitle": "커뮤니티 마켓",
     "channelsLabel": "마켓 채널",
     "channels": {
@@ -1199,6 +1209,12 @@ export default {
   },
 
   webserver: {
+    running: '실행 중',
+    notListening: '수신 대기 안 함',
+    addressHint: '접속할 기기와 같은 네트워크의 주소를 선택하세요. 선택은 복사 및 열기에만 적용됩니다.',
+    copy: '복사',
+    copied: '복사됨',
+    open: '열기',
     title: 'Web 서버',
     enabled: 'Web 서버 활성화',
     enabledHint: '비활성화하면 내장 Web 서버가 시작되지 않습니다 (재시작 필요)',
@@ -2014,7 +2030,10 @@ export default {
     deliverySegments: "{{accepted}}/{{total}}개 구간 수락",
     title: '알림 설정',
     enable: '외부 알림 사용',
-    enableHint: '실행이 끝나면 결과를 아래 채널로 보냅니다(수동 중지 시 미전송).',
+    enableHint: '실행 중 진행 상황과 종료 시 결과를 전송합니다.',
+    sendWhenStopped: '수동 중지 시 전송',
+    progressTitle: '해안 순찰 낚시 진행 중',
+    stoppedTitle: '작업 수동 중지',
     sendWhenComplete: '실패 기록 없이 실행이 끝나면 전송',
     sendWhenError: '작업 실패 시 전송',
     channelCustomWebhook: 'Custom Webhook',
@@ -2115,6 +2134,10 @@ export default {
 
   // 꽃 교배 워크벤치
   flowerWorkbench: {
+    capacityReferenceTitle: "16×16 구역 꽃 수용 참고치 ({{cap}}송이)",
+    capacityReferenceLoad: "부하 {{load}} / {{limit}}",
+    capacityReferenceFlowers: "{{total}} / {{cap}}송이",
+    capacityReferenceExceeded: "현재 배치는 {{total}}송이로, 구역당 참고치 {{cap}}송이를 넘습니다. 실제 위치를 확인하고 여러 구역에 나누어 배치하세요.",
     title: '꽃 교배 워크벤치',
     subtitle: '전체 꽃 계열 다세대 레시피 역조회 · 공간+수량 이중 제약 최적 배치 · 기대 분포 추정 · 수집 추적',
     closeAria: '꽃 교배 워크벤치 닫기',
@@ -2251,6 +2274,7 @@ export default {
 
   // 작물·퇴비 플래닝 워크벤치
   cropWorkbench: {
+    recommendationSafetyNote: "추천 배합에는 점수 여유분이 포함됩니다. 표시 기준과 예상치는 기존 등급 규칙을 유지하며 실제 게임 내 결과를 우선해 주세요.",
     exactFertilizerTier: '목표 생산량과 정확히 일치',
     fertilizerTierDiffers: '실제 생산량이 목표 {{count}}포대와 다릅니다',
     title: '작물·퇴비 플래닝 워크벤치',
@@ -2347,6 +2371,9 @@ export default {
 
   // 요리 레시피 워크벤치
   cookingWorkbench: {
+    pantryExactOnly: "이 재료를 명시한 레시피만",
+    customizedBadge: "사용자 설정됨",
+    ingredientCost: "재료비 {{price}} 코인",
     title: '요리 레시피 워크벤치',
     subtitle: '전체 요리 {{count}}종 스태미나·버프 조회 · 보유 식재료 역조회 · 도감 수집 추적',
     closeAria: '요리 레시피 워크벤치 닫기',
