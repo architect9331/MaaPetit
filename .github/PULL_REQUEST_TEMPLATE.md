@@ -8,6 +8,6 @@ Related issue: <!-- e.g. Closes #123, or remove if none -->
 
 <!-- 如实说明已执行的测试与游戏内实机验证环境（分辨率、HDR 等）；未实机验证可直接说明。/ List tests run and in-game verification details if applicable. -->
 
-## Screenshots (Optional)
+## Screenshots (Required for frontend changes)
 
-<!-- 涉及界面改动可附截图；请遮挡游戏右下角 UID 与昵称。/ Mask any in-game UID or nicknames before uploading. -->
+<!-- 只要改动涉及前端（client/src/），务必提交打包构建后的实际界面截图；纯非视觉改动可填写 `no-ui-change: <原因>` 豁免；涉及游戏画面请遮挡右下角 UID 与昵称。/ Required whenever changes touch the frontend (client/src/): attach screenshots of the built UI (or add `no-ui-change: <reason>` for non-visual changes). Mask any in-game UID or nicknames before uploading. -->

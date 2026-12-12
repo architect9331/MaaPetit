@@ -539,6 +539,9 @@ export default {
       'グローバルショートカット {{combo}} の登録に失敗しました：{{error}}',
     minimizeToTray: '閉じる時にトレイに最小化',
     minimizeToTrayHint: '閉じるボタンをクリックすると、終了せずにシステムトレイに隠れます',
+    releaseWindowWhenIdle: 'アイドル時にゲームウィンドウを切断',
+    releaseWindowWhenIdleHint:
+      'タスク実行中だけゲームウィンドウに接続し、タスク終了後に自動で切断します。ツールホイールや惑星建設などの画面でのフレーム落ちを減らします。',
     autoStart: 'スタートアップ時に起動',
     autoStartHint: 'システム起動時にこのアプリケーションを自動的に起動します',
     autoStartInstance: '起動後に自動実行',
@@ -835,6 +838,26 @@ export default {
   },
 
   // オプションエディタ
+  movementSteps: {
+    hint: '左のハンドルで並べ替えます。上から順に実行します。',
+    drag: 'ドラッグして並べ替え',
+    copy: '複製',
+    summary: '{{count}} ステップ · {{time}} 秒',
+    forward: '前進',
+    backward: '後退',
+    left: '左移動',
+    right: '右移動',
+    wait: '待機',
+    off: '無効',
+    add: '手順を追加',
+    up: '上へ',
+    down: '下へ',
+    remove: '削除',
+    seconds: '秒',
+    direction: '方向',
+    empty: '手順がないため、帰宅後はその場に留まります。',
+    clear: '無効なルートを消去',
+  },
   optionEditor: {
     loadingDescription: '説明を読み込み中...',
     loadedFromFile: 'ローカルファイルから読み込み',
@@ -926,6 +949,12 @@ export default {
     refresh: 'デバイスを更新',
     connect: '接続',
     disconnect: '切断',
+    idleReleased:
+      'ゲームウィンドウとの接続を切りました。タスク開始時に自動で再接続します。',
+    idleStandby: '待機中',
+    idleStandbyHint:
+      'タスクの実行中だけゲームウィンドウに接続し、タスク開始時に自動で接続します。設定でオフにできます。',
+    disconnectBusy: 'タスクの実行中または開始中のため、まだ切断できません。',
     selectDevice: 'デバイスを選択してください',
     selectWindow: 'ウィンドウを選択してください',
     noDevices: 'デバイスが見つかりません',
@@ -1319,6 +1348,43 @@ export default {
     githubRateLimited:
       'GitHub 経路がレート制限されています。しばらくしてから再試行してください。GitHub Token を設定することもできます。',
     githubTokenInvalid: 'GitHub Token が無効または期限切れです。設定を確認してください。',
+    githubTokenGuideEntry: 'Token の取得方法',
+    githubTokenGuideTitle: 'GitHub Token の取得ガイド',
+    githubTokenGuideSubtitle:
+      'Token を設定すると、GitHub の更新確認の上限が 1 時間 60 回から 5000 回に増えます。',
+    githubTokenGuideWhyTitle: '必要な理由',
+    githubTokenGuideWhy:
+      'GitHub API の匿名リクエストは IP アドレス単位で 1 時間 60 回に制限されるため、同じ回線を共有していると制限に達しやすくなります。Token を設定するとアカウント単位で 1 時間 5000 回になります。Token は必須ではなく、「GitHub 経路がレート制限されています」と表示されたときだけ設定すれば十分です。',
+    githubTokenGuideFineTitle: '方法 1：きめ細かなトークン（推奨）',
+    githubTokenGuideFineStep1: 'GitHub にログインし、右上のプロフィール画像をクリックして [Settings] を選択します。',
+    githubTokenGuideFineStep2: '左サイドバーの一番下にある [Developer settings] をクリックします。',
+    githubTokenGuideFineStep3:
+      '[Personal access tokens] をクリックし、続いて [きめ細かなトークン] をクリックします。',
+    githubTokenGuideFineStep4: '[新しいトークンの生成] をクリックします。',
+    githubTokenGuideFineStep5:
+      '[トークン名] に任意の名前（例：MaaPetit-Update）を入力します。[有効期限] は 90 日か 1 年を推奨します。[リポジトリアクセス] では [パブリックリポジトリ]（読み取り専用）を選択します。',
+    githubTokenGuideFineStep6:
+      '[アクセス許可] では何も選択する必要はありません。公開リポジトリのリリース情報の読み取りは公開・読み取り専用の範囲に含まれ、追加の権限は不要です。最後に [トークンの生成] をクリックし、github_pat_ で始まる文字列をコピーします。この値は一度しか表示されないため、すぐにコピーしてください。',
+    githubTokenGuideOpenLink: 'GitHub のトークン作成ページを開く（名前は入力済み）',
+    githubTokenGuideClassicTitle: '方法 2：クラシックトークン（最も簡単）',
+    githubTokenGuideClassicStep1:
+      '[Developer settings] → [Personal access tokens] → [トークン (クラシック)] → [新しいトークンの生成 (クラシック)] の順にクリックします。',
+    githubTokenGuideClassicStep2:
+      '[メモ] に MaaPetit-Update と入力します。[有効期限] は 90 日を推奨します。',
+    githubTokenGuideClassicStep3:
+      '[スコープ] は何も選択しないでください。スコープなしのトークンは公開情報の読み取りだけが可能で、このアプリにはそれで十分です。repo は絶対に選択しないでください。すべてのプライベートリポジトリへの読み書き権限が付与されます。',
+    githubTokenGuideNotesTitle: '注意事項',
+    githubTokenGuideNote1:
+      'Token は OS の資格情報ストア（Windows 資格情報マネージャー / macOS キーチェーン / Linux Secret Service）に保存されます。設定ファイルやバックアップに完全な Token は含まれません。',
+    githubTokenGuideNote2:
+      '漏えいが疑われる場合は、ここで削除するだけでなく、GitHub のトークン一覧ページで必ず取り消してください。',
+    githubTokenGuideNote3:
+      '「GitHub Token が無効または期限切れです」と表示される場合は、貼り付け時の空白、有効期限切れ、または取り消し済みが原因です。権限を変更しても解決しないため、トークンを新しく生成してください。',
+    githubTokenGuideNote4:
+      'GitHub は 1 年間使用されていないトークンを自動的に削除します。期限が切れたら、ここで削除して新しいものを保存してください。',
+    githubTokenGuideWhereToPaste:
+      '生成した Token を右側の入力欄に貼り付け、[保存] をクリックします。成功すると入力欄は空になり、「Token を保存しました（下 4 桁 xxxx）」と表示されます。',
+    githubTokenGuideGotIt: '了解しました',
     openFolder: 'フォルダを開く',
     retry: '再試行',
     preparingDownload: 'ダウンロードを準備中...',
@@ -1952,6 +2018,9 @@ export default {
     reportDispatchError: '通知コマンドの実行に失敗しました。通知設定を確認してください。',
   },
   notification: {
+    deliveryStatus: { accepted: "受理済み", failed: "失敗", partial: "一部受理", unknown: "結果不明", not_attempted: "未試行" },
+    deliveryPhase: { validation: "検証", token: "トークン", connect: "接続準備", send: "送信", response: "応答", finished: "完了" },
+    deliverySegments: "{{accepted}}/{{total}} 件受理",
     title: '通知設定',
     enable: '外部通知を有効化',
     enableHint: '実行終了時に結果を以下のチャネルへ送信します（手動停止時は送信しません）。',
@@ -2061,6 +2130,19 @@ export default {
     tabRecipes: 'レシピ・逆引き',
     tabSimulator: 'デュアル制約配置計算機',
     tabCollection: '収集進捗',
+    tabBoard: '交配ボード',
+    boardHint: '手持ちの花の数を入力すると、いま交配できる組み合わせが下に表示されます（交配ごとに両親を 1 本ずつ消費、自家交配は 2 本必要）。',
+    boardInventory: '手持ちの花',
+    boardRecommend: 'いま交配できる組み合わせ',
+    boardEmpty: 'まだ交配できる組み合わせがありません。まず在庫を入力してください。',
+    boardClear: 'クリア',
+    boardOwned: '{{count}} 種類選択中',
+    boardCross: '×',
+    boardSelfTimes: '×2',
+    boardSearch: '花を検索',
+    boardOnlyOwned: '入力済みのみ',
+    boardGoSimulate: '配置へ',
+    boardNoMatch: '該当する花がありません',
     baseSeed: '基本の種',
     hybridColor: '交配花色',
     owned: '所持済み',
@@ -2122,6 +2204,13 @@ export default {
     byproductTag: '副産物',
     judgmentsCount: '{{count}} 回判定',
     targetRecipeTitle: '目標交配レシピ',
+    multiRecipeHint: '右側の「+」で共通親株のレシピを追加し、3〜5 色の星型・連鎖混植に対応',
+    multiRecipeBadgeStar: '{{colors}} 色共通混植',
+    multiRecipeBadgeChain: '{{colors}} 色連鎖混植',
+    multiRecipeAddTitle: '多色混植に追加',
+    multiRecipeRemoveTitle: '混植から外す',
+    multiRecipeReset: '単一レシピに戻す',
+    hubParentTag: '共通',
     quantityConstraintTitle: '株数と計算制約',
     quantityLimitLabel: '上限',
     quantityLimitHint: '株数スライダーの上限を手動設定（{{min}}〜{{max}} 株）',
@@ -2134,6 +2223,8 @@ export default {
     totalCountLabel: '親株の合計数',
     unitPlant: '{{count}} 株',
     recommendedSplit: 'おすすめ配分：{{nameA}} {{countA}} 株 + {{nameB}} {{countB}} 株',
+    recommendedSplitMulti: 'おすすめ配分：{{items}}',
+    perTargetYieldTitle: '目標花色ごとの予想日産',
     unlimitedCustomHint: '無制限モード：自由地形内の全有効マスを使って最大判定数の陣形を自動生成します。',
     objectiveLabel: '計算優先度',
     objectiveJudgments: '目標判定数 最大化',

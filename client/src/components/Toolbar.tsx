@@ -585,9 +585,16 @@ export function Toolbar({
       }
 
       let releaseExploration: (() => void) | undefined;
+      let releaseWindowHold: (() => Promise<void>) | undefined;
+      let markedConnecting = false;
       try {
         if (fishingBusy()) throw new Error(t('taskRuntime.fishingBusy'));
         releaseExploration = await reserveDailyWindow();
+        // 在后端登记占用，桌面端空闲断开会跳过正在开始任务的实例（包括 WebUI 发起的）
+        releaseWindowHold = await maaService.holdWindow(targetId).catch((err) => {
+          log.warn(`实例 ${targetInstance.name}: 登记窗口占用失败:`, err);
+          return undefined;
+        });
         let needsReconnect = false;
         let shouldDelayAfterAdbConnected = false;
 
@@ -897,6 +904,8 @@ export function Toolbar({
           await maaService.createInstance(targetId).catch((err) => {
             log.warn('创建实例失败（可能已存在）:', err);
           });
+          setInstanceConnectionStatus(targetId, 'Connecting');
+          markedConnecting = true;
 
           let config: ControllerConfig | null = null;
           let deviceName = '';
@@ -1481,6 +1490,16 @@ export function Toolbar({
         return cancelled ? 'cancelled' : 'failed';
       } finally {
         releaseExploration?.();
+        void releaseWindowHold?.().catch((err) => {
+          log.warn(`实例 ${targetInstance.name}: 释放窗口占用失败:`, err);
+        });
+        // 自动连接没有成功（失败、取消或出错）时撤回「正在连接」
+        if (
+          markedConnecting &&
+          useAppStore.getState().instanceConnectionStatus[targetId] === 'Connecting'
+        ) {
+          setInstanceConnectionStatus(targetId, 'Disconnected');
+        }
       }
     },
     [

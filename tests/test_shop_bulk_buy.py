@@ -282,6 +282,24 @@ class TestShopBulkBuy(unittest.TestCase):
         self.assertTrue(self.vision.is_reward_overlay(reward, cooking_vision=self.cooking_vision))
         self.assertFalse(self.vision.is_reward_overlay(m_min, cooking_vision=self.cooking_vision))
 
+    def test_purchase_modal_accepts_narrow_gap_but_rejects_joined_buttons(self) -> None:
+        frame = _build_purchase_modal(self.item_templates["meat"], at_max=False)
+        # The observed 594 px panel had only 14 px between the two buttons.
+        # Scale that layout to the 700 px synthetic panel.
+        cx, cy = 640, 524
+        dark = (48, 52, 56)
+        cream = (218, 235, 238)
+        frame[cy - 26:cy + 27, cx - 40:cx + 40] = dark
+        frame[cy - 26:cy + 27, cx - 8:cx + 8] = cream
+        self.assertIsNotNone(self.vision.detect_purchase_modal(frame))
+
+        # A wide continuous button or a small text highlight is not a separator.
+        frame[cy - 26:cy + 27, cx - 8:cx + 8] = dark
+        self.assertIsNone(self.vision.detect_purchase_modal(frame))
+        frame[cy - 5:cy + 5, cx - 8:cx + 8] = cream
+        self.assertIsNone(self.vision.detect_purchase_modal(frame))
+        self.assertEqual(self.vision.detect_unexpected_dialog_cancel(frame), (-1, -1))
+
     def test_validate_modal_rejects_substring_traps_forbidden_terms_and_visual_mismatch(self) -> None:
         m_meat = _build_purchase_modal(self.item_templates["meat"], at_max=False)
         modal = self.vision.detect_purchase_modal(m_meat)
@@ -293,6 +311,16 @@ class TestShopBulkBuy(unittest.TestCase):
             m_meat, modal, "meat", runtime=_ModalOCRStub(_modal_ocr_hits("肉"))
         )
         self.assertTrue(ok, reason)
+
+        # The stock icon can be read as '$'. Only the title uses the narrower
+        # region; forbidden text must still be checked across the whole dialog.
+        stock_row = (580, 218, 50, 20)
+        for text, expected in (("$10", (True, "")), ("前往兑换", (False, "forbidden_modal_keyword"))):
+            with self.subTest(stock=text):
+                hits = _modal_ocr_hits("肉")
+                hits[2] = OCRHit(text, stock_row)
+                result = self.vision.validate_modal_for_item(m_meat, modal, "meat", runtime=_ModalOCRStub(hits))
+                self.assertEqual(result, expected)
 
         # Visual icon mismatch must NEVER fall back to matching OCR text
         self.assertEqual(
@@ -599,6 +627,29 @@ class TestShopBulkBuy(unittest.TestCase):
         self.assertIn(-240, rt_scroll.scroll_dys)
         self.assertTrue(any(dy > 0 for dy in rt_scroll.scroll_dys))
 
+    def test_slider_waits_for_delayed_max_and_never_drags_twice(self) -> None:
+        grid = _build_shop_grid(self.item_templates)
+        reward = _build_reward_overlay(self.title_bgr, self.cont_bgr)
+        modals = {("meat", mx): _build_purchase_modal(self.item_templates["meat"], at_max=mx)
+                  for mx in (False, True)}
+        params = {"from_ui": True, "items": {"meat": True}, "loops": 1}
+        for delayed_frames, corrections in ((2, 0), (4, 1), (8, 2)):
+            with self.subTest(delayed_frames=delayed_frames):
+                rt = self._make_runtime(grid, reward, modals)
+                with (
+                    patch.object(self.vision, "is_slider_at_max", side_effect=[False] * delayed_frames + [True]),
+                    patch.object(rt, "click", wraps=rt.click) as clicks,
+                ):
+                    result = run_shop_bulk_buy(rt, params, vision=self.vision, cooking_vision=self.cooking_vision)
+                self.assertTrue(result.succeeded, result.stop_reason)
+                self.assertEqual(rt.swipes, 1)
+                self.assertEqual(rt.buy_clicks, 1)
+                modal = self.vision.detect_purchase_modal(modals[("meat", True)])
+                assert modal is not None
+                targets = [modal.slider_right_xy, modal.plus_btn_xy]
+                self.assertEqual([c.args[:2] for c in clicks.call_args_list if c.args[:2] in targets],
+                                 targets[:corrections])
+
     def test_run_aborts_fail_closed_on_wrong_tab_shift_vanish_insufficient_and_slider_stuck(self) -> None:
         grid = _build_shop_grid(self.item_templates)
         reward = _build_reward_overlay(self.title_bgr, self.cont_bgr)
@@ -677,6 +728,7 @@ class TestShopBulkBuy(unittest.TestCase):
         )
         self.assertFalse(res_slider.succeeded)
         self.assertEqual(res_slider.stop_reason, "slider_not_max")
+        self.assertEqual(rt_slider.swipes, 1)
         self.assertEqual(rt_slider.buy_clicks, 0)
         self.assertEqual(rt_slider.cancel_clicks, 1)
 

@@ -38,6 +38,7 @@ import {
 import { stripInlineRichText } from '@/utils/richText';
 import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
 import { GameKeyInput } from './GameKeyInput';
+import { MovementStepsEditor } from './MovementStepsEditor';
 import {
   SelectDropdown,
   useDropdownPosition,
@@ -824,6 +825,22 @@ export function OptionEditor({
           const rawVal = inputValues[input.name] ?? input.default ?? '';
           const inputValue = typeof rawVal === 'string' ? rawVal : normalizeInputFieldValue(rawVal);
           const isHotkey = optionDef.type === 'hotkey';
+          if (inline && input.input_type === 'movement_steps') {
+            return (
+              <MovementStepsEditor
+                key={input.name}
+                label={labelContent}
+                value={inputValue}
+                error={resolveI18nText(input.pattern_msg, langKey)}
+                disabled={effectiveDisabled}
+                onChange={(steps) => {
+                  if (!effectiveDisabled) {
+                    commitOptionValue({ type: 'input', values: { ...inputValues, [input.name]: steps } });
+                  }
+                }}
+              />
+            );
+          }
 
           return (
             <InputField

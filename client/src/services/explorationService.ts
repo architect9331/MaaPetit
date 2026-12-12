@@ -257,6 +257,11 @@ export function dailyWindowReserved() {
   return dailyReservations > 0;
 }
 
+/** Run other window work (e.g. idle release) in the same queue as reservations, so it never overlaps a task start. */
+export function queueWindowWork<T>(work: () => Promise<T>): Promise<T> {
+  return serialize(work);
+}
+
 export async function reserveDailyWindow(): Promise<() => void> {
   dailyReservations++;
   revision++;

@@ -1356,11 +1356,109 @@ pub fn destroy_instance_impl(state: &Arc<MaaState>, instance_id: &str) -> Result
 /// 销毁实例
 #[tauri::command]
 pub fn maa_destroy_instance(
+    app: tauri::AppHandle,
     state: State<Arc<MaaState>>,
     instance_id: String,
 ) -> Result<(), String> {
     info!("maa_destroy_instance called, instance_id: {}", instance_id);
-    destroy_instance_impl(&state, &instance_id)
+    destroy_instance_impl(&state, &instance_id)?;
+    // 让 WebUI 等其他客户端同步连接状态
+    super::utils::emit_state_changed(&app, &instance_id, "destroyed");
+    Ok(())
+}
+
+/// 断开游戏窗口的结果
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReleaseControllerOutcome {
+    Released,
+    NotConnected,
+    /// 有任务在运行，或正在开始任务（见 `window_hold`）
+    Busy,
+}
+
+/// 只断开游戏窗口（可从 Tauri 命令和 HTTP 处理器共享调用）
+///
+/// 释放控制器以及持有它的 Tasker 和 Agent；连接池中没有其他实例在用的控制器也一并释放，
+/// 截图会话才会真正关闭。实例、已加载的资源、运行日志和任务结果都保留，下次开始任务时重新连接即可。
+pub fn release_controller_impl(
+    state: &Arc<MaaState>,
+    instance_id: &str,
+) -> Result<ReleaseControllerOutcome, String> {
+    let is_busy = |instance: &super::types::InstanceRuntime| -> Result<bool, String> {
+        Ok(instance.tasker.as_ref().is_some_and(|t| t.running())
+            || super::window_hold::is_window_held(state, instance_id)?)
+    };
+
+    {
+        let instances = state.instances.lock().map_err(|e| e.to_string())?;
+        match instances.get(instance_id) {
+            Some(instance) if instance.controller.is_some() => {
+                if is_busy(instance)? {
+                    return Ok(ReleaseControllerOutcome::Busy);
+                }
+            }
+            _ => return Ok(ReleaseControllerOutcome::NotConnected),
+        }
+    }
+
+    // Agent 持有控制器守卫，先停掉（同时递增启动代数，作废在途的 Agent 启动）。
+    super::maa_agent::stop_agent_impl(state, instance_id)?;
+
+    let (old_tasker, old_ctrl, cleanup_config) = {
+        let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
+        // 停 Agent 期间可能刚好开始了任务，再确认一次。
+        match instances.get(instance_id) {
+            Some(instance) if instance.controller.is_some() => {
+                if is_busy(instance)? {
+                    return Ok(ReleaseControllerOutcome::Busy);
+                }
+            }
+            _ => return Ok(ReleaseControllerOutcome::NotConnected),
+        }
+        let Some(instance) = instances.get_mut(instance_id) else {
+            return Ok(ReleaseControllerOutcome::NotConnected);
+        };
+        // 移到锁外析构，避免与 `handle_task_callback` 产生锁序死锁。
+        let old_tasker = instance.tasker.take();
+        let old_ctrl = instance.controller.take();
+        let cleanup_config = instance.controller_config.take().filter(|cfg| {
+            !instances
+                .values()
+                .any(|inst| inst.controller_config.as_ref() == Some(cfg))
+        });
+        (old_tasker, old_ctrl, cleanup_config)
+    };
+
+    drop(old_tasker);
+    drop(old_ctrl);
+
+    let removed_pool_ctrl = cleanup_config.and_then(|cfg| {
+        state
+            .controller_pool
+            .lock()
+            .ok()
+            .and_then(|mut pool| pool.remove(&cfg))
+    });
+    drop(removed_pool_ctrl);
+
+    info!("release_controller_impl: released instance {}", instance_id);
+    Ok(ReleaseControllerOutcome::Released)
+}
+
+/// 只断开游戏窗口，保留实例、资源、日志和任务结果
+#[tauri::command]
+pub fn maa_release_controller(
+    app: tauri::AppHandle,
+    state: State<Arc<MaaState>>,
+    instance_id: String,
+) -> Result<ReleaseControllerOutcome, String> {
+    debug!("maa_release_controller called, instance_id: {}", instance_id);
+    let outcome = release_controller_impl(&state, &instance_id)?;
+    if outcome == ReleaseControllerOutcome::Released {
+        super::utils::emit_state_changed(&app, &instance_id, "disconnected");
+    }
+    Ok(outcome)
 }
 
 // ============================================================================

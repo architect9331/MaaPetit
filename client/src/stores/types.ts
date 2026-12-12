@@ -152,18 +152,29 @@ export interface GlobalHotkeyError {
   message: string;
 }
 
-// 最近一次外部通知发送结果（仅保存在内存，用于设置页展示）
-export interface LastNotificationDispatch {
-  /** 发送时间戳（毫秒） */
-  at: number;
-  /** 成功渠道数 */
-  ok: number;
-  /** 参与发送的渠道总数 */
-  total: number;
-  /** 失败渠道及原因 */
-  failures: { id: string; type: string; error?: string | null }[];
-  /** 触发来源：运行结束通知 / 渠道测试发送 */
-  source: 'run' | 'test';
+export type DeliveryStatus = 'accepted' | 'failed' | 'partial' | 'unknown' | 'not_attempted';
+export type DeliveryPhase = 'validation' | 'token' | 'connect' | 'send' | 'response' | 'finished';
+export type SegmentState = 'not_started' | 'in_flight' | 'accepted' | 'rejected' | 'unknown';
+export type DeliverySource = 'run' | 'test';
+
+export interface ChannelDeliveryResult {
+  id: string;
+  type: string;
+  success: boolean;
+  error: string | null;
+  status: DeliveryStatus;
+  phase: DeliveryPhase | null;
+  acceptedSegments: number;
+  totalSegments: number | null;
+  currentSegment: { index: number | null; state: SegmentState };
+  safeErrorCode: string | null;
+}
+
+export interface DeliveryHistory {
+  generation: number;
+  pendingTests: ReadonlyMap<string, number>;
+  channels: Record<string, { generation: number; source: DeliverySource; result: ChannelDeliveryResult | null }>;
+  latest: { at: number; source: DeliverySource; results: ChannelDeliveryResult[] } | null;
 }
 
 export interface AppState {
@@ -349,7 +360,15 @@ export interface AppState {
   instanceCurrentTaskId: Record<string, number | null>;
   instanceTaskStatus: Record<string, TaskStatus | null>;
 
-  setInstanceConnectionStatus: (instanceId: string, status: ConnectionStatus) => void;
+  /**
+   * 设置连接状态。从「已连接」变为「未连接」时默认清空该实例的日志和任务结果；
+   * 只断开游戏窗口（实例和资源都还在）时传 keepRuntimeState 保留它们。
+   */
+  setInstanceConnectionStatus: (
+    instanceId: string,
+    status: ConnectionStatus,
+    options?: { keepRuntimeState?: boolean },
+  ) => void;
   setInstanceResourceLoaded: (instanceId: string, loaded: boolean) => void;
   setInstanceCurrentTaskId: (instanceId: string, taskId: number | null) => void;
   setInstanceTaskStatus: (instanceId: string, status: TaskStatus | null) => void;
@@ -510,6 +529,10 @@ export interface AppState {
   minimizeToTray: boolean;
   setMinimizeToTray: (enabled: boolean) => void;
 
+  // 没有任务时断开游戏窗口（一直捕获画面会让游戏在显示鼠标的界面掉帧），开始任务时再连接
+  releaseWindowWhenIdle: boolean;
+  setReleaseWindowWhenIdle: (enabled: boolean) => void;
+
   // Windows HDR 画面兼容设置（自动 / 强制 FP16 / 关闭 + 50-150% 亮度补偿）
   hdrCaptureMode: 'auto' | 'force' | 'off';
   hdrBrightness: number;
@@ -553,8 +576,9 @@ export interface AppState {
   updateExternalNotificationConfig: (id: string, config: ExternalNotificationConfig) => void;
   removeExternalNotificationConfig: (id: string) => void;
   /** 最近一次发送结果（内存态，不落盘） */
-  lastNotificationDispatch: LastNotificationDispatch | null;
-  setLastNotificationDispatch: (value: LastNotificationDispatch | null) => void;
+  notificationDeliveryHistory: DeliveryHistory;
+  beginNotificationDispatch: (ids: string[], source: DeliverySource) => number;
+  finishNotificationDispatch: (generation: number, results: ChannelDeliveryResult[], source: DeliverySource) => void;
 
   /** 前置动作轮询设备就绪后、连接前的额外延迟秒数（默认 5，仅通过编辑 mxu.json 修改） */
   preActionConnectDelaySec: number;
