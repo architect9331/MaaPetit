@@ -566,7 +566,7 @@ export function FirstRunSetup() {
                             {title}
                           </span>
                           {description && (
-                            <span className="mt-0.5 block text-[11.5px] leading-snug text-text-muted line-clamp-2">
+                            <span className="mt-0.5 text-[11.5px] leading-snug text-text-muted line-clamp-2">
                               {description}
                             </span>
                           )}
