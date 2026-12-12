@@ -311,13 +311,17 @@ export function createRunResultNotifier(): () => void {
     const latest = useAppStore.getState();
     const { delivery, configs } = latest.externalNotification;
     const instance = latest.instances.find((item) => item.id === instanceId);
+    const generation = runGeneration.get(instanceId);
     const progress = timers.get(instanceId);
     const endedAt = Date.now();
-    const fishing = startedAt !== undefined && delivery.includeFishingStats !== false
-      ? await loadFishingAggregate(startedAt, endedAt)
-      : null;
+    const fishing = startedAt === undefined || delivery.includeFishingStats === false
+      ? null
+      : status === 'progress'
+        ? await loadFishingAggregate(startedAt, endedAt, 'coastal_progress')
+        : await loadFishingAggregate(startedAt, endedAt);
     const current = useAppStore.getState();
-    if (cancelled || current.externalNotification !== latest.externalNotification) return;
+    if (cancelled || generation !== runGeneration.get(instanceId)) return;
+    if (current.externalNotification !== latest.externalNotification) return;
     if (status === 'progress' && (!progress || timers.get(instanceId) !== progress)) return;
     const report = buildNotificationReport({
       status,
@@ -369,8 +373,17 @@ export function createRunResultNotifier(): () => void {
         if (previous?.taskId === task.id && previous.minutes === minutes) continue;
         stopProgress(id);
         const startedAt = Date.now();
-        const handle = setInterval(() => {
-          void sendReport(id, startedAt, [], 'progress');
+        let sending = false;
+        const handle = setInterval(async () => {
+          if (sending || timers.get(id)?.handle !== handle) return;
+          sending = true;
+          try {
+            await sendReport(id, startedAt, [], 'progress');
+          } catch {
+            log.warn('[notifier] 海岸巡逻进度通知生成失败');
+          } finally {
+            sending = false;
+          }
         }, minutes * 60_000);
         timers.set(id, { taskId: task.id, minutes, handle });
       }
