@@ -4,31 +4,15 @@
       "type": "select",
       "label": "$option.TreeChopping_Route.label",
       "description": "$option.TreeChopping_Route.description",
-      "default_case": "blind",
+      "default_case": "line",
       "cases": [
-        {
-          "name": "blind",
-          "label": "$option.TreeChopping_Blind.name",
-          "option": [
-            "TreeChopping_BlindSide",
-            "TreeChopping_BlindLayout",
-            "TreeChopping_BlindTiming",
-            "TreeChopping_BlindEntry",
-            "TreeChopping_BlindWait"
-          ],
-          "pipeline_override": {
-            "MaaPetit_TreeChopping": {
-              "custom_action_param": {
-                "route_style": "blind"
-              }
-            }
-          }
-        },
         {
           "name": "line",
           "label": "$option.TreeChopping_Route.case.line",
           "option": [
-            "TreeChopping_SunHours"
+            "TreeChopping_SunHours",
+            "TreeChopping_ChopHold",
+            "TreeChopping_AutoEat"
           ],
           "pipeline_override": {
             "MaaPetit_TreeChopping": {
@@ -43,12 +27,33 @@
           "label": "$option.TreeChopping_Route.case.tiles",
           "option": [
             "TreeChopping_PathTile",
-            "TreeChopping_ChopTile"
+            "TreeChopping_ChopTile",
+            "TreeChopping_ChopHold",
+            "TreeChopping_AutoEat"
           ],
           "pipeline_override": {
             "MaaPetit_TreeChopping": {
               "custom_action_param": {
                 "route_style": "tiles"
+              }
+            }
+          }
+        },
+        {
+          "name": "blind",
+          "label": "$option.TreeChopping_Blind.name",
+          "option": [
+            "TreeChopping_BlindSide",
+            "TreeChopping_BlindLayout",
+            "TreeChopping_BlindTiming",
+            "TreeChopping_BlindWait",
+            "TreeChopping_BlindChopHold",
+            "TreeChopping_BlindAutoEat"
+          ],
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "route_style": "blind"
               }
             }
           }
@@ -187,8 +192,8 @@
         {
           "name": "seconds",
           "label": "$option.TreeChopping_ChopHold.input.seconds.label",
-          "default": "1.5",
-          "placeholder": "1.5",
+          "default": "3.5",
+          "placeholder": "3.5",
           "verify": "^\\s*([1-9](\\.[0-9]{1,2})?|1[0-4](\\.[0-9]{1,2})?|15(\\.0{1,2})?)\\s*$",
           "pattern_msg": "$option.TreeChopping_ChopHold.pattern_msg"
         }
@@ -409,83 +414,6 @@
         }
       }
     },
-    "TreeChopping_BlindEntry": {
-      "type": "select",
-      "label": "$option.TreeChopping_Blind.entry",
-      "description": "$option.TreeChopping_Blind.entry_help",
-      "default_case": "hold",
-      "cases": [
-        {
-          "name": "hold",
-          "label": "$option.TreeChopping_Blind.hold",
-          "pipeline_override": {
-            "MaaPetit_TreeChopping": {
-              "custom_action_param": {
-                "entry_mode": "hold"
-              }
-            }
-          }
-        },
-        {
-          "name": "top_taps",
-          "label": "$option.TreeChopping_Blind.top_taps",
-          "pipeline_override": {
-            "MaaPetit_TreeChopping": {
-              "custom_action_param": {
-                "entry_mode": "top_taps"
-              }
-            }
-          },
-          "option": [
-            "TreeChopping_BlindTaps"
-          ]
-        },
-        {
-          "name": "both_taps",
-          "label": "$option.TreeChopping_Blind.both_taps",
-          "pipeline_override": {
-            "MaaPetit_TreeChopping": {
-              "custom_action_param": {
-                "entry_mode": "both_taps"
-              }
-            }
-          },
-          "option": [
-            "TreeChopping_BlindTaps"
-          ]
-        }
-      ]
-    },
-    "TreeChopping_BlindTaps": {
-      "type": "input",
-      "label": "$option.TreeChopping_Blind.TreeChopping_BlindTaps",
-      "inputs": [
-        {
-          "name": "entry_tap_ms",
-          "label": "$option.TreeChopping_Blind.entry_tap_ms",
-          "default": "50",
-          "pipeline_type": "int",
-          "verify": "^([1-9]|[1-9][0-9]|1[0-9]{2}|200)$",
-          "pattern_msg": "$option.TreeChopping_Blind.entry_tap_ms_error"
-        },
-        {
-          "name": "entry_gap_ms",
-          "label": "$option.TreeChopping_Blind.entry_gap_ms",
-          "default": "45",
-          "pipeline_type": "int",
-          "verify": "^(0|[1-9][0-9]?|[1-4][0-9]{2}|500)$",
-          "pattern_msg": "$option.TreeChopping_Blind.entry_gap_ms_error"
-        }
-      ],
-      "pipeline_override": {
-        "MaaPetit_TreeChopping": {
-          "custom_action_param": {
-            "entry_tap_ms": "{entry_tap_ms}",
-            "entry_gap_ms": "{entry_gap_ms}"
-          }
-        }
-      }
-    },
     "TreeChopping_BlindWait": {
       "type": "input",
       "label": "$option.TreeChopping_Blind.TreeChopping_BlindWait",
@@ -525,6 +453,58 @@
           }
         }
       }
+    },
+    "TreeChopping_BlindChopHold": {
+      "type": "input",
+      "label": "$option.TreeChopping_ChopHold.label",
+      "description": "$option.TreeChopping_Blind.chop_description",
+      "inputs": [
+        {
+          "name": "seconds",
+          "label": "$option.TreeChopping_ChopHold.input.seconds.label",
+          "default": "1.5",
+          "placeholder": "1.5",
+          "verify": "^\\s*([1-9](\\.[0-9]{1,2})?|1[0-4](\\.[0-9]{1,2})?|15(\\.0{1,2})?)\\s*$",
+          "pattern_msg": "$option.TreeChopping_ChopHold.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_TreeChopping": {
+          "custom_action_param": {
+            "blind_chop_hold_s": "{seconds}"
+          }
+        }
+      }
+    },
+    "TreeChopping_BlindAutoEat": {
+      "type": "switch",
+      "label": "$option.Fishing_AutoEat.label",
+      "description": "$option.TreeChopping_Blind.eat_description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on_recommended",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "blind_auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "blind_auto_eat": false
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "task": [
@@ -543,9 +523,7 @@
         "petit_linux_portal"
       ],
       "option": [
-        "TreeChopping_Route",
-        "TreeChopping_ChopHold",
-        "TreeChopping_AutoEat"
+        "TreeChopping_Route"
       ]
     }
   ]

@@ -100,7 +100,7 @@ MAX_CHOP_INTERVAL_S: float = 5.0
 # started 2.43 / 3.37 / 4.33 / 5.30 s into the press (~0.95 s apart; the axe icon lights up for each one), the
 # tree fell after the 4th and no 5th followed. The 4th starts ~2.9 s in and lands ~0.3 s later, a 5th would
 # start ~3.8 s in: letting go at 3.5 s gives four swings and no swing at nothing.
-DEFAULT_CHOP_HOLD_S: float = 1.5
+DEFAULT_CHOP_HOLD_S: float = 3.5
 MIN_CHOP_HOLD_S: float = 1.0
 MAX_CHOP_HOLD_S: float = 15.0
 SWING_S: float = 0.95  # One held swing.
@@ -117,7 +117,7 @@ DEFAULT_ROUTE_TILE_PRESET: str = "square_stone_tan"
 # Route styles: 耕种土路 + 绿茵场 white line (the task default), or the older colored road tiles.
 ROUTE_STYLE_LINE: str = "line"
 ROUTE_STYLE_TILES: str = "tiles"
-DEFAULT_ROUTE_STYLE: str = "blind"
+DEFAULT_ROUTE_STYLE: str = ROUTE_STYLE_LINE
 
 YAW_ALIGN_TOL_DEG: float = 2.5
 YAW_DRIFT_RETRIM_DEG: float = 6.5
@@ -2465,11 +2465,7 @@ class TreeChoppingAction(CustomAction):
             except ValueError as err:
                 runtime.log(f"盲砍配置错误：{err}")
                 return False
-            return run_blind_tree_route(
-                runtime, layout,
-                chop_hold_s=_parse_chop_hold_s(params.get("chop_hold_s")) or DEFAULT_CHOP_HOLD_S,
-                auto_eat=bool(params.get("auto_eat", True)),
-            )
+            return run_blind_tree_route(runtime, layout)
         if route_style not in (ROUTE_STYLE_LINE, ROUTE_STYLE_TILES):
             runtime.log(f"未知的路线方案：{route_style}（可选 line / tiles / blind）。")
             return False

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+import math
 from typing import Literal, NamedTuple
 
 import cv2
@@ -18,7 +19,7 @@ _BOTTOM_CLEARANCE = 1
 
 
 class Step(NamedTuple):
-    kind: Literal["turn", "walk", "tap_entry", "chop"]
+    kind: Literal["turn", "walk", "chop"]
     direction: str
     ms: int
 
@@ -37,12 +38,11 @@ class BlindLayout:
     turn_ms: int = 20
     pickup_ms: int = 1000
     side: str = "right"
-    entry_mode: str = "hold"
-    entry_tap_ms: int = 50
-    entry_gap_ms: int = 45
     turn_wait_ms: int = 500
     face_wait_ms: int = 500
     pickup_wait_ms: int = 1000
+    chop_hold_s: float = 1.5
+    auto_eat: bool = True
 
     @classmethod
     def parse(cls, params: Mapping[str, object]) -> BlindLayout:
@@ -57,12 +57,20 @@ class BlindLayout:
         side = str(params.get("side", defaults.side))
         if side not in ("left", "right"):
             raise ValueError("首列方向应为 left 或 right")
-        mode = str(params.get("entry_mode", defaults.entry_mode))
-        if mode not in ("hold", "top_taps", "both_taps"):
-            raise ValueError("未知的换列入列方式")
+        # Legacy line/tile parameters are always present in the shared pipeline node.
+        # Never use them as fallbacks for this route.
+        try:
+            hold = float(str(params.get("blind_chop_hold_s", defaults.chop_hold_s)))
+        except ValueError:
+            hold = defaults.chop_hold_s
+        if not math.isfinite(hold) or hold <= 0:
+            hold = defaults.chop_hold_s
+        auto_eat = params.get("blind_auto_eat", defaults.auto_eat)
+        if not isinstance(auto_eat, bool):
+            raise ValueError("blind_auto_eat 必须是布尔值")
         return cls(
-            entry_mode=mode, entry_tap_ms=integer("entry_tap_ms", 200),
-            entry_gap_ms=integer("entry_gap_ms", 500, 0), face_wait_ms=integer("face_wait_ms", 999, 0),
+            chop_hold_s=min(15.0, max(1.0, hold)), auto_eat=auto_eat,
+            face_wait_ms=integer("face_wait_ms", 999, 0),
             turn_wait_ms=integer("turn_wait_ms", 2000, 0),
             pickup_wait_ms=integer("pickup_wait_ms", 5000, 0),
             rows=integer("rows", 99), columns=integer("columns", 99), spacing=integer("spacing", 19, 0),
@@ -79,14 +87,8 @@ class BlindLayout:
             tree = "east" if up == (self.side == "right") else "west"
             cell_ms = self.up_ms if up else self.down_ms
             entry_cells = _BOTTOM_CLEARANCE if up else _TOP_CLEARANCE
-            if col and (self.entry_mode == "both_taps" or (not up and self.entry_mode == "top_taps")):
-                # The tap group replaces the turn and the first cell, not the whole top approach.
-                yield Step("tap_entry", lane, self.entry_tap_ms)
-                entry_cells -= 1
-            else:
-                yield Step("turn", lane, self.turn_ms)
-            if entry_cells:
-                yield Step("walk", lane, entry_cells * cell_ms)
+            yield Step("turn", lane, self.turn_ms)
+            yield Step("walk", lane, entry_cells * cell_ms)
             for row in range(self.rows):
                 if row:
                     yield Step("walk", lane, (self.spacing + 1) * cell_ms)
@@ -136,7 +138,7 @@ def _background_shift(before: Frame | None, after: Frame | None) -> str:
 
 
 def run_blind_tree_route(
-    runtime: tc.Runtime, layout: BlindLayout, *, chop_hold_s: float, auto_eat: bool,
+    runtime: tc.Runtime, layout: BlindLayout,
 ) -> bool:
     adapter = runtime._foreground_input()
     vision = tc.TreeChoppingVision(profile=runtime.display_profile)
@@ -149,21 +151,12 @@ def run_blind_tree_route(
         if runtime.stopped or not tc.ensure_axe_equipped(runtime, adapter, vision):
             return False
         tc._ensure_walk_mode(runtime, adapter, runtime.capture())
-        runtime.log(f"盲砍：{layout.columns} 列 × {layout.rows} 行，每棵挥斧 {chop_hold_s:g} 秒。")
+        runtime.log(f"盲砍：{layout.columns} 列 × {layout.rows} 行，每棵挥斧 {layout.chop_hold_s:g} 秒。")
         previous_pickup: list[Frame] = []
         walk_ms = 0
         for step in layout.route():
             if runtime.stopped:
                 return False
-            if step.kind == "tap_entry":
-                # Keep the taps together; settle only after the final release.
-                for tap in range(3):
-                    if runtime.stopped or not runtime.hold_key(step.direction, step.ms / 1000):
-                        return False
-                    gap = layout.entry_gap_ms if tap < 2 else max(layout.entry_gap_ms, layout.turn_wait_ms)
-                    runtime.sleep(gap / 1000)
-                runtime.log(f"盲砍：第 {done // layout.rows + 1} 列起步已点按 3 × {step.ms} ms，间隔 {layout.entry_gap_ms} ms。")
-                continue
             if step.kind == "turn":
                 tc._hold_binding_timed(adapter, step.direction, step.ms / 1000)
                 runtime.sleep(layout.turn_wait_ms / 1000)
@@ -190,7 +183,7 @@ def run_blind_tree_route(
                 forced_tree_dir=step.direction, face_seconds=step.ms / 1000, on_pickup_frame=previous_pickup.append,
                 face_wait_s=layout.face_wait_ms / 1000, pickup_wait_s=layout.pickup_wait_ms / 1000,
                 chop_hits=tc.DEFAULT_CHOP_HITS, chop_interval_s=tc.DEFAULT_CHOP_INTERVAL_S,
-                chop_hold_s=chop_hold_s, pickup_hold_s=layout.pickup_ms / 1000, auto_eat=auto_eat,
+                chop_hold_s=layout.chop_hold_s, pickup_hold_s=layout.pickup_ms / 1000, auto_eat=layout.auto_eat,
             )
             if runtime.stopped or outcome != "ok":
                 runtime.log(f"盲砍停止：第 {done + 1} 个点位返回 {outcome}。")

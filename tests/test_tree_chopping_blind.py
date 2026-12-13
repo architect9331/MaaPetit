@@ -46,7 +46,7 @@ def test_blind_chop_and_stop():
     with patch.object(tc, 'ensure_axe_equipped', return_value=True), patch.object(tc, '_ensure_walk_mode'), \
             patch.object(tc, '_hold_binding_timed') as pulse, patch.object(tc, '_has_vitality_exhausted_toast', return_value=False), \
             patch.object(tc, '_execute_chop_and_pickup', side_effect=[('ok', 0, 'east'), ('no_stamina', 0, 'west')]) as chop:
-        assert not run_blind_tree_route(rt, BlindLayout(rows=1, columns=3), chop_hold_s=3.2, auto_eat=True)
+        assert not run_blind_tree_route(rt, BlindLayout(rows=1, columns=3, chop_hold_s=3.2))
         assert [c.kwargs['forced_tree_dir'] for c in chop.call_args_list] == ['east', 'west']
         assert chop.call_args.kwargs['face_seconds'] == 0.02
         assert chop.call_args.kwargs['face_wait_s'] == 0.5
@@ -89,7 +89,7 @@ def test_stop_between_turn_and_walk():
     rt = Mock(stopped=False, display_profile=tc.Runtime.display_profile)
     with patch.object(tc, 'ensure_axe_equipped', return_value=True), patch.object(tc, '_ensure_walk_mode'), \
             patch.object(tc, '_hold_binding_timed', side_effect=lambda *_: setattr(rt, 'stopped', True)):
-        assert not run_blind_tree_route(rt, BlindLayout(), chop_hold_s=3.5, auto_eat=True)
+        assert not run_blind_tree_route(rt, BlindLayout())
     rt.hold_key.assert_not_called()
     rt._foreground_input.return_value.release.assert_called_once()
 
@@ -106,55 +106,17 @@ def test_top_clearance_uses_directional_speed_and_ignores_legacy_settings():
     assert steps[-1].kind == 'chop'
 
 
-@pytest.mark.parametrize('mode,lanes', [('top_taps', ['backward', 'backward']),
-                                        ('both_taps', ['backward', 'forward', 'backward'])])
-def test_tap_entry_replaces_first_hold_only(mode, lanes):
-    layout = BlindLayout.parse({'entry_mode': mode, 'entry_tap_ms': 60})
-    route = list(layout.route())
-    assert route[:2] == [Step('turn', 'forward', 20), Step('walk', 'forward', 240)]
-    assert [s.direction for s in route if s.kind == 'tap_entry'] == lanes
-    assert len([s for s in route if s.kind == 'chop']) == 16
-    for i, step in enumerate(route):
-        if step.kind == 'tap_entry':
-            assert step.ms == 60
-            assert route[i - 1].direction == 'right' and route[i - 1].kind == 'walk'
-            first = i + 1
-            if step.direction == 'backward':
-                assert route[first] == Step('walk', 'backward', 240)
-                first += 1
-            assert route[first].kind == 'chop'
-            assert route[first + 2] == Step('walk', step.direction, 480)
-    for bad in [{'entry_mode': 'invalid'}, {'entry_tap_ms': 0}, {'entry_gap_ms': 501},
-                {'face_wait_ms': -1}, {'pickup_wait_ms': 5001}]:
+def test_retired_entry_options_cannot_change_the_route():
+    expected = list(BlindLayout().route())
+    for mode in ('hold', 'top_taps', 'both_taps'):
+        saved = {'entry_mode': mode, 'entry_tap_ms': 50, 'entry_gap_ms': 45}
+        assert list(BlindLayout.parse(saved).route()) == expected
+
+
+def test_blind_wait_limits():
+    for bad in [{'face_wait_ms': -1}, {'pickup_wait_ms': 5001}]:
         with pytest.raises(ValueError):
             BlindLayout.parse(bad)
-
-
-@pytest.mark.parametrize('stop', [False, True])
-def test_entry_input_and_cancellation(stop):
-    rt = Mock(stopped=False, display_profile=tc.Runtime.display_profile)
-    events = []
-
-    def hold(key, seconds):
-        events.append((key, seconds))
-        if stop and key == 'backward':
-            rt.stopped = True
-        return True
-
-    rt.hold_key.side_effect = hold
-    rt.sleep.side_effect = lambda delay: events.append(('wait', delay))
-    layout = BlindLayout(rows=1, columns=2, entry_mode='top_taps', face_wait_ms=200, pickup_wait_ms=550)
-    with (patch.object(tc, 'ensure_axe_equipped', return_value=True), patch.object(tc, '_ensure_walk_mode'),
-          patch.object(tc, '_hold_binding_timed'), patch.object(tc, '_has_vitality_exhausted_toast', return_value=False),
-          patch.object(tc, '_execute_chop_and_pickup', return_value=('ok', 0, 'east')) as chop):
-        assert run_blind_tree_route(rt, layout, chop_hold_s=3.5, auto_eat=True) is not stop
-        assert chop.call_count == (1 if stop else 2)
-        assert chop.call_args.kwargs['face_wait_s'] == 0.2
-        assert chop.call_args.kwargs['pickup_wait_s'] == 0.55
-        tap = [('backward', 0.05), ('wait', 0.045)]
-        expected = tap if stop else tap * 2 + [('backward', 0.05), ('wait', 0.5), ('backward', 0.24), ('wait', 0.25)]
-        assert events[events.index(('backward', 0.05)):] == expected
-        rt._foreground_input.return_value.release.assert_called_once()
 
 
 def test_blind_waits_after_facing_before_swing():
@@ -213,7 +175,7 @@ def test_every_lane_turn_waits_before_walking(wait_ms):
           patch.object(tc, '_hold_binding_timed', side_effect=lambda _, k, s: events.append(('turn', k, s))),
           patch.object(tc, '_has_vitality_exhausted_toast', return_value=False),
           patch.object(tc, '_execute_chop_and_pickup', return_value=('ok', 0, 'east')) as chop):
-        assert run_blind_tree_route(rt, layout, chop_hold_s=3.5, auto_eat=True)
+        assert run_blind_tree_route(rt, layout)
     assert chop.call_count == 6
     assert chop.call_args.kwargs['face_wait_s'] == 0.5
     turns = [i for i, event in enumerate(events) if event[0] == 'turn']
@@ -268,11 +230,20 @@ def test_blind_task_defaults_match_runtime():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    options = json.loads((root / 'tasks/TreeChopping.json').read_bytes())['option']
+    config = json.loads((root / 'tasks/TreeChopping.json').read_bytes())
+    options = config['option']
     node = json.loads((root / 'resource/pipeline/common.json').read_bytes())['MaaPetit_TreeChopping']
     params = node['custom_action_param'].copy()
-    assert params['route_style'] == options['TreeChopping_Route']['default_case'] == 'blind'
-    assert params['chop_hold_s'] == float(options['TreeChopping_ChopHold']['inputs'][0]['default']) == 1.5
+    assert params['route_style'] == options['TreeChopping_Route']['default_case'] == tc.DEFAULT_ROUTE_STYLE == 'line'
+    assert params['chop_hold_s'] == float(options['TreeChopping_ChopHold']['inputs'][0]['default']) == 3.5
+    assert config['task'][0]['option'] == ['TreeChopping_Route']
+    assert not {'TreeChopping_BlindEntry', 'TreeChopping_BlindTaps'}.intersection(options)
+    for case in options['TreeChopping_Route']['cases']:
+        children = set(case['option'])
+        assert {'TreeChopping_ChopHold', 'TreeChopping_AutoEat'}.issubset(children) == (case['name'] != 'blind')
+        assert {'TreeChopping_BlindChopHold', 'TreeChopping_BlindAutoEat'}.issubset(children) == (case['name'] == 'blind')
+    assert options['TreeChopping_BlindChopHold']['inputs'][0]['default'] == '1.5'
+    assert options['TreeChopping_BlindChopHold']['pipeline_override']['MaaPetit_TreeChopping']['custom_action_param'] == {'blind_chop_hold_s': '{seconds}'}
     for name, option in options.items():
         if not name.startswith('TreeChopping_Blind'):
             continue
@@ -286,3 +257,17 @@ def test_blind_task_defaults_match_runtime():
     assert (layout.rows, layout.columns, layout.spacing, layout.across, layout.bridge) == (4, 4, 1, 5, 2)
     assert (layout.up_ms, layout.down_ms, layout.side_ms, layout.turn_ms) == (240, 240, 240, 20)
     assert (layout.face_wait_ms, layout.turn_wait_ms, layout.pickup_wait_ms, layout.pickup_ms) == (500, 500, 1000, 1000)
+
+
+@pytest.mark.parametrize('extra, hold, eat', [({}, 1.5, True),
+    ({'blind_chop_hold_s': '2.25', 'blind_auto_eat': False}, 2.25, False),
+    ({'blind_chop_hold_s': 'nan'}, 1.5, True)])
+def test_blind_action_ignores_legacy_options(extra, hold, eat):
+    import json
+    params = dict(route_style='blind', chop_hold_s=6.0, auto_eat=False, pickup_hold_s=3.0, **extra)
+    with (patch.object(tc, 'Runtime'), patch('maapetit.agent.action.tree_chopping_blind.run_blind_tree_route',
+                                             return_value=True) as run):
+        assert tc.TreeChoppingAction.run.__wrapped__(tc.TreeChoppingAction(), Mock(),
+                                                   Mock(custom_action_param=json.dumps(params)))
+    layout = run.call_args.args[1]
+    assert (layout.chop_hold_s, layout.auto_eat, layout.pickup_ms) == (hold, eat, 1000)

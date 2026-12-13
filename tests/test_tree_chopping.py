@@ -1830,19 +1830,19 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertIn("TreeChopping_Route", task_map["tree_chopping"]["option"])
         self.assertNotIn("TreeChopping_PathTile", task_map["tree_chopping"]["option"])
         route_opt = task_cfg["option"]["TreeChopping_Route"]
-        self.assertEqual(route_opt["default_case"], "blind")
+        self.assertEqual(route_opt["default_case"], "line")
         route_cases = {case["name"]: case for case in route_opt["cases"]}
-        self.assertEqual(route_cases["tiles"]["option"], ["TreeChopping_PathTile", "TreeChopping_ChopTile"])
+        self.assertEqual(route_cases["tiles"]["option"], ["TreeChopping_PathTile", "TreeChopping_ChopTile", "TreeChopping_ChopHold", "TreeChopping_AutoEat"])
         for name, case in route_cases.items():
             self.assertEqual(
                 case["pipeline_override"]["MaaPetit_TreeChopping"]["custom_action_param"]["route_style"], name
             )
-        self.assertIn("TreeChopping_AutoEat", task_map["tree_chopping"]["option"])
+        self.assertIn("TreeChopping_AutoEat", route_cases["line"]["option"])
         # One setting: how long the one press of the attack button lasts per tree (it replaced the tap spacing).
-        self.assertIn("TreeChopping_ChopHold", task_map["tree_chopping"]["option"])
+        self.assertIn("TreeChopping_ChopHold", route_cases["line"]["option"])
         self.assertNotIn("TreeChopping_ChopInterval", task_map["tree_chopping"]["option"])
         hold_input = task_cfg["option"]["TreeChopping_ChopHold"]["inputs"][0]
-        self.assertEqual(hold_input["default"], "1.5")
+        self.assertEqual(hold_input["default"], "3.5")
         self.assertEqual(
             task_cfg["option"]["TreeChopping_ChopHold"]["pipeline_override"]["MaaPetit_TreeChopping"][
                 "custom_action_param"
@@ -1855,10 +1855,10 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action"], "maapetit.tree_chopping")
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_hits"], 3)
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_interval_s"], 1.7)
-        self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_hold_s"], 1.5)
+        self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_hold_s"], 3.5)
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["path_tile"], "square_stone")
         self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["chop_tile"], "tan_square")
-        self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["route_style"], "blind")
+        self.assertEqual(common["MaaPetit_TreeChopping"]["custom_action_param"]["route_style"], "line")
 
         main_src = (ROOT / "src" / "maapetit" / "agent" / "main.py").read_text(encoding="utf-8")
         self.assertIn("import maapetit.agent.action.tree_chopping", main_src)
@@ -1941,19 +1941,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
 
         # The pipeline's own defaults: the white-line route, no tile preset.
         captured.clear()
-        # The default pipeline dispatches to blind chopping; white-line routing stays selectable.
-        defaults = common["MaaPetit_TreeChopping"]["custom_action_param"]
-        fake_argv.custom_action_param = json.dumps(defaults)
-        with (
-            patch("maapetit.agent.action.tree_chopping.Runtime", return_value=fake_runtime),
-            patch("maapetit.agent.action.tree_chopping_blind.run_blind_tree_route", return_value=True) as blind,
-        ):
-            self.assertTrue(TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv))
-        blind.assert_called_once()
-        self.assertEqual(blind.call_args.kwargs["chop_hold_s"], 1.5)
-        self.assertEqual(blind.call_args.args[1].up_ms, 240)
-
-        fake_argv.custom_action_param = json.dumps({**defaults, "route_style": "line"})
+        fake_argv.custom_action_param = json.dumps(common["MaaPetit_TreeChopping"]["custom_action_param"])
         with (
             patch("maapetit.agent.action.tree_chopping.Runtime", return_value=fake_runtime),
             patch("maapetit.agent.action.tree_chopping.run_tree_chopping_loop", side_effect=_fake_loop),
