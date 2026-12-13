@@ -1,3 +1,4 @@
+import { automaticWeixin } from '@/utils/weixinSession';
 import { useAppStore } from '@/stores/appStore';
 import type { Instance } from '@/types/interface';
 import { buildNotificationReport } from '@/utils/notificationReport';
@@ -13,7 +14,7 @@ export async function notifyScheduleStartFailure(
 ): Promise<void> {
   const { externalNotification } = useAppStore.getState();
   const { delivery, configs } = externalNotification;
-  if (!delivery.enable || !delivery.sendWhenError || configs.length === 0) return;
+  if (!delivery.enable || !delivery.sendWhenError || (configs.length === 0 && !automaticWeixin())) return;
   const report = buildNotificationReport({
     kind: 'schedule_start_failed',
     instanceName: instance.name,

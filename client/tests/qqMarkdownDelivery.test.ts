@@ -72,3 +72,20 @@ it('skips disabled channels for automatic sends but still lets them send a test'
     config: disabled, locale: 'zh-CN',
   });
 });
+
+it('only appends the opted-in Weixin session to task reports', async () => {
+  const { setWeixinSession } = await import('@/utils/weixinSession');
+  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  try {
+    setWeixinSession('fixture', true);
+    invoke.mockClear().mockResolvedValue([]);
+    const hook = { id: 'hook', type: 'customWebhook', headers: '', body: '{}', url: 'https://example.org' } as const;
+    await dispatchExternalNotification([{ ...hook, enabled: false }], 'title', 'body', 'run');
+    expect(invoke.mock.calls[0][1].configs).toEqual([{ id: 'fixture', type: 'clawbotLive' }]);
+    await dispatchExternalNotification([hook], 'title', 'body', 'radiant');
+    expect(invoke.mock.calls[1][1].configs).toEqual([hook]);
+  } finally {
+    setWeixinSession('');
+    vi.unstubAllEnvs();
+  }
+});

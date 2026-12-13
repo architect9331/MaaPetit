@@ -11,6 +11,8 @@
 //! 普通开放平台机器人的主动推送已于 2025-04-21 下线，但扫码绑定的个人机器人对绑定者
 //! （须先加为 QQ 好友）主动私聊是该通道的设计能力，AUTO-MAS 的同名渠道即按此实现。
 
+pub mod weixin;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -964,6 +966,7 @@ enum DeliveryCode {
     WebhookHttpError,
     QqRejected,
     QqResponseUnconfirmed,
+    WeixinCandidate,
     ResponseReadFailed,
     Interrupted,
 }
@@ -995,12 +998,28 @@ struct DeliveryProgress {
 }
 
 impl DeliveryProgress {
-    fn prepare(&mut self, index: usize, phase: DeliveryPhase) {
+    fn prepare(&mut self, index: usize, total: usize, phase: DeliveryPhase) {
+        self.total = Some(total);
         self.phase = phase;
         self.segment = CurrentSegment {
             index: Some(index),
             state: SegmentState::NotStarted,
         };
+    }
+
+    fn advance(&mut self, phase: DeliveryPhase) {
+        self.phase = phase;
+        if matches!(phase, DeliveryPhase::Send) {
+            self.segment.state = SegmentState::InFlight;
+        }
+    }
+
+    fn fail(&mut self, failure: Failure) {
+        self.failure = Some(failure);
+    }
+
+    fn reject(&mut self) {
+        self.segment.state = SegmentState::Rejected;
     }
 
     fn accept(&mut self) {
@@ -1101,8 +1120,7 @@ async fn send_request(
     before_deadline(deadline, async {
         {
             let mut progress = progress.lock().unwrap();
-            progress.phase = DeliveryPhase::Send;
-            progress.segment.state = SegmentState::InFlight;
+            progress.advance(DeliveryPhase::Send);
         }
         client.execute(request).await
     })
@@ -1133,8 +1151,7 @@ async fn send_webhook(
         .map_err(|error| (DeliveryCode::InvalidConfig, error))?;
     {
         let mut progress = progress.lock().unwrap();
-        progress.total = Some(1);
-        progress.prepare(1, DeliveryPhase::Connect);
+        progress.prepare(1, 1, DeliveryPhase::Connect);
     }
     let response = send_request(
         operation,
@@ -1145,19 +1162,14 @@ async fn send_webhook(
     )
     .await?;
     let mut progress = progress.lock().unwrap();
-    progress.phase = DeliveryPhase::Response;
+    progress.advance(DeliveryPhase::Response);
     if response.status().is_success() {
         progress.accept();
         Ok(())
     } else {
-        progress.segment.state = SegmentState::Rejected;
+        progress.reject();
         // A Webhook rejection is scoped to HTTP status, independently of downstream delivery.
-        let failure = (
-            DeliveryCode::WebhookHttpError,
-            status_error(response.status()),
-        );
-        progress.failure = Some(failure);
-        Ok(())
+        Err((DeliveryCode::WebhookHttpError, status_error(response.status())))
     }
 }
 
@@ -1364,7 +1376,6 @@ async fn send_qq_bot(
         chunk_text(&format!("{title}\n{content}"), QQ_TEXT_CHUNK_LIMIT - 16)
     };
     let total = chunks.len();
-    progress.lock().unwrap().total = Some(total);
     let url = format!(
         "{}/v2/users/{}/messages",
         service.api_url,
@@ -1375,7 +1386,7 @@ async fn send_qq_bot(
         progress
             .lock()
             .unwrap()
-            .prepare(index, DeliveryPhase::Token);
+            .prepare(index, total, DeliveryPhase::Token);
         let token = before_deadline(
             request_deadline(deadline),
             qq_access_token(&client, service.token_url, app_id, secret),
@@ -1400,7 +1411,7 @@ async fn send_qq_bot(
             .json(&qq_payload(markdown, text))
             .build()
             .map_err(|_| (DeliveryCode::InvalidConfig, "QQ 请求配置无效".into()))?;
-        progress.lock().unwrap().phase = DeliveryPhase::Connect;
+        progress.lock().unwrap().advance(DeliveryPhase::Connect);
         let request_end = request_deadline(deadline);
         let response = send_request(
             NotificationOperation::QqSend,
@@ -1410,7 +1421,7 @@ async fn send_qq_bot(
             progress,
         )
         .await?;
-        progress.lock().unwrap().phase = DeliveryPhase::Response;
+        progress.lock().unwrap().advance(DeliveryPhase::Response);
         let status = response.status();
         if matches!(
             status,
@@ -1457,7 +1468,7 @@ async fn send_qq_bot(
                     _ => None,
                 };
                 if let Some(detail) = rejection {
-                    progress.lock().unwrap().segment.state = SegmentState::Rejected;
+                    progress.lock().unwrap().reject();
                     return Err((DeliveryCode::QqRejected, detail.into()));
                 }
             }
@@ -1475,6 +1486,7 @@ async fn send_one(
     config: &NotificationConfig,
     title: &str,
     content: &str,
+    manual: bool,
     deadline: Deadline,
     progress: &Progress,
 ) {
@@ -1483,6 +1495,27 @@ async fn send_one(
         Err((DeliveryCode::Deadline, "通知发送总超时".into()))
     } else {
         match config.kind.as_str() {
+            "clawbotLive" => {
+                let text = format!("{title}\n{content}");
+                match weixin::prepare(&config.id, &text, manual) {
+                    Err(e) => Err((DeliveryCode::InvalidConfig, e.into())),
+                    Ok(req) => {
+                        {
+                            let mut p = progress.lock().unwrap();
+                            p.prepare(1, 1, DeliveryPhase::Connect);
+                            p.advance(DeliveryPhase::Send);
+                        }
+                        let reply = before_deadline(request_deadline(deadline), weixin::send(req)).await;
+                        let code = if matches!(reply, Ok(true)) {
+                            DeliveryCode::WeixinCandidate
+                        } else {
+                            DeliveryCode::RequestFailed
+                        };
+                        progress.lock().unwrap().advance(DeliveryPhase::Response);
+                        Err((code, "请在微信确认是否收到。".into()))
+                    }
+                }
+            }
             "qqBot" => {
                 send_qq_bot(
                     config,
@@ -1501,7 +1534,7 @@ async fn send_one(
         }
     };
     if let Err(failure) = result {
-        progress.lock().unwrap().failure = Some(failure);
+        progress.lock().unwrap().fail(failure);
     }
 }
 
@@ -1512,6 +1545,7 @@ async fn deliver_batch(
     configs: Vec<NotificationConfig>,
     title: String,
     content: String,
+    manual: bool,
     deadline: Deadline,
 ) -> Vec<ChannelDeliveryResult> {
     let started = Deadline::now();
@@ -1524,7 +1558,7 @@ async fn deliver_batch(
             let (task_config, task_progress) = (config.clone(), progress.clone());
             let (title, content) = (title.clone(), content.clone());
             tasks.spawn(async move {
-                send_one(&task_config, &title, &content, deadline, &task_progress).await
+                send_one(&task_config, &title, &content, manual, deadline, &task_progress).await
             });
             (config, progress)
         })
@@ -1552,7 +1586,7 @@ pub async fn send_external_notifications_v2(
     content: String,
 ) -> Vec<ChannelDeliveryResult> {
     let deadline = Deadline::now() + Duration::from_secs(TOTAL_TIMEOUT_SECS);
-    deliver_batch(configs, title, content, deadline).await
+    deliver_batch(configs, title, content, false, deadline).await
 }
 pub async fn send_external_notifications(
     configs: Vec<NotificationConfig>,
@@ -1572,7 +1606,8 @@ async fn deliver_test(
     title: String,
     content: String,
 ) -> ChannelDeliveryResult {
-    send_external_notifications_v2(vec![config], title, content)
+    let deadline = Deadline::now() + Duration::from_secs(TOTAL_TIMEOUT_SECS);
+    deliver_batch(vec![config], title, content, true, deadline)
         .await
         .pop()
         .expect("one configured channel")
@@ -1582,9 +1617,33 @@ pub async fn test_external_notification_v2(
     config: NotificationConfig,
     locale: Option<String>,
 ) -> ChannelDeliveryResult {
+    if config.kind == "clawbotOffline" {
+        return offline_clawbot_test(&config);
+    }
     let mut config = config;
     let (title, content) = test_message(&mut config, locale.as_deref());
     deliver_test(config, title, content).await
+}
+
+// A closed set of synthetic outcomes. Never build a client or resolve a recipient.
+fn offline_clawbot_test(config: &NotificationConfig) -> ChannelDeliveryResult {
+    let mut progress = DeliveryProgress::default();
+    let enabled = cfg!(test) || option_env!("VITE_CLAWBOT_LAB") == Some("1");
+    match (enabled, config.id.as_str()) {
+        (true, "before_dispatch") => return progress.snapshot(config, true),
+        (true, "zero" | "lost_after_dispatch" | "empty" | "not_json" | "missing" | "string"
+            | "boolean" | "conflict" | "business" | "redirect" | "auth" | "rate" | "server") => {
+            progress.prepare(1, 1, DeliveryPhase::Connect);
+            progress.advance(DeliveryPhase::Send);
+            progress.advance(DeliveryPhase::Response);
+            // Even ret=0 is only a candidate until service acceptance is established.
+            progress.fail((DeliveryCode::ResponseReadFailed, String::new()));
+        }
+        _ => {
+            progress.fail((DeliveryCode::InvalidConfig, "离线验证不可用或缺少模拟上下文".into()));
+        }
+    }
+    progress.snapshot(config, false)
 }
 
 fn test_message(config: &mut NotificationConfig, locale: Option<&str>) -> (String, String) {
@@ -1727,22 +1786,39 @@ mod tests {
     }
 
     #[test]
+    fn clawbot_offline_cases_never_claim_delivery() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../../../../tests/fixtures/clawbot/delivery.json"
+        )).unwrap();
+        for case in cases {
+            let mut config = delivery_config("clawbotOffline");
+            config.id = case["id"].as_str().unwrap().to_owned();
+            let result = run_async(test_external_notification_v2(config, None));
+            let json = serde_json::to_value(result).unwrap();
+            assert_eq!(json["status"], case["expected"]);
+            assert_eq!(json["success"], false);
+            assert_eq!(json["acceptedSegments"], 0);
+        }
+        let invalid = offline_clawbot_test(&delivery_config("clawbotOffline"));
+        assert_eq!(invalid.status, DeliveryStatus::Failed);
+    }
+
+    #[test]
     fn delivery_snapshot_keeps_legacy_shape_and_prioritizes_in_flight() {
         let config = delivery_config("qqBot");
         let mut progress = DeliveryProgress {
             total: Some(2),
             ..Default::default()
         };
-        progress.prepare(1, DeliveryPhase::Response);
+        progress.prepare(1, 2, DeliveryPhase::Response);
         progress.accept();
-        progress.prepare(2, DeliveryPhase::Token);
+        progress.prepare(2, 2, DeliveryPhase::Token);
         assert_eq!(
             progress.snapshot(&config, true).status,
             DeliveryStatus::Partial
         );
 
-        progress.phase = DeliveryPhase::Send;
-        progress.segment.state = SegmentState::InFlight;
+        progress.advance(DeliveryPhase::Send);
         let result = progress.snapshot(&config, true);
         assert_eq!(result.status, DeliveryStatus::Unknown);
         assert_eq!(result.accepted_segments, 1);
@@ -1780,6 +1856,7 @@ mod tests {
                 vec![delivery_config("qqBot")],
                 "test".into(),
                 "test".into(),
+                false,
                 Deadline::now(),
             )
             .await;
@@ -2087,6 +2164,7 @@ mod tests {
                 configs.into(),
                 "test".into(),
                 "a b".into(),
+                false,
                 Deadline::now() + Duration::from_secs(1),
             )
             .await

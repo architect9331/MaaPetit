@@ -905,6 +905,54 @@ pub fn cancel_download(save_path: String) -> Result<(), String> {
 // Notifications
 // ============================================================================
 
+fn check_weixin(window: &tauri::WebviewWindow) -> Result<(), &'static str> {
+    if window.label() != "main" || option_env!("VITE_CLAWBOT_LIVE") != Some("1") {
+        return Err("仅专用桌面验证版可用");
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn wx_start(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
+    check_weixin(&window)?;
+    notification::weixin::start().await
+}
+
+#[tauri::command]
+pub async fn wx_poll(window: tauri::WebviewWindow, id: String, pin: Option<String>) -> Result<Value, &'static str> {
+    check_weixin(&window)?;
+    notification::weixin::poll(id, pin).await
+}
+
+#[tauri::command]
+pub fn wx_confirm(window: tauri::WebviewWindow, id: String) -> Result<(), &'static str> {
+    check_weixin(&window)?;
+    notification::weixin::confirm(id)
+}
+
+#[tauri::command]
+pub fn wx_clear(window: tauri::WebviewWindow, id: String) -> Result<(), &'static str> {
+    check_weixin(&window)?;
+    notification::weixin::clear(id)
+}
+
+#[tauri::command]
+pub fn wx_restore(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
+    check_weixin(&window)?;
+    notification::weixin::restore()
+}
+
+#[tauri::command]
+pub fn wx_set_automatic(window: tauri::WebviewWindow, id: String, enabled: bool) -> Result<(), &'static str> {
+    check_weixin(&window)?;
+    notification::weixin::set_automatic(id, enabled)
+}
+
+#[tauri::command]
+pub fn wx_unlink(window: tauri::WebviewWindow) -> Result<(), &'static str> {
+    check_weixin(&window)?;
+    notification::weixin::unlink()
+}
+
 #[tauri::command]
 pub async fn send_external_notifications(
     configs: Vec<NotificationConfig>,

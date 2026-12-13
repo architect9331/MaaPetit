@@ -1,3 +1,4 @@
+import { automaticWeixin } from '@/utils/weixinSession';
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { ChannelDeliveryResult, DeliverySource } from '@/stores/types';
@@ -11,7 +12,7 @@ import { loggers } from '@/utils/logger';
 import { normalizeDeliveryResult, type LegacyChannelResult } from '@/utils/notificationDeliveryHistory';
 
 async function deliver(
-  configs: ExternalNotificationConfig[],
+  configs: { id: string; type: string }[],
   source: DeliverySource,
   send: () => Promise<(ChannelDeliveryResult | LegacyChannelResult)[]>,
 ): Promise<void> {
@@ -38,7 +39,8 @@ export function dispatchExternalNotification(
   context?: { report: NotificationReport; delivery: ExternalNotificationDeliverySettings },
 ): Promise<void> {
   const enabledConfigs = configs.filter((config) => config.enabled !== false);
-  return deliver(enabledConfigs, source, () => {
+  const wx = source === 'run' ? automaticWeixin() : null;
+  return deliver(wx ? [...enabledConfigs, wx] : enabledConfigs, source, () => {
     let markdown: string | undefined;
     const channels = enabledConfigs.map((raw) => {
       const config = withFieldDefaults(raw);
@@ -49,7 +51,7 @@ export function dispatchExternalNotification(
             escapeQqLine(sanitizeNotificationText(line, 256, notificationSecrets(configs)))).join('\n');
       return { ...config, qqMarkdown: markdown };
     });
-    return invoke<ChannelDeliveryResult[]>('send_external_notifications_v2', { configs: channels, title, content });
+    return invoke<ChannelDeliveryResult[]>('send_external_notifications_v2', { configs: wx ? [...channels, wx] : channels, title, content });
   });
 }
 

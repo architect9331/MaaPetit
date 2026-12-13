@@ -98,3 +98,17 @@ it('marks the chosen QQ format and shows its experimental preview', () => {
     settings.markdown = false;
   }
 });
+
+it('exposes the offline lab only in explicit validation builds', () => {
+  try {
+    vi.stubEnv('VITE_CLAWBOT_LIVE', '0');
+    for (const flag of ['0', '1']) {
+      vi.stubEnv('VITE_CLAWBOT_LAB', flag);
+      const markup = renderToStaticMarkup(createElement(NotificationSection));
+      expect(markup.includes('微信 ClawBot · 离线验证')).toBe(flag === '1');
+      expect(markup).not.toContain('模拟测试发送');
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

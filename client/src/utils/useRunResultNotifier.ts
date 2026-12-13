@@ -1,3 +1,4 @@
+import { automaticWeixin } from '@/utils/weixinSession';
 import { useEffect } from 'react';
 
 import { maaService, type MaaCallbackDetails } from '@/services/maaService';
@@ -282,7 +283,7 @@ export function createRunResultNotifier(): () => void {
 
     const { externalNotification, instanceTaskStatus } = latest;
     const { delivery, configs } = externalNotification;
-    if (!delivery.enable || configs.length === 0) return;
+    if (!delivery.enable || (configs.length === 0 && !automaticWeixin())) return;
     const stopped = manualStop || backendStop;
     if (stopped ? !delivery.sendWhenStopped : instanceTaskStatus[instanceId] === null || !result) return;
 
@@ -364,7 +365,7 @@ export function createRunResultNotifier(): () => void {
   const syncProgress = () => {
     const { instances, instanceTaskRunStatus, externalNotification } = useAppStore.getState();
     const active = new Set<string>();
-    if (externalNotification.delivery.enable && externalNotification.configs.length) {
+    if (externalNotification.delivery.enable && (externalNotification.configs.length || automaticWeixin())) {
       for (const { id, isRunning, selectedTasks } of instances) {
         if (!isRunning) continue;
         const task = selectedTasks.find((item) => item.taskName === 'fishing_coastal' &&

@@ -1,0 +1,112 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, expect, it, vi } from 'vitest';
+import { VerificationCode, WeixinLive } from '@/components/settings/notification/weixin/WeixinLive';
+import { invoke } from '@tauri-apps/api/core';
+import { restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, confirmWeixin, automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
+
+vi.mock('@tauri-apps/api/core', async importOriginal => ({
+  ...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke: vi.fn(),
+}));
+
+afterEach(() => {
+  vi.resetAllMocks();
+  setWeixinSession('');
+  vi.unstubAllEnvs();
+});
+
+it('does not start binding or expose a recipient on mount', () => {
+  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  const markup = renderPanel();
+  expect(markup).toContain('未绑定');
+  expect(markup).not.toMatch(/App ID|申请讨论|联系插件维护者|type="text"/);
+  expect(markup.match(/<input/g)).toHaveLength(1);
+  expect(markup).toContain('type="checkbox"');
+  expect(markup).toMatch(/disabled=""[^>]*>.*?扫码绑定微信/);
+  expect(markup).not.toMatch(/<img|发送测试消息/);
+});
+
+it('requires explicit opt-in for task reports and clears on unlink', () => {
+  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  setWeixinSession('fixture');
+  expect(currentWeixin()).toEqual({ id: 'fixture', type: 'clawbotLive' });
+  expect(automaticWeixin()).toBeNull();
+  setWeixinSession('fixture', true);
+  expect(automaticWeixin()).toEqual(currentWeixin());
+  vi.stubEnv('VITE_CLAWBOT_LIVE', '0');
+  expect(automaticWeixin()).toBeNull();
+  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  setWeixinSession('');
+  expect(currentWeixin()).toBeNull();
+  expect(automaticWeixin()).toBeNull();
+});
+
+it('offers a copy button and a selectable fallback only for the challenge', () => {
+  const html = renderToStaticMarkup(createElement(VerificationCode, { code: 'fixture-code' }));
+  expect(html).toContain('justify-center');
+  expect(html).toContain('select-all');
+  expect(html).toContain('fixture-code');
+  expect(html).toContain('复制校验码');
+  expect(html).toContain('role="status"');
+});
+
+function renderPanel() {
+  return renderToStaticMarkup(createElement(WeixinLive, { onClose: () => {} }));
+}
+
+it('keeps one channel switch before manual testing and collapses binding details', () => {
+  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  setWeixinSession('fixture');
+  const manual = renderPanel();
+  expect(manual.match(/role="switch"/g)).toHaveLength(1);
+  expect(manual).toMatch(/aria-checked="false".*发送测试.*展开编辑/);
+  expect(manual).not.toMatch(/自动发送任务报告|通知条件|钓鱼统计|解除本地绑定/);
+  setWeixinSession('fixture', true);
+  expect(renderPanel()).toContain('aria-checked="true"');
+});
+
+it('restores only an opaque handle and the saved preference without sending', async () => {
+  vi.stubEnv('VITE_CLAWBOT_LIVE', '0');
+  await restoreWeixinSession();
+  expect(invoke).not.toHaveBeenCalled();
+  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  vi.mocked(invoke).mockResolvedValueOnce({ id: 'fresh', automatic: true });
+  expect(await restoreWeixinSession()).toBe(true);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('wx_restore');
+  expect(automaticWeixin()).toEqual({ id: 'fresh', type: 'clawbotLive' });
+  expect(renderPanel()).toContain('aria-checked="true"');
+  expect(renderPanel()).not.toContain('fresh');
+});
+
+it('persists only confirmed changes and pauses on a failed write or deletion', async () => {
+  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  await confirmWeixin('fixture');
+  expect(automaticWeixin()).toBeNull();
+  await saveWeixinAutomatic(true);
+  expect(invoke).toHaveBeenLastCalledWith('wx_set_automatic', { id: 'fixture', enabled: true });
+  expect(automaticWeixin()?.id).toBe('fixture');
+  vi.mocked(invoke).mockRejectedValueOnce('private-detail');
+  const pending = saveWeixinAutomatic(false);
+  expect(automaticWeixin()).toBeNull();
+  expect(await pending).toBe(false);
+  expect(renderPanel()).toContain('重新读取');
+  expect(renderPanel()).not.toMatch(/private-detail|扫码绑定微信/);
+  vi.mocked(invoke).mockRejectedValueOnce('private-detail');
+  expect(await unlinkWeixin()).toBe(false);
+  expect(renderPanel()).toContain('解除本地绑定');
+  expect(await unlinkWeixin()).toBe(true);
+  expect(invoke).toHaveBeenLastCalledWith('wx_unlink');
+  expect(currentWeixin()).toBeNull();
+  expect(renderPanel()).toContain('扫码绑定微信');
+});
+
+it('never keeps an old recipient when recovery fails or returns empty', async () => {
+  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  setWeixinSession('old', true);
+  vi.mocked(invoke).mockRejectedValueOnce(new Error('private-detail')).mockResolvedValueOnce(null);
+  expect(await restoreWeixinSession()).toBe(false);
+  expect(currentWeixin()).toBeNull();
+  expect(renderPanel()).not.toContain('private-detail');
+  expect(await restoreWeixinSession()).toBe(true);
+  expect(renderPanel()).toContain('扫码绑定微信');
+});
