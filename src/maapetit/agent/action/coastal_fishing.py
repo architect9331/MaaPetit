@@ -3359,6 +3359,10 @@ class CoastalFishingAction(CustomAction):
             nonlocal sprint_toggles
             if not enable_sprint:
                 return
+            # 用户明确要求：always_sprint 只有“钓鱼”可以退出疾跑；
+            # 码头、拐角、卡阻、丢海、绕行都只影响走位，不再关 Shift。
+            if always_sprint and not want and reason != "fish":
+                return
             if sprint_sync.sync(
                 cur_frame,
                 cur_now,
@@ -3372,6 +3376,9 @@ class CoastalFishingAction(CustomAction):
         def _brake_live_sprint() -> None:
             nonlocal sprint_toggles
             if not enable_sprint:
+                return
+            # always_sprint 只有鱼影/钓鱼流程允许刹车，掉头/卡阻等不再抓实时帧去关 Shift。
+            if always_sprint:
                 return
             if not runtime.stopped:
                 try:
@@ -5302,7 +5309,6 @@ class CoastalFishingAction(CustomAction):
                         and corner_seaward_ok
                         and coast.front_ocean_ratio < 0.30
                         and ahead_corridor_ratio < 0.35
-                        and not (pier_seen_ticks > 0 or contour_pier_active)
                         and stall_ticks < 2
                         and corner_continuous_ticks < 20
                     )
@@ -5332,7 +5338,6 @@ class CoastalFishingAction(CustomAction):
                     # 松开 W，按住转弯方向的横移键 + 转视角，贴墙滑转；转出来后再恢复 W。
                     strafe_corner = (
                         always_sprint
-                        and not (pier_seen_ticks > 0 or contour_pier_active)
                         and stall_ticks < 2
                         and corner_continuous_ticks < 20
                     )
@@ -5569,6 +5574,9 @@ class CoastalFishingAction(CustomAction):
                         currently_sprinting=_safe_is_sprinting(frame),
                         straight_patrol_ticks=straight_patrol_ticks,
                     )
+                if always_sprint:
+                    # 只有鱼影/钓鱼确认可以刹车；拐角、码头、卡阻、丢海一律继续疾跑。
+                    want_sprint = (not fish_sprint_block) and fish_confirm_streak == 0
                 sprint_off_reason = (
                     "pier"
                     if pier_arc_sharp
