@@ -1,0 +1,288 @@
+//! Headless execution of saved instances without a browser or a WebView.
+use super::{
+    options::{items, Options},
+    schedule, RunPlan,
+};
+use maapetit_config::AppConfigState;
+use maapetit_maa::{self as maa, ControllerConfig, EventBus, MaaState, TaskStart, TaskStatus};
+use serde_json::{json, Value};
+use std::{sync::Arc, time::Duration};
+
+/// Resolve a declared controller or resource without accepting client-supplied paths.
+fn named<'a>(definitions: &'a Value, name: &Value) -> Result<&'a Value, String> {
+    let candidates = items(definitions);
+    let selected = match name.as_str().filter(|s| !s.is_empty()) {
+        Some(key) => candidates.iter().find(|v| v["name"] == key),
+        None => candidates.first(),
+    };
+    selected.ok_or_else(|| format!("未找到项目定义 {name}"))
+}
+
+/// Discover fresh handles on every reconnect. Never persist an HWND or PipeWire node.
+async fn discover(
+    maa: Arc<MaaState>,
+    definition: &Value,
+    device: &Value,
+) -> Result<ControllerConfig, String> {
+    let side = definition["display_short_side"]
+        .as_i64()
+        .and_then(|n| i32::try_from(n).ok());
+    match definition["type"].as_str() {
+        Some("Win32") => {
+            let win = &definition["win32"];
+            let windows = maa::find_win32_windows(
+                maa,
+                win["class_regex"].as_str().map(str::to_owned),
+                win["window_regex"].as_str().map(str::to_owned),
+            )
+            .await?;
+            let mut candidates = windows.iter().filter(|v| {
+                device["windowName"]
+                    .as_str()
+                    .is_none_or(|s| s.is_empty() || s == v.window_name)
+            });
+            let window = candidates.next().ok_or("未发现匹配的游戏窗口")?;
+            if candidates.next().is_some() {
+                return Err("多个窗口匹配，无法自动选择".into());
+            }
+            let capture = |name: &Value| match name.as_str() {
+                Some("FramePool") => Ok(2),
+                Some("GDI") => Ok(1),
+                Some("DXGI_DesktopDup_Window") => Ok(8),
+                Some("PrintWindow") => Ok(16),
+                Some("ScreenDC") => Ok(32),
+                _ => Err("未知截图方式"),
+            };
+            let input = |name: &Value| match name.as_str() {
+                Some("Seize") => Ok(1),
+                Some("SendMessage") => Ok(2),
+                Some("PostMessage") => Ok(4),
+                _ => Err("未知输入方式"),
+            };
+            Ok(ControllerConfig::Win32 {
+                handle: window.handle,
+                screencap_method: capture(&win["screencap"])?,
+                screencap_fallbacks: items(&win["screencap_fallbacks"])
+                    .iter()
+                    .map(capture)
+                    .collect::<Result<_, _>>()?,
+                mouse_method: input(&win["mouse"])?,
+                keyboard_method: input(&win["keyboard"])?,
+                display_short_side: side,
+                hdr_mode: None,
+                hdr_brightness: None,
+                hdr_proxy: None,
+            })
+        }
+        Some("Linux") if definition["linux"]["pipewire_source"] == "Gamescope" => {
+            let instances = maa::find_gamescope_instances(maa).await?;
+            let [target] = instances.as_slice() else {
+                return Err("需要唯一的 Gamescope 实例".into());
+            };
+            serde_json::from_value(json!({"type":"Linux","screencap_method":4,"input_method":4,"pipewire_source":"Gamescope","pw_node_id":target.pipewire_node_id,"eis_socket_path":target.eis_socket_path,"use_win32_vk_code":definition["linux"]["use_win32_vk_code"],"display_short_side":side})).map_err(|e|e.to_string())
+        }
+        _ => Err("控制器需要交互式连接".into()),
+    }
+}
+
+/// Borrow host-owned services for the lifetime of a scheduled run.
+struct Runner {
+    config: Arc<AppConfigState>,
+    maa: Arc<MaaState>,
+    events: Arc<EventBus>,
+}
+
+impl Runner {
+    async fn launch(&self, id: &str) -> Result<Vec<i64>, String> {
+        let project = self.config.interface().ok_or("项目尚未加载")?;
+        let snapshot = self.config.snapshot();
+        let config = &snapshot.value;
+        let instance = items(&config["instances"])
+            .iter()
+            .find(|item| item["id"] == id)
+            .ok_or("实例已移除")?;
+        if !items(&instance["preActions"]).is_empty() || instance["preAction"].is_object() {
+            return Err("前置操作需要桌面确认".into());
+        }
+        let controller = named(&project["controller"], &instance["controllerName"])?;
+        let resource = named(&project["resource"], &instance["resourceName"])?;
+        if controller["permission_required"] == true && !maapetit_core::is_elevated() {
+            return Err("当前控制器需要管理员权限".into());
+        }
+        let options = Options {
+            project,
+            controller,
+            resource,
+            global: &config["globalOptionValues"],
+        };
+        let tasks = options.tasks(instance)?;
+        let agents = super::trusted_agent_configs_from_interface(project);
+        if !project["agent"].is_null() && agents.is_empty() {
+            return Err("无法解析项目 Agent".into());
+        }
+        let env = [
+            ("PI_INTERFACE_VERSION", "v2.10.1".to_owned()),
+            ("PI_CLIENT_NAME", "MaaPetit".to_owned()),
+            ("PI_CLIENT_VERSION", env!("CARGO_PKG_VERSION").to_owned()),
+            ("PI_CLIENT_MAAFW_VERSION", maa::get_version(&self.maa)?),
+            (
+                "PI_VERSION",
+                project["version"].as_str().unwrap_or_default().to_owned(),
+            ),
+            ("PI_CONTROLLER", controller.to_string()),
+            ("PI_RESOURCE", resource.to_string()),
+            (
+                "PI_CLIENT_LANGUAGE",
+                match config["settings"]["language"].as_str() {
+                    Some("en-US") => "en_us",
+                    Some("ja-JP") => "ja_jp",
+                    Some("ko-KR") => "ko_kr",
+                    Some("zh-TW") => "zh_tw",
+                    _ => "zh_cn",
+                }
+                .to_owned(),
+            ),
+        ];
+        let plan = RunPlan::parse(
+            &self.config,
+            TaskStart {
+                instance_id: id.to_owned(),
+                tasks,
+                agent_configs: Some(agents),
+                cwd: String::new(),
+                tcp_compat_mode: config["settings"]["tcpCompatMode"] == true,
+                pi_envs: Some(env.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()),
+                reset_state: true,
+                controller_info: None,
+            },
+        )?;
+        maa::create_instance(&self.maa, id)?;
+        let state = maa::get_instance_state(&self.maa, id)?;
+        if state.is_running {
+            return Err("实例正在运行".into());
+        }
+        let events = self.events.clone();
+        let callback = Arc::new(move |message: &str, details: &str| {
+            maa::emit_callback_event(&events, message, details)
+        });
+        if !state.connected {
+            let config = discover(self.maa.clone(), controller, &instance["savedDevice"]).await?;
+            maa::connect_controller(self.maa.clone(), id.to_owned(), config, callback.clone())
+                .await?;
+        }
+        if !state.resource_loaded {
+            let paths = items(&resource["path"])
+                .iter()
+                .map(|path| {
+                    path.as_str()
+                        .map(|v| self.config.base().join(v).to_string_lossy().into_owned())
+                        .ok_or("无效的项目资源路径")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            if paths.is_empty() {
+                return Err("项目缺少资源路径".into());
+            }
+            maa::load_resource(&self.maa, id, &paths, callback, Some(&self.events))?;
+        }
+        tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let state = maa::get_instance_state(&self.maa, id)?;
+                if state.connected && state.resource_loaded {
+                    return Ok::<(), String>(());
+                }
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        })
+        .await
+        .map_err(|_| "控制器或资源初始化超时")??;
+        if self.config.snapshot().revision != snapshot.revision {
+            return Err("加载期间配置已变化".into());
+        }
+        if maa::is_running(&self.maa, id)? {
+            return Err("实例正在运行".into());
+        }
+        plan.start(self.events.clone(), &self.maa).await
+    }
+
+    async fn execute(&self, id: &str) {
+        let outcome = match self.launch(id).await {
+            Err(err) => {
+                log::error!("Failed to start {id}: {err}");
+                "sendWhenError"
+            }
+            Ok(tasks) => {
+                log::info!("Started {id} with {} tasks", tasks.len());
+                loop {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    if !matches!(maa::is_running(&self.maa, id), Ok(true)) {
+                        break;
+                    }
+                }
+                if maa::take_stop_request(id) {
+                    "sendWhenStopped"
+                } else if tasks.iter().all(|&task| {
+                    matches!(
+                        maa::get_task_status(&self.maa, id, task),
+                        Ok(TaskStatus::Succeeded)
+                    )
+                }) {
+                    "sendWhenComplete"
+                } else {
+                    "sendWhenError"
+                }
+            }
+        };
+        log::info!("Finished {id}: {outcome}");
+        let snapshot = self.config.snapshot();
+        let notifications = &snapshot.value["settings"]["externalNotification"];
+        if notifications["delivery"]["enable"] == true && notifications["delivery"][outcome] == true
+        {
+            let channels = items(&notifications["configs"])
+                .iter()
+                .filter(|v| v["type"] == "customWebhook" || v["type"] == "legacyWebhook")
+                .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                .collect();
+            let _ = maapetit_notification::send_external_notifications_v2(
+                channels,
+                "MaaPetit".into(),
+                format!("{id}: {outcome}"),
+            )
+            .await;
+        }
+    }
+}
+
+/// Run the headless clock and execution queue until host shutdown.
+pub async fn unattended(config: Arc<AppConfigState>, maa: Arc<MaaState>, events: Arc<EventBus>) {
+    let runner = Runner {
+        config: config.clone(),
+        maa,
+        events,
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    if let Some(id) = schedule::startup(&config.snapshot().value, false, None) {
+        let _ = tx.send(id);
+    }
+    let clock = schedule::run(config, move |trigger| {
+        let _ = tx.send(trigger.instance);
+    });
+    tokio::pin!(clock);
+    let mut running = tokio::task::JoinSet::new();
+    let mut busy = std::collections::HashSet::new();
+    let runner = Arc::new(runner);
+    loop {
+        tokio::select! {
+            ()=&mut clock=>return,
+            Some(id)=rx.recv()=>{
+                if busy.insert(id.clone()){
+                    let runner=runner.clone();
+                    running.spawn(async move{runner.execute(&id).await;id});
+                }else{log::warn!("Skipping overlapping trigger for {id}");}
+            }
+            Some(result)=running.join_next()=>match result{
+                Ok(id)=>{busy.remove(&id);}
+                Err(err)=>log::error!("Scheduled execution failed: {err}"),
+            }
+        }
+    }
+}

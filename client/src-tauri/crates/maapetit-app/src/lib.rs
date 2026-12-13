@@ -159,3 +159,6 @@ mod tests {
 }
 
 pub mod schedule;
+mod options;
+mod runner;
+pub use runner::unattended;

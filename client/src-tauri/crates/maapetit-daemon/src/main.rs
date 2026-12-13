@@ -195,8 +195,9 @@ async fn serve_until_shutdown(
     web_settings: WebSettings,
 ) -> Result<(), String> {
     let result = async {
+        let clock=maapetit_app::unattended(app_config.clone(),maa_state.clone(),events.clone());
         if !web_settings.enabled {
-            wait_for_shutdown_signal().await;
+            tokio::select!{()=clock=>return Err("Scheduler exited unexpectedly".into()),()=wait_for_shutdown_signal()=>{}}
             return Ok(());
         }
         let mut server = maapetit_web::WebServer::bind(
@@ -212,6 +213,7 @@ async fn serve_until_shutdown(
         .spawn();
         eprintln!("MaaPetit pairing code (10 min): {}", server.pair());
         tokio::select! {
+            ()=clock=>Err("Scheduler exited unexpectedly".into()),
             result=server.wait()=>Err(format!("Web service terminated unexpectedly: {result:?}")),
             ()=wait_for_shutdown_signal()=>server.stop().await.map_err(|e|e.to_string()),
         }
