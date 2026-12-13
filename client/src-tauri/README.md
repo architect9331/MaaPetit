@@ -18,7 +18,7 @@ Tauri 的参数名与事件名由桌面入口维护，HTTP 和 WebSocket 的协�
 | storage | 目录解析、路径规范化、原子写入、限制大小的 JSON 读取 |
 | config | 应用配置、备份恢复、凭据迁移与元数据 |
 | credentials | 各操作系统的原生凭据库 |
-| account | 账号状态、钓鱼记录、兑换码目录和状态汇总 |
+| account | 账号状态、钓鱼与收获记录、兑换码目录和状态汇总 |
 | aggregator | 聚合查询、写入、图标、请求合并和缓存 |
 | telemetry | Sentry、运行诊断、截图脱敏、证据归档与上传 |
 | notification | 桌面通知渠道、QQ 绑定与投递结果 |

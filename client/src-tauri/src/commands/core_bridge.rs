@@ -159,7 +159,14 @@ pub async fn clear_harvest_stats(
     account_key: Option<String>,
     kind: Option<String>,
 ) -> Result<Value, String> {
-    maapetit_account::clear_harvest_stats(|| { events.emit(maapetit_maa::CoreEvent::HarvestStatsChanged); }, account_key, kind).await
+    maapetit_account::clear_harvest_stats(
+        || {
+            events.emit(maapetit_maa::CoreEvent::HarvestStatsChanged);
+        },
+        account_key,
+        kind,
+    )
+    .await
 }
 
 #[tauri::command]

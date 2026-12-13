@@ -2186,7 +2186,10 @@ async fn handle_clear_harvest_stats(
     State(state): State<WebState>,
     Query(query): Query<HarvestStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::clear_harvest_stats(|| { state.events.emit(maapetit_maa::CoreEvent::HarvestStatsChanged); },
+    maapetit_account::clear_harvest_stats(
+        || {
+            state.events.emit(maapetit_maa::CoreEvent::HarvestStatsChanged);
+        },
         query.account_key,
         query.kind,
     )
