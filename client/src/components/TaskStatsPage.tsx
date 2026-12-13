@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { command, query, watchJournal } from '@/services/hostClient';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
 import { toast } from 'sonner';
@@ -27,7 +26,6 @@ import { useOptionalShell } from '@/components/shell/ShellContext';
 import { MobileNavTrigger } from '@/components/shell/MobileNavTrigger';
 import { MobileSheet } from '@/components/shell/MobileSheet';
 import { useExplorationStore } from '@/services/explorationService';
-import { apiGet, apiPost } from '@/utils/backendApi';
 import { isTauri } from '@/utils/paths';
 import {
   calcCatchesPerHour,
@@ -137,15 +135,11 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   }, []);
 
   const fetchStatsByKey = useCallback(async (accountKey: string | null) => {
-    return isTauri()
-      ? await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey })
-      : await apiGet<FishingStatsResponse>(buildFishingStatsApiPath('/fishing-stats', accountKey));
+    return query<FishingStatsResponse>('get_fishing_stats', buildFishingStatsApiPath('/fishing-stats', accountKey), { accountKey });
   }, []);
 
   const fetchHarvestStatsByKey = useCallback(async (accountKey: string | null) => {
-    return isTauri()
-      ? await invoke<HarvestStatsResponse>('get_harvest_stats', { accountKey })
-      : await apiGet<HarvestStatsResponse>(buildHarvestStatsApiPath('/harvest-stats', accountKey));
+    return query<HarvestStatsResponse>('get_harvest_stats', buildHarvestStatsApiPath('/harvest-stats', accountKey), { accountKey });
   }, []);
 
   const foregroundLoadSeqRef = useRef(0);
@@ -230,14 +224,11 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       setClearing(true);
       try {
         if (targetReportKind === 'fish') {
-          const res = isTauri()
-            ? await invoke<FishingStatsResponse>('clear_fishing_stats', {
-                accountKey: target.key,
-              })
-            : await apiPost<FishingStatsResponse>(
-                buildFishingStatsApiPath('/fishing-stats/clear', target.key),
-                {},
-              );
+          const res = await command<FishingStatsResponse>(
+            'clear_fishing_stats',
+            buildFishingStatsApiPath('/fishing-stats/clear', target.key),
+            { accountKey: target.key },
+          );
           if (seq === requestSeqRef.current) {
             selectedAccountKeyRef.current = res.selected_key;
             setSelectedAccountKey(res.selected_key);
@@ -250,15 +241,11 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               : '已清空本地钓鱼统计',
           );
         } else {
-          const res = isTauri()
-            ? await invoke<HarvestStatsResponse>('clear_harvest_stats', {
-                accountKey: target.key,
-                kind: targetReportKind,
-              })
-            : await apiPost<HarvestStatsResponse>(
-                buildHarvestStatsApiPath('/harvest-stats/clear', target.key, targetReportKind),
-                {},
-              );
+          const res = await command<HarvestStatsResponse>(
+            'clear_harvest_stats',
+            buildHarvestStatsApiPath('/harvest-stats/clear', target.key, targetReportKind),
+            { accountKey: target.key, kind: targetReportKind },
+          );
           if (seq === requestSeqRef.current) {
             setHarvestData(res);
             setHarvestError('');
@@ -284,21 +271,10 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     void loadStats();
-    if (!isTauri()) return;
-    let disposed = false;
-    const unlisteners: Array<() => void> = [];
-    for (const evt of ['fishing-stats-changed', 'harvest-stats-changed']) {
-      void listen(evt, () => {
-        if (!disposed) void loadStats(true);
-      }).then((fn) => {
-        if (disposed) fn();
-        else unlisteners.push(fn);
-      });
-    }
-    return () => {
-      disposed = true;
-      unlisteners.forEach((fn) => fn());
-    };
+    const refresh = () => void loadStats(true);
+    const fishing = watchJournal('fishing-stats-changed', refresh);
+    const harvest = watchJournal('harvest-stats-changed', refresh);
+    return () => { fishing(); harvest(); };
   }, [loadStats]);
 
   // 钓鱼任务或常驻辅助运行中时每 5 秒轻量刷新一次，实时展示最新渔获

@@ -54,6 +54,8 @@ async fn handle_ws_connection(mut socket: WebSocket, state: WebState) {
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                         // 消费过慢，跳过了 n 条消息
                         log::warn!("WS client lagged, skipped {} events", n);
+                        // Reconnect pulls the complete snapshot instead of leaving stale clients.
+                        break;
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                         break; // 广播器已关闭（应用退出）

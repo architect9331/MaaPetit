@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { listen } from '@tauri-apps/api/event';
+import { watchJournal } from '@/services/hostClient';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
 import { toast } from 'sonner';
@@ -23,7 +23,6 @@ import {
   useRedeemCodesStore,
   type RedeemCodeItem,
 } from '@/stores/redeemCodesStore';
-import { isTauri } from '@/utils/paths';
 import { useShallow } from 'zustand/react/shallow';
 
 type FilterTab = 'all' | 'available' | 'redeemed' | 'expired';
@@ -85,24 +84,7 @@ export function RedeemCodesPanel({
   }, [initialized, fetchState]);
 
   useEffect(() => {
-    if (!isTauri()) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void listen('redeem-codes-changed', () => {
-      if (!disposed) {
-        void fetchState({ silent: true });
-      }
-    }).then((fn) => {
-      if (disposed) {
-        fn();
-      } else {
-        unlisten = fn;
-      }
-    });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
+    return watchJournal('redeem-codes-changed', () => void fetchState({ silent: true }));
   }, [fetchState]);
 
   const filteredCodes = useMemo(() => {

@@ -35,6 +35,16 @@ pub enum WsEvent {
     #[serde(rename = "maa-agent-event")]
     AgentEvent(AgentEventPayload),
 
+    /// Account journals are re-read by subscribers with their own account filters.
+    #[serde(rename = "fishing-stats-changed")]
+    FishingStatsChanged,
+    /// Harvest reports changed.
+    #[serde(rename = "harvest-stats-changed")]
+    HarvestStatsChanged,
+    /// Redemption records changed.
+    #[serde(rename = "redeem-codes-changed")]
+    RedeemCodesChanged,
+
     /// 配置被某个客户端修改，其它客户端需重新拉取。
     #[serde(rename = "config-changed")]
     ConfigChanged {
@@ -105,11 +115,10 @@ impl CoreEvent {
                 instance_id: instance_id.clone(),
                 kind: kind.clone(),
             }),
-            Self::SelfStopRequested { .. }
-            | Self::FishingStatsChanged
-            | Self::HarvestStatsChanged
-            | Self::RedeemCodesChanged
-            | Self::MouseHotkey { .. } => None,
+            Self::FishingStatsChanged => Some(WsEvent::FishingStatsChanged),
+            Self::HarvestStatsChanged => Some(WsEvent::HarvestStatsChanged),
+            Self::RedeemCodesChanged => Some(WsEvent::RedeemCodesChanged),
+            Self::SelfStopRequested { .. } | Self::MouseHotkey { .. } => None,
         }
     }
 }

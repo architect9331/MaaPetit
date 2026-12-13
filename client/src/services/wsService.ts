@@ -26,7 +26,17 @@ export interface WsAgentOutputPayload {
   line: string;
 }
 
+export type JournalEvent = 'fishing-stats-changed' | 'harvest-stats-changed' | 'redeem-codes-changed';
+const journals = new Set<(event: JournalEvent) => void>();
+
+export function onJournalChanged(name: JournalEvent, refresh: () => void) {
+  const listener = (event: JournalEvent) => { if (event === name) refresh(); };
+  journals.add(listener);
+  return () => journals.delete(listener);
+}
+
 export type WsMessage =
+  | { type: JournalEvent }
   | { type: 'maa-callback'; payload: WsMaaCallbackPayload }
   | { type: 'maa-agent-output'; payload: WsAgentOutputPayload }
   | { type: 'maa-agent-event'; payload: unknown }
@@ -223,6 +233,11 @@ function onMessage(event: MessageEvent) {
       break;
     case 'config-changed':
       safeInvoke(configChangedHandlers, 'config-changed', msg.payload);
+      break;
+    case 'fishing-stats-changed':
+    case 'harvest-stats-changed':
+    case 'redeem-codes-changed':
+      safeInvoke(journals, msg.type, msg.type);
       break;
     case 'state-changed':
       safeInvoke(stateChangedHandlers, 'state-changed', msg.payload.instance_id, msg.payload.kind);
