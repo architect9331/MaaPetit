@@ -458,7 +458,6 @@ pub fn run() {
             commands::core_bridge::maa_run_task,
             commands::core_bridge::maa_get_task_status,
             commands::core_bridge::maa_stop_task,
-            commands::core_bridge::maa_take_stop_request,
             commands::core_bridge::maa_override_pipeline,
             commands::core_bridge::maa_is_running,
             commands::core_bridge::maa_post_click,

@@ -2000,6 +2000,13 @@ pub fn destroy_resource(state: &MaaState, instance_id: &str) -> Result<(), Strin
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
 
+        if instance
+            .tasker
+            .as_ref()
+            .is_some_and(|tasker| tasker.running())
+        {
+            return Err("任务运行时无法释放资源".into());
+        }
         // 移出旧 tasker 与资源到锁外析构，避免持锁等待回调线程。
         (instance.tasker.take(), instance.resource.take())
     };
@@ -2153,15 +2160,6 @@ pub(super) fn task_status(
     };
 
     Ok(result)
-}
-
-/// Read the current group once for the desktop summary.
-pub fn take_stop_request(state: &MaaState, instance_id: &str) -> bool {
-    state.instances.lock().is_ok_and(|instances| {
-        instances
-            .get(instance_id)
-            .is_some_and(|instance| instance.stop.take())
-    })
 }
 
 /// 停止任务

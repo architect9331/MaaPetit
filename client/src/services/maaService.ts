@@ -1,3 +1,4 @@
+import { query, command } from './hostClient';
 // MaaFramework 服务层
 // 封装 Tauri 命令调用，提供前端友好的 API
 
@@ -423,7 +424,10 @@ export const maaService = {
    * @param instanceId 实例 ID
    */
   async destroyResource(instanceId: string): Promise<void> {
-    if (!isTauri()) return;
+    if (!isTauri()) {
+      await apiDelete(`/maa/instances/${encodeURIComponent(instanceId)}/resource`);
+      return;
+    }
     log.info('销毁资源, 实例:', instanceId);
     await invoke('maa_destroy_resource', { instanceId });
     log.info('销毁资源成功:', instanceId);
@@ -483,21 +487,6 @@ export const maaService = {
     }
     await invoke('maa_stop_task', { instanceId });
     log.info('停止任务请求已发送');
-  },
-
-  /**
-   * 取走「用户主动停止」标记。
-   * 标记由后端在 stop_task_impl 里统一记录，桌面端与 Web UI 的停止都会留下它，
-   * 通知结算据此判断本轮是否被用户取消。
-   */
-  async takeStopRequest(instanceId: string): Promise<boolean> {
-    if (!isTauri()) return false;
-    try {
-      return await invoke<boolean>('maa_take_stop_request', { instanceId });
-    } catch (error) {
-      log.warn('读取停止标记失败:', error);
-      return false;
-    }
   },
 
   /**
@@ -869,15 +858,11 @@ export const maaService = {
   },
 
   /**
-   * 检查当前电脑是否处于锁屏状态（仅 Tauri + Windows 生效）
-   * 检测异常或非 Tauri 环境按未锁屏处理，避免误拦截任务启动
+   * 检查宿主是否处于锁屏状态。
    */
   async isWorkstationLocked(): Promise<boolean> {
     try {
-      if (isTauri()) {
-        return await invoke<boolean>('is_workstation_locked');
-      }
-      return false;
+      return await query<boolean>('is_workstation_locked', '/system/locked');
     } catch (err) {
       log.warn('检测锁屏状态失败，按未锁屏处理:', err);
       return false;
@@ -900,10 +885,9 @@ export const maaService = {
    * @param enabled 是否启用
    */
   async setSaveDraw(enabled: boolean): Promise<boolean> {
-    if (!isTauri()) return false;
     log.info('设置保存调试图像:', enabled);
     try {
-      const result = await invoke<boolean>('maa_set_save_draw', { enabled });
+      const result = await command<boolean>('maa_set_save_draw', '/maa/save-draw', { enabled });
       log.info('设置保存调试图像成功:', enabled);
       return result;
     } catch (err) {

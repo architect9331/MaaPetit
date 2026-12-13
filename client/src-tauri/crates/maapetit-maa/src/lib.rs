@@ -15,7 +15,7 @@ pub use commands::maa_core::{
     get_task_status, get_version, init, is_resource_loaded, is_running, load_resource,
     override_pipeline, post_click, post_screencap, release_controller, run_task,
     screenshot_subscribe, screenshot_unsubscribe, set_hdr_capture_settings, set_resource_dir,
-    stop_task, take_stop_request, ReleaseControllerOutcome,
+    stop_task, ReleaseControllerOutcome,
 };
 pub use commands::maa_library::{
     check_vcredist_missing, configure_logging, ensure_loaded,
@@ -30,7 +30,9 @@ pub use commands::types::{
     GamescopeInstance, InstanceState, LogEntryDto, MaaCallbackEvent, MaaState, StateChangedEvent,
     TaskConfig, TaskGroup, TaskStatus, VersionCheckResult, Win32Window,
 };
-pub use commands::update::{Reservation, end_update_install, try_begin_update_install, verify_update_restart};
+pub use commands::update::{
+    end_update_install, try_begin_update_install, verify_update_restart, Reservation,
+};
 pub use commands::utils::maa_library_filename;
 pub use commands::utils::{emit_callback_event, emit_config_changed, emit_state_changed};
 pub use commands::window_hold::{acquire_window_hold, release_window_hold};

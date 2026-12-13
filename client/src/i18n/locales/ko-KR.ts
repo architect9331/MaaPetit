@@ -993,7 +993,7 @@ export default {
     loadResource: '리소스 로드',
     switchFailed: '리소스 전환에 실패했습니다',
     cannotSwitchWhileRunning: '작업 실행 중에는 리소스를 전환할 수 없습니다',
-    webuiHotSwitchUnsupported: '웹 모드에서는 이미 로드된 리소스 팩의 실시간 전환을 지원하지 않습니다',
+    webuiHotSwitchUnsupported: '리소스를 해제할 수 없습니다. 먼저 연결을 끊어 주세요.',
     hashMismatch:
       '리소스 무결성 검증 실패 (예상: {{expected}}, 실제: {{actual}}). 리소스 팩을 다시 다운로드하는 것을 권장합니다.',
     incompatibleController: '현재 컨트롤러에서 지원되지 않음',

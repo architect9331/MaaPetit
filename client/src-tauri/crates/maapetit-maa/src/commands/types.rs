@@ -418,28 +418,17 @@ pub struct VersionCheckResult {
     pub is_compatible: bool,
 }
 
-/// One cancellation intent with independent readers for the host and legacy UI.
+/// Shared by the instance and the immutable submitted task group.
 #[derive(Default, Clone)]
-pub(super) struct StopSignal(std::sync::Arc<std::sync::atomic::AtomicU8>);
+pub(super) struct StopSignal(std::sync::Arc<std::sync::atomic::AtomicBool>);
 impl StopSignal {
-    /// Record cancellation without overwriting the consumed bit.
+    /// Duplicate requests are idempotent.
     pub(super) fn request(&self) {
-        self.0.fetch_or(1, std::sync::atomic::Ordering::Release);
+        self.0.store(true, std::sync::atomic::Ordering::Release);
     }
-    /// A completed run always retains its stop reason.
+    /// A completed run always retains its own stop reason.
     pub(super) fn requested(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Acquire) & 1 != 0
-    }
-    /// Consume the desktop notification once, even across duplicate stop events.
-    pub(super) fn take(&self) -> bool {
-        self.0
-            .compare_exchange(
-                1,
-                3,
-                std::sync::atomic::Ordering::AcqRel,
-                std::sync::atomic::Ordering::Acquire,
-            )
-            .is_ok()
+        self.0.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 
@@ -487,12 +476,10 @@ mod stop_tests {
         let observer = first.clone();
         first.request();
         let second = StopSignal::default();
-        assert!(!second.take());
-        assert!(first.take());
+        assert!(!second.requested());
         first.request();
-        assert!(!first.take());
         assert!(observer.requested());
         second.request();
-        assert!(second.take());
+        assert!(second.requested());
     }
 }

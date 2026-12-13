@@ -1000,7 +1000,7 @@ export default {
     loadResource: 'リソースを読み込む',
     switchFailed: 'リソースの切り替えに失敗しました',
     cannotSwitchWhileRunning: 'タスク実行中はリソースを切り替えられません',
-    webuiHotSwitchUnsupported: 'Web モードでは読み込み済みリソースパックの切り替えに対応していません',
+    webuiHotSwitchUnsupported: 'リソースの解放に失敗しました。切り替える前に切断してください。',
     hashMismatch:
       'リソースの整合性チェックに失敗しました（期待値: {{expected}}、実際値: {{actual}}）。リソースパックの再ダウンロードをお勧めします。',
     incompatibleController: '現在のコントローラーに対応していません',

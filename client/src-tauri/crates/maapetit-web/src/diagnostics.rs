@@ -59,3 +59,23 @@ pub(super) async fn logs(
 ) -> impl IntoResponse {
     clean(state, request.confirmed, false).await
 }
+
+/// Win32 input requires an unlocked interactive session.
+pub(super) async fn locked() -> Json<bool> {
+    Json(maapetit_core::is_workstation_locked())
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct Draw {
+    enabled: bool,
+}
+
+/// Diagnostic images are written by the framework to its own debug directory.
+pub(super) async fn draw(
+    State(state): State<WebState>,
+    Json(request): Json<Draw>,
+) -> impl IntoResponse {
+    maapetit_maa::maa_set_save_draw(&state.maa_state, request.enabled)
+        .map(Json)
+        .map_err(|_| StatusCode::CONFLICT)
+}

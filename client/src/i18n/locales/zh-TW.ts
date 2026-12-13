@@ -982,7 +982,7 @@ export default {
     loadResource: '載入資源',
     switchFailed: '切換資源失敗',
     cannotSwitchWhileRunning: '任務執行中無法切換資源',
-    webuiHotSwitchUnsupported: 'Web 模式下暫不支援熱切換已載入的資源包',
+    webuiHotSwitchUnsupported: '資源未釋放，請先中斷連線再切換',
     hashMismatch: '資源完整性校驗失敗（預期: {{expected}}，實際: {{actual}}），建議重新下載資源包',
     incompatibleController: '不支援目前控制器',
   },

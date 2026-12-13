@@ -996,7 +996,7 @@ export default {
     loadResource: 'Load Resource',
     switchFailed: 'Failed to switch resource',
     cannotSwitchWhileRunning: 'Cannot switch resource while tasks are running',
-    webuiHotSwitchUnsupported: 'Hot-switching an already loaded resource pack is not supported in Web mode',
+    webuiHotSwitchUnsupported: 'Resource release failed. Disconnect before switching packs.',
     hashMismatch:
       'Resource integrity check failed (expected: {{expected}}, actual: {{actual}}). Consider re-downloading the resource package.',
     incompatibleController: 'Not supported by current controller',

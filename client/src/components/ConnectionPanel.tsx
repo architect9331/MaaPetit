@@ -41,7 +41,6 @@ import {
   isDesktopWindowControllerType,
 } from '@/utils/controller';
 import { getInterfaceLangKey } from '@/i18n';
-import { isTauri } from '@/utils/paths';
 import {
   isResourceDirty,
   releaseResourceSafely,
@@ -999,7 +998,6 @@ export function ConnectionPanel({
         requestedPathCount: resourcePaths.length,
         resIds,
         waitForResult: (resId) => waitForResResult(resId),
-        isDesktopRuntime: isTauri(),
         destroyResource: (id) => maaService.destroyResource(id),
       });
 
@@ -1081,17 +1079,11 @@ export function ConnectionPanel({
       return;
     }
 
-    // WebUI 后端不支持释放已加载资源，禁止热切换以免新旧资源包混用
-    if (!isTauri() && (isResourceLoaded || lastLoadedResourceRef.current !== null)) {
-      setResourceError(t('resource.webuiHotSwitchUnsupported'));
-      return;
-    }
-
     // 更新选中状态
     setSelectedResource(instanceId, resource.name);
 
     // 如果之前已加载过资源，需要先销毁再加载
-    if (lastLoadedResourceRef.current !== null) {
+    if (isResourceLoaded || lastLoadedResourceRef.current !== null) {
       await switchResource(resource);
     } else {
       // 首次加载
@@ -2098,11 +2090,10 @@ export function ConnectionPanel({
                         isLoadingResource ||
                         activeInstance?.isRunning ||
                         resourceDirty ||
-                        (!isTauri() && isResourceLoaded) ||
                         false
                       }
                       title={
-                        resourceDirty || (!isTauri() && isResourceLoaded)
+                        resourceDirty
                           ? t('resource.webuiHotSwitchUnsupported')
                           : undefined
                       }
@@ -2302,7 +2293,7 @@ export function ConnectionPanel({
                   : { isIncompatible: false, reason: '' };
                 const isSelectedIncompatible = selectedResourceCompatibility.isIncompatible;
 
-                const webuiHotSwitchBlocked = resourceDirty || (!isTauri() && isResourceLoaded);
+                const webuiHotSwitchBlocked = resourceDirty;
                 const resourceDisabled = Boolean(
                   isLoadingResource || activeInstance?.isRunning || webuiHotSwitchBlocked,
                 );

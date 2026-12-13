@@ -981,7 +981,7 @@ export default {
     loadResource: '加载资源',
     switchFailed: '切换资源失败',
     cannotSwitchWhileRunning: '任务运行中无法切换资源',
-    webuiHotSwitchUnsupported: 'Web 模式下暂不支持热切换已加载的资源包',
+    webuiHotSwitchUnsupported: '资源未释放，请先断开连接后再切换',
     hashMismatch: '资源完整性校验失败（期望: {{expected}}，实际: {{actual}}），建议重新下载资源包',
     incompatibleController: '不支持当前控制器',
   },

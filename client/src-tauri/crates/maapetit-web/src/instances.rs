@@ -333,3 +333,13 @@ mod tests {
         }
     }
 }
+
+/// Unload the previous resource bundle before hot switching.
+pub(super) async fn release_resource(
+    State(state): State<WebState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> impl IntoResponse {
+    maapetit_maa::destroy_resource(&state.maa_state, &id).map_err(|_| StatusCode::CONFLICT)?;
+    emit_state_changed(&state.events, &id, "resource-released");
+    Ok::<_, StatusCode>(Json(serde_json::json!({"ok":true})))
+}

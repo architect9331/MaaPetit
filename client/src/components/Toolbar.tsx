@@ -1282,7 +1282,6 @@ export function Toolbar({
             requestedPathCount: resourcePaths.length,
             resIds,
             waitForResult: (resId) => waitForResResult(resId, 60000),
-            isDesktopRuntime: isTauri(),
             destroyResource: (id) => maaService.destroyResource(id),
           });
           setInstanceResourceLoaded(targetId, loadOutcome.ok);
