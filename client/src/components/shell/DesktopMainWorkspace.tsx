@@ -790,7 +790,8 @@ export function DesktopMainWorkspace() {
         })
         .filter((task): task is SavedTask & { expanded: boolean } => task !== null);
 
-      const newId = createInstance(tabName || t('instance.defaultName'), true, { blank: true });
+      const displayName = tabName || t('instance.defaultName');
+      const newId = createInstance(displayName, true, { blank: true });
       updateInstance(newId, {
         selectedTasks: importedTasks,
         ...(payload.controllerName !== undefined && { controllerName: payload.controllerName }),
@@ -805,7 +806,7 @@ export function DesktopMainWorkspace() {
       }
       setActiveInstance(newId);
       if (migration.migrated) {
-        toast.warning(t('config.spotFishingRetired', { names: tabName }));
+        toast.warning(t('config.spotFishingRetired', { names: displayName }));
       } else {
         toast.success(t('preset.importSuccess', '已导入配置并创建自动流'));
       }

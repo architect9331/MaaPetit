@@ -360,7 +360,6 @@
   "option.PierBypassTest_PostPassDistance.case.normal": "Standard (2.5s, recommended)",
   "option.PierBypassTest_PostPassDistance.case.long": "Long (4.0s)",
   "option.Fishing_CustomStop.label": "Custom Stop Condition",
-  "option.Fishing_CustomStop.description": "When enabled, stop when either the custom catch count or max duration below is reached first, overriding the planned cast limit above.",
   "option.CoastalFishing_CustomStop.description": "When enabled, stop when either the custom catch count or max duration below is reached first, overriding the planned catch limit above.",
   "option.CoastalFishing_AutoRecover.label": "Recover on lost coast or no-catch timeout",
   "option.CoastalFishing_AutoRecover.description": "Off by default. Visit a friend and return home if the initial search fails, map recovery fails or the no-catch timer expires. Requires a friend who allows visits. All triggers share one attempt per catch. Stop if recovery or another search fails.",

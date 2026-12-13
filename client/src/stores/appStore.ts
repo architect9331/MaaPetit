@@ -1391,7 +1391,7 @@ export const useAppStore = create<AppState>()(
         const migrated = migrateSpotFlow(flow, {
           projectInterface: pi, globalOptionValues, devMode: config.settings.devMode ?? false,
         });
-        if (migrated !== flow) migratedFlows.push(flow.name);
+        if (migrated !== flow && !migratedFlows.includes(flow.name)) migratedFlows.push(flow.name);
         return migrated;
       }
 

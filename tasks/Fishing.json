@@ -683,7 +683,7 @@
     "InlandLakeFishing_CustomStop": {
       "type": "switch",
       "label": "$option.Fishing_CustomStop.label",
-      "description": "$option.Fishing_CustomStop.description",
+      "description": "$option.CoastalFishing_CustomStop.description",
       "default_case": "No",
       "cases": [
         {

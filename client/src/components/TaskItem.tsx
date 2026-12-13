@@ -500,7 +500,11 @@ function OptionListRenderer({
             ? 'resource'
             : undefined;
         const customStopOverrideKey =
-          group.optionKey === 'CoastalFishing_MaxCatches' ? 'CoastalFishing_CustomStop' : null;
+          group.optionKey === 'CoastalFishing_MaxCatches'
+            ? 'CoastalFishing_CustomStop'
+            : group.optionKey === 'InlandLakeFishing_MaxCatches'
+              ? 'InlandLakeFishing_CustomStop'
+              : null;
         const customStopVal = customStopOverrideKey ? optionValues[customStopOverrideKey] : undefined;
         const isOverriddenByCustomStop =
           customStopVal?.type === 'switch' && customStopVal.value === true;

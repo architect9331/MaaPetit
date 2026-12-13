@@ -30,7 +30,7 @@ Coastal Patrol is built for long AFK sessions across starter and expanded Level 
 
 | Option | Applies To | Values (Default First) | Description |
 | --- | --- | --- | --- |
-| **Target Catch Count** | Coastal Patrol, Bazaar Bridge | `Unlimited` (default), `20 fish`, `50 fish`, `100 fish` | Continues until your backpack fills up, quick-slot food runs out, or the chosen catch count is reached |
+| **Target Catch Count** | All 3 modes | `Unlimited` (default), `20 fish`, `50 fish`, `100 fish` | Continues until your backpack fills up, quick-slot food runs out, or the chosen catch count is reached |
 | **Cast Strategy** | Coastal Patrol, Pond Auto-Fishing | Flick Cast (default), Center Recheck | Flick Cast rapidly approaches a confirmed distant fish, waits for the reticle to settle, then corrects and rechecks before release. Center Recheck uses smaller steps. |
 | **Fish Shadow Priority** | Coastal Patrol, Pond Auto-Fishing | `All fish shadows (Default)`, `Prioritize golden-rim fish shadows`, `Golden-rim fish shadows only` | Controls whether normal shadows are caught, deprioritized behind golden-rim shadows, or skipped entirely |
 | **Avoid Stealing Fish** | Bazaar Bridge | `Enabled (Recommended)` (default), `Disabled` | Cancels aiming and moves to the next bridge corner immediately if another player casts into the current spot |

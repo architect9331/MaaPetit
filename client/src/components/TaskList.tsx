@@ -239,9 +239,10 @@ function useImportConfigActions(instanceId: string) {
         setSelectedResource(instanceId, payload.resourceName);
       }
 
+      const displayName = tabName || t('instance.defaultName');
       renameInstance(instanceId, tabName);
       if (migration.migrated) {
-        toast.warning(t('config.spotFishingRetired', { names: tabName }));
+        toast.warning(t('config.spotFishingRetired', { names: displayName }));
       } else {
         toast.success(t('preset.importSuccess'));
       }
