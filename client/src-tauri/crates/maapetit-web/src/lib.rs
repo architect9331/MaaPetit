@@ -573,6 +573,7 @@ fn router(state: WebState) -> Router {
     let actual_port = state.actual_port;
     let allow_lan_access = state.allow_lan_access;
     let api_routes = business_routes()
+        .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(middleware::from_fn_with_state(
             state.clone(),
             session::require,

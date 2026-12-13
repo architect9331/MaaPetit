@@ -188,6 +188,21 @@ mod tests {
         let key = sessions.redeem(&code).unwrap();
         assert!(sessions.redeem(&code).is_none());
         let lease = sessions.lease(&key).unwrap();
+        for path in [
+            "/api/local-file?path=interface.json",
+            "/api/restart-as-admin",
+        ] {
+            let request = axum::http::Request::builder()
+                .uri(path)
+                .header("host", "127.0.0.1:12701")
+                .header("cookie", format!("maapetit_session={key}"))
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(
+                api.clone().oneshot(request).await.unwrap().status(),
+                StatusCode::NOT_FOUND
+            );
+        }
         let request = axum::http::Request::builder()
             .method("DELETE")
             .uri("/api/session")
