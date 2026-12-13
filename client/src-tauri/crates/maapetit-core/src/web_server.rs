@@ -23,8 +23,8 @@ use axum::{
 use rust_embed::RustEmbed;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
+use maapetit_aggregator::{AggregatorError, AggregatorFetchRequest, AggregatorMutateRequest, AggregatorState};
 use crate::commands::{
-    aggregator::{AggregatorError, AggregatorFetchRequest, AggregatorMutateRequest, AggregatorState},
     app_config::AppConfigState,
     maa_agent::{start_tasks_impl, stop_agent_impl},
     maa_core::{

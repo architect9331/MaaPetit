@@ -14,7 +14,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, ValueEnum};
-use maapetit_core::{self as runtime, AggregatorState, AppConfigState, EventBus, MaaState};
+use maapetit_aggregator::AggregatorState;
+use maapetit_core::{self as runtime, AppConfigState, EventBus, MaaState};
 
 /// 停服阶段等待 HTTP/WS 任务退出的上限时长。
 const WEB_SERVER_JOIN_TIMEOUT: Duration = Duration::from_secs(3);

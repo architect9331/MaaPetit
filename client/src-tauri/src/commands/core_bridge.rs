@@ -8,10 +8,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tauri::{Manager, State};
 
+use maapetit_aggregator::{
+    AggregatorCacheStatus, AggregatorError, AggregatorFetchRequest, AggregatorFetchResponse,
+    AggregatorMutateRequest, AggregatorMutateResponse, AggregatorState,
+};
 use maapetit_core::{
     self as runtime, emit_callback_event, emit_state_changed, AdbDevice, AgentConfig,
-    AggregatorCacheStatus, AggregatorError, AggregatorFetchRequest, AggregatorFetchResponse,
-    AggregatorIconResponse, AggregatorMutateRequest, AggregatorMutateResponse, AggregatorState,
     AllInstanceStates, AppConfigState, CacheCleanupResult, ChangesJson, ChannelDeliveryResult,
     CleanupStats, ConfigRecoveryNotice, ConnectionStatus, ControllerConfig, ControllerInfo,
     CredentialStatus, DownloadResult, EventBus, ExportClientContext, GamescopeInstance,
@@ -30,7 +32,10 @@ pub async fn aggregator_fetch(
     state: State<'_, Arc<AggregatorState>>,
     request: AggregatorFetchRequest,
 ) -> Result<AggregatorFetchResponse, String> {
-    runtime::aggregator_fetch_impl(state.inner(), request).await
+    state
+        .fetch(request)
+        .await
+        .map_err(|error| serde_json::json!({"error": error}).to_string())
 }
 
 #[tauri::command]
@@ -38,7 +43,17 @@ pub async fn aggregator_mutate(
     state: State<'_, Arc<AggregatorState>>,
     request: AggregatorMutateRequest,
 ) -> Result<AggregatorMutateResponse, AggregatorError> {
-    runtime::aggregator_mutate_impl(&state, request).await
+    state.mutate(request).await
+}
+
+/// JSON representation of an icon for the desktop IPC transport.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AggregatorIconResponse {
+    /// Media type reported by the icon provider.
+    mime_type: &'static str,
+    /// Raw bytes encoded for the WebView.
+    data_base64: Box<str>,
 }
 
 #[tauri::command]
@@ -46,14 +61,21 @@ pub async fn aggregator_get_icon(
     state: State<'_, Arc<AggregatorState>>,
     name: String,
 ) -> Result<AggregatorIconResponse, String> {
-    runtime::aggregator_get_icon_impl(state.inner(), &name).await
+    use base64::Engine;
+    let icon = state.get_icon(&name).await.map_err(|error| error.message)?;
+    Ok(AggregatorIconResponse {
+        mime_type: icon.mime_type,
+        data_base64: base64::engine::general_purpose::STANDARD
+            .encode(&icon.bytes)
+            .into_boxed_str(),
+    })
 }
 
 #[tauri::command]
 pub async fn aggregator_cache_status(
     state: State<'_, Arc<AggregatorState>>,
 ) -> Result<AggregatorCacheStatus, String> {
-    Ok(runtime::aggregator_cache_status_impl(&state).await)
+    Ok(state.status().await)
 }
 
 #[tauri::command]
@@ -61,7 +83,7 @@ pub async fn aggregator_clear_cache(
     state: State<'_, Arc<AggregatorState>>,
     endpoint: Option<String>,
 ) -> Result<AggregatorCacheStatus, String> {
-    runtime::aggregator_clear_cache_impl(&state, endpoint).await
+    state.clear(endpoint).await.map_err(|error| error.message)
 }
 
 // ============================================================================

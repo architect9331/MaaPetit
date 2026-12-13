@@ -1,6 +1,14 @@
 [workspace]
-members = [".", "crates/maapetit-core", "crates/maapetit-daemon"]
+members = [
+    ".",
+    "crates/maapetit-aggregator",
+    "crates/maapetit-core",
+    "crates/maapetit-daemon",
+]
 resolver = "2"
+
+[workspace.dependencies]
+maapetit-aggregator = { path = "crates/maapetit-aggregator" }
 
 [workspace.package]
 version = "2.7.1-maapetit.25"
@@ -26,6 +34,8 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+base64 = "0.22"
+maapetit-aggregator.workspace = true
 maapetit-core = { path = "crates/maapetit-core" }
 tauri = { version = "2", features = ["image-png", "image-ico", "tray-icon"] }
 tauri-plugin-opener = "2"

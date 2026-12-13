@@ -10,6 +10,7 @@ name = "maapetitd"
 path = "src/main.rs"
 
 [dependencies]
+maapetit-aggregator.workspace = true
 maapetit-core = { path = "../maapetit-core" }
 clap = { version = "4", features = ["derive"] }
 log = "0.4"

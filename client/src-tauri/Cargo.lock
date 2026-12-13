@@ -2968,6 +2968,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "maapetit-aggregator"
+version = "2.7.1-maapetit.25"
+dependencies = [
+ "axum",
+ "chrono",
+ "flate2",
+ "futures-util",
+ "log",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "maapetit-core"
 version = "2.7.1-maapetit.25"
 dependencies = [
@@ -2985,6 +3001,7 @@ dependencies = [
  "libloading 0.8.9",
  "log",
  "maa-framework",
+ "maapetit-aggregator",
  "machine-uid",
  "notify-rust",
  "os_info",
@@ -3017,6 +3034,7 @@ dependencies = [
  "chrono",
  "clap",
  "log",
+ "maapetit-aggregator",
  "maapetit-core",
  "serde_json",
  "tokio",
@@ -3176,7 +3194,9 @@ dependencies = [
 name = "mxu"
 version = "2.7.1-maapetit.25"
 dependencies = [
+ "base64 0.22.1",
  "log",
+ "maapetit-aggregator",
  "maapetit-core",
  "reqwest 0.12.28",
  "serde",

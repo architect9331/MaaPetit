@@ -9,12 +9,6 @@ mod screenshot_service;
 mod web_server;
 
 pub use commands::account_state::get_account_state_impl;
-pub use commands::aggregator::{
-    aggregator_cache_status_impl, aggregator_clear_cache_impl, aggregator_fetch_impl,
-    aggregator_get_icon_impl, aggregator_mutate_impl, AggregatorCacheStatus, AggregatorError,
-    AggregatorFetchRequest, AggregatorFetchResponse, AggregatorIconResponse,
-    AggregatorMutateRequest, AggregatorMutateResponse, AggregatorState,
-};
 pub use commands::app_config::{
     notify_config_changed_impl, take_config_recovery_notice_impl, AppConfigState,
     ConfigRecoveryNotice,

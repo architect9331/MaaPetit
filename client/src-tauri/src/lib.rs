@@ -248,7 +248,7 @@ pub fn run() {
             app.manage(events.clone());
             app.manage(app_config.clone());
             let aggregator = Arc::new(
-                runtime::AggregatorState::new(
+                maapetit_aggregator::AggregatorState::new(
                     runtime::get_app_data_dir()
                         .ok()
                         .map(|d| d.join("cache").join("aggregator")),

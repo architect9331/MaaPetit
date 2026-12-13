@@ -4,7 +4,6 @@ pub(crate) mod types;
 pub(crate) mod utils;
 
 pub(crate) mod account_state;
-pub(crate) mod aggregator;
 pub(crate) mod app_config;
 pub(crate) mod credential;
 pub(crate) mod credential_store;
