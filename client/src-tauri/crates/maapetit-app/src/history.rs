@@ -34,14 +34,19 @@ impl Outcome {
     }
 }
 
+/// Stable wire identity shared across history, trigger and delivery.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Debug)]
+#[serde(transparent)]
+struct RunId(String);
+
 /// An attempt owns its identity before discovery, including failed discovery.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Run {
-    id: String,
+    id: RunId,
     instance: String,
-    trigger: Trigger,
-    started_at: i64,
+    pub(super) trigger: Trigger,
+    pub(super) started_at: i64,
 }
 
 /// A completed run contains only immutable evidence from this submission.
@@ -49,17 +54,17 @@ pub(crate) struct Run {
 #[serde(rename_all = "camelCase")]
 pub struct Record {
     #[serde(flatten)]
-    run: Run,
-    finished_at: i64,
+    pub(super) run: Run,
+    pub(super) finished_at: i64,
     pub(crate) outcome: Outcome,
-    expected: usize,
-    tasks: Box<[(i64, TaskStatus)]>,
+    pub(super) expected: usize,
+    pub(super) tasks: Box<[(i64, TaskStatus)]>,
 }
 
 impl Run {
     pub(crate) fn new(instance: &str, trigger: Trigger) -> Self {
         Self {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: RunId(uuid::Uuid::new_v4().to_string()),
             instance: instance.into(),
             trigger,
             started_at: chrono::Utc::now().timestamp_millis(),

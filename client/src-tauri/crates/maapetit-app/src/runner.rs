@@ -87,7 +87,7 @@ async fn discover(
 }
 
 /// Read the existing desktop notification format without exposing its fields to browsers.
-fn channel(
+pub(super) fn channel(
     value: &Value,
     project: Option<&str>,
 ) -> Option<maapetit_notification::NotificationConfig> {
@@ -121,6 +121,37 @@ struct Runner {
 }
 
 impl Runner {
+    /// Resolve the running selected task only when the user has enabled progress reports.
+    fn coastal_interval(&self, id: &str) -> Option<(String, Duration)> {
+        let snapshot = self.config.snapshot();
+        let data = &snapshot.value;
+        if data["settings"]["externalNotification"]["delivery"]["enable"] != true {
+            return None;
+        }
+        let instance = items(&data["instances"]).iter().find(|v| v["id"] == id)?;
+        let state = maa::get_instance_state(&self.maa, id).ok()?;
+        let task = items(&instance["tasks"]).iter().find(|v| {
+            v["taskName"] == "fishing_coastal"
+                && v["id"]
+                    .as_str()
+                    .and_then(|key| state.task_run_state.statuses.get(key))
+                    .is_some_and(|status| status == "running")
+        })?;
+        let options = &task["optionValues"];
+        if options["CoastalFishing_IntervalNotify"]["value"] != true {
+            return None;
+        }
+        let minutes = options["CoastalFishing_IntervalMinutes"]["values"]["minutes"]
+            .as_str()
+            .unwrap_or("30")
+            .parse::<u64>()
+            .ok()?;
+        let key = task["id"].as_str()?;
+        (1..=9999)
+            .contains(&minutes)
+            .then(|| (key.to_owned(), Duration::from_secs(60 * minutes)))
+    }
+
     async fn launch(&self, id: &str) -> Result<maa::TaskGroup, String> {
         let project = self.config.interface().ok_or("项目尚未加载")?;
         let snapshot = self.config.snapshot();
@@ -288,7 +319,27 @@ impl Runner {
     async fn report(&self, id: &str, run: Run, result: Result<maa::TaskGroup, String>) {
         if let Ok(group) = &result {
             log::info!("Started {id} with {} tasks", group.ids().len());
+            let mut timer = None;
+            let mut sending = tokio::task::JoinSet::new();
             while group.running() {
+                let active = self.coastal_interval(id);
+                if timer.as_ref().map(|(key, _, _)| key) != active.as_ref() {
+                    timer = active.map(|key| {
+                        let next = tokio::time::Instant::now() + key.1;
+                        (key, chrono::Utc::now().timestamp_millis(), next)
+                    });
+                }
+                if let Some(((_, interval), start, next)) = &mut timer {
+                    if tokio::time::Instant::now() >= *next {
+                        *next = tokio::time::Instant::now() + *interval;
+                        while sending.try_join_next().is_some() {}
+                        if sending.is_empty() {
+                            let summary = super::delivery::Summary::progress(*start, run.trigger);
+                            let config = self.config.clone();
+                            sending.spawn(async move { summary.send(&config).await });
+                        }
+                    }
+                }
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
         } else if let Err(err) = &result {
@@ -305,32 +356,11 @@ impl Runner {
         let record = run.finish(result.as_ref().ok(), fallback);
         drop(result);
         let outcome = record.outcome.preference();
+        let summary = super::delivery::Summary::from(&record);
         record.save(self.config.data()).await;
         log::info!("Finished {id}: {outcome}");
         maa::emit_state_changed(&self.events, id, "run-finished");
-        if self.events.has_sink() {
-            return;
-        }
-        let snapshot = self.config.snapshot();
-        let notifications = &snapshot.value["settings"]["externalNotification"];
-        if notifications["delivery"]["enable"] == true && notifications["delivery"][outcome] == true
-        {
-            let channels = items(&notifications["configs"])
-                .iter()
-                .filter_map(|v| {
-                    channel(
-                        v,
-                        self.config.interface().and_then(|pi| pi["name"].as_str()),
-                    )
-                })
-                .collect();
-            let _ = maapetit_notification::send_external_notifications_v2(
-                channels,
-                "MaaPetit".into(),
-                format!("{id}: {outcome}"),
-            )
-            .await;
-        }
+        summary.send(&self.config).await;
     }
 }
 
@@ -381,7 +411,7 @@ pub async fn unattended(
 }
 
 impl RunPlan {
-    /// Desktop notifications include UI summaries. A daemon owns completion even after logout.
+    /// The host owns completion even after logout.
     pub async fn start_interactive(
         self,
         config: &Arc<AppConfigState>,

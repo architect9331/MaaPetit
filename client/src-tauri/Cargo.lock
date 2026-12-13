@@ -3042,6 +3042,7 @@ version = "2.7.1-maapetit.25"
 dependencies = [
  "chrono",
  "log",
+ "maapetit-account",
  "maapetit-config",
  "maapetit-core",
  "maapetit-maa",

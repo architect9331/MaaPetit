@@ -214,6 +214,7 @@ mod tests {
     }
 }
 
+mod delivery;
 pub mod history;
 mod options;
 pub mod preflight;

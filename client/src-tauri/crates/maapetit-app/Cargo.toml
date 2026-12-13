@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+maapetit-account.workspace = true
 maapetit-config.workspace = true
 maapetit-core.workspace = true
 maapetit-maa.workspace = true
