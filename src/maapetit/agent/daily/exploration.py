@@ -1768,7 +1768,9 @@ class Exploration(Runtime):
                 fishing_on = False
         if auto_eat_on:
             from maapetit.agent.food_vision import FoodVision, VK_Z, dismiss_overeat_confirm
-            self._food_vision = FoodVision()
+            self._food_vision = FoodVision(
+                horizontal_scale_fn=lambda: getattr(self, "capture_horizontal_scale", 1.0)
+            )
             if not self._food_vision.ready:
                 self.log("缺少食物状态识别模板（resource/image/exploration/food_*.png），自动吃食物将跳过。")
                 auto_eat_on = False

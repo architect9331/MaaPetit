@@ -3294,7 +3294,9 @@ class CoastalFishingAction(CustomAction):
             vertical_scale_fn=lambda: runtime.capture_vertical_scale,
             horizontal_scale_fn=lambda: runtime.capture_horizontal_scale,
         )
-        food_vision = FoodVision()
+        food_vision = FoodVision(
+            horizontal_scale_fn=lambda: getattr(runtime, "capture_horizontal_scale", 1.0)
+        )
         sampler = CoastalSampleCollector(controller=runtime.controller)
         adapter = runtime._foreground_input()
 

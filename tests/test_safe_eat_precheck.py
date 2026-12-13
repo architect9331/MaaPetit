@@ -431,7 +431,7 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
                 return food_fn(clock[0], keys_z)
             return FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True)
 
-        fake_food_cls = lambda: SimpleNamespace(
+        fake_food_cls = lambda **_kw: SimpleNamespace(
             ready=True,
             is_hud_visible=lambda f: _inspect_food(f).hud_visible,
             inspect_resident=lambda frame, **kwargs: _inspect_food(frame),
