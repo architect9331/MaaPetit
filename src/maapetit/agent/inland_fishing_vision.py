@@ -32,17 +32,13 @@ from maapetit.agent.tree_chopping_line import detect_route_line
 from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY, build_player_sprite_mask
 
 INLAND_FISH_MIN_Y: float = 115.0
-INLAND_FISH_MAX_Y: float = 685.0
-INLAND_FISH_MAX_DIST_PX: float = 540.0
+INLAND_FISH_MAX_DIST_PX: float = 560.0
 INLAND_READY_MIN_Y: float = 255.0
-INLAND_READY_MAX_Y: float = 685.0
 INLAND_READY_MAX_DIST_PX: float = 355.0
 INLAND_SIDE_READY_MIN_Y: float = 275.0
-INLAND_SIDE_READY_MAX_Y: float = 685.0
 INLAND_SIDE_READY_MAX_DIST_PX: float = 395.0
 INLAND_LOWER_READY_MIN_Y: float = 430.0
-INLAND_LOWER_READY_MAX_Y: float = 685.0
-INLAND_LOWER_READY_MAX_DIST_PX: float = 500.0
+INLAND_LOWER_READY_MAX_DIST_PX: float = 520.0
 
 INLAND_AI_CONF_FISH: float = 0.30
 INLAND_AI_CONF_GOLD: float = 0.36
@@ -89,7 +85,7 @@ def detect_inland_fish_shadows(
     *,
     conf_fish: float = INLAND_AI_CONF_FISH,
     conf_gold: float = INLAND_AI_CONF_GOLD,
-    max_y: int = int(INLAND_FISH_MAX_Y),
+    max_y: int | None = None,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
     exclude_xy: tuple[float, float] | None = None,
     mask_route_line: bool = True,
@@ -114,12 +110,13 @@ def detect_inland_fish_shadows(
         player_xy=player_xy,
         mask_route_line=mask_route_line,
     )
+    eff_max_y = int(bgr.shape[0]) if max_y is None else int(max_y)
     ai_hits = fish_ai.detect(
         bgr,
         conf_fish=conf_fish,
         conf_gold=conf_gold,
         min_y=65,
-        max_y=max_y,
+        max_y=eff_max_y,
         hud_mask=hud_and_land,
         exclude_xy=exclude_xy,
         water_mask=eff_water,
@@ -173,7 +170,7 @@ def filter_castable_inland_fishes(
     ranked = select_fish_shadows(list(fishes), target_quality=target_quality)
     out: list[FishShadow] = []
     for fish in ranked:
-        if not (INLAND_FISH_MIN_Y <= fish.cy <= INLAND_FISH_MAX_Y and fish.dist_to_player <= INLAND_FISH_MAX_DIST_PX):
+        if not (fish.cy >= INLAND_FISH_MIN_Y and fish.dist_to_player <= INLAND_FISH_MAX_DIST_PX):
             continue
         if any(math.hypot(fish.cx - zx, fish.cy - zy) <= SKIP_ZONE_RADIUS_PX for zx, zy in active_zones):
             continue
@@ -255,17 +252,14 @@ def is_fish_separated_by_land_barrier(
 
 
 def is_ready_to_cast_inland(fish: FishShadow, *, water_mask: Frame | None = None) -> bool:
-    """Return True when the fish is inside the asymmetric cast band (tight upper for sunken ponds, wide lower with camera pan)."""
+    """Return True when the fish is inside the asymmetric cast band (tight upper for sunken ponds, unclipped lower)."""
     if is_fish_separated_by_land_barrier(fish, water_mask):
         return False
-    if INLAND_READY_MIN_Y <= fish.cy <= INLAND_READY_MAX_Y and fish.dist_to_player <= INLAND_READY_MAX_DIST_PX:
+    if fish.cy >= INLAND_READY_MIN_Y and fish.dist_to_player <= INLAND_READY_MAX_DIST_PX:
         return True
-    if INLAND_SIDE_READY_MIN_Y <= fish.cy <= INLAND_SIDE_READY_MAX_Y and fish.dist_to_player <= INLAND_SIDE_READY_MAX_DIST_PX:
+    if fish.cy >= INLAND_SIDE_READY_MIN_Y and fish.dist_to_player <= INLAND_SIDE_READY_MAX_DIST_PX:
         return True
-    return (
-        INLAND_LOWER_READY_MIN_Y <= fish.cy <= INLAND_LOWER_READY_MAX_Y
-        and fish.dist_to_player <= INLAND_LOWER_READY_MAX_DIST_PX
-    )
+    return fish.cy >= INLAND_LOWER_READY_MIN_Y and fish.dist_to_player <= INLAND_LOWER_READY_MAX_DIST_PX
 
 
 def inland_cancel_cooldown_s(cancel_reason: str | None) -> float:
@@ -303,6 +297,8 @@ def detect_inland_bobber(
     wm_roi[int(round(h * 635.0 / 720.0)) :, :] = 0
     wm_roi[:, : int(round(w * 160.0 / 1280.0))] = 0
     wm_roi[:, int(round(w * 1160.0 / 1280.0)) :] = 0
+    # Exclude bottom-right [Z] food & [Tab] tool HUD slots so food icons never match as a bobber.
+    wm_roi[int(round(h * 525.0 / 720.0)) :, int(round(w * 1005.0 / 1280.0)) :] = 0
     if int(np.count_nonzero(wm_roi)) < 1500:
         return None
 

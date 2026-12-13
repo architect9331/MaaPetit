@@ -214,8 +214,8 @@ class InlandFishingVisionTests(unittest.TestCase):
         # Asymmetric vertical band: high-up sunken pond fish (y=215) stays rejected, while
         # lower-half fish (y=659, dist=463) are reachable via downward camera pan!
         sunken_high = FishShadow(cx=840.0, cy=215.0, area_px=900, peak_contrast=70.0, box=(810, 195, 60, 40), dist_to_player=286.0, is_gold=False, source="ai_fish")
-        lower_reachable = FishShadow(cx=1036.0, cy=659.0, area_px=1200, peak_contrast=68.0, box=(980, 598, 112, 122), dist_to_player=462.5, is_gold=False, source="ai_fish")
-        lower_too_far = FishShadow(cx=1110.0, cy=660.0, area_px=1200, peak_contrast=68.0, box=(1060, 610, 100, 100), dist_to_player=525.0, is_gold=False, source="ai_fish")
+        lower_reachable = FishShadow(cx=1036.0, cy=710.0, area_px=1200, peak_contrast=68.0, box=(980, 650, 112, 70), dist_to_player=491.0, is_gold=False, source="ai_fish")
+        lower_too_far = FishShadow(cx=1110.0, cy=700.0, area_px=1200, peak_contrast=68.0, box=(1060, 650, 100, 70), dist_to_player=547.0, is_gold=False, source="ai_fish")
         self.assertFalse(is_ready_to_cast_inland(sunken_high))
         self.assertTrue(is_ready_to_cast_inland(lower_reachable))
         self.assertFalse(is_ready_to_cast_inland(lower_too_far))
