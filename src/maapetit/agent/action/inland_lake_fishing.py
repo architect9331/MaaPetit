@@ -103,6 +103,7 @@ from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.img_types import Frame
 from maapetit.agent.inland_ai import InlandSegmenterAI, InlandSegResult, get_inland_segmenter
 from maapetit.agent.inland_fishing_vision import (
+    INLAND_AI_CONF_FISH,
     INLAND_AI_ESCAPE_CONF_FISH,
     SKIP_ZONE_OUT_OF_RANGE_TTL_S,
     SKIP_ZONE_TTL_S,
@@ -567,6 +568,8 @@ class _ContinuousLinePatrol:
         self.last_sprint_stop_at: float = -999.0
         self.last_sprint_frame: Frame | None = None
         self.currently_sprinting: bool = False
+        self.pivot_lock_sign: int = 0
+        self._pivot_lock_ticks: int = 0
 
     @property
     def grid_steps(self) -> int:
@@ -650,15 +653,23 @@ class _ContinuousLinePatrol:
         # If starting sideways or at a dead end, smoothly rotate up to 360° to lock onto a forward ribbon.
         if (not plan.found or plan.at_dead_end or abs(plan.bearing_deg) > 40.0) and align_camera:
             scanned = 0
+            self.pivot_lock_sign = (
+                (1 if plan.bearing_deg >= 0.0 else -1)
+                if (plan.found and not plan.at_dead_end and abs(plan.bearing_deg) > 40.0)
+                else 1
+            )
+            self._pivot_lock_ticks = 0
             while scanned < 24 and not runtime.stopped:
                 if plan.found and not plan.at_dead_end and abs(plan.bearing_deg) <= 22.0 and plan.reach_px >= 90.0:
                     break
                 if plan.found and not plan.at_dead_end:
                     dx = int(max(-240, min(240, round(plan.bearing_deg * 8.5))))
+                    if self.pivot_lock_sign != 0 and abs(plan.bearing_deg) > 40.0 and dx * self.pivot_lock_sign < 0:
+                        dx = self.pivot_lock_sign * max(160, abs(dx))
                     if abs(dx) < 30:
                         dx = 30 if plan.bearing_deg >= 0.0 else -30
                 else:
-                    dx = 210
+                    dx = 210 * (self.pivot_lock_sign if self.pivot_lock_sign != 0 else 1)
                 self._cam(runtime.controller, dx, 0)
                 runtime.sleep(0.07)
                 scanned += 1
@@ -667,6 +678,8 @@ class _ContinuousLinePatrol:
                     return (False, "empty_frame", None, light)
                 frame = nxt
                 plan = self._plan_fn(frame)
+            self.pivot_lock_sign = 0
+            self._pivot_lock_ticks = 0
             pitch_to_top_down(runtime, adapter, steps=2, dy_step=160, camera_move_fn=self._cam)
 
         if not plan.found or plan.at_dead_end:
@@ -699,6 +712,8 @@ class _ContinuousLinePatrol:
     ) -> tuple[Literal["moved", "pivoted", "turned_around", "route_end", "corner_needs_camera", "line_lost"], float]:
         """Execute one continuous Pure Pursuit step; returns `(status, approx_forward_px)`."""
         if plan.at_dead_end:
+            self.pivot_lock_sign = 0
+            self._pivot_lock_ticks = 0
             self.dead_end_ticks += 1
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
@@ -728,6 +743,8 @@ class _ContinuousLinePatrol:
 
         self.dead_end_ticks = 0
         if not plan.found:
+            self.pivot_lock_sign = 0
+            self._pivot_lock_ticks = 0
             self.missing_ticks += 1
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
@@ -755,14 +772,29 @@ class _ContinuousLinePatrol:
         self.last_bearing_deg = plan.bearing_deg
         if need_pivot:
             if not align_camera:
+                self.pivot_lock_sign = 0
+                self._pivot_lock_ticks = 0
                 self.stop_walk(adapter)
                 return ("corner_needs_camera", 0.0)
+            if self.pivot_lock_sign == 0:
+                self.pivot_lock_sign = 1 if plan.bearing_deg >= 0.0 else -1
+                self._pivot_lock_ticks = 0
+            self._pivot_lock_ticks += 1
+            if yaw_dx * self.pivot_lock_sign < 0:
+                yaw_dx = self.pivot_lock_sign * max(160, abs(yaw_dx))
+            if self._pivot_lock_ticks >= 18:
+                self.pivot_lock_sign = 0
+                self._pivot_lock_ticks = 0
             self.stop_walk(adapter)
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
             self._cam(runtime.controller, yaw_dx, 0)
             runtime.sleep(0.055)
             return ("pivoted", 0.0)
+
+        if abs(plan.bearing_deg) <= 32.0:
+            self.pivot_lock_sign = 0
+            self._pivot_lock_ticks = 0
 
         self.start_walk(adapter)
         if (
@@ -1471,12 +1503,18 @@ def run_inland_lake_fishing(
     def _segment_frame(img: Frame) -> InlandSegResult | None:
         return inland_seg.segment(img) if inland_seg is not None else None
 
+    def _segment_water_only(img: Frame) -> InlandSegResult | None:
+        return inland_seg.segment(img, refine_white_line_cv=False) if inland_seg is not None else None
+
+    patrol_ref: list[_ContinuousLinePatrol] = []
+
     def _plan_frame(img: Frame, seg_res: InlandSegResult | None = None) -> LineContour2DPlan:
         if not use_default_plan:
             return plan_line_fn(img)
         sr = _segment_frame(img) if seg_res is None else seg_res
         wl_m = sr.white_line_mask if (sr is not None and sr.white_line_px >= 600) else None
-        return plan_white_line_contour_2d(img, seg_white_line_mask=wl_m)
+        pref = patrol_ref[0].pivot_lock_sign if patrol_ref else 0
+        return plan_white_line_contour_2d(img, seg_white_line_mask=wl_m, preferred_side_sign=pref)
 
     detect_fish: FishDetectorFn
     if fish_detector_fn is not None:
@@ -1487,13 +1525,18 @@ def run_inland_lake_fishing(
             return InlandLakeFishingResult(False, 0, 0, 0, 0, "missing_fish_model")
         detect_fish = detect_inland_fish_shadows
 
-    def _detect_fish_with_water(img: Frame, water_mask: Frame | None = None) -> list[FishShadow]:
+    def _detect_fish_with_water(
+        img: Frame,
+        water_mask: Frame | None = None,
+        *,
+        for_escape: bool = False,
+    ) -> list[FishShadow]:
         if fish_detector_fn is not None:
             return detect_fish(img)
         return detect_inland_fish_shadows(
             img,
-            conf_fish=INLAND_AI_ESCAPE_CONF_FISH,
-            mask_route_line=False,
+            conf_fish=INLAND_AI_ESCAPE_CONF_FISH if for_escape else INLAND_AI_CONF_FISH,
+            mask_route_line=not for_escape,
             water_mask=water_mask,
             use_inland_seg=(water_mask is None),
         )
@@ -1524,6 +1567,7 @@ def run_inland_lake_fishing(
         sunrise_h=sunrise_h,
         sunset_h=sunset_h,
     )
+    patrol_ref.append(patrol)
     counters = _SessionCounters()
     harvest_counts: Counter[str] = Counter()
     skip_zones: list[SkipZone] = []
@@ -1686,10 +1730,12 @@ def run_inland_lake_fishing(
                             initial_frame=confirmed[1],
                             water_mask=water_mask,
                             approach_shore=approach_shore,
-                            segment_frame=_segment_frame,
+                            segment_frame=_segment_water_only,
                             plan_frame=_plan_frame,
                             detect_fish=detect_fish,
-                            detect_fish_with_water=lambda img, wm: _detect_fish_with_water(img, water_mask=wm),
+                            detect_fish_with_water=lambda img, wm: _detect_fish_with_water(
+                                img, water_mask=wm, for_escape=True
+                            ),
                             c_vision=c_vision,
                             f_vision=f_vision,
                             detector=detector,

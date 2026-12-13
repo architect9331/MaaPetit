@@ -19,7 +19,7 @@ from maapetit.agent.coastal_vision import AimResult, CastReticle, FishShadow, ai
 from maapetit.agent.fishing_shared import CastCaught, CastEscaped
 from maapetit.agent.fishing_stats import VALID_MODES, FishingSessionTracker
 from maapetit.agent.fishing_stop import parse_fishing_stop_policy
-from maapetit.agent.inland_ai import InlandSegResult
+from maapetit.agent.inland_ai import InlandSegResult, extract_soil_sandwich_white_line
 from maapetit.agent.inland_fishing_vision import (
     detect_inland_bobber,
     detect_inland_fish_shadows,
@@ -281,6 +281,53 @@ class InlandFishingVisionTests(unittest.TestCase):
         need_pivot, dx = white_line_steer_step(75.0, 20.0)
         self.assertTrue(need_pivot)
         self.assertGreater(dx, 200)
+
+    def test_soil_sandwich_white_line_extracts_zbend_and_rejects_black_and_water(self) -> None:
+        # Pure black frame must emit zero pixels.
+        blk = np.zeros((720, 1280, 3), dtype=np.uint8)
+        self.assertEqual(int(np.count_nonzero(extract_soil_sandwich_white_line(blk))), 0)
+
+        # Synthetic 90-degree Z-bend brown soil road on green grass with a bright white line in the middle,
+        # plus an adjacent water pond containing a bright white aiming circle that must be ignored.
+        frame = np.full((720, 1280, 3), (45, 130, 55), dtype=np.uint8)  # green grass (BGR)
+        water = np.zeros((720, 1280), dtype=np.uint8)
+        water[180:600, 740:1200] = 255
+        frame[water > 0] = (120, 115, 65)  # pond water
+        import cv2
+
+        # Bright reticle over water (must NOT be labeled as white line!)
+        cv2.circle(frame, (920, 360), 32, (240, 245, 245), 3)
+
+        # L/Z-bend tilled brown soil corridor + 18px white center line on the left side of the pond
+        pts = np.array([(340, 680), (340, 480), (490, 480), (490, 220), (340, 220), (340, 80)], dtype=np.int32)
+        cv2.polylines(frame, [pts], False, (35, 80, 145), 76)  # warm brown tilled soil (BGR)
+        cv2.polylines(frame, [pts], False, (225, 232, 238), 16)  # white route ribbon
+
+        wl = extract_soil_sandwich_white_line(frame, water_mask=water)
+        self.assertGreater(int(np.count_nonzero(wl)), 5000)
+        # Both vertical and horizontal corner segments must be recovered
+        self.assertGreater(int(np.count_nonzero(wl[465:495, 380:460])), 200)
+        self.assertGreater(int(np.count_nonzero(wl[205:235, 380:460])), 200)
+        # Zero leakage into water/reticle
+        self.assertEqual(int(np.count_nonzero(wl[water > 0])), 0)
+
+    def test_preferred_side_sign_prevents_horizontal_zbend_oscillation(self) -> None:
+        # Symmetric horizontal line passing across the player's feet (split by player sprite mask into
+        # left & right arms) where the left arm is slightly closer to the forward anchor point.
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        line_mask = np.zeros((720, 1280), dtype=np.uint8)
+        # Left arm slightly higher/closer to (640, 426), right arm slightly lower/further
+        line_mask[395:415, 220:565] = 255
+        line_mask[415:435, 725:1060] = 255
+        neutral = plan_white_line_contour_2d(frame, line_mask=line_mask, preferred_side_sign=0)
+        locked_right = plan_white_line_contour_2d(frame, line_mask=line_mask, preferred_side_sign=1)
+        locked_left = plan_white_line_contour_2d(frame, line_mask=line_mask, preferred_side_sign=-1)
+        self.assertTrue(neutral.found)
+        self.assertTrue(locked_right.found)
+        self.assertTrue(locked_left.found)
+        self.assertLess(neutral.bearing_deg, -45.0)
+        self.assertGreater(locked_right.bearing_deg, 45.0)
+        self.assertLess(locked_left.bearing_deg, -45.0)
 
 
 class InlandLakeFishingLoopTests(unittest.TestCase):

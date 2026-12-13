@@ -156,6 +156,7 @@ def _check_overshot_side_arm(
     player_xy: tuple[float, float],
     rear_px: int,
     mask_px: int,
+    preferred_side_sign: int = 0,
 ) -> LineContour2DPlan | None:
     """Detect a horizontal 90° bend just behind the player's feet after a slight overshoot."""
     sh, sw = ribbon.shape[:2]
@@ -169,7 +170,12 @@ def _check_overshot_side_arm(
     right_px = int(np.count_nonzero(right_arm)) * (scale * scale)
     if max(left_px, right_px) < 420:
         return None
-    sign = -1.0 if left_px >= right_px else 1.0
+    if preferred_side_sign < 0 and left_px >= 420:
+        sign = -1.0
+    elif preferred_side_sign > 0 and right_px >= 420:
+        sign = 1.0
+    else:
+        sign = -1.0 if left_px >= right_px else 1.0
     px, py = player_xy
     tx = px + sign * 180.0
     return LineContour2DPlan(
@@ -195,6 +201,7 @@ def plan_white_line_contour_2d(
     player_xy: tuple[float, float] | None = None,
     line_mask: Frame | None = None,
     seg_white_line_mask: Frame | None = None,
+    preferred_side_sign: int = 0,
 ) -> LineContour2DPlan:
     """Compute a 2D Pure Pursuit steering plan from the white-line ribbon in `frame`."""
     if frame.ndim < 2 or frame.size == 0:
@@ -252,6 +259,11 @@ def plan_white_line_contour_2d(
         if dmin > _MAX_ATTACH_DIST_PX:
             continue
         score = dmin + (120.0 if span < 100.0 else 0.0)
+        if preferred_side_sign != 0:
+            seed_dx = (float(xs[idx]) - px_s) * scale
+            comp_dx = (float(np.mean(xs)) - px_s) * scale
+            if seed_dx * preferred_side_sign < -18.0 and comp_dx * preferred_side_sign < -35.0:
+                score += 220.0
         if score < best_score:
             best_score = score
             best_comp = lbl
@@ -267,6 +279,7 @@ def plan_white_line_contour_2d(
             player_xy=(px, py),
             rear_px=rear_px,
             mask_px=mask_px,
+            preferred_side_sign=preferred_side_sign,
         )
         if overshot is not None:
             return overshot
