@@ -100,7 +100,7 @@ pub fn is_workstation_locked() -> bool {
 
 #[tauri::command]
 pub fn maa_set_save_draw(state: State<'_, Arc<MaaState>>, enabled: bool) -> Result<bool, String> {
-    maapetit_maa::maa_set_save_draw_impl(&state, enabled)
+    maapetit_maa::maa_set_save_draw(&state, enabled)
 }
 
 #[tauri::command]
@@ -124,7 +124,7 @@ pub fn set_pre_action_stop(
     instance_id: String,
     stop: bool,
 ) -> Result<(), String> {
-    runtime::set_pre_action_stop_impl(&state, instance_id, stop)
+    runtime::set_pre_action_stop(&state, instance_id, stop)
 }
 
 #[tauri::command]
@@ -137,7 +137,7 @@ pub async fn run_action(
     wait_for_exit: bool,
     use_cmd: Option<bool>,
 ) -> Result<i32, String> {
-    runtime::run_action_impl(
+    runtime::run_action(
         &state,
         instance_id,
         program,
@@ -158,19 +158,20 @@ pub async fn run_pretask(
     cwd: Option<String>,
     cancel_on_stop: Option<bool>,
 ) -> Result<i32, String> {
-    runtime::run_pretask_impl(&state, instance_id, program, args, cwd, cancel_on_stop).await
+    runtime::run_pretask(&state, instance_id, program, args, cwd, cancel_on_stop).await
 }
 
 #[tauri::command]
 pub async fn retry_load_maa_library(state: State<'_, Arc<MaaState>>) -> Result<String, String> {
-    maapetit_maa::retry_load_maa_library_impl(&state)
+    info!("retry_load_maa_library");
+    maapetit_maa::load_maa_library(&state, None)
 }
 
 #[tauri::command]
 pub fn get_maa_library_failure(
     state: State<'_, Arc<MaaState>>,
 ) -> Result<Option<FailureNotice>, String> {
-    maapetit_maa::get_maa_library_failure_impl(&state)
+    maapetit_maa::maa_library_failure(&state)
 }
 
 #[tauri::command]
@@ -236,5 +237,5 @@ pub fn get_webview2_dir() -> WebView2DirInfo {
 
 #[tauri::command]
 pub fn set_mouse_hotkeys(events: State<'_, Arc<EventBus>>, bindings: Vec<MouseHotkeyBinding>) {
-    runtime::set_mouse_hotkeys_impl(events.inner().clone(), bindings);
+    runtime::set_mouse_hotkeys(events.inner().clone(), bindings);
 }

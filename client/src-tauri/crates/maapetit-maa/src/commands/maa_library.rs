@@ -1,6 +1,8 @@
 //! MaaFramework 动态库加载及可信状态，所有加载入口共用同一把锁。
 
+use log::info;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::library_diagnostics::{self, FailureNotice};
 use super::types::MaaState;
@@ -135,9 +137,6 @@ pub fn version(state: &MaaState) -> Result<String, String> {
     }
 }
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use log::info;
-
 /// 标记是否检测到可能缺少 VC++ 运行库
 static VCREDIST_MISSING: AtomicBool = AtomicBool::new(false);
 
@@ -147,7 +146,7 @@ fn set_vcredist_missing(missing: bool) {
 }
 
 /// 设置全局选项 - 保存调试图像（无 Tauri 依赖）
-pub fn maa_set_save_draw_impl(state: &MaaState, enabled: bool) -> Result<bool, String> {
+pub fn maa_set_save_draw(state: &MaaState, enabled: bool) -> Result<bool, String> {
     ensure_loaded(state)?;
     maa_framework::set_save_draw(enabled)
         .map(|_| {
@@ -155,19 +154,6 @@ pub fn maa_set_save_draw_impl(state: &MaaState, enabled: bool) -> Result<bool, S
             true
         })
         .map_err(|e| format!("设置保存调试图像失败: {}", e))
-}
-
-/// 重新尝试加载 MaaFramework 库（无 Tauri 依赖）
-pub fn retry_load_maa_library_impl(state: &MaaState) -> Result<String, String> {
-    info!("retry_load_maa_library");
-    load(state, None)
-}
-
-/// 获取 MaaFramework 动态库加载失败诊断信息（无 Tauri 依赖）
-pub fn get_maa_library_failure_impl(
-    state: &MaaState,
-) -> Result<Option<super::library_diagnostics::FailureNotice>, String> {
-    failure_notice(state)
 }
 
 /// 检查是否检测到 VC++ 运行库缺失（检查后自动清除标记）

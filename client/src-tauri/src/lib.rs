@@ -2,7 +2,7 @@ mod commands;
 mod tray;
 
 use maapetit_config::AppConfigState;
-use maapetit_core::{self as runtime};
+use maapetit_core as runtime;
 pub use maapetit_core::{init_cli, is_elevated};
 use maapetit_maa::MaaState;
 use std::sync::Arc;

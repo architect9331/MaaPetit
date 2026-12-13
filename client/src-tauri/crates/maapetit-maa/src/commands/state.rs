@@ -25,7 +25,7 @@ fn snapshot_instance_state(instance: &mut InstanceRuntime) -> InstanceState {
 }
 
 /// 获取单个实例的运行时状态（供 Tauri 命令与 HTTP Web 服务共用）
-pub fn get_instance_state_impl(
+pub fn get_instance_state(
     state: &MaaState,
     instance_id: &str,
 ) -> Result<InstanceState, String> {
@@ -36,7 +36,7 @@ pub fn get_instance_state_impl(
 }
 
 /// 获取所有实例的状态快照（供 Tauri 命令与 HTTP Web 服务共用）
-pub fn get_all_states_impl(state: &MaaState) -> Result<AllInstanceStates, String> {
+pub fn get_all_states(state: &MaaState) -> Result<AllInstanceStates, String> {
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
     let cached_adb = state.cached_adb_devices.lock().map_err(|e| e.to_string())?;
     let cached_win32 = state
@@ -68,20 +68,15 @@ pub fn get_all_states_impl(state: &MaaState) -> Result<AllInstanceStates, String
 }
 
 /// 将已格式化的日志行输出到 stdout（供 Tauri 命令与外部调用共用）
-pub fn log_to_stdout_impl(message: &str) {
+pub fn log_to_stdout(message: &str) {
     let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S.%3f");
     for line in message.lines() {
         println!("[{timestamp}] {line}");
     }
 }
 
-/// 由前端调用，将已格式化的日志行输出到 stdout
-pub fn log_to_stdout(message: String) {
-    log_to_stdout_impl(&message);
-}
-
 /// 推送一条运行日志到后端缓冲区（供 Tauri 命令与 HTTP Web 服务共用）
-pub fn push_log_impl(
+pub fn push_log(
     state: &MaaState,
     instance_id: &str,
     entry: super::types::LogEntryDto,
@@ -92,7 +87,7 @@ pub fn push_log_impl(
 }
 
 /// 获取所有实例的运行日志（供 Tauri 命令与 HTTP Web 服务共用）
-pub fn get_all_logs_impl(
+pub fn get_all_logs(
     state: &MaaState,
 ) -> Result<HashMap<String, Vec<super::types::LogEntryDto>>, String> {
     let buffer = state.log_buffer.lock().map_err(|e| e.to_string())?;
@@ -104,7 +99,7 @@ pub fn get_all_logs_impl(
 }
 
 /// 清空指定实例的运行日志（供 Tauri 命令与 HTTP Web 服务共用）
-pub fn clear_instance_logs_impl(state: &MaaState, instance_id: &str) -> Result<(), String> {
+pub fn clear_instance_logs(state: &MaaState, instance_id: &str) -> Result<(), String> {
     let mut buffer = state.log_buffer.lock().map_err(|e| e.to_string())?;
     buffer.clear_instance(instance_id);
     Ok(())

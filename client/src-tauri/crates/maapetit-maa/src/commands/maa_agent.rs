@@ -1114,7 +1114,7 @@ async fn start_single_agent(
 }
 
 /// 启动任务的核心实现（Tauri invoke 和 HTTP handler 共享）
-pub async fn start_tasks_impl(
+pub async fn start_tasks(
     events: Arc<EventBus>,
     maa_state: &Arc<MaaState>,
     instance_id: String,
@@ -1127,7 +1127,7 @@ pub async fn start_tasks_impl(
     controller_info: Option<maapetit_telemetry::ControllerInfo>,
 ) -> Result<Vec<i64>, String> {
     let _task_start = super::update::reserve_task_start(maa_state)?;
-    info!("start_tasks_impl called");
+    info!("start_tasks called");
 
     info!("instance_id: {}", instance_id);
     info!("tasks: {:?}", tasks);
@@ -1398,7 +1398,7 @@ pub async fn start_tasks_impl(
         );
         if !valid {
             drop(instances);
-            let _ = stop_agent_impl(maa_state, &instance_id);
+            let _ = stop_agent(maa_state, &instance_id);
             return Err("MXU_PRE_ACTION_CANCELLED".to_string());
         }
     }
@@ -1498,7 +1498,7 @@ pub async fn start_tasks_impl(
     super::utils::emit_state_changed(&events, &instance_id, "task-started");
 
     info!(
-        "[start_tasks] start_tasks_impl completed successfully, returning {} task_ids",
+        "[start_tasks] start_tasks completed successfully, returning {} task_ids",
         task_ids_ret.len()
     );
 
@@ -1506,8 +1506,8 @@ pub async fn start_tasks_impl(
 }
 
 /// 停止所有 Agent 的核心实现（Tauri invoke 和 HTTP handler 共享）
-pub fn stop_agent_impl(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(), String> {
-    info!("stop_agent_impl called for instance: {}", instance_id);
+pub fn stop_agent(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(), String> {
+    info!("stop_agent called for instance: {}", instance_id);
 
     let (clients, children) = {
         let mut instances = maa_state.instances.lock().map_err(|e| e.to_string())?;

@@ -28,12 +28,11 @@ use maapetit_aggregator::{
 };
 use maapetit_config::AppConfigState;
 use maapetit_maa::{
-    acquire_window_hold, connect_controller_impl, destroy_instance_impl,
-    diagnose_win32_windows_impl, emit_callback_event, emit_config_changed, emit_state_changed,
-    find_adb_devices_impl, find_gamescope_instances_impl, find_win32_windows_impl,
-    find_wlroots_sockets_impl, get_cached_image_impl, load_resource_impl, override_pipeline_impl,
-    post_click_impl, post_screencap_impl, release_controller_impl, release_window_hold,
-    run_task_impl, start_tasks_impl, stop_agent_impl, stop_task_impl, AgentConfig,
+    acquire_window_hold, connect_controller, destroy_instance, diagnose_win32_windows,
+    emit_callback_event, emit_config_changed, emit_state_changed, find_adb_devices,
+    find_gamescope_instances, find_win32_windows, find_wlroots_sockets, get_cached_image,
+    load_resource, override_pipeline, post_click, post_screencap, release_controller,
+    release_window_hold, run_task, start_tasks, stop_agent, stop_task, AgentConfig,
     ControllerConfig, EventBus, MaaState, ReleaseControllerOutcome, TaskConfig,
 };
 use maapetit_storage::normalize_path;
@@ -1277,7 +1276,7 @@ async fn handle_put_config(
 /// GET /api/maa/state
 /// 返回所有 Maa 实例状态快照（与 maa_get_all_states invoke 命令返回格式相同）
 async fn handle_get_maa_state(State(state): State<WebState>) -> impl IntoResponse {
-    match maapetit_maa::get_all_states_impl(&state.maa_state) {
+    match maapetit_maa::get_all_states(&state.maa_state) {
         Ok(states) => Json(states).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1320,7 +1319,7 @@ async fn handle_get_maa_initialized(State(state): State<WebState>) -> impl IntoR
 /// GET /api/maa/devices
 /// 扫描并返回 ADB 设备列表（会更新 MaaState 缓存）
 async fn handle_get_adb_devices(State(state): State<WebState>) -> impl IntoResponse {
-    match find_adb_devices_impl(state.maa_state).await {
+    match find_adb_devices(state.maa_state).await {
         Ok(devices) => Json(serde_json::to_value(&devices).unwrap_or_default()).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1343,7 +1342,7 @@ async fn handle_get_win32_windows(
         .get("diagnostics")
         .is_some_and(|value| value == "true")
     {
-        return match diagnose_win32_windows_impl(state.maa_state, class_regex, window_regex).await {
+        return match diagnose_win32_windows(state.maa_state, class_regex, window_regex).await {
             Ok(reason) => Json(serde_json::json!(reason)).into_response(),
             Err(e) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -1352,7 +1351,7 @@ async fn handle_get_win32_windows(
                 .into_response(),
         };
     }
-    match find_win32_windows_impl(state.maa_state, class_regex, window_regex).await {
+    match find_win32_windows(state.maa_state, class_regex, window_regex).await {
         Ok(windows) => Json(serde_json::to_value(&windows).unwrap_or_default()).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1365,7 +1364,7 @@ async fn handle_get_win32_windows(
 /// GET /api/maa/wlroots-sockets
 /// 扫描并返回 WlRoots socket 列表（会更新 MaaState 缓存）
 async fn handle_get_wlroots_sockets(State(state): State<WebState>) -> impl IntoResponse {
-    match find_wlroots_sockets_impl(state.maa_state).await {
+    match find_wlroots_sockets(state.maa_state).await {
         Ok(sockets) => Json(serde_json::to_value(&sockets).unwrap_or_default()).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1378,7 +1377,7 @@ async fn handle_get_wlroots_sockets(State(state): State<WebState>) -> impl IntoR
 /// GET /api/maa/gamescope-instances
 /// 扫描并返回 gamescope 实例列表（会更新 MaaState 缓存）
 async fn handle_get_gamescope_instances(State(state): State<WebState>) -> impl IntoResponse {
-    match find_gamescope_instances_impl(state.maa_state).await {
+    match find_gamescope_instances(state.maa_state).await {
         Ok(instances) => Json(serde_json::to_value(&instances).unwrap_or_default()).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1404,7 +1403,7 @@ async fn handle_destroy_instance(
     State(state): State<WebState>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
-    match destroy_instance_impl(&state.maa_state, &instance_id) {
+    match destroy_instance(&state.maa_state, &instance_id) {
         Ok(()) => {
             emit_state_changed(&state.events, &instance_id, "destroyed");
             Json(serde_json::json!({ "ok": true })).into_response()
@@ -1423,7 +1422,7 @@ async fn handle_release_controller(
     State(state): State<WebState>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
-    match release_controller_impl(&state.maa_state, &instance_id) {
+    match release_controller(&state.maa_state, &instance_id) {
         Ok(outcome) => {
             if outcome == ReleaseControllerOutcome::Released {
                 emit_state_changed(&state.events, &instance_id, "disconnected");
@@ -1513,7 +1512,7 @@ async fn handle_connect_controller(
         emit_callback_event(&events, msg, detail);
     });
 
-    match connect_controller_impl(state.maa_state, instance_id.clone(), config, on_event).await {
+    match connect_controller(state.maa_state, instance_id.clone(), config, on_event).await {
         Ok(conn_id) => {
             emit_state_changed(&state.events, &instance_id, "connected");
             Json(serde_json::json!({ "connId": conn_id })).into_response()
@@ -1578,7 +1577,7 @@ async fn handle_load_resource(
             emit_callback_event(&events, msg, detail);
         });
 
-    match load_resource_impl(
+    match load_resource(
         &state.maa_state,
         &instance_id,
         &paths,
@@ -1609,7 +1608,7 @@ async fn handle_run_task(
     let maa = state.maa_state;
 
     for task in &tasks {
-        match run_task_impl(
+        match run_task(
             &state.events,
             &maa,
             &instance_id,
@@ -1706,7 +1705,7 @@ async fn handle_start_tasks(
 
     ensure_instance_exists(&state.maa_state, &instance_id);
 
-    match start_tasks_impl(
+    match start_tasks(
         state.events.clone(),
         &state.maa_state,
         instance_id,
@@ -1735,7 +1734,7 @@ async fn handle_stop_task(
     State(state): State<WebState>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
-    match stop_task_impl(&state.maa_state, &instance_id) {
+    match stop_task(&state.maa_state, &instance_id) {
         Ok(()) => {
             emit_state_changed(&state.events, &instance_id, "task-stopped");
             Json(serde_json::json!({ "ok": true })).into_response()
@@ -1762,7 +1761,7 @@ async fn handle_override_pipeline(
     axum::extract::Path((instance_id, task_id)): axum::extract::Path<(String, i64)>,
     Json(body): Json<OverridePipelineRequest>,
 ) -> impl IntoResponse {
-    match override_pipeline_impl(
+    match override_pipeline(
         &state.maa_state,
         &instance_id,
         task_id,
@@ -1783,7 +1782,7 @@ async fn handle_stop_agent(
     State(state): State<WebState>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
-    match stop_agent_impl(&state.maa_state, &instance_id) {
+    match stop_agent(&state.maa_state, &instance_id) {
         Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1818,7 +1817,7 @@ async fn handle_post_click(
         }
     };
 
-    match post_click_impl(&state.maa_state, &instance_id, body.x, body.y) {
+    match post_click(&state.maa_state, &instance_id, body.x, body.y) {
         Ok(id) => (StatusCode::OK, Json(serde_json::json!({ "clickId": id }))).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1844,7 +1843,7 @@ async fn handle_get_screenshot(
     let mut fallback_triggered = false;
 
     loop {
-        match get_cached_image_impl(&state.maa_state, &instance_id) {
+        match get_cached_image(&state.maa_state, &instance_id) {
             Ok(data_url) if !data_url.is_empty() => {
                 if let Some(b64) = data_url.strip_prefix("data:image/png;base64,") {
                     use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -1869,7 +1868,7 @@ async fn handle_get_screenshot(
         // 缓存为空时兜底触发一次截图（兼容无订阅者场景）
         if !fallback_triggered {
             fallback_triggered = true;
-            let _ = post_screencap_impl(&state.maa_state, &instance_id);
+            let _ = post_screencap(&state.maa_state, &instance_id);
         }
 
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;

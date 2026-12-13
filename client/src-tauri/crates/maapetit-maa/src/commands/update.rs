@@ -47,7 +47,7 @@ pub fn try_begin_update_install(state: &MaaState) -> Result<bool, String> {
 }
 
 /// 释放更新安装锁的核心实现（不依赖 Tauri）。
-pub fn end_update_install_impl(state: &MaaState) -> Result<(), String> {
+pub fn end_update_install(state: &MaaState) -> Result<(), String> {
     state.update_activity.lock().map_err(|e| e.to_string())?.installing = false;
     Ok(())
 }

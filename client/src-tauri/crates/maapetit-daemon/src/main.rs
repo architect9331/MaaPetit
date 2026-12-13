@@ -16,7 +16,7 @@ use std::time::Duration;
 use clap::{Parser, ValueEnum};
 use maapetit_aggregator::AggregatorState;
 use maapetit_config::AppConfigState;
-use maapetit_core::{self as runtime};
+use maapetit_core as runtime;
 use maapetit_maa::{EventBus, MaaState};
 
 /// 停服阶段等待 HTTP/WS 任务退出的上限时长。

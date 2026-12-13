@@ -327,7 +327,7 @@ fn build_linux_controller_config(
 }
 
 /// 热更新全局 Windows HDR 采集模式与亮度补偿的内部实现（无需重连即可生效亮度与 `auto <-> force`）。
-pub fn set_hdr_capture_settings_impl(mode: &str, brightness: u16) -> Result<(), String> {
+pub fn set_hdr_capture_settings(mode: &str, brightness: u16) -> Result<(), String> {
     let parsed = maapetit_hdr::HdrCaptureMode::from_str_lossy(mode);
     maapetit_hdr::global_config().set(parsed, brightness);
     let clamped = maapetit_hdr::global_config().brightness();
@@ -441,7 +441,7 @@ fn update_instance_controller(
 
 /// 初始化 MaaFramework 的内部实现。
 /// 如果提供 `lib_dir` 则使用该路径，否则自动从 exe 目录/maafw 加载。
-pub fn init_impl(state: &MaaState, lib_dir: Option<String>) -> Result<String, String> {
+pub fn init(state: &MaaState, lib_dir: Option<String>) -> Result<String, String> {
     info!("maa_init called, lib_dir: {:?}", lib_dir);
 
     let lib_path = lib_dir
@@ -469,7 +469,7 @@ pub fn init_impl(state: &MaaState, lib_dir: Option<String>) -> Result<String, St
 }
 
 /// 设置资源目录的内部实现。
-pub fn set_resource_dir_impl(state: &MaaState, resource_dir: &str) -> Result<(), String> {
+pub fn set_resource_dir(state: &MaaState, resource_dir: &str) -> Result<(), String> {
     info!(
         "maa_set_resource_dir called, resource_dir: {}",
         resource_dir
@@ -481,12 +481,12 @@ pub fn set_resource_dir_impl(state: &MaaState, resource_dir: &str) -> Result<(),
 }
 
 /// 获取 MaaFramework 版本的内部实现。
-pub fn get_version_impl(state: &MaaState) -> Result<String, String> {
+pub fn get_version(state: &MaaState) -> Result<String, String> {
     super::maa_library::version(state)
 }
 
 /// 检查 MaaFramework 版本是否满足最小要求的内部实现。
-pub fn check_version_impl(state: &MaaState) -> Result<VersionCheckResult, String> {
+pub fn check_version(state: &MaaState) -> Result<VersionCheckResult, String> {
     debug!("maa_check_version called");
 
     let current_str = super::maa_library::version(state)?;
@@ -515,7 +515,7 @@ pub fn check_version_impl(state: &MaaState) -> Result<VersionCheckResult, String
 
 /// 查找 ADB 设备（结果会缓存到 MaaState）
 /// 查找 ADB 设备的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
-pub async fn find_adb_devices_impl(state: Arc<MaaState>) -> Result<Vec<AdbDevice>, String> {
+pub async fn find_adb_devices(state: Arc<MaaState>) -> Result<Vec<AdbDevice>, String> {
     super::maa_library::ensure_loaded(&state)?;
 
     tokio::task::spawn_blocking(move || {
@@ -537,7 +537,7 @@ pub async fn find_adb_devices_impl(state: Arc<MaaState>) -> Result<Vec<AdbDevice
             *cached = result_devices.clone();
         }
 
-        info!("find_adb_devices_impl: {} device(s)", result_devices.len());
+        info!("find_adb_devices: {} device(s)", result_devices.len());
         Ok(result_devices)
     })
     .await
@@ -937,7 +937,7 @@ mod win32_window_probe {
 }
 
 /// 查找桌面窗口的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
-pub async fn find_win32_windows_impl(
+pub async fn find_win32_windows(
     state: Arc<MaaState>,
     class_regex: Option<String>,
     window_regex: Option<String>,
@@ -947,7 +947,7 @@ pub async fn find_win32_windows_impl(
         .map(|(windows, _)| windows)
 }
 
-pub async fn diagnose_win32_windows_impl(
+pub async fn diagnose_win32_windows(
     state: Arc<MaaState>,
     class_regex: Option<String>,
     window_regex: Option<String>,
@@ -1099,7 +1099,7 @@ async fn discover_desktop_windows(
                     })
                     .collect();
                 warn!(
-                    "find_win32_windows_impl: 0 matched window(s) (enum_total={}, toolkit_total={}, {}, class_regex={:?}, window_regex={:?}, near_misses=[{}])",
+                    "find_win32_windows: 0 matched window(s) (enum_total={}, toolkit_total={}, {}, class_regex={:?}, window_regex={:?}, near_misses=[{}])",
                     enum_count,
                     toolkit_count,
                     win32_window_probe::describe_monitors(),
@@ -1125,7 +1125,7 @@ async fn discover_desktop_windows(
                     })
                     .collect();
                 info!(
-                    "find_win32_windows_impl: {} window(s) (enum_total={}, toolkit_total={}, {}): [{}]",
+                    "find_win32_windows: {} window(s) (enum_total={}, toolkit_total={}, {}): [{}]",
                     result_windows.len(),
                     enum_count,
                     toolkit_count,
@@ -1137,7 +1137,7 @@ async fn discover_desktop_windows(
 
         #[cfg(not(target_os = "windows"))]
         info!(
-            "find_win32_windows_impl: {} window(s)",
+            "find_win32_windows: {} window(s)",
             result_windows.len()
         );
 
@@ -1149,7 +1149,7 @@ async fn discover_desktop_windows(
 
 /// 查找 WlRoots 可用的 Wayland socket（结果会缓存到 MaaState）
 /// 内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
-pub async fn find_wlroots_sockets_impl(state: Arc<MaaState>) -> Result<Vec<String>, String> {
+pub async fn find_wlroots_sockets(state: Arc<MaaState>) -> Result<Vec<String>, String> {
     super::maa_library::ensure_loaded(&state)?;
 
     tokio::task::spawn_blocking(move || {
@@ -1171,7 +1171,7 @@ pub async fn find_wlroots_sockets_impl(state: Arc<MaaState>) -> Result<Vec<Strin
         }
 
         info!(
-            "find_wlroots_sockets_impl: {} wlroots socket(s)",
+            "find_wlroots_sockets: {} wlroots socket(s)",
             result_sockets.len()
         );
         Ok(result_sockets)
@@ -1182,7 +1182,7 @@ pub async fn find_wlroots_sockets_impl(state: Arc<MaaState>) -> Result<Vec<Strin
 
 /// 查找 gamescope 实例（同一 display 上的 PipeWire 截图节点 + libei EIS socket）
 /// 内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
-pub async fn find_gamescope_instances_impl(
+pub async fn find_gamescope_instances(
     state: Arc<MaaState>,
 ) -> Result<Vec<GamescopeInstance>, String> {
     super::maa_library::ensure_loaded(&state)?;
@@ -1209,7 +1209,7 @@ pub async fn find_gamescope_instances_impl(
         }
 
         info!(
-            "find_gamescope_instances_impl: {} instance(s)",
+            "find_gamescope_instances: {} instance(s)",
             result_instances.len()
         );
         Ok(result_instances)
@@ -1223,7 +1223,7 @@ pub async fn find_gamescope_instances_impl(
 // ============================================================================
 
 /// 创建实例的内部实现（幂等操作，实例已存在时直接返回成功）。
-pub fn create_instance_impl(state: &MaaState, instance_id: &str) -> Result<(), String> {
+pub fn create_instance(state: &MaaState, instance_id: &str) -> Result<(), String> {
     info!("maa_create_instance called, instance_id: {}", instance_id);
 
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
@@ -1242,8 +1242,8 @@ pub fn create_instance_impl(state: &MaaState, instance_id: &str) -> Result<(), S
 }
 
 /// 销毁实例的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
-pub fn destroy_instance_impl(state: &Arc<MaaState>, instance_id: &str) -> Result<(), String> {
-    info!("destroy_instance_impl called, instance_id: {}", instance_id);
+pub fn destroy_instance(state: &Arc<MaaState>, instance_id: &str) -> Result<(), String> {
+    info!("destroy_instance called, instance_id: {}", instance_id);
 
     let (removed_instance, cleanup_config) = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
@@ -1254,7 +1254,7 @@ pub fn destroy_instance_impl(state: &Arc<MaaState>, instance_id: &str) -> Result
 
         let cleanup_config = if removed_instance.is_some() {
             info!(
-                "destroy_instance_impl success, instance_id: {}",
+                "destroy_instance success, instance_id: {}",
                 instance_id
             );
             old_config.filter(|cfg| {
@@ -1264,7 +1264,7 @@ pub fn destroy_instance_impl(state: &Arc<MaaState>, instance_id: &str) -> Result
             })
         } else {
             warn!(
-                "destroy_instance_impl: instance not found, instance_id: {}",
+                "destroy_instance: instance not found, instance_id: {}",
                 instance_id
             );
             None
@@ -1308,7 +1308,7 @@ pub enum ReleaseControllerOutcome {
 ///
 /// 释放控制器以及持有它的 Tasker 和 Agent；连接池中没有其他实例在用的控制器也一并释放，
 /// 截图会话才会真正关闭。实例、已加载的资源、运行日志和任务结果都保留，下次开始任务时重新连接即可。
-pub fn release_controller_impl(
+pub fn release_controller(
     state: &Arc<MaaState>,
     instance_id: &str,
 ) -> Result<ReleaseControllerOutcome, String> {
@@ -1330,7 +1330,7 @@ pub fn release_controller_impl(
     }
 
     // Agent 持有控制器守卫，先停掉（同时递增启动代数，作废在途的 Agent 启动）。
-    super::maa_agent::stop_agent_impl(state, instance_id)?;
+    super::maa_agent::stop_agent(state, instance_id)?;
 
     let (old_tasker, old_ctrl, cleanup_config) = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
@@ -1369,7 +1369,7 @@ pub fn release_controller_impl(
     });
     drop(removed_pool_ctrl);
 
-    info!("release_controller_impl: released instance {}", instance_id);
+    info!("release_controller: released instance {}", instance_id);
     Ok(ReleaseControllerOutcome::Released)
 }
 // ============================================================================
@@ -1563,7 +1563,7 @@ fn connect_win32_ordered(
 
 /// 连接控制器的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）。
 /// `on_event(message, details)` 用于向客户端推送 Maa 回调事件。
-pub async fn connect_controller_impl(
+pub async fn connect_controller(
     state_arc: Arc<MaaState>,
     instance_id: String,
     config: ControllerConfig,
@@ -1891,7 +1891,7 @@ pub async fn connect_controller_impl(
 }
 
 /// 获取连接状态的内部实现（通过 MaaControllerConnected API 查询）。
-pub fn get_connection_status_impl(
+pub fn get_connection_status(
     state: &MaaState,
     instance_id: &str,
 ) -> Result<ConnectionStatus, String> {
@@ -1910,7 +1910,7 @@ pub fn get_connection_status_impl(
 // ============================================================================
 
 /// 加载资源的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
-pub fn load_resource_impl(
+pub fn load_resource(
     state: &MaaState,
     instance_id: &str,
     paths: &[String],
@@ -1918,7 +1918,7 @@ pub fn load_resource_impl(
     events: Option<&Arc<EventBus>>,
 ) -> Result<Vec<i64>, String> {
     info!(
-        "load_resource_impl called, instance: {}, paths: {:?}",
+        "load_resource called, instance: {}, paths: {:?}",
         instance_id, paths
     );
 
@@ -1972,7 +1972,7 @@ pub fn load_resource_impl(
 }
 
 /// 检查资源是否已加载的内部实现（通过 MaaResourceLoaded API 查询）。
-pub fn is_resource_loaded_impl(state: &MaaState, instance_id: &str) -> Result<bool, String> {
+pub fn is_resource_loaded(state: &MaaState, instance_id: &str) -> Result<bool, String> {
     let instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get(instance_id).ok_or("Instance not found")?;
 
@@ -1980,7 +1980,7 @@ pub fn is_resource_loaded_impl(state: &MaaState, instance_id: &str) -> Result<bo
 }
 
 /// 获取已加载资源 hash 值的内部实现（用于完整性校验）。
-pub fn get_resource_hash_impl(
+pub fn get_resource_hash(
     state: &MaaState,
     instance_id: &str,
 ) -> Result<Option<String>, String> {
@@ -2000,7 +2000,7 @@ pub fn get_resource_hash_impl(
 }
 
 /// 销毁资源的内部实现（用于切换资源时重新创建）。
-pub fn destroy_resource_impl(state: &MaaState, instance_id: &str) -> Result<(), String> {
+pub fn destroy_resource(state: &MaaState, instance_id: &str) -> Result<(), String> {
     let (old_tasker, old_resource) = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances
@@ -2022,7 +2022,7 @@ pub fn destroy_resource_impl(state: &MaaState, instance_id: &str) -> Result<(), 
 
 /// 运行任务（异步，通过回调通知完成状态）
 /// 运行单个任务的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
-pub fn run_task_impl(
+pub fn run_task(
     events: &Arc<EventBus>,
     state: &Arc<MaaState>,
     instance_id: &str,
@@ -2127,7 +2127,7 @@ pub fn run_task_impl(
 }
 
 /// 获取任务状态的内部实现。
-pub fn get_task_status_impl(
+pub fn get_task_status(
     state: &MaaState,
     instance_id: &str,
     task_id: i64,
@@ -2183,7 +2183,7 @@ pub(super) fn clear_previous_stop_request(instance_id: &str) {
 }
 
 /// 取走一次停止请求标记的内部实现：返回 true 表示本轮由用户主动停止。
-pub fn take_stop_request_impl(instance_id: &str) -> bool {
+pub fn take_stop_request(instance_id: &str) -> bool {
     if let Ok(mut map) = stop_requests().lock() {
         let now = Instant::now();
         map.retain(|_, at| now.duration_since(*at) < STOP_REQUEST_TTL);
@@ -2196,7 +2196,7 @@ pub fn take_stop_request_impl(instance_id: &str) -> bool {
 
 /// 停止任务
 /// 停止任务的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
-pub fn stop_task_impl(state: &MaaState, instance_id: &str) -> Result<(), String> {
+pub fn stop_task(state: &MaaState, instance_id: &str) -> Result<(), String> {
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
     instance.start_generation = instance.start_generation.wrapping_add(1);
@@ -2248,7 +2248,7 @@ pub fn stop_task_impl(state: &MaaState, instance_id: &str) -> Result<(), String>
 
 /// 覆盖已提交任务的 Pipeline 配置（用于运行中修改尚未执行的任务选项）
 /// 内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
-pub fn override_pipeline_impl(
+pub fn override_pipeline(
     state: &Arc<MaaState>,
     instance_id: &str,
     task_id: i64,
@@ -2264,7 +2264,7 @@ pub fn override_pipeline_impl(
 }
 
 /// 检查实例是否正在运行的内部实现。
-pub fn is_running_impl(state: &MaaState, instance_id: &str) -> Result<bool, String> {
+pub fn is_running(state: &MaaState, instance_id: &str) -> Result<bool, String> {
     let instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get(instance_id).ok_or("Instance not found")?;
 
@@ -2276,7 +2276,7 @@ pub fn is_running_impl(state: &MaaState, instance_id: &str) -> Result<bool, Stri
 // ============================================================================
 
 /// 发起点击请求（内部实现）
-pub fn post_click_impl(state: &MaaState, instance_id: &str, x: i32, y: i32) -> Result<i64, String> {
+pub fn post_click(state: &MaaState, instance_id: &str, x: i32, y: i32) -> Result<i64, String> {
     let instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get(instance_id).ok_or("Instance not found")?;
     let controller = instance
@@ -2291,7 +2291,7 @@ pub fn post_click_impl(state: &MaaState, instance_id: &str, x: i32, y: i32) -> R
 // ============================================================================
 
 /// 发起截图请求（内部实现）
-pub fn post_screencap_impl(state: &MaaState, instance_id: &str) -> Result<i64, String> {
+pub fn post_screencap(state: &MaaState, instance_id: &str) -> Result<i64, String> {
     let instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get(instance_id).ok_or("Instance not found")?;
     let controller = instance
@@ -2302,7 +2302,7 @@ pub fn post_screencap_impl(state: &MaaState, instance_id: &str) -> Result<i64, S
 }
 
 /// 获取缓存的截图（内部实现，返回 base64 编码的 PNG 图像）
-pub fn get_cached_image_impl(state: &MaaState, instance_id: &str) -> Result<String, String> {
+pub fn get_cached_image(state: &MaaState, instance_id: &str) -> Result<String, String> {
     let instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get(instance_id).ok_or("Instance not found")?;
     let controller = instance
@@ -2325,7 +2325,7 @@ pub fn get_cached_image_impl(state: &MaaState, instance_id: &str) -> Result<Stri
 }
 
 /// 订阅实例实时截图的内部实现（须在 tokio 运行时上下文中调用）。
-pub fn screenshot_subscribe_impl(
+pub fn screenshot_subscribe(
     state: Arc<MaaState>,
     instance_id: String,
     subscriber_id: String,
@@ -2344,7 +2344,7 @@ pub fn screenshot_subscribe_impl(
 }
 
 /// 取消实例实时截图订阅的内部实现。
-pub fn screenshot_unsubscribe_impl(
+pub fn screenshot_unsubscribe(
     state: &MaaState,
     instance_id: &str,
     subscriber_id: &str,
@@ -2688,23 +2688,23 @@ mod stop_request_tests {
         let id = "unit-test-restart";
         record_stop_request(id);
         clear_previous_stop_request(id);
-        assert!(!take_stop_request_impl(id));
+        assert!(!take_stop_request(id));
         record_stop_request(id);
-        assert!(take_stop_request_impl(id));
+        assert!(take_stop_request(id));
     }
 
     #[test]
     fn stop_request_is_single_use() {
         let id = "unit-test-single-use";
         record_stop_request(id);
-        assert!(take_stop_request_impl(id));
-        assert!(!take_stop_request_impl(id));
+        assert!(take_stop_request(id));
+        assert!(!take_stop_request(id));
     }
 
     #[test]
     fn stop_request_is_per_instance() {
         record_stop_request("unit-test-a");
-        assert!(!take_stop_request_impl("unit-test-b"));
-        assert!(take_stop_request_impl("unit-test-a"));
+        assert!(!take_stop_request("unit-test-b"));
+        assert!(take_stop_request("unit-test-a"));
     }
 }

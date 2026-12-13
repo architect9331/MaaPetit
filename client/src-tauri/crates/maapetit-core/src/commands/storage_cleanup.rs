@@ -1243,7 +1243,7 @@ pub fn compute_storage_usage(
 }
 
 /// 仅按分区容量上限裁剪超标日志与调试产物（无 Tauri 依赖，不受按天保留策略影响）。
-pub async fn trim_log_budgets_impl(
+pub async fn trim_log_budgets(
     state: Arc<MaaState>,
     exclude_file_name: Option<String>,
 ) -> Result<CleanupStats, String> {
@@ -1258,7 +1258,7 @@ pub async fn trim_log_budgets_impl(
 }
 
 /// 查询当前本地日志与缓存空间占用统计（无 Tauri 依赖）。
-pub async fn get_storage_usage_impl(
+pub async fn get_storage_usage(
     pending_update_path: Option<String>,
 ) -> Result<StorageUsageReport, String> {
     let data_dir = get_app_data_dir()?;
@@ -1274,7 +1274,7 @@ pub async fn get_storage_usage_impl(
 }
 
 /// 清理 `cache/` 目录中的孤立下载文件与可重建缓存（无 Tauri 依赖）。
-pub async fn cleanup_cache_artifacts_impl(
+pub async fn cleanup_cache_artifacts(
     pending_update_path: Option<String>,
     force_manual: Option<bool>,
     pearpal_window_open: bool,
@@ -1300,7 +1300,7 @@ pub async fn cleanup_cache_artifacts_impl(
 }
 
 /// 手动删除当前未使用的独立 WebView2 运行时目录（无 Tauri 依赖）。
-pub async fn clear_unused_webview2_runtime_impl(confirmed: bool) -> Result<CleanupStats, String> {
+pub async fn clear_unused_webview2_runtime(confirmed: bool) -> Result<CleanupStats, String> {
     if !confirmed {
         return Err("请在设置中确认删除未使用的 WebView2 运行时".to_string());
     }

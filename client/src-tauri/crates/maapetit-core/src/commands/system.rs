@@ -259,7 +259,7 @@ pub fn get_process_path_from_hwnd(hwnd: u64) -> Result<String, String> {
 }
 
 /// 设置前置动作停止标志（无 Tauri 依赖）
-pub fn set_pre_action_stop_impl(
+pub fn set_pre_action_stop(
     state: &MaaState,
     instance_id: String,
     stop: bool,
@@ -277,7 +277,7 @@ pub fn set_pre_action_stop_impl(
 }
 
 /// 执行前置动作（无 Tauri 依赖）
-pub async fn run_action_impl(
+pub async fn run_action(
     state: &MaaState,
     instance_id: String,
     program: String,
@@ -363,7 +363,7 @@ pub async fn run_action_impl(
 /// 与 `run_action` 不同：`args` 直接以数组形式传入，不做 shell 分词，从而完整保留
 /// 由 option 序列化得到的单行紧凑 JSON 参数（含引号、花括号）。始终等待进程退出，
 /// 并复用 `pre_action_stop_requests` 支持前置阶段的取消。
-pub async fn run_pretask_impl(
+pub async fn run_pretask(
     state: &MaaState,
     instance_id: String,
     program: String,
@@ -718,7 +718,7 @@ unsafe extern "system" {
 }
 
 /// 注册全局鼠标按键快捷键核心实现（无 Tauri 依赖，仅支持中键 0x04 与侧键 0x05/0x06）。
-pub fn set_mouse_hotkeys_impl(
+pub fn set_mouse_hotkeys(
     #[allow(unused_variables)] events: Arc<EventBus>,
     #[allow(unused_variables)] bindings: Vec<MouseHotkeyBinding>,
 ) {
