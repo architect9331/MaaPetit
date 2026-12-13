@@ -658,6 +658,8 @@ export const maaService = {
         entries: tasks.map(task => task.entry),
       }),
     };
+    const powerOption = useAppStore.getState().globalOptionValues?.TaskKeepAwake;
+    const keepAwake = powerOption?.type === 'select' ? powerOption.caseName : 'System';
     log.info('启动任务, 实例:', instanceId, ', 任务数:', tasks.length, ', cwd:', cwd || '.');
     tasks.forEach((task, i) => {
       if (task.entry === 'MXU_LAUNCH' || task.entry === 'MXU_WEBHOOK') {
@@ -690,6 +692,7 @@ export const maaService = {
           tcp_compat_mode: tcpCompatMode || false,
           pi_envs: agentConfigs && agentConfigs.length > 0 && piEnvs ? piEnvs : null,
           controller_info: controllerInfo ?? null,
+          keep_awake: keepAwake,
         },
       );
       log.info('任务已提交 (HTTP), taskIds:', result.taskIds);
@@ -704,6 +707,7 @@ export const maaService = {
       tcpCompatMode: tcpCompatMode || false,
       piEnvs: hasAgent && piEnvs ? piEnvs : null,
       controllerInfo: controllerInfo ?? null,
+      keepAwake,
     });
     log.info('任务已提交, taskIds:', taskIds);
     return taskIds;

@@ -1653,6 +1653,8 @@ struct StartTasksRequest {
     pi_envs: Option<std::collections::HashMap<String, String>>,
     #[serde(default)]
     reset_state: Option<bool>,
+    #[serde(default)]
+    keep_awake: Option<String>,
     /// 当前 controller 描述，仅用于遥测埋点
     #[serde(default)]
     controller_info: Option<ControllerInfo>,
@@ -1750,6 +1752,7 @@ async fn handle_start_tasks(
             tcp_compat_mode: body.tcp_compat_mode.unwrap_or(false),
             pi_envs: body.pi_envs,
             reset_state: body.reset_state.unwrap_or(true),
+            keep_awake: body.keep_awake,
             controller_info: body.controller_info,
         },
     )

@@ -96,6 +96,10 @@ pub fn handle_task_callback(
                 state.overall_status =
                     Some(if has_failed { "Failed" } else { "Succeeded" }.to_string());
                 instance.task_ids.clear();
+                #[cfg(windows)]
+                {
+                    instance.task_power = None;
+                }
             }
 
             all_completed

@@ -173,7 +173,8 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | 设置组 `setting.name` | 中文名称 | 默认展开 | 包含的 `global_option` 键 |
 | --- | --- | --- | --- |
 | `game_keys` | 游戏键位与对话辅助 | `true` | `GameKey_Skip`, `AssistDialogueChoice`, `AssistDialogueChoiceSkipNpc`, `AssistDialogueChoiceBlacklist` |
-| `runtime_behavior` | 运行行为 | `true` | `FocusLostBehavior`, `GameDisplayProfile`, `MouseMotionSpeed` |
+| `runtime_behavior` | 运行行为 | `true` | `FocusLostBehavior`, `TaskKeepAwake`, `GameDisplayProfile`, `MouseMotionSpeed` |
+| `TaskKeepAwake` | 任务运行期间防止自动睡眠（Windows） | `select` | `"System"` | `Off`、`System`（允许息屏）、`Display`（屏幕常亮） |
 | `pickup_assist` | 自动拾取过滤 | `false` | `AssistPickupAllowPick`, `AssistPickupAllowHarvest`, `AssistPickupAllowSnowball`, `AssistPickupAllowOpen`, `AssistPickupWhitelist`, `AssistPickupBlacklist` |
 
 ### 全量选项参考表（共 67 项）

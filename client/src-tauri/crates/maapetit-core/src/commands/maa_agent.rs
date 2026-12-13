@@ -1138,6 +1138,7 @@ pub struct TaskStart {
     pub tcp_compat_mode: bool,
     pub pi_envs: Option<HashMap<String, String>>,
     pub reset_state: bool,
+    pub keep_awake: Option<String>,
     pub controller_info: Option<ControllerInfo>,
 }
 
@@ -1155,8 +1156,11 @@ pub async fn start_tasks_impl(
         tcp_compat_mode,
         pi_envs,
         reset_state,
+        keep_awake,
         controller_info,
     } = start;
+    #[cfg(not(windows))]
+    let _ = keep_awake;
     let _task_start = super::update::reserve_task_start(maa_state)?;
     info!("start_tasks_impl called");
 
@@ -1512,6 +1516,16 @@ pub async fn start_tasks_impl(
             instance.task_ids = task_ids;
         } else {
             instance.task_ids.extend(task_ids);
+        }
+        #[cfg(windows)]
+        if reset_state || instance.task_power.is_none() {
+            let active_queue = tasks.iter().any(|task| task.entry != "MaaPetit_Exploration");
+            instance.task_power = super::task_power::TaskPower::start(
+                maa_state,
+                &instance_id,
+                keep_awake.as_deref(),
+                active_queue && !task_ids_ret.is_empty(),
+            );
         }
         debug!("[start_tasks] TaskRunState updated");
         drop(telemetry_posting);

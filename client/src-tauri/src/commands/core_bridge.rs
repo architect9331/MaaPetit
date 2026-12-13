@@ -527,6 +527,7 @@ pub async fn maa_start_tasks(
     tcp_compat_mode: bool,
     pi_envs: Option<HashMap<String, String>>,
     reset_state: Option<bool>,
+    keep_awake: Option<String>,
     controller_info: Option<ControllerInfo>,
 ) -> Result<Vec<i64>, String> {
     maa_agent::start_tasks_impl(
@@ -540,6 +541,7 @@ pub async fn maa_start_tasks(
             tcp_compat_mode,
             pi_envs,
             reset_state: reset_state.unwrap_or(true),
+            keep_awake,
             controller_info,
         },
     )
