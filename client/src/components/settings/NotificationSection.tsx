@@ -54,7 +54,13 @@ function summarizeChannel(config: ExternalNotificationConfig): string {
   }
   const url = config.url?.trim();
   if (!url) return '尚未填写推送地址，请展开配置';
-  return url.length > 64 ? `${url.slice(0, 60)}…` : url;
+  try {
+    const { protocol, origin } = new URL(url);
+    if (protocol === 'https:' || protocol === 'http:') return origin;
+  } catch {
+    // A partially entered URL can still contain credentials.
+  }
+  return '••••••';
 }
 
 function formatClock(timestamp: number): string {
@@ -408,8 +414,8 @@ export function NotificationSection() {
 
         return (
           <article key={config.id} className="mp-card">
-            <div className="px-4 py-3 flex items-center justify-between gap-4">
-              <div className="min-w-0 flex-1 flex items-center gap-3">
+            <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0 flex-1 basis-48 flex items-center gap-3">
                 <span
                   className={clsx(
                     'w-2 h-2 rounded-full shrink-0',
@@ -447,7 +453,7 @@ export function NotificationSection() {
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-text-secondary">{t('notification.channelAutomatic')}</span>
                   <SwitchButton
-                    ariaLabel={t('notification.channelAutomatic')}
+                    ariaLabel={`${channelName(config)} · ${t('notification.channelAutomatic')}`}
                     value={config.enabled !== false}
                     onChange={(enabled) => updateExternalNotificationConfig(config.id, { ...config, enabled })}
                   />
