@@ -271,18 +271,11 @@
     },
     "timeout": 7200000
   },
-  "MaaPetit_RecipeExplore": {"recognition":"DirectHit","action":"Custom","custom_action":"maapetit.recipe_explore","timeout":600000},
-  "MaaPetit_RecipeSurvey": {
+  "MaaPetit_RecipeExplore": {
     "recognition": "DirectHit",
     "action": "Custom",
-    "custom_action": "maapetit.recipe_survey",
-    "timeout": 3600000
-  },
-  "MaaPetit_RecipeHint": {
-    "recognition": "DirectHit",
-    "action": "Custom",
-    "custom_action": "maapetit.recipe_hint",
-    "timeout": 3600000
+    "custom_action": "maapetit.recipe_explore",
+    "timeout": 7200000
   },
   "MaaPetit_AutoCook": {
     "recognition": "DirectHit",

@@ -1,14 +1,14 @@
 """Cooking exploration: recipe history."""
 import hashlib
 import json
-from .daily.runtime import RESOURCE
+from maapetit.paths import app_root
 
 
 def history_path(uid):
     if not uid.startswith("uid") or not uid[3:].isdecimal() or len(uid) < 9:
         return None
     key = hashlib.sha256(uid.encode()).hexdigest()[:20]
-    return RESOURCE.parent / "config" / "recipe_history" / (key + ".json")
+    return app_root() / "config" / "recipe_history" / (key + ".json")
 
 
 def load_names(path):

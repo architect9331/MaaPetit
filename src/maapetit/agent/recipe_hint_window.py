@@ -122,8 +122,14 @@ def service_messages():
         u.TranslateMessage(win.byref(message))
         u.DispatchMessageW(win.byref(message))
 
+_set_dpi_context = api(u, "SetThreadDpiAwarenessContext", t.HANDLE, t.HANDLE)
+
 def configure_dpi():
-    api(u, "SetThreadDpiAwarenessContext", t.HANDLE, t.HANDLE)(t.HANDLE(-4))
+    return _set_dpi_context(t.HANDLE(-4))
+
+def restore_dpi(previous):
+    if previous:
+        _set_dpi_context(previous)
 
 def game_is_foreground(hwnd):
     return foreground() == hwnd

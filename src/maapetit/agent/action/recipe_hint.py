@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import sys
-import time
 import unicodedata
 from typing import Any, cast
 
@@ -17,7 +16,7 @@ from maapetit.agent.daily.runtime import RESOURCE, Runtime
 from maapetit.agent.game_view import DisplayProfile, parse_game_frame
 from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.navigation.controller import is_win32_controller_info
-from maapetit.agent.recipe_survey import RecipeSurvey, read_card, read_exploration_picker
+from maapetit.agent.recipe_survey import read_exploration_picker
 from maapetit.agent.registration import agent_action
 
 
@@ -81,9 +80,8 @@ def read_dish(runtime: Runtime, vision: CookingVision, frame) -> str:
     return ""
 
 
-class _RecipeOverlayAction(CustomAction):
-    survey_mode = False
-
+@agent_action("maapetit.recipe_hint")
+class RecipeHintAction(CustomAction):
     def run(self, context, argv):
         return self.run_overlay(context)
 
@@ -95,13 +93,14 @@ class _RecipeOverlayAction(CustomAction):
             runtime.log("菜谱解锁提示需要连接 Windows 游戏窗口。")
             return False
 
-        from maapetit.agent.recipe_hint_window import Overlay, configure_dpi, game_exists, game_is_foreground, service_messages
+        from maapetit.agent.recipe_hint_window import (
+            Overlay, configure_dpi, game_exists, game_is_foreground, restore_dpi, service_messages,
+        )
 
         recipes_path = RESOURCE / "data" / "cuisine_recipes.json"
         data = json.loads(recipes_path.read_text(encoding="utf-8"))
         recipes = {recipe_key(recipe["name"]): recipe for recipe in data}
         vision = CookingVision()
-        survey = RecipeSurvey(recipes, RESOURCE / "data/cuisine_unlocks.json", recipe_key, recipe_card) if self.survey_mode else None
 
         def read_text(crop):
             image = cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
@@ -109,31 +108,22 @@ class _RecipeOverlayAction(CustomAction):
             return max(hits, key=lambda hit: hit.score).text if hits else ""
 
         hwnd = info["hwnd"]
-        configure_dpi()
-        overlay = Overlay()
+        prev_dpi = configure_dpi()
+        overlay = None
         previous = ""
         waiting = True
         try:
-            runtime.log("菜谱补全预览已启动。请逐一选择菜谱卡片。" if survey else "菜谱解锁提示已启动。请切到游戏并选择「待掌握」菜肴。")
+            overlay = Overlay()
+            runtime.log("菜谱解锁提示已启动。请切到游戏并选择「待掌握」菜肴。")
             while not runtime.stopped and game_exists(hwnd):
                 service_messages()
                 if not game_is_foreground(hwnd):
                     overlay.hide()
-                    if survey:
-                        survey.update(None)
                     previous = ""
-                    time.sleep(0.15)
+                    runtime.sleep(0.15)
                     continue
                 captured = controller.post_screencap().wait()
                 frame = overlay_frame(controller.cached_image, runtime.display_profile) if captured.succeeded else None
-                if survey:
-                    card = survey.update(read_card(frame, vision, read_text))
-                    if card and game_is_foreground(hwnd) and not runtime.stopped:
-                        overlay.display(hwnd, card)
-                    else:
-                        overlay.hide()
-                    time.sleep(0.2)
-                    continue
                 text = read_dish(runtime, vision, frame)
                 if waiting and not text and frame is not None and frame.size:
                     view = frame
@@ -142,7 +132,7 @@ class _RecipeOverlayAction(CustomAction):
                         waiting = False
                     elif game_is_foreground(hwnd) and not runtime.stopped:
                         overlay.display(hwnd, "等待进入烹饪界面\n请打开烹饪界面并选择待掌握菜谱")
-                        time.sleep(.5)
+                        runtime.sleep(0.5)
                         continue
                 if text:
                     waiting = False
@@ -153,17 +143,9 @@ class _RecipeOverlayAction(CustomAction):
                 else:
                     overlay.hide()
                 previous = key
-                time.sleep(0.2)
+                runtime.sleep(0.2)
         finally:
-            overlay.close()
+            if overlay is not None:
+                overlay.close()
+            restore_dpi(prev_dpi)
         return True
-
-
-@agent_action("maapetit.recipe_hint")
-class RecipeHintAction(_RecipeOverlayAction):
-    pass
-
-
-@agent_action("maapetit.recipe_survey")
-class RecipeSurveyAction(_RecipeOverlayAction):
-    survey_mode = True
