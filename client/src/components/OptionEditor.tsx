@@ -35,7 +35,9 @@ import {
   getInputMinFilled,
   normalizeInputFieldValue,
 } from '@/utils/inputOptionValidation';
+import { screenshotDirectories } from '@/utils/screenshotFolder';
 import { stripInlineRichText } from '@/utils/richText';
+import { matchesPinyinQuery } from '@/utils/pinyinSearch';
 import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
 import { GameKeyInput } from './GameKeyInput';
 import { MovementStepsEditor } from './MovementStepsEditor';
@@ -296,6 +298,7 @@ function OptionDescription({
 /** 输入字段组件，支持验证 */
 function InputField({
   input,
+  defaultDirectory,
   value,
   onChange,
   langKey,
@@ -309,6 +312,7 @@ function InputField({
   t,
 }: {
   input: InputItem;
+  defaultDirectory?: string;
   value: string;
   onChange: (val: string) => void;
   langKey: string;
@@ -385,6 +389,7 @@ function InputField({
         ) : input.input_type === 'file' || input.input_type === 'directory' ? (
           <FileInput
             directory={input.input_type === 'directory'}
+            defaultDirectory={defaultDirectory}
             value={value}
             onChange={onChange}
             placeholder={inputPlaceholder}
@@ -846,6 +851,7 @@ export function OptionEditor({
             <InputField
               key={input.name}
               input={input}
+              defaultDirectory={screenshotDirectories.get(optionKey)}
               labelContent={inline ? labelContent : undefined}
               value={inputValue}
               isHotkey={isHotkey}
@@ -1042,14 +1048,11 @@ function OptionSelectComboBox({
 
   const selectedOption = options.find((opt) => opt.value === value);
 
-  // 过滤选项：label 可能含行内 Markdown（图标等），按去掉标记的纯文本匹配
+  // 过滤选项：label 可能含行内 Markdown（图标等），按去掉标记的纯文本与拼音匹配
   const filteredOptions = useMemo(() => {
     if (!searchQuery.trim()) return options;
-    const query = searchQuery.toLowerCase();
-    return options.filter(
-      (opt) =>
-        stripInlineRichText(opt.label).toLowerCase().includes(query) ||
-        opt.value.toLowerCase().includes(query),
+    return options.filter((opt) =>
+      matchesPinyinQuery(searchQuery, stripInlineRichText(opt.label), opt.value),
     );
   }, [options, searchQuery]);
 

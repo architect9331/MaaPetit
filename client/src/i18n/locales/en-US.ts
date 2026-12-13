@@ -1,5 +1,7 @@
 export default {
   handbook: {
+    advancedIslet: "Advanced",
+    notVisited: "Not Visited",
     "candidateFormula": "Candidate formula",
     "freeCooking": "Free cooking",
     "isletTierEstimate": "This islet’s rates are unverified. The chart shows the usual distribution.",
@@ -278,6 +280,14 @@ export default {
       "gotIt": "Got it"
   },
   aggregator: {
+    reportRiskAction: "Report Notice",
+    reportRiskBannerTitle: "Price Posting & Reporting Notice",
+    reportRiskBannerBody: "Check current in-game prices before posting or reporting to avoid incorrect or false reports.",
+    reportRiskDialogTitle: "Price Reporting Notice",
+    reportRiskDialogBody: "This notice does not submit or record a report. To report an unusual price, verify it and follow the rules on the original site.",
+    reportRiskTarget: "Listing",
+    reportRiskOpenSite: "Open Original Site",
+    reportRiskAcknowledge: "Got It",
     "tabTitle": "Community market",
     "channelsLabel": "Market channels",
     "channels": {
@@ -298,6 +308,16 @@ export default {
     "identityTitle": "Saved identity",
     "identityHint": "Saved on this device to prefill posts. Ownership credentials also stay on this device.",
     "identitySaved": "Identity saved",
+    "identityLabel": "Label (optional)",
+    "identityLabelPlaceholder": "e.g. Main / Alt",
+    "identityDefault": "Default",
+    "setDefaultIdentity": "Set as default",
+    "addIdentity": "Add identity",
+    "removeIdentity": "Remove identity",
+    "identityEmpty": "No saved identities yet. Click below to add one.",
+    "switchIdentity": "Switch identity",
+    "customIdentity": "Custom / manual",
+    "identityItemTitle": "Identity {{count}}",
     "starCode": "Star code",
     "authorName": "Nickname (optional, up to 15 characters)",
     "authorUid": "Game UID (optional, 9 digits)",
@@ -526,15 +546,18 @@ export default {
     hotkeysStopTasks: 'Stop Tasks Hotkey',
     hotkeysHint:
       'Effective only on the main screen, used to start/stop tasks of the current instance. Modifier combinations are supported (e.g. Ctrl+F10, Ctrl+Shift+F11); plain F5/F12 remain reserved by the system/browser.',
-    hotkeysConflict: 'Start and stop hotkeys should not be the same. Please choose different keys.',
+    hotkeysConflict:
+      'Choose different shortcuts for starting tasks, stopping tasks and toggling Resident Assist.',
     hotkeysGlobal: 'Global hotkeys',
-    hotkeysGlobalHint: 'Enable hotkeys when window is not focused',
+    hotkeysGlobalHint:
+      'Off by default. Keyboard shortcuts normally work only when MaaPetit has focus. Turn this on to start or stop tasks and toggle Resident Assist while playing or when MaaPetit is minimized. On Windows, turn this on to use the middle or side mouse buttons.',
     hotkeysMouseKeysUnsupported: 'Only keyboard keys and combos are supported on this platform; side buttons and middle click are Windows-only',
     hotkeysWaylandWarning: 'This is a Wayland session: global shortcuts rely on X11 key grabs and may appear enabled while never firing. Prefer the in-app buttons or the tray menu.',
-    hotkeysGlobalOnlyStart: 'only start works in global mode',
+    hotkeysGlobalOnlyStart: 'Only the first action listed for a shared key will run',
     hotkeysGlobalConflict:
-      'Hotkey {{combo}} is already taken, so global hotkeys are currently inactive. Please pick another key, or check whether another program or a duplicate instance is holding this combination.',
-    hotkeysGlobalRegisterFailed: 'Failed to register global hotkey {{combo}}: {{error}}',
+      '{{combo}} is already in use and cannot work globally. Other registered hotkeys still work. Choose another key, or close the app using it (including other copies of MaaPetit) and turn global hotkeys off and back on.',
+    hotkeysGlobalRegisterFailed:
+      'Could not register {{combo}} globally. Other registered hotkeys still work. {{error}}',
     minimizeToTray: 'Minimize to tray on close',
     minimizeToTrayHint: 'Hide to system tray instead of exiting when clicking close button',
     releaseWindowWhenIdle: 'Release game window when idle',
@@ -1206,6 +1229,12 @@ export default {
   },
 
   webserver: {
+    running: 'Running',
+    notListening: 'Not listening',
+    addressHint: 'Choose an address on the same network as your device. This only affects Copy and Open.',
+    copy: 'Copy',
+    copied: 'Copied',
+    open: 'Open',
     title: 'Web Server',
     enabled: 'Enable Web Server',
     enabledHint: 'When disabled, the built-in web server will not start (restart required)',
@@ -1787,6 +1816,11 @@ export default {
         shortLabel: 'Bugs',
         hint: 'Auto left-clicks when holding a Bug Net and the yellow butterfly prompt appears',
       },
+      AssistHarvestStats: {
+        label: 'Resident Harvest Stats',
+        shortLabel: 'Harvest Stats',
+        hint: 'Passively monitors gain toasts and radiant dialogues to track fish, clamming, and bug catches',
+      },
       AssistRhythm: {
         label: 'Auto-Rhythm Challenge',
         shortLabel: 'Rhythm',
@@ -1993,6 +2027,11 @@ export default {
 
   // Runtime Task Messages & Hints
   // External notification settings
+  radiantCatch: {
+    notificationTitle: '✨ Radiant Catch ✨',
+    notificationFish: '{{name}} · Coastal Patrol',
+    notificationFallback: 'Radiant fish · Coastal Patrol',
+  },
   notificationReport: {
     detailLevel: 'Notification detail',
     detailCompact: 'Compact',
@@ -2018,13 +2057,14 @@ export default {
     reportScheduleFailedCompact: 'Scheduled startup did not complete.',
     reportScheduleAdvice: 'Check the task configuration and run status in MaaPetit.',
     reportTaskTime: 'Task time: {{start}} – {{end}} (about {{duration}})',
-    reportNamedFailedTitle: 'MaaPetit: {{name}}, {{count}} task(s) did not complete.',
-    reportNamedConflictTitle: 'MaaPetit: {{name}}, {{count}} task(s) awaiting result confirmation.',
-    reportNamedMixedTitle: 'MaaPetit: {{name}}, {{failed}} task(s) incomplete, {{conflicts}} awaiting result confirmation.',
-    reportNamedNoFailureTitle: 'MaaPetit: {{name}}, run ended with no recorded failures.',
-    reportNamedScheduleFailedTitle: 'MaaPetit: {{name}}, scheduled start did not finish.',
+    reportNamedFailedTitle: '{{date}}: {{name}}, {{count}} task(s) did not complete.',
+    reportNamedConflictTitle: '{{date}}: {{name}}, {{count}} task(s) awaiting result confirmation.',
+    reportNamedMixedTitle: '{{date}}: {{name}}, {{failed}} task(s) incomplete, {{conflicts}} awaiting result confirmation.',
+    reportNamedNoFailureTitle: '{{date}}: {{name}}, run ended with no recorded failures.',
+    reportNamedScheduleFailedTitle: '{{date}}: {{name}}, scheduled start did not finish.',
     reportSignOff: 'Regards, MaaPetit',
-    reportNoFailureTitle: 'MaaPetit: Run ended with no recorded failures',
+    reportDateTitle: '{{date}}: {{title}}',
+    reportNoFailureTitle: '{{date}}: Run ended with no recorded failures',
     reportCounts: 'Confirmed: {{success}} successful · {{failed}} failed · {{conflicts}} conflicting',
     reportFailedItem: 'Failed: {{task}} — {{reason}}',
     reportFailureAdvice: 'Review the failed or conflicting tasks in MaaPetit.',
@@ -2041,14 +2081,26 @@ export default {
     deliverySegments: "{{accepted}}/{{total}} segments accepted",
     title: 'Notifications',
     enable: 'Enable external notifications',
-    enableHint: 'Push run results to the channels below when a run ends. Nothing is sent when you stop a run manually.',
+    enableHint: 'Send progress during a run and results when it ends.',
+    sendWhenStopped: 'Send when stopped manually',
+    progressTitle: 'Coastal Patrol fishing in progress',
+    stoppedTitle: 'Run stopped manually',
     sendWhenComplete: 'Send when a run ends with no recorded failures',
     sendWhenError: 'Send when any task fails',
     channelCustomWebhook: 'Custom Webhook',
     channelQqBot: 'QQ Bot',
     channelLegacyWebhook: 'Legacy run-result push',
     qqBindButton: 'Bind by QR code',
-    qqBindHint: 'Bind a personal QQ bot through Tencent\'s official QR flow: scan with the QQ account that should receive notifications. After binding, add the bot as a friend in QQ, otherwise sending will fail. The bot messages you the run result in a private chat when a run ends.',
+    qqFormat: 'Message format',
+    qqPlain: 'Plain text',
+    qqExperiment: 'Experimental Markdown · Proactive delivery and mobile and desktop display are unverified. Preview below. Tests send a fixed sample.',
+    qqPartial: 'Some sessions lack records. Recorded totals do not establish a lower bound for this run.',
+    qqFishing: 'Fishing summary',
+    qqDuration: 'Fishing time {{value}}',
+    qqCounts: 'Sessions {{sessions}} · Casts {{casts}} · Caught {{catches}} · Escaped {{escaped}} · Timeouts {{timeouts}}',
+    qqCompactQuality: '🟨Gold {{gold}} · 🟪Purple {{purple}}',
+    qqQuality: '🟨Gold {{gold}} · 🟪Purple {{purple}} · Gold edge {{edge}} · New species {{fresh}}',
+    qqBindHint: 'We recommend creating a separate QQ bot for MaaPetit. Linking a bot already in use may disconnect it from the other app. Scan with the QQ account that should receive notifications, then add the bot as a friend to receive task results by private message.',
     qqScanTip: 'Scan the QR code with mobile QQ',
     qqBindWaiting: 'Waiting for scan…',
     qqBindScanned: 'Scanned — confirm on your phone',
@@ -2059,7 +2111,7 @@ export default {
     qqOpenBindPage: 'Open the binding page in a browser',
     sendTest: 'Send test',
     removeChannel: 'Remove this channel',
-    testTitle: 'MaaPetit: Test notification',
+    testTitle: '{{date}}: Test notification',
     testContent: 'This is a test notification from MaaPetit. Receiving it means this channel is configured correctly.',
     testSending: 'Sending…',
     testSuccess: 'Test notification sent',
@@ -2094,8 +2146,8 @@ export default {
     invalidDownloadPath: 'Invalid download path',
     screencapTimeout: 'Screen capture timed out',
     loadFailed: 'Loading failed',
-    notifyFailedTitle: 'MaaPetit: {{count}} task(s) did not complete',
-    notifySuccessTitle: 'MaaPetit: Tasks completed',
+    notifyFailedTitle: '{{date}}: {{count}} task(s) did not complete',
+    notifySuccessTitle: '{{date}}: Tasks completed',
     notifyConfig: 'Profile: {{name}}',
     notifySucceeded: 'Completed: {{count}}',
     notifyFailedList: 'Incomplete: {{tasks}}',
@@ -2107,11 +2159,11 @@ export default {
     notifySucceededList: 'Completed {{count}}: {{tasks}}',
     notifyFailedItem: 'Incomplete: {{task}}',
     notifyConflictItem: 'Status conflict, result awaiting confirmation: {{task}}',
-    notifyConflictTitle: 'MaaPetit: {{count}} task(s) awaiting result confirmation',
-    notifyMixedTitle: 'MaaPetit: {{failed}} task(s) incomplete, {{conflicts}} awaiting result confirmation',
+    notifyConflictTitle: '{{date}}: {{count}} task(s) awaiting result confirmation',
+    notifyMixedTitle: '{{date}}: {{failed}} task(s) incomplete, {{conflicts}} awaiting result confirmation',
     notifyFailureGenericReason: 'Check the local run log for details.',
     notifyUnnamedTask: 'Unnamed task',
-    notifyScheduleStartFailedTitle: 'MaaPetit: Scheduled start did not finish',
+    notifyScheduleStartFailedTitle: '{{date}}: Scheduled start did not finish',
     notifyFishingHeader: '— Fishing summary —',
     notifyFishingStats: '{{sessions}} session(s) this run: {{casts}} casts, {{catches}} caught, {{duration}} cumulative fishing time',
     notifyFishingStatsPartial: 'Recorded for the selected overlapping session(s): {{casts}} casts · {{catches}} caught · cumulative fishing time {{duration}}. Some sessions were not recorded; this is not a lower bound for this run',
@@ -2149,6 +2201,10 @@ export default {
 
   // Flower Hybridization Workbench
   flowerWorkbench: {
+    capacityReferenceTitle: "16×16 flower capacity reference ({{cap}} flowers)",
+    capacityReferenceLoad: "Load {{load}} / {{limit}}",
+    capacityReferenceFlowers: "{{total}} / {{cap}} flowers",
+    capacityReferenceExceeded: "This layout has {{total}} flowers, above the per-block reference of {{cap}}. Check their actual positions and spread them across blocks.",
     title: 'Flower Hybrid Workbench',
     subtitle: 'Multi-generation recipes · Dual space & quantity solver · Yield distribution · Collection tracker',
     closeAria: 'Close Flower Hybrid Workbench',
@@ -2294,6 +2350,7 @@ export default {
 
   // Crop & Compost Workbench
   cropWorkbench: {
+    recommendationSafetyNote: "Presets include extra score headroom. Displayed thresholds and estimates keep the existing tier rules; actual in-game output takes precedence.",
     exactFertilizerTier: 'Exact target tier',
     fertilizerTierDiffers: 'Yield differs from the target of {{count}} bags',
     title: 'Crop & Compost Workbench',
@@ -2390,6 +2447,9 @@ export default {
 
   // Cooking Recipe Workbench
   cookingWorkbench: {
+    pantryExactOnly: "Only recipes explicitly requiring this ingredient",
+    customizedBadge: "Customized",
+    ingredientCost: "Ingredient cost: {{price}} Dough",
     title: 'Cooking Recipe Workbench',
     subtitle: 'All {{count}} dishes stamina & buff lookup · Pantry matcher · Collection tracker',
     closeAria: 'Close Cooking Recipe Workbench',

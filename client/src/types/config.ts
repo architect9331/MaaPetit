@@ -265,6 +265,7 @@ export interface CustomWebhookNotificationConfig {
 export interface QqBotNotificationConfig {
   id: string;
   type: 'qqBot';
+  format?: 'plain' | 'markdown';
   appId: string;
   /** 机器人 ClientSecret（落盘混淆存储） */
   appSecret: string;
@@ -288,7 +289,10 @@ export type ExternalNotificationConfig =
 export interface ExternalNotificationDeliverySettings {
   enable: boolean; // 总开关
   sendWhenComplete: boolean; // 运行结束且未记录失败证据时发送
+  sendWhenStopped: boolean;
   sendWhenError: boolean; // 有任务失败时发送
+  /** Include coastal radiant catches in external notifications. Missing legacy values default to true. */
+  sendOnRadiantCatch?: boolean;
   detailLevel: 'compact' | 'detailed';
   includeFishingStats: boolean;
 }
@@ -303,7 +307,9 @@ export const defaultExternalNotificationSettings: ExternalNotificationSettings =
   delivery: {
     enable: false,
     sendWhenComplete: true,
+    sendWhenStopped: false,
     sendWhenError: true,
+    sendOnRadiantCatch: true,
     detailLevel: 'detailed',
     includeFishingStats: true,
   },

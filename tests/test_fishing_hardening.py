@@ -76,13 +76,17 @@ def _make_incoming_call_frame(width: int = 1280, height: int = 720) -> np.ndarra
     return base
 
 
-def _make_stub_runtime(*, find_text_fn=None):
+def _make_stub_runtime(*, find_text_fn=None, clock: list[float] | None = None):
+    def _sleep(seconds: float) -> None:
+        if clock is not None:
+            clock[0] += max(0.0, float(seconds))
+
     return SimpleNamespace(
         stopped=False,
         controller=object(),
         capture_vertical_scale=1.0,
         capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
-        sleep=lambda _s: None,
+        sleep=_sleep,
         find_text=find_text_fn or (lambda *a, **kw: None),
         log=lambda *a, **kw: None,
     )
@@ -237,13 +241,15 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
             CastReticle("miss", 457, 300, 0.9, 0.4, 8, 50),
             CastReticle("hit", 438, 257, 0.96, 0.96, 0, 120),
         ])
+        clock = [0.0]
         coastal = SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(rets, None))
         with (
             patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: moves.append((dx, dy)) or True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: clock[0]),
         ):
             res = cv_mod.aim_and_cast_reticle(
-                _make_stub_runtime(),
+                _make_stub_runtime(clock=clock),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 coastal,
                 SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
@@ -294,13 +300,15 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
             CastReticle("miss", 402, 301, 0.9, 0.4, 8, 50),
             CastReticle("red", 1020, 620, 0.2, 0.7, 0, 400),
         ])
+        clock = [0.0]
         coastal = SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(rets, None))
         with (
             patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: moves.append((dx, dy)) or True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: clock[0]),
         ):
             res = cv_mod.aim_and_cast_reticle(
-                _make_stub_runtime(),
+                _make_stub_runtime(clock=clock),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 coastal,
                 SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
@@ -515,13 +523,15 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
         original = FishShadow(194, 424, 1200, 92.0, (168, 407, 52, 34), 446, is_gold=True, source="ai_gold")
         other = FishShadow(640, 329, 1200, 91.0, (614, 311, 52, 38), 91, is_gold=False, source="ai_fish")
         solid = CastReticle("hit", 640, 330, 0.96, 0.96, 0, 120)
+        clock = [0.0]
         rets = iter([solid] * 4 + [CastReticle("red", 980, 580, 0.95, 0.72, 0, 110)])
         with (
             patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: clock[0]),
         ):
             result = cv_mod.aim_and_cast_reticle(
-                _make_stub_runtime(),
+                _make_stub_runtime(clock=clock),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(rets, None)),
                 SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
@@ -546,13 +556,15 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
             CastReticle("miss", 428, 332, 0.9, 0.4, 8, 50),
         ]
 
+        clock = [0.0]
         seq_far = iter([*hex_misses, CastReticle("hit", 680, 420, 0.95, 0.95, 0, 120), CastReticle("red", 980, 620, 0.2, 0.7, 0, 400)])
         with (
             patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: clock[0]),
         ):
             res_far = cv_mod.aim_and_cast_reticle(
-                _make_stub_runtime(),
+                _make_stub_runtime(clock=clock),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(seq_far, None)),
                 SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
@@ -568,9 +580,10 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
         with (
             patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: clock[0]),
         ):
             res_near = cv_mod.aim_and_cast_reticle(
-                _make_stub_runtime(),
+                _make_stub_runtime(clock=clock),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(seq_near, None)),
                 SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
@@ -588,9 +601,10 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
         with (
             patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: clock[0]),
         ):
             res_gold = cv_mod.aim_and_cast_reticle(
-                _make_stub_runtime(),
+                _make_stub_runtime(clock=clock),
                 SimpleNamespace(release=lambda: None, check=lambda: None),
                 SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(seq_gold, None)),
                 SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
@@ -810,11 +824,7 @@ class TestInputEatAndCompetitionHardening(unittest.TestCase):
             self.assertTrue(cb(np.zeros((10, 10, 3), dtype=np.uint8)))
             return (True, 1, None)
 
-        with (
-            patch.object(f_mod, "perform_safe_eat", side_effect=_fake_eat),
-            patch.object(bf_mod, "perform_safe_eat", side_effect=_fake_eat),
-            patch.object(cf_mod, "perform_safe_eat", side_effect=_fake_eat),
-        ):
+        with patch.object(food_mod, "perform_safe_eat", side_effect=_fake_eat):
             for mod, mode_cfg in (
                 (f_mod, f_mod._SPOT_MODE_CONFIG),
                 (bf_mod, bf_mod._BAZAAR_MODE_CONFIG),
@@ -831,7 +841,6 @@ class TestInputEatAndCompetitionHardening(unittest.TestCase):
                     fishing_vision=fishing_v,
                     adapter=adapter,
                     dialogue_detector=detector,
-                    hooks=mod._runtime_hooks(),
                 )
         self.assertEqual(len(captured), 3)
 
@@ -943,9 +952,9 @@ class TestFishingStaminaRetry(unittest.TestCase):
                 with (
                     patch.object(bf_mod, "detect_bazaar_canal_fish", side_effect=detect),
                     patch.object(bf_mod, "aim_and_cast_reticle", side_effect=aim),
-                    patch.object(bf_mod, "perform_safe_eat", side_effect=eat),
+                    patch.object(food_mod, "perform_safe_eat", side_effect=eat),
                     patch.object(
-                        bf_mod, "retract_if_line_still_active", wraps=bf_mod.retract_if_line_still_active,
+                        fv_mod, "retract_if_line_still_active", wraps=fv_mod.retract_if_line_still_active,
                     ) as retract_guard,
                     patch.object(bf_mod.task_time, "monotonic", side_effect=lambda: now),
                     patch.object(action, "_finish_cast_and_reel", side_effect=finish),
@@ -963,7 +972,7 @@ class TestFishingStaminaRetry(unittest.TestCase):
                 self.assertEqual(attempts, [first, moved])
                 self.assertEqual(meals, [True])
                 retract_guard.assert_called_once_with(
-                    runtime, adapter, vision, frame, retract_fn=bf_mod.retract_cast_and_wait,
+                    runtime, adapter, vision, frame, retract_fn=fv_mod.retract_cast_and_wait,
                 )
                 self.assertEqual(outcome, bf_mod.SpotStop(1, 1, 1))
                 self.assertEqual(stats["misses"], 0)
@@ -1128,7 +1137,7 @@ class TestFishingRecastAfterRetraction(unittest.TestCase):
                     patch.object(bf_mod, "segment_bazaar_canal", return_value=frame[:, :, 0]),
                     patch.object(bf_mod, "detect_bazaar_bobber",
                                  return_value=(495, 260) if reason == "escape" else None),
-                    patch.object(bf_mod, "retract_cast_and_wait", side_effect=retract),
+                    patch.object(fv_mod, "retract_cast_and_wait", side_effect=retract),
                     patch.object(action, "_finish_cast_and_reel", side_effect=finish),
                     patch.object(bf_mod, "pitch_to_top_down", side_effect=resume_patrol),
                 ):
@@ -1179,7 +1188,7 @@ class TestFishingRecastAfterRetraction(unittest.TestCase):
                 )
                 with (
                     patch.object(cf_mod.task_time, "monotonic", side_effect=lambda: now),
-                    patch.object(cf_mod, "retract_cast_and_wait", side_effect=retract) as take_in_line,
+                    patch.object(fv_mod, "retract_cast_and_wait", side_effect=retract) as take_in_line,
                 ):
                     res = cf_mod.CoastalFishingAction()._finish_cast_and_reel(
                         runtime, SimpleNamespace(), vision, SimpleNamespace(detect=lambda _frame: None),
@@ -1246,7 +1255,7 @@ class TestManualStopSummary(unittest.TestCase):
             **stubs,
         }
         argv = SimpleNamespace(node_name="test", custom_action_param=json.dumps(params))
-        with patch.multiple(module, **stubs):
+        with patch.multiple(module, **stubs), patch("maapetit.agent.navigation.controller.relative_camera", return_value=True):
             self.assertFalse(action.run(object(), argv))
         ledger = json.loads(fs_mod.stats_path().read_text(encoding="utf-8"))
         (day,) = ledger["days"].values()
@@ -1275,15 +1284,17 @@ class TestManualStopSummary(unittest.TestCase):
             self.runtime.stopped = hit is None
             return hit
 
-        self._run_until_stopped(
-            f_mod, f_mod.FishingAction(), {"auto_aim": False},
-            FishingVision=lambda **_kw: SimpleNamespace(
-                bite_ready=True, tool_tab_ready=True, rod_action_ready=False, detect_bite=detect_bite,
-                is_tool_visible=lambda *_a, **_k: False, is_fishing_rod_active=lambda _frame: True,
-            ),
-            run_reel_loop=lambda *_a, **_kw: fv_mod.ReelResult("caught", 0, False),
-            recognize_catch_info=lambda *_a, **_kw: fv_mod.CatchOcrResult("沙丁鱼"),
-        )
+        with patch.object(
+            fv_mod, "recognize_catch_info", lambda *_a, **_kw: fv_mod.CatchOcrResult("沙丁鱼")
+        ):
+            self._run_until_stopped(
+                f_mod, f_mod.FishingAction(), {"auto_aim": False},
+                FishingVision=lambda **_kw: SimpleNamespace(
+                    bite_ready=True, tool_tab_ready=True, rod_action_ready=False, detect_bite=detect_bite,
+                    is_tool_visible=lambda *_a, **_k: False, is_fishing_rod_active=lambda _frame: True,
+                ),
+                run_reel_loop=lambda *_a, **_kw: fv_mod.ReelResult("caught", 0, False),
+            )
         self.assertEqual(
             self.summaries, ["定点自动钓鱼已停止：共抛竿 3 次，完成收竿 2 次；渔获统计：沙丁鱼 ×2。"]
         )
@@ -1301,7 +1312,6 @@ class TestManualStopSummary(unittest.TestCase):
             segment_coastal_scene=lambda *_a, **_kw: (no_sea, no_sea),
             detect_ocean_side=lambda *_a, **_kw: "left",
             detect_fish_shadows=lambda *_a, **_kw: [fish],
-            relative_camera=lambda *_a, **_kw: True,
             aim_and_cast_reticle=lambda *_a, **_kw: cv_mod.AimResult("hit_cast", self.frame, (640, 300)),
         )
         self.assertEqual(
@@ -1336,7 +1346,6 @@ class TestManualStopSummary(unittest.TestCase):
             segment_coastal_scene=lambda *_a, **_kw: (sea, None),
             detect_ocean_side=lambda *_a, **_kw: "left",
             detect_fish_shadows=detect,
-            relative_camera=lambda *_a, **_kw: True,
             aim_and_cast_reticle=aim,
         )
         self.assertEqual(set(aimed), {lower_fish})
@@ -1374,7 +1383,6 @@ class TestManualStopSummary(unittest.TestCase):
             segment_coastal_scene=lambda *_a, **_kw: (no_sea, no_sea),
             detect_ocean_side=lambda *_a, **_kw: "left",
             detect_fish_shadows=lambda *_a, **_kw: [fish],
-            relative_camera=lambda *_a, **_kw: True,
             aim_and_cast_reticle=lambda *_a, **_kw: cv_mod.AimResult("hit_cast", self.frame, (640, 300)),
         )
         self.assertEqual(popup_state["dismissed"], 1)
