@@ -2336,6 +2336,8 @@ export default {
     multiRecipeAddTitle: 'Add to multi-color mix',
     multiRecipeRemoveTitle: 'Remove from mix',
     multiRecipeReset: 'Single Recipe',
+    breedingChartLabel: '{{family}} breeding chart',
+    breedingChartSelectRecipe: 'Select recipe: {{name}}',
     hubParentTag: 'Shared',
     quantityConstraintTitle: 'Quantity & Solver Constraints',
     quantityLimitLabel: 'Max',

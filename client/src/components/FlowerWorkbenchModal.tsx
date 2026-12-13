@@ -3,6 +3,8 @@ import { DialogFrame } from './ui/DialogFrame';
 import { MobileNavTrigger } from './shell/MobileNavTrigger';
 import { FlowerFormula, FlowerHandbookDetail } from './handbook/FlowerHandbookDetail';
 import { FlowerBreedBoard } from './FlowerBreedBoard';
+import { FlowerBreedingChart } from './FlowerBreedingChart';
+import { ColorChip } from './FlowerColorChip';
 import { HandbookBack, HandbookCard, HandbookChoice, HandbookLayoutToggle, HandbookMark, HandbookProgressPill, HandbookSearch, HandbookSection,
   handbookSelected, type HandbookLayout, type ProgressFilter } from './handbook/HandbookUI';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
@@ -27,7 +29,6 @@ import {
   Grid3X3,
   Info,
   Maximize2,
-  Plus,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -42,7 +43,6 @@ import {
   FLOWER_FAMILIES,
   WATER_BONUS_INFO,
   buildBreedingTree,
-  canToggleMultiRecipe,
   computeEffectiveBreedingRate,
   estimateYieldDistribution,
   evaluateGarden,
@@ -201,33 +201,6 @@ function loadOwnedSet(): Set<string> {
     // 忽略损坏的本地存储
   }
   return new Set(getAllBaseFlowerKeys());
-}
-
-function ColorChip({
-  family,
-  color,
-  size = 'md',
-  showFamily = false,
-}: {
-  family: FlowerFamilyId;
-  color: FlowerColorId;
-  size?: 'sm' | 'md';
-  showFamily?: boolean;
-}) {
-  const sw = COLOR_SWATCHES[color];
-  const label = showFamily ? getFlowerDisplayName(family, color) : getColorName(family, color);
-  return (
-    <span
-      className={clsx(
-        'inline-flex items-center gap-1.5 rounded-full border border-border bg-bg-primary font-semibold whitespace-nowrap text-text-primary shadow-xs',
-        size === 'sm' ? 'px-2.5 py-0.5 text-xs' : 'px-3 py-1 text-sm',
-      )}
-    >
-      <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full border border-border"
-        style={{ background: sw.accent ? `linear-gradient(135deg, ${sw.bg} 55%, ${sw.accent} 100%)` : sw.bg }} />
-      {label}
-    </span>
-  );
 }
 
 function BreedingTreeView({
@@ -459,14 +432,7 @@ export function FlowerWorkbenchModal({
   const isMultiRecipe = activeRecipes.length > 1;
   const isSelfCross =
     activeRecipes.length === 1 && activeRecipes[0].parentA === activeRecipes[0].parentB;
-  const familySupportsMultiRecipe = useMemo(
-    () =>
-      isMultiRecipe ||
-      simRecipes.some(
-        (r) => !activeRecipes.some((s) => s.id === r.id) && canToggleMultiRecipe(activeRecipes, r),
-      ),
-    [simRecipes, activeRecipes, isMultiRecipe],
-  );
+
   const byproductRiskColors = useMemo(
     () => getMultiRecipeByproductColors(activeRecipes),
     [activeRecipes],
@@ -691,37 +657,14 @@ export function FlowerWorkbenchModal({
   };
 
   const handleSelectSimRecipe = (recipe: FlowerRecipe) => {
+    // 目标杂交配方一次只选一个组合，即使当前已选多个也只保留这一个
     setSimFamily(recipe.family);
-    if (recipe.family === simFamily && isMultiRecipe && canToggleMultiRecipe(activeRecipes, recipe)) {
-      handleToggleMultiRecipe(recipe);
-      return;
-    }
     setActiveRecipeIds([recipe.id]);
     setBrushColor(recipe.parentA);
     setManualCells(null);
   };
 
-  const handleToggleMultiRecipe = (recipe: FlowerRecipe) => {
-    if (recipe.family !== simFamily) {
-      setSimFamily(recipe.family);
-      setActiveRecipeIds([recipe.id]);
-      setBrushColor(recipe.parentA);
-      setManualCells(null);
-      return;
-    }
-    if (!canToggleMultiRecipe(activeRecipes, recipe)) {
-      setActiveRecipeIds([recipe.id]);
-      setBrushColor(recipe.parentA);
-      setManualCells(null);
-      return;
-    }
-    const exists = activeRecipes.some((r) => r.id === recipe.id);
-    const nextIds = exists
-      ? activeRecipes.filter((r) => r.id !== recipe.id).map((r) => r.id)
-      : [...activeRecipes.map((r) => r.id), recipe.id];
-    setActiveRecipeIds(nextIds);
-    setManualCells(null);
-  };
+
 
   const handleSimulateRecipe = (
     recipe: FlowerRecipe,
@@ -2238,97 +2181,11 @@ export function FlowerWorkbenchModal({
                     />
                   </div>
 
-                  {familySupportsMultiRecipe && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      {isMultiRecipe ? (
-                        <>
-                          <span className="inline-flex items-center gap-1 rounded-lg bg-accent/12 px-2 py-0.5 font-semibold text-text-primary">
-                            {multiTopology.kind === 'star'
-                              ? t('flowerWorkbench.multiRecipeBadgeStar', {
-                                  colors: parentColors.length,
-                                })
-                              : t('flowerWorkbench.multiRecipeBadgeChain', {
-                                  colors: parentColors.length,
-                                })}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (activeRecipe) {
-                                setActiveRecipeIds([activeRecipe.id]);
-                                setManualCells(null);
-                              }
-                            }}
-                            className="font-medium text-accent hover:underline"
-                          >
-                            {t('flowerWorkbench.multiRecipeReset')}
-                          </button>
-                        </>
-                      ) : (
-                        <span className="text-text-secondary">
-                          {t('flowerWorkbench.multiRecipeHint')}
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="space-y-2">
-                    {!simRecipes.length && <p className="text-sm text-text-secondary">{t('handbook.pendingFormula')}</p>}
-                    {simRecipes.map((recipe) => {
-                      const active = activeRecipes.some((r) => r.id === recipe.id);
-                      const canToggle = canToggleMultiRecipe(activeRecipes, recipe);
-                      return (
-                        <div
-                          key={recipe.id}
-                          className={clsx(
-                            'flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-all',
-                            active
-                              ? 'border-accent bg-accent/12 ring-1 ring-accent/35'
-                              : 'border-border bg-bg-secondary/75 hover:border-accent/45 hover:bg-bg-hover',
-                          )}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleSelectSimRecipe(recipe)}
-                            className="flex flex-1 flex-wrap items-center gap-1.5 text-left text-sm"
-                          >
-                            <ColorChip family={recipe.family} color={recipe.parentA} size="sm" />
-                            <span className="text-text-secondary font-bold">+</span>
-                            <ColorChip family={recipe.family} color={recipe.parentB} size="sm" />
-                            <ArrowRight className="h-3.5 w-3.5 text-text-secondary" />
-                            <ColorChip family={recipe.family} color={recipe.result} size="sm" />
-                          </button>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {active ? (
-                              isMultiRecipe && canToggle ? (
-                                <button
-                                  type="button"
-                                  title={t('flowerWorkbench.multiRecipeRemoveTitle')}
-                                  aria-label={t('flowerWorkbench.multiRecipeRemoveTitle')}
-                                  onClick={() => handleToggleMultiRecipe(recipe)}
-                                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-accent/40 bg-accent/15 text-accent hover:bg-accent/25 transition-colors"
-                                >
-                                  <Check className="h-3.5 w-3.5" />
-                                </button>
-                              ) : (
-                                <Check className="h-4 w-4 text-accent" />
-                              )
-                            ) : canToggle ? (
-                              <button
-                                type="button"
-                                title={t('flowerWorkbench.multiRecipeAddTitle')}
-                                aria-label={t('flowerWorkbench.multiRecipeAddTitle')}
-                                onClick={() => handleToggleMultiRecipe(recipe)}
-                                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border bg-bg-primary text-text-secondary hover:border-accent hover:text-accent transition-colors"
-                              >
-                                <Plus className="h-3.5 w-3.5" />
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  <FlowerBreedingChart
+                    family={simFamily}
+                    activeRecipes={activeRecipes}
+                    onSelectRecipe={handleSelectSimRecipe}
+                  />
                 </div>
 
                 {/* 2. 数量与求解约束（滑块实时求解） */}

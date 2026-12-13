@@ -2294,6 +2294,8 @@ export default {
     multiRecipeAddTitle: '다색 혼식에 추가',
     multiRecipeRemoveTitle: '혼식에서 제거',
     multiRecipeReset: '단일 레시피로',
+    breedingChartLabel: '{{family}} 육성 차트',
+    breedingChartSelectRecipe: '레시피 선택: {{name}}',
     hubParentTag: '공통',
     quantityConstraintTitle: '수량 및 솔버 제약',
     quantityLimitLabel: '상한',

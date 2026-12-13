@@ -2276,6 +2276,8 @@ export default {
     multiRecipeAddTitle: '加入多色混种',
     multiRecipeRemoveTitle: '移出混种',
     multiRecipeReset: '切回单配方',
+    breedingChartLabel: '{{family}}培育路线图',
+    breedingChartSelectRecipe: '选择配方：{{name}}',
     hubParentTag: '公共',
     quantityConstraintTitle: '数量与求解约束',
     quantityLimitLabel: '数量上限',
