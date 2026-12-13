@@ -585,6 +585,9 @@ _CONVEX_DEADBAND_GAIN: float = 0.2
 # 大弧线仍然太急（航向/前瞻角过大）时才临时退出疾跑。
 _PIER_SPRINT_SHARP_BEARING_DEG: float = 32.0
 _PIER_SPRINT_SHARP_PREVIEW_DEG: float = 42.0
+# 连续拐弯/横移最多保持的 tick 数：20 tick≈2s 太长，容易在弯里转圈，
+# 12 tick≈1.2s 还没转出来就交回原来的停车/回退逻辑。
+_CORNER_CONTINUOUS_MAX_TICKS: int = 12
 
 
 def _nearest_fish_dist_px(fishes: list[FishShadow]) -> float | None:
@@ -5310,7 +5313,7 @@ class CoastalFishingAction(CustomAction):
                         and coast.front_ocean_ratio < 0.30
                         and ahead_corridor_ratio < 0.35
                         and stall_ticks < 2
-                        and corner_continuous_ticks < 20
+                        and corner_continuous_ticks < _CORNER_CONTINUOUS_MAX_TICKS
                     )
                     if continuous_corner:
                         if not walking:
@@ -5339,7 +5342,7 @@ class CoastalFishingAction(CustomAction):
                     strafe_corner = (
                         always_sprint
                         and stall_ticks < 2
-                        and corner_continuous_ticks < 20
+                        and corner_continuous_ticks < _CORNER_CONTINUOUS_MAX_TICKS
                     )
                     if strafe_corner:
                         if walking:
