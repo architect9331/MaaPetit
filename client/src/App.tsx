@@ -316,7 +316,9 @@ function App() {
 
         if (isTauri()) {
           const { readFile } = await import('@tauri-apps/plugin-fs');
-          fileData = await readFile(backgroundImage);
+          fileData = /^[a-f0-9]{64}\.\w+$/i.test(backgroundImage)
+            ? new Uint8Array(await invoke<ArrayBuffer>('read_background', { name: backgroundImage }))
+            : await readFile(backgroundImage);
           ext = backgroundImage.split('.').pop()?.toLowerCase() || 'png';
         } else {
           const resp = await fetch(`${getApiBase()}/background-image`);

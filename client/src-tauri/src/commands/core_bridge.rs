@@ -1015,3 +1015,23 @@ pub async fn telemetry_init(config: TelemetryInitConfig) {
 pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
     maapetit_telemetry::telemetry_set_enabled(enabled, route_telemetry_enabled).await;
 }
+
+/// Copy a desktop file into the managed background store.
+#[tauri::command]
+pub fn import_background(
+    state: State<'_, Arc<AppConfigState>>,
+    path: std::path::PathBuf,
+) -> Result<String, String> {
+    maapetit_assets::import(state.data(), &path).map_err(|e| e.to_string())
+}
+
+/// Resolve a managed background for the desktop WebView.
+#[tauri::command]
+pub fn read_background(
+    state: State<'_, Arc<AppConfigState>>,
+    name: String,
+) -> Result<tauri::ipc::Response, String> {
+    maapetit_assets::background(state.data(), &name)
+        .map(|asset| tauri::ipc::Response::new(asset.bytes))
+        .map_err(|e| e.to_string())
+}

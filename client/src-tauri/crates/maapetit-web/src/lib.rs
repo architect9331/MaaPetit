@@ -341,6 +341,7 @@ async fn serve_vite_proxy(uri: axum::http::Uri) -> impl IntoResponse {
     }
 }
 
+#[cfg(not(debug_assertions))]
 fn mime_from_extension(ext: &str) -> &'static str {
     match ext {
         "html" | "htm" => "text/html; charset=utf-8",
@@ -670,13 +671,6 @@ fn is_controller_allowed_by_interface(
     })
 }
 
-fn is_allowed_background_image_ext(ext: &str) -> bool {
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico"
-    )
-}
-
 /// Build the application independently of listener ownership.
 fn router(state: WebState) -> Router {
     let actual_port = state.actual_port;
@@ -786,8 +780,7 @@ fn router(state: WebState) -> Router {
         .route("/heartbeat", get(handle_heartbeat))
         // 系统信息
         .route("/system/is-elevated", get(handle_is_elevated))
-        // 本地文件代理（浏览器通过此端点访问 exe 目录下的资源文件）
-        .route("/local-file", get(handle_serve_local_file))
+        .route("/assets/project", get(handle_project_asset))
         .route("/session", axum::routing::delete(session::logout))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -1616,65 +1609,47 @@ async fn handle_screenshot_unsubscribe(
     Json(serde_json::json!({ "ok": true })).into_response()
 }
 
-/// GET /api/background-image
-/// 读取配置中的背景图路径并返回图片二进制数据
-async fn handle_get_background_image(State(state): State<WebState>) -> impl IntoResponse {
-    let config = state.app_config.snapshot().value;
-
-    let image_path = config
-        .get("settings")
-        .and_then(|s| s.get("backgroundImage"))
-        .and_then(|p| p.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string());
-
-    match image_path {
-        Some(path) => {
-            let ext = std::path::Path::new(&path)
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("");
-            if !is_allowed_background_image_ext(ext) {
-                return (StatusCode::FORBIDDEN, "不支持的背景图文件类型").into_response();
-            }
-            match std::fs::read(&path) {
-                Ok(data) => {
-                    let content_type = mime_from_extension(&ext.to_ascii_lowercase());
-                    (StatusCode::OK, [(header::CONTENT_TYPE, content_type)], data).into_response()
-                }
-                Err(e) => (StatusCode::NOT_FOUND, format!("背景图读取失败: {}", e)).into_response(),
-            }
-        }
-        None => (StatusCode::NOT_FOUND, "未设置背景图片").into_response(),
+/// Serve validated bytes only, never a document in the UI origin.
+fn media(result: std::io::Result<maapetit_assets::Asset>) -> axum::response::Response {
+    match result {
+        Ok(asset) => (
+            [
+                (header::CONTENT_TYPE, asset.mime),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                (
+                    header::CONTENT_SECURITY_POLICY,
+                    "default-src 'none'; sandbox",
+                ),
+            ],
+            asset.bytes,
+        )
+            .into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
-/// GET /api/local-file?path=relative/path
-/// 代理 exe 目录下的本地资源文件（图标、描述、翻译等），供浏览器客户端使用。
-/// 包含路径穿越保护，仅允许访问 exe 目录内的文件。
-async fn handle_serve_local_file(
-    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+async fn handle_get_background_image(State(state): State<WebState>) -> impl IntoResponse {
+    let snapshot = state.app_config.snapshot();
+    media(maapetit_assets::background(
+        state.app_config.data(),
+        snapshot.value["settings"]["backgroundImage"]
+            .as_str()
+            .unwrap_or_default(),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct AssetQuery {
+    path: String,
+}
+async fn handle_project_asset(
+    State(state): State<WebState>,
+    Query(query): Query<AssetQuery>,
 ) -> impl IntoResponse {
-    use maapetit_core::resolve_local_file_path;
-
-    let file_path = match params.get("path") {
-        Some(p) if !p.is_empty() => p.as_str(),
-        _ => return (StatusCode::BAD_REQUEST, "缺少 path 参数").into_response(),
-    };
-
-    let resolved = match resolve_local_file_path(file_path) {
-        Ok(p) => p,
-        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
-    };
-
-    match std::fs::read(&resolved) {
-        Ok(data) => {
-            let ext = resolved.extension().and_then(|e| e.to_str()).unwrap_or("");
-            let content_type = mime_from_extension(ext);
-            (StatusCode::OK, [(header::CONTENT_TYPE, content_type)], data).into_response()
-        }
-        Err(_) => (StatusCode::NOT_FOUND, "文件不存在").into_response(),
-    }
+    media(maapetit_assets::project(
+        state.app_config.base(),
+        &query.path,
+    ))
 }
 
 /// GET /api/logs — 获取所有实例的运行日志
@@ -2309,13 +2284,5 @@ mod security_hardening_tests {
             assert!(is_path_within_base("F:\\MaaPetit\\resource", base));
             assert!(!is_path_within_base("C:\\Windows\\System32", base));
         }
-
-        assert!(is_allowed_background_image_ext("png"));
-        assert!(is_allowed_background_image_ext("JPG"));
-        assert!(is_allowed_background_image_ext("webp"));
-        assert!(!is_allowed_background_image_ext("svg"));
-        assert!(!is_allowed_background_image_ext("json"));
-        assert!(!is_allowed_background_image_ext("ini"));
-        assert!(!is_allowed_background_image_ext(""));
     }
 }

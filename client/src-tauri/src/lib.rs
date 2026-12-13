@@ -520,6 +520,8 @@ pub fn run() {
             commands::tray::update_tray_tooltip,
             commands::tray::update_tray_menu,
             // 配置同步命令（WebUI 实时同步）
+            commands::core_bridge::import_background,
+            commands::core_bridge::read_background,
             commands::core_bridge::read_config,
             commands::core_bridge::save_config,
             commands::core_bridge::take_config_recovery_notice,

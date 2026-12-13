@@ -245,10 +245,10 @@ export function AppearanceSection({
                     multiple: false,
                     filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
                   });
-                  if (Array.isArray(file)) {
-                    if (file[0]) setBackgroundImage(file[0]);
-                  } else if (file) {
-                    setBackgroundImage(file);
+                  const path = Array.isArray(file) ? file[0] : file;
+                  if (path) {
+                    const { invoke } = await import('@tauri-apps/api/core');
+                    setBackgroundImage(await invoke<string>('import_background', { path }));
                   }
                 } catch (err) {
                   console.error('Failed to select background image:', err);

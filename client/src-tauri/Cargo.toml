@@ -1,6 +1,7 @@
 [workspace]
 members = [
     ".",
+    "crates/maapetit-assets",
     "crates/maapetit-account",
     "crates/maapetit-aggregator",
     "crates/maapetit-config",
@@ -20,6 +21,7 @@ members = [
 resolver = "2"
 
 [workspace.dependencies]
+maapetit-assets = { path = "crates/maapetit-assets" }
 maapetit-account = { path = "crates/maapetit-account" }
 maapetit-aggregator = { path = "crates/maapetit-aggregator" }
 maapetit-config = { path = "crates/maapetit-config" }
@@ -82,6 +84,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+maapetit-assets.workspace = true
 maapetit-account.workspace = true
 maapetit-config.workspace = true
 maapetit-maa.workspace = true

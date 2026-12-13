@@ -3037,6 +3037,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "maapetit-assets"
+version = "2.7.1-maapetit.25"
+dependencies = [
+ "image",
+ "sha2",
+]
+
+[[package]]
 name = "maapetit-config"
 version = "2.7.1-maapetit.25"
 dependencies = [
@@ -3233,6 +3241,7 @@ dependencies = [
  "log",
  "maapetit-account",
  "maapetit-aggregator",
+ "maapetit-assets",
  "maapetit-config",
  "maapetit-core",
  "maapetit-maa",
@@ -3411,6 +3420,7 @@ dependencies = [
  "log",
  "maapetit-account",
  "maapetit-aggregator",
+ "maapetit-assets",
  "maapetit-config",
  "maapetit-core",
  "maapetit-maa",
