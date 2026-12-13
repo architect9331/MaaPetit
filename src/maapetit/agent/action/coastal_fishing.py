@@ -718,8 +718,10 @@ class _PatrolSprintSync:
         if self.commanded_sprinting is None:
             self.commanded_sprinting = observed
         if self.commanded_sprinting == want:
-            # 已经命令为这个状态；即使是光晕短时误判也不重复按，避免把状态反相关掉。
-            return False
+            # 已命令为奔跑时绝不重复按 ON；但“刹车”必须允许游戏自己又跑起来时补救，
+            # 否则光晕已经亮着也会被 commanded=False 静默跳过。
+            if want or not observed:
+                return False
         if observed == want:
             # 游戏自己已经切到目标状态（例如收竿自动取消奔跑），只记录，不再按 Shift。
             self.commanded_sprinting = want
