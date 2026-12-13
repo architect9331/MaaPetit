@@ -229,9 +229,10 @@ pub async fn get_web_server_port() -> u16 {
     core_system::get_web_server_port().await
 }
 
+/// 查询实际监听状态和当前网卡，避免在主线程枚举网卡。
 #[tauri::command]
-pub fn get_local_lan_ip() -> Option<String> {
-    core_system::get_local_lan_ip()
+pub async fn get_web_server_info() -> Result<maapetit_core::web_server::WebServerInfo, String> {
+    core_system::get_web_server_info().await
 }
 
 #[tauri::command]

@@ -47,6 +47,10 @@ impl events::EventSink for TauriEventSink {
                     },
                 ),
             ),
+            events::CoreEvent::AgentEvent(payload) => (
+                "maa-agent-event",
+                self.0.emit("maa-agent-event", payload.clone()),
+            ),
             events::CoreEvent::ConfigChanged => (
                 "config-changed-external",
                 self.0.emit("config-changed-external", ()),
@@ -556,7 +560,7 @@ pub fn run() {
             commands::system::get_os,
             commands::system::get_system_info,
             commands::system::get_web_server_port,
-            commands::system::get_local_lan_ip,
+            commands::system::get_web_server_info,
             commands::system::get_webview2_dir,
             // 托盘相关命令
             commands::tray::set_minimize_to_tray,

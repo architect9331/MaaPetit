@@ -11,6 +11,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use tokio::sync::broadcast;
 
+use crate::commands::maa_agent::AgentEventPayload;
 use crate::commands::types::DownloadProgressEvent;
 
 /// 通过 WebSocket 推送给浏览器客户端的事件线格式。
@@ -30,6 +31,10 @@ pub enum WsEvent {
         stream: String,
         line: String,
     },
+
+    /// Structured business event emitted by the Python agent.
+    #[serde(rename = "maa-agent-event")]
+    AgentEvent(AgentEventPayload),
 
     /// 配置被某个客户端修改，其它客户端需重新拉取。
     #[serde(rename = "config-changed")]
@@ -51,6 +56,8 @@ pub enum CoreEvent {
         stream: String,
         line: String,
     },
+    /// Structured business event emitted by the Python agent.
+    AgentEvent(AgentEventPayload),
     /// 用户配置发生变更。
     ConfigChanged,
     /// 实例运行时状态变更。
@@ -84,6 +91,7 @@ impl CoreEvent {
                 stream: stream.clone(),
                 line: line.clone(),
             }),
+            Self::AgentEvent(payload) => Some(WsEvent::AgentEvent(payload.clone())),
             Self::ConfigChanged => Some(WsEvent::ConfigChanged),
             Self::StateChanged { instance_id, kind } => Some(WsEvent::StateChanged {
                 instance_id: instance_id.clone(),
@@ -157,6 +165,9 @@ mod tests {
             let tag = match event {
                 CoreEvent::MaaCallback { message, .. } => format!("cb:{message}"),
                 CoreEvent::AgentOutput { instance_id, .. } => format!("agent:{instance_id}"),
+                CoreEvent::AgentEvent(payload) => {
+                    format!("agent-event:{}:{}", payload.instance_id, payload.event_id)
+                }
                 CoreEvent::ConfigChanged => "config".to_string(),
                 CoreEvent::StateChanged { kind, .. } => format!("state:{kind}"),
                 CoreEvent::SelfStopRequested { instance_id } => format!("self-stop:{instance_id}"),
@@ -218,5 +229,30 @@ mod tests {
                 "payload": { "message": "Tasker.Task.Succeeded", "details": "{}" }
             })
         );
+    }
+
+    #[test]
+    fn agent_event_has_a_single_payload_layer() {
+        use crate::commands::maa_agent::RadiantCatchData;
+
+        let event = AgentEventPayload {
+            v: 1,
+            event_id: "catch-1".into(),
+            kind: "fishing.radiant_catch".into(),
+            occurred_at: "2026-12-12T16:08:01+08:00".into(),
+            instance_id: "maapetit".into(),
+            data: RadiantCatchData {
+                mode: "coastal".into(),
+                fish_name: Some("青鱼".into()),
+                cast_index: Some(12),
+            },
+        };
+        let expected = serde_json::json!({ "type": "maa-agent-event", "payload": event });
+        let ws_event = CoreEvent::AgentEvent(event.clone())
+            .to_ws_event()
+            .expect("agent event should forward to WebSocket");
+        assert_eq!(ws_event, WsEvent::AgentEvent(event));
+        let actual = serde_json::to_value(ws_event).unwrap();
+        assert_eq!(actual, expected);
     }
 }

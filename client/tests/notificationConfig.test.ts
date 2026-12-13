@@ -32,6 +32,25 @@ describe('external notification config migration and normalization', () => {
     const s = loadExternalNotificationSettings({});
     expect(s.configs).toHaveLength(0);
     expect(s.delivery.enable).toBe(false);
+    expect(s.delivery.sendOnRadiantCatch).toBe(true);
+  });
+
+  it('defaults missing radiant catch delivery to enabled and preserves an explicit opt-out', () => {
+    const missing = loadExternalNotificationSettings({
+      externalNotification: {
+        delivery: { enable: true },
+        configs: [],
+      } as unknown as ExternalNotificationSettings,
+    });
+    expect(missing.delivery.sendOnRadiantCatch).toBe(true);
+
+    const optedOut = loadExternalNotificationSettings({
+      externalNotification: {
+        delivery: { enable: true, sendOnRadiantCatch: false },
+        configs: [],
+      } as unknown as ExternalNotificationSettings,
+    });
+    expect(optedOut.delivery.sendOnRadiantCatch).toBe(false);
   });
 
   it('prefers valid externalNotification over legacy runResultWebhook', () => {
@@ -189,18 +208,21 @@ describe('external notification config migration and normalization', () => {
       },
     });
     expect(runtime.configs).toHaveLength(1);
-    expect(runtime.configs[0].type).toBe('qqBot');
+    expect(runtime.configs[0]).toMatchObject({ type: 'qqBot', format: 'plain' });
+    if (runtime.configs[0].type === 'qqBot') runtime.configs[0].format = 'markdown';
 
     const saved = serializeExternalNotificationSettings(runtime);
     const savedQq = saved.configs[0];
     expect(savedQq.type).toBe('qqBot');
     if (savedQq.type === 'qqBot') {
+      expect(savedQq.format).toBe('markdown');
       expect(savedQq.appSecret.startsWith('enc:v1:')).toBe(true);
       expect(savedQq.appId).toBe('1024');
       expect(savedQq.userOpenid).toBe('OPENID_X');
     }
 
     const back = loadExternalNotificationSettings({ externalNotification: saved });
+    expect(back.configs[0]).toMatchObject({ format: 'markdown' });
     expect(back.configs[0].type === 'qqBot' && back.configs[0].appSecret).toBe('plain-secret');
   });
 
@@ -221,11 +243,14 @@ describe('external notification config migration and normalization', () => {
     const wrongTypes = loadExternalNotificationSettings({
       externalNotification: {
         configs: [
-          { id: 123, type: 'customWebhook', url: 456, headers: true, body: null },
-          { id: 'q1', type: 'qqBot', appId: 999, appSecret: 's', userOpenid: 'o' },
+          { id: 123, type: 'customWebhook', url: 456, headers: true, body: null, format: 123 },
+          { id: 'q1', type: 'qqBot', format: 42, qqMarkdown: false, appId: 999, appSecret: 's', userOpenid: 'o' },
         ],
       } as unknown as ExternalNotificationSettings,
     } as AppSettings);
+    expect(wrongTypes.configs[0]).not.toHaveProperty('format');
+    expect(wrongTypes.configs[1]).toMatchObject({ format: 'plain' });
+    expect(wrongTypes.configs[1]).not.toHaveProperty('qqMarkdown');
     expect(typeof wrongTypes.configs[0].id).toBe('string');
     expect(wrongTypes.configs[0].id).not.toBe('123');
     if (wrongTypes.configs[0].type === 'customWebhook') {
@@ -238,4 +263,12 @@ describe('external notification config migration and normalization', () => {
       expect(wrongTypes.configs[1].appSecret).toBe('s');
     }
   });
+});
+
+it('keeps manual stop notifications off by default and persists opt-in', () => {
+  const settings = loadExternalNotificationSettings({});
+  expect(settings.delivery.sendWhenStopped).toBe(false);
+  settings.delivery.sendWhenStopped = true;
+  const externalNotification = serializeExternalNotificationSettings(settings);
+  expect(loadExternalNotificationSettings({ externalNotification }).delivery.sendWhenStopped).toBe(true);
 });
