@@ -6,7 +6,15 @@
 use chrono::{Local, NaiveDateTime};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+/// A coherent view of a committed configuration.
+#[derive(Clone, Default)]
+pub struct Snapshot {
+    /// Generation within this process.
+    pub revision: u64,
+    /// Immutable contents shared with readers.
+    pub value: Arc<serde_json::Value>,
+}
 
 /// 备份目录（位于 `{data_path}/cache/` 下）
 const BACKUP_SUBDIR: &str = "config_backup";
@@ -54,7 +62,7 @@ pub struct AppConfigState {
     /// Original project name before imports.
     pub(crate) project_name: Option<String>,
     /// 当前 MXU 配置（原始 JSON，启动时从磁盘加载，变更时写回）
-    pub config: Mutex<serde_json::Value>,
+    config: Mutex<Snapshot>,
     /// 配置损坏自愈的结果，等前端取走后清空
     recovery_notice: Mutex<Option<ConfigRecoveryNotice>>,
     /// 下一次允许尝试滚动备份的时刻，仅作为廉价的提前返回缓存
@@ -141,7 +149,7 @@ impl AppConfigState {
     }
 
     /// Read configuration during construction.
-    fn load_config(&self, data_dir: &Path) {
+    fn load_config(&mut self, data_dir: &Path) {
         let project_name = &self.project_name;
         let config_filename = make_config_filename(project_name.as_deref());
         let config_path = data_dir.join("config").join(&config_filename);
@@ -155,7 +163,10 @@ impl AppConfigState {
                         match serde_json::from_str::<serde_json::Value>(&content) {
                             Ok(config) if is_valid_mxu_config(&config) => {
                                 log::info!("AppConfigState: config loaded from {:?}", config_path);
-                                *self.config.lock().unwrap() = config;
+                                self.config
+                                    .get_mut()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .value = Arc::new(config);
                                 return;
                             }
                             Ok(_) => {
@@ -177,7 +188,10 @@ impl AppConfigState {
             if let Some(recovered) =
                 self.try_recover_config(data_dir, &config_filename, &config_path)
             {
-                *self.config.lock().unwrap() = recovered;
+                self.config
+                    .get_mut()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .value = Arc::new(recovered);
                 return;
             }
         } else {
@@ -188,7 +202,10 @@ impl AppConfigState {
         }
 
         // 默认配置（第一次使用时）
-        *self.config.lock().unwrap() = default_config();
+        self.config
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .value = Arc::new(default_config());
     }
 
     /// 配置损坏时尝试从备份池恢复，成功返回恢复出的配置。
@@ -335,7 +352,15 @@ impl AppConfigState {
     }
 
     /// 保存配置到磁盘并更新内存
-    pub fn save_config(&self, config: serde_json::Value) -> Result<(), String> {
+    pub fn save_config(&self, revision: u64, config: serde_json::Value) -> Result<u64, String> {
+        let mut current = self.config.lock().map_err(|e| e.to_string())?;
+        if current.revision != revision {
+            return Err("配置已变更，请重新加载".into());
+        }
+        if !is_valid_mxu_config(&config) {
+            return Err("配置结构无效".into());
+        }
+        let next = revision.checked_add(1).ok_or("版本已耗尽")?;
         let data_path = &self.data;
         let project_name = &self.project_name;
         let config_filename = make_config_filename(project_name.as_deref());
@@ -381,31 +406,20 @@ impl AppConfigState {
 
         atomic_write_config(&config_path, &content)?;
 
-        *self.config.lock().unwrap() = config;
-        log::debug!("AppConfigState: config saved to {:?}", config_path);
-        Ok(())
+        *current = Snapshot {
+            revision: next,
+            value: Arc::new(config),
+        };
+        Ok(next)
     }
-}
 
-// ============================================================================
-// 核心命令实现（无 Tauri 依赖）
-// ============================================================================
-
-/// 通知后端配置已变更（任一客户端保存后调用）
-///
-/// 更新 `AppConfigState` 内存缓存，并通过统一事件总线广播 `ConfigChanged`，
-/// 使所有其他客户端（浏览器 WebUI 和 Tauri 桌面端）重新拉取最新配置。
-/// 各端需配合 `consumeSelfSave` 跳过自身触发的通知。
-pub fn replace_cached_config(
-    on_change: impl FnOnce(),
-    state: &AppConfigState,
-    config: serde_json::Value,
-) -> Result<(), String> {
-    *state.config.lock().map_err(|e| e.to_string())? = config;
-
-    on_change();
-
-    Ok(())
+    /// Take a snapshot without holding the lock during serialization or callbacks.
+    pub fn snapshot(&self) -> Snapshot {
+        self.config
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
 }
 
 /// 取走并清空配置自愈通知（前端启动时调用一次）
@@ -852,5 +866,37 @@ mod backup_sanitize_tests {
     #[test]
     fn backup_sanitize_keeps_unparsable_content() {
         assert_eq!(sanitize_backup_content("not json"), "not json");
+    }
+}
+
+#[cfg(test)]
+mod transaction_tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_edits_commit_only_one_generation() {
+        let root = std::env::temp_dir().join(format!(
+            "maapetit-config-{}-{}",
+            std::process::id(),
+            Local::now().timestamp_micros()
+        ));
+        let state = AppConfigState::open(&root, &root);
+        std::thread::scope(|scope| {
+            let edit = |v| {
+                let mut config = default_config();
+                config["marker"] = serde_json::json!(v);
+                state.save_config(0, config)
+            };
+            let a = scope.spawn(move || edit(1));
+            let b = edit(2);
+            assert_ne!(a.join().unwrap().is_ok(), b.is_ok());
+        });
+        let current = state.snapshot();
+        assert_eq!(current.revision, 1);
+        assert_eq!(
+            current.value,
+            AppConfigState::open(&root, &root).snapshot().value
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

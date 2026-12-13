@@ -34,16 +34,16 @@ fn arch_param() -> &'static str {
 /// 读取应用设置里的手动代理。MirrorChyan 请求与 GitHub 请求使用同一个代理配置；
 /// 旧前端通过 `tauriFetch` 走该代理，迁移到 Rust 后不能丢失。
 fn configured_proxy_url(state: &AppConfigState) -> Option<String> {
-    state.config.lock().ok().and_then(|config| {
-        config
-            .get("settings")
-            .and_then(|settings| settings.get("proxy"))
-            .and_then(|proxy| proxy.get("url"))
-            .and_then(|url| url.as_str())
-            .map(str::trim)
-            .filter(|url| !url.is_empty())
-            .map(str::to_string)
-    })
+    state
+        .snapshot()
+        .value
+        .get("settings")
+        .and_then(|settings| settings.get("proxy"))
+        .and_then(|proxy| proxy.get("url"))
+        .and_then(|url| url.as_str())
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .map(str::to_string)
 }
 
 /// 检查 MirrorChyan 更新的核心实现（不依赖 Tauri）。
@@ -100,10 +100,7 @@ pub async fn check_mirrorchyan_update(
             Ok(response) => response,
             Err(error) => {
                 // 绝不把 URL 写进错误/日志：URL 里带有 CDK。
-                last_error = Some(format!(
-                    "Mirror酱连接失败：{}",
-                    error.without_url()
-                ));
+                last_error = Some(format!("Mirror酱连接失败：{}", error.without_url()));
                 log::warn!(
                     "MirrorChyan API 请求失败（{}）",
                     if url.contains("mirrorchyan.net") {

@@ -293,10 +293,7 @@ fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
     maapetit_telemetry::init_at_startup(&app_config);
 
     let web_settings = {
-        let config = app_config
-            .config
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let config = app_config.snapshot().value;
         resolve_web_settings(cli, &config)
     };
 

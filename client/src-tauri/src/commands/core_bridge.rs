@@ -246,8 +246,7 @@ pub async fn maa_diagnose_win32_windows(
     class_regex: Option<String>,
     window_regex: Option<String>,
 ) -> Result<&'static str, String> {
-    maapetit_maa::diagnose_win32_windows(state.inner().clone(), class_regex, window_regex)
-        .await
+    maapetit_maa::diagnose_win32_windows(state.inner().clone(), class_regex, window_regex).await
 }
 
 #[tauri::command]
@@ -655,8 +654,7 @@ pub async fn cleanup_cache_artifacts(
     force_manual: Option<bool>,
 ) -> Result<CacheCleanupResult, String> {
     let pearpal_window_open = app.get_webview_window("pearpal-login").is_some();
-    runtime::cleanup_cache_artifacts(pending_update_path, force_manual, pearpal_window_open)
-        .await
+    runtime::cleanup_cache_artifacts(pending_update_path, force_manual, pearpal_window_open).await
 }
 
 #[tauri::command]
@@ -983,18 +981,22 @@ pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String
 // ============================================================================
 
 #[tauri::command]
-pub fn notify_config_changed(
-    events: State<'_, Arc<EventBus>>,
+pub fn read_config(state: State<'_, Arc<AppConfigState>>) -> serde_json::Value {
+    let snapshot = state.snapshot();
+    serde_json::json!({"revision":snapshot.revision,"config":&*snapshot.value})
+}
+
+/// Commit before notifying subscribers.
+#[tauri::command]
+pub fn save_config(
+    events: State<'_, Arc<maapetit_maa::EventBus>>,
     state: State<'_, Arc<AppConfigState>>,
+    revision: u64,
     config: serde_json::Value,
-) -> Result<(), String> {
-    maapetit_config::replace_cached_config(
-        || {
-            events.emit(maapetit_maa::CoreEvent::ConfigChanged);
-        },
-        &state,
-        config,
-    )
+) -> Result<u64, String> {
+    let next = state.save_config(revision, config)?;
+    events.emit(maapetit_maa::CoreEvent::ConfigChanged);
+    Ok(next)
 }
 
 #[tauri::command]

@@ -436,15 +436,12 @@ pub fn migrate_legacy_at_startup(
 ) -> Result<MigrationReport, String> {
     let project = project_name(state);
     let migration = (|| -> Result<MigrationReport, String> {
-        let mut config = state
-            .config
-            .lock()
-            .map_err(|e| format!("读取配置锁失败：{e}"))?
-            .clone();
+        let snapshot = state.snapshot();
+        let mut config = (*snapshot.value).clone();
         let report = migrate_legacy_config(&mut config, &project, &OsCredentialStore)?;
 
         if !report.migrated.is_empty() {
-            state.save_config(config)?;
+            state.save_config(snapshot.revision, config)?;
             log::info!(
                 "Credential migration: moved {} legacy secret(s) to OS credential store",
                 report.migrated.len()
@@ -622,10 +619,7 @@ pub fn get_credential_if_configured(
     kind: CredentialKind,
 ) -> Result<Option<String>, String> {
     let meta_expected = {
-        let config = state
-            .config
-            .lock()
-            .map_err(|e| format!("读取配置锁失败：{e}"))?;
+        let config = state.snapshot().value;
         let Some(settings) = config
             .get("settings")
             .and_then(|s| s.get("mirrorChyan"))
@@ -673,14 +667,11 @@ fn persist_metadata(
     configured: bool,
     last: Option<&str>,
 ) -> Result<(), String> {
-    let mut config = state
-        .config
-        .lock()
-        .map_err(|e| format!("读取配置锁失败：{e}"))?
-        .clone();
+    let snapshot = state.snapshot();
+    let mut config = (*snapshot.value).clone();
     let settings = ensure_mirror_chyan_settings(&mut config);
     apply_metadata(settings, kind, configured, last);
-    state.save_config(config)?;
+    state.save_config(snapshot.revision, config)?;
 
     let dir = state.data();
     if let Err(error) = scrub_backup_directory(dir) {
@@ -729,7 +720,7 @@ pub fn set_credential(
 
     on_change();
     Ok(status_from_config(
-        &state.config.lock().map_err(|e| e.to_string())?.clone(),
+        &state.snapshot().value,
         &project,
         &OsCredentialStore,
     ))
@@ -760,7 +751,7 @@ pub fn delete_credential(
 
     on_change();
     Ok(status_from_config(
-        &state.config.lock().map_err(|e| e.to_string())?.clone(),
+        &state.snapshot().value,
         &project,
         &OsCredentialStore,
     ))
@@ -768,11 +759,7 @@ pub fn delete_credential(
 
 /// 查询凭据状态（无 Tauri 依赖，只返回非敏感元数据）。
 pub fn credential_status(state: &AppConfigState) -> Result<CredentialStatus, String> {
-    let config = state
-        .config
-        .lock()
-        .map_err(|e| format!("读取配置锁失败：{e}"))?
-        .clone();
+    let config = state.snapshot().value;
     Ok(status_from_config(
         &config,
         &project_name(state),
@@ -1038,7 +1025,7 @@ mod tests {
         let invalid = backup_dir.join("mxu-MaaEnd-20260102-000000.json");
         std::fs::write(&invalid, "{not json").unwrap();
 
-        let count = scrub_backup_directory(dir).unwrap();
+        let count = scrub_backup_directory(&dir).unwrap();
         assert_eq!(count, 1);
 
         let sanitized: Value =

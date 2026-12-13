@@ -407,7 +407,7 @@ fn build_startup_config(app_config: &AppConfigState) -> Option<TelemetryInitConf
 
     // 用户开关缺省视为开启，与前端 `helpImproveSoftware ?? true` 一致
     let (enabled, route_telemetry_enabled, channel) = {
-        let config = app_config.config.lock().ok()?;
+        let config = app_config.snapshot().value;
         let settings = config.get("settings");
         let enabled = settings
             .and_then(|s| s.get("helpImproveSoftware"))

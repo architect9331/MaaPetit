@@ -1224,17 +1224,8 @@ async fn handle_get_interface(State(state): State<WebState>) -> impl IntoRespons
 /// GET /api/config
 /// 返回当前 MXU 配置（JSON 原文）
 async fn handle_get_config(State(state): State<WebState>) -> impl IntoResponse {
-    let config = match state.app_config.config.lock() {
-        Ok(config) => config.clone(),
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": "读取配置状态失败" })),
-            )
-                .into_response();
-        }
-    };
-    Json(config).into_response()
+    let config = state.app_config.snapshot().value;
+    Json(&*config).into_response()
 }
 
 /// PUT/POST /api/config
@@ -1243,8 +1234,8 @@ async fn handle_put_config(
     State(state): State<WebState>,
     Json(new_config): Json<serde_json::Value>,
 ) -> impl IntoResponse {
-    match state.app_config.save_config(new_config) {
-        Ok(()) => {
+    match state.app_config.save_config(state.app_config.snapshot().revision,new_config) {
+        Ok(_) => {
             // 通知所有客户端（WS 浏览器 + 桌面端宿主）配置已变更
             emit_config_changed(&state.events);
             (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response()
@@ -1895,16 +1886,7 @@ async fn handle_screenshot_unsubscribe(
 /// GET /api/background-image
 /// 读取配置中的背景图路径并返回图片二进制数据
 async fn handle_get_background_image(State(state): State<WebState>) -> impl IntoResponse {
-    let config = match state.app_config.config.lock() {
-        Ok(config) => config.clone(),
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": "读取背景图配置失败" })),
-            )
-                .into_response();
-        }
-    };
+    let config = state.app_config.snapshot().value;
 
     let image_path = config
         .get("settings")

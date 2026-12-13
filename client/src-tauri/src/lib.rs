@@ -244,7 +244,7 @@ pub fn run() {
                 let aggregator_clone = aggregator.clone();
                 let restart_handle = app.handle().clone();
 
-                let settings = app_config.config.lock().unwrap();
+                let settings = app_config.snapshot().value;
                 let settings_obj = settings.get("settings");
 
                 let web_server_enabled = settings_obj
@@ -544,7 +544,8 @@ pub fn run() {
             commands::tray::update_tray_tooltip,
             commands::tray::update_tray_menu,
             // 配置同步命令（WebUI 实时同步）
-            commands::core_bridge::notify_config_changed,
+            commands::core_bridge::read_config,
+            commands::core_bridge::save_config,
             commands::core_bridge::take_config_recovery_notice,
             // 匿名遥测命令
             commands::core_bridge::telemetry_init,
