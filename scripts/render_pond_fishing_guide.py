@@ -456,6 +456,10 @@ kbd { border: 1px solid #b6bec8; border-bottom-width: 2px; border-radius: 3px; p
       background: #f6f8fa; font-family: Consolas, monospace; }
 .mark { display: inline-block; width: 15px; height: 15px; border-radius: 50%; background: #f2a516; color: #fff;
         font-size: 9.5px; font-weight: 700; text-align: center; line-height: 15px; vertical-align: 1px; }
+.bp-row { display: flex; gap: 12pt; align-items: flex-start; break-inside: avoid; margin: 6pt 0; }
+.bp-row .bp-figs { display: flex; gap: 8pt; flex: 0 0 auto; align-items: flex-start; }
+.bp-row img { border: 1px solid #d0d7de; border-radius: 6px; display: block; }
+.bp-row .bp-note { flex: 1; min-width: 0; font-size: 9.6pt; }
 .footer { margin-top: 16pt; font-size: 8.4pt; color: #8c959f; text-align: center; }
 """
 
@@ -560,13 +564,15 @@ def _section_overview_and_prep() -> str:
 def _section_examples_and_rules() -> str:
     main = grid_svg(
         MAIN_LOOP,
-        s=28,
+        s=27,
         marks=((11, 6, "1"), (4, 2, "2"), (1, 2, "3"), (4, 0, "4"), (5, 3, "5"), (5, 6, "6")),
     )
     sunken = grid_svg(SUNKEN_AND_BRIDGE, s=34, marks=((1, 3, "A"), (3, 3, "B"), (5, 3, "C")))
     loop_fig = grid_svg(CLOSED_LOOP_SMALL, s=30)
     open_fig = grid_svg(OPEN_TURNAROUND, s=30, marks=((0, 2, "折"), (3, 1, "Z")))
     zbend_fig = grid_svg(ZBEND_SHORE, s=30, marks=((3, 1, "Z"),))
+    bp_crop_uri = (IMAGES_DIR / "blueprint-pond-crop.png").resolve().as_uri()
+    bp_card_uri = (IMAGES_DIR / "blueprint-card.png").resolve().as_uri()
 
     return f"""
 <h2>4. 最佳实践示例（环形分段鱼塘 + 内圈闭环跑道）</h2>
@@ -581,7 +587,22 @@ def _section_examples_and_rules() -> str:
     <p><span class="mark">6</span> <b>大树向内退两格</b>：将原本紧贴跑道的大树移到更靠内的位置，彻底避免树冠遮挡跑道。</p>
   </div>
 </div>
-<div class="tip"><b>实测最佳实践参考：</b>可直接套用 <b>谷地工坊（PetitMaker，https://petitmaker.com.cn/）</b>的「花树鱼虫」等环形鱼塘蓝图，只需做一处小改动——<b>把跑道侧的大树和树向内两格的灌木丛交换位置</b>，防止树冠遮挡跑道即可。实践中只要鱼塘边没有遮挡跑道的事物，都能跑得很稳。</div>
+
+<h3>实测参考蓝图与改造方法</h3>
+<div class="bp-row">
+  <div class="bp-figs">
+    <figure style="margin:0"><img src="{bp_crop_uri}" style="width:155px" alt="左上角环形鱼塘区域"/><figcaption>左上角环形鱼塘区域</figcaption></figure>
+    <figure style="margin:0"><img src="{bp_card_uri}" style="width:128px" alt="完整参考蓝图"/><figcaption>完整参考蓝图（含规划码）</figcaption></figure>
+  </div>
+  <div class="bp-note">
+    <p>左图为实测可用的环形鱼塘参考蓝图（可将右侧完整图导入 <b>https://petitmaker.com.cn/</b> 查看逐格规划）。套用时只需做一处小改动：</p>
+    <ol>
+      <li>沿左上角外圈分段鱼塘的内侧岸边，紧贴水边铺一圈一格宽白线路（四角斜边走阶梯 Z 字弯闭环）。</li>
+      <li><b>把跑道侧的大树，和树向内两格位置的灌木丛交换位置</b>，防止俯视视角下大树树冠遮挡白线跑道。</li>
+      <li>实践中只要<b>鱼塘边没有遮挡跑道的事物</b>（大树树冠、白色高亮家具等），就能稳定跑顺。</li>
+    </ol>
+  </div>
+</div>
 
 <h2>5. 鱼塘地形与自动适配要点</h2>
 <div class="row">

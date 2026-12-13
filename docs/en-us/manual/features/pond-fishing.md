@@ -37,8 +37,19 @@ Patrols automatically along a white-line soil road around home ponds or inland l
 5. **Low shrubs beside the track**: keep low shrubs (or open grass) right next to the track so they never block the top-down view of the white line.
 6. **Trees shifted 2 tiles inward**: move trees that originally sat next to the track two tiles inward so their crowns never occlude the white line.
 
-> [!TIP]
-> A proven real-world reference is the ring-pond blueprint ("花树鱼虫") from [PetitMaker](https://petitmaker.com.cn/) with one simple tweak: **swap the trees next to the track with the shrubs two tiles inward** so tree crowns never hide the white line. In practice, any pondside layout runs smoothly as long as nothing beside the pond blocks the track.
+### Reference Blueprint & How to Adapt It
+
+The top-left ring of segmented ponds in the reference island plan below is a proven layout for Pond Auto-Fishing (you can import the full blueprint card into [PetitMaker](https://petitmaker.com.cn/) via its embedded glyph to inspect it tile by tile):
+
+![Top-left ring-pond region of the reference blueprint](../../../images/pond-fishing/blueprint-pond-crop.png)
+
+![Full reference blueprint card with embedded PETITGLYPH import code](../../../images/pond-fishing/blueprint-card.png)
+
+To adapt this layout for smooth automated runs, make one quick adjustment:
+
+1. Pave a one-tile-wide white-line loop (Tilled Soil Road + "Green Field" print) right against the inner edge of the top-left ring of segmented ponds, using stepped Z-bends across the four angled corners.
+2. **Swap the trees sitting beside the track with the shrubs two tiles inward** so tree crowns never occlude the white line in top-down view.
+3. In practice, any pondside track runs reliably as long as **nothing beside the pond blocks the track** (such as overhanging tree crowns or bright white furniture).
 
 ## Terrain & Automatic Adaptations
 
