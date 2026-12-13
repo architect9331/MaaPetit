@@ -110,7 +110,7 @@ impl RunPlan {
     }
 
     /// Maa reserves the task start under the update mutex at execution time.
-    pub async fn start(
+    async fn start(
         self,
         events: Arc<EventBus>,
         maa: &Arc<MaaState>,

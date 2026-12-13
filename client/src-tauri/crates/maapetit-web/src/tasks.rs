@@ -92,7 +92,10 @@ pub(super) async fn start_tasks(
                 .into_response()
         }
     };
-    match plan.start(state.events.clone(), &state.maa_state).await {
+    match plan
+        .start_interactive(&state.app_config, state.events.clone(), &state.maa_state)
+        .await
+    {
         Ok(task_ids) => Json(serde_json::json!({ "taskIds": task_ids })).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,

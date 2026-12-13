@@ -553,7 +553,7 @@ pub async fn maa_start_tasks(
             controller_info,
         },
     )?
-    .start(events.inner().clone(), &state)
+    .start_interactive(&project, events.inner().clone(), &state)
     .await
 }
 

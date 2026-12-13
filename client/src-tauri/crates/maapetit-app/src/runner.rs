@@ -205,7 +205,12 @@ impl Runner {
     }
 
     async fn execute(&self, id: &str) {
-        let outcome = match self.launch(id).await {
+        self.report(id, self.launch(id).await).await;
+    }
+
+    /// Observe a group independently of the HTTP connection that submitted it.
+    async fn report(&self, id: &str, result: Result<Vec<i64>, String>) {
+        let outcome = match result {
             Err(err) => {
                 log::error!("Failed to start {id}: {err}");
                 "sendWhenError"
@@ -284,5 +289,28 @@ pub async fn unattended(config: Arc<AppConfigState>, maa: Arc<MaaState>, events:
                 Err(err)=>log::error!("Scheduled execution failed: {err}"),
             }
         }
+    }
+}
+
+impl RunPlan {
+    /// Desktop notifications include UI summaries. A daemon owns completion even after logout.
+    pub async fn start_interactive(
+        self,
+        config: &Arc<AppConfigState>,
+        events: Arc<EventBus>,
+        maa: &Arc<MaaState>,
+    ) -> Result<Vec<i64>, String> {
+        let id = self.0.instance_id.clone();
+        let result = self.start(events.clone(), maa).await;
+        if !events.has_sink() {
+            let runner = Runner {
+                config: config.clone(),
+                maa: maa.clone(),
+                events,
+            };
+            let submission = result.clone();
+            tokio::spawn(async move { runner.report(&id, submission).await });
+        }
+        result
     }
 }
