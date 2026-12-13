@@ -97,14 +97,29 @@ impl Options<'_> {
             let default = &option["default_case"];
             match option["type"].as_str().unwrap_or("select") {
                 "input" => {
-                    if saved.get("encryptedValues").is_some() {
-                        return Err(format!("{key} 需要本地凭据"));
-                    }
                     let mut parameters = HashMap::new();
                     for input in items(&option["inputs"]) {
                         let name = input["name"].as_str().ok_or("输入项缺少名称")?;
-                        let text = saved["values"][name]
+                        let secret = saved["encryptedValues"][name]
                             .as_str()
+                            .map(|encoded| {
+                                let prefix = self.project["name"]
+                                    .as_str()
+                                    .filter(|v| !v.is_empty())
+                                    .map_or_else(
+                                        || "MXU-INPUT".to_owned(),
+                                        |name| format!("MXU-INPUT-{name}"),
+                                    );
+                                maapetit_config::decrypt_legacy_secret(
+                                    encoded,
+                                    &format!("{prefix}-{key}-{name}"),
+                                )
+                                .map_err(|_| format!("无法读取 {key}.{name}"))
+                            })
+                            .transpose()?;
+                        let text = secret
+                            .as_deref()
+                            .or_else(|| saved["values"][name].as_str())
                             .or_else(|| input["default"].as_str())
                             .unwrap_or_default();
                         let value = match input["pipeline_type"].as_str() {

@@ -86,6 +86,33 @@ async fn discover(
     }
 }
 
+/// Read the existing desktop notification format without exposing its fields to browsers.
+fn channel(
+    value: &Value,
+    project: Option<&str>,
+) -> Option<maapetit_notification::NotificationConfig> {
+    let mut channel: maapetit_notification::NotificationConfig =
+        serde_json::from_value(value.clone()).ok()?;
+    let key = project.filter(|s| !s.is_empty()).map_or_else(
+        || "MXU-NOTIFICATION".to_owned(),
+        |name| format!("MXU-NOTIFICATION-{name}"),
+    );
+    for field in [
+        &mut channel.url,
+        &mut channel.body,
+        &mut channel.headers,
+        &mut channel.app_secret,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(encoded) = field.strip_prefix("enc:v1:") {
+            *field = maapetit_config::decrypt_legacy_secret(encoded, &key).ok()?;
+        }
+    }
+    Some(channel)
+}
+
 /// Borrow host-owned services for the lifetime of a scheduled run.
 struct Runner {
     config: Arc<AppConfigState>,
@@ -243,8 +270,12 @@ impl Runner {
         {
             let channels = items(&notifications["configs"])
                 .iter()
-                .filter(|v| v["type"] == "customWebhook" || v["type"] == "legacyWebhook")
-                .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                .filter_map(|v| {
+                    channel(
+                        v,
+                        self.config.interface().and_then(|pi| pi["name"].as_str()),
+                    )
+                })
                 .collect();
             let _ = maapetit_notification::send_external_notifications_v2(
                 channels,
@@ -320,5 +351,23 @@ impl RunPlan {
             tokio::spawn(async move { runner.report(&id, run, result).await });
         }
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn persisted_webhook_fields_are_decoded_before_dispatch() {
+        let raw = json!({"id":"a","type":"customWebhook","url":"enc:v1:JSwhXT11e2YjMSIsJCUqYEQjFwA8DBA="});
+        assert_eq!(
+            channel(&raw, Some("MaaPetit")).unwrap().url.as_deref(),
+            Some("https://example.invalid")
+        );
+        assert!(channel(
+            &json!({"id":"b","type":"qqBot","appSecret":"enc:v1:!!"}),
+            None
+        )
+        .is_none());
     }
 }

@@ -6,7 +6,7 @@ pub use app_config::{
     CommitError, Snapshot, take_config_recovery_notice, AppConfigState, ConfigRecoveryNotice,
 };
 pub use credential::{
-    credential_status, delete_credential, get_credential_if_configured, migrate_legacy_at_startup,
+    decrypt_legacy_secret, credential_status, delete_credential, get_credential_if_configured, migrate_legacy_at_startup,
     set_credential, CredentialKind, CredentialStatus, MigrationReport,
 };
 
