@@ -580,7 +580,7 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     // Queue an immediate flush without changing state while save 1 is still in flight.
     const flushPromise = flushSaveConfigAsync();
     releaseFirstSave();
-    await flushPromise;
+    await expect(flushPromise).rejects.toThrow('Failed to persist host configuration');
 
     // Must not spin-retry the identical failed snapshot inside the same drain cycle.
     expect(attempt).toBe(1);
