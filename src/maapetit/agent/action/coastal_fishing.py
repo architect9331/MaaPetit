@@ -553,6 +553,11 @@ _SPRINT_FISH_BRAKE_PX: float = 470.0
 _SPRINT_FISH_APPROACH_PX: float = 400.0
 _SPRINT_FISH_HOLD_PX: float = 515.0
 _SPRINT_FISH_MAX_PERP_PX: float = 480.0
+# 第一次进入 400px 停步后锁存 0.5s：鱼影游动/反光漏检时不立刻恢复走路，
+# 避免“停一下、走两步、又停一下”。
+_SPRINT_FISH_STOP_LATCH_S: float = 0.5
+# 二帧确认期间允许漏检的帧数；放宽到 4 帧，配合 0.5s 锁存。
+_FISH_CONFIRM_MISS_GRACE: int = 4
 # 刹车后的保持时间：盖住检测抖动/漏帧，防止刚按 Shift 又立刻刹车。
 _SPRINT_FISH_HOLD_S: float = 0.9
 _SPRINT_PIER_HOLD_S: float = 1.2
@@ -3376,6 +3381,7 @@ class CoastalFishingAction(CustomAction):
         quick_stall_streak = 0
         fish_confirm_streak = 0
         fish_miss_grace = 0
+        fish_stop_latch_until = 0.0
         fish_target_x: float | None = None
         fish_shore_perp_px: float | None = None
         skip_fish_until = 0.0
@@ -3596,6 +3602,7 @@ class CoastalFishingAction(CustomAction):
             nonlocal last_fish_seen_at, last_no_fish_hint_at
             nonlocal pier_seen_ticks, pier_bypass_cooldown_until, last_turnaround_walk, last_inland_nudge_walk
             nonlocal turn_in_place_ticks, turn_in_place_yaw_accum, last_err_x, fish_confirm_streak, fish_miss_grace
+            nonlocal fish_stop_latch_until
             if runtime.stopped or _check_stop_reached() is not None:
                 return None
             # Startup, both lost-coast paths and the no-catch timeout share one visit.
@@ -3630,6 +3637,7 @@ class CoastalFishingAction(CustomAction):
                 last_inland_nudge_walk = -999.0
                 fish_confirm_streak = 0
                 fish_miss_grace = 0
+                fish_stop_latch_until = 0.0
                 fresh = _prepare_patrol_start(after_pier=True)
                 if runtime.stopped or _check_stop_reached() is not None:
                     return None
@@ -4177,6 +4185,9 @@ class CoastalFishingAction(CustomAction):
                             if fish_confirm_streak == 1:
                                 # Stop walking on the first close sighting so momentum & steering
                                 # don't carry the player past the fish before frame 2 confirms it.
+                                fish_stop_latch_until = max(
+                                    fish_stop_latch_until, now + _SPRINT_FISH_STOP_LATCH_S
+                                )
                                 if walking and (best_fish.cy >= 230.0 or best_fish.dist_to_player <= 400.0):
                                     adapter._up(fwd_b)
                                     walking = False
@@ -4185,6 +4196,7 @@ class CoastalFishingAction(CustomAction):
                             if fish_confirm_streak >= 2:
                                 fish_confirm_streak = 0
                                 fish_miss_grace = 0
+                                fish_stop_latch_until = 0.0
                                 if walking:
                                     adapter._up(fwd_b)
                                     walking = False
@@ -4221,6 +4233,7 @@ class CoastalFishingAction(CustomAction):
                                     runtime.log(verify_note, detail=True)
                                 if verified_fish is None:
                                     rejected_verify_count += 1
+                                    fish_stop_latch_until = 0.0
                                     runtime.log("换视角二次确认未见符合条件的鱼影（疑似水面反光或目标游走），继续沿海岸巡逻。", detail=True)
                                     skip_fish_until = task_time.monotonic() + 0.55
                                     debug_hud.update_fishing(
@@ -4592,11 +4605,19 @@ class CoastalFishingAction(CustomAction):
                                 stall_grace_until = task_time.monotonic() + 2.5
                                 continue
                     else:
-                        if fish_confirm_streak > 0 and fish_miss_grace < 1:
+                        if now < fish_stop_latch_until:
+                            # 0.5s 停止锁存内鱼影漏检也只累计宽限，不恢复 W。
+                            fish_miss_grace += 1
+                        elif fish_confirm_streak > 0 and fish_miss_grace < _FISH_CONFIRM_MISS_GRACE:
                             fish_miss_grace += 1
                         else:
                             fish_confirm_streak = 0
                             fish_miss_grace = 0
+                    if now < fish_stop_latch_until:
+                        _stop_walking()
+                        prev_motion_frame = None
+                        runtime.sleep(0.08)
+                        continue
 
                 # 6. Coastline visual-servoing steering (pure pursuit along surf/waterline boundary).
                 # Extend deep-ocean mask across attached bright cool-white surf foam for steering
