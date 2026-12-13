@@ -269,7 +269,7 @@ async fn serve_until_shutdown(
 /// 初始化核心状态并运行守护进程主循环。
 fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
     maapetit_storage::set_runtime_dirs(Some(dirs.base_dir.clone()), Some(dirs.data_dir.clone()));
-    runtime::set_user_agent_runtime("Headless");
+    maapetit_platform::set_user_agent_runtime("Headless");
 
     log::info!(
         "Starting maapetitd {} (base_dir={}, data_dir={})",
@@ -337,7 +337,7 @@ fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
 /// 进程入口：Windows 下优先拦截鼠标守护子进程命令，随后解析 CLI 并启动无头守护进程。
 fn main() -> ExitCode {
     #[cfg(target_os = "windows")]
-    if let Some(code) = runtime::run_mouse_guard_cli() {
+    if let Some(code) = maapetit_platform::run_mouse_guard_cli() {
         std::process::exit(code);
     }
 

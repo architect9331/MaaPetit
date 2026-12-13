@@ -2,7 +2,6 @@
 
 mod commands;
 mod events;
-mod mouse_guard;
 mod mxu_actions;
 mod screenshot_service;
 
@@ -67,9 +66,7 @@ pub use commands::update::{
     fallback_update, move_file_to_old, try_begin_update_install, verify_update_restart,
 };
 pub use commands::utils::{
-    build_user_agent, emit_callback_event, emit_config_changed, emit_state_changed,
-    set_user_agent_runtime,
+    emit_callback_event, emit_config_changed, emit_state_changed,
 };
 pub use commands::window_hold::{acquire_window_hold, release_window_hold};
 pub use events::{CoreEvent, EventBus, EventSink};
-pub use mouse_guard::{is_armed as mouse_guard_is_armed, maybe_run_cli as run_mouse_guard_cli};

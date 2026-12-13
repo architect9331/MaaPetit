@@ -6,6 +6,7 @@ authors = ["MaaPetit contributors"]
 edition = "2021"
 
 [dependencies]
+maapetit-platform.workspace = true
 maapetit-config.workspace = true
 maapetit-storage.workspace = true
 maapetit-hdr.workspace = true

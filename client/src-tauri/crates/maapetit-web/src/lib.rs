@@ -2107,7 +2107,7 @@ async fn handle_get_redeem_codes_state(
     Query(query): Query<RedeemCodesQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     maapetit_account::get_redeem_codes_state(
-        &maapetit_core::build_user_agent(),
+        &maapetit_platform::build_user_agent(),
         query.account_key,
         query.force_refresh,
     )

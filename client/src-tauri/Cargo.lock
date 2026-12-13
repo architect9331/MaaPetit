@@ -3025,6 +3025,7 @@ dependencies = [
  "maa-framework",
  "maapetit-config",
  "maapetit-hdr",
+ "maapetit-platform",
  "maapetit-storage",
  "machine-uid",
  "notify-rust",
@@ -3065,6 +3066,7 @@ dependencies = [
  "maapetit-aggregator",
  "maapetit-config",
  "maapetit-core",
+ "maapetit-platform",
  "maapetit-storage",
  "maapetit-web",
  "serde_json",
@@ -3101,6 +3103,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "maapetit-platform"
+version = "2.7.1-maapetit.25"
+
+[[package]]
 name = "maapetit-routes"
 version = "2.7.1-maapetit.25"
 dependencies = [
@@ -3126,6 +3132,7 @@ dependencies = [
  "maapetit-aggregator",
  "maapetit-config",
  "maapetit-core",
+ "maapetit-platform",
  "maapetit-storage",
  "reqwest 0.12.28",
  "rust-embed",
@@ -3298,6 +3305,7 @@ dependencies = [
  "maapetit-config",
  "maapetit-core",
  "maapetit-notification",
+ "maapetit-platform",
  "maapetit-routes",
  "maapetit-storage",
  "maapetit-web",

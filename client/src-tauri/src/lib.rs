@@ -3,7 +3,7 @@ mod tray;
 
 use maapetit_config::AppConfigState;
 use maapetit_core::{self as runtime, MaaState};
-pub use maapetit_core::{init_cli, is_elevated, run_mouse_guard_cli};
+pub use maapetit_core::{init_cli, is_elevated};
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
@@ -193,7 +193,7 @@ pub fn run() {
         )
         .setup(|app| {
             // 注入桌面壳运行时标识，供 User-Agent 与系统环境信息复用
-            runtime::set_user_agent_runtime(format!("Tauri/{}", tauri::VERSION));
+            maapetit_platform::set_user_agent_runtime(format!("Tauri/{}", tauri::VERSION));
 
             // 创建 MaaState 并注册为 Tauri 管理状态
             let maa_state = Arc::new(MaaState::default());

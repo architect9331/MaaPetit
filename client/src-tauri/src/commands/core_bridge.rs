@@ -104,7 +104,7 @@ pub async fn get_redeem_codes_state(
     force_refresh: Option<bool>,
 ) -> Result<Value, String> {
     maapetit_account::get_redeem_codes_state(
-        &runtime::build_user_agent(),
+        &maapetit_platform::build_user_agent(),
         account_key,
         force_refresh,
     )

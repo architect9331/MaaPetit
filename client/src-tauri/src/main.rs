@@ -6,7 +6,7 @@ mod webview2;
 
 fn main() {
     #[cfg(target_os = "windows")]
-    if let Some(code) = mxu_lib::run_mouse_guard_cli() {
+    if let Some(code) = maapetit_platform::run_mouse_guard_cli() {
         std::process::exit(code);
     }
 

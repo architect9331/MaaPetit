@@ -274,7 +274,7 @@ fn mxu_launch_action_fn(
         }
     };
 
-    let mut cmd = crate::commands::utils::build_launch_command(&program, &args_vec, use_cmd);
+    let mut cmd = maapetit_platform::build_launch_command(&program, &args_vec, use_cmd);
 
     // 默认使用程序所在目录作为工作目录
     if let Some(parent) = std::path::Path::new(&program).parent() {

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use maapetit_config::AppConfigState;
 use maapetit_config::CredentialKind;
-use super::utils::build_user_agent;
+use maapetit_platform::build_user_agent;
 
 const API_BASES: [&str; 2] = [
     "https://mirrorchyan.com/api/resources",

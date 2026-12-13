@@ -887,7 +887,7 @@ async fn start_single_agent(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
-        if let Some(guard_channel) = crate::mouse_guard::ensure_server_channel() {
+        if let Some(guard_channel) = maapetit_platform::ensure_mouse_guard_channel() {
             cmd.env("MAAPETIT_MOUSE_GUARD_CHANNEL", guard_channel);
         }
 

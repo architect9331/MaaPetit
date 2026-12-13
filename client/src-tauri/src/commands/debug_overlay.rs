@@ -880,7 +880,7 @@ fn ensure_tracker_running(app: &AppHandle) {
                 if !hidden_by_min {
                     let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
                     let header_px = (header_h.clamp(24.0, 72.0) * scale).round() as i32;
-                    let mouse_guard_armed = maapetit_core::mouse_guard_is_armed();
+                    let mouse_guard_armed = maapetit_platform::mouse_guard_is_armed();
 
                     let want_interactive = if mouse_guard_armed {
                         false

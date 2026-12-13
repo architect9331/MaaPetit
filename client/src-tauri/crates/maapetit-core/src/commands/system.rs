@@ -197,7 +197,7 @@ pub fn cleanup_core_before_exit(maa_state: Option<&MaaState>) {
     if let Some(state) = maa_state {
         state.cleanup_all_agent_children();
     }
-    crate::mouse_guard::shutdown_server();
+    maapetit_platform::shutdown_mouse_guard();
     super::telemetry::on_app_exit();
 }
 
@@ -497,7 +497,7 @@ pub async fn run_action_impl(
         shell_words::split(&args).map_err(|e| format!("Failed to parse args: {}", e))?
     };
 
-    let mut cmd = super::utils::build_launch_command(&program, &args_vec, use_cmd);
+    let mut cmd = maapetit_platform::build_launch_command(&program, &args_vec, use_cmd);
 
     // 设置工作目录
     if let Some(ref dir) = cwd {
@@ -583,7 +583,7 @@ pub async fn run_pretask_impl(
         None => program.clone(),
     };
 
-    let mut cmd = super::utils::build_launch_command(&resolved_program, &args, false);
+    let mut cmd = maapetit_platform::build_launch_command(&resolved_program, &args, false);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -901,7 +901,7 @@ pub fn get_system_info_with_runtime(tauri_version: String) -> SystemInfo {
 
 /// 获取系统信息（无 Tauri 依赖，使用 `utils::runtime_version()` 作为运行时版本标识）
 pub fn get_system_info_core() -> SystemInfo {
-    get_system_info_with_runtime(super::utils::runtime_version())
+    get_system_info_with_runtime(maapetit_platform::runtime_version())
 }
 
 /// 获取当前使用的 WebView2 目录

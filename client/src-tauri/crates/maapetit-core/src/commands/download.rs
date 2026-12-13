@@ -18,7 +18,7 @@ use reqwest::header::{ACCEPT, AUTHORIZATION};
 
 use super::types::{DownloadProgressEvent, DownloadResult};
 use super::update::move_to_old_folder;
-use super::utils::build_user_agent;
+use maapetit_platform::build_user_agent;
 
 /// GitHub API 请求失败的结构化原因，直接序列化给前端。
 /// 前端只依赖 `code`，其余字段用于展示和日志。

@@ -1,0 +1,5 @@
+[package]
+name = "maapetit-platform"
+version.workspace = true
+edition = "2021"
+publish = false
