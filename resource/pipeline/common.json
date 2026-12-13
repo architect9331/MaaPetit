@@ -277,7 +277,7 @@
     "custom_action": "maapetit.inland_lake_fishing",
     "custom_action_param": {
       "max_catches": 0,
-      "bite_timeout": 12.5,
+      "bite_timeout": 20.0,
       "reel_timeout": 45.0,
       "auto_eat": true,
       "target_quality": "all",
