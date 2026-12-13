@@ -12,7 +12,7 @@ vi.mock('@/utils/paths', async () => {
   };
 });
 
-import { saveConfig, configChange, needsConfigRefresh } from '@/services/configService';
+import { refreshConfiguration, saveConfig, configChange, needsConfigRefresh } from '@/services/configService';
 import type { MxuConfig } from '@/types/config';
 
 const config: MxuConfig = { version: '1.0', instances: [], settings: { theme: 'light', language: 'system' } };
@@ -44,4 +44,14 @@ it('only suppresses matching commits, including out-of-order delivery', () => {
   expect(needsConfigRefresh(other)).toBe(true);
   expect(needsConfigRefresh({ ...other, change: own.change })).toBe(false);
   expect(needsConfigRefresh({ ...other, change: null })).toBe(true);
+});
+
+it('does not rebase unsaved edits onto a discarded remote snapshot', async () => {
+  const before = configChange(config).revision;
+  const snapshot = { revision: before + 1, config };
+  invoke.mockResolvedValueOnce(snapshot).mockResolvedValueOnce(snapshot);
+  expect(await refreshConfiguration(() => false)).toBe(false);
+  expect(configChange(config).revision).toBe(before);
+  expect(await refreshConfiguration(() => true)).toBe(true);
+  expect(configChange(config).revision).toBe(snapshot.revision);
 });

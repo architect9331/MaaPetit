@@ -1239,7 +1239,7 @@ export default {
     lockedHint: '透過ロック中 (Alt で一時解除)',
   },
 
-  transfer: {title: '設定の移行',backup: 'バックアップ',restore: '復元',import: 'インポート',export: 'エクスポート',confirm: 'インスタンス、タスクと共有設定を置換しますか？先にバックアップを作成します。認証情報、通知先とローカルパスは対象外です。',done: '完了'},
+  transfer: { conflict: '別の端末で設定が変更されました。未保存の変更を破棄して再同期します。', title: '設定の移行',backup: 'バックアップ',restore: '復元',import: 'インポート',export: 'エクスポート',confirm: 'インスタンス、タスクと共有設定を置換しますか？先にバックアップを作成します。認証情報、通知先とローカルパスは対象外です。',done: '完了'},
   webserver: {
     devices: '端末と有効期限',
     revokeAll: 'すべてログアウト',

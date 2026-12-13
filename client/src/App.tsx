@@ -24,6 +24,7 @@ import {
   loadConfig,
   loadConfigFromStorage,
   needsConfigRefresh,
+  refreshConfiguration,
   configChange,
   type ConfigEvent,
   resolveI18nText,
@@ -1107,15 +1108,12 @@ function App() {
       }
       log.info('收到 config-changed（来自其他客户端），重新拉取配置...');
       try {
-        const config = await loadConfig(useAppStore.getState().dataPath, useAppStore.getState().projectInterface?.name);
-        if (generation !== request || hasPendingConfigSave()) {
-          log.debug('拉取配置期间本端产生新的未落盘修改，跳过旧快照导入');
-          return;
-        }
-        if (config) {
+        const applied = await refreshConfiguration(config => {
+          if (generation !== request || hasPendingConfigSave()) return false;
           useAppStore.getState().importConfig(config, { preserveLocalState: true });
-          log.info(isTauri() ? '配置已从磁盘重新同步' : '配置已从后端重新同步');
-        }
+          return true;
+        });
+        if (!applied) return;
         // importConfig 后立即从后端刷新真实运行时状态
         await refreshBackendStates(true);
       } catch (err) {
@@ -1123,13 +1121,23 @@ function App() {
       }
     };
 
-    return subscribeBackendEvent<ConfigEvent>(
+    const conflict = () => {
+      toast.warning(t('transfer.conflict'));
+      void handleConfigChanged();
+    };
+    window.addEventListener('config-conflict', conflict);
+    const unsubscribe = subscribeBackendEvent<ConfigEvent>(
       'config-changed-external',
       (event) => void handleConfigChanged(event),
       () => wsService.onConfigChanged(handleConfigChanged),
       (err) => log.warn('注册 config-changed 监听失败:', err),
     );
-  }, [refreshBackendStates]);
+    return () => {
+      ++request;
+      window.removeEventListener('config-conflict', conflict);
+      unsubscribe();
+    };
+  }, [refreshBackendStates, t]);
 
   // 监听 state-changed 事件（后端状态变更后通知刷新，包含任务进度更新）
   // Tauri 桌面端通过 Tauri 事件接收，浏览器 WebUI 通过 WebSocket 接收

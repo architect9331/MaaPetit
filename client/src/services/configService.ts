@@ -165,9 +165,7 @@ function getConfigPathSync(dataPath: string, projectName?: string): string {
  */
 export async function loadConfig(basePath: string, projectName?: string): Promise<MxuConfig> {
   try {
-    const snapshot = await query<{ revision: number; config: MxuConfig }>('read_config', '/config');
-    if (!isValidMxuConfig(snapshot.config)) throw new Error('Invalid host configuration');
-    if (snapshot.revision < revision) throw new Error('Stale configuration response');
+    const snapshot = await fetchSnapshot();
     revision = snapshot.revision;
     return snapshot.config;
   } catch (error) {
@@ -234,6 +232,11 @@ async function saveConfigInternal(
     return true;
   } catch (error) {
     log.error('保存配置失败:', error);
+    if (error && typeof error === 'object' &&
+      (('kind' in error && error.kind === 'conflict') || ('status' in error && error.status === 409))) {
+      // Let the store finish draining its write queue before fetching the winning revision.
+      setTimeout(() => window.dispatchEvent(new Event('config-conflict')), 0);
+    }
     if (!isTauri() && import.meta.env.DEV && error instanceof TypeError) {
       try {
         localStorage.setItem(projectName ? `mxu-config-${projectName}` : 'mxu-config', JSON.stringify(config));
@@ -397,4 +400,19 @@ export async function backupConfigBeforeUpdate(
 export async function importConfiguration(config: unknown): Promise<void> {
   if (!isValidMxuConfig(config)) throw new Error('Invalid MaaPetit configuration');
   await commitConfig({revision, config}, true);
+}
+
+async function fetchSnapshot() {
+  const snapshot = await query<{ revision: number; config: MxuConfig }>('read_config', '/config');
+  if (!isValidMxuConfig(snapshot.config)) throw new Error('Invalid host configuration');
+  if (snapshot.revision < revision) throw new Error('Stale configuration response');
+  return snapshot;
+}
+
+/** Never advance the base revision of edits made during a read. */
+export async function refreshConfiguration(apply: (config: MxuConfig) => boolean): Promise<boolean> {
+  const snapshot = await fetchSnapshot();
+  if (snapshot.revision < revision || !apply(snapshot.config)) return false;
+  revision = snapshot.revision;
+  return true;
 }
