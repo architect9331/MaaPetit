@@ -19,7 +19,8 @@ import cv2
 import numpy as np
 
 from maapetit.agent.img_types import Frame
-from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, RESOURCE
+from maapetit.agent.time_budget import timed_fn
+from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, RESOURCE, capture_original_frame
 from maapetit.agent import debug_hud
 from maapetit.agent.diagnostics import save_image
 from maapetit.agent.fish_rarity import (
@@ -36,10 +37,16 @@ from maapetit.paths import app_root
 
 if TYPE_CHECKING:
     from maapetit.agent.coastal_vision import CastReticle
-    from maapetit.agent.daily.exploration import DialogueDetector, DialogueHit
+    from maapetit.agent.daily.exploration import DialogueHit
     from maapetit.agent.daily.runtime import Runtime
     from maapetit.agent.food_vision import OCRHitLike
     from maapetit.agent.navigation.controller import ForegroundInput
+    from maapetit.agent.protocols import (
+        DialogueDetectorProtocol,
+        FishingVisionProtocol,
+        ForegroundInputProtocol,
+        RuntimeProtocol,
+    )
 
 
 type ReelNetworkStatus = Literal["failed", "recovered", "stopped"]
@@ -723,10 +730,19 @@ def radiant_screenshot_dir(value: object) -> Path:
     return directory if directory.is_absolute() else app_root() / directory
 
 
-def _save_radiant_screenshot(runtime: _CatchOcrRuntime, frame: Frame | None, directory: Path, *, mask_uid: bool = True) -> None:
-    """Save the OCR evidence frame without taking a new capture or interrupting the task."""
+def _save_radiant_screenshot(
+    runtime: _CatchOcrRuntime, frame: Frame | None, directory: Path, *, mask_uid: bool = True, toast: bool = False,
+) -> None:
+    """Prefer the original game resolution while preserving the matching OCR frame as a fallback."""
     if not isinstance(frame, np.ndarray) or not frame.size:
         return
+    controller = None if getattr(runtime, "stopped", False) else getattr(runtime, "controller", None)
+    raw = capture_original_frame(controller, frame)
+    if raw is not None:
+        # Reeling buffers short-lived toasts. By the time OCR runs, the
+        # live screen may already show the idle HUD without the catch.
+        if not toast or score_catch_toast_frame(cv2.resize(raw, (1280, 720), interpolation=cv2.INTER_AREA)) > 0:
+            frame = raw
     try:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         path = directory / f"{stamp}-{uuid4().hex[:8]}.png"
@@ -749,12 +765,12 @@ def recognize_catch_info(
     """Recognize catch text, optionally saving the first frame with a radiant marker."""
     is_radiant = False
 
-    def note_radiant(info: CatchOcrResult, frame: Frame | None) -> None:
+    def note_radiant(info: CatchOcrResult, frame: Frame | None, *, toast: bool = False) -> None:
         nonlocal is_radiant
         if info.is_radiant and not is_radiant:
             is_radiant = True
             if screenshot_dir is not None:
-                _save_radiant_screenshot(runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid)
+                _save_radiant_screenshot(runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid, toast=toast)
 
     dialogue_info = _read_catch_dialogue(runtime, dialogue_frame) if dialogue_frame is not None else CatchOcrResult()
     best_name = dialogue_info.name
@@ -776,7 +792,7 @@ def recognize_catch_info(
             single_line=True,
         )
         info = extract_catch_info(t_texts, observed_rarity=frame_rarity)
-        note_radiant(info, frame)
+        note_radiant(info, frame, toast=True)
         best_name = _pick_better_catch_name(best_name, info.name)
         if _is_known_fish_name(best_name) and (screenshot_dir is None or is_radiant):
             return CatchOcrResult(name=best_name, is_radiant=is_radiant)
@@ -792,7 +808,7 @@ def recognize_catch_info(
             single_line=True,
         )
         info = extract_catch_info(s_texts)
-        note_radiant(info, toast_frames[0])
+        note_radiant(info, toast_frames[0], toast=True)
         best_name = _pick_better_catch_name(best_name, info.name)
         if _is_known_fish_name(best_name) and (screenshot_dir is None or is_radiant):
             return CatchOcrResult(name=best_name, is_radiant=is_radiant)
@@ -807,7 +823,7 @@ def recognize_catch_info(
             single_line=True,
         )
         info = extract_catch_info(l_texts)
-        note_radiant(info, live)
+        note_radiant(info, live, toast=True)
         if _is_known_fish_name(info.name):
             return CatchOcrResult(name=info.name, is_radiant=is_radiant)
     return CatchOcrResult(name=best_name, is_radiant=is_radiant)
@@ -872,7 +888,7 @@ def wait_for_catch_dialogue_settle(
 
 def finish_catch_dialogue(
     runtime: _FinishCatchDialogueRuntime,
-    vision: FishingVision,
+    vision: FishingVisionProtocol,
     detect_dialogue: Callable[[Frame], DialogueHit | None],
     *,
     dialogue_frame: Frame | None = None,
@@ -1279,6 +1295,7 @@ class FishingVision:
                 )
         return best
 
+    @timed_fn("recognition")
     def detect_bite(self, frame: Frame) -> BiteHit | None:
         """Multi-scale shape + color match for the golden hook bite icon.
 
@@ -1785,7 +1802,7 @@ class FishingVision:
         return None
 
 
-def set_left_hold(adapter: ForegroundInput, held: bool, *, allow_background: bool = False) -> bool:
+def set_left_hold(adapter: ForegroundInputProtocol, held: bool, *, allow_background: bool = False) -> bool:
     """Idempotently hold or release Left Mouse without cursor warping.
 
     Uses foreground `SendInput` when the game window is focused, and seamlessly
@@ -1815,7 +1832,7 @@ def set_left_hold(adapter: ForegroundInput, held: bool, *, allow_background: boo
     return False
 
 
-def is_idle_hud(vision: FishingVision, frame: Frame) -> bool:
+def is_idle_hud(vision: FishingVisionProtocol, frame: Frame) -> bool:
     """Return True when the bottom-right HUD shows the player is back in idle (not cast/reeling)."""
     if vision.tool_tab_ready and vision.is_tool_visible(frame):
         return True
@@ -1827,7 +1844,7 @@ def is_idle_hud(vision: FishingVision, frame: Frame) -> bool:
 _is_idle_hud = is_idle_hud
 
 
-def make_idle_hud_ready_fn(vision: FishingVision) -> Callable[[Frame], bool] | None:
+def make_idle_hud_ready_fn(vision: FishingVisionProtocol) -> Callable[[Frame], bool] | None:
     """Return a frame predicate checking idle gameplay HUD (`Tab`/rod icon) when templates are ready."""
     if not (vision.tool_tab_ready or vision.rod_action_ready):
         return None
@@ -1835,9 +1852,9 @@ def make_idle_hud_ready_fn(vision: FishingVision) -> Callable[[Frame], bool] | N
 
 
 def make_pre_eat_ready_fn(
-    vision: FishingVision,
+    vision: FishingVisionProtocol,
     *,
-    dialogue_detector: DialogueDetector | None = None,
+    dialogue_detector: DialogueDetectorProtocol | None = None,
     check_map: bool = True,
     check_call_popup: bool = True,
 ) -> Callable[[Frame], bool] | None:
@@ -1872,7 +1889,7 @@ def make_pre_eat_ready_fn(
     return _ready
 
 
-def is_cast_line_active(vision: FishingVision, frame: Frame) -> bool:
+def is_cast_line_active(vision: FishingVisionProtocol, frame: Frame) -> bool:
     """Return True only when the HUD confirms a fishing line is actively cast/aiming (not idle/eating)."""
     if is_idle_hud(vision, frame):
         return False
@@ -1883,12 +1900,12 @@ def is_cast_line_active(vision: FishingVision, frame: Frame) -> bool:
 
 def retract_if_line_still_active(
     runtime: _RetractRuntime,
-    adapter: ForegroundInput | None,
-    vision: FishingVision,
+    adapter: ForegroundInputProtocol | None,
+    vision: FishingVisionProtocol,
     ref_frame: Frame,
     *,
     settle_s: float = 0.18,
-    retract_fn: Callable[[_RetractRuntime, ForegroundInput, FishingVision], bool] | None = None,
+    retract_fn: Callable[[_RetractRuntime, ForegroundInputProtocol, FishingVisionProtocol], bool] | None = None,
 ) -> Frame:
     """松键后二次核验鱼线是否真正在水中；仅确认仍激活时才收竿，返回最新帧。
 
@@ -1919,8 +1936,8 @@ def retract_if_line_still_active(
 
 def retract_cast_and_wait(
     runtime: _RetractRuntime,
-    adapter: ForegroundInput,
-    vision: FishingVision,
+    adapter: ForegroundInputProtocol,
+    vision: FishingVisionProtocol,
     *,
     timeout_s: float = 2.4,
     retries: int = 2,
@@ -2001,8 +2018,8 @@ def _detect_windows_hdr_active(controller: _InfoController | None = None) -> boo
 
 
 def run_reel_loop(
-    adapter: ForegroundInput,
-    vision: FishingVision,
+    adapter: ForegroundInputProtocol,
+    vision: FishingVisionProtocol,
     *,
     capture_frame: Callable[[], Frame | None],
     sleep_fn: Callable[[float], bool | None],
@@ -2713,7 +2730,7 @@ def is_map_overlay_frame(bgr: Frame) -> bool:
     return float(np.mean(lap_b[near_ui] <= 2.5)) >= 0.85
 
 
-def _is_map_blocking(runtime: Runtime, frame: Frame) -> bool:
+def _is_map_blocking(runtime: RuntimeProtocol, frame: Frame) -> bool:
     """Return True when `frame` is the full-screen `M` world map overlay."""
     if (
         frame.ndim != 3
@@ -2905,7 +2922,7 @@ def has_fishing_blocking_popup_cue(frame: Frame) -> bool:
     return has_fishing_social_popup(frame) or has_fishing_guide_popup(frame)
 
 
-def _matches_friendship_completion(runtime: Runtime, frame: Frame) -> bool:
+def _matches_friendship_completion(runtime: RuntimeProtocol, frame: Frame) -> bool:
     def letters(roi: tuple[int, int, int, int]) -> str:
         hits = runtime.ocr(roi=roi, frame=frame)
         return re.sub(r"[^a-z]", "", "".join(hit.text for hit in hits).casefold())
@@ -2917,7 +2934,7 @@ def _matches_friendship_completion(runtime: Runtime, frame: Frame) -> bool:
     return any(phrase in footer for phrase in ("clickanywheretoclose", "tapanywheretoclose"))
 
 
-def _dismiss_friendship_completion(runtime: Runtime, frame: Frame, *, max_attempts: int) -> tuple[bool, Frame]:
+def _dismiss_friendship_completion(runtime: RuntimeProtocol, frame: Frame, *, max_attempts: int) -> tuple[bool, Frame]:
     """Click the confirmation's empty lower band and verify that its text has cleared."""
     latest = frame
     for attempt in range(max(1, max_attempts)):
@@ -2969,7 +2986,7 @@ def _find_guide_confirm_click_xy(hits: Sequence[OCRHitLike]) -> tuple[int, int] 
     return None
 
 
-def _default_friend_summary_close_xy(runtime: Runtime) -> tuple[int, int]:
+def _default_friend_summary_close_xy(runtime: RuntimeProtocol) -> tuple[int, int]:
     """Compute fallback 1280x720 close-button coordinates scaled for 16:9 / 16:10 viewports."""
     raw_scale = runtime.capture_vertical_scale
     scale = float(raw_scale) if raw_scale > 0 else 1.0
@@ -2979,7 +2996,7 @@ def _default_friend_summary_close_xy(runtime: Runtime) -> tuple[int, int]:
 
 
 def dismiss_fishing_blocking_popup(
-    runtime: Runtime,
+    runtime: RuntimeProtocol,
     frame: Frame | None = None,
     *,
     max_steps: int = 6,

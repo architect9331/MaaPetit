@@ -546,15 +546,18 @@ export default {
     hotkeysStopTasks: 'Stop Tasks Hotkey',
     hotkeysHint:
       'Effective only on the main screen, used to start/stop tasks of the current instance. Modifier combinations are supported (e.g. Ctrl+F10, Ctrl+Shift+F11); plain F5/F12 remain reserved by the system/browser.',
-    hotkeysConflict: 'Start and stop hotkeys should not be the same. Please choose different keys.',
+    hotkeysConflict:
+      'Choose different shortcuts for starting tasks, stopping tasks and toggling Resident Assist.',
     hotkeysGlobal: 'Global hotkeys',
-    hotkeysGlobalHint: 'Enable hotkeys when window is not focused',
+    hotkeysGlobalHint:
+      'Off by default. Keyboard shortcuts normally work only when MaaPetit has focus. Turn this on to start or stop tasks and toggle Resident Assist while playing or when MaaPetit is minimized. On Windows, turn this on to use the middle or side mouse buttons.',
     hotkeysMouseKeysUnsupported: 'Only keyboard keys and combos are supported on this platform; side buttons and middle click are Windows-only',
     hotkeysWaylandWarning: 'This is a Wayland session: global shortcuts rely on X11 key grabs and may appear enabled while never firing. Prefer the in-app buttons or the tray menu.',
-    hotkeysGlobalOnlyStart: 'only start works in global mode',
+    hotkeysGlobalOnlyStart: 'Only the first action listed for a shared key will run',
     hotkeysGlobalConflict:
-      'Hotkey {{combo}} is already taken, so global hotkeys are currently inactive. Please pick another key, or check whether another program or a duplicate instance is holding this combination.',
-    hotkeysGlobalRegisterFailed: 'Failed to register global hotkey {{combo}}: {{error}}',
+      '{{combo}} is already in use and cannot work globally. Other registered hotkeys still work. Choose another key, or close the app using it (including other copies of MaaPetit) and turn global hotkeys off and back on.',
+    hotkeysGlobalRegisterFailed:
+      'Could not register {{combo}} globally. Other registered hotkeys still work. {{error}}',
     minimizeToTray: 'Minimize to tray on close',
     minimizeToTrayHint: 'Hide to system tray instead of exiting when clicking close button',
     releaseWindowWhenIdle: 'Release game window when idle',
@@ -1813,6 +1816,11 @@ export default {
         shortLabel: 'Bugs',
         hint: 'Auto left-clicks when holding a Bug Net and the yellow butterfly prompt appears',
       },
+      AssistHarvestStats: {
+        label: 'Resident Harvest Stats',
+        shortLabel: 'Harvest Stats',
+        hint: 'Passively monitors gain toasts and radiant dialogues to track fish, clamming, and bug catches',
+      },
       AssistRhythm: {
         label: 'Auto-Rhythm Challenge',
         shortLabel: 'Rhythm',
@@ -1998,9 +2006,6 @@ export default {
 
   // Webhook & Custom Mirrors
   extraSettings: {
-    runResultWebhook: 'Run Result Webhook',
-    runResultWebhookHint:
-      'Sends a GET request to this URL when a run finishes (skipped on manual stop). Use {title} and {content} as placeholders, e.g. Bark: https://api.day.app/KEY/{title}/{content}. Leave empty to disable.',
     customMirrorsTitle: 'Custom GitHub Mirrors (Optional)',
     customMirrorsCount: '{{count}} active',
     customMirrorsPlaceholder: 'Enter one mirror prefix per line, e.g.:\nhttps://gh-proxy.org',
@@ -2038,9 +2043,6 @@ export default {
     previewPolicy: 'Morning schedule',
     previewFailedTask: 'Open the game',
     previewSuccessfulTask: 'Collect rewards',
-    legacyPreviewLength: 'Sample GET URL after encoding: {{bytes}} bytes',
-    legacyLengthWarning: 'Above 2,000 bytes. Some receivers may reject this request.',
-    legacyLengthHigh: 'Above 4,096 bytes. The receiver or a proxy may reject the request. Sending will still be attempted.',
     reportHidden: 'Hidden',
     reportUnknown: 'Unknown',
     reportScheduleSource: 'Source: schedule “{{policy}}” ({{time}})',
@@ -2081,7 +2083,6 @@ export default {
     sendWhenError: 'Send when any task fails',
     channelCustomWebhook: 'Custom Webhook',
     channelQqBot: 'QQ Bot',
-    channelLegacyWebhook: 'Legacy run-result push',
     qqBindButton: 'Bind by QR code',
     qqFormat: 'Message format',
     qqPlain: 'Plain text',
@@ -2092,7 +2093,7 @@ export default {
     qqCounts: 'Sessions {{sessions}} · Casts {{casts}} · Caught {{catches}} · Escaped {{escaped}} · Timeouts {{timeouts}}',
     qqCompactQuality: '🟨Gold {{gold}} · 🟪Purple {{purple}}',
     qqQuality: '🟨Gold {{gold}} · 🟪Purple {{purple}} · Gold edge {{edge}} · New species {{fresh}}',
-    qqBindHint: 'Bind a personal QQ bot through Tencent\'s official QR flow: scan with the QQ account that should receive notifications. After binding, add the bot as a friend in QQ, otherwise sending will fail. The bot messages you the run result in a private chat when a run ends.',
+    qqBindHint: 'We recommend creating a separate QQ bot for MaaPetit. Linking a bot already in use may disconnect it from the other app. Scan with the QQ account that should receive notifications, then add the bot as a friend to receive task results by private message.',
     qqScanTip: 'Scan the QR code with mobile QQ',
     qqBindWaiting: 'Waiting for scan…',
     qqBindScanned: 'Scanned — confirm on your phone',
@@ -2118,8 +2119,7 @@ export default {
     webhookHeaders: 'Headers (optional)',
     webhookHeadersPlaceholder: 'One per line, e.g. Authorization: Bearer xxx',
     webhookBody: 'Body template',
-    webhookBodyHint: 'Supports {title}, {content} and {time} placeholders (they must sit inside JSON string values); values are JSON-escaped and sent via POST, and the rendered body is validated as JSON before sending. The body may contain secrets, so like the URL and headers it is stored obfuscated (not strong encryption).',
-    legacyHint: 'Migrated automatically from the legacy run-result push: a GET request is sent to this URL when a run ends; {title} and {content} placeholders are supported.',
+    webhookBodyHint: 'Supports {title}, {content} and {time} placeholders (they must sit inside JSON string values); values are JSON-escaped and sent via POST, and the rendered body is validated as JSON before sending. The URL, headers and body are encrypted using a key held in the system credential store.',
   },
 
   taskRuntime: {

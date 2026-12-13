@@ -65,7 +65,6 @@ from maapetit.agent.fishing_shared import (
     FallbackEatStopped,
     FallbackEatUnconfirmed,
     FishingModeConfig,
-    FishingRuntimeHooks,
     StaminaExhausted,
     check_network_guard,
     ensure_stamina,
@@ -208,10 +207,6 @@ _INLAND_CAST_REEL_POLICY = CastReelPolicy(
     incomplete_reel_log_fmt="第 {cast_idx} 竿收线未完成（{reel_outcome}），继续沿白线巡逻。",
     red_line_bounds=COAST_RED_LINE_ROI,
 )
-
-
-def _runtime_hooks() -> FishingRuntimeHooks:
-    return FishingRuntimeHooks.from_namespace(globals())
 
 
 def _safe_is_sprinting(frame: Frame) -> bool:
@@ -1001,7 +996,6 @@ def _fish_confirmed_target(
     footprints_state: HudFootprintsClaimState,
 ) -> _FishAttemptOutcome:
     """Run strict reticle aim -> cast -> bite wait -> reel -> settle for one confirmed inland fish."""
-    hooks = _runtime_hooks()
     exhausted_recoveries = 0
     recast_used = False
     cur_target = target
@@ -1095,7 +1089,6 @@ def _fish_confirmed_target(
                 network_guard=network_guard,
                 check_escape=check_escape,
                 reset_escape=reset_escape,
-                hooks=hooks,
             )
 
         if isinstance(loop_outcome, CastStopped) or (runtime.stopped and not isinstance(loop_outcome, CastCaught)):
@@ -1122,7 +1115,6 @@ def _fish_confirmed_target(
                 fishing_vision=fishing_vision,
                 adapter=adapter,
                 dialogue_detector=detector,
-                hooks=hooks,
             )
             exhausted_recoveries = eat_res.next_recoveries
             if isinstance(eat_res, FallbackEatStopped) or runtime.stopped:
@@ -1213,10 +1205,9 @@ def _guard_patrol_frame(
     counters: _SessionCounters,
     skip_zones: list[SkipZone],
     auto_eat: bool,
-    hooks: FishingRuntimeHooks,
 ) -> tuple[Literal["ok", "continue", "stop", "stopped", "rod_equip_failed", "network_disconnected"], Frame]:
     """Handle network reconnect, dialogue/popups, vitality limit, and stamina checks on one patrol frame."""
-    net_res = check_network_guard(net_guard, runtime, frame, f_vision, adapter, hooks=hooks)
+    net_res = check_network_guard(net_guard, runtime, frame, f_vision, adapter)
     match net_res:
         case NetworkOk():
             pass
@@ -1281,7 +1272,6 @@ def _guard_patrol_frame(
         mode=_INLAND_MODE_CONFIG,
         fishing_vision=f_vision,
         dialogue_detector=detector,
-        hooks=hooks,
     )
     if isinstance(stam, StaminaExhausted):
         patrol.stop_walk(adapter)
@@ -1572,7 +1562,6 @@ def run_inland_lake_fishing(
     harvest_counts: Counter[str] = Counter()
     skip_zones: list[SkipZone] = []
     skip_fish_until: float = 0.0
-    hooks = _runtime_hooks()
     tracker = (
         FishingSessionTracker(
             "inland_lake",
@@ -1676,7 +1665,6 @@ def run_inland_lake_fishing(
                 counters=counters,
                 skip_zones=skip_zones,
                 auto_eat=auto_eat,
-                hooks=hooks,
             )
             if guard_status == "continue":
                 continue

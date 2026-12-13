@@ -438,10 +438,11 @@ class _VirtualTileWorld:
 
         night = self.route_style == "line" and self.lighting == "night"
         # Lawn grass background: HSV ~(37, 200, 146) -> BGR ~(32, 146, 120); teal in the dark.
-        frame = np.full((720, 1280, 3), (73, 68, 13) if night else (32, 146, 120), dtype=np.uint8)
+        frame = np.empty((720, 1280, 3), dtype=np.uint8)
+        cv2.rectangle(frame, (0, 0, 1280, 720), (73, 68, 13) if night else (32, 146, 120), cv2.FILLED)
         # Bare dirt strip on far right to continuously test zero dirt false-positives: BGR ~(95, 148, 210)
         if not self.enable_camera_yaw and self.route_style != "line":
-            frame[:, 960:] = (95, 148, 210)
+            cv2.rectangle(frame, (960, 0, 320, 720), (95, 148, 210), cv2.FILLED)
 
         ox, oy = PLAYER_TILE_CENTER_XY
         rad = math.radians(self.camera_yaw_deg) if self.enable_camera_yaw else 0.0
@@ -1832,14 +1833,14 @@ class TreeChoppingLoopTests(unittest.TestCase):
         route_opt = task_cfg["option"]["TreeChopping_Route"]
         self.assertEqual(route_opt["default_case"], "line")
         route_cases = {case["name"]: case for case in route_opt["cases"]}
-        self.assertEqual(route_cases["tiles"]["option"], ["TreeChopping_PathTile", "TreeChopping_ChopTile"])
+        self.assertEqual(route_cases["tiles"]["option"], ["TreeChopping_PathTile", "TreeChopping_ChopTile", "TreeChopping_ChopHold", "TreeChopping_AutoEat"])
         for name, case in route_cases.items():
             self.assertEqual(
                 case["pipeline_override"]["MaaPetit_TreeChopping"]["custom_action_param"]["route_style"], name
             )
-        self.assertIn("TreeChopping_AutoEat", task_map["tree_chopping"]["option"])
+        self.assertIn("TreeChopping_AutoEat", route_cases["line"]["option"])
         # One setting: how long the one press of the attack button lasts per tree (it replaced the tap spacing).
-        self.assertIn("TreeChopping_ChopHold", task_map["tree_chopping"]["option"])
+        self.assertIn("TreeChopping_ChopHold", route_cases["line"]["option"])
         self.assertNotIn("TreeChopping_ChopInterval", task_map["tree_chopping"]["option"])
         hold_input = task_cfg["option"]["TreeChopping_ChopHold"]["inputs"][0]
         self.assertEqual(hold_input["default"], "3.5")

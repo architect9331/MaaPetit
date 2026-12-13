@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import cv2
 import numpy as np
@@ -54,6 +54,30 @@ def _draw_hq_modal(canvas: np.ndarray, title_bgr: np.ndarray, cancel_bgr: np.nda
     canvas[132 : 132 + th, 456 : 456 + tw] = title_bgr
     ch, cw = cancel_bgr.shape[:2]
     canvas[568 : 568 + ch, 430 : 430 + cw] = cancel_bgr
+
+
+def _draw_quantity_bar(
+    canvas: np.ndarray,
+    *,
+    plus_enabled: bool,
+    btn_left: int = 1052,
+    btn_cy: int = 668,
+    radius_y: int = 17,
+) -> tuple[int, int]:
+    """Draw a synthetic cooking quantity slider capsule with active or dimmed `+` button."""
+    cx = btn_left - 66
+    cy = btn_cy + 1
+    # Dark capsule background behind slider + buttons
+    cv2.rectangle(canvas, (cx - 255, cy - 22), (cx + 28, cy + 22), (48, 52, 56), -1)
+    if plus_enabled:
+        cv2.ellipse(canvas, (cx, cy), (17, radius_y), 0, 0, 360, (238, 246, 248), -1)
+        cross_color = (72, 78, 86)
+    else:
+        cv2.ellipse(canvas, (cx, cy), (17, radius_y), 0, 0, 360, (54, 60, 66), -1)
+        cross_color = (88, 94, 98)
+    cv2.rectangle(canvas, (cx - 6, cy - 2), (cx + 6, cy + 2), cross_color, -1)
+    cv2.rectangle(canvas, (cx - 2, cy - 6), (cx + 2, cy + 6), cross_color, -1)
+    return (cx, cy)
 
 
 class _FakeAutoCookRuntime:
@@ -501,6 +525,39 @@ class TestCookingVision(unittest.TestCase):
                     else:
                         self.assertFalse(saved[-1, -1].any())
 
+    def test_miracle_feast_captures_after_pause_at_original_size_or_falls_back(self) -> None:
+        from maapetit.agent.action.cooking import _MiracleFeastScreenshot
+
+        before = np.zeros((720, 1280, 3), np.uint8)
+        after = np.full_like(before, 82)
+        for success, bar in ((True, 0), (True, 60), (False, 0)):
+            with self.subTest(success=success, bar=bar), TemporaryDirectory() as tmp:
+                raw = np.zeros((1200, 1920, 3), np.uint8)
+                content = raw[bar:1200 - bar]
+                content[:] = 154
+                rt = _FakeAutoCookRuntime([after])
+                rt.find_text = Mock(return_value=SimpleNamespace(text="奇迹的盛宴"))
+                rt.sleep = Mock()
+                rt.controller = Mock(resolution=(1920, 1200), cached_image=raw)
+
+                def capture():
+                    rt.sleep.assert_called_once_with(1.5)
+                    return SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=success))
+
+                rt.controller.post_screencap.side_effect = capture
+                state = _MiracleFeastScreenshot(Path(tmp))
+                self.assertTrue(state.try_capture(rt, before))
+                self.assertFalse(state.try_capture(rt, before))
+                rt.controller.post_screencap.assert_called_once()
+                self.assertEqual(rt.controller.set_screenshot_use_raw_size.call_args_list, [call(True), call(False)])
+                self.assertEqual(rt._idx, 0 if success else 1)
+                path, = Path(tmp).glob("*.png")
+                saved = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                expected = (content if success else after).copy()
+                uid_h, uid_w = (30, 210) if success else (20, 140)
+                expected[-uid_h:, -uid_w:] = 0
+                np.testing.assert_array_equal(saved, expected)
+
     def test_miracle_feast_screenshot_failure_is_nonfatal(self) -> None:
         from maapetit.agent.action.cooking import _MiracleFeastScreenshot
 
@@ -690,14 +747,20 @@ class TestCookingVision(unittest.TestCase):
         task_map = {t["name"]: t for t in cooking_cfg["task"]}
         self.assertIn("auto_cook", task_map)
         self.assertIn("AutoCook_MaxQuality", cooking_cfg["option"])
+        self.assertIn("AutoCook_MaxBatch", cooking_cfg["option"])
         self.assertIn("AutoCook_MaxRounds", cooking_cfg["option"])
         self.assertIn("AutoCook_MaxQuality", task_map["auto_cook"]["option"])
+        self.assertIn("AutoCook_MaxBatch", task_map["auto_cook"]["option"])
         self.assertEqual(cooking_cfg["option"]["AutoCook_MaxQuality"]["default_case"], "blue")
+        self.assertEqual(cooking_cfg["option"]["AutoCook_MaxBatch"]["default_case"], "Yes")
         quality_cases = [c["name"] for c in cooking_cfg["option"]["AutoCook_MaxQuality"]["cases"]]
         self.assertEqual(quality_cases, ["white", "blue", "purple", "gold"])
         self.assertIn("MaaPetit_AutoCook", common)
         self.assertEqual(common["MaaPetit_AutoCook"]["custom_action"], "maapetit.auto_cook")
         self.assertEqual(common["MaaPetit_AutoCook"]["custom_action_param"]["max_quality"], "blue")
+        self.assertTrue(common["MaaPetit_AutoCook"]["custom_action_param"]["auto_max_batch"])
+        self.assertIn("option.AutoCook_MaxBatch.label", zh_i18n)
+        self.assertIn("option.AutoCook_MaxBatch.label", en_i18n)
         self.assertEqual(zh_i18n["task.auto_cook.label"], "自动做菜")
         self.assertNotIn("安全", zh_i18n["task.auto_cook.label"])
         self.assertEqual(en_i18n["task.auto_cook.label"], "Auto-Cooking")
@@ -711,14 +774,15 @@ class TestCookingVision(unittest.TestCase):
 
         captured: dict[str, object] = {}
 
-        def _fake_loop(runtime, vision, *, max_rounds=0, max_quality="blue", **kwargs):
+        def _fake_loop(runtime, vision, *, max_rounds=0, max_quality="blue", auto_max_batch=True, **kwargs):
             del runtime, vision, kwargs
             captured["max_rounds"] = max_rounds
             captured["max_quality"] = max_quality
+            captured["auto_max_batch"] = auto_max_batch
             return AutoCookResult(True, 0, "max_rounds_reached", 0, 0)
 
         argv = SimpleNamespace(
-            custom_action_param='{"max_rounds": 10, "max_quality": "purple"}',
+            custom_action_param='{"max_rounds": 10, "max_quality": "purple", "auto_max_batch": false}',
             node_name="MaaPetit_AutoCook",
         )
         action = AutoCookAction()
@@ -732,6 +796,7 @@ class TestCookingVision(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(captured["max_rounds"], 10)
         self.assertEqual(captured["max_quality"], "purple")
+        self.assertFalse(captured["auto_max_batch"])
 
     def test_skip_controller_spams_any_stage2_and_stops_cleanly_at_reward(self) -> None:
         ctrl = CookingSkipController(self.vision)
@@ -1255,6 +1320,148 @@ class TestCookingVision(unittest.TestCase):
         self.assertEqual(res_dim.stop_reason, "cook_start_no_response")
         # Must NEVER click blindly a second time through a dimmed overlay.
         self.assertEqual(len(rt_dim.clicks), 1)
+
+    def test_quantity_plus_button_detection_active_vs_dimmed_and_aspect_ratios(self) -> None:
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        # 1. Standard 16:9 active `+` circle vs dimmed MAX `+`.
+        f_active = self._make_main_screen([purple_bgr, purple_bgr], enabled=True)
+        expected_pt = _draw_quantity_bar(f_active, plus_enabled=True, radius_y=17)
+        plus = self.vision.detect_quantity_plus_button(f_active)
+        self.assertIsNotNone(plus)
+        assert plus is not None
+        self.assertLessEqual(abs(plus.click_point[0] - expected_pt[0]), 2)
+        self.assertLessEqual(abs(plus.click_point[1] - expected_pt[1]), 2)
+        self.assertGreaterEqual(plus.contrast, 100.0)
+
+        # 2. 16:10 vertically compressed circle (radius_y=15) also detected cleanly.
+        f_16_10 = self._make_main_screen([purple_bgr, purple_bgr], enabled=True)
+        _draw_quantity_bar(f_16_10, plus_enabled=True, radius_y=15)
+        self.assertIsNotNone(self.vision.detect_quantity_plus_button(f_16_10))
+
+        # 3. Dimmed `+` (at 5x MAX or craftable cap) must return None.
+        f_max = self._make_main_screen([purple_bgr, purple_bgr], enabled=True)
+        _draw_quantity_bar(f_max, plus_enabled=False)
+        self.assertIsNone(self.vision.detect_quantity_plus_button(f_max))
+
+        # 4. Plain white disc without dark `+` cross must not false-trigger.
+        f_blank_disc = self._make_main_screen([purple_bgr, purple_bgr], enabled=True)
+        cv2.circle(f_blank_disc, expected_pt, 16, (245, 245, 245), -1)
+        self.assertIsNone(self.vision.detect_quantity_plus_button(f_blank_disc))
+
+        # 5. Disabled `开始烹饪` button suppresses `+` detection.
+        f_disabled = self._make_main_screen([purple_bgr, purple_bgr], enabled=False)
+        _draw_quantity_bar(f_disabled, plus_enabled=True)
+        self.assertIsNone(self.vision.detect_quantity_plus_button(f_disabled))
+
+    def test_auto_cook_loop_maximizes_batch_each_round_and_rechecks_slots(self) -> None:
+        normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        f_p_plus = self._make_main_screen([purple_bgr, purple_bgr], button_variant="hq")
+        plus_pt = _draw_quantity_bar(f_p_plus, plus_enabled=True)
+        f_p_max = self._make_main_screen([purple_bgr, purple_bgr], button_variant="hq")
+        _draw_quantity_bar(f_p_max, plus_enabled=False)
+        f_modal = np.zeros((720, 1280, 3), dtype=np.uint8)
+        _draw_hq_modal(f_modal, self.hq_title_bgr, self.hq_cancel_bgr)
+        f_skip = self._make_skip_screen()
+        f_reward = self._make_reward_screen()
+        f_ins = self._make_main_screen([], enabled=False, button_variant="insufficient")
+
+        # Round 1: starts at 1 -> clicks `+` 4 times (1->2->3->4->5 MAX) -> clicks Start -> confirms HQ -> finishes.
+        # Round 2: game resets qty to 1 with only 3 portions left -> clicks `+` 2 times (1->2->3 MAX) -> cooks -> ends.
+        rt = _FakeAutoCookRuntime(
+            [
+                # Preflight
+                f_p_plus,
+                # Round 1: frame1(qty=1) -> +x4 -> frame1(qty=5 MAX) -> frame2(qty=5 MAX)
+                f_p_plus,
+                f_p_plus,
+                f_p_plus,
+                f_p_plus,
+                f_p_max,
+                f_p_max,
+                # Round 1 post-click: HQ modal -> skip -> reward -> back to main (game resets to qty=1)
+                f_modal,
+                f_skip,
+                f_reward,
+                f_p_plus,
+                # Round 2: frame1(qty=1) -> +x2 -> frame1(qty=3 MAX) -> frame2(qty=3 MAX)
+                f_p_plus,
+                f_p_plus,
+                f_p_max,
+                f_p_max,
+                # Round 2 post-click: HQ modal -> skip -> reward -> insufficient
+                f_modal,
+                f_skip,
+                f_reward,
+                f_ins,
+                # Round 3: insufficient
+                f_ins,
+            ]
+        )
+        res = run_auto_cook_loop(
+            rt,
+            self.vision,
+            max_rounds=5,
+            max_quality="purple",
+            auto_max_batch=True,
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+            hq_confirm_retry_sec=0.0,
+            quantity_click_delay_sec=0.0,
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 2)
+        self.assertEqual(res.hq_confirms, 2)
+        self.assertEqual(res.quantity_clicks, 6)
+        self.assertEqual(res.stop_reason, "ingredients_exhausted")
+
+        # Verify first 4 clicks are `+` before the first `开始烹饪` click.
+        for pt in rt.clicks[:4]:
+            self.assertLessEqual(abs(pt[0] - plus_pt[0]), 2)
+            self.assertLessEqual(abs(pt[1] - plus_pt[1]), 2)
+        self.assertGreater(rt.clicks[4][0], 1050)
+
+        # Safety: if raising quantity pulls a purple slot into a `blue`-capped run, abort before clicking Start!
+        f_n_plus = self._make_main_screen([normal_bgr, normal_bgr])
+        _draw_quantity_bar(f_n_plus, plus_enabled=True)
+        rt_block = _FakeAutoCookRuntime([f_n_plus, f_n_plus, f_p_max])
+        res_block = run_auto_cook_loop(
+            rt_block,
+            self.vision,
+            max_quality="blue",
+            auto_max_batch=True,
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+            quantity_click_delay_sec=0.0,
+        )
+        self.assertTrue(res_block.succeeded)
+        self.assertEqual(res_block.rounds, 0)
+        self.assertEqual(res_block.quantity_clicks, 1)
+        self.assertEqual(res_block.stop_reason, "purple_slot")
+        # Clicked `+` once, never clicked `开始烹饪`.
+        self.assertEqual(len(rt_block.clicks), 1)
+        self.assertLess(rt_block.clicks[0][0], 1020)
+
+        # Opt-out (`auto_max_batch=False`): never touches `+` even when active.
+        rt_off = _FakeAutoCookRuntime([f_p_plus, f_p_plus, f_p_plus, f_modal, f_skip, f_reward, f_p_plus])
+        res_off = run_auto_cook_loop(
+            rt_off,
+            self.vision,
+            max_rounds=1,
+            max_quality="purple",
+            auto_max_batch=False,
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+            hq_confirm_retry_sec=0.0,
+            quantity_click_delay_sec=0.0,
+        )
+        self.assertTrue(res_off.succeeded)
+        self.assertEqual(res_off.rounds, 1)
+        self.assertEqual(res_off.quantity_clicks, 0)
+        self.assertGreater(rt_off.clicks[0][0], 1050)
 
 
 if __name__ == "__main__":

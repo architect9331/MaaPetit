@@ -546,15 +546,16 @@ export default {
     hotkeysStopTasks: '작업 중지 단축키',
     hotkeysHint:
       '메인 화면에서만 동작하며, 현재 인스턴스의 작업 시작 / 중지에 사용됩니다. Ctrl+F10, Ctrl+Shift+F11 과 같은 조합키도 지원합니다. F5 / F12 단독 키는 계속해서 시스템 / 브라우저용으로 예약됩니다.',
-    hotkeysConflict: '시작과 중지 단축키는 서로 다른 키여야 합니다. 다른 키를 선택해 주세요.',
+    hotkeysConflict: '작업 시작, 작업 중지, 상시 어시스트 전환에 서로 다른 단축키를 지정하세요.',
     hotkeysGlobal: '전역 단축키',
-    hotkeysGlobalHint: '창이 비활성화되어도 단축키 사용',
+    hotkeysGlobalHint:
+      '기본값은 꺼짐입니다. 일반적으로 MaaPetit 창이 활성화된 경우에만 키보드 단축키가 작동합니다. 이 옵션을 켜면 게임 중이거나 MaaPetit이 최소화된 상태에서도 작업을 시작하거나 중지하고 상시 어시스트를 켜고 끌 수 있습니다. Windows에서 마우스 단축키를 사용하려면 이 옵션을 켜세요.',
     hotkeysMouseKeysUnsupported: '이 환경에서는 키보드 키와 조합만 지원합니다. 마우스 사이드 버튼과 가운데 버튼은 Windows 전용입니다',
     hotkeysWaylandWarning: '현재 Wayland 세션입니다. 전역 단축키는 X11 키 그랩을 사용하므로 사용 중으로 표시되어도 실제로 동작하지 않을 수 있습니다. 앱 내 버튼이나 트레이 메뉴를 사용하세요.',
-    hotkeysGlobalOnlyStart: '전역 모드에서는 시작만 작동',
+    hotkeysGlobalOnlyStart: '키가 중복되면 목록에서 가장 위에 있는 동작만 실행됩니다',
     hotkeysGlobalConflict:
-      '단축키 {{combo}}이(가) 이미 사용 중이어서 전역 단축키가 현재 작동하지 않습니다. 다른 키로 변경하거나, 다른 프로그램 또는 중복 실행된 인스턴스가 해당 조합을 사용하고 있는지 확인해 주세요.',
-    hotkeysGlobalRegisterFailed: '전역 단축키 {{combo}} 등록 실패: {{error}}',
+      '{{combo}} 키는 이미 사용 중이어서 백그라운드에서 작동하지 않습니다. 다른 등록된 단축키는 계속 작동합니다. 키를 변경하거나 해당 키를 사용하는 프로그램(다른 MaaPetit 포함)을 종료한 뒤 전역 단축키를 껐다가 다시 켜세요.',
+    hotkeysGlobalRegisterFailed: '{{combo}} 키를 전역 단축키로 등록하지 못했습니다. 다른 등록된 단축키는 계속 작동합니다. {{error}}',
     minimizeToTray: '닫을 때 트레이로 최소화',
     minimizeToTrayHint: '닫기 버튼을 클릭하면 종료하지 않고 시스템 트레이에 숨깁니다',
     releaseWindowWhenIdle: '유휴 시 게임 창 연결 해제',
@@ -1798,6 +1799,11 @@ export default {
         shortLabel: '곤충 채집',
         hint: '포충망을 들고 노란색 나비 안내가 나타나면 자동으로 좌클릭합니다',
       },
+      AssistHarvestStats: {
+        label: '상시 채집 통계',
+        shortLabel: '채집 통계',
+        hint: '획득 알림과 반짝임 대화를 감지해 낚시·갯벌 채집·곤충 채집 기록을 자동 집계합니다',
+      },
       AssistRhythm: {
         label: '자동 리듬 챌린지',
         shortLabel: '리듬',
@@ -1970,8 +1976,6 @@ export default {
 
   // 추가 설정
   extraSettings: {
-    runResultWebhook: '실행 결과 Webhook',
-    runResultWebhookHint: '작업 실행 완료 후 이 URL로 GET 요청을 보냅니다(수동 중지 시 미전송). 제목과 내용 자리표시자로 {title} 및 {content}를 사용할 수 있습니다(예: Bark: https://api.day.app/KEY/{title}/{content}). 비워 두면 비활성화됩니다.',
     customMirrorsTitle: '사용자 지정 GitHub 미러 (선택 사항)',
     customMirrorsCount: '{{count}}개 활성',
     customMirrorsPlaceholder: '한 줄에 하나의 미러 접두사를 입력하세요. 예:\nhttps://gh-proxy.org',
@@ -2006,9 +2010,6 @@ export default {
     previewPolicy: '아침 일정',
     previewFailedTask: '게임 실행',
     previewSuccessfulTask: '보상 수령',
-    legacyPreviewLength: '예시 GET URL 인코딩 길이: {{bytes}}바이트',
-    legacyLengthWarning: '2,000바이트를 초과합니다. 일부 수신 측에서 요청을 거부할 수 있습니다.',
-    legacyLengthHigh: '4,096바이트를 초과합니다. 수신 측 또는 프록시가 요청을 거부할 수 있습니다. 전송은 계속 시도합니다.',
     reportHidden: '숨김',
     reportUnknown: '알 수 없음',
     reportScheduleSource: '출처: 예약 정책 "{{policy}}" ({{time}})',
@@ -2049,7 +2050,6 @@ export default {
     sendWhenError: '작업 실패 시 전송',
     channelCustomWebhook: 'Custom Webhook',
     channelQqBot: 'QQ 봇',
-    channelLegacyWebhook: '기존 실행 결과 푸시',
     qqBindButton: 'QR 코드로 연동',
     qqFormat: '메시지 형식',
     qqPlain: '일반 텍스트',
@@ -2060,7 +2060,7 @@ export default {
     qqCounts: '{{sessions}}회 · 투척 {{casts}} · 어획 {{catches}} · 도주 {{escaped}} · 시간 초과 {{timeouts}}',
     qqCompactQuality: '🟨금색 {{gold}} · 🟪보라색 {{purple}}',
     qqQuality: '🟨금색 {{gold}} · 🟪보라색 {{purple}} · 금테 {{edge}} · 신규 {{fresh}}',
-    qqBindHint: 'Tencent 공식 QR 연동으로 본인 전용 QQ 봇을 만듭니다. 알림을 받을 QQ로 스캔하여 연동하세요. 연동 후 QQ에서 해당 봇을 친구로 추가하지 않으면 전송에 실패합니다. 실행이 끝나면 봇이 개인 채팅으로 결과를 보냅니다.',
+    qqBindHint: 'MaaPetit 전용 QQ 봇을 만드는 것을 권장합니다. 다른 앱에서 사용 중인 봇을 연동하면 해당 앱과의 연결이 끊어질 수 있습니다. 알림을 받을 QQ 계정으로 QR 코드를 스캔한 뒤 봇을 친구로 추가해야 개인 채팅으로 작업 결과를 받을 수 있습니다.',
     qqScanTip: '모바일 QQ로 QR 코드를 스캔하세요',
     qqBindWaiting: '스캔 대기 중…',
     qqBindScanned: '스캔됨 — 휴대폰에서 확인하세요',
@@ -2086,8 +2086,7 @@ export default {
     webhookHeaders: '헤더(선택)',
     webhookHeadersPlaceholder: '한 줄에 하나씩, 예: Authorization: Bearer xxx',
     webhookBody: '본문 템플릿',
-    webhookBodyHint: '{title}, {content}, {time} 자리표시자를 지원합니다(JSON 문자열 값 안에 있어야 합니다). JSON 문자열로 이스케이프하여 POST로 전송하며, 전송 전에 본문이 유효한 JSON인지 검증합니다. 본문에 비밀 정보가 포함될 수 있어 URL, 헤더와 마찬가지로 난독화되어 저장됩니다(강력한 암호화는 아닙니다).',
-    legacyHint: '기존 "실행 결과 푸시"에서 자동 이전되었습니다. 실행 종료 후 이 URL로 GET 요청을 보내며 {title} 및 {content} 자리표시자를 사용할 수 있습니다.',
+    webhookBodyHint: '{title}, {content}, {time} 자리표시자를 지원합니다(JSON 문자열 값 안에 있어야 합니다). JSON 문자열로 이스케이프하여 POST로 전송하며, 전송 전에 본문이 유효한 JSON인지 검증합니다. URL, 헤더, 본문은 시스템 자격 증명 저장소에 보관된 키로 암호화하여 저장합니다.',
   },
 
   taskRuntime: {

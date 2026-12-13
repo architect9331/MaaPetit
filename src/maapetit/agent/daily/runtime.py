@@ -3,11 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 import time as _wall_time
-from typing import Iterable, Sequence
+from typing import TYPE_CHECKING, Iterable, Sequence
 
 from maa.define import OCRResult, RecognitionDetail, Rect
 
 from maapetit.agent.diagnostics import FailureEvidence
+from maapetit.agent.time_budget import timed as _budget_timed
 from maapetit.agent.img_types import Frame
 from maapetit.agent.game_keys import DEFAULTS, GameKeys, parse_key
 from maapetit.agent.game_view import DisplayProfile, GameViewport, REFERENCE_VIEWPORT, display_profile, parse_game_frame
@@ -16,6 +17,9 @@ from maapetit.agent.navigation.controller import ForegroundInput, scroll_control
 from maapetit.agent.task_control import active_session, task_time
 from maapetit.agent.telemetry import record_perf_sample
 from maapetit.paths import app_root
+
+if TYPE_CHECKING:
+    from maa.controller import Controller
 
 ROOT = app_root()
 RESOURCE = ROOT / "resource"
@@ -79,6 +83,42 @@ def _extract_ocr_hits(detail: RecognitionDetail | None) -> list[OCRHit]:
                 if hits:
                     return hits
     return hits
+
+
+def capture_original_frame(controller: Controller | None, reference: Frame) -> Frame | None:
+    """Return unscaled game content without letterbox bars, or None for normal capture."""
+    if controller is None:
+        return None
+    session = active_session()
+    if session is not None:
+        # Use the session's current background policy before changing screenshot scale.
+        session.wait()
+    try:
+        width, height = controller.resolution
+        if width <= 0 or height <= 0 or reference.shape[:2] == (height, width):
+            return None
+        if not controller.set_screenshot_use_raw_size(True):
+            return None
+    except (AttributeError, OSError, RuntimeError):
+        return None
+
+    try:
+        job = controller.post_screencap().wait()
+        raw = controller.cached_image if job.succeeded else None
+    except (OSError, RuntimeError):
+        return None
+    finally:
+        # Input coordinates rely on the controller's normal screenshot scale.
+        if not controller.set_screenshot_use_raw_size(False):
+            raise RuntimeError("截图后无法恢复识别用的截图缩放。")
+
+    if raw is None or raw.shape != (height, width, 3):
+        return None
+    if width * 10 == height * 16:
+        # Both UID masking and toast detection use coordinates relative to the game content.
+        viewport, _ = parse_game_frame(raw, DisplayProfile.FULLSCREEN)
+        return raw[viewport.top:viewport.top + viewport.height]
+    return raw
 
 
 class Runtime:
@@ -157,6 +197,10 @@ class Runtime:
             )
 
     def capture(self, *, stop_on_bad_frame: bool = True) -> Frame:
+        with _budget_timed("capture"):
+            return self._capture_inner(stop_on_bad_frame=stop_on_bad_frame)
+
+    def _capture_inner(self, *, stop_on_bad_frame: bool) -> Frame:
         session = active_session()
         if session is not None:
             session.set_allow_background(self.allow_background)

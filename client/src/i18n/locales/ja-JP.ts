@@ -546,17 +546,16 @@ export default {
     hotkeysStopTasks: 'タスク停止ショートカット',
     hotkeysHint:
       'メイン画面でのみ有効です。現在のインスタンスのタスク開始 / 停止に使用します。Ctrl+F10 や Ctrl+Shift+F11 などの修飾キー付きの組み合わせもサポートします。F5 / F12 単体は引き続きシステム / ブラウザ用に予約されています。',
-    hotkeysConflict:
-      '開始と停止のショートカットは同じキーにしないでください。別のキーを選択してください。',
+    hotkeysConflict: 'タスク開始、タスク停止、常駐アシストの切り替えには別々のキーを割り当ててください。',
     hotkeysGlobal: 'グローバルショートカット',
-    hotkeysGlobalHint: 'ウィンドウ非アクティブ時もショートカットを有効にする',
+    hotkeysGlobalHint:
+      '初期設定はオフです。通常は MaaPetit がアクティブなときだけキー操作が有効です。オンにすると、ゲーム中や最小化中でもタスクの開始・停止や常駐アシストの切り替えができます。Windows でマウスボタンを使う場合もオンにしてください。',
     hotkeysMouseKeysUnsupported: 'この環境ではキーボードのキーと組み合わせのみ使用できます。マウスのサイドボタンと中ボタンは Windows 専用です',
     hotkeysWaylandWarning: '現在は Wayland セッションです。グローバルホットキーは X11 のキーグラブを使うため、「有効」と表示されても実際には反応しない場合があります。アプリ内のボタンかトレイメニューをご利用ください。',
-    hotkeysGlobalOnlyStart: 'グローバルモードでは開始のみ有効',
+    hotkeysGlobalOnlyStart: '同じキーを割り当てると、一覧で一番上の操作だけが実行されます',
     hotkeysGlobalConflict:
-      'ショートカット {{combo}} は既に使用されているため、グローバルショートカットは現在無効です。別のキーに変更するか、他のプログラムや重複起動したインスタンスが占有していないか確認してください。',
-    hotkeysGlobalRegisterFailed:
-      'グローバルショートカット {{combo}} の登録に失敗しました：{{error}}',
+      '{{combo}} は使用中のため、バックグラウンドでは使えません。他の登録済みキーは引き続き使えます。キーを変更するか、このキーを使用しているアプリ（別の MaaPetit を含む）を終了してから、グローバルショートカットをオフにして再度オンにしてください。',
+    hotkeysGlobalRegisterFailed: '{{combo}} をグローバルショートカットに登録できませんでした。他の登録済みキーは引き続き使えます。{{error}}',
     minimizeToTray: '閉じる時にトレイに最小化',
     minimizeToTrayHint: '閉じるボタンをクリックすると、終了せずにシステムトレイに隠れます',
     releaseWindowWhenIdle: 'アイドル時にゲームウィンドウを切断',
@@ -1812,6 +1811,11 @@ export default {
         shortLabel: '虫取り',
         hint: '虫取り網装備中に黄色の蝶サインが出ると自動で左クリックします',
       },
+      AssistHarvestStats: {
+        label: '常駐採集統計',
+        shortLabel: '採集統計',
+        hint: '獲得トーストと輝き会話を監視し、釣り・潮干狩り・虫取りの成果を自動記録します',
+      },
       AssistRhythm: {
         label: '自動リズムチャレンジ',
         shortLabel: 'リズム',
@@ -1984,8 +1988,6 @@ export default {
 
   // 追加設定
   extraSettings: {
-    runResultWebhook: '実行結果 Webhook 通知',
-    runResultWebhookHint: '実行完了時にこの URL へ GET リクエストを送信します（手動停止時は送信しません）。{title} と {content} をプレースホルダーとして使用できます（例：Bark の場合 https://api.day.app/KEY/{title}/{content}）。空欄で無効化。',
     customMirrorsTitle: 'カスタム GitHub ミラー（任意）',
     customMirrorsCount: '{{count}} 件有効',
     customMirrorsPlaceholder: '1 行につき 1 つのミラー接頭辞を入力してください。例：\nhttps://gh-proxy.org',
@@ -2020,9 +2022,6 @@ export default {
     previewPolicy: '朝のスケジュール',
     previewFailedTask: 'ゲームを起動',
     previewSuccessfulTask: '報酬を受け取る',
-    legacyPreviewLength: 'サンプル GET URL のエンコード後サイズ：{{bytes}} バイト',
-    legacyLengthWarning: '2,000 バイトを超えています。一部の受信側でリクエストが拒否される可能性があります。',
-    legacyLengthHigh: '4,096 バイトを超えています。受信側またはプロキシでリクエストが拒否される可能性があります。送信は引き続き試行します。',
     reportHidden: '非表示',
     reportUnknown: '不明',
     reportScheduleSource: 'ソース：スケジュール「{{policy}}」（{{time}}）',
@@ -2063,7 +2062,6 @@ export default {
     sendWhenError: 'タスク失敗時に送信',
     channelCustomWebhook: 'Custom Webhook',
     channelQqBot: 'QQ ボット',
-    channelLegacyWebhook: '旧・実行結果プッシュ',
     qqBindButton: 'QR コードで連携',
     qqFormat: 'メッセージ形式',
     qqPlain: 'プレーンテキスト',
@@ -2074,7 +2072,7 @@ export default {
     qqCounts: '{{sessions}} 回 · 投げ {{casts}} · 釣果 {{catches}} · 逃げ {{escaped}} · 時間切れ {{timeouts}}',
     qqCompactQuality: '🟨金 {{gold}} · 🟪紫 {{purple}}',
     qqQuality: '🟨金 {{gold}} · 🟪紫 {{purple}} · 金枠 {{edge}} · 新種 {{fresh}}',
-    qqBindHint: 'Tencent 公式の QR 連携で、あなた専用の QQ ボットを作成します。通知を受け取る QQ でスキャンして連携してください。連携後、QQ でそのボットを友達追加しないと送信に失敗します。実行終了時にボットがプライベートチャットで結果を送信します。',
+    qqBindHint: 'MaaPetit 専用の QQ ボットを作成することをおすすめします。他のアプリで使用中のボットを連携すると、そのアプリとの接続が切れる場合があります。通知を受け取る QQ アカウントで QR コードを読み取り、連携後にボットを友だちに追加すると、タスク結果が個人チャットに届きます。',
     qqScanTip: 'モバイル QQ で QR コードをスキャンしてください',
     qqBindWaiting: 'スキャン待ち…',
     qqBindScanned: 'スキャン済み — スマートフォンで確認してください',
@@ -2100,8 +2098,7 @@ export default {
     webhookHeaders: 'ヘッダー（任意）',
     webhookHeadersPlaceholder: '1 行に 1 つ、例：Authorization: Bearer xxx',
     webhookBody: 'ボディテンプレート',
-    webhookBodyHint: '{title}、{content}、{time} プレースホルダー対応（JSON 文字列値の中に置いてください）。JSON 文字列としてエスケープして POST 送信し、送信前に本文が正しい JSON か検証します。本文には秘密情報が含まれる場合があるため、URL やヘッダーと同様に難読化して保存します（強力な暗号化ではありません）。',
-    legacyHint: '旧「実行結果プッシュ」から自動移行されました。実行終了時にこの URL へ GET リクエストを送信します。{title} と {content} が使用できます。',
+    webhookBodyHint: '{title}、{content}、{time} プレースホルダー対応（JSON 文字列値の中に置いてください）。JSON 文字列としてエスケープして POST 送信し、送信前に本文が正しい JSON か検証します。URL、ヘッダー、本文はシステムの資格情報ストアに保管された鍵で暗号化して保存します。',
   },
 
   taskRuntime: {

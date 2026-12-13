@@ -30,11 +30,15 @@ from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
 from maapetit.agent import debug_hud
 from maapetit.agent.daily.runtime import RESOURCE
+from maapetit.agent.time_budget import timed_fn
 
 if TYPE_CHECKING:
-    from maapetit.agent.daily.runtime import Runtime
-    from maapetit.agent.fishing_vision import FishingVision
-    from maapetit.agent.navigation.controller import ForegroundInput
+    from maapetit.agent.protocols import (
+        CoastalVisionProtocol,
+        FishingVisionProtocol,
+        ForegroundInputProtocol,
+        RuntimeProtocol,
+    )
 
 
 COAST_RED_LINE_ROI = (80, 100, 1120, 480)
@@ -233,7 +237,7 @@ def match_fish_shadow(
 
 
 def reacquire_nearby_fish(
-    runtime: Runtime,
+    runtime: RuntimeProtocol,
     target: FishShadow,
     detect_candidates: Callable[[Frame], Iterable[FishShadow]],
     *,
@@ -1357,6 +1361,7 @@ def _extract_ema_tracked_ocean(
     return ema_ocean
 
 
+@timed_fn("recognition")
 def segment_coastal_scene(
     bgr: Frame,
     *,
@@ -1381,6 +1386,7 @@ def segment_coastal_scene(
     return segment_open_ocean(bgr, tracker=tracker, use_ai=False), None
 
 
+@timed_fn("recognition")
 def segment_open_ocean(
     bgr: Frame,
     *,
@@ -1558,6 +1564,7 @@ def _row_shoreline_edge(
     return float(left_runs[-1][1]) if left_runs else None
 
 
+@timed_fn("recognition")
 def analyze_coastline(
     bgr: Frame,
     ocean_side: str,
@@ -1633,6 +1640,7 @@ def analyze_coastline(
     )
 
 
+@timed_fn("recognition")
 def plan_coastal_contour_2d(
     ocean_mask: Frame,
     ocean_side: str,
@@ -1972,6 +1980,7 @@ def _has_nearby_bullseye_beacon(
     return False
 
 
+@timed_fn("recognition")
 def detect_fish_shadows(
     bgr: Frame,
     *,
@@ -2751,6 +2760,7 @@ def detect_fish_shadows(
     return candidates
 
 
+@timed_fn("recognition")
 def coastal_scene_motion(
     prev: Frame | None,
     curr: Frame,
@@ -3150,6 +3160,7 @@ class CoastalVision:
             return CastReticle(state="miss", cx=rcx, cy=rcy, score=score, coverage=cls.confidence, transitions=30, inner_bright=0)
         return None
 
+    @timed_fn("recognition")
     def detect_cast_reticle(
         self,
         bgr: Frame,
@@ -3372,8 +3383,8 @@ class CoastalVision:
 
 
 def detect_runtime_reticle(
-    coastal: CoastalVision,
-    runtime: Runtime,
+    coastal: CoastalVisionProtocol,
+    runtime: RuntimeProtocol,
     frame: Frame,
     *,
     hint_xy: tuple[int, int] | None = None,
@@ -3768,7 +3779,7 @@ class _ReticleServo:
 
     def try_nudge_with_rollback(
         self,
-        runtime: Runtime,
+        runtime: RuntimeProtocol,
         ret: CastReticle,
         dx: int,
         dy: int,
@@ -3947,7 +3958,7 @@ def _refresh_phase_from_scan(
     strict: bool,
     track_coastal_target: bool,
     quality_policy: str,
-    runtime: Runtime,
+    runtime: RuntimeProtocol,
 ) -> _AimPhase:
     """Update the tracked fish target and velocity estimate from a locked-camera scan."""
     fishes = select_fish_shadows(all_fishes, quality_policy)
@@ -4078,7 +4089,7 @@ def _update_clamp_state(
     servo: _ReticleServo,
     *,
     strict: bool,
-    runtime: Runtime,
+    runtime: RuntimeProtocol,
 ) -> _AimPhase | _ExitNeedCancelPull:
     """Detect max cast-radius clamping when a large move barely budges the reticle."""
     if not servo.has_motion_sample(ret):
@@ -4123,7 +4134,7 @@ def _compute_steering_step(
     strict: bool,
     predictive_lead: bool,
     evidence: _AimEvidence,
-    runtime: Runtime,
+    runtime: RuntimeProtocol,
     direct_first_move: bool = False,
 ) -> _SteeringMove | _LoopExit:
     """Advance `_AimPhase` by one tick and compute the reticle delta (or loop exit)."""
@@ -4192,7 +4203,7 @@ def _compute_steering_step(
 def _execute_cancel_pull(
     exit_state: _ExitNeedCancelPull,
     *,
-    runtime: Runtime,
+    runtime: RuntimeProtocol,
     servo: _ReticleServo,
     evidence: _AimEvidence,
     detect_reticle: Callable[[Frame, tuple[int, int] | None], CastReticle | None],
@@ -4327,7 +4338,7 @@ def _execute_cancel_pull(
 def _execute_water_fallback(
     exit_state: _ExitNeedWaterFallback,
     *,
-    runtime: Runtime,
+    runtime: RuntimeProtocol,
     servo: _ReticleServo,
     evidence: _AimEvidence,
     detect_reticle: Callable[[Frame, tuple[int, int] | None], CastReticle | None],
@@ -4413,7 +4424,7 @@ def _confirm_verified_hit(
     aim_deadline: float,
     center_nudges_done: int,
     quality_policy: str,
-    runtime: Runtime,
+    runtime: RuntimeProtocol,
     servo: _ReticleServo,
     evidence: _AimEvidence,
     detect_reticle: Callable[[Frame, tuple[int, int] | None], CastReticle | None],
@@ -4526,7 +4537,7 @@ def _confirm_direct_hit(
     predictive_lead: bool,
     center_nudges_done: int,
     lead_nudges_done: int,
-    runtime: Runtime,
+    runtime: RuntimeProtocol,
     servo: _ReticleServo,
     evidence: _AimEvidence,
     detect_reticle: Callable[[Frame, tuple[int, int] | None], CastReticle | None],
@@ -4669,9 +4680,9 @@ def _confirm_direct_hit(
 def _settle_cancelled_release(
     plan: _ReleaseCancelled,
     *,
-    runtime: Runtime,
-    adapter: ForegroundInput,
-    fishing_vision: FishingVision,
+    runtime: RuntimeProtocol,
+    adapter: ForegroundInputProtocol,
+    fishing_vision: FishingVisionProtocol,
     evidence: _AimEvidence,
     monotonic_fn: Callable[[], float],
 ) -> AimResult:
@@ -4710,10 +4721,10 @@ def _settle_cancelled_release(
 
 
 def aim_and_cast_reticle(
-    runtime: Runtime,
-    adapter: ForegroundInput,
-    coastal: CoastalVision,
-    fishing_vision: FishingVision,
+    runtime: RuntimeProtocol,
+    adapter: ForegroundInputProtocol,
+    coastal: CoastalVisionProtocol,
+    fishing_vision: FishingVisionProtocol,
     *,
     mode: str = "stationary",
     initial_target: FishShadow | None = None,

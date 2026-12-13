@@ -17,6 +17,7 @@ from maapetit import mcp as mcp_server
 from maapetit.agent import task_control
 from maapetit.agent.action import coastal_fishing as cf_mod
 from maapetit.agent.action import fishing as f_mod
+from maapetit.agent.navigation import controller as nav_ctrl
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -556,6 +557,8 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
         ocean = np.zeros((720, 1280), dtype=np.uint8)
         if not lost_coast:
             ocean[:, 640:] = 255
+        coast = cf_mod.analyze_coastline(runtime._frame, "right", ocean_mask=ocean)
+        contour = cf_mod.plan_coastal_contour_2d(ocean, "right")
         patches = [
             patch.object(cf_mod, "Runtime", return_value=runtime),
             patch.object(cf_mod, "FishingVision", return_value=_FakeFishingVision(tool_visible_fn=lambda _f: True)),
@@ -569,13 +572,16 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
             patch.object(cf_mod, "detect_ocean_side", side_effect=ocean_side, return_value="right"),
             patch.object(cf_mod, "segment_coastal_scene", return_value=(ocean, None)),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "analyze_coastline", return_value=coast),
+            patch.object(cf_mod, "plan_coastal_contour_2d", return_value=contour),
+            patch.object(cf_mod, "has_fishing_blocking_popup_cue", return_value=False),
             patch.object(cf_mod, "detect_fish_shadows", return_value=[] if lost_coast else [fish_shadow]),
             patch.object(cf_mod, "select_fish_shadows", side_effect=lambda fishes, **_kw: fishes),
             patch.object(cf_mod, "detect_incoming_call_popup", side_effect=incoming_call, return_value=None),
             patch.object(cf_mod, "is_idle_hud", return_value=True),
             patch.object(cf_mod, "aim_and_cast_reticle", return_value=fake_aim_res),
             patch.object(cf_mod, "submit_aim_samples", lambda *a, **kw: None),
-            patch.object(cf_mod, "relative_camera", lambda *a, **kw: None),
+            patch.object(nav_ctrl, "relative_camera", lambda *a, **kw: None),
             patch.object(cf_mod, "task_time", fake_task_time),
             patch.object(fishing_stop, "task_time", fake_task_time),
             patch.object(cf_mod, "pitch_to_top_down", lambda *a, **kw: None),
