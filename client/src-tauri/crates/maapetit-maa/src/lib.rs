@@ -28,7 +28,7 @@ pub use commands::state::{
 pub use commands::types::{
     AdbDevice, AgentConfig, AllInstanceStates, ConnectionStatus, ControllerConfig,
     GamescopeInstance, InstanceState, LogEntryDto, MaaCallbackEvent, MaaState, StateChangedEvent,
-    TaskConfig, TaskStatus, VersionCheckResult, Win32Window,
+    TaskConfig, TaskGroup, TaskStatus, VersionCheckResult, Win32Window,
 };
 pub use commands::update::{end_update_install, try_begin_update_install, verify_update_restart};
 pub use commands::utils::maa_library_filename;

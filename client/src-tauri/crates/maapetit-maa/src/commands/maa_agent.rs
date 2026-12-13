@@ -15,14 +15,14 @@ use chrono::Local;
 use serde::{Deserialize, Serialize};
 
 use crate::events::{CoreEvent, EventBus};
-use maapetit_hdr::{BoundAgentClient, BoundTasker, ManagedController};
 use maa_framework::agent_client::AgentClient;
 use maa_framework::resource::Resource;
 use maa_framework::tasker::Tasker;
+use maapetit_hdr::{BoundAgentClient, BoundTasker, ManagedController};
 
 use super::types::{AgentConfig, MaaState, TaskConfig};
-use maapetit_storage::{get_logs_dir, normalize_path};
 use super::utils::{emit_callback_event, handle_task_callback};
+use maapetit_storage::{get_logs_dir, normalize_path};
 use regex::Regex;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -415,7 +415,10 @@ fn is_windows_bundled_python_exec(child_exec: &str) -> bool {
     if !matches!(classify_child_exec(child_exec), ChildExecKind::RelativePath) {
         return false;
     }
-    let Some(name) = Path::new(child_exec).file_name().and_then(|name| name.to_str()) else {
+    let Some(name) = Path::new(child_exec)
+        .file_name()
+        .and_then(|name| name.to_str())
+    else {
         return false;
     };
     let lower = name.to_ascii_lowercase();
@@ -732,7 +735,9 @@ fn looks_like_exception(line: &str) -> bool {
         return false;
     };
     let kind = kind.trim();
-    kind.chars().next().is_some_and(|ch| ch.is_ascii_uppercase())
+    kind.chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_uppercase())
         && (kind.ends_with("Error") || kind.ends_with("Exception") || kind.ends_with("Exit"))
 }
 
@@ -1147,7 +1152,7 @@ pub async fn start_tasks(
     events: Arc<EventBus>,
     maa_state: &Arc<MaaState>,
     start: TaskStart,
-) -> Result<Vec<i64>, String> {
+) -> Result<super::types::TaskGroup, String> {
     let TaskStart {
         instance_id,
         tasks,
@@ -1158,7 +1163,8 @@ pub async fn start_tasks(
         reset_state,
         controller_info,
     } = start;
-    let _task_start = super::update::reserve_task_start(maa_state, super::update::Submission::Group)?;
+    let _task_start =
+        super::update::reserve_task_start(maa_state, super::update::Submission::Group)?;
     info!("start_tasks called");
 
     info!("instance_id: {}", instance_id);
@@ -1199,7 +1205,7 @@ pub async fn start_tasks(
         instance.start_generation = instance.start_generation.wrapping_add(1);
         let start_generation = instance.start_generation;
         if reset_state {
-            super::maa_core::clear_previous_stop_request(&instance_id);
+            instance.stop = Default::default();
             stale_clients = std::mem::take(&mut instance.agent_clients);
             stale_children = std::mem::take(&mut instance.agent_children);
         }
@@ -1261,7 +1267,11 @@ pub async fn start_tasks(
             debug!("[start_tasks] Using existing initialized tasker");
         }
 
-        let t = instance.tasker.as_ref().ok_or("Tasker not created")?.clone();
+        let t = instance
+            .tasker
+            .as_ref()
+            .ok_or("Tasker not created")?
+            .clone();
         (res, ctrl, t, start_generation)
     };
     debug!("[start_tasks] Resource, controller and tasker acquired, proceeding...");
@@ -1441,6 +1451,7 @@ pub async fn start_tasks(
     // (maa_task_id, selected_task_id) 配对列表，用于后续初始化 TaskRunState
     let mut task_id_pairs: Vec<(i64, Option<String>)> = Vec::new();
     let task_ids_ret;
+    let stop;
     {
         // 初始化/追加后端 TaskRunState（单一真相来源）并缓存 task_ids
         debug!(
@@ -1451,6 +1462,10 @@ pub async fn start_tasks(
         let instance = instances
             .get_mut(&instance_id)
             .ok_or("Instance not found")?;
+        if instance.start_generation != start_generation || instance.stop_in_progress {
+            return Err("任务准备期间被取消".into());
+        }
+        stop = instance.stop.clone();
         // 持锁提交，确保任务开始回调不会早于遥测元数据登记，且遵循 instances -> RUNS 锁顺序
         let mut telemetry_posting = maapetit_telemetry::begin_posting(&instance_id);
         if reset_state {
@@ -1502,6 +1517,9 @@ pub async fn start_tasks(
             }
         }
         let task_ids: Vec<i64> = task_id_pairs.iter().map(|(id, _)| *id).collect();
+        if task_ids.is_empty() {
+            return Err("没有任务成功提交".into());
+        }
         task_ids_ret = task_ids.clone();
         debug!(
             "[start_tasks] All tasks submitted, total: {} task_ids",
@@ -1526,7 +1544,13 @@ pub async fn start_tasks(
         task_ids_ret.len()
     );
 
-    Ok(task_ids_ret)
+    Ok(super::types::TaskGroup {
+        ids: task_ids_ret.into_boxed_slice(),
+        tasker,
+        _resource: resource,
+        stop,
+        expected: tasks.len(),
+    })
 }
 
 /// 停止所有 Agent 的核心实现（Tauri invoke 和 HTTP handler 共享）
@@ -1709,9 +1733,7 @@ mod agent_runtime_tests {
     #[cfg(windows)]
     #[test]
     fn probes_only_python_executables() {
-        assert!(is_python_executable(Path::new(
-            r"C:\app\python\python.exe"
-        )));
+        assert!(is_python_executable(Path::new(r"C:\app\python\python.exe")));
         assert!(is_python_executable(Path::new("./python/PYTHON.EXE")));
         assert!(!is_python_executable(Path::new("./python/python3.dll")));
         assert!(!is_python_executable(Path::new("./node/node.exe")));

@@ -19,9 +19,9 @@ use super::types::{
     AdbDevice, ConnectionStatus, ControllerConfig, GamescopeInstance, MaaState, TaskStatus,
     VersionCheckResult, Win32Window,
 };
-use maapetit_storage::normalize_path;
 use super::utils::{emit_callback_event, get_maafw_dir, handle_task_callback};
 use crate::events::EventBus;
+use maapetit_storage::normalize_path;
 
 /// MaaFramework 最小支持版本
 const MIN_MAAFW_VERSION: &str = "5.12.1";
@@ -205,9 +205,7 @@ fn ensure_linux_maafw_version() -> Result<(), String> {
 /// 这里统一转成可读错误，避免整个客户端进程被终止。
 fn catch_toolkit_ffi<T>(api: &str, call: impl FnOnce() -> T) -> Result<T, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).map_err(|_| {
-        format!(
-            "{api} 调用失败：MaaFramework 工具库不可用（缺少 libMaaToolkit 或其依赖库）。"
-        )
+        format!("{api} 调用失败：MaaFramework 工具库不可用（缺少 libMaaToolkit 或其依赖库）。")
     })
 }
 
@@ -450,8 +448,8 @@ pub fn init(state: &MaaState, lib_dir: Option<String>) -> Result<String, String>
     let version = super::maa_library::load(state, lib_path)?;
 
     // 初始化 Toolkit 配置，user_path 指向应用数据目录
-    let data_dir = maapetit_storage::get_app_data_dir()
-        .unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let data_dir =
+        maapetit_storage::get_app_data_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let user_path_str = data_dir.to_string_lossy();
     // 确保数据目录存在
     let _ = std::fs::create_dir_all(&data_dir);
@@ -723,9 +721,8 @@ mod win32_window_probe {
 
     impl PerMonitorDpiGuard {
         fn enter() -> Self {
-            let prev = unsafe {
-                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
-            };
+            let prev =
+                unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
             Self { prev }
         }
     }
@@ -1155,8 +1152,9 @@ pub async fn find_wlroots_sockets(state: Arc<MaaState>) -> Result<Vec<String>, S
     tokio::task::spawn_blocking(move || {
         // Linux 平台上，Toolkit::find_desktop_windows 返回项中的 window_name
         // 即为可用的 wayland socket 名称。
-        let windows = catch_toolkit_ffi("MaaToolkitDesktopWindowList", Toolkit::find_desktop_windows)
-            .and_then(|result| result.map_err(|e| e.to_string()))?;
+        let windows =
+            catch_toolkit_ffi("MaaToolkitDesktopWindowList", Toolkit::find_desktop_windows)
+                .and_then(|result| result.map_err(|e| e.to_string()))?;
 
         let mut result_sockets = Vec::new();
         for w in windows {
@@ -1253,10 +1251,7 @@ pub fn destroy_instance(state: &Arc<MaaState>, instance_id: &str) -> Result<(), 
         let removed_instance = instances.remove(instance_id);
 
         let cleanup_config = if removed_instance.is_some() {
-            info!(
-                "destroy_instance success, instance_id: {}",
-                instance_id
-            );
+            info!("destroy_instance success, instance_id: {}", instance_id);
             old_config.filter(|cfg| {
                 !instances
                     .values()
@@ -1520,7 +1515,8 @@ fn connect_win32_ordered(
                     } else {
                         warn!("HDR CustomController 外层连接失败，回退原生 Win32Controller");
                         let _ = native_controller.set_screenshot_use_raw_size(false);
-                        let _ = native_controller.set_screenshot_target_short_side(target_short_side);
+                        let _ =
+                            native_controller.set_screenshot_target_short_side(target_short_side);
                         maapetit_hdr::ManagedController::Native(native_controller)
                     }
                 }
@@ -1542,8 +1538,7 @@ fn connect_win32_ordered(
     // Internal connection failures are hidden until the fallback chain ends.
     // Register the normal sink only after all connection work has completed.
     let sink = on_event.clone();
-    controller
-        .add_sink(move |message, detail| sink(message, detail))?;
+    controller.add_sink(move |message, detail| sink(message, detail))?;
     if selected_method.is_some() {
         let replaced = state
             .controller_pool
@@ -1983,10 +1978,7 @@ pub fn is_resource_loaded(state: &MaaState, instance_id: &str) -> Result<bool, S
 }
 
 /// 获取已加载资源 hash 值的内部实现（用于完整性校验）。
-pub fn get_resource_hash(
-    state: &MaaState,
-    instance_id: &str,
-) -> Result<Option<String>, String> {
+pub fn get_resource_hash(state: &MaaState, instance_id: &str) -> Result<Option<String>, String> {
     let instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get(instance_id).ok_or("Instance not found")?;
 
@@ -2006,9 +1998,7 @@ pub fn get_resource_hash(
 pub fn destroy_resource(state: &MaaState, instance_id: &str) -> Result<(), String> {
     let (old_tasker, old_resource) = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
-        let instance = instances
-            .get_mut(instance_id)
-            .ok_or("Instance not found")?;
+        let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
 
         // 移出旧 tasker 与资源到锁外析构，避免持锁等待回调线程。
         (instance.tasker.take(), instance.resource.take())
@@ -2054,7 +2044,9 @@ pub fn run_task(
         };
         if needs_new_tasker {
             if instance.tasker.is_some() {
-                warn!("[run_task] Existing tasker is not initialized, discarding and rebuilding...");
+                warn!(
+                    "[run_task] Existing tasker is not initialized, discarding and rebuilding..."
+                );
                 stale_tasker = instance.tasker.take();
             }
 
@@ -2139,6 +2131,14 @@ pub fn get_task_status(
     let instance = instances.get(instance_id).ok_or("Instance not found")?;
     let tasker = instance.tasker.as_ref().ok_or("Tasker not created")?;
 
+    task_status(tasker, task_id)
+}
+
+/// Query a native task without looking up an instance that may have been replaced.
+pub(super) fn task_status(
+    tasker: &maapetit_hdr::BoundTasker,
+    task_id: i64,
+) -> Result<TaskStatus, String> {
     let status = tasker
         .get_task_detail(task_id)
         .map_err(|e| e.to_string())?
@@ -2155,46 +2155,13 @@ pub fn get_task_status(
     Ok(result)
 }
 
-/// 显式停止请求（实例 id → 请求时刻）。
-/// 桌面端与 Web 端共用同一后端进程：把「用户主动停止」的事实放在这里，
-/// 通知结算时读取即可，不再依赖某一侧前端的内存标记。
-static STOP_REQUESTS: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<String, Instant>>,
-> = std::sync::OnceLock::new();
-
-/// 停止请求的有效期：正常结算在秒级完成，超过这个时间视为残留。
-const STOP_REQUEST_TTL: Duration = Duration::from_secs(300);
-
-fn stop_requests() -> &'static std::sync::Mutex<std::collections::HashMap<String, Instant>> {
-    STOP_REQUESTS.get_or_init(Default::default)
-}
-
-fn record_stop_request(instance_id: &str) {
-    if let Ok(mut map) = stop_requests().lock() {
-        let now = Instant::now();
-        map.retain(|_, at| now.duration_since(*at) < STOP_REQUEST_TTL);
-        map.insert(instance_id.to_string(), now);
-        info!("[stop-request#{}] 记录用户主动停止", instance_id);
-    }
-}
-
-/// 新一轮在实例锁内启动，丢弃上一轮因快速重启而尚未消费的停止标记。
-pub(super) fn clear_previous_stop_request(instance_id: &str) {
-    if let Ok(mut map) = stop_requests().lock() {
-        map.remove(instance_id);
-    }
-}
-
-/// 取走一次停止请求标记的内部实现：返回 true 表示本轮由用户主动停止。
-pub fn take_stop_request(instance_id: &str) -> bool {
-    if let Ok(mut map) = stop_requests().lock() {
-        let now = Instant::now();
-        map.retain(|_, at| now.duration_since(*at) < STOP_REQUEST_TTL);
-        if let Some(at) = map.remove(instance_id) {
-            return now.duration_since(at) < STOP_REQUEST_TTL;
-        }
-    }
-    false
+/// Read the current group once for the desktop summary.
+pub fn take_stop_request(state: &MaaState, instance_id: &str) -> bool {
+    state.instances.lock().is_ok_and(|instances| {
+        instances
+            .get(instance_id)
+            .is_some_and(|instance| instance.stop.take())
+    })
 }
 
 /// 停止任务
@@ -2243,7 +2210,7 @@ pub fn stop_task(state: &MaaState, instance_id: &str) -> Result<(), String> {
     maapetit_telemetry::on_run_cancelled(instance_id);
 
     // 记录取消意图：Web 端与桌面端都从这里读取，统一判断手动停止通知条件
-    record_stop_request(instance_id);
+    instance.stop.request();
 
     tasker.post_stop().map_err(|e| e.to_string())?;
     Ok(())
@@ -2618,7 +2585,10 @@ mod linux_controller_tests {
             Some("/run/user/1000/gamescope-0-ei"),
             Some(true),
         );
-        assert_eq!(gamescope.screencap_method, LinuxScreencapMethod::PIPEWIRE.bits());
+        assert_eq!(
+            gamescope.screencap_method,
+            LinuxScreencapMethod::PIPEWIRE.bits()
+        );
         assert_eq!(gamescope.input_method, LinuxInputMethod::LIBEI.bits());
         assert_eq!(gamescope.pw_node_id, Some(42));
         assert_eq!(
@@ -2639,7 +2609,10 @@ mod linux_controller_tests {
             None,
             Some(true),
         );
-        assert_eq!(portal.screencap_method, LinuxScreencapMethod::PIPEWIRE.bits());
+        assert_eq!(
+            portal.screencap_method,
+            LinuxScreencapMethod::PIPEWIRE.bits()
+        );
         assert_eq!(portal.input_method, LinuxInputMethod::UINPUT.bits());
         assert_eq!(portal.pw_socket_fd, Some(9));
         assert_eq!(portal.pw_node_id, Some(8));
@@ -2664,35 +2637,5 @@ mod linux_controller_tests {
         assert!(linux_maafw_version_supported("v5.13.0-beta.3"));
         assert!(!linux_maafw_version_supported("5.12.1"));
         assert!(!linux_maafw_version_supported("garbage"));
-    }
-}
-
-#[cfg(test)]
-mod stop_request_tests {
-    use super::*;
-
-    #[test]
-    fn restarting_drops_only_the_previous_stop() {
-        let id = "unit-test-restart";
-        record_stop_request(id);
-        clear_previous_stop_request(id);
-        assert!(!take_stop_request(id));
-        record_stop_request(id);
-        assert!(take_stop_request(id));
-    }
-
-    #[test]
-    fn stop_request_is_single_use() {
-        let id = "unit-test-single-use";
-        record_stop_request(id);
-        assert!(take_stop_request(id));
-        assert!(!take_stop_request(id));
-    }
-
-    #[test]
-    fn stop_request_is_per_instance() {
-        record_stop_request("unit-test-a");
-        assert!(!take_stop_request("unit-test-b"));
-        assert!(take_stop_request("unit-test-a"));
     }
 }

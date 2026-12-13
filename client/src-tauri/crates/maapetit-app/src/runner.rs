@@ -93,7 +93,7 @@ struct Runner {
 }
 
 impl Runner {
-    async fn launch(&self, id: &str) -> Result<Vec<i64>, String> {
+    async fn launch(&self, id: &str) -> Result<maa::TaskGroup, String> {
         let project = self.config.interface().ok_or("项目尚未加载")?;
         let snapshot = self.config.snapshot();
         let config = &snapshot.value;
@@ -217,28 +217,25 @@ impl Runner {
     }
 
     /// Observe a group independently of the HTTP connection that submitted it.
-    async fn report(&self, id: &str, result: Result<Vec<i64>, String>) {
+    async fn report(&self, id: &str, result: Result<maa::TaskGroup, String>) {
         let outcome = match result {
             Err(err) => {
                 log::error!("Failed to start {id}: {err}");
                 "sendWhenError"
             }
             Ok(tasks) => {
-                log::info!("Started {id} with {} tasks", tasks.len());
-                loop {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                    if !matches!(maa::is_running(&self.maa, id), Ok(true)) {
-                        break;
-                    }
+                log::info!("Started {id} with {} tasks", tasks.ids().len());
+                while tasks.running() {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
                 }
-                if maa::take_stop_request(id) {
+                if tasks.stopped() {
                     "sendWhenStopped"
-                } else if tasks.iter().all(|&task| {
-                    matches!(
-                        maa::get_task_status(&self.maa, id, task),
-                        Ok(TaskStatus::Succeeded)
-                    )
-                }) {
+                } else if tasks.ids().len() == tasks.expected()
+                    && tasks
+                        .statuses()
+                        .iter()
+                        .all(|s| matches!(s, TaskStatus::Succeeded))
+                {
                     "sendWhenComplete"
                 } else {
                     "sendWhenError"
@@ -310,15 +307,18 @@ impl RunPlan {
     ) -> Result<Vec<i64>, String> {
         let id = self.0.instance_id.clone();
         let result = self.start(events.clone(), maa).await;
+        let response = result
+            .as_ref()
+            .map(|group| group.ids().to_vec())
+            .map_err(Clone::clone);
         if !events.has_sink() {
             let runner = Runner {
                 config: config.clone(),
                 maa: maa.clone(),
                 events,
             };
-            let submission = result.clone();
-            tokio::spawn(async move { runner.report(&id, submission).await });
+            tokio::spawn(async move { runner.report(&id, result).await });
         }
-        result
+        response
     }
 }

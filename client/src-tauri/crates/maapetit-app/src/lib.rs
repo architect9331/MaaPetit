@@ -114,7 +114,7 @@ impl RunPlan {
         self,
         events: Arc<EventBus>,
         maa: &Arc<MaaState>,
-    ) -> Result<Vec<i64>, String> {
+    ) -> Result<maapetit_maa::TaskGroup, String> {
         maapetit_maa::start_tasks(events, maa, self.0).await
     }
 }

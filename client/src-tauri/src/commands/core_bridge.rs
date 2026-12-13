@@ -436,8 +436,8 @@ pub fn maa_get_task_status(
 }
 
 #[tauri::command]
-pub fn maa_take_stop_request(instance_id: String) -> bool {
-    maapetit_maa::take_stop_request(&instance_id)
+pub fn maa_take_stop_request(state: State<'_, Arc<MaaState>>, instance_id: String) -> bool {
+    maapetit_maa::take_stop_request(&state, &instance_id)
 }
 
 #[tauri::command]

@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use maapetit_hdr::{BoundAgentClient, BoundTasker, ManagedController};
 use maa_framework::resource::Resource;
+use maapetit_hdr::{BoundAgentClient, BoundTasker, ManagedController};
 
 // ============================================================================
 // 数据类型定义
@@ -229,6 +229,8 @@ pub struct InstanceRuntime {
     pub start_generation: u64,
     /// 是否正在停止任务（用于防重复 stop）
     pub stop_in_progress: bool,
+    /// New allocation per run. A late observer cannot consume the next run's stop.
+    pub(super) stop: StopSignal,
     /// stop 请求的起始时间（用于节流/重试）
     pub stop_started_at: Option<Instant>,
     /// 任务运行状态（后端管理，单一真相来源）
@@ -412,4 +414,83 @@ pub struct VersionCheckResult {
     pub minimum: String,
     /// 是否满足最小版本要求
     pub is_compatible: bool,
+}
+
+/// One cancellation intent with independent readers for the host and legacy UI.
+#[derive(Default, Clone)]
+pub(super) struct StopSignal(std::sync::Arc<std::sync::atomic::AtomicU8>);
+impl StopSignal {
+    /// Record cancellation without overwriting the consumed bit.
+    pub(super) fn request(&self) {
+        self.0.fetch_or(1, std::sync::atomic::Ordering::Release);
+    }
+    /// A completed run always retains its stop reason.
+    pub(super) fn requested(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire) & 1 != 0
+    }
+    /// Consume the desktop notification once, even across duplicate stop events.
+    pub(super) fn take(&self) -> bool {
+        self.0
+            .compare_exchange(
+                1,
+                3,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_ok()
+    }
+}
+
+/// Own the originally submitted IDs and native handles through result collection.
+pub struct TaskGroup {
+    pub(super) ids: Box<[i64]>,
+    pub(super) tasker: BoundTasker,
+    pub(super) _resource: Resource,
+    pub(super) stop: StopSignal,
+    pub(super) expected: usize,
+}
+
+impl TaskGroup {
+    /// IDs accepted by MaaFramework.
+    pub fn ids(&self) -> &[i64] {
+        &self.ids
+    }
+    /// Includes failed submissions, which have no native ID.
+    pub fn expected(&self) -> usize {
+        self.expected
+    }
+    /// Query this group's task IDs even if the instance has since been replaced.
+    pub fn statuses(&self) -> Box<[TaskStatus]> {
+        self.ids
+            .iter()
+            .map(|id| super::maa_core::task_status(&self.tasker, *id).unwrap_or(TaskStatus::Failed))
+            .collect()
+    }
+    /// The stop signal is scoped to the original group.
+    pub fn stopped(&self) -> bool {
+        self.stop.requested()
+    }
+    /// Pending tasks are included while the framework processes the queue.
+    pub fn running(&self) -> bool {
+        self.tasker.running()
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+    #[test]
+    fn old_observers_cannot_consume_the_next_stop() {
+        let first = StopSignal::default();
+        let observer = first.clone();
+        first.request();
+        let second = StopSignal::default();
+        assert!(!second.take());
+        assert!(first.take());
+        first.request();
+        assert!(!first.take());
+        assert!(observer.requested());
+        second.request();
+        assert!(second.take());
+    }
 }
