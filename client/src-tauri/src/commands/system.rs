@@ -2,7 +2,7 @@
 
 use log::info;
 use std::sync::Arc;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
 use maapetit_core::{self as runtime, MouseHotkeyBinding, SystemInfo, WebView2DirInfo};
 use maapetit_maa::{EventBus, FailureNotice, MaaState};
@@ -24,6 +24,13 @@ pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
     {
         if let Err(error) = tauri::async_runtime::block_on(server.stop()) {
             log::error!("Web shutdown: {error}");
+        }
+    }
+    if let Some(task) =
+        app_handle.try_state::<std::sync::OnceLock<tauri::async_runtime::JoinHandle<()>>>()
+    {
+        if let Some(handle) = task.get() {
+            handle.abort();
         }
     }
     runtime::cleanup_core_before_exit(
@@ -199,8 +206,12 @@ pub fn is_autostart() -> bool {
 }
 
 #[tauri::command]
-pub fn get_start_instance() -> Option<String> {
-    runtime::get_start_instance()
+pub fn get_start_instance(
+    project: State<'_, Arc<maapetit_config::AppConfigState>>,
+) -> Option<Box<str>> {
+    let auto = runtime::is_autostart();
+    let name = auto.then(runtime::get_start_instance).flatten();
+    maapetit_app::schedule::startup(&project.snapshot().value, auto, name.as_deref())
 }
 
 #[tauri::command]
@@ -267,4 +278,23 @@ pub fn pair_web(web: State<'_, Web>) -> Result<String, String> {
         .as_ref()
         .map(|s| s.pair())
         .ok_or_else(|| "Web server stopped".into())
+}
+
+/// Start exactly one host clock after the desktop has installed its event listener.
+#[tauri::command]
+pub fn start_scheduler(
+    app: tauri::AppHandle,
+    project: State<'_, Arc<maapetit_config::AppConfigState>>,
+    clock: State<'_, std::sync::OnceLock<tauri::async_runtime::JoinHandle<()>>>,
+) {
+    clock.get_or_init(|| {
+        tauri::async_runtime::spawn(maapetit_app::schedule::run(
+            project.inner().clone(),
+            move |trigger| {
+                if let Err(error) = app.emit("schedule-due", trigger) {
+                    log::error!("Schedule dispatch failed: {error}");
+                }
+            },
+        ))
+    });
 }

@@ -894,29 +894,8 @@ function App() {
             useAppStore.getState().setIsAutoStartMode(true);
           }
 
-          // 检查 -i/--instance 命令行参数指定的实例（仅 autostart 模式生效）
-          let cliInstanceId: string | undefined;
-          if (isAutoStart) {
-            const startInstance = await invoke<string | null>('get_start_instance');
-            if (startInstance) {
-              const matched = useAppStore
-                .getState()
-                .instances.find((i) => i.name === startInstance);
-              if (matched) {
-                log.info('命令行 --instance 参数：匹配实例:', startInstance);
-                cliInstanceId = matched.id;
-              } else {
-                log.warn('命令行 --instance 参数：未找到名为', startInstance, '的实例');
-              }
-            }
-          }
-
-          const { autoStartInstanceId, autoRunOnLaunch } = useAppStore.getState();
-          // 命令行指定的实例优先，否则使用配置中的自动执行实例
-          const targetInstanceId = cliInstanceId || autoStartInstanceId;
-          // 开机自启动 或 手动启动且勾选了"手动启动时也自动执行"
-          const shouldAutoRun = isAutoStart || autoRunOnLaunch;
-          if (shouldAutoRun && targetInstanceId) {
+          const targetInstanceId = await invoke<string | null>('get_start_instance');
+          if (targetInstanceId) {
             const targetInstance = useAppStore
               .getState()
               .instances.find((i) => i.id === targetInstanceId);

@@ -287,6 +287,7 @@ pub fn run() {
                 log::error!("MaaFramework startup initialization failed: {}", error);
             }
 
+            app.manage(std::sync::OnceLock::<tauri::async_runtime::JoinHandle<()>>::new());
             app.manage(maa_state);
 
             // 创建主窗口前清理可重建的 WebView2 磁盘缓存（此时 WebView2 尚未锁定文件）
@@ -489,6 +490,7 @@ pub fn run() {
             commands::system::set_mouse_hotkeys,
             commands::system::is_elevated,
             commands::system::is_workstation_locked,
+            commands::system::start_scheduler,
             commands::system::is_autostart,
             commands::system::get_start_instance,
             commands::system::has_quit_after_run_flag,
