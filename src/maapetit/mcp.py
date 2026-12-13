@@ -257,10 +257,8 @@ def checked_value(key, definition, value):
     raise ToolError(f"选项 {key} 的类型 {kind} 暂不支持修改。")
 
 
-_BACKUP_CREDENTIALS = {
-    "cdk", "cdkEncrypted", "cdkLast4", "cdkConfigured",
-    "githubPat", "githubPatEncrypted", "githubPatLast4", "githubPatConfigured",
-}
+_BACKUP_SECRETS = {"cdk", "cdkEncrypted", "githubPat", "githubPatEncrypted"}
+_BACKUP_METADATA = {"cdkLast4", "cdkConfigured", "githubPatLast4", "githubPatConfigured"}
 
 
 def _remove_legacy_webhooks(config):
@@ -292,11 +290,10 @@ def _prepare_backup(value, parent=""):
                 or (key == "url" and (parent != "proxy" or "@" in str(child)))
             )
             sealed = isinstance(child, str) and child.startswith("enc:v2:")
-            credential = key in _BACKUP_CREDENTIALS
-            secret = credential and not key.endswith(("Configured", "Last4"))
+            secret = key in _BACKUP_SECRETS
             if child and (secret or (sensitive and not sealed)):
                 raise ToolError("旧配置含无法完整备份的敏感字段，请先在桌面端保存配置并关闭软件，再重试。")
-            if credential:
+            if secret or key in _BACKUP_METADATA:
                 del value[key]
             else:
                 _prepare_backup(child, key)
