@@ -26,7 +26,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use crate::commands::{
     aggregator::{AggregatorError, AggregatorFetchRequest, AggregatorMutateRequest, AggregatorState},
     app_config::AppConfigState,
-    maa_agent::{start_tasks_impl, stop_agent_impl},
+    maa_agent::{start_tasks_impl, stop_agent_impl, TaskStart},
     maa_core::{
         connect_controller_impl, destroy_instance_impl, diagnose_win32_windows_impl,
         find_adb_devices_impl, find_gamescope_instances_impl, find_win32_windows_impl,
@@ -1663,14 +1663,16 @@ async fn handle_start_tasks(
     match start_tasks_impl(
         state.events.clone(),
         &state.maa_state,
-        instance_id,
-        body.tasks,
-        trusted_agent_configs,
-        base_path,
-        body.tcp_compat_mode.unwrap_or(false),
-        body.pi_envs,
-        body.reset_state.unwrap_or(true),
-        body.controller_info,
+        TaskStart {
+            instance_id,
+            tasks: body.tasks,
+            agent_configs: trusted_agent_configs,
+            cwd: base_path,
+            tcp_compat_mode: body.tcp_compat_mode.unwrap_or(false),
+            pi_envs: body.pi_envs,
+            reset_state: body.reset_state.unwrap_or(true),
+            controller_info: body.controller_info,
+        },
     )
     .await
     {
