@@ -197,11 +197,13 @@ def exercise(base: Path) -> None:
                 "selected_task_id": "probe",
             }
             request(prefix + "/tasks/start", {"tasks": [task], "cwd": "."})
+            request(prefix + "/resource", expected=409, method="DELETE")
             request(prefix + "/tasks/stop", {})
             wait_for("Finished smoke: sendWhenStopped")
             history = json.loads(request("/api/runs"))
             assert history[0]["trigger"] == "manual" and history[0]["outcome"] == "stopped"
             assert history[0]["id"] != history[1]["id"]
+            assert isinstance(json.loads(request("/api/system/locked")), bool)
             request(prefix + "/tasks/start", {"tasks": [task], "cwd": "."})
             request("/api/session", expected=204, method="DELETE")
             request("/api/config", expected=401)
