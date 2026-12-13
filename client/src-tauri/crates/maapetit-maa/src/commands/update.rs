@@ -31,6 +31,9 @@ pub(super) fn reserve_task_start(
     kind: Submission,
 ) -> Result<TaskStartGuard<'_>, String> {
     let mut activity = state.update_activity.lock().map_err(|e| e.to_string())?;
+    if state.runs.is_closed() {
+        return Err("宿主正在退出".into());
+    }
     if activity.installing {
         return Err("正在安装更新并准备重启，请稍候片刻再启动任务。".into());
     }
@@ -93,11 +96,12 @@ impl<'a> Reservation<'a> {
 
 /// Called under the instance lock at the handoff from preparation to native execution.
 pub(super) fn check_cancellation(state: &MaaState, instance: &str) -> Result<(), String> {
-    if state
-        .pre_action_stop_requests
-        .lock()
-        .map_err(|e| e.to_string())?
-        .contains(instance)
+    if state.runs.is_closed()
+        || state
+            .pre_action_stop_requests
+            .lock()
+            .map_err(|e| e.to_string())?
+            .contains(instance)
     {
         return Err("MXU_PRE_ACTION_CANCELLED".into());
     }

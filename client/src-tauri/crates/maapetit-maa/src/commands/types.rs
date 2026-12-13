@@ -316,6 +316,8 @@ impl LogBuffer {
 /// MaaFramework 运行时状态
 #[derive(Default)]
 pub struct MaaState {
+    /// All accepted runs, including reporting after the requesting client disconnects.
+    pub runs: tokio_util::task::TaskTracker,
     pub library: Mutex<super::maa_library::LibraryState>,
     pub resource_dir: Mutex<Option<PathBuf>>,
     pub(crate) instances: Mutex<HashMap<String, InstanceRuntime>>,

@@ -33,6 +33,9 @@ pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
             handle.abort();
         }
     }
+    if let Some(state) = app_handle.try_state::<Arc<MaaState>>() {
+        tauri::async_runtime::block_on(maapetit_app::shutdown(&state));
+    }
     runtime::cleanup_core_before_exit(
         app_handle
             .try_state::<Arc<MaaState>>()

@@ -221,6 +221,7 @@ async fn serve_until_shutdown(
         }
     }
     .await;
+    maapetit_app::shutdown(&maa_state).await;
     tokio::task::spawn_blocking(move || runtime::cleanup_core_before_exit(Some(&maa_state)))
         .await
         .map_err(|e| e.to_string())?;

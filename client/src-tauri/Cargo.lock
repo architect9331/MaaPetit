@@ -3164,6 +3164,7 @@ dependencies = [
  "sha2",
  "shell-words",
  "tokio",
+ "tokio-util",
  "windows 0.61.3",
  "winsafe",
 ]
@@ -6484,6 +6485,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "pin-project-lite",
  "tokio",
 ]

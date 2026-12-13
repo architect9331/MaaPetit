@@ -360,7 +360,30 @@ impl Runner {
         record.save(self.config.data()).await;
         log::info!("Finished {id}: {outcome}");
         maa::emit_state_changed(&self.events, id, "run-finished");
-        summary.send(&self.config).await;
+        if !self.maa.runs.is_closed() {
+            summary.send(&self.config).await;
+        }
+    }
+}
+
+/// Stop accepting work and drain native job observers before releasing framework state.
+pub async fn shutdown(maa: &MaaState) {
+    maa.runs.close();
+    if maa.runs.is_empty() {
+        return;
+    }
+    if let Ok(states) = maa::get_all_states(maa) {
+        for id in states.instances.keys() {
+            if let Err(error) = maa::stop_task(maa, id) {
+                log::warn!("Stopping {id}: {error}");
+            }
+        }
+    }
+    if tokio::time::timeout(Duration::from_secs(8), maa.runs.wait())
+        .await
+        .is_err()
+    {
+        log::warn!("Timed out waiting for {} run workers", maa.runs.len());
     }
 }
 
@@ -396,14 +419,17 @@ pub async fn unattended(
             Some((id,trigger))=rx.recv()=>{
                 if busy.insert(id.clone()){
                     let runner=runner.clone();
-                    running.spawn(async move{runner.execute(&id,trigger).await;(id,trigger)});
+                    let instance=id.clone();
+                    let tracker=runner.maa.runs.clone();
+                    let work=tracker.spawn(async move{runner.execute(&instance,trigger).await});
+                    running.spawn(async move{(id,trigger,work.await)});
                 }else{
                     log::warn!("Skipping overlapping trigger for {id}");
                     Run::new(&id,trigger).finish(None,Outcome::Skipped).save(runner.config.data()).await;
                 }
             }
             Some(result)=running.join_next()=>match result{
-                Ok((id,trigger))=>{busy.remove(&id);if matches!(trigger,Trigger::Startup){on_startup_finished();}}
+                Ok((id,trigger,work))=>{busy.remove(&id);if let Err(err)=work{log::error!("Run failed: {err}");}if matches!(trigger,Trigger::Startup){on_startup_finished();}}
                 Err(err)=>log::error!("Scheduled execution failed: {err}"),
             }
         }
@@ -420,23 +446,25 @@ impl RunPlan {
     ) -> Result<Vec<i64>, String> {
         let id = self.0.instance_id.clone();
         let run = Run::new(&id, Trigger::Manual);
-        let result = match maa::Reservation::acquire(maa, &id) {
-            Ok(permit) => permit.submit(events.clone(), self.0).await,
-            Err(error) => Err(error),
+        let runner = Runner {
+            config: config.clone(),
+            maa: maa.clone(),
+            events,
         };
-        let response = result
-            .as_ref()
-            .map(|group| group.ids().to_vec())
-            .map_err(Clone::clone);
-        {
-            let runner = Runner {
-                config: config.clone(),
-                maa: maa.clone(),
-                events,
+        let (reply, accepted) = tokio::sync::oneshot::channel();
+        maa.runs.spawn(async move {
+            let result = match maa::Reservation::acquire(&runner.maa, &id) {
+                Ok(permit) => permit.submit(runner.events.clone(), self.0).await,
+                Err(error) => Err(error),
             };
-            tokio::spawn(async move { runner.report(&id, run, result).await });
-        }
-        response
+            let response = result
+                .as_ref()
+                .map(|group| group.ids().to_vec())
+                .map_err(Clone::clone);
+            let _ = reply.send(response);
+            runner.report(&id, run, result).await;
+        });
+        accepted.await.map_err(|_| "启动任务中断".to_string())?
     }
 }
 

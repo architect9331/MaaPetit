@@ -221,4 +221,4 @@ pub mod preflight;
 pub mod prepare;
 mod runner;
 pub mod schedule;
-pub use runner::unattended;
+pub use runner::{shutdown, unattended};
