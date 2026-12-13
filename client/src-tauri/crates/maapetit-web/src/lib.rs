@@ -23,24 +23,48 @@ use axum::{
 use rust_embed::RustEmbed;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-use maapetit_aggregator::{AggregatorError, AggregatorFetchRequest, AggregatorMutateRequest, AggregatorState};
-use maapetit_storage::normalize_path;
-use maapetit_config::AppConfigState;
-use crate::commands::{
-    maa_agent::{start_tasks_impl, stop_agent_impl},
-    maa_core::{
-        connect_controller_impl, destroy_instance_impl, diagnose_win32_windows_impl,
-        find_adb_devices_impl, find_gamescope_instances_impl, find_win32_windows_impl,
-        find_wlroots_sockets_impl,
-        get_cached_image_impl, load_resource_impl, override_pipeline_impl, post_click_impl,
-        post_screencap_impl, release_controller_impl, run_task_impl, stop_task_impl,
-        ReleaseControllerOutcome,
-    },
-    types::{AgentConfig, ControllerConfig, ControllerInfo, MaaState, TaskConfig},
-    utils::{emit_callback_event, emit_config_changed, emit_state_changed},
-    window_hold::{acquire_window_hold, release_window_hold},
+use maapetit_aggregator::{
+    AggregatorError, AggregatorFetchRequest, AggregatorMutateRequest, AggregatorState,
 };
-use crate::events::EventBus;
+use maapetit_config::AppConfigState;
+use maapetit_core::{
+    acquire_window_hold, connect_controller_impl, destroy_instance_impl,
+    diagnose_win32_windows_impl, emit_callback_event, emit_config_changed, emit_state_changed,
+    find_adb_devices_impl, find_gamescope_instances_impl, find_win32_windows_impl,
+    find_wlroots_sockets_impl, get_cached_image_impl, load_resource_impl, override_pipeline_impl,
+    post_click_impl, post_screencap_impl, release_controller_impl, release_window_hold,
+    run_task_impl, start_tasks_impl, stop_agent_impl, stop_task_impl, AgentConfig,
+    ControllerConfig, ControllerInfo, EventBus, MaaState, ReleaseControllerOutcome, TaskConfig,
+};
+use maapetit_storage::normalize_path;
+
+/// 获取 Web 服务器实际监听端口
+///
+/// 若服务器尚未完成绑定，最多等待 5 秒后返回（0 表示超时未启动或用户手动禁用）。
+pub async fn get_web_server_port() -> u16 {
+    if !is_web_server_enabled() {
+        return 0;
+    }
+    let port = get_actual_port();
+    if port != 0 {
+        return port;
+    }
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let port = get_actual_port();
+        if port != 0 {
+            return port;
+        }
+    }
+    0
+}
+
+/// 查询实际监听状态和当前网卡，避免在主线程枚举网卡。
+pub async fn get_web_server_info() -> Result<WebServerInfo, String> {
+    tokio::task::spawn_blocking(web_server_info)
+        .await
+        .map_err(|err| err.to_string())
+}
 
 /// 外部宿主注入的“以管理员权限重启”回调（桌面壳挂载；无头模式可为 `None`）。
 pub type RestartAsAdminHook = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
@@ -57,7 +81,7 @@ static WEB_SERVER_ENABLED: AtomicBool = AtomicBool::new(false);
 static LISTENER: Mutex<Option<(u16, bool)>> = Mutex::new(None);
 
 /// 获取 Web 服务器是否已启用
-pub fn is_web_server_enabled() -> bool {
+fn is_web_server_enabled() -> bool {
     WEB_SERVER_ENABLED.load(Ordering::Relaxed)
 }
 
@@ -67,7 +91,7 @@ pub fn set_web_server_enabled(value: bool) {
 }
 
 /// 获取 Web 服务器实际监听端口（0 表示尚未启动或启动失败）
-pub fn get_actual_port() -> u16 {
+fn get_actual_port() -> u16 {
     LISTENER.lock().unwrap().map_or(0, |(port, _)| port)
 }
 
@@ -255,8 +279,20 @@ impl LanAddress {
         // sysinfo 只提供接口名，名称仅用于推荐，不据此排除任何网卡。
         let name = self.name.trim().to_ascii_lowercase();
         if [
-            "vethernet", "veth", "hyper-v", "wsl", "vmware", "vmnet", "vbox",
-            "virtualbox", "docker", "br-", "virbr", "tun", "tap", "wireguard",
+            "vethernet",
+            "veth",
+            "hyper-v",
+            "wsl",
+            "vmware",
+            "vmnet",
+            "vbox",
+            "virtualbox",
+            "docker",
+            "br-",
+            "virbr",
+            "tun",
+            "tap",
+            "wireguard",
         ]
         .iter()
         .any(|prefix| name.starts_with(prefix))
@@ -265,8 +301,20 @@ impl LanAddress {
             return AddressTier::VirtualPrivate;
         }
         if [
-            "ethernet", "以太网", "乙太網路", "wi-fi", "wifi", "wlan", "无线局域网",
-            "eth", "enp", "eno", "ens", "enx", "wlp", "wlx",
+            "ethernet",
+            "以太网",
+            "乙太網路",
+            "wi-fi",
+            "wifi",
+            "wlan",
+            "无线局域网",
+            "eth",
+            "enp",
+            "eno",
+            "ens",
+            "enx",
+            "wlp",
+            "wlx",
         ]
         .iter()
         .any(|prefix| name.starts_with(prefix))
@@ -294,7 +342,7 @@ fn rank_addresses(mut addresses: Vec<LanAddress>, route: Option<Ipv4Addr>) -> Ve
     addresses
 }
 
-pub fn web_server_info() -> WebServerInfo {
+fn web_server_info() -> WebServerInfo {
     let listener = *LISTENER.lock().unwrap();
     let allow_lan_access = listener.is_some_and(|(_, lan)| lan);
     let mut addresses = Vec::new();
@@ -632,10 +680,7 @@ fn is_api_request_origin_allowed(
         Method::POST | Method::PUT | Method::DELETE | Method::PATCH
     );
     if is_state_changing {
-        if let Some(fetch_site) = headers
-            .get("sec-fetch-site")
-            .and_then(|v| v.to_str().ok())
-        {
+        if let Some(fetch_site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
             if fetch_site.eq_ignore_ascii_case("cross-site") {
                 return false;
             }
@@ -1049,11 +1094,7 @@ pub async fn start_web_server(
             is_allowed_origin_value(origin, &parts.headers, actual_port, allow_lan_access)
         }))
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
-        .allow_headers([
-            header::CONTENT_TYPE,
-            header::ACCEPT,
-            header::AUTHORIZATION,
-        ]);
+        .allow_headers([header::CONTENT_TYPE, header::ACCEPT, header::AUTHORIZATION]);
 
     let app = app.layer(cors);
 
@@ -1236,7 +1277,7 @@ async fn handle_put_config(
 /// GET /api/maa/state
 /// 返回所有 Maa 实例状态快照（与 maa_get_all_states invoke 命令返回格式相同）
 async fn handle_get_maa_state(State(state): State<WebState>) -> impl IntoResponse {
-    match crate::commands::state::get_all_states_impl(&state.maa_state) {
+    match maapetit_core::get_all_states_impl(&state.maa_state) {
         Ok(states) => Json(states).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1249,7 +1290,7 @@ async fn handle_get_maa_state(State(state): State<WebState>) -> impl IntoRespons
 /// GET /api/maa/initialized
 /// 返回 Maa 库初始化状态及版本号
 async fn handle_get_maa_initialized(State(state): State<WebState>) -> impl IntoResponse {
-    let version = match crate::commands::maa_library::initialized_version(&state.maa_state) {
+    let version = match maapetit_core::initialized_version(&state.maa_state) {
         Ok(version) => version,
         Err(error) => {
             log::error!(
@@ -1298,7 +1339,10 @@ async fn handle_get_win32_windows(
     let class_regex = params.get("class_regex").cloned();
     let window_regex = params.get("window_regex").cloned();
 
-    if params.get("diagnostics").is_some_and(|value| value == "true") {
+    if params
+        .get("diagnostics")
+        .is_some_and(|value| value == "true")
+    {
         return match diagnose_win32_windows_impl(state.maa_state, class_regex, window_regex).await {
             Ok(reason) => Json(serde_json::json!(reason)).into_response(),
             Err(e) => (
@@ -1429,9 +1473,7 @@ async fn handle_release_window_hold(
 /// 确保指定实例存在，不存在则自动创建
 fn ensure_instance_exists(maa_state: &Arc<MaaState>, instance_id: &str) {
     if let Ok(mut instances) = maa_state.instances.lock() {
-        instances
-            .entry(instance_id.to_string())
-            .or_insert_with(crate::commands::types::InstanceRuntime::default);
+        instances.entry(instance_id.to_string()).or_default();
     }
 }
 
@@ -1931,9 +1973,7 @@ async fn handle_get_background_image(State(state): State<WebState>) -> impl Into
                     let content_type = mime_from_extension(&ext.to_ascii_lowercase());
                     (StatusCode::OK, [(header::CONTENT_TYPE, content_type)], data).into_response()
                 }
-                Err(e) => {
-                    (StatusCode::NOT_FOUND, format!("背景图读取失败: {}", e)).into_response()
-                }
+                Err(e) => (StatusCode::NOT_FOUND, format!("背景图读取失败: {}", e)).into_response(),
             }
         }
         None => (StatusCode::NOT_FOUND, "未设置背景图片").into_response(),
@@ -1946,7 +1986,7 @@ async fn handle_get_background_image(State(state): State<WebState>) -> impl Into
 async fn handle_serve_local_file(
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> impl IntoResponse {
-    use crate::commands::file_ops::resolve_local_file_path;
+    use maapetit_core::resolve_local_file_path;
 
     let file_path = match params.get("path") {
         Some(p) if !p.is_empty() => p.as_str(),
@@ -1980,7 +2020,7 @@ async fn handle_get_all_logs(State(state): State<WebState>) -> impl IntoResponse
 async fn handle_push_log(
     State(state): State<WebState>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
-    Json(entry): Json<crate::commands::types::LogEntryDto>,
+    Json(entry): Json<maapetit_core::LogEntryDto>,
 ) -> impl IntoResponse {
     match state.maa_state.log_buffer.lock() {
         Ok(mut buffer) => {
@@ -2015,7 +2055,7 @@ async fn handle_heartbeat() -> impl IntoResponse {
 /// 返回当前进程是否以管理员权限运行
 async fn handle_is_elevated() -> impl IntoResponse {
     Json(serde_json::json!({
-        "elevated": crate::commands::system::is_elevated(),
+        "elevated": maapetit_core::is_elevated(),
     }))
     .into_response()
 }
@@ -2066,7 +2106,8 @@ struct RedeemCodeStatusPayload {
 async fn handle_get_redeem_codes_state(
     Query(query): Query<RedeemCodesQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::get_redeem_codes_state(&crate::build_user_agent(),
+    maapetit_account::get_redeem_codes_state(
+        &maapetit_core::build_user_agent(),
         query.account_key,
         query.force_refresh,
     )
@@ -2079,7 +2120,12 @@ async fn handle_set_redeem_code_status(
     State(state): State<WebState>,
     Json(payload): Json<RedeemCodeStatusPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::set_redeem_code_status(|| { state.events.emit(crate::CoreEvent::RedeemCodesChanged); },
+    maapetit_account::set_redeem_code_status(
+        || {
+            state
+                .events
+                .emit(maapetit_core::CoreEvent::RedeemCodesChanged);
+        },
         payload.account_key,
         payload.code,
         payload.redeemed,
@@ -2108,10 +2154,17 @@ async fn handle_clear_fishing_stats(
     State(state): State<WebState>,
     Query(query): Query<FishingStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::clear_fishing_stats(|| { state.events.emit(crate::CoreEvent::FishingStatsChanged); }, query.account_key)
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+    maapetit_account::clear_fishing_stats(
+        || {
+            state
+                .events
+                .emit(maapetit_core::CoreEvent::FishingStatsChanged);
+        },
+        query.account_key,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
 #[derive(serde::Deserialize)]
@@ -2134,7 +2187,7 @@ async fn handle_clear_harvest_stats(
     State(state): State<WebState>,
     Query(query): Query<HarvestStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::clear_harvest_stats(|| { state.events.emit(crate::CoreEvent::HarvestStatsChanged); },
+    maapetit_account::clear_harvest_stats(|| { state.events.emit(maapetit_core::CoreEvent::HarvestStatsChanged); },
         query.account_key,
         query.kind,
     )
@@ -2165,31 +2218,68 @@ async fn handle_aggregator_status(State(state): State<WebState>) -> impl IntoRes
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AggregatorIconQuery { name: String }
-async fn handle_aggregator_icon(State(state): State<WebState>, Query(query): Query<AggregatorIconQuery>) -> axum::response::Response {
+struct AggregatorIconQuery {
+    name: String,
+}
+async fn handle_aggregator_icon(
+    State(state): State<WebState>,
+    Query(query): Query<AggregatorIconQuery>,
+) -> axum::response::Response {
     match state.aggregator.get_icon(&query.name).await {
-        Ok(icon) => ([(header::CONTENT_TYPE, icon.mime_type), (header::CACHE_CONTROL, "public, max-age=31536000, immutable"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], icon.bytes.clone()).into_response(),
+        Ok(icon) => (
+            [
+                (header::CONTENT_TYPE, icon.mime_type),
+                (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            icon.bytes.clone(),
+        )
+            .into_response(),
         Err(error) => aggregator_http_error(error),
     }
 }
 async fn handle_aggregator_mutate(
-    State(state):State<WebState>,headers:HeaderMap,payload:Result<Json<AggregatorMutateRequest>,axum::extract::rejection::JsonRejection>
-)->axum::response::Response {
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    payload: Result<Json<AggregatorMutateRequest>, axum::extract::rejection::JsonRejection>,
+) -> axum::response::Response {
     if !aggregator_mutation_origin_allowed(&headers) {
         return (StatusCode::FORBIDDEN,Json(serde_json::json!({"error":{"code":"INVALID_ORIGIN","message":"Cross-origin mutation rejected","retryAfterMs":0}}))).into_response();
     }
     let request=match payload {Ok(Json(r))=>r,Err(_)=>return (StatusCode::BAD_REQUEST,Json(serde_json::json!({"error":{"code":"INVALID_REQUEST","message":"Invalid mutation request","retryAfterMs":0}}))).into_response()};
-    match state.aggregator.mutate(request).await {Ok(r)=>Json(r).into_response(),Err(e)=>aggregator_http_error(e)}
+    match state.aggregator.mutate(request).await {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => aggregator_http_error(e),
+    }
 }
-fn aggregator_mutation_origin_allowed(headers:&HeaderMap)->bool {
-    let Some(origin)=headers.get(header::ORIGIN).and_then(|v|v.to_str().ok()) else{return true;};
-    let Some(host)=headers.get(header::HOST).and_then(|v|v.to_str().ok()) else{return false;};
-    let Ok(uri)=origin.parse::<axum::http::Uri>() else{return false;};
-    if !matches!(uri.scheme_str(),Some("http"|"https")) {return false;}
-    if uri.authority().is_some_and(|a|a.as_str().eq_ignore_ascii_case(host)) {return true;}
+fn aggregator_mutation_origin_allowed(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
+        return true;
+    };
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let Ok(uri) = origin.parse::<axum::http::Uri>() else {
+        return false;
+    };
+    if !matches!(uri.scheme_str(), Some("http" | "https")) {
+        return false;
+    }
+    if uri
+        .authority()
+        .is_some_and(|a| a.as_str().eq_ignore_ascii_case(host))
+    {
+        return true;
+    }
     #[cfg(debug_assertions)]
-    if uri.scheme_str()==Some("http") && uri.port_u16()==Some(1420) {
-        return host.parse::<axum::http::uri::Authority>().ok().is_some_and(|backend|uri.host().is_some_and(|h|h.eq_ignore_ascii_case(backend.host())));
+    if uri.scheme_str() == Some("http") && uri.port_u16() == Some(1420) {
+        return host
+            .parse::<axum::http::uri::Authority>()
+            .ok()
+            .is_some_and(|backend| {
+                uri.host()
+                    .is_some_and(|h| h.eq_ignore_ascii_case(backend.host()))
+            });
     }
     false
 }
@@ -2199,13 +2289,25 @@ mod aggregator_route_tests {
     use super::*;
     #[test]
     fn new_mutation_route_rejects_unrelated_browser_origins() {
-        let mut headers=HeaderMap::new();headers.insert(header::HOST,"localhost:12701".parse().unwrap());
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, "localhost:12701".parse().unwrap());
         assert!(aggregator_mutation_origin_allowed(&headers));
-        for origin in ["https://evil.example","null","file://","http://localhost.evil:12701"] {
-            headers.insert(header::ORIGIN,origin.parse().unwrap());assert!(!aggregator_mutation_origin_allowed(&headers));
+        for origin in [
+            "https://evil.example",
+            "null",
+            "file://",
+            "http://localhost.evil:12701",
+        ] {
+            headers.insert(header::ORIGIN, origin.parse().unwrap());
+            assert!(!aggregator_mutation_origin_allowed(&headers));
         }
-        headers.insert(header::ORIGIN,"http://localhost:12701".parse().unwrap());assert!(aggregator_mutation_origin_allowed(&headers));
-        #[cfg(debug_assertions)] {headers.insert(header::ORIGIN,"http://localhost:1420".parse().unwrap());assert!(aggregator_mutation_origin_allowed(&headers));}
+        headers.insert(header::ORIGIN, "http://localhost:12701".parse().unwrap());
+        assert!(aggregator_mutation_origin_allowed(&headers));
+        #[cfg(debug_assertions)]
+        {
+            headers.insert(header::ORIGIN, "http://localhost:1420".parse().unwrap());
+            assert!(aggregator_mutation_origin_allowed(&headers));
+        }
     }
 }
 #[derive(serde::Deserialize)]
@@ -2217,7 +2319,9 @@ async fn handle_aggregator_clear(
     State(state): State<WebState>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
-    let endpoint = if body.is_empty() { None } else {
+    let endpoint = if body.is_empty() {
+        None
+    } else {
         match serde_json::from_slice::<AggregatorClearRequest>(&body) {
             Ok(request) => request.endpoint,
             Err(_) => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error":{"code":"INVALID_REQUEST","message":"Invalid clear request","retryAfterMs":0}}))).into_response(),
@@ -2496,7 +2600,11 @@ mod security_hardening_tests {
 
         let legitimate = AgentConfig {
             child_exec: "./python/python.exe".to_string(),
-            child_args: Some(vec!["-u".to_string(), "-m".to_string(), "maapetit.agent".to_string()]),
+            child_args: Some(vec![
+                "-u".to_string(),
+                "-m".to_string(),
+                "maapetit.agent".to_string(),
+            ]),
             identifier: None,
             timeout: None,
         };
@@ -2516,7 +2624,10 @@ mod security_hardening_tests {
 
         let tampered_args = AgentConfig {
             child_exec: "./python/python.exe".to_string(),
-            child_args: Some(vec!["-c".to_string(), "import os; os.system('calc')".to_string()]),
+            child_args: Some(vec![
+                "-c".to_string(),
+                "import os; os.system('calc')".to_string(),
+            ]),
             identifier: None,
             timeout: None,
         };

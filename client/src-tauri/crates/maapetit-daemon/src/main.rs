@@ -93,7 +93,7 @@ struct RuntimeDirs {
 struct WebServerSettings {
     /// 是否启用内置 HTTP/WS 服务器。
     enabled: bool,
-    /// 目标监听端口（端口冲突时由 `runtime::start_web_server` 自动顺延探测）。
+    /// 目标监听端口（端口冲突时由 `maapetit_web::start_web_server` 自动顺延探测）。
     port: u16,
     /// 为 `true` 时绑定 `0.0.0.0`，否则仅绑定 `127.0.0.1`。
     allow_lan: bool,
@@ -146,7 +146,7 @@ fn resolve_web_settings(cli: &Cli, config: &serde_json::Value) -> WebServerSetti
         .port
         .filter(|&p| p > 0)
         .or(config_port)
-        .unwrap_or(runtime::DEFAULT_PORT);
+        .unwrap_or(maapetit_web::DEFAULT_PORT);
 
     let config_allow_lan = settings
         .and_then(|s| s.get("allowLanAccess"))
@@ -217,13 +217,13 @@ async fn serve_until_shutdown(
     web_settings: WebServerSettings,
 ) {
     let web_handle = if web_settings.enabled {
-        runtime::set_web_server_enabled(true);
+        maapetit_web::set_web_server_enabled(true);
         let cfg = Arc::clone(&app_config);
         let maa = Arc::clone(&maa_state);
         let bus = Arc::clone(&events);
         let agg = Arc::clone(&aggregator);
         Some(tokio::spawn(async move {
-            runtime::start_web_server(
+            maapetit_web::start_web_server(
                 cfg,
                 maa,
                 bus,
@@ -235,7 +235,7 @@ async fn serve_until_shutdown(
             .await;
         }))
     } else {
-        runtime::set_web_server_enabled(false);
+        maapetit_web::set_web_server_enabled(false);
         log::info!("HTTP/WS server disabled via --no-web");
         None
     };
@@ -246,6 +246,7 @@ async fn serve_until_shutdown(
     // 确保 Tokio worker 线程可以驱动 web_server 任务释放监听套接字。
     let cleanup_state = Arc::clone(&maa_state);
     if let Err(err) = tokio::task::spawn_blocking(move || {
+        maapetit_web::shutdown_web_server();
         runtime::cleanup_core_before_exit(Some(&cleanup_state));
     })
     .await
@@ -386,7 +387,7 @@ mod tests {
             resolved,
             WebServerSettings {
                 enabled: true,
-                port: runtime::DEFAULT_PORT,
+                port: maapetit_web::DEFAULT_PORT,
                 allow_lan: false,
             }
         );
@@ -442,7 +443,7 @@ mod tests {
         for invalid in [json!(0), json!(70000), json!(-1), json!("12701")] {
             let config = json!({ "settings": { "webServerPort": invalid } });
             let resolved = resolve_web_settings(&cli, &config);
-            assert_eq!(resolved.port, runtime::DEFAULT_PORT);
+            assert_eq!(resolved.port, maapetit_web::DEFAULT_PORT);
         }
     }
 

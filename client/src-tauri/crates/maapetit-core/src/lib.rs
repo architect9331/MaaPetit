@@ -5,7 +5,6 @@ mod events;
 mod mouse_guard;
 mod mxu_actions;
 mod screenshot_service;
-mod web_server;
 
 pub use commands::download::{
     cancel_download, download_file_impl, get_github_release_by_version_impl,
@@ -13,8 +12,8 @@ pub use commands::download::{
 };
 pub use commands::file_ops::{
     check_exe_path, cleanup_expired_logs, clear_log_files, export_logs, get_cwd, get_data_dir,
-    get_exe_dir, local_file_exists, read_local_file, read_local_file_base64, set_executable,
-    ExportClientContext,
+    get_exe_dir, local_file_exists, read_local_file, read_local_file_base64,
+    resolve_local_file_path, set_executable, ExportClientContext,
 };
 pub use commands::library_diagnostics::FailureNotice;
 pub use commands::maa_agent::{start_tasks_impl, stop_agent_impl, AgentOutputEvent};
@@ -29,7 +28,7 @@ pub use commands::maa_core::{
     set_hdr_capture_settings_impl, set_resource_dir_impl, stop_task_impl, take_stop_request_impl,
     ReleaseControllerOutcome,
 };
-pub use commands::maa_library::load as load_maa_library;
+pub use commands::maa_library::{initialized_version, load as load_maa_library};
 pub use commands::mirrorchyan::check_mirrorchyan_update_impl;
 pub use commands::project_patch::apply_project_patch;
 pub use commands::state::{
@@ -46,11 +45,11 @@ pub use commands::system::migrate_legacy_autostart;
 pub use commands::system::{
     autostart_disable, autostart_enable, autostart_is_enabled, check_vcredist_missing,
     cleanup_core_before_exit, get_arch, get_maa_library_failure_impl, get_os,
-    get_process_path_from_hwnd, get_start_instance, get_system_info_with_runtime,
-    get_web_server_info, get_web_server_port, get_webview2_dir, has_quit_after_run_flag, init_cli,
-    is_autostart, is_elevated, is_process_running, is_workstation_locked, maa_set_save_draw_impl,
-    retry_load_maa_library_impl, run_action_impl, run_and_wait, run_pretask_impl,
-    set_mouse_hotkeys_impl, set_pre_action_stop_impl, MouseHotkeyBinding,
+    get_process_path_from_hwnd, get_start_instance, get_system_info_with_runtime, get_webview2_dir,
+    has_quit_after_run_flag, init_cli, is_autostart, is_elevated, is_process_running,
+    is_workstation_locked, maa_set_save_draw_impl, retry_load_maa_library_impl, run_action_impl,
+    run_and_wait, run_pretask_impl, set_mouse_hotkeys_impl, set_pre_action_stop_impl,
+    MouseHotkeyBinding,
 };
 pub use commands::telemetry::{
     init_at_startup as init_telemetry_at_startup, telemetry_init, telemetry_set_enabled,
@@ -67,8 +66,10 @@ pub use commands::update::{
     cleanup_extract_dir, cleanup_update_artifacts, end_update_install_impl, extract_zip,
     fallback_update, move_file_to_old, try_begin_update_install, verify_update_restart,
 };
-pub use commands::utils::{build_user_agent, emit_callback_event, emit_state_changed, set_user_agent_runtime};
+pub use commands::utils::{
+    build_user_agent, emit_callback_event, emit_config_changed, emit_state_changed,
+    set_user_agent_runtime,
+};
 pub use commands::window_hold::{acquire_window_hold, release_window_hold};
 pub use events::{CoreEvent, EventBus, EventSink};
 pub use mouse_guard::{is_armed as mouse_guard_is_armed, maybe_run_cli as run_mouse_guard_cli};
-pub use web_server::{set_web_server_enabled, start_web_server, WebServerInfo, DEFAULT_PORT};

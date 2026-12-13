@@ -190,14 +190,13 @@ pub fn is_workstation_locked() -> bool {
     }
 }
 
-/// 核心退出收尾（无 Tauri 依赖）：清理 Agent 子进程、释放 Web 服务器监听端口、关闭鼠标守护并刷新遥测。
+/// 核心退出收尾（无 Tauri 依赖）：清理 Agent 子进程、关闭鼠标守护并刷新遥测。
 ///
 /// 各子步骤均幂等，可安全在无头守护进程退出或桌面壳退出/重启中重复调用。
 pub fn cleanup_core_before_exit(maa_state: Option<&MaaState>) {
     if let Some(state) = maa_state {
         state.cleanup_all_agent_children();
     }
-    crate::web_server::shutdown_web_server();
     crate::mouse_guard::shutdown_server();
     super::telemetry::on_app_exit();
 }
@@ -903,34 +902,6 @@ pub fn get_system_info_with_runtime(tauri_version: String) -> SystemInfo {
 /// 获取系统信息（无 Tauri 依赖，使用 `utils::runtime_version()` 作为运行时版本标识）
 pub fn get_system_info_core() -> SystemInfo {
     get_system_info_with_runtime(super::utils::runtime_version())
-}
-
-/// 获取 Web 服务器实际监听端口
-///
-/// 若服务器尚未完成绑定，最多等待 5 秒后返回（0 表示超时未启动或用户手动禁用）。
-pub async fn get_web_server_port() -> u16 {
-    if !crate::web_server::is_web_server_enabled() {
-        return 0;
-    }
-    let port = crate::web_server::get_actual_port();
-    if port != 0 {
-        return port;
-    }
-    for _ in 0..50 {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let port = crate::web_server::get_actual_port();
-        if port != 0 {
-            return port;
-        }
-    }
-    0
-}
-
-/// 查询实际监听状态和当前网卡，避免在主线程枚举网卡。
-pub async fn get_web_server_info() -> Result<crate::web_server::WebServerInfo, String> {
-    tokio::task::spawn_blocking(crate::web_server::web_server_info)
-        .await
-        .map_err(|err| err.to_string())
 }
 
 /// 获取当前使用的 WebView2 目录

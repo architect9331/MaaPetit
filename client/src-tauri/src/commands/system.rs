@@ -13,6 +13,7 @@ use maapetit_core::{
 ///
 /// 各子步骤均幂等，可安全在 `restart_app`、`restart_as_admin` 与 `RunEvent::Exit` 中重复调用。
 pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
+    maapetit_web::shutdown_web_server();
     runtime::cleanup_core_before_exit(
         app_handle
             .try_state::<Arc<MaaState>>()
@@ -221,13 +222,13 @@ pub fn get_os() -> String {
 
 #[tauri::command]
 pub async fn get_web_server_port() -> u16 {
-    runtime::get_web_server_port().await
+    maapetit_web::get_web_server_port().await
 }
 
 /// 查询实际监听状态和当前网卡，避免在主线程枚举网卡。
 #[tauri::command]
-pub async fn get_web_server_info() -> Result<runtime::WebServerInfo, String> {
-    runtime::get_web_server_info().await
+pub async fn get_web_server_info() -> Result<maapetit_web::WebServerInfo, String> {
+    maapetit_web::get_web_server_info().await
 }
 
 #[tauri::command]

@@ -11,10 +11,12 @@ members = [
     "crates/maapetit-notification",
     "crates/maapetit-routes",
     "crates/maapetit-storage",
+    "crates/maapetit-web",
 ]
 resolver = "2"
 
 [workspace.dependencies]
+maapetit-web = { path = "crates/maapetit-web" }
 maapetit-config = { path = "crates/maapetit-config" }
 maapetit-account = { path = "crates/maapetit-account" }
 maapetit-routes = { path = "crates/maapetit-routes" }
@@ -48,6 +50,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+maapetit-web.workspace = true
 maapetit-config.workspace = true
 maapetit-account.workspace = true
 maapetit-routes.workspace = true

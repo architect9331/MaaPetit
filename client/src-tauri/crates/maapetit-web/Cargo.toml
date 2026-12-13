@@ -1,0 +1,25 @@
+[package]
+name = "maapetit-web"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[dependencies]
+maapetit-account.workspace = true
+maapetit-aggregator.workspace = true
+maapetit-config.workspace = true
+maapetit-core = { path = "../maapetit-core" }
+maapetit-storage.workspace = true
+axum = { version = "0.7", features = ["ws"] }
+base64 = "0.22"
+log = "0.4"
+reqwest = "0.12"
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = "0.32"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
+tower-http = { version = "0.5", features = ["cors", "fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61.3", features = ["Win32_Foundation"] }

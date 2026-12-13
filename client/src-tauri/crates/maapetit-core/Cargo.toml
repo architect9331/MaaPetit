@@ -1,16 +1,14 @@
 [package]
 name = "maapetit-core"
 version.workspace = true
-description = "Tauri-free core runtime for MaaPetit (MaaFramework, Agent, WebUI server, config, updates, diagnostics)"
+description = "Tauri-free core runtime for MaaPetit (MaaFramework, Agent, updates, diagnostics)"
 authors = ["MaaPetit contributors"]
 edition = "2021"
 
 [dependencies]
 maapetit-config.workspace = true
-maapetit-account.workspace = true
 maapetit-storage.workspace = true
 maapetit-hdr.workspace = true
-maapetit-aggregator.workspace = true
 log = "0.4"
 chrono = "0.4"
 serde = { version = "1", features = ["derive"] }
@@ -20,10 +18,8 @@ base64 = "0.22"
 zip = "7.2.0"
 flate2 = "1.0"
 tar = "0.4"
-tokio = { version = "1", features = ["rt", "sync", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "net", "rt-multi-thread", "time"] }
 reqwest = { version = "0.12", features = ["stream", "blocking", "json", "socks"] }
-axum = { version = "0.7", features = ["ws"] }
-tower-http = { version = "0.5", features = ["cors", "fs"] }
 futures-util = "0.3"
 bytes = "1"
 libc = "0.2.180"
@@ -33,7 +29,6 @@ urlencoding = "2.1"
 notify-rust = "4"
 shell-words = "1.1.1"
 maa-framework = { version = "1.22.0", features = ["dynamic"] }
-rust-embed = "8"
 clap = { version = "4", features = ["derive"] }
 # 匿名遥测（数据埋点）
 sentry = { version = "0.49.1", default-features = false, features = [

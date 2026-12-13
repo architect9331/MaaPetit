@@ -284,15 +284,15 @@ pub fn run() {
                     .and_then(|v| v.as_u64())
                     .and_then(|v| u16::try_from(v).ok())
                     .filter(|&p| p > 0)
-                    .unwrap_or(runtime::DEFAULT_PORT);
+                    .unwrap_or(maapetit_web::DEFAULT_PORT);
 
-                runtime::set_web_server_enabled(web_server_enabled);
+                maapetit_web::set_web_server_enabled(web_server_enabled);
 
                 drop(settings);
 
                 if web_server_enabled {
                     tauri::async_runtime::spawn(async move {
-                        runtime::start_web_server(
+                        maapetit_web::start_web_server(
                             cfg_clone,
                             maa_clone,
                             events_clone,
