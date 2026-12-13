@@ -813,6 +813,36 @@
         }
       ]
     },
+    "InlandLakeFishing_CastStrategy": {
+      "type": "select",
+      "label": "$option.CoastalFishing_CastStrategy.label",
+      "description": "$option.CoastalFishing_CastStrategy.description",
+      "default_case": "flick_cast",
+      "cases": [
+        {
+          "name": "flick_cast",
+          "label": "$option.CoastalFishing_CastStrategy.case.flick_cast",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "cast_strategy": "flick_cast"
+              }
+            }
+          }
+        },
+        {
+          "name": "center_recheck",
+          "label": "$option.CoastalFishing_CastStrategy.case.center_recheck",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "cast_strategy": "center_recheck"
+              }
+            }
+          }
+        }
+      ]
+    },
     "InlandLakeFishing_RouteEndMode": {
       "type": "select",
       "label": "$option.InlandLakeFishing_RouteEndMode.label",
@@ -928,6 +958,91 @@
             "MaaPetit_InlandLakeFishing": {
               "custom_action_param": {
                 "record_harvest": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "InlandLakeFishing_AutoRadiantScreenshot": {
+      "type": "switch",
+      "label": "$option.CoastalFishing_AutoRadiantScreenshot.label",
+      "description": "$option.CoastalFishing_AutoRadiantScreenshot.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "option": [
+            "InlandLakeFishing_RadiantScreenshotDir",
+            "InlandLakeFishing_RadiantScreenshotMaskUid"
+          ],
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "auto_radiant_screenshot": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "auto_radiant_screenshot": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "InlandLakeFishing_RadiantScreenshotDir": {
+      "type": "input",
+      "label": "$option.CoastalFishing_RadiantScreenshotDir.label",
+      "description": "$option.CoastalFishing_RadiantScreenshotDir.description",
+      "inputs": [
+        {
+          "name": "directory",
+          "default": "",
+          "placeholder": "config/fishing_screenshots",
+          "input_type": "directory",
+          "pipeline_type": "string"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_InlandLakeFishing": {
+          "custom_action_param": {
+            "radiant_screenshot_dir": "{directory}"
+          }
+        }
+      }
+    },
+    "InlandLakeFishing_RadiantScreenshotMaskUid": {
+      "type": "switch",
+      "label": "$option.CoastalFishing_RadiantScreenshotMaskUid.label",
+      "description": "$option.CoastalFishing_RadiantScreenshotMaskUid.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "radiant_screenshot_mask_uid": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "radiant_screenshot_mask_uid": false
               }
             }
           }
@@ -1242,10 +1357,12 @@
         "InlandLakeFishing_CustomStop",
         "InlandLakeFishing_NoCatchStop",
         "InlandLakeFishing_TargetQuality",
+        "InlandLakeFishing_CastStrategy",
         "InlandLakeFishing_RouteEndMode",
         "InlandLakeFishing_SunHours",
         "InlandLakeFishing_AutoEat",
         "InlandLakeFishing_RecordHarvest",
+        "InlandLakeFishing_AutoRadiantScreenshot",
         "InlandLakeFishing_AutoClaimFootprints"
       ]
     },

@@ -12,7 +12,7 @@ MaaPetit is a desktop automation and planning assistant for the *Petit Planet* P
 The desktop window is split into a top bar and two main columns:
 
 - **Top Tab Bar & Title Bar**:
-  - The left side holds configuration tabs. Click `+` to create a blank tab or choose a built-in preset. Right-click a tab to duplicate, export, or import configurations.
+  - The left side holds configuration tabs. Click `+` to create a blank tab or use a preset such as **Daily Claims** or **Pond Auto-Fishing**. Right-click a tab to duplicate, export, or import configurations.
   - The top-right corner provides **Statistics & Fishing Report** (bar-chart icon), a one-click Light/Dark theme toggle, and **Settings** (gear icon).
 - **Left Column (Task Queue)**:
   - Displays the active tab's task list and inline option previews. Drag the handle on the left of any row to change execution order, or click `>` on the right to edit task options.

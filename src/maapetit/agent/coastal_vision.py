@@ -4584,9 +4584,12 @@ def aim_and_cast_reticle(
 
     if mode != "strict":
         raise ValueError(f"Unsupported fishing aim mode: {mode}")
-    track_coastal_target = ocean_side in ("left", "right") and initial_target is not None
-    # Bridge fishing also uses strict mode. Only coastal patrol opts in, and only
-    # the first steering tick may use the new locked-camera position.
+    track_coastal_target = initial_target is not None and (
+        ocean_side in ("left", "right") or direct_first_move
+    )
+    # Bridge fishing also uses strict mode without opting into direct_first_move.
+    # Coastal and inland-lake patrol opt in, and only the first steering tick may
+    # use the new locked-camera position.
     trace_approach = direct_first_move and track_coastal_target
     direct_pending = trace_approach
     settling = False

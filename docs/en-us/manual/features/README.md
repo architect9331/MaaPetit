@@ -12,6 +12,7 @@ Click `+` on the top bar to create a tab from a built-in preset:
 | **Pond Auto-Fishing** | `Pond Auto-Fishing` | Follow a [white line along the pond bank](pond-fishing.md) and cast at fish shadows |
 | **Auto-Cooking** | `Auto-Cooking` | Cook common ingredients in batches at a stove |
 | **Coastal Patrol Fishing** | `Coastal Patrol Auto-Fishing` | Hands-free shoreline patrol along home-planet or island beaches |
+| **Auto Tree Chopping** | `Auto Tree Chopping` | Follow a [white-line route](tree-chopping.md) and chop trees at marked spots |
 | **Bazaar Bridge Fishing** | `Galactic Bazaar Bridge Auto-Fishing` | Four-corner H-route patrol on the Galactic Bazaar canal arch bridge |
 
 Click `+` (**New Tab**) on the tab bar to create additional tabs for separate routines. Right-click any tab to rename, duplicate, reorder, or share it via **Export Config** and **Import Config** (clipboard text or `.txt` file).
