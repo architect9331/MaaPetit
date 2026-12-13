@@ -33,7 +33,7 @@ use maapetit_maa::{
     find_gamescope_instances, find_win32_windows, find_wlroots_sockets, get_cached_image,
     load_resource, override_pipeline, post_click, post_screencap, release_controller,
     release_window_hold, run_task, start_tasks, stop_agent, stop_task, AgentConfig,
-    ControllerConfig, EventBus, MaaState, ReleaseControllerOutcome, TaskConfig,
+    ControllerConfig, EventBus, MaaState, ReleaseControllerOutcome, TaskConfig, TaskStart,
 };
 use maapetit_storage::normalize_path;
 
@@ -1152,7 +1152,7 @@ async fn handle_ws_connection(mut socket: WebSocket, state: WebState) {
                         if let Some(ws_event) = event.to_ws_event() {
                             match serde_json::to_string(&ws_event) {
                                 Ok(json) => {
-                                    if socket.send(Message::Text(json.into())).await.is_err() {
+                                    if socket.send(Message::Text(json)).await.is_err() {
                                         break; // 客户端已断开
                                     }
                                 }
@@ -1173,7 +1173,7 @@ async fn handle_ws_connection(mut socket: WebSocket, state: WebState) {
             }
             // 发送心跳 Ping
             _ = ping_interval.tick() => {
-                if socket.send(Message::Ping(vec![].into())).await.is_err() {
+                if socket.send(Message::Ping(vec![])).await.is_err() {
                     break;
                 }
             }
@@ -1572,10 +1572,9 @@ async fn handle_load_resource(
     }
 
     let events = state.events.clone();
-    let on_event: Arc<dyn Fn(&str, &str) + Send + Sync + 'static> =
-        Arc::new(move |msg: &str, detail: &str| {
-            emit_callback_event(&events, msg, detail);
-        });
+    let on_event = Arc::new(move |msg: &str, detail: &str| {
+        emit_callback_event(&events, msg, detail);
+    });
 
     match load_resource(
         &state.maa_state,
@@ -1708,14 +1707,16 @@ async fn handle_start_tasks(
     match start_tasks(
         state.events.clone(),
         &state.maa_state,
-        instance_id,
-        body.tasks,
-        trusted_agent_configs,
-        base_path,
-        body.tcp_compat_mode.unwrap_or(false),
-        body.pi_envs,
-        body.reset_state.unwrap_or(true),
-        body.controller_info,
+        TaskStart {
+            instance_id,
+            tasks: body.tasks,
+            agent_configs: trusted_agent_configs,
+            cwd: base_path,
+            tcp_compat_mode: body.tcp_compat_mode.unwrap_or(false),
+            pi_envs: body.pi_envs,
+            reset_state: body.reset_state.unwrap_or(true),
+            controller_info: body.controller_info,
+        },
     )
     .await
     {

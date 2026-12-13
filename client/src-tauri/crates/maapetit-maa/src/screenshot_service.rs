@@ -116,6 +116,10 @@ impl ScreenshotService {
 ///
 /// 使用显式 `impl Future + Send + 'static` 返回类型声明，确保编译器能正确推断
 /// Future 的 Send 性，避免 E0283 歧义。循环体内不在 `.await` 处持有任何非 Send 类型。
+#[expect(
+    clippy::manual_async_fn,
+    reason = "recursive tokio::spawn needs an explicit Send bound to avoid E0283"
+)]
 fn capture_loop(
     stream: Arc<InstanceScreenshotStream>,
     maa_state: Arc<MaaState>,

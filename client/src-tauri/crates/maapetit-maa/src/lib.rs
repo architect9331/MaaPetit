@@ -7,7 +7,7 @@ mod screenshot_service;
 
 pub use commands::library_diagnostics::FailureNotice;
 pub use commands::maa_agent::resolve_child_exec_path;
-pub use commands::maa_agent::{start_tasks, stop_agent, AgentOutputEvent};
+pub use commands::maa_agent::{start_tasks, stop_agent, AgentOutputEvent, TaskStart};
 pub use commands::maa_core::{
     check_version, connect_controller, create_instance, destroy_instance, destroy_resource,
     diagnose_win32_windows, find_adb_devices, find_gamescope_instances, find_win32_windows,

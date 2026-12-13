@@ -542,14 +542,16 @@ pub async fn maa_start_tasks(
     maapetit_maa::start_tasks(
         events.inner().clone(),
         &state,
-        instance_id,
-        tasks,
-        agent_configs,
-        cwd,
-        tcp_compat_mode,
-        pi_envs,
-        reset_state.unwrap_or(true),
-        controller_info,
+        maapetit_maa::TaskStart {
+            instance_id,
+            tasks,
+            agent_configs,
+            cwd,
+            tcp_compat_mode,
+            pi_envs,
+            reset_state: reset_state.unwrap_or(true),
+            controller_info,
+        },
     )
     .await
 }
