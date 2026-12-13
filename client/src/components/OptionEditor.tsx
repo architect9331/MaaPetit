@@ -19,6 +19,7 @@ import { findMxuOptionByKey } from '@/types/specialTasks';
 import clsx from 'clsx';
 import {
   AlertCircle,
+  CircleHelp,
   Loader2,
   FileText,
   Link,
@@ -247,8 +248,46 @@ function OptionDescription({
 }) {
   const { t } = useTranslation();
   const resolved = useResolvedContent(description, basePath, translations);
+  const preview = useRef<HTMLDialogElement>(null);
+  const imageOnly = description && /^!\[[^\]]*\]\([^)]+\)$/.test(description.trim());
+
 
   if (!description && !resolved.loading) return <>{children}</>;
+
+  // Image-only help needs a visible affordance even outside a group/option row.
+  if (imageOnly) {
+    const illustration = resolved.html ? (
+      <div className="[&_p]:m-0 [&_img]:block [&_img]:mx-auto [&_img]:max-w-full [&_img]:object-contain"
+        dangerouslySetInnerHTML={{ __html: resolved.html }} />
+    ) : resolved.loading ? t('optionEditor.loadingDescription') : t('optionEditor.loadDescriptionFailed');
+    return (
+      <>
+        {children}
+        <Tooltip side="right" align="center" maxWidth="max-w-[calc(100vw-2rem)]"
+          content={<div className="w-[min(540px,80vw)] [&_img]:max-h-[70vh]">{illustration}</div>}>
+          <button type="button" aria-label={label} aria-haspopup="dialog"
+            className="inline-flex shrink-0 items-center justify-center rounded p-0.5 text-text-muted hover:text-accent focus-visible:ring-2 focus-visible:ring-accent/50"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              preview.current?.showModal();
+            }}>
+            <CircleHelp className="h-4 w-4" />
+          </button>
+        </Tooltip>
+        {createPortal(
+          <dialog ref={preview} aria-label={label}
+            className="m-auto max-w-[94vw] cursor-zoom-out rounded-lg bg-bg-tertiary p-2 backdrop:bg-black/60 [&_img]:max-h-[88vh]"
+            onClick={(event) => {
+              event.stopPropagation();
+              event.currentTarget.close();
+            }}>
+            {illustration}
+          </dialog>, document.body,
+        )}
+      </>
+    );
+  }
 
   return (
     <HelpTip label={label} inverted={inverted} children={children} content={

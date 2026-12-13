@@ -4,8 +4,26 @@
       "type": "select",
       "label": "$option.TreeChopping_Route.label",
       "description": "$option.TreeChopping_Route.description",
-      "default_case": "line",
+      "default_case": "blind",
       "cases": [
+        {
+          "name": "blind",
+          "label": "$option.TreeChopping_Blind.name",
+          "option": [
+            "TreeChopping_BlindSide",
+            "TreeChopping_BlindLayout",
+            "TreeChopping_BlindTiming",
+            "TreeChopping_BlindEntry",
+            "TreeChopping_BlindWait"
+          ],
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "route_style": "blind"
+              }
+            }
+          }
+        },
         {
           "name": "line",
           "label": "$option.TreeChopping_Route.case.line",
@@ -169,8 +187,8 @@
         {
           "name": "seconds",
           "label": "$option.TreeChopping_ChopHold.input.seconds.label",
-          "default": "3.5",
-          "placeholder": "3.5",
+          "default": "1.5",
+          "placeholder": "1.5",
           "verify": "^\\s*([1-9](\\.[0-9]{1,2})?|1[0-4](\\.[0-9]{1,2})?|15(\\.0{1,2})?)\\s*$",
           "pattern_msg": "$option.TreeChopping_ChopHold.pattern_msg"
         }
@@ -243,6 +261,270 @@
           }
         }
       ]
+    },
+    "TreeChopping_BlindSide": {
+      "type": "select",
+      "label": "$option.TreeChopping_Blind.side",
+      "description": "$option.TreeChopping_Blind.start",
+      "default_case": "right",
+      "cases": [
+        {
+          "name": "right",
+          "label": "$option.TreeChopping_Blind.right",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "side": "right"
+              }
+            }
+          }
+        },
+        {
+          "name": "left",
+          "label": "$option.TreeChopping_Blind.left",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "side": "left"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "TreeChopping_BlindLayout": {
+      "type": "input",
+      "label": "$option.TreeChopping_Blind.TreeChopping_BlindLayout",
+      "inputs": [
+        {
+          "name": "rows",
+          "label": "$option.TreeChopping_Blind.rows",
+          "default": "4",
+          "pipeline_type": "int",
+          "verify": "^[1-9][0-9]?$",
+          "pattern_msg": "$option.TreeChopping_Blind.range99",
+          "description": "$option.TreeChopping_Blind.rows_hint"
+        },
+        {
+          "name": "columns",
+          "label": "$option.TreeChopping_Blind.columns",
+          "default": "4",
+          "pipeline_type": "int",
+          "verify": "^[1-9][0-9]?$",
+          "pattern_msg": "$option.TreeChopping_Blind.range99",
+          "description": "$option.TreeChopping_Blind.columns_hint"
+        },
+        {
+          "name": "spacing",
+          "label": "$option.TreeChopping_Blind.spacing",
+          "default": "1",
+          "pipeline_type": "int",
+          "verify": "^([0-9]|1[0-9])$",
+          "pattern_msg": "$option.TreeChopping_Blind.gap_error"
+        },
+        {
+          "name": "across",
+          "label": "$option.TreeChopping_Blind.across",
+          "default": "5",
+          "pipeline_type": "int",
+          "verify": "^([2-9]|1[0-9]|2[01])$",
+          "pattern_msg": "$option.TreeChopping_Blind.across_error"
+        },
+        {
+          "name": "bridge",
+          "label": "$option.TreeChopping_Blind.bridge",
+          "default": "2",
+          "pipeline_type": "int",
+          "verify": "^([2-9]|1[0-9]|2[01])$",
+          "pattern_msg": "$option.TreeChopping_Blind.across_error"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_TreeChopping": {
+          "custom_action_param": {
+            "rows": "{rows}",
+            "columns": "{columns}",
+            "spacing": "{spacing}",
+            "across": "{across}",
+            "bridge": "{bridge}"
+          }
+        }
+      },
+      "description": "$option.TreeChopping_Blind.crossing_hint"
+    },
+    "TreeChopping_BlindTiming": {
+      "type": "input",
+      "label": "$option.TreeChopping_Blind.TreeChopping_BlindTiming",
+      "inputs": [
+        {
+          "name": "up_ms",
+          "label": "$option.TreeChopping_Blind.up_ms",
+          "default": "240",
+          "pipeline_type": "int",
+          "verify": "^[1-9][0-9]{0,2}$",
+          "pattern_msg": "$option.TreeChopping_Blind.range999"
+        },
+        {
+          "name": "down_ms",
+          "label": "$option.TreeChopping_Blind.down_ms",
+          "default": "240",
+          "pipeline_type": "int",
+          "verify": "^[1-9][0-9]{0,2}$",
+          "pattern_msg": "$option.TreeChopping_Blind.range999"
+        },
+        {
+          "name": "side_ms",
+          "label": "$option.TreeChopping_Blind.side_ms",
+          "default": "240",
+          "pipeline_type": "int",
+          "verify": "^[1-9][0-9]{0,2}$",
+          "pattern_msg": "$option.TreeChopping_Blind.range999"
+        },
+        {
+          "name": "turn_ms",
+          "label": "$option.TreeChopping_Blind.turn_ms",
+          "default": "20",
+          "pipeline_type": "int",
+          "verify": "^[1-9][0-9]?$",
+          "pattern_msg": "$option.TreeChopping_Blind.range99"
+        },
+        {
+          "name": "pickup_ms",
+          "label": "$option.TreeChopping_Blind.pickup_ms",
+          "default": "1000",
+          "pipeline_type": "int",
+          "verify": "^([2-9][0-9]{2}|[1-4][0-9]{3}|5000)$",
+          "pattern_msg": "$option.TreeChopping_Blind.range5000"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_TreeChopping": {
+          "custom_action_param": {
+            "up_ms": "{up_ms}",
+            "down_ms": "{down_ms}",
+            "side_ms": "{side_ms}",
+            "turn_ms": "{turn_ms}",
+            "pickup_ms": "{pickup_ms}"
+          }
+        }
+      }
+    },
+    "TreeChopping_BlindEntry": {
+      "type": "select",
+      "label": "$option.TreeChopping_Blind.entry",
+      "description": "$option.TreeChopping_Blind.entry_help",
+      "default_case": "hold",
+      "cases": [
+        {
+          "name": "hold",
+          "label": "$option.TreeChopping_Blind.hold",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "entry_mode": "hold"
+              }
+            }
+          }
+        },
+        {
+          "name": "top_taps",
+          "label": "$option.TreeChopping_Blind.top_taps",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "entry_mode": "top_taps"
+              }
+            }
+          },
+          "option": [
+            "TreeChopping_BlindTaps"
+          ]
+        },
+        {
+          "name": "both_taps",
+          "label": "$option.TreeChopping_Blind.both_taps",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "entry_mode": "both_taps"
+              }
+            }
+          },
+          "option": [
+            "TreeChopping_BlindTaps"
+          ]
+        }
+      ]
+    },
+    "TreeChopping_BlindTaps": {
+      "type": "input",
+      "label": "$option.TreeChopping_Blind.TreeChopping_BlindTaps",
+      "inputs": [
+        {
+          "name": "entry_tap_ms",
+          "label": "$option.TreeChopping_Blind.entry_tap_ms",
+          "default": "50",
+          "pipeline_type": "int",
+          "verify": "^([1-9]|[1-9][0-9]|1[0-9]{2}|200)$",
+          "pattern_msg": "$option.TreeChopping_Blind.entry_tap_ms_error"
+        },
+        {
+          "name": "entry_gap_ms",
+          "label": "$option.TreeChopping_Blind.entry_gap_ms",
+          "default": "45",
+          "pipeline_type": "int",
+          "verify": "^(0|[1-9][0-9]?|[1-4][0-9]{2}|500)$",
+          "pattern_msg": "$option.TreeChopping_Blind.entry_gap_ms_error"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_TreeChopping": {
+          "custom_action_param": {
+            "entry_tap_ms": "{entry_tap_ms}",
+            "entry_gap_ms": "{entry_gap_ms}"
+          }
+        }
+      }
+    },
+    "TreeChopping_BlindWait": {
+      "type": "input",
+      "label": "$option.TreeChopping_Blind.TreeChopping_BlindWait",
+      "inputs": [
+        {
+          "name": "turn_wait_ms",
+          "label": "$option.TreeChopping_Blind.turn_wait_ms",
+          "description": "$option.TreeChopping_Blind.turn_wait_hint",
+          "default": "500",
+          "pipeline_type": "int",
+          "verify": "^(0|[1-9][0-9]{0,2}|1[0-9]{3}|2000)$",
+          "pattern_msg": "$option.TreeChopping_Blind.turn_wait_error"
+        },
+        {
+          "name": "face_wait_ms",
+          "label": "$option.TreeChopping_Blind.face_wait_ms",
+          "default": "500",
+          "pipeline_type": "int",
+          "verify": "^(0|[1-9][0-9]{0,2})$",
+          "pattern_msg": "$option.TreeChopping_Blind.face_wait_ms_error"
+        },
+        {
+          "name": "pickup_wait_ms",
+          "label": "$option.TreeChopping_Blind.pickup_wait_ms",
+          "default": "1000",
+          "pipeline_type": "int",
+          "verify": "^(0|[1-9][0-9]{0,2}|[1-4][0-9]{3}|5000)$",
+          "pattern_msg": "$option.TreeChopping_Blind.pickup_wait_ms_error"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_TreeChopping": {
+          "custom_action_param": {
+            "face_wait_ms": "{face_wait_ms}",
+            "pickup_wait_ms": "{pickup_wait_ms}",
+            "turn_wait_ms": "{turn_wait_ms}"
+          }
+        }
+      }
     }
   },
   "task": [
