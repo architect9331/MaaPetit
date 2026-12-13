@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::app_config::AppConfigState;
-use super::credential_store as store;
+use maapetit_credentials as store;
 use crate::events::EventBus;
 
 /// 元数据版本。后续若更换存储后端/账户命名，可据此迁移。
@@ -1111,36 +1111,5 @@ mod tests {
         assert!(mirror.get("cdkLast4").is_none());
         assert_eq!(mirror["githubPatConfigured"], false);
         assert!(mirror.get("cdk").is_none());
-    }
-
-    #[test]
-    fn os_store_roundtrip() {
-        let account = format!(
-            "test-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        );
-        let service = "com.maapetit.mxu.test";
-
-        if !crate::commands::credential_store::is_available() {
-            // 仅在平台确实没有可用凭据库时跳过；Windows/macOS 恒可用，
-            // 因此写入失败会直接让测试失败，而不是伪装成通过。
-            eprintln!("skip OS credential store test: no available platform store");
-            return;
-        }
-        use crate::commands::credential_store::{
-            delete_with_service, get_with_service, set_with_service,
-        };
-        set_with_service(service, &account, "secret-value-1234")
-            .expect("OS credential store is available but write failed");
-        assert_eq!(
-            get_with_service(service, &account).unwrap().as_deref(),
-            Some("secret-value-1234")
-        );
-        delete_with_service(service, &account).unwrap();
-        assert_eq!(get_with_service(service, &account).unwrap(), None);
     }
 }

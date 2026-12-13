@@ -3000,6 +3000,7 @@ dependencies = [
  "log",
  "maa-framework",
  "maapetit-aggregator",
+ "maapetit-credentials",
  "maapetit-hdr",
  "machine-uid",
  "notify-rust",
@@ -3007,7 +3008,6 @@ dependencies = [
  "regex",
  "reqwest 0.12.28",
  "rust-embed",
- "security-framework 3.5.1",
  "semver",
  "sentry",
  "serde",
@@ -3021,8 +3021,16 @@ dependencies = [
  "urlencoding",
  "windows 0.61.3",
  "winsafe",
- "zbus",
  "zip",
+]
+
+[[package]]
+name = "maapetit-credentials"
+version = "2.7.1-maapetit.25"
+dependencies = [
+ "security-framework 3.5.1",
+ "windows 0.61.3",
+ "zbus",
 ]
 
 [[package]]

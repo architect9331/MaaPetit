@@ -3,6 +3,7 @@ members = [
     ".",
     "crates/maapetit-aggregator",
     "crates/maapetit-core",
+    "crates/maapetit-credentials",
     "crates/maapetit-daemon",
     "crates/maapetit-hdr",
     "crates/maapetit-notification",
@@ -10,6 +11,7 @@ members = [
 resolver = "2"
 
 [workspace.dependencies]
+maapetit-credentials = { path = "crates/maapetit-credentials" }
 maapetit-hdr = { path = "crates/maapetit-hdr" }
 maapetit-notification = { path = "crates/maapetit-notification" }
 maapetit-aggregator = { path = "crates/maapetit-aggregator" }

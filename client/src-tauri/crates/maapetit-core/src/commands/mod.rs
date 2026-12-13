@@ -6,7 +6,6 @@ pub(crate) mod utils;
 pub(crate) mod account_state;
 pub(crate) mod app_config;
 pub(crate) mod credential;
-pub(crate) mod credential_store;
 mod diagnostic_images;
 mod diagnostic_upload;
 pub(crate) mod download;
