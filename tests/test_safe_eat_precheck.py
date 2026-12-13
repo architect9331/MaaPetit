@@ -503,6 +503,30 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
                 frame[y:y + h, 1217:1217 + w] = 0
                 self.assertFalse(vision.is_tool_visible(frame))
 
+    def test_tab_fallback_template_is_squeezed_on_ultrawide(self) -> None:
+        cv2 = fv_mod.cv2
+        if not hasattr(cv2, "resize"):
+            self.skipTest("requires real OpenCV runtime")
+        from maapetit.agent.game_view import GameViewport, hud_roi
+        from maapetit.agent.vision import anisotropic_scale
+
+        vision = fv_mod.FishingVision()
+        self.assertIsNotNone(vision._tool_tab)
+        viewport = GameViewport((3440, 1440), 0, 1440)
+        scale = viewport.horizontal_scale
+        tpl = np.ascontiguousarray(anisotropic_scale(vision._tool_tab, scale_x=scale))
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rx, ry, _rw, _rh = hud_roi(fv_mod.TOOL_TAB_ROI, scale)
+        frame[ry:ry + tpl.shape[0], rx:rx + tpl.shape[1]] = tpl
+
+        exp = object.__new__(exp_mod.Exploration)
+        exp._fishing_vision = None
+        exp._tool_tab_tpl = vision._tool_tab
+        exp._scaled_tool_tab_tpl = {}
+        exp.frame_viewport = viewport
+        self.assertTrue(exp._is_tab_hud_visible(frame))
+        self.assertIn(round(scale, 3), exp._scaled_tool_tab_tpl)
+
     def test_unrelated_hud_block_after_z_does_not_confirm_eating(self) -> None:
         keys_z, _ = self._run_assist_case(
             tab_fn=lambda t: t < 0.9 or t >= 2.1,

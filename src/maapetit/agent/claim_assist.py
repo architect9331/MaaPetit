@@ -1118,7 +1118,10 @@ def _claim_footprints_daily_orbit(
         after_frame = driver.capture()
         if after_frame is None:
             break
-        after_badges = find_gift_badges_roi(after_frame, badge_tpl, reward_roi, threshold=0.78)
+        after_badges = find_gift_badges_roi(
+            after_frame, badge_tpl, reward_roi, threshold=0.78,
+            horizontal_scale=driver.horizontal_scale(),
+        )
         if dismissed or not after_badges or frame_changed(frame, after_frame, reward_roi):
             claimed_daily += 1
             stall_count = 0
@@ -1240,6 +1243,7 @@ def _claim_footprints_current_page(
         badges = find_gift_badges_roi(
             frame, badge_tpl, sidebar_roi, threshold=0.78,
             prioritize_sub_x=driver.hud_x(102),
+            horizontal_scale=driver.horizontal_scale(),
         )
         if not badges and not (has_up or has_down):
             break
@@ -1626,7 +1630,10 @@ def _claim_encyclopedia_collection_value_page(
             quiet_empty_polls = 0
             prev_frame = frame
             continue
-        badges = find_gift_badges_roi(frame, badge_tpl, badge_roi, threshold=0.76)
+        badges = find_gift_badges_roi(
+            frame, badge_tpl, badge_roi, threshold=0.76,
+            horizontal_scale=driver.horizontal_scale(),
+        )
         if badges:
             bx, by = badges[0]
             driver.click(max(60, bx - 24), min(fh - 35, by + 20), 0.75)
@@ -1763,8 +1770,13 @@ def _find_next_encyclopedia_top_tab(
     frame: Frame,
     badge_tpl: Frame | None,
     tried_tabs: Sequence[int],
+    *,
+    horizontal_scale: float = 1.0,
 ) -> tuple[bool, tuple[int, int] | None]:
-    top_badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_TOP_PILL_ROI, threshold=0.76)
+    top_badges = find_gift_badges_roi(
+        frame, badge_tpl, ENCYCLOPEDIA_TOP_PILL_ROI, threshold=0.76,
+        horizontal_scale=horizontal_scale,
+    )
     selected_has_badge = False
     next_tab: tuple[int, int] | None = None
     for bx, by in top_badges:
@@ -1809,7 +1821,10 @@ def _claim_encyclopedia_category_page(
         # 1. Expanded bottom milestone bar -> click golden ticket circle center (bottom-left of badge).
         bar_expanded = is_encyclopedia_bar_expanded(frame)
         if bar_expanded:
-            bar_badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MILESTONE_BAR_ROI, threshold=0.76)
+            bar_badges = find_gift_badges_roi(
+                frame, badge_tpl, ENCYCLOPEDIA_MILESTONE_BAR_ROI, threshold=0.76,
+                horizontal_scale=driver.horizontal_scale(),
+            )
             untried_bar = next(
                 (pt for pt in bar_badges if bar_badge_attempts.get((pt[0] // 16, pt[1] // 16), 0) < 2),
                 None,
@@ -1848,7 +1863,10 @@ def _claim_encyclopedia_category_page(
                 continue
             # Only expand the collapsed bottom-left 收集度 capsule immediately when the capsule
             # itself displays an orange gift badge (avoids needlessly expanding an empty tab).
-            capsule_badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_CAPSULE_ROI, threshold=0.76)
+            capsule_badges = find_gift_badges_roi(
+                frame, badge_tpl, ENCYCLOPEDIA_CAPSULE_ROI, threshold=0.76,
+                horizontal_scale=driver.horizontal_scale(),
+            )
             if capsule_badges:
                 expanded_bar_this_tab = True
                 bar_settle_polls_left = 2
@@ -1858,7 +1876,10 @@ def _claim_encyclopedia_category_page(
 
         # 2. Content-area gift icons carrying an orange gift badge (covers both far-right per-group
         #    chests at x~=1140 and multi-column grid cards such as 服饰->套装 across all 6 columns).
-        content_badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_CONTENT_GIFT_ROI, threshold=0.76)
+        content_badges = find_gift_badges_roi(
+            frame, badge_tpl, ENCYCLOPEDIA_CONTENT_GIFT_ROI, threshold=0.76,
+            horizontal_scale=driver.horizontal_scale(),
+        )
         untried_content = _pick_untried_badge(content_badges, tried_content_badges)
         if untried_content is not None:
             tried_content_badges.append(untried_content)
@@ -1894,7 +1915,9 @@ def _claim_encyclopedia_category_page(
             continue
 
         # 3. Top center sub-tab pill for sub-tabs carrying an orange gift badge.
-        selected_has_badge, next_tab = _find_next_encyclopedia_top_tab(frame, badge_tpl, tried_tabs)
+        selected_has_badge, next_tab = _find_next_encyclopedia_top_tab(
+            frame, badge_tpl, tried_tabs, horizontal_scale=driver.horizontal_scale(),
+        )
 
         # 4. If the currently active sub-tab itself still carries a badge (e.g., capsule badge
         #    missed or set/group reward lies below the fold or behind the bottom-left capsule),
@@ -1986,7 +2009,10 @@ def _claim_encyclopedia_main_page(
                 break
             driver.click(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], 0.8)
             continue
-        badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MAIN_BADGE_ROI, threshold=0.76)
+        badges = find_gift_badges_roi(
+            frame, badge_tpl, ENCYCLOPEDIA_MAIN_BADGE_ROI, threshold=0.76,
+            horizontal_scale=driver.horizontal_scale(),
+        )
         next_target: tuple[str, int, int] | None = None
         for bx, by in badges:
             name, tx, ty = encyclopedia_main_target(bx, by)
@@ -2092,7 +2118,9 @@ def find_hud_footprints_badge(
     viewport = getattr(runtime, "frame_viewport", None)
     h = min(1.0, max(0.4, float(getattr(viewport, "horizontal_scale", 1.0) or 1.0)))
     badge_roi = _hud_roi(FOOTPRINTS_HUD_BADGE_ROI, h)
-    badges = find_gift_badges_roi(frame, badge_tpl, badge_roi, threshold=threshold)
+    badges = find_gift_badges_roi(
+        frame, badge_tpl, badge_roi, threshold=threshold, horizontal_scale=h,
+    )
     if not badges:
         return None
 

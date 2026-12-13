@@ -119,6 +119,28 @@ class TestResidentAssistSchedulingAndPerf(unittest.TestCase):
 
 
 class TestResidentCollectionClaimAssist(unittest.TestCase):
+    def test_badge_detection_uses_current_horizontal_scale(self):
+        from maapetit.agent.vision import anisotropic_scale
+
+        tpl = cv2.imdecode(
+            np.fromfile(str(ROOT / "resource" / "image" / "ui" / "gift_badge.png"), np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+        self.assertIsNotNone(tpl)
+        scale = 0.5
+        squeezed = anisotropic_scale(tpl, scale_x=scale)
+        frame = np.full((720, 1280, 3), (232, 244, 245), dtype=np.uint8)
+        x, y = 200, 100
+        frame[y:y + squeezed.shape[0], x:x + squeezed.shape[1]] = squeezed
+        roi = (180, 80, 80, 60)
+        self.assertEqual(find_gift_badges_roi(frame, tpl, roi, threshold=0.72), [])
+        hits = find_gift_badges_roi(
+            frame, tpl, roi, threshold=0.72, horizontal_scale=scale,
+        )
+        self.assertEqual(len(hits), 1)
+        self.assertAlmostEqual(hits[0][0], x + squeezed.shape[1] / 2, delta=3)
+        self.assertAlmostEqual(hits[0][1], y + squeezed.shape[0] / 2, delta=3)
+
     def test_badge_matcher_is_cached_per_horizontal_scale_and_stays_small(self):
         tpl = cv2.imdecode(
             np.fromfile(str(ROOT / "resource" / "image" / "ui" / "gift_badge.png"), np.uint8),

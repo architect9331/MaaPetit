@@ -51,7 +51,7 @@ def overlay_frame(frame, profile):
         viewport, valid = parse_game_frame(frame, profile)
     except NavigationError:
         return None
-    if profile == DisplayProfile.FULLSCREEN or viewport.is_ultrawide:
+    if profile == DisplayProfile.FULLSCREEN or viewport.is_ultrawide or viewport.left > 0:
         # 21:9 frames are squeezed into the 1280x720 reference frame just like
         # 16:10 ones; a plain aspect check would reject them outright.
         return viewport.normalize(valid)

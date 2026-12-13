@@ -111,6 +111,11 @@ class RecipeHintTests(unittest.TestCase):
             self.assertEqual(overlay_frame(frame, profile).shape, (720, 1280, 3))
             self.assertEqual(overlay_frame(frame, profile).min(), 180)
 
+        # 16:9 content pillarboxed inside a wide window must still be normalized.
+        pillarbox = np.zeros((1440, 3440, 3), dtype=np.uint8)
+        pillarbox[:, 440:3000] = 180
+        self.assertEqual(overlay_frame(pillarbox, DisplayProfile.WINDOWED).shape, (720, 1280, 3))
+
     def test_reserve_is_per_stack_and_repeated_slots_accumulate(self):
         key = (1, "小麦")
         self.assertEqual(usable_stock({key: 3, (2, "小麦"): 1}, 1), {key: 2})

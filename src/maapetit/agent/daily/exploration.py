@@ -1162,6 +1162,7 @@ class Exploration(Runtime):
         self._crafting_vision: CraftingVision | None = None
         self._collection_vision: CollectionAssistVision | None = None
         self._tool_tab_tpl: Frame | None = None
+        self._scaled_tool_tab_tpl: dict[float, Frame] = {}
         self._last_frame_size_error: str | None = None
         self._coastal_reticle_checked: bool = False
         self._coastal_reticle_vision: CoastalVision | None = None
@@ -1460,6 +1461,20 @@ class Exploration(Runtime):
             self._tool_tab_tpl = np.ascontiguousarray(raw)
         return self._tool_tab_tpl
 
+    def _scaled_tool_tab_template(self, scale: float) -> Frame | None:
+        """Cache the horizontally squeezed fallback Tab template per capture scale."""
+        tpl = self._tool_tab_tpl
+        if tpl is None:
+            return None
+        key = round(min(1.0, max(0.4, float(scale))), 3)
+        if key >= 0.999:
+            return tpl
+        cached = self._scaled_tool_tab_tpl.get(key)
+        if cached is None:
+            cached = np.ascontiguousarray(anisotropic_scale(tpl, scale_x=key))
+            self._scaled_tool_tab_tpl[key] = cached
+        return cached
+
     def _is_tab_hud_visible(self, frame: Frame) -> bool | None:
         """Fast (<0.08ms) check for whether the 3D idle HUD (`Tab` tool badge) is visible.
 
@@ -1469,7 +1484,8 @@ class Exploration(Runtime):
             return None
         if self._fishing_vision is not None and self._fishing_vision.tool_tab_ready:
             return self._fishing_vision.is_tool_visible(frame)
-        tpl = self._tool_tab_tpl
+        scale = self.capture_horizontal_scale
+        tpl = self._scaled_tool_tab_template(scale)
         if tpl is None:
             return None
         from maapetit.agent.fishing_vision import (
@@ -1477,9 +1493,7 @@ class Exploration(Runtime):
         )
         from maapetit.agent.game_view import hud_roi
 
-        cc, sq = tool_tab_match_scores(
-            frame, tpl, roi=hud_roi(TOOL_TAB_ROI, self.capture_horizontal_scale),
-        )
+        cc, sq = tool_tab_match_scores(frame, tpl, roi=hud_roi(TOOL_TAB_ROI, scale))
         return cc >= TOOL_TAB_CC_THRESHOLD and sq >= TOOL_TAB_SQ_THRESHOLD
 
     def _is_auto_eat_hud_clear(self, frame: Frame, *, tab_visible: bool | None) -> bool:
