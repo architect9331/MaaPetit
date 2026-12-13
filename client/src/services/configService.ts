@@ -35,9 +35,7 @@ let revision = 0;
 
 /** Shared by regular saves and the page-unload beacon. */
 export function webChange(config: MxuConfig) {
-  return { revision, instances: config.instances.map(({ id, tasks }) => ({
-    id, tasks: tasks.map(({ id, enabled, enabledByController }) => ({ id, enabled, enabledByController })),
-  })) };
+  return { revision, config };
 }
 /**
  * 备份池保留份数。

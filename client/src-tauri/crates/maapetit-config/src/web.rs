@@ -1,5 +1,5 @@
 //! Explicit browser projection. Fields added to the disk format remain local.
-use crate::AppConfigState;
+use crate::{AppConfigState, CommitError};
 use serde_json::{json, Value};
 
 /// Copy only fields owned by this view.
@@ -20,6 +20,21 @@ const SETTINGS: &[&str] = &[
     "screenshotFrameRate",
     "setupVersion",
     "onboardingCompleted",
+    "welcomeShownHash",
+    "confirmBeforeDelete",
+    "autoStartInstanceId",
+    "autoRunOnLaunch",
+    "autoStartRemovedInstanceName",
+    "releaseWindowWhenIdle",
+    "tcpCompatMode",
+    "hdrCaptureMode",
+    "hdrBrightness",
+    "maxLogsPerInstance",
+    "preActionConnectDelaySec",
+    "preflightAcks",
+    "autoClearLogsOnLaunch",
+    "logRetentionDays",
+    "logRetentionConfigured",
 ];
 const INSTANCE: &[&str] = &[
     "id",
@@ -28,6 +43,7 @@ const INSTANCE: &[&str] = &[
     "resourceName",
     "controllerId",
     "resourceId",
+    "schedulePolicies",
 ];
 const TASK: &[&str] = &[
     "id",
@@ -82,56 +98,154 @@ fn task_view(task: &Value, project: Option<&Value>) -> Value {
     visible
 }
 
-/// Restrict remote edits to task selection and presentation.
-/// Host actions, schedules and saved device paths remain local.
+/// Business configuration, never an unrestricted disk image.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct WebChange {
+pub struct ConfigChange {
     revision: u64,
-    instances: Box<[Selection]>,
+    config: Value,
 }
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Selection {
-    id: Box<str>,
-    tasks: Box<[Toggle]>,
+
+/// Only update fields visible to this client. Missing optional fields mean reset.
+fn replace(target: &mut Value, source: &Value, keys: &[&str]) {
+    for &key in keys {
+        if let Some(value) = source.get(key) {
+            target[key] = value.clone();
+        } else if let Some(object) = target.as_object_mut() {
+            object.remove(key);
+        }
+    }
 }
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Toggle {
-    id: Box<str>,
-    enabled: bool,
-    enabled_by_controller: Option<std::collections::HashMap<String, bool>>,
+
+const ROOT: &[&str] = &[
+    "presetInitialized",
+    "nikkiPresetVersion",
+    "interfaceTaskSnapshot",
+    "newTaskNames",
+];
+const DEVICE: &[&str] = &["windowName", "adbDeviceName"];
+const UPDATE: &[&str] = &["channel", "autoUpdate", "autoCheckIntervalMinutes"];
+const STATUS: &[&str] = &[
+    "cdkConfigured",
+    "cdkLast4",
+    "githubPatConfigured",
+    "githubPatLast4",
+    "credentialStorage",
+    "credentialVersion",
+];
+
+/// Parse stable IDs before looking up host-only state. Never merge by list position.
+fn unique(items: &Value) -> Result<&[Value], CommitError> {
+    let values = items.as_array().ok_or(CommitError::Invalid("缺少列表"))?;
+    let mut ids = std::collections::HashSet::new();
+    for value in values {
+        let id = value["id"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty() && s.len() <= 256)
+            .ok_or(CommitError::Invalid("无效 ID"))?;
+        if !ids.insert(id) {
+            return Err(CommitError::Invalid("重复 ID"));
+        }
+    }
+    Ok(values)
+}
+
+/// Recover private fields only for the same logical object.
+fn previous(list: &Value, value: &Value) -> Value {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .find(|v| v["id"] == value["id"])
+        .cloned()
+        .unwrap_or_else(|| json!({}))
+}
+
+/// Reject out-of-range weekdays and invalid clock times before publication.
+fn schedules(value: &Value) -> Result<(), CommitError> {
+    if value.is_null() {
+        return Ok(());
+    }
+    for policy in unique(value)? {
+        if !policy["name"].is_string()
+            || !policy["enabled"].is_boolean()
+            || !policy["weekdays"]
+                .as_array()
+                .is_some_and(|v| v.iter().all(|n| n.as_u64().is_some_and(|d| d < 7)))
+            || !policy["times"].as_array().is_some_and(|v| {
+                v.iter().all(|t| {
+                    t.as_str().is_some_and(|s| {
+                        s.len() == 5 && chrono::NaiveTime::parse_from_str(s, "%H:%M").is_ok()
+                    })
+                })
+            })
+        {
+            return Err(CommitError::Invalid("无效定时策略"));
+        }
+    }
+    Ok(())
+}
+
+/// Preserve password, encrypted and path fields omitted from a client snapshot.
+fn merge_options(target: &mut Value, options: &Value) {
+    if !target.is_object() {
+        *target = json!({});
+    }
+    for (key, value) in options.as_object().into_iter().flatten() {
+        if let Some(fields) = value["values"].as_object() {
+            if !target[key].is_object() {
+                target[key] = json!({});
+            }
+            target[key]["type"] = value["type"].clone();
+            if !target[key]["values"].is_object() {
+                target[key]["values"] = json!({});
+            }
+            for (name, text) in fields {
+                target[key]["values"][name] = text.clone();
+            }
+        } else {
+            target[key] = value.clone();
+        }
+    }
 }
 
 impl AppConfigState {
-    /// Return a versioned view, excluding credentials even after failed migration.
+    /// Global and per-task options share the same declaration and privacy rules.
+    fn globals(&self, config: &Value) -> Value {
+        task_view(
+            &json!({"optionValues":config["globalOptionValues"]}),
+            self.interface(),
+        )["optionValues"]
+            .take()
+    }
+
+    /// Project a versioned browser view, excluding credentials even after failed migration.
     pub fn web_config(&self) -> Value {
         let snapshot = self.snapshot();
         let data = &snapshot.value;
-        let mut view = select(
-            data,
-            &[
-                "version",
-                "lastActiveInstanceId",
-                "presetInitialized",
-                "nikkiPresetVersion",
-                "interfaceTaskSnapshot",
-                "newTaskNames",
-            ],
-        );
+        let mut view = select(data, ROOT);
+        view["version"] = data["version"].clone();
         view["settings"] = select(&data["settings"], SETTINGS);
+        let mirror = &data["settings"]["mirrorChyan"];
+        if mirror.is_object() {
+            let mut public = select(mirror, UPDATE);
+            replace(&mut public, mirror, STATUS);
+            view["settings"]["mirrorChyan"] = public;
+        }
         if data["settings"]["backgroundImage"].is_string() {
             view["settings"]["backgroundImage"] = json!("managed");
         }
+        view["globalOptionValues"] = self.globals(data);
         view["instances"] = Value::Array(
             data["instances"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|instance| {
-                    let mut public = select(instance, INSTANCE);
-                    public["tasks"] = Value::Array(
+                    let mut visible = select(instance, INSTANCE);
+                    if instance["savedDevice"].is_object() {
+                        visible["savedDevice"] = select(&instance["savedDevice"], DEVICE);
+                    }
+                    visible["tasks"] = Value::Array(
                         instance["tasks"]
                             .as_array()
                             .into_iter()
@@ -139,41 +253,92 @@ impl AppConfigState {
                             .map(|task| task_view(task, self.interface()))
                             .collect(),
                     );
-                    public
+                    visible
                 })
                 .collect(),
         );
         json!({"revision":snapshot.revision,"config":view})
     }
 
-    /// Merge into the local snapshot. A concurrent writer causes a conflict.
-    pub fn apply_web(&self, change: WebChange) -> Result<u64, String> {
+    /// Merge a complete ordered instance selection against exactly its base revision.
+    pub fn apply_web(&self, change: ConfigChange) -> Result<u64, CommitError> {
         let snapshot = self.snapshot();
-        if snapshot.revision != change.revision {
-            return Err("配置版本已过期".into());
+        if change.revision != snapshot.revision {
+            return Err(CommitError::Conflict {
+                actual: snapshot.revision,
+            });
+        }
+        let incoming = &change.config;
+        if !incoming["settings"].is_object() {
+            return Err(CommitError::Invalid("缺少设置"));
         }
         let mut config = (*snapshot.value).clone();
-        for selection in change.instances {
-            let instance = find(&mut config["instances"], &selection.id)?;
-            for toggle in selection.tasks {
-                let task = find(&mut instance["tasks"], &toggle.id)?;
-                task["enabled"] = Value::Bool(toggle.enabled);
-                if let Some(states) = toggle.enabled_by_controller {
-                    task["enabledByController"] = json!(states);
+        replace(&mut config, incoming, ROOT);
+        replace(&mut config["settings"], &incoming["settings"], SETTINGS);
+        let mirror = &incoming["settings"]["mirrorChyan"];
+        if mirror.is_object() {
+            replace(&mut config["settings"]["mirrorChyan"], mirror, UPDATE);
+        }
+        merge_options(&mut config["globalOptionValues"], &self.globals(incoming));
+        let mut instances = Vec::new();
+        for selection in unique(&incoming["instances"])? {
+            let mut instance = previous(&config["instances"], selection);
+            if !selection["name"].is_string() && instance["id"].is_null() {
+                return Err(CommitError::Invalid("缺少实例名称"));
+            }
+            schedules(&selection["schedulePolicies"])?;
+            for (key, scope) in [
+                ("controllerName", "controller"),
+                ("resourceName", "resource"),
+            ] {
+                if let Some(name) = selection[key].as_str().filter(|s| !s.is_empty()) {
+                    if instance[key] != name
+                        && !self
+                            .interface()
+                            .and_then(|p| p[scope].as_array())
+                            .is_some_and(|defs| defs.iter().any(|d| d["name"] == name))
+                    {
+                        return Err(CommitError::Invalid("未知控制器或资源"));
+                    }
                 }
             }
+            replace(&mut instance, selection, INSTANCE);
+            if selection["savedDevice"].is_object() {
+                replace(
+                    &mut instance["savedDevice"],
+                    &selection["savedDevice"],
+                    DEVICE,
+                );
+            } else if instance["savedDevice"].is_object() {
+                replace(&mut instance["savedDevice"], &Value::Null, DEVICE);
+            }
+            let mut tasks = Vec::new();
+            for task in unique(&selection["tasks"])? {
+                let mut saved = previous(&instance["tasks"], task);
+                if !task["enabled"].is_boolean() {
+                    return Err(CommitError::Invalid("任务启用状态无效"));
+                }
+                if saved["id"].is_null() || saved["taskName"] != task["taskName"] {
+                    let declared = self
+                        .interface()
+                        .and_then(|p| p["task"].as_array())
+                        .is_some_and(|defs| defs.iter().any(|def| def["name"] == task["taskName"]));
+                    if !declared || !task["taskName"].is_string() {
+                        return Err(CommitError::Invalid("未知项目任务"));
+                    }
+                    saved = json!({});
+                }
+                let public = task_view(task, self.interface());
+                replace(&mut saved, &public, TASK);
+                merge_options(&mut saved["optionValues"], &public["optionValues"]);
+                tasks.push(saved);
+            }
+            instance["tasks"] = Value::Array(tasks);
+            instances.push(instance);
         }
-        self.save_config(change.revision, config)
+        config["instances"] = Value::Array(instances);
+        self.commit(change.revision, config)
     }
-}
-/// Unknown items cannot create local tasks or instances.
-fn find<'a>(items: &'a mut Value, id: &str) -> Result<&'a mut Value, String> {
-    items
-        .as_array_mut()
-        .into_iter()
-        .flatten()
-        .find(|item| item["id"] == id)
-        .ok_or_else(|| "未知实例或任务".into())
 }
 
 #[cfg(test)]
@@ -198,14 +363,44 @@ mod tests {
         let store = AppConfigState::open(&dir, &dir);
         store.save_config(0,json!({"version":"1","settings":{"mirrorChyan":{"cdk":"secret"},"proxy":{"url":"secret"},"backgroundImage":"secret"},"instances":[{"id":"a","preActions":["secret"],"tasks":[{"id":"b","enabled":false}]}]})).unwrap();
         assert!(!store.web_config().to_string().contains("secret"));
-        assert!(serde_json::from_value::<WebChange>(
+        assert!(serde_json::from_value::<ConfigChange>(
             json!({"revision":1,"instances":[],"settings":{}})
         )
         .is_err());
-        store.apply_web(serde_json::from_value(json!({"revision":1,"instances":[{"id":"a","tasks":[{"id":"b","enabled":true}]}]})).unwrap()).unwrap();
+        store.apply_web(serde_json::from_value(json!({"revision":1,"config":{"settings":{},"instances":[{"id":"a","tasks":[{"id":"b","enabled":true}]}]}})).unwrap()).unwrap();
         let saved = store.snapshot().value;
         assert_eq!(saved["settings"]["proxy"]["url"], "secret");
         assert_eq!(saved["instances"][0]["tasks"][0]["enabled"], true);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn first_use_can_create_edit_and_reorder_without_importing_host_actions() {
+        let dir = std::env::temp_dir().join(format!("maapetit-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("interface.json"),r#"{"name":"demo","task":[{"name":"test","entry":"Probe"}],"option":{"mode":{"type":"switch"}}}"#).unwrap();
+        let store = AppConfigState::open(&dir, &dir);
+        let config = json!({"settings":{"autoRunOnLaunch":true,"autoStartInstanceId":"main","devMode":true},"instances":[{"id":"main","name":"A","preActions":[{"program":"ignored"}],"schedulePolicies":[{"id":"s","enabled":true,"name":"morning","times":["08:30"],"weekdays":[2]}],"tasks":[{"id":"t","taskName":"test","enabled":true,"optionValues":{"mode":{"type":"switch","value":true}}}]},{"id":"b","name":"B","tasks":[]}]});
+        let change = |revision, config| ConfigChange { revision, config };
+        store.apply_web(change(0, config.clone())).unwrap();
+        assert!(matches!(
+            store.apply_web(change(0, config)),
+            Err(CommitError::Conflict { .. })
+        ));
+        let mut read = store.web_config()["config"].take();
+        assert_eq!(
+            read["instances"][0]["tasks"][0]["optionValues"]["mode"]["value"],
+            true
+        );
+        assert_eq!(
+            read["instances"][0]["schedulePolicies"][0]["times"][0],
+            "08:30"
+        );
+        assert!(store.snapshot().value["instances"][0]["preActions"].is_null());
+        assert!(store.snapshot().value["settings"]["devMode"].is_null());
+        read["instances"].as_array_mut().unwrap().reverse();
+        store.apply_web(change(1, read)).unwrap();
+        assert_eq!(store.snapshot().value["instances"][0]["id"], "b");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

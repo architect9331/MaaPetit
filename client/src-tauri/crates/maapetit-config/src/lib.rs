@@ -11,4 +11,4 @@ pub use credential::{
 };
 
 mod web;
-pub use web::WebChange;
+pub use web::ConfigChange;

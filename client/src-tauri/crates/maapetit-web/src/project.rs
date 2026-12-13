@@ -36,14 +36,22 @@ pub(super) async fn get_config(State(state): State<WebState>) -> impl IntoRespon
 /// Commit the explicitly editable fields only.
 pub(super) async fn put_config(
     State(state): State<WebState>,
-    Json(change): Json<maapetit_config::WebChange>,
+    Json(change): Json<maapetit_config::ConfigChange>,
 ) -> impl IntoResponse {
     match state.app_config.apply_web(change) {
         Ok(revision) => {
             emit_config_changed(&state.events);
             Json(serde_json::json!({"revision":revision})).into_response()
         }
-        Err(_) => StatusCode::CONFLICT.into_response(),
+        Err(error) => {
+            use maapetit_config::CommitError;
+            let status = match error {
+                CommitError::Conflict { .. } => StatusCode::CONFLICT,
+                CommitError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                CommitError::Persistence => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            (status, Json(error)).into_response()
+        }
     }
 }
 
