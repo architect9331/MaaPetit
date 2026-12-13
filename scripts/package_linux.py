@@ -261,7 +261,7 @@ def verify_tarball_relocatable(archive_path: Path) -> None:
         for required in (exe, launcher, dest / "interface.json", dest / "maafw/libMaaFramework.so"):
             if not required.exists():
                 raise RuntimeError(f"Tarball missing required entry: {required.name}")
-        if not os.access(dest / "maapetitd", os.X_OK):
+        if not all(os.access(dest / name, os.X_OK) for name in ("maapetitd", "maapetitd.sh")):
             raise RuntimeError("Tarball maapetitd missing or not executable")
         if not os.access(exe, os.X_OK):
             raise RuntimeError("Tarball MaaPetit binary is not executable")
@@ -330,6 +330,10 @@ def package_linux(
         os.chmod(binary_dst, 0o755)
         shutil.copy2(executable.with_name("maapetitd"), stage / "maapetitd")
         os.chmod(stage / "maapetitd", 0o755)
+
+        daemon_launcher = stage / "maapetitd.sh"
+        daemon_launcher.write_text(LAUNCHER_SCRIPT.replace('"$DIR/MaaPetit"', '"$DIR/maapetitd"'), encoding="utf-8", newline="\n")
+        os.chmod(daemon_launcher, 0o755)
 
         launcher_dst = stage / "MaaPetit.sh"
         launcher_dst.write_text(LAUNCHER_SCRIPT, encoding="utf-8", newline="\n")
