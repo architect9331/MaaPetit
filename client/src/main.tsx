@@ -8,6 +8,7 @@ import { FishingOverlayApp } from './components/FishingOverlayApp';
 import { DebugOverlayApp } from './components/DebugOverlayApp';
 import { installAutoTruncateTitle } from './utils/autoTruncateTitle';
 import './i18n';
+import { useTranslation } from 'react-i18next';
 import './index.css';
 import './maapetit.css';
 
@@ -23,21 +24,24 @@ if (isFishingOverlay) {
 }
 
 function BrowserSession() {
+  const { t } = useTranslation();
   const [status, setStatus] = useState<'checking' | 'login' | 'ready' | 'error'>('checking');
   const [error, setError] = useState('');
   useEffect(() => {
+    let disposed = false;
     const check = async () => {
       try {
         const response = await fetch('/api/heartbeat', { cache: 'no-store' });
+        if (disposed) return;
         if (response.status === 401) setStatus('login');
         else if (response.ok && response.headers.get('content-type')?.includes('json')) setStatus('ready');
         else if (import.meta.env.DEV) setStatus('ready');
-        else setStatus('error');
-      } catch { setStatus('error'); }
+        else setStatus(previous => previous === 'ready' ? previous : 'error');
+      } catch { if (!disposed) setStatus(previous => previous === 'ready' ? previous : 'error'); }
     };
     void check();
     const timer = window.setInterval(check, 30000);
-    return () => window.clearInterval(timer);
+    return () => { disposed = true; window.clearInterval(timer); };
   }, []);
   if (status === 'ready') return <App />;
   if (status === 'checking') return null;
@@ -51,14 +55,14 @@ function BrowserSession() {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(String(code).trim()),
           });
           if (response.ok) window.location.reload();
-          else setError('配对码无效或已过期 / Invalid or expired code');
+          else setError(t('webserver.invalidCode'));
         } catch { setStatus('error'); }
       }}>
         <h1 className="text-xl font-bold">MaaPetit Web</h1>
-        {status === 'error' ? <p>无法连接服务 / Service unavailable</p> : <>
-          <label htmlFor="code">请输入桌面设置或终端中的配对码 / Pairing code</label>
+        {status === 'error' ? <p>{t('webserver.unavailable')}</p> : <>
+          <label htmlFor="code">{t('webserver.pairPrompt')}</label>
           <input className="w-full rounded border p-2" id="code" name="code" required type="password" autoComplete="one-time-code" />
-          <button className="rounded bg-blue-600 px-4 py-2 text-white">连接 / Connect</button>
+          <button className="rounded bg-blue-600 px-4 py-2 text-white">{t('webserver.connect')}</button>
           <p role="alert">{error}</p>
         </>}
       </form>
