@@ -43,8 +43,9 @@ pub struct OcrBox {
 }
 
 struct CachedOcrEngine {
-    _owned_resource: Option<Resource>,
+    // Keep `tasker` before `_resource` so Rust drops `Tasker` before `Resource`.
     tasker: Tasker,
+    _resource: Resource,
 }
 
 struct CachedWin32Capture {
@@ -130,8 +131,8 @@ fn ensure_ocr_tasker(state: &MaaState) -> Result<Tasker, String> {
         return Ok(cached.tasker.clone());
     }
 
-    let (resource, owned_resource) = if let Some(shared) = find_loaded_instance_resource(state) {
-        (shared, None)
+    let resource = if let Some(shared) = find_loaded_instance_resource(state) {
+        shared
     } else {
         let res_dir = resolve_resource_dir(state)?;
         let resource = Resource::new().map_err(|_| ERR_RECOGNITION_FAILED.to_string())?;
@@ -142,7 +143,7 @@ fn ensure_ocr_tasker(state: &MaaState) -> Result<Tasker, String> {
         if job.wait() != MaaStatus::SUCCEEDED {
             return Err(ERR_RECOGNITION_FAILED.to_string());
         }
-        (resource.clone(), Some(resource))
+        resource
     };
 
     let tasker = Tasker::new().map_err(|_| ERR_RECOGNITION_FAILED.to_string())?;
@@ -151,23 +152,24 @@ fn ensure_ocr_tasker(state: &MaaState) -> Result<Tasker, String> {
         .map_err(|_| ERR_RECOGNITION_FAILED.to_string())?;
     let cloned = tasker.clone();
     *guard = Some(CachedOcrEngine {
-        _owned_resource: owned_resource,
         tasker,
+        _resource: resource,
     });
     Ok(cloned)
 }
 
 /// Release any temporary Win32 capture controller (and its WGC session) and cached
 /// OCR tasker/resource when the publish dialog closes.
-pub fn aggregator_release_shop_ocr_impl() {
-    if let Some(rt) = SHOP_OCR_RUNTIME.get() {
-        if let Ok(mut cap) = rt.capture.lock() {
-            *cap = None;
+pub async fn aggregator_release_shop_ocr_impl() {
+    let _ = tokio::task::spawn_blocking(|| {
+        if let Some(rt) = SHOP_OCR_RUNTIME.get() {
+            let cap = rt.capture.lock().ok().and_then(|mut g| g.take());
+            let eng = rt.engine.lock().ok().and_then(|mut g| g.take());
+            drop(cap);
+            drop(eng);
         }
-        if let Ok(mut eng) = rt.engine.lock() {
-            *eng = None;
-        }
-    }
+    })
+    .await;
 }
 
 fn is_petit_planet_window(name: &str, class_name: &str) -> bool {
@@ -214,6 +216,19 @@ fn capture_via_existing_instance(state: &MaaState) -> Option<MaaImageBuffer> {
     controller.cached_image().ok()
 }
 
+fn controller_matches_hdr_mode(controller: &ManagedController) -> bool {
+    #[cfg(windows)]
+    {
+        let want_proxy = crate::hdr::global_config().mode().uses_proxy();
+        matches!(controller, ManagedController::HdrCustom(_)) == want_proxy
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = controller;
+        true
+    }
+}
+
 fn wrap_connected_win32_controller(
     native: Controller,
     hwnd: usize,
@@ -221,6 +236,9 @@ fn wrap_connected_win32_controller(
 ) -> ManagedController {
     #[cfg(windows)]
     {
+        if !crate::hdr::global_config().mode().uses_proxy() {
+            return ManagedController::Native(native);
+        }
         match crate::hdr::controller_proxy::HdrControllerHandle::wrap(
             native.clone(),
             hwnd as u64,
@@ -269,7 +287,10 @@ fn capture_via_win32_window() -> Result<MaaImageBuffer, String> {
         .map_err(|_| ERR_CAPTURE_FAILED.to_string())?;
 
     if let Some(cached) = guard.as_ref() {
-        if cached.hwnd == hwnd && cached.controller.connected() {
+        if cached.hwnd == hwnd
+            && cached.controller.connected()
+            && controller_matches_hdr_mode(&cached.controller)
+        {
             if let Ok(id) = cached.controller.post_screencap() {
                 if cached.controller.wait(id) == MaaStatus::SUCCEEDED {
                     if let Ok(img) = cached.controller.cached_image() {

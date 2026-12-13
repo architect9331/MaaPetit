@@ -69,8 +69,9 @@ pub async fn aggregator_capture_shop_item(
 }
 
 #[tauri::command]
-pub fn aggregator_release_shop_ocr() {
-    shop_ocr::aggregator_release_shop_ocr_impl();
+pub async fn aggregator_release_shop_ocr() -> Result<(), String> {
+    shop_ocr::aggregator_release_shop_ocr_impl().await;
+    Ok(())
 }
 
 #[tauri::command]
