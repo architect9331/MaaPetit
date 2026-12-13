@@ -230,6 +230,11 @@ jobs:
             New-Item -ItemType File -Path ../dist/index.html -Force | Out-Null
           }
           rustup show
+          # Use the pinned toolchain's LLD for CI executables only. Set it before
+          # rust-cache so the linker participates in the compilation cache key.
+          if ('${{ matrix.mode }}' -eq 'test') {
+            'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld' >> $env:GITHUB_ENV
+          }
       - name: Restore Rust compilation cache
         uses: Swatinem/rust-cache@v2
         with:
