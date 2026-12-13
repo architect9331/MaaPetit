@@ -819,7 +819,7 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
         self.assertFalse(chk(deep_sea_bgr))
         self.assertTrue(chk(deep_sea_bgr))
 
-    def test_startup_inland_aborts_without_map_return_by_default_and_reacquire_respects_flag(self) -> None:
+    def test_startup_pier_recovery_failure_and_mid_patrol_map_policy(self) -> None:
         action = cf_mod.CoastalFishingAction()
         blank = np.zeros((720, 1280, 3), dtype=np.uint8)
         empty_oc = np.zeros((720, 1280), dtype=np.uint8)
@@ -854,12 +854,21 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
             patch.object(cf_mod, "segment_open_ocean", return_value=empty_oc),
             patch.object(cf_mod, "detect_ocean_side", return_value=None),
             patch.object(cf_mod, "return_to_coast_via_map") as m_map_ret,
+            patch.object(cf_mod, "recover_position", return_value=False) as recover,
             patch("maapetit.agent.telemetry.record_task_metrics"),
         ):
+            for params in ({}, {"auto_recover": False}, {"auto_recover": "false"},
+                           {"patrol_only": True, "auto_recover": True}):
+                fake_argv.custom_action_param = json.dumps(params)
+                action.run(object(), fake_argv)
+                recover.assert_not_called()
+            self.assertTrue(any("附近未检测到海岸" in m for m in logs))
+            fake_argv.custom_action_param = json.dumps({"auto_recover": True})
             ok = action.run(object(), fake_argv)
         self.assertFalse(bool(getattr(ok, "success", ok)))
         m_map_ret.assert_not_called()
-        self.assertTrue(any("附近未检测到海岸" in m for m in logs))
+        recover.assert_called_once()
+        self.assertTrue(any("码头自动脱离失败" in m for m in logs))
 
         # 巡逻中途丢海（allow_map_return=True）触发返海；allow_map_return=False 不触发。
         rt_mid = SimpleNamespace(stopped=False, controller=object(), capture=lambda: blank, sleep=lambda _s: None, log=lambda *a, **kw: None)
@@ -883,6 +892,58 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
                 (None, False),
             )
             m_skip.assert_not_called()
+
+    def test_mid_patrol_resets_only_after_scans_and_map_fail(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        action._cached_player_name = None
+        rt = SimpleNamespace(stopped=False)
+        for scan_side, map_side, reset_side, expected in (
+            ("left", None, None, ["scan"]),
+            (None, "right", None, ["scan", "scan", "map"]),
+            (None, None, "left", ["scan", "scan", "map", "reset"]),
+            (None, None, None, ["scan", "scan", "map", "reset"]),
+        ):
+            with self.subTest(expected=expected, reset_side=reset_side):
+                events = []
+
+                def scan(*args, **kwargs):
+                    events.append("scan")
+                    return scan_side, scan_side is not None, None
+
+                def map_return(*args, **kwargs):
+                    events.append("map")
+                    return map_side, map_side is not None, None
+
+                def recover():
+                    events.append("reset")
+                    return reset_side
+
+                with patch.object(action, "_scan_360_in_place", side_effect=scan), patch.object(
+                    cf_mod, "return_to_coast_via_map", side_effect=map_return
+                ):
+                    side, ok = action._reacquire_lost_coast(
+                        rt, _FakeTurnAdapter(), "right", desired_offset_px=45.0,
+                        tracker=cf_mod.CoastalAdaptiveTracker(), pier_recovery=recover,
+                    )
+                self.assertEqual(events, expected)
+                self.assertEqual(side, scan_side or map_side or reset_side)
+                self.assertEqual(ok, side is not None)
+
+    def test_expiry_during_map_return_skips_pier_visit(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        action._cached_player_name = None
+        recover = MagicMock()
+        with patch.object(action, "_scan_360_in_place", return_value=(None, False, None)), patch.object(
+            cf_mod, "return_to_coast_via_map", return_value=(None, False, None)
+        ) as map_return:
+            result = action._reacquire_lost_coast(
+                SimpleNamespace(stopped=False), _FakeTurnAdapter(), "left", desired_offset_px=45.0,
+                tracker=cf_mod.CoastalAdaptiveTracker(), pier_recovery=recover,
+                stop_pending=lambda: map_return.called,
+            )
+        self.assertEqual(result, (None, False))
+        map_return.assert_called_once()
+        recover.assert_not_called()
 
     def test_heading_4dirs_and_near_coast_direct_walk_with_fallback(self) -> None:
         for direction, exp_deg in (("north", 0.0), ("east", 90.0), ("south", 180.0), ("west", 270.0)):
@@ -1133,6 +1194,47 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
         res_miss, n_miss, y_miss = _run_sweep(hit_at=None)
         self.assertEqual((res_miss, n_miss, len(y_miss)), ((None, False), 12, 11))
         self.assertEqual(sum(abs(x) for x in y_miss), 11 * 240)
+
+    def test_npc_fallback_unexpected_error_cancels_tracking_without_reclosing_map(self) -> None:
+        inland_map = np.full((720, 1280, 3), (92, 152, 96), dtype=np.uint8)
+        _draw_map_arrow(inland_map, 540, 260, "north")
+        empty_oc = np.zeros((720, 1280), dtype=np.uint8)
+        ad = _FakeTurnAdapter()
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: inland_map,
+            sleep=lambda _s: None,
+            log=lambda *a, **kw: None,
+            find_text=lambda kw, roi=None, frame=None: (950, 40) if "区域负荷" in str(kw) else None,
+            press_key=lambda *a, **kw: None,
+            click=lambda *a, **kw: None,
+            ocr=lambda *a, **kw: (),
+        )
+
+        class _CrashNav:
+            def __init__(self, _rt) -> None:
+                pass
+
+            def navigate_to(self, *a, **kw) -> bool:
+                ad.events.clear()
+                raise RuntimeError("unexpected cv2 failure")
+
+        with (
+            patch.object(bn_mod, "start_map_tracking", return_value=True) as m_start,
+            patch.object(bn_mod, "cancel_map_tracking", return_value=True) as m_cancel,
+            patch.object(mr_mod, "_close_map_safely", return_value=True) as m_close,
+            patch.object(bn_mod, "BeaconNavigator", _CrashNav),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "unexpected cv2 failure"):
+                mr_mod.return_to_coast_via_map(
+                    rt, ad, segment_fn=lambda _f: empty_oc, allow_npc_fallback=True
+                )
+
+        m_start.assert_called_once_with(rt, "艾莎莎尼", map_already_open=True)
+        m_cancel.assert_called_once_with(rt, target_name="艾莎莎尼")
+        m_close.assert_not_called()
+        self.assertIn(("release", None), ad.events)
 
 
 if __name__ == "__main__":
