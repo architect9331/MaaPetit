@@ -3314,7 +3314,8 @@ class CoastalFishingAction(CustomAction):
             sprint_note = " + 全程 Shift 加速" if always_sprint else ""
             pier_note = " + 经典 3-DOF 绕码头" if pier_bypass_mode == "3dof" else ""
             runtime.log(
-                f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 抛竿策略：{cast_strategy.label_zh}{quality_note}{sprint_note}{pier_note}{eat_note}{fp_note}）……"
+                f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 抛竿策略：{cast_strategy.label_zh}{quality_note}{sprint_note}{pier_note}{eat_note}{fp_note}；"
+                "建议搭配 GPU 加速推理使用，CPU 推理会拖慢鱼影识别与转向）……"
             )
 
         fwd_b = adapter.bindings.get("forward")
