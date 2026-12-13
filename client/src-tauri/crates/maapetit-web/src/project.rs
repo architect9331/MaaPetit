@@ -44,6 +44,7 @@ pub(super) async fn put_config(
         .filter(|id| id.len() <= 96 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b':'));
     match state.app_config.apply_web(change) {
         Ok(revision) => {
+            maapetit_app::apply_capture_settings(&state.app_config);
             emit_config_changed(&state.events, revision, id);
             Json(serde_json::json!({"revision":revision})).into_response()
         }

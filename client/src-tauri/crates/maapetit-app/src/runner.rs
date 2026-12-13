@@ -395,6 +395,7 @@ pub async fn unattended(
     startup: Option<Box<str>>,
     on_startup_finished: impl Fn() + Send + 'static,
 ) {
+    super::apply_capture_settings(&config);
     let runner = Runner {
         config: config.clone(),
         maa,

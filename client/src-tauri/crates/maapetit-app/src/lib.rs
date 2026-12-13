@@ -2,6 +2,20 @@
 use maapetit_config::AppConfigState;
 use maapetit_maa::{AgentConfig, TaskStart};
 
+/// Apply the host snapshot even when no WebView is present to initialize capture.
+pub fn apply_capture_settings(project: &AppConfigState) {
+    let snapshot = project.snapshot();
+    let settings = &snapshot.value["settings"];
+    let mode = settings["hdrCaptureMode"].as_str().unwrap_or("auto");
+    let brightness = settings["hdrBrightness"]
+        .as_u64()
+        .unwrap_or(100)
+        .clamp(50, 150) as u16;
+    if let Err(error) = maapetit_maa::set_hdr_capture_settings(mode, brightness) {
+        log::warn!("Applying capture settings: {error}");
+    }
+}
+
 /// Developer-only tasks cannot be appended to an existing queue.
 pub fn check_entry(project: &AppConfigState, entry: &str, group: bool) -> Result<(), String> {
     let developer = entry == "MaaPetit_RouteTest"
