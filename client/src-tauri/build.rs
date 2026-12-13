@@ -14,7 +14,7 @@ fn main() {
 
     // Cargo 会并行执行 `mxu/build.rs` 与 `maapetit-web/build.rs`：
     // - `tauri_build::build()` 仅在 `../dist` 已存在时才会发出 `cargo:rerun-if-changed=../dist`；
-    // - release 构建下 `tauri::generate_context!()` 也要求 `frontendDist` 目录存在。
+    // - release 构建下 `tauri::tauri_build_context!()` 也要求 `frontendDist` 目录存在。
     // 使用 `create_dir_all` + `create_new(true)` 保证并行初始化时既不产生 Windows 文件竞争，
     // 也不会覆盖已经由 `pnpm build` 构建好的真实前端页面。
     let dist_dir = Path::new("../dist");
@@ -26,5 +26,7 @@ fn main() {
     {
         let _ = file.write_all(PLACEHOLDER_INDEX_HTML.as_bytes());
     }
-    tauri_build::build()
+    // Generate embedded assets before rustc records their timestamps for the test build.
+    let attributes = tauri_build::Attributes::new().codegen(tauri_build::CodegenContext::new());
+    tauri_build::try_build(attributes).expect("generate Tauri build context");
 }

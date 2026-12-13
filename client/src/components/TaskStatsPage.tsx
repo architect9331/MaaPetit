@@ -27,6 +27,7 @@ import { MobileNavTrigger } from '@/components/shell/MobileNavTrigger';
 import { MobileSheet } from '@/components/shell/MobileSheet';
 import { useExplorationStore } from '@/services/explorationService';
 import { isTauri } from '@/utils/paths';
+import { matchesPinyinText } from '@/utils/pinyinSearch';
 import {
   calcCatchesPerHour,
   FishingReportPanel,
@@ -340,7 +341,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       if (speciesRarityFilter === 'gold' && item.rarity !== 'gold') return false;
       if (speciesRarityFilter === 'purple' && item.rarity !== 'purple') return false;
       if (speciesRarityFilter === 'radiant' && item.radiantCount <= 0) return false;
-      if (query && !item.name.toLowerCase().includes(query)) return false;
+      if (query && !matchesPinyinText(item.name, query)) return false;
       return true;
     });
     return filtered.sort((a, b) => {
@@ -1074,7 +1075,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                           type="text"
                           value={speciesQuery}
                           onChange={(e) => setSpeciesQuery(e.target.value)}
-                          placeholder="搜索鱼种名称"
+                          placeholder="搜索鱼种名称或拼音"
                           className="w-full h-8 rounded-[8px] border border-border-strong bg-bg-elevated pl-8 pr-2.5 text-xs text-text-primary outline-none focus:border-accent"
                         />
                       </div>
