@@ -208,13 +208,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      # Share a single tar across both jobs. Restoring thousands of loose files via
-      # Git for Windows tar is expensive, so unpack with Windows' native tar.
-      - uses: actions/cache/restore@v5
-        id: sources
-        with:
-          path: ${{ runner.temp }}/cargo-src.tar
-          key: cargo-src-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('client/src-tauri/Cargo.lock') }}
       - name: Exclude Rust build dirs from Windows Defender
         shell: pwsh
         run: |
@@ -229,24 +222,14 @@ jobs:
           } catch {
             Write-Warning "Skipping Windows Defender exclusion: $_"
           }
-      - name: Prepare Rust toolchain and cached sources
+      - name: Install pinned Rust toolchain
         shell: pwsh
         run: |
-          # Both build scripts watch dist. Create the placeholder before Cargo fingerprints it.
+          # Both build scripts watch dist. Create the CI placeholder before Cargo fingerprints it.
           if (!(Test-Path ../dist/index.html)) {
             New-Item -ItemType File -Path ../dist/index.html -Force | Out-Null
           }
-          $archive = Join-Path $env:RUNNER_TEMP 'cargo-src.tar'
-          if (Test-Path $archive) {
-            $registry = New-Item -ItemType Directory -Force "$HOME/.cargo/registry"
-            $tar = Start-Process "$env:SystemRoot/System32/tar.exe" -WindowStyle Hidden -PassThru `
-              -ArgumentList "-xf `"$archive`" -C `"$registry`""
-          }
           rustup show
-          if ($tar) {
-            $tar.WaitForExit()
-            if ($tar.ExitCode) { throw "Restoring Cargo sources failed ($($tar.ExitCode))" }
-          }
       - name: Restore Rust compilation cache
         uses: Swatinem/rust-cache@v2
         with:
@@ -263,14 +246,6 @@ jobs:
       - name: Run Rust workspace unit tests (locked)
         if: matrix.mode == 'test'
         run: cargo test --workspace --locked
-      - name: Pack registry sources before rust-cache prunes them
-        if: matrix.mode == 'test' && steps.sources.outputs.cache-hit != 'true'
-        run: '& "$env:SystemRoot/System32/tar.exe" -cf "$env:RUNNER_TEMP/cargo-src.tar" -C "$HOME/.cargo/registry" src'
-      - uses: actions/cache/save@v5
-        if: matrix.mode == 'test' && steps.sources.outputs.cache-hit != 'true'
-        with:
-          path: ${{ runner.temp }}/cargo-src.tar
-          key: ${{ steps.sources.outputs.cache-primary-key }}
 
   ci-gate:
     name: CI Gate
