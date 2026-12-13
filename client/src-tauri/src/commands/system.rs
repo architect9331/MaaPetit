@@ -258,3 +258,13 @@ pub fn get_webview2_dir() -> WebView2DirInfo {
 pub fn set_mouse_hotkeys(events: State<'_, Arc<EventBus>>, bindings: Vec<MouseHotkeyBinding>) {
     runtime::set_mouse_hotkeys(events.inner().clone(), bindings);
 }
+
+/// Issue a single-use pairing code from the desktop only.
+#[tauri::command]
+pub fn pair_web(web: State<'_, Web>) -> Result<String, String> {
+    web.lock()
+        .map_err(|e| e.to_string())?
+        .as_ref()
+        .map(|s| s.pair())
+        .ok_or_else(|| "Web server stopped".into())
+}

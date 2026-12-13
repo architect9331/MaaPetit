@@ -197,8 +197,10 @@ async fn serve_until_shutdown(
             events,
             aggregator,
         )
+        .await
         .map_err(|e| e.to_string())?
         .spawn();
+        eprintln!("MaaPetit pairing code (10 min): {}", server.pair());
         tokio::select! {
             result=server.wait()=>Err(format!("Web service terminated unexpectedly: {result:?}")),
             ()=wait_for_shutdown_signal()=>server.stop().await.map_err(|e|e.to_string()),

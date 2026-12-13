@@ -1,5 +1,6 @@
 //! Host-owned listener and shutdown.
 use super::*;
+use axum_server::tls_rustls::RustlsConfig;
 use std::io;
 use tokio::{net::TcpListener, task::JoinHandle};
 
@@ -30,6 +31,8 @@ impl WebSettings {
 }
 /// A bound listener with a fully configured application.
 pub struct WebServer {
+    pub(super) tls: Option<RustlsConfig>,
+    pub(super) sessions: Arc<session::Sessions>,
     pub(super) listener: TcpListener,
     pub(super) router: Router,
     pub(super) address: SocketAddr,
@@ -37,7 +40,7 @@ pub struct WebServer {
 
 impl WebServer {
     /// A successful return guarantees the port was acquired.
-    pub fn bind(
+    pub async fn bind(
         settings: WebSettings,
         fallback: bool,
         app_config: Arc<AppConfigState>,
@@ -45,6 +48,20 @@ impl WebServer {
         events: Arc<EventBus>,
         aggregator: Arc<AggregatorState>,
     ) -> io::Result<Self> {
+        let tls = if settings.allow_lan {
+            let file = |name| {
+                std::env::var_os(name).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, format!("LAN requires {name}"))
+                })
+            };
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            Some(
+                RustlsConfig::from_pem_file(file("MAAPETIT_TLS_CERT")?, file("MAAPETIT_TLS_KEY")?)
+                    .await?,
+            )
+        } else {
+            None
+        };
         let ip = if settings.allow_lan {
             Ipv4Addr::UNSPECIFIED
         } else {
@@ -64,7 +81,9 @@ impl WebServer {
             }
         };
         let address = listener.local_addr()?;
+        let sessions = Arc::new(session::Sessions::default());
         let router = router(WebState {
+            sessions: sessions.clone(),
             app_config,
             maa_state,
             events,
@@ -74,6 +93,8 @@ impl WebServer {
         });
         log::info!("Web server listening on {address}");
         Ok(Self {
+            tls,
+            sessions,
             listener,
             router,
             address,
@@ -83,19 +104,36 @@ impl WebServer {
     /// Start the server on the current runtime.
     pub fn spawn(self) -> ServerHandle {
         let address = self.address;
-        let task = tokio::spawn(async move { axum::serve(self.listener, self.router).await });
-        ServerHandle { address, task }
+        let task = tokio::spawn(async move {
+            if let Some(tls) = self.tls {
+                axum_server::from_tcp_rustls(self.listener.into_std()?, tls)
+                    .serve(self.router.into_make_service())
+                    .await
+            } else {
+                axum::serve(self.listener, self.router).await
+            }
+        });
+        ServerHandle {
+            address,
+            task,
+            sessions: self.sessions,
+        }
     }
 }
 
 /// Owns the serving task. Dropping the handle stops accepting requests.
 pub struct ServerHandle {
+    sessions: Arc<session::Sessions>,
     /// Actual bound address, including fallback.
     address: SocketAddr,
     /// Serving task retained until joined.
     task: JoinHandle<io::Result<()>>,
 }
 impl ServerHandle {
+    /// Show only through local IPC or the controlling terminal.
+    pub fn pair(&self) -> String {
+        self.sessions.issue()
+    }
     /// Only report an active listener.
     pub fn listener(&self) -> Option<(u16, bool)> {
         (!self.task.is_finished())
@@ -107,6 +145,7 @@ impl ServerHandle {
     }
     /// Release the socket before the host restarts.
     pub async fn stop(mut self) -> io::Result<()> {
+        self.sessions.close();
         self.task.abort();
         match (&mut self.task).await {
             Err(err) if err.is_cancelled() => Ok(()),
@@ -117,6 +156,7 @@ impl ServerHandle {
 }
 impl Drop for ServerHandle {
     fn drop(&mut self) {
+        self.sessions.close();
         self.task.abort();
     }
 }

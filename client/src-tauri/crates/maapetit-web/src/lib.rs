@@ -3,8 +3,6 @@
 //! 基于 axum 提供 HTTP API，供浏览器客户端（本机/局域网/公网）访问。
 //! 与 Tauri invoke IPC 并列，实现同一套后端状态的双通道访问。
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Arc;
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
@@ -18,6 +16,8 @@ use axum::{
 };
 #[cfg(not(debug_assertions))]
 use rust_embed::RustEmbed;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use maapetit_aggregator::{
@@ -35,6 +35,7 @@ use maapetit_maa::{
 use maapetit_storage::normalize_path;
 
 mod server;
+mod session;
 pub use server::{ServerHandle, WebServer, WebSettings};
 /// Web 服务器默认监听端口
 pub const DEFAULT_PORT: u16 = 12701;
@@ -189,7 +190,7 @@ fn rank_addresses(mut addresses: Vec<LanAddress>, route: Option<Ipv4Addr>) -> Ve
     addresses
 }
 
-pub fn web_server_info(listener: Option<(u16,bool)>) -> WebServerInfo {
+pub fn web_server_info(listener: Option<(u16, bool)>) -> WebServerInfo {
     let allow_lan_access = listener.is_some_and(|(_, lan)| lan);
     let mut addresses = Vec::new();
     if allow_lan_access {
@@ -399,6 +400,7 @@ async fn serve_embedded(uri: axum::http::Uri) -> impl IntoResponse {
 /// axum 应用共享状态
 #[derive(Clone)]
 struct WebState {
+    sessions: Arc<session::Sessions>,
     aggregator: Arc<AggregatorState>,
     app_config: Arc<AppConfigState>,
     maa_state: Arc<MaaState>,
@@ -540,12 +542,28 @@ async fn enforce_api_origin(
     req: Request,
     next: Next,
 ) -> axum::response::Response {
-    if !is_api_request_origin_allowed(
-        req.method(),
-        req.headers(),
-        state.actual_port,
-        state.allow_lan_access,
-    ) {
+    let headers = req.headers();
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<axum::http::uri::Authority>().ok());
+    let valid_host = host.as_ref().is_some_and(|h| {
+        (is_loopback_host(h.host()) || (state.allow_lan_access && is_lan_host(h.host())))
+            && h.port_u16()
+                .unwrap_or(if state.allow_lan_access { 443 } else { 80 })
+                == state.actual_port
+    });
+    if !valid_host
+        || headers
+            .get("sec-fetch-site")
+            .is_some_and(|v| v == "cross-site" || v == "same-site")
+        || !is_api_request_origin_allowed(
+            req.method(),
+            req.headers(),
+            state.actual_port,
+            state.allow_lan_access,
+        )
+    {
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "拒绝来自未授权来源的跨域请求" })),
@@ -660,9 +678,9 @@ fn is_allowed_background_image_ext(ext: &str) -> bool {
 }
 
 /// Build the application independently of listener ownership.
-fn router(state:WebState) -> Router {
-    let actual_port=state.actual_port;
-    let allow_lan_access=state.allow_lan_access;
+fn router(state: WebState) -> Router {
+    let actual_port = state.actual_port;
+    let allow_lan_access = state.allow_lan_access;
     // API 路由（统一附加来源白名单校验，拦截跨站请求与简单 POST CSRF）
     let api_routes = Router::new()
         .route("/aggregator/fetch", post(handle_aggregator_fetch))
@@ -770,6 +788,12 @@ fn router(state:WebState) -> Router {
         .route("/system/is-elevated", get(handle_is_elevated))
         // 本地文件代理（浏览器通过此端点访问 exe 目录下的资源文件）
         .route("/local-file", get(handle_serve_local_file))
+        .route("/session", axum::routing::delete(session::logout))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            session::require,
+        ))
+        .route("/session/pair", post(session::login))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             enforce_api_origin,
@@ -832,6 +856,7 @@ fn router(state:WebState) -> Router {
 /// WebSocket 升级入口；每个客户端连接后各自获得一个 broadcast Receiver
 async fn handle_ws_upgrade(
     ws: WebSocketUpgrade,
+    axum::Extension(lease): axum::Extension<session::Lease>,
     State(state): State<WebState>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
@@ -841,8 +866,10 @@ async fn handle_ws_upgrade(
         }
     }
 
-    ws.on_upgrade(move |socket| handle_ws_connection(socket, state))
-        .into_response()
+    ws.on_upgrade(move |socket| async move {
+        tokio::select! {biased; ()=lease.expired()=>{}, ()=handle_ws_connection(socket,state)=>{}}
+    })
+    .into_response()
 }
 
 /// 每个 WebSocket 连接的处理循环
@@ -947,7 +974,10 @@ async fn handle_put_config(
     State(state): State<WebState>,
     Json(new_config): Json<serde_json::Value>,
 ) -> impl IntoResponse {
-    match state.app_config.save_config(state.app_config.snapshot().revision,new_config) {
+    match state
+        .app_config
+        .save_config(state.app_config.snapshot().revision, new_config)
+    {
         Ok(_) => {
             // 通知所有客户端（WS 浏览器 + 桌面端宿主）配置已变更
             emit_config_changed(&state.events);
@@ -1973,10 +2003,17 @@ mod listener_lifecycle_tests {
 
     #[tokio::test]
     async fn lifecycle_shutdown_releases_listener_immediately() {
-        let addr=SocketAddr::from((Ipv4Addr::LOCALHOST,0));
-        let listener=bind_non_inheritable_listener(addr).unwrap();
-        let addr=listener.local_addr().unwrap();
-        let handle=WebServer{listener,router:Router::new(),address:addr}.spawn();
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let listener = bind_non_inheritable_listener(addr).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = WebServer {
+            listener,
+            router: Router::new(),
+            address: addr,
+            tls: None,
+            sessions: Arc::default(),
+        }
+        .spawn();
         assert!(bind_non_inheritable_listener(addr).is_err());
         handle.stop().await.unwrap();
         bind_non_inheritable_listener(addr).unwrap();

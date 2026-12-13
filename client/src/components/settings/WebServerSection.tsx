@@ -25,7 +25,7 @@ export function getAddressOptions(info: WebServerInfo | null) {
     : [{ ip: '127.0.0.1', name: '' }];
   return addresses.map(({ ip, name }) => ({
     value: ip,
-    label: `http://${ip}:${info.port}`,
+    label: `${info.allowLanAccess ? 'https' : 'http'}://${ip}:${info.port}`,
     description: name,
   }));
 }
@@ -51,6 +51,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
   );
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
   const [portInput, setPortInput] = useState(String(configuredPort));
+  const [pairing, setPairing] = useState('');
   const [info, setInfo] = useState<WebServerInfo | null>(null);
   const [selectedIp, setSelectedIp] = useState(preferredIp);
 
@@ -172,6 +173,17 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
         <h2 className="text-base font-bold text-text-primary">{t('webserver.title')}</h2>
       )}
 
+      {isTauri() && info?.running && <div className="mp-card space-y-2 p-4">
+        <button onClick={async () => {
+          const { invoke } = await import('@tauri-apps/api/core');
+          setPairing(await invoke<string>('pair_web'));
+        }}>{t('webserver.pair', '生成单次配对码（10 分钟有效）')}</button>
+        {pairing && <code className="block select-all break-all">{pairing}</code>}
+      </div>}
+      {!isTauri() && <button onClick={async () => {
+        await fetch('/api/session', { method: 'DELETE' });
+        window.location.reload();
+      }}>{t('webserver.logout', '退出 Web 会话')}</button>}
       <div className="mp-card">
         <div className="mp-set-row">
           <div className="mp-set-row-left">

@@ -1,0 +1,197 @@
+//! One-use pairing secrets and revocable browser sessions.
+use super::*;
+use std::{collections::HashMap, sync::Mutex, time::Duration};
+use subtle::ConstantTimeEq;
+use tokio::{sync::watch, time::Instant};
+
+/// A session expires even while the WebSocket is busy.
+#[derive(Clone)]
+pub(super) struct Lease {
+    until: Instant,
+    revoked: watch::Receiver<()>,
+}
+impl Lease {
+    /// Sender drop revokes all open sockets for this session.
+    pub async fn expired(mut self) {
+        tokio::select! { _=self.revoked.changed()=>{}, _=tokio::time::sleep_until(self.until)=>{} }
+    }
+}
+/// Only the owning host may issue a new pairing code.
+#[derive(Default)]
+pub(super) struct Sessions(Mutex<Registry>);
+
+#[derive(Default)]
+struct Registry {
+    pair: Option<(String, Instant)>,
+    active: HashMap<String, (Instant, watch::Sender<()>)>,
+    closed: bool,
+}
+
+/// Randomness comes from the operating system.
+fn secret() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+impl Sessions {
+    /// Invalidate the previous unused code.
+    pub fn issue(&self) -> String {
+        let code = secret();
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pair = Some((code.clone(), Instant::now() + Duration::from_secs(600)));
+        code
+    }
+    /// Close existing sockets and deny further requests during shutdown.
+    pub fn close(&self) {
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.closed = true;
+        state.pair = None;
+        state.active.clear();
+    }
+    fn redeem(&self, code: &str) -> Option<String> {
+        let mut state = self.0.lock().ok()?;
+        let (expected, until) = state.pair.as_ref()?;
+        let now = Instant::now();
+        if state.closed || now >= *until || !bool::from(expected.as_bytes().ct_eq(code.as_bytes()))
+        {
+            return None;
+        }
+        state.pair = None;
+        state.active.retain(|_, (end, _)| *end > now);
+        let session = secret();
+        state.active.insert(
+            session.clone(),
+            (now + Duration::from_secs(43200), watch::channel(()).0),
+        );
+        Some(session)
+    }
+    fn lease(&self, key: &str) -> Option<Lease> {
+        let state = self.0.lock().ok()?;
+        let (until, tx) = state.active.get(key)?;
+        (Instant::now() < *until).then(|| Lease {
+            until: *until,
+            revoked: tx.subscribe(),
+        })
+    }
+}
+
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::COOKIE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .find_map(|s| s.trim().strip_prefix("maapetit_session="))
+}
+/// Reject requests before any business extractor runs.
+pub(super) async fn require(
+    State(state): State<WebState>,
+    mut request: Request,
+    next: Next,
+) -> axum::response::Response {
+    let Some(lease) = cookie(request.headers()).and_then(|key| state.sessions.lease(key)) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    request.extensions_mut().insert(lease);
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+/// Pairing is deliberately separate from protected business routes.
+pub(super) async fn login(
+    State(state): State<WebState>,
+    Json(code): Json<String>,
+) -> axum::response::Response {
+    let Some(key) = state.sessions.redeem(&code) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let secure = if state.allow_lan_access {
+        "; Secure"
+    } else {
+        ""
+    };
+    (StatusCode::NO_CONTENT,[(header::SET_COOKIE,format!("maapetit_session={key}; HttpOnly; SameSite=Strict; Path=/api; Max-Age=43200{secure}"))]).into_response()
+}
+/// Revoke the current browser session, including upgraded connections.
+pub(super) async fn logout(State(state): State<WebState>, headers: HeaderMap) -> impl IntoResponse {
+    if let (Some(key), Ok(mut registry)) = (cookie(&headers), state.sessions.0.lock()) {
+        registry.active.remove(key);
+    }
+    (
+        StatusCode::NO_CONTENT,
+        [(
+            header::SET_COOKIE,
+            "maapetit_session=; HttpOnly; SameSite=Strict; Path=/api; Max-Age=0",
+        )],
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn pairing_is_single_use_and_revocation_ends_leases() {
+        let sessions = Arc::new(Sessions::default());
+        let state = WebState {
+            sessions: sessions.clone(),
+            actual_port: 12701,
+            allow_lan_access: false,
+            app_config: Arc::new(AppConfigState::default()),
+            maa_state: Arc::default(),
+            events: Arc::new(EventBus::new(16)),
+            aggregator: Arc::new(AggregatorState::new(None).unwrap()),
+        };
+        let api = router(state);
+        for route in [
+            "interface",
+            "config",
+            "ws",
+            "heartbeat",
+            "maa/instances/test/screenshot",
+            "background-image",
+            "aggregator/status",
+        ] {
+            let request = axum::http::Request::builder()
+                .uri(format!("/api/{route}"))
+                .header("host", "127.0.0.1:12701")
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(
+                api.clone().oneshot(request).await.unwrap().status(),
+                StatusCode::UNAUTHORIZED,
+                "{route}"
+            );
+        }
+        let code = sessions.issue();
+        let key = sessions.redeem(&code).unwrap();
+        assert!(sessions.redeem(&code).is_none());
+        let lease = sessions.lease(&key).unwrap();
+        let request = axum::http::Request::builder()
+            .method("DELETE")
+            .uri("/api/session")
+            .header("host", "127.0.0.1:12701")
+            .header("cookie", format!("maapetit_session={key}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            api.oneshot(request).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        tokio::time::timeout(Duration::from_secs(1), lease.expired())
+            .await
+            .unwrap();
+        assert!(sessions.lease(&key).is_none());
+    }
+}
