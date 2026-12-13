@@ -2296,6 +2296,7 @@ export default {
     multiRecipeReset: '단일 레시피로',
     breedingChartLabel: '{{family}} 육성 차트',
     breedingChartSelectRecipe: '레시피 선택: {{name}}',
+    breedingChartRarityLegend: '선 희귀도',
     hubParentTag: '공통',
     quantityConstraintTitle: '수량 및 솔버 제약',
     quantityLimitLabel: '상한',

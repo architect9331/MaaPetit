@@ -43,6 +43,7 @@ import {
   FLOWER_FAMILIES,
   WATER_BONUS_INFO,
   buildBreedingTree,
+  canToggleMultiRecipe,
   computeEffectiveBreedingRate,
   estimateYieldDistribution,
   evaluateGarden,
@@ -432,6 +433,14 @@ export function FlowerWorkbenchModal({
   const isMultiRecipe = activeRecipes.length > 1;
   const isSelfCross =
     activeRecipes.length === 1 && activeRecipes[0].parentA === activeRecipes[0].parentB;
+  const familySupportsMultiRecipe = useMemo(
+    () =>
+      isMultiRecipe ||
+      simRecipes.some(
+        (r) => !activeRecipes.some((s) => s.id === r.id) && canToggleMultiRecipe(activeRecipes, r),
+      ),
+    [simRecipes, activeRecipes, isMultiRecipe],
+  );
 
   const byproductRiskColors = useMemo(
     () => getMultiRecipeByproductColors(activeRecipes),
@@ -657,14 +666,34 @@ export function FlowerWorkbenchModal({
   };
 
   const handleSelectSimRecipe = (recipe: FlowerRecipe) => {
-    // 目标杂交配方一次只选一个组合，即使当前已选多个也只保留这一个
+    // 点击产物本体：始终切到单配方
     setSimFamily(recipe.family);
     setActiveRecipeIds([recipe.id]);
     setBrushColor(recipe.parentA);
     setManualCells(null);
   };
 
-
+  const handleToggleMultiRecipe = (recipe: FlowerRecipe) => {
+    if (recipe.family !== simFamily) {
+      setSimFamily(recipe.family);
+      setActiveRecipeIds([recipe.id]);
+      setBrushColor(recipe.parentA);
+      setManualCells(null);
+      return;
+    }
+    if (!canToggleMultiRecipe(activeRecipes, recipe)) {
+      setActiveRecipeIds([recipe.id]);
+      setBrushColor(recipe.parentA);
+      setManualCells(null);
+      return;
+    }
+    const exists = activeRecipes.some((r) => r.id === recipe.id);
+    const nextIds = exists
+      ? activeRecipes.filter((r) => r.id !== recipe.id).map((r) => r.id)
+      : [...activeRecipes.map((r) => r.id), recipe.id];
+    setActiveRecipeIds(nextIds);
+    setManualCells(null);
+  };
 
   const handleSimulateRecipe = (
     recipe: FlowerRecipe,
@@ -2181,10 +2210,45 @@ export function FlowerWorkbenchModal({
                     />
                   </div>
 
+                  {familySupportsMultiRecipe && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      {isMultiRecipe ? (
+                        <>
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-accent/12 px-2 py-0.5 font-semibold text-text-primary">
+                            {multiTopology.kind === 'star'
+                              ? t('flowerWorkbench.multiRecipeBadgeStar', {
+                                  colors: parentColors.length,
+                                })
+                              : t('flowerWorkbench.multiRecipeBadgeChain', {
+                                  colors: parentColors.length,
+                                })}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (activeRecipe) {
+                                setActiveRecipeIds([activeRecipe.id]);
+                                setManualCells(null);
+                              }
+                            }}
+                            className="font-medium text-accent hover:underline"
+                          >
+                            {t('flowerWorkbench.multiRecipeReset')}
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-text-secondary">
+                          {t('flowerWorkbench.multiRecipeHint')}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   <FlowerBreedingChart
                     family={simFamily}
                     activeRecipes={activeRecipes}
                     onSelectRecipe={handleSelectSimRecipe}
+                    onToggleMultiRecipe={handleToggleMultiRecipe}
                   />
                 </div>
 

@@ -2308,6 +2308,7 @@ export default {
     multiRecipeReset: '単一レシピに戻す',
     breedingChartLabel: '{{family}}の育成チャート',
     breedingChartSelectRecipe: 'レシピを選択：{{name}}',
+    breedingChartRarityLegend: '線のレア度',
     hubParentTag: '共通',
     quantityConstraintTitle: '株数と計算制約',
     quantityLimitLabel: '上限',

@@ -2338,6 +2338,7 @@ export default {
     multiRecipeReset: 'Single Recipe',
     breedingChartLabel: '{{family}} breeding chart',
     breedingChartSelectRecipe: 'Select recipe: {{name}}',
+    breedingChartRarityLegend: 'Line rarity',
     hubParentTag: 'Shared',
     quantityConstraintTitle: 'Quantity & Solver Constraints',
     quantityLimitLabel: 'Max',

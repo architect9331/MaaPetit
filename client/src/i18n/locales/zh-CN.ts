@@ -2278,6 +2278,7 @@ export default {
     multiRecipeReset: '切回单配方',
     breedingChartLabel: '{{family}}培育路线图',
     breedingChartSelectRecipe: '选择配方：{{name}}',
+    breedingChartRarityLegend: '连线稀有度',
     hubParentTag: '公共',
     quantityConstraintTitle: '数量与求解约束',
     quantityLimitLabel: '数量上限',

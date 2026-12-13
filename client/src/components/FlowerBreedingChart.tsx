@@ -1,10 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
-import { Check } from 'lucide-react';
+import { Check, Plus } from 'lucide-react';
 import { ColorChip } from './FlowerColorChip';
 import { getFlowerDetails } from '@/utils/handbookFlowers';
 import {
+  canToggleMultiRecipe,
   getFamilyColorTiers,
   getFamilyName,
   getFamilyRecipes,
@@ -30,13 +31,15 @@ const QUALITY_STROKE: Record<Quality, string> = {
   gold: '#D4A017',
 };
 
+const QUALITY_ORDER: Quality[] = ['common', 'blue', 'purple', 'gold'];
+
 /** 手册稀有度：按中文花朵全名在 flowerDetails.json 的 variants 里查 quality */
 function qualityOf(family: FlowerFamilyId, color: FlowerColorId): Quality {
   const q = getFlowerDetails(family, color)?.quality;
   return q === 'blue' || q === 'purple' || q === 'gold' ? q : 'common';
 }
 
-type ChartNode = {
+export type ChartNode = {
   key: string;
   color: FlowerColorId;
   col: number;
@@ -47,7 +50,7 @@ type ChartNode = {
   laid?: boolean;
 };
 
-type ChartEdge = {
+export type ChartEdge = {
   from: ChartNode;
   to: ChartNode;
   recipe: FlowerRecipe;
@@ -56,11 +59,14 @@ type ChartEdge = {
 type Size = { w: number; h: number };
 
 /** 培育路线结构：父本在左、子代在右；同一朵花的来源只展开一次 */
-function buildFamilyTree(family: FlowerFamilyId): { nodes: ChartNode[]; edges: ChartEdge[] } {
+export function buildFamilyTree(family: FlowerFamilyId): { nodes: ChartNode[]; edges: ChartEdge[] } {
   const recipes = getFamilyRecipes(family);
+  // 无配方花系（如矮牵牛）即使有色阶，也不应画出孤立节点，交给空态文案
+  if (recipes.length === 0) return { nodes: [], edges: [] };
+
   const tiers = getFamilyColorTiers(family);
   const genOf = new Map(tiers.map((t) => [t.color, t.generation]));
-  const colOf = (color: FlowerColorId): number => Math.max(0, Math.min(3, genOf.get(color) ?? 0));
+  const colOf = (color: FlowerColorId): number => Math.max(0, genOf.get(color) ?? 0);
   const rankOf = (color: FlowerColorId): number => -(genOf.get(color) ?? 0);
 
   const byResult = new Map<FlowerColorId, FlowerRecipe>();
@@ -99,14 +105,22 @@ function buildFamilyTree(family: FlowerFamilyId): { nodes: ChartNode[]; edges: C
 
   function buildParent(color: FlowerColorId, childCol: number): ChartNode {
     if (!byResult.has(color)) return addNode(color, Math.max(0, childCol - 1), 'base');
-    if (expanded.has(color)) return addNode(color, colOf(color), 'stub');
+    if (expanded.has(color)) {
+      const stub = addNode(color, colOf(color), 'stub');
+      stub.recipe = byResult.get(color);
+      return stub;
+    }
     return buildSourced(color);
   }
 
   function buildSourced(color: FlowerColorId): ChartNode {
     const recipe = byResult.get(color);
     if (!recipe) return addNode(color, colOf(color), 'base');
-    if (expanded.has(color)) return addNode(color, colOf(color), 'stub');
+    if (expanded.has(color)) {
+      const stub = addNode(color, colOf(color), 'stub');
+      stub.recipe = recipe;
+      return stub;
+    }
     const node = addNode(color, colOf(color), 'expanded');
     expanded.set(color, node);
     const a = buildParent(recipe.parentA, node.col);
@@ -222,6 +236,8 @@ export interface FlowerBreedingChartProps {
   family: FlowerFamilyId;
   activeRecipes: ReadonlyArray<FlowerRecipe>;
   onSelectRecipe: (recipe: FlowerRecipe) => void;
+  /** 多色混种叠加/移出；不传则只保留单选 */
+  onToggleMultiRecipe?: (recipe: FlowerRecipe) => void;
   className?: string;
 }
 
@@ -229,29 +245,34 @@ export function FlowerBreedingChart({
   family,
   activeRecipes,
   onSelectRecipe,
+  onToggleMultiRecipe,
   className,
 }: FlowerBreedingChartProps) {
   const { t, i18n } = useTranslation();
   const tree = useMemo(() => buildFamilyTree(family), [family]);
   const activeIds = useMemo(() => new Set(activeRecipes.map((r) => r.id)), [activeRecipes]);
+  const isMultiRecipe = activeRecipes.length > 1;
 
   const chipRefs = useRef(new Map<string, HTMLSpanElement>());
   const [sizes, setSizes] = useState<Record<string, Size>>({});
 
   useLayoutEffect(() => {
-    const next: Record<string, Size> = {};
-    let changed = false;
-    for (const n of tree.nodes) {
-      const el = chipRefs.current.get(n.key);
-      if (!el) continue;
-      const w = el.offsetWidth;
-      const h = el.offsetHeight;
-      next[n.key] = { w, h };
-      const prev = sizes[n.key];
-      if (!prev || Math.abs(prev.w - w) > 0.5 || Math.abs(prev.h - h) > 0.5) changed = true;
-    }
-    if (changed || Object.keys(next).length !== Object.keys(sizes).length) setSizes(next);
-  }, [tree, i18n.language, sizes]);
+    setSizes((prev) => {
+      const next: Record<string, Size> = {};
+      let changed = false;
+      for (const n of tree.nodes) {
+        const el = chipRefs.current.get(n.key);
+        if (!el) continue;
+        const w = el.offsetWidth;
+        const h = el.offsetHeight;
+        next[n.key] = { w, h };
+        const old = prev[n.key];
+        if (!old || Math.abs(old.w - w) > 0.5 || Math.abs(old.h - h) > 0.5) changed = true;
+      }
+      if (!changed && Object.keys(next).length === Object.keys(prev).length) return prev;
+      return next;
+    });
+  }, [tree, i18n.language]);
 
   const layout = useMemo(() => {
     const sizeOf = (n: ChartNode): Size => sizes[n.key] ?? estimateChipSize(getColorName(family, n.color));
@@ -314,103 +335,152 @@ export function FlowerBreedingChart({
     return { placed, segments, width, height };
   }, [tree, sizes, family, activeIds]);
 
-  const handleProductClick = (recipe: FlowerRecipe) => {
-    // 一次只选一个组合：点击产物节点时替换当前选择，不叠加
-    onSelectRecipe(recipe);
-  };
-
-  if (!tree.nodes.length) {
+  if (!tree.nodes.length || !tree.edges.length) {
     return <p className="text-sm text-text-secondary">{t('handbook.pendingFormula')}</p>;
   }
 
   const familyLabel = getFamilyName(family);
 
   return (
-    <div className={clsx('relative w-full overflow-x-auto overflow-y-hidden', className)}>
+    <div className={clsx('relative w-full space-y-2', className)}>
       <div
-        className="relative mx-auto"
-        style={{ width: layout.width, height: layout.height }}
-        role="group"
-        aria-label={t('flowerWorkbench.breedingChartLabel', { family: familyLabel })}
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-text-secondary"
+        aria-label={t('flowerWorkbench.breedingChartRarityLegend')}
       >
-        <svg
-          className="pointer-events-none absolute inset-0"
-          width={layout.width}
-          height={layout.height}
-          viewBox={`0 0 ${layout.width} ${layout.height}`}
-          aria-hidden="true"
-        >
-          <g fill="none" strokeLinecap="butt" strokeLinejoin="round">
-            {layout.segments.map((seg) => (
-              <path
-                key={seg.key}
-                d={seg.d}
-                stroke={QUALITY_STROKE[seg.quality]}
-                strokeWidth={seg.active ? 3.25 : 2.5}
-              />
-            ))}
-          </g>
-        </svg>
-
-        {layout.placed.map(({ node: n, cx, cy }) => {
-          const recipe = n.recipe;
-          const isProduct = Boolean(recipe);
-          const active = recipe ? activeIds.has(recipe.id) : false;
-          const label = getColorName(family, n.color);
-          const aria = recipe ? t('flowerWorkbench.breedingChartSelectRecipe', { name: label }) : label;
-
-          const chip = (
+        {QUALITY_ORDER.map((q) => (
+          <span key={q} className="inline-flex items-center gap-1">
             <span
-              ref={(el) => {
-                if (el) chipRefs.current.set(n.key, el);
-                else chipRefs.current.delete(n.key);
-              }}
-              className="relative inline-flex"
-            >
-              <ColorChip
-                family={family}
-                color={n.color}
-                size="sm"
-                className={clsx(
-                  'transition-colors',
-                  active && 'border-accent bg-accent/15 ring-2 ring-accent/60',
+              aria-hidden="true"
+              className="inline-block h-0.5 w-3 rounded-full"
+              style={{ backgroundColor: QUALITY_STROKE[q] }}
+            />
+            {t(`handbook.labels.${q}`)}
+          </span>
+        ))}
+      </div>
+
+      <div className="relative w-full overflow-x-auto overflow-y-hidden">
+        <div
+          className="relative mx-auto"
+          style={{ width: layout.width, height: layout.height }}
+          role="group"
+          aria-label={t('flowerWorkbench.breedingChartLabel', { family: familyLabel })}
+        >
+          <svg
+            className="pointer-events-none absolute inset-0"
+            width={layout.width}
+            height={layout.height}
+            viewBox={`0 0 ${layout.width} ${layout.height}`}
+            aria-hidden="true"
+          >
+            <g fill="none" strokeLinecap="butt" strokeLinejoin="round">
+              {layout.segments.map((seg) => (
+                <path
+                  key={seg.key}
+                  d={seg.d}
+                  stroke={QUALITY_STROKE[seg.quality]}
+                  strokeWidth={seg.active ? 3.25 : 2.5}
+                />
+              ))}
+            </g>
+          </svg>
+
+          {layout.placed.map(({ node: n, cx, cy }) => {
+            const recipe = n.recipe;
+            const isProduct = Boolean(recipe);
+            const active = recipe ? activeIds.has(recipe.id) : false;
+            const canToggle =
+              Boolean(onToggleMultiRecipe) && recipe ? canToggleMultiRecipe(activeRecipes, recipe) : false;
+            const label = getColorName(family, n.color);
+            const aria = recipe ? t('flowerWorkbench.breedingChartSelectRecipe', { name: label }) : label;
+            const isStub = n.kind === 'stub';
+
+            const chip = (
+              <span
+                ref={(el) => {
+                  if (el) chipRefs.current.set(n.key, el);
+                  else chipRefs.current.delete(n.key);
+                }}
+                className="relative inline-flex"
+              >
+                <ColorChip
+                  family={family}
+                  color={n.color}
+                  size="sm"
+                  className={clsx(
+                    'transition-colors',
+                    isStub && !active && 'border-dashed opacity-80',
+                    active && 'border-accent bg-accent/15 ring-2 ring-accent/60',
+                    isProduct && !active && 'hover:border-accent/55 hover:bg-accent/10',
+                  )}
+                />
+                {isProduct && active && !(isMultiRecipe && canToggle) && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -right-1.5 -top-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent text-white shadow-xs"
+                  >
+                    <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
+                  </span>
                 )}
-              />
-              {isProduct && active && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -right-1.5 -top-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent text-white shadow-xs"
-                >
-                  <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
-                </span>
-              )}
-
-            </span>
-          );
-
-          const style = { left: cx, top: cy, transform: 'translate(-50%, -50%)' } as const;
-
-          if (!recipe) {
-            return (
-              <span key={n.key} className="absolute z-20" style={style}>
-                {chip}
               </span>
             );
-          }
-          return (
-            <button
-              key={n.key}
-              type="button"
-              className="absolute z-20 cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-accent"
-              style={style}
-              aria-label={aria}
-              aria-pressed={active}
-              onClick={() => handleProductClick(recipe)}
-            >
-              {chip}
-            </button>
-          );
-        })}
+
+            const style = { left: cx, top: cy, transform: 'translate(-50%, -50%)' } as const;
+
+            if (!recipe) {
+              return (
+                <span key={n.key} className="absolute z-20" style={style}>
+                  {chip}
+                </span>
+              );
+            }
+
+            return (
+              <div key={n.key} className="absolute z-20" style={style}>
+                <div className="relative inline-flex items-center">
+                  <button
+                    type="button"
+                    className="cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-accent"
+                    aria-label={aria}
+                    aria-pressed={active}
+                    onClick={() => onSelectRecipe(recipe)}
+                  >
+                    {chip}
+                  </button>
+                  {onToggleMultiRecipe && canToggle && (
+                    active && isMultiRecipe ? (
+                      <button
+                        type="button"
+                        title={t('flowerWorkbench.multiRecipeRemoveTitle')}
+                        aria-label={t('flowerWorkbench.multiRecipeRemoveTitle')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleMultiRecipe(recipe);
+                        }}
+                        className="absolute -right-6 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-md border border-accent/40 bg-accent/15 text-accent transition-colors hover:bg-accent/25"
+                      >
+                        <Check className="h-3 w-3" />
+                      </button>
+                    ) : !active ? (
+                      <button
+                        type="button"
+                        title={t('flowerWorkbench.multiRecipeAddTitle')}
+                        aria-label={t('flowerWorkbench.multiRecipeAddTitle')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleMultiRecipe(recipe);
+                        }}
+                        className="absolute -right-6 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-md border border-border bg-bg-primary text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                      >
+                        <Plus className="h-3 w-3" />
+                      </button>
+                    ) : null
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
