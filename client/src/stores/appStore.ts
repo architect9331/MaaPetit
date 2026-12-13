@@ -2884,7 +2884,7 @@ function generateConfig(): MxuConfig {
 }
 
 async function drainConfigSaveQueue(): Promise<boolean> {
-  let lastSaved = false;
+  let lastSaved = true;
   let lastFailedSnapshot: string | null = null;
   while (true) {
     _queuedImmediateFlush = false;
@@ -3142,7 +3142,7 @@ export async function flushSaveConfigAsync(): Promise<void> {
     }
     return;
   }
-  if (!await persistConfigIfDirty(state, { immediate: true })) {
+  if (!(await persistConfigIfDirty(state, { immediate: true }))) {
     throw new Error('Failed to persist host configuration');
   }
 }
