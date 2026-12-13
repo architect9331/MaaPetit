@@ -633,7 +633,7 @@ fn merge_window_candidates(
 ) -> Vec<DesktopWindowCandidate> {
     let mut merged = Vec::with_capacity(primary.len() + fallback_toolkit.len());
     let mut seen = std::collections::HashSet::with_capacity(primary.len() + fallback_toolkit.len());
-    for item in primary.into_iter().chain(fallback_toolkit.into_iter()) {
+    for item in primary.into_iter().chain(fallback_toolkit) {
         if item.handle != 0 && seen.insert(item.handle) {
             merged.push(item);
         }
@@ -1742,7 +1742,7 @@ pub async fn connect_controller_impl(
                     _ => maa_framework::common::GamepadType::Xbox360,
                 };
                 let screencap = screencap_method
-                    .map(|v| maa_framework::common::Win32ScreencapMethod::from_bits_truncate(v))
+                    .map(maa_framework::common::Win32ScreencapMethod::from_bits_truncate)
                     .unwrap_or(maa_framework::common::Win32ScreencapMethod::DXGI_DESKTOP_DUP);
 
                 Controller::new_gamepad(hwnd, gp_type, screencap).map_err(|e| e.to_string())?.into()

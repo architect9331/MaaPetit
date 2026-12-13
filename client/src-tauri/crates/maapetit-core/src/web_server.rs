@@ -1109,7 +1109,7 @@ async fn handle_ws_connection(mut socket: WebSocket, state: WebState) {
                         if let Some(ws_event) = event.to_ws_event() {
                             match serde_json::to_string(&ws_event) {
                                 Ok(json) => {
-                                    if socket.send(Message::Text(json.into())).await.is_err() {
+                                    if socket.send(Message::Text(json)).await.is_err() {
                                         break; // 客户端已断开
                                     }
                                 }
@@ -1130,7 +1130,7 @@ async fn handle_ws_connection(mut socket: WebSocket, state: WebState) {
             }
             // 发送心跳 Ping
             _ = ping_interval.tick() => {
-                if socket.send(Message::Ping(vec![].into())).await.is_err() {
+                if socket.send(Message::Ping(vec![])).await.is_err() {
                     break;
                 }
             }
