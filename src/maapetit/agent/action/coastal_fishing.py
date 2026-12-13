@@ -695,6 +695,10 @@ class _PatrolSprintSync:
         self._adapter = adapter
         self.last_toggle_at: float = -999.0
         self.last_stop_at: float = -999.0
+        # 记住“上一次命令后的目标状态”，不要每个 frame 都拿光晕重判。
+        # 光晕短时误判/渐隐时，重复按同方向 Shift 会真的把奔跑反相关掉；
+        # 只有 want 跟 commanded 不同，或游戏已经把状态改成 want，才允许再按。
+        self.commanded_sprinting: bool | None = None
         # 直接持有上次触发按键的帧对象引用并用 `is` 比较（绝不用 id()，防止 numpy 释放后地址复用）。
         self.last_toggled_frame: Frame | None = None
 
@@ -709,6 +713,16 @@ class _PatrolSprintSync:
         sleep_fn: Callable[[float], object] = wall_time.sleep,
     ) -> bool:
         if cur_frame is self.last_toggled_frame:
+            return False
+        observed = bool(is_sprinting_fn(cur_frame))
+        if self.commanded_sprinting is None:
+            self.commanded_sprinting = observed
+        if self.commanded_sprinting == want:
+            # 已经命令为这个状态；即使是光晕短时误判也不重复按，避免把状态反相关掉。
+            return False
+        if observed == want:
+            # 游戏自己已经切到目标状态（例如收竿自动取消奔跑），只记录，不再按 Shift。
+            self.commanded_sprinting = want
             return False
         nxt = _ensure_patrol_sprint(
             self._runtime,
@@ -725,6 +739,7 @@ class _PatrolSprintSync:
         if nxt != self.last_toggle_at:
             self.last_toggle_at = nxt
             self.last_toggled_frame = cur_frame
+            self.commanded_sprinting = want
             if not want:
                 self.last_stop_at = nxt
             return True
@@ -5287,7 +5302,6 @@ class CoastalFishingAction(CustomAction):
                         and ahead_corridor_ratio < 0.35
                         and not (pier_seen_ticks > 0 or contour_pier_active)
                         and stall_ticks < 2
-                        and now >= sprint_hold_until
                         and corner_continuous_ticks < 20
                     )
                     if continuous_corner:
@@ -5318,7 +5332,6 @@ class CoastalFishingAction(CustomAction):
                         always_sprint
                         and not (pier_seen_ticks > 0 or contour_pier_active)
                         and stall_ticks < 2
-                        and now >= sprint_hold_until
                         and corner_continuous_ticks < 20
                     )
                     if strafe_corner:
@@ -5588,7 +5601,7 @@ class CoastalFishingAction(CustomAction):
                             "ahead_water": round(float(ahead_corridor_ratio), 3),
                             "stall_ticks": stall_ticks,
                             "stall_streak": quick_stall_streak,
-                            "recovery": f"疑似卡路 ({stall_ticks}/5)" if stall_ticks > 0 or place_warned else None,
+                            "recovery": f"疑似卡路 ({stall_ticks}/{3 if always_sprint else 5})" if stall_ticks > 0 or place_warned else None,
                         },
                         fish_shadow={
                             "state": "cooldown" if cd_remain > 0.05 else "searching",
@@ -5661,7 +5674,9 @@ class CoastalFishingAction(CustomAction):
                                 stall_ticks += 1
                             else:
                                 stall_ticks = 0
-                            if stall_ticks >= 5:
+                            if stall_ticks >= (3 if always_sprint else 5):
+                                # 全程跑时更早认定卡住：3 tick ≈1.2s，避免在凸起/死角前
+                                # 站着等 5 tick 才掉头（长局里会被看成“卡住不动”）。
                                 trigger_turnaround = True
 
                 if trigger_turnaround:
