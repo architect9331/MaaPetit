@@ -2793,7 +2793,7 @@ function generateConfig(): MxuConfig {
         })),
       ),
       schedulePolicies: inst.schedulePolicies,
-      preActions: inst.preActions,
+      preActions: inst.preActions ?? (isWebUI ? [] : undefined),
     })),
     // WebUI 模式下保留后端原始的外观 & 布局设置，避免覆盖桌面端偏好
     ...(() => {
@@ -3142,5 +3142,7 @@ export async function flushSaveConfigAsync(): Promise<void> {
     }
     return;
   }
-  await persistConfigIfDirty(state, { immediate: true });
+  if (!await persistConfigIfDirty(state, { immediate: true })) {
+    throw new Error('Failed to persist host configuration');
+  }
 }

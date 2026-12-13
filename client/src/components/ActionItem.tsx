@@ -1,3 +1,4 @@
+import { isTauri } from '@/utils/paths';
 import { useState, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, X, GripVertical } from 'lucide-react';
@@ -337,6 +338,7 @@ export function ActionItem({
       >
         <div className={clsx('min-h-0', expanded ? 'overflow-visible' : 'overflow-hidden')}>
           <div className="border-t border-border bg-bg-tertiary p-3 space-y-3">
+            {isTauri() && <>
             <FileField
               label={t('action.program')}
               value={currentAction.program}
@@ -351,6 +353,7 @@ export function ActionItem({
               placeholder={t('action.argsPlaceholder')}
               disabled={disabled}
             />
+            </>}
             <SwitchField
               label={t('action.waitForExit')}
               hint={t('action.waitForExitHintPre')}
@@ -365,7 +368,7 @@ export function ActionItem({
               onChange={(v) => updateAction({ skipIfRunning: v })}
               disabled={disabled}
             />
-            {isWindowsBackend && (
+            {isTauri() && isWindowsBackend && (
               <SwitchField
                 label={t('action.useCmd')}
                 hint={t('action.useCmdHint')}

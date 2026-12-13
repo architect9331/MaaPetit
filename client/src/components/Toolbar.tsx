@@ -11,7 +11,7 @@ import {
   StopCircle,
   Loader2,
 } from 'lucide-react';
-import { useAppStore } from '@/stores/appStore';
+import { flushSaveConfigAsync, useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import {
   isBackgroundModeEnabled,
@@ -674,12 +674,13 @@ export function Toolbar({
         let preActionControlStarted = false;
 
         if (allPreActions.length > 0) {
+          await flushSaveConfigAsync();
           preActionControlStarted = true;
           await beginPreActionControl(targetId);
 
           try {
             for (const preAction of allPreActions) {
-              const programPath = preAction.program.trim();
+              const programPath = isTauri() ? preAction.program.trim() : 'registered:' + preAction.id;
               const processName = programPath.split(/[/\\]/).pop() || programPath;
 
               // 检查是否应跳过已运行的前置程序

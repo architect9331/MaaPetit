@@ -282,6 +282,11 @@ impl AppConfigState {
             settings.remove("externalNotification");
             settings.remove("mirrorChyan");
         }
+        for instance in view["instances"].as_array_mut().into_iter().flatten() {
+            if let Some(fields) = instance.as_object_mut() {
+                fields.remove("preActions");
+            }
+        }
         Ok(view)
     }
 
@@ -419,12 +424,29 @@ impl AppConfigState {
             } else if instance["savedDevice"].is_object() {
                 replace(&mut instance["savedDevice"], &Value::Null, DEVICE);
             }
-            if instance["preActions"].is_array() && selection["preActions"].is_array() {
+            if selection["preActions"].is_array() {
                 let mut actions = Vec::new();
                 for chosen in unique(&selection["preActions"])? {
                     let mut registered = previous(&instance["preActions"], chosen);
                     if registered["id"].is_null() {
-                        return Err(CommitError::Invalid("前置程序未在宿主登记"));
+                        let source = chosen["program"]
+                            .as_str()
+                            .and_then(|value| value.strip_prefix("registered:"))
+                            .ok_or(CommitError::Invalid("前置程序未在宿主登记"))?;
+                        let mut matching = snapshot.value["instances"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|i| i["preActions"].as_array().into_iter().flatten())
+                            .filter(|a| a["id"] == source);
+                        registered = matching
+                            .next()
+                            .ok_or(CommitError::Invalid("未知前置程序"))?
+                            .clone();
+                        if matching.next().is_some() {
+                            return Err(CommitError::Invalid("前置程序标识冲突"));
+                        }
+                        registered["id"] = chosen["id"].clone();
                     }
                     replace(
                         &mut registered,
@@ -515,6 +537,15 @@ mod tests {
             config,
             change: None,
         };
+        assert!(matches!(
+            store.apply_web(change(0, config.clone())),
+            Err(CommitError::Invalid(_))
+        ));
+        let mut config = config;
+        config["instances"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("preActions");
         store.apply_web(change(0, config.clone())).unwrap();
         assert!(matches!(
             store.apply_web(change(0, config)),
@@ -534,6 +565,32 @@ mod tests {
         read["instances"].as_array_mut().unwrap().reverse();
         store.apply_web(change(1, read)).unwrap();
         assert_eq!(store.snapshot().value["instances"][0]["id"], "b");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn copying_registration_never_uses_the_submitted_command_line() {
+        let dir = std::env::temp_dir().join(format!("maapetit-actions-{}", std::process::id()));
+        let store = AppConfigState::open(&dir, &dir);
+        let data = json!({"version":"1.0","instances":[{"id":"a","name":"first","tasks":[],"preActions":[{"id":"known","program":"local.exe","args":"private"}]}],"settings":{}});
+        store.save_config(0, data).unwrap();
+        let mut config = store.web_config()["config"].take();
+        config["instances"][0]["preActions"] = json!([]);
+        config["instances"].as_array_mut().unwrap().push(json!({"id":"b","name":"second","tasks":[],"preActions":[{"id":"copy","program":"registered:known","args":"untrusted","useCmd":true}]}));
+        store
+            .apply_web(ConfigChange {
+                config,
+                change: None,
+                revision: 1,
+            })
+            .unwrap();
+        let snapshot = store.snapshot();
+        assert_eq!(snapshot.value["instances"][0]["preActions"], json!([]));
+        let copied = &snapshot.value["instances"][1]["preActions"][0];
+        assert_eq!(copied["args"], "private");
+        assert_eq!(copied["program"], "local.exe");
+        assert!(copied["useCmd"].is_null());
+        assert!(!store.web_config().to_string().contains("private"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
