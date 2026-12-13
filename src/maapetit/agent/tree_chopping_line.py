@@ -582,9 +582,13 @@ def detect_task_tiles(
 
 def _row_runs(row: Frame, x_off: int) -> list[tuple[int, int]]:
     """`[x0, x1)` runs of nonzero pixels in one mask row (`x_off` added)."""
-    padded = np.concatenate(([0], (row > 0).astype(np.int8), [0]))
-    edges = np.flatnonzero(np.diff(padded))
-    return [(int(a) + x_off, int(b) + x_off) for a, b in zip(edges[::2], edges[1::2])]
+    if not cv2.countNonZero(row):
+        return []
+    # A zero at each end closes runs touching either edge of the search window.
+    padded = np.zeros(row.size + 2, dtype=np.bool_)
+    padded[1:-1] = row
+    edges = (padded[1:] != padded[:-1]).nonzero()[0].tolist()
+    return [(a + x_off, b + x_off) for a, b in zip(edges[::2], edges[1::2])]
 
 
 def _skew_from_slope(slope: float) -> float:
@@ -727,11 +731,10 @@ def observe_line_route(frame: Frame) -> LineRouteView:
         if y < 0 or y >= h:
             return False
         x = leg_x(y)
-        xa, xb = int(max(0, x - LEG_TRACK_TOL_PX - LINE_RUN_MAX_W)), int(min(w, x + LEG_TRACK_TOL_PX + LINE_RUN_MAX_W))
-        for r0, r1 in _row_runs(visible[y, xa:xb], xa):
-            if r0 - LEG_TRACK_TOL_PX <= x <= r1 - 1 + LEG_TRACK_TOL_PX:
-                return True
-        return False
+        # Any line pixel within tolerance counts here, regardless of run width.
+        xa = max(0, math.ceil(x - LEG_TRACK_TOL_PX))
+        xb = min(w, math.floor(x + LEG_TRACK_TOL_PX) + 1)
+        return xa < xb and bool(cv2.countNonZero(visible[y, xa:xb]))
 
     def extent(direction: int) -> tuple[float, int]:
         """Rows from the feet along the leg (`-1` = up/ahead, `+1` = down/behind) up to its last seen row, and the
