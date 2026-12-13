@@ -53,7 +53,17 @@ Configure client shortcuts under **Settings -> Hotkeys**:
 | ![Address list in light mode](../../images/web-server-light.png) | ![Selected Ethernet address in dark mode](../../images/web-server-dark.png) |
 
 > [!CAUTION]
-> The local Web Server is intended for trusted home networks only and does not add an external password layer. Keep **Allow LAN Access** disabled on public Wi-Fi and never expose port `12701` directly to the public internet.
+> Paired devices can view screenshots, logs and control tasks. Protect the terminal output and do not forward the port to the public internet.
+
+## Headless service
+
+Run `./maapetitd.exe` on Windows or `./maapetitd.sh` on Linux from the full package in the game session. Keep the desktop session active. Configure instances, tasks and schedules locally first. Close the desktop client before using the same data directory.
+
+Open `http://127.0.0.1:12701/` and enter the single-use code printed in the terminal or generated in desktop Web Server settings. Terminal codes rotate on use or after ten minutes. Sessions last twelve hours. Signing out disconnects the socket. Closing the browser leaves jobs running. The browser can persist enabled flags on existing tasks. Local settings control schedules, credentials, proxies and host actions.
+
+Use `--port` to select an exact port, `--base-dir` to locate interface.json, `--data-dir` to isolate data and `--no-web` to run only the scheduler. Stop with Ctrl+C. For LAN access set `MAAPETIT_TLS_CERT` and `MAAPETIT_TLS_KEY` to paths to a trusted PEM chain and its private key outside the project. Enable LAN in desktop settings or pass `--allow-lan` to the daemon and use HTTPS with the address covered by the certificate.
+
+The scheduler records the first matching policy per instance and local minute before submission. It skips missed minutes and does not retry in the same minute after failure or restart. Automatic launch uses the saved startup instance and manual-launch preference. Unattended discovery supports one matching Win32 window or one Gamescope instance. Use desktop mode for Portal prompts, pre-actions and unsupported special tasks. Check `debug/maapetitd.log` for errors. Scheduled runs support custom and legacy webhooks.
 
 ## Online Incremental Updates & Proxy
 

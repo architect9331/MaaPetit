@@ -10,6 +10,8 @@ Tauri 的参数名与事件名由桌面入口维护，HTTP 和 WebSocket 的协�
 
 | 库 | 职责 |
 | --- | --- |
+| app | 任务计划、Agent 约束、无人值守执行和持久化定时调度 |
+| assets | 项目媒体与受控背景图导入、读取 |
 | web | Axum 路由、WebSocket、静态资源、监听生命周期和端口查询 |
 | core | 宿主退出、系统命令、文件导出、清理策略 |
 | maa | MaaFramework 加载、实例、任务、Agent、截图订阅、事件总线 |
