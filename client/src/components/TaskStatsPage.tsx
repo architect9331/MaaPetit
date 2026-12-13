@@ -65,7 +65,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { FishingProfitCard } from './FishingProfitCard';
 import { Segmented } from './ui/FeaturePage';
 
-const MODE_ORDER: readonly FishingMode[] = ['coastal', 'bazaar_bridge', 'spot', 'assist'];
+const MODE_ORDER: readonly FishingMode[] = ['coastal', 'bazaar_bridge', 'inland_lake', 'spot', 'assist'];
 type SpeciesRarityFilter = 'all' | 'rare' | 'gold' | 'purple' | 'radiant';
 
 function companionDays(firstIso?: string | null, activeDaysCount = 0): number {
