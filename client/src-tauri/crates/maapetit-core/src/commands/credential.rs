@@ -1373,7 +1373,7 @@ mod tests {
             return;
         }
         use crate::commands::credential_store::{
-            delete_with_service, get_with_service, set_with_service,
+            delete_with_service, get_with_service, list_accounts_with_service, set_with_service,
         };
         set_with_service(service, &account, "secret-value-1234")
             .expect("OS credential store is available but write failed");
@@ -1381,8 +1381,29 @@ mod tests {
             get_with_service(service, &account).unwrap().as_deref(),
             Some("secret-value-1234")
         );
+        assert!(
+            list_accounts_with_service(service)
+                .expect("list_accounts failed on the real OS store")
+                .contains(&account),
+            "written account must be enumerable"
+        );
+        // Re-writing the same account must not create a duplicate enumeration entry.
+        set_with_service(service, &account, "updated-secret-5678")
+            .expect("OS credential store is available but overwrite failed");
+        let listed = list_accounts_with_service(service).expect("list_accounts failed after rewrite");
+        assert_eq!(
+            listed.iter().filter(|item| *item == &account).count(),
+            1,
+            "rewriting one account must not duplicate it"
+        );
         delete_with_service(service, &account).unwrap();
         assert_eq!(get_with_service(service, &account).unwrap(), None);
+        assert!(
+            !list_accounts_with_service(service)
+                .expect("list_accounts failed after delete")
+                .contains(&account),
+            "deleted account must disappear from enumeration"
+        );
     }
 
     #[test]

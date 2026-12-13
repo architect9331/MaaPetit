@@ -18,6 +18,21 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::time::sleep;
 
+/// 拒绝盘符根、UNC 根与相对路径，避免维护 CLI 把整盘 MXU* 项当成“当前安装”。
+fn is_unsafe_install_dir(path: &Path) -> bool {
+    use std::path::Component;
+    let mut has_normal = false;
+    let mut has_root = false;
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => has_root = true,
+            Component::Normal(_) => has_normal = true,
+            Component::CurDir | Component::ParentDir => return true,
+        }
+    }
+    !has_root || !has_normal
+}
+
 /// 维护 CLI 的诊断输出。
 ///
 /// Windows release 构建是 windows_subsystem = "windows"，没有控制台；
@@ -238,6 +253,12 @@ fn execute_maintenance_cli(cli: &MaintenanceCli) -> i32 {
             maintenance_note!("--delete-schtasks-elevated requires a non-empty --install-dir");
             return EXIT_CLI_USAGE;
         };
+        if is_unsafe_install_dir(install_dir) {
+            maintenance_note!(
+                "--delete-schtasks-elevated refuses a drive/UNC root as --install-dir"
+            );
+            return EXIT_CLI_USAGE;
+        }
         return run_delete_schtasks_elevated(install_dir);
     }
 
@@ -250,6 +271,10 @@ fn execute_maintenance_cli(cli: &MaintenanceCli) -> i32 {
             maintenance_note!("--uninstall-cleanup requires a non-empty --install-dir");
             return EXIT_CLI_USAGE;
         };
+        if is_unsafe_install_dir(install_dir) {
+            maintenance_note!("--uninstall-cleanup refuses a drive/UNC root as --install-dir");
+            return EXIT_CLI_USAGE;
+        }
         return run_uninstall_cleanup(
             install_dir,
             cli.project.as_deref(),
@@ -259,28 +284,55 @@ fn execute_maintenance_cli(cli: &MaintenanceCli) -> i32 {
     }
 
     if cli.clear_credentials {
-        let target_project = cli
-            .project
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        return match super::credential::clear_os_credentials(target_project) {
-            Ok(report) => {
+        if let Some(raw) = cli.project.as_deref() {
+            let Some(project) = Some(raw).map(str::trim).filter(|s| !s.is_empty()) else {
                 maintenance_note!(
-                    "Cleared {} enumerated and {} fallback credential entries",
-                    report.enumerated_deleted.len(),
-                    report.fallback_attempted.len()
+                    "--clear-credentials received an empty --project; refusing to clear every project"
                 );
-                EXIT_OK
+                return EXIT_CLI_USAGE;
+            };
+            return run_clear_credentials(Some(project));
+        }
+        if let Some(install_dir) = cli
+            .install_dir
+            .as_deref()
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            if is_unsafe_install_dir(install_dir) {
+                maintenance_note!(
+                    "--clear-credentials refuses a drive/UNC root as --install-dir"
+                );
+                return EXIT_CLI_USAGE;
             }
-            Err(err) => {
-                maintenance_note!("Failed to clear credentials: {err}");
-                EXIT_RUNTIME_ERROR
-            }
-        };
+            let Some(project) = resolve_uninstall_project_name(install_dir, None) else {
+                maintenance_note!(
+                    "--clear-credentials could not determine the project from interface.json; pass --project explicitly"
+                );
+                return EXIT_CLI_USAGE;
+            };
+            return run_clear_credentials(Some(&project));
+        }
+        return run_clear_credentials(None);
     }
 
     EXIT_CLI_USAGE
+}
+
+fn run_clear_credentials(project: Option<&str>) -> i32 {
+    match super::credential::clear_os_credentials(project) {
+        Ok(report) => {
+            maintenance_note!(
+                "Cleared {} enumerated and {} fallback credential entries",
+                report.enumerated_deleted.len(),
+                report.fallback_attempted.len()
+            );
+            EXIT_OK
+        }
+        Err(err) => {
+            maintenance_note!("Failed to clear credentials: {err}");
+            EXIT_RUNTIME_ERROR
+        }
+    }
 }
 
 fn run_uninstall_cleanup(
@@ -759,7 +811,7 @@ fn delete_owned_mxu_tasks(install_dir: &str) -> Result<usize, String> {
 }
 
 #[cfg(windows)]
-fn run_elevated_schtasks_delete(install_dir: &Path, project: Option<&str>) -> Result<i32, String> {
+fn run_elevated_schtasks_delete(install_dir: &Path, _project: Option<&str>) -> Result<i32, String> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{HRESULT, PCWSTR};
@@ -786,10 +838,6 @@ fn run_elevated_schtasks_delete(install_dir: &Path, project: Option<&str>) -> Re
         "--delete-schtasks-elevated --install-dir {}",
         quote_windows_arg(&install_dir.to_string_lossy())
     );
-    if let Some(proj) = project.map(str::trim).filter(|s| !s.is_empty()) {
-        params.push_str(" --project ");
-        params.push_str(&quote_windows_arg(proj));
-    }
 
     let to_wide = |s: &OsStr| -> Vec<u16> { s.encode_wide().chain(std::iter::once(0)).collect() };
     let verb_w = to_wide(OsStr::new("runas"));
@@ -1960,6 +2008,44 @@ pub fn set_mouse_hotkeys_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maintenance_cli_rejects_empty_project_for_clear_credentials() {
+        assert_eq!(
+            maybe_run_maintenance_cli_from_args(&os_args(&[
+                "MaaPetit",
+                "--clear-credentials",
+                "--project",
+                "   "
+            ])),
+            Some(EXIT_CLI_USAGE)
+        );
+    }
+
+    #[test]
+    fn maintenance_cli_rejects_drive_root_install_dir() {
+        assert_eq!(
+            maybe_run_maintenance_cli_from_args(&os_args(&[
+                "MaaPetit",
+                "--uninstall-cleanup",
+                "--install-dir",
+                "C:\\"
+            ])),
+            Some(EXIT_CLI_USAGE)
+        );
+    }
+
+    #[test]
+    fn refuses_drive_and_unc_roots_but_accepts_real_install_dirs() {
+        assert!(is_unsafe_install_dir(Path::new("C:\\")));
+        assert!(is_unsafe_install_dir(Path::new("C:")));
+        assert!(is_unsafe_install_dir(Path::new("\\\\server\\share")));
+        assert!(is_unsafe_install_dir(Path::new("relative\\dir")));
+        assert!(!is_unsafe_install_dir(Path::new(
+            "C:\\Users\\me\\Programs\\MaaPetit"
+        )));
+        assert!(!is_unsafe_install_dir(Path::new("/home/me/MaaPetit")));
+    }
 
     fn os_args(items: &[&str]) -> Vec<OsString> {
         items.iter().map(OsString::from).collect()

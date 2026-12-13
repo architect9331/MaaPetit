@@ -101,3 +101,8 @@ pub fn get_with_service(service: &str, account: &str) -> Result<Option<String>, 
 pub fn delete_with_service(service: &str, account: &str) -> Result<(), String> {
     platform::delete(service, account)
 }
+
+#[cfg(test)]
+pub fn list_accounts_with_service(service: &str) -> Result<Vec<String>, String> {
+    platform::list_accounts(service)
+}
