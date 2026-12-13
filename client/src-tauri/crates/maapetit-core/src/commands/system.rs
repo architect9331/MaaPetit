@@ -18,6 +18,18 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::time::sleep;
 
+/// 维护 CLI 的诊断输出。
+///
+/// Windows release 构建是 windows_subsystem = "windows"，没有控制台；
+/// eprintln! 在 stderr 写入失败时会 panic，从而中断卸载清理。
+/// 这里显式忽略写入错误，保证清理流程始终执行完毕。
+macro_rules! maintenance_note {
+    ($($arg:tt)*) => {{
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -189,7 +201,7 @@ fn maybe_run_maintenance_cli_from_args(args: &[OsString]) -> Option<i32> {
                 let _ = err.print();
                 return Some(EXIT_OK);
             }
-            eprintln!("{err}");
+            maintenance_note!("{err}");
             return Some(EXIT_CLI_USAGE);
         }
     };
@@ -209,13 +221,13 @@ fn resolve_uninstall_project_name(install_dir: &Path, cli_project: Option<&str>)
 
 fn execute_maintenance_cli(cli: &MaintenanceCli) -> i32 {
     if cli.uninstall_cleanup && cli.delete_schtasks_elevated {
-        eprintln!("--uninstall-cleanup and --delete-schtasks-elevated cannot be used together");
+        maintenance_note!("--uninstall-cleanup and --delete-schtasks-elevated cannot be used together");
         return EXIT_CLI_USAGE;
     }
 
     if cli.delete_schtasks_elevated {
         if cli.clear_credentials {
-            eprintln!("--delete-schtasks-elevated cannot be combined with --clear-credentials");
+            maintenance_note!("--delete-schtasks-elevated cannot be combined with --clear-credentials");
             return EXIT_CLI_USAGE;
         }
         let Some(install_dir) = cli
@@ -223,7 +235,7 @@ fn execute_maintenance_cli(cli: &MaintenanceCli) -> i32 {
             .as_deref()
             .filter(|p| !p.as_os_str().is_empty())
         else {
-            eprintln!("--delete-schtasks-elevated requires a non-empty --install-dir");
+            maintenance_note!("--delete-schtasks-elevated requires a non-empty --install-dir");
             return EXIT_CLI_USAGE;
         };
         return run_delete_schtasks_elevated(install_dir);
@@ -235,7 +247,7 @@ fn execute_maintenance_cli(cli: &MaintenanceCli) -> i32 {
             .as_deref()
             .filter(|p| !p.as_os_str().is_empty())
         else {
-            eprintln!("--uninstall-cleanup requires a non-empty --install-dir");
+            maintenance_note!("--uninstall-cleanup requires a non-empty --install-dir");
             return EXIT_CLI_USAGE;
         };
         return run_uninstall_cleanup(
@@ -253,9 +265,16 @@ fn execute_maintenance_cli(cli: &MaintenanceCli) -> i32 {
             .map(str::trim)
             .filter(|s| !s.is_empty());
         return match super::credential::clear_os_credentials(target_project) {
-            Ok(_report) => EXIT_OK,
+            Ok(report) => {
+                maintenance_note!(
+                    "Cleared {} enumerated and {} fallback credential entries",
+                    report.enumerated_deleted.len(),
+                    report.fallback_attempted.len()
+                );
+                EXIT_OK
+            }
             Err(err) => {
-                eprintln!("Failed to clear credentials: {err}");
+                maintenance_note!("Failed to clear credentials: {err}");
                 EXIT_RUNTIME_ERROR
             }
         };
@@ -276,7 +295,7 @@ fn run_uninstall_cleanup(
     {
         let install_dir_str = install_dir.to_string_lossy();
         if let Err(err) = cleanup_hkcu_run_keys_for_install_dir(&install_dir_str) {
-            eprintln!("Failed to clean HKCU Run keys: {err}");
+            maintenance_note!("Failed to clean HKCU Run keys: {err}");
             exit_code = EXIT_RUNTIME_ERROR;
         }
 
@@ -288,10 +307,12 @@ fn run_uninstall_cleanup(
                 }
             }
             Ok(other) => {
-                exit_code = other;
+                if exit_code == EXIT_OK {
+                    exit_code = other;
+                }
             }
             Err(err) => {
-                eprintln!("Failed to clean scheduled tasks: {err}");
+                maintenance_note!("Failed to clean scheduled tasks: {err}");
                 exit_code = EXIT_RUNTIME_ERROR;
             }
         }
@@ -306,12 +327,12 @@ fn run_uninstall_cleanup(
         match resolve_uninstall_project_name(install_dir, cli_project) {
             Some(project) => {
                 if let Err(err) = super::credential::clear_os_credentials(Some(&project)) {
-                    eprintln!("Failed to clear credentials for project '{project}': {err}");
+                    maintenance_note!("Failed to clear credentials for project '{project}': {err}");
                     exit_code = EXIT_RUNTIME_ERROR;
                 }
             }
             None => {
-                eprintln!(
+                maintenance_note!(
                     "Warning: skipping credential cleanup because project name could not be determined from interface.json or --project"
                 );
             }
@@ -328,7 +349,7 @@ fn run_delete_schtasks_elevated(install_dir: &Path) -> i32 {
         match delete_owned_mxu_tasks(&install_dir_str) {
             Ok(_) => EXIT_OK,
             Err(err) => {
-                eprintln!("Failed to delete scheduled tasks: {err}");
+                maintenance_note!("Failed to delete scheduled tasks: {err}");
                 EXIT_RUNTIME_ERROR
             }
         }
@@ -742,8 +763,10 @@ fn run_elevated_schtasks_delete(install_dir: &Path, project: Option<&str>) -> Re
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{HRESULT, PCWSTR};
-    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0};
-    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    use windows::Win32::Foundation::{
+        CloseHandle, ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    };
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
     use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
@@ -795,7 +818,12 @@ fn run_elevated_schtasks_delete(install_dir: &Path, project: Option<&str>) -> Re
     }
     let handle_guard = HandleGuard(sei.hProcess);
 
-    let wait_res = unsafe { WaitForSingleObject(handle_guard.0, INFINITE) };
+    // 安全软件挂起或子进程卡死时，绝不能让卸载向导永久阻塞。
+    const ELEVATED_DELETE_TIMEOUT_MS: u32 = 60_000;
+    let wait_res = unsafe { WaitForSingleObject(handle_guard.0, ELEVATED_DELETE_TIMEOUT_MS) };
+    if wait_res == WAIT_TIMEOUT {
+        return Ok(EXIT_ELEVATION_SKIPPED);
+    }
     if wait_res != WAIT_OBJECT_0 {
         return Err(format!("WaitForSingleObject returned unexpected status: {wait_res:?}"));
     }

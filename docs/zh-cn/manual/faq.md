@@ -79,8 +79,8 @@ MaaPetit 是完全公开源码与 GitHub Actions 构建流程的开源软件。�
 
 ## 卸载 MaaPetit 与彻底清理残留
 
-- **Windows 安装版卸载**：通过「应用和功能」或安装目录下的 `Uninstall.exe` 卸载时，默认保留 `config/`、`cache/`、`logs/`、`debug/`、`debug_exports/` 与系统凭据（静默参数 `/S` 也默认保留数据且不弹 UAC）。
+- **Windows 安装版卸载**：通过「应用和功能」或安装目录下的 `Uninstall.exe` 卸载时，默认保留 `config/`、`cache/`、`logs/`、`debug/`、`debug_exports/` 与系统凭据（静默参数 `/S` 也默认保留数据且不弹 UAC；静默卸载不会清理需要管理员权限的开机自启计划任务，如需清理请使用交互式卸载或按下方手动步骤执行）。
 - **选择「删除数据」的影响**：在交互卸载中选择「是」删除数据时，除删除上述运行期目录外，若当前卸载的是系统已注册的主安装目录，还会自动清理当前 Windows 账户下该项目对应的系统凭据（`mirrorchyan-cdk`、`github-pat` 以及配置加密主密钥 `config-v2`）。
 - **与便携版共存时的保护**：系统凭据库（服务名 `com.maapetit.mxu`）在同一 Windows 账户下按项目名共享。如果你同时保留了便携版，卸载安装版时请选择「否」保留数据，避免清除共享配置加密主密钥导致便携版无法解密已有配置；反之，直接卸载未注册为主安装的次目录/便携目录时，卸载器会自动跳过凭据清理。
-- **取消 UAC 弹窗或主程序已缺失时的手动清理**：如果卸载时取消了清理高权限开机自启计划任务的 UAC 确认，可在管理员终端执行 `schtasks /delete /tn "MXU-MaaPetit" /f`（及旧版 `schtasks /delete /tn "MXU" /f`）；如需清理遗留凭据，可打开 Windows「凭据管理器 → Windows 凭据」删除 `com.maapetit.mxu/*` 条目，或运行 `MaaPetit.exe --clear-credentials`。
+- **取消 UAC 弹窗或主程序已缺失时的手动清理**：如果卸载时取消了清理高权限开机自启计划任务的 UAC 确认，可在管理员终端执行 `schtasks /delete /tn "MXU-MaaPetit" /f`（及旧版 `schtasks /delete /tn "MXU" /f`）；如需清理遗留凭据，可打开 Windows「凭据管理器 → Windows 凭据」删除 `com.maapetit.mxu/*` 条目，或运行 `MaaPetit.exe --clear-credentials --project <项目名>`（不带 `--project` 时会删除 `com.maapetit.mxu` 下**所有项目**的凭据，请仅在确认不再使用其他项目时使用）。
 - **macOS / Linux 手动清理**：请先在应用设置中关闭开机自启（或移除对应 LaunchAgent / autostart `.desktop` 文件），再从系统钥匙串（macOS 钥匙串访问 / Linux Secret Service）中删除服务名为 `com.maapetit.mxu` 的条目，或直接执行 `./MaaPetit --clear-credentials` 一键清理。

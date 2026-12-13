@@ -522,6 +522,15 @@ class InstallerPackagingTests(unittest.TestCase):
         ).group(0)
         test_key = f"Software\\MaaPetit-Test-{uuid.uuid4().hex}\\Run"
         test_root_key = test_key.rsplit("\\", 1)[0]
+        # Always remove the isolated key, even if an assertion fails mid-test.
+        self.addCleanup(
+            lambda key=test_root_key: subprocess.run(
+                ["reg.exe", "delete", "HKCU\\" + key, "/f"],
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+        )
         with tempfile.TemporaryDirectory(prefix="maapetit-nsis-runkeys-") as temp:
             root = Path(temp)
             executable = root / "runkeys.exe"

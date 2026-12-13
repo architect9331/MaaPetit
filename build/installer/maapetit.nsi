@@ -551,15 +551,23 @@ Section "Uninstall"
   keep_data_choice_done:
   ${EndIf}
   ; 4. Credential cleanup guard: only the registered primary installation may clear shared OS credentials.
+  ; ReadRegStr leaves the destination register untouched when the value is missing,
+  ; so clear it and check the error flag before normalizing (NormalizePath of an
+  ; empty string would resolve to the current directory, not to nothing).
   StrCpy $R7 0
   ${If} $R6 != ""
+    StrCpy $0 ""
+    ClearErrors
     ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
-    Push $0
-    Call un.NormalizePath
-    Pop $0
-    ${If} $0 != ""
-    ${AndIf} $0 == $R6
-      StrCpy $R7 1
+    ${IfNot} ${Errors}
+    ${AndIf} $0 != ""
+      Push $0
+      Call un.NormalizePath
+      Pop $0
+      ${If} $0 != ""
+      ${AndIf} $0 == $R6
+        StrCpy $R7 1
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   ; 5. Run maintenance cleanup before deleting MaaPetit.exe and manifest files.
@@ -607,23 +615,34 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\debug_exports"
 keep_data:
   ; 8. A portable copy must not remove another installation's registry entry.
+  ; Same rule as step 4: clear the register and honor the read error before normalizing.
+  StrCpy $0 ""
+  ClearErrors
   ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
-  Push $0
-  Call un.NormalizePath
-  Pop $0
-  ${If} $R6 != ""
+  ${IfNot} ${Errors}
   ${AndIf} $0 != ""
-  ${AndIf} $0 == $R6
-    DeleteRegKey HKCU "${UNINSTALL_KEY}"
+    Push $0
+    Call un.NormalizePath
+    Pop $0
+    ${If} $R6 != ""
+    ${AndIf} $0 != ""
+    ${AndIf} $0 == $R6
+      DeleteRegKey HKCU "${UNINSTALL_KEY}"
+    ${EndIf}
   ${EndIf}
+  StrCpy $0 ""
+  ClearErrors
   ReadRegStr $0 HKCU "Software\MaaPetit" "InstallDir"
-  Push $0
-  Call un.NormalizePath
-  Pop $0
-  ${If} $R6 != ""
+  ${IfNot} ${Errors}
   ${AndIf} $0 != ""
-  ${AndIf} $0 == $R6
-    DeleteRegKey HKCU "Software\MaaPetit"
+    Push $0
+    Call un.NormalizePath
+    Pop $0
+    ${If} $R6 != ""
+    ${AndIf} $0 != ""
+    ${AndIf} $0 == $R6
+      DeleteRegKey HKCU "Software\MaaPetit"
+    ${EndIf}
   ${EndIf}
   RMDir "$INSTDIR"
 SectionEnd
