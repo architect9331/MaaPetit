@@ -1,6 +1,6 @@
 //! Exclusion between task starts and installation.
-use std::sync::Mutex;
 use super::types::MaaState;
+use std::sync::Mutex;
 
 /// 协调更新安装与任务提交（含 Agent 启动阶段），避免任务运行中被自动更新打断重启。
 #[derive(Default)]
@@ -19,10 +19,23 @@ impl Drop for TaskStartGuard<'_> {
     }
 }
 
-pub(super) fn reserve_task_start(state: &MaaState) -> Result<TaskStartGuard<'_>, String> {
+/// Queue additions may extend a running instance. A new group must be exclusive.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Submission {
+    Group,
+    Append,
+}
+
+pub(super) fn reserve_task_start(
+    state: &MaaState,
+    kind: Submission,
+) -> Result<TaskStartGuard<'_>, String> {
     let mut activity = state.update_activity.lock().map_err(|e| e.to_string())?;
     if activity.installing {
         return Err("正在安装更新并准备重启，请稍候片刻再启动任务。".into());
+    }
+    if kind == Submission::Group && (activity.starting_tasks != 0 || has_running_tasks(state)?) {
+        return Err("已有任务正在启动或运行，请先停止当前任务组".into());
     }
     activity.starting_tasks += 1;
     Ok(TaskStartGuard(&state.update_activity))
@@ -30,9 +43,12 @@ pub(super) fn reserve_task_start(state: &MaaState) -> Result<TaskStartGuard<'_>,
 
 fn has_running_tasks(state: &MaaState) -> Result<bool, String> {
     let instances = state.instances.lock().map_err(|e| e.to_string())?;
-    Ok(instances
-        .values()
-        .any(|instance| instance.tasker.as_ref().is_some_and(|tasker| tasker.running())))
+    Ok(instances.values().any(|instance| {
+        instance
+            .tasker
+            .as_ref()
+            .is_some_and(|tasker| tasker.running())
+    }))
 }
 
 /// 尝试获取更新安装锁的核心实现（不依赖 Tauri）。
@@ -48,7 +64,11 @@ pub fn try_begin_update_install(state: &MaaState) -> Result<bool, String> {
 
 /// 释放更新安装锁的核心实现（不依赖 Tauri）。
 pub fn end_update_install(state: &MaaState) -> Result<(), String> {
-    state.update_activity.lock().map_err(|e| e.to_string())?.installing = false;
+    state
+        .update_activity
+        .lock()
+        .map_err(|e| e.to_string())?
+        .installing = false;
     Ok(())
 }
 
@@ -70,8 +90,9 @@ mod update_activity_tests {
     #[test]
     fn update_install_and_task_start_are_mutually_exclusive() {
         let state = MaaState::default();
-        let first = reserve_task_start(&state).unwrap();
-        let second = reserve_task_start(&state).unwrap();
+        let first = reserve_task_start(&state, Submission::Append).unwrap();
+        assert!(reserve_task_start(&state, Submission::Group).is_err());
+        let second = reserve_task_start(&state, Submission::Append).unwrap();
         assert!(!try_begin_update_install(&state).unwrap());
         drop(first);
         assert!(!try_begin_update_install(&state).unwrap());
@@ -79,11 +100,11 @@ mod update_activity_tests {
 
         assert!(try_begin_update_install(&state).unwrap());
         assert!(!try_begin_update_install(&state).unwrap());
-        assert!(reserve_task_start(&state).is_err());
+        assert!(reserve_task_start(&state, Submission::Append).is_err());
         verify_update_restart(&state).unwrap();
 
         state.update_activity.lock().unwrap().installing = false;
         assert!(verify_update_restart(&state).is_err());
-        reserve_task_start(&state).unwrap();
+        reserve_task_start(&state, Submission::Append).unwrap();
     }
 }

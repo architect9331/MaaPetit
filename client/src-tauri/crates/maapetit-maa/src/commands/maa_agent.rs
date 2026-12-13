@@ -1158,7 +1158,7 @@ pub async fn start_tasks(
         reset_state,
         controller_info,
     } = start;
-    let _task_start = super::update::reserve_task_start(maa_state)?;
+    let _task_start = super::update::reserve_task_start(maa_state, super::update::Submission::Group)?;
     info!("start_tasks called");
 
     info!("instance_id: {}", instance_id);
