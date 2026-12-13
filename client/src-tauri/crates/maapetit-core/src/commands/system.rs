@@ -389,6 +389,7 @@ fn run_uninstall_cleanup(
                 maintenance_note!(
                     "Warning: skipping credential cleanup because project name could not be determined from interface.json or --project"
                 );
+                exit_code = EXIT_RUNTIME_ERROR;
             }
         }
     }
@@ -822,7 +823,9 @@ fn run_elevated_schtasks_delete(install_dir: &Path) -> Result<i32, String> {
         CloseHandle, ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
-    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
     struct HandleGuard(HANDLE);
@@ -849,7 +852,7 @@ fn run_elevated_schtasks_delete(install_dir: &Path) -> Result<i32, String> {
 
     let mut sei = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI,
         lpVerb: PCWSTR(verb_w.as_ptr()),
         lpFile: PCWSTR(file_w.as_ptr()),
         lpParameters: PCWSTR(params_w.as_ptr()),
@@ -2372,6 +2375,25 @@ mod tests {
             Some("FromInterface".to_string())
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn uninstall_cleanup_clear_credentials_without_project_returns_runtime_error() {
+        let dir = make_unique_temp_dir("uninstall-missing-proj");
+        let dir_str = dir.to_string_lossy().into_owned();
+        let args = os_args(&[
+            "MaaPetit",
+            "--uninstall-cleanup",
+            "--install-dir",
+            &dir_str,
+            "--clear-credentials",
+            "--no-elevation",
+        ]);
+        assert_eq!(
+            maybe_run_maintenance_cli_from_args(&args),
+            Some(EXIT_RUNTIME_ERROR)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
