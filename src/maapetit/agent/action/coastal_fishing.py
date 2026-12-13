@@ -5450,7 +5450,7 @@ class CoastalFishingAction(CustomAction):
                 turn_in_place_yaw_accum = 0
 
                 if steer_dx != 0:
-                    _nav_ctrl._nav_ctrl.relative_camera(runtime.controller, steer_dx, 0, humanize=False)
+                    _nav_ctrl.relative_camera(runtime.controller, steer_dx, 0, humanize=False)
                 last_err_x = err_x
 
                 # 7. Hold forward key to patrol along the shoreline & sync no-stamina auto-sprint.
