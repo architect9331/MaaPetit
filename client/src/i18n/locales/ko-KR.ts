@@ -1009,6 +1009,19 @@ export default {
   },
 
   // 로그
+  runHistory: {
+    title: '실행 기록',
+    empty: '실행 기록 없음',
+    error: '기록을 불러올 수 없습니다',
+    manual: '수동',
+    schedule: '예약',
+    startup: '자동 시작',
+    completed: '완료',
+    failed: '실패',
+    stopped: '중지',
+    rejected: '시작 실패',
+    skipped: '건너뜀',
+  },
   logs: {
     title: '실행 로그',
     clear: '지우기',

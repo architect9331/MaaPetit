@@ -224,6 +224,7 @@ mod tests {
     }
 }
 
+pub mod history;
 mod options;
 pub mod preflight;
 mod runner;

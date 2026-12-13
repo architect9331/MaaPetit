@@ -997,6 +997,19 @@ export default {
   },
 
   // 日誌/資訊流
+  runHistory: {
+    title: '執行歷史',
+    empty: '尚無執行記錄',
+    error: '無法讀取執行歷史',
+    manual: '手動',
+    schedule: '排程',
+    startup: '自動啟動',
+    completed: '已完成',
+    failed: '失敗',
+    stopped: '已停止',
+    rejected: '啟動失敗',
+    skipped: '已略過',
+  },
   logs: {
     title: '執行日誌',
     clear: '清空',

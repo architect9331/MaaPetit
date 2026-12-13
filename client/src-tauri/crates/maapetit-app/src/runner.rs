@@ -1,10 +1,11 @@
 //! Headless execution of saved instances without a browser or a WebView.
 use super::{
+    history::{Outcome, Run, Trigger},
     options::{items, Options},
     schedule, RunPlan,
 };
 use maapetit_config::AppConfigState;
-use maapetit_maa::{self as maa, ControllerConfig, EventBus, MaaState, TaskStart, TaskStatus};
+use maapetit_maa::{self as maa, ControllerConfig, EventBus, MaaState, TaskStart};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 
@@ -212,37 +213,30 @@ impl Runner {
         plan.start(self.events.clone(), &self.maa).await
     }
 
-    async fn execute(&self, id: &str) {
-        self.report(id, self.launch(id).await).await;
+    async fn execute(&self, id: &str, trigger: Trigger) {
+        let run = Run::new(id, trigger);
+        self.report(id, run, self.launch(id).await).await;
     }
 
     /// Observe a group independently of the HTTP connection that submitted it.
-    async fn report(&self, id: &str, result: Result<maa::TaskGroup, String>) {
-        let outcome = match result {
-            Err(err) => {
-                log::error!("Failed to start {id}: {err}");
-                "sendWhenError"
+    async fn report(&self, id: &str, run: Run, result: Result<maa::TaskGroup, String>) {
+        if let Ok(group) = &result {
+            log::info!("Started {id} with {} tasks", group.ids().len());
+            while group.running() {
+                tokio::time::sleep(Duration::from_millis(200)).await;
             }
-            Ok(tasks) => {
-                log::info!("Started {id} with {} tasks", tasks.ids().len());
-                while tasks.running() {
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                }
-                if tasks.stopped() {
-                    "sendWhenStopped"
-                } else if tasks.ids().len() == tasks.expected()
-                    && tasks
-                        .statuses()
-                        .iter()
-                        .all(|s| matches!(s, TaskStatus::Succeeded))
-                {
-                    "sendWhenComplete"
-                } else {
-                    "sendWhenError"
-                }
-            }
-        };
+        } else if let Err(err) = &result {
+            log::error!("Failed to start {id}: {err}");
+        }
+        let record = run.finish(result.as_ref().ok(), Outcome::Rejected);
+        drop(result);
+        let outcome = record.outcome.preference();
+        record.save(self.config.data()).await;
         log::info!("Finished {id}: {outcome}");
+        maa::emit_state_changed(&self.events, id, "run-finished");
+        if self.events.has_sink() {
+            return;
+        }
         let snapshot = self.config.snapshot();
         let notifications = &snapshot.value["settings"]["externalNotification"];
         if notifications["delivery"]["enable"] == true && notifications["delivery"][outcome] == true
@@ -269,12 +263,14 @@ pub async fn unattended(config: Arc<AppConfigState>, maa: Arc<MaaState>, events:
         maa,
         events,
     };
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
     if let Some(id) = schedule::startup(&config.snapshot().value, false, None) {
-        let _ = tx.send(id);
+        let _ = tx.try_send((id, Trigger::Startup));
     }
     let clock = schedule::run(config, move |trigger| {
-        let _ = tx.send(trigger.instance);
+        if let Err(e) = tx.try_send((trigger.instance, Trigger::Schedule)) {
+            log::error!("Schedule dispatch failed: {e}");
+        }
     });
     tokio::pin!(clock);
     let mut running = tokio::task::JoinSet::new();
@@ -283,11 +279,14 @@ pub async fn unattended(config: Arc<AppConfigState>, maa: Arc<MaaState>, events:
     loop {
         tokio::select! {
             ()=&mut clock=>return,
-            Some(id)=rx.recv()=>{
+            Some((id,trigger))=rx.recv()=>{
                 if busy.insert(id.clone()){
                     let runner=runner.clone();
-                    running.spawn(async move{runner.execute(&id).await;id});
-                }else{log::warn!("Skipping overlapping trigger for {id}");}
+                    running.spawn(async move{runner.execute(&id,trigger).await;id});
+                }else{
+                    log::warn!("Skipping overlapping trigger for {id}");
+                    Run::new(&id,trigger).finish(None,Outcome::Skipped).save(runner.config.data()).await;
+                }
             }
             Some(result)=running.join_next()=>match result{
                 Ok(id)=>{busy.remove(&id);}
@@ -306,18 +305,19 @@ impl RunPlan {
         maa: &Arc<MaaState>,
     ) -> Result<Vec<i64>, String> {
         let id = self.0.instance_id.clone();
+        let run = Run::new(&id, Trigger::Manual);
         let result = self.start(events.clone(), maa).await;
         let response = result
             .as_ref()
             .map(|group| group.ids().to_vec())
             .map_err(Clone::clone);
-        if !events.has_sink() {
+        {
             let runner = Runner {
                 config: config.clone(),
                 maa: maa.clone(),
                 events,
             };
-            tokio::spawn(async move { runner.report(&id, result).await });
+            tokio::spawn(async move { runner.report(&id, run, result).await });
         }
         response
     }

@@ -1012,6 +1012,19 @@ export default {
   },
 
   // Logs
+  runHistory: {
+    title: 'Run history',
+    empty: 'No runs yet',
+    error: 'Could not load run history',
+    manual: 'Manual',
+    schedule: 'Scheduled',
+    startup: 'Startup',
+    completed: 'Completed',
+    failed: 'Failed',
+    stopped: 'Stopped',
+    rejected: 'Could not start',
+    skipped: 'Skipped',
+  },
   logs: {
     title: 'Logs',
     clear: 'Clear',

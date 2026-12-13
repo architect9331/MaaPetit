@@ -996,6 +996,19 @@ export default {
   },
 
   // 日志/信息流
+  runHistory: {
+    title: '运行历史',
+    empty: '暂无运行记录',
+    error: '读取运行历史失败',
+    manual: '手动',
+    schedule: '定时',
+    startup: '自启动',
+    completed: '已完成',
+    failed: '失败',
+    stopped: '已停止',
+    rejected: '启动失败',
+    skipped: '已跳过',
+  },
   logs: {
     title: '运行日志',
     clear: '清空',

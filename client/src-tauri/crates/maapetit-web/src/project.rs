@@ -73,3 +73,15 @@ pub(super) async fn preflight(
         &[],
     ))
 }
+
+/// Return only run timing, task identifiers and statuses.
+pub(super) async fn history(State(state): State<WebState>) -> impl IntoResponse {
+    match tokio::task::spawn_blocking(move || {
+        maapetit_app::history::records(state.app_config.data())
+    })
+    .await
+    {
+        Ok(Ok(records)) => Json(records).into_response(),
+        _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}

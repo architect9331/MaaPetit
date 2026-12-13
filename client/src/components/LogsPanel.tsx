@@ -1,3 +1,4 @@
+import { RunHistory } from './RunHistory';
 import {
   memo,
   useRef,
@@ -408,6 +409,7 @@ export function LogsPanel({
             )}
           </button>
           <div className="flex items-center gap-1.5 shrink-0">
+            <RunHistory instance={activeInstanceId} />
             {(!isMobile || isTauri()) && (
               <button
                 type="button"
@@ -475,6 +477,7 @@ export function LogsPanel({
         >
           <span className="text-sm font-medium text-text-primary">{t('logs.title')}</span>
           <div className="flex items-center gap-1.5 shrink-0">
+            <RunHistory instance={activeInstanceId} />
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -543,7 +546,8 @@ export function LogsPanel({
               )}
             </>
           }
-          headerRight={
+          headerRight={<>
+            <RunHistory instance={activeInstanceId} />
             <button
               type="button"
               onClick={handleClear}
@@ -559,7 +563,7 @@ export function LogsPanel({
             >
               <Eraser className="w-3.5 h-3.5" />
             </button>
-          }
+          </>}
           bodyClassName="overflow-hidden bg-bg-elevated"
         >
           <div

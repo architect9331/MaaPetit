@@ -1042,3 +1042,9 @@ pub fn read_background(
         .map(|asset| tauri::ipc::Response::new(asset.bytes))
         .map_err(|e| e.to_string())
 }
+
+/// History shared with the headless host.
+#[tauri::command]
+pub fn run_history(state: State<'_, Arc<AppConfigState>>) -> Result<Vec<maapetit_app::history::Record>, String> {
+    maapetit_app::history::records(state.data()).map_err(|error| error.to_string())
+}

@@ -1016,6 +1016,19 @@ export default {
   },
 
   // ログ
+  runHistory: {
+    title: '実行履歴',
+    empty: '履歴はありません',
+    error: '履歴を読み込めません',
+    manual: '手動',
+    schedule: 'スケジュール',
+    startup: '自動起動',
+    completed: '完了',
+    failed: '失敗',
+    stopped: '停止',
+    rejected: '起動失敗',
+    skipped: 'スキップ',
+  },
   logs: {
     title: '実行ログ',
     clear: 'クリア',
