@@ -1528,10 +1528,9 @@ async fn handle_load_resource(
     }
 
     let events = state.events.clone();
-    let on_event: Arc<dyn Fn(&str, &str) + Send + Sync + 'static> =
-        Arc::new(move |msg: &str, detail: &str| {
-            emit_callback_event(&events, msg, detail);
-        });
+    let on_event = Arc::new(move |msg: &str, detail: &str| {
+        emit_callback_event(&events, msg, detail);
+    });
 
     match load_resource_impl(
         &state.maa_state,
