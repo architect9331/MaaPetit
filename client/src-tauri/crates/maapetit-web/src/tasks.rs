@@ -1,0 +1,202 @@
+//! Tasks HTTP endpoints.
+use super::*;
+
+/// POST /api/maa/instances/:id/tasks/run
+/// 运行一批任务（不启动 agent，适用于已连接的实例）
+/// Body: `[{"entry": "TaskName", "pipelineOverride": "{}", "selected_task_id": "..." }]`
+pub(super) async fn run_task(
+    State(state): State<WebState>,
+    axum::extract::Path(instance_id): axum::extract::Path<String>,
+    Json(tasks): Json<Vec<TaskConfig>>,
+) -> impl IntoResponse {
+    if tasks
+        .iter()
+        .any(|task| maapetit_app::check_entry(&state.app_config, &task.entry, false).is_err())
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut task_ids = Vec::new();
+    let maa = state.maa_state;
+
+    for task in &tasks {
+        match maapetit_maa::run_task(
+            &state.events,
+            &maa,
+            &instance_id,
+            &task.entry,
+            &task.pipeline_override,
+            task.selected_task_id.as_deref(),
+        ) {
+            Ok(id) => task_ids.push(id),
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    emit_state_changed(&state.events, &instance_id, "task-started");
+
+    Json(serde_json::json!({ "taskIds": task_ids })).into_response()
+}
+
+/// POST /api/maa/instances/:id/tasks/start 请求体
+#[derive(serde::Deserialize)]
+pub(super) struct StartTasksRequest {
+    tasks: Vec<TaskConfig>,
+    #[serde(default)]
+    agent_configs: Option<Vec<AgentConfig>>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    tcp_compat_mode: Option<bool>,
+    #[serde(default)]
+    pi_envs: Option<std::collections::HashMap<String, String>>,
+    #[serde(default)]
+    reset_state: Option<bool>,
+    /// 当前 controller 描述，仅用于遥测埋点
+    #[serde(default)]
+    controller_info: Option<maapetit_telemetry::ControllerInfo>,
+}
+
+/// POST /api/maa/instances/:id/tasks/start
+/// 启动任务（支持 Agent），与 Tauri invoke `maa_start_tasks` 使用同一套实现
+pub(super) async fn start_tasks(
+    State(state): State<WebState>,
+    axum::extract::Path(instance_id): axum::extract::Path<String>,
+    Json(body): Json<StartTasksRequest>,
+) -> impl IntoResponse {
+    let plan = maapetit_app::RunPlan::parse(
+        &state.app_config,
+        TaskStart {
+            instance_id,
+            tasks: body.tasks,
+            agent_configs: body.agent_configs,
+            cwd: body.cwd.unwrap_or_default(),
+            tcp_compat_mode: body.tcp_compat_mode.unwrap_or(false),
+            pi_envs: body.pi_envs,
+            reset_state: body.reset_state.unwrap_or(true),
+            controller_info: body.controller_info,
+        },
+    );
+    let plan = match plan {
+        Ok(plan) => plan,
+        Err(error) => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({"error":error})),
+            )
+                .into_response()
+        }
+    };
+    match plan.start(state.events.clone(), &state.maa_state).await {
+        Ok(task_ids) => Json(serde_json::json!({ "taskIds": task_ids })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+/// POST /api/maa/instances/:id/tasks/stop
+/// 停止当前实例的任务
+pub(super) async fn stop_task(
+    State(state): State<WebState>,
+    axum::extract::Path(instance_id): axum::extract::Path<String>,
+) -> impl IntoResponse {
+    match maapetit_maa::stop_task(&state.maa_state, &instance_id) {
+        Ok(()) => {
+            emit_state_changed(&state.events, &instance_id, "task-stopped");
+            Json(serde_json::json!({ "ok": true })).into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+/// POST /api/maa/instances/:id/tasks/:task_id/pipeline 请求体
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct OverridePipelineRequest {
+    pipeline_override: String,
+}
+
+/// POST /api/maa/instances/:id/tasks/:task_id/pipeline
+/// 覆盖已提交任务的 Pipeline 配置，与 Tauri invoke `maa_override_pipeline` 使用同一套实现
+pub(super) async fn override_pipeline(
+    State(state): State<WebState>,
+    axum::extract::Path((instance_id, task_id)): axum::extract::Path<(String, i64)>,
+    Json(body): Json<OverridePipelineRequest>,
+) -> impl IntoResponse {
+    match maapetit_maa::override_pipeline(
+        &state.maa_state,
+        &instance_id,
+        task_id,
+        &body.pipeline_override,
+    ) {
+        Ok(success) => Json(serde_json::json!({ "success": success })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+/// POST /api/maa/instances/:id/agent/stop
+/// 停止 Agent 并断开连接，与 Tauri invoke `maa_stop_agent` 使用同一套实现
+pub(super) async fn stop_agent(
+    State(state): State<WebState>,
+    axum::extract::Path(instance_id): axum::extract::Path<String>,
+) -> impl IntoResponse {
+    match maapetit_maa::stop_agent(&state.maa_state, &instance_id) {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+/// POST /api/maa/instances/:id/click
+///
+/// Body: `{ "x": 100, "y": 200 }`
+#[derive(serde::Deserialize)]
+pub(super) struct PostClickRequest {
+    x: i32,
+    y: i32,
+}
+
+pub(super) async fn post_click(
+    State(state): State<WebState>,
+    axum::extract::Path(instance_id): axum::extract::Path<String>,
+    body: Result<Json<PostClickRequest>, axum::extract::rejection::JsonRejection>,
+) -> impl IntoResponse {
+    let body = match body {
+        Ok(Json(b)) => b,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": err.body_text() })),
+            )
+                .into_response();
+        }
+    };
+
+    match maapetit_maa::post_click(&state.maa_state, &instance_id, body.x, body.y) {
+        Ok(id) => (StatusCode::OK, Json(serde_json::json!({ "clickId": id }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
