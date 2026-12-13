@@ -42,6 +42,7 @@ INLAND_LOWER_READY_MAX_DIST_PX: float = 520.0
 
 INLAND_AI_CONF_FISH: float = 0.30
 INLAND_AI_CONF_GOLD: float = 0.36
+INLAND_AI_ESCAPE_CONF_FISH: float = 0.22
 INLAND_WATER_MAX_DIST_PX: float = 28.0
 INLAND_LAND_BARRIER_MAX_SPAN_PX: float = 180.0
 _BARRIER_RAY_SAMPLES: int = 32
@@ -60,8 +61,14 @@ def _build_inland_exclusion_mask(
     *,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
     mask_route_line: bool = True,
+    water_mask: Frame | None = None,
 ) -> Frame:
-    """Mask HUD, player sprite + nickname strip, and the narrow white-line strip on the road."""
+    """Mask HUD, player sprite + nickname strip, and the narrow white-line strip on the road.
+
+    When `water_mask` is provided, pixels inside water are never excluded by HSV white-line
+    detection so white aiming reticles, bobber ripples, and cast fishing lines over the pond
+    never blind fish shadow detection.
+    """
     h, w = bgr.shape[:2]
     mask = _fish_hud_mask(bgr).copy()
     mask[build_player_sprite_mask(h, w) > 0] = 255
@@ -73,11 +80,58 @@ def _build_inland_exclusion_mask(
 
     if mask_route_line:
         line = detect_route_line(bgr)
+        wm: Frame | None = None
+        if water_mask is not None and water_mask.ndim >= 2 and water_mask.size > 0:
+            wm = (
+                water_mask
+                if water_mask.shape[:2] == (h, w)
+                else cv2.resize(water_mask, (w, h), interpolation=cv2.INTER_NEAREST)
+            )
+            line = line.copy()
+            line[wm > 0] = 0
         if int(np.count_nonzero(line)) > 0:
             # Dilate ~24 px around the white line (stays inside the ~90 px soil road, rejecting dirt-bank edges).
             road_strip = cv2.dilate(line, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (49, 49)))
+            if wm is not None:
+                road_strip[wm > 0] = 0
             mask[road_strip > 0] = 255
     return mask
+
+
+def _classify_water_lighting(bgr: Frame, water_mask: Frame | None) -> tuple[bool, bool]:
+    """Return `(is_warm_sunset, is_dim_night)` from pixels strictly inside `water_mask`."""
+    if water_mask is None or water_mask.ndim < 2 or water_mask.size == 0 or bgr.ndim != 3:
+        return (False, False)
+    h, w = bgr.shape[:2]
+    wm = water_mask if water_mask.shape[:2] == (h, w) else cv2.resize(water_mask, (w, h), interpolation=cv2.INTER_NEAREST)
+    # Subsample by 4x for <0.1 ms latency
+    sub_mask = wm[::4, ::4] > 0
+    if int(np.count_nonzero(sub_mask)) < 120:
+        return (False, False)
+    pix = bgr[::4, ::4][sub_mask]
+    mean_b = float(pix[:, 0].mean())
+    mean_g = float(pix[:, 1].mean())
+    mean_r = float(pix[:, 2].mean())
+    is_warm_sunset = mean_b < mean_g * 0.78 and mean_b < 72.0 and mean_g >= 30.0
+    is_dim_night = max(mean_b, mean_g, mean_r) < 88.0
+    return (is_warm_sunset, is_dim_night)
+
+
+def _normalize_water_for_fish_det(bgr: Frame, *, is_warm_sunset: bool) -> Frame:
+    """Shift warm golden-olive sunset water (or dim dusk/night water) toward daylight cyan-teal for `fish_det`."""
+    f = bgr.astype(np.float32)
+    if is_warm_sunset:
+        b, g, r = f[:, :, 0], f[:, :, 1], f[:, :, 2]
+        out = np.stack(
+            (
+                np.clip(g * 1.45 + b * 0.25, 0.0, 255.0),
+                np.clip(g * 1.25 + b * 0.15, 0.0, 255.0),
+                np.clip(r * 0.72 + b * 0.15, 0.0, 255.0),
+            ),
+            axis=-1,
+        )
+        return out.astype(np.uint8)
+    return np.clip(f * 1.42 + 14.0, 0.0, 255.0).astype(np.uint8)
 
 
 def detect_inland_fish_shadows(
@@ -109,21 +163,51 @@ def detect_inland_fish_shadows(
         bgr,
         player_xy=player_xy,
         mask_route_line=mask_route_line,
+        water_mask=eff_water,
     )
     eff_max_y = int(bgr.shape[0]) if max_y is None else int(max_y)
-    ai_hits = fish_ai.detect(
-        bgr,
-        conf_fish=conf_fish,
-        conf_gold=conf_gold,
-        min_y=65,
-        max_y=eff_max_y,
-        hud_mask=hud_and_land,
-        exclude_xy=exclude_xy,
-        water_mask=eff_water,
-        max_water_dist_px=INLAND_WATER_MAX_DIST_PX if eff_water is not None else None,
-        pier_mask=None,
-        player_xy=player_xy,
+    ai_hits = list(
+        fish_ai.detect(
+            bgr,
+            conf_fish=conf_fish,
+            conf_gold=conf_gold,
+            min_y=65,
+            max_y=eff_max_y,
+            hud_mask=hud_and_land,
+            exclude_xy=exclude_xy,
+            water_mask=eff_water,
+            max_water_dist_px=INLAND_WATER_MAX_DIST_PX if eff_water is not None else None,
+            pier_mask=None,
+            player_xy=player_xy,
+        )
     )
+
+    is_warm_sunset, is_dim_night = _classify_water_lighting(bgr, eff_water)
+    if eff_water is not None and (is_warm_sunset or is_dim_night):
+        norm_bgr = _normalize_water_for_fish_det(bgr, is_warm_sunset=is_warm_sunset)
+        extra_hits = fish_ai.detect(
+            norm_bgr,
+            conf_fish=conf_fish,
+            conf_gold=conf_gold,
+            min_y=65,
+            max_y=eff_max_y,
+            hud_mask=hud_and_land,
+            exclude_xy=exclude_xy,
+            water_mask=eff_water,
+            max_water_dist_px=INLAND_WATER_MAX_DIST_PX,
+            pier_mask=None,
+            player_xy=player_xy,
+        )
+        for eh in extra_hits:
+            dup_idx = next(
+                (i for i, h0 in enumerate(ai_hits) if math.hypot(eh.cx - h0.cx, eh.cy - h0.cy) <= 38.0),
+                None,
+            )
+            if dup_idx is None:
+                ai_hits.append(eh)
+            elif eh.confidence > ai_hits[dup_idx].confidence:
+                ai_hits[dup_idx] = eh
+
     if not ai_hits:
         return []
 
@@ -299,11 +383,18 @@ def detect_inland_bobber(
     wm_roi[:, int(round(w * 1160.0 / 1280.0)) :] = 0
     # Exclude bottom-right [Z] food & [Tab] tool HUD slots so food icons never match as a bobber.
     wm_roi[int(round(h * 525.0 / 720.0)) :, int(round(w * 1005.0 / 1280.0)) :] = 0
+    # Exclude the character sprite & hands/cuffs so pinkish sleeves near the bank never match as a bobber.
+    player_excl = build_player_sprite_mask(h, w).copy()
+    pcx = int(round(float(PLAYER_TILE_CENTER_XY[0]) * w / 1280.0))
+    pcy = int(round(float(PLAYER_TILE_CENTER_XY[1]) * h / 720.0))
+    cv2.circle(player_excl, (pcx, pcy), int(round(78.0 * min(w / 1280.0, h / 720.0))), (255,), -1)
+    wm_roi[player_excl > 0] = 0
     if int(np.count_nonzero(wm_roi)) < 1500:
         return None
 
-    # Dilate water mask so the small non-water cutout around the bright bobber + fishing line stays included.
-    wm_dilated = cv2.dilate(wm_roi, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (57, 57)))
+    # Dilate moderately so a small non-water cutout right on the bobber stays included, without reaching shore/player.
+    wm_dilated = cv2.dilate(wm_roi, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (29, 29)))
+    wm_dilated[player_excl > 0] = 0
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     h_ch, s_ch, v_ch = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
     red = (
@@ -326,10 +417,23 @@ def detect_inland_bobber(
         if max(bw, bh) / max(1.0, float(min(bw, bh))) > 2.2:
             continue
         cx, cy = float(centroids[lbl][0]), float(centroids[lbl][1])
-        x0, x1 = max(0, int(cx) - 56), min(w, int(cx) + 57)
-        y0, y1 = max(0, int(cy) - 56), min(h, int(cy) + 57)
+        ix, iy = int(round(cx)), int(round(cy))
+        x0, x1 = max(0, ix - 56), min(w, ix + 57)
+        y0, y1 = max(0, iy - 56), min(h, iy + 57)
         water_ring = float(np.mean(wm_roi[y0:y1, x0:x1] > 0))
-        if water_ring < 0.45:
+        if water_ring < 0.52:
+            continue
+        # Require open water on all 4 cardinal sides so a character sleeve/hand at the bank edge never matches.
+        sides_in_water = 0
+        for sx0, sx1, sy0, sy1 in (
+            (max(0, ix - 56), max(0, ix - 14), max(0, iy - 18), min(h, iy + 19)),
+            (min(w, ix + 14), min(w, ix + 56), max(0, iy - 18), min(h, iy + 19)),
+            (max(0, ix - 18), min(w, ix + 19), max(0, iy - 56), max(0, iy - 14)),
+            (max(0, ix - 18), min(w, ix + 19), min(h, iy + 14), min(h, iy + 56)),
+        ):
+            if sx1 > sx0 and sy1 > sy0 and float(np.mean(wm_roi[sy0:sy1, sx0:sx1] > 0)) >= 0.22:
+                sides_in_water += 1
+        if sides_in_water < 4:
             continue
         lx0, lx1 = max(0, int(cx) - 24), min(w, int(cx) + 25)
         ly0, ly1 = max(0, int(cy) - 24), min(h, int(cy) + 25)

@@ -119,6 +119,38 @@ class InlandFishingVisionTests(unittest.TestCase):
         self.assertIsNone(fake_ai.calls[0]["water_mask"])
         self.assertEqual([(round(f.cx), round(f.cy)) for f in found], [(340, 320)])
 
+        # Also verify white aiming reticle / fishing line pixels INSIDE water_mask are NOT masked as route line,
+        # and warm olive sunset water automatically triggers the daylight-normalized dual pass.
+        sunset_frame = np.full((720, 1280, 3), (35, 67, 64), dtype=np.uint8)
+        import cv2
+        cv2.circle(sunset_frame, (860, 360), 28, (245, 245, 245), 3)  # bright white reticle ring on water
+        wm = np.zeros((720, 1280), dtype=np.uint8)
+        wm[150:650, 700:1200] = 255
+        dual_calls: list[float] = []
+
+        class _SunsetFishAI:
+            def detect(self, bgr, **kwargs):
+                mean_b = float(bgr[300:420, 800:920, 0].mean())
+                dual_calls.append(mean_b)
+                hud = kwargs.get("hud_mask")
+                # Verify reticle center in water is NOT masked out!
+                assert hud is None or hud[360, 860] == 0
+                # Simulate sunset fish only being detected on the daylight-normalized pass (higher blue channel).
+                if mean_b > 80.0:
+                    return [
+                        FishDetection(
+                            cx=860.0, cy=360.0, box=(835, 340, 50, 40), area_px=1000,
+                            confidence=0.88, is_gold=False, dist_to_player=228.0,
+                        )
+                    ]
+                return []
+
+        with patch("maapetit.agent.inland_fishing_vision.get_fish_detector", return_value=_SunsetFishAI()):
+            sunset_found = detect_inland_fish_shadows(sunset_frame, water_mask=wm)
+        self.assertEqual(len(dual_calls), 2)
+        self.assertGreater(dual_calls[1], dual_calls[0] + 40.0)
+        self.assertEqual([(round(f.cx), round(f.cy)) for f in sunset_found], [(860, 360)])
+
     def test_land_barrier_detects_grass_bridge_and_wide_peninsula_but_allows_adjacent_pond(self) -> None:
         # 1. Adjacent pond right next to player on the right (x >= 710): reachable!
         adj_mask = np.zeros((720, 1280), dtype=np.uint8)
@@ -634,22 +666,45 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertFalse(chk2(frame, 103.1, 100.0))
         self.assertFalse(chk2(frame, 103.5, 100.0))
 
-        # 3. Empty detection frame respects longer grace period before escaping.
+        # 3. Empty detection frame respects extended grace period (11.5s + 5 streaks) so biting fish aren't yanked early,
+        #    and skips empty retraction completely if water segmentation collapsed.
         chk3, _ = ilf._make_inland_escape_checker(lambda _f: [], drop_xy)
-        self.assertFalse(chk3(frame, 102.7, 100.0))
-        self.assertFalse(chk3(frame, 103.2, 100.0))
-        self.assertFalse(chk3(frame, 103.7, 100.0))
-        self.assertFalse(chk3(frame, 104.7, 100.0))
-        self.assertFalse(chk3(frame, 105.1, 100.0))
-        self.assertTrue(chk3(frame, 105.5, 100.0))
+        self.assertFalse(chk3(frame, 105.5, 100.0))
+        self.assertFalse(chk3(frame, 110.0, 100.0))
+        self.assertFalse(chk3(frame, 111.6, 100.0))
+        self.assertFalse(chk3(frame, 112.0, 100.0))
+        self.assertFalse(chk3(frame, 112.4, 100.0))
+        self.assertFalse(chk3(frame, 112.8, 100.0))
+        self.assertTrue(chk3(frame, 113.2, 100.0))
 
-        # 4. Bogus drifted drop_xy on top of a far fish is overridden by the real floating bobber in water_mask.
+        collapsed_seg = InlandSegResult(
+            white_line_mask=np.zeros((720, 1280), dtype=np.uint8),
+            water_mask=np.zeros((720, 1280), dtype=np.uint8),
+            white_line_px=0,
+            water_px=3000,
+        )
+        chk_col, _ = ilf._make_inland_escape_checker(
+            lambda _f: [],
+            drop_xy,
+            segment_frame=lambda _f: collapsed_seg,
+            detect_fish_with_water=lambda _f, _w: [],
+        )
+        for t in (112.0, 112.5, 113.0, 113.5, 114.0, 114.5):
+            self.assertFalse(chk_col(frame, t, 100.0))
+
+        # 4. Bogus drifted drop_xy on top of a far fish is overridden by the real floating bobber in water_mask,
+        #    while a pinkish sleeve cuff sitting on the shore edge (water only on one side) is rejected.
         bobber_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         bobber_frame[180:600, 620:1150] = (90, 120, 50)  # green pond water
         wm = np.zeros((720, 1280), dtype=np.uint8)
         wm[180:600, 620:1150] = 255
-        # Draw white water ripple + red bobber cap at (748, 332).
         import cv2
+        # Sleeve cuff on left bank edge (x=622, water only on right side) -> rejected!
+        sleeve_only = bobber_frame.copy()
+        cv2.circle(sleeve_only, (622, 360), 14, (225, 225, 225), 2)
+        cv2.circle(sleeve_only, (622, 360), 7, (50, 75, 195), -1)
+        self.assertIsNone(detect_inland_bobber(sleeve_only, wm))
+        # Draw white water ripple + red bobber cap surrounded by water at (748, 332) -> detected!
         cv2.circle(bobber_frame, (748, 332), 14, (225, 225, 225), 2)
         cv2.circle(bobber_frame, (748, 332), 7, (50, 75, 195), -1)
         self.assertIsNotNone(detect_inland_bobber(bobber_frame, wm))

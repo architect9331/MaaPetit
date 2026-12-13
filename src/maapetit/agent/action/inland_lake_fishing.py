@@ -103,6 +103,7 @@ from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.img_types import Frame
 from maapetit.agent.inland_ai import InlandSegmenterAI, InlandSegResult, get_inland_segmenter
 from maapetit.agent.inland_fishing_vision import (
+    INLAND_AI_ESCAPE_CONF_FISH,
     SKIP_ZONE_OUT_OF_RANGE_TTL_S,
     SKIP_ZONE_TTL_S,
     SkipZone,
@@ -157,7 +158,7 @@ STEP_UNIT_S: float = 0.24
 FISH_CONFIRM_SETTLE_S: float = 0.12
 FISH_CONFIRM_MATCH_PX: float = 95.0
 ESCAPE_CHECK_AFTER_S: float = 2.6
-ESCAPE_EMPTY_CHECK_AFTER_S: float = 4.6
+ESCAPE_EMPTY_CHECK_AFTER_S: float = 11.5
 ESCAPE_STALE_CHECK_AFTER_S: float = 7.5
 ESCAPE_CHECK_INTERVAL_S: float = 0.35
 ESCAPE_CHECK_RADIUS_PX: float = 105.0
@@ -165,6 +166,8 @@ ESCAPE_STALE_RADIUS_PX: float = 75.0
 ESCAPE_APPROACHING_MAX_RADIUS_PX: float = 165.0
 ESCAPE_APPROACHING_MIN_STEP_PX: float = 12.0
 ESCAPE_MISS_STREAK: int = 3
+ESCAPE_EMPTY_MISS_STREAK: int = 5
+ESCAPE_MIN_WATER_PX_FOR_EMPTY: int = 10000
 RECAST_SEARCH_RADIUS_PX: float = 300.0
 MAX_CHAINED_SCHOOL_CATCHES: int = 5
 MAX_MISSING_LINE_TICKS: int = 12
@@ -865,10 +868,12 @@ def _make_inland_escape_checker(
         last_check_at = now_b
 
         water_mask: Frame | None = None
+        water_px = 0
         if segment_frame is not None:
             seg = segment_frame(frame)
             if seg is not None and seg.water_px >= 2000:
                 water_mask = seg.water_mask
+                water_px = int(seg.water_px)
                 if anchored_bobber_xy is None:
                     cand = detect_inland_bobber(frame, water_mask)
                     if cand is not None:
@@ -899,10 +904,15 @@ def _make_inland_escape_checker(
         )
         if not detected:
             prev_nearest_dist = None
+            # Empty detection lacks positive proof of escape (sunset/night or bobber ripples can briefly hide
+            # a biting fish); never retract early when water segmentation collapsed, and wait much longer otherwise.
+            if segment_frame is not None and water_px < ESCAPE_MIN_WATER_PX_FOR_EMPTY:
+                no_fish_streak = 0
+                return False
             if elapsed < ESCAPE_EMPTY_CHECK_AFTER_S:
                 return False
             no_fish_streak += 1
-            return no_fish_streak >= ESCAPE_MISS_STREAK
+            return no_fish_streak >= ESCAPE_EMPTY_MISS_STREAK
 
         nearest_dist = min(math.hypot(f.cx - dx0, f.cy - dy0) for f in detected)
         eff_radius = ESCAPE_STALE_RADIUS_PX if elapsed >= ESCAPE_STALE_CHECK_AFTER_S else ESCAPE_CHECK_RADIUS_PX
@@ -1480,7 +1490,13 @@ def run_inland_lake_fishing(
     def _detect_fish_with_water(img: Frame, water_mask: Frame | None = None) -> list[FishShadow]:
         if fish_detector_fn is not None:
             return detect_fish(img)
-        return detect_inland_fish_shadows(img, water_mask=water_mask, use_inland_seg=(water_mask is None))
+        return detect_inland_fish_shadows(
+            img,
+            conf_fish=INLAND_AI_ESCAPE_CONF_FISH,
+            mask_route_line=False,
+            water_mask=water_mask,
+            use_inland_seg=(water_mask is None),
+        )
 
     bite_timeout = max(8.0, min(40.0, float(params.get("bite_timeout", 20.0))))
     reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
