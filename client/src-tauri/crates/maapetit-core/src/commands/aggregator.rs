@@ -31,6 +31,7 @@ pub enum AggregatorEndpoint {
     #[default]
     ShopItems,
     ShopHot,
+    ShopItemCatalog,
     VegetablePreset,
     VegetablePrices,
     VegetableExport,
@@ -44,6 +45,7 @@ impl AggregatorEndpoint {
         match self {
             Self::ShopItems => "shop_items",
             Self::ShopHot => "shop_hot",
+            Self::ShopItemCatalog => "shop_item_catalog",
             Self::VegetablePreset => "vegetable_preset",
             Self::VegetablePrices => "vegetable_prices",
             Self::VegetableExport => "vegetable_export",
@@ -57,6 +59,7 @@ impl AggregatorEndpoint {
         match self {
             Self::ShopItems => "/api/shop/shop/items",
             Self::ShopHot => "/api/shop/shop/items/hot",
+            Self::ShopItemCatalog => "/api/shop/item-catalog/search",
             Self::VegetablePreset => "/api/admin/vegetable-preset/public",
             Self::VegetablePrices => "/api/tickets",
             Self::VegetableExport => "/api/tickets/vegetable-prices/export",
@@ -188,12 +191,16 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
         .limit
         .unwrap_or(match e {
             AggregatorEndpoint::ShopHot => 10,
+            AggregatorEndpoint::ShopItemCatalog => 8,
             AggregatorEndpoint::VegetablePrices | AggregatorEndpoint::FeaturedFlowers => 30,
             _ => 24,
         })
         .clamp(
             1,
-            if e == AggregatorEndpoint::ShopHot {
+            if matches!(
+                e,
+                AggregatorEndpoint::ShopHot | AggregatorEndpoint::ShopItemCatalog
+            ) {
                 20
             } else {
                 50
@@ -206,6 +213,7 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
         e,
         AggregatorEndpoint::VegetablePreset
             | AggregatorEndpoint::ShopHot
+            | AggregatorEndpoint::ShopItemCatalog
             | AggregatorEndpoint::VegetableExport
             | AggregatorEndpoint::WantedOffers
     ) {
@@ -234,6 +242,14 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
     };
     match e {
         AggregatorEndpoint::ShopItems if !habitat => text("search", &r.search, 64),
+        AggregatorEndpoint::ShopItemCatalog => {
+            let keyword = bounded_text(&r.search, 64);
+            if keyword.is_empty() {
+                return Err(AggregatorError::invalid("Search keyword required"));
+            }
+            q.insert("q".into(), keyword);
+            q.insert("limit".into(), limit.to_string());
+        }
         AggregatorEndpoint::WantedItems => {
             text("search", &r.search, 64)
         }
@@ -265,6 +281,7 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
     let ttl = match e {
         AggregatorEndpoint::VegetablePreset => 900_000,
         AggregatorEndpoint::ShopHot => 600_000,
+        AggregatorEndpoint::ShopItemCatalog => 300_000,
         AggregatorEndpoint::FeaturedFlowers | AggregatorEndpoint::ConsignmentItems | AggregatorEndpoint::WantedItems => 180_000,
         AggregatorEndpoint::ShopItems if habitat => 300_000,
         AggregatorEndpoint::ShopItems => 120_000,
@@ -877,7 +894,12 @@ fn purge_windows(inner: &mut Inner, now: i64) -> bool {
     dirty
 }
 fn persistable(entry: &CacheEntry) -> bool {
-    if entry.response.endpoint == AggregatorEndpoint::WantedOffers { return false; }
+    if matches!(
+        entry.response.endpoint,
+        AggregatorEndpoint::WantedOffers | AggregatorEndpoint::ShopItemCatalog
+    ) {
+        return false;
+    }
     let Some((_, query)) = entry.response.cache_key.split_once(':') else { return false; };
     let Ok(query) = serde_json::from_str::<BTreeMap<String, String>>(query) else { return false; };
     !query.contains_key("search") && !query.contains_key("cursor")
@@ -2701,5 +2723,40 @@ mod tests {
             assert_eq!(calls.load(Ordering::Relaxed), 1);
             let _ = std::fs::remove_dir_all(dir);
         });
+    }
+
+    #[test]
+    fn shop_item_catalog_requires_keyword_and_stays_memory_only() {
+        let empty = request(AggregatorEndpoint::ShopItemCatalog);
+        assert!(normalize(&empty).is_err());
+
+        let mut req = request(AggregatorEndpoint::ShopItemCatalog);
+        req.search = Some("  贝雷帽  ".into());
+        req.limit = Some(99);
+        let normalized = normalize(&req).expect("catalog search should normalize");
+        assert_eq!(normalized.endpoint.path(), "/api/shop/item-catalog/search");
+        assert_eq!(normalized.query.get("q").map(String::as_str), Some("贝雷帽"));
+        assert_eq!(normalized.query.get("limit").map(String::as_str), Some("20"));
+        assert!(!normalized.query.contains_key("page"));
+        assert_eq!(normalized.ttl, 300_000);
+
+        let entry = CacheEntry {
+            response: AggregatorFetchResponse {
+                endpoint: AggregatorEndpoint::ShopItemCatalog,
+                cache_key: normalized.key,
+                source: "network_fresh".into(),
+                stale: false,
+                degraded_reason: None,
+                fetched_at: 1,
+                expires_at: 300_001,
+                cooldown_until: 8_001,
+                etag: None,
+                upstream_status: Some(200),
+                window_key: String::new(),
+                data: json!({"items": [{"id": "1", "itemName": "棕色贝雷帽"}]}),
+            },
+            disk: false,
+        };
+        assert!(!persistable(&entry));
     }
 }

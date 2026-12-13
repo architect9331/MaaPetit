@@ -2,10 +2,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { apiGet, apiPost } from '@/utils/backendApi';
 import { isTauri } from '@/utils/paths';
 import { matchesPinyinQuery } from '@/utils/pinyinSearch';
-import type { AggregatorCacheStatus, AggregatorEndpoint, AggregatorFetchRequest, AggregatorFetchResponse, AggregatorItem, AggregatorIdentity, AggregatorIdentityProfile, AggregatorIdentityStore, AggregatorMutateRequest, AggregatorMutateResponse } from '@/types/aggregator';
+import type { AggregatorCacheStatus, AggregatorEndpoint, AggregatorFetchRequest, AggregatorFetchResponse, AggregatorItem, AggregatorIdentity, AggregatorIdentityProfile, AggregatorIdentityStore, AggregatorMutateRequest, AggregatorMutateResponse, ShopItemCatalogData, ShopItemCatalogEntry } from '@/types/aggregator';
 
 const paths: Record<AggregatorEndpoint, string> = {
   shop_items: '/shop/shop/items', shop_hot: '/shop/shop/items/hot',
+  shop_item_catalog: '/shop/item-catalog/search',
   vegetable_preset: '/admin/vegetable-preset/public', vegetable_prices: '/tickets',
   vegetable_export: '/tickets/vegetable-prices/export', wanted_offers: '/shop/wanted/items',
   featured_flowers: '/featured-flowers', consignment_items: '/shop/consignment/items', wanted_items: '/shop/wanted/items',
@@ -17,13 +18,19 @@ export function normalizeAggregatorRequest(r: AggregatorFetchRequest) {
   if (!Object.prototype.hasOwnProperty.call(paths, r.endpoint)) throw new Error('Unknown aggregator endpoint');
   const e = r.endpoint;
   const page = clamp(r.page, 1, 1000);
-  const limit = clamp(r.limit, e === 'shop_hot' ? 10 : ['vegetable_prices', 'featured_flowers'].includes(e) ? 30 : 24, e === 'shop_hot' ? 20 : 50);
+  const limit = clamp(r.limit, e === 'shop_hot' ? 10 : e === 'shop_item_catalog' ? 8 : ['vegetable_prices', 'featured_flowers'].includes(e) ? 30 : 24, e === 'shop_hot' || e === 'shop_item_catalog' ? 20 : 50);
   const habitat = e === 'shop_items' && r.habitat === true;
   const query: Record<string, string> = {};
-  if (!['vegetable_preset', 'shop_hot', 'vegetable_export', 'wanted_offers'].includes(e)) {
+  if (!['vegetable_preset', 'shop_hot', 'shop_item_catalog', 'vegetable_export', 'wanted_offers'].includes(e)) {
     query.page = String(habitat ? 1 : page); query.limit = String(habitat ? 50 : limit);
   }
   if (!habitat && ['shop_items', 'wanted_items', 'consignment_items'].includes(e) && text(r.search, 64)) query.search = text(r.search, 64);
+  if (e === 'shop_item_catalog') {
+    const keyword = text(r.search, 64);
+    if (!keyword) throw new Error('Search keyword required');
+    query.q = keyword;
+    query.limit = String(limit);
+  }
   if (e === 'consignment_items' && text(r.cursor, 128)) query.cursor = text(r.cursor, 128);
   if (e === 'featured_flowers' && text(r.flower, 32)) query.flower = text(r.flower, 32);
   if (habitat) query.habitat = '1';
@@ -34,7 +41,7 @@ export function normalizeAggregatorRequest(r: AggregatorFetchRequest) {
     if (text(r.crop, 32)) query.crop = text(r.crop, 32);
   }
   const sorted = Object.fromEntries(Object.entries(query).sort(([a], [b]) => a.localeCompare(b)));
-  const ttl = e === 'wanted_offers' ? 0 : e === 'vegetable_export' ? 30_000 : e === 'vegetable_preset' ? 900_000 : e === 'shop_hot' ? 600_000 : habitat ? 300_000 : e === 'shop_items' ? 120_000 : e === 'vegetable_prices' ? 90_000 : 180_000;
+  const ttl = e === 'wanted_offers' ? 0 : e === 'vegetable_export' ? 30_000 : e === 'vegetable_preset' ? 900_000 : e === 'shop_hot' ? 600_000 : e === 'shop_item_catalog' ? 300_000 : habitat ? 300_000 : e === 'shop_items' ? 120_000 : e === 'vegetable_prices' ? 90_000 : 180_000;
   if (e === 'wanted_offers') {
     validateAggregatorId(r.id ?? '');
     if (!r.ownerToken || r.ownerToken.length > 512) throw new Error('Owner token required');
@@ -279,6 +286,58 @@ export async function aggregatorMutate<T = unknown>(request: AggregatorMutateReq
     }
   }
   return apiPost('/aggregator/mutate', request);
+}
+
+/** Search canonical shop item names from the upstream catalog. */
+export async function searchShopItemCatalog(keyword: string, limit = 8): Promise<ShopItemCatalogEntry[]> {
+  const q = keyword.trim();
+  if (!q) return [];
+  const response = await aggregatorFetch<ShopItemCatalogData>({
+    endpoint: 'shop_item_catalog',
+    search: q,
+    limit,
+  });
+  const items = response.data?.items;
+  if (!Array.isArray(items)) return [];
+  return items.filter(
+    (entry): entry is ShopItemCatalogEntry =>
+      Boolean(entry && typeof entry === 'object' && typeof entry.itemName === 'string' && entry.itemName.trim().length > 0),
+  );
+}
+
+export interface ShopOcrCaptureResult {
+  itemName: string | null;
+  rawTexts: string[];
+}
+
+const SHOP_OCR_HOTKEY_STORAGE_KEY = 'maapetit.aggregator.shopOcrHotkey';
+export const DEFAULT_SHOP_OCR_HOTKEY = 'F8';
+
+export function getShopOcrHotkey(): string {
+  try {
+    const raw = localStorage.getItem(SHOP_OCR_HOTKEY_STORAGE_KEY)?.trim();
+    return raw && raw.length <= 32 ? raw : DEFAULT_SHOP_OCR_HOTKEY;
+  } catch {
+    return DEFAULT_SHOP_OCR_HOTKEY;
+  }
+}
+
+export function setShopOcrHotkey(hotkey: string): string {
+  const normalized = hotkey.trim() || DEFAULT_SHOP_OCR_HOTKEY;
+  try {
+    localStorage.setItem(SHOP_OCR_HOTKEY_STORAGE_KEY, normalized);
+  } catch {
+    // Ignore storage quota / disabled storage errors.
+  }
+  return normalized;
+}
+
+/** Capture the running Petit Planet window and OCR the focused shop item name. */
+export async function captureShopItemFromGame(): Promise<ShopOcrCaptureResult> {
+  if (!isTauri()) {
+    throw new Error('Desktop client required');
+  }
+  return invoke<ShopOcrCaptureResult>('aggregator_capture_shop_item');
 }
 
 export const normalizeStarCode = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
