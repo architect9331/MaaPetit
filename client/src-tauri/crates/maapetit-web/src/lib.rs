@@ -678,11 +678,10 @@ async fn handle_is_elevated() -> impl IntoResponse {
     .into_response()
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod listener_lifecycle_tests {
     use super::*;
 
-    #[cfg(windows)]
     #[test]
     fn bound_listener_is_not_inherited_by_spawned_child_process() {
         use std::os::windows::io::AsRawSocket;
