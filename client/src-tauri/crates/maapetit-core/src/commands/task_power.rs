@@ -1,5 +1,6 @@
 //! Windows idle-sleep inhibition for a submitted queue, not a permanent power-plan change.
 use super::types::MaaState;
+use std::collections::HashSet;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,6 +33,7 @@ impl Mode {
 
 pub(super) struct QueuePower {
     mode: Mode,
+    regular_ids: HashSet<i64>,
     request: Option<TaskPower>,
 }
 
@@ -39,26 +41,36 @@ impl QueuePower {
     // 追加批次沿用首批策略。没有句柄也可能是关闭、仅有辅助或申请失败。
     pub(super) fn on_submitted(
         slot: &mut Option<Self>,
-        reset: bool,
         value: Option<&str>,
         submitted: &[(i64, &str)],
         acquire: impl FnOnce(bool) -> Option<TaskPower>,
     ) {
-        if reset {
-            *slot = None;
-        }
         if submitted.is_empty() {
             return;
         }
         let queue = slot.get_or_insert_with(|| Self {
             mode: Mode::for_queue(value),
+            regular_ids: HashSet::new(),
             request: None,
         });
-        if queue.mode != Mode::Off
-            && queue.request.is_none()
-            && submitted.iter().any(|(_, entry)| *entry != "MaaPetit_Exploration")
-        {
+        if queue.mode == Mode::Off {
+            return;
+        }
+        for &(id, entry) in submitted {
+            if entry != "MaaPetit_Exploration" {
+                queue.regular_ids.insert(id);
+            }
+        }
+        if queue.request.is_none() && !queue.regular_ids.is_empty() {
             queue.request = acquire(queue.mode == Mode::Display);
+        }
+    }
+
+    // 只按 MaaFW ID 结算，不依赖可选的前端 selected_task_id。
+    // 最后一个普通任务完成时释放句柄，保留策略供本轮后续追加使用。
+    pub(super) fn on_finished(&mut self, id: i64) {
+        if self.regular_ids.remove(&id) && self.regular_ids.is_empty() {
+            self.request = None;
         }
     }
 }
@@ -83,8 +95,8 @@ impl TaskPower {
             }
         };
 
-        // Normally the last task callback or an explicit stop releases the handle.
-        // Missing callbacks (e.g. jobs without selected_task_id) must not hold it forever.
+        // Normally the last regular job's terminal callback or an explicit stop releases
+        // the handle. Fall back to polling if the tasker stops without a callback.
         // Weak references neither retain a destroyed instance nor affect a later run.
         let state = Arc::downgrade(state);
         let token = Arc::downgrade(&request.token);
@@ -149,10 +161,10 @@ mod tests {
     fn idle_and_resident_assist_never_hold_power() {
         let mut queue = None;
         let assist = [(1, "MaaPetit_Exploration")];
-        QueuePower::on_submitted(&mut queue, true, Some("Display"), &[], |_| panic!());
+        QueuePower::on_submitted(&mut queue, Some("Display"), &[], |_| panic!());
         assert!(queue.is_none());
         // 普通任务提交失败，只有辅助入队。
-        QueuePower::on_submitted(&mut queue, true, Some("Display"), &assist, |_| panic!());
+        QueuePower::on_submitted(&mut queue, Some("Display"), &assist, |_| panic!());
         assert!(queue.unwrap().request.is_none());
     }
 
@@ -160,12 +172,14 @@ mod tests {
     fn off_survives_appends_until_reset() {
         let mut queue = None;
         let tasks = [(1, "MaaPetit_ClaimMail")];
-        QueuePower::on_submitted(&mut queue, true, Some("Off"), &tasks, |_| panic!());
+        QueuePower::on_submitted(&mut queue, Some("Off"), &tasks, |_| panic!());
         for value in [None, Some("System"), Some("Display")] {
-            QueuePower::on_submitted(&mut queue, false, value, &tasks, |_| panic!());
+            QueuePower::on_submitted(&mut queue, value, &tasks, |_| panic!());
         }
+        // 新队列在 post_queue_tasks 中清空旧策略。
+        queue = None;
         let mut requested = None;
-        QueuePower::on_submitted(&mut queue, true, None, &tasks, |display| {
+        QueuePower::on_submitted(&mut queue, None, &tasks, |display| {
             requested = Some(display);
             None
         });
@@ -176,16 +190,42 @@ mod tests {
     fn first_regular_job_and_retries_use_original_display_policy() {
         let mut queue = None;
         let assist = [(1, "MaaPetit_Exploration")];
-        QueuePower::on_submitted(&mut queue, true, Some("Display"), &assist, |_| panic!());
+        QueuePower::on_submitted(&mut queue, Some("Display"), &assist, |_| panic!());
         let mixed = [(2, "MaaPetit_Exploration"), (3, "MaaPetit_ClaimMail")];
         let mut requests = Vec::new();
         for value in [None, Some("Off")] {
-            QueuePower::on_submitted(&mut queue, false, value, &mixed, |display| {
+            QueuePower::on_submitted(&mut queue, value, &mixed, |display| {
                 requests.push(display);
                 None // 模拟申请失败，下一次追加仍应使用原策略。
             });
         }
         assert_eq!(requests, [true, true]);
+    }
+
+    #[test]
+    fn mixed_queue_releases_after_last_regular_job_and_reacquires_on_append() {
+        let mut queue = None;
+        let mixed = [(1, "daily"), (2, "MaaPetit_Exploration"), (3, "fishing")];
+        let acquire = |display: bool| {
+            assert!(display);
+            Some(TaskPower::acquire(display).unwrap())
+        };
+        QueuePower::on_submitted(&mut queue, Some("Display"), &mixed, acquire);
+        let power = queue.as_mut().unwrap();
+        let first = Arc::downgrade(&power.request.as_ref().unwrap().token);
+        for id in [99, 1, 1] {
+            power.on_finished(id);
+            assert!(first.upgrade().is_some());
+        }
+        power.on_finished(3);
+        assert!(first.upgrade().is_none());
+        QueuePower::on_submitted(&mut queue, None, &[(4, "MaaPetit_Exploration")], |_| panic!());
+        QueuePower::on_submitted(&mut queue, Some("Off"), &[(5, "daily")], acquire);
+        let power = queue.as_mut().unwrap();
+        power.on_finished(2);
+        assert!(power.request.is_some());
+        power.on_finished(5);
+        assert!(power.request.is_none());
     }
 
     #[test]

@@ -75,6 +75,11 @@ pub fn handle_task_callback(
             }
             false // 未完成
         } else {
+            // 不等待常驻辅助结束；失败、成功回调均结算普通任务的电源请求。
+            #[cfg(windows)]
+            if let Some(power) = instance.task_power.as_mut() {
+                power.on_finished(task_id);
+            }
             // 任务成功或失败
             let status_str = if is_succeeded { "succeeded" } else { "failed" };
             if let Some(selected_id) = state.mappings.get(&task_id).cloned() {
@@ -82,14 +87,15 @@ pub fn handle_task_callback(
             }
 
             // 检查所有已入队任务是否均已完成
-            let all_completed = state.pending_task_ids.iter().all(|id| {
-                state
-                    .mappings
-                    .get(id)
-                    .and_then(|sel_id| state.statuses.get(sel_id))
-                    .map(|s| s == "succeeded" || s == "failed")
-                    .unwrap_or(false)
-            });
+            let all_completed = state.pending_task_ids.contains(&task_id)
+                && state.pending_task_ids.iter().all(|id| {
+                    state
+                        .mappings
+                        .get(id)
+                        .and_then(|sel_id| state.statuses.get(sel_id))
+                        .map(|s| s == "succeeded" || s == "failed")
+                        .unwrap_or(false)
+                });
 
             if all_completed {
                 let has_failed = state.statuses.values().any(|s| s == "failed");

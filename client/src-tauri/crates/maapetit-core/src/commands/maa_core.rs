@@ -2102,6 +2102,9 @@ pub fn run_task_impl(
             .post_task(entry, pipeline_override)
             .map_err(|e| e.to_string())?;
         let task_id = job.id;
+        if task_id == 0 {
+            return Err("MaaTaskerPostTask returned an invalid task ID".to_string());
+        }
 
         if !instance.task_ids.contains(&task_id) {
             instance.task_ids.push(task_id);

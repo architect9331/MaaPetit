@@ -2376,6 +2376,11 @@ pub fn on_run_finished(instance_id: &str) {
     finish_run(instance_id, None);
 }
 
+/// 首批任务均未成功入队，不会有任务回调负责结束本轮事务。
+pub(super) fn on_run_start_failed(instance_id: &str) {
+    finish_run(instance_id, Some(SpanStatus::InternalError));
+}
+
 /// 用户取消 / 停止：以 cancelled 结束 Transaction。
 pub fn on_run_cancelled(instance_id: &str) {
     finish_run(instance_id, Some(SpanStatus::Cancelled));
