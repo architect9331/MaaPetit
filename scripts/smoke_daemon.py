@@ -51,7 +51,7 @@ def window(title: str) -> None:
         user.DispatchMessageW(ctypes.byref(msg))
 
 
-def fixture(base: Path) -> None:
+def fixture(base: Path) -> dict:
     """Run only a no-op pipeline, without the project agent or game."""
     title = f"MaaPetit verification {os.getpid()}"
     threading.Thread(target=window, args=(title,), daemon=True).start()
@@ -75,11 +75,6 @@ def fixture(base: Path) -> None:
     pipeline.mkdir(parents=True)
     probe = {"recognition": "DirectHit", "action": "DoNothing", "post_delay": 2000}
     (pipeline / "test.json").write_text(json.dumps({"Probe": probe}), encoding="utf8")
-    (base / "config").mkdir(exist_ok=True)
-    now = datetime.now()
-    if now.second >= 50:
-        time.sleep(61 - now.second)
-    times = [datetime.now().strftime("%H:%M")]
     instance = {
         "id": "smoke",
         "name": "Smoke",
@@ -90,19 +85,19 @@ def fixture(base: Path) -> None:
         ],
         "schedulePolicies": [
             {
+                "id": "daily",
                 "name": "clock",
                 "enabled": True,
-                "times": times,
+                "times": [],
                 "weekdays": list(range(7)),
             }
         ],
     }
-    config = {"version": "1.0", "settings": {}, "instances": [instance]}
-    (base / "config/mxu-MaaPetit.json").write_text(json.dumps(config), encoding="utf8")
+    return instance
 
 
 def exercise(base: Path) -> None:
-    fixture(base)
+    instance = fixture(base)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -113,7 +108,7 @@ def exercise(base: Path) -> None:
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
     )
 
-    def request(path: str, body=None, expected=200, method=None) -> bytes:
+    def request(path: str, body=None, expected=200, method=None, session=client) -> bytes:
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}{path}",
             json.dumps(body).encode() if body is not None else None,
@@ -121,7 +116,7 @@ def exercise(base: Path) -> None:
             method=method,
         )
         try:
-            response = client.open(req, timeout=15)
+            response = session.open(req, timeout=15)
         except urllib.error.HTTPError as error:
             response = error
         with response:
@@ -150,7 +145,7 @@ def exercise(base: Path) -> None:
         )
         try:
             completed = "Finished smoke: sendWhenComplete"
-            output = wait_for(completed)
+            output = wait_for("pairing code")
             code = next(
                 line.split()[-1]
                 for line in output.splitlines()
@@ -162,6 +157,38 @@ def exercise(base: Path) -> None:
             request("/api/session/pair", code, 401)
             request("/api/local-file?path=interface.json", expected=404)
             assert json.loads(request("/api/maa/initialized"))["initialized"]
+            for path in ("runs", "sessions", "credentials", "config/backups"):
+                request("/api/" + path, expected=401, session=urllib.request.build_opener(urllib.request.ProxyHandler({})))
+            other = urllib.request.build_opener(
+                urllib.request.ProxyHandler({}),
+                urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+            )
+            codes = [line.split()[-1] for line in wait_for("pairing code", 2).splitlines() if "pairing code" in line]
+            request("/api/session/pair", codes[-1], 204, session=other)
+            snapshot = json.loads(request("/api/config"))
+            assert not snapshot["config"]["instances"]
+            now = datetime.now()
+            if now.second >= 55:
+                time.sleep(61 - now.second)
+            instance["schedulePolicies"][0]["times"] = [datetime.now().strftime("%H:%M")]
+            snapshot["config"]["instances"] = [instance]
+            request("/api/config", snapshot, method="PUT")
+            request("/api/config", snapshot, 409, "PUT", other)
+            assert json.loads(request("/api/config", session=other))["config"]["instances"][0]["id"] == "smoke"
+            backup = json.loads(request("/api/config/backups", {}))
+            assert backup in json.loads(request("/api/config/backups"))
+            exported = json.loads(request("/api/config/export", {"backup": backup}))
+            assert exported["instances"][0]["tasks"][0]["taskName"] == "Probe"
+            request("/api/config/export", {"backup": "../interface.json"}, 404)
+            assert "logsBytes" in json.loads(request("/api/storage/usage", {}))
+            request("/api/storage/logs", {"confirmed": False}, 400)
+            devices = json.loads(request("/api/sessions"))
+            target = next(device for device in devices if not device["current"])
+            request("/api/sessions/revoke", {"id": target["id"]}, 204)
+            request("/api/config", expected=401, session=other)
+            wait_for(completed)
+            history = json.loads(request("/api/runs"))
+            assert history[0]["trigger"] == "schedule" and history[0]["outcome"] == "completed"
             prefix = "/api/maa/instances/smoke"
             assert request(prefix + "/screenshot", {}).startswith(b"\x89PNG")
             task = {
@@ -169,6 +196,12 @@ def exercise(base: Path) -> None:
                 "pipeline_override": "{}",
                 "selected_task_id": "probe",
             }
+            request(prefix + "/tasks/start", {"tasks": [task], "cwd": "."})
+            request(prefix + "/tasks/stop", {})
+            wait_for("Finished smoke: sendWhenStopped")
+            history = json.loads(request("/api/runs"))
+            assert history[0]["trigger"] == "manual" and history[0]["outcome"] == "stopped"
+            assert history[0]["id"] != history[1]["id"]
             request(prefix + "/tasks/start", {"tasks": [task], "cwd": "."})
             request("/api/session", expected=204, method="DELETE")
             request("/api/config", expected=401)
@@ -196,4 +229,4 @@ if __name__ == "__main__":
         with zipfile.ZipFile(parser.parse_args().archive) as package:
             package.extractall(tmp)
         exercise(Path(tmp))
-    print("Daemon schedule, capture, pairing, logout, completion and shutdown passed.")
+    print("Fresh Web setup, conflict, backup, revocation, schedule, capture, stop, logout and shutdown passed.")
