@@ -65,6 +65,7 @@ from maapetit.agent.coastal_vision import (
     AimResult,
     COASTAL_FISH_MAX_Y,
     COAST_RED_LINE_ROI,
+    PLAYER_SCREEN_CENTER,
     CastReticle,
     CoastalAdaptiveTracker,
     CoastalVision,
@@ -551,6 +552,7 @@ def _should_contour_2d_sprint(
 _SPRINT_FISH_BRAKE_PX: float = 470.0
 _SPRINT_FISH_APPROACH_PX: float = 400.0
 _SPRINT_FISH_HOLD_PX: float = 515.0
+_SPRINT_FISH_MAX_PERP_PX: float = 480.0
 # 刹车后的保持时间：盖住检测抖动/漏帧，防止刚按 Shift 又立刻刹车。
 _SPRINT_FISH_HOLD_S: float = 0.9
 _SPRINT_PIER_HOLD_S: float = 1.2
@@ -596,6 +598,47 @@ def _nearest_fish_dist_px(fishes: list[FishShadow]) -> float | None:
     if not fishes:
         return None
     return min(float(fish.dist_to_player) for fish in fishes)
+
+
+def _fish_shore_target(
+    ocean_mask: Frame,
+    fish: FishShadow,
+    *,
+    search_radius_px: int = 260,
+) -> tuple[float, float, float] | None:
+    """计算鱼到海岸线的垂直距离和岸边垂足（画面坐标）。
+
+    在鱼周围裁一块海面掩码，找离鱼最近的陆地像素；该像素就是鱼到海岸线
+    的最近点（垂足）。返回 `(垂直距离px, 垂足x, 垂足y)`；鱼不在水里或
+    搜索半径内没有岸时返回 `None`。
+    """
+    if ocean_mask is None or ocean_mask.size == 0:
+        return None
+    h, w = ocean_mask.shape[:2]
+    fx = int(round(float(fish.cx)))
+    fy = int(round(float(fish.cy)))
+    if not (0 <= fx < w and 0 <= fy < h):
+        return None
+    if int(ocean_mask[fy, fx]) <= 0:
+        return None
+    r = max(32, int(search_radius_px))
+    x0 = max(0, fx - r)
+    x1 = min(w, fx + r + 1)
+    y0 = max(0, fy - r)
+    y1 = min(h, fy + r + 1)
+    land = ocean_mask[y0:y1, x0:x1] <= 0
+    ys, xs = np.nonzero(land)
+    if xs.size == 0:
+        return None
+    dx = xs.astype(np.float32) + float(x0) - float(fx)
+    dy = ys.astype(np.float32) + float(y0) - float(fy)
+    d2 = dx * dx + dy * dy
+    i = int(np.argmin(d2))
+    return (
+        float(np.sqrt(float(d2[i]))),
+        float(xs[i] + x0),
+        float(ys[i] + y0),
+    )
 
 
 def _sprint_blocked_by_fish(
@@ -3330,6 +3373,8 @@ class CoastalFishingAction(CustomAction):
         quick_stall_streak = 0
         fish_confirm_streak = 0
         fish_miss_grace = 0
+        fish_target_x: float | None = None
+        fish_shore_perp_px: float | None = None
         skip_fish_until = 0.0
         prev_motion_frame = None
         prev_motion_at = 0.0
@@ -4061,6 +4106,8 @@ class CoastalFishingAction(CustomAction):
                 castable: list[FishShadow] = []
                 nearest_fish_px: float | None = None
                 fish_sprint_block = False
+                fish_target_x = None
+                fish_shore_perp_px = None
                 if stats_tracker is not None:
                     raw_fishes = (
                         detect_fish_shadows(
@@ -4080,17 +4127,24 @@ class CoastalFishingAction(CustomAction):
                         if 130.0 <= f.cy <= COASTAL_FISH_MAX_Y and f.dist_to_player <= 515.0
                     ]
                     nearest_fish_px = _nearest_fish_dist_px(castable)
-                    # 全程奔跑：515px 候选带里更远的鱼影只标记不刹车；疾跑中进入 470px
-                    # 才收油门，步行中保持在 515px 迟滞带内不恢复，避免走走停停。
+                    # 全程奔跑：鱼影先保持疾跑靠近；到 400px 停车确认/抛竿。
                     fish_sprint_block = _sprint_blocked_by_fish(
                         nearest_fish_px,
                         currently_sprinting=_safe_is_sprinting(frame),
                     )
                     if castable:
                         best_fish = castable[0]
+                        # 鱼到海岸线的垂直距离：最近岸边点作为疾跑目标点。
+                        shore_target = _fish_shore_target(ocean, best_fish)
+                        if shore_target is not None:
+                            fish_shore_perp_px, shore_x, _shore_y = shore_target
+                            if fish_shore_perp_px <= _SPRINT_FISH_MAX_PERP_PX:
+                                fish_target_x = shore_x
                         # 只按距离 400px 触发停车确认；400~515px 保持疾跑靠近，
                         # 不再因为鱼在画面上方（cy）就提前停步。
                         fish_engage = best_fish.dist_to_player <= _SPRINT_FISH_APPROACH_PX
+                        if fish_engage:
+                            fish_target_x = None
                         if fish_sprint_block:
                             _sync_sprint(frame, now, want=False, reason="fish")
                             sprint_hold_until = max(sprint_hold_until, now + _SPRINT_FISH_HOLD_S)
@@ -4098,7 +4152,7 @@ class CoastalFishingAction(CustomAction):
                             mode="coastal",
                             phase="fish_spotted",
                             phase_label="发现鱼影",
-                            detail=f"候选鱼影 ({int(best_fish.cx)},{int(best_fish.cy)}) 距 {int(best_fish.dist_to_player)}px · 确认 {fish_confirm_streak + 1}/2",
+                            detail=f"候选鱼影 ({int(best_fish.cx)},{int(best_fish.cy)}) 距 {int(best_fish.dist_to_player)}px 垂距 {int(fish_shore_perp_px) if fish_shore_perp_px is not None else -1}px · 确认 {fish_confirm_streak + 1}/2",
                             cast_no=casts,
                             catches=catches,
                             clear_timer=True,
@@ -5299,6 +5353,20 @@ class CoastalFishingAction(CustomAction):
                         ahead_corridor_ratio=ahead_corridor_ratio,
                     )
                     need_pivot, turning_seaward, steer_dx = _patrol_steer_step(ocean_side, err_x, last_err_x)
+                if fish_target_x is not None:
+                    # 鱼到海岸线垂足优先：把镜头/走位朝垂足方向压，先跑到这个点位。
+                    fish_dx = float(fish_target_x) - float(PLAYER_SCREEN_CENTER[0])
+                    fish_err = max(-55.0, min(55.0, fish_dx * 0.25))
+                    if abs(fish_err) >= 12.0:
+                        err_x = fish_err
+                        if isinstance(steer_signal, Contour2DPlan):
+                            need_pivot, turning_seaward, steer_dx = _contour_2d_steer_step(
+                                ocean_side, err_x, last_err_x
+                            )
+                        else:
+                            need_pivot, turning_seaward, steer_dx = _patrol_steer_step(
+                                ocean_side, err_x, last_err_x
+                            )
                 if need_pivot:
                     straight_patrol_ticks = 0
                     # 全程奔跑：非向海、前方不是深水/窄走廊的常规拐角，不再“停车原地转”，
