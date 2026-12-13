@@ -190,6 +190,7 @@ impl AppConfigState {
             }
         }
 
+        prune_corrupt_files(data_path, config_filename);
         for backup in list_backups_newest_first(data_path, config_filename) {
             let content = match std::fs::read_to_string(&backup.path) {
                 Ok(c) => c,
@@ -312,6 +313,15 @@ impl AppConfigState {
 
     /// 保存配置到磁盘并更新内存
     pub fn save_config(&self, config: serde_json::Value) -> Result<(), String> {
+        self.save_config_with(config, super::config_secrets::Operation::Seal)
+    }
+
+    pub(super) fn save_config_with(
+        &self,
+        config: serde_json::Value,
+        operation: super::config_secrets::Operation,
+    ) -> Result<(), String> {
+        let config = super::config_secrets::transform(self, config, operation)?;
         let data_path = self.data_path.lock().unwrap().clone();
         if data_path.is_empty() {
             return Err("数据路径未初始化".to_string());
@@ -509,22 +519,14 @@ fn write_backup(
         make_backup_prefix(config_filename),
         Local::now().format(BACKUP_TIMESTAMP_FORMAT)
     );
-    std::fs::write(dir.join(&name), sanitize_backup_content(content))?;
+    std::fs::write(dir.join(&name), sanitize_backup_content(content)?)?;
     Ok(name)
 }
 
-/// 备份脱敏：解析失败时原样返回（调用方已有有效性校验，正常不会走到这里）。
-fn sanitize_backup_content(content: &str) -> String {
-    match serde_json::from_str::<serde_json::Value>(content) {
-        Ok(mut value) => {
-            if super::credential::strip_credential_fields(&mut value) > 0 {
-                serde_json::to_string_pretty(&value).unwrap_or_else(|_| content.to_string())
-            } else {
-                content.to_string()
-            }
-        }
-        Err(_) => content.to_string(),
-    }
+fn sanitize_backup_content(content: &str) -> std::io::Result<String> {
+    let mut value = parse_jsonc(content)?;
+    super::credential::strip_credential_fields(&mut value);
+    Ok(serde_json::to_string_pretty(&value)?)
 }
 
 /// 按份数裁剪备份池，只保留最近 `BACKUP_KEEP_COUNT` 份
@@ -538,6 +540,31 @@ fn prune_backups(data_path: &Path, config_filename: &str) {
                 stale.name,
                 e
             ),
+        }
+    }
+}
+
+fn prune_corrupt_files(data_path: &Path, config_filename: &str) {
+    let prefix = format!("{config_filename}.corrupt-");
+    let Ok(entries) = std::fs::read_dir(data_path.join("config")) else {
+        return;
+    };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix(&prefix))
+                .is_some_and(|suffix| {
+                    NaiveDateTime::parse_from_str(suffix, BACKUP_TIMESTAMP_FORMAT).is_ok()
+                })
+        })
+        .collect();
+    files.sort_unstable();
+    for old in files.iter().rev().skip(3) {
+        if let Err(error) = std::fs::remove_file(old) {
+            log::warn!("Failed to prune corrupt config: {error}");
         }
     }
 }
@@ -799,6 +826,23 @@ mod backup_sanitize_tests {
     use super::sanitize_backup_content;
 
     #[test]
+    fn corrupt_retention_only_prunes_this_projects_timestamped_files() {
+        let root = std::env::temp_dir().join(format!("mxu-prune-{}", std::process::id()));
+        let dir = root.join("config");
+        std::fs::create_dir_all(&dir).unwrap();
+        for day in 1..=5 {
+            std::fs::write(dir.join(format!("a.json.corrupt-2026010{day}-010203")), "").unwrap();
+        }
+        std::fs::write(dir.join("a.json.corrupt-keep"), "").unwrap();
+        std::fs::write(dir.join("b.json.corrupt-20250101-010203"), "").unwrap();
+        super::prune_corrupt_files(&root, "a.json");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 5);
+        assert!(!dir.join("a.json.corrupt-20260102-010203").exists());
+        assert!(dir.join("a.json.corrupt-20260103-010203").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn backup_sanitize_removes_all_credential_fields() {
         let content = r#"{
           "settings": {
@@ -817,7 +861,7 @@ mod backup_sanitize_tests {
           }
         }"#;
 
-        let sanitized = sanitize_backup_content(content);
+        let sanitized = sanitize_backup_content(content).unwrap();
         assert!(!sanitized.contains("cdk-secret"));
         assert!(!sanitized.contains("cdk-cipher"));
         assert!(!sanitized.contains("1234"));
@@ -829,7 +873,7 @@ mod backup_sanitize_tests {
     }
 
     #[test]
-    fn backup_sanitize_keeps_unparsable_content() {
-        assert_eq!(sanitize_backup_content("not json"), "not json");
+    fn backup_sanitize_rejects_unparsable_content() {
+        assert!(sanitize_backup_content("not json").is_err());
     }
 }

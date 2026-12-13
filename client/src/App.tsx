@@ -22,7 +22,6 @@ import type { BadPathType } from '@/components';
 import {
   autoLoadInterface,
   loadConfig,
-  loadConfigFromStorage,
   consumeSelfSave,
   consumeConfigRecoveryNotice,
   markSelfSave,
@@ -576,14 +575,6 @@ function App() {
         toast.warning(t('config.recoveredFromBackup', { time: recovery.backupTime ?? '' }));
       } else if (recovery?.kind === 'reset') {
         toast.error(t('config.recoveryFailed'));
-      }
-
-      // 浏览器环境下，如果没有从 public 目录加载到配置，尝试从 localStorage 加载
-      if (config.instances.length === 0) {
-        const storageConfig = loadConfigFromStorage(projectName);
-        if (storageConfig && storageConfig.instances.length > 0) {
-          config = storageConfig;
-        }
       }
 
       // 应用配置

@@ -508,6 +508,7 @@ pub fn run() {
             // 凭据与 MirrorChyan 更新命令（secret 只存在系统凭据库）
             commands::core_bridge::set_credential,
             commands::core_bridge::delete_credential,
+            commands::core_bridge::transform_config_secrets,
             commands::core_bridge::credential_status,
             commands::core_bridge::check_mirrorchyan_update,
             // 更新安装命令

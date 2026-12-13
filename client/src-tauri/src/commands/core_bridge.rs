@@ -16,6 +16,7 @@ use maapetit_core::commands::{
         AggregatorMutateResponse, AggregatorState,
     },
     app_config::{self, AppConfigState, ConfigRecoveryNotice},
+    config_secrets,
     credential::{self, CredentialStatus},
     download::{self, GitHubFetchError},
     file_ops::{self, ExportClientContext},
@@ -668,6 +669,17 @@ pub fn clear_instance_logs(
 // ============================================================================
 // Credential & MirrorChyan
 // ============================================================================
+
+#[tauri::command]
+pub fn transform_config_secrets(
+    state: State<'_, Arc<AppConfigState>>,
+    config: Value,
+    opening: bool,
+) -> Result<Value, String> {
+    use config_secrets::Operation;
+    let operation = if opening { Operation::Open } else { Operation::Seal };
+    config_secrets::transform(&state, config, operation)
+}
 
 #[tauri::command]
 pub fn set_credential(

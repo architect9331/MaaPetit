@@ -1,0 +1,209 @@
+//! Desktop-only plaintext boundary. The OS store holds one verified 256-bit key per
+//! project, so large templates and old snapshots don't need separate credentials.
+use super::{
+    app_config::AppConfigState,
+    credential::{decrypt_legacy_secret, project_name, CredentialStore, OsCredentialStore},
+};
+use aes_gcm::{
+    aead::{Aead, Payload},
+    Aes256Gcm, KeyInit, Nonce,
+};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::Value;
+use std::sync::Mutex;
+
+const PREFIX: &str = "enc:v2:";
+const INVALID: &str = "无法验证配置密文，请检查系统凭据库或恢复原配置";
+static KEY_LOCK: Mutex<()> = Mutex::new(());
+
+fn load_cipher(
+    store: &dyn CredentialStore,
+    project: &str,
+    create: bool,
+) -> Result<Aes256Gcm, String> {
+    let _guard = KEY_LOCK.lock().map_err(|_| INVALID)?;
+    let account = format!("config-v2:{project}");
+    let encoded = match store.get(&account)? {
+        Some(key) => key,
+        None if create => {
+            let mut key = [0u8; 32];
+            getrandom::getrandom(&mut key).map_err(|_| "无法生成配置密钥")?;
+            let encoded = STANDARD.encode(key);
+            store.set(&account, &encoded)?;
+            if store.get(&account)?.as_ref() != Some(&encoded) {
+                return Err("系统凭据库密钥回读校验失败".into());
+            }
+            encoded
+        }
+        None => return Err(INVALID.into()),
+    };
+    let key = STANDARD.decode(encoded).map_err(|_| INVALID)?;
+    Aes256Gcm::new_from_slice(&key).map_err(|_| INVALID.into())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Operation {
+    Open,
+    Seal,
+    // CDK/PAT updates receive the original on-disk snapshot, not a desktop form.
+    MigrateStored,
+}
+
+struct ConfigCipher<'a> {
+    store: &'a dyn CredentialStore,
+    project: &'a str,
+    cipher: Option<Aes256Gcm>,
+    operation: Operation,
+}
+
+impl ConfigCipher<'_> {
+    fn field(&mut self, value: &mut Value, context: &str) -> Result<(), String> {
+        let Some(text) = value.as_str().filter(|s| !s.is_empty()) else {
+            return Ok(());
+        };
+        let stored = text.strip_prefix(PREFIX);
+        if self.operation == Operation::Open && stored.is_none() {
+            return Ok(()); // legacy plaintext or v1, decoded by the existing importer
+        }
+        if self.cipher.is_none() {
+            self.cipher = Some(load_cipher(self.store, self.project, stored.is_none())?);
+        }
+        let cipher = self.cipher.as_ref().ok_or(INVALID)?;
+        let aad = context.as_bytes();
+        if let Some(encoded) = stored {
+            // WebUI and backend-only updates carry opaque ciphertext. Verify before reuse.
+            let data = STANDARD.decode(encoded).map_err(|_| INVALID)?;
+            let (nonce, msg) = data.split_at_checked(12).ok_or(INVALID)?;
+            let plain = cipher
+                .decrypt(Nonce::from_slice(nonce), Payload { msg, aad })
+                .map_err(|_| INVALID)?;
+            if self.operation == Operation::Open {
+                *value = Value::String(String::from_utf8(plain).map_err(|_| INVALID)?);
+            }
+        } else {
+            let mut nonce = [0u8; 12];
+            getrandom::getrandom(&mut nonce).map_err(|_| "无法生成配置随机数")?;
+            let encrypted = cipher
+                .encrypt(
+                    Nonce::from_slice(&nonce),
+                    Payload {
+                        msg: text.as_bytes(),
+                        aad,
+                    },
+                )
+                .map_err(|_| "配置加密失败")?;
+            let mut data = nonce.to_vec();
+            data.extend(encrypted);
+            *value = Value::String(format!("{PREFIX}{}", STANDARD.encode(data)));
+        }
+        Ok(())
+    }
+
+    fn walk(&mut self, value: &mut Value, parent: &str) -> Result<(), String> {
+        match value {
+            Value::Array(items) => {
+                for item in items {
+                    self.walk(item, parent)?;
+                }
+            }
+            Value::Object(map) => {
+                if let Some(channels) = map
+                    .get_mut("externalNotification")
+                    .and_then(|v| v.get_mut("configs"))
+                    .and_then(Value::as_array_mut)
+                {
+                    for channel in channels {
+                        let id = channel["id"].as_str().unwrap_or_default().to_owned();
+                        for field in ["url", "headers", "body", "appSecret"] {
+                            if let Some(secret) = channel.get_mut(field) {
+                                self.field(secret, &format!("notification:{id}:{field}"))?;
+                            }
+                        }
+                    }
+                }
+                if let Some(Value::Object(mut inputs)) = map.remove("encryptedValues") {
+                    for (name, secret) in &mut inputs {
+                        if self.operation == Operation::Open
+                            && !secret.as_str().is_some_and(|s| s.starts_with(PREFIX))
+                        {
+                            continue;
+                        }
+                        if self.operation == Operation::MigrateStored {
+                            if let Some(legacy) = secret.as_str().filter(|s| !s.starts_with(PREFIX))
+                            {
+                                let key = format!("MXU-INPUT-{}-{parent}-{name}", self.project);
+                                *secret = Value::String(
+                                    decrypt_legacy_secret(legacy, &key).map_err(|_| INVALID)?,
+                                );
+                            }
+                        }
+                        self.field(secret, &format!("input:{parent}:{name}"))?;
+                        if self.operation == Operation::Open {
+                            let values =
+                                map.entry("values").or_insert_with(|| serde_json::json!({}));
+                            values
+                                .as_object_mut()
+                                .ok_or(INVALID)?
+                                .insert(name.clone(), secret.take());
+                        }
+                    }
+                    inputs.retain(|_, secret| !secret.is_null());
+                    if !inputs.is_empty() {
+                        map.insert("encryptedValues".into(), Value::Object(inputs));
+                    }
+                }
+                let special = match parent {
+                    "__MXU_WEBHOOK_OPTION__" => Some("url"),
+                    "__MXU_LAUNCH_OPTION__" => Some("args"),
+                    _ => None,
+                };
+                if let Some(name) = special {
+                    if let Some(field) = map.get_mut("values").and_then(|v| v.get_mut(name)) {
+                        self.field(field, parent)?;
+                    }
+                }
+                for (name, child) in map {
+                    match name.as_str() {
+                        "runResultWebhook" => self.field(child, "runResultWebhook")?,
+                        "args" if matches!(parent, "preAction" | "preActions") => {
+                            self.field(child, "preActions:args")?
+                        }
+                        "externalNotification" | "encryptedValues" => (),
+                        _ => self.walk(child, name)?,
+                    }
+                }
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+}
+
+pub fn transform(
+    state: &AppConfigState,
+    mut config: Value,
+    operation: Operation,
+) -> Result<Value, String> {
+    transform_with_store(
+        &OsCredentialStore,
+        &project_name(state),
+        &mut config,
+        operation,
+    )?;
+    Ok(config)
+}
+
+pub(super) fn transform_with_store(
+    store: &dyn CredentialStore,
+    project: &str,
+    config: &mut Value,
+    operation: Operation,
+) -> Result<(), String> {
+    ConfigCipher {
+        store,
+        project,
+        operation,
+        cipher: None,
+    }
+    .walk(config, "")
+}

@@ -55,6 +55,7 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async (cmd: string, payload?: { config?: unknown }) => {
+    if (cmd === 'transform_config_secrets') return payload?.config;
     if (cmd === 'notify_config_changed') {
       fsState.notifyCalls.push(payload?.config);
     }

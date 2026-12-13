@@ -58,11 +58,11 @@ const CREDENTIAL_BACKUP_KEYS = new Set([
   'githubPatConfigured',
 ]);
 
-function stripCredentialFields(value: unknown): boolean {
+function stripCredentialFields(value: unknown, parent = ''): boolean {
   if (Array.isArray(value)) {
     let changed = false;
     for (const item of value) {
-      if (stripCredentialFields(item)) changed = true;
+      if (stripCredentialFields(item, parent)) changed = true;
     }
     return changed;
   }
@@ -71,10 +71,16 @@ function stripCredentialFields(value: unknown): boolean {
   let changed = false;
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
-    if (CREDENTIAL_BACKUP_KEYS.has(key)) {
+    const field = record[key];
+    const protectedValue = typeof field === 'string' && field.startsWith('enc:v2:');
+    const sensitive =
+      parent === 'encryptedValues' ||
+      ['runResultWebhook', 'appSecret', 'headers', 'body', 'args'].includes(key) ||
+      (key === 'url' && (parent !== 'proxy' || String(field).includes('@')));
+    if (CREDENTIAL_BACKUP_KEYS.has(key) || (sensitive && !protectedValue)) {
       delete record[key];
       changed = true;
-    } else if (stripCredentialFields(record[key])) {
+    } else if (stripCredentialFields(record[key], key)) {
       changed = true;
     }
   }
@@ -211,7 +217,7 @@ export async function loadConfig(basePath: string, projectName?: string): Promis
           const parsed = parseJsonc<MxuConfig>(content, configPath);
           if (isValidMxuConfig(parsed)) {
             log.info('配置加载成功');
-            return parsed;
+            return transformConfigSecrets(parsed, true);
           }
           log.error('配置文件结构无效');
         }
@@ -220,7 +226,7 @@ export async function loadConfig(basePath: string, projectName?: string): Promis
       // 文件存在但不可用：尝试从备份自愈。
       // 文件不存在时不做恢复，那是全新安装或用户主动移走了配置。
       const recovered = await tryRecoverConfig(basePath, projectName);
-      if (recovered) return recovered;
+      if (recovered) return transformConfigSecrets(recovered, true);
       return defaultConfig;
     } else {
       log.info('配置文件不存在，使用默认配置');
@@ -295,7 +301,7 @@ async function saveConfigInternal(
   projectName?: string,
 ): Promise<boolean> {
   if (!isTauri()) {
-    // 浏览器环境：优先通过后端 HTTP API 持久化（多端一致性）
+    // WebUI 只向后端保存，失败后保留脏状态。
     try {
       markSelfSave();
       await apiPut<{ ok: boolean }>('/config', config);
@@ -303,15 +309,7 @@ async function saveConfigInternal(
       return true;
     } catch {
       consumeSelfSave();
-      // API 不可用，回退到 localStorage（离线/开发预览模式）
-    }
-
-    try {
-      const storageKey = projectName ? `mxu-config-${projectName}` : 'mxu-config';
-      localStorage.setItem(storageKey, JSON.stringify(config));
-      log.debug('配置已保存到 localStorage（API 不可用时的回退）');
-      return true;
-    } catch {
+      log.warn('配置保存失败，后端 API 不可用');
       return false;
     }
   }
@@ -355,7 +353,8 @@ async function saveConfigInternal(
     // 启动和凭据变更时也会主动清理历史备份，无需每次保存都扫描备份目录。
     await rollingBackup(basePath, projectName);
 
-    const content = JSON.stringify(config, null, 2);
+    const sealed = await transformConfigSecrets(config, false);
+    const content = JSON.stringify(sealed, null, 2);
     // 原子写：先写到唯一临时文件，再 rename 覆盖正式文件。
     // 这样即使进程在写入中途被杀（典型场景：自动更新后 Tauri relaunch
     // 触发 beforeunload，writeTextFile 已经把目标文件截断为 0 字节但内容还没
@@ -382,7 +381,7 @@ async function saveConfigInternal(
     try {
       markSelfSave();
       const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('notify_config_changed', { config });
+      await invoke('notify_config_changed', { config: sealed });
     } catch (err) {
       consumeSelfSave();
       log.debug('notify_config_changed 调用失败（不影响保存）:', err);
@@ -395,23 +394,10 @@ async function saveConfigInternal(
   }
 }
 
-/**
- * 浏览器环境下从 localStorage 加载配置
- * @param projectName 项目名称（来自 interface.json 的 name 字段）
- */
-export function loadConfigFromStorage(projectName?: string): MxuConfig | null {
-  if (isTauri()) return null;
-
-  try {
-    const storageKey = projectName ? `mxu-config-${projectName}` : 'mxu-config';
-    const stored = localStorage.getItem(storageKey);
-    if (stored) {
-      return JSON.parse(stored) as MxuConfig;
-    }
-  } catch {
-    // ignore
-  }
-  return null;
+// 只向桌面 IPC 提交明文，凭据库错误必须中止本次读写。
+async function transformConfigSecrets(config: MxuConfig, opening: boolean): Promise<MxuConfig> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<MxuConfig>('transform_config_secrets', { config, opening });
 }
 
 function formatTimestamp(date: Date): string {
@@ -582,7 +568,8 @@ async function rollingBackup(basePath: string, projectName?: string): Promise<vo
  * 把最新那份备份也一起打成全零。
  */
 async function tryRecoverConfig(basePath: string, projectName?: string): Promise<MxuConfig | null> {
-  const { exists, readTextFile, writeTextFile, rename } = await import('@tauri-apps/plugin-fs');
+  const { exists, readTextFile, writeTextFile, rename, readDir, remove } =
+    await import('@tauri-apps/plugin-fs');
   const configPath = getConfigPathSync(basePath, projectName);
 
   // 保留损坏文件，便于事后排查与提 issue
@@ -590,6 +577,15 @@ async function tryRecoverConfig(basePath: string, projectName?: string): Promise
     if (await exists(configPath)) {
       const corruptPath = `${configPath}.corrupt-${formatTimestamp(new Date())}`;
       await rename(configPath, corruptPath);
+      const dir = getConfigDirSync(basePath);
+      const prefix = getConfigFileName(projectName) + '.corrupt-';
+      const corrupt = (await readDir(dir))
+        .filter((entry) => entry.isFile && entry.name.startsWith(prefix) &&
+          /^\d{8}-\d{6}$/.test(entry.name.slice(prefix.length)))
+        .map((entry) => entry.name)
+        .sort()
+        .reverse();
+      for (const name of corrupt.slice(3)) await remove(joinPath(dir, name));
       log.warn(`已保留损坏的配置文件: ${corruptPath}`);
     }
   } catch (err) {

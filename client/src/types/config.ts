@@ -246,7 +246,7 @@ export interface HotkeySettings {
 }
 
 // 外部通知渠道配置（移植自 MAA 的外部通知设置模型：多渠道列表 + 投递条件）
-// 运行时为明文；持久化时敏感字段由 utils/notificationConfig 做 XOR 混淆（非强加密）。
+// 运行时为明文；落盘由 Rust 使用系统凭据库中的密钥加密。
 export interface CustomWebhookNotificationConfig {
   id: string;
   type: 'customWebhook';
@@ -267,7 +267,7 @@ export interface QqBotNotificationConfig {
   type: 'qqBot';
   format?: 'plain' | 'markdown';
   appId: string;
-  /** 机器人 ClientSecret（落盘混淆存储） */
+  /** 机器人 ClientSecret（落盘加密） */
   appSecret: string;
   /** 扫码绑定用户的 openid，即通知接收人 */
   userOpenid: string;

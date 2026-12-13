@@ -5,17 +5,12 @@ import type {
 } from '@/types/config';
 import { defaultExternalNotificationSettings } from '@/types/config';
 import { generateId } from '@/stores/helpers';
-import { decryptSecret, encryptSecret } from '@/utils/secretCrypto';
+import { decryptSecret } from '@/utils/secretCrypto';
 
 /**
  * 外部通知配置的加载 / 持久化转换。
  *
- * 运行时 store 中保持明文；落盘时对敏感字段做与 CDK 相同的 XOR + Base64 混淆存储，
- * 前缀 `enc:v1:` 标记。CustomWebhook 的 url、headers、body 均纳入混淆范围——
- * body 是用户自定义模板，可能内嵌固定 Token 等凭据，不能默认其不敏感。
- * 读盘时带前缀的解密、不带前缀的按明文兼容（旧版本落盘的明文 body、手改配置均可读回，
- * 下次保存时自动转为混淆形式）。
- * 注意：XOR + Base64 只是混淆（防随手窥视），不是加密；系统级凭据保护（DPAPI 等）为后续增强项。
+ * 本模块只读取旧版 enc:v1:。配置服务在桌面 IPC 边界统一加解密 enc:v2:。
  *
  * 加载与迁移的行为定义（与方案 §4.3 对应）：
  * - `externalNotification` 结构完好（对象且 configs 为数组或缺省）：以它为准，忽略旧字段。
@@ -34,11 +29,6 @@ const BASE_KEY = 'MXU-NOTIFICATION';
 
 function buildKey(projectName?: string): string {
   return projectName ? `${BASE_KEY}-${projectName}` : BASE_KEY;
-}
-
-function encryptField(plaintext: string, projectName?: string): string {
-  if (!plaintext) return '';
-  return ENC_PREFIX + encryptSecret(plaintext, buildKey(projectName));
 }
 
 function decryptField(stored: string, projectName?: string): string {
@@ -60,7 +50,7 @@ function mapConfigFields(
 ): ExternalNotificationConfig {
   switch (config.type) {
     case 'customWebhook':
-      // url / headers / body 都可能内嵌凭据，整体混淆
+      // url / headers / body 都可能内嵌凭据，整体保护
       return { ...config, url: map(config.url), headers: map(config.headers), body: map(config.body) };
     case 'qqBot':
       // 只有 ClientSecret 是凭据；AppID 与 openid 是公开标识，明文保存
@@ -177,10 +167,9 @@ export function loadExternalNotificationSettings(
   };
 }
 
-/** 将运行时设置转换为落盘形式（敏感字段混淆）。 */
+/** 生成内存快照。写文件前由 configService 调用 Rust 加密。 */
 export function serializeExternalNotificationSettings(
   settings: ExternalNotificationSettings,
-  projectName?: string,
 ): ExternalNotificationSettings {
-  return normalizeSettings(settings, (v) => encryptField(v, projectName));
+  return normalizeSettings(settings, (v) => v);
 }

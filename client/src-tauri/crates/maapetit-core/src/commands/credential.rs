@@ -316,21 +316,32 @@ fn apply_metadata(
 /// 返回删除的字段数量。保留 `credentialStorage` / `credentialVersion` 等非敏感元数据，
 /// 但 `*Last4`、`*Configured` 也一并删除，避免备份泄露凭据是否存在及其尾号。
 pub fn strip_credential_fields(value: &mut Value) -> usize {
+    scrub_fields(value, "")
+}
+
+// Keep authenticated envelopes for local rollback. Legacy XOR and plaintext never go into backups.
+fn scrub_fields(value: &mut Value, parent: &str) -> usize {
     match value {
         Value::Object(map) => {
             let mut removed = 0;
-            let keys: Vec<String> = map.keys().cloned().collect();
-            for key in keys {
-                if is_credential_key(&key) {
-                    map.remove(&key);
+            map.retain(|key, child| {
+                let text = child.as_str().unwrap_or_default();
+                let sensitive = parent == "encryptedValues"
+                    || matches!(
+                        key.as_str(),
+                        "appSecret" | "headers" | "body" | "args" | "runResultWebhook"
+                    )
+                    || key == "url" && (parent != "proxy" || text.contains('@'));
+                if is_credential_key(key) || sensitive && !text.starts_with("enc:v2:") {
                     removed += 1;
-                } else if let Some(child) = map.get_mut(&key) {
-                    removed += strip_credential_fields(child);
+                    return false;
                 }
-            }
+                removed += scrub_fields(child, key);
+                true
+            });
             removed
         }
-        Value::Array(items) => items.iter_mut().map(strip_credential_fields).sum(),
+        Value::Array(items) => items.iter_mut().map(|v| scrub_fields(v, parent)).sum(),
         _ => 0,
     }
 }
@@ -448,7 +459,7 @@ pub fn migrate_legacy_at_startup(
         let report = migrate_legacy_config(&mut config, &project, &OsCredentialStore)?;
 
         if !report.migrated.is_empty() {
-            state.save_config(config)?;
+            state.save_config_with(config, super::config_secrets::Operation::MigrateStored)?;
             log::info!(
                 "Credential migration: moved {} legacy secret(s) to OS credential store",
                 report.migrated.len()
@@ -476,8 +487,13 @@ fn backup_dir(data_dir: &Path) -> PathBuf {
 
 /// 扫描并脱敏备份目录下所有 JSON 备份。无法解析的文件保持原样。
 pub fn scrub_backup_directory(data_dir: &Path) -> Result<usize, String> {
-    let dir = backup_dir(data_dir);
-    let entries = match std::fs::read_dir(&dir) {
+    let rolling = scrub_directory(&backup_dir(data_dir));
+    let ai = scrub_directory(&data_dir.join("config").join("ai-backups"));
+    Ok(rolling? + ai?)
+}
+
+fn scrub_directory(dir: &Path) -> Result<usize, String> {
+    let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(format!("读取备份目录失败：{error}")),
@@ -486,16 +502,19 @@ pub fn scrub_backup_directory(data_dir: &Path) -> Result<usize, String> {
     let mut scrubbed = 0;
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+        if path.is_symlink() || path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
         let Ok(content) = std::fs::read_to_string(&path) else {
             continue;
         };
-        let Ok(mut value) = serde_json::from_str::<Value>(&content) else {
+        let Ok(mut value) = super::app_config::parse_jsonc(content.trim_start_matches('\u{feff}'))
+        else {
             continue;
         };
-        if strip_credential_fields(&mut value) == 0 {
+        if strip_credential_fields(&mut value) == 0
+            && serde_json::from_str::<Value>(&content).is_ok()
+        {
             continue;
         }
         let Ok(redacted) = serde_json::to_string_pretty(&value) else {
@@ -696,7 +715,7 @@ fn persist_metadata(
         .clone();
     let settings = ensure_mirror_chyan_settings(&mut config);
     apply_metadata(settings, kind, configured, last);
-    state.save_config(config)?;
+    state.save_config_with(config, super::config_secrets::Operation::MigrateStored)?;
 
     let dir = data_dir(state)?;
     if let Err(error) = scrub_backup_directory(&dir) {
@@ -851,6 +870,69 @@ mod tests {
             self.entries.lock().unwrap().remove(account);
             Ok(())
         }
+    }
+
+    #[test]
+    fn config_secrets_roundtrip_large_templates_and_authenticate_fields() {
+        use super::super::config_secrets::{transform_with_store, Operation};
+        let store = MemoryStore::default();
+        let template = "模板内容".repeat(8192);
+        let mut config = json!({
+            "settings": {"externalNotification": {"configs": [
+                {"id":"c1", "url":"private-url", "body":template, "headers":"private-header"},
+                {"id":"q", "appSecret":"private-token", "appId":"public"}
+            ]}},
+            "instances": [{"preActions":[{"args":"private-args"}], "tasks":[{"optionValues":{
+                "__MXU_WEBHOOK_OPTION__":{"values":{"url":"private-webhook"}},
+                "__MXU_LAUNCH_OPTION__":{"values":{"args":"private-launch"}}
+            }}]}],
+            "globalOptionValues":{"input":{"values":{"pin":""}, "encryptedValues":{"pin":"private-pin"}}}
+        });
+        transform_with_store(&store, "test", &mut config, Operation::Seal).unwrap();
+        let sealed = config.clone();
+        assert!(!config.to_string().contains("private-"));
+        assert!(!config.to_string().contains("模板"));
+        assert!(config.to_string().contains("public"));
+        assert_eq!(store.entries.lock().unwrap().len(), 1);
+        transform_with_store(&store, "test", &mut config, Operation::Seal).unwrap();
+        assert_eq!(config, sealed);
+        transform_with_store(&store, "test", &mut config, Operation::Open).unwrap();
+        assert_eq!(
+            config["settings"]["externalNotification"]["configs"][0]["body"],
+            template
+        );
+        assert_eq!(
+            config["globalOptionValues"]["input"]["values"]["pin"],
+            "private-pin"
+        );
+        let mut broken = sealed.clone();
+        let channel = &mut broken["settings"]["externalNotification"]["configs"][0];
+        channel["url"] = channel["body"].clone();
+        assert!(transform_with_store(&store, "test", &mut broken, Operation::Open).is_err());
+        let missing = MemoryStore::default();
+        assert!(
+            transform_with_store(&missing, "test", &mut sealed.clone(), Operation::Open).is_err()
+        );
+        assert!(missing.entries.lock().unwrap().is_empty());
+
+        let legacy = encrypt_legacy("previous", "MXU-INPUT-test-field-pin");
+        let mut previous = json!({"field":{"encryptedValues":{"pin":legacy}}});
+        transform_with_store(&store, "test", &mut previous, Operation::MigrateStored).unwrap();
+        transform_with_store(&store, "test", &mut previous, Operation::Open).unwrap();
+        assert_eq!(previous["field"]["values"]["pin"], "previous");
+    }
+
+    #[test]
+    fn config_secrets_only_require_a_store_for_nonempty_fields() {
+        use super::super::config_secrets::{transform_with_store, Operation};
+        let store = MemoryStore {
+            fail_set: true,
+            ..Default::default()
+        };
+        let mut config = json!({"settings":{"runResultWebhook":""}});
+        transform_with_store(&store, "test", &mut config, Operation::Seal).unwrap();
+        config["settings"]["runResultWebhook"] = json!("private");
+        assert!(transform_with_store(&store, "test", &mut config, Operation::Seal).is_err());
     }
 
     fn encrypt_legacy(plaintext: &str, key: &str) -> String {
@@ -1058,8 +1140,17 @@ mod tests {
         let invalid = backup_dir.join("mxu-MaaEnd-20260102-000000.json");
         std::fs::write(&invalid, "{not json").unwrap();
 
+        let ai = dir.join("config/ai-backups");
+        std::fs::create_dir_all(&ai).unwrap();
+        let snapshot = ai.join("old.json");
+        std::fs::write(&snapshot, r#"{"externalNotification":{"configs":[{"body":"enc:v1:old","url":"legacy","appSecret":"secret"}]},"encryptedValues":{"pw":"old","new":"enc:v2:sealed"},"proxy":{"url":"https://user:pass@proxy"}}"#).unwrap();
         let count = scrub_backup_directory(&dir).unwrap();
-        assert_eq!(count, 1);
+        assert_eq!(count, 2);
+        let clean = std::fs::read_to_string(snapshot).unwrap();
+        assert!(clean.contains("enc:v2:sealed"));
+        for secret in ["old", "legacy", "secret", "user:pass"] {
+            assert!(!clean.contains(secret));
+        }
 
         let sanitized: Value =
             serde_json::from_str(&std::fs::read_to_string(&backup).unwrap()).unwrap();

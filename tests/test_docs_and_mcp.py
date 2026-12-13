@@ -539,6 +539,26 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
              mock.patch.object(mcp_server.subprocess, "CREATE_NO_WINDOW", 0, create=True):
             self.assertTrue(mcp_server.running())
 
+    def test_backup_scrubs_legacy_secrets_without_changing_live_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "mxu-MaaPetit.json"
+            original = {
+                "settings": {"theme": "dark", "mirrorChyan": {"githubPat": "unsafe"},
+                             "externalNotification": {"configs": [{"body": "enc:v1:unsafe",
+                                                                   "url": "enc:v2:sealed"}]},
+                             "proxy": {"url": "http://user:unsafe@proxy"}},
+                "instances": [{"encryptedValues": {"pass": "unsafe"}, "args": "unsafe"}],
+            }
+            config.write_text(json.dumps(original), encoding="utf-8")
+            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=config, BACKUPS=root / "ai-backups"):
+                backup = root / mcp_server.save_config(original)
+            saved = backup.read_text(encoding="utf-8")
+            self.assertNotIn("unsafe", saved)
+            self.assertIn("enc:v2:sealed", saved)
+            self.assertIn("dark", saved)
+            self.assertEqual(mcp_server.read_json(config), original)
+
     def test_visible_blocks_developer_only_and_route_test_tasks(self):
         self.assertFalse(mcp_server.visible({"name": "x", "group": ["daily"], "developer_only": True}))
         self.assertFalse(mcp_server.visible({"name": "y", "group": ["routine"], "entry": "MaaPetit_RouteTest"}))

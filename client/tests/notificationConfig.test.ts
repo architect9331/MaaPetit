@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultExternalNotificationSettings, type AppSettings, type ExternalNotificationSettings } from '@/types/config';
+import { encryptSecret } from '@/utils/secretCrypto';
 import { sanitizeCredentialBackup } from '@/services/configService';
 import {
   loadExternalNotificationSettings,
@@ -20,12 +21,23 @@ describe('external notification config migration and normalization', () => {
     const legacy = loadExternalNotificationSettings({ runResultWebhook: 'https://hook.example/secret={content}' });
     expect(legacy.delivery).toEqual({ ...defaultExternalNotificationSettings.delivery, enable: true });
     const delivery = { ...legacy.delivery, detailLevel: 'compact' as const, includeFishingStats: false };
-    const saved = serializeExternalNotificationSettings({ delivery, configs: legacy.configs }, 'project');
+    const saved = serializeExternalNotificationSettings({ delivery, configs: legacy.configs });
     const previous = { ...saved, delivery: { ...saved.delivery, includeConfigName: false } };
     const backup = sanitizeCredentialBackup(JSON.stringify({ settings: { externalNotification: previous } }));
     expect(backup).not.toContain('https://hook.example');
     expect(loadExternalNotificationSettings(JSON.parse(backup!).settings, 'project'))
-      .toEqual({ delivery, configs: legacy.configs });
+      .toEqual({ delivery, configs: [{ ...legacy.configs[0], url: '' }] });
+  });
+
+  it('reads legacy v1 and prepares plaintext for authenticated encryption', () => {
+    const encoded = 'enc:v1:' + encryptSecret('old-key', 'MXU-NOTIFICATION-project');
+    const migrated = loadExternalNotificationSettings({
+      externalNotification: {
+        ...defaultExternalNotificationSettings,
+        configs: [{ type: 'legacyWebhook', id: 'old', url: encoded }],
+      },
+    }, 'project');
+    expect(serializeExternalNotificationSettings(migrated).configs[0]).toMatchObject({ url: 'old-key' });
   });
 
   it('defaults to disabled with empty configs when no settings exist', () => {
@@ -122,7 +134,7 @@ describe('external notification config migration and normalization', () => {
     expect(s.configs[0].id).toBe('x2');
   });
 
-  it('obfuscates customWebhook url, headers, and body on save and round-trips cleanly', () => {
+  it('keeps the in-memory snapshot stable before the desktop encryption boundary', () => {
     const runtime = loadExternalNotificationSettings({
       externalNotification: {
         delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },
@@ -141,9 +153,7 @@ describe('external notification config migration and normalization', () => {
     const savedCfg = saved.configs[0];
     expect(savedCfg.type).toBe('customWebhook');
     if (savedCfg.type === 'customWebhook') {
-      expect(savedCfg.url.startsWith('enc:v1:')).toBe(true);
-      expect(savedCfg.headers.startsWith('enc:v1:')).toBe(true);
-      expect(savedCfg.body.startsWith('enc:v1:')).toBe(true);
+      expect(savedCfg).toEqual(runtime.configs[0]);
     }
 
     const back = loadExternalNotificationSettings({ externalNotification: saved });
@@ -192,7 +202,7 @@ describe('external notification config migration and normalization', () => {
     );
   });
 
-  it('obfuscates only appSecret for qqBot while keeping appId and userOpenid readable', () => {
+  it('preserves QQ fields before the desktop encryption boundary', () => {
     const runtime = loadExternalNotificationSettings({
       externalNotification: {
         delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },
@@ -216,7 +226,7 @@ describe('external notification config migration and normalization', () => {
     expect(savedQq.type).toBe('qqBot');
     if (savedQq.type === 'qqBot') {
       expect(savedQq.format).toBe('markdown');
-      expect(savedQq.appSecret.startsWith('enc:v1:')).toBe(true);
+      expect(savedQq.appSecret).toBe('plain-secret');
       expect(savedQq.appId).toBe('1024');
       expect(savedQq.userOpenid).toBe('OPENID_X');
     }

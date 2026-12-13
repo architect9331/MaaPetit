@@ -1195,9 +1195,9 @@ async fn handle_get_interface(State(state): State<WebState>) -> impl IntoRespons
 }
 
 /// GET /api/config
-/// 返回当前 MXU 配置（JSON 原文）
+/// 通知设置只在桌面端读写。
 async fn handle_get_config(State(state): State<WebState>) -> impl IntoResponse {
-    let config = match state.app_config.config.lock() {
+    let mut config = match state.app_config.config.lock() {
         Ok(config) => config.clone(),
         Err(_) => {
             return (
@@ -1207,6 +1207,13 @@ async fn handle_get_config(State(state): State<WebState>) -> impl IntoResponse {
                 .into_response();
         }
     };
+    if let Some(settings) = config
+        .get_mut("settings")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        settings.remove("externalNotification");
+        settings.remove("runResultWebhook");
+    }
     Json(config).into_response()
 }
 
@@ -1214,8 +1221,25 @@ async fn handle_get_config(State(state): State<WebState>) -> impl IntoResponse {
 /// 更新配置：写入内存 + 持久化到磁盘 + 广播 ConfigChanged 给所有 WS 客户端
 async fn handle_put_config(
     State(state): State<WebState>,
-    Json(new_config): Json<serde_json::Value>,
+    Json(mut new_config): Json<serde_json::Value>,
 ) -> impl IntoResponse {
+    let Some(settings) = new_config
+        .get_mut("settings")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    {
+        let Ok(current) = state.app_config.config.lock() else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        for key in ["externalNotification", "runResultWebhook"] {
+            settings.remove(key);
+            if let Some(value) = current["settings"].get(key) {
+                settings.insert(key.into(), value.clone());
+            }
+        }
+    }
     match state.app_config.save_config(new_config) {
         Ok(()) => {
             // 通知所有客户端（WS 浏览器 + 桌面端宿主）配置已变更
