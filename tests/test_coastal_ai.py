@@ -3343,5 +3343,120 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertAlmostEqual(pose.y, -460.0)
 
 
+class TestLostCoastStopRetry(unittest.TestCase):
+    """安全停止前的「后退 + 重扫」：只做一次、停止时立刻放弃、能找到海就翻盘。"""
+
+    h = 100
+    w = 200
+
+    def _frame(self):
+        return np.full((self.h, self.w, 3), (185, 115, 25), dtype=np.uint8)
+
+    def _mask(self):
+        return np.zeros((self.h, self.w), dtype=np.uint8)
+
+    def _close_ocean(self):
+        oc = self._mask()
+        oc[:, :80] = 255  # 40% 海面 -> 第一个扫描步就早停锁定
+        return oc
+
+    def test_backoff_then_top_down_sweep_recovers_ocean(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        empty = self._mask()
+        seg = iter([(self._close_ocean(), empty)] * 4)
+        cam: list[tuple[int, int]] = []
+        walks: list[tuple[str, ...]] = []
+        logs: list[str] = []
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=self._frame,
+            sleep=lambda _s: None,
+            log=lambda m, **_kw: logs.append(str(m)),
+        )
+        ad = SimpleNamespace(release=lambda: None, check=lambda: None)
+        with (
+            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam.append((dx, dy)), True)[1]),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg)),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", return_value="left"),
+            patch.object(action, "_walk_guarded", side_effect=lambda _rt, _ad, keys, *_a, **_kw: walks.append(tuple(keys)) or "done"),
+        ):
+            side, ok = action._retry_lost_coast_after_backoff(rt, ad, "right", tracker=cf_mod.CoastalAdaptiveTracker())
+
+        self.assertEqual((side, ok), ("left", True))
+        self.assertEqual(walks, [("backward",)])  # 只后退一次，命中后不额外前进
+        self.assertTrue(all(dy == 0 for _, dy in cam))  # 俯视一级就够，不必抬头
+        self.assertTrue(action._lost_coast_stop_retry_used)
+
+    def test_backoff_then_raised_horizon_sweep_recovers_distant_ocean(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        empty = self._mask()
+        close_oc = self._close_ocean()
+        # 18 步俯视全空 -> 抬头第 1 级第 1 步即命中 -> 走一步后复查仍见海。
+        seg = iter([(empty, empty)] * 18 + [(close_oc, empty), (close_oc, empty)])
+        walks: list[tuple[str, ...]] = []
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=self._frame,
+            sleep=lambda _s: None,
+            log=lambda _m, **_kw: None,
+        )
+        ad = SimpleNamespace(release=lambda: None, check=lambda: None)
+        with (
+            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, _dx, _dy, **_kw: True),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg)),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", return_value="right"),
+            patch.object(cf_mod, "pitch_to_top_down", side_effect=lambda *_a, **_kw: None),
+            patch.object(action, "_walk_guarded", side_effect=lambda _rt, _ad, keys, *_a, **_kw: walks.append(tuple(keys)) or "done"),
+        ):
+            side, ok = action._retry_lost_coast_after_backoff(rt, ad, "left", tracker=cf_mod.CoastalAdaptiveTracker())
+
+        self.assertEqual((side, ok), ("right", True))
+        self.assertEqual(walks, [("backward",), ("forward",)])  # 后退一次 + 抬视角命中后的前进一步
+
+    def test_stop_retry_runs_at_most_once_per_task(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        empty = self._mask()
+        close_oc = self._close_ocean()
+        seg = iter([(close_oc, empty)] * 4)
+        walks: list[tuple[str, ...]] = []
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=self._frame,
+            sleep=lambda _s: None,
+            log=lambda _m, **_kw: None,
+        )
+        ad = SimpleNamespace(release=lambda: None, check=lambda: None)
+        with (
+            patch.object(nav_ctrl, "relative_camera", side_effect=lambda *_a, **_kw: True),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg)),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", return_value="left"),
+            patch.object(action, "_walk_guarded", side_effect=lambda _rt, _ad, keys, *_a, **_kw: walks.append(tuple(keys)) or "done"),
+        ):
+            first = action._retry_lost_coast_after_backoff(rt, ad, "right", tracker=cf_mod.CoastalAdaptiveTracker())
+            second = action._retry_lost_coast_after_backoff(rt, ad, "right", tracker=cf_mod.CoastalAdaptiveTracker())
+
+        self.assertEqual(first, ("left", True))
+        self.assertEqual(second, (None, False))
+        self.assertEqual(walks, [("backward",)])  # 第二次没有再后退，避免死路里反复空转
+
+    def test_stopped_runtime_skips_backoff_and_keeps_retry_unused(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        walks: list[tuple[str, ...]] = []
+        rt = SimpleNamespace(stopped=True, controller=object(), capture=self._frame, sleep=lambda _s: None)
+        ad = SimpleNamespace(release=lambda: None, check=lambda: None)
+        with patch.object(action, "_walk_guarded", side_effect=lambda _rt, _ad, keys, *_a, **_kw: walks.append(tuple(keys)) or "done"):
+            side, ok = action._retry_lost_coast_after_backoff(rt, ad, "left", tracker=cf_mod.CoastalAdaptiveTracker())
+
+        self.assertEqual((side, ok), (None, False))
+        self.assertEqual(walks, [])
+        self.assertFalse(action._lost_coast_stop_retry_used)
+
+
 if __name__ == "__main__":
     unittest.main()

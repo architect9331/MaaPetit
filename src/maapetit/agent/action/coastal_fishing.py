@@ -177,6 +177,8 @@ def _cancel_fish_cooldown_s(cancel_reason: str | None) -> float:
 _VK_LSHIFT = 160
 _LSHIFT_BINDING = Binding("key", _VK_LSHIFT)
 _SMOOTH_TURN_BACKOFF_S = 0.48
+# 安全停止前的最后一次「后退 + 重扫」：后退时长（秒），太长会把角色带离巡逻轨迹，太短则躲不开码头/岩石遮挡。
+_LOST_COAST_STOP_RETRY_BACKOFF_S = 1.5
 _DEFAULT_SMOOTH_TURN_CONFIG = SmoothTurnConfig()
 
 
@@ -742,6 +744,8 @@ class CoastalFishingAction(CustomAction):
         self._last_turnaround_found_coast: bool = True
         self._last_pier_bypass_mode: str = "2d_fallback"
         self._last_smooth_turn_net_yaw_dx: int = 0
+        # 安全停止前的「后退 + 重扫」只给一次机会，防止在真正的死路里反复倒退空转。
+        self._lost_coast_stop_retry_used: bool = False
 
     @staticmethod
     def _dismiss_stuck_map_overlay(runtime: Runtime, frame: Frame) -> bool:
@@ -1378,6 +1382,54 @@ class CoastalFishingAction(CustomAction):
                     pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=6, dy_step=220)
                     return (_align_side_on_ocean(f_hit, oc_hit), True)
 
+        return (None, False)
+
+    def _retry_lost_coast_after_backoff(
+        self,
+        runtime: Runtime,
+        adapter: ForegroundInput,
+        last_ocean_side: str,
+        *,
+        tracker: CoastalAdaptiveTracker,
+        backoff_s: float = _LOST_COAST_STOP_RETRY_BACKOFF_S,
+        stop_pending: Callable[[], bool] = _never_expired,
+    ) -> tuple[str | None, bool]:
+        """安全停止前最后一次「后退 + 原地重扫」：给被码头/岩石挡住视线的画面一次翻盘机会。
+
+        木码头这类结构会把海面切成细条或挡住大半，原地 360° 扫海与地图返岸都可能拿不到结果，
+        于是整局任务被「安全停止」终结。这里先短暂后退离开遮挡边缘，再按俯视 + 抬头两级重扫；
+        每局只做一次（`_lost_coast_stop_retry_used`），不做传送式复位，也不改变正常巡逻路径。
+        """
+        if self._lost_coast_stop_retry_used or runtime.stopped or stop_pending():
+            return (None, False)
+        self._lost_coast_stop_retry_used = True
+        if float(backoff_s) > 0.0:
+            walk_res = self._walk_guarded(
+                runtime,
+                adapter,
+                ("backward",),
+                float(backoff_s),
+                ocean_side=None,
+                tracker=tracker,
+            )
+            if walk_res == "stopped" or runtime.stopped:
+                return (None, False)
+        scan_sign = -1 if last_ocean_side == "left" else 1
+        for raised in (False, True):
+            if runtime.stopped or stop_pending():
+                return (None, False)
+            found_side, ok, _frame = self._scan_360_in_place(
+                runtime,
+                adapter,
+                scan_sign=scan_sign,
+                fallback_side=last_ocean_side,
+                raised=raised,
+                tracker=tracker,
+            )
+            if runtime.stopped or stop_pending():
+                return (None, False)
+            if ok and found_side is not None:
+                return (found_side, True)
         return (None, False)
 
     def _backoff_before_smooth_turn(
@@ -3235,6 +3287,7 @@ class CoastalFishingAction(CustomAction):
         last_turnaround_walk = -999.0
         last_inland_nudge_walk = -999.0
         quick_stall_streak = 0
+        self._lost_coast_stop_retry_used = False
         fish_confirm_streak = 0
         fish_miss_grace = 0
         skip_fish_until = 0.0
@@ -4524,6 +4577,24 @@ class CoastalFishingAction(CustomAction):
                             return True
                         if not stop_reason and _timed_stop_pending():
                             return True  # Let the patrol loop dispatch the timeout.
+                        if not self._lost_coast_stop_retry_used and not runtime.stopped and not stop_reason:
+                            runtime.log(
+                                "安全停止前先后退一步并原地重扫海面，确认是否只是被码头/岩石挡住视野。",
+                                detail=True,
+                            )
+                            retry_side, retry_ok = self._retry_lost_coast_after_backoff(
+                                runtime,
+                                adapter,
+                                ocean_side,
+                                tracker=adaptive_tracker,
+                                stop_pending=_timed_stop_pending,
+                            )
+                            if retry_ok and retry_side is not None:
+                                ocean_side = retry_side
+                                quick_stall_streak = 0
+                                stall_grace_until = task_time.monotonic() + 2.0
+                                runtime.log("后退重扫后重新看到海面，继续巡逻。", detail=True)
+                                return True
                         if not runtime.stopped and not stop_reason:
                             sampler.submit(
                                 frame,
@@ -4998,6 +5069,31 @@ class CoastalFishingAction(CustomAction):
                             break
                         if _timed_stop_pending():
                             continue
+                        if not self._lost_coast_stop_retry_used and not runtime.stopped:
+                            runtime.log(
+                                "安全停止前先后退一步并原地重扫海面，确认是否只是被码头/岩石挡住视野。",
+                                detail=True,
+                            )
+                            retry_side, retry_ok = self._retry_lost_coast_after_backoff(
+                                runtime,
+                                adapter,
+                                ocean_side,
+                                tracker=adaptive_tracker,
+                                stop_pending=_timed_stop_pending,
+                            )
+                            if runtime.stopped:
+                                return False
+                            if retry_ok and retry_side is not None:
+                                ocean_side = retry_side
+                                prev_motion_frame = None
+                                place_history.clear()
+                                place_warned = False
+                                stall_ticks = 0
+                                quick_stall_streak = 0
+                                _reset_contour_pier_state()
+                                stall_grace_until = task_time.monotonic() + 2.0
+                                runtime.log("后退重扫后重新看到海岸线，继续巡逻。", detail=True)
+                                continue
                         sampler.submit(
                             frame,
                             "ocean_not_found",
