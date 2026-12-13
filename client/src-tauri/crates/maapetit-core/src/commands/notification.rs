@@ -1014,12 +1014,15 @@ impl DeliveryProgress {
         }
     }
 
-    fn fail(&mut self, failure: Failure) {
-        self.failure = Some(failure);
-    }
-
-    fn reject(&mut self) {
-        self.segment.state = SegmentState::Rejected;
+    fn finish(&mut self, result: Result<(), Failure>) {
+        if let Err((code, message)) = result {
+            // Only explicit rejections resolve an in-flight segment. A lost
+            // response must remain unknown to prevent unsafe automatic retries.
+            if matches!(code, DeliveryCode::QqRejected | DeliveryCode::WebhookHttpError) {
+                self.segment.state = SegmentState::Rejected;
+            }
+            self.failure = Some((code, message));
+        }
     }
 
     fn accept(&mut self) {
@@ -1167,7 +1170,6 @@ async fn send_webhook(
         progress.accept();
         Ok(())
     } else {
-        progress.reject();
         // A Webhook rejection is scoped to HTTP status, independently of downstream delivery.
         Err((DeliveryCode::WebhookHttpError, status_error(response.status())))
     }
@@ -1468,7 +1470,6 @@ async fn send_qq_bot(
                     _ => None,
                 };
                 if let Some(detail) = rejection {
-                    progress.lock().unwrap().reject();
                     return Err((DeliveryCode::QqRejected, detail.into()));
                 }
             }
@@ -1533,9 +1534,7 @@ async fn send_one(
             _ => Err((DeliveryCode::InvalidConfig, "不支持的通知渠道类型".into())),
         }
     };
-    if let Err(failure) = result {
-        progress.lock().unwrap().fail(failure);
-    }
+    progress.lock().unwrap().finish(result);
 }
 
 /// 向全部已配置渠道并发发送一条通知，逐渠道按配置顺序返回结果。
@@ -1637,10 +1636,10 @@ fn offline_clawbot_test(config: &NotificationConfig) -> ChannelDeliveryResult {
             progress.advance(DeliveryPhase::Send);
             progress.advance(DeliveryPhase::Response);
             // Even ret=0 is only a candidate until service acceptance is established.
-            progress.fail((DeliveryCode::ResponseReadFailed, String::new()));
+            progress.finish(Err((DeliveryCode::ResponseReadFailed, String::new())));
         }
         _ => {
-            progress.fail((DeliveryCode::InvalidConfig, "离线验证不可用或缺少模拟上下文".into()));
+            progress.finish(Err((DeliveryCode::InvalidConfig, "离线验证不可用或缺少模拟上下文".into())));
         }
     }
     progress.snapshot(config, false)
@@ -2033,7 +2032,7 @@ mod tests {
             let content = long_message.as_str();
             let progress = Progress::default();
             run_async(async {
-                let failure = send_qq_bot(
+                let result = send_qq_bot(
                     &config,
                     "test",
                     content,
@@ -2041,9 +2040,8 @@ mod tests {
                     &progress,
                     service,
                 )
-                .await
-                .err();
-                progress.lock().unwrap().failure = failure;
+                .await;
+                progress.lock().unwrap().finish(result);
             });
             let (listener, case) = server.join().unwrap();
             assert!(
@@ -2107,7 +2105,7 @@ mod tests {
                 token_url: &format!("{url}/token"),
                 api_url: &url,
             };
-            let failure = send_qq_bot(
+            let result = send_qq_bot(
                 &config,
                 "test",
                 "test",
@@ -2115,9 +2113,8 @@ mod tests {
                 &progress,
                 service,
             )
-            .await
-            .err();
-            progress.lock().unwrap().failure = failure;
+            .await;
+            progress.lock().unwrap().finish(result);
         });
         server.join().unwrap();
         let result = progress.lock().unwrap().snapshot(&config, false);

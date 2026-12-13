@@ -911,6 +911,7 @@ fn check_weixin(window: &tauri::WebviewWindow) -> Result<(), &'static str> {
     }
     Ok(())
 }
+
 #[tauri::command]
 pub async fn wx_start(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
     check_weixin(&window)?;
