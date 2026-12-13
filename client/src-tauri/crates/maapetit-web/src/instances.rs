@@ -242,41 +242,57 @@ pub(super) async fn connect_controller(
     }
 }
 
+/// Resource bundles are selected from the local project, never by directory prefix.
+#[derive(serde::Deserialize)]
+pub(super) struct LoadResources {
+    paths: Box<[String]>,
+}
+
+fn resources(project: &AppConfigState, requested: &[String]) -> Option<Vec<String>> {
+    let pi = project.interface()?;
+    let base = project.base().canonicalize().ok()?;
+    let declared = |group: &str, key: &str| {
+        pi[group]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(move |entry| entry[key].as_array().into_iter().flatten())
+            .filter_map(serde_json::Value::as_str)
+            .filter_map(|relative| base.join(relative).canonicalize().ok())
+            .filter(|path| path.starts_with(&base) && path.is_dir())
+            .collect::<Vec<_>>()
+    };
+    let mut bundles = declared("resource", "path");
+    bundles.extend(declared("controller", "attach_resource_path"));
+    if requested.is_empty() || requested.len() > bundles.len() {
+        return None;
+    }
+    requested
+        .iter()
+        .map(|name| {
+            let actual = base.join(name).canonicalize().ok()?;
+            bundles.contains(&actual).then(|| {
+                project
+                    .base()
+                    .join(actual.strip_prefix(&base).unwrap_or(&actual))
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        })
+        .collect()
+}
+
 /// POST /api/maa/instances/:id/resource/load
 /// 加载资源（异步，通过 WebSocket 回调通知完成状态）
 /// Body: `{ "paths": ["/path/to/resource"] }`
 pub(super) async fn load_resource(
     State(state): State<WebState>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
-    Json(body): Json<serde_json::Value>,
+    Json(body): Json<LoadResources>,
 ) -> impl IntoResponse {
-    let paths: Vec<String> = match body.get("paths").and_then(|v| v.as_array()) {
-        Some(arr) => arr
-            .iter()
-            .filter_map(|v| v.as_str().map(String::from))
-            .collect(),
-        None => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": "missing 'paths' array" })),
-            )
-                .into_response();
-        }
+    let Some(paths) = resources(&state.app_config, &body.paths) else {
+        return StatusCode::FORBIDDEN.into_response();
     };
-
-    let base_path = state.app_config.base().to_string_lossy();
-    if paths.iter().any(|p| !is_path_within_base(p, &base_path)) {
-        log::warn!(
-            "Web server rejected resource path outside base_path for instance {}",
-            instance_id
-        );
-        return (
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({ "error": "非法资源路径，拒绝加载" })),
-        )
-            .into_response();
-    }
-
     if maapetit_maa::create_instance(&state.maa_state, &instance_id).is_err() {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
@@ -301,5 +317,19 @@ pub(super) async fn load_resource(
             Json(serde_json::json!({ "error": e })),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_project_declared_bundles_can_be_loaded() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let project = AppConfigState::open(&root, &root.join("target/fixture"));
+        assert!(resources(&project, &["./resource".into()]).is_some());
+        for path in [".", "./resource/..", "tasks", "options", "client", "../"] {
+            assert!(resources(&project, &[path.into()]).is_none());
+        }
     }
 }

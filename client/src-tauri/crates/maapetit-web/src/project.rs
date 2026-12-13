@@ -8,13 +8,12 @@ pub(super) async fn get_interface(State(state): State<WebState>) -> impl IntoRes
     let pi = project.interface();
     let translations = project.translations();
     let base_path = project.base();
-    let data_path = project.data();
     match pi {
         Some(interface) => Json(serde_json::json!({
             "interface": interface,
             "translations": translations,
             "basePath": base_path,
-            "dataPath": data_path,
+            "dataPath": "",
             "webServerPort": state.actual_port,
             "backendOS": std::env::consts::OS,
             "backendArch": std::env::consts::ARCH,
@@ -29,7 +28,7 @@ pub(super) async fn get_interface(State(state): State<WebState>) -> impl IntoRes
 }
 
 /// GET /api/config
-/// 返回当前 MXU 配置（JSON 原文）
+/// 返回带版本的远程可见字段。
 pub(super) async fn get_config(State(state): State<WebState>) -> impl IntoResponse {
     Json(state.app_config.web_config())
 }

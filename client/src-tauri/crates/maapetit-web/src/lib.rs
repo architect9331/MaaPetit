@@ -30,7 +30,6 @@ use maapetit_maa::{
     get_cached_image, post_screencap, AgentConfig, ControllerConfig, EventBus, MaaState,
     ReleaseControllerOutcome, TaskConfig, TaskStart,
 };
-use maapetit_storage::normalize_path;
 
 mod account;
 mod aggregator;
@@ -480,20 +479,6 @@ async fn enforce_api_origin(
     next.run(req).await
 }
 
-fn is_path_within_base(candidate: &str, base_path: &str) -> bool {
-    if candidate.trim().is_empty() || base_path.trim().is_empty() {
-        return false;
-    }
-    let normalized_base = normalize_path(base_path);
-    let candidate_path = std::path::Path::new(candidate);
-    let resolved = if candidate_path.is_absolute() {
-        normalize_path(candidate)
-    } else {
-        normalize_path(&normalized_base.join(candidate_path).to_string_lossy())
-    };
-    resolved.starts_with(&normalized_base)
-}
-
 fn is_controller_allowed_by_interface(
     config: &ControllerConfig,
     project_interface: Option<&serde_json::Value>,
@@ -897,21 +882,5 @@ mod security_hardening_tests {
         assert!(is_controller_allowed_by_interface(&win32, Some(&pi)));
         assert!(!is_controller_allowed_by_interface(&adb, Some(&pi)));
         assert!(!is_controller_allowed_by_interface(&adb, None));
-    }
-
-    #[test]
-    fn path_within_base_and_background_ext_checks() {
-        let base = if cfg!(windows) {
-            "F:\\MaaPetit"
-        } else {
-            "/opt/maapetit"
-        };
-        assert!(is_path_within_base("./resource", base));
-        assert!(is_path_within_base(base, base));
-        assert!(!is_path_within_base("../other", base));
-        if cfg!(windows) {
-            assert!(is_path_within_base("F:\\MaaPetit\\resource", base));
-            assert!(!is_path_within_base("C:\\Windows\\System32", base));
-        }
     }
 }
