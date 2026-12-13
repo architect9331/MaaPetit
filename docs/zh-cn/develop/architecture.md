@@ -135,6 +135,21 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 - `fish_rarity.py` 将 `ACTIVE_FISH_NAMES` 和 `EXTRA_FISH_NAMES` 合并为已知鱼名集合 `ALL_KNOWN_FISH_NAMES`，并维护蓝/紫/金稀有度映射，供 `fishing_stats.py` 落盘统计并在客户端报表中支持焕彩标记与筛选。
 - `food_vision.py` 在饥饿值为 0 触发自动进食前，先做界面无遮挡确认，防止残留弹窗吞掉快捷进食 `Z` 键。
 
+### 林区地图、动作与收获核验
+
+两种实验性[林区路线](../manual/features/tree-chopping.md)共用一次只处理一棵树的控制流程，输入仅来自游戏画面和本轮已执行的动作。
+
+| 模块 | 职责 | 可单独验证的行为 |
+| --- | --- | --- |
+| `orchard_map.py` | 拼接地图，校验选树代码，分别标记禁行地面和树干占位 | 拒绝旧地图、未知区域和斜穿障碍拐角 |
+| `orchard_navigation.py` | 锁定可达的目标，从地图实测落点生成下一段移动和最后的正面贴近动作 | 用模拟位移测试偏航、起步误差、卡住和切换树排 |
+| `action/tree_chopping_orchard.py` | 通过 Runtime 执行按键、镜头和地图操作。输入前预留当日次数，切出或异常时释放按键 | 窗口焦点、按键释放、补给、动作时限和重启去重 |
+| `orchard_harvest.py` | 根据体力样本和新增通知归属木材，向浮窗和本地记录提供同一份统计 | 分离已有掉落、直接拾取、补捡和未确认命中 |
+
+`Route.approach` 接收一个执行短段并返回实测坐标的函数。只有已经执行且位移合理的短段才更新 `MotionHistory`。每次重新定位后只更新剩余路线，树旁两侧代价接近时保留原侧。导航完成只表示到达站位。收获核验独立使用体力读数和连续帧的木材通知，不能从走位成功或按键次数推算。
+
+短期动作历史和目标保持分别参考 [Syte 的动作规划](https://www.frisson-labs.com/syte) 与 [Reyn Pair 的目标视角切换](https://github.com/frisson-labs/Reyn/blob/main/pair/docs/inputs.md)。这里使用屏幕识别和确定性规则，不依赖这两个项目的模型或游戏状态接口。
+
 ### DirectML 与拟人鼠标
 
 - **DirectML**：推理默认使用 CPU。启用 `MaaPetit_DirectMLAcceleration` 后，`ort_ctypes.py` 依次尝试 DirectML 设备；设备不可用或首次推理失败时回退到 CPU 会话。

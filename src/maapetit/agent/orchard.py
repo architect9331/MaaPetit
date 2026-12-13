@@ -1,11 +1,12 @@
 """双排林区的地图规划、走位和画面反馈。所有坐标使用 1280×720 参考画面。"""
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Iterable
 from dataclasses import dataclass
 import math
 import re
+from statistics import median
 
 import cv2
 import numpy as np
@@ -25,6 +26,10 @@ class Point:
     def distance(self, other: Point) -> float:
         return math.hypot(self.x - other.x, self.y - other.y)
 
+    def tree_foot(self) -> Point:
+        # M 地图上树冠中心和地面投影有约 15 像素的纵向差。
+        return Point(self.x, self.y + 15.)
+
 
 @dataclass(frozen=True)
 class Tree:
@@ -34,8 +39,11 @@ class Tree:
     side: int
     spacing: float
 
+    def foot(self) -> Point:
+        return self.center.tree_foot()
+
     def stand(self) -> Point:
-        return Point(self.center.x - self.side * self.spacing * .30, self.center.y + 2)
+        return Point(self.center.x - self.side * self.spacing * .30, self.foot().y)
 
 
 def player(frame: Frame, *, near: Point | None = None, scale: float = 1.) -> Point:
@@ -105,7 +113,7 @@ def plan(frame: Frame, at: Point, scale: float = 1.) -> list[Tree]:
     for side in (-1, 1):
         best = -1.
         for dx in range(12, 26, 2):
-            for dy in range(-10, 3, 2):
+            for dy in range(-20, 3, 2):
                 x, y = round(at.x + side * dx), round(at.y + dy)
                 row, quality = _row(gray, x, y, scale)
                 if len(row) < 3 or quality < .8:
@@ -187,9 +195,10 @@ def visible_score(frame: Frame) -> float:
 
 def aligned(at: Point, tree: Tree, route: list[Tree]) -> bool:
     along = tree.side * (tree.center.x - at.x)
-    cross = abs(tree.center.y - at.y + 2.)
+    cross = abs(tree.foot().y - at.y)
     return (2 <= along <= min(17., tree.spacing * .46) and cross <= min(7., 3. + .32 * along)
-            and all(other == tree or at.distance(other.center) > at.distance(tree.center) + 2 for other in route))
+            and all(other.center == tree.center or at.distance(other.foot()) > at.distance(tree.foot()) + 2
+                    for other in route))
 
 
 @dataclass(frozen=True)
@@ -231,6 +240,53 @@ def movement(at: Point, target: Point, heading: int, interval: int) -> list[Puls
 WOOD = frozenset(("碎木", "热木", "木材", "木料", "木头", "原木", "软木", "硬木", "龙血树木", "杉木", "猴面包木"))
 
 
+@dataclass(frozen=True)
+class MotionSample:
+    tree: str
+    start: Point
+    end: Point
+    commands: tuple[Pulse, ...]
+    angle: float
+    gain: float
+
+
+class MotionHistory:
+    """由最近实际执行的短步和地图位移估计偏航与步速，碰撞或转镜时不学习。"""
+    def __init__(self) -> None:
+        self.history: deque[MotionSample] = deque(maxlen=6)
+
+    def record(self, tree: Tree, start: Point, end: Point,
+               commands: tuple[Pulse, ...], heading: int) -> None:
+        if not commands or any(p.dx or p.dy for p in commands):
+            return
+        x = y = 0.
+        for p in commands:
+            diagonal = min(abs(p.right_ms), abs(p.forward_ms)) * (1 - math.sqrt(.5))
+            x += p.right_ms - math.copysign(diagonal, p.right_ms)
+            y -= p.forward_ms - math.copysign(diagonal, p.forward_ms)
+        nominal = complex(x, y) * heading / 25.
+        measured = complex(end.x - start.x, end.y - start.y)
+        if abs(nominal) < 15 or abs(measured) < 12:
+            return
+        ratio = measured / nominal
+        yaw = math.atan2(ratio.imag, ratio.real)
+        if .65 <= abs(ratio) <= 1.45 and abs(yaw) <= math.radians(24):
+            self.history.append(MotionSample(tree.name, start, end, commands, yaw, abs(ratio)))
+
+    def correct(self, at: Point, destination: Point) -> Point:
+        if not self.history or at.distance(destination) < 8:
+            return destination
+        # 切勿用一次起步迟滞来放大后续操作。前两次只做部分角度修正。
+        blend = min(1., len(self.history) / 3.)
+        yaw = median(s.angle for s in self.history) * blend
+        gain = median(s.gain for s in self.history) if len(self.history) >= 3 else 1.
+        delta = complex(destination.x - at.x, destination.y - at.y)
+        corrected = delta * complex(math.cos(yaw), -math.sin(yaw)) / min(1.2, max(.86, gain))
+        if abs(corrected.real) > 40 or abs(corrected.imag) > 54:
+            return destination
+        return Point(at.x + corrected.real, at.y + corrected.imag)
+
+
 def wood_rows(texts: Iterable[str]) -> Counter[str]:
     counts: Counter[str] = Counter()
     for text in texts:
@@ -240,19 +296,79 @@ def wood_rows(texts: Iterable[str]) -> Counter[str]:
     return counts
 
 
+def feed_text(frame: Frame, scale: float) -> Frame:
+    """只保留通知栏两行文字。排除左侧物品图标和移动的场景。"""
+    top, bottom = (round(360 + offset * scale) for offset in (26, 135))
+    strip = cv2.cvtColor(frame[top:bottom, 38:178], cv2.COLOR_BGR2GRAY)
+    return cv2.resize(strip, (140, 109), interpolation=cv2.INTER_AREA)
+
+
+def receipt_row(box: tuple[int, int, int, int], scale: float) -> bool:
+    x, y, _, h = box
+    cy = (y + h / 2 - 360) / scale + 360
+    return 48 <= x <= 88 and 10 <= h / scale <= 39 and min(abs(cy - 413), abs(cy - 464)) < 10
+
+
+def read_receipt(frame: Frame, scale: float,
+                 hits: Iterable[tuple[str, float, tuple[int, int, int, int]]]) -> tuple[Counter[str], Frame]:
+    """仅跟踪确实出现木材的文字行，另一行即使有静止高光也不影响换页。"""
+    counts: Counter[str] = Counter()
+    active: set[int] = set()
+    for text, score, box in hits:
+        if score < .85 or not receipt_row(box, scale):
+            continue
+        items = wood_rows([text])
+        if items:
+            active.add(int(box[1] + box[3]/2 > 360 + 78*scale))
+            counts.update(items)
+    strip = feed_text(frame, scale)
+    if active:
+        if 0 not in active:
+            strip[:51, :] = 0
+        if 1 not in active:
+            strip[51:, :] = 0
+    return counts, strip
+
+
+def _page_left(previous: Frame, current: Frame) -> bool:
+    """文字已滑出左侧才允许同名物品再次计数。单次 OCR 漏读不代表换页。"""
+    found = False
+    for y in (27, 78):
+        reference = previous[y-10:y+11, 33:75]
+        if np.count_nonzero(reference > 170) < 50:
+            continue
+        found = True
+        search = current[y-14:y+15, 29:79]
+        score = cv2.minMaxLoc(cv2.matchTemplate(search, reference, cv2.TM_CCOEFF_NORMED))[1]
+        if score >= .52:
+            return False
+    return found
+
+
 class Receipts:
     """先记录拾取前基线，只接受连续两帧稳定出现的新增木材。"""
-    def __init__(self, baseline: Counter[str]) -> None:
+    def __init__(self, baseline: Counter[str], strip: Frame | None = None) -> None:
         self.previous = baseline
         self.credited = baseline.copy()
         self.total: Counter[str] = Counter()
+        self.anchor = strip if baseline else None
         self.blank = 0
 
-    def observe(self, rows: Counter[str]) -> None:
+    def observe(self, rows: Counter[str], strip: Frame | None = None) -> None:
         self.blank = 0 if rows else self.blank + 1
-        if self.blank >= 4:
+        if rows:
+            self.anchor = strip
+        elif self.anchor is not None and strip is not None:
+            if _page_left(self.anchor, strip):
+                self.credited.clear()
+                self.anchor = None
+        elif self.blank >= 4:
             self.credited.clear()
         stable = rows & self.previous
         self.total.update(stable - self.credited)
         self.credited |= stable
         self.previous = rows
+
+    def settled(self, elapsed: float) -> bool:
+        """混合掉落的第三页可能在按 F 后约 3.9 秒才稳定，短暂失读时仍保留锚点。"""
+        return elapsed >= 4.25 and self.blank >= 3 and self.anchor is None

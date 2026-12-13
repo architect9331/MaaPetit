@@ -11,7 +11,17 @@ These modes work without road markers. Use the Chinese game UI on flat ground wi
 
 For regular plantations, **Two rows** starts between the top two trees. Keep at least three pairs visible below the player on the map. The route follows one row and returns along the other.
 
-Movement uses 40–200 ms segments with combined directions. A brief camera turn checks for canopy occlusion. A single direction faces the trunk before chopping. The three-click limit per matching position uses the project game day and includes misses. Restarting skips positions already attempted that day. Manual actions and other modes are outside the counter. A successful tree requires both a stamina drop and new wood notifications. Overall receipts include loose pickups.
+Movement uses 40–200 ms segments with combined directions. The planner corrects heading and distance from the measured position after each short leg. If the canopy obscures the player, the camera turns briefly and returns to its original heading. The final step faces the trunk and uses the measured gap.
+
+Each matching position has a budget of three swings per game day. Before holding the action button for up to 2.6 seconds, the task reserves the remaining budget in one operation. Misses, exhaustion and interruptions do not refund the reservation. Restarting skips positions attempted that day. Exclude manually harvested trees and check the selection again if map coordinates change.
+
+### Checking the harvest
+
+- A tree requires a stamina drop during the action and a new wood notification in two consecutive frames after pickup. A pickup prompt, a visible drop or a change in stamina alone cannot confirm a tree.
+- When fewer receipts appear than expected, the task checks its location and looks for drops close to the trunk or along its side where safe. It never swings again to fill a quota. Existing drops, ambiguous pickups near neighboring trees and pickups without hit evidence count only toward the session total.
+- The orchard folder contains `last_run.json` for the last nonempty run. Each attempt records the position, reserved swings, stamina readings, direct pickups and recovered drops. See `confirmed` for verified trees, `by_item` for all wood and `unassigned` for wood without a reliable match. Game notifications cannot distinguish every earlier drop at the same spot.
+
+On Windows, a click-through overlay shows the current step, confirmed trees, attributed wood and all wood pickups in the foreground. Map transitions wait for two stable frames and do not send another M during a black screen. When consecutive notices contain the same wood type, the tracker checks whether the previous text has left the screen.
 
 Map colors do not establish elevation. The task stops if movement stalls, localization fails or a receipt cannot be verified. Background chopping and elevation changes are unsupported.
 

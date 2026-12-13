@@ -57,10 +57,31 @@ class Atlas:
         self.points: list[Point] = []
         self.add(first)
 
+    def _fill_nameplate(self, frame: Frame, clean: Frame) -> bool:
+        """同一地图视野中角色移动后，用新观测补齐此前被名牌遮挡的地面。"""
+        base = self.frames[0][0]
+        shared = (base[:, :, 1] > 0) & (clean[:, :, 1] > 0)
+        if np.count_nonzero(shared) < 300000:
+            return False
+        # 只有未平移的同一幅地图才可以逐像素补齐，保留原有观测。
+        diff = cv2.absdiff(base, clean).max(axis=2)
+        if np.count_nonzero(shared & (diff > 22)) > .06 * np.count_nonzero(shared):
+            return False
+        canvas = self.image[OY:OY+720, OX:OX+1280]
+        fill = (canvas[:, :, 1] == 0) & (clean[:, :, 1] > 0)
+        if np.count_nonzero(fill) > 120:
+            canvas[fill] = clean[fill]
+            for p in candidates(frame):
+                if fill[int(p.y), int(p.x)] and all(p.distance(other) >= 15 for other in self.points):
+                    self.points.append(p)
+        return True
+
     def add(self, frame: Frame) -> bool:
         clean = sanitized(frame, self.scale)
         mat = np.eye(3, dtype=np.float64)
         if self.frames:
+            if self._fill_nameplate(frame, clean):
+                return False
             # 优先匹配首帧减少累计漂移，失败才尝试邻接视野。
             for ref, prev in [self.frames[0], *reversed(self.frames[1:])]:
                 try:
@@ -81,6 +102,8 @@ class Atlas:
         empty = (self.image[:, :, 1] == 0) & (warp[:, :, 1] > 0)
         self.image[empty] = warp[empty]
         for p in candidates(frame):
+            if clean[int(p.y), int(p.x), 1] == 0:
+                continue
             try:
                 point = project(mat, p)
             except OrchardError:
@@ -156,23 +179,53 @@ def cell(p: Point) -> Cell:
     return (round((p.x + OX) / STEP), round((p.y + OY) / STEP))
 
 
-def ground(image: Frame, selection: Selection) -> Frame:
+def walkable(grid: Frame, point: Point) -> bool:
+    x, y = cell(point)
+    return 0 <= y < grid.shape[0] and 0 <= x < grid.shape[1] and bool(grid[y, x])
+
+
+def clear_segment(grid: Frame, start: Point, end: Point) -> bool:
+    """检查短直线所经过的格子。斜穿格角时两邻格都必须能走。"""
+    prev_x, prev_y = cell(start)
+    if not walkable(grid, start):
+        return False
+    steps = max(1, math.ceil(start.distance(end)))
+    for i in range(1, steps + 1):
+        p = Point(start.x + (end.x - start.x) * i / steps, start.y + (end.y - start.y) * i / steps)
+        x, y = cell(p)
+        if not walkable(grid, p) or not grid[prev_y, x] or not grid[y, prev_x]:
+            return False
+        prev_x, prev_y = x, y
+    return True
+
+
+def terrain(image: Frame, selection: Selection) -> tuple[Frame, Frame]:
+    """保留禁行地面和树干两层，允许角色从刚砍完的树旁原路离开。"""
     b, g, r = cv2.split(image.astype(np.int16))
     # 水面、黑色未知区和强蓝色边缘不可通行。地图颜色不能证明两个格子等高。
-    safe = ((g > 18) & (b < g + 18) & (b < r + 80)).astype(np.uint8)
-    safe = cv2.erode(safe, np.ones((5, 5), np.uint8))
-    grid = safe[::STEP, ::STEP].copy()
+    # 暗像素常来自树影。明暗按邻域多数票判断，弱蓝色边缘去噪，未知区和强蓝色逐像素否决。
+    visible = ((g > 0) & (b < g + 26) & (b < r + 80)).astype(np.uint8)
+    visible = cv2.bitwise_and(visible, cv2.medianBlur((b < g + 18).astype(np.uint8), 3))
+    safe = cv2.erode(visible, np.ones((5, 5), np.uint8))
+    safe = cv2.bitwise_and(safe, cv2.medianBlur((g > 18).astype(np.uint8), 5))
+    floor = safe[::STEP, ::STEP].copy()
     for p in selection.trees:
-        x, y = cell(p)
-        if not (0 <= y < grid.shape[0] and 0 <= x < grid.shape[1] and grid[y, x]):
+        if not walkable(floor, p):
             raise OrchardError("所选树位落在未扫描区域或水面，请重新选择")
-        cv2.circle(grid, cell(p), 1, (0,), -1)
     for p in selection.blocked:
-        cv2.circle(grid, cell(p), 4, (0,), -1)
-    return grid
+        cv2.circle(floor, cell(p), 4, (0,), -1)
+    grid = floor.copy()
+    for p in selection.trees:
+        cv2.circle(grid, cell(p.tree_foot()), 1, (0,), -1)
+    return grid, floor
 
 
-def next_stop(grid: Frame, start: Point, remaining: dict[str, Point]) -> tuple[Tree, list[Point]]:
+def ground(image: Frame, selection: Selection) -> Frame:
+    return terrain(image, selection)[0]
+
+
+def next_stop(grid: Frame, start: Point, remaining: dict[str, Point], *,
+              preferred: Tree | None = None) -> tuple[Tree, list[Point]]:
     """一次多目标 Dijkstra，取最短可达站位。每次仅执行下一小段，再根据实测位置重算。"""
     h, w = grid.shape
     def allowed(c: Cell) -> bool:
@@ -185,22 +238,27 @@ def next_stop(grid: Frame, start: Point, remaining: dict[str, Point]) -> tuple[T
         for side in (1, -1):
             tree = Tree(name, point, side, 40.)
             dest = cell(tree.stand())
-            if allowed(dest) and all(point == p or tree.stand().distance(p) > 14 for p in remaining.values()):
+            if (allowed(dest) and (dest not in goals or tree == preferred)
+                    and all(point == p or tree.stand().distance(p.tree_foot()) > 14
+                            for p in remaining.values() if abs(p.x-point.x) < 32)):
                 goals[dest] = tree
     queue = [(0., source)]
     costs = {source: 0.}
     parent: dict[Cell, Cell] = {}
+    alternate: Cell | None = None
     while queue:
         cost, here = heapq.heappop(queue)
         if cost > costs[here]:
             continue
+        if alternate is not None and cost > costs[alternate] + 2.:
+            break
         if here in goals:
-            result = goals[here]
-            path = []
-            while here != source:
-                path.append(Point(here[0] * STEP - OX, here[1] * STEP - OY))
-                here = parent[here]
-            return result, list(reversed(path))
+            # 同一棵树的两侧距离很接近时保留原站位，避免定位抖动造成来回绕树。
+            if preferred is None or goals[here] == preferred:
+                alternate = here
+                break
+            if alternate is None:
+                alternate = here
         x, y = here
         for dx, dy in ((1,0), (-1,0), (0,1), (0,-1), (1,1), (1,-1), (-1,1), (-1,-1)):
             nxt = x + dx, y + dy
@@ -210,4 +268,12 @@ def next_stop(grid: Frame, start: Point, remaining: dict[str, Point]) -> tuple[T
             if value < costs.get(nxt, math.inf):
                 parent[nxt], costs[nxt] = here, value
                 heapq.heappush(queue, (value, nxt))
-    raise OrchardError("剩余目标没有可达的树旁站位，请检查禁行区、地形和扫描范围")
+    if alternate is None:
+        raise OrchardError("剩余目标没有可达的树旁站位，请检查禁行区、地形和扫描范围")
+    result = goals[alternate]
+    path = []
+    here = alternate
+    while here != source:
+        path.append(Point(here[0] * STEP - OX, here[1] * STEP - OY))
+        here = parent[here]
+    return result, list(reversed(path))

@@ -113,6 +113,21 @@ Rather than shipping a separate `onnxruntime` Python wheel, `ort_ctypes.py` bind
   - `fish_rarity.py` and `fishing_vision.py`: combine `fish_det.onnx` shadow detection with `recognize_catch_info()`, matching dialogue bubbles against `ALL_KNOWN_FISH_NAMES` (the union of `ACTIVE_FISH_NAMES` and `EXTRA_FISH_NAMES`) to record first-time catches and radiant individuals (`fishing_stats.py` + `FishingReportPanel.tsx`).
   - `food_vision.py`: verifies an unobstructed main HUD before pressing `Z` to consume stamina food so popups or transitions do not swallow keystrokes.
 
+### Orchard mapping, control and receipt verification
+
+Both experimental [orchard routes](../manual/features/tree-chopping.md) handle one tree at a time using the visible game screen and actions already executed in this run.
+
+| Module | Responsibility | Independent checks |
+| --- | --- | --- |
+| `orchard_map.py` | Stitch views, validate selection codes and keep blocked ground separate from tree occupancy | Reject stale maps, unknown areas and diagonal shortcuts across obstacles |
+| `orchard_navigation.py` | Lock a reachable target and plan each movement leg and final facing step from measured positions | Simulate yaw, acceleration errors, stalls and row changes |
+| `action/tree_chopping_orchard.py` | Execute movement, camera and map actions through Runtime. Reserve daily swings before input and release controls on interruption | Focus, key release, food, action timing and restart behavior |
+| `orchard_harvest.py` | Associate new receipts with stamina readings and supply one set of counts to the overlay and the local record | Separate earlier drops, direct pickups, recovered items and unconfirmed hits |
+
+`Route.approach` accepts a function that executes one short leg and returns a measured position. Only completed legs with plausible displacement update `MotionHistory`. Each measurement updates the remaining path. Similar costs on opposite sides of a tree favor the current side. Arrival at a stand is a navigation result. Harvest verification independently requires stamina readings and consecutive frames of new wood notifications.
+
+The design draws on [Syte's action planning](https://www.frisson-labs.com/syte) and [Reyn Pair's target switching](https://github.com/frisson-labs/Reyn/blob/main/pair/docs/inputs.md). Screen recognition and deterministic rules run locally without either project's model or game state interface.
+
 ### DirectML and Humanized Mouse Motion
 
 - **DirectML**: Inference defaults to CPU. With `MaaPetit_DirectMLAcceleration` enabled, `ort_ctypes.py` tries DirectML devices in turn and falls back to a CPU session if none works or the first inference fails.
