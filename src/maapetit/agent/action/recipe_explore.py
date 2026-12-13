@@ -101,35 +101,44 @@ def open_appliance(frame):
         x = center + 35
         patch = frame[503:535, x-16:x+16]
         hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
-        mask = _color_mask(hsv, (17, 110, 205), (35, 230, 255))
+        # HDR tone mapping shifts the highlight between builds.
+        mask = _color_mask(hsv, (10, 70, 165), (42, 255, 255))
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for contour in contours:
             _, _, w, h = cv2.boundingRect(contour)
-            if 24 <= w <= 31 and 24 <= h <= 31 and cv2.contourArea(contour) > 440:
+            if 21 <= w <= 34 and 21 <= h <= 34 and cv2.contourArea(contour) > 300:
                 return tool
     return None
 
 
 def prepare_appliance(rt, capture, appliance, tool):
-    frame = capture()
-    current = open_appliance(frame)
-    if current is None and APPLIANCES[tool] not in appliance(frame):
-        if not rt.click(827, 666):
-            return False
+    """Switch and close the appliance picker, retrying a missed highlight."""
+    for _ in range(3):
         frame = capture()
         current = open_appliance(frame)
+        labels = appliance(frame)
+        if current is None and APPLIANCES[tool] in labels:
+            return True
         if current is None:
+            if not rt.click(827, 666):
+                return False
+            frame = capture()
+            current = open_appliance(frame)
+        if current is not None and current != tool:
+            if not rt.click(TOOL_CENTERS[tool], 550):
+                return False
+            frame = capture()
+        if open_appliance(frame) is not None:
+            # Some game builds keep the picker open after selecting a tool.
+            if not rt.click(827, 666):
+                return False
+            frame = capture()
+        if open_appliance(frame) is None and APPLIANCES[tool] in appliance(frame):
+            return True
+        if rt.stopped:
             return False
-    if current is not None and current != tool:
-        if not rt.click(TOOL_CENTERS[tool], 550):
-            return False
-        frame = capture()
-    if open_appliance(frame) is not None:
-        # Some game builds keep the picker open after selecting a tool.
-        if not rt.click(827, 666):
-            return False
-        frame = capture()
-    return open_appliance(frame) is None and APPLIANCES[tool] in appliance(frame)
+        rt.sleep(.2)
+    return False
 
 
 def inventory_thumb(frame):

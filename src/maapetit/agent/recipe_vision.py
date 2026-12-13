@@ -12,6 +12,7 @@ class IngredientAtlas:
     def __init__(self, path):
         with np.load(path) as data:
             self.names = data["names"].tolist()
+            self.indices = {name: index for index, name in enumerate(self.names)}
             self.templates = []
             for icon in data["icons"]:
                 small = cv2.resize(icon, (24, 24), interpolation=cv2.INTER_AREA)
@@ -23,20 +24,38 @@ class IngredientAtlas:
             for color in SWATCHES
         }
 
-    def identify(self, frame, center, color):
+    def identify(self, frame, center, color, allowed=None):
+        """Identify an icon, using the current recipe's ingredient set to break ties.
+
+        Several materials use nearly identical artwork. Comparing every icon in
+        the atlas turns those into an ambiguous result even when only one of
+        them can satisfy the recipe slot currently being filled.
+        """
         x, y = center
         expected = self.backgrounds[tuple(color)]
-        scores = np.full(len(expected), np.inf)
+        candidates = np.asarray(
+            [self.indices[name] for name in (allowed or self.names) if name in self.indices],
+            dtype=np.intp,
+        )
+        if candidates.size == 0:
+            return None
+        scores = np.full(candidates.size, np.inf)
         for side in (50, 54, 58, 62, 66):
             crop = frame[y-side//2:y+side//2, x-side//2:x+side//2]
             if crop.shape[:2] != (side, side):
                 continue
             actual = cv2.resize(crop, (24, 24), interpolation=cv2.INTER_AREA)[5:19, 2:22]
-            scores = np.minimum(scores, np.abs(expected - actual).mean(axis=(1, 2, 3)))
-        a, b = np.argsort(scores)[:2]
-        if scores[a] < 16 and scores[b] - scores[a] > 3:
-            return self.names[a]
-        return None
+            scores = np.minimum(
+                scores,
+                np.abs(expected[candidates] - actual).mean(axis=(1, 2, 3)),
+            )
+        order = np.argsort(scores)
+        best = order[0]
+        if scores[best] >= 18:
+            return None
+        if len(order) > 1 and scores[order[1]] - scores[best] < 2.5:
+            return None
+        return self.names[candidates[best]]
 
 
 SWATCHES = [(198,203,203), (187,181,132), (165,133,159), (60,166,207)]
@@ -65,7 +84,7 @@ def selected_ingredients(frame, atlas, allowed, limit=1):
             sides = frame[y, [x-25, x+25]].astype(np.int16)
             if np.max(np.abs(sides - color)) > 14:
                 continue
-            name = selected_icon(frame, atlas, (x, y), rank)
+            name = selected_icon(frame, atlas, (x, y), rank, allowed)
             if name in allowed and not any(word in name for word in ("巨型", "巨大", "特大")):
                 yield rank, name, (x, y)
 
@@ -83,14 +102,14 @@ def inventory(frame, atlas, allowed, *, limit=1):
             if not (51 <= w <= 62 and 51 <= h <= 62):
                 continue
             center = (79+x+w//2, 136+y+h//2)
-            name = atlas.identify(frame, center, np.array(color, dtype=np.float32))
+            name = atlas.identify(frame, center, np.array(color, dtype=np.float32), allowed)
             if name in allowed and not any(word in name for word in ("巨型","巨大","特大")):
                 yield rank, name, center
 
-def selected_icon(frame, atlas, center, rank):
+def selected_icon(frame, atlas, center, rank, allowed=None):
     # The artwork sits slightly lower than the ring. Reject ambiguous matches.
     x, y = center
-    names = {atlas.identify(frame, (x + dx, y + dy), SWATCHES[rank])
+    names = {atlas.identify(frame, (x + dx, y + dy), SWATCHES[rank], allowed)
              for dx, dy in ((0, 0), (0, 2), (1, 3), (2, 3), (0, 4), (-1, 1))}
     names.discard(None)
     return names.pop() if len(names) == 1 else None

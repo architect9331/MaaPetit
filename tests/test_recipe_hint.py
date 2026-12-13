@@ -9,7 +9,9 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from maapetit.agent.recipe_vision import selected_ingredients, verified_slots, verified_tray
+from maapetit.agent.recipe_vision import (
+    IngredientAtlas, selected_ingredients, verified_slots, verified_tray,
+)
 from maapetit.agent.recipe_result import finish_cooking, skip_cutscene, rejected_ingredient, RejectedIngredient
 from maapetit.agent.recipe_history import load_names, save_names, history_path
 from maapetit.agent.recipe_inventory import (
@@ -32,6 +34,27 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RecipeHintTests(unittest.TestCase):
+    def test_ingredient_atlas_uses_recipe_candidates_to_break_icon_ties(self):
+        icon = np.zeros((64, 64, 4), dtype=np.uint8)
+        icon[..., :3] = (10, 20, 30)
+        icon[..., 3] = 255
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "atlas.npz"
+            np.savez_compressed(
+                path,
+                names=np.asarray(["目标材料", "同图标干扰项"]),
+                icons=np.stack([icon, icon]),
+            )
+            atlas = IngredientAtlas(path)
+        frame = np.full((200, 200, 3), (198, 203, 203), dtype=np.uint8)
+        frame[68:132, 68:132] = (10, 20, 30)
+        color = np.asarray((198, 203, 203), dtype=np.float32)
+        self.assertIsNone(atlas.identify(frame, (100, 100), color))
+        self.assertEqual(
+            atlas.identify(frame, (100, 100), color, {"目标材料"}),
+            "目标材料",
+        )
+
     def test_batch_summary_visible_for_five_seconds_and_interruptible(self):
         rt, show = Mock(stopped=False), Mock()
         self.assertTrue(finish_batch(rt, show, "自由烹饪", "当前没有更多可解锁菜谱", 1, 0))
