@@ -50,6 +50,8 @@ pub struct ConfigRecoveryNotice {
 
 /// 应用配置状态（供 HTTP server 使用）
 pub struct AppConfigState {
+    /// Kept open across recovery, migration and all writes. OS releases it on exit.
+    _writer: Option<std::fs::File>,
     /// 已加载（含 import 合并、注释剥离）的 interface.json 内容
     interface: Option<serde_json::Value>,
     /// Imported translations for this project.
@@ -120,7 +122,32 @@ impl AppConfigState {
 
     /// Load the complete project before publishing it to either host.
     pub fn open(base: &Path, data: &Path) -> Self {
+        Self::load(base, data, None)
+    }
+
+    /// Acquire ownership before recovery can replace an unreadable configuration.
+    pub fn acquire(base: &Path, data: &Path) -> std::io::Result<Self> {
+        let directory = data.join("config");
+        std::fs::create_dir_all(&directory)?;
+        let writer = std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(directory.join("host.lock"))?;
+        writer.try_lock().map_err(|error| {
+            std::io::Error::other(format!(
+                "Cannot acquire {} (another MaaPetit host may be running): {error}",
+                directory.display()
+            ))
+        })?;
+        Ok(Self::load(base, data, Some(writer)))
+    }
+
+    /// Load immutable project metadata and the current data generation.
+    fn load(base: &Path, data: &Path, writer: Option<std::fs::File>) -> Self {
         let mut state = Self {
+            _writer: writer,
             base: base.into(),
             data: data.into(),
             interface: None,
@@ -911,5 +938,20 @@ mod transaction_tests {
             AppConfigState::open(&root, &root).snapshot().value
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod ownership {
+    use super::*;
+
+    #[test]
+    fn writer_excludes_a_second_host_until_drop() {
+        let dir = std::env::temp_dir().join(format!("maapetit-writer-{}", std::process::id()));
+        let first = AppConfigState::acquire(&dir, &dir).unwrap();
+        assert!(AppConfigState::acquire(&dir, &dir).is_err());
+        drop(first);
+        drop(AppConfigState::acquire(&dir, &dir).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -198,7 +198,7 @@ pub fn run() {
             // 创建 AppConfigState：加载 interface.json 和配置文件
             let base = maapetit_storage::get_exe_directory()?;
             let data_dir = maapetit_storage::get_app_data_dir()?;
-            let app_config = Arc::new(AppConfigState::open(&base, &data_dir));
+            let app_config = Arc::new(AppConfigState::acquire(&base, &data_dir)?);
 
             // 创建统一领域事件总线（容量 256，同时桥接 Tauri WebView 与 WebSocket 客户端）
             let events = Arc::new(maapetit_maa::EventBus::with_sink(
