@@ -539,7 +539,7 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
              mock.patch.object(mcp_server.subprocess, "CREATE_NO_WINDOW", 0, create=True):
             self.assertTrue(mcp_server.running())
 
-    def test_backup_scrubs_legacy_secrets_without_changing_live_config(self):
+    def test_backup_refuses_lossy_rollback_and_keeps_sealed_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config = root / "mxu-MaaPetit.json"
@@ -552,6 +552,12 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
             }
             config.write_text(json.dumps(original), encoding="utf-8")
             with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=config, BACKUPS=root / "ai-backups"):
+                with self.assertRaisesRegex(mcp_server.ToolError, "桌面端"):
+                    mcp_server.save_config(original)
+                self.assertEqual(mcp_server.read_json(config), original)
+                self.assertFalse(list((root / "ai-backups").glob("*.json")))
+                original = {"settings": {"theme": "dark"}, "instances": [{"args": "enc:v2:sealed"}]}
+                config.write_text(json.dumps(original), encoding="utf-8")
                 backup = root / mcp_server.save_config(original)
             saved = backup.read_text(encoding="utf-8")
             self.assertNotIn("unsafe", saved)

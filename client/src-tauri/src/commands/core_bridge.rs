@@ -671,14 +671,11 @@ pub fn clear_instance_logs(
 // ============================================================================
 
 #[tauri::command]
-pub fn transform_config_secrets(
+pub fn open_config_secrets(
     state: State<'_, Arc<AppConfigState>>,
     config: Value,
-    opening: bool,
 ) -> Result<Value, String> {
-    use config_secrets::Operation;
-    let operation = if opening { Operation::Open } else { Operation::Seal };
-    config_secrets::transform(&state, config, operation)
+    config_secrets::transform(&state, config, config_secrets::Operation::Open)
 }
 
 #[tauri::command]
@@ -927,12 +924,12 @@ pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String
 // ============================================================================
 
 #[tauri::command]
-pub fn notify_config_changed(
+pub fn save_desktop_config(
     events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<AppConfigState>>,
     config: serde_json::Value,
 ) -> Result<(), String> {
-    app_config::notify_config_changed_impl(&events, &state, config)
+    app_config::save_desktop_config_impl(&events, &state, config)
 }
 
 #[tauri::command]

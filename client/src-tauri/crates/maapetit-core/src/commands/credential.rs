@@ -451,6 +451,7 @@ pub fn migrate_legacy_at_startup(
 ) -> Result<MigrationReport, String> {
     let project = project_name(state);
     let migration = (|| -> Result<MigrationReport, String> {
+        let _guard = state.write_lock.lock().map_err(|e| e.to_string())?;
         let mut config = state
             .config
             .lock()
@@ -459,7 +460,7 @@ pub fn migrate_legacy_at_startup(
         let report = migrate_legacy_config(&mut config, &project, &OsCredentialStore)?;
 
         if !report.migrated.is_empty() {
-            state.save_config_with(config, super::config_secrets::Operation::MigrateStored)?;
+            state.save_config_locked(config, super::config_secrets::Operation::MigrateStored)?;
             log::info!(
                 "Credential migration: moved {} legacy secret(s) to OS credential store",
                 report.migrated.len()
@@ -708,6 +709,7 @@ fn persist_metadata(
     configured: bool,
     last: Option<&str>,
 ) -> Result<(), String> {
+    let _guard = state.write_lock.lock().map_err(|e| e.to_string())?;
     let mut config = state
         .config
         .lock()
@@ -715,7 +717,7 @@ fn persist_metadata(
         .clone();
     let settings = ensure_mirror_chyan_settings(&mut config);
     apply_metadata(settings, kind, configured, last);
-    state.save_config_with(config, super::config_secrets::Operation::MigrateStored)?;
+    state.save_config_locked(config, super::config_secrets::Operation::MigrateStored)?;
 
     let dir = data_dir(state)?;
     if let Err(error) = scrub_backup_directory(&dir) {
@@ -869,6 +871,53 @@ mod tests {
         fn delete(&self, account: &str) -> Result<(), String> {
             self.entries.lock().unwrap().remove(account);
             Ok(())
+        }
+    }
+
+    #[test]
+    fn web_execution_opens_only_matching_saved_tasks() {
+        use super::super::config_secrets::{
+            open_tasks_with_store, transform_with_store, Operation,
+        };
+        let store = MemoryStore::default();
+        let state = AppConfigState::default();
+        for (entry, field) in [("MXU_LAUNCH", "args"), ("MXU_WEBHOOK", "url")] {
+            let option = format!("__{entry}_OPTION__");
+            let mut config = json!({"instances":[{"id":"tab","tasks":[{
+                "id":"task","taskName":format!("__{entry}__"),
+                "optionValues":{(option.clone()):{"values":{(field):"private-value","program":"test"}}}
+            }]}]});
+            transform_with_store(&store, "default", &mut config, Operation::Seal).unwrap();
+            let mut params =
+                config["instances"][0]["tasks"][0]["optionValues"][&option]["values"].clone();
+            *state.config.lock().unwrap() = config;
+            let make_task = |params: &Value| {
+                serde_json::from_value(json!({
+                "entry":entry,"selected_task_id":"task",
+                "pipeline_override":json!([{(entry):{"action":"Custom","custom_action":format!("{entry}_ACTION"),"custom_action_param":params}}]).to_string()
+            })).unwrap()
+            };
+            let mut tasks = [make_task(&params)];
+            assert!(open_tasks_with_store(&store, &state, "other", &mut tasks).is_err());
+            open_tasks_with_store(&store, &state, "tab", &mut tasks).unwrap();
+            assert!(tasks[0].pipeline_override.contains("private-value"));
+            assert!(!state
+                .config
+                .lock()
+                .unwrap()
+                .to_string()
+                .contains("private-value"));
+            if entry == "MXU_LAUNCH" {
+                params["program"] = json!("other");
+                assert!(
+                    open_tasks_with_store(&store, &state, "tab", &mut [make_task(&params)])
+                        .is_err()
+                );
+            }
+            params[field] = json!("enc:v2:unrelated");
+            assert!(
+                open_tasks_with_store(&store, &state, "tab", &mut [make_task(&params)]).is_err()
+            );
         }
     }
 

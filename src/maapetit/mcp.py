@@ -279,11 +279,11 @@ def _remove_legacy_webhooks(config):
         notification["delivery"]["enable"] = False
 
 
-def _scrub_backup(value, parent=""):
+def _prepare_backup(value, parent=""):
     """Keep local v2 envelopes for rollback, never copy legacy secrets."""
     if isinstance(value, list):
         for item in value:
-            _scrub_backup(item, parent)
+            _prepare_backup(item, parent)
     elif isinstance(value, dict):
         for key, child in list(value.items()):
             sensitive = (
@@ -292,10 +292,14 @@ def _scrub_backup(value, parent=""):
                 or (key == "url" and (parent != "proxy" or "@" in str(child)))
             )
             sealed = isinstance(child, str) and child.startswith("enc:v2:")
-            if key in _BACKUP_CREDENTIALS or (sensitive and not sealed):
+            credential = key in _BACKUP_CREDENTIALS
+            secret = credential and not key.endswith(("Configured", "Last4"))
+            if child and (secret or (sensitive and not sealed)):
+                raise ToolError("旧配置含无法完整备份的敏感字段，请先在桌面端保存配置并关闭软件，再重试。")
+            if credential:
                 del value[key]
             else:
-                _scrub_backup(child, key)
+                _prepare_backup(child, key)
 
 
 def save_config(config):
@@ -304,7 +308,7 @@ def save_config(config):
     backup = BACKUPS / f"mxu-MaaPetit-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:6]}.json"
     previous = read_json(CONFIG)
     _remove_legacy_webhooks(previous)
-    _scrub_backup(previous)
+    _prepare_backup(previous)
     backup.write_text(json.dumps(previous, ensure_ascii=False, indent=2), encoding="utf-8")
     for old in sorted(BACKUPS.glob("mxu-MaaPetit-*.json"))[:-MAX_BACKUPS]:
         old.unlink(missing_ok=True)

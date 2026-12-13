@@ -45,6 +45,8 @@ pub struct ConfigRecoveryNotice {
 /// 应用配置状态（供 HTTP server 使用）
 #[derive(Default)]
 pub struct AppConfigState {
+    pub(super) write_lock: Mutex<()>,
+    save_blocked: std::sync::atomic::AtomicBool,
     /// 已加载（含 import 合并、注释剥离）的 interface.json 内容
     pub project_interface: Mutex<Option<serde_json::Value>>,
     /// 翻译文件内容 (lang -> translations map)
@@ -128,8 +130,18 @@ impl AppConfigState {
                     if is_corrupt_content(&content) {
                         log::error!("AppConfigState: config is corrupt (empty or all-NUL bytes)");
                     } else {
-                        match serde_json::from_str::<serde_json::Value>(&content) {
+                        match parse_jsonc(&content) {
                             Ok(mut config) if is_valid_mxu_config(&config) => {
+                                if super::config_secrets::transform(
+                                    self,
+                                    config.clone(),
+                                    super::config_secrets::Operation::Open,
+                                )
+                                .is_err()
+                                {
+                                    self.save_blocked
+                                        .store(true, std::sync::atomic::Ordering::Release);
+                                }
                                 if super::config_secrets::remove_legacy_webhooks(&mut config) > 0 {
                                     if let Err(error) = serde_json::to_string_pretty(&config)
                                         .map_err(|error| error.to_string())
@@ -187,20 +199,30 @@ impl AppConfigState {
         config_filename: &str,
         config_path: &Path,
     ) -> Option<serde_json::Value> {
-        // 保留损坏文件，便于事后排查与提 issue
-        if config_path.exists() {
-            let corrupt_path = config_path.with_file_name(format!(
-                "{}.corrupt-{}",
-                config_filename,
-                Local::now().format(BACKUP_TIMESTAMP_FORMAT)
-            ));
-            match std::fs::rename(config_path, &corrupt_path) {
-                Ok(()) => log::warn!("AppConfigState: kept corrupt config at {:?}", corrupt_path),
-                Err(e) => log::warn!("AppConfigState: failed to keep corrupt config: {}", e),
+        let preserve_corrupt = |reset: bool| {
+            // 保留损坏文件，便于事后排查与提 issue
+            if config_path.exists() {
+                let corrupt_path = config_path.with_file_name(format!(
+                    "{}.corrupt-{}",
+                    config_filename,
+                    Local::now().format(BACKUP_TIMESTAMP_FORMAT)
+                ));
+                let result = if reset {
+                    std::fs::rename(config_path, &corrupt_path)
+                } else {
+                    std::fs::copy(config_path, &corrupt_path).map(|_| ())
+                };
+                match result {
+                    Ok(()) => {
+                        log::warn!("AppConfigState: kept corrupt config at {:?}", corrupt_path)
+                    }
+                    Err(e) => log::warn!("AppConfigState: failed to keep corrupt config: {}", e),
+                }
             }
-        }
 
-        prune_corrupt_files(data_path, config_filename);
+            prune_corrupt_files(data_path, config_filename);
+        };
+        let mut rejected = false;
         for backup in list_backups_newest_first(data_path, config_filename) {
             let content = match std::fs::read_to_string(&backup.path) {
                 Ok(c) => c,
@@ -234,10 +256,25 @@ impl AppConfigState {
             };
 
             super::config_secrets::remove_legacy_webhooks(&mut parsed);
+            // 仅验证副本。写回磁盘和缓存的仍是密文。
+            if let Err(error) = super::config_secrets::transform(
+                self,
+                parsed.clone(),
+                super::config_secrets::Operation::Open,
+            ) {
+                rejected = true;
+                if error != super::config_secrets::INVALID {
+                    break;
+                }
+                continue;
+            }
             let content = serde_json::to_string_pretty(&parsed).ok()?;
-            // 写回磁盘，让随后读盘的前端直接拿到好文件；写失败也仍然可以用内存里这份
+            preserve_corrupt(false);
             if let Err(e) = atomic_write_config(config_path, &content) {
                 log::error!("AppConfigState: failed to restore config to disk: {}", e);
+                self.save_blocked
+                    .store(true, std::sync::atomic::Ordering::Release);
+                return None;
             }
 
             *self.recovery_notice.lock().unwrap() = Some(ConfigRecoveryNotice {
@@ -251,6 +288,13 @@ impl AppConfigState {
             return Some(parsed);
         }
 
+        if rejected {
+            self.save_blocked
+                .store(true, std::sync::atomic::Ordering::Release);
+            log::error!("Cannot authenticate config backups, preserving original file");
+            return None;
+        }
+        preserve_corrupt(true);
         *self.recovery_notice.lock().unwrap() = Some(ConfigRecoveryNotice {
             kind: ConfigRecoveryKind::Reset,
             backup_time: None,
@@ -323,16 +367,29 @@ impl AppConfigState {
         }
     }
 
-    /// 保存配置到磁盘并更新内存
-    pub fn save_config(&self, config: serde_json::Value) -> Result<(), String> {
-        self.save_config_with(config, super::config_secrets::Operation::Seal)
+    // WebUI 无权修改桌面通知。读取最新通知与写盘必须持有同一把锁。
+    pub fn save_web_config(&self, mut config: serde_json::Value) -> Result<(), String> {
+        let _guard = self.write_lock.lock().map_err(|e| e.to_string())?;
+        let settings = config["settings"].as_object_mut().ok_or("配置格式错误")?;
+        settings.remove("externalNotification");
+        settings.remove("runResultWebhook");
+        if let Some(value) =
+            self.config.lock().map_err(|e| e.to_string())?["settings"].get("externalNotification")
+        {
+            settings.insert("externalNotification".into(), value.clone());
+        }
+        self.save_config_locked(config, super::config_secrets::Operation::Seal)
     }
 
-    pub(super) fn save_config_with(
+    /// 调用方持有 write_lock，直到磁盘与内存都更新完成。
+    pub(super) fn save_config_locked(
         &self,
         config: serde_json::Value,
         operation: super::config_secrets::Operation,
     ) -> Result<(), String> {
+        if self.save_blocked.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(super::config_secrets::INVALID.into());
+        }
         let config = super::config_secrets::transform(self, config, operation)?;
         let data_path = self.data_path.lock().unwrap().clone();
         if data_path.is_empty() {
@@ -357,20 +414,13 @@ impl AppConfigState {
             .unwrap_or(true);
 
         if new_instances_empty && config_path.exists() {
-            if let Ok(existing_content) = std::fs::read_to_string(&config_path) {
-                if let Ok(existing) = serde_json::from_str::<serde_json::Value>(&existing_content) {
-                    let existing_non_empty = existing
-                        .get("instances")
-                        .and_then(|v| v.as_array())
-                        .map(|a| !a.is_empty())
-                        .unwrap_or(false);
-                    if existing_non_empty {
-                        log::error!(
-                            "AppConfigState: refusing to overwrite non-empty config with empty instances"
-                        );
-                        return Err("拒绝用空实例列表覆盖已有配置".to_string());
-                    }
-                }
+            let content = std::fs::read_to_string(&config_path).map_err(|e| e.to_string())?;
+            let existing = parse_jsonc(&content).map_err(|e| e.to_string())?;
+            if existing["instances"]
+                .as_array()
+                .is_none_or(|items| !items.is_empty())
+            {
+                return Err("拒绝用空实例列表覆盖已有配置".to_string());
             }
         }
 
@@ -393,17 +443,20 @@ impl AppConfigState {
 // 核心命令实现（无 Tauri 依赖）
 // ============================================================================
 
-/// 通知后端配置已变更（任一客户端保存后调用）
+/// 桌面端提交配置并通知其他客户端
 ///
 /// 更新 `AppConfigState` 内存缓存，并通过统一事件总线广播 `ConfigChanged`，
 /// 使所有其他客户端（浏览器 WebUI 和 Tauri 桌面端）重新拉取最新配置。
 /// 各端需配合 `consumeSelfSave` 跳过自身触发的通知。
-pub fn notify_config_changed_impl(
+pub fn save_desktop_config_impl(
     events: &EventBus,
     state: &AppConfigState,
     config: serde_json::Value,
 ) -> Result<(), String> {
-    *state.config.lock().map_err(|e| e.to_string())? = config;
+    {
+        let _guard = state.write_lock.lock().map_err(|e| e.to_string())?;
+        state.save_config_locked(config, super::config_secrets::Operation::Seal)?;
+    }
 
     super::utils::emit_config_changed(events);
 
@@ -835,7 +888,61 @@ fn strip_jsonc_comments(content: &str) -> String {
 
 #[cfg(test)]
 mod backup_sanitize_tests {
-    use super::sanitize_backup_content;
+    use super::*;
+
+    #[test]
+    fn recovery_authenticates_before_replacing_and_web_preserves_desktop_settings() {
+        let dir = std::env::temp_dir().join(format!(
+            "mxu-recovery-{}-{}",
+            std::process::id(),
+            Local::now().timestamp_nanos_opt().unwrap()
+        ));
+        let path = dir.join("config/mxu.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(backup_dir(&dir)).unwrap();
+        std::fs::write(&path, "broken").unwrap();
+        let mut invalid = default_config();
+        invalid["settings"]["externalNotification"] =
+            serde_json::json!({"configs":[{"url":"enc:v2:broken!"}]});
+        std::fs::write(
+            backup_dir(&dir).join("mxu-20250102-000000.json"),
+            invalid.to_string(),
+        )
+        .unwrap();
+        let state = AppConfigState::default();
+        state.load_config(&dir);
+        assert!(state.save_web_config(default_config()).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken");
+
+        let mut valid = default_config();
+        valid["settings"]["theme"] = serde_json::json!("dark");
+        std::fs::write(
+            backup_dir(&dir).join("mxu-20250101-000000.json"),
+            valid.to_string(),
+        )
+        .unwrap();
+        let state = AppConfigState::default();
+        state.load_config(&dir);
+        assert_eq!(*state.config.lock().unwrap(), valid);
+        valid["settings"]["externalNotification"] = serde_json::json!({"configs":[{"id":"new"}]});
+        {
+            let _guard = state.write_lock.lock().unwrap();
+            state
+                .save_config_locked(
+                    valid.clone(),
+                    crate::commands::config_secrets::Operation::Seal,
+                )
+                .unwrap();
+        }
+        state.save_web_config(invalid).unwrap();
+        let saved = parse_jsonc(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(
+            saved["settings"]["externalNotification"],
+            valid["settings"]["externalNotification"]
+        );
+        assert_eq!(saved, *state.config.lock().unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn startup_removes_retired_webhooks_from_disk_without_accessing_keys() {

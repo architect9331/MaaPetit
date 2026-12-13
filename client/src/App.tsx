@@ -23,7 +23,6 @@ import {
   autoLoadInterface,
   loadConfig,
   consumeSelfSave,
-  consumeConfigRecoveryNotice,
   markSelfSave,
   resolveI18nText,
   maaService,
@@ -557,20 +556,16 @@ function App() {
         config = defaultConfig;
       }
 
-      // 配置损坏自愈提示。Rust 侧在启动早期就会先尝试修复磁盘上的文件，
-      // 前端读盘时也可能自行触发，两侧的通知都取走后只提示一次。
-      const tsRecovery = consumeConfigRecoveryNotice();
-      let backendRecovery: ConfigRecoveryNotice | null = null;
+      let recovery: ConfigRecoveryNotice | null = null;
       if (isTauri()) {
         try {
-          backendRecovery = await invoke<ConfigRecoveryNotice | null>(
+          recovery = await invoke<ConfigRecoveryNotice | null>(
             'take_config_recovery_notice',
           );
         } catch (err) {
           log.debug('获取后端配置自愈通知失败:', err);
         }
       }
-      const recovery = tsRecovery ?? backendRecovery;
       if (recovery?.kind === 'restored') {
         toast.warning(t('config.recoveredFromBackup', { time: recovery.backupTime ?? '' }));
       } else if (recovery?.kind === 'reset') {

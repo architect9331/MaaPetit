@@ -1221,25 +1221,12 @@ async fn handle_get_config(State(state): State<WebState>) -> impl IntoResponse {
 /// 更新配置：写入内存 + 持久化到磁盘 + 广播 ConfigChanged 给所有 WS 客户端
 async fn handle_put_config(
     State(state): State<WebState>,
-    Json(mut new_config): Json<serde_json::Value>,
+    Json(new_config): Json<serde_json::Value>,
 ) -> impl IntoResponse {
-    let Some(settings) = new_config
-        .get_mut("settings")
-        .and_then(serde_json::Value::as_object_mut)
-    else {
+    if !new_config["settings"].is_object() {
         return StatusCode::BAD_REQUEST.into_response();
-    };
-    {
-        let Ok(current) = state.app_config.config.lock() else {
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        };
-        settings.remove("runResultWebhook");
-        settings.remove("externalNotification");
-        if let Some(value) = current["settings"].get("externalNotification") {
-            settings.insert("externalNotification".into(), value.clone());
-        }
     }
-    match state.app_config.save_config(new_config) {
+    match state.app_config.save_web_config(new_config) {
         Ok(()) => {
             // 通知所有客户端（WS 浏览器 + 桌面端宿主）配置已变更
             emit_config_changed(&state.events);
@@ -1581,8 +1568,11 @@ async fn handle_load_resource(
 async fn handle_run_task(
     State(state): State<WebState>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
-    Json(tasks): Json<Vec<TaskConfig>>,
+    Json(mut tasks): Json<Vec<TaskConfig>>,
 ) -> impl IntoResponse {
+    if crate::commands::config_secrets::open_web_tasks(&state.app_config, &instance_id, &mut tasks).is_err() {
+        return (StatusCode::CONFLICT, Json(serde_json::json!({ "error": "无法验证任务配置，请刷新后重试" }))).into_response();
+    }
     let mut task_ids = Vec::new();
     let maa = state.maa_state;
 
@@ -1635,8 +1625,11 @@ struct StartTasksRequest {
 async fn handle_start_tasks(
     State(state): State<WebState>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
-    Json(body): Json<StartTasksRequest>,
+    Json(mut body): Json<StartTasksRequest>,
 ) -> impl IntoResponse {
+    if crate::commands::config_secrets::open_web_tasks(&state.app_config, &instance_id, &mut body.tasks).is_err() {
+        return (StatusCode::CONFLICT, Json(serde_json::json!({ "error": "无法验证任务配置，请刷新后重试" }))).into_response();
+    }
     let (base_path, project_interface) = match (
         state.app_config.base_path.lock(),
         state.app_config.project_interface.lock(),

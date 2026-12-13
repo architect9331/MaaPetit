@@ -13,7 +13,7 @@ use serde_json::Value;
 use std::sync::Mutex;
 
 const PREFIX: &str = "enc:v2:";
-const INVALID: &str = "无法验证配置密文，请检查系统凭据库或恢复原配置";
+pub(super) const INVALID: &str = "无法验证配置密文，请检查系统凭据库或恢复原配置";
 static KEY_LOCK: Mutex<()> = Mutex::new(());
 
 /// Drop retired GET channels before touching the keychain, including unreadable v2 URLs.
@@ -49,7 +49,8 @@ fn load_cipher(
     project: &str,
     create: bool,
 ) -> Result<Aes256Gcm, String> {
-    let _guard = KEY_LOCK.lock().map_err(|_| INVALID)?;
+    const UNAVAILABLE: &str = "系统凭据库中的配置密钥不可用";
+    let _guard = KEY_LOCK.lock().map_err(|_| UNAVAILABLE)?;
     let account = format!("config-v2:{project}");
     let encoded = match store.get(&account)? {
         Some(key) => key,
@@ -63,10 +64,10 @@ fn load_cipher(
             }
             encoded
         }
-        None => return Err(INVALID.into()),
+        None => return Err(UNAVAILABLE.into()),
     };
-    let key = STANDARD.decode(encoded).map_err(|_| INVALID)?;
-    Aes256Gcm::new_from_slice(&key).map_err(|_| INVALID.into())
+    let key = STANDARD.decode(encoded).map_err(|_| UNAVAILABLE)?;
+    Aes256Gcm::new_from_slice(&key).map_err(|_| UNAVAILABLE.into())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -93,14 +94,20 @@ impl ConfigCipher<'_> {
         if self.operation == Operation::Open && stored.is_none() {
             return Ok(()); // legacy plaintext or v1, decoded by the existing importer
         }
+        let data = stored
+            .map(|s| STANDARD.decode(s))
+            .transpose()
+            .map_err(|_| INVALID)?;
+        if data.as_ref().is_some_and(|data| data.len() < 28) {
+            return Err(INVALID.into());
+        }
         if self.cipher.is_none() {
             self.cipher = Some(load_cipher(self.store, self.project, stored.is_none())?);
         }
         let cipher = self.cipher.as_ref().ok_or(INVALID)?;
         let aad = context.as_bytes();
-        if let Some(encoded) = stored {
+        if let Some(data) = data {
             // WebUI and backend-only updates carry opaque ciphertext. Verify before reuse.
-            let data = STANDARD.decode(encoded).map_err(|_| INVALID)?;
             let (nonce, msg) = data.split_at_checked(12).ok_or(INVALID)?;
             let plain = cipher
                 .decrypt(Nonce::from_slice(nonce), Payload { msg, aad })
@@ -234,4 +241,85 @@ pub(super) fn transform_with_store(
         cipher: None,
     }
     .walk(config, "")
+}
+
+/// Only substitute ciphertext from the selected saved task, at its original action.
+pub(crate) fn open_web_tasks(
+    state: &AppConfigState,
+    instance_id: &str,
+    tasks: &mut [super::types::TaskConfig],
+) -> Result<(), String> {
+    open_tasks_with_store(&OsCredentialStore, state, instance_id, tasks)
+}
+
+pub(super) fn open_tasks_with_store(
+    store: &dyn CredentialStore,
+    state: &AppConfigState,
+    instance_id: &str,
+    tasks: &mut [super::types::TaskConfig],
+) -> Result<(), String> {
+    let mut cipher = ConfigCipher {
+        store,
+        project: &project_name(state),
+        operation: Operation::Open,
+        cipher: None,
+    };
+    for task in tasks {
+        let (option, field) = match task.entry.as_str() {
+            "MXU_WEBHOOK" => ("__MXU_WEBHOOK_OPTION__", "url"),
+            "MXU_LAUNCH" => ("__MXU_LAUNCH_OPTION__", "args"),
+            _ => continue,
+        };
+        if !task.pipeline_override.contains(PREFIX) {
+            continue;
+        }
+        let id = task.selected_task_id.as_deref().ok_or(INVALID)?;
+        let mut pipeline: Value =
+            serde_json::from_str(&task.pipeline_override).map_err(|_| INVALID)?;
+        let [layer] = pipeline.as_array_mut().ok_or(INVALID)?.as_mut_slice() else {
+            return Err(INVALID.into());
+        };
+        let action = layer.get_mut(&task.entry).ok_or(INVALID)?;
+        if action["action"] != "Custom"
+            || action["custom_action"] != format!("{}_ACTION", task.entry)
+        {
+            return Err(INVALID.into());
+        }
+        let params = action.get_mut("custom_action_param").ok_or(INVALID)?;
+        if !params[field]
+            .as_str()
+            .is_some_and(|s| s.starts_with(PREFIX))
+        {
+            return Err(INVALID.into());
+        }
+        {
+            let config = state.config.lock().map_err(|_| INVALID)?;
+            let saved = config["instances"]
+                .as_array()
+                .ok_or(INVALID)?
+                .iter()
+                .find(|item| item["id"] == instance_id)
+                .ok_or(INVALID)?["tasks"]
+                .as_array()
+                .ok_or(INVALID)?
+                .iter()
+                .find(|item| item["id"] == id && item["taskName"] == format!("__{}__", task.entry))
+                .ok_or(INVALID)?;
+            let options = &saved["optionValues"];
+            let values = &options[option]["values"];
+            if values[field] != params[field]
+                || (field == "args"
+                    && (values["program"] != params["program"]
+                        || params["use_cmd"].as_bool().unwrap_or(false)
+                            != options["__MXU_LAUNCH_CMD_OPTION__"]["value"]
+                                .as_bool()
+                                .unwrap_or(false)))
+            {
+                return Err(INVALID.into());
+            }
+        }
+        cipher.field(&mut params[field], option)?;
+        task.pipeline_override = pipeline.to_string();
+    }
+    Ok(())
 }
