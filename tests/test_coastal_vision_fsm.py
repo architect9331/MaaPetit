@@ -54,13 +54,13 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         tracker = cv_mod.CoastalAdaptiveTracker()
         ret = cv_mod.CastReticle("miss", 500, 500, 0.9, 0.4, 8, 50)
         servo = cv_mod._ReticleServo(tracker, vertical_scale=1.0)
-        self.assertEqual(servo.approach_move(ret, 900, 500, 400, direct=True), (998, 0))
+        self.assertEqual(servo.approach_move(ret, 900, 500, 400, direct=True), (922, 0))
         self.assertEqual(servo.approach_move(ret, 900, 500, 400), (320, 0))
         self.assertEqual(servo.approach_move(ret, 560, 500, 60, direct=True), servo.approach_move(ret, 560, 500, 60))
         tracker.record_reticle_gain(4, 4)
         servo = cv_mod._ReticleServo(tracker, vertical_scale=1.25)
         delta = servo.approach_move(ret, 200, 200, 424, direct=True)
-        self.assertEqual(delta, (-1200, -960))
+        self.assertEqual(delta, (-1008, -806))
         chunks = cv_mod._split_reticle_move(*delta)
         self.assertEqual(len(chunks), 4)
         self.assertTrue(all(abs(dy) <= 260 for _, dy in chunks))
@@ -73,10 +73,10 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         fish = cv_mod.FishShadow(900, 340, 400, 82, (880, 325, 40, 30), 180, False, "ai_fish")
         # Intermediate x positions from the camera before the final solid lock.
         for enabled, visible, positions, expected, waits_ms in (
-            (True, True, [700, 700], [1600, 320], [120, 30, 65]),  # Stable but short: resume corrections.
-            (True, True, [865], [1600], [120, 65]),  # A near miss turns solid without nudging.
-            (True, True, [700, 840], [1600], [120, 30, 65]),  # Still moving, then locks.
-            (True, True, [], [1600], [120]),  # Instant hit does not need an extra sample.
+            (True, True, [700, 700], [1344], [120, 30, 30]),  # Repeated capture: wait for fresh feedback.
+            (True, True, [865], [1344], [120, 65]),  # A near miss turns solid without nudging.
+            (True, True, [700, 840], [1344], [120, 30, 65]),  # Still moving, then locks.
+            (True, True, [], [1344], [120]),  # Instant hit does not need an extra sample.
             (True, False, [700], [320, 320], [65, 65]),
             (False, True, [700], [320, 320], [65, 65]),
         ):
@@ -107,7 +107,100 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
                 self.assertEqual([c.args[1:] for c in move.call_args_list], [(dx, 0) for dx in expected])
                 self.assertEqual([round(sec * 1000) for sec in waits if sec < 0.2], waits_ms)
                 if len(expected) == 1:
-                    self.assertEqual(tracker.reticle_gain, (4.0, 4.0))
+                    expected_gain = 4.0 if positions else 3.872
+                    self.assertEqual(tracker.reticle_gain, (expected_gain, 4.0))
+
+    def test_flick_waits_for_stable_samples_and_recenters_before_probing(self) -> None:
+        fish = cv_mod.FishShadow(900, 340, 400, 82, (880, 325, 40, 30), 180, False, "ai_fish")
+        for positions, stamps in (
+            ([920, 920], [1, 2]),  # Overshoot inside the old probe radius.
+            ([700, 700, 950, 950], [1, 1, 2, 3]),  # Same render returned twice.
+            ([650, 750, 850, 970, 970], [1, 2, 3, 4, 5]),  # Still moving at sample three.
+        ):
+            with self.subTest(positions=positions):
+                tracker = cv_mod.CoastalAdaptiveTracker()
+                tracker.record_reticle_gain(4, 4)
+                samples = iter([(500, 0), *zip(positions, stamps), (900, 9)])
+                moves: list[tuple[int, int, int]] = []
+                frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+                def detect(*_args, **_kwargs):
+                    x, stamp = next(samples)
+                    frame.fill(stamp)
+                    return cv_mod.CastReticle("hit" if stamp == 9 else "miss", x, 340, 0.9, 0.4, 8, 50)
+
+                def send(_ctrl, dx, dy, **_kwargs):
+                    moves.append((int(frame[0, 0, 0]), dx, dy))
+                    return True
+
+                rt = SimpleNamespace(stopped=False, controller=object(), capture_vertical_scale=1.0,
+                                     capture=lambda: frame, sleep=lambda _: None, log=lambda *a, **kw: None)
+                with (
+                    patch("maapetit.agent.navigation.controller.relative_camera", side_effect=send),
+                    patch.object(fv_mod, "set_left_hold", return_value=True),
+                ):
+                    result = cv_mod.aim_and_cast_reticle(
+                        rt, SimpleNamespace(release=lambda: None, check=lambda: None),
+                        SimpleNamespace(detect_cast_reticle=detect), SimpleNamespace(tool_tab_ready=False),
+                        ocean_side="right", initial_target=fish, tracker=tracker,
+                        fish_detector=lambda _: [fish], direct_first_move=True,
+                    )
+                self.assertEqual(result.status, "hit_cast")
+                self.assertEqual(len(moves), 2)
+                self.assertLess(moves[1][1], 0)
+                self.assertEqual(moves[1][0], stamps[-1])
+
+    def test_flick_rejects_delayed_motion_and_keeps_unobserved_axis_conservative(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        start = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
+        servo = cv_mod._ReticleServo(tracker, 1.0, flick=True)
+        servo.send_split(None, start, 320, 0, move_fn=lambda *a, **kw: True)
+        servo.calibrate(cv_mod.CastReticle("miss", 750, 340, 0.9, 0.4, 8, 50))
+        self.assertIsNone(tracker.reticle_gain)
+        servo.calibrate(cv_mod.CastReticle("miss", 600, 340, 0.9, 0.4, 8, 50))
+        fresh = cv_mod._ReticleServo(tracker, 1.0, flick=True)
+        dx, _ = fresh.approach_move(start, 700, 340, 200, direct=True)
+        _, dy = fresh.approach_move(start, 500, 540, 200, direct=True)
+        self.assertLess(dy, dx)
+        self.assertLess(dx, 640)
+
+    def test_flick_overrun_in_either_direction_falls_back_for_one_cast(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        servo = cv_mod._ReticleServo(tracker, 1.0, flick=True)
+        fish = cv_mod.FishShadow(500, 340, 400, 82, (480, 325, 40, 30), 180, False, "ai_fish")
+        target = cv_mod._TrackedFish.from_live(fish, 0.0)
+        for x, y in ((800, 340), (500, 500)):
+            self.assertTrue(tracker.allow_flick())
+            start = cv_mod.CastReticle("miss", x, y, 0.9, 0.4, 8, 50)
+            dx, dy = servo.approach_move(start, 500, 340, 300, direct=True)
+            servo.send_split(None, start, dx, dy, move_fn=lambda *a, **kw: True)
+            end = cv_mod.CastReticle("miss", 480 if dx else 500, 320 if dy else 340, 0.9, 0.4, 8, 50)
+            self.assertTrue(servo.crossed_target(end, target))
+            tracker.record_flick_result(overshot=True)
+        self.assertFalse(tracker.allow_flick())
+        self.assertTrue(tracker.allow_flick())
+
+    def test_flick_frozen_capture_cancels_instead_of_adding_more_input(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        fish = cv_mod.FishShadow(900, 340, 400, 82, (880, 325, 40, 30), 180, False, "ai_fish")
+        ring = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
+        rt = SimpleNamespace(stopped=False, controller=object(), capture_vertical_scale=1.0,
+                             capture=lambda: frame, sleep=lambda _: None, log=lambda *a, **kw: None)
+        with (
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True) as move,
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "_execute_cancel_pull", return_value=cv_mod._ReleaseCancelled(
+                reason="timeout", on_red=True, target=None,
+            )) as cancel,
+        ):
+            cv_mod.aim_and_cast_reticle(
+                rt, SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: ring), SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
+                ocean_side="right", initial_target=fish, fish_detector=lambda _: [fish], direct_first_move=True,
+            )
+        move.assert_called_once()
+        cancel.assert_called_once()
+        self.assertEqual(cancel.call_args.args[0].reason, "timeout")
 
     def test_partial_split_stops_and_discards_motion(self) -> None:
         tracker = cv_mod.CoastalAdaptiveTracker()
