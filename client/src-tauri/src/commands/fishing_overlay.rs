@@ -1670,8 +1670,10 @@ mod tests {
 
     #[test]
     fn coordinator_guard_never_clears_newer_owner() {
-        let mut st = OverlayState::default();
-        st.coordinator_owner_id = Some(1);
+        let mut st = OverlayState {
+            coordinator_owner_id: Some(1),
+            ..Default::default()
+        };
         let mut guard_a = CoordinatorGuard::new(1);
 
         guard_a.release_locked(&mut st);
