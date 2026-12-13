@@ -29,6 +29,7 @@ const SETTINGS: &[&str] = &[
     "autoStartRemovedInstanceName",
     "releaseWindowWhenIdle",
     "tcpCompatMode",
+    "hotkeys",
     "hdrCaptureMode",
     "hdrBrightness",
     "maxLogsPerInstance",
@@ -112,6 +113,9 @@ pub struct ConfigChange {
 
 /// Only update fields visible to this client. Missing optional fields mean reset.
 fn replace(target: &mut Value, source: &Value, keys: &[&str]) {
+    if !target.is_object() {
+        *target = json!({});
+    }
     for &key in keys {
         if let Some(value) = source.get(key) {
             target[key] = value.clone();

@@ -397,10 +397,9 @@ export function GeneralSection() {
 
       {/* Windows HDR、钓鱼数据悬浮窗与窗口布局 */}
       <div className="mp-card">
-        <DesktopOnlyWrapper embedded>
           {/* HDR 截取与色调映射只在 Windows WGC 采集链路上存在，
               非 Windows 平台显示这两个开关只会让人以为打开了什么。 */}
-          {isTauri() && isWindowsOS(backendOS) && (
+          {isWindowsOS(backendOS) && (
             <>
               <div className="mp-set-row">
                 <div className="mp-set-row-left">
@@ -476,6 +475,7 @@ export function GeneralSection() {
             </>
           )}
 
+        <DesktopOnlyWrapper embedded>
           {/* 钓鱼数据悬浮窗（#183 桌面端专属） */}
           <div className="mp-set-row">
             <div className="mp-set-row-left">

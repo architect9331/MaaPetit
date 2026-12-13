@@ -1,3 +1,5 @@
+import { replaceHostProxy } from '@/services/configService';
+import { flushSaveConfigAsync } from '@/stores/appStore';
 import { apiGet, apiPost } from '@/utils/backendApi';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -172,6 +174,22 @@ export function UpdateSection() {
       setProxyError(true);
     }
   }, [proxyInput, setProxySettings]);
+
+  const [proxySaved, setProxySaved] = useState(false);
+  const saveHostProxy = async () => {
+    const raw = proxyInput.trim();
+    const url = createProxySettings(raw)?.url;
+    if (raw && !url) { setProxyError(true); return; }
+    try {
+      await flushSaveConfigAsync();
+      await replaceHostProxy(url ?? null);
+      setProxyInput('');
+      setProxySaved(true);
+      setProxyError(false);
+    } catch {
+      setProxyError(true);
+    }
+  };
 
   // 同步 proxySettings 到 proxyInput
   useEffect(() => {
@@ -985,7 +1003,7 @@ export function UpdateSection() {
           </div>
 
           {/* 代理设置 */}
-          {isDesktop && !isProxyDisabled && (
+          {!isProxyDisabled && (
             <div className="mp-set-row">
               <div className="mp-set-row-left">
                 <div className="mp-set-row-label">
@@ -1001,19 +1019,24 @@ export function UpdateSection() {
               </div>
               <div className="mp-set-row-right">
                 <input
-                  type="text"
+                  type={isDesktop ? 'text' : 'password'}
+                  autoComplete="off"
                   value={proxyInput}
                   onChange={(e) => {
+                    setProxySaved(false);
                     setProxyInput(e.target.value);
                     setProxyError(false);
                   }}
-                  onBlur={handleProxyBlur}
+                  onBlur={isDesktop ? handleProxyBlur : undefined}
                   placeholder={t('proxy.urlPlaceholder')}
                   className={clsx(
                     'mp-input !h-8 w-[280px] font-mono text-xs',
                     proxyError && '!border-error',
                   )}
                 />
+                {!isDesktop && <button type="button" className="mp-btn mp-btn-sm" onClick={saveHostProxy}>
+                  {proxySaved ? t('transfer.done') : proxyInput.trim() ? t('common.save') : t('common.delete')}
+                </button>}
               </div>
             </div>
           )}

@@ -36,6 +36,7 @@ mod aggregator;
 mod assets;
 mod captures;
 mod credentials;
+mod diagnostics;
 mod frontend;
 mod instances;
 mod logs;
@@ -46,7 +47,6 @@ mod session;
 mod socket;
 mod tasks;
 mod updates;
-mod diagnostics;
 pub use server::{ServerHandle, WebServer, WebSettings};
 pub use session::SessionInfo;
 /// Web 服务器默认监听端口
@@ -547,6 +547,7 @@ protected_routes! {
     post "/storage/cleanup" => diagnostics::cleanup,
     post "/storage/logs" => diagnostics::logs,
     get "/updates" => updates::check,
+    post "/updates/proxy" => updates::proxy,
     post "/updates/install" => updates::install,
     get "/credentials" => credentials::status,
     post "/credentials/set" => credentials::set,

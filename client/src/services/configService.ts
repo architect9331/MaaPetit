@@ -3,6 +3,7 @@ import { defaultConfig, isValidMxuConfig } from '@/types/config';
 import { loggers } from '@/utils/logger';
 import { parseJsonc, parseJsoncStrict } from '@/utils/jsonc';
 import { joinPath, isTauri, getCacheDir } from '@/utils/paths';
+import { apiPost } from '@/utils/backendApi';
 import { query, commitConfig } from './hostClient';
 
 const log = loggers.config;
@@ -415,4 +416,9 @@ export async function refreshConfiguration(apply: (config: MxuConfig) => boolean
   if (snapshot.revision < revision || !apply(snapshot.config)) return false;
   revision = snapshot.revision;
   return true;
+}
+
+/** Browser credentials are write-only. Ordinary config saves cannot overwrite them. */
+export async function replaceHostProxy(url: string | null) {
+  revision = Math.max(revision, await apiPost<number>('/updates/proxy', { revision, url }));
 }

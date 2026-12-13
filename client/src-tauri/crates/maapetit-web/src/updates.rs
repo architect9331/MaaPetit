@@ -44,3 +44,49 @@ pub(super) async fn install(
     .await
     .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
+
+/// Replace the complete URL. Never merge credentials from an old destination.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ProxyChange {
+    revision: u64,
+    url: Option<String>,
+}
+
+/// Only paired sessions can change network preferences. No proxy data is returned.
+pub(super) async fn proxy(
+    State(state): State<WebState>,
+    Json(change): Json<ProxyChange>,
+) -> Result<Json<u64>, StatusCode> {
+    let snapshot = state.app_config.snapshot();
+    if snapshot.revision != change.revision {
+        return Err(StatusCode::CONFLICT);
+    }
+    let mut config = (*snapshot.value).clone();
+    if let Some(raw) = change.url {
+        let url = reqwest::Url::parse(&raw).map_err(|_| StatusCode::BAD_REQUEST)?;
+        if raw.len() > 2048
+            || !matches!(url.scheme(), "http" | "https" | "socks5" | "socks5h")
+            || url.host().is_none()
+            || url.port_or_known_default().is_none()
+            || !matches!(url.path(), "" | "/")
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        config["settings"]["proxy"] = serde_json::json!({"url":raw});
+    } else if let Some(settings) = config["settings"].as_object_mut() {
+        settings.remove("proxy");
+    }
+    let revision =
+        state
+            .app_config
+            .commit(change.revision, config)
+            .map_err(|error| match error {
+                maapetit_config::CommitError::Conflict { .. } => StatusCode::CONFLICT,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            })?;
+    emit_config_changed(&state.events, revision, None);
+    Ok(Json(revision))
+}
