@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>林区选树 · MaaPetit</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f6ef;color:#153e35;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+body{display:grid;grid-template-columns:minmax(0,1fr) 320px;height:100dvh}
+main{position:relative;background:#112b29;overflow:hidden}canvas{display:block;touch-action:none;cursor:crosshair;width:100%;height:100%}
+aside{padding:24px;overflow:auto}h1{font-size:25px;margin:.1em 0 .5em}h2{font-size:16px;margin:1.2em 0 .5em}p{font-size:13px;color:#4b615a}
+small{letter-spacing:2px;color:#567268}strong{font-size:32px;display:block}button{border:1px solid #cfdbcf;border-radius:8px;background:white;color:inherit;cursor:pointer;font:inherit;padding:7px 11px}
+button:hover{border-color:#347765}button.active,#copy{color:#fff;background:#176658}button:disabled{opacity:.55;cursor:default}
+#tools{position:absolute;left:18px;top:18px;display:flex;gap:6px}#tools button{min-width:40px}
+#copy,textarea{width:100%}textarea{resize:vertical;min-height:70px;border-radius:8px;border:1px solid #cfdbcf;padding:9px}
+#message{min-height:26px;color:#886327;font-size:13px}hr{border:0;border-top:1px solid #d7e0d4;margin:18px 0}
+@media(max-width:780px){body{display:block}main{height:58dvh}aside{padding:16px}}
+</style>
+<main><canvas id="map"></canvas><div id="tools"><button id="minus">−</button><button id="plus">＋</button><button id="reset">全图</button><button id="here">定位角色</button></div></main>
+<aside>
+<small>MAAPETIT　/　林区规划</small>
+<h1>选择要砍的树</h1>
+<div id="summary"></div>
+<p>空心圆是候选树，金色实心点是已选目标，蓝点是扫描起点。拖动平移，滚轮缩放。黑色区域没有可靠地图数据。</p>
+<div id="modes"><button class="active" data-mode="pick">点选</button> <button data-mode="add">补标</button> <button data-mode="block">禁行区</button></div>
+<p id="hint"></p>
+<button id="undo">撤销</button> <button id="clear">清空</button>
+<hr>
+<strong id="count">0 棵</strong><div id="message" role="status"></div>
+<textarea readonly id="code" placeholder="选择目标后生成代码"></textarea>
+<button id="copy" disabled>复制选树代码</button>
+<h2>回到自动砍树</h2>
+<p>选择「地图选树 · 执行」，粘贴上方代码。仅处理金色标记，行走顺序按可达站位重算。地形高度和树龄仍需人工核对。重新扫描会让旧代码失效。</p>
+</aside>
+<script>
+"use strict";
+const data=__MAP_DATA__;
+const el=id=>document.getElementById(id), canvas=el('map'), ctx=canvas.getContext('2d'), img=new Image();
+const selected=[], blocks=[], history=[];
+let mode='pick', scale=1, x=0, y=0, start=null;
+el('summary').textContent=data.views+' 个视野　·　'+data.points.length+' 个候选';
+const nearest=(p,list,r)=>list.reduce((best,q)=>{const d=Math.hypot(q[0]-p[0],q[1]-p[1]);if(d<r){r=d;return q}return best},null);
+function draw(){
+  ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle='#112b29';ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.setTransform(scale,0,0,scale,x,y);ctx.drawImage(img,0,0);
+  function dot(p,r,stroke,fill){ctx.beginPath();ctx.arc(...p,r,0,Math.PI*2);ctx.lineWidth=2/scale;ctx.strokeStyle=stroke;if(fill){ctx.fillStyle=fill;ctx.fill()}ctx.stroke()}
+  for(const p of data.points)dot(p,Math.max(4/scale,9),'#b7ffeac9');
+  for(const p of blocks)dot(p,24,'#ff7963','#e2433255');
+  for(const p of selected)dot(p,Math.max(6/scale,9),'#563912','#ffca4a');
+  dot(data.start,Math.max(5/scale,6),'#fff','#2586ff');
+}
+function center(p,s){scale=s;x=canvas.width/2-p[0]*s;y=canvas.height/2-p[1]*s;draw()}
+function reset(){center([img.width/2,img.height/2],Math.min(canvas.width/img.width,canvas.height/img.height))}
+function resize(){canvas.width=canvas.clientWidth;canvas.height=canvas.clientHeight;reset()}
+function zoom(s,px=canvas.width/2,py=canvas.height/2){s=Math.max(.13,Math.min(6,s));x=px+(x-px)*s/scale;y=py+(y-py)*s/scale;scale=s;draw()}
+function refresh(msg=''){
+ const encode=arr=>arr.map(p=>p.map((v,i)=>v-data.origin[i]).join(',')).join(';');
+ el('count').textContent=selected.length+' 棵　/　'+blocks.length+' 处禁行';
+ el('code').value=selected.length?[data.version,encode(selected),encode(blocks)].join('|'):'';
+ el('copy').disabled=!selected.length;el('message').textContent=msg;draw()
+}
+function setMode(m){
+ mode=m;document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));
+ el('hint').textContent={pick:'点击候选圆选中，再点取消。最多选择 64 棵。',add:'点在漏检树木的树冠中心。小树和已砍过的树请留空。',block:'点在水边、断崖或障碍上标出禁行范围。再点可移除。'}[m]
+}
+function edit(p){
+ const block=mode==='block', list=block?blocks:selected, old=nearest(p,list,block?18:15);
+ const q=old||(mode==='pick'?nearest(p,data.points,Math.max(14,8/scale)):p);
+ if(!q)return refresh('附近没有候选，请切到补标。');
+ if(!old&&list.length>=(block?100:64))return refresh('标记已达上限。');
+ if(!old&&!block&&nearest(q,list,16))return refresh('该树位已选中。');
+ history.push([selected.slice(),blocks.slice()]);
+ if(old)list.splice(list.indexOf(old),1);else list.push(q);
+ refresh()
+}
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);start=[e.offsetX,e.offsetY,x,y]};
+canvas.onpointermove=e=>{if(start){x=start[2]+e.offsetX-start[0];y=start[3]+e.offsetY-start[1];draw()}};
+canvas.onpointercancel=()=>{start=null};
+canvas.onpointerup=e=>{
+ if(start&&Math.hypot(e.offsetX-start[0],e.offsetY-start[1])<5){
+ const p=[Math.round((e.offsetX-x)/scale),Math.round((e.offsetY-y)/scale)];
+ if(p[0]>=0&&p[1]>=0&&p[0]<img.width&&p[1]<img.height)edit(p)
+ }start=null
+};
+canvas.onwheel=e=>{e.preventDefault();zoom(scale*(e.deltaY<0?1.18:1/1.18),e.offsetX,e.offsetY)};
+el('minus').onclick=()=>zoom(scale/1.3);el('plus').onclick=()=>zoom(scale*1.3);
+el('reset').onclick=reset;el('here').onclick=()=>center(data.start,1.65);
+el('modes').onclick=e=>{if(e.target.dataset.mode)setMode(e.target.dataset.mode)};
+el('undo').onclick=()=>{const a=history.pop();if(a){selected.splice(0,selected.length,...a[0]);blocks.splice(0,blocks.length,...a[1]);refresh()}};
+el('clear').onclick=()=>{history.push([selected.slice(),blocks.slice()]);selected.length=blocks.length=0;refresh()};
+el('copy').onclick=async()=>{el('code').select();try{await navigator.clipboard.writeText(el('code').value);refresh('选树代码已复制。')}catch{el('message').textContent='请按 Ctrl+C 复制选中的代码。'}};
+img.onload=()=>{resize();setMode('pick');window.onresize=resize};img.src='data:image/jpeg;base64,'+data.image;
+</script></html>

@@ -1,5 +1,22 @@
 # Auto Tree Chopping
 
+## Map selection and two rows (experimental)
+
+These modes work without road markers. Use the Chinese game UI on flat ground with the game in the foreground. Face north or south and check which way W moves on the map. Keep the one-tree limit for the first trial.
+
+1. Choose **Map selection · Scan map**. The task opens the map with M, pans across sections, stitches matching views and marks possible canopies. It never swings the axe. Large or repetitive areas may have gaps. Black areas have no reliable coverage.
+2. Open `config/orchard/picker.html` locally. If installed on the C drive, set `MAAPETIT_ORCHARD_DIR` to a dedicated directory on another drive, restart the app and open the picker there. Keep local maps private as they can contain in-game text.
+3. Scroll to zoom, drag to pan and click circles to toggle trees. Use the second tool to add a missed tree and the third to mark cliffs, water or buildings as blocked. Exclude saplings, other elevations and manually harvested trees. Select up to 64 trees.
+4. Copy the selection code into **Map selection · Run**. Set the camera heading and tree limit. The planner orders selected targets by path distance to reachable stands. Scan and select again after changes to zoom or terrain. Codes contain a map digest and coordinates only.
+
+For regular plantations, **Two rows** starts between the top two trees. Keep at least three pairs visible below the player on the map. The route follows one row and returns along the other.
+
+Movement uses 40–200 ms segments with combined directions. A brief camera turn checks for canopy occlusion. A single direction faces the trunk before chopping. The three-click limit per matching position uses the project game day and includes misses. Restarting skips positions already attempted that day. Manual actions and other modes are outside the counter. A successful tree requires both a stamina drop and new wood notifications. Overall receipts include loose pickups.
+
+Map colors do not establish elevation. The task stops if movement stalls, localization fails or a receipt cannot be verified. Background chopping and elevation changes are unsupported.
+
+## White line (default)
+
 Walks forward along a soil road printed with a white line, chops the trees on both sides one by one and picks up the logs, then stops at the end of the line. The line is read the same way by day and at night, with no color settings. Lay out the road and trees as described below and the task will run cleanly.
 
 > [!IMPORTANT]
