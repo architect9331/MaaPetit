@@ -26,6 +26,5 @@ mod task_diagnostics;
 pub(crate) mod telemetry;
 pub(crate) mod update;
 mod update_mirrors;
-pub(crate) mod user_routes;
 mod window_diagnostics;
 pub(crate) mod window_hold;

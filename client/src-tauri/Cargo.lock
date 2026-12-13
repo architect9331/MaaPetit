@@ -3078,6 +3078,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "maapetit-routes"
+version = "2.7.1-maapetit.25"
+dependencies = [
+ "maapetit-storage",
+ "serde_json",
+]
+
+[[package]]
 name = "maapetit-storage"
 version = "2.7.1-maapetit.25"
 dependencies = [
@@ -3243,6 +3251,7 @@ dependencies = [
  "maapetit-aggregator",
  "maapetit-core",
  "maapetit-notification",
+ "maapetit-routes",
  "maapetit-storage",
  "reqwest 0.12.28",
  "serde",

@@ -7,11 +7,13 @@ members = [
     "crates/maapetit-daemon",
     "crates/maapetit-hdr",
     "crates/maapetit-notification",
+    "crates/maapetit-routes",
     "crates/maapetit-storage",
 ]
 resolver = "2"
 
 [workspace.dependencies]
+maapetit-routes = { path = "crates/maapetit-routes" }
 maapetit-storage = { path = "crates/maapetit-storage" }
 maapetit-credentials = { path = "crates/maapetit-credentials" }
 maapetit-hdr = { path = "crates/maapetit-hdr" }
@@ -42,6 +44,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+maapetit-routes.workspace = true
 maapetit-storage.workspace = true
 maapetit-notification.workspace = true
 base64 = "0.22"

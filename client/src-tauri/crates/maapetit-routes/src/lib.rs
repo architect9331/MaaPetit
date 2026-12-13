@@ -3,8 +3,10 @@ use maapetit_storage::{get_app_data_dir, get_exe_directory, read_json, write_ato
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
+/// Maximum encoded size of a saved route.
 const MAX_ROUTE_BYTES: usize = 1024 * 1024;
 
+/// Allow a single portable filename component.
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
@@ -13,10 +15,12 @@ fn valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
 }
 
+/// Locate user routes under the active data directory.
 fn routes_dir() -> Result<PathBuf, String> {
     Ok(get_app_data_dir()?.join("config/routes"))
 }
 
+/// Resolve a validated user route name.
 fn route_path(id: &str) -> Result<PathBuf, String> {
     if !valid_id(id) {
         return Err("路线 ID 无效。".into());
@@ -24,6 +28,7 @@ fn route_path(id: &str) -> Result<PathBuf, String> {
     Ok(routes_dir()?.join(format!("{id}.json")))
 }
 
+/// Read route metadata, newest first, skipping unreadable files.
 fn summaries(directory: PathBuf, builtin: bool) -> Vec<Value> {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return Vec::new();
@@ -48,14 +53,16 @@ fn summaries(directory: PathBuf, builtin: bool) -> Vec<Value> {
     routes
 }
 
+/// List user and bundled routes separately.
 pub fn list_routes() -> Result<Value, String> {
     let builtin = get_exe_directory()?.join("resource/routes/daily");
     Ok(json!({ "user": summaries(routes_dir()?, false), "builtin": summaries(builtin, true) }))
 }
 
-pub fn save_user_route(id: String, route: Value) -> Result<String, String> {
-    let path = route_path(&id)?;
-    let raw = serde_json::to_vec_pretty(&route).map_err(|_| "路线编码失败。")?;
+/// Persist an editable user route and return its path.
+pub fn save_user_route(id: &str, route: &Value) -> Result<String, String> {
+    let path = route_path(id)?;
+    let raw = serde_json::to_vec_pretty(route).map_err(|_| "路线编码失败。")?;
     if raw.len() > MAX_ROUTE_BYTES {
         return Err("路线超过 1 MB，请减少点位。".into());
     }
@@ -63,8 +70,9 @@ pub fn save_user_route(id: String, route: Value) -> Result<String, String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
-pub fn delete_user_route(id: String) -> Result<(), String> {
-    let path = route_path(&id)?;
+/// Remove a user route if present.
+pub fn delete_user_route(id: &str) -> Result<(), String> {
+    let path = route_path(id)?;
     if path.is_file() {
         std::fs::remove_file(path).map_err(|_| "无法删除路线文件。")?;
     }

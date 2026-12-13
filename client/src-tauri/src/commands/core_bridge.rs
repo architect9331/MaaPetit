@@ -144,17 +144,17 @@ pub async fn clear_harvest_stats(
 
 #[tauri::command]
 pub fn list_routes() -> Result<Value, String> {
-    runtime::list_routes()
+    maapetit_routes::list_routes()
 }
 
 #[tauri::command]
 pub fn save_user_route(id: String, route: Value) -> Result<String, String> {
-    runtime::save_user_route(id, route)
+    maapetit_routes::save_user_route(&id, &route)
 }
 
 #[tauri::command]
 pub fn delete_user_route(id: String) -> Result<(), String> {
-    runtime::delete_user_route(id)
+    maapetit_routes::delete_user_route(&id)
 }
 
 // ============================================================================

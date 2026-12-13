@@ -79,7 +79,6 @@ pub use commands::update::{
     cleanup_extract_dir, cleanup_update_artifacts, end_update_install_impl, extract_zip,
     fallback_update, move_file_to_old, try_begin_update_install, verify_update_restart,
 };
-pub use commands::user_routes::{delete_user_route, list_routes, save_user_route};
 pub use commands::utils::{emit_callback_event, emit_state_changed, set_user_agent_runtime};
 pub use commands::window_hold::{acquire_window_hold, release_window_hold};
 pub use events::{CoreEvent, EventBus, EventSink};
