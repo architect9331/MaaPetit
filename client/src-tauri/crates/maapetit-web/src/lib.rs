@@ -964,30 +964,20 @@ async fn handle_get_interface(State(state): State<WebState>) -> impl IntoRespons
 /// GET /api/config
 /// 返回当前 MXU 配置（JSON 原文）
 async fn handle_get_config(State(state): State<WebState>) -> impl IntoResponse {
-    let config = state.app_config.snapshot().value;
-    Json(&*config).into_response()
+    Json(state.app_config.web_config())
 }
 
-/// PUT/POST /api/config
-/// 更新配置：写入内存 + 持久化到磁盘 + 广播 ConfigChanged 给所有 WS 客户端
+/// Commit the explicitly editable fields only.
 async fn handle_put_config(
     State(state): State<WebState>,
-    Json(new_config): Json<serde_json::Value>,
+    Json(change): Json<maapetit_config::WebChange>,
 ) -> impl IntoResponse {
-    match state
-        .app_config
-        .save_config(state.app_config.snapshot().revision, new_config)
-    {
-        Ok(_) => {
-            // 通知所有客户端（WS 浏览器 + 桌面端宿主）配置已变更
+    match state.app_config.apply_web(change) {
+        Ok(revision) => {
             emit_config_changed(&state.events);
-            (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response()
+            Json(serde_json::json!({"revision":revision})).into_response()
         }
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": e })),
-        )
-            .into_response(),
+        Err(_) => StatusCode::CONFLICT.into_response(),
     }
 }
 

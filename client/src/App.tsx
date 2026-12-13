@@ -25,6 +25,7 @@ import {
   loadConfigFromStorage,
   consumeSelfSave,
   markSelfSave,
+  webChange,
   resolveI18nText,
   maaService,
   stopInstanceTasksAndExitApp,
@@ -63,7 +64,7 @@ async function getGlobalShortcut() {
 }
 import { flushFileLogs, logClientDiagnosticContext, loggers } from '@/utils/logger';
 import { collectRuntimeDiagnosticContext } from '@/utils/diagnosticContext';
-import { setBackendPort, getApiBase, apiGet } from '@/utils/backendApi';
+import { setBackendPort, getApiBase } from '@/utils/backendApi';
 import { getAllLogsFromBackend, type LogEntryDto } from '@/utils/logStdout';
 import { cleanupExpiredLogs, cleanupOrphanCache, trimLogBudgets } from '@/utils/logRetention';
 import { useMaaCallbackLogger, useMaaAgentLogger } from '@/utils/useMaaCallbackLogger';
@@ -575,7 +576,7 @@ function App() {
       }
 
       // 浏览器环境下，如果没有从 public 目录加载到配置，尝试从 localStorage 加载
-      if (config.instances.length === 0) {
+      if (import.meta.env.DEV && config.instances.length === 0) {
         const storageConfig = loadConfigFromStorage(projectName);
         if (storageConfig && storageConfig.instances.length > 0) {
           config = storageConfig;
@@ -1133,7 +1134,7 @@ function App() {
         // 避免单纯刷新或关闭网页用旧内存快照覆盖桌面端配置并触发全局广播
         const config = flushPendingConfig();
         if (!config) return;
-        const payload = JSON.stringify(config);
+        const payload = JSON.stringify(webChange(config));
         const url = `${getApiBase()}/config`;
         const blob = new Blob([payload], { type: 'application/json' });
         markSelfSave();
@@ -1186,12 +1187,7 @@ function App() {
       }
       log.info('收到 config-changed（来自其他客户端），重新拉取配置...');
       try {
-        const config = isTauri()
-          ? await loadConfig(
-              useAppStore.getState().dataPath,
-              useAppStore.getState().projectInterface?.name,
-            )
-          : await apiGet<import('@/types/config').MxuConfig>('/config');
+        const config = await loadConfig(useAppStore.getState().dataPath, useAppStore.getState().projectInterface?.name);
         if (hasPendingConfigSave()) {
           log.debug('拉取配置期间本端产生新的未落盘修改，跳过旧快照导入');
           return;

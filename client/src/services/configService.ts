@@ -32,6 +32,13 @@ const BACKUP_SUBDIR = 'config_backup';
 /** 同一目标配置路径的串行写入队列，防止并发保存互踩临时文件或旧快照反盖新配置 */
 const _saveQueues = new Map<string, Promise<unknown>>();
 let revision = 0;
+
+/** Shared by regular saves and the page-unload beacon. */
+export function webChange(config: MxuConfig) {
+  return { revision, instances: config.instances.map(({ id, tasks }) => ({
+    id, tasks: tasks.map(({ id, enabled, enabledByController }) => ({ id, enabled, enabledByController })),
+  })) };
+}
 /**
  * 备份池保留份数。
  *
@@ -176,13 +183,15 @@ export async function loadConfig(basePath: string, projectName?: string): Promis
   } else {
     // 浏览器环境：优先从后端 HTTP API 获取（Tauri 进程运行时提供权威配置）
     try {
-      const config = await apiGet<MxuConfig>('/config');
+      const snapshot = await apiGet<{ revision: number; config: MxuConfig }>('/config');
+      const { config } = snapshot;
+      revision = snapshot.revision;
       if (isValidMxuConfig(config)) {
         log.info('配置加载成功（后端 HTTP API）');
         return config;
       }
-    } catch {
-      // API 不可用，继续尝试静态文件
+    } catch (error) {
+      if (!import.meta.env.DEV) throw error;
     }
 
     // 回退：尝试从 public 目录加载（纯前端开发预览模式）
@@ -246,12 +255,12 @@ async function saveConfigInternal(
     // 浏览器环境：优先通过后端 HTTP API 持久化（多端一致性）
     try {
       markSelfSave();
-      await apiPut<{ ok: boolean }>('/config', config);
+      revision = (await apiPut<{ revision: number }>('/config', webChange(config))).revision;
       log.debug('配置已通过后端 API 保存');
       return true;
     } catch {
       consumeSelfSave();
-      // API 不可用，回退到 localStorage（离线/开发预览模式）
+      if (!import.meta.env.DEV) return false;
     }
 
     try {

@@ -9,3 +9,6 @@ pub use credential::{
     credential_status, delete_credential, get_credential_if_configured, migrate_legacy_at_startup,
     set_credential, CredentialKind, CredentialStatus, MigrationReport,
 };
+
+mod web;
+pub use web::WebChange;
