@@ -25,7 +25,7 @@ MaaPetit implements the MaaFramework ProjectInterface v2 contract split across a
 | `controller` | `object[]` | `[petit_windows, petit_linux_gamescope, petit_linux_portal]` | Win32 and Linux controller definitions (filtered by backend OS) |
 | `resource` | `object[]` | `[default]` | Points MaaFramework at `./resource` for Windows and Linux controllers |
 | `agent` | `object` | `child_exec`, `child_args` | Spawns `./python/python.exe -u ./agent/main.py <socket_id>` (auto-resolved on Linux) |
-| `group` | `object[]` | 5 task groups | UI grouping metadata (`routine`, `game_control`, `periodic`, `daily`, `developer`) |
+| `group` | `object[]` | 6 task groups | UI grouping metadata (`routine`, `game_control`, `periodic`, `experimental`, `daily`, `developer`) |
 | `telemetry` | `object` | `sentry` config | Production crash/trace DSN and diagnostic upload endpoints |
 | `import` | `string[]` | 10 relative paths | Ordered list of `options/*.json` and `tasks/*.json` fragments |
 | `task` | `object[]` | `[]` | Empty in root manifest; populated from `import` files |
@@ -97,13 +97,14 @@ Any UI text field (`label`, `description`, `welcome`, `contact`, or `pattern_msg
 
 ## Task Groups & `HIDDEN_GROUPS`
 
-`interface.json` defines five groups:
+`interface.json` defines six groups:
 
 | Group `name` | English Label | Icon | Visibility |
 | --- | --- | --- | --- |
 | `routine` | Daily Claims & Navigation | `Gift` | User-visible |
-| `periodic` | Fishing & Cooking | `Compass` | User-visible |
+| `periodic` | Fishing, Cooking & Chopping | `Compass` | User-visible |
 | `game_control` | Game Launch & Exit | `Power` | User-visible |
+| `experimental` | Experimental Tasks | `FlaskConical` | Visible to all users |
 | `daily` | Daily Placeholders | `Calendar` | Development placeholders (`tasks/Daily.json`) |
 | `developer` | Developer Diagnostics | `Wrench` | Hidden (`HIDDEN_GROUPS`) |
 
@@ -129,6 +130,7 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 8. `tasks/Daily.json`
 9. `tasks/Exploration.json`
 10. `tasks/Presets.json`
+11. `tasks/AutoRecovery.json`
 
 ## Presets Reference (`tasks/Presets.json`)
 
@@ -155,13 +157,14 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 | `auto_navigate` | `tasks/Routine.json` | `MaaPetit_AutoNavigate` | `routine` | `false` | `Nav_Mode`, `Nav_CustomNpc` |
 | `redeem_codes` | `tasks/Routine.json` | `MaaPetit_RedeemCodes` | `routine` | `false` | `Redeem_UseBuiltin`, `Redeem_Codes` |
 | `fishing_spot` | `tasks/Fishing.json` | `MaaPetit_Fishing` | `periodic` | `true` | `Fishing_MaxCasts`, `Fishing_CustomStop`, `Fishing_CastHold`, `Fishing_AutoAim`, `Fishing_TargetQuality`, `Fishing_AutoEat`, `Fishing_RecordHarvest` |
-| `fishing_coastal` | `tasks/Fishing.json` | `MaaPetit_CoastalFishing` | `periodic` | `false` | `CoastalFishing_MaxCatches`, `CoastalFishing_CustomStop`, `CoastalFishing_TargetQuality`, `CoastalFishing_AutoEat`, `CoastalFishing_RecordHarvest` |
+| `fishing_coastal` | `tasks/Fishing.json` | `MaaPetit_CoastalFishing` | `periodic` | `false` | `CoastalFishing_MaxCatches`, `CoastalFishing_CustomStop`, `CoastalFishing_AutoRecover`, `CoastalFishing_TargetQuality`, `CoastalFishing_AutoEat`, `CoastalFishing_RecordHarvest` |
 | `fishing_bazaar_bridge` | `tasks/Fishing.json` | `MaaPetit_BazaarBridgeFishing` | `periodic` | `false` | `BazaarFishing_MaxCatches`, `BazaarFishing_AvoidCompetition`, `BazaarFishing_AutoEat`, `BazaarFishing_RecordHarvest` |
 | `auto_cook` | `tasks/Cooking.json` | `MaaPetit_AutoCook` | `periodic` | `false` | `AutoCook_MaxQuality`, `AutoCook_MaxRounds` |
 | `shop_bulk_buy` | `tasks/Cooking.json` | `MaaPetit_ShopBulkBuy` | `periodic` | `false` | `ShopBuy_Items`, `ShopBuy_Loops`, `ShopBuy_CustomLoops` |
 | `close_game` | `tasks/CloseGame.json` | `MaaPetit_CloseGame` | `game_control` | `false` | `CloseGame_Mode` |
 | `coastal_patrol_test` | `tasks/Fishing.json` | `MaaPetit_CoastalPatrolTest` | `developer` (hidden) | `false` | None |
 | `inspect_daily_ui` | `tasks/Fishing.json` | `MaaPetit_InspectUI` | `developer` (hidden) | `false` | `Inspect_Tag` |
+| `auto_recovery` | `tasks/AutoRecovery.json` | `MaaPetit_AutoRecovery` | `experimental` | `false` | `AutoRecovery_CustomMovement` switch with an ordered list of steps in `AutoRecovery_Movements` |
 | `daily_routine` | `tasks/Daily.json` | `MaaPetit_DailyRoutine` | `daily` (dev placeholder) | `false` | `Daily_Modules`, `Daily_T1_Modules`, `Daily_T2_Modules`, `Daily_BuyStarAnchors`, `Daily_CropMarketMinRatio`, `Daily_StarExpressMaxOrders`, `Daily_ReturnHome`, `Daily_SkipCompletedToday`, `Daily_LittleCornerBrowseCount`, `Daily_DeleteReadMail`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, `GameKey_Interact` |
 | `crop_market_check` | `tasks/Daily.json` | `MaaPetit_CropMarket` | `daily` (dev placeholder) | `false` | `Daily_CropMarketMinRatio`, `GameKey_Map`, `GameKey_Interact` |
 | `galactic_bazaar_daily` | `tasks/Daily.json` | `MaaPetit_GalacticBazaar` | `daily` (dev placeholder) | `false` | `GameKey_Map`, `GameKey_Phone` |
@@ -191,6 +194,7 @@ Cases on `select` and `switch` options can declare nested `option: ["ChildOption
 | `AssistDialogueChoiceBlacklist` | `options/GameKeys.json` (`game_keys`) | `input` | `keywords` (string) | `""` | `MaaPetit_Assist_DialogueChoice` |
 | `FocusLostBehavior` | `options/Runtime.json` (`runtime_behavior`) | `select` | `Pause`, `Return`, `Background` | `"Pause"` | `MaaPetit_FocusLost` |
 | `GameDisplayProfile` | `options/Runtime.json` (`runtime_behavior`) | `select` | `Windowed16x9`, `Fullscreen16x10` | `"Windowed16x9"` | `MaaPetit_DisplayProfile` |
+| `MouseMotionSpeed` | `options/Runtime.json` (`runtime_behavior`) | `select` | `Instant`, `Brisk`, `Natural`, `Relaxed` | `"Instant"` | `MaaPetit_MouseMotion` |
 | `AssistPickupAllowPick` | `tasks/Exploration.json` (`pickup_assist`) | `switch` | `Yes`, `No` | `"Yes"` | `MaaPetit_Assist_PickupFilter` |
 | `AssistPickupAllowHarvest` | `tasks/Exploration.json` (`pickup_assist`) | `switch` | `Yes`, `No` | `"No"` | `MaaPetit_Assist_PickupFilter` |
 | `AssistPickupAllowSnowball` | `tasks/Exploration.json` (`pickup_assist`) | `switch` | `Yes`, `No` | `"No"` | `MaaPetit_Assist_PickupFilter` |
@@ -243,6 +247,7 @@ All 11 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `CoastalFishing_MaxCatches` | `fishing_coastal` | `select` | `unlimited`, `20`, `50`, `100` | `"unlimited"` |
 | `CoastalFishing_CustomStop` | `fishing_coastal` | `switch` | `Yes` (reveals `CoastalFishing_CustomStopLimits`), `No` | `"No"` |
 | `CoastalFishing_CustomStopLimits` | `fishing_coastal` | `input` | `target_catches`, `max_duration_minutes` (`^[1-9][0-9]*$`, `min_filled: 1`) | `""` / `""` |
+| `CoastalFishing_AutoRecover` | `fishing_coastal` | `switch` | `Yes`, `No` | `"No"` |
 | `CoastalFishing_TargetQuality` | `fishing_coastal` | `select` | `all`, `gold_priority`, `gold_only` | `"all"` |
 | `CoastalFishing_AutoEat` | `fishing_coastal` | `switch` | `Yes`, `No` | `"Yes"` |
 | `CoastalFishing_RecordHarvest` | `fishing_coastal` | `switch` | `Yes`, `No` | `"Yes"` |

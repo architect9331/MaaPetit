@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
+import { SelectDropdown } from './ui/SelectDropdown';
 import { Pin, RotateCcw, Target } from 'lucide-react';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import { handbookName } from '@/utils/handbook';
 import {
   creatureAreaFilters,
@@ -88,6 +90,32 @@ export function CreatureWorkbenchModal({
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
   const isPage = variant === 'page';
+  const isMobile = useIsMobile();
+  const modeInHeader = isPage && !isMobile;
+  const modeGroup = useRef<HTMLDivElement>(null);
+  const pendingFocusIndex = useRef(-1);
+  // The breakpoint moves this group between parents. Capture focus before React detaches it.
+  const attachModeGroup = useCallback((group: HTMLDivElement | null) => {
+    modeGroup.current = group;
+    if (!group) return;
+    return () => {
+      const children = group.children;
+      pendingFocusIndex.current =
+        children && typeof document !== 'undefined'
+          ? Array.from(children).findIndex((button) => button === document.activeElement)
+          : -1;
+      modeGroup.current = null;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const idx = pendingFocusIndex.current;
+    pendingFocusIndex.current = -1;
+    if (idx < 0) return;
+    const button = modeGroup.current?.children?.[idx];
+    if (button && typeof (button as { focus?: unknown }).focus === 'function') {
+      (button as HTMLElement).focus();
+    }
+  });
   const [mode, setMode] = useState<WorkbenchMode>('browse');
   const [id, setId] = useState(initialCreatureId);
   const [layout, setLayout] = useState<HandbookLayout>('grid');
@@ -409,6 +437,16 @@ export function CreatureWorkbenchModal({
     },
   ];
 
+  const modeChoice = (
+    <HandbookChoice
+      ref={attachModeGroup}
+      value={mode}
+      onChange={setMode}
+      label={t('handbook.creatures')}
+      options={modeOptions}
+    />
+  );
+
   return (
     <HandbookModal
       open={open}
@@ -453,19 +491,7 @@ export function CreatureWorkbenchModal({
               current={owned.size}
               total={creatures.length}
             />
-            <div className="mp-segmented" role="group" aria-label={t('handbook.creatures')}>
-              {modeOptions.map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  aria-pressed={mode === option.id}
-                  onClick={() => setMode(option.id)}
-                  className={clsx('mp-segmented-item', mode === option.id && 'is-active')}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
+            {modeInHeader && modeChoice}
           </>
         ) : undefined
       }
@@ -474,14 +500,7 @@ export function CreatureWorkbenchModal({
         detailContent
       ) : (
         <div className="flex-1 flex flex-col gap-4">
-          {!isPage && (
-            <HandbookChoice
-              value={mode}
-              onChange={setMode}
-              label={t('handbook.creatures')}
-              options={modeOptions}
-            />
-          )}
+          {!modeInHeader && modeChoice}
 
           {mode === 'planner' ? (
             <CreaturePlannerPanel
@@ -600,113 +619,113 @@ export function CreatureWorkbenchModal({
                     />
                   )}
 
-                  <select
-                    aria-label={label('habitat')}
-                    className={SELECT_CLASS}
+                  <SelectDropdown
+                    ariaLabel={label('habitat')}
                     value={filters.habitat ?? 'any'}
-                    onChange={(event) => change('habitat', event.target.value)}
-                  >
-                    <option value="any">{`${label('habitat')}：${label('any')}`}</option>
-                    {habitatOptions.map((habitat) => (
-                      <option key={habitat} value={habitat}>
-                        {label(habitat)}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => change('habitat', val)}
+                    align="start"
+                    minMenuWidth={150}
+                    triggerClassName={SELECT_CLASS}
+                    options={[
+                      { value: 'any', label: `${label('habitat')}：${label('any')}` },
+                      ...habitatOptions.map((habitat) => ({ value: habitat, label: label(habitat) })),
+                    ]}
+                  />
 
                   {filters.area === 'starsea' && (
                     <>
-                      <select
-                        aria-label={t('handbook.starseaRegionFilter')}
-                        className={SELECT_CLASS}
+                      <SelectDropdown
+                        ariaLabel={t('handbook.starseaRegionFilter')}
                         value={filters.starseaScope ?? 'any'}
-                        onChange={(event) => change('starseaScope', event.target.value)}
-                      >
-                        {creatureStarseaScopes.map((scope) => (
-                          <option key={scope} value={scope}>
-                            {scope === 'any'
-                              ? `${t('handbook.starseaRegionFilter')}：${label(scope)}`
-                              : label(scope)}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        aria-label={t('handbook.starseaIsletFilter')}
-                        className={SELECT_CLASS}
+                        onChange={(val) => change('starseaScope', val)}
+                        align="start"
+                        minMenuWidth={150}
+                        triggerClassName={SELECT_CLASS}
+                        options={creatureStarseaScopes.map((scope) => ({
+                          value: scope,
+                          label: scope === 'any'
+                            ? `${t('handbook.starseaRegionFilter')}：${label(scope)}`
+                            : label(scope),
+                        }))}
+                      />
+                      <SelectDropdown
+                        ariaLabel={t('handbook.starseaIsletFilter')}
                         value={selectedIsletId}
-                        onChange={(event) => {
-                          setSelectedIsletId(event.target.value);
-                          if (event.target.value !== 'any') {
+                        onChange={(val) => {
+                          setSelectedIsletId(val);
+                          if (val !== 'any') {
                             setFilters((previous) => ({ ...previous, starseaScope: 'any' }));
                           }
                           setPage(0);
                         }}
-                      >
-                        <option value="any">{t('handbook.allIslets')}</option>
-                        {sortedIslets.map((islet) => (
-                          <option key={islet.id} value={islet.id}>
-                            {handbookName(islet.names, language)}
-                          </option>
-                        ))}
-                      </select>
+                        align="start"
+                        minMenuWidth={160}
+                        triggerClassName={SELECT_CLASS}
+                        options={[
+                          { value: 'any', label: t('handbook.allIslets') },
+                          ...sortedIslets.map((islet) => ({
+                            value: islet.id,
+                            label: handbookName(islet.names, language),
+                          })),
+                        ]}
+                      />
                     </>
                   )}
 
                   {(Object.keys(FILTER_OPTIONS) as (keyof typeof FILTER_OPTIONS)[]).map((key) => (
-                    <select
+                    <SelectDropdown
                       key={key}
-                      aria-label={key === 'progress' ? t('handbook.progress') : label(key)}
-                      className={SELECT_CLASS}
+                      ariaLabel={key === 'progress' ? t('handbook.progress') : label(key)}
                       value={filters[key]}
-                      onChange={(event) =>
-                        change(key, event.target.value as CreatureFilters[typeof key])
-                      }
-                    >
-                      {FILTER_OPTIONS[key].map((value) => (
-                        <option key={value} value={value}>
-                          {key === 'progress' && value === 'all'
+                      onChange={(val) => change(key, val as CreatureFilters[typeof key])}
+                      align="start"
+                      minMenuWidth={132}
+                      triggerClassName={SELECT_CLASS}
+                      options={FILTER_OPTIONS[key].map((value) => ({
+                        value,
+                        label:
+                          key === 'progress' && value === 'all'
                             ? `${t('handbook.progress')}：${label(value)}`
                             : value === 'any'
                               ? `${label(key)}：${label(value)}`
-                              : label(value)}
-                        </option>
-                      ))}
-                    </select>
+                              : label(value),
+                      }))}
+                    />
                   ))}
 
-                  <select
-                    aria-label={t('handbook.matchMode')}
-                    className={SELECT_CLASS}
+                  <SelectDropdown
+                    ariaLabel={t('handbook.matchMode')}
                     value={filters.matchMode ?? 'pool'}
-                    onChange={(event) => change('matchMode', event.target.value as CreatureMatchMode)}
-                  >
-                    {MATCH_MODE_OPTIONS.map((value) => (
-                      <option key={value} value={value}>
-                        {t(value === 'pool' ? 'handbook.matchPool' : 'handbook.matchExclusive')}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => change('matchMode', val as CreatureMatchMode)}
+                    align="start"
+                    minMenuWidth={140}
+                    triggerClassName={SELECT_CLASS}
+                    options={MATCH_MODE_OPTIONS.map((value) => ({
+                      value,
+                      label: t(value === 'pool' ? 'handbook.matchPool' : 'handbook.matchExclusive'),
+                    }))}
+                  />
 
-                  <select
-                    aria-label={t('handbook.sortBy')}
-                    className={SELECT_CLASS}
+                  <SelectDropdown
+                    ariaLabel={t('handbook.sortBy')}
                     value={filters.sortBy ?? 'default'}
-                    onChange={(event) => change('sortBy', event.target.value as CreatureSortMode)}
-                  >
-                    {SORT_OPTIONS.map((value) => (
-                      <option key={value} value={value}>
-                        {t(
-                          value === 'default'
-                            ? 'handbook.sortDefault'
-                            : value === 'missingFirst'
-                              ? 'handbook.sortMissingFirst'
-                              : value === 'rankDesc'
-                                ? 'handbook.sortRankDesc'
-                                : 'handbook.sortPriceDesc',
-                        )}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => change('sortBy', val as CreatureSortMode)}
+                    align="start"
+                    minMenuWidth={140}
+                    triggerClassName={SELECT_CLASS}
+                    options={SORT_OPTIONS.map((value) => ({
+                      value,
+                      label: t(
+                        value === 'default'
+                          ? 'handbook.sortDefault'
+                          : value === 'missingFirst'
+                            ? 'handbook.sortMissingFirst'
+                            : value === 'rankDesc'
+                              ? 'handbook.sortRankDesc'
+                              : 'handbook.sortPriceDesc',
+                      ),
+                    }))}
+                  />
 
                   {hasNonDefaultFilters && (
                     <button

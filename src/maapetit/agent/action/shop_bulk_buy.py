@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, assert_never
 
 import cv2
 import numpy as np
@@ -14,7 +14,13 @@ from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.cooking_vision import CookingVision
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
 from maapetit.agent.img_types import F32Array, Frame
-from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.network_recovery import (
+    NetworkFatal,
+    NetworkOk,
+    NetworkReconnectGuard,
+    NetworkRecovered,
+    NetworkStopped,
+)
 from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import task_time
 from maapetit.agent.telemetry import record_task_metrics
@@ -451,15 +457,16 @@ class ShopBulkBuyVision:
         # Reject single wide/centered buttons by requiring a cream gap between the two buttons.
         gap_cx = int(round(x0 + 0.50 * mw))
         gap_cy = int(round(y0 + 0.902 * mh))
-        ghw = max(8, int(round(0.04 * mw)))
-        ghh = max(6, int(round(0.03 * mh)))
+        # On a 594 px panel the gap is only 14 px wide. Sample its center
+        # over most of the button height so a bright glyph cannot mimic a gap.
+        ghw = max(3, int(round(0.008 * mw)))
+        ghh = max(8, int(round(0.055 * mh)))
         gx0, gx1 = max(0, gap_cx - ghw), min(fw_img, gap_cx + ghw)
         gy0, gy1 = max(0, gap_cy - ghh), min(fh, gap_cy + ghh)
         gap_patch = frame[gy0:gy1, gx0:gx1, :3]
         if gap_patch.size == 0:
             return False
-        gap_dark = float(((gap_patch[:, :, 0] < 85) & (gap_patch[:, :, 1] < 85) & (gap_patch[:, :, 2] < 85)).mean())
-        return gap_dark < 0.25
+        return bool(np.all((gap_patch.min(axis=2) >= 198).mean(axis=1) >= 0.75))
 
     @classmethod
     def detect_unexpected_dialog_cancel(cls, frame: Frame | None) -> tuple[int, int] | None:
@@ -769,7 +776,7 @@ class ShopBulkBuyVision:
             title_hits = [
                 h
                 for h in hits
-                if (y0 <= h.center[1] <= y0 + 0.30 * mh) and (x0 + 0.30 * mw <= h.center[0] <= x0 + 0.85 * mw)
+                if (y0 <= h.center[1] <= y0 + 0.16 * mh) and (x0 + 0.30 * mw <= h.center[0] <= x0 + 0.85 * mw)
             ]
             name_labels: list[str] = []
             for h in title_hits:
@@ -973,19 +980,25 @@ def run_shop_bulk_buy(
         if network_guard is None:
             return (True, curr_frame, "")
         net_res = network_guard.check_and_recover(runtime, curr_frame, require_visual_hint=True)
-        if net_res.fatal:
-            return (False, curr_frame, "network_disconnect")
-        if net_res.status == "stopped" or runtime.stopped:
-            return (False, curr_frame, "manual_stop")
-        if net_res.recovered:
-            after_frame = runtime.capture()
-            if not recover_to_shop:
-                return (False, after_frame, "network_reconnected_shop_closed")
-            in_shop, checked_frame, _ = _ensure_grocery_tab_active(runtime, vision, after_frame, allow_switch=True)
-            if not in_shop:
-                return (False, checked_frame, "network_reconnected_shop_closed")
-            return (True, checked_frame, "")
-        return (True, curr_frame, "")
+        match net_res:
+            case NetworkFatal():
+                return (False, curr_frame, "network_disconnect")
+            case NetworkStopped():
+                return (False, curr_frame, "manual_stop")
+            case NetworkRecovered() | NetworkOk() if runtime.stopped:
+                return (False, curr_frame, "manual_stop")
+            case NetworkRecovered():
+                after_frame = runtime.capture()
+                if not recover_to_shop:
+                    return (False, after_frame, "network_reconnected_shop_closed")
+                in_shop, checked_frame, _ = _ensure_grocery_tab_active(runtime, vision, after_frame, allow_switch=True)
+                if not in_shop:
+                    return (False, checked_frame, "network_reconnected_shop_closed")
+                return (True, checked_frame, "")
+            case NetworkOk():
+                return (True, curr_frame, "")
+            case _ as unreachable:
+                assert_never(unreachable)
 
     # 1. Pre-flight: network recovery + clean residual reward/dialog overlays
     frame = runtime.capture()
@@ -1119,35 +1132,40 @@ def run_shop_bulk_buy(
                 )
                 break
 
-            # Drag slider to max (10) and strictly verify (retry once + mandatory re-verify before clicking Buy)
+            # Drag only once. The track and disabled [+] may settle on different
+            # frames; do not drag back across a slider that is already full.
             runtime.swipe(
-                modal.slider_left_xy[0],
-                modal.slider_left_xy[1],
-                modal.slider_right_xy[0],
-                modal.slider_right_xy[1],
-                duration_ms=120,
-                end_hold_ms=60,
-                post_delay=0.15,
+                *modal.slider_left_xy, *modal.slider_right_xy,
+                duration_ms=160, end_hold_ms=120, post_delay=0.15,
             )
-            slider_frame = runtime.capture()
-            post_modal = vision.detect_purchase_modal(slider_frame)
-            slider_ok = post_modal is not None and vision.is_slider_at_max(slider_frame, post_modal)
-            if not slider_ok:
-                runtime.click(modal.slider_right_xy[0], modal.slider_right_xy[1], post_delay=0.10)
-                runtime.click(modal.plus_btn_xy[0], modal.plus_btn_xy[1], post_delay=0.10)
-                runtime.swipe(
-                    modal.slider_left_xy[0],
-                    modal.slider_left_xy[1],
-                    modal.slider_right_xy[0],
-                    modal.slider_right_xy[1],
-                    duration_ms=120,
-                    end_hold_ms=60,
-                    post_delay=0.15,
-                )
-                slider_frame = runtime.capture()
-                post_modal = vision.detect_purchase_modal(slider_frame)
-                slider_ok = post_modal is not None and vision.is_slider_at_max(slider_frame, post_modal)
+            slider_frame = modal_frame
+            post_modal = None
+            slider_ok = False
+            for attempt in range(3):
+                if runtime.stopped:
+                    break
+                if attempt:
+                    # Only correct a slider on a still-visible, matching item.
+                    if post_modal is None or not vision.match_modal_preview(slider_frame, post_modal, item_key):
+                        break
+                    target = post_modal.slider_right_xy if attempt == 1 else post_modal.plus_btn_xy
+                    runtime.click(*target, post_delay=0.15)
+                for poll in range(4):
+                    if poll:
+                        runtime.sleep(0.10)
+                    if runtime.stopped:
+                        break
+                    slider_frame = runtime.capture()
+                    post_modal = vision.detect_purchase_modal(slider_frame)
+                    if post_modal is not None and vision.is_slider_at_max(slider_frame, post_modal):
+                        slider_ok = True
+                        break
+                if slider_ok:
+                    break
 
+            if runtime.stopped:
+                abort_reason = "manual_stop"
+                break
             if not slider_ok or post_modal is None:
                 _cancel_if_safe(runtime, vision, slider_frame)
                 abort_reason = "slider_not_max"

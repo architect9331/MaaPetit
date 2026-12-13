@@ -8,10 +8,12 @@ from __future__ import annotations
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 import math
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
+from uuid import uuid4
 
 import cv2
 import numpy as np
@@ -19,6 +21,7 @@ import numpy as np
 from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, RESOURCE
 from maapetit.agent import debug_hud
+from maapetit.agent.diagnostics import save_image
 from maapetit.agent.fish_rarity import (
     ALL_KNOWN_FISH_NAMES,
     CHINESE_FISH_ALIASES,
@@ -29,6 +32,7 @@ from maapetit.agent.fish_rarity import (
     resolve_truncated_fish_name,
 )
 from maapetit.agent.game_view import scale_bottom_anchored_roi
+from maapetit.paths import app_root
 
 if TYPE_CHECKING:
     from maapetit.agent.coastal_vision import CastReticle
@@ -36,6 +40,9 @@ if TYPE_CHECKING:
     from maapetit.agent.daily.runtime import Runtime
     from maapetit.agent.food_vision import OCRHitLike
     from maapetit.agent.navigation.controller import ForegroundInput
+
+
+type ReelNetworkStatus = Literal["failed", "recovered", "stopped"]
 
 
 class _OcrRuntime(Protocol):
@@ -51,6 +58,7 @@ class _CatchOcrRuntime(_OcrRuntime, Protocol):
     @property
     def capture_vertical_scale(self) -> float: ...
     def capture(self) -> Frame: ...
+    def log(self, text: str) -> None: ...
 
 
 class _DialogueSettleRuntime(Protocol):
@@ -80,7 +88,15 @@ class _InfoController(Protocol):
 
 MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS = ("联机生机值已耗尽",)
 NO_STAMINA_KEYWORDS = ("没有力气时无法使用工具", "out of strength")
-BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
+_DAILY_CARD_MAX_CLICKS = 2
+_DAILY_CARD_TITLES = (
+    "种星月卡每日福利",
+    "月卡每日福利",
+    "每日月卡福利",
+    "季卡每日赠礼",
+    "每日福利领取",
+)
+_DAILY_CARD_PROMPTS = (
     "点击任意处领取奖励",
     "点击任意位置领取奖励",
     "点击任意区域领取奖励",
@@ -93,6 +109,8 @@ BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
     "点击屏幕领取",
     "点击领取奖励",
     "领取今日奖励",
+)
+_REWARD_CONTINUE_PROMPTS = (
     "点击屏幕继续",
     "点击空白处继续",
     "点击任意位置继续",
@@ -100,24 +118,8 @@ BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
     "点击任意区域继续",
     "点击继续",
 )
-BLOCKING_MONTHLY_CARD_CLAIM_KEYWORDS = (
-    "种星月卡每日福利",
-    "月卡每日福利",
-    "每日月卡福利",
-    "每日福利领取",
-    "点击任意处领取奖励",
-    "点击任意位置领取奖励",
-    "点击任意区域领取奖励",
-    "点击空白处领取奖励",
-    "点击屏幕领取奖励",
-    "点击任意处领取",
-    "点击任意位置领取",
-    "点击任意区域领取",
-    "点击空白处领取",
-    "点击屏幕领取",
-    "点击领取奖励",
-    "领取今日奖励",
-)
+BLOCKING_OVERLAY_PROMPT_KEYWORDS = _DAILY_CARD_PROMPTS + _REWARD_CONTINUE_PROMPTS
+BLOCKING_MONTHLY_CARD_CLAIM_KEYWORDS = _DAILY_CARD_TITLES + _DAILY_CARD_PROMPTS
 BLOCKING_PURCHASE_FORBID_KEYWORDS = ("购买", "充值", "支付")
 BLOCKING_OVERLAY_FORBID_KEYWORDS = ("购买", "续费", "充值", "支付", "前往", "退出游戏", "确定退出")
 BLOCKING_EXIT_FORBID_KEYWORDS = ("退出游戏", "确定退出")
@@ -712,18 +714,52 @@ def _read_catch_dialogue(runtime: _CatchOcrRuntime, frame: Frame) -> CatchOcrRes
     return extract_catch_info(texts, dialogue_only=True)
 
 
+DEFAULT_RADIANT_SCREENSHOT_DIR = Path("config/fishing_screenshots")
+
+
+def radiant_screenshot_dir(value: object) -> Path:
+    configured = value.strip() if isinstance(value, str) else ""
+    directory = Path(configured).expanduser() if configured else DEFAULT_RADIANT_SCREENSHOT_DIR
+    return directory if directory.is_absolute() else app_root() / directory
+
+
+def _save_radiant_screenshot(runtime: _CatchOcrRuntime, frame: Frame | None, directory: Path, *, mask_uid: bool = True) -> None:
+    """Save the OCR evidence frame without taking a new capture or interrupting the task."""
+    if not isinstance(frame, np.ndarray) or not frame.size:
+        return
+    try:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        path = directory / f"{stamp}-{uuid4().hex[:8]}.png"
+        save_image(path, frame, full_frame=mask_uid)
+    except Exception as exc:
+        runtime.log(f"焕彩截图保存失败，继续钓鱼（{type(exc).__name__}）。")
+    else:
+        runtime.log(f"已保存焕彩截图：{path.name}")
+
+
 def recognize_catch_info(
     runtime: _CatchOcrRuntime,
     *,
     dialogue_frame: Frame | None = None,
     toast_frames: Sequence[Frame] = (),
     live_fallback: bool = True,
+    screenshot_dir: Path | None = None,
+    mask_screenshot_uid: bool = True,
 ) -> CatchOcrResult:
-    """Recognize fish name & radiant (`焕彩`) flag from new-catch dialogue or buffered toast frames."""
+    """Recognize catch text, optionally saving the first frame with a radiant marker."""
+    is_radiant = False
+
+    def note_radiant(info: CatchOcrResult, frame: Frame | None) -> None:
+        nonlocal is_radiant
+        if info.is_radiant and not is_radiant:
+            is_radiant = True
+            if screenshot_dir is not None:
+                _save_radiant_screenshot(runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid)
+
     dialogue_info = _read_catch_dialogue(runtime, dialogue_frame) if dialogue_frame is not None else CatchOcrResult()
-    best_name: str | None = dialogue_info.name
-    is_radiant = dialogue_info.is_radiant
-    if _is_known_fish_name(best_name):
+    best_name = dialogue_info.name
+    note_radiant(dialogue_info, dialogue_frame)
+    if _is_known_fish_name(best_name) and (screenshot_dir is None or is_radiant):
         return CatchOcrResult(name=best_name, is_radiant=is_radiant)
 
     for frame in toast_frames:
@@ -740,9 +776,9 @@ def recognize_catch_info(
             single_line=True,
         )
         info = extract_catch_info(t_texts, observed_rarity=frame_rarity)
-        is_radiant = is_radiant or info.is_radiant
+        note_radiant(info, frame)
         best_name = _pick_better_catch_name(best_name, info.name)
-        if _is_known_fish_name(best_name):
+        if _is_known_fish_name(best_name) and (screenshot_dir is None or is_radiant):
             return CatchOcrResult(name=best_name, is_radiant=is_radiant)
 
     # Secondary check on wider stacked-toast ROI (top buffered frame only) in case a 2nd item
@@ -756,9 +792,9 @@ def recognize_catch_info(
             single_line=True,
         )
         info = extract_catch_info(s_texts)
-        is_radiant = is_radiant or info.is_radiant
+        note_radiant(info, toast_frames[0])
         best_name = _pick_better_catch_name(best_name, info.name)
-        if _is_known_fish_name(best_name):
+        if _is_known_fish_name(best_name) and (screenshot_dir is None or is_radiant):
             return CatchOcrResult(name=best_name, is_radiant=is_radiant)
 
     if live_fallback and best_name is None:
@@ -771,7 +807,7 @@ def recognize_catch_info(
             single_line=True,
         )
         info = extract_catch_info(l_texts)
-        is_radiant = is_radiant or info.is_radiant
+        note_radiant(info, live)
         if _is_known_fish_name(info.name):
             return CatchOcrResult(name=info.name, is_radiant=is_radiant)
     return CatchOcrResult(name=best_name, is_radiant=is_radiant)
@@ -841,9 +877,12 @@ def finish_catch_dialogue(
     *,
     dialogue_frame: Frame | None = None,
     toast_frames: Sequence[Frame] = (),
-    harvest_counts: Counter[str] | None = None,
+    recognize_name: bool = False,
+    detect_radiant: bool = False,
+    screenshot_dir: Path | None = None,
+    mask_screenshot_uid: bool = True,
 ) -> CatchOcrResult:
-    """Read every catch page before dismissing it and accumulate a single catch result."""
+    """Read every catch page before dismissing it and return a single catch result without mutating external counters."""
     frame = dialogue_frame if dialogue_frame is not None else runtime.capture()
     hit = detect_dialogue(frame)
     name = None
@@ -857,7 +896,10 @@ def finish_catch_dialogue(
             break
         info = _read_catch_dialogue(runtime, frame)
         name = _pick_better_catch_name(name, info.name)
-        radiant |= info.is_radiant
+        if info.is_radiant and not radiant:
+            radiant = True
+            if screenshot_dir is not None:
+                _save_radiant_screenshot(runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid)
 
         runtime.press_key("skip", post_delay=0.45)
         if runtime.stopped:
@@ -871,18 +913,20 @@ def finish_catch_dialogue(
         if hit is None:
             break
 
-    if harvest_counts is None:
-        return CatchOcrResult(is_radiant=radiant)
-    if not runtime.stopped and (name is None or (toast_frames and not _is_known_fish_name(name))):
+    needs_name = recognize_name and (name is None or (bool(toast_frames) and not _is_known_fish_name(name)))
+    needs_radiant = (screenshot_dir is not None or detect_radiant) and not radiant and bool(toast_frames)
+    if not runtime.stopped and (needs_name or needs_radiant):
         fallback = recognize_catch_info(
             runtime,
             toast_frames=toast_frames,
-            live_fallback=(name is None),
+            live_fallback=(needs_name and name is None),
+            screenshot_dir=None if radiant else screenshot_dir,
+            mask_screenshot_uid=mask_screenshot_uid,
         )
         name = _pick_better_catch_name(name, fallback.name)
         radiant |= fallback.is_radiant
-    if name:
-        harvest_counts[name] += 1
+    if not recognize_name:
+        return CatchOcrResult(is_radiant=radiant)
     return CatchOcrResult(name=name, is_radiant=radiant)
 
 
@@ -1976,7 +2020,7 @@ def run_reel_loop(
     heartbeat_hold_s: float = HDR_HEARTBEAT_HOLD_S,
     heartbeat_release_s: float = HDR_HEARTBEAT_RELEASE_S,
     dismiss_blocking_popup: Callable[[Frame], bool] | None = None,
-    check_network_disconnect: Callable[[Frame], str | None] | None = None,
+    check_network_disconnect: Callable[[Frame], ReelNetworkStatus | None] | None = None,
 ) -> ReelResult:
     """Shared reeling state machine for all fishing modes and resident assist.
 
@@ -2155,7 +2199,7 @@ def run_reel_loop(
                     if net_status == "recovered":
                         outcome = "network_recovered"
                         return False
-                    if net_status in ("failed", "disabled", "too_many_disconnects", "reconnect_timeout", "manual_login_required"):
+                    if net_status == "failed":
                         outcome = "network_failed"
                         return False
                     if net_status == "stopped":
@@ -2219,7 +2263,7 @@ def run_reel_loop(
                     if net_status == "recovered":
                         outcome = "network_recovered"
                         break
-                    if net_status in ("failed", "disabled", "too_many_disconnects", "reconnect_timeout", "manual_login_required"):
+                    if net_status == "failed":
                         outcome = "network_failed"
                         break
                     if net_status == "stopped":
@@ -2241,7 +2285,7 @@ def run_reel_loop(
                             if net_status == "recovered":
                                 outcome = "network_recovered"
                                 break
-                            if net_status in ("failed", "disabled", "too_many_disconnects", "reconnect_timeout", "manual_login_required"):
+                            if net_status == "failed":
                                 outcome = "network_failed"
                                 break
                             if net_status == "stopped":
@@ -2707,7 +2751,8 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
     if not lines:
         return None
     joined = "".join(lines)
-    if any(bad in joined for bad in BLOCKING_EXIT_FORBID_KEYWORDS):
+    compact = "".join(joined.split())
+    if any(bad in compact for bad in BLOCKING_EXIT_FORBID_KEYWORDS):
         return None
     if any(kw in joined for kw in FRIEND_SUMMARY_KEYWORDS):
         return "friend_summary"
@@ -2717,13 +2762,13 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
         return "quick_food_panel"
     if _matches_guide_confirm_lines(lines):
         return "guide_confirm"
-    if any(bad in joined for bad in BLOCKING_PURCHASE_FORBID_KEYWORDS):
+    if any(bad in compact for bad in BLOCKING_PURCHASE_FORBID_KEYWORDS):
         return None
     # Explicit daily-claim cues (e.g. 种星月卡每日福利 / 点击空白处领取奖励) stay claimable
     # even when a low-days renewal reminder ("续费"/"前往") also appears on the card.
-    if any(kw in joined for kw in BLOCKING_MONTHLY_CARD_CLAIM_KEYWORDS):
+    if any(kw in compact for kw in BLOCKING_MONTHLY_CARD_CLAIM_KEYWORDS):
         return "monthly_card"
-    if any(bad in joined for bad in BLOCKING_OVERLAY_FORBID_KEYWORDS):
+    if any(bad in compact for bad in BLOCKING_OVERLAY_FORBID_KEYWORDS):
         return None
     if any(kw in joined for kw in ("种星月卡", "每日福利")):
         return "monthly_card"
@@ -2950,6 +2995,7 @@ def dismiss_fishing_blocking_popup(
     curr = runtime.capture() if frame is None else frame
 
     dismissed_any = False
+    card_attempts = 0
     friend_summary_attempts = 0
     guide_attempts = 0
     guide_hint_logged = False
@@ -3062,11 +3108,41 @@ def dismiss_fishing_blocking_popup(
             continue
 
         if kind == "monthly_card" and defer_monthly_card_with_skip:
-            # A full-screen guide can intercept the monthly card's usual click.
-            # Give that stack to the bounded recovery loop instead of clicking through it.
-            hits = runtime.ocr(roi=FULL_ROI, frame=curr)
-            if any(normalize_english_ocr_text(hit.text) in _OVERLAY_SKIP_BUTTONS for hit in hits):
+            # Coastal patrol hands stacked guides to the full-screen recovery loop.
+            # Keep this path bounded too: clicking is not proof of dismissal.
+            if card_attempts >= _DAILY_CARD_MAX_CLICKS:
                 return (False, curr)
+            hits = runtime.ocr(roi=FULL_ROI, frame=curr)
+            labels = [_overlay_label(hit.text) for hit in hits]
+            if runtime.stopped or _OVERLAY_SKIP_BUTTONS.intersection(labels):
+                return (False, curr)
+            target_xy = _daily_card_target(hits, labels, retry=card_attempts > 0)
+            if target_xy is None:
+                return (False, curr)
+            clicked = runtime.click(*target_xy, post_delay=0.75, hold_alt=card_attempts > 0)
+            card_attempts += 1
+            if runtime.stopped:
+                return (False, curr)
+            curr = runtime.capture()
+            if not clicked:
+                return (False, curr)
+            prev_overlay_kind = None
+            same_overlay_attempts = 0
+            # The next pass only scans limited ROIs. Check the whole new frame for risks
+            # before allowing any follow-up action or reporting a successful dismissal.
+            remaining = runtime.ocr(roi=FULL_ROI, frame=curr)
+            remaining_labels = [_overlay_label(hit.text) for hit in remaining]
+            if runtime.stopped or _OVERLAY_SKIP_BUTTONS.intersection(remaining_labels):
+                return (False, curr)
+            remaining_kind = _matches_blocking_overlay_texts(hit.text for hit in remaining)
+            if _unknown_overlay_unsafe(remaining_labels):
+                if remaining_kind != "monthly_card" or _daily_card_target(remaining, remaining_labels, retry=True) is None:
+                    return (False, curr)
+            if step == steps - 1:
+                return (remaining_kind is None, curr)
+            runtime.log("检测到月卡/季卡每日领奖提示，已点击并重新检查画面。", detail=True)
+            dismissed_any = True
+            continue
 
         if kind == prev_overlay_kind:
             same_overlay_attempts += 1
@@ -3085,7 +3161,7 @@ def dismiss_fishing_blocking_popup(
             runtime.click(*BLOCKING_DISMISS_ALT_POINTS[alt_idx], post_delay=0.75, hold_alt=True)
 
         dismissed_any = True
-        label = "种星月卡每日福利弹窗" if kind == "monthly_card" else "获得物品/提示弹窗"
+        label = "月卡/季卡每日领奖弹窗" if kind == "monthly_card" else "获得物品/提示弹窗"
         runtime.log(f"检测到{label}遮挡画面，已自动点击领取/关闭并继续挂机。", detail=True)
         curr = runtime.capture()
     return (dismissed_any, curr)
@@ -3106,10 +3182,18 @@ _UNKNOWN_OVERLAY_ENGLISH_FORBIDDEN_RE = re.compile(
 )
 
 
+def _overlay_label(text: str) -> str:
+    """Fold OCR gaps in a whole Skip label without joining other English words."""
+    label = normalize_english_ocr_text(text)
+    compact = label.replace(" ", "")
+    return compact if compact in _OVERLAY_SKIP_BUTTONS else label
+
+
 def _unknown_overlay_unsafe(labels: Sequence[str]) -> bool:
     joined = " ".join(labels)
+    compact = joined.replace(" ", "")
     return bool(
-        any(word in joined for word in _UNKNOWN_OVERLAY_FORBIDDEN)
+        any(word in compact for word in _UNKNOWN_OVERLAY_FORBIDDEN)
         or _ENGLISH_OVERLAY_FORBID_RE.search(joined)
         or _UNKNOWN_OVERLAY_ENGLISH_FORBIDDEN_RE.search(joined)
     )
@@ -3129,6 +3213,45 @@ def _unknown_overlay_button_xy(
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
+def _daily_card_target(
+    hits: Sequence[OCRHit], labels: Sequence[str], *, retry: bool,
+) -> tuple[int, int] | None:
+    """Prefer one verified bottom prompt. Only daily titles justify a missing prompt."""
+    compact = [label.replace(" ", "") for label in labels]
+    x, y, w, h = BLOCKING_MODAL_ROI
+    titles = {
+        label.removeprefix("loomixco") for hit, label in zip(hits, compact)
+        if hit.score >= 0.70 and x <= hit.center[0] < x + w and y <= hit.center[1] < y + h
+    }
+    titled = bool(titles.intersection(_DAILY_CARD_TITLES)) or {"种星月卡", "每日福利"} <= titles
+    # Only a time-left notice on a verified card can be ignored, never a renewal action.
+    checked = [
+        label for label, key in zip(labels, compact)
+        if not (titled and re.fullmatch(r"剩余[0-9]+天可?(?:前往)?续费", key))
+    ]
+    if _unknown_overlay_unsafe(checked):
+        return None
+    renewal_hint = len(checked) != len(labels)
+    english = " ".join(labels)
+    english_card = "planet nurturing pass" in english and "daily reward" in english
+    prompts = [
+        hit for hit, label, key in zip(hits, labels, compact)
+        if key in _DAILY_CARD_PROMPTS or (english_card and _ENGLISH_OVERLAY_PROMPT_RE.fullmatch(label))
+    ]
+    if prompts:
+        if len(prompts) != 1:
+            return None
+        hit = prompts[0]
+        x, y, w, h = BLOCKING_PROMPT_ROI
+        bx, by, bw, bh = hit.box
+        if not (hit.score >= 0.70 and 0 < bw <= w and 0 < bh <= 80
+                and 0 <= bx < bx + bw <= 1280 and 0 <= by < by + bh <= 720
+                and x <= hit.center[0] < x + w and y <= hit.center[1] < y + h):
+            return None
+        return BLOCKING_DISMISS_POINT if retry and not renewal_hint else hit.center
+    return BLOCKING_DISMISS_POINT if titled and not renewal_hint else None
+
+
 def recover_unknown_fishing_overlay(
     runtime: Runtime,
     frame: Frame,
@@ -3137,6 +3260,7 @@ def recover_unknown_fishing_overlay(
 ) -> bool:
     """Recheck the HUD after at most five OCR rounds; never click without a safe label."""
     skipped_stacked_guide = False
+    claim_attempts = 0
     for _ in range(5):
         if runtime.stopped:
             return False
@@ -3144,23 +3268,31 @@ def recover_unknown_fishing_overlay(
             return True
         xy = None
         skipping_stacked_guide = False
+        claiming_card = False
         if not is_map_overlay_frame(frame):
             hits = runtime.ocr(roi=FULL_ROI, frame=frame)
             texts = [hit.text for hit in hits]
-            labels = [normalize_english_ocr_text(t) for t in texts]
-            if not _unknown_overlay_unsafe(labels):
-                monthly_card = _matches_blocking_overlay_texts(texts) == "monthly_card"
-                if monthly_card and _OVERLAY_SKIP_BUTTONS.intersection(labels):
-                    xy = _unknown_overlay_button_xy(hits, labels, _OVERLAY_SKIP_BUTTONS)
-                    skipping_stacked_guide = xy is not None
-                elif monthly_card and skipped_stacked_guide:
-                    # The upper Skip button is absent on this fresh frame. Claim the
-                    # now-visible daily reward using the existing monthly-card point.
-                    xy = BLOCKING_DISMISS_POINT
-                elif not monthly_card:
-                    xy = _unknown_overlay_button_xy(hits, labels, _UNKNOWN_OVERLAY_ACTIONS)
+            labels = [_overlay_label(t) for t in texts]
+            kind = _matches_blocking_overlay_texts(texts)
+            if kind == "monthly_card":
+                if _OVERLAY_SKIP_BUTTONS.intersection(labels):
+                    # A verified claim can excuse a time-left reminder, not a purchase
+                    # action. While the guide is visible, only its Skip button is eligible.
+                    if not _unknown_overlay_unsafe(labels) or _daily_card_target(hits, labels, retry=False) is not None:
+                        xy = _unknown_overlay_button_xy(hits, labels, _OVERLAY_SKIP_BUTTONS)
+                        skipping_stacked_guide = xy is not None
+                elif claim_attempts < _DAILY_CARD_MAX_CLICKS:
+                    xy = _daily_card_target(hits, labels, retry=skipped_stacked_guide or claim_attempts > 0)
+                    claiming_card = xy is not None
+            elif not _unknown_overlay_unsafe(labels):
+                actions = _UNKNOWN_OVERLAY_ACTIONS
+                if claim_attempts and kind == "reward_overlay" and {"获得物品", "恭喜获得"}.intersection(labels):
+                    actions = actions.union(_REWARD_CONTINUE_PROMPTS)
+                xy = _unknown_overlay_button_xy(hits, labels, actions)
         if runtime.stopped:
             return False
+        if claiming_card:
+            claim_attempts += 1
         if xy is not None and runtime.click(*xy, post_delay=0.45, hold_alt=True):
             skipped_stacked_guide |= skipping_stacked_guide
         else:

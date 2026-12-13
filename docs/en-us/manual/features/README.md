@@ -29,9 +29,15 @@ Each task row offers inline controls on the right and additional actions in its 
 | **Run Once** (right-click menu) | Includes an unchecked task in the next run only, then clears it afterward |
 | **Drag Handle** (left edge) | Reorders tasks within the queue |
 
+## Auto-Recovery
+
+Select **Add Task → Experimental Tasks → Auto-Recovery** and expand the task to configure a movement list. Click **Add step** to append a row. Drag the left handle to reorder steps, edit durations in place, or use the buttons to duplicate or remove a step. Each step can move forward, backward, left or right, or wait in place for 0.01 to 30 seconds with up to two decimal places. Turn off Custom Movement After Returning Home to stay at the landing point while keeping the steps.
+
+Once the main HUD is stable after returning home, the default route moves backward for 2 seconds, right for 0.7 seconds, backward for 2.5 seconds and right for 2 seconds. Camera angle and obstacles can affect the final position.
+
 ## Adding Tasks & Special Actions
 
-Click **Add Task** on the bottom bar to append tasks from three feature groups (**Daily Claims**, **Game Control**, and **Fishing & Cooking**), **Pre-tasks**, or **Special Tasks**:
+Click **Add Task** on the bottom bar to append tasks from four feature groups (**Daily Claims**, **Game Control**, **Fishing, Cooking & Chopping**, and **Experimental Tasks**), **Pre-tasks**, or **Special Tasks**:
 
 ![Add Task panel](../../../images/add-task.png)
 
@@ -59,5 +65,6 @@ Add these from **Add Task -> Game Control** (or **Pre-tasks**) for end-to-end un
 - [Daily Claims & Auto-Navigation](daily.md): Mailbox, Event Center, Loomi Footprints, Encyclopedia, Galactic Bazaar social claims, gift codes, and 3D beacon navigation.
 - [Auto-Fishing](fishing.md): Coastal Patrol, Bazaar Bridge, and Spot fishing modes, golden-rim filters, radiant catch tracking, and safe auto-eat.
 - [Auto-Cooking](cooking.md): Batch stovetop cooking with configurable ingredient quality ranges and confirmation handling.
+- [Auto Tree Chopping](tree-chopping.md): Chops trees along a white-line route; route layout and options.
 - [Resident Assist (11 Items)](resident-assist.md): Lightweight helpers for manual exploration, global hotkeys, dialogue menu protection, and pickup filters.
 - [Planning Workbenches](workbenches.md): Offline calculators and trackers for crops & N-P-K compost, flower hybridizing, and all 165 cooking recipes.

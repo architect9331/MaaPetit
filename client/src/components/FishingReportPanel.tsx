@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
+import { SelectDropdown } from './ui/SelectDropdown';
 import {
   CalendarDays,
   ChevronLeft,
@@ -33,6 +34,7 @@ import {
   saveFishingProfitSettings,
   type FishingProfitSettings,
 } from '@/utils/fishingProfit';
+import { reconcileStaleRunningDays } from '@/utils/fishingSessionStatus';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FishingProfitCard } from './FishingProfitCard';
 import { Segmented } from './ui/FeaturePage';
@@ -374,7 +376,10 @@ export function FishingReportPanel({
   onChangeProfitSettings?: (next: FishingProfitSettings) => void;
 }) {
   const todayKey = petitServerDayKey();
-  const daysMap = data?.stats?.days ?? {};
+  const daysMap = useMemo(
+    () => reconcileStaleRunningDays(data?.stats?.days),
+    [data?.stats?.days],
+  );
   const availableDayKeys = useMemo(() => Object.keys(daysMap).sort(), [daysMap]);
 
   const [internalMonthKey, setInternalMonthKey] = useState<string>(() => todayKey.slice(0, 7));
@@ -449,6 +454,12 @@ export function FishingReportPanel({
       return b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN');
     });
   }, [daysMap, knownFishRarity]);
+
+  useEffect(() => {
+    if (!loading && fishFilter !== 'all' && !availableSpecies.some(([name]) => name === fishFilter)) {
+      setFishFilter('all');
+    }
+  }, [availableSpecies, fishFilter, loading]);
 
   const monthTotals = useMemo(() => {
     let casts = 0;
@@ -710,7 +721,7 @@ export function FishingReportPanel({
   }, [monthDays, daysMap, metric, fishFilter, knownFishRarity]);
 
   return (
-    <div className="flex flex-col gap-4 min-h-0 flex-1">
+    <div className="flex flex-col gap-4 shrink-0 lg:min-h-0 lg:flex-1">
       {/* 独立嵌入模式下的控制条（桌面端统计页已上提至统一 56px 顶栏，不重复渲染） */}
       {!hideToolbar && (
         <div className="flex flex-wrap items-center gap-2 rounded-[8px] border border-border bg-bg-elevated px-4 py-3">
@@ -841,9 +852,9 @@ export function FishingReportPanel({
           </div>
         </div>
 
-        <div className="mp-card p-4 flex flex-col gap-2">
+        <div className="mp-card p-3 sm:p-4 flex flex-col gap-2">
           <span className="text-xs font-medium text-text-muted">本月钓鱼时长与效率</span>
-          <div className="text-2xl font-bold leading-7 tabular-nums text-text-primary">
+          <div className="text-lg sm:text-2xl font-bold leading-6 sm:leading-7 tabular-nums text-text-primary">
             {formatDuration(monthTotals.durationSecs)}
           </div>
           <div className="text-xs text-text-muted tabular-nums">
@@ -953,13 +964,13 @@ export function FishingReportPanel({
           />
 
           {/* 第八章 stats-02 / stats-02b：440px 左卡（月历|趋势切换）+ 1fr 右卡（当日渔获明细）主从一屏联动 */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[440px_minmax(0,1fr)] flex-1 min-h-[420px]">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[440px_minmax(0,1fr)] shrink-0 lg:flex-1 lg:min-h-[420px]">
           {/* 左卡：月历 / 趋势视图 */}
-          <section className="mp-card flex flex-col min-h-0">
+          <section className="mp-card flex flex-col lg:min-h-0">
             <div className="mp-card-head">
               <div className="flex items-center gap-2 min-w-0">
                 <h2 className="mp-card-title truncate">{formatMonthLabel(monthKey)} 每日渔获</h2>
-                <span className="text-xs text-text-muted shrink-0">
+                <span className="hidden sm:inline text-xs text-text-muted shrink-0">
                   {leftView === 'calendar' ? '点日期看明细' : '点柱看明细'}
                 </span>
               </div>
@@ -1018,7 +1029,7 @@ export function FishingReportPanel({
                         type="button"
                         onClick={() => setSelectedDay(day)}
                         className={clsx(
-                          'relative flex h-[52px] flex-col justify-between rounded-[4px] border p-1.5 text-left transition-all',
+                          'relative flex h-[52px] flex-col justify-between rounded-[4px] border p-1 sm:p-1.5 text-left transition-all overflow-hidden',
                           isSelected
                             ? 'border-accent bg-[var(--mp-accent-soft)] ring-1 ring-accent'
                             : hasActivity
@@ -1033,26 +1044,26 @@ export function FishingReportPanel({
                             : undefined
                         }
                       >
-                        <div className="flex items-center justify-between gap-0.5">
+                        <div className="flex items-center justify-between gap-0.5 min-w-0">
                           <span
                             className={clsx(
-                              'text-xs font-semibold tabular-nums leading-none',
+                              'text-xs font-semibold tabular-nums leading-none shrink-0',
                               isToday ? 'text-accent' : 'text-text-primary',
                             )}
                           >
                             {dayNum}
                           </span>
                           {(hasGoldFish || hasPurpleFish || hasRadiantFish || hasGoldShadow) && (
-                            <span className="inline-flex items-center gap-0.5">
+                            <span className="inline-flex items-center gap-0.5 shrink-0">
                               {hasRadiantFish && (
                                 <span
-                                  className="h-1.5 w-1.5 rounded-full bg-fuchsia-500"
+                                  className="h-1 w-1 sm:h-1.5 sm:w-1.5 rounded-full bg-fuchsia-500"
                                   title={`当日焕彩个体 ${s!.radiant_catches} 条`}
                                 />
                               )}
                               {(hasGoldFish || hasGoldShadow) && (
                                 <span
-                                  className="h-1.5 w-1.5 rounded-full bg-amber-500"
+                                  className="h-1 w-1 sm:h-1.5 sm:w-1.5 rounded-full bg-amber-500"
                                   title={
                                     hasGoldFish
                                       ? `当日金色品质 ${rc.gold} 条${hasGoldShadow ? ` · 金边鱼影 ${s!.gold_catches} 条` : ''}`
@@ -1062,7 +1073,7 @@ export function FishingReportPanel({
                               )}
                               {hasPurpleFish && (
                                 <span
-                                  className="h-1.5 w-1.5 rounded-full bg-purple-500"
+                                  className="h-1 w-1 sm:h-1.5 sm:w-1.5 rounded-full bg-purple-500"
                                   title={`当日紫色品质 ${rc.purple} 条`}
                                 />
                               )}
@@ -1189,7 +1200,7 @@ export function FishingReportPanel({
           <section className="mp-card flex flex-col min-h-0">
             <div className="mp-card-head flex-wrap">
               <h2 className="mp-card-title">{selectedDay} · 渔获明细</h2>
-              <div className="mp-segmented flex-wrap">
+              <div className="mp-segmented w-full sm:w-auto max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden !gap-0.5 sm:!gap-[2px]">
                 {(
                   [
                     ['all', '全部'],
@@ -1203,7 +1214,10 @@ export function FishingReportPanel({
                     key={key}
                     type="button"
                     onClick={() => setModeFilter(key)}
-                    className={clsx('mp-seg-item', modeFilter === key && 'active')}
+                    className={clsx(
+                      'mp-seg-item flex-1 sm:flex-none !px-1.5 sm:!px-2.5',
+                      modeFilter === key && 'active',
+                    )}
                   >
                     {label}
                   </button>
@@ -1215,26 +1229,36 @@ export function FishingReportPanel({
               {/* 鱼种筛选栏 */}
               {availableSpecies.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
-                    <Filter className="h-3.5 w-3.5 text-text-muted" />
-                    <select
-                      aria-label="按鱼种筛选"
-                      value={fishFilter}
-                      onChange={(event) => {
-                        const val = event.target.value;
-                        setFishFilter(val);
-                        if (val !== 'all') setMetric('catches');
-                      }}
-                      className="max-w-52 h-8 rounded-[8px] border border-border-strong bg-bg-elevated px-2.5 text-xs text-text-primary outline-none focus:border-accent"
-                    >
-                      <option value="all">全部鱼种</option>
-                      {availableSpecies.map(([name, total]) => (
-                        <option key={name} value={name}>
-                          {formatFishSelectOption(name, total, knownFishRarity[name])}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <SelectDropdown
+                    ariaLabel="按鱼种筛选"
+                    value={fishFilter}
+                    onChange={(val) => {
+                      setFishFilter(val);
+                      if (val !== 'all') setMetric('catches');
+                    }}
+                    align="start"
+                    minMenuWidth={200}
+                    className="min-w-[160px] max-w-60"
+                    triggerClassName="!h-8 !rounded-[8px] !border-border-strong !bg-bg-elevated !px-2.5 !text-xs !text-text-primary"
+                    triggerLeading={<Filter className="h-3.5 w-3.5 text-text-muted" />}
+                    options={[
+                      { value: 'all', label: '全部鱼种' },
+                      ...availableSpecies.map(([name, total]) => {
+                        const rarity = getFishRarity(name, knownFishRarity[name]);
+                        const dotClass =
+                          rarity === 'gold'
+                            ? 'bg-amber-400'
+                            : rarity === 'purple'
+                              ? 'bg-purple-400'
+                              : 'bg-text-muted/60';
+                        return {
+                          value: name,
+                          label: formatFishSelectOption(name, total, rarity),
+                          leading: <span className={`inline-block h-2 w-2 rounded-full ${dotClass}`} />,
+                        };
+                      }),
+                    ]}
+                  />
                   {fishFilter !== 'all' && (
                     <button
                       type="button"
@@ -1387,6 +1411,9 @@ export function FishingReportPanel({
                         },
                         profitSettings,
                       );
+                      const sessionEndTime =
+                        session.ended_at ||
+                        (session.status !== 'running' ? session.updated_at : null);
                       return (
                         <div
                           key={session.id}
@@ -1395,7 +1422,11 @@ export function FishingReportPanel({
                           <div className="flex flex-wrap items-center gap-2 text-[13px]">
                             <span className="font-mono text-xs text-text-muted">
                               {formatTimeOnly(session.started_at)}
-                              {session.ended_at ? ` – ${formatTimeOnly(session.ended_at)}` : ' – 进行中'}
+                              {sessionEndTime
+                                ? ` – ${formatTimeOnly(sessionEndTime)}`
+                                : session.status === 'running'
+                                  ? ' – 进行中'
+                                  : ''}
                             </span>
                             <span className="mp-pill mp-pill-accent">{modeInfo.shortLabel}</span>
                             <span className="font-semibold text-text-primary">
@@ -1408,7 +1439,7 @@ export function FishingReportPanel({
                             </span>
                             {session.status === 'running' && (
                               <span className="mp-pill mp-pill-ok">
-                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
+                                <span className="h-1.5 w-1.5 rounded-full bg-success" />
                                 进行中
                               </span>
                             )}

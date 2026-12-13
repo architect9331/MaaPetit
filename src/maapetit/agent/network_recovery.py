@@ -10,10 +10,10 @@ reconnect button to re-enter the 3D world, and fails cleanly when:
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import math
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import numpy as np
 
@@ -184,29 +184,44 @@ class NetworkModalMatch:
     text: str
 
 
+type NetworkFatalReason = Literal[
+    "disabled",
+    "too_many_disconnects",
+    "reconnect_timeout",
+    "manual_login_required",
+]
+
+
 @dataclass(frozen=True)
-class NetworkRecoveryResult:
-    status: str
+class NetworkOk:
     frame: Frame
-    message: str = ""
-    retries_in_window: int = 0
 
-    @property
-    def triggered(self) -> bool:
-        return self.status != "none"
 
-    @property
-    def recovered(self) -> bool:
-        return self.status == "recovered"
+@dataclass(frozen=True)
+class NetworkRecovered:
+    frame: Frame
+    retries_in_window: int
 
-    @property
-    def fatal(self) -> bool:
-        return self.status in {
-            "disabled",
-            "too_many_disconnects",
-            "reconnect_timeout",
-            "manual_login_required",
-        }
+
+@dataclass(frozen=True)
+class NetworkFatal:
+    reason: NetworkFatalReason
+    message: str
+    frame: Frame
+
+
+@dataclass(frozen=True)
+class NetworkStopped:
+    frame: Frame
+
+
+@dataclass(frozen=True)
+class NetworkHandback:
+    frame: Frame
+
+
+type NetworkRecoveryOutcome = NetworkOk | NetworkRecovered | NetworkFatal | NetworkStopped
+type StartupNetworkRecoveryOutcome = NetworkRecoveryOutcome | NetworkHandback
 
 
 def _coerce_bool(value, default: bool) -> bool:
@@ -250,7 +265,7 @@ def _coerce_float(value, default: float, *, low: float, high: float) -> float:
 
 def load_network_reconnect_config(
     context: _NodeDataContext | None = None,
-    params: dict[str, object] | None = None,
+    params: Mapping[str, object] | None = None,
 ) -> NetworkReconnectConfig:
     """Load global network-reconnect policy from ``MaaPetit_NetworkReconnect`` with optional overrides."""
     raw: dict[str, object] = {}
@@ -259,7 +274,7 @@ def load_network_reconnect_config(
             raw.update(node_action_params(context, NETWORK_RECONNECT_NODE))
         except Exception:
             pass
-    if params is not None:
+    if isinstance(params, Mapping):
         if "network_reconnect_enabled" in params:
             raw["enabled"] = params["network_reconnect_enabled"]
         if "network_reconnect_max_retries" in params:
@@ -620,55 +635,56 @@ class NetworkReconnectGuard:
 
     def __init__(
         self,
-        config: NetworkReconnectConfig | None = None,
+        config: NetworkReconnectConfig = NetworkReconnectConfig(),
         *,
-        now_fn: Callable[[], float] = task_time.monotonic,
+        now_fn: Callable[[], float] | None = None,
     ) -> None:
-        self.config = config or NetworkReconnectConfig()
+        self._config = config
         self._now_fn = now_fn
         self._retry_timestamps: list[float] = []
+
+    def _now(self) -> float:
+        return float(self._now_fn() if self._now_fn is not None else task_time.monotonic())
 
     @classmethod
     def from_context(
         cls,
-        context: _NodeDataContext | None = None,
-        *,
-        params: dict[str, object] | None = None,
-    ) -> "NetworkReconnectGuard":
+        context: _NodeDataContext | None,
+        params: Mapping[str, object],
+    ) -> NetworkReconnectGuard:
         return cls(load_network_reconnect_config(context, params=params))
 
     def _prune_window(self, now: float) -> None:
-        cutoff = now - max(1.0, float(self.config.window_seconds))
+        cutoff = now - max(1.0, float(self._config.window_seconds))
         self._retry_timestamps = [ts for ts in self._retry_timestamps if ts >= cutoff]
 
     def _fail(
         self,
         runtime: _NetworkRuntime,
-        status: str,
+        reason: NetworkFatalReason,
         category: str,
         message: str,
         *,
         frame: Frame,
         retries: int = 0,
-    ) -> NetworkRecoveryResult:
+    ) -> NetworkFatal:
         runtime.log(message)
         runtime.diagnostic(
             category,
             message,
             image=frame,
             details={
-                "status": status,
+                "status": reason,
                 "retries_in_window": retries,
-                "max_retries": self.config.max_retries,
-                "max_wait_seconds": self.config.max_wait_seconds,
-                "window_seconds": self.config.window_seconds,
+                "max_retries": self._config.max_retries,
+                "max_wait_seconds": self._config.max_wait_seconds,
+                "window_seconds": self._config.window_seconds,
             },
         )
-        return NetworkRecoveryResult(
-            status=status,
-            frame=frame,
+        return NetworkFatal(
+            reason=reason,
             message=message,
-            retries_in_window=retries,
+            frame=frame,
         )
 
     def check_and_recover(
@@ -682,9 +698,61 @@ class NetworkReconnectGuard:
         force_ocr: bool = False,
         dismiss_overlay_fn: Callable[[Frame], bool] | None = None,
         max_wait_override: float | None = None,
-        handback_on_update: bool = False,
-    ) -> NetworkRecoveryResult:
+    ) -> NetworkRecoveryOutcome:
         """Detect a network disconnect modal and attempt bounded reconnect back into the 3D world."""
+        outcome = self._check_and_recover_impl(
+            runtime,
+            frame,
+            fishing_vision=fishing_vision,
+            adapter=adapter,
+            require_visual_hint=require_visual_hint,
+            force_ocr=force_ocr,
+            dismiss_overlay_fn=dismiss_overlay_fn,
+            max_wait_override=max_wait_override,
+            handback_on_update=False,
+        )
+        if isinstance(outcome, NetworkHandback):
+            raise AssertionError("NetworkHandback is unreachable when handback_on_update=False")
+        return outcome
+
+    def check_and_recover_or_handback(
+        self,
+        runtime: _NetworkRuntime,
+        frame: Frame,
+        *,
+        fishing_vision: FishingVision | None = None,
+        adapter: _Releasable | None = None,
+        require_visual_hint: bool = False,
+        force_ocr: bool = False,
+        dismiss_overlay_fn: Callable[[Frame], bool] | None = None,
+        max_wait_override: float | None = None,
+    ) -> StartupNetworkRecoveryOutcome:
+        """Startup variant that hands back to launch flow if a hot-update / restart prompt appears."""
+        return self._check_and_recover_impl(
+            runtime,
+            frame,
+            fishing_vision=fishing_vision,
+            adapter=adapter,
+            require_visual_hint=require_visual_hint,
+            force_ocr=force_ocr,
+            dismiss_overlay_fn=dismiss_overlay_fn,
+            max_wait_override=max_wait_override,
+            handback_on_update=True,
+        )
+
+    def _check_and_recover_impl(
+        self,
+        runtime: _NetworkRuntime,
+        frame: Frame,
+        *,
+        fishing_vision: FishingVision | None = None,
+        adapter: _Releasable | None = None,
+        require_visual_hint: bool = False,
+        force_ocr: bool = False,
+        dismiss_overlay_fn: Callable[[Frame], bool] | None = None,
+        max_wait_override: float | None = None,
+        handback_on_update: bool = False,
+    ) -> StartupNetworkRecoveryOutcome:
         curr = frame
 
         modal = detect_network_disconnect_modal(
@@ -693,12 +761,12 @@ class NetworkReconnectGuard:
             require_visual_hint=(require_visual_hint and not force_ocr),
         )
         if modal is None:
-            return NetworkRecoveryResult("none", frame=curr)
+            return NetworkOk(frame=curr)
 
         if adapter is not None:
             adapter.release()
 
-        if not self.config.enabled:
+        if not self._config.enabled:
             return self._fail(
                 runtime,
                 "disabled",
@@ -708,19 +776,19 @@ class NetworkReconnectGuard:
                 retries=0,
             )
 
-        now = float(self._now_fn())
+        now = self._now()
         self._prune_window(now)
-        if len(self._retry_timestamps) >= self.config.max_retries:
+        if len(self._retry_timestamps) >= self._config.max_retries:
             return self._fail(
                 runtime,
                 "too_many_disconnects",
                 "network_disconnect_limit",
-                f"短时间内连续出现网络波动/断线超过 {self.config.max_retries} 次，已放弃重连并报错停止。",
+                f"短时间内连续出现网络波动/断线超过 {self._config.max_retries} 次，已放弃重连并报错停止。",
                 frame=curr,
                 retries=len(self._retry_timestamps) + 1,
             )
 
-        max_wait_s = float(self.config.max_wait_seconds)
+        max_wait_s = float(self._config.max_wait_seconds)
         if max_wait_override is not None:
             max_wait_s = max(1.0, min(max_wait_s, float(max_wait_override)))
 
@@ -732,7 +800,7 @@ class NetworkReconnectGuard:
 
         runtime.log(
             f"检测到网络波动/断线弹窗，正在尝试点击「重新连接」返回世界"
-            f"（短时间第 {attempt_no}/{self.config.max_retries} 次，最长等待 {int(round(max_wait_s))} 秒）……"
+            f"（短时间第 {attempt_no}/{self._config.max_retries} 次，最长等待 {int(round(max_wait_s))} 秒）……"
         )
         # Always hold Alt when clicking the disconnect dialog so a locked 3D camera cursor never
         # swallows the first click and every reconnect click is strictly counted against max_retries.
@@ -744,7 +812,7 @@ class NetworkReconnectGuard:
         ready_streak = 0
         last_ready_at = -1e9
 
-        def _timeout_result(latest_frame: Frame) -> NetworkRecoveryResult:
+        def _timeout_result(latest_frame: Frame) -> NetworkFatal:
             return self._fail(
                 runtime,
                 "reconnect_timeout",
@@ -755,30 +823,30 @@ class NetworkReconnectGuard:
             )
 
         while not runtime.stopped:
-            now = float(self._now_fn())
+            now = self._now()
             if now >= deadline:
                 return _timeout_result(curr)
 
             curr = runtime.capture()
-            now = float(self._now_fn())
+            now = self._now()
             if now >= deadline:
                 return _timeout_result(curr)
 
             # 1. Check whether a network disconnect modal is still present or re-appeared.
             modal_again = detect_network_disconnect_modal(runtime, curr, require_visual_hint=False)
-            now = float(self._now_fn())
+            now = self._now()
             if now >= deadline:
                 return _timeout_result(curr)
             if modal_again is not None:
                 ready_streak = 0
                 if (now - last_modal_click_at) >= 2.2:
                     self._prune_window(now)
-                    if len(self._retry_timestamps) >= self.config.max_retries:
+                    if len(self._retry_timestamps) >= self._config.max_retries:
                         return self._fail(
                             runtime,
                             "too_many_disconnects",
                             "network_disconnect_limit",
-                            f"短时间内连续出现网络波动/断线超过 {self.config.max_retries} 次，已放弃重连并报错停止。",
+                            f"短时间内连续出现网络波动/断线超过 {self._config.max_retries} 次，已放弃重连并报错停止。",
                             frame=curr,
                             retries=len(self._retry_timestamps) + 1,
                         )
@@ -786,7 +854,7 @@ class NetworkReconnectGuard:
                     attempt_no = len(self._retry_timestamps)
                     runtime.log(
                         f"重连期间再次出现网络波动/断线弹窗，继续尝试「重新连接」"
-                        f"（短时间第 {attempt_no}/{self.config.max_retries} 次）……"
+                        f"（短时间第 {attempt_no}/{self._config.max_retries} 次）……"
                     )
                     last_modal_click_at = now
                     runtime.click(
@@ -817,17 +885,13 @@ class NetworkReconnectGuard:
             if handback_on_update and (
                 runtime.find_text(UPDATE_OR_RESTART_KEYWORDS, roi=CENTER_DIALOG_ROI, frame=curr) is not None
             ):
-                return NetworkRecoveryResult(
-                    status="handback",
-                    frame=curr,
-                    retries_in_window=len(self._retry_timestamps),
-                )
+                return NetworkHandback(frame=curr)
 
             # 4. Title screen re-entry (`开始游戏` / `进入游戏`).
             title_hit = runtime.find_text(TITLE_START_KEYWORDS, roi=TITLE_BTN_ROI, frame=curr)
             if title_hit is None:
                 title_hit = runtime.find_text(TITLE_ENTER_KEYWORDS, roi=TITLE_BTN_ROI, frame=curr)
-            now = float(self._now_fn())
+            now = self._now()
             if now >= deadline:
                 return _timeout_result(curr)
             if title_hit is not None:
@@ -852,7 +916,7 @@ class NetworkReconnectGuard:
             if (now - last_modal_click_at) >= min_settle_s and _is_main_world_ready(
                 runtime, curr, fishing_vision=fishing_vision
             ):
-                now = float(self._now_fn())
+                now = self._now()
                 if now >= deadline:
                     return _timeout_result(curr)
                 if ready_streak == 0 or (now - last_ready_at) >= ready_interval_s:
@@ -860,8 +924,7 @@ class NetworkReconnectGuard:
                     last_ready_at = now
                 if ready_streak >= 2:
                     runtime.log("网络断线已重新连接并成功回到游戏主界面，继续执行任务。")
-                    return NetworkRecoveryResult(
-                        status="recovered",
+                    return NetworkRecovered(
                         frame=curr,
                         retries_in_window=len(self._retry_timestamps),
                     )
@@ -871,19 +934,19 @@ class NetworkReconnectGuard:
             ready_streak = 0
 
             # 6. Clear post-entry reward / monthly-card / continue overlays blocking main HUD.
-            now = float(self._now_fn())
+            now = self._now()
             if now >= deadline:
                 return _timeout_result(curr)
             if (now - last_popup_click_at) >= 1.0:
                 if dismiss_overlay_fn is not None:
                     if dismiss_overlay_fn(curr):
-                        last_popup_click_at = float(self._now_fn())
+                        last_popup_click_at = self._now()
                         if last_popup_click_at >= deadline:
                             return _timeout_result(curr)
                         continue
                 else:
                     cont_hit = runtime.find_text(CONTINUE_POPUP_KEYWORDS, roi=POPUP_DISMISS_ROI, frame=curr)
-                    now = float(self._now_fn())
+                    now = self._now()
                     if now >= deadline:
                         return _timeout_result(curr)
                     if cont_hit is not None:
@@ -897,13 +960,9 @@ class NetworkReconnectGuard:
                         )
                         continue
 
-            now = float(self._now_fn())
+            now = self._now()
             if now >= deadline:
                 return _timeout_result(curr)
             runtime.sleep(min(0.5, max(0.05, deadline - now)))
 
-        return NetworkRecoveryResult(
-            status="stopped",
-            frame=curr,
-            retries_in_window=len(self._retry_timestamps),
-        )
+        return NetworkStopped(frame=curr)

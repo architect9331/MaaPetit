@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import clsx from 'clsx';
+import { SelectDropdown } from './ui/SelectDropdown';
 import { toast } from 'sonner';
 import {
   ArrowLeft,
@@ -9,13 +11,18 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  MoreHorizontal,
   RefreshCw,
   Search,
+  Trash2,
   User,
 } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import { petitServerDayKey } from '@/stores/accountStateStore';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import { useOptionalShell } from '@/components/shell/ShellContext';
+import { MobileNavTrigger } from '@/components/shell/MobileNavTrigger';
+import { MobileSheet } from '@/components/shell/MobileSheet';
 import { useExplorationStore } from '@/services/explorationService';
 import { apiGet, apiPost } from '@/utils/backendApi';
 import { isTauri } from '@/utils/paths';
@@ -92,6 +99,16 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const [speciesQuery, setSpeciesQuery] = useState('');
   const [speciesSort, setSpeciesSort] = useState<'count' | 'rarity' | 'recent'>('count');
   const [speciesRarityFilter, setSpeciesRarityFilter] = useState<SpeciesRarityFilter>('all');
+  const { t } = useTranslation();
+  const isMobile = useIsMobile();
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isMobile && mobileMoreOpen) {
+      setMobileMoreOpen(false);
+    }
+  }, [isMobile, mobileMoreOpen]);
+
   const [profitSettings, setProfitSettings] = useState<FishingProfitSettings>(() =>
     loadFishingProfitSettings(),
   );
@@ -412,9 +429,10 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-bg-canvas text-text-primary">
-      {/* Chapter 8 Unified 56px Page Header: Left [.mp-rail + UID + live pill] / Right [Date stepper + Today + Export + Refresh + Clear] */}
+      {/* Chapter 8 Unified 56px Page Header (Mobile: compact 52px header + subbar for account/date controls) */}
       <header className="mp-page-header">
         <div className="mp-page-header-left">
+          <MobileNavTrigger />
           {!isDesktopShell && (
             <button
               type="button"
@@ -425,7 +443,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               <ArrowLeft className="h-5 w-5 text-text-secondary" />
             </button>
           )}
-          <div role="tablist" aria-label="统计视图" className="mp-rail">
+          <div role="tablist" aria-label="统计视图" className="mp-rail min-w-0">
             <div className="mp-rail-scroll">
               <button
                 type="button"
@@ -448,22 +466,21 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          {sortedAccounts.length > 1 ? (
-            <label className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border-strong bg-bg-elevated px-2.5 text-xs text-text-secondary">
-              <User className="h-3.5 w-3.5 shrink-0 text-accent" />
-              <select
-                aria-label="切换统计账号"
-                value={activeAccountKey}
-                onChange={(e) => handleAccountChange(e.target.value)}
-                className="bg-transparent text-xs font-semibold text-text-primary outline-none"
-              >
-                {sortedAccounts.map((acc) => (
-                  <option key={acc.key} value={acc.key} className="bg-bg-elevated text-text-primary">
-                    {formatFishingAccountOption(acc)}
-                  </option>
-                ))}
-              </select>
-            </label>
+          {!isMobile && (sortedAccounts.length > 1 ? (
+            <SelectDropdown
+              ariaLabel="切换统计账号"
+              value={activeAccountKey}
+              onChange={handleAccountChange}
+              align="start"
+              minMenuWidth={200}
+              className="min-w-[168px] max-w-[260px]"
+              triggerClassName="!h-8 !rounded-[8px] !border-border-strong !bg-bg-elevated !px-2.5 !text-xs !font-semibold !text-text-primary"
+              triggerLeading={<User className="h-3.5 w-3.5 shrink-0 text-accent" />}
+              options={sortedAccounts.map((acc) => ({
+                value: acc.key,
+                label: formatFishingAccountOption(acc),
+              }))}
+            />
           ) : (
             activeAccount?.uid && (
               <span className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border bg-bg-elevated px-2.5 text-xs font-medium text-text-secondary tabular-nums">
@@ -471,20 +488,167 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 <span>{activeAccount.label}</span>
               </span>
             )
-          )}
+          ))}
 
-          {liveActive && (
+          {!isMobile && liveActive && (
             <span className="mp-pill mp-pill-accent shrink-0">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" />
               实时同步中
             </span>
           )}
         </div>
 
         <div className="mp-page-header-right">
-          {activeTab === 'daily' && (
+          {isMobile ? (
+            <div className="inline-flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void loadStats()}
+                disabled={loading}
+                aria-label={t('redesign.mobile.refreshStats', '刷新统计')}
+                title={t('redesign.mobile.refreshStats', '刷新统计')}
+                className="w-9 h-9 rounded-[8px] border border-border-strong bg-bg-elevated text-text-secondary hover:bg-bg-hover hover:text-text-primary inline-flex items-center justify-center shrink-0 shadow-[var(--mp-shadow-ctrl)] transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={clsx('w-4 h-4', loading && 'animate-spin')} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(true)}
+                aria-label={t('redesign.mobile.moreActions', '更多操作')}
+                title={t('redesign.mobile.moreActions', '更多操作')}
+                className="w-9 h-9 rounded-[8px] border border-border-strong bg-bg-elevated text-text-secondary hover:bg-bg-hover hover:text-text-primary inline-flex items-center justify-center shrink-0 shadow-[var(--mp-shadow-ctrl)] transition-colors"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
             <>
-              <div className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-border bg-bg-elevated px-1 shadow-[var(--mp-shadow-ctrl)]">
+              {activeTab === 'daily' && (
+                <>
+                  <div className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-border bg-bg-elevated px-1 shadow-[var(--mp-shadow-ctrl)]">
+                    <button
+                      type="button"
+                      onClick={() => setMonthKey((prev) => shiftMonth(prev, -1))}
+                      aria-label="上个月"
+                      className="w-6 h-6 rounded-[4px] inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="inline-flex items-center gap-1.5 px-1.5 text-[13px] font-semibold tabular-nums text-text-primary whitespace-nowrap">
+                      <Calendar className="h-3.5 w-3.5 text-text-muted" />
+                      <span>{formatMonth(monthKey)}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMonthKey((prev) => shiftMonth(prev, 1))}
+                      aria-label="下个月"
+                      className="w-6 h-6 rounded-[4px] inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMonthKey(todayKey.slice(0, 7));
+                      setSelectedDay(todayKey);
+                    }}
+                    className="mp-btn mp-btn-sm"
+                  >
+                    今天
+                  </button>
+                  {latestRecordedDay && latestRecordedDay !== selectedDay && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMonthKey(latestRecordedDay.slice(0, 7));
+                        setSelectedDay(latestRecordedDay);
+                      }}
+                      className="mp-btn mp-btn-sm hidden xl:inline-flex"
+                    >
+                      最近记录
+                    </button>
+                  )}
+                  <span className="w-px h-4 bg-border-strong mx-0.5" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={handleExportJson}
+                    disabled={loading || !availableDayKeys.length || !clearTarget}
+                    title="导出本地钓鱼统计 JSON"
+                    className="mp-btn mp-btn-sm"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>导出</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => void loadStats()}
+                disabled={loading}
+                className="mp-btn mp-btn-sm"
+              >
+                <RefreshCw className={clsx('h-3.5 w-3.5', loading && 'animate-spin')} />
+                <span>刷新</span>
+              </button>
+              <button
+                type="button"
+                onClick={openClearDialog}
+                disabled={clearing || loading || !availableDayKeys.length || !clearTarget}
+                className="mp-btn mp-btn-sm mp-btn-ghost text-error"
+              >
+                清空统计
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+
+      {/* Mobile Subbar: Account selector + Live badge + Month stepper */}
+      {isMobile && (sortedAccounts.length > 1 || activeAccount?.uid || liveActive || activeTab === 'daily') && (
+        <div className="shrink-0 px-3 py-2 border-b border-border bg-bg-canvas flex flex-wrap items-center justify-between gap-2">
+          {(sortedAccounts.length > 1 || activeAccount?.uid || liveActive) && (
+            <div className="flex items-center gap-2 min-w-0">
+              {sortedAccounts.length > 1 ? (
+                <SelectDropdown
+                  ariaLabel="切换统计账号"
+                  value={activeAccountKey}
+                  onChange={handleAccountChange}
+                  align="start"
+                  minMenuWidth={180}
+                  className="max-w-[180px] min-w-[128px]"
+                  triggerClassName="!h-8 !rounded-[8px] !border-border-strong !bg-bg-elevated !px-2 !text-xs !font-semibold !text-text-primary"
+                  triggerLeading={<User className="h-3.5 w-3.5 shrink-0 text-accent" />}
+                  options={sortedAccounts.map((acc) => ({
+                    value: acc.key,
+                    label: formatFishingAccountOption(acc),
+                  }))}
+                />
+              ) : (
+                activeAccount?.uid && (
+                  <span className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border bg-bg-elevated px-2 text-xs font-medium text-text-secondary tabular-nums truncate max-w-[150px]">
+                    <User className="h-3.5 w-3.5 text-accent shrink-0" />
+                    <span className="truncate">{activeAccount.label}</span>
+                  </span>
+                )
+              )}
+              {liveActive && (
+                <span className="mp-pill mp-pill-accent shrink-0">
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+                  实时
+                </span>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'daily' && (
+            <div
+              className={clsx(
+                'flex items-center gap-1.5 shrink-0',
+                !(sortedAccounts.length > 1 || activeAccount?.uid || liveActive) && 'w-full justify-between',
+              )}
+            >
+              <div className="inline-flex h-8 items-center gap-0.5 rounded-[8px] border border-border bg-bg-elevated px-1 shadow-[var(--mp-shadow-ctrl)]">
                 <button
                   type="button"
                   onClick={() => setMonthKey((prev) => shiftMonth(prev, -1))}
@@ -493,8 +657,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </button>
-                <span className="inline-flex items-center gap-1.5 px-1.5 text-[13px] font-semibold tabular-nums text-text-primary whitespace-nowrap">
-                  <Calendar className="h-3.5 w-3.5 text-text-muted" />
+                <span className="inline-flex items-center gap-1 px-1 text-xs font-semibold tabular-nums text-text-primary whitespace-nowrap">
                   <span>{formatMonth(monthKey)}</span>
                 </span>
                 <button
@@ -512,7 +675,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                   setMonthKey(todayKey.slice(0, 7));
                   setSelectedDay(todayKey);
                 }}
-                className="mp-btn mp-btn-sm"
+                className="mp-btn mp-btn-sm !px-2"
               >
                 今天
               </button>
@@ -523,46 +686,56 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                     setMonthKey(latestRecordedDay.slice(0, 7));
                     setSelectedDay(latestRecordedDay);
                   }}
-                  className="mp-btn mp-btn-sm hidden xl:inline-flex"
+                  className="mp-btn mp-btn-sm !px-2"
                 >
                   最近记录
                 </button>
               )}
-              <span className="w-px h-4 bg-border-strong mx-0.5" aria-hidden="true" />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Mobile Overflow Sheet */}
+      {isMobile && mobileMoreOpen && (
+        <MobileSheet
+          open
+          onClose={() => setMobileMoreOpen(false)}
+          title={t('redesign.mobile.statsActions', '统计操作')}
+        >
+          <div className="divide-y divide-border py-1">
+            {activeTab === 'daily' && (
               <button
                 type="button"
-                onClick={handleExportJson}
                 disabled={loading || !availableDayKeys.length || !clearTarget}
-                title="导出本地钓鱼统计 JSON"
-                className="mp-btn mp-btn-sm"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  handleExportJson();
+                }}
+                className="w-full h-11 px-4 flex items-center gap-3 text-[13px] font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 text-left"
               >
-                <Download className="h-3.5 w-3.5" />
-                <span>导出</span>
+                <Download className="w-4 h-4 text-text-secondary shrink-0" />
+                <span>导出本地钓鱼统计 JSON</span>
               </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => void loadStats()}
-            disabled={loading}
-            className="mp-btn mp-btn-sm"
-          >
-            <RefreshCw className={clsx('h-3.5 w-3.5', loading && 'animate-spin')} />
-            <span>刷新</span>
-          </button>
-          <button
-            type="button"
-            onClick={openClearDialog}
-            disabled={clearing || loading || !availableDayKeys.length || !clearTarget}
-            className="mp-btn mp-btn-sm mp-btn-ghost text-error"
-          >
-            清空统计
-          </button>
-        </div>
-      </header>
+            )}
+            <button
+              type="button"
+              disabled={clearing || loading || !availableDayKeys.length || !clearTarget}
+              onClick={() => {
+                setMobileMoreOpen(false);
+                openClearDialog();
+              }}
+              className="w-full h-11 px-4 flex items-center gap-3 text-[13px] font-medium text-error hover:bg-error/10 disabled:opacity-45 text-left"
+            >
+              <Trash2 className="w-4 h-4 shrink-0" />
+              <span>清空统计</span>
+            </button>
+          </div>
+        </MobileSheet>
+      )}
 
       {/* 主滚动区域 */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 flex flex-col">
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 md:px-6 md:py-5 flex flex-col">
         {activeTab === 'daily' ? (
           <FishingReportPanel
             key={activeAccountKey}
@@ -585,12 +758,12 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             onChangeProfitSettings={handleChangeProfitSettings}
           />
         ) : (
-          <div className="w-full flex-1 flex flex-col gap-4 min-h-0">
+          <div className="w-full flex flex-col gap-4 shrink-0 lg:flex-1 lg:min-h-0">
             {/* 4 张核心 KPI 白卡（去多余图标，#107 焕彩为 0 常驻） */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 shrink-0">
-              <div className="mp-card p-4 flex flex-col gap-2">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 shrink-0">
+              <div className="mp-card p-3 sm:p-4 flex flex-col gap-2">
                 <span className="text-xs font-medium text-text-muted">累计渔获</span>
-                <div className="text-2xl font-bold leading-7 tabular-nums text-text-primary flex items-baseline gap-1">
+                <div className="text-xl sm:text-2xl font-bold leading-7 tabular-nums text-text-primary flex items-baseline gap-1">
                   <span>{totalCatches.toLocaleString('zh-CN')}</span>
                   <span className="text-[13px] font-medium text-text-secondary">条</span>
                 </div>
@@ -623,9 +796,9 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
 
-              <div className="mp-card p-4 flex flex-col gap-2">
+              <div className="mp-card p-3 sm:p-4 flex flex-col gap-2">
                 <span className="text-xs font-medium text-text-muted">累计垂钓时长与效率</span>
-                <div className="text-2xl font-bold leading-7 tabular-nums text-text-primary">
+                <div className="text-lg sm:text-2xl font-bold leading-6 sm:leading-7 tabular-nums text-text-primary">
                   {formatDuration(totalDuration)}
                 </div>
                 <div className="text-xs text-text-muted tabular-nums">
@@ -635,9 +808,9 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
 
-              <div className="mp-card p-4 flex flex-col gap-2">
+              <div className="mp-card p-3 sm:p-4 flex flex-col gap-2">
                 <span className="text-xs font-medium text-text-muted">相伴与垂钓场次</span>
-                <div className="text-2xl font-bold leading-7 tabular-nums text-text-primary flex items-baseline gap-1">
+                <div className="text-xl sm:text-2xl font-bold leading-7 tabular-nums text-text-primary flex items-baseline gap-1">
                   <span>{totalSessions.toLocaleString('zh-CN')}</span>
                   <span className="text-[13px] font-medium text-text-secondary">次垂钓</span>
                 </div>
@@ -648,9 +821,9 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
 
-              <div className="mp-card p-4 flex flex-col gap-2">
+              <div className="mp-card p-3 sm:p-4 flex flex-col gap-2">
                 <span className="text-xs font-medium text-text-muted">已识别鱼种收藏</span>
-                <div className="text-2xl font-bold leading-7 tabular-nums text-text-primary flex items-baseline gap-1">
+                <div className="text-xl sm:text-2xl font-bold leading-7 tabular-nums text-text-primary flex items-baseline gap-1">
                   <span>{Object.keys(totals?.fish ?? {}).length}</span>
                   <span className="text-[13px] font-medium text-text-secondary">种</span>
                 </div>
@@ -697,18 +870,18 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 />
 
                 {/* 全周期鱼种排行榜白卡（4 列 .mp-table，符合 stats-01-overview.html） */}
-                <section className="mp-card flex flex-col">
+                <section className="mp-card flex flex-col shrink-0">
                   <div className="mp-card-head flex-wrap">
                     <h2 className="mp-card-title">全周期鱼种排行榜</h2>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="relative">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 w-full sm:w-auto">
+                      <div className="relative w-full sm:w-44">
                         <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
                         <input
                           type="text"
                           value={speciesQuery}
                           onChange={(e) => setSpeciesQuery(e.target.value)}
                           placeholder="搜索鱼种名称"
-                          className="w-44 h-8 rounded-[8px] border border-border-strong bg-bg-elevated pl-8 pr-2.5 text-xs text-text-primary outline-none focus:border-accent"
+                          className="w-full h-8 rounded-[8px] border border-border-strong bg-bg-elevated pl-8 pr-2.5 text-xs text-text-primary outline-none focus:border-accent"
                         />
                       </div>
                       <Segmented
@@ -823,7 +996,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 </section>
 
                 {/* 分模式效率对比 */}
-                <section className="mp-card">
+                <section className="mp-card shrink-0">
                   <div className="mp-card-head flex-wrap">
                     <h2 className="mp-card-title">各钓鱼模式统计对比</h2>
                     {totals?.first_recorded_at && (

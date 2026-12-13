@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -545,6 +546,77 @@ class TestClaimTasksUnifiedActions(unittest.TestCase):
         self.assertFalse(claim_tasks._has_red_dot(None, (0, 0, 20, 20)))
         self.assertFalse(claim_tasks._has_redeem_inline_error(None))
         self.assertFalse(claim_tasks._has_redeem_inline_error(tiny))
+
+
+class _FakeClock:
+    """可手动推进的单调时钟，用来离线验证 #363 的渲染宽限期。"""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def monotonic(self) -> float:
+        return self.t
+
+    def advance(self, seconds: float) -> None:
+        self.t += seconds
+
+
+class TestEnsurePhoneOpenRenderGrace(unittest.TestCase):
+    """#363：手机面板弹出后的空白加载帧不能被当成残留子页面关掉。"""
+
+    def _runtime(self, clock: _FakeClock, *, stop_at: float | None = None) -> _FakeClaimRuntime:
+        rt = _FakeClaimRuntime(background=True)
+
+        def fake_sleep(seconds: float) -> None:
+            rt.sleeps.append(seconds)
+            clock.advance(seconds)
+            if stop_at is not None and clock.t >= stop_at:
+                rt.stopped = True
+
+        rt.sleep = fake_sleep  # type: ignore[method-assign]
+        return rt
+
+    def test_background_blank_frame_is_waited_out_instead_of_closed(self) -> None:
+        clock = _FakeClock()
+        rt = self._runtime(clock)
+        # 主界面只在前 0.05s 成立：按下 Esc 后画面就是空白加载帧，1.2s 后才渲染出手机内容。
+        patches = (
+            mock.patch.object(claim_tasks, "task_time", clock),
+            mock.patch.object(claim_tasks, "_is_phone_open", lambda _rt, _f: clock.t >= 1.2),
+            mock.patch.object(claim_tasks, "_is_main_hud", lambda _rt, _f: clock.t < 0.05),
+        )
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        ok = claim_tasks._ensure_phone_open(rt)
+
+        self.assertTrue(ok, "空白帧渲染完成前不应放弃/关闭手机")
+        # 只按了一次 Esc：宽限期内没有再次发 Esc，也没有点关闭。
+        self.assertEqual(rt.keys, [27])
+        self.assertEqual(rt.clicks, [])
+        self.assertGreaterEqual(clock.t, 1.2)
+        self.assertLess(clock.t, claim_tasks.PHONE_RENDER_GRACE_S)
+
+    def test_stop_during_render_grace_aborts_immediately(self) -> None:
+        clock = _FakeClock()
+        rt = self._runtime(clock, stop_at=0.5)
+        patches = (
+            mock.patch.object(claim_tasks, "task_time", clock),
+            mock.patch.object(claim_tasks, "_is_phone_open", lambda _rt, _f: False),
+            mock.patch.object(claim_tasks, "_is_main_hud", lambda _rt, _f: clock.t < 0.05),
+        )
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        ok = claim_tasks._ensure_phone_open(rt)
+
+        self.assertFalse(ok)
+        self.assertEqual(rt.keys, [27])
+        self.assertEqual(rt.clicks, [])
+        # 停止后应立刻退出，不会把 3 秒宽限期走完。
+        self.assertLess(clock.t, claim_tasks.PHONE_RENDER_GRACE_S)
 
 
 if __name__ == "__main__":

@@ -265,6 +265,7 @@ export interface CustomWebhookNotificationConfig {
 export interface QqBotNotificationConfig {
   id: string;
   type: 'qqBot';
+  format?: 'plain' | 'markdown';
   appId: string;
   /** 机器人 ClientSecret（落盘混淆存储） */
   appSecret: string;
@@ -287,8 +288,13 @@ export type ExternalNotificationConfig =
 // 外部通知投递条件
 export interface ExternalNotificationDeliverySettings {
   enable: boolean; // 总开关
-  sendWhenComplete: boolean; // 全部任务成功时发送
+  sendWhenComplete: boolean; // 运行结束且未记录失败证据时发送
+  sendWhenStopped: boolean;
   sendWhenError: boolean; // 有任务失败时发送
+  /** Include coastal radiant catches in external notifications. Missing legacy values default to true. */
+  sendOnRadiantCatch?: boolean;
+  detailLevel: 'compact' | 'detailed';
+  includeFishingStats: boolean;
 }
 
 // 外部通知设置
@@ -298,7 +304,15 @@ export interface ExternalNotificationSettings {
 }
 
 export const defaultExternalNotificationSettings: ExternalNotificationSettings = {
-  delivery: { enable: false, sendWhenComplete: true, sendWhenError: true },
+  delivery: {
+    enable: false,
+    sendWhenComplete: true,
+    sendWhenStopped: false,
+    sendWhenError: true,
+    sendOnRadiantCatch: true,
+    detailLevel: 'detailed',
+    includeFishingStats: true,
+  },
   configs: [],
 };
 
@@ -393,6 +407,7 @@ export interface AppSettings {
   allowLanAccess?: boolean; // Web UI 允许局域网访问（绑定 0.0.0.0，重启生效）
   webServerPort?: number; // Web 服务器监听端口（默认 12701，重启生效）
   minimizeToTray?: boolean; // 关闭时最小化到托盘（默认 false）
+  releaseWindowWhenIdle?: boolean; // 没有任务时断开游戏窗口，开始任务时再连接（默认 true）
   autoStartInstanceId?: string; // 启动后自动执行的实例 ID（为空或 undefined 表示不自动执行）
   autoRunOnLaunch?: boolean; // 非开机自启动的手动启动场景下，是否也自动执行选定的实例（默认 false）
   autoStartRemovedInstanceName?: string; // 被删除的自动执行配置名称（用于提示用户）

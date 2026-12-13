@@ -68,7 +68,7 @@ ENCYCLOPEDIA_TOP_PILL_ROI = (340, 6, 600, 76)
 ENCYCLOPEDIA_MILESTONE_BAR_ROI = (280, 608, 940, 98)
 ENCYCLOPEDIA_CAPSULE_ROI = (50, 605, 315, 95)
 ENCYCLOPEDIA_CAPSULE_PT = (180, 656)
-ENCYCLOPEDIA_GROUP_GIFT_ROI = (1110, 82, 85, 535)
+ENCYCLOPEDIA_GROUP_GIFT_ROI = (1100, 82, 130, 540)
 # Full category content viewport (above bottom 收集度 capsule/bar at y>=608, covering both
 # right-side per-group chests at x~=1140 and all 6 columns of grid-card badges such as 服饰->套装).
 ENCYCLOPEDIA_CONTENT_GIFT_ROI = (60, 82, 1165, 526)
@@ -115,6 +115,62 @@ _BADGE_MATCHER_CACHE: dict[
     tuple[int, tuple[int, ...], int, int],
     tuple[tuple[_BadgeCore, ...], tuple[_BadgeVariant, ...]],
 ] = {}
+_GROUP_GIFT_VARIANTS_CACHE: dict[
+    tuple[int, tuple[int, ...], int, int],
+    tuple[_BadgeVariant, ...],
+] = {}
+
+
+def _get_group_gift_variants(tpl: Frame) -> tuple[_BadgeVariant, ...]:
+    """Build cached circular-masked ~2x variants for large right-column group gift chests & jump buttons.
+
+    On 万象收藏 category pages, completed per-group reward chests (orange gift circle on a golden
+    bar with a top-right '!' badge) and the floating orange gift jump button share the same circular
+    orange-and-white gift artwork as `gift_badge.png` (20x20) at roughly 1.85x-2.15x scale (~37-43px).
+    """
+    th, tw = tpl.shape[:2]
+    key = (id(tpl), tpl.shape, int(tpl[0, 0, 0]), int(tpl[th // 2, tw // 2, 0]))
+    cached = _GROUP_GIFT_VARIANTS_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    cx, cy = (tw - 1) / 2.0, (th - 1) / 2.0
+    radius = min(tw, th) * 0.44
+    yy, xx = np.mgrid[0:th, 0:tw]
+    base_mask = (((xx - cx) ** 2 + (yy - cy) ** 2) <= radius**2).astype(np.uint8) * 255
+    variants: list[_BadgeVariant] = []
+    seen_variants: set[tuple[int, int]] = set()
+    for base_scale in (1.75, 1.90, 2.05, 2.20):
+        for v_aspect in (1.0, 0.9):
+            nw = max(24, int(round(tw * base_scale)))
+            nh = max(24, int(round(th * base_scale * v_aspect)))
+            if (nw, nh) in seen_variants:
+                continue
+            seen_variants.add((nw, nh))
+            t_s = cv2.resize(tpl, (nw, nh), interpolation=cv2.INTER_LINEAR)
+            m_s = cv2.resize(base_mask, (nw, nh), interpolation=cv2.INTER_NEAREST)
+            m_bool = m_s > 0
+            m_count = max(1, int(np.count_nonzero(m_bool)))
+            m3 = cv2.merge([m_s, m_s, m_s])
+            variants.append((nw, nh, np.ascontiguousarray(t_s), np.ascontiguousarray(m3), m_bool, m_count))
+
+    built = tuple(variants)
+    if len(_GROUP_GIFT_VARIANTS_CACHE) >= 8:
+        _GROUP_GIFT_VARIANTS_CACHE.clear()
+    _GROUP_GIFT_VARIANTS_CACHE[key] = built
+    return built
+
+
+def _encyclopedia_group_gift_roi(frame: Frame) -> tuple[int, int, int, int]:
+    """Return the right-column scan ROI for per-group reward chests & floating jump buttons."""
+    fh, fw = frame.shape[:2]
+    rx, ry, rw, rh = ENCYCLOPEDIA_GROUP_GIFT_ROI
+    if fw > 1280:
+        nx = rx
+        nw = max(1, min(fw - nx, max(rw, fw - nx - 50)))
+        nh = min(rh, max(0, fh - ry))
+        return (nx, ry, nw, nh)
+    return _right_anchored_roi(frame, ENCYCLOPEDIA_GROUP_GIFT_ROI)
 
 
 def _get_badge_matcher(
@@ -281,7 +337,7 @@ def find_gift_badges_roi(
                 if sub.shape[0] < vh or sub.shape[1] < vw:
                     continue
                 res = cv2.matchTemplate(sub, t_s, cv2.TM_CCOEFF_NORMED, mask=m3)
-                res = np.nan_to_num(res, nan=0.0, posinf=0.0, neginf=0.0)
+                res = np.where(np.isfinite(res) & (res <= 1.001), res, 0.0)
                 _, mv, _, ml = cv2.minMaxLoc(res)
                 if mv < threshold or mv <= best_sc:
                     continue
@@ -312,6 +368,92 @@ def find_gift_badges_roi(
         deduped.sort(key=lambda pt: (0 if pt[0] < prioritize_sub_x else 1, pt[1]))
     else:
         deduped.sort(key=lambda pt: (pt[0], pt[1]))
+    return deduped
+
+
+def find_encyclopedia_group_gifts(
+    frame: Frame | None,
+    tpl: Frame | None,
+    *,
+    roi: tuple[int, int, int, int] | None = None,
+    threshold: float = 0.72,
+) -> list[tuple[int, int]]:
+    """Detect large circular orange group gift chests and floating gift jump buttons on category pages.
+
+    Returns deduplicated icon centers `(cx, cy)` sorted top-to-bottom so visible group chests above a
+    bottom-right floating jump button are claimed before jumping.
+    """
+    if frame is None or tpl is None or frame.ndim != 3:
+        return []
+    th, tw = tpl.shape[:2]
+    if tw < 14 or th < 14:
+        return []
+    rx, ry, rw, rh = _encyclopedia_group_gift_roi(frame) if roi is None else roi
+    if rw <= 0 or rh <= 0 or frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
+        return []
+    crop = frame[ry : ry + rh, rx : rx + rw]
+    min_side = max(24, int(round(min(tw, th) * 1.75 * 0.9)))
+    if crop.shape[0] < min_side or crop.shape[1] < min_side:
+        return []
+
+    # Stage 1: fast half-res orange + white-gift-interior density pre-filter.
+    half = crop[::2, ::2]
+    hsv = cv2.cvtColor(half, cv2.COLOR_BGR2HSV)
+    omask = (cv2.inRange(hsv, _ORANGE_BADGE_PRE_LOWER, _ORANGE_BADGE_PRE_UPPER) > 0).astype(np.uint8)
+    if int(omask.sum()) < 28:
+        return []
+    odens = cv2.boxFilter(omask, cv2.CV_16U, (19, 19), normalize=False, borderType=cv2.BORDER_CONSTANT)
+    wmask = ((hsv[:, :, 1] <= 120) & (hsv[:, :, 2] >= 165)).astype(np.uint8)
+    wdens = cv2.boxFilter(wmask, cv2.CV_16U, (15, 15), normalize=False, borderType=cv2.BORDER_CONSTANT)
+    cand_mask = ((odens >= 24) & (wdens >= 16)).astype(np.uint8)
+    num, _, stats, _ = cv2.connectedComponentsWithStats(cand_mask, connectivity=8)
+    if num <= 1:
+        return []
+
+    # Stage 2: circular-masked template match at ~1.75x-2.20x across 16:9 / 16:10 aspect ratios.
+    variants = _get_group_gift_variants(tpl)
+    crop_h, crop_w = crop.shape[:2]
+    raw_hits: list[tuple[float, int, int]] = []
+    for idx in range(1, num):
+        hx, hy, hw, hh, _ = stats[idx]
+        x0 = max(0, int(hx) * 2 - 18)
+        y0 = max(0, int(hy) * 2 - 18)
+        x1 = min(crop_w, int(hx + hw) * 2 + 20)
+        y1 = min(crop_h, int(hy + hh) * 2 + 20)
+        sub = crop[y0:y1, x0:x1]
+        best_sc = -1.0
+        best_pt: tuple[int, int] | None = None
+        for vw, vh, t_s, m3, m_bool, m_count in variants:
+            if sub.shape[0] < vh or sub.shape[1] < vw:
+                continue
+            res = cv2.matchTemplate(sub, t_s, cv2.TM_CCOEFF_NORMED, mask=m3)
+            res = np.where(np.isfinite(res) & (res <= 1.001), res, 0.0)
+            _, mv, _, ml = cv2.minMaxLoc(res)
+            if mv < threshold or mv <= best_sc:
+                continue
+            bx, by = int(ml[0]), int(ml[1])
+            patch = sub[by : by + vh, bx : bx + vw]
+            phsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+            p_orange = int(
+                np.count_nonzero(cv2.inRange(phsv, _ORANGE_BADGE_LOWER, _ORANGE_BADGE_UPPER)[m_bool])
+            )
+            if p_orange < m_count * 0.20:
+                continue
+            p_white = int(np.count_nonzero(((phsv[:, :, 1] <= 120) & (phsv[:, :, 2] >= 165))[m_bool]))
+            if p_white < m_count * 0.18:
+                continue
+            best_sc = float(mv)
+            best_pt = (rx + x0 + bx + vw // 2, ry + y0 + by + vh // 2)
+        if best_pt is not None:
+            raw_hits.append((best_sc, best_pt[0], best_pt[1]))
+    if not raw_hits:
+        return []
+    raw_hits.sort(reverse=True)
+    deduped: list[tuple[int, int]] = []
+    for _, px, py in raw_hits:
+        if all(abs(px - hx) > 24 or abs(py - hy) > 24 for hx, hy in deduped):
+            deduped.append((px, py))
+    deduped.sort(key=lambda pt: (pt[1], pt[0]))
     return deduped
 
 
@@ -428,6 +570,7 @@ class _HudClaimRuntime(ClaimOCRRuntime, Protocol):
     @property
     def stopped(self) -> bool: ...
     def capture(self) -> Frame: ...
+    def sleep(self, seconds: float) -> None: ...
     def click(self, x: int, y: int, /, *, post_delay: float = ...) -> object: ...
     def press_key(self, key: int | str, /, *, post_delay: float = ...) -> object: ...
     def wait_for_text(
@@ -667,19 +810,19 @@ class CollectionAssistVision:
         *,
         badges: list[tuple[int, int]] | None = None,
     ) -> bool:
-        """Fast zero-OCR pre-check for claimable 万象收藏 cues (main desk or category badges)."""
+        """Fast zero-OCR pre-check for claimable 万象收藏 cues (main desk, category, or group chests)."""
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return False
         all_badges = self.scan_gift_badges(frame) if badges is None else badges
-        if not all_badges:
-            return False
-        return bool(
+        if all_badges and (
             filter_badges_in_roi(all_badges, ENCYCLOPEDIA_MAIN_BADGE_ROI)
             or filter_badges_in_roi(all_badges, ENCYCLOPEDIA_TOP_PILL_ROI)
             or filter_badges_in_roi(all_badges, ENCYCLOPEDIA_MILESTONE_BAR_ROI)
             or filter_badges_in_roi(all_badges, ENCYCLOPEDIA_CAPSULE_ROI)
             or filter_badges_in_roi(all_badges, ENCYCLOPEDIA_CONTENT_GIFT_ROI)
-        )
+        ):
+            return True
+        return bool(find_encyclopedia_group_gifts(frame, self._badge_tpl))
 
     @staticmethod
     def header_signature(frame: Frame | None, roi: tuple[int, int, int, int]) -> Frame | None:
@@ -1185,7 +1328,7 @@ def _settle_encyclopedia_value_intro(driver: _ClaimDriver, *, max_wait: float = 
 
     frame = driver.capture()
     while not driver.stopped() and frame is not None:
-        if is_encyclopedia_main_header(driver.runtime, frame) or is_encyclopedia_value_header(driver.runtime, frame):
+        if _encyclopedia_header_text(driver.runtime, frame) is not None:
             return frame
         if has_reward_popup(driver.runtime, frame):
             _dismiss_encyclopedia_reward(driver)
@@ -1316,25 +1459,35 @@ def _claim_encyclopedia_collection_value_page(
     claimed = 0
     resettle_count = 0
     post_claim_settle_left = 0
-    prev_post_claim_frame: Frame | None = None
+    entry_anim_waits_left = 8
+    quiet_empty_polls = 0
+    prev_frame: Frame | None = None
+    left_page = False
     frame = _settle_encyclopedia_value_intro(driver, max_wait=max_settle_wait)
-    for step in range(16):
+    for step in range(28):
         if driver.stopped():
             break
         if step > 0:
             frame = driver.capture()
-        if frame is None or is_encyclopedia_main_header(driver.runtime, frame):
+        if frame is None:
+            break
+        header_text = _encyclopedia_header_text(driver.runtime, frame)
+        if header_text is not None and "收藏值" not in header_text:
             break
         if has_reward_popup(driver.runtime, frame):
             _dismiss_encyclopedia_reward(driver)
+            prev_frame = None
             continue
-        if not is_encyclopedia_value_header(driver.runtime, frame):
+        in_value_hdr = header_text is not None and "收藏值" in header_text
+        if not in_value_hdr:
             confirm_hit = _find_encyclopedia_settle_confirm(driver.runtime, frame)
             if confirm_hit is not None:
                 driver.click_box(confirm_hit.box, 0.9)
                 frame = _settle_encyclopedia_value_intro(driver, max_wait=max_settle_wait)
+                prev_frame = None
+                quiet_empty_polls = 0
                 continue
-            if resettle_count < 2 and (
+            is_settle_screen = (
                 _find_encyclopedia_settle_skip(driver.runtime, frame) is not None
                 or _find_encyclopedia_settle_card(driver.runtime, frame) is not None
                 or driver.find_text(
@@ -1343,10 +1496,23 @@ def _claim_encyclopedia_collection_value_page(
                     frame=frame,
                 )
                 is not None
-            ):
-                resettle_count += 1
-                frame = _settle_encyclopedia_value_intro(driver, max_wait=max_settle_wait)
+            )
+            if is_settle_screen:
+                if resettle_count < 2:
+                    resettle_count += 1
+                    frame = _settle_encyclopedia_value_intro(driver, max_wait=max_settle_wait)
+                    prev_frame = None
+                    quiet_empty_polls = 0
+                    continue
+                break
+            if post_claim_settle_left > 0:
+                post_claim_settle_left -= 1
+                prev_frame = frame
+                if not driver.sleep(0.35):
+                    break
                 continue
+            left_page = True
+            break
         fh, fw = frame.shape[:2]
         claim_roi = (100, 90, max(100, fw - 200), max(100, fh - 120))
         badge_roi = (80, 90, max(100, fw - 160), max(100, fh - 120))
@@ -1361,7 +1527,8 @@ def _claim_encyclopedia_collection_value_page(
             _dismiss_encyclopedia_reward(driver)
             claimed += 1
             post_claim_settle_left = 2
-            prev_post_claim_frame = frame
+            quiet_empty_polls = 0
+            prev_frame = frame
             continue
         badges = find_gift_badges_roi(frame, badge_tpl, badge_roi, threshold=0.76)
         if badges:
@@ -1370,19 +1537,39 @@ def _claim_encyclopedia_collection_value_page(
             _dismiss_encyclopedia_reward(driver)
             claimed += 1
             post_claim_settle_left = 2
-            prev_post_claim_frame = frame
+            quiet_empty_polls = 0
+            prev_frame = frame
             continue
         if post_claim_settle_left > 0 and (
-            post_claim_settle_left == 2 or _frame_animating(prev_post_claim_frame, frame)
+            post_claim_settle_left == 2 or _frame_animating(prev_frame, frame)
         ):
             post_claim_settle_left -= 1
-            prev_post_claim_frame = frame
+            prev_frame = frame
             if not driver.sleep(0.35):
                 break
             continue
+        if claimed == 0:
+            # Right after skipping the new-record breakdown intro, the 万象收藏值 header
+            # can appear before the milestone cards and 领取 button finish fading/sliding in.
+            animating = prev_frame is None or _frame_animating(prev_frame, frame)
+            if animating:
+                quiet_empty_polls = 0
+                if entry_anim_waits_left > 0:
+                    entry_anim_waits_left -= 1
+                    prev_frame = frame
+                    if not driver.sleep(0.35):
+                        break
+                    continue
+            else:
+                quiet_empty_polls += 1
+                if quiet_empty_polls < 2:
+                    prev_frame = frame
+                    if not driver.sleep(0.35):
+                        break
+                    continue
         break
 
-    if return_to_main:
+    if return_to_main and not left_page:
         _return_to_encyclopedia_main(driver, return_delay=0.75, handle_settle_confirm=True)
     return claimed
 
@@ -1436,6 +1623,46 @@ def _claim_encyclopedia_content_badge(driver: _ClaimDriver, badge_pt: tuple[int,
         _dismiss_encyclopedia_reward(driver)
 
 
+def _claim_encyclopedia_group_gift(
+    driver: _ClaimDriver,
+    badge_tpl: Frame | None,
+    gift_pt: tuple[int, int],
+    *,
+    before_frame: Frame,
+    group_roi: tuple[int, int, int, int],
+) -> str:
+    """Click the center of a large right-column group gift chest or floating gift jump button.
+
+    Returns:
+        ``"claimed"`` when a reward popup / claim button was resolved or the chest cleared in-place;
+        ``"scrolled"`` when the click activated a floating jump button that scrolled the list;
+        ``"noop"`` when nothing visibly changed.
+    """
+    gx, gy = gift_pt
+    driver.click(gx, gy, 0.8)
+    if _dismiss_encyclopedia_reward(driver):
+        return "claimed"
+    post_frame = driver.capture()
+    if post_frame is None:
+        return "noop"
+    claim_btn = driver.find_text(
+        ("一键领取", "领取奖励", "领取"),
+        roi=(100, 90, 1080, 600),
+        frame=post_frame,
+        exact=True,
+    )
+    if claim_btn is not None:
+        driver.click_box(claim_btn.box, 0.8)
+        _dismiss_encyclopedia_reward(driver)
+        return "claimed"
+    if frame_changed(before_frame, post_frame, ENCYCLOPEDIA_SCROLL_DIFF_ROI):
+        return "scrolled"
+    after_gifts = find_encyclopedia_group_gifts(post_frame, badge_tpl, roi=group_roi)
+    if all(abs(pt[0] - gx) > 22 or abs(pt[1] - gy) > 22 for pt in after_gifts):
+        return "claimed"
+    return "noop"
+
+
 def _find_next_encyclopedia_top_tab(
     frame: Frame,
     badge_tpl: Frame | None,
@@ -1464,6 +1691,8 @@ def _claim_encyclopedia_category_page(
     claimed = 0
     tried_tabs: list[int] = []
     tried_content_badges: list[tuple[int, int]] = []
+    tried_group_gifts: list[tuple[int, int]] = []
+    group_jump_count = 0
     bar_badge_attempts: dict[tuple[int, int], int] = {}
     expanded_bar_this_tab = False
     bar_settle_polls_left = 0
@@ -1541,6 +1770,33 @@ def _claim_encyclopedia_category_page(
             claimed += 1
             continue
 
+        # 2b. Large right-column per-group reward chests (orange gift + '!') and floating orange
+        #     gift jump buttons — click their circular center directly instead of applying a corner offset.
+        group_roi = _encyclopedia_group_gift_roi(frame)
+        group_gifts = find_encyclopedia_group_gifts(frame, badge_tpl, roi=group_roi)
+        untried_group = _pick_untried_badge(group_gifts, tried_group_gifts, min_dist=22)
+        if untried_group is not None:
+            outcome = _claim_encyclopedia_group_gift(
+                driver,
+                badge_tpl,
+                untried_group,
+                before_frame=frame,
+                group_roi=group_roi,
+            )
+            if outcome == "claimed":
+                tried_group_gifts.append(untried_group)
+                claimed += 1
+                group_jump_count = 0
+                continue
+            if outcome == "scrolled" and group_jump_count < 8:
+                group_jump_count += 1
+                tried_group_gifts.clear()
+                tried_content_badges.clear()
+                last_scroll_frame = None
+                continue
+            tried_group_gifts.append(untried_group)
+            continue
+
         # 3. Top center sub-tab pill for sub-tabs carrying an orange gift badge.
         selected_has_badge, next_tab = _find_next_encyclopedia_top_tab(frame, badge_tpl, tried_tabs)
 
@@ -1565,11 +1821,14 @@ def _claim_encyclopedia_category_page(
                 driver.scroll_viewport(_ENCYCLOPEDIA_SCROLL)
                 scroll_steps += 1
                 tried_content_badges.clear()
+                tried_group_gifts.clear()
                 continue
 
         if next_tab is not None:
             tried_tabs.append(next_tab[0])
             tried_content_badges.clear()
+            tried_group_gifts.clear()
+            group_jump_count = 0
             bar_badge_attempts.clear()
             expanded_bar_this_tab = False
             bar_settle_polls_left = 0
@@ -1792,33 +2051,42 @@ def find_hud_footprints_badge(
     return None
 
 
-def _is_footprints_main_hud(runtime: ClaimOCRRuntime, frame: Frame | None) -> bool:
-    if frame is None or frame.ndim != 3:
-        return False
-    if runtime.find_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, frame=frame) is not None:
-        return False
-    hud_roi = _right_anchored_roi(frame, FOOTPRINTS_HUD_ENTRY_ROI)
-    return runtime.find_text(FOOTPRINTS_HUD_MAIN_KEYWORDS, roi=hud_roi, frame=frame) is not None
-
-
 def _close_footprints_to_main_hud(runtime: _HudClaimRuntime) -> bool:
-    """Close 足迹手册 (and any trailing reward popup) and confirm return to main HUD."""
-    for attempt in range(5):
+    """Close Footprints without sending Esc to an unconfirmed screen."""
+    esc_sent = False
+    close_clicked = False
+    header_streak = 0
+    for _ in range(9):
         if runtime.stopped:
             return False
         frame = runtime.capture()
+        if runtime.stopped:
+            return False
         if has_reward_popup(runtime, frame):
+            header_streak = 0
             runtime.click(640, 675, post_delay=0.55)
             continue
-        if _is_footprints_main_hud(runtime, frame):
-            return True
-        if attempt < 3:
+        header = runtime.find_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, frame=frame)
+        if header is None:
+            header_streak = 0
+            hud_roi = _right_anchored_roi(frame, FOOTPRINTS_HUD_ENTRY_ROI)
+            if runtime.find_text(FOOTPRINTS_HUD_MAIN_KEYWORDS, roi=hud_roi, frame=frame) is not None:
+                return True
+        elif not esc_sent:
+            esc_sent = True
             runtime.press_key(27, post_delay=0.65)
-        else:
-            fh, fw = frame.shape[:2]
-            cx = max(20, fw - (1280 - FOOTPRINTS_HUD_CLOSE_X_FALLBACK[0]))
-            runtime.click(cx, FOOTPRINTS_HUD_CLOSE_X_FALLBACK[1], post_delay=0.7)
-    return _is_footprints_main_hud(runtime, runtime.capture())
+            continue
+        elif not close_clicked:
+            header_streak += 1
+            if header_streak >= 2:
+                # A missed HUD OCR is not proof that Footprints is still open. Only
+                # retry after two positive title reads, and use X instead of another Esc.
+                close_clicked = True
+                x, y = _right_anchored_point(frame, FOOTPRINTS_HUD_CLOSE_X_FALLBACK)
+                runtime.click(x, y, post_delay=0.7)
+                continue
+        runtime.sleep(0.2)
+    return False
 
 
 def maybe_claim_hud_footprints(

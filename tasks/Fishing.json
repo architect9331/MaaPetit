@@ -435,6 +435,37 @@
         }
       }
     },
+    "CoastalFishing_IntervalNotify": {
+      "type": "switch",
+      "label": "$option.CoastalFishing_IntervalNotify.label",
+      "description": "$option.CoastalFishing_IntervalNotify.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "option": ["CoastalFishing_IntervalMinutes"]
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off"
+        }
+      ]
+    },
+    "CoastalFishing_IntervalMinutes": {
+      "type": "input",
+      "label": "$option.CoastalFishing_IntervalMinutes.label",
+      "inputs": [
+        {
+          "name": "minutes",
+          "label": "$option.CoastalFishing_IntervalMinutes.label",
+          "default": "30",
+          "pipeline_type": "int",
+          "verify": "^[1-9][0-9]{0,3}$",
+          "pattern_msg": "$option.CoastalFishing_IntervalMinutes.error"
+        }
+      ]
+    },
     "CoastalFishing_NoCatchStop": {
       "type": "input",
       "label": "$option.CoastalFishing_NoCatchStop.label",
@@ -515,6 +546,98 @@
         }
       ]
     },
+    "CoastalFishing_AutoRecover": {
+      "type": "switch",
+      "label": "$option.CoastalFishing_AutoRecover.label",
+      "description": "$option.CoastalFishing_AutoRecover.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "auto_recover": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "auto_recover": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalFishing_AutoRadiantScreenshot": {
+      "type": "switch",
+      "label": "$option.CoastalFishing_AutoRadiantScreenshot.label",
+      "description": "$option.CoastalFishing_AutoRadiantScreenshot.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "option": ["CoastalFishing_RadiantScreenshotDir", "CoastalFishing_RadiantScreenshotMaskUid"],
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": { "custom_action_param": { "auto_radiant_screenshot": true } }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": { "custom_action_param": { "auto_radiant_screenshot": false } }
+          }
+        }
+      ]
+    },
+    "CoastalFishing_RadiantScreenshotDir": {
+      "type": "input",
+      "label": "$option.CoastalFishing_RadiantScreenshotDir.label",
+      "description": "$option.CoastalFishing_RadiantScreenshotDir.description",
+      "inputs": [
+        {
+          "name": "directory",
+          "default": "",
+          "placeholder": "config/fishing_screenshots",
+          "input_type": "directory",
+          "pipeline_type": "string"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_CoastalFishing": { "custom_action_param": { "radiant_screenshot_dir": "{directory}" } }
+      }
+    },
+    "CoastalFishing_RadiantScreenshotMaskUid": {
+      "type": "switch",
+      "label": "$option.CoastalFishing_RadiantScreenshotMaskUid.label",
+      "description": "$option.CoastalFishing_RadiantScreenshotMaskUid.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": { "custom_action_param": { "radiant_screenshot_mask_uid": true } }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": { "custom_action_param": { "radiant_screenshot_mask_uid": false } }
+          }
+        }
+      ]
+    },
     "CoastalFishing_AutoClaimFootprints": {
       "type": "switch",
       "label": "$option.Fishing_AutoClaimFootprints.label",
@@ -590,8 +713,19 @@
       "type": "select",
       "label": "$option.CoastalFishing_CastStrategy.label",
       "description": "$option.CoastalFishing_CastStrategy.description",
-      "default_case": "center_recheck",
+      "default_case": "flick_cast",
       "cases": [
+        {
+          "name": "flick_cast",
+          "label": "$option.CoastalFishing_CastStrategy.case.flick_cast",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "cast_strategy": "flick_cast"
+              }
+            }
+          }
+        },
         {
           "name": "center_recheck",
           "label": "$option.CoastalFishing_CastStrategy.case.center_recheck",
@@ -602,14 +736,63 @@
               }
             }
           }
-        },
+        }
+      ]
+    },
+    "CoastalFishing_PierBypassMode": {
+      "type": "select",
+      "label": "$option.CoastalFishing_PierBypassMode.label",
+      "description": "$option.CoastalFishing_PierBypassMode.description",
+      "default_case": "contour_2d",
+      "cases": [
         {
-          "name": "classic",
-          "label": "$option.CoastalFishing_CastStrategy.case.classic",
+          "name": "contour_2d",
+          "label": "$option.CoastalFishing_PierBypassMode.case.contour_2d",
           "pipeline_override": {
             "MaaPetit_CoastalFishing": {
               "custom_action_param": {
-                "cast_strategy": "classic"
+                "pier_bypass_mode": "contour_2d"
+              }
+            }
+          }
+        },
+        {
+          "name": "3dof",
+          "label": "$option.CoastalFishing_PierBypassMode.case.3dof",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "pier_bypass_mode": "3dof"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalFishing_SprintMode": {
+      "type": "select",
+      "label": "$option.CoastalFishing_SprintMode.label",
+      "description": "$option.CoastalFishing_SprintMode.description",
+      "default_case": "smart",
+      "cases": [
+        {
+          "name": "smart",
+          "label": "$option.CoastalFishing_SprintMode.case.smart",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "always_sprint": false
+              }
+            }
+          }
+        },
+        {
+          "name": "always",
+          "label": "$option.CoastalFishing_SprintMode.case.always",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "always_sprint": true
               }
             }
           }
@@ -856,6 +1039,36 @@
         }
       ]
     },
+    "PierBypassTest_Mode": {
+      "type": "select",
+      "label": "$option.CoastalFishing_PierBypassMode.label",
+      "description": "$option.CoastalFishing_PierBypassMode.description",
+      "default_case": "contour_2d",
+      "cases": [
+        {
+          "name": "contour_2d",
+          "label": "$option.CoastalFishing_PierBypassMode.case.contour_2d",
+          "pipeline_override": {
+            "MaaPetit_PierBypassTest": {
+              "custom_action_param": {
+                "pier_bypass_mode": "contour_2d"
+              }
+            }
+          }
+        },
+        {
+          "name": "3dof",
+          "label": "$option.CoastalFishing_PierBypassMode.case.3dof",
+          "pipeline_override": {
+            "MaaPetit_PierBypassTest": {
+              "custom_action_param": {
+                "pier_bypass_mode": "3dof"
+              }
+            }
+          }
+        }
+      ]
+    },
     "PierBypassTest_PostPassDistance": {
       "type": "select",
       "label": "$option.PierBypassTest_PostPassDistance.label",
@@ -979,10 +1192,15 @@
         "CoastalFishing_MaxCatches",
         "CoastalFishing_CustomStop",
         "CoastalFishing_NoCatchStop",
+        "CoastalFishing_AutoRecover",
+        "CoastalFishing_IntervalNotify",
         "CoastalFishing_TargetQuality",
         "CoastalFishing_CastStrategy",
+        "CoastalFishing_PierBypassMode",
+        "CoastalFishing_SprintMode",
         "CoastalFishing_AutoEat",
         "CoastalFishing_RecordHarvest",
+        "CoastalFishing_AutoRadiantScreenshot",
         "CoastalFishing_AutoClaimFootprints"
       ]
     },
@@ -1042,6 +1260,7 @@
         "petit_linux_portal"
       ],
       "option": [
+        "PierBypassTest_Mode",
         "PierBypassTest_PostPassDistance"
       ]
     },

@@ -12,6 +12,7 @@ import ctypes
 from ctypes import wintypes
 import os
 import time as wall_time
+from typing import assert_never
 
 from maa.custom_action import CustomAction
 
@@ -20,7 +21,14 @@ from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import GameFrameSizeError, parse_game_frame
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.models import GameWindowClosed
-from maapetit.agent.network_recovery import NetworkReconnectGuard
+from maapetit.agent.network_recovery import (
+    NetworkFatal,
+    NetworkHandback,
+    NetworkOk,
+    NetworkReconnectGuard,
+    NetworkRecovered,
+    NetworkStopped,
+)
 from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import TaskStopped, active_session, task_time as time
 
@@ -149,23 +157,27 @@ class StartGameAction(CustomAction):
 
                 # 0. In-game network disconnect / fluctuation modal guard.
                 remaining_s = max(1.0, deadline - time.monotonic())
-                net_res = network_guard.check_and_recover(
+                net_res = network_guard.check_and_recover_or_handback(
                     runtime,
                     frame,
                     require_visual_hint=True,
                     max_wait_override=remaining_s,
-                    handback_on_update=True,
                 )
-                if net_res.fatal:
-                    context.tasker.post_stop()
-                    return False
-                if net_res.status == "stopped":
-                    return False
-                if net_res.recovered:
-                    runtime.log("已进入《星布谷地》游戏主页。")
-                    return True
-                if net_res.status == "handback":
-                    frame = net_res.frame
+                match net_res:
+                    case NetworkFatal():
+                        context.tasker.post_stop()
+                        return False
+                    case NetworkStopped():
+                        return False
+                    case NetworkRecovered():
+                        runtime.log("已进入《星布谷地》游戏主页。")
+                        return True
+                    case NetworkHandback(frame=hb_frame):
+                        frame = hb_frame
+                    case NetworkOk():
+                        pass
+                    case _ as unreachable:
+                        assert_never(unreachable)
 
                 # 1. Already inside the 3D world / playable HUD -> done!
                 if _is_in_game_ready(runtime, frame):
@@ -258,23 +270,27 @@ class StartGameAction(CustomAction):
                     continue
 
                 # 4.5 Fallback OCR check for network disconnect dialogs if visual layout differed.
-                net_ocr = network_guard.check_and_recover(
+                net_ocr = network_guard.check_and_recover_or_handback(
                     runtime,
                     frame,
                     force_ocr=True,
                     max_wait_override=max(1.0, deadline - time.monotonic()),
-                    handback_on_update=True,
                 )
-                if net_ocr.fatal:
-                    context.tasker.post_stop()
-                    return False
-                if net_ocr.status == "stopped":
-                    return False
-                if net_ocr.recovered:
-                    runtime.log("已进入《星布谷地》游戏主页。")
-                    return True
-                if net_ocr.status == "handback":
-                    continue
+                match net_ocr:
+                    case NetworkFatal():
+                        context.tasker.post_stop()
+                        return False
+                    case NetworkStopped():
+                        return False
+                    case NetworkRecovered():
+                        runtime.log("已进入《星布谷地》游戏主页。")
+                        return True
+                    case NetworkHandback():
+                        continue
+                    case NetworkOk():
+                        pass
+                    case _ as unreachable:
+                        assert_never(unreachable)
 
                 # 5. Post-entry continue/skip overlays (only after clicking 进入游戏).
                 if clicked_enter:

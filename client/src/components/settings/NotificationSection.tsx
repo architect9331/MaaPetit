@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronUp, Plus, QrCode, Send } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
@@ -12,8 +12,21 @@ import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/type
 import { isTauri } from '@/utils/paths';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
+import { buildNotificationPreview } from '@/utils/notificationReport';
+import { renderPlain, renderQqMarkdown } from '@/utils/notificationRenderers';
+import { legacyWebhookPreviewLength } from '@/utils/legacyWebhookPreview';
 
-type TestState = { status: 'sending' | 'success' | 'failed'; error?: string };
+import type { ChannelDeliveryResult, DeliveryStatus } from '@/stores/types';
+import { testExternalNotification } from '@/utils/sendExternalNotification';
+
+const deliveryStatuses: DeliveryStatus[] = ['accepted', 'failed', 'partial', 'unknown', 'not_attempted'];
+const deliveryStatusPill: Record<DeliveryStatus, string> = {
+  accepted: 'mp-pill-ok',
+  failed: 'mp-pill-danger',
+  partial: 'mp-pill-warn',
+  unknown: 'mp-pill-warn',
+  not_attempted: '',
+};
 
 type BindState = {
   phase: 'waiting' | 'scanned' | 'expired' | 'error';
@@ -52,14 +65,14 @@ function formatClock(timestamp: number): string {
 }
 
 export function NotificationSection() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const {
     externalNotification,
     setExternalNotificationDelivery,
     addExternalNotificationConfig,
     updateExternalNotificationConfig,
     removeExternalNotificationConfig,
-    lastNotificationDispatch,
+    notificationHistory,
   } = useAppStore(
     useShallow((state) => ({
       externalNotification: state.externalNotification,
@@ -67,11 +80,10 @@ export function NotificationSection() {
       addExternalNotificationConfig: state.addExternalNotificationConfig,
       updateExternalNotificationConfig: state.updateExternalNotificationConfig,
       removeExternalNotificationConfig: state.removeExternalNotificationConfig,
-      lastNotificationDispatch: state.lastNotificationDispatch,
+      notificationHistory: state.notificationDeliveryHistory,
     })),
   );
   const { delivery, configs } = externalNotification;
-  const [testStates, setTestStates] = useState<Record<string, TestState>>({});
   const [bindStates, setBindStates] = useState<Record<string, BindState>>({});
   // 方案 B：已配渠道默认折叠为摘要行，新建或未配置/扫码中自动展开
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
@@ -137,6 +149,7 @@ export function NotificationSection() {
     const config: ExternalNotificationConfig = {
       id,
       type: 'qqBot',
+      format: 'plain',
       appId: '',
       appSecret: '',
       userOpenid: '',
@@ -254,36 +267,19 @@ export function NotificationSection() {
     pollTimers.current[config.id] = timer;
   };
 
-  const handleTest = async (config: ExternalNotificationConfig) => {
-    setTestStates((prev) => ({ ...prev, [config.id]: { status: 'sending' } }));
-    try {
-      await invoke('test_external_notification', {
-        config,
-        title: t('notification.testTitle'),
-        content: t('notification.testContent'),
-      });
-      setTestStates((prev) => ({ ...prev, [config.id]: { status: 'success' } }));
-      useAppStore.getState().setLastNotificationDispatch({
-        at: Date.now(),
-        ok: 1,
-        total: 1,
-        failures: [],
-        source: 'test',
-      });
-    } catch (error) {
-      setTestStates((prev) => ({
-        ...prev,
-        [config.id]: { status: 'failed', error: String(error) },
-      }));
-      useAppStore.getState().setLastNotificationDispatch({
-        at: Date.now(),
-        ok: 0,
-        total: 1,
-        failures: [{ id: config.id, type: config.type, error: String(error) }],
-        source: 'test',
-      });
-    }
-  };
+  const latest = notificationHistory.latest;
+  const describeResult = (result: ChannelDeliveryResult) => (
+    <>
+      <span className={clsx('mp-pill', deliveryStatusPill[result.status])}>
+        {t(`notification.deliveryStatus.${result.status}`)}
+      </span>
+      {result.phase && <> · {t(`notification.deliveryPhase.${result.phase}`)}</>}
+      {result.totalSegments !== null && (
+        <> · {t('notification.deliverySegments', { accepted: result.acceptedSegments, total: result.totalSegments })}</>
+      )}
+      {result.error && <> · {result.error}</>}
+    </>
+  );
 
   const channelLabelByType = (type: string) =>
     t(
@@ -295,6 +291,17 @@ export function NotificationSection() {
     );
 
   const channelName = (config: ExternalNotificationConfig) => channelLabelByType(config.type);
+
+  // 预览依赖当前语言与投递设置，跟随它们重算即可，避免每次渲染重新生成示例数据。
+  const sample = useMemo(() => buildNotificationPreview(), [t]);
+  const preview = useMemo(
+    () => renderPlain(sample, delivery),
+    [delivery, sample],
+  );
+  const markdownPreview = useMemo(
+    () => renderQqMarkdown(sample, delivery),
+    [delivery, sample],
+  );
 
   // 通知发送依赖桌面端命令，Web UI 下整个分区不渲染（导航项在 SettingsPage 同步门控）
   if (!isTauri()) return null;
@@ -347,6 +354,80 @@ export function NotificationSection() {
             />
           </div>
         </div>
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className={clsx('mp-set-row-label', !delivery.enable && '!text-text-muted')}>
+              <span>{t('notification.sendWhenStopped')}</span>
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              ariaLabel={t('notification.sendWhenStopped')}
+              value={delivery.sendWhenStopped}
+              onChange={(v) => setExternalNotificationDelivery({ sendWhenStopped: v })}
+              disabled={!delivery.enable}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* 报告详略与预览 */}
+      <div className="mp-card">
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('notificationReport.detailLevel')}</span>
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <div
+              className="mp-segmented"
+              role="group"
+              aria-label={t('notificationReport.detailLevel')}
+            >
+              {([
+                { value: 'detailed', label: t('notificationReport.detailDetailed') },
+                { value: 'compact', label: t('notificationReport.detailCompact') },
+              ] as const).map((option) => {
+                const active = delivery.detailLevel === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setExternalNotificationDelivery({ detailLevel: option.value })}
+                    className={clsx('mp-segmented-item', active && 'is-active')}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('notificationReport.includeFishingStats')}</span>
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              ariaLabel={t('notificationReport.includeFishingStats')}
+              value={delivery.includeFishingStats}
+              onChange={(v) => setExternalNotificationDelivery({ includeFishingStats: v })}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="mp-card p-4 space-y-3">
+        <h3 className="text-sm font-medium text-text-primary">{t('notificationReport.previewTitle')}</h3>
+        <p className="text-xs text-text-muted">{t('notificationReport.previewHint')}</p>
+        <div className="rounded-lg border border-border bg-bg-primary p-3 text-sm text-text-primary">
+          <div className="font-medium">{preview.title}</div>
+          <div className="mt-1 whitespace-pre-wrap break-words">{preview.content}</div>
+        </div>
       </div>
 
       {/* 渠道列表头（方案 B） */}
@@ -368,7 +449,13 @@ export function NotificationSection() {
 
       {/* 渠道卡片（方案 B：已配默认折叠摘要，未配/新建/扫码中自动展开） */}
       {configs.map((config) => {
-        const testState = testStates[config.id];
+        const channelDelivery = Object.prototype.hasOwnProperty.call(notificationHistory.channels, config.id)
+          ? notificationHistory.channels[config.id]
+          : undefined;
+        const testing = notificationHistory.pendingTests.has(config.id);
+        const previewBytes = config.type === 'legacyWebhook' && config.url.trim()
+          ? legacyWebhookPreviewLength(config.url, preview)
+          : 0;
         const bindState = config.type === 'qqBot' ? bindStates[config.id] : undefined;
         const configured = isChannelConfigured(config);
         const expanded = isChannelExpanded(config);
@@ -431,12 +518,12 @@ export function NotificationSection() {
                 {configured && (
                   <button
                     type="button"
-                    onClick={() => void handleTest(config)}
-                    disabled={testState?.status === 'sending'}
+                    onClick={() => void testExternalNotification(config, i18n.resolvedLanguage)}
+                    disabled={testing}
                     className="mp-btn mp-btn-sm disabled:opacity-60"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>{t('notification.sendTest')}</span>
+                    <span>{t('notification.sendTest')}{config.type === 'qqBot' && config.format === 'markdown' && ' · Markdown'}</span>
                   </button>
                 )}
                 {expanded && (
@@ -526,6 +613,28 @@ export function NotificationSection() {
                   const bound = Boolean(config.appId && config.userOpenid);
                   return (
                     <div className="space-y-3">
+                      <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('notification.qqFormat')}>
+                        <span className="text-xs text-text-secondary">{t('notification.qqFormat')}</span>
+                        {(['plain', 'markdown'] as const).map((format) => (
+                          <button
+                            key={format}
+                            type="button"
+                            aria-pressed={(config.format ?? 'plain') === format}
+                            className="mp-btn mp-btn-sm aria-pressed:text-accent aria-pressed:border-accent"
+                            onClick={() => updateExternalNotificationConfig(config.id, { ...config, format })}
+                          >
+                            {format === 'plain' ? t('notification.qqPlain') : 'Markdown (β)'}
+                          </button>
+                        ))}
+                      </div>
+                      {config.format === 'markdown' && (
+                        <>
+                          <p className="text-xs leading-5 text-text-secondary">{t('notification.qqExperiment')}</p>
+                          <pre className="whitespace-pre-wrap break-words rounded-lg bg-black/5 p-3 font-sans text-xs leading-5">
+                            {markdownPreview}
+                          </pre>
+                        </>
+                      )}
                       {!bindState && (
                         <>
                           <p className="text-xs leading-5 text-text-secondary">
@@ -655,22 +764,25 @@ export function NotificationSection() {
                       placeholder="https://"
                       className={inputClassName}
                     />
+                    {previewBytes > 0 && (
+                      <p className="text-xs text-text-muted mt-1">
+                        {t('notificationReport.legacyPreviewLength', { bytes: previewBytes })}
+                      </p>
+                    )}
+                    {previewBytes > 2000 && (
+                      <p role="status" className={previewBytes > 4096 ? 'text-xs text-error' : 'text-xs text-amber-500'}>
+                        {t(previewBytes > 4096 ? 'notificationReport.legacyLengthHigh' : 'notificationReport.legacyLengthWarning')}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
             )}
 
-            {testState && (
-              <div className="px-4 py-2 border-t border-border bg-bg-elevated text-xs">
-                {testState.status === 'sending' ? (
-                  <span className="text-text-muted">{t('notification.testSending')}</span>
-                ) : (
-                  <span className={testState.status === 'success' ? 'text-success' : 'text-error'}>
-                    {testState.status === 'success'
-                      ? t('notification.testSuccess')
-                      : t('notification.testFailed', { error: testState.error ?? '' })}
-                  </span>
-                )}
+            {(testing || channelDelivery?.result) && (
+              <div className="px-4 py-2 border-t border-border bg-bg-elevated text-xs text-text-secondary">
+                {testing && <div role="status">{t('notification.testSending')}</div>}
+                {channelDelivery?.result && <div>{describeResult(channelDelivery.result)}</div>}
               </div>
             )}
           </article>
@@ -678,7 +790,7 @@ export function NotificationSection() {
       })}
 
       {/* 最近一次发送状态（内存态，重启后清空） */}
-      {lastNotificationDispatch && (
+      {latest && (
         <div className="space-y-2">
           <div className="inline-flex items-center gap-1 text-sm font-bold text-text-primary">
             <span>{t('notification.lastSend')}</span>
@@ -690,26 +802,15 @@ export function NotificationSection() {
           <div className="mp-card px-4 py-3 text-xs space-y-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={clsx(
-                    'mp-pill',
-                    lastNotificationDispatch.ok === lastNotificationDispatch.total
-                      ? 'mp-pill-ok'
-                      : lastNotificationDispatch.ok > 0
-                        ? 'mp-pill-warn'
-                        : 'mp-pill-danger',
-                  )}
-                >
-                  {lastNotificationDispatch.ok === lastNotificationDispatch.total
-                    ? t('notification.lastSendSuccess')
-                    : lastNotificationDispatch.ok > 0
-                      ? t('notification.lastSendPartial')
-                      : t('notification.lastSendFailed')}
-                </span>
-                <span className="font-medium text-text-primary">
-                  {lastNotificationDispatch.ok}/{lastNotificationDispatch.total} 个渠道
-                </span>
-                {lastNotificationDispatch.source === 'test' && (
+                {deliveryStatuses.map((status) => {
+                  const count = latest.results.filter((result) => result.status === status).length;
+                  return count > 0 && (
+                    <span key={status} className={clsx('mp-pill', deliveryStatusPill[status])}>
+                      {t(`notification.deliveryStatus.${status}`)} {count}
+                    </span>
+                  );
+                })}
+                {latest.source === 'test' && (
                   <>
                     <span className="text-text-muted">·</span>
                     <span className="text-text-secondary">{t('notification.lastSendTest')}</span>
@@ -717,18 +818,9 @@ export function NotificationSection() {
                 )}
               </div>
               <span className="font-mono text-text-muted tabular-nums">
-                {formatClock(lastNotificationDispatch.at)}
+                {formatClock(latest.at)}
               </span>
             </div>
-            {lastNotificationDispatch.failures.slice(0, 3).map((failure) => (
-              <div
-                key={failure.id}
-                className="text-text-muted truncate"
-                title={failure.error ?? ''}
-              >
-                {channelLabelByType(failure.type)}：{failure.error ?? ''}
-              </div>
-            ))}
           </div>
         </div>
       )}

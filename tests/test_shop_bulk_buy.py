@@ -9,6 +9,8 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
+from maapetit.agent.network_recovery import NetworkRecovered
+from maapetit.agent.action import shop_bulk_buy as shop_bulk_buy_mod
 from maapetit.agent.action.shop_bulk_buy import (
     ITEM_CN_NAME,
     ITEM_ORDER,
@@ -280,6 +282,24 @@ class TestShopBulkBuy(unittest.TestCase):
         self.assertTrue(self.vision.is_reward_overlay(reward, cooking_vision=self.cooking_vision))
         self.assertFalse(self.vision.is_reward_overlay(m_min, cooking_vision=self.cooking_vision))
 
+    def test_purchase_modal_accepts_narrow_gap_but_rejects_joined_buttons(self) -> None:
+        frame = _build_purchase_modal(self.item_templates["meat"], at_max=False)
+        # The observed 594 px panel had only 14 px between the two buttons.
+        # Scale that layout to the 700 px synthetic panel.
+        cx, cy = 640, 524
+        dark = (48, 52, 56)
+        cream = (218, 235, 238)
+        frame[cy - 26:cy + 27, cx - 40:cx + 40] = dark
+        frame[cy - 26:cy + 27, cx - 8:cx + 8] = cream
+        self.assertIsNotNone(self.vision.detect_purchase_modal(frame))
+
+        # A wide continuous button or a small text highlight is not a separator.
+        frame[cy - 26:cy + 27, cx - 8:cx + 8] = dark
+        self.assertIsNone(self.vision.detect_purchase_modal(frame))
+        frame[cy - 5:cy + 5, cx - 8:cx + 8] = cream
+        self.assertIsNone(self.vision.detect_purchase_modal(frame))
+        self.assertEqual(self.vision.detect_unexpected_dialog_cancel(frame), (-1, -1))
+
     def test_validate_modal_rejects_substring_traps_forbidden_terms_and_visual_mismatch(self) -> None:
         m_meat = _build_purchase_modal(self.item_templates["meat"], at_max=False)
         modal = self.vision.detect_purchase_modal(m_meat)
@@ -291,6 +311,16 @@ class TestShopBulkBuy(unittest.TestCase):
             m_meat, modal, "meat", runtime=_ModalOCRStub(_modal_ocr_hits("肉"))
         )
         self.assertTrue(ok, reason)
+
+        # The stock icon can be read as '$'. Only the title uses the narrower
+        # region; forbidden text must still be checked across the whole dialog.
+        stock_row = (580, 218, 50, 20)
+        for text, expected in (("$10", (True, "")), ("前往兑换", (False, "forbidden_modal_keyword"))):
+            with self.subTest(stock=text):
+                hits = _modal_ocr_hits("肉")
+                hits[2] = OCRHit(text, stock_row)
+                result = self.vision.validate_modal_for_item(m_meat, modal, "meat", runtime=_ModalOCRStub(hits))
+                self.assertEqual(result, expected)
 
         # Visual icon mismatch must NEVER fall back to matching OCR text
         self.assertEqual(
@@ -608,6 +638,29 @@ class TestShopBulkBuy(unittest.TestCase):
         self.assertIn(-240, rt_scroll.scroll_dys)
         self.assertTrue(any(dy > 0 for dy in rt_scroll.scroll_dys))
 
+    def test_slider_waits_for_delayed_max_and_never_drags_twice(self) -> None:
+        grid = _build_shop_grid(self.item_templates)
+        reward = _build_reward_overlay(self.title_bgr, self.cont_bgr)
+        modals = {("meat", mx): _build_purchase_modal(self.item_templates["meat"], at_max=mx)
+                  for mx in (False, True)}
+        params = {"from_ui": True, "items": {"meat": True}, "loops": 1}
+        for delayed_frames, corrections in ((2, 0), (4, 1), (8, 2)):
+            with self.subTest(delayed_frames=delayed_frames):
+                rt = self._make_runtime(grid, reward, modals)
+                with (
+                    patch.object(self.vision, "is_slider_at_max", side_effect=[False] * delayed_frames + [True]),
+                    patch.object(rt, "click", wraps=rt.click) as clicks,
+                ):
+                    result = run_shop_bulk_buy(rt, params, vision=self.vision, cooking_vision=self.cooking_vision)
+                self.assertTrue(result.succeeded, result.stop_reason)
+                self.assertEqual(rt.swipes, 1)
+                self.assertEqual(rt.buy_clicks, 1)
+                modal = self.vision.detect_purchase_modal(modals[("meat", True)])
+                assert modal is not None
+                targets = [modal.slider_right_xy, modal.plus_btn_xy]
+                self.assertEqual([c.args[:2] for c in clicks.call_args_list if c.args[:2] in targets],
+                                 targets[:corrections])
+
     def test_run_aborts_fail_closed_on_wrong_tab_shift_vanish_insufficient_and_slider_stuck(self) -> None:
         grid = _build_shop_grid(self.item_templates)
         reward = _build_reward_overlay(self.title_bgr, self.cont_bgr)
@@ -686,6 +739,7 @@ class TestShopBulkBuy(unittest.TestCase):
         )
         self.assertFalse(res_slider.succeeded)
         self.assertEqual(res_slider.stop_reason, "slider_not_max")
+        self.assertEqual(rt_slider.swipes, 1)
         self.assertEqual(rt_slider.buy_clicks, 0)
         self.assertEqual(rt_slider.cancel_clicks, 1)
 
@@ -730,19 +784,63 @@ class TestShopBulkBuy(unittest.TestCase):
         self.assertEqual(metrics_mock.call_args.kwargs.get("stop_reason"), "")
 
         # NetworkReconnectGuard recovery that lands back in 3D world (shop closed) aborts safely
+        # and validates the tab using a fresh capture (NOT the stale frame carried in NetworkRecovered).
         rt_net = self._make_runtime(grid, reward, modals, tab_mode="no_shop")
+        initial_frame = grid.copy()
+        fresh_frame = np.full_like(grid, 90)
+        stale_frame = np.zeros((16, 16, 3), dtype=np.uint8)
+        cap_seq = [initial_frame, fresh_frame]
+        rt_net.capture = lambda: cap_seq.pop(0) if cap_seq else fresh_frame
+        seen_tab_frames: list[object] = []
+        orig_ensure_tab = shop_bulk_buy_mod._ensure_grocery_tab_active
+
+        def _spy_ensure_tab(rt, vis, fr, *, allow_switch=True):
+            seen_tab_frames.append(fr)
+            return orig_ensure_tab(rt, vis, fr, allow_switch=allow_switch)
+
         fake_guard_rec = SimpleNamespace(
-            check_and_recover=lambda *_a, **_kw: SimpleNamespace(fatal=False, recovered=True, status="recovered")
+            check_and_recover=lambda *_a, **_kw: NetworkRecovered(frame=stale_frame, retries_in_window=1)
         )
-        res_net = run_shop_bulk_buy(
-            rt_net,
-            {"from_ui": True, "items": {"meat": True, "egg": False, "milk": False}, "loops": 1},
-            vision=self.vision,
-            cooking_vision=self.cooking_vision,
-            network_guard=fake_guard_rec,
-        )
+        with patch.object(shop_bulk_buy_mod, "_ensure_grocery_tab_active", side_effect=_spy_ensure_tab):
+            res_net = run_shop_bulk_buy(
+                rt_net,
+                {"from_ui": True, "items": {"meat": True, "egg": False, "milk": False}, "loops": 1},
+                vision=self.vision,
+                cooking_vision=self.cooking_vision,
+                network_guard=fake_guard_rec,
+            )
         self.assertFalse(res_net.succeeded)
         self.assertEqual(res_net.stop_reason, "network_reconnected_shop_closed")
+        self.assertEqual(len(seen_tab_frames), 1)
+        self.assertIs(seen_tab_frames[0], fresh_frame)
+
+        # Manual stop (runtime.stopped=True) must preempt NetworkRecovered without extra capture or tab check.
+        rt_stopped = self._make_runtime(grid, reward, modals, tab_mode="no_shop")
+        stop_captures = {"n": 0}
+        orig_stop_capture = rt_stopped.capture
+
+        def _count_capture():
+            stop_captures["n"] += 1
+            return orig_stop_capture()
+
+        rt_stopped.capture = _count_capture
+
+        def _recover_then_stop(*_a, **_kw):
+            rt_stopped.stopped = True
+            return NetworkRecovered(frame=stale_frame, retries_in_window=1)
+
+        with patch.object(shop_bulk_buy_mod, "_ensure_grocery_tab_active") as ensure_tab_mock:
+            res_stopped = run_shop_bulk_buy(
+                rt_stopped,
+                {"from_ui": True, "items": {"meat": True, "egg": False, "milk": False}, "loops": 1},
+                vision=self.vision,
+                cooking_vision=self.cooking_vision,
+                network_guard=SimpleNamespace(check_and_recover=_recover_then_stop),
+            )
+        self.assertFalse(res_stopped.succeeded)
+        self.assertEqual(res_stopped.stop_reason, "manual_stop")
+        ensure_tab_mock.assert_not_called()
+        self.assertEqual(stop_captures["n"], 1)
 
 
 if __name__ == "__main__":

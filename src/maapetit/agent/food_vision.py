@@ -11,7 +11,7 @@ ratio. Find the [Z] keycap first, then check the adjacent gauge and food slot.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 from pathlib import Path
 from typing import Protocol
@@ -115,6 +115,11 @@ LOW_STAMINA_TOAST_CC_THRESHOLD = 0.78
 
 _HUNGER_ORANGE_LOWER = np.array((4, 135, 135), dtype=np.uint8)
 _HUNGER_ORANGE_UPPER = np.array((22, 255, 255), dtype=np.uint8)
+_IDLE_ORANGE_LOWER = np.array((2, 88, 85), dtype=np.uint8)
+_IDLE_ORANGE_UPPER = np.array((19, 255, 255), dtype=np.uint8)
+# At 2560x1440 downsampled to 720p the outlined zero can occupy 141 px
+# and score only 0.71 against the thin mask. Require the hole and two polls.
+_IDLE_ZERO_CC_THRESHOLD = 0.68
 
 
 class OCRHitLike(Protocol):
@@ -845,10 +850,12 @@ class FoodVision:
 
     def __init__(self, image_root: Path = RESOURCE / "image" / "exploration"):
         self._image_root = image_root
+        self._idle_zero_at: float | None = None
         self._z_tpl = self._load_bgr("food_z_key.png")
         self._empty_gray = self._load_gray("food_empty.png")
         self._zero_mask = self._load_gray("food_zero_mask.png")
         self._no_stamina_gray = self._load_gray("food_no_stamina.png")
+        self._ui_blocked_gray = self._load_gray("food_ui_blocked.png")
         self._z_templates = self._scaled_hud_templates(self._z_tpl) if self._z_tpl is not None else ()
         self._empty_templates = self._scaled_hud_templates(self._empty_gray) if self._empty_gray is not None else ()
         if self._zero_mask is not None:
@@ -889,8 +896,15 @@ class FoodVision:
         return self._no_stamina_gray is not None
 
     def _match_low_stamina_toast(self, frame: Frame) -> float:
-        """Match the stamina text and confirm the charcoal pill at the same height."""
-        reference = self._no_stamina_gray
+        return self._match_tool_toast(frame, self._no_stamina_gray)
+
+    def eat_rejected(self, frame: Frame) -> bool:
+        """Recognize 当前状态无法打开界面, which can follow a rejected Z during a tool swing."""
+        return self._match_tool_toast(frame, self._ui_blocked_gray) >= LOW_STAMINA_TOAST_CC_THRESHOLD
+
+    @staticmethod
+    def _match_tool_toast(frame: Frame, reference: Frame | None) -> float:
+        """Match the text and confirm the charcoal pill at the same height."""
         if reference is None:
             return 0.0
 
@@ -927,7 +941,9 @@ class FoodVision:
             best = max(best, score)
         return best
 
-    def _match_hunger_zero(self, frame: Frame, key_xy: tuple[int, int] | None) -> float:
+    def _match_hunger_zero(
+        self, frame: Frame, key_xy: tuple[int, int] | None, *, adaptive: bool = False,
+    ) -> float:
         """Require a single hollow zero in the short band to the left of the food key."""
         template = self._zero_shape
         if template is None or not template.size:
@@ -938,15 +954,42 @@ class FoodVision:
         else:
             kx, ky = key_xy
             x, y, w, h = kx - 87, ky - 51, 48, 39
-        hsv = cv2.cvtColor(frame[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)
-        orange = cv2.inRange(hsv, _HUNGER_ORANGE_LOWER, _HUNGER_ORANGE_UPPER)
+        patch = frame[y:y + h, x:x + w]
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        if not adaptive:
+            orange = cv2.inRange(hsv, _HUNGER_ORANGE_LOWER, _HUNGER_ORANGE_UPPER)
+            return self._score_zero_mask(orange, template, adaptive=False)
+
+        orange = cv2.inRange(hsv, _IDLE_ORANGE_LOWER, _IDLE_ORANGE_UPPER)
+        if cv2.countNonZero(orange) < 45:
+            return 0.0
+        # Keep the dim-digit detector. On yellow grass the red-blue difference
+        # can be as strong as the digit, so retry with red-green contrast.
+        chroma = cv2.subtract(patch[:, :, 2], patch[:, :, 0])
+        chroma[orange == 0] = 0
+        threshold, _ = cv2.threshold(chroma, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+        _, strokes = cv2.threshold(chroma, max(48, threshold), 255, cv2.THRESH_BINARY)
+        score = self._score_zero_mask(strokes, template, adaptive=True)
+        if score >= _IDLE_ZERO_CC_THRESHOLD:
+            return score
+
+        # At 1440p the solid strokes have R-G near 93. Blended edge pixels
+        # can add a column to the 11 px glyph. Keep only its orange core.
+        red_green = cv2.subtract(patch[:, :, 2], patch[:, :, 1])
+        orange[red_green < 64] = 0
+        return max(score, self._score_zero_mask(orange, template, adaptive=True))
+
+    @staticmethod
+    def _score_zero_mask(orange: Frame, template: Frame, *, adaptive: bool) -> float:
+        """Both color passes must isolate a single hollow digit in the same HUD band."""
         if cv2.countNonZero(orange) < 45:
             return 0.0
 
         _, labels, stats, _ = cv2.connectedComponentsWithStats(orange)
         best = 0.0
+        max_area = 165 if adaptive else 135
         for idx, (sx, sy, sw, sh, area) in enumerate(stats[1:], start=1):
-            if not (45 <= area <= 135 and 7 <= sw <= 16 and 11 <= sh <= 21):
+            if not (45 <= area <= max_area and 7 <= sw <= 16 and 11 <= sh <= 21):
                 continue
             # Reject the zero in a multi-digit number. Ignore orange objects elsewhere in the ROI.
             row = orange[sy:sy + sh]
@@ -955,6 +998,16 @@ class FoodVision:
             glyph = labels[sy:sy + sh, sx:sx + sw] == idx
             if float(np.mean(glyph[sh // 3:2 * sh // 3, sw // 3:2 * sw // 3])) > 0.35:
                 continue
+            if adaptive:
+                # Reject open digits, 6/9 and the two smaller holes of an 8.
+                if abs(sx + sw / 2 - 26) > 9 or abs(sy + sh / 2 - 21) > 9:
+                    continue
+                holes = cv2.connectedComponentsWithStats((~np.pad(glyph, 1)).astype(np.uint8))[2][2:]
+                if len(holes) != 1:
+                    continue
+                _, hy, _, hh, _ = holes[0]
+                if hh < sh * 0.42 or abs(hy - 1 + hh / 2 - sh / 2) > sh * 0.14:
+                    continue
             normalized = cv2.resize(glyph.astype(np.uint8) * 255, template.shape[::-1], interpolation=cv2.INTER_LINEAR)
             score = float(cv2.matchTemplate(normalized, template, cv2.TM_CCOEFF_NORMED)[0, 0])
             best = max(best, score)
@@ -1000,10 +1053,27 @@ class FoodVision:
             best = max(best, float(cv2.minMaxLoc(valid)[1]))
         return best
 
+    def inspect_resident(self, frame: Frame, *, hud_clear: bool, now: float) -> FoodStatus:
+        """Confirm a faint standalone zero on two idle polls, without waiting for a tool toast."""
+        status, key = self._inspect_with_key(frame)
+        previous = self._idle_zero_at
+        self._idle_zero_at = None
+        if not hud_clear or status.should_eat or not status.food_configured:
+            return status
+        if key is None or self._match_hunger_zero(frame, key, adaptive=True) < _IDLE_ZERO_CC_THRESHOLD:
+            return status
+        self._idle_zero_at = now
+        if previous is not None and 0.0 < now - previous <= 1.5:
+            return replace(status, hunger_zero=True)
+        return status
+
     def inspect(self, frame: Frame) -> FoodStatus:
         """Detect the visible food slot and whether the gauge or toast requires eating."""
+        return self._inspect_with_key(frame)[0]
+
+    def _inspect_with_key(self, frame: Frame) -> tuple[FoodStatus, tuple[int, int] | None]:
         if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280 or not self.ready:
-            return FoodStatus(False, False, False)
+            return FoodStatus(False, False, False), None
 
         key = self._locate_z_keycap(frame)
         zero_score = self._match_hunger_zero(frame, key)
@@ -1016,4 +1086,4 @@ class FoodVision:
             food_configured=key is not None and empty_score < EMPTY_SLOT_GRAY_CC_THRESHOLD,
             low_stamina_toast=toast_score >= LOW_STAMINA_TOAST_CC_THRESHOLD,
             toast_score=toast_score,
-        )
+        ), key

@@ -11,9 +11,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 import ctypes
 from ctypes import wintypes
-import json
 import os
-import re
 import time as wall_time
 from typing import Protocol
 
@@ -21,8 +19,20 @@ import cv2
 import numpy as np
 from maa.custom_action import CustomAction
 
-from maapetit.agent.account_state import load_account_state, save_account_state
+from maapetit.agent.fishing_stats import detect_account_key
 from maapetit.agent.img_types import Frame
+from maapetit.agent.redeem_codes import (
+    REDEEM_DEFINITE_TERMINAL_KEYWORDS,
+    REDEEM_FALLBACK_TERMINAL_KEYWORDS,
+    REDEEM_NON_TERMINAL_HINTS,
+    classify_redeem_message,
+    is_terminal_redeem_message,
+    load_active_redeem_codes,
+    load_done_redeem_codes,
+    parse_redeem_codes,
+    record_redeem_code_outcome,
+    set_active_account_key,
+)
 from maapetit.agent.claim_assist import (
     ClaimOCRRuntime,
     ENCYCLOPEDIA_CAPSULE_ROI,
@@ -44,7 +54,7 @@ from maapetit.agent.claim_assist import (
     load_resource_bgr,
 )
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.daily.runtime import RESOURCE, Runtime
+from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import task_time
 
@@ -165,6 +175,8 @@ class ClaimTaskRuntime(ClaimOCRRuntime, Protocol):
         allow_brief_focus: bool = ...,
     ) -> bool: ...
     def log(self, message: str, /, *, detail: bool = ...) -> None: ...
+    # `_wait_phone_render` 的宽限循环靠它做可中断的短睡眠（ty 需要显式声明才能通过）。
+    def sleep(self, seconds: float) -> None: ...
 
 
 def _is_main_hud(runtime: ClaimOCRRuntime, frame: Frame | None) -> bool:
@@ -188,6 +200,29 @@ def _is_phone_open(runtime: ClaimOCRRuntime, frame: Frame | None) -> bool:
     return runtime.find_text(PHONE_APP_KEYWORDS, roi=PHONE_APPS_ROI, frame=frame, exact=True) is not None
 
 
+PHONE_RENDER_GRACE_S = 3.0
+
+
+def _wait_phone_render(runtime: ClaimTaskRuntime, timeout_s: float = PHONE_RENDER_GRACE_S) -> bool:
+    """等手机面板把内容渲染出来（#363 的空白加载帧窗口）。
+
+    手机面板弹出后会先出现一张空白/半渲染的卡片，此时画面既不是主界面、也认不出手机图标。
+    这里在独立的 deadline 循环里等待，可被 ``runtime.stopped`` 立即中断，返回 True 即表示
+    手机已可识别；返回 False 表示超时、被停止，或画面回到了主界面（Esc 没有生效）。
+    """
+    deadline = task_time.monotonic() + max(0.0, timeout_s)
+    while not runtime.stopped and task_time.monotonic() < deadline:
+        runtime.sleep(0.25)
+        if runtime.stopped:
+            return False
+        frame = runtime.capture()
+        if _is_phone_open(runtime, frame):
+            return True
+        if _is_main_hud(runtime, frame):
+            return False
+    return False
+
+
 def _ensure_phone_open(runtime: ClaimTaskRuntime) -> bool:
     """Ensure the in-game Phone menu is open (background: invisible Esc -> idle-yielded brief-focus Esc)."""
     close_tpl = load_resource_bgr("ui/close_x.png")
@@ -207,13 +242,22 @@ def _ensure_phone_open(runtime: ClaimTaskRuntime) -> bool:
                 # 3D locked-cursor mode ignores background keys: wait for user keyboard/mouse pause,
                 # pulse Esc briefly (~0.3s), and immediately restore the user's foreground window.
                 runtime.press_key(27, post_delay=0.8, allow_brief_focus=True)
+            # #363：等待渲染用独立的内层循环，不再通过 continue 消耗外层 4 次重试；
+            # 每次真正发过 Esc 都重新开始等待，后台 Esc 被游戏吞掉时这里会很快退出再重试一次。
+            if _wait_phone_render(runtime):
+                return True
             continue
+        if runtime.stopped:
+            return False
         # Some other sub-page is open: close via top-right X or Esc.
         pt = _match_template_center(frame, close_tpl, CLOSE_X_ROI, threshold=0.78)
         if pt is not None:
             runtime.click(pt[0], pt[1], post_delay=0.7)
         else:
             runtime.press_key(27, post_delay=0.7, allow_brief_focus=(attempt >= 1))
+    # #367 评审：四次重试都失败时也要先看停止标志，别在已被叫停的情况下再截图判定。
+    if runtime.stopped:
+        return False
     return _is_phone_open(runtime, runtime.capture())
 
 
@@ -702,116 +746,35 @@ def _set_clipboard_text(text: str) -> bool:
 
 
 def _parse_redeem_codes(raw: str) -> list[str]:
-    tokens = re.split(r"[\s,，;；|、]+", str(raw or "").strip())
-    seen: set[str] = set()
-    codes: list[str] = []
-    for tok in tokens:
-        code = tok.strip()
-        if not code or code in seen:
-            continue
-        seen.add(code)
-        codes.append(code)
-    return codes
+    return parse_redeem_codes(raw)
 
 
 def _load_builtin_redeem_codes() -> list[str]:
-    path = RESOURCE / "data" / "redeem_codes.json"
-    if not path.is_file():
-        return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except Exception:
-        return []
-    raw = data.get("codes") if isinstance(data, dict) else data
-    if not isinstance(raw, list):
-        return []
-    return _parse_redeem_codes(" ".join(str(x) for x in raw if x))
+    codes, _catalog, _expired = load_active_redeem_codes(allow_remote=True)
+    return codes
 
 
-def _load_done_redeem_codes() -> set[str]:
-    state = load_account_state()
-    uid = str(state.get("current_uid") or "default")
-    bucket = state.get("accounts", {}).get(uid, {}) if isinstance(state.get("accounts"), dict) else {}
-    done = bucket.get("redeemed_codes", []) if isinstance(bucket, dict) else []
-    return {str(c).strip() for c in done if str(c).strip()}
+def _load_done_redeem_codes(account_key: str | None = None) -> set[str]:
+    return load_done_redeem_codes(account_key=account_key)
 
 
-def _mark_redeem_code_done(code: str) -> None:
-    state = load_account_state()
-    uid = str(state.get("current_uid") or "default")
-    accounts = state.setdefault("accounts", {})
-    if not isinstance(accounts, dict):
-        accounts = {}
-        state["accounts"] = accounts
-    bucket = accounts.setdefault(uid, {})
-    if not isinstance(bucket, dict):
-        bucket = {}
-        accounts[uid] = bucket
-    done = bucket.setdefault("redeemed_codes", [])
-    if not isinstance(done, list):
-        done = []
-        bucket["redeemed_codes"] = done
-    if code not in done:
-        done.append(code)
-    save_account_state(state)
-
-
-REDEEM_NON_TERMINAL_HINTS = (
-    "频繁",
-    "冷却",
-    "网络",
-    "服务器",
-    "连接",
-    "超时",
-    "繁忙",
-    "重试",
-    "稍后再试",
-    "稍候再试",
-    "系统错误",
-    "系统繁忙",
-    "系统异常",
-    "系统维护",
-    "未开启",
-    "尚未",
-    "暂未",
-    "未成功",
-    "不成功",
-)
-REDEEM_DEFINITE_TERMINAL_KEYWORDS = (
-    "兑换成功",
-    "已被使用",
-    "已使用",
-    "已兑换",
-    "已领取",
-    "已被领完",
-    "已领完",
-    "已用完",
-    "重复兑换",
-    "过期",
-    "失效",
-    "不存在",
-    "上限",
-    "兑换码错误",
-    "格式错误",
-    "输入错误",
-    "有误",
-    "不匹配",
-)
-REDEEM_FALLBACK_TERMINAL_KEYWORDS = ("成功", "重复", "无效")
+def _mark_redeem_code_done(
+    code: str,
+    *,
+    account_key: str | None = None,
+    status: str = "redeemed",
+    message: str = "",
+) -> None:
+    record_redeem_code_outcome(
+        code,
+        account_key=account_key,
+        status="invalid" if status == "invalid" else "redeemed",
+        message=message,
+    )
 
 
 def _is_terminal_redeem_message(msg_text: str) -> bool:
-    text = str(msg_text or "").strip()
-    if not text:
-        return False
-    # Explicit transient / maintenance / pre-open notices must never blacklist a code.
-    if any(kw in text for kw in ("未开启", "尚未开启", "暂未开启")):
-        return False
-    if any(kw in text for kw in REDEEM_DEFINITE_TERMINAL_KEYWORDS):
-        return True
-    if any(kw in text for kw in REDEEM_NON_TERMINAL_HINTS):
-        return False
-    return any(kw in text for kw in REDEEM_FALLBACK_TERMINAL_KEYWORDS)
+    return is_terminal_redeem_message(msg_text)
 
 
 def _has_redeem_inline_error(frame: Frame | None) -> bool:
@@ -843,47 +806,62 @@ def _wait_redeem_submit_ready(runtime: Runtime, timeout: float = 7.5) -> bool:
 
 @agent_action("maapetit.redeem_codes")
 class RedeemCodesAction(CustomAction):
-    """Redeem built-in and custom gift codes via 手机 -> 设置 -> 账号 -> 前往兑换."""
+    """Redeem online/fallback and custom gift codes via 手机 -> 设置 -> 账号 -> 前往兑换."""
 
     def run(self, context, argv):
         runtime = Runtime(context, allow_background=True)
         params = parse_custom_param(argv.custom_action_param)
         use_builtin = bool(params.get("use_builtin", True))
         custom_codes = _parse_redeem_codes(str(params.get("codes") or ""))
-        done_codes = _load_done_redeem_codes()
+
+        # Detect the active game UID from the bottom-right HUD watermark (same detector as fishing_stats)
+        # so multi-account redemption records stay strictly isolated per UID.
+        initial_frame = runtime.capture()
+        account_key = detect_account_key(runtime, frame=initial_frame)
+        if account_key is not None:
+            try:
+                set_active_account_key(account_key)
+            except Exception:
+                pass
+            done_codes = _load_done_redeem_codes(account_key)
+        else:
+            # Never fall back to another account's stale current_uid when OCR misses.
+            done_codes = _load_done_redeem_codes("default")
+
+        candidate_codes: list[str] = []
+        if use_builtin:
+            for c in _load_builtin_redeem_codes():
+                if c not in candidate_codes:
+                    candidate_codes.append(c)
+        for c in custom_codes:
+            if c not in candidate_codes:
+                candidate_codes.append(c)
 
         codes: list[str] = []
         skipped_codes: set[str] = set()
-        if use_builtin:
-            for c in _load_builtin_redeem_codes():
-                if c in done_codes:
-                    skipped_codes.add(c)
-                    continue
-                if c not in codes:
-                    codes.append(c)
-        for c in custom_codes:
+        for c in candidate_codes:
             if c in done_codes:
                 skipped_codes.add(c)
                 continue
-            if c not in codes:
-                codes.append(c)
+            codes.append(c)
 
         skipped_total = len(skipped_codes)
         if not codes:
             if skipped_total > 0:
                 runtime.log(f"【兑换码兑换】共 {skipped_total} 个兑换码均已记录兑换过，无需重复兑换。")
             else:
-                runtime.log("未填写兑换码且未启用内置兑换码，已跳过。")
+                runtime.log("未填写兑换码且未启用在线兑换码，已跳过。")
             return True
 
         gear_tpl = load_resource_bgr("ui/phone_settings.png")
         acct_tpl = load_resource_bgr("ui/settings_account.png")
 
         skip_note = f"（已跳过 {skipped_total} 个已记录兑换码）" if skipped_total else ""
-        runtime.log(f"开始执行【兑换码兑换】（待提交 {len(codes)} 个{skip_note}）……")
+        acct_note = "，已绑定当前账号 UID" if account_key is not None else ""
+        runtime.log(f"开始执行【兑换码兑换】（待提交 {len(codes)} 个{skip_note}{acct_note}）……")
 
         # 1. Navigate to 设置 -> 账号 (skip if redeem modal or account page is already open).
-        frame = runtime.capture()
+        frame = initial_frame if initial_frame is not None else runtime.capture()
         in_modal = runtime.find_text(("请输入兑换码", "输入兑换码"), roi=REDEEM_MODAL_TITLE_ROI, frame=frame) is not None
         in_account = in_modal or runtime.find_text("前往兑换", roi=REDEEM_GO_ROI, frame=frame) is not None
         if not in_account:
@@ -892,8 +870,30 @@ class RedeemCodesAction(CustomAction):
                 if not _ensure_phone_open(runtime):
                     runtime.log("未能打开手机界面，跳过兑换码兑换。")
                     return False
-                frame = runtime.capture()
-                gear_pt = _match_template_center(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.74) or PHONE_SETTINGS_FALLBACK
+                # #363：手机面板弹出后会先出现一张空白加载帧，若此时直接点齿轮（或按坐标兜底）必然失败。
+                # 这里先等内容真正渲染出来（最长 5 秒），期间若手机被收起就重开一次。
+                # 全程使用 task_time + runtime.sleep，并随时响应停止，避免用户暂停后仍阻塞。
+                gear_pt = None
+                load_deadline = task_time.monotonic() + 5.0
+                while not runtime.stopped and task_time.monotonic() < load_deadline:
+                    frame = runtime.capture()
+                    if frame is not None:
+                        gear_pt = _match_template_center(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.74)
+                        if gear_pt is not None:
+                            break
+                        if _is_main_hud(runtime, frame) and not _ensure_phone_open(runtime):
+                            break
+                    runtime.sleep(0.25)
+                if runtime.stopped:
+                    return False
+                if gear_pt is None:
+                    # 模板始终没命中时，只有确认手机内容已就绪才用坐标兜底；
+                    # 仍是空白加载帧就安全退出，避免在空面板上盲点。
+                    if not _is_phone_open(runtime, runtime.capture()):
+                        runtime.log("手机界面未渲染出内容（空白加载帧），已安全返回。")
+                        _finish_phone_subpage(runtime)
+                        return False
+                    gear_pt = PHONE_SETTINGS_FALLBACK
                 runtime.click(gear_pt[0], gear_pt[1], post_delay=0.9)
                 if runtime.wait_for_text("设置", roi=SETTINGS_HEADER_ROI, timeout=4.0) is None:
                     runtime.log("未能进入设置界面，已安全返回。")
@@ -909,6 +909,25 @@ class RedeemCodesAction(CustomAction):
                     runtime.log("未在设置→账号页找到「前往兑换」，已安全返回。")
                     _finish_phone_subpage(runtime)
                     return False
+
+        # Second chance to bind UID after reaching Settings -> Account if initial HUD frame was occluded.
+        if account_key is None:
+            late_frame = runtime.capture()
+            late_key = detect_account_key(runtime, frame=late_frame)
+            if late_key is not None:
+                account_key = late_key
+                try:
+                    set_active_account_key(account_key)
+                except Exception:
+                    pass
+                done_codes = _load_done_redeem_codes(account_key)
+                codes = [c for c in candidate_codes if c not in done_codes]
+                if not codes:
+                    _finish_phone_subpage(runtime)
+                    runtime.log(f"【兑换码兑换】识别当前账号后确认共 {len(candidate_codes)} 个兑换码均已兑换，已跳过。")
+                    return True
+
+        target_account_key = account_key or "default"
 
         # 2. Redeem each code sequentially using the built-in paste button (IME-safe!).
         succeeded = 0
@@ -980,8 +999,14 @@ class RedeemCodesAction(CustomAction):
                         msg_text = " ".join(h.text.strip() for h in body_hits if h.text.strip())
                         if "成功" in msg_text:
                             succeeded += 1
-                        if _is_terminal_redeem_message(msg_text):
-                            _mark_redeem_code_done(code)
+                        outcome = classify_redeem_message(msg_text)
+                        if outcome != "transient":
+                            _mark_redeem_code_done(
+                                code,
+                                account_key=target_account_key,
+                                status=outcome,
+                                message=msg_text,
+                            )
                         runtime.log(f"兑换码 {code}：{msg_text or '已提交'}", detail=True)
                         if runtime.click_text("确认", roi=REDEEM_CONFIRM_ROI, post_delay=0.65, exact=True) is None:
                             runtime.click(REDEEM_CONFIRM_FALLBACK[0], REDEEM_CONFIRM_FALLBACK[1], post_delay=0.65)
@@ -992,8 +1017,14 @@ class RedeemCodesAction(CustomAction):
                     if _has_redeem_inline_error(res_frame):
                         err_hits = runtime.ocr(roi=REDEEM_INLINE_ERR_ROI, frame=res_frame)
                         msg_text = " ".join(h.text.strip() for h in err_hits if h.text.strip())
-                        if _is_terminal_redeem_message(msg_text):
-                            _mark_redeem_code_done(code)
+                        outcome = classify_redeem_message(msg_text)
+                        if outcome != "transient":
+                            _mark_redeem_code_done(
+                                code,
+                                account_key=target_account_key,
+                                status=outcome,
+                                message=msg_text,
+                            )
                         runtime.log(f"兑换码 {code}：{msg_text or '内联提示失败'}", detail=True)
                         resolved = True
                         break
