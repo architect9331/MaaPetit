@@ -80,10 +80,7 @@ pub use commands::update::{
     fallback_update, move_file_to_old, try_begin_update_install, verify_update_restart,
 };
 pub use commands::user_routes::{delete_user_route, list_routes, save_user_route};
-pub use commands::utils::{
-    emit_callback_event, emit_state_changed, get_app_data_dir, get_exe_directory, get_logs_dir,
-    normalize_path, set_runtime_dirs, set_user_agent_runtime,
-};
+pub use commands::utils::{emit_callback_event, emit_state_changed, set_user_agent_runtime};
 pub use commands::window_hold::{acquire_window_hold, release_window_hold};
 pub use events::{CoreEvent, EventBus, EventSink};
 pub use mouse_guard::{is_armed as mouse_guard_is_armed, maybe_run_cli as run_mouse_guard_cli};

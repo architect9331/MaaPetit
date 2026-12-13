@@ -1,7 +1,8 @@
 //! UID-scoped journals shared with Python AccountState.
-use super::utils::{get_app_data_dir, get_exe_directory};
+use maapetit_storage::read_json;
+use maapetit_storage::{get_app_data_dir, get_exe_directory};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub(super) fn valid_account_key(key: &str) -> bool {
     key.strip_prefix("CN:").is_some_and(|uid| {
@@ -16,19 +17,6 @@ fn account_path(key: &str) -> Result<PathBuf, String> {
     Ok(get_app_data_dir()?
         .join("config/accounts/CN")
         .join(format!("{}.json", &key[3..])))
-}
-
-pub(super) fn read_json(path: &Path) -> Result<Option<Value>, String> {
-    if !path.is_file() {
-        return Ok(None);
-    }
-    if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > 64 * 1024 * 1024 {
-        return Err("账号状态文件超过 64 MiB。".into());
-    }
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map(Some)
-        .map_err(|_| format!("账号 JSON 格式无效：{}", path.display()))
 }
 
 pub(super) fn read_role(key: &str) -> Result<Value, String> {

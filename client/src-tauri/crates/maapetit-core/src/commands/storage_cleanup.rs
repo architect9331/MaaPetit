@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::maa_library;
 use super::types::MaaState;
-use super::utils::get_app_data_dir;
+use maapetit_storage::get_app_data_dir;
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub const DEBUG_DIR: &str = "debug";

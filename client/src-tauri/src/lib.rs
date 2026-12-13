@@ -2,7 +2,7 @@ mod commands;
 mod tray;
 
 use maapetit_core::{self as runtime, AppConfigState, MaaState};
-pub use maapetit_core::{get_exe_directory, init_cli, is_elevated, run_mouse_guard_cli};
+pub use maapetit_core::{init_cli, is_elevated, run_mouse_guard_cli};
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
@@ -149,7 +149,7 @@ fn session_marker_json() -> Option<String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 日志目录：exe 目录/debug/logs（与前端日志同目录）
-    let logs_dir = runtime::get_logs_dir();
+    let logs_dir = maapetit_storage::get_logs_dir();
 
     // 确保日志目录存在
     let _ = std::fs::create_dir_all(&logs_dir);
@@ -207,7 +207,7 @@ pub fn run() {
             ));
 
             // 加载 interface.json（含 import 处理和翻译）
-            match runtime::get_exe_directory() {
+            match maapetit_storage::get_exe_directory() {
                 Ok(exe_dir) => {
                     app_config.load_interface(&exe_dir);
                 }
@@ -217,7 +217,7 @@ pub fn run() {
             }
 
             // 加载配置文件
-            match runtime::get_app_data_dir() {
+            match maapetit_storage::get_app_data_dir() {
                 Ok(data_dir) => {
                     app_config.load_config(&data_dir);
 
@@ -249,7 +249,7 @@ pub fn run() {
             app.manage(app_config.clone());
             let aggregator = Arc::new(
                 maapetit_aggregator::AggregatorState::new(
-                    runtime::get_app_data_dir()
+                    maapetit_storage::get_app_data_dir()
                         .ok()
                         .map(|d| d.join("cache").join("aggregator")),
                 )
@@ -336,7 +336,7 @@ pub fn run() {
             app.manage(maa_state);
 
             // 创建主窗口前清理可重建的 WebView2 磁盘缓存（此时 WebView2 尚未锁定文件）
-            if let Ok(data_dir) = runtime::get_app_data_dir() {
+            if let Ok(data_dir) = maapetit_storage::get_app_data_dir() {
                 let stats = runtime::run_pre_window_cleanup(&data_dir);
                 if stats.deleted_files > 0 {
                     log::info!(
@@ -390,7 +390,7 @@ pub fn run() {
 
                 #[cfg(target_os = "windows")]
                 {
-                    if let Ok(data_dir) = runtime::get_app_data_dir() {
+                    if let Ok(data_dir) = maapetit_storage::get_app_data_dir() {
                         builder =
                             builder.data_directory(data_dir.join("cache").join("webview_data"));
                     }

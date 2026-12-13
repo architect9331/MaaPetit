@@ -187,7 +187,7 @@ fn telemetry_lock() -> &'static Mutex<TelemetryBuffer> {
 }
 
 fn endpoint_file_path() -> Option<PathBuf> {
-    maapetit_core::get_app_data_dir()
+    maapetit_storage::get_app_data_dir()
         .ok()
         .map(|d| d.join("debug").join(ENDPOINT_FILENAME))
 }
@@ -939,7 +939,7 @@ fn create_overlay_window(
 
     #[cfg(target_os = "windows")]
     {
-        if let Ok(data_dir) = maapetit_core::get_app_data_dir() {
+        if let Ok(data_dir) = maapetit_storage::get_app_data_dir() {
             builder = builder.data_directory(data_dir.join("cache").join("webview_data"));
         }
     }

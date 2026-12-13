@@ -35,7 +35,7 @@ use super::task_diagnostics::{
     self, DiagnosticLogs, ImageBundle, ImageBundleError, RouteTelemetryStart, TaskEvidenceStart,
 };
 use super::types::ControllerInfo;
-use super::utils::get_logs_dir;
+use maapetit_storage::get_logs_dir;
 use super::app_config::AppConfigState;
 
 /// Sentry 客户端守卫；持有期间遥测生效，置为 None 即关闭并 flush。

@@ -657,7 +657,7 @@ fn create_overlay_window(app: &AppHandle, options: &FishingOverlayOptions) -> Re
 
     #[cfg(target_os = "windows")]
     {
-        if let Ok(data_dir) = maapetit_core::get_app_data_dir() {
+        if let Ok(data_dir) = maapetit_storage::get_app_data_dir() {
             builder = builder.data_directory(data_dir.join("cache").join("webview_data"));
         }
     }

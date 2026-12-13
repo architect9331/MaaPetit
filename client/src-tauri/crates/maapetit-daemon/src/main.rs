@@ -266,7 +266,7 @@ async fn serve_until_shutdown(
 
 /// 初始化核心状态并运行守护进程主循环。
 fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
-    runtime::set_runtime_dirs(Some(dirs.base_dir.clone()), Some(dirs.data_dir.clone()));
+    maapetit_storage::set_runtime_dirs(Some(dirs.base_dir.clone()), Some(dirs.data_dir.clone()));
     runtime::set_user_agent_runtime("Headless");
 
     log::info!(
@@ -343,8 +343,8 @@ fn main() -> ExitCode {
     let dirs = match resolve_dirs(
         cli.base_dir.as_deref(),
         cli.data_dir.as_deref(),
-        runtime::get_exe_directory,
-        runtime::get_app_data_dir,
+        maapetit_storage::get_exe_directory,
+        maapetit_storage::get_app_data_dir,
     ) {
         Ok(dirs) => dirs,
         Err(err) => {

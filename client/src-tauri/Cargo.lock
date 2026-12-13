@@ -3002,6 +3002,7 @@ dependencies = [
  "maapetit-aggregator",
  "maapetit-credentials",
  "maapetit-hdr",
+ "maapetit-storage",
  "machine-uid",
  "notify-rust",
  "os_info",
@@ -3042,6 +3043,7 @@ dependencies = [
  "log",
  "maapetit-aggregator",
  "maapetit-core",
+ "maapetit-storage",
  "serde_json",
  "tokio",
 ]
@@ -3073,6 +3075,13 @@ dependencies = [
  "serde_json",
  "tokio",
  "urlencoding",
+]
+
+[[package]]
+name = "maapetit-storage"
+version = "2.7.1-maapetit.25"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -3234,6 +3243,7 @@ dependencies = [
  "maapetit-aggregator",
  "maapetit-core",
  "maapetit-notification",
+ "maapetit-storage",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

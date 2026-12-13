@@ -21,7 +21,8 @@ use maa_framework::resource::Resource;
 use maa_framework::tasker::Tasker;
 
 use super::types::{AgentConfig, ControllerInfo, MaaState, TaskConfig};
-use super::utils::{emit_callback_event, get_logs_dir, handle_task_callback, normalize_path};
+use maapetit_storage::{get_logs_dir, normalize_path};
+use super::utils::{emit_callback_event, handle_task_callback};
 use regex::Regex;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};

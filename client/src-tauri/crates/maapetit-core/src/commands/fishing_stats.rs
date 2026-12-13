@@ -7,8 +7,9 @@ use serde_json::{json, Value};
 
 use crate::events::{CoreEvent, EventBus};
 
-use super::account_state::{read_json, valid_account_key};
-use super::utils::{get_app_data_dir, write_atomic};
+use super::account_state::valid_account_key;
+use maapetit_storage::read_json;
+use maapetit_storage::{get_app_data_dir, write_atomic};
 
 fn stats_file_path(root: &Path, key: &str) -> Result<PathBuf, String> {
     if key == "default" {

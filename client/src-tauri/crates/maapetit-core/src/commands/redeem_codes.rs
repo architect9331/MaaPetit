@@ -9,8 +9,10 @@ use serde_json::{json, Map, Value};
 
 use crate::events::{CoreEvent, EventBus};
 
-use super::account_state::{read_json, valid_account_key};
-use super::utils::{build_user_agent, get_app_data_dir, get_exe_directory, write_atomic};
+use super::account_state::valid_account_key;
+use maapetit_storage::read_json;
+use maapetit_storage::{get_app_data_dir, get_exe_directory, write_atomic};
+use super::utils::build_user_agent;
 
 pub const REDEEM_CODES_API_URL: &str = "https://petiti-planet.holyfox.net/api/codes";
 const CACHE_TTL_SECS: i64 = 10 * 60;

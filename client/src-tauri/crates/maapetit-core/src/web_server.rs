@@ -24,6 +24,7 @@ use rust_embed::RustEmbed;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use maapetit_aggregator::{AggregatorError, AggregatorFetchRequest, AggregatorMutateRequest, AggregatorState};
+use maapetit_storage::normalize_path;
 use crate::commands::{
     app_config::AppConfigState,
     maa_agent::{start_tasks_impl, stop_agent_impl},
@@ -36,7 +37,7 @@ use crate::commands::{
         ReleaseControllerOutcome,
     },
     types::{AgentConfig, ControllerConfig, ControllerInfo, MaaState, TaskConfig},
-    utils::{emit_callback_event, emit_config_changed, emit_state_changed, normalize_path},
+    utils::{emit_callback_event, emit_config_changed, emit_state_changed},
     window_hold::{acquire_window_hold, release_window_hold},
 };
 use crate::events::EventBus;
@@ -1022,7 +1023,7 @@ pub async fn start_web_server(
     // 提供前端页面（方便热更新前端），否则使用编译时内嵌的前端资源
     #[cfg(not(debug_assertions))]
     {
-        let external_dist = crate::commands::utils::get_exe_directory()
+        let external_dist = maapetit_storage::get_exe_directory()
             .ok()
             .map(|dir| dir.join("dist"))
             .filter(|dir| dir.exists());

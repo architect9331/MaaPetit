@@ -19,7 +19,8 @@ use super::types::{
     AdbDevice, ConnectionStatus, ControllerConfig, GamescopeInstance, MaaState, TaskStatus,
     VersionCheckResult, Win32Window,
 };
-use super::utils::{emit_callback_event, get_maafw_dir, handle_task_callback, normalize_path};
+use maapetit_storage::normalize_path;
+use super::utils::{emit_callback_event, get_maafw_dir, handle_task_callback};
 use crate::events::EventBus;
 
 /// MaaFramework 最小支持版本
@@ -449,7 +450,7 @@ pub fn init_impl(state: &MaaState, lib_dir: Option<String>) -> Result<String, St
     let version = super::maa_library::load(state, lib_path)?;
 
     // 初始化 Toolkit 配置，user_path 指向应用数据目录
-    let data_dir = crate::commands::utils::get_app_data_dir()
+    let data_dir = maapetit_storage::get_app_data_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from("."));
     let user_path_str = data_dir.to_string_lossy();
     // 确保数据目录存在
