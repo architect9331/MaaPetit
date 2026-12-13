@@ -421,39 +421,6 @@ pub(crate) fn sync_windows_uninstall_version(
     Ok(())
 }
 
-#[cfg(test)]
-mod installer_version_tests {
-    use super::*;
-    #[test]
-    fn installed_version_accepts_utf8_bom_and_plain_json() {
-        for content in [
-            r#"{"version":"0.2.2"}"#,
-            "\u{feff}{\"version\":\"0.2.2\"}\r\n",
-        ] {
-            assert_eq!(
-                installed_interface_version(content).as_deref(),
-                Some("0.2.2")
-            );
-        }
-        for content in ["not-json", r#"{"version":null}"#, r#"{"version":123}"#] {
-            assert_eq!(installed_interface_version(content), None);
-        }
-    }
-    #[test]
-    fn registry_location_requires_the_same_existing_installation() {
-        let base = std::env::temp_dir();
-        assert!(uninstall_location_matches(&base, &base.join(".")));
-        assert!(!uninstall_location_matches(
-            &base,
-            &base.join("no-such-maapetit-install")
-        ));
-        assert!(!uninstall_location_matches(
-            &base,
-            &std::env::current_dir().unwrap()
-        ));
-    }
-}
-
 /// 复制单个文件，先尝试将目标文件移动到 old 目录再复制
 /// 如果移动失败，直接尝试覆盖（确保新文件能被复制）
 fn copy_file_with_move_old(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
@@ -638,4 +605,37 @@ pub fn fallback_update(
     info!("fallback_update success: {}", result_path);
 
     Ok(result_path)
+}
+
+#[cfg(test)]
+mod installer_version_tests {
+    use super::*;
+    #[test]
+    fn installed_version_accepts_utf8_bom_and_plain_json() {
+        for content in [
+            r#"{"version":"0.2.2"}"#,
+            "\u{feff}{\"version\":\"0.2.2\"}\r\n",
+        ] {
+            assert_eq!(
+                installed_interface_version(content).as_deref(),
+                Some("0.2.2")
+            );
+        }
+        for content in ["not-json", r#"{"version":null}"#, r#"{"version":123}"#] {
+            assert_eq!(installed_interface_version(content), None);
+        }
+    }
+    #[test]
+    fn registry_location_requires_the_same_existing_installation() {
+        let base = std::env::temp_dir();
+        assert!(uninstall_location_matches(&base, &base.join(".")));
+        assert!(!uninstall_location_matches(
+            &base,
+            &base.join("no-such-maapetit-install")
+        ));
+        assert!(!uninstall_location_matches(
+            &base,
+            &std::env::current_dir().unwrap()
+        ));
+    }
 }
