@@ -316,7 +316,7 @@ impl LogBuffer {
 pub struct MaaState {
     pub library: Mutex<super::maa_library::LibraryState>,
     pub resource_dir: Mutex<Option<PathBuf>>,
-    pub instances: Mutex<HashMap<String, InstanceRuntime>>,
+    pub(crate) instances: Mutex<HashMap<String, InstanceRuntime>>,
     /// 协调更新安装/重启与任务启动，避免在任务运行或启动窗口期触发自动重启
     pub(super) update_activity: Mutex<super::update::UpdateActivity>,
     /// 前置程序停止请求（用于中断等待退出）

@@ -167,6 +167,16 @@ async fn wait_for_shutdown_signal() {
         }
     }
 
+    #[cfg(windows)]
+    {
+        if let Ok(mut signal) = tokio::signal::windows::ctrl_break() {
+            tokio::select! {
+                _=signal.recv()=>log::info!("Received Ctrl-Break"),
+                _=tokio::signal::ctrl_c()=>log::info!("Received Ctrl-C"),
+            }
+            return;
+        }
+    }
     #[cfg(not(unix))]
     {
         match tokio::signal::ctrl_c().await {

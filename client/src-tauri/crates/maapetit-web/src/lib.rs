@@ -761,7 +761,7 @@ fn router(state: WebState) -> Router {
             "/maa/instances/:id/click",
             axum::routing::post(handle_post_click),
         )
-        .route("/maa/instances/:id/screenshot", get(handle_get_screenshot))
+        .route("/maa/instances/:id/screenshot", post(handle_get_screenshot))
         .route(
             "/maa/instances/:id/screenshot/subscribe",
             axum::routing::post(handle_screenshot_subscribe),
@@ -1094,7 +1094,9 @@ async fn handle_create_instance(
     State(state): State<WebState>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
-    ensure_instance_exists(&state.maa_state, &instance_id);
+    if maapetit_maa::create_instance(&state.maa_state, &instance_id).is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     Json(serde_json::json!({ "ok": true })).into_response()
 }
 
@@ -1170,13 +1172,6 @@ async fn handle_release_window_hold(
     }
 }
 
-/// 确保指定实例存在，不存在则自动创建
-fn ensure_instance_exists(maa_state: &Arc<MaaState>, instance_id: &str) {
-    if let Ok(mut instances) = maa_state.instances.lock() {
-        instances.entry(instance_id.to_string()).or_default();
-    }
-}
-
 /// POST /api/maa/instances/:id/connect
 /// 连接控制器；自动创建不存在的实例
 async fn handle_connect_controller(
@@ -1197,8 +1192,9 @@ async fn handle_connect_controller(
             .into_response();
     }
 
-    ensure_instance_exists(&state.maa_state, &instance_id);
-
+    if maapetit_maa::create_instance(&state.maa_state, &instance_id).is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     let events = state.events.clone();
     let on_event = Arc::new(move |msg: &str, detail: &str| {
         emit_callback_event(&events, msg, detail);
@@ -1225,8 +1221,6 @@ async fn handle_load_resource(
     axum::extract::Path(instance_id): axum::extract::Path<String>,
     Json(body): Json<serde_json::Value>,
 ) -> impl IntoResponse {
-    ensure_instance_exists(&state.maa_state, &instance_id);
-
     let paths: Vec<String> = match body.get("paths").and_then(|v| v.as_array()) {
         Some(arr) => arr
             .iter()
@@ -1254,6 +1248,9 @@ async fn handle_load_resource(
             .into_response();
     }
 
+    if maapetit_maa::create_instance(&state.maa_state, &instance_id).is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     let events = state.events.clone();
     let on_event = Arc::new(move |msg: &str, detail: &str| {
         emit_callback_event(&events, msg, detail);
@@ -1372,8 +1369,6 @@ async fn handle_start_tasks(
                     .into_response();
             }
         };
-
-    ensure_instance_exists(&state.maa_state, &instance_id);
 
     match start_tasks(
         state.events.clone(),
@@ -1499,7 +1494,7 @@ async fn handle_post_click(
     }
 }
 
-/// GET /api/maa/instances/:id/screenshot
+/// POST /api/maa/instances/:id/screenshot
 ///
 /// 返回该实例的最新缓存截图（PNG 二进制）。
 ///

@@ -56,7 +56,7 @@ function localizeControllerError(error: unknown): unknown {
  * 后端截图循环（ScreenshotService）负责驱动 post_screencap，此处仅读取缓存。
  */
 async function fetchScreenshotDataUrl(instanceId: string): Promise<string> {
-  const resp = await fetch(`${getApiBase()}/maa/instances/${instanceId}/screenshot`);
+  const resp = await fetch(`${getApiBase()}/maa/instances/${instanceId}/screenshot`, { method: 'POST' });
   if (!resp.ok) return '';
   const ct = resp.headers.get('content-type') ?? '';
   if (ct.includes('image/')) {
