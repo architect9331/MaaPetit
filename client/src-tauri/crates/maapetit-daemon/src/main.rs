@@ -193,12 +193,12 @@ async fn serve_until_shutdown(
     events: Arc<EventBus>,
     aggregator: Arc<AggregatorState>,
     web_settings: WebSettings,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let result = async {
         let clock=maapetit_app::unattended(app_config.clone(),maa_state.clone(),events.clone());
         if !web_settings.enabled {
             tokio::select!{()=clock=>return Err("Scheduler exited unexpectedly".into()),()=wait_for_shutdown_signal()=>{}}
-            return Ok(());
+            return Ok(false);
         }
         let mut server = maapetit_web::WebServer::bind(
             web_settings,
@@ -211,10 +211,12 @@ async fn serve_until_shutdown(
         .await
         .map_err(|e| e.to_string())?
         .spawn();
+        let restart=server.restart_requested();
         tokio::select! {
+            ()=restart=>server.stop().await.map(|()|true).map_err(|e|e.to_string()),
             ()=clock=>Err("Scheduler exited unexpectedly".into()),
             result=server.serve_terminal(|code|eprintln!("MaaPetit pairing code (10 min): {code}"))=>Err(format!("Web service terminated unexpectedly: {result:?}")),
-            ()=wait_for_shutdown_signal()=>server.stop().await.map_err(|e|e.to_string()),
+            ()=wait_for_shutdown_signal()=>server.stop().await.map(|()|false).map_err(|e|e.to_string()),
         }
     }
     .await;
@@ -277,13 +279,24 @@ fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
         .build()
         .map_err(|err| format!("Failed to build Tokio runtime: {err}"))?;
 
-    runtime.block_on(serve_until_shutdown(
+    let restart = runtime.block_on(serve_until_shutdown(
         app_config,
         maa_state,
         events,
         aggregator,
         web_settings,
-    ))
+    ))?;
+    drop(runtime);
+    if restart {
+        let executable = dirs
+            .base_dir
+            .join(format!("maapetitd{}", std::env::consts::EXE_SUFFIX));
+        std::process::Command::new(executable)
+            .args(std::env::args_os().skip(1))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// 进程入口：Windows 下优先拦截鼠标守护子进程命令，随后解析 CLI 并启动无头守护进程。

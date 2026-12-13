@@ -259,6 +259,17 @@ pub fn run() {
             } else {
                 None
             };
+            if let Some(handle) = &server {
+                let restart = handle.restart_requested();
+                let app_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    restart.await;
+                    tauri::async_runtime::spawn_blocking(move || {
+                        commands::system::cleanup_before_exit(&app_handle);
+                        app_handle.restart();
+                    });
+                });
+            }
             app.manage(std::sync::Mutex::new(server));
 
             // 启动时异步清理 cache/old 目录（更新残留的旧文件），不阻塞应用启动

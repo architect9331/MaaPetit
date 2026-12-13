@@ -255,7 +255,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       items.push({ id: 'ai-assistant', labelKey: 'settings.aiAssistant' });
     }
     items.push({ id: 'webserver', labelKey: 'webserver.title' });
-    if (tauriRuntime && (projectInterface?.mirrorchyan_rid || projectInterface?.github)) {
+    if (projectInterface?.mirrorchyan_rid || projectInterface?.github) {
       items.push({ id: 'update', labelKey: 'mirrorChyan.title' });
     }
     items.push(
@@ -411,7 +411,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
 
             {effectiveSection === 'webserver' && <WebServerSection />}
 
-            {effectiveSection === 'update' && tauriRuntime && <UpdateSection />}
+            {effectiveSection === 'update' && <UpdateSection />}
 
             {effectiveSection === 'debug' && <DebugSection />}
 

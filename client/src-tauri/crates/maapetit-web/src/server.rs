@@ -69,6 +69,7 @@ impl Transport {
 
 /// A bound listener with a fully configured application.
 pub struct WebServer {
+    restart: Arc<tokio::sync::Notify>,
     transport: Transport,
     pub(super) sessions: Arc<session::Sessions>,
     pub(super) listener: TcpListener,
@@ -108,7 +109,9 @@ impl WebServer {
         };
         let address = listener.local_addr()?;
         let sessions = Arc::new(session::Sessions::default());
+        let restart = Arc::new(tokio::sync::Notify::new());
         let router = router(WebState {
+            restart: restart.clone(),
             sessions: sessions.clone(),
             app_config,
             maa_state,
@@ -119,6 +122,7 @@ impl WebServer {
         });
         log::info!("Web server listening on {address}");
         Ok(Self {
+            restart,
             transport,
             sessions,
             listener,
@@ -140,6 +144,7 @@ impl WebServer {
             }
         });
         ServerHandle {
+            restart: self.restart,
             address,
             task,
             sessions: self.sessions,
@@ -149,6 +154,7 @@ impl WebServer {
 
 /// Owns the serving task. Dropping the handle stops accepting requests.
 pub struct ServerHandle {
+    restart: Arc<tokio::sync::Notify>,
     sessions: Arc<session::Sessions>,
     /// Actual bound address, including fallback.
     address: SocketAddr,
@@ -156,6 +162,11 @@ pub struct ServerHandle {
     task: JoinHandle<io::Result<()>>,
 }
 impl ServerHandle {
+    /// A successful host-controlled installation requests an orderly relaunch.
+    pub fn restart_requested(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let restart = self.restart.clone();
+        async move { restart.notified().await }
+    }
     /// List connected clients without their authentication credentials.
     pub fn sessions(&self) -> Vec<super::SessionInfo> {
         self.sessions.list(None)
@@ -226,6 +237,7 @@ mod tests {
         let listener = bind_non_inheritable_listener(addr).unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = WebServer {
+            restart: Arc::default(),
             listener,
             router: Router::new(),
             address: addr,

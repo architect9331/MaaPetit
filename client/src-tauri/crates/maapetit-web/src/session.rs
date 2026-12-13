@@ -248,6 +248,7 @@ mod tests {
     async fn pairing_is_single_use_and_revocation_ends_leases() {
         let sessions = Arc::new(Sessions::default());
         let state = WebState {
+            restart: Arc::default(),
             sessions: sessions.clone(),
             actual_port: 12701,
             allow_lan_access: false,

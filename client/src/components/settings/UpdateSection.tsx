@@ -1,3 +1,4 @@
+import { apiGet, apiPost } from '@/utils/backendApi';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -531,7 +532,7 @@ export function UpdateSection() {
       <h2 className="text-base font-bold text-text-primary">{t('mirrorChyan.title')}</h2>
 
       {/* Linux 目前不发布可安装的更新包：把「检查更新」的语义说清楚，别让它看起来像能一键升级 */}
-      {!platformCanInstall && (
+      {isDesktop && !platformCanInstall && (
         <div className="flex items-start gap-2 rounded-[8px] border border-border bg-bg-secondary px-3 py-2 text-xs leading-5 text-text-secondary">
           <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-text-muted" aria-hidden="true" />
           <span>{t('mirrorChyan.platformNoPackage')}</span>
@@ -540,7 +541,7 @@ export function UpdateSection() {
 
       {/* #166 强制频道自动更新状态卡 */}
       <div className="mp-card">
-        <div className="mp-set-row">
+        {!isDesktop ? <HostUpdate version={projectInterface?.version ?? ''} channel={mirrorChyanSettings.channel} /> : <div className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="flex flex-wrap items-center gap-2">
               <div className="mp-set-row-label">
@@ -603,7 +604,7 @@ export function UpdateSection() {
               )}
             </div>
           )}
-        </div>
+        </div>}
 
         {/* 调试模式提示 */}
         {isDebugMode ? (
@@ -821,7 +822,7 @@ export function UpdateSection() {
       </div>
 
       {/* 下载加速、凭据与自定义镜像站 */}
-      {!isDebugMode && (
+      {(!isDebugMode || !isDesktop) && (
         <div className="mp-card">
           {hasMirrorChyan && (
             <div className="mp-set-row">
@@ -984,7 +985,7 @@ export function UpdateSection() {
           </div>
 
           {/* 代理设置 */}
-          {!isProxyDisabled && (
+          {isDesktop && !isProxyDisabled && (
             <div className="mp-set-row">
               <div className="mp-set-row-left">
                 <div className="mp-set-row-label">
@@ -1018,7 +1019,7 @@ export function UpdateSection() {
           )}
 
           {/* 自定义 GitHub 镜像加速 */}
-          {!isProxyDisabled && (
+          {isDesktop && !isProxyDisabled && (
             <>
               <div className="px-4 py-3 border-t border-border space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -1085,4 +1086,50 @@ export function UpdateSection() {
       <GithubTokenGuideDialog open={showGithubGuide} onClose={() => setShowGithubGuide(false)} />
     </section>
   );
+}
+
+interface ReleaseOffer {
+  version: string;
+  installable: boolean;
+}
+
+/** The host downloads the verified package and chooses its own install location. */
+function HostUpdate({ version, channel }: { version: string; channel: string }) {
+  const { t } = useTranslation();
+  const [offer, setOffer] = useState<ReleaseOffer | null>();
+  const [status, setStatus] = useState<'idle' | 'checking' | 'installing' | 'failed'>('idle');
+  useEffect(() => { setOffer(undefined); }, [channel]);
+  const check = async () => {
+    setStatus('checking');
+    try {
+      setOffer(await apiGet<ReleaseOffer | null>('/updates'));
+      setStatus('idle');
+    } catch { setStatus('failed'); }
+  };
+  const install = async () => {
+    if (!offer?.installable || !window.confirm(t('mirrorChyan.installNow') + ' · ' + offer.version)) return;
+    setStatus('installing');
+    try {
+      await apiPost('/updates/install', { version: offer.version });
+    } catch { setStatus('failed'); }
+  };
+  const busy = status === 'checking' || status === 'installing';
+  return <div className="mp-set-row">
+    <div className="mp-set-row-left">
+      <div className="mp-set-row-label">{t('mirrorChyan.currentVersion')} · {version}</div>
+      <div role="status" className="text-xs text-text-secondary">
+        {status === 'failed' ? t('mirrorChyan.checkFailed') :
+          status === 'installing' ? t('mirrorChyan.downloading') :
+          offer ? t('mirrorChyan.latestVersion') + ' · ' + offer.version :
+          offer === null ? t('mirrorChyan.upToDate', { version }) : 'GitHub'}
+      </div>
+    </div>
+    <div className="mp-set-row-right">
+      <button type="button" className="mp-btn mp-btn-sm" disabled={busy} onClick={check}>
+        {t(status === 'checking' ? 'mirrorChyan.checking' : 'mirrorChyan.checkUpdate')}
+      </button>
+      {offer?.installable && <button type="button" className="mp-btn mp-btn-sm mp-btn-primary"
+        disabled={busy} onClick={install}>{t('mirrorChyan.installNow')}</button>}
+    </div>
+  </div>;
 }

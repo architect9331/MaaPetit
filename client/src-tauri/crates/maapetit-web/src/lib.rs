@@ -42,6 +42,7 @@ mod project;
 mod server;
 mod credentials;
 mod notifications;
+mod updates;
 mod session;
 mod socket;
 mod tasks;
@@ -309,6 +310,7 @@ mod address_tests {
 /// axum 应用共享状态
 #[derive(Clone)]
 struct WebState {
+    restart: Arc<tokio::sync::Notify>,
     sessions: Arc<session::Sessions>,
     aggregator: Arc<AggregatorState>,
     app_config: Arc<AppConfigState>,
@@ -540,6 +542,8 @@ protected_routes! {
     post "/notifications/test" => notifications::test,
     post "/notifications/qq/start" => notifications::start,
     post "/notifications/qq/poll" => notifications::poll,
+    get "/updates" => updates::check,
+    post "/updates/install" => updates::install,
     get "/credentials" => credentials::status,
     post "/credentials/set" => credentials::set,
     post "/credentials/remove" => credentials::remove,

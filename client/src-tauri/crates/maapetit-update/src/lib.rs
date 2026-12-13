@@ -17,3 +17,6 @@ pub use update::{
     apply_full_update, apply_incremental_update, check_changes_json, cleanup_dir_contents,
     cleanup_extract_dir, cleanup_update_artifacts, extract_zip, fallback_update, move_file_to_old,
 };
+
+/// Host-controlled portable update workflow.
+pub mod portable;
