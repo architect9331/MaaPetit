@@ -190,3 +190,21 @@ export function formatShortcutFromKeyEvent(event: {
   parts.push(normalizedKey);
   return parts.join('+');
 }
+
+const SHOP_OCR_ERROR_KEYS: Readonly<Record<string, string>> = {
+  SHOP_OCR_MAA_UNAVAILABLE: 'aggregator.ocr.errors.maaUnavailable',
+  SHOP_OCR_TOOLKIT_UNAVAILABLE: 'aggregator.ocr.errors.toolkitUnavailable',
+  SHOP_OCR_WINDOW_NOT_FOUND: 'aggregator.ocr.errors.windowNotFound',
+  SHOP_OCR_CAPTURE_FAILED: 'aggregator.ocr.errors.captureFailed',
+  SHOP_OCR_RESOURCE_NOT_FOUND: 'aggregator.ocr.errors.resourceNotFound',
+  SHOP_OCR_RECOGNITION_FAILED: 'aggregator.ocr.errors.recognitionFailed',
+};
+
+/** Map structured backend shop OCR error codes to localized i18n keys. */
+export function getShopOcrErrorKey(error: unknown): string {
+  const raw = (error instanceof Error ? error.message : typeof error === 'string' ? error : '').trim();
+  if (Object.prototype.hasOwnProperty.call(SHOP_OCR_ERROR_KEYS, raw)) {
+    return SHOP_OCR_ERROR_KEYS[raw];
+  }
+  return 'aggregator.ocr.failed';
+}

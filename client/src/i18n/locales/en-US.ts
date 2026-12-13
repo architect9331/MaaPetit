@@ -345,7 +345,15 @@ export default {
       "noItemFound": "No shop item name detected on screen. Stand near an item showing the Buy prompt and try again.",
       "failed": "Failed to capture the game window. Make sure the game is open and not minimized.",
       "hotkeyUpdated": "Capture hotkey set to {{hotkey}}",
-      "hotkeyFailed": "Could not register global hotkey {{hotkey}} (it may conflict with another app). Click to change it."
+      "hotkeyFailed": "Could not register global hotkey {{hotkey}} (it may conflict with another app). Click to change it.",
+      "errors": {
+        "maaUnavailable": "Recognition engine is not initialized yet. Please try again shortly.",
+        "toolkitUnavailable": "Window discovery library is unavailable (missing MaaToolkit runtime).",
+        "windowNotFound": "Could not find a running Petit Planet game window.",
+        "captureFailed": "Failed to capture the game window. Make sure it is not minimized.",
+        "resourceNotFound": "Built-in OCR model directory was not found. Please verify installation files.",
+        "recognitionFailed": "OCR recognition failed. Please try again."
+      }
     },
     "friendRow": "Friend prices · group {{count}}",
     "removeRow": "Remove row",

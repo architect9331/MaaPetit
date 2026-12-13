@@ -8,6 +8,7 @@ import {
   checkShopItemNames,
   evaluateCatalogMatch,
   formatShortcutFromKeyEvent,
+  getShopOcrErrorKey,
   replaceShopItemName,
   type CatalogItemCheckResult,
 } from '../src/components/aggregator/shopCatalogValidation';
@@ -139,5 +140,11 @@ describe('shopCatalogValidation helpers', () => {
     expect(
       formatShortcutFromKeyEvent({ key: 'Control', ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }),
     ).toBeNull();
+  });
+
+  it('maps structured shop OCR error codes to i18n keys', () => {
+    expect(getShopOcrErrorKey('SHOP_OCR_WINDOW_NOT_FOUND')).toBe('aggregator.ocr.errors.windowNotFound');
+    expect(getShopOcrErrorKey(new Error('SHOP_OCR_RESOURCE_NOT_FOUND'))).toBe('aggregator.ocr.errors.resourceNotFound');
+    expect(getShopOcrErrorKey('unknown error')).toBe('aggregator.ocr.failed');
   });
 });

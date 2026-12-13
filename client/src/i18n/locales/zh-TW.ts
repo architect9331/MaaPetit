@@ -345,7 +345,15 @@ export default {
       "noItemFound": "未在遊戲畫面辨識到商品名稱，請靠近商品顯示「購買」後再試。",
       "failed": "讀取遊戲畫面失敗，請確認遊戲視窗未最小化。",
       "hotkeyUpdated": "讀取快捷鍵已設為 {{hotkey}}",
-      "hotkeyFailed": "全域快捷鍵 {{hotkey}} 註冊失敗（可能與其他軟體衝突），請點擊修改。"
+      "hotkeyFailed": "全域快捷鍵 {{hotkey}} 註冊失敗（可能與其他軟體衝突），請點擊修改。",
+      "errors": {
+        "maaUnavailable": "辨識元件尚未初始化，請稍後再試。",
+        "toolkitUnavailable": "視窗尋找元件不可用（缺少 MaaToolkit 執行庫）。",
+        "windowNotFound": "未找到執行中的《星布谷地》遊戲視窗。",
+        "captureFailed": "無法擷取遊戲畫面，請確認遊戲視窗未最小化。",
+        "resourceNotFound": "未找到內建 OCR 模型目錄，請檢查程式檔案是否完整。",
+        "recognitionFailed": "OCR 辨識失敗，請稍後重試。"
+      }
     },
     "friendRow": "好友菜價 · 第{{count}}組",
     "removeRow": "移除此列",

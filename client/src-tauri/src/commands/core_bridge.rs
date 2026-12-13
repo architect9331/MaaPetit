@@ -69,6 +69,11 @@ pub async fn aggregator_capture_shop_item(
 }
 
 #[tauri::command]
+pub fn aggregator_release_shop_ocr() {
+    shop_ocr::aggregator_release_shop_ocr_impl();
+}
+
+#[tauri::command]
 pub async fn aggregator_get_icon(
     state: State<'_, Arc<AggregatorState>>,
     name: String,

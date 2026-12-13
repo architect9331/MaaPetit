@@ -345,7 +345,15 @@ export default {
       "noItemFound": "게임 화면에서 상품명을 인식하지 못했습니다. 「구매」 안내가 보이는 상태에서 다시 시도해 주세요.",
       "failed": "게임 화면을 캡처하지 못했습니다. 게임 창이 최소화되어 있지 않은지 확인해 주세요.",
       "hotkeyUpdated": "읽기 단축키가 {{hotkey}}(으)로 설정되었습니다",
-      "hotkeyFailed": "전역 단축키 {{hotkey}} 등록에 실패했습니다(다른 앱과 충돌할 수 있음). 클릭하여 변경해 주세요."
+      "hotkeyFailed": "전역 단축키 {{hotkey}} 등록에 실패했습니다(다른 앱과 충돌할 수 있음). 클릭하여 변경해 주세요.",
+      "errors": {
+        "maaUnavailable": "인식 엔진이 아직 초기화되지 않았습니다. 잠시 후 다시 시도해 주세요.",
+        "toolkitUnavailable": "창 탐색 라이브러리를 사용할 수 없습니다(MaaToolkit 런타임 누락).",
+        "windowNotFound": "실행 중인 게임 창을 찾을 수 없습니다.",
+        "captureFailed": "게임 화면을 캡처하지 못했습니다. 창이 최소화되어 있지 않은지 확인해 주세요.",
+        "resourceNotFound": "내장 OCR 모델 경로를 찾을 수 없습니다. 설치 파일을 확인해 주세요.",
+        "recognitionFailed": "OCR 인식에 실패했습니다. 다시 시도해 주세요."
+      }
     },
     "friendRow": "친구 시세 · {{count}}번째 그룹",
     "removeRow": "행 삭제",

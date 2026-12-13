@@ -1,7 +1,7 @@
 //! Capture the running Petit Planet game window and extract the focused
 //! Glenn Shop item name via MaaFramework's built-in PaddleOCR model.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use maa_framework::buffer::MaaImageBuffer;
@@ -13,8 +13,18 @@ use maa_framework::toolkit::Toolkit;
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::hdr::ManagedController;
+
 use super::maa_library;
 use super::types::MaaState;
+use super::utils;
+
+pub const ERR_MAA_UNAVAILABLE: &str = "SHOP_OCR_MAA_UNAVAILABLE";
+pub const ERR_TOOLKIT_UNAVAILABLE: &str = "SHOP_OCR_TOOLKIT_UNAVAILABLE";
+pub const ERR_WINDOW_NOT_FOUND: &str = "SHOP_OCR_WINDOW_NOT_FOUND";
+pub const ERR_CAPTURE_FAILED: &str = "SHOP_OCR_CAPTURE_FAILED";
+pub const ERR_RESOURCE_NOT_FOUND: &str = "SHOP_OCR_RESOURCE_NOT_FOUND";
+pub const ERR_RECOGNITION_FAILED: &str = "SHOP_OCR_RECOGNITION_FAILED";
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,16 +43,17 @@ pub struct OcrBox {
 }
 
 struct CachedOcrEngine {
-    _resource: Resource,
+    _owned_resource: Option<Resource>,
     tasker: Tasker,
 }
 
 struct CachedWin32Capture {
     hwnd: usize,
-    controller: Controller,
+    controller: ManagedController,
 }
 
-// MaaFramework handles are thread-safe C handles wrapped behind Mutexes.
+// Temporary capture controller & OCR engine are held behind Mutexes and released
+// explicitly via `aggregator_release_shop_ocr_impl` when the publish dialog closes.
 struct ShopOcrRuntime {
     engine: Mutex<Option<CachedOcrEngine>>,
     capture: Mutex<Option<CachedWin32Capture>>,
@@ -57,8 +68,28 @@ fn runtime() -> &'static ShopOcrRuntime {
     })
 }
 
-fn resolve_resource_dir() -> Result<PathBuf, String> {
+fn catch_toolkit_ffi<T>(call: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(call))
+        .map_err(|_| ERR_TOOLKIT_UNAVAILABLE.to_string())
+}
+
+fn has_ocr_model_dir(path: &Path) -> bool {
+    path.join("model").join("ocr").is_dir()
+}
+
+fn resolve_resource_dir(state: &MaaState) -> Result<PathBuf, String> {
     let mut candidates = Vec::new();
+    if let Ok(guard) = state.resource_dir.lock() {
+        if let Some(dir) = guard.as_ref() {
+            candidates.push(dir.clone());
+        }
+    }
+    if let Ok(exe_dir) = utils::get_exe_directory() {
+        candidates.push(exe_dir.join("resource"));
+        if let Some(parent) = exe_dir.parent() {
+            candidates.push(parent.join("resource"));
+        }
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("resource"));
@@ -74,41 +105,69 @@ fn resolve_resource_dir() -> Result<PathBuf, String> {
         }
     }
     for path in candidates {
-        if path.join("model").join("ocr").is_dir() || path.is_dir() {
+        if has_ocr_model_dir(&path) {
             return Ok(path);
         }
     }
-    Err("未找到 resource/model/ocr 目录，无法初始化 OCR 引擎".to_string())
+    Err(ERR_RESOURCE_NOT_FOUND.to_string())
 }
 
-fn ensure_ocr_tasker() -> Result<Tasker, String> {
+fn find_loaded_instance_resource(state: &MaaState) -> Option<Resource> {
+    let instances = state.instances.lock().ok()?;
+    instances
+        .values()
+        .filter_map(|inst| inst.resource.as_ref())
+        .find(|res| res.loaded())
+        .cloned()
+}
+
+fn ensure_ocr_tasker(state: &MaaState) -> Result<Tasker, String> {
     let mut guard = runtime()
         .engine
         .lock()
-        .map_err(|_| "OCR 引擎锁异常".to_string())?;
+        .map_err(|_| ERR_RECOGNITION_FAILED.to_string())?;
     if let Some(cached) = guard.as_ref() {
         return Ok(cached.tasker.clone());
     }
-    let res_dir = resolve_resource_dir()?;
-    let resource = Resource::new().map_err(|e| format!("创建 OCR 资源失败: {e}"))?;
-    let res_str = res_dir.to_string_lossy().to_string();
-    let job = resource
-        .post_bundle(&res_str)
-        .map_err(|e| format!("加载 OCR 资源失败: {e}"))?;
-    let status = job.wait();
-    if status != MaaStatus::SUCCEEDED {
-        return Err(format!("加载 OCR 资源失败 (status={status:?})"));
-    }
-    let tasker = Tasker::new().map_err(|e| format!("创建 OCR Tasker 失败: {e}"))?;
+
+    let (resource, owned_resource) = if let Some(shared) = find_loaded_instance_resource(state) {
+        (shared, None)
+    } else {
+        let res_dir = resolve_resource_dir(state)?;
+        let resource = Resource::new().map_err(|_| ERR_RECOGNITION_FAILED.to_string())?;
+        let res_str = res_dir.to_string_lossy().to_string();
+        let job = resource
+            .post_bundle(&res_str)
+            .map_err(|_| ERR_RECOGNITION_FAILED.to_string())?;
+        if job.wait() != MaaStatus::SUCCEEDED {
+            return Err(ERR_RECOGNITION_FAILED.to_string());
+        }
+        (resource.clone(), Some(resource))
+    };
+
+    let tasker = Tasker::new().map_err(|_| ERR_RECOGNITION_FAILED.to_string())?;
     tasker
         .bind_resource(&resource)
-        .map_err(|e| format!("绑定 OCR 资源失败: {e}"))?;
+        .map_err(|_| ERR_RECOGNITION_FAILED.to_string())?;
     let cloned = tasker.clone();
     *guard = Some(CachedOcrEngine {
-        _resource: resource,
+        _owned_resource: owned_resource,
         tasker,
     });
     Ok(cloned)
+}
+
+/// Release any temporary Win32 capture controller (and its WGC session) and cached
+/// OCR tasker/resource when the publish dialog closes.
+pub fn aggregator_release_shop_ocr_impl() {
+    if let Some(rt) = SHOP_OCR_RUNTIME.get() {
+        if let Ok(mut cap) = rt.capture.lock() {
+            *cap = None;
+        }
+        if let Ok(mut eng) = rt.engine.lock() {
+            *eng = None;
+        }
+    }
 }
 
 fn is_petit_planet_window(name: &str, class_name: &str) -> bool {
@@ -122,14 +181,32 @@ fn is_petit_planet_window(name: &str, class_name: &str) -> bool {
 }
 
 fn capture_via_existing_instance(state: &MaaState) -> Option<MaaImageBuffer> {
-    let controller = {
+    let (controller, is_busy) = {
         let instances = state.instances.lock().ok()?;
         instances
             .values()
-            .filter_map(|inst| inst.controller.as_ref())
-            .find(|ctrl| ctrl.connected())
-            .cloned()?
+            .filter_map(|inst| {
+                let ctrl = inst.controller.as_ref()?;
+                if !ctrl.connected() {
+                    return None;
+                }
+                let busy = !inst.task_ids.is_empty()
+                    || inst.tasker.as_ref().is_some_and(|t| t.running());
+                Some((ctrl.clone(), busy))
+            })
+            .next()?
     };
+
+    // When a task is actively running, read its cached frame first to avoid contending
+    // with the active screencap pipeline.
+    if is_busy {
+        if let Ok(img) = controller.cached_image() {
+            if img.width() > 0 && img.height() > 0 {
+                return Some(img);
+            }
+        }
+    }
+
     let id = controller.post_screencap().ok()?;
     if controller.wait(id) != MaaStatus::SUCCEEDED {
         return None;
@@ -137,18 +214,42 @@ fn capture_via_existing_instance(state: &MaaState) -> Option<MaaImageBuffer> {
     controller.cached_image().ok()
 }
 
+fn wrap_win32_controller(native: Controller, hwnd: usize, method: u64) -> ManagedController {
+    #[cfg(windows)]
+    {
+        match crate::hdr::controller_proxy::HdrControllerHandle::wrap(
+            native.clone(),
+            hwnd as u64,
+            method,
+        ) {
+            Ok(hdr_ctrl) => ManagedController::HdrCustom(hdr_ctrl),
+            Err(_) => {
+                let _ = native.set_screenshot_target_short_side(720);
+                native.into()
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hwnd, method);
+        let _ = native.set_screenshot_target_short_side(720);
+        native.into()
+    }
+}
+
 fn capture_via_win32_window() -> Result<MaaImageBuffer, String> {
-    let windows = Toolkit::find_desktop_windows().map_err(|e| format!("查找游戏窗口失败: {e}"))?;
+    let windows = catch_toolkit_ffi(Toolkit::find_desktop_windows)?
+        .map_err(|_| ERR_TOOLKIT_UNAVAILABLE.to_string())?;
     let target = windows
         .iter()
         .find(|w| is_petit_planet_window(&w.window_name, &w.class_name))
-        .ok_or_else(|| "未找到运行中的《星布谷地》游戏窗口".to_string())?;
-    let hwnd = target.hwnd as usize;
+        .ok_or_else(|| ERR_WINDOW_NOT_FOUND.to_string())?;
+    let hwnd = target.hwnd;
 
     let mut guard = runtime()
         .capture
         .lock()
-        .map_err(|_| "截图控制器锁异常".to_string())?;
+        .map_err(|_| ERR_CAPTURE_FAILED.to_string())?;
 
     if let Some(cached) = guard.as_ref() {
         if cached.hwnd == hwnd && cached.controller.connected() {
@@ -170,55 +271,37 @@ fn capture_via_win32_window() -> Result<MaaImageBuffer, String> {
         Win32ScreencapMethod::PRINT_WINDOW,
         Win32ScreencapMethod::GDI,
     ];
-    let mut last_err = String::from("截图失败");
     for method in methods {
-        let controller = match Controller::new_win32(
+        let Ok(native) = Controller::new_win32(
             hwnd as *mut std::ffi::c_void,
             method.bits(),
             Win32InputMethod::SEIZE.bits(),
             Win32InputMethod::SEIZE.bits(),
-        ) {
-            Ok(c) => c,
-            Err(e) => {
-                last_err = e.to_string();
-                continue;
-            }
+        ) else {
+            continue;
         };
-        let _ = controller.set_screenshot_target_short_side(720);
-        let conn_id = match controller.post_connection() {
-            Ok(id) => id,
-            Err(e) => {
-                last_err = e.to_string();
-                continue;
-            }
+        let _ = native.set_screenshot_target_short_side(720);
+        let controller = wrap_win32_controller(native, hwnd, method.bits());
+        let Ok(conn_id) = controller.post_connection() else {
+            continue;
         };
         if controller.wait(conn_id) != MaaStatus::SUCCEEDED {
-            last_err = format!("连接窗口失败 ({method:?})");
             continue;
         }
-        let cap_id = match controller.post_screencap() {
-            Ok(id) => id,
-            Err(e) => {
-                last_err = e.to_string();
-                continue;
-            }
+        let Ok(cap_id) = controller.post_screencap() else {
+            continue;
         };
         if controller.wait(cap_id) != MaaStatus::SUCCEEDED {
-            last_err = format!("窗口截图失败 ({method:?})");
             continue;
         }
-        match controller.cached_image() {
-            Ok(img) if img.width() > 0 && img.height() > 0 => {
+        if let Ok(img) = controller.cached_image() {
+            if img.width() > 0 && img.height() > 0 {
                 *guard = Some(CachedWin32Capture { hwnd, controller });
                 return Ok(img);
             }
-            Ok(_) => last_err = "截取到空画面".to_string(),
-            Err(e) => last_err = e.to_string(),
         }
     }
-    Err(format!(
-        "无法截取《星布谷地》画面（请确认游戏未最小化）：{last_err}"
-    ))
+    Err(ERR_CAPTURE_FAILED.to_string())
 }
 
 fn parse_ocr_boxes(detail: &Value) -> Vec<OcrBox> {
@@ -256,7 +339,20 @@ fn clean_item_text(raw: &str) -> String {
         .trim_matches(|c: char| {
             matches!(
                 c,
-                '·' | '•' | ':' | '：' | '|' | '[' | ']' | '【' | '】' | '(' | ')' | '（' | '）' | '"' | '\''
+                '·' | '•'
+                    | ':'
+                    | '：'
+                    | '|'
+                    | '['
+                    | ']'
+                    | '【'
+                    | '】'
+                    | '('
+                    | ')'
+                    | '（'
+                    | '）'
+                    | '"'
+                    | '\''
             )
         })
         .trim()
@@ -287,8 +383,8 @@ fn is_noise_text(text: &str) -> bool {
     if is_anchor_button(&t) {
         return true;
     }
-    // Single ASCII key prompts such as F / E / X / C / Q or Tab / ESC / Alt
-    if t.chars().all(|c| c.is_ascii_alphanumeric() || c.is_ascii_punctuation() || c.is_whitespace())
+    if t.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c.is_ascii_punctuation() || c.is_whitespace())
     {
         let upper = t.to_ascii_uppercase();
         if char_len <= 4
@@ -299,7 +395,6 @@ fn is_noise_text(text: &str) -> bool {
         {
             return true;
         }
-        // Pure price/numbers or HUD metrics like 1,100 / 83ms / 27%
         let stripped: String = t
             .chars()
             .filter(|c| !matches!(c, ',' | '.' | ' ' | '+' | '-'))
@@ -336,10 +431,7 @@ fn is_noise_text(text: &str) -> bool {
         "星球建设",
         "格连商店",
     ];
-    if UI_WORDS.iter().any(|w| *w == t) {
-        return true;
-    }
-    false
+    UI_WORDS.contains(&t.as_str())
 }
 
 fn has_cjk(text: &str) -> bool {
@@ -353,7 +445,6 @@ pub fn extract_shop_item_name(boxes: &[OcrBox]) -> Option<String> {
         return None;
     }
 
-    // Prefer the "购买" button as primary anchor; fallback to "试穿" / "查看服装详情".
     let anchor = boxes
         .iter()
         .filter(|b| b.text.contains("购买") || b.text.eq_ignore_ascii_case("buy"))
@@ -384,7 +475,6 @@ pub fn extract_shop_item_name(boxes: &[OcrBox]) -> Option<String> {
             .collect();
 
         if !above.is_empty() {
-            // Pick the line closest above the anchor button.
             above.sort_by_key(|b| -(b.y + b.h));
             let target_y = above[0].y;
             let line_tol = (above[0].h / 2).max(14);
@@ -406,19 +496,16 @@ pub fn extract_shop_item_name(boxes: &[OcrBox]) -> Option<String> {
         }
     }
 
-    // Fallback: pick the most plausible Chinese item name in the interaction ROI.
     boxes
         .iter()
         .map(|b| (b, clean_item_text(&b.text)))
-        .filter(|(_, text)| {
-            !is_noise_text(text) && has_cjk(text) && text.chars().count() >= 2
-        })
+        .filter(|(_, text)| !is_noise_text(text) && has_cjk(text) && text.chars().count() >= 2)
         .min_by_key(|(b, _)| (b.y - 360).abs())
         .map(|(_, text)| text)
 }
 
 /// Detect the bright yellow selection border around the active item card in
-/// the Glenn Shop 4x2 grid dialog. Returns `(x, y, width, height)` in image pixels.
+/// the Glenn Shop grid dialog. Returns `(x, y, width, height)` in image pixels.
 pub fn detect_yellow_selection_box(
     bgr: &[u8],
     width: i32,
@@ -500,8 +587,6 @@ pub fn extract_selected_card_item_name(boxes: &[OcrBox]) -> Option<String> {
     if candidates.is_empty() {
         return None;
     }
-    // In a shop grid card the item name sits near the bottom-middle above the price row.
-    // Pick the lowest non-noise CJK line and join any horizontally split segments on that line.
     candidates.sort_by_key(|b| -(b.y + b.h));
     let target_y = candidates[0].y;
     let line_tol = (candidates[0].h / 2).max(12);
@@ -537,12 +622,12 @@ fn run_ocr_on_roi(
 
     let job = tasker
         .post_recognition("OCR", &reco_param, image)
-        .map_err(|e| format!("启动 OCR 识别失败: {e}"))?;
+        .map_err(|_| ERR_RECOGNITION_FAILED.to_string())?;
     job.wait();
     let task_id = job.id;
     let detail = tasker
         .get_task_detail(task_id)
-        .map_err(|e| format!("读取 OCR 任务详情失败: {e}"))?
+        .map_err(|_| ERR_RECOGNITION_FAILED.to_string())?
         .and_then(|td| {
             td.nodes
                 .into_iter()
@@ -581,7 +666,7 @@ pub async fn aggregator_capture_shop_item_impl(
 ) -> Result<ShopOcrCaptureResult, String> {
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
-        maa_library::ensure_loaded(&state)?;
+        maa_library::ensure_loaded(&state).map_err(|_| ERR_MAA_UNAVAILABLE.to_string())?;
         let image = match capture_via_existing_instance(&state) {
             Some(img) if img.width() > 0 && img.height() > 0 => img,
             _ => capture_via_win32_window()?,
@@ -589,10 +674,10 @@ pub async fn aggregator_capture_shop_item_impl(
         let width = image.width();
         let height = image.height();
         if width <= 0 || height <= 0 {
-            return Err("游戏截图尺寸无效".to_string());
+            return Err(ERR_CAPTURE_FAILED.to_string());
         }
 
-        let tasker = ensure_ocr_tasker()?;
+        let tasker = ensure_ocr_tasker(&state)?;
 
         // 1. Check whether the Glenn Shop dialog yellow-bordered card is active.
         if let Some(raw) = image.raw_data() {
@@ -625,7 +710,7 @@ pub async fn aggregator_capture_shop_item_impl(
         })
     })
     .await
-    .map_err(|e| format!("OCR 任务异常退出: {e}"))?
+    .map_err(|_| ERR_RECOGNITION_FAILED.to_string())?
 }
 
 #[cfg(test)]
@@ -748,7 +833,6 @@ mod tests {
         let w = 1000i32;
         let h = 600i32;
         let mut bgr = vec![120u8; (w * h * 3) as usize];
-        // Draw a 130x150 yellow border around (460..590, 100..250) in BGR (B=60, G=200, R=245).
         let set_yellow = |buf: &mut [u8], x: i32, y: i32| {
             let idx = ((y * w + x) * 3) as usize;
             buf[idx] = 60;
@@ -767,7 +851,6 @@ mod tests {
                 set_yellow(&mut bgr, 588 + dx, y);
             }
         }
-        // Also add a small coin icon elsewhere that must be ignored.
         for y in 400..415 {
             for x in 700..715 {
                 set_yellow(&mut bgr, x, y);
@@ -818,5 +901,20 @@ mod tests {
             extract_selected_card_item_name(&single_char_card).as_deref(),
             Some("奶")
         );
+    }
+
+    #[test]
+    fn has_ocr_model_dir_rejects_empty_resource_dir() {
+        let base = std::env::temp_dir().join(format!(
+            "maapetit-shop-ocr-res-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        assert!(!has_ocr_model_dir(&base));
+
+        std::fs::create_dir_all(base.join("model").join("ocr")).unwrap();
+        assert!(has_ocr_model_dir(&base));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

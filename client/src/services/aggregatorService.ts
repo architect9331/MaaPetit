@@ -340,6 +340,12 @@ export async function captureShopItemFromGame(): Promise<ShopOcrCaptureResult> {
   return invoke<ShopOcrCaptureResult>('aggregator_capture_shop_item');
 }
 
+/** Release any temporary Win32 capture controller and OCR session held for shop capture. */
+export async function releaseShopOcrSession(): Promise<void> {
+  if (!isTauri()) return;
+  await invoke<void>('aggregator_release_shop_ocr');
+}
+
 export const normalizeStarCode = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
 export const isValidStarCode = (value: string) => /^[A-Z0-9]{8}$/.test(value) && /[A-Z]/.test(value);
 export const isValidGameUid = (value: string) => value === '' || /^\d{9}$/.test(value);
@@ -604,7 +610,7 @@ export function setAggregatorIdentity(identity: AggregatorIdentity): AggregatorI
   }
   writeLocal('identity', normalized); return normalized;
 }
-type OwnerChannel = Exclude<AggregatorEndpoint, 'shop_hot' | 'vegetable_preset' | 'vegetable_export' | 'wanted_offers'>;
+type OwnerChannel = Exclude<AggregatorEndpoint, 'shop_hot' | 'shop_item_catalog' | 'vegetable_preset' | 'vegetable_export' | 'wanted_offers'>;
 /** Periodic channels discard previous-window ownership as soon as read or written. */
 export function getAggregatorOwnerTokens(endpoint: OwnerChannel, now = Date.now()): Record<string, string> {
   const stored = readLocal<{ windowKey?: string; tokens?: Record<string, unknown> } | null>(`owners.${endpoint}`, null);

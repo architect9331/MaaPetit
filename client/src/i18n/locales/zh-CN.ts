@@ -345,7 +345,15 @@ export default {
       "noItemFound": "未在游戏画面识别到商品名称，请靠近商品显示「购买」后再试。",
       "failed": "读取游戏画面失败，请确认游戏窗口未最小化。",
       "hotkeyUpdated": "读取快捷键已设置为 {{hotkey}}",
-      "hotkeyFailed": "全局快捷键 {{hotkey}} 注册失败（可能与其他软件冲突），请点击修改。"
+      "hotkeyFailed": "全局快捷键 {{hotkey}} 注册失败（可能与其他软件冲突），请点击修改。",
+      "errors": {
+        "maaUnavailable": "识别组件尚未初始化，请稍后再试。",
+        "toolkitUnavailable": "窗口查找组件不可用（缺少 MaaToolkit 运行库）。",
+        "windowNotFound": "未找到运行中的《星布谷地》游戏窗口。",
+        "captureFailed": "无法截取游戏画面，请确认游戏窗口未最小化。",
+        "resourceNotFound": "未找到内置 OCR 模型目录，请检查程序文件是否完整。",
+        "recognitionFailed": "OCR 识别失败，请稍后重试。"
+      }
     },
     "friendRow": "好友菜价 · 第{{count}}组",
     "removeRow": "移除此行",

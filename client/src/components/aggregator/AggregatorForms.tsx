@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AlertCircle, Camera, Info, Keyboard, Plus, Star, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { aggregatorMutate, captureShopItemFromGame, createAggregatorIdentityProfileId, formatAggregatorIdentityLabel, getAggregatorIdentity, getAggregatorIdentityStore, getShopOcrHotkey, saveAggregatorIdentityStore, setShopOcrHotkey, getAggregatorClientToken, normalizeStarCode, setAggregatorOwnerToken, splitShopItemNames } from '@/services/aggregatorService';
+import { aggregatorMutate, captureShopItemFromGame, createAggregatorIdentityProfileId, formatAggregatorIdentityLabel, getAggregatorIdentity, getAggregatorIdentityStore, getShopOcrHotkey, releaseShopOcrSession, saveAggregatorIdentityStore, setShopOcrHotkey, getAggregatorClientToken, normalizeStarCode, setAggregatorOwnerToken, splitShopItemNames } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorIdentity, AggregatorIdentityProfile, AggregatorItem, AggregatorMutateRequest } from '@/types/aggregator';
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './AggregatorDialog';
 import { CatalogItemNameInput } from './CatalogItemNameInput';
@@ -10,10 +10,14 @@ import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, DEFAULT_VEGETABLE_CROPS, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, buildVegetableTitle, buildVegetableContent, getCropPriceRange, type VegetableRowInput } from './aggregatorUtils';
 import { buildPublishDraftIfDirty, clearPublishDraft, hasUnsavedPublishDraft, loadPublishDraft, resolvePublishDraftIdentity, retainUnsentVegetableRows, savePublishDraft, type PublishDraft } from './aggregatorDraft';
 import { getAggregatorErrorKey } from './aggregatorUtils';
-import { appendShopItemName, checkShopItemNames, formatShortcutFromKeyEvent, replaceShopItemName, type CatalogItemCheckResult } from './shopCatalogValidation';
+import { appendShopItemName, checkShopItemNames, formatShortcutFromKeyEvent, getShopOcrErrorKey, replaceShopItemName, type CatalogItemCheckResult } from './shopCatalogValidation';
 import { isTauri } from '@/utils/paths';
 
 const MAX_SAVED_IDENTITIES = 20;
+const MAX_SHOP_CATALOG_CHECK_ITEMS = 50;
+
+// Serialize native global-shortcut register/unregister across hotkey switches & StrictMode remounts.
+let shopOcrHotkeyPending: Promise<void> = Promise.resolve();
 
 const sameIdentity = (a: AggregatorIdentity, b: AggregatorIdentity) =>
   normalizeStarCode(a.starCode) === normalizeStarCode(b.starCode) &&
@@ -241,6 +245,8 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
   const initialDraft = initialDraftRef.current;
   const restoredIdentity = resolvePublishDraftIdentity(initialDraft, savedIdentityRef.current);
   const [identity, setIdentity] = useState<AggregatorIdentity>(restoredIdentity), [names, setNames] = useState(initialDraft?.channel === 'shop' ? initialDraft.names : ''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const namesRef = useRef(names);
+  namesRef.current = names;
   const [itemName, setItemName] = useState(initialDraft?.channel === 'wanted' ? initialDraft.itemName : ''), [itemCount, setItemCount] = useState(initialDraft && 'itemCount' in initialDraft ? initialDraft.itemCount : '1'), [post, setPost] = useState(initialDraft?.channel === 'wanted' ? initialDraft.post : '');
   const [vegetables, setVegetables] = useState<VegetableRowInput[]>(() => initialDraft?.channel === 'vegetable_price' ? initialDraft.vegetables : [{ starCode: savedIdentityRef.current.starCode, authorName: savedIdentityRef.current.authorName, gameUid: savedIdentityRef.current.authorUid, cropName: '小麦', price: '', note: '' }]);
   const [flowers, setFlowers] = useState(() => initialDraft?.channel === 'featured_flower' ? initialDraft.flowers : [{ flower: FEATURED_FLOWER_TYPES[0] as string, starCode: savedIdentityRef.current.starCode }]);
@@ -274,20 +280,16 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
         return;
       }
       setError('');
-      let wasAdded = false;
-      setNames(prev => {
-        const res = appendShopItemName(prev, captured);
-        wasAdded = res.added;
-        return res.next;
-      });
-      if (wasAdded) {
+      const res = appendShopItemName(namesRef.current, captured);
+      if (res.added) {
+        namesRef.current = res.next;
+        setNames(res.next);
         toast.success(t('aggregator.ocr.captured', { name: captured }), { id: 'aggregator-shop-ocr' });
       } else {
         toast.info(t('aggregator.ocr.duplicate', { name: captured }), { id: 'aggregator-shop-ocr' });
       }
     } catch (cause) {
-      const detail = cause instanceof Error ? cause.message : String(cause);
-      toast.error(detail || t('aggregator.ocr.failed'), { id: 'aggregator-shop-ocr' });
+      toast.error(t(getShopOcrErrorKey(cause)), { id: 'aggregator-shop-ocr' });
     } finally {
       ocrLockRef.current = false;
       setOcrBusy(false);
@@ -295,51 +297,74 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
   }, [t]);
 
   useEffect(() => {
+    if (channel !== 'shop' || !isTauri()) return;
+    return () => {
+      void releaseShopOcrSession().catch(() => {});
+    };
+  }, [channel]);
+
+  useEffect(() => {
     if (channel !== 'shop' || !isTauri() || !ocrHotkeyEnabled || recordingHotkey) {
       setOcrHotkeyError('');
       return;
     }
     const accelerator = ocrHotkey.replace(/^Ctrl\+/i, 'CommandOrControl+');
-    let active = true;
+    let disposed = false;
     let registered = false;
-    void (async () => {
+
+    const registerShortcut = async () => {
+      if (disposed) return;
       try {
         const mod = await import('@tauri-apps/plugin-global-shortcut');
-        if (!active) return;
+        if (disposed) return;
         await mod.register(accelerator, event => {
           if (event.state === 'Pressed') {
             void triggerShopOcrCapture();
           }
         });
-        if (!active) {
+        if (disposed) {
           await mod.unregister(accelerator).catch(() => {});
           return;
         }
         registered = true;
         setOcrHotkeyError('');
       } catch {
-        if (active) {
+        if (!disposed) {
           setOcrHotkeyError(t('aggregator.ocr.hotkeyFailed', { hotkey: ocrHotkey }));
         }
       }
-    })();
-    return () => {
-      active = false;
-      if (registered) {
-        void import('@tauri-apps/plugin-global-shortcut')
-          .then(mod => mod.unregister(accelerator))
-          .catch(() => {});
+    };
+
+    const cleanupShortcut = async () => {
+      if (!registered) return;
+      registered = false;
+      try {
+        const mod = await import('@tauri-apps/plugin-global-shortcut');
+        await mod.unregister(accelerator);
+      } catch {
+        // Ignore already-unregistered shortcut errors during teardown.
       }
+    };
+
+    shopOcrHotkeyPending = shopOcrHotkeyPending.then(registerShortcut).catch(() => {});
+    return () => {
+      disposed = true;
+      shopOcrHotkeyPending = shopOcrHotkeyPending.then(cleanupShortcut).catch(() => {});
     };
   }, [channel, ocrHotkey, ocrHotkeyEnabled, recordingHotkey, triggerShopOcrCapture, t]);
 
   useEffect(() => {
     if (!recordingHotkey) return;
+    document.documentElement.dataset.maapetitKeyCapture = 'active';
+    const finishRecording = () => {
+      document.documentElement.dataset.maapetitKeyCapture = String(Date.now() + 300);
+      setRecordingHotkey(false);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
       if (event.key === 'Escape') {
-        setRecordingHotkey(false);
+        finishRecording();
         return;
       }
       const next = formatShortcutFromKeyEvent(event);
@@ -347,11 +372,19 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
       const saved = setShopOcrHotkey(next);
       setOcrHotkey(saved);
       setOcrHotkeyEnabled(true);
-      setRecordingHotkey(false);
+      finishRecording();
       toast.success(t('aggregator.ocr.hotkeyUpdated', { hotkey: saved }), { id: 'aggregator-shop-ocr-key' });
     };
+    const onWindowBlur = () => {
+      finishRecording();
+    };
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('blur', onWindowBlur);
+      document.documentElement.dataset.maapetitKeyCapture = String(Date.now() + 300);
+    };
   }, [recordingHotkey, t]);
   useEffect(() => {
     if (channel !== 'shop') {
@@ -359,7 +392,9 @@ export function PublishDialog({ channel, onClose, onPublished }: { channel: Aggr
       setCatalogChecking(false);
       return;
     }
-    const items = splitShopItemNames(names).filter(name => Array.from(name).length <= 15);
+    const items = splitShopItemNames(names)
+      .slice(0, MAX_SHOP_CATALOG_CHECK_ITEMS)
+      .filter(name => Array.from(name).length <= 15);
     if (items.length === 0) {
       catalogSeqRef.current += 1;
       setCatalogChecks([]);
