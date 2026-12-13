@@ -3046,6 +3046,7 @@ dependencies = [
  "maapetit-core",
  "maapetit-maa",
  "maapetit-notification",
+ "maapetit-platform",
  "maapetit-storage",
  "serde",
  "serde_json",

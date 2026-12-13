@@ -203,3 +203,40 @@ pub(super) async fn post_click(
             .into_response(),
     }
 }
+
+/// Remote clients select registered actions, never executable paths or arguments.
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(super) enum Preparation {
+    StartGame { timeout: u16 },
+    Action { id: String },
+    Cancel { stop: bool },
+}
+
+/// Use the same host-owned preparation entrypoints as scheduled work.
+pub(super) async fn prepare(
+    State(state): State<WebState>,
+    axum::extract::Path(instance): axum::extract::Path<String>,
+    Json(request): Json<Preparation>,
+) -> impl IntoResponse {
+    let result = match request {
+        Preparation::StartGame { timeout } => {
+            maapetit_app::prepare::start_game(
+                &state.app_config,
+                &state.maa_state,
+                &instance,
+                timeout,
+            )
+            .await
+        }
+        Preparation::Action { id } => {
+            maapetit_app::prepare::action(&state.app_config, &state.maa_state, &instance, &id).await
+        }
+        Preparation::Cancel { stop } => {
+            maapetit_core::set_pre_action_stop(&state.maa_state, instance, stop).map(|_| 0)
+        }
+    };
+    result
+        .map(Json)
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)
+}

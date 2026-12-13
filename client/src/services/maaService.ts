@@ -930,7 +930,9 @@ export const maaService = {
     useCmd: boolean = false,
   ): Promise<number> {
     if (!isTauri()) {
-      throw new Error('此功能仅在 Tauri 环境中可用');
+      if (!program.startsWith('registered:')) throw new Error('前置程序需在宿主登记');
+      return apiPost<number>(`/maa/instances/${encodeURIComponent(instanceId)}/prepare`,
+        { kind: 'action', id: program.slice('registered:'.length) });
     }
     log.info('执行动作:', program, args, '等待:', waitForExit, '使用cmd:', useCmd);
     try {
@@ -951,7 +953,10 @@ export const maaService = {
   },
 
   async setPreActionStop(instanceId: string, stop: boolean): Promise<void> {
-    if (!isTauri()) return;
+    if (!isTauri()) {
+      await apiPost(`/maa/instances/${encodeURIComponent(instanceId)}/prepare`, { kind: 'cancel', stop });
+      return;
+    }
     await invoke('set_pre_action_stop', { instanceId, stop });
   },
 
@@ -967,7 +972,10 @@ export const maaService = {
     cancelOnStop = false,
   ): Promise<number> {
     if (!isTauri()) {
-      throw new Error('此功能仅在 Tauri 环境中可用');
+      if (!args.includes('maapetit.agent.start_game')) throw new Error('未知预任务');
+      const options = JSON.parse(args[args.length - 1]);
+      return apiPost<number>(`/maa/instances/${encodeURIComponent(instanceId)}/prepare`,
+        { kind: 'startGame', timeout: Number(options.StartGameTimeout?.seconds ?? 900) });
     }
     log.info('执行预任务:', program, args);
     const exitCode = await invoke<number>('run_pretask', {

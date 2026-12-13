@@ -286,8 +286,8 @@ pub async fn run_action(
     let use_cmd = use_cmd.unwrap_or(false);
 
     info!(
-        "run_action: instance_id={}, program={}, args={}, wait={}, use_cmd={}",
-        instance_id, program, args, wait_for_exit, use_cmd
+        "run_action: instance_id={}, wait={}, use_cmd={}",
+        instance_id, wait_for_exit, use_cmd
     );
 
     // 使用 shell 语义解析参数至数组（支持引号）
@@ -369,8 +369,8 @@ pub async fn run_pretask(
     cancel_on_stop: Option<bool>,
 ) -> Result<i32, String> {
     info!(
-        "run_pretask: instance_id={}, program={}, args={:?}, cwd={:?}",
-        instance_id, program, args, cwd
+        "run_pretask: instance_id={}, argument_count={}",
+        instance_id, args.len()
     );
 
     // Windows 下相对可执行路径会相对“父进程当前目录”解析，而非下方设置的 `current_dir`，

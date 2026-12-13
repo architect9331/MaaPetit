@@ -227,6 +227,7 @@ mod tests {
 pub mod history;
 mod options;
 pub mod preflight;
+pub mod prepare;
 mod runner;
 pub mod schedule;
 pub use runner::unattended;

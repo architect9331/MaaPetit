@@ -8,6 +8,7 @@ publish = false
 maapetit-config.workspace = true
 maapetit-core.workspace = true
 maapetit-maa.workspace = true
+maapetit-platform.workspace = true
 maapetit-notification.workspace = true
 maapetit-storage.workspace = true
 chrono.workspace = true

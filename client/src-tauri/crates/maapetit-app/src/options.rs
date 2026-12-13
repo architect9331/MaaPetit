@@ -184,10 +184,16 @@ impl Options<'_> {
             if !enabled {
                 continue;
             }
-            let def = items(&self.project["task"])
+            let (scope, entry) = name
+                .strip_prefix("__MXU_PRETASK__")
+                .map_or(("task", name), |key| ("pretask", key));
+            let def = items(&self.project[scope])
                 .iter()
-                .find(|v| v["name"] == name)
+                .find(|v| v["name"] == entry)
                 .ok_or_else(|| format!("需要桌面端处理的任务 {name}"))?;
+            if scope == "pretask" && entry != "start_game" {
+                return Err(format!("未知预任务 {name}"));
+            }
             if !compatible(def, self.controller, self.resource) {
                 continue;
             }
@@ -221,6 +227,12 @@ impl Options<'_> {
                 options: None,
             });
         }
+        // Launch entries must precede ordinary pipeline tasks, regardless of list order.
+        tasks.sort_by_key(|t| {
+            !t.task_name
+                .as_deref()
+                .is_some_and(|name| name.starts_with("__MXU_PRETASK__"))
+        });
         Ok(tasks)
     }
 }
@@ -247,6 +259,10 @@ mod tests {
             .iter()
             .map(|def| json!({"taskName":def["name"],"enabled":true}))
             .collect::<Vec<_>>();
+        let pretask = options
+            .tasks(&json!({"tasks":[{"taskName":"__MXU_PRETASK__start_game","enabled":true}]}))
+            .unwrap();
+        assert_eq!(pretask[0].entry, "MaaPetit_StartGame");
         let planned = options.tasks(&json!({"tasks":tasks})).unwrap();
         assert!(planned
             .iter()

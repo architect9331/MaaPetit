@@ -567,6 +567,7 @@ protected_routes! {
     delete "/maa/instances/:id/window-hold/:hold_id" => instances::release_window_hold,
     post "/maa/instances/:id/resource/load" => instances::load_resource,
     post "/maa/instances/:id/tasks/run" => tasks::run_task,
+    post "/maa/instances/:id/prepare" => tasks::prepare,
     post "/maa/instances/:id/tasks/start" => tasks::start_tasks,
     post "/maa/instances/:id/tasks/stop" => tasks::stop_task,
     post "/maa/instances/:id/tasks/:task_id/pipeline" => tasks::override_pipeline,

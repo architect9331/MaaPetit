@@ -129,7 +129,7 @@ impl Runner {
             .iter()
             .find(|item| item["id"] == id)
             .ok_or("实例已移除")?;
-        if !items(&instance["preActions"]).is_empty() || instance["preAction"].is_object() {
+        if instance["preAction"]["enabled"] == true && !instance["preActions"].is_array() {
             return Err("前置操作需要桌面确认".into());
         }
         let reminders = super::preflight::reminders(
@@ -152,6 +152,9 @@ impl Runner {
             global: &config["globalOptionValues"],
         };
         let tasks = options.tasks(instance)?;
+        let launch_game = tasks
+            .iter()
+            .any(|task| task.task_name.as_deref() == Some("__MXU_PRETASK__start_game"));
         let agents = super::trusted_agent_configs_from_interface(project);
         if !project["agent"].is_null() && agents.is_empty() {
             return Err("无法解析项目 Agent".into());
@@ -196,6 +199,30 @@ impl Runner {
         let state = maa::get_instance_state(&self.maa, id)?;
         if state.is_running {
             return Err("实例正在运行".into());
+        }
+        maapetit_core::set_pre_action_stop(&self.maa, id.into(), false)?;
+        if launch_game {
+            let seconds = items(&instance["tasks"])
+                .iter()
+                .find(|task| task["taskName"] == "__MXU_PRETASK__start_game")
+                .and_then(|task| {
+                    task["optionValues"]["StartGameTimeout"]["values"]["seconds"].as_str()
+                })
+                .unwrap_or("900")
+                .parse()
+                .map_err(|_| "无效启动等待时间")?;
+            if super::prepare::start_game(&self.config, &self.maa, id, seconds).await? != 0 {
+                return Err("游戏启动失败".into());
+            }
+        }
+        for action in items(&instance["preActions"])
+            .iter()
+            .filter(|a| a["enabled"] == true)
+        {
+            let key = action["id"].as_str().ok_or("前置操作缺少标识")?;
+            if super::prepare::action(&self.config, &self.maa, id, key).await? != 0 {
+                return Err("前置操作失败".into());
+            }
         }
         let events = self.events.clone();
         let callback = Arc::new(move |message: &str, details: &str| {

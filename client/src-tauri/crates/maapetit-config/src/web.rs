@@ -295,6 +295,33 @@ impl AppConfigState {
                     if instance["savedDevice"].is_object() {
                         visible["savedDevice"] = select(&instance["savedDevice"], DEVICE);
                     }
+                    if let Some(actions) = instance["preActions"].as_array() {
+                        visible["preActions"] = Value::Array(
+                            actions
+                                .iter()
+                                .filter(|a| a["id"].is_string())
+                                .map(|action| {
+                                    let mut public = select(
+                                        action,
+                                        &[
+                                            "id",
+                                            "enabled",
+                                            "customName",
+                                            "waitForExit",
+                                            "skipIfRunning",
+                                        ],
+                                    );
+                                    public["program"] = json!(format!(
+                                        "registered:{}",
+                                        action["id"].as_str().unwrap_or_default()
+                                    ));
+                                    public["args"] = json!("");
+                                    public["useCmd"] = json!(false);
+                                    public
+                                })
+                                .collect(),
+                        );
+                    }
                     visible["tasks"] = Value::Array(
                         instance["tasks"]
                             .as_array()
@@ -367,6 +394,22 @@ impl AppConfigState {
             } else if instance["savedDevice"].is_object() {
                 replace(&mut instance["savedDevice"], &Value::Null, DEVICE);
             }
+            if instance["preActions"].is_array() && selection["preActions"].is_array() {
+                let mut actions = Vec::new();
+                for chosen in unique(&selection["preActions"])? {
+                    let mut registered = previous(&instance["preActions"], chosen);
+                    if registered["id"].is_null() {
+                        return Err(CommitError::Invalid("前置程序未在宿主登记"));
+                    }
+                    replace(
+                        &mut registered,
+                        chosen,
+                        &["enabled", "customName", "waitForExit", "skipIfRunning"],
+                    );
+                    actions.push(registered);
+                }
+                instance["preActions"] = Value::Array(actions);
+            }
             let mut tasks = Vec::new();
             for task in unique(&selection["tasks"])? {
                 let mut saved = previous(&instance["tasks"], task);
@@ -374,10 +417,16 @@ impl AppConfigState {
                     return Err(CommitError::Invalid("任务启用状态无效"));
                 }
                 if saved["id"].is_null() || saved["taskName"] != task["taskName"] {
+                    let name = task["taskName"]
+                        .as_str()
+                        .ok_or(CommitError::Invalid("缺少任务名称"))?;
+                    let (scope, entry) = name
+                        .strip_prefix("__MXU_PRETASK__")
+                        .map_or(("task", name), |n| ("pretask", n));
                     let declared = self
                         .interface()
-                        .and_then(|p| p["task"].as_array())
-                        .is_some_and(|defs| defs.iter().any(|def| def["name"] == task["taskName"]));
+                        .and_then(|p| p[scope].as_array())
+                        .is_some_and(|defs| defs.iter().any(|def| def["name"] == entry));
                     if !declared || !task["taskName"].is_string() {
                         return Err(CommitError::Invalid("未知项目任务"));
                     }
