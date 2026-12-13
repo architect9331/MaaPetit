@@ -167,12 +167,12 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--autostart".into()]),
+            Some(vec!["--autostart"]),
         ))
         .plugin(
             tauri_plugin_log::Builder::new()
                 // 默认约 40KB + KeepOne 会整文件删除，不便排查；改为单文件更大且保留多份轮转档
-                .max_file_size(1 * 1024 * 1024)
+                .max_file_size(1024 * 1024)
                 .rotation_strategy(RotationStrategy::KeepSome(8))
                 .targets({
                     #[allow(unused_mut)]
