@@ -23,9 +23,9 @@ import {
   autoLoadInterface,
   loadConfig,
   loadConfigFromStorage,
-  consumeSelfSave,
-  markSelfSave,
-  webChange,
+  needsConfigRefresh,
+  configChange,
+  type ConfigEvent,
   resolveI18nText,
   maaService,
   stopInstanceTasksAndExitApp,
@@ -1115,10 +1115,9 @@ function App() {
         // 避免单纯刷新或关闭网页用旧内存快照覆盖桌面端配置并触发全局广播
         const config = flushPendingConfig();
         if (!config) return;
-        const payload = JSON.stringify(webChange(config));
+        const payload = JSON.stringify(configChange(config));
         const url = `${getApiBase()}/config`;
         const blob = new Blob([payload], { type: 'application/json' });
-        markSelfSave();
         const sent = navigator.sendBeacon?.(url, blob) ?? false;
         if (!sent) {
           void fetch(url, {
@@ -1157,11 +1156,10 @@ function App() {
   // 监听 config-changed 事件（其他客户端修改配置后重新拉取）
   // Tauri 桌面端通过 Tauri 事件接收，浏览器 WebUI 通过 WebSocket 接收
   useEffect(() => {
-    const handleConfigChanged = async () => {
-      if (consumeSelfSave()) {
-        log.debug('跳过本客户端自身触发的 config-changed');
-        return;
-      }
+    let request = 0;
+    const handleConfigChanged = async (event?: ConfigEvent) => {
+      if (!needsConfigRefresh(event)) return;
+      const generation = ++request;
       if (hasPendingConfigSave()) {
         log.debug('本端存在防抖窗口内尚未落盘的修改，跳过在途旧配置快照');
         return;
@@ -1169,7 +1167,7 @@ function App() {
       log.info('收到 config-changed（来自其他客户端），重新拉取配置...');
       try {
         const config = await loadConfig(useAppStore.getState().dataPath, useAppStore.getState().projectInterface?.name);
-        if (hasPendingConfigSave()) {
+        if (generation !== request || hasPendingConfigSave()) {
           log.debug('拉取配置期间本端产生新的未落盘修改，跳过旧快照导入');
           return;
         }
@@ -1184,9 +1182,9 @@ function App() {
       }
     };
 
-    return subscribeBackendEvent(
+    return subscribeBackendEvent<ConfigEvent>(
       'config-changed-external',
-      () => void handleConfigChanged(),
+      (event) => void handleConfigChanged(event),
       () => wsService.onConfigChanged(handleConfigChanged),
       (err) => log.warn('注册 config-changed 监听失败:', err),
     );

@@ -732,7 +732,7 @@ pub fn set_credential(
 ) -> Result<CredentialStatus, String> {
     maapetit_config::set_credential(
         || {
-            events.emit(maapetit_maa::CoreEvent::ConfigChanged);
+            maapetit_maa::emit_config_changed(&events, state.snapshot().revision, None);
         },
         &state,
         kind,
@@ -748,7 +748,7 @@ pub fn delete_credential(
 ) -> Result<CredentialStatus, String> {
     maapetit_config::delete_credential(
         || {
-            events.emit(maapetit_maa::CoreEvent::ConfigChanged);
+            maapetit_maa::emit_config_changed(&events, state.snapshot().revision, None);
         },
         &state,
         kind,
@@ -999,9 +999,10 @@ pub fn save_config(
     state: State<'_, Arc<AppConfigState>>,
     revision: u64,
     config: serde_json::Value,
+    change: Option<String>,
 ) -> Result<u64, maapetit_config::CommitError> {
     let next = state.commit(revision, config)?;
-    events.emit(maapetit_maa::CoreEvent::ConfigChanged);
+    maapetit_maa::emit_config_changed(&events, next, change);
     Ok(next)
 }
 

@@ -15,7 +15,6 @@ vi.mock('@/utils/paths', async (importOriginal) => {
   };
 });
 
-import { consumeSelfSave } from '@/services/configService';
 import {
   deleteCredential,
   getCredentialStatus,
@@ -37,9 +36,7 @@ beforeEach(() => {
   invokeMock.mockReset();
   invokeMock.mockResolvedValue(status);
   pathState.tauriAvailable = true;
-  while (consumeSelfSave()) {
-    // drain pending self-save counters between tests
-  }
+
 });
 
 afterEach(() => {
@@ -73,6 +70,7 @@ describe('credentialService Tauri command wrappers', () => {
   it('uses the authenticated API in a browser', async () => {
     pathState.tauriAvailable = false;
     const post = vi.fn().mockResolvedValue(Response.json(status));
+    vi.stubGlobal('window', { location: { host: 'localhost' } });
     vi.stubGlobal('fetch', post);
     try {
       expect(await setCredential('cdk', 'abc')).toEqual(status);
@@ -85,15 +83,12 @@ describe('credentialService Tauri command wrappers', () => {
     }
   });
 
-  it('allows credential changes to reload the committed revision', async () => {
+  it('propagates host vault failures', async () => {
     await setCredential('cdk', 'secret-123456789');
-    expect(consumeSelfSave()).toBe(false);
 
     await deleteCredential('cdk');
-    expect(consumeSelfSave()).toBe(false);
 
     invokeMock.mockRejectedValueOnce(new Error('vault unavailable'));
     await expect(setCredential('cdk', 'secret-123456789')).rejects.toThrow('vault unavailable');
-    expect(consumeSelfSave()).toBe(false);
   });
 });

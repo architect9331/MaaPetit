@@ -50,9 +50,9 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 "maa-agent-event",
                 self.0.emit("maa-agent-event", payload.clone()),
             ),
-            maapetit_maa::CoreEvent::ConfigChanged => (
+            maapetit_maa::CoreEvent::ConfigChanged {revision,change} => (
                 "config-changed-external",
-                self.0.emit("config-changed-external", ()),
+                self.0.emit("config-changed-external", serde_json::json!({"revision":revision,"change":change})),
             ),
             maapetit_maa::CoreEvent::StateChanged { instance_id, kind } => (
                 "state-changed",

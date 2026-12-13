@@ -3,27 +3,17 @@ import { defaultConfig, isValidMxuConfig } from '@/types/config';
 import { loggers } from '@/utils/logger';
 import { parseJsonc, parseJsoncStrict } from '@/utils/jsonc';
 import { joinPath, isTauri, getCacheDir } from '@/utils/paths';
-import { apiGet, apiPut } from '@/utils/backendApi';
+import { query, commitConfig } from './hostClient';
 
 const log = loggers.config;
 
-/**
- * 追踪由本客户端发起的 config 保存次数。
- * 后端保存配置后会双通道广播 ConfigChanged（WS + Tauri 事件），所有客户端都会收到，
- * 用此计数器让发起方跳过自己触发的 config-changed 事件，避免 importConfig 重置 UI 状态。
- */
-let _pendingSelfSaves = 0;
+/** Correlate an event with its writer even when another client's event arrives first. */
+export type ConfigEvent = { revision: number; change: string | null };
+let client: string | undefined;
+let sequence = 0;
 
-export function markSelfSave(): void {
-  _pendingSelfSaves++;
-}
-
-export function consumeSelfSave(): boolean {
-  if (_pendingSelfSaves > 0) {
-    _pendingSelfSaves--;
-    return true;
-  }
-  return false;
+export function needsConfigRefresh(event?: ConfigEvent): boolean {
+  return !event || (event.revision > revision && !(client && event.change?.startsWith(client + ':')));
 }
 
 // 配置文件子目录
@@ -34,8 +24,9 @@ const _saveQueues = new Map<string, Promise<unknown>>();
 let revision = 0;
 
 /** Shared by regular saves and the page-unload beacon. */
-export function webChange(config: MxuConfig) {
-  return { revision, config };
+export function configChange(config: MxuConfig) {
+  client ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  return { revision, config, change: client + ':' + (++sequence).toString(16) };
 }
 /**
  * 备份池保留份数。
@@ -173,25 +164,14 @@ function getConfigPathSync(dataPath: string, projectName?: string): string {
  * @param projectName 项目名称（来自 interface.json 的 name 字段）
  */
 export async function loadConfig(basePath: string, projectName?: string): Promise<MxuConfig> {
-  if (isTauri()) {
-    const { invoke } = await import('@tauri-apps/api/core');
-    const snapshot = await invoke<{ revision: number; config: MxuConfig }>('read_config');
+  try {
+    const snapshot = await query<{ revision: number; config: MxuConfig }>('read_config', '/config');
+    if (!isValidMxuConfig(snapshot.config)) throw new Error('Invalid host configuration');
+    if (snapshot.revision < revision) throw new Error('Stale configuration response');
     revision = snapshot.revision;
     return snapshot.config;
-  } else {
-    // 浏览器环境：优先从后端 HTTP API 获取（Tauri 进程运行时提供权威配置）
-    try {
-      const snapshot = await apiGet<{ revision: number; config: MxuConfig }>('/config');
-      const { config } = snapshot;
-      revision = snapshot.revision;
-      if (isValidMxuConfig(config)) {
-        log.info('配置加载成功（后端 HTTP API）');
-        return config;
-      }
-    } catch (error) {
-      if (!import.meta.env.DEV) throw error;
-    }
-
+  } catch (error) {
+    if (isTauri() || !import.meta.env.DEV) throw error;
     // 回退：尝试从 public 目录加载（纯前端开发预览模式）
     try {
       const fileName = getConfigFileName(projectName);
@@ -249,36 +229,17 @@ async function saveConfigInternal(
   config: MxuConfig,
   projectName?: string,
 ): Promise<boolean> {
-  if (!isTauri()) {
-    // 浏览器环境：优先通过后端 HTTP API 持久化（多端一致性）
-    try {
-      markSelfSave();
-      revision = (await apiPut<{ revision: number }>('/config', webChange(config))).revision;
-      log.debug('配置已通过后端 API 保存');
-      return true;
-    } catch {
-      consumeSelfSave();
-      if (!import.meta.env.DEV) return false;
-    }
-
-    try {
-      const storageKey = projectName ? `mxu-config-${projectName}` : 'mxu-config';
-      localStorage.setItem(storageKey, JSON.stringify(config));
-      log.debug('配置已保存到 localStorage（API 不可用时的回退）');
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  markSelfSave();
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    revision = await invoke<number>('save_config', { revision, config });
+    revision = Math.max(revision, await commitConfig(configChange(config)));
     return true;
   } catch (error) {
-    consumeSelfSave();
     log.error('保存配置失败:', error);
+    if (!isTauri() && import.meta.env.DEV && error instanceof TypeError) {
+      try {
+        localStorage.setItem(projectName ? `mxu-config-${projectName}` : 'mxu-config', JSON.stringify(config));
+        return true;
+      } catch { return false; }
+    }
     return false;
   }
 }

@@ -134,8 +134,8 @@ pub fn handle_task_callback(
 /// 发送配置变更事件（经统一事件总线分发到 WebSocket 与可选桌面宿主）
 ///
 /// 各客户端收到后应重新拉取配置并 `importConfig`（需配合 `consumeSelfSave` 跳过自身触发）。
-pub fn emit_config_changed(events: &EventBus) {
-    events.emit(CoreEvent::ConfigChanged);
+pub fn emit_config_changed(events: &EventBus, revision: u64, change: Option<String>) {
+    events.emit(CoreEvent::ConfigChanged { revision, change });
 }
 
 #[cfg(debug_assertions)]

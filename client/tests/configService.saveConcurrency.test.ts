@@ -12,7 +12,7 @@ vi.mock('@/utils/paths', async () => {
   };
 });
 
-import { saveConfig } from '@/services/configService';
+import { saveConfig, configChange, needsConfigRefresh } from '@/services/configService';
 import type { MxuConfig } from '@/types/config';
 
 const config: MxuConfig = { version: '1.0', instances: [], settings: { theme: 'light', language: 'system' } };
@@ -27,7 +27,7 @@ describe('configuration commit queue', () => {
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
     release(1);
     expect(await Promise.all([first, next])).toEqual([true, true]);
-    expect(invoke).toHaveBeenLastCalledWith('save_config', { revision: 1, config });
+    expect(invoke).toHaveBeenLastCalledWith('save_config', { revision: 1, config, change: expect.any(String) });
   });
 
   it('leaves the revision intact on failure and continues processing', async () => {
@@ -36,4 +36,12 @@ describe('configuration commit queue', () => {
     expect(await Promise.all([saveConfig('/data', config), saveConfig('/data', config)])).toEqual([false, true]);
     expect(invoke.mock.calls[before][1].revision).toEqual(invoke.mock.calls[before + 1][1].revision);
   });
+});
+
+it('only suppresses matching commits, including out-of-order delivery', () => {
+  const own = configChange(config);
+  const other = { revision: own.revision + 1, change: 'other:1' };
+  expect(needsConfigRefresh(other)).toBe(true);
+  expect(needsConfigRefresh({ ...other, change: own.change })).toBe(false);
+  expect(needsConfigRefresh({ ...other, change: null })).toBe(true);
 });

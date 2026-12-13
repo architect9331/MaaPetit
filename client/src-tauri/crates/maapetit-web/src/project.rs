@@ -38,9 +38,13 @@ pub(super) async fn put_config(
     State(state): State<WebState>,
     Json(change): Json<maapetit_config::ConfigChange>,
 ) -> impl IntoResponse {
+    let id = change
+        .change
+        .clone()
+        .filter(|id| id.len() <= 96 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b':'));
     match state.app_config.apply_web(change) {
         Ok(revision) => {
-            emit_config_changed(&state.events);
+            emit_config_changed(&state.events, revision, id);
             Json(serde_json::json!({"revision":revision})).into_response()
         }
         Err(error) => {

@@ -1,3 +1,4 @@
+import type { ConfigEvent } from './configService';
 /**
  * WebSocket 服务
  *
@@ -29,7 +30,7 @@ export type WsMessage =
   | { type: 'maa-callback'; payload: WsMaaCallbackPayload }
   | { type: 'maa-agent-output'; payload: WsAgentOutputPayload }
   | { type: 'maa-agent-event'; payload: unknown }
-  | { type: 'config-changed'; payload: undefined }
+  | { type: 'config-changed'; payload: ConfigEvent }
   | { type: 'state-changed'; payload: { instance_id: string; kind: string } };
 
 // ============================================================================
@@ -39,7 +40,7 @@ export type WsMessage =
 type MaaCallbackHandler = (message: string, details: string) => void;
 type AgentOutputHandler = (instanceId: string, stream: string, line: string) => void;
 type AgentEventHandler = (payload: unknown) => void;
-type ConfigChangedHandler = () => void;
+type ConfigChangedHandler = (event: ConfigEvent) => void;
 type StateChangedHandler = (instanceId: string, kind: string) => void;
 type ConnectionStatusHandler = (connected: boolean) => void;
 
@@ -216,7 +217,7 @@ function onMessage(event: MessageEvent) {
       safeInvoke(agentEventHandlers, 'maa-agent-event', msg.payload);
       break;
     case 'config-changed':
-      safeInvoke(configChangedHandlers, 'config-changed');
+      safeInvoke(configChangedHandlers, 'config-changed', msg.payload);
       break;
     case 'state-changed':
       safeInvoke(stateChangedHandlers, 'state-changed', msg.payload.instance_id, msg.payload.kind);

@@ -37,7 +37,10 @@ pub enum WsEvent {
 
     /// 配置被某个客户端修改，其它客户端需重新拉取。
     #[serde(rename = "config-changed")]
-    ConfigChanged,
+    ConfigChanged {
+        revision: u64,
+        change: Option<String>,
+    },
 
     /// Maa 实例状态变更（连接状态、任务状态等）。
     #[serde(rename = "state-changed")]
@@ -58,7 +61,10 @@ pub enum CoreEvent {
     /// Structured business event emitted by the Python agent.
     AgentEvent(AgentEventPayload),
     /// 用户配置发生变更。
-    ConfigChanged,
+    ConfigChanged {
+        revision: u64,
+        change: Option<String>,
+    },
     /// 实例运行时状态变更。
     StateChanged { instance_id: String, kind: String },
     /// `MXU_KILLPROC` 触发的自停请求。
@@ -91,7 +97,10 @@ impl CoreEvent {
                 line: line.clone(),
             }),
             Self::AgentEvent(payload) => Some(WsEvent::AgentEvent(payload.clone())),
-            Self::ConfigChanged => Some(WsEvent::ConfigChanged),
+            Self::ConfigChanged { revision, change } => Some(WsEvent::ConfigChanged {
+                revision: *revision,
+                change: change.clone(),
+            }),
             Self::StateChanged { instance_id, kind } => Some(WsEvent::StateChanged {
                 instance_id: instance_id.clone(),
                 kind: kind.clone(),
@@ -167,7 +176,7 @@ mod tests {
                 CoreEvent::AgentEvent(payload) => {
                     format!("agent-event:{}:{}", payload.instance_id, payload.event_id)
                 }
-                CoreEvent::ConfigChanged => "config".to_string(),
+                CoreEvent::ConfigChanged { .. } => "config".to_string(),
                 CoreEvent::StateChanged { kind, .. } => format!("state:{kind}"),
                 CoreEvent::SelfStopRequested { instance_id } => format!("self-stop:{instance_id}"),
                 CoreEvent::FishingStatsChanged => "fishing".to_string(),
@@ -213,8 +222,15 @@ mod tests {
 
     #[test]
     fn ws_event_serializes_with_expected_tagged_json() {
-        let json = serde_json::to_value(WsEvent::ConfigChanged).unwrap();
-        assert_eq!(json, serde_json::json!({ "type": "config-changed" }));
+        let json = serde_json::to_value(WsEvent::ConfigChanged {
+            revision: 2,
+            change: Some("client:1".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "type": "config-changed","payload":{"revision":2,"change":"client:1"} })
+        );
 
         let cb = serde_json::to_value(WsEvent::MaaCallback {
             message: "Tasker.Task.Succeeded".to_string(),

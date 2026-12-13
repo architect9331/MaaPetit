@@ -102,6 +102,8 @@ fn task_view(task: &Value, project: Option<&Value>) -> Value {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigChange {
+    /// Opaque correlation ID. Never used for authorization.
+    pub change: Option<String>,
     revision: u64,
     config: Value,
 }
@@ -381,7 +383,11 @@ mod tests {
         std::fs::write(dir.join("interface.json"),r#"{"name":"demo","task":[{"name":"test","entry":"Probe"}],"option":{"mode":{"type":"switch"}}}"#).unwrap();
         let store = AppConfigState::open(&dir, &dir);
         let config = json!({"settings":{"autoRunOnLaunch":true,"autoStartInstanceId":"main","devMode":true},"instances":[{"id":"main","name":"A","preActions":[{"program":"ignored"}],"schedulePolicies":[{"id":"s","enabled":true,"name":"morning","times":["08:30"],"weekdays":[2]}],"tasks":[{"id":"t","taskName":"test","enabled":true,"optionValues":{"mode":{"type":"switch","value":true}}}]},{"id":"b","name":"B","tasks":[]}]});
-        let change = |revision, config| ConfigChange { revision, config };
+        let change = |revision, config| ConfigChange {
+            revision,
+            config,
+            change: None,
+        };
         store.apply_web(change(0, config.clone())).unwrap();
         assert!(matches!(
             store.apply_web(change(0, config)),
