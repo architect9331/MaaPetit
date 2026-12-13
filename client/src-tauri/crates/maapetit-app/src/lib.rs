@@ -1,7 +1,6 @@
 //! Trusted task planning shared by both host processes.
 use maapetit_config::AppConfigState;
-use maapetit_maa::{AgentConfig, EventBus, MaaState, TaskStart};
-use std::sync::Arc;
+use maapetit_maa::{AgentConfig, TaskStart};
 
 /// Developer-only tasks cannot be appended to an existing queue.
 pub fn check_entry(project: &AppConfigState, entry: &str, group: bool) -> Result<(), String> {
@@ -107,15 +106,6 @@ impl RunPlan {
         request.agent_configs = resolve_agents(request.agent_configs, project.interface())?;
         environment(project, &mut request);
         Ok(Self(request))
-    }
-
-    /// Maa reserves the task start under the update mutex at execution time.
-    async fn start(
-        self,
-        events: Arc<EventBus>,
-        maa: &Arc<MaaState>,
-    ) -> Result<maapetit_maa::TaskGroup, String> {
-        maapetit_maa::start_tasks(events, maa, self.0).await
     }
 }
 fn trusted_agent_configs_from_interface(interface: &serde_json::Value) -> Vec<AgentConfig> {

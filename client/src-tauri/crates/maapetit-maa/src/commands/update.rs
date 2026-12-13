@@ -51,6 +51,31 @@ fn has_running_tasks(state: &MaaState) -> Result<bool, String> {
     }))
 }
 
+/// Exclusivity from controller preparation through task submission, including asynchronous setup.
+pub struct Reservation<'a> {
+    state: &'a std::sync::Arc<MaaState>,
+    _permit: TaskStartGuard<'a>,
+}
+
+impl<'a> Reservation<'a> {
+    /// Hold the update mutex only for the state transition.
+    pub fn acquire(state: &'a std::sync::Arc<MaaState>) -> Result<Self, String> {
+        let permit = reserve_task_start(state, Submission::Group)?;
+        Ok(Self {
+            state,
+            _permit: permit,
+        })
+    }
+    /// Consuming the reservation prevents submitting a second group with it.
+    pub async fn submit(
+        self,
+        events: std::sync::Arc<crate::EventBus>,
+        request: crate::TaskStart,
+    ) -> Result<crate::TaskGroup, String> {
+        super::maa_agent::start_tasks(events, self.state, request).await
+    }
+}
+
 /// 尝试获取更新安装锁的核心实现（不依赖 Tauri）。
 /// 若已有更新在进行或存在启动中/运行中的任务，返回 `Ok(false)`。
 pub fn try_begin_update_install(state: &MaaState) -> Result<bool, String> {

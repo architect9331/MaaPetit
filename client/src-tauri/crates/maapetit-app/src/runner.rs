@@ -195,6 +195,7 @@ impl Runner {
                 controller_info: None,
             },
         )?;
+        let permit = maa::Reservation::acquire(&self.maa)?;
         maa::create_instance(&self.maa, id)?;
         let state = maa::get_instance_state(&self.maa, id)?;
         if state.is_running {
@@ -264,7 +265,7 @@ impl Runner {
         if maa::is_running(&self.maa, id)? {
             return Err("实例正在运行".into());
         }
-        plan.start(self.events.clone(), &self.maa).await
+        permit.submit(self.events.clone(), plan.0).await
     }
 
     async fn execute(&self, id: &str, trigger: Trigger) {
@@ -364,7 +365,9 @@ impl RunPlan {
     ) -> Result<Vec<i64>, String> {
         let id = self.0.instance_id.clone();
         let run = Run::new(&id, Trigger::Manual);
-        let result = self.start(events.clone(), maa).await;
+        let result = maa::Reservation::acquire(maa)?
+            .submit(events.clone(), self.0)
+            .await;
         let response = result
             .as_ref()
             .map(|group| group.ids().to_vec())

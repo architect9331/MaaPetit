@@ -7,7 +7,7 @@ mod screenshot_service;
 
 pub use commands::library_diagnostics::FailureNotice;
 pub use commands::maa_agent::resolve_child_exec_path;
-pub use commands::maa_agent::{start_tasks, stop_agent, AgentOutputEvent, TaskStart};
+pub use commands::maa_agent::{stop_agent, AgentOutputEvent, TaskStart};
 pub use commands::maa_core::{
     check_version, connect_controller, create_instance, destroy_instance, destroy_resource,
     diagnose_win32_windows, find_adb_devices, find_gamescope_instances, find_win32_windows,
@@ -30,7 +30,7 @@ pub use commands::types::{
     GamescopeInstance, InstanceState, LogEntryDto, MaaCallbackEvent, MaaState, StateChangedEvent,
     TaskConfig, TaskGroup, TaskStatus, VersionCheckResult, Win32Window,
 };
-pub use commands::update::{end_update_install, try_begin_update_install, verify_update_restart};
+pub use commands::update::{Reservation, end_update_install, try_begin_update_install, verify_update_restart};
 pub use commands::utils::maa_library_filename;
 pub use commands::utils::{emit_callback_event, emit_config_changed, emit_state_changed};
 pub use commands::window_hold::{acquire_window_hold, release_window_hold};
