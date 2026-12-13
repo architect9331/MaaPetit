@@ -390,6 +390,10 @@ def _strip_pillarbox(frame: Frame) -> tuple[int, Frame]:
         left += step
     if left < min_px:
         return 0, frame
+    # `_dark_bar` tolerates a few bright columns (local HUD overlays), so the coarse scan
+    # can stop a step inside the content. Back off that step and refine column by column,
+    # otherwise a bar width that is not a multiple of `step` eats real pixels.
+    left = max(0, left - step)
     while left < limit and _dark_bar(frame[:, left:left + 1]):
         left += 1
     right = width
@@ -397,6 +401,7 @@ def _strip_pillarbox(frame: Frame) -> tuple[int, Frame]:
         right -= step
     if width - right < min_px:
         return 0, frame
+    right = min(width, right + step)
     while right > left and _dark_bar(frame[:, right - 1:right]):
         right -= 1
     stripped = right - left
