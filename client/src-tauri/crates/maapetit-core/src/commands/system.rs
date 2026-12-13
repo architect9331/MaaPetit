@@ -2,14 +2,14 @@
 //!
 //! 提供权限检查、系统信息查询、全局选项设置等功能
 
-use maapetit_maa::MaaState;
 use super::types::SystemInfo;
 use super::types::WebView2DirInfo;
-use maapetit_maa::EventBus;
 use clap::Parser;
 use log::info;
 #[cfg(windows)]
 use log::warn;
+use maapetit_maa::EventBus;
+use maapetit_maa::MaaState;
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -370,7 +370,8 @@ pub async fn run_pretask(
 ) -> Result<i32, String> {
     info!(
         "run_pretask: instance_id={}, argument_count={}",
-        instance_id, args.len()
+        instance_id,
+        args.len()
     );
 
     // Windows 下相对可执行路径会相对“父进程当前目录”解析，而非下方设置的 `current_dir`，
