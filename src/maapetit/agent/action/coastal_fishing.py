@@ -546,9 +546,10 @@ def _should_contour_2d_sprint(
 
 
 # 全程奔跑（always_sprint）的鱼影刹车带：
-# 候选带 515px 只负责提前标记/显示 HUD；疾跑中真正刹车的是 470px。
-# 已经刹停后保持到鱼影离开 515px 候选带，形成单向迟滞，避免一路走走停停。
+# 候选带 515px 只负责提前标记/显示 HUD；疾跑中先保持奔跑靠近，到 400px
+# 进入停车确认/抛竿距离才刹车。已经刹停后保持到鱼影离开 515px 候选带。
 _SPRINT_FISH_BRAKE_PX: float = 470.0
+_SPRINT_FISH_APPROACH_PX: float = 400.0
 _SPRINT_FISH_HOLD_PX: float = 515.0
 # 刹车后的保持时间：盖住检测抖动/漏帧，防止刚按 Shift 又立刻刹车。
 _SPRINT_FISH_HOLD_S: float = 0.9
@@ -604,14 +605,14 @@ def _sprint_blocked_by_fish(
 ) -> bool:
     """鱼影是否应打断/阻止疾跑（带单向迟滞）。
 
-    - 疾跑中：只对 `<= _SPRINT_FISH_BRAKE_PX`（470px）的鱼影刹车；
-      515px 候选带里更远的鱼影继续奔跑，等自然接近到抛竿范围再停。
+    - 疾跑中：鱼影只标记不刹车，继续疾跑靠近到 `_SPRINT_FISH_APPROACH_PX`
+      （400px，进入停车确认/抛竿距离）才收油门；不再在 470px 就切步行。
     - 步行中：`<= _SPRINT_FISH_HOLD_PX`（515px）都先不恢复疾跑，
       等鱼影离开候选带（或完成抛竿）后再恢复，防止刚起步又刹。
     """
     if nearest_dist_px is None:
         return False
-    limit = _SPRINT_FISH_BRAKE_PX if currently_sprinting else _SPRINT_FISH_HOLD_PX
+    limit = _SPRINT_FISH_APPROACH_PX if currently_sprinting else _SPRINT_FISH_HOLD_PX
     return float(nearest_dist_px) <= limit
 
 
@@ -4087,10 +4088,9 @@ class CoastalFishingAction(CustomAction):
                     )
                     if castable:
                         best_fish = castable[0]
-                        # 已经进入“停车确认/抛竿”距离时，无论远近都先刹车（钓鱼允许停）。
-                        fish_engage = best_fish.cy >= 180.0 or best_fish.dist_to_player <= 400.0
-                        if fish_engage:
-                            fish_sprint_block = True
+                        # 只按距离 400px 触发停车确认；400~515px 保持疾跑靠近，
+                        # 不再因为鱼在画面上方（cy）就提前停步。
+                        fish_engage = best_fish.dist_to_player <= _SPRINT_FISH_APPROACH_PX
                         if fish_sprint_block:
                             _sync_sprint(frame, now, want=False, reason="fish")
                             sprint_hold_until = max(sprint_hold_until, now + _SPRINT_FISH_HOLD_S)
