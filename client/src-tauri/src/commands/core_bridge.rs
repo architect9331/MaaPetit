@@ -527,6 +527,7 @@ pub async fn maa_screenshot_unsubscribe(
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn maa_start_tasks(
+    project: State<'_, Arc<AppConfigState>>,
     events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
@@ -538,9 +539,8 @@ pub async fn maa_start_tasks(
     reset_state: Option<bool>,
     controller_info: Option<ControllerInfo>,
 ) -> Result<Vec<i64>, String> {
-    maapetit_maa::start_tasks(
-        events.inner().clone(),
-        &state,
+    maapetit_app::RunPlan::parse(
+        &project,
         maapetit_maa::TaskStart {
             instance_id,
             tasks,
@@ -551,7 +551,8 @@ pub async fn maa_start_tasks(
             reset_state: reset_state.unwrap_or(true),
             controller_info,
         },
-    )
+    )?
+    .start(events.inner().clone(), &state)
     .await
 }
 

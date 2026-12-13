@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+maapetit-app.workspace = true
 maapetit-assets.workspace = true
 axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }

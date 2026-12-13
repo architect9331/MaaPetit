@@ -665,6 +665,15 @@ fn process_imports(interface: &mut serde_json::Value, base_dir: &Path) {
 
 /// 将导入的内容合并到主 interface（与 interfaceLoader.ts 的 mergeImported 行为一致）
 fn merge_imported(interface: &mut serde_json::Value, imported: &serde_json::Value) {
+    // Project-wide options participate in every invocation, including unattended runs.
+    if let Some(options) = imported["global_option"].as_array() {
+        if interface["global_option"].is_null() {
+            interface["global_option"] = serde_json::json!([]);
+        }
+        if let Some(target) = interface["global_option"].as_array_mut() {
+            target.extend(options.iter().cloned());
+        }
+    }
     // 合并 task 数组（追加到末尾）
     if let Some(tasks) = imported.get("task").and_then(|v| v.as_array()) {
         if let Some(arr) = interface.get_mut("task").and_then(|v| v.as_array_mut()) {

@@ -1162,7 +1162,7 @@ pub async fn start_tasks(
     info!("start_tasks called");
 
     info!("instance_id: {}", instance_id);
-    info!("tasks: {:?}", tasks);
+    info!("task count: {}", tasks.len());
     info!("agent_configs: {:?}", agent_configs);
     info!("cwd: {}, tcp_compat_mode: {}", cwd, tcp_compat_mode);
 

@@ -29,8 +29,8 @@ use maapetit_maa::{
     emit_callback_event, emit_config_changed, emit_state_changed, find_adb_devices,
     find_gamescope_instances, find_win32_windows, find_wlroots_sockets, get_cached_image,
     load_resource, override_pipeline, post_click, post_screencap, release_controller,
-    release_window_hold, run_task, start_tasks, stop_agent, stop_task, AgentConfig,
-    ControllerConfig, EventBus, MaaState, ReleaseControllerOutcome, TaskConfig, TaskStart,
+    release_window_hold, run_task, stop_agent, stop_task, AgentConfig, ControllerConfig, EventBus,
+    MaaState, ReleaseControllerOutcome, TaskConfig, TaskStart,
 };
 use maapetit_storage::normalize_path;
 
@@ -572,59 +572,6 @@ async fn enforce_api_origin(
             .into_response();
     }
     next.run(req).await
-}
-
-fn trusted_agent_configs_from_interface(interface: &serde_json::Value) -> Vec<AgentConfig> {
-    let Some(agent_val) = interface.get("agent") else {
-        return Vec::new();
-    };
-    if agent_val.is_array() {
-        serde_json::from_value::<Vec<AgentConfig>>(agent_val.clone()).unwrap_or_default()
-    } else if agent_val.is_object() {
-        serde_json::from_value::<AgentConfig>(agent_val.clone())
-            .map(|cfg| vec![cfg])
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    }
-}
-
-fn agent_config_matches(a: &AgentConfig, b: &AgentConfig) -> bool {
-    let a_args = a.child_args.as_deref().unwrap_or(&[]);
-    let b_args = b.child_args.as_deref().unwrap_or(&[]);
-    a.child_exec == b.child_exec
-        && a_args == b_args
-        && a.identifier == b.identifier
-        && a.timeout == b.timeout
-}
-
-/// HTTP 入口绝不执行客户端任意下发的 Agent 可执行文件；仅允许与当前 interface.json 声明完全一致的受信任 Agent。
-fn resolve_http_agent_configs(
-    requested: Option<Vec<AgentConfig>>,
-    project_interface: Option<&serde_json::Value>,
-) -> Result<Option<Vec<AgentConfig>>, &'static str> {
-    let Some(requested_list) = requested else {
-        return Ok(None);
-    };
-    if requested_list.is_empty() {
-        return Ok(None);
-    }
-
-    let trusted = project_interface
-        .map(trusted_agent_configs_from_interface)
-        .unwrap_or_default();
-    if trusted.is_empty() {
-        return Err("当前配置未声明受信任的 Agent，拒绝通过 HTTP 启动自定义进程");
-    }
-
-    let mut matched = Vec::with_capacity(requested_list.len());
-    for req in &requested_list {
-        let Some(trusted_cfg) = trusted.iter().find(|t| agent_config_matches(req, t)) else {
-            return Err("拒绝启动未在 interface.json 中声明的 Agent 配置");
-        };
-        matched.push(trusted_cfg.clone());
-    }
-    Ok(Some(matched))
 }
 
 fn is_path_within_base(candidate: &str, base_path: &str) -> bool {
@@ -1337,55 +1284,30 @@ async fn handle_start_tasks(
     axum::extract::Path(instance_id): axum::extract::Path<String>,
     Json(body): Json<StartTasksRequest>,
 ) -> impl IntoResponse {
-    let base_path = state.app_config.base().to_string_lossy().into_owned();
-    let project_interface = state.app_config.interface();
-    if let Some(requested_cwd) = body.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        if requested_cwd != "." && !is_path_within_base(requested_cwd, &base_path) {
-            log::warn!(
-                "Web server rejected out-of-bounds cwd on tasks/start for instance {}",
-                instance_id
-            );
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({ "error": "拒绝使用基础目录之外的工作目录" })),
-            )
-                .into_response();
-        }
-    }
-
-    let trusted_agent_configs =
-        match resolve_http_agent_configs(body.agent_configs, project_interface) {
-            Ok(cfgs) => cfgs,
-            Err(msg) => {
-                log::warn!(
-                    "Web server rejected untrusted agent_configs on instance {}: {}",
-                    instance_id,
-                    msg
-                );
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(serde_json::json!({ "error": msg })),
-                )
-                    .into_response();
-            }
-        };
-
-    match start_tasks(
-        state.events.clone(),
-        &state.maa_state,
+    let plan = maapetit_app::RunPlan::parse(
+        &state.app_config,
         TaskStart {
             instance_id,
             tasks: body.tasks,
-            agent_configs: trusted_agent_configs,
-            cwd: base_path,
+            agent_configs: body.agent_configs,
+            cwd: body.cwd.unwrap_or_default(),
             tcp_compat_mode: body.tcp_compat_mode.unwrap_or(false),
             pi_envs: body.pi_envs,
             reset_state: body.reset_state.unwrap_or(true),
             controller_info: body.controller_info,
         },
-    )
-    .await
-    {
+    );
+    let plan = match plan {
+        Ok(plan) => plan,
+        Err(error) => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({"error":error})),
+            )
+                .into_response()
+        }
+    };
+    match plan.start(state.events.clone(), &state.maa_state).await {
         Ok(task_ids) => Json(serde_json::json!({ "taskIds": task_ids })).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -2181,59 +2103,6 @@ mod security_hardening_tests {
             12701,
             false
         ));
-    }
-
-    #[test]
-    fn http_agent_configs_rejects_arbitrary_exec_and_allows_interface_agent() {
-        let pi = serde_json::json!({
-            "agent": {
-                "child_exec": "./python/python.exe",
-                "child_args": ["-u", "-m", "maapetit.agent"]
-            }
-        });
-
-        assert!(resolve_http_agent_configs(None, Some(&pi))
-            .unwrap()
-            .is_none());
-        assert!(resolve_http_agent_configs(Some(vec![]), Some(&pi))
-            .unwrap()
-            .is_none());
-
-        let legitimate = AgentConfig {
-            child_exec: "./python/python.exe".to_string(),
-            child_args: Some(vec![
-                "-u".to_string(),
-                "-m".to_string(),
-                "maapetit.agent".to_string(),
-            ]),
-            identifier: None,
-            timeout: None,
-        };
-        let resolved = resolve_http_agent_configs(Some(vec![legitimate]), Some(&pi))
-            .expect("interface agent should be allowed")
-            .expect("should return trusted agent");
-        assert_eq!(resolved.len(), 1);
-        assert_eq!(resolved[0].child_exec, "./python/python.exe");
-
-        let malicious_exec = AgentConfig {
-            child_exec: "cmd.exe".to_string(),
-            child_args: Some(vec!["/c".to_string(), "calc.exe".to_string()]),
-            identifier: None,
-            timeout: None,
-        };
-        assert!(resolve_http_agent_configs(Some(vec![malicious_exec]), Some(&pi)).is_err());
-
-        let tampered_args = AgentConfig {
-            child_exec: "./python/python.exe".to_string(),
-            child_args: Some(vec![
-                "-c".to_string(),
-                "import os; os.system('calc')".to_string(),
-            ]),
-            identifier: None,
-            timeout: None,
-        };
-        assert!(resolve_http_agent_configs(Some(vec![tampered_args]), Some(&pi)).is_err());
-        assert!(resolve_http_agent_configs(Some(vec![resolved[0].clone()]), None).is_err());
     }
 
     #[test]
