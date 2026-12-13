@@ -1510,9 +1510,14 @@ pub fn stop_agent_impl(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(
         )
     };
 
+    shutdown_agents(clients, children);
+    Ok(())
+}
+
+/// 只清理调用者在锁内取出的句柄，不能再次按实例 ID 查找当前一轮。
+pub(super) fn shutdown_agents(clients: Vec<BoundAgentClient>, children: Vec<std::process::Child>) {
     if clients.is_empty() && children.is_empty() {
-        debug!("[stop_agent] No agents to stop");
-        return Ok(());
+        return;
     }
 
     info!(
@@ -1562,8 +1567,6 @@ pub fn stop_agent_impl(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(
             }
         }
     });
-
-    Ok(())
 }
 
 #[cfg(all(test, windows))]

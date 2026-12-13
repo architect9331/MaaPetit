@@ -54,7 +54,7 @@ pub fn handle_task_callback(
         None => return,
     };
 
-    let all_done = {
+    let completed_agents = {
         let mut instances = match maa_state.instances.lock() {
             Ok(g) => g,
             Err(_) => return,
@@ -73,7 +73,7 @@ pub fn handle_task_callback(
             if let Some(selected_id) = state.mappings.get(&task_id).cloned() {
                 state.statuses.insert(selected_id, "running".to_string());
             }
-            false // 未完成
+            None // 未完成
         } else {
             // 不等待常驻辅助结束；失败、成功回调均结算普通任务的电源请求。
             #[cfg(windows)]
@@ -106,11 +106,21 @@ pub fn handle_task_callback(
                 {
                     instance.task_power = None;
                 }
+                // 与完成状态一同移出本轮 Agent。自然结束不能递增启动代数，
+                // 否则会取消正在启动的新一轮；断开和等待进程必须在锁外进行。
+                Some((
+                    std::mem::take(&mut instance.agent_clients),
+                    std::mem::take(&mut instance.agent_children),
+                ))
+            } else {
+                None
             }
-
-            all_completed
         }
-    }; // 锁在此处释放
+    };
+    let all_done = completed_agents.is_some();
+    if let Some((clients, children)) = completed_agents {
+        super::maa_agent::shutdown_agents(clients, children);
+    }
 
     // 遥测埋点（锁外调用，仅操作 telemetry 内部的 RUNS 锁）
     if is_started {
@@ -129,14 +139,6 @@ pub fn handle_task_callback(
     emit_state_changed(events, instance_id, "task-progress");
     if all_done {
         emit_state_changed(events, instance_id, "tasks-completed");
-
-        // 实例内全部任务结束后清理旧 agent，避免 agent 进程跨轮累积
-        if let Err(e) = super::maa_agent::stop_agent_impl(maa_state, instance_id) {
-            log::warn!(
-                "[handle_task_callback] Failed to stop agents after tasks completed: {}",
-                e
-            );
-        }
     }
 }
 
@@ -457,6 +459,40 @@ pub fn build_launch_command(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn completion_event_cannot_cancel_a_new_start_on_the_same_instance() {
+        // 同步事件接收器在完成通知返回前模拟另一个客户端接管同一实例。
+        struct Restart(Arc<MaaState>);
+        impl crate::events::EventSink for Restart {
+            fn emit(&self, event: &CoreEvent) -> bool {
+                if matches!(event, CoreEvent::StateChanged { kind, .. } if kind == "tasks-completed") {
+                    let mut instances = self.0.instances.try_lock().expect("event outside lock");
+                    let instance = instances.get_mut("queue").unwrap();
+                    assert!(instance.task_ids.is_empty());
+                    instance.start_generation = 42;
+                    instance.task_ids.push(2);
+                }
+                true
+            }
+        }
+        let state = Arc::new(MaaState::default());
+        let events = EventBus::with_sink(16, Arc::new(Restart(state.clone())));
+        {
+            let mut instances = state.instances.lock().unwrap();
+            let instance = instances.entry("queue".to_string()).or_default();
+            instance.start_generation = 41;
+            instance.task_ids.push(1);
+            let run = &mut instance.task_run_state;
+            run.pending_task_ids.push(1);
+            run.mappings.insert(1, "first".to_string());
+            run.statuses.insert("first".to_string(), "running".to_string());
+        }
+        handle_task_callback(&state, &events, "queue", "Tasker.Task.Succeeded", r#"{"task_id":1}"#);
+        let instances = state.instances.lock().unwrap();
+        assert_eq!(instances["queue"].start_generation, 42);
+        assert_eq!(instances["queue"].task_ids, [2]);
+    }
 
     #[test]
     fn resolve_dir_with_override_prefers_override_without_calling_fallback() {
