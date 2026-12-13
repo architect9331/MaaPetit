@@ -1,5 +1,8 @@
 //! Host identity, child process launch and mouse guard lifecycle.
 mod mouse_guard;
+mod process;
+
+pub use process::check_process_running;
 
 pub use mouse_guard::{
     ensure_server_channel as ensure_mouse_guard_channel, is_armed as mouse_guard_is_armed,

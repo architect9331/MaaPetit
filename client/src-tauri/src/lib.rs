@@ -2,8 +2,9 @@ mod commands;
 mod tray;
 
 use maapetit_config::AppConfigState;
-use maapetit_core::{self as runtime, MaaState};
+use maapetit_core::{self as runtime};
 pub use maapetit_core::{init_cli, is_elevated};
+use maapetit_maa::MaaState;
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
@@ -14,23 +15,23 @@ struct SelfStopRequestedEvent {
     instance_id: String,
 }
 
-/// Tauri 桌面宿主事件接收器：将核心层 [`runtime::CoreEvent`] 桥接到原 Tauri 事件名与载荷。
+/// Tauri 桌面宿主事件接收器：将核心层 [`maapetit_maa::CoreEvent`] 桥接到原 Tauri 事件名与载荷。
 struct TauriEventSink(tauri::AppHandle);
 
-impl runtime::EventSink for TauriEventSink {
-    fn emit(&self, event: &runtime::CoreEvent) -> bool {
+impl maapetit_maa::EventSink for TauriEventSink {
+    fn emit(&self, event: &maapetit_maa::CoreEvent) -> bool {
         let (event_name, result) = match event {
-            runtime::CoreEvent::MaaCallback { message, details } => (
+            maapetit_maa::CoreEvent::MaaCallback { message, details } => (
                 "maa-callback",
                 self.0.emit(
                     "maa-callback",
-                    runtime::MaaCallbackEvent {
+                    maapetit_maa::MaaCallbackEvent {
                         message: message.clone(),
                         details: details.clone(),
                     },
                 ),
             ),
-            runtime::CoreEvent::AgentOutput {
+            maapetit_maa::CoreEvent::AgentOutput {
                 instance_id,
                 stream,
                 line,
@@ -38,32 +39,32 @@ impl runtime::EventSink for TauriEventSink {
                 "maa-agent-output",
                 self.0.emit(
                     "maa-agent-output",
-                    runtime::AgentOutputEvent {
+                    maapetit_maa::AgentOutputEvent {
                         instance_id: instance_id.clone(),
                         stream: stream.clone(),
                         line: line.clone(),
                     },
                 ),
             ),
-            runtime::CoreEvent::AgentEvent(payload) => (
+            maapetit_maa::CoreEvent::AgentEvent(payload) => (
                 "maa-agent-event",
                 self.0.emit("maa-agent-event", payload.clone()),
             ),
-            runtime::CoreEvent::ConfigChanged => (
+            maapetit_maa::CoreEvent::ConfigChanged => (
                 "config-changed-external",
                 self.0.emit("config-changed-external", ()),
             ),
-            runtime::CoreEvent::StateChanged { instance_id, kind } => (
+            maapetit_maa::CoreEvent::StateChanged { instance_id, kind } => (
                 "state-changed",
                 self.0.emit(
                     "state-changed",
-                    runtime::StateChangedEvent {
+                    maapetit_maa::StateChangedEvent {
                         instance_id: instance_id.clone(),
                         kind: kind.clone(),
                     },
                 ),
             ),
-            runtime::CoreEvent::SelfStopRequested { instance_id } => (
+            maapetit_maa::CoreEvent::SelfStopRequested { instance_id } => (
                 "mxu-self-stop-requested",
                 self.0.emit(
                     "mxu-self-stop-requested",
@@ -72,19 +73,19 @@ impl runtime::EventSink for TauriEventSink {
                     },
                 ),
             ),
-            runtime::CoreEvent::FishingStatsChanged => (
+            maapetit_maa::CoreEvent::FishingStatsChanged => (
                 "fishing-stats-changed",
                 self.0.emit("fishing-stats-changed", ()),
             ),
-            runtime::CoreEvent::HarvestStatsChanged => (
+            maapetit_maa::CoreEvent::HarvestStatsChanged => (
                 "harvest-stats-changed",
                 self.0.emit("harvest-stats-changed", ()),
             ),
-            runtime::CoreEvent::RedeemCodesChanged => (
+            maapetit_maa::CoreEvent::RedeemCodesChanged => (
                 "redeem-codes-changed",
                 self.0.emit("redeem-codes-changed", ()),
             ),
-            runtime::CoreEvent::MouseHotkey { action } => (
+            maapetit_maa::CoreEvent::MouseHotkey { action } => (
                 "mxu-mouse-hotkey",
                 self.0.emit("mxu-mouse-hotkey", action.clone()),
             ),
@@ -198,7 +199,7 @@ pub fn run() {
             let app_config = Arc::new(AppConfigState::default());
 
             // 创建统一领域事件总线（容量 256，同时桥接 Tauri WebView 与 WebSocket 客户端）
-            let events = Arc::new(runtime::EventBus::with_sink(
+            let events = Arc::new(maapetit_maa::EventBus::with_sink(
                 256,
                 Arc::new(TauriEventSink(app.handle().clone())),
             ));
@@ -326,7 +327,7 @@ pub fn run() {
             }
 
             // 启动、手动初始化和安装运行库后的重试共用加载状态。
-            if let Err(error) = runtime::load_maa_library(&maa_state, None) {
+            if let Err(error) = maapetit_maa::load_maa_library(&maa_state, None) {
                 log::error!("MaaFramework startup initialization failed: {}", error);
             }
 

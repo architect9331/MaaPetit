@@ -8,6 +8,7 @@ members = [
     "crates/maapetit-credentials",
     "crates/maapetit-daemon",
     "crates/maapetit-hdr",
+    "crates/maapetit-maa",
     "crates/maapetit-notification",
     "crates/maapetit-platform",
     "crates/maapetit-routes",
@@ -19,6 +20,7 @@ members = [
 resolver = "2"
 
 [workspace.dependencies]
+maapetit-maa = { path = "crates/maapetit-maa" }
 maapetit-update = { path = "crates/maapetit-update" }
 maapetit-telemetry = { path = "crates/maapetit-telemetry" }
 maapetit-platform = { path = "crates/maapetit-platform" }
@@ -56,6 +58,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+maapetit-maa.workspace = true
 maapetit-update.workspace = true
 maapetit-telemetry.workspace = true
 maapetit-platform.workspace = true

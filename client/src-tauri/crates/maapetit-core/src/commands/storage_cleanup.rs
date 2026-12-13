@@ -11,8 +11,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::maa_library;
-use super::types::MaaState;
+use maapetit_maa::MaaState;
 use maapetit_storage::get_app_data_dir;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -425,7 +424,7 @@ pub fn rotate_active_maafw_log_if_oversized(
     debug_dir: &Path,
     min_bytes: u64,
 ) -> bool {
-    if maa_library::ensure_loaded(state).is_err() {
+    if maapetit_maa::ensure_loaded(state).is_err() {
         return false;
     }
     let lock = ACTIVE_LOG_ROTATE_LOCK.get_or_init(|| Mutex::new(()));
@@ -433,12 +432,7 @@ pub fn rotate_active_maafw_log_if_oversized(
         return false;
     };
 
-    match rotate_maafw_log_in_dir(debug_dir, min_bytes, |dir| {
-        let dir_str = dir.to_string_lossy().to_string();
-        std::panic::catch_unwind(|| maa_framework::configure_logging(&dir_str))
-            .map_err(|_| "MaaGlobalSetOption(LogDir) panic".to_string())?
-            .map_err(|e| e.to_string())
-    }) {
+    match rotate_maafw_log_in_dir(debug_dir, min_bytes, maapetit_maa::configure_logging) {
         Ok(rotated) => {
             if rotated {
                 log::info!("已自动轮转超大的活跃 MaaFramework 日志 [{}]", debug_dir.display());

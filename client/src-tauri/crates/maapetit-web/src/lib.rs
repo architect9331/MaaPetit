@@ -27,7 +27,7 @@ use maapetit_aggregator::{
     AggregatorError, AggregatorFetchRequest, AggregatorMutateRequest, AggregatorState,
 };
 use maapetit_config::AppConfigState;
-use maapetit_core::{
+use maapetit_maa::{
     acquire_window_hold, connect_controller_impl, destroy_instance_impl,
     diagnose_win32_windows_impl, emit_callback_event, emit_config_changed, emit_state_changed,
     find_adb_devices_impl, find_gamescope_instances_impl, find_win32_windows_impl,
@@ -1277,7 +1277,7 @@ async fn handle_put_config(
 /// GET /api/maa/state
 /// 返回所有 Maa 实例状态快照（与 maa_get_all_states invoke 命令返回格式相同）
 async fn handle_get_maa_state(State(state): State<WebState>) -> impl IntoResponse {
-    match maapetit_core::get_all_states_impl(&state.maa_state) {
+    match maapetit_maa::get_all_states_impl(&state.maa_state) {
         Ok(states) => Json(states).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1290,7 +1290,7 @@ async fn handle_get_maa_state(State(state): State<WebState>) -> impl IntoRespons
 /// GET /api/maa/initialized
 /// 返回 Maa 库初始化状态及版本号
 async fn handle_get_maa_initialized(State(state): State<WebState>) -> impl IntoResponse {
-    let version = match maapetit_core::initialized_version(&state.maa_state) {
+    let version = match maapetit_maa::initialized_version(&state.maa_state) {
         Ok(version) => version,
         Err(error) => {
             log::error!(
@@ -2020,7 +2020,7 @@ async fn handle_get_all_logs(State(state): State<WebState>) -> impl IntoResponse
 async fn handle_push_log(
     State(state): State<WebState>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
-    Json(entry): Json<maapetit_core::LogEntryDto>,
+    Json(entry): Json<maapetit_maa::LogEntryDto>,
 ) -> impl IntoResponse {
     match state.maa_state.log_buffer.lock() {
         Ok(mut buffer) => {
@@ -2124,7 +2124,7 @@ async fn handle_set_redeem_code_status(
         || {
             state
                 .events
-                .emit(maapetit_core::CoreEvent::RedeemCodesChanged);
+                .emit(maapetit_maa::CoreEvent::RedeemCodesChanged);
         },
         payload.account_key,
         payload.code,
@@ -2158,7 +2158,7 @@ async fn handle_clear_fishing_stats(
         || {
             state
                 .events
-                .emit(maapetit_core::CoreEvent::FishingStatsChanged);
+                .emit(maapetit_maa::CoreEvent::FishingStatsChanged);
         },
         query.account_key,
     )
@@ -2187,7 +2187,7 @@ async fn handle_clear_harvest_stats(
     State(state): State<WebState>,
     Query(query): Query<HarvestStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    maapetit_account::clear_harvest_stats(|| { state.events.emit(maapetit_core::CoreEvent::HarvestStatsChanged); },
+    maapetit_account::clear_harvest_stats(|| { state.events.emit(maapetit_maa::CoreEvent::HarvestStatsChanged); },
         query.account_key,
         query.kind,
     )

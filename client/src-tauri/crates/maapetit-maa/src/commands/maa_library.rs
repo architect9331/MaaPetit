@@ -31,7 +31,7 @@ fn load_failed(library: &mut LibraryState, path: Option<&Path>, error: String) -
     log::error!("{}", message);
     let failure = library_diagnostics::diagnose(path, &error);
     log::error!("MaaFramework load diagnostics: {}", failure.details);
-    super::system::set_vcredist_missing(failure.notice.recovery == "install_vcredist");
+    set_vcredist_missing(failure.notice.recovery == "install_vcredist");
     library.last_error = Some(failure.notice.message.clone());
     library.failure_notice = Some(failure.notice.clone());
     if !library.failure_reported {
@@ -86,7 +86,7 @@ pub fn load(state: &MaaState, path: Option<PathBuf>) -> Result<String, String> {
     });
     library.last_error = None;
     library.failure_notice = None;
-    super::system::set_vcredist_missing(false);
+    set_vcredist_missing(false);
     Ok(version)
 }
 
@@ -133,4 +133,55 @@ pub fn version(state: &MaaState) -> Result<String, String> {
         Some(_) => Err("MaaFramework version unavailable".to_string()),
         None => Err(not_loaded_error(&library)),
     }
+}
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use log::info;
+
+/// 标记是否检测到可能缺少 VC++ 运行库
+static VCREDIST_MISSING: AtomicBool = AtomicBool::new(false);
+
+/// 设置 VC++ 运行库缺失标记 (供内部调用)
+fn set_vcredist_missing(missing: bool) {
+    VCREDIST_MISSING.store(missing, Ordering::SeqCst);
+}
+
+/// 设置全局选项 - 保存调试图像（无 Tauri 依赖）
+pub fn maa_set_save_draw_impl(state: &MaaState, enabled: bool) -> Result<bool, String> {
+    ensure_loaded(state)?;
+    maa_framework::set_save_draw(enabled)
+        .map(|_| {
+            info!("保存调试图像: {}", if enabled { "启用" } else { "禁用" });
+            true
+        })
+        .map_err(|e| format!("设置保存调试图像失败: {}", e))
+}
+
+/// 重新尝试加载 MaaFramework 库（无 Tauri 依赖）
+pub fn retry_load_maa_library_impl(state: &MaaState) -> Result<String, String> {
+    info!("retry_load_maa_library");
+    load(state, None)
+}
+
+/// 获取 MaaFramework 动态库加载失败诊断信息（无 Tauri 依赖）
+pub fn get_maa_library_failure_impl(
+    state: &MaaState,
+) -> Result<Option<super::library_diagnostics::FailureNotice>, String> {
+    failure_notice(state)
+}
+
+/// 检查是否检测到 VC++ 运行库缺失（检查后自动清除标记）
+pub fn check_vcredist_missing() -> bool {
+    let missing = VCREDIST_MISSING.swap(false, Ordering::SeqCst);
+    if missing {
+        info!("VC++ runtime missing detected, notifying frontend");
+    }
+    missing
+}
+
+/// Reopen the native log after rotating files. The caller holds the rotation lock.
+pub fn configure_logging(dir: &Path) -> Result<(), String> {
+    std::panic::catch_unwind(|| maa_framework::configure_logging(&dir.to_string_lossy()))
+        .map_err(|_| "MaaGlobalSetOption(LogDir) panic".to_string())?
+        .map_err(|error| error.to_string())
 }

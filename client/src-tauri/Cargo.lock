@@ -3017,25 +3017,17 @@ dependencies = [
  "clap",
  "flate2",
  "libc",
- "libloading 0.8.9",
  "log",
- "maa-framework",
- "maapetit-config",
- "maapetit-hdr",
+ "maapetit-maa",
  "maapetit-platform",
  "maapetit-storage",
  "maapetit-telemetry",
- "notify-rust",
  "os_info",
  "regex",
- "reqwest 0.12.28",
- "semver",
  "serde",
  "serde_json",
- "sha2",
  "shell-words",
  "tokio",
- "windows 0.61.3",
  "winsafe",
  "zip",
 ]
@@ -3059,6 +3051,7 @@ dependencies = [
  "maapetit-aggregator",
  "maapetit-config",
  "maapetit-core",
+ "maapetit-maa",
  "maapetit-platform",
  "maapetit-storage",
  "maapetit-telemetry",
@@ -3077,6 +3070,33 @@ dependencies = [
  "serde",
  "serde_json",
  "windows 0.61.3",
+]
+
+[[package]]
+name = "maapetit-maa"
+version = "2.7.1-maapetit.25"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "libc",
+ "libloading 0.8.9",
+ "log",
+ "maa-framework",
+ "maapetit-hdr",
+ "maapetit-platform",
+ "maapetit-storage",
+ "maapetit-telemetry",
+ "notify-rust",
+ "regex",
+ "reqwest 0.12.28",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shell-words",
+ "tokio",
+ "windows 0.61.3",
+ "winsafe",
 ]
 
 [[package]]
@@ -3099,6 +3119,10 @@ dependencies = [
 [[package]]
 name = "maapetit-platform"
 version = "2.7.1-maapetit.25"
+dependencies = [
+ "log",
+ "winsafe",
+]
 
 [[package]]
 name = "maapetit-routes"
@@ -3169,6 +3193,7 @@ dependencies = [
  "maapetit-aggregator",
  "maapetit-config",
  "maapetit-core",
+ "maapetit-maa",
  "maapetit-platform",
  "maapetit-storage",
  "maapetit-telemetry",
@@ -3342,6 +3367,7 @@ dependencies = [
  "maapetit-aggregator",
  "maapetit-config",
  "maapetit-core",
+ "maapetit-maa",
  "maapetit-notification",
  "maapetit-platform",
  "maapetit-routes",

@@ -16,7 +16,8 @@ use std::time::Duration;
 use clap::{Parser, ValueEnum};
 use maapetit_aggregator::AggregatorState;
 use maapetit_config::AppConfigState;
-use maapetit_core::{self as runtime, EventBus, MaaState};
+use maapetit_core::{self as runtime};
+use maapetit_maa::{EventBus, MaaState};
 
 /// 停服阶段等待 HTTP/WS 任务退出的上限时长。
 const WEB_SERVER_JOIN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -309,7 +310,7 @@ fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
             .map_err(|err| format!("Failed to initialize aggregator state: {err}"))?,
     );
 
-    match runtime::load_maa_library(&maa_state, None) {
+    match maapetit_maa::load_maa_library(&maa_state, None) {
         Ok(version) => log::info!("MaaFramework loaded, version: {version}"),
         Err(err) => {
             log::error!(

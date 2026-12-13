@@ -393,7 +393,7 @@ fn classify_child_exec(child_exec: &str) -> ChildExecKind {
 /// 供 Agent 启动与 pretask 执行共用，确保相对入口的解析行为一致：Windows 下相对
 /// 可执行路径会相对“父进程当前目录”而非子进程 `current_dir` 解析，因此必须在拼好
 /// 绝对路径后再交给 `Command`，否则会出现“系统找不到指定的路径 (os error 3)”。
-pub(crate) fn resolve_child_exec_path(child_exec: &str, cwd: &str) -> PathBuf {
+pub fn resolve_child_exec_path(child_exec: &str, cwd: &str) -> PathBuf {
     match classify_child_exec(child_exec) {
         // 空字符串由上层提前校验；这里保守返回原值，避免误拼 cwd。
         ChildExecKind::Empty => PathBuf::from(child_exec),

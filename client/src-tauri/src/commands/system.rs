@@ -4,10 +4,8 @@ use log::info;
 use std::sync::Arc;
 use tauri::{Manager, State};
 
-use maapetit_core::{
-    self as runtime, EventBus, FailureNotice, MaaState, MouseHotkeyBinding, SystemInfo,
-    WebView2DirInfo,
-};
+use maapetit_core::{self as runtime, MouseHotkeyBinding, SystemInfo, WebView2DirInfo};
+use maapetit_maa::{EventBus, FailureNotice, MaaState};
 
 /// 退出或重启前的统一收尾：在核心清理之外一并销毁桌面悬浮窗。
 ///
@@ -32,7 +30,7 @@ pub fn restart_app(
     after_update: Option<bool>,
 ) -> Result<(), String> {
     if after_update == Some(true) {
-        runtime::verify_update_restart(&state)?;
+        maapetit_maa::verify_update_restart(&state)?;
     }
     info!("restart_app: shutting down services before relaunch");
     cleanup_before_exit(&app_handle);
@@ -102,7 +100,7 @@ pub fn is_workstation_locked() -> bool {
 
 #[tauri::command]
 pub fn maa_set_save_draw(state: State<'_, Arc<MaaState>>, enabled: bool) -> Result<bool, String> {
-    runtime::maa_set_save_draw_impl(&state, enabled)
+    maapetit_maa::maa_set_save_draw_impl(&state, enabled)
 }
 
 #[tauri::command]
@@ -112,7 +110,7 @@ pub async fn run_and_wait(file_path: String) -> Result<i32, String> {
 
 #[tauri::command]
 pub fn is_process_running(program: String) -> bool {
-    runtime::is_process_running(program)
+    maapetit_platform::check_process_running(&program)
 }
 
 #[tauri::command]
@@ -165,19 +163,19 @@ pub async fn run_pretask(
 
 #[tauri::command]
 pub async fn retry_load_maa_library(state: State<'_, Arc<MaaState>>) -> Result<String, String> {
-    runtime::retry_load_maa_library_impl(&state)
+    maapetit_maa::retry_load_maa_library_impl(&state)
 }
 
 #[tauri::command]
 pub fn get_maa_library_failure(
     state: State<'_, Arc<MaaState>>,
 ) -> Result<Option<FailureNotice>, String> {
-    runtime::get_maa_library_failure_impl(&state)
+    maapetit_maa::get_maa_library_failure_impl(&state)
 }
 
 #[tauri::command]
 pub fn check_vcredist_missing() -> bool {
-    runtime::check_vcredist_missing()
+    maapetit_maa::check_vcredist_missing()
 }
 
 #[tauri::command]
