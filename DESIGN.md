@@ -39,3 +39,21 @@
 优先覆盖真实回归、状态转换、外部协议、取消和资源释放。验证识别逻辑时，选能区分成功和失败的画面。换用行为等价的实现后，测试应当仍然成立。
 
 可以删除过时或重复的测试。删除前确认仍需支持的行为有覆盖。不要为保住测试而暴露生产接口，也无需用运行时测试重复证明类型系统已经保证的性质。
+
+## 架构检查
+
+[Architecture 工作流](.github/workflows/architecture.yml) 在面向 main 的 PR 和 main 推送上全量运行 [deslop-please](https://github.com/deterministic-machines/deslop-please)。当前所有规则仅供评审参考，扫描失败仍会导致 CI 失败。Actions 摘要按语言和目标列出数量，下载 architecture 产物可查看具体调用点。两个 Rust 目标的诊断有重叠，分别查看。
+
+从仓库根目录复现各项检查。工具只识别当前工作区，需分别进入前端和 Rust 目录。
+
+```bash
+cargo install deslop-please --version 0.2.0 --locked
+deslop-please --lang python
+(cd client && deslop-please --lang typescript)
+(cd client/src-tauri && deslop-please --lang rust --target x86_64-pc-windows-msvc)
+(cd client/src-tauri && deslop-please --lang rust --target x86_64-unknown-linux-gnu)
+```
+
+检查循环依赖时，区分类型引用、包级聚合和运行时调用。检查字段访问时，先看调用者是否需要维护对象的内部约束。文件或目录过大时，按职责划分并复查依赖方向。避免为了消除诊断引入转发方法、空泛的目录层级或新的循环。
+
+将某条规则升级为合并门禁时，在同一次迁移中清理全仓相应问题，避免把历史诊断整批加入豁免列表。
