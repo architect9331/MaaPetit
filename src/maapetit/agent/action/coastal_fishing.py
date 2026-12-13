@@ -563,6 +563,9 @@ _PIER_ARC_PAD_PX: float = 130.0
 _PIER_ARC_LOOKAHEAD_PX: float = 300.0
 _PIER_ARC_OFFSET_PX: float = 100.0
 _PIER_ARC_PREVIEW_PX: float = 380.0
+# 全程疾跑不再为码头刹车，进码头速度比步行快，提前量要相应放大，
+# 否则 2D 绿线还没把角色推离码头就已经冲到桥边、丢失海面。
+_PIER_SPRINT_ARC_SCALE: float = 1.45
 # 普通弯道提前拐：用 340px 前瞻角给当前转向加一个提前量（最多 25°），
 # 让镜头在弯前就开始转，减少“到了弯道才 need_pivot 停车”的情况。
 _CORNER_PREVIEW_PX: float = 340.0
@@ -5040,9 +5043,14 @@ class CoastalFishingAction(CustomAction):
                 )
                 if pier_arc_active:
                     # 检测到码头就立即把巡逻轨整体往内陆推，不等贴到绿线才开始拐。
-                    contour_offset_px += _PIER_ARC_OFFSET_PX
+                    pier_arc_speed_scale = _PIER_SPRINT_ARC_SCALE if always_sprint else 1.0
+                    contour_offset_px += _PIER_ARC_OFFSET_PX * pier_arc_speed_scale
+                else:
+                    pier_arc_speed_scale = 1.0
                 pier_arc_pad_px = (
-                    _PIER_ARC_PAD_PX if pier_arc_active else (52.0 if unified_pier_contour else 16.0)
+                    _PIER_ARC_PAD_PX * pier_arc_speed_scale
+                    if pier_arc_active
+                    else (52.0 if unified_pier_contour else 16.0)
                 )
                 # 凸起越大（last seaward preview 越大），前瞻越短、越晚拐。
                 if last_preview_seaward:
@@ -5058,10 +5066,14 @@ class CoastalFishingAction(CustomAction):
                 else:
                     convex_lookahead_px = 165.0
                 pier_arc_lookahead_px = (
-                    _PIER_ARC_LOOKAHEAD_PX if pier_arc_active else convex_lookahead_px
+                    _PIER_ARC_LOOKAHEAD_PX * pier_arc_speed_scale
+                    if pier_arc_active
+                    else convex_lookahead_px
                 )
                 pier_arc_preview_px = (
-                    _PIER_ARC_PREVIEW_PX if pier_arc_active else _CORNER_PREVIEW_PX
+                    _PIER_ARC_PREVIEW_PX * pier_arc_speed_scale
+                    if pier_arc_active
+                    else _CORNER_PREVIEW_PX
                 )
                 contour_plan = (
                     plan_coastal_contour_2d(
