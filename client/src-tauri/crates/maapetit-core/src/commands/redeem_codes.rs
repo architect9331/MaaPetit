@@ -39,9 +39,21 @@ struct CatalogSnapshot {
     error: Option<String>,
 }
 
+/// Persistent outcomes take precedence over catalog expiry.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum RecordStatus {
+    /// The account has claimed this reward.
+    Redeemed,
+    /// The game rejected this code.
+    Invalid,
+}
+
+/// One account's recorded redemption attempt.
 #[derive(Clone, Debug)]
 struct CodeRecord {
-    status: String,
+    /// Outcome reported by the game or set manually.
+    status: RecordStatus,
     message: String,
     updated_at: Option<String>,
 }
@@ -351,7 +363,7 @@ fn extract_bucket_records(bucket: &Value) -> BTreeMap<String, CodeRecord> {
                 records.insert(
                     code.to_string(),
                     CodeRecord {
-                        status: "redeemed".to_string(),
+                        status: RecordStatus::Redeemed,
                         message: String::new(),
                         updated_at: None,
                     },
@@ -365,12 +377,10 @@ fn extract_bucket_records(bucket: &Value) -> BTreeMap<String, CodeRecord> {
             if code.is_empty() {
                 continue;
             }
-            let status = rec
-                .get("status")
-                .and_then(Value::as_str)
-                .map(|s| if s == "invalid" { "invalid" } else { "redeemed" })
-                .unwrap_or("redeemed")
-                .to_string();
+            let status = match rec.get("status").and_then(Value::as_str) {
+                Some("invalid") => RecordStatus::Invalid,
+                _ => RecordStatus::Redeemed,
+            };
             let message = rec
                 .get("message")
                 .and_then(Value::as_str)
@@ -577,11 +587,42 @@ fn build_state_response(
         discovered.ordered_keys.push(selected_key.clone());
     }
 
-    let active_catalog_codes: Vec<&RedeemCodeEntry> = catalog
-        .codes
-        .iter()
-        .filter(|entry| !is_code_expired_at(&entry.expires_at, now_utc))
-        .collect();
+    let empty_records = BTreeMap::new();
+    let selected_records = discovered
+        .records_by_key
+        .get(&selected_key)
+        .unwrap_or(&empty_records);
+    let catalog_code_set: BTreeSet<&str> = catalog.codes.iter().map(|e| e.code.as_str()).collect();
+
+    // Stable display order within each status, shared by the web and desktop clients.
+    let mut available = Vec::new();
+    let mut redeemed = Vec::new();
+    let mut invalid = Vec::new();
+    let mut expired = Vec::new();
+    let mut active_catalog_codes = Vec::new();
+    for entry in &catalog.codes {
+        let is_expired = is_code_expired_at(&entry.expires_at, now_utc);
+        if !is_expired {
+            active_catalog_codes.push(entry);
+        }
+        let record = selected_records.get(&entry.code);
+        let (bucket, status) = match record.map(|r| r.status) {
+            Some(RecordStatus::Redeemed) => (&mut redeemed, "redeemed"),
+            Some(RecordStatus::Invalid) => (&mut invalid, "invalid"),
+            None if is_expired => (&mut expired, "expired"),
+            None => (&mut available, "available"),
+        };
+        bucket.push(json!({
+            "code": entry.code,
+            "reward": entry.reward,
+            "all_rewards": entry.all_rewards,
+            "expires_at": entry.expires_at,
+            "is_expired": is_expired,
+            "status": status,
+            "redeemed_at": record.and_then(|r| r.updated_at.as_deref()),
+            "record_message": record.map(|r| r.message.as_str()).unwrap_or(""),
+        }));
+    }
     let total_active_count = active_catalog_codes.len();
 
     let mut accounts = Vec::new();
@@ -606,38 +647,18 @@ fn build_state_response(
         }));
     }
 
-    let empty_records = BTreeMap::new();
-    let selected_records = discovered
-        .records_by_key
-        .get(&selected_key)
-        .unwrap_or(&empty_records);
-    let catalog_code_set: BTreeSet<&str> = catalog.codes.iter().map(|e| e.code.as_str()).collect();
-
-    let codes: Vec<Value> = catalog
-        .codes
-        .iter()
-        .map(|entry| {
-            let expired = is_code_expired_at(&entry.expires_at, now_utc);
-            let record = selected_records.get(&entry.code);
-            let status = if let Some(rec) = record {
-                rec.status.as_str()
-            } else if expired {
-                "expired"
-            } else {
-                "available"
-            };
-            json!({
-                "code": entry.code,
-                "reward": entry.reward,
-                "all_rewards": entry.all_rewards,
-                "expires_at": entry.expires_at,
-                "is_expired": expired,
-                "status": status,
-                "redeemed_at": record.and_then(|r| r.updated_at.as_deref()),
-                "record_message": record.map(|r| r.message.as_str()).unwrap_or(""),
-            })
-        })
-        .collect();
+    let summary = json!({
+        "available": available.len(),
+        "redeemed": redeemed.len(),
+        "invalid": invalid.len(),
+        "expired": expired.len(),
+        "activeTotal": total_active_count,
+        "total": catalog.codes.len(),
+    });
+    available.reserve(catalog.codes.len() - available.len());
+    available.extend(redeemed);
+    available.extend(invalid);
+    available.extend(expired);
 
     let custom_redeemed: Vec<Value> = selected_records
         .iter()
@@ -652,7 +673,7 @@ fn build_state_response(
         })
         .collect();
 
-    json!({
+    let mut response = json!({
         "selected_key": selected_key,
         "active_key": discovered.active_key,
         "accounts": accounts,
@@ -663,9 +684,11 @@ fn build_state_response(
             "stale": catalog.stale,
             "error": catalog.error,
         },
-        "codes": codes,
         "custom_redeemed": custom_redeemed,
-    })
+    });
+    response["summary"] = summary;
+    response["codes"] = Value::Array(available);
+    response
 }
 
 fn update_code_status_file(
@@ -890,6 +913,46 @@ mod tests {
     }
 
     #[test]
+    fn groups_codes_stably_and_counts_expiry_independently_of_records() {
+        let root = make_temp_dir("summary");
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::write(
+            root.join("config/account_state.json"),
+            r#"{"accounts":{"default":{"redeemed_codes":["R1","R2"],"redeemed_records":{"I1":{"status":"invalid"}}}}}"#,
+        )
+        .unwrap();
+        let codes = ["R1", "E1", "A1", "I1", "A2", "R2"]
+            .into_iter()
+            .map(|code| RedeemCodeEntry {
+                code: code.into(),
+                reward: String::new(),
+                all_rewards: String::new(),
+                expires_at: match code {
+                    "E1" | "R2" => "2025-01-01 00:00".into(),
+                    _ => String::new(),
+                },
+            })
+            .collect();
+        let catalog = CatalogSnapshot {
+            author: String::new(),
+            codes,
+            source: "remote".into(),
+            fetched_at: None,
+            stale: false,
+            error: None,
+        };
+        let now = "2026-12-11T12:00:00Z".parse().unwrap();
+        let response = build_state_response(&root, catalog, Some("default".into()), now);
+        let codes = response["codes"].as_array().unwrap();
+        assert!(codes.iter().map(|item| item["code"].as_str().unwrap()).eq(["A1", "A2", "R1", "R2", "I1", "E1"]));
+        assert_eq!(response["summary"], json!({
+            "available": 2, "redeemed": 2, "invalid": 1, "expired": 1,
+            "activeTotal": 4, "total": 6,
+        }));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn discovers_multi_account_union_and_updates_status() {
         let root = make_temp_dir("multi");
         std::fs::create_dir_all(root.join("config/fishing_stats/CN")).unwrap();
@@ -940,8 +1003,9 @@ mod tests {
             .filter_map(|v| v["key"].as_str())
             .collect();
         assert_eq!(account_keys, vec!["CN:200000002", "CN:100000001", "default"]);
-        assert_eq!(resp["codes"][0]["status"], "redeemed");
-        assert_eq!(resp["codes"][1]["status"], "available");
+        assert_eq!(resp["codes"][0]["code"], "XBGD666");
+        assert_eq!(resp["codes"][1]["code"], "XBGD1204");
+        assert_eq!(resp["codes"][1]["status"], "redeemed");
 
         // Toggle XBGD666 on CN:100000001
         let updated_key =
