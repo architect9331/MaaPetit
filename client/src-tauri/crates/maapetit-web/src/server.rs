@@ -29,9 +29,47 @@ impl WebSettings {
         }
     }
 }
+/// The only non-loopback variant owns an initialized TLS configuration.
+enum Transport {
+    Local,
+    Lan(RustlsConfig),
+}
+
+impl Transport {
+    async fn resolve(
+        settings: WebSettings,
+        cert: Option<std::ffi::OsString>,
+        key: Option<std::ffi::OsString>,
+    ) -> io::Result<Self> {
+        if !settings.enabled || settings.port == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "disabled listener or zero port",
+            ));
+        }
+        if !settings.allow_lan {
+            return Ok(Self::Local);
+        }
+        let (Some(cert), Some(key)) = (cert, key) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "LAN requires MAAPETIT_TLS_CERT and MAAPETIT_TLS_KEY",
+            ));
+        };
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        Ok(Self::Lan(RustlsConfig::from_pem_file(cert, key).await?))
+    }
+    fn address(&self) -> Ipv4Addr {
+        match self {
+            Self::Local => Ipv4Addr::LOCALHOST,
+            Self::Lan(_) => Ipv4Addr::UNSPECIFIED,
+        }
+    }
+}
+
 /// A bound listener with a fully configured application.
 pub struct WebServer {
-    pub(super) tls: Option<RustlsConfig>,
+    transport: Transport,
     pub(super) sessions: Arc<session::Sessions>,
     pub(super) listener: TcpListener,
     pub(super) router: Router,
@@ -48,25 +86,13 @@ impl WebServer {
         events: Arc<EventBus>,
         aggregator: Arc<AggregatorState>,
     ) -> io::Result<Self> {
-        let tls = if settings.allow_lan {
-            let file = |name| {
-                std::env::var_os(name).ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidInput, format!("LAN requires {name}"))
-                })
-            };
-            let _ = rustls::crypto::ring::default_provider().install_default();
-            Some(
-                RustlsConfig::from_pem_file(file("MAAPETIT_TLS_CERT")?, file("MAAPETIT_TLS_KEY")?)
-                    .await?,
-            )
-        } else {
-            None
-        };
-        let ip = if settings.allow_lan {
-            Ipv4Addr::UNSPECIFIED
-        } else {
-            Ipv4Addr::LOCALHOST
-        };
+        let transport = Transport::resolve(
+            settings,
+            std::env::var_os("MAAPETIT_TLS_CERT"),
+            std::env::var_os("MAAPETIT_TLS_KEY"),
+        )
+        .await?;
+        let ip = transport.address();
         let mut port = settings.port;
         let end = if fallback {
             port.saturating_add(MAX_PORT_ATTEMPTS - 1)
@@ -93,7 +119,7 @@ impl WebServer {
         });
         log::info!("Web server listening on {address}");
         Ok(Self {
-            tls,
+            transport,
             sessions,
             listener,
             router,
@@ -105,7 +131,7 @@ impl WebServer {
     pub fn spawn(self) -> ServerHandle {
         let address = self.address;
         let task = tokio::spawn(async move {
-            if let Some(tls) = self.tls {
+            if let Transport::Lan(tls) = self.transport {
                 axum_server::from_tcp_rustls(self.listener.into_std()?, tls)
                     .serve(self.router.into_make_service())
                     .await
@@ -134,14 +160,21 @@ impl ServerHandle {
     pub fn pair(&self) -> String {
         self.sessions.issue()
     }
+    /// Rotate after redemption or expiry without blocking the serving task.
+    pub async fn serve_terminal(&mut self, mut display: impl FnMut(String)) -> io::Result<()> {
+        loop {
+            display(self.pair());
+            tokio::select! {
+                result=&mut self.task=>return result.map_err(io::Error::other)?,
+                ()=self.sessions.redeemed.notified()=>{},
+                ()=tokio::time::sleep(std::time::Duration::from_secs(600))=>{},
+            }
+        }
+    }
     /// Only report an active listener.
     pub fn listener(&self) -> Option<(u16, bool)> {
         (!self.task.is_finished())
             .then_some((self.address.port(), self.address.ip().is_unspecified()))
-    }
-    /// Observe unexpected termination.
-    pub async fn wait(&mut self) -> io::Result<()> {
-        (&mut self.task).await.map_err(io::Error::other)?
     }
     /// Release the socket before the host restarts.
     pub async fn stop(mut self) -> io::Result<()> {
@@ -158,5 +191,42 @@ impl Drop for ServerHandle {
     fn drop(&mut self) {
         self.sessions.close();
         self.task.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn lan_requires_both_tls_inputs_before_binding() {
+        let settings = WebSettings {
+            enabled: true,
+            port: DEFAULT_PORT,
+            allow_lan: true,
+        };
+        assert!(Transport::resolve(settings, None, None).await.is_err());
+        assert!(Transport::resolve(settings, Some("cert".into()), None)
+            .await
+            .is_err());
+        assert!(Transport::resolve(settings, None, Some("key".into()))
+            .await
+            .is_err());
+    }
+    #[tokio::test]
+    async fn lifecycle_shutdown_releases_listener_immediately() {
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let listener = bind_non_inheritable_listener(addr).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = WebServer {
+            listener,
+            router: Router::new(),
+            address: addr,
+            transport: Transport::Local,
+            sessions: Arc::default(),
+        }
+        .spawn();
+        assert!(bind_non_inheritable_listener(addr).is_err());
+        handle.stop().await.unwrap();
+        bind_non_inheritable_listener(addr).unwrap();
     }
 }

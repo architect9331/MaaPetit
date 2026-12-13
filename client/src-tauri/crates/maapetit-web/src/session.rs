@@ -18,7 +18,11 @@ impl Lease {
 }
 /// Only the owning host may issue a new pairing code.
 #[derive(Default)]
-pub(super) struct Sessions(Mutex<Registry>);
+pub(super) struct Sessions {
+    registry: Mutex<Registry>,
+    /// Wakes the terminal host to provide the next one-use pairing code.
+    pub redeemed: tokio::sync::Notify,
+}
 
 #[derive(Default)]
 struct Registry {
@@ -39,7 +43,7 @@ impl Sessions {
     /// Invalidate the previous unused code.
     pub fn issue(&self) -> String {
         let code = secret();
-        self.0
+        self.registry
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pair = Some((code.clone(), Instant::now() + Duration::from_secs(600)));
@@ -48,7 +52,7 @@ impl Sessions {
     /// Close existing sockets and deny further requests during shutdown.
     pub fn close(&self) {
         let mut state = self
-            .0
+            .registry
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.closed = true;
@@ -56,7 +60,7 @@ impl Sessions {
         state.active.clear();
     }
     fn redeem(&self, code: &str) -> Option<String> {
-        let mut state = self.0.lock().ok()?;
+        let mut state = self.registry.lock().ok()?;
         let (expected, until) = state.pair.as_ref()?;
         let now = Instant::now();
         if state.closed || now >= *until || !bool::from(expected.as_bytes().ct_eq(code.as_bytes()))
@@ -64,6 +68,7 @@ impl Sessions {
             return None;
         }
         state.pair = None;
+        self.redeemed.notify_one();
         state.active.retain(|_, (end, _)| *end > now);
         let session = secret();
         state.active.insert(
@@ -73,7 +78,7 @@ impl Sessions {
         Some(session)
     }
     fn lease(&self, key: &str) -> Option<Lease> {
-        let state = self.0.lock().ok()?;
+        let state = self.registry.lock().ok()?;
         let (until, tx) = state.active.get(key)?;
         (Instant::now() < *until).then(|| Lease {
             until: *until,
@@ -82,7 +87,11 @@ impl Sessions {
     }
 }
 
-fn cookie(headers: &HeaderMap) -> Option<&str> {
+/// Non-browser clients can present the same revocable session as a bearer credential.
+fn credential(headers: &HeaderMap) -> Option<&str> {
+    if let Some(value) = headers.get(header::AUTHORIZATION) {
+        return value.to_str().ok()?.strip_prefix("Bearer ");
+    }
     headers
         .get(header::COOKIE)?
         .to_str()
@@ -96,7 +105,8 @@ pub(super) async fn require(
     mut request: Request,
     next: Next,
 ) -> axum::response::Response {
-    let Some(lease) = cookie(request.headers()).and_then(|key| state.sessions.lease(key)) else {
+    let key = credential(request.headers());
+    let Some(lease) = key.and_then(|key| state.sessions.lease(key)) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     request.extensions_mut().insert(lease);
@@ -123,7 +133,7 @@ pub(super) async fn login(
 }
 /// Revoke the current browser session, including upgraded connections.
 pub(super) async fn logout(State(state): State<WebState>, headers: HeaderMap) -> impl IntoResponse {
-    if let (Some(key), Ok(mut registry)) = (cookie(&headers), state.sessions.0.lock()) {
+    if let (Some(key), Ok(mut registry)) = (credential(&headers), state.sessions.registry.lock()) {
         registry.active.remove(key);
     }
     (

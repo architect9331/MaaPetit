@@ -1836,24 +1836,6 @@ async fn handle_aggregator_clear(
 mod listener_lifecycle_tests {
     use super::*;
 
-    #[tokio::test]
-    async fn lifecycle_shutdown_releases_listener_immediately() {
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-        let listener = bind_non_inheritable_listener(addr).unwrap();
-        let addr = listener.local_addr().unwrap();
-        let handle = WebServer {
-            listener,
-            router: Router::new(),
-            address: addr,
-            tls: None,
-            sessions: Arc::default(),
-        }
-        .spawn();
-        assert!(bind_non_inheritable_listener(addr).is_err());
-        handle.stop().await.unwrap();
-        bind_non_inheritable_listener(addr).unwrap();
-    }
-
     #[cfg(windows)]
     #[test]
     fn bound_listener_is_not_inherited_by_spawned_child_process() {

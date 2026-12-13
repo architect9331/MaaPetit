@@ -211,10 +211,9 @@ async fn serve_until_shutdown(
         .await
         .map_err(|e| e.to_string())?
         .spawn();
-        eprintln!("MaaPetit pairing code (10 min): {}", server.pair());
         tokio::select! {
             ()=clock=>Err("Scheduler exited unexpectedly".into()),
-            result=server.wait()=>Err(format!("Web service terminated unexpectedly: {result:?}")),
+            result=server.serve_terminal(|code|eprintln!("MaaPetit pairing code (10 min): {code}"))=>Err(format!("Web service terminated unexpectedly: {result:?}")),
             ()=wait_for_shutdown_signal()=>server.stop().await.map_err(|e|e.to_string()),
         }
     }
