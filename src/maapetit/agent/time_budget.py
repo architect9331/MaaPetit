@@ -15,12 +15,12 @@ Design notes:
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 import functools
 import time as _wall_time
-from typing import ParamSpec, TypeVar
+from typing import ParamSpec, TypeVar, cast
 
 _Clock = Callable[[], float]
 
@@ -34,10 +34,9 @@ def _session_clock() -> _Clock:
     """Return the pause-adjusted session clock, falling back to the wall clock."""
     try:
         from maapetit.agent.task_control import active_clock
-
-        return active_clock()
     except Exception:  # pragma: no cover - defensive: telemetry must never break a run
         return _wall_time.monotonic
+    return cast(_Clock, active_clock())
 
 
 class TimeBudget:
@@ -98,7 +97,7 @@ def stop_budget() -> TimeBudget | None:
 
 
 @contextmanager
-def budget_scope(enabled: bool = True, clock: _Clock | None = None) -> Iterator[TimeBudget | None]:
+def budget_scope(enabled: bool = True, clock: _Clock | None = None) -> Generator[TimeBudget | None]:
     """Activate a budget for the enclosed block and always reset it afterwards."""
     if not enabled:
         yield None
@@ -111,7 +110,7 @@ def budget_scope(enabled: bool = True, clock: _Clock | None = None) -> Iterator[
 
 
 @contextmanager
-def timed(name: str) -> Iterator[None]:
+def timed(name: str) -> Generator[None, None, None]:
     """Attribute the enclosed block's wall time to ``name`` when a budget is active."""
     budget = _BUDGET.get()
     if budget is None:

@@ -34,7 +34,7 @@ import math
 import os
 from pathlib import Path
 import time as wall_time
-from typing import TypedDict, assert_never
+from typing import ParamSpec, TypedDict, assert_never
 
 import cv2
 import numpy as np
@@ -166,6 +166,8 @@ from maapetit.agent.navigation.controller import ForegroundInput, relative_camer
 from maapetit.agent.navigation.map_return import return_to_coast_via_map
 from maapetit.agent.navigation.smooth_turn import SmoothTurnConfig, SmoothTurnServo
 from maapetit.agent.registration import agent_action
+
+_P = ParamSpec("_P")
 from maapetit.agent.task_control import active_clock, task_time
 from maapetit.agent.time_budget import start_budget, stop_budget, timed
 
@@ -4463,6 +4465,11 @@ class CoastalFishingAction(CustomAction):
                         priority=True,
                     )
 
+                def _timed_turn_call(fn: Callable[_P, bool], *args: _P.args, **kwargs: _P.kwargs) -> bool:
+                    """掉头流程单独记账（同桶嵌套由 TimeBudget 折叠，不会重复计入）。"""
+                    with timed("turn"):
+                        return fn(*args, **kwargs)
+
                 def _do_turnaround(*, _streak_updated: bool = False) -> bool:
                     nonlocal walking, ocean_side, turnarounds, lost_coast_ticks, stall_ticks
                     nonlocal turn_in_place_ticks, turn_in_place_yaw_accum, place_warned, prev_motion_frame, stall_grace_until
@@ -4613,16 +4620,6 @@ class CoastalFishingAction(CustomAction):
                         return True
                     return _do_turnaround(_streak_updated=True)
 
-                # 掉头流程单独记账（同桶嵌套由 TimeBudget 折叠，不会重复计入）。
-                def _timed_turn(fn: Callable[..., bool]) -> Callable[..., bool]:
-                    def wrapped(**kwargs: object) -> bool:
-                        with timed("turn"):
-                            return fn(**kwargs)
-
-                    return wrapped
-
-                _do_turnaround = _timed_turn(_do_turnaround)
-                _turn_with_smooth_fallback = _timed_turn(_turn_with_smooth_fallback)
                 # 6.5. Proactive wooden-pier bypass: steer inland around approaching piers before bumping & stalling.
                 # Enabled in both legacy and 2D contour modes so raised wooden piers/stairs/posts are bypassed
                 # cleanly inland instead of hugging the L-shaped stair corner too tightly.
@@ -4639,7 +4636,7 @@ class CoastalFishingAction(CustomAction):
                         last_turnaround_walk = -999.0
                         quick_stall_streak = 0
                         runtime.log("已驶离木码头一段距离，自动平滑掉头折返准备下一轮绕码头测试……")
-                        if not _turn_with_smooth_fallback(
+                        if not _timed_turn_call(_turn_with_smooth_fallback, 
                             backoff_s=0.0,
                             label="往返测试折返点",
                         ):
@@ -4662,7 +4659,7 @@ class CoastalFishingAction(CustomAction):
                         last_turnaround_walk = -999.0
                         quick_stall_streak = 0
                         runtime.log("开局 12s 内未遇到木码头，自动掉头沿反方向寻找木码头……")
-                        if not _turn_with_smooth_fallback(
+                        if not _timed_turn_call(_turn_with_smooth_fallback, 
                             backoff_s=0.0,
                             label="开局寻码头折返",
                         ):
@@ -4691,7 +4688,7 @@ class CoastalFishingAction(CustomAction):
                                 "改由安全掉头脱困。",
                                 detail=True,
                             )
-                            if not _turn_with_smooth_fallback(label="码头桥面脱困"):
+                            if not _timed_turn_call(_turn_with_smooth_fallback, label="码头桥面脱困"):
                                 break
                             continue
                         runtime.log(
@@ -4844,7 +4841,7 @@ class CoastalFishingAction(CustomAction):
                             )
                         else:
                             runtime.log("码头内陆绕行受阻，回退为安全掉头。", detail=True)
-                        if not _do_turnaround():
+                        if not _timed_turn_call(_do_turnaround):
                             break
                         continue
                 else:
@@ -5167,11 +5164,11 @@ class CoastalFishingAction(CustomAction):
                                         detail=True,
                                     )
                                     continue
-                            if not _turn_with_smooth_fallback(label="内凹湾或礁石"):
+                            if not _timed_turn_call(_turn_with_smooth_fallback, label="内凹湾或礁石"):
                                 break
                         continue
                     if turn_in_place_ticks >= 10:
-                        if not _turn_with_smooth_fallback(label="急弯死角"):
+                        if not _timed_turn_call(_turn_with_smooth_fallback, label="急弯死角"):
                             break
                         continue
                     runtime.sleep(0.10)
@@ -5368,7 +5365,7 @@ class CoastalFishingAction(CustomAction):
                             runtime.log(
                                 f"第 {round_no} 轮绕码头受阻（贴边绿线卡路，海面位于{side_cn}），先安全掉头并续行 {shuttle_post_pass_s:.1f}s 后再次折返测试。"
                             )
-                            if not _turn_with_smooth_fallback(label="贴边绕码头卡路"):
+                            if not _timed_turn_call(_turn_with_smooth_fallback, label="贴边绕码头卡路"):
                                 break
                             continue
                     if (
@@ -5497,7 +5494,7 @@ class CoastalFishingAction(CustomAction):
                                     detail=True,
                                 )
                             continue
-                    if not _turn_with_smooth_fallback(label="海岸尽头障碍"):
+                    if not _timed_turn_call(_turn_with_smooth_fallback, label="海岸尽头障碍"):
                         break
                     continue
 
