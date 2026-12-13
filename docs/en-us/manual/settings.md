@@ -57,13 +57,17 @@ Configure client shortcuts under **Settings -> Hotkeys**:
 
 ## Headless service
 
-Run `./maapetitd.exe` on Windows or `./maapetitd.sh` on Linux from the full package in the game session. Keep the desktop session active. Configure instances, tasks and schedules locally first. Close the desktop client before using the same data directory.
+Run `./maapetitd.exe` on Windows or `./maapetitd.sh` on Linux from the full package in the game session. Keep the desktop session active. A fresh directory supports first-time setup in a browser. Only one host can own a data directory. Pair with the desktop server directly, or exit the desktop client before starting the daemon on that directory.
 
-Open `http://127.0.0.1:12701/` and enter the single-use code printed in the terminal or generated in desktop Web Server settings. Terminal codes rotate on use or after ten minutes. Sessions last twelve hours. Signing out disconnects the socket. Closing the browser leaves jobs running. The browser can persist enabled flags on existing tasks. Local settings control schedules, credentials, proxies and host actions.
+Open `http://127.0.0.1:12701/` and enter the single-use code printed in the terminal or generated in desktop Web Server settings. Terminal codes rotate on use or after ten minutes. Sessions last twelve hours. Signing out disconnects the socket. Closing the browser leaves jobs running. Pair only trusted devices. They can control the game, revoke sessions, edit instances, reorder tasks, select controllers and resources, and configure schedules, startup targets and notifications. Proxy and credential replacements never reveal the previous secret. Theme, layout and active tab are client preferences.
 
 Use `--port` to select an exact port, `--base-dir` to locate interface.json, `--data-dir` to isolate data and `--no-web` to run only the scheduler. Stop with Ctrl+C. For LAN access set `MAAPETIT_TLS_CERT` and `MAAPETIT_TLS_KEY` to paths to a trusted PEM chain and its private key outside the project. Enable LAN in desktop settings or pass `--allow-lan` to the daemon and use HTTPS with the address covered by the certificate.
 
-The scheduler records the first matching policy per instance and local minute before submission. It skips missed minutes and does not retry in the same minute after failure or restart. Automatic launch uses the saved startup instance and manual-launch preference. Unattended discovery supports one matching Win32 window or one Gamescope instance. Use desktop mode for Portal prompts, pre-actions and unsupported special tasks. Check `debug/maapetitd.log` for errors. Scheduled runs support custom and legacy webhooks.
+The scheduler records the first matching policy per instance and local minute before submission. It skips missed minutes and does not retry in the same minute after failure or restart. Automatic launch uses the saved startup instance and manual-launch preference. Unattended discovery supports one matching Win32 window or one Gamescope instance. The browser can select a registered pre-action or the project launcher. Register new programs, arguments and paths on the host. Complete Portal authorization in the game session. Check `debug/maapetitd.log` for errors. The log panel shows the latest 200 runs. Result delivery supports custom and legacy webhooks and QQ bots.
+
+In General settings, back up and restore shared settings or transfer JSON between hosts. Transfers exclude executable registrations, credentials, notification channels, proxies and background files. Browser log downloads contain client-visible logs. Export the full diagnostic archive locally.
+
+The browser can check official releases. Installation requires a matching Windows x64 portable package with a digest and both host executables in the project directory. Pair again after the host restarts.
 
 ## Online Incremental Updates & Proxy
 
