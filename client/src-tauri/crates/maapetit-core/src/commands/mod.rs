@@ -1,40 +1,34 @@
 //! MaaPetit 核心业务命令与运行时服务模块（无 Tauri 依赖）
 
-pub mod types;
-pub mod utils;
+pub(crate) mod types;
+pub(crate) mod utils;
 
-pub mod account_state;
-pub mod aggregator;
-pub mod app_config;
-pub mod credential;
+pub(crate) mod account_state;
+pub(crate) mod aggregator;
+pub(crate) mod app_config;
+pub(crate) mod credential;
 pub(crate) mod credential_store;
 mod diagnostic_images;
 mod diagnostic_upload;
-pub mod download;
-pub mod file_ops;
-pub mod fishing_stats;
-pub mod harvest_stats;
-pub mod library_diagnostics;
-pub mod maa_agent;
-pub mod maa_core;
-pub mod maa_library;
-pub mod mirrorchyan;
-pub mod notification;
-pub mod project_patch;
-pub mod redeem_codes;
-pub mod state;
-pub mod storage_cleanup;
-pub mod system;
+pub(crate) mod download;
+pub(crate) mod file_ops;
+pub(crate) mod fishing_stats;
+pub(crate) mod harvest_stats;
+pub(crate) mod library_diagnostics;
+pub(crate) mod maa_agent;
+pub(crate) mod maa_core;
+pub(crate) mod maa_library;
+pub(crate) mod mirrorchyan;
+pub(crate) mod notification;
+pub(crate) mod project_patch;
+pub(crate) mod redeem_codes;
+pub(crate) mod state;
+pub(crate) mod storage_cleanup;
+pub(crate) mod system;
 mod task_diagnostics;
-pub mod telemetry;
-pub mod update;
+pub(crate) mod telemetry;
+pub(crate) mod update;
 mod update_mirrors;
-pub mod user_routes;
+pub(crate) mod user_routes;
 mod window_diagnostics;
-pub mod window_hold;
-
-// 重新导出类型与常用入口
-pub use app_config::AppConfigState;
-pub use file_ops::get_data_dir;
-pub use types::MaaState;
-pub use update::cleanup_dir_contents;
+pub(crate) mod window_hold;

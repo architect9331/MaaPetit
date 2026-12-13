@@ -1,11 +1,8 @@
-pub mod commands;
+mod commands;
 mod tray;
 
-// 重导出核心子模块供 `main.rs` 及外部调用保持原有路径兼容
-pub use maapetit_core::{events, mouse_guard};
-
-use maapetit_core::commands::{self as core_commands, AppConfigState, MaaState};
-use maapetit_core::web_server;
+use maapetit_core::{self as runtime, AppConfigState, MaaState};
+pub use maapetit_core::{get_exe_directory, init_cli, is_elevated, run_mouse_guard_cli};
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
@@ -16,23 +13,23 @@ struct SelfStopRequestedEvent {
     instance_id: String,
 }
 
-/// Tauri 桌面宿主事件接收器：将核心层 [`events::CoreEvent`] 桥接到原 Tauri 事件名与载荷。
+/// Tauri 桌面宿主事件接收器：将核心层 [`runtime::CoreEvent`] 桥接到原 Tauri 事件名与载荷。
 struct TauriEventSink(tauri::AppHandle);
 
-impl events::EventSink for TauriEventSink {
-    fn emit(&self, event: &events::CoreEvent) -> bool {
+impl runtime::EventSink for TauriEventSink {
+    fn emit(&self, event: &runtime::CoreEvent) -> bool {
         let (event_name, result) = match event {
-            events::CoreEvent::MaaCallback { message, details } => (
+            runtime::CoreEvent::MaaCallback { message, details } => (
                 "maa-callback",
                 self.0.emit(
                     "maa-callback",
-                    core_commands::types::MaaCallbackEvent {
+                    runtime::MaaCallbackEvent {
                         message: message.clone(),
                         details: details.clone(),
                     },
                 ),
             ),
-            events::CoreEvent::AgentOutput {
+            runtime::CoreEvent::AgentOutput {
                 instance_id,
                 stream,
                 line,
@@ -40,32 +37,32 @@ impl events::EventSink for TauriEventSink {
                 "maa-agent-output",
                 self.0.emit(
                     "maa-agent-output",
-                    core_commands::maa_agent::AgentOutputEvent {
+                    runtime::AgentOutputEvent {
                         instance_id: instance_id.clone(),
                         stream: stream.clone(),
                         line: line.clone(),
                     },
                 ),
             ),
-            events::CoreEvent::AgentEvent(payload) => (
+            runtime::CoreEvent::AgentEvent(payload) => (
                 "maa-agent-event",
                 self.0.emit("maa-agent-event", payload.clone()),
             ),
-            events::CoreEvent::ConfigChanged => (
+            runtime::CoreEvent::ConfigChanged => (
                 "config-changed-external",
                 self.0.emit("config-changed-external", ()),
             ),
-            events::CoreEvent::StateChanged { instance_id, kind } => (
+            runtime::CoreEvent::StateChanged { instance_id, kind } => (
                 "state-changed",
                 self.0.emit(
                     "state-changed",
-                    core_commands::types::StateChangedEvent {
+                    runtime::StateChangedEvent {
                         instance_id: instance_id.clone(),
                         kind: kind.clone(),
                     },
                 ),
             ),
-            events::CoreEvent::SelfStopRequested { instance_id } => (
+            runtime::CoreEvent::SelfStopRequested { instance_id } => (
                 "mxu-self-stop-requested",
                 self.0.emit(
                     "mxu-self-stop-requested",
@@ -74,23 +71,23 @@ impl events::EventSink for TauriEventSink {
                     },
                 ),
             ),
-            events::CoreEvent::FishingStatsChanged => (
+            runtime::CoreEvent::FishingStatsChanged => (
                 "fishing-stats-changed",
                 self.0.emit("fishing-stats-changed", ()),
             ),
-            events::CoreEvent::HarvestStatsChanged => (
+            runtime::CoreEvent::HarvestStatsChanged => (
                 "harvest-stats-changed",
                 self.0.emit("harvest-stats-changed", ()),
             ),
-            events::CoreEvent::RedeemCodesChanged => (
+            runtime::CoreEvent::RedeemCodesChanged => (
                 "redeem-codes-changed",
                 self.0.emit("redeem-codes-changed", ()),
             ),
-            events::CoreEvent::DownloadProgress(progress) => (
+            runtime::CoreEvent::DownloadProgress(progress) => (
                 "download-progress",
                 self.0.emit("download-progress", progress.clone()),
             ),
-            events::CoreEvent::MouseHotkey { action } => (
+            runtime::CoreEvent::MouseHotkey { action } => (
                 "mxu-mouse-hotkey",
                 self.0.emit("mxu-mouse-hotkey", action.clone()),
             ),
@@ -152,7 +149,7 @@ fn session_marker_json() -> Option<String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 日志目录：exe 目录/debug/logs（与前端日志同目录）
-    let logs_dir = core_commands::utils::get_logs_dir();
+    let logs_dir = runtime::get_logs_dir();
 
     // 确保日志目录存在
     let _ = std::fs::create_dir_all(&logs_dir);
@@ -160,7 +157,7 @@ pub fn run() {
     // 自动迁移旧版注册表自启动到任务计划程序
     //TODO：26年2月写的，应该过几个月这自动迁移就能去除了，等旧版的都更上来
     #[cfg(windows)]
-    core_commands::system::migrate_legacy_autostart();
+    runtime::migrate_legacy_autostart();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -195,7 +192,7 @@ pub fn run() {
         )
         .setup(|app| {
             // 注入桌面壳运行时标识，供 User-Agent 与系统环境信息复用
-            core_commands::utils::set_user_agent_runtime(format!("Tauri/{}", tauri::VERSION));
+            runtime::set_user_agent_runtime(format!("Tauri/{}", tauri::VERSION));
 
             // 创建 MaaState 并注册为 Tauri 管理状态
             let maa_state = Arc::new(MaaState::default());
@@ -204,13 +201,13 @@ pub fn run() {
             let app_config = Arc::new(AppConfigState::default());
 
             // 创建统一领域事件总线（容量 256，同时桥接 Tauri WebView 与 WebSocket 客户端）
-            let events = Arc::new(events::EventBus::with_sink(
+            let events = Arc::new(runtime::EventBus::with_sink(
                 256,
                 Arc::new(TauriEventSink(app.handle().clone())),
             ));
 
             // 加载 interface.json（含 import 处理和翻译）
-            match core_commands::utils::get_exe_directory() {
+            match runtime::get_exe_directory() {
                 Ok(exe_dir) => {
                     app_config.load_interface(&exe_dir);
                 }
@@ -220,16 +217,13 @@ pub fn run() {
             }
 
             // 加载配置文件
-            match core_commands::utils::get_app_data_dir() {
+            match runtime::get_app_data_dir() {
                 Ok(data_dir) => {
                     app_config.load_config(&data_dir);
 
                     // 把旧版 XOR+Base64 的 CDK / GitHub PAT 迁移到系统凭据库。
                     // 迁移失败不会阻止启动，也不会删除旧字段（可回滚）。
-                    match core_commands::credential::migrate_legacy_at_startup(
-                        &app_config,
-                        &data_dir,
-                    ) {
+                    match runtime::migrate_legacy_at_startup(&app_config, &data_dir) {
                         Ok(report) if !report.migrated.is_empty() => {
                             log::info!("Credential migration: migrated {:?}", report.migrated);
                         }
@@ -248,14 +242,14 @@ pub fn run() {
             }
 
             // 尽早初始化遥测，使后续启动流程中的崩溃也能上报
-            core_commands::telemetry::init_at_startup(&app_config);
+            runtime::init_telemetry_at_startup(&app_config);
 
             // 先注册共享状态，再启动依赖这些状态的后台任务，避免启动竞态
             app.manage(events.clone());
             app.manage(app_config.clone());
             let aggregator = Arc::new(
-                core_commands::aggregator::AggregatorState::new(
-                    core_commands::utils::get_app_data_dir()
+                runtime::AggregatorState::new(
+                    runtime::get_app_data_dir()
                         .ok()
                         .map(|d| d.join("cache").join("aggregator")),
                 )
@@ -289,15 +283,15 @@ pub fn run() {
                     .and_then(|v| v.as_u64())
                     .and_then(|v| u16::try_from(v).ok())
                     .filter(|&p| p > 0)
-                    .unwrap_or(web_server::DEFAULT_PORT);
+                    .unwrap_or(runtime::DEFAULT_PORT);
 
-                web_server::set_web_server_enabled(web_server_enabled);
+                runtime::set_web_server_enabled(web_server_enabled);
 
                 drop(settings);
 
                 if web_server_enabled {
                     tauri::async_runtime::spawn(async move {
-                        web_server::start_web_server(
+                        runtime::start_web_server(
                             cfg_clone,
                             maa_clone,
                             events_clone,
@@ -314,11 +308,11 @@ pub fn run() {
             }
 
             // 启动时异步清理 cache/old 目录（更新残留的旧文件），不阻塞应用启动
-            if let Ok(data_dir) = core_commands::get_data_dir() {
+            if let Ok(data_dir) = runtime::get_data_dir() {
                 let old_dir = std::path::Path::new(&data_dir).join("cache").join("old");
                 if old_dir.exists() {
                     std::thread::spawn(move || {
-                        let (deleted, failed) = core_commands::cleanup_dir_contents(&old_dir);
+                        let (deleted, failed) = runtime::cleanup_dir_contents(&old_dir);
                         if deleted > 0 || failed > 0 {
                             if failed == 0 {
                                 log::info!("Cleaned up cache/old: {} items deleted", deleted);
@@ -335,15 +329,15 @@ pub fn run() {
             }
 
             // 启动、手动初始化和安装运行库后的重试共用加载状态。
-            if let Err(error) = core_commands::maa_library::load(&maa_state, None) {
+            if let Err(error) = runtime::load_maa_library(&maa_state, None) {
                 log::error!("MaaFramework startup initialization failed: {}", error);
             }
 
             app.manage(maa_state);
 
             // 创建主窗口前清理可重建的 WebView2 磁盘缓存（此时 WebView2 尚未锁定文件）
-            if let Ok(data_dir) = core_commands::utils::get_app_data_dir() {
-                let stats = core_commands::storage_cleanup::run_pre_window_cleanup(&data_dir);
+            if let Ok(data_dir) = runtime::get_app_data_dir() {
+                let stats = runtime::run_pre_window_cleanup(&data_dir);
                 if stats.deleted_files > 0 {
                     log::info!(
                         "Pre-window WebView2 cache cleanup: {} files deleted, {} bytes freed",
@@ -355,7 +349,7 @@ pub fn run() {
                 // 异步执行一次日志分区容量兜底裁剪，不阻塞主窗口创建，也不受前端常驻辅助或自动启动任务状态影响
                 let startup_cleanup_dir = data_dir.clone();
                 std::thread::spawn(move || {
-                    let log_stats = core_commands::storage_cleanup::enforce_log_size_budgets_at(
+                    let log_stats = runtime::enforce_log_size_budgets_at(
                         &startup_cleanup_dir,
                         None,
                         std::time::SystemTime::now(),
@@ -390,16 +384,13 @@ pub fn run() {
                 if let Some(session_json) = session_marker_json() {
                     // 记一条日志：「没注入」和「注入了但前端没读到」从外部看是一样的，
                     // 只有落日志才能事后分清是哪一种。
-                    log::info!(
-                        "WebView session marker injected: {}",
-                        detect_session_type()
-                    );
+                    log::info!("WebView session marker injected: {}", detect_session_type());
                     builder = builder.initialization_script(&session_json);
                 }
 
                 #[cfg(target_os = "windows")]
                 {
-                    if let Ok(data_dir) = core_commands::utils::get_app_data_dir() {
+                    if let Ok(data_dir) = runtime::get_app_data_dir() {
                         builder =
                             builder.data_directory(data_dir.join("cache").join("webview_data"));
                     }

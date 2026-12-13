@@ -36,7 +36,7 @@ use super::task_diagnostics::{
 };
 use super::types::ControllerInfo;
 use super::utils::get_logs_dir;
-use super::AppConfigState;
+use super::app_config::AppConfigState;
 
 /// Sentry 客户端守卫；持有期间遥测生效，置为 None 即关闭并 flush。
 static TELEMETRY_GUARD: Mutex<Option<sentry::ClientInitGuard>> = Mutex::new(None);

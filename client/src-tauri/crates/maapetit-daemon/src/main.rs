@@ -14,11 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, ValueEnum};
-use maapetit_core::commands::{
-    self as core_commands, aggregator::AggregatorState, AppConfigState, MaaState,
-};
-use maapetit_core::events::EventBus;
-use maapetit_core::web_server;
+use maapetit_core::{self as runtime, AggregatorState, AppConfigState, EventBus, MaaState};
 
 /// 停服阶段等待 HTTP/WS 任务退出的上限时长。
 const WEB_SERVER_JOIN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -95,7 +91,7 @@ struct RuntimeDirs {
 struct WebServerSettings {
     /// 是否启用内置 HTTP/WS 服务器。
     enabled: bool,
-    /// 目标监听端口（端口冲突时由 `web_server::start_web_server` 自动顺延探测）。
+    /// 目标监听端口（端口冲突时由 `runtime::start_web_server` 自动顺延探测）。
     port: u16,
     /// 为 `true` 时绑定 `0.0.0.0`，否则仅绑定 `127.0.0.1`。
     allow_lan: bool,
@@ -148,7 +144,7 @@ fn resolve_web_settings(cli: &Cli, config: &serde_json::Value) -> WebServerSetti
         .port
         .filter(|&p| p > 0)
         .or(config_port)
-        .unwrap_or(web_server::DEFAULT_PORT);
+        .unwrap_or(runtime::DEFAULT_PORT);
 
     let config_allow_lan = settings
         .and_then(|s| s.get("allowLanAccess"))
@@ -219,13 +215,13 @@ async fn serve_until_shutdown(
     web_settings: WebServerSettings,
 ) {
     let web_handle = if web_settings.enabled {
-        web_server::set_web_server_enabled(true);
+        runtime::set_web_server_enabled(true);
         let cfg = Arc::clone(&app_config);
         let maa = Arc::clone(&maa_state);
         let bus = Arc::clone(&events);
         let agg = Arc::clone(&aggregator);
         Some(tokio::spawn(async move {
-            web_server::start_web_server(
+            runtime::start_web_server(
                 cfg,
                 maa,
                 bus,
@@ -237,7 +233,7 @@ async fn serve_until_shutdown(
             .await;
         }))
     } else {
-        web_server::set_web_server_enabled(false);
+        runtime::set_web_server_enabled(false);
         log::info!("HTTP/WS server disabled via --no-web");
         None
     };
@@ -248,7 +244,7 @@ async fn serve_until_shutdown(
     // 确保 Tokio worker 线程可以驱动 web_server 任务释放监听套接字。
     let cleanup_state = Arc::clone(&maa_state);
     if let Err(err) = tokio::task::spawn_blocking(move || {
-        core_commands::system::cleanup_core_before_exit(Some(&cleanup_state));
+        runtime::cleanup_core_before_exit(Some(&cleanup_state));
     })
     .await
     {
@@ -269,11 +265,8 @@ async fn serve_until_shutdown(
 
 /// 初始化核心状态并运行守护进程主循环。
 fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
-    core_commands::utils::set_runtime_dirs(
-        Some(dirs.base_dir.clone()),
-        Some(dirs.data_dir.clone()),
-    );
-    core_commands::utils::set_user_agent_runtime("Headless");
+    runtime::set_runtime_dirs(Some(dirs.base_dir.clone()), Some(dirs.data_dir.clone()));
+    runtime::set_user_agent_runtime("Headless");
 
     log::info!(
         "Starting maapetitd {} (base_dir={}, data_dir={})",
@@ -286,7 +279,7 @@ fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
     app_config.load_interface(&dirs.base_dir);
     app_config.load_config(&dirs.data_dir);
 
-    match core_commands::credential::migrate_legacy_at_startup(&app_config, &dirs.data_dir) {
+    match runtime::migrate_legacy_at_startup(&app_config, &dirs.data_dir) {
         Ok(report) if !report.migrated.is_empty() => {
             log::info!("Credential migration: migrated {:?}", report.migrated);
         }
@@ -296,7 +289,7 @@ fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
         }
     }
 
-    core_commands::telemetry::init_at_startup(&app_config);
+    runtime::init_telemetry_at_startup(&app_config);
 
     let web_settings = {
         let config = app_config
@@ -313,7 +306,7 @@ fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
             .map_err(|err| format!("Failed to initialize aggregator state: {err}"))?,
     );
 
-    match core_commands::maa_library::load(&maa_state, None) {
+    match runtime::load_maa_library(&maa_state, None) {
         Ok(version) => log::info!("MaaFramework loaded, version: {version}"),
         Err(err) => {
             log::error!(
@@ -341,7 +334,7 @@ fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
 /// 进程入口：Windows 下优先拦截鼠标守护子进程命令，随后解析 CLI 并启动无头守护进程。
 fn main() -> ExitCode {
     #[cfg(target_os = "windows")]
-    if let Some(code) = maapetit_core::mouse_guard::maybe_run_cli() {
+    if let Some(code) = runtime::run_mouse_guard_cli() {
         std::process::exit(code);
     }
 
@@ -349,8 +342,8 @@ fn main() -> ExitCode {
     let dirs = match resolve_dirs(
         cli.base_dir.as_deref(),
         cli.data_dir.as_deref(),
-        core_commands::utils::get_exe_directory,
-        core_commands::utils::get_app_data_dir,
+        runtime::get_exe_directory,
+        runtime::get_app_data_dir,
     ) {
         Ok(dirs) => dirs,
         Err(err) => {
@@ -391,7 +384,7 @@ mod tests {
             resolved,
             WebServerSettings {
                 enabled: true,
-                port: web_server::DEFAULT_PORT,
+                port: runtime::DEFAULT_PORT,
                 allow_lan: false,
             }
         );
@@ -447,7 +440,7 @@ mod tests {
         for invalid in [json!(0), json!(70000), json!(-1), json!("12701")] {
             let config = json!({ "settings": { "webServerPort": invalid } });
             let resolved = resolve_web_settings(&cli, &config);
-            assert_eq!(resolved.port, web_server::DEFAULT_PORT);
+            assert_eq!(resolved.port, runtime::DEFAULT_PORT);
         }
     }
 
@@ -456,7 +449,10 @@ mod tests {
         assert!(Cli::try_parse_from(["maapetitd", "--port", "0"]).is_err());
 
         let cli = parse_cli(&["maapetitd", "--log-level", "debug"]);
-        assert_eq!(log::LevelFilter::from(cli.log_level), log::LevelFilter::Debug);
+        assert_eq!(
+            log::LevelFilter::from(cli.log_level),
+            log::LevelFilter::Debug
+        );
     }
 
     #[test]

@@ -8,35 +8,18 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tauri::{Manager, State};
 
-use maapetit_core::commands::{
-    account_state,
-    aggregator::{
-        self, AggregatorCacheStatus, AggregatorError, AggregatorFetchRequest,
-        AggregatorFetchResponse, AggregatorIconResponse, AggregatorMutateRequest,
-        AggregatorMutateResponse, AggregatorState,
-    },
-    app_config::{self, AppConfigState, ConfigRecoveryNotice},
-    credential::{self, CredentialStatus},
-    download::{self, GitHubFetchError},
-    file_ops::{self, ExportClientContext},
-    fishing_stats, harvest_stats, maa_agent, maa_core, mirrorchyan,
-    notification::{
-        self, ChannelDeliveryResult, NotificationChannelResult, NotificationConfig,
-        QqBindPollResult, QqBindStartResult,
-    },
-    project_patch, redeem_codes, state as core_state,
-    storage_cleanup::{self, CacheCleanupResult, CleanupStats, StorageUsageReport},
-    telemetry::{self, TelemetryInitConfig},
-    types::{
-        AdbDevice, AgentConfig, AllInstanceStates, ChangesJson, ConnectionStatus, ControllerConfig,
-        ControllerInfo, DownloadResult, GamescopeInstance, GitHubRelease, InstanceState,
-        LogEntryDto, MaaState, TaskConfig, TaskStatus, VersionCheckResult, Win32Window,
-    },
-    update, user_routes,
-    utils::{emit_callback_event, emit_state_changed},
-    window_hold,
+use maapetit_core::{
+    self as runtime, emit_callback_event, emit_state_changed, AdbDevice, AgentConfig,
+    AggregatorCacheStatus, AggregatorError, AggregatorFetchRequest, AggregatorFetchResponse,
+    AggregatorIconResponse, AggregatorMutateRequest, AggregatorMutateResponse, AggregatorState,
+    AllInstanceStates, AppConfigState, CacheCleanupResult, ChangesJson, ChannelDeliveryResult,
+    CleanupStats, ConfigRecoveryNotice, ConnectionStatus, ControllerConfig, ControllerInfo,
+    CredentialStatus, DownloadResult, EventBus, ExportClientContext, GamescopeInstance,
+    GitHubFetchError, GitHubRelease, InstanceState, LogEntryDto, MaaState,
+    NotificationChannelResult, NotificationConfig, QqBindPollResult, QqBindStartResult,
+    StorageUsageReport, TaskConfig, TaskStatus, TelemetryInitConfig, VersionCheckResult,
+    Win32Window,
 };
-use maapetit_core::events::EventBus;
 
 // ============================================================================
 // Aggregator
@@ -47,7 +30,7 @@ pub async fn aggregator_fetch(
     state: State<'_, Arc<AggregatorState>>,
     request: AggregatorFetchRequest,
 ) -> Result<AggregatorFetchResponse, String> {
-    aggregator::aggregator_fetch_impl(state.inner(), request).await
+    runtime::aggregator_fetch_impl(state.inner(), request).await
 }
 
 #[tauri::command]
@@ -55,7 +38,7 @@ pub async fn aggregator_mutate(
     state: State<'_, Arc<AggregatorState>>,
     request: AggregatorMutateRequest,
 ) -> Result<AggregatorMutateResponse, AggregatorError> {
-    aggregator::aggregator_mutate_impl(&state, request).await
+    runtime::aggregator_mutate_impl(&state, request).await
 }
 
 #[tauri::command]
@@ -63,14 +46,14 @@ pub async fn aggregator_get_icon(
     state: State<'_, Arc<AggregatorState>>,
     name: String,
 ) -> Result<AggregatorIconResponse, String> {
-    aggregator::aggregator_get_icon_impl(state.inner(), &name).await
+    runtime::aggregator_get_icon_impl(state.inner(), &name).await
 }
 
 #[tauri::command]
 pub async fn aggregator_cache_status(
     state: State<'_, Arc<AggregatorState>>,
 ) -> Result<AggregatorCacheStatus, String> {
-    Ok(aggregator::aggregator_cache_status_impl(&state).await)
+    Ok(runtime::aggregator_cache_status_impl(&state).await)
 }
 
 #[tauri::command]
@@ -78,7 +61,7 @@ pub async fn aggregator_clear_cache(
     state: State<'_, Arc<AggregatorState>>,
     endpoint: Option<String>,
 ) -> Result<AggregatorCacheStatus, String> {
-    aggregator::aggregator_clear_cache_impl(&state, endpoint).await
+    runtime::aggregator_clear_cache_impl(&state, endpoint).await
 }
 
 // ============================================================================
@@ -87,7 +70,7 @@ pub async fn aggregator_clear_cache(
 
 #[tauri::command]
 pub async fn get_account_state() -> Result<Value, String> {
-    account_state::get_account_state_impl().await
+    runtime::get_account_state_impl().await
 }
 
 #[tauri::command]
@@ -95,7 +78,7 @@ pub async fn get_redeem_codes_state(
     account_key: Option<String>,
     force_refresh: Option<bool>,
 ) -> Result<Value, String> {
-    redeem_codes::get_redeem_codes_state_impl(account_key, force_refresh).await
+    runtime::get_redeem_codes_state_impl(account_key, force_refresh).await
 }
 
 #[tauri::command]
@@ -105,12 +88,12 @@ pub async fn set_redeem_code_status(
     code: String,
     redeemed: bool,
 ) -> Result<Value, String> {
-    redeem_codes::set_redeem_code_status_impl(&events, account_key, code, redeemed).await
+    runtime::set_redeem_code_status_impl(&events, account_key, code, redeemed).await
 }
 
 #[tauri::command]
 pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, String> {
-    fishing_stats::get_fishing_stats_impl(account_key).await
+    runtime::get_fishing_stats_impl(account_key).await
 }
 
 #[tauri::command]
@@ -118,12 +101,12 @@ pub async fn clear_fishing_stats(
     events: State<'_, Arc<EventBus>>,
     account_key: Option<String>,
 ) -> Result<Value, String> {
-    fishing_stats::clear_fishing_stats_impl(&events, account_key).await
+    runtime::clear_fishing_stats_impl(&events, account_key).await
 }
 
 #[tauri::command]
 pub async fn get_harvest_stats(account_key: Option<String>) -> Result<Value, String> {
-    harvest_stats::get_harvest_stats_impl(account_key).await
+    runtime::get_harvest_stats_impl(account_key).await
 }
 
 #[tauri::command]
@@ -132,22 +115,22 @@ pub async fn clear_harvest_stats(
     account_key: Option<String>,
     kind: Option<String>,
 ) -> Result<Value, String> {
-    harvest_stats::clear_harvest_stats_impl(&events, account_key, kind).await
+    runtime::clear_harvest_stats_impl(&events, account_key, kind).await
 }
 
 #[tauri::command]
 pub fn list_routes() -> Result<Value, String> {
-    user_routes::list_routes()
+    runtime::list_routes()
 }
 
 #[tauri::command]
 pub fn save_user_route(id: String, route: Value) -> Result<String, String> {
-    user_routes::save_user_route(id, route)
+    runtime::save_user_route(id, route)
 }
 
 #[tauri::command]
 pub fn delete_user_route(id: String) -> Result<(), String> {
-    user_routes::delete_user_route(id)
+    runtime::delete_user_route(id)
 }
 
 // ============================================================================
@@ -156,12 +139,15 @@ pub fn delete_user_route(id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn set_hdr_capture_settings(mode: String, brightness: u16) -> Result<(), String> {
-    maa_core::set_hdr_capture_settings_impl(&mode, brightness)
+    runtime::set_hdr_capture_settings_impl(&mode, brightness)
 }
 
 #[tauri::command]
-pub fn maa_init(state: State<'_, Arc<MaaState>>, lib_dir: Option<String>) -> Result<String, String> {
-    maa_core::init_impl(&state, lib_dir)
+pub fn maa_init(
+    state: State<'_, Arc<MaaState>>,
+    lib_dir: Option<String>,
+) -> Result<String, String> {
+    runtime::init_impl(&state, lib_dir)
 }
 
 #[tauri::command]
@@ -169,17 +155,17 @@ pub fn maa_set_resource_dir(
     state: State<'_, Arc<MaaState>>,
     resource_dir: String,
 ) -> Result<(), String> {
-    maa_core::set_resource_dir_impl(&state, &resource_dir)
+    runtime::set_resource_dir_impl(&state, &resource_dir)
 }
 
 #[tauri::command]
 pub fn maa_get_version(state: State<'_, Arc<MaaState>>) -> Result<String, String> {
-    maa_core::get_version_impl(&state)
+    runtime::get_version_impl(&state)
 }
 
 #[tauri::command]
 pub fn maa_check_version(state: State<'_, Arc<MaaState>>) -> Result<VersionCheckResult, String> {
-    maa_core::check_version_impl(&state)
+    runtime::check_version_impl(&state)
 }
 
 #[tauri::command]
@@ -187,7 +173,7 @@ pub async fn maa_find_adb_devices(
     state: State<'_, Arc<MaaState>>,
 ) -> Result<Vec<AdbDevice>, String> {
     info!("maa_find_adb_devices called");
-    maa_core::find_adb_devices_impl(state.inner().clone()).await
+    runtime::find_adb_devices_impl(state.inner().clone()).await
 }
 
 #[tauri::command]
@@ -200,7 +186,7 @@ pub async fn maa_find_win32_windows(
         "maa_find_win32_windows called, class_regex: {:?}, window_regex: {:?}",
         class_regex, window_regex
     );
-    maa_core::find_win32_windows_impl(state.inner().clone(), class_regex, window_regex).await
+    runtime::find_win32_windows_impl(state.inner().clone(), class_regex, window_regex).await
 }
 
 #[tauri::command]
@@ -209,7 +195,7 @@ pub async fn maa_diagnose_win32_windows(
     class_regex: Option<String>,
     window_regex: Option<String>,
 ) -> Result<&'static str, String> {
-    maa_core::diagnose_win32_windows_impl(state.inner().clone(), class_regex, window_regex).await
+    runtime::diagnose_win32_windows_impl(state.inner().clone(), class_regex, window_regex).await
 }
 
 #[tauri::command]
@@ -217,7 +203,7 @@ pub async fn maa_find_wlroots_sockets(
     state: State<'_, Arc<MaaState>>,
 ) -> Result<Vec<String>, String> {
     info!("maa_find_wlroots_sockets called");
-    maa_core::find_wlroots_sockets_impl(state.inner().clone()).await
+    runtime::find_wlroots_sockets_impl(state.inner().clone()).await
 }
 
 #[tauri::command]
@@ -225,7 +211,7 @@ pub async fn maa_find_gamescope_instances(
     state: State<'_, Arc<MaaState>>,
 ) -> Result<Vec<GamescopeInstance>, String> {
     info!("maa_find_gamescope_instances called");
-    maa_core::find_gamescope_instances_impl(state.inner().clone()).await
+    runtime::find_gamescope_instances_impl(state.inner().clone()).await
 }
 
 #[tauri::command]
@@ -233,7 +219,7 @@ pub fn maa_create_instance(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
 ) -> Result<(), String> {
-    maa_core::create_instance_impl(&state, &instance_id)
+    runtime::create_instance_impl(&state, &instance_id)
 }
 
 #[tauri::command]
@@ -243,7 +229,7 @@ pub fn maa_destroy_instance(
     instance_id: String,
 ) -> Result<(), String> {
     info!("maa_destroy_instance called, instance_id: {}", instance_id);
-    maa_core::destroy_instance_impl(&state, &instance_id)?;
+    runtime::destroy_instance_impl(&state, &instance_id)?;
     // 让 WebUI 等其他客户端同步连接状态
     emit_state_changed(&events, &instance_id, "destroyed");
     Ok(())
@@ -255,13 +241,13 @@ pub fn maa_release_controller(
     events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
-) -> Result<maa_core::ReleaseControllerOutcome, String> {
+) -> Result<runtime::ReleaseControllerOutcome, String> {
     debug!(
         "maa_release_controller called, instance_id: {}",
         instance_id
     );
-    let outcome = maa_core::release_controller_impl(&state, &instance_id)?;
-    if outcome == maa_core::ReleaseControllerOutcome::Released {
+    let outcome = runtime::release_controller_impl(&state, &instance_id)?;
+    if outcome == runtime::ReleaseControllerOutcome::Released {
         emit_state_changed(&events, &instance_id, "disconnected");
     }
     Ok(outcome)
@@ -273,7 +259,7 @@ pub fn maa_acquire_window_hold(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
 ) -> Result<u64, String> {
-    window_hold::acquire_window_hold(&state, &instance_id)
+    runtime::acquire_window_hold(&state, &instance_id)
 }
 
 /// 释放占用
@@ -282,7 +268,7 @@ pub fn maa_release_window_hold(
     state: State<'_, Arc<MaaState>>,
     hold_id: u64,
 ) -> Result<(), String> {
-    window_hold::release_window_hold(&state, hold_id)
+    runtime::release_window_hold(&state, hold_id)
 }
 
 #[tauri::command]
@@ -298,7 +284,7 @@ pub async fn maa_connect_controller(
     );
 
     let events_for_cb = events.inner().clone();
-    let result = maa_core::connect_controller_impl(
+    let result = runtime::connect_controller_impl(
         state.inner().clone(),
         instance_id.clone(),
         config,
@@ -316,7 +302,7 @@ pub fn maa_get_connection_status(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
 ) -> Result<ConnectionStatus, String> {
-    maa_core::get_connection_status_impl(&state, &instance_id)
+    runtime::get_connection_status_impl(&state, &instance_id)
 }
 
 #[tauri::command]
@@ -327,7 +313,7 @@ pub fn maa_load_resource(
     paths: Vec<String>,
 ) -> Result<Vec<i64>, String> {
     let events_for_cb = events.inner().clone();
-    let res_ids = maa_core::load_resource_impl(
+    let res_ids = runtime::load_resource_impl(
         &state,
         &instance_id,
         &paths,
@@ -345,7 +331,7 @@ pub fn maa_is_resource_loaded(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
 ) -> Result<bool, String> {
-    maa_core::is_resource_loaded_impl(&state, &instance_id)
+    runtime::is_resource_loaded_impl(&state, &instance_id)
 }
 
 #[tauri::command]
@@ -353,7 +339,7 @@ pub fn maa_get_resource_hash(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
 ) -> Result<Option<String>, String> {
-    maa_core::get_resource_hash_impl(&state, &instance_id)
+    runtime::get_resource_hash_impl(&state, &instance_id)
 }
 
 #[tauri::command]
@@ -361,7 +347,7 @@ pub fn maa_destroy_resource(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
 ) -> Result<(), String> {
-    maa_core::destroy_resource_impl(&state, &instance_id)
+    runtime::destroy_resource_impl(&state, &instance_id)
 }
 
 #[tauri::command]
@@ -374,7 +360,7 @@ pub fn maa_run_task(
     selected_task_id: Option<String>,
 ) -> Result<i64, String> {
     info!("maa_run_task called, entry: {}", entry);
-    let result = maa_core::run_task_impl(
+    let result = runtime::run_task_impl(
         events.inner(),
         state.inner(),
         &instance_id,
@@ -394,12 +380,12 @@ pub fn maa_get_task_status(
     instance_id: String,
     task_id: i64,
 ) -> Result<TaskStatus, String> {
-    maa_core::get_task_status_impl(&state, &instance_id, task_id)
+    runtime::get_task_status_impl(&state, &instance_id, task_id)
 }
 
 #[tauri::command]
 pub fn maa_take_stop_request(instance_id: String) -> bool {
-    maa_core::take_stop_request_impl(&instance_id)
+    runtime::take_stop_request_impl(&instance_id)
 }
 
 #[tauri::command]
@@ -408,7 +394,7 @@ pub fn maa_stop_task(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
 ) -> Result<(), String> {
-    let result = maa_core::stop_task_impl(&state, &instance_id);
+    let result = runtime::stop_task_impl(&state, &instance_id);
     if result.is_ok() {
         emit_state_changed(&events, &instance_id, "task-stopped");
     }
@@ -422,12 +408,15 @@ pub fn maa_override_pipeline(
     task_id: i64,
     pipeline_override: String,
 ) -> Result<bool, String> {
-    maa_core::override_pipeline_impl(&state, &instance_id, task_id, &pipeline_override)
+    runtime::override_pipeline_impl(&state, &instance_id, task_id, &pipeline_override)
 }
 
 #[tauri::command]
-pub fn maa_is_running(state: State<'_, Arc<MaaState>>, instance_id: String) -> Result<bool, String> {
-    maa_core::is_running_impl(&state, &instance_id)
+pub fn maa_is_running(
+    state: State<'_, Arc<MaaState>>,
+    instance_id: String,
+) -> Result<bool, String> {
+    runtime::is_running_impl(&state, &instance_id)
 }
 
 #[tauri::command]
@@ -437,7 +426,7 @@ pub fn maa_post_click(
     x: i32,
     y: i32,
 ) -> Result<i64, String> {
-    maa_core::post_click_impl(&state, &instance_id, x, y)
+    runtime::post_click_impl(&state, &instance_id, x, y)
 }
 
 #[tauri::command]
@@ -445,7 +434,7 @@ pub fn maa_post_screencap(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
 ) -> Result<i64, String> {
-    maa_core::post_screencap_impl(&state, &instance_id)
+    runtime::post_screencap_impl(&state, &instance_id)
 }
 
 #[tauri::command]
@@ -453,7 +442,7 @@ pub fn maa_get_cached_image(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
 ) -> Result<String, String> {
-    maa_core::get_cached_image_impl(&state, &instance_id)
+    runtime::get_cached_image_impl(&state, &instance_id)
 }
 
 #[tauri::command]
@@ -463,7 +452,7 @@ pub async fn maa_screenshot_subscribe(
     subscriber_id: String,
     interval_ms: u64,
 ) -> Result<(), String> {
-    maa_core::screenshot_subscribe_impl(
+    runtime::screenshot_subscribe_impl(
         state.inner().clone(),
         instance_id,
         subscriber_id,
@@ -477,7 +466,7 @@ pub async fn maa_screenshot_unsubscribe(
     instance_id: String,
     subscriber_id: String,
 ) -> Result<(), String> {
-    maa_core::screenshot_unsubscribe_impl(&state, &instance_id, &subscriber_id)
+    runtime::screenshot_unsubscribe_impl(&state, &instance_id, &subscriber_id)
 }
 
 // ============================================================================
@@ -498,7 +487,7 @@ pub async fn maa_start_tasks(
     reset_state: Option<bool>,
     controller_info: Option<ControllerInfo>,
 ) -> Result<Vec<i64>, String> {
-    maa_agent::start_tasks_impl(
+    runtime::start_tasks_impl(
         events.inner().clone(),
         &state,
         instance_id,
@@ -514,11 +503,8 @@ pub async fn maa_start_tasks(
 }
 
 #[tauri::command]
-pub fn maa_stop_agent(
-    state: State<'_, Arc<MaaState>>,
-    instance_id: String,
-) -> Result<(), String> {
-    maa_agent::stop_agent_impl(&state, &instance_id)
+pub fn maa_stop_agent(state: State<'_, Arc<MaaState>>, instance_id: String) -> Result<(), String> {
+    runtime::stop_agent_impl(&state, &instance_id)
 }
 
 // ============================================================================
@@ -527,27 +513,27 @@ pub fn maa_stop_agent(
 
 #[tauri::command]
 pub fn read_local_file(filename: String) -> Result<String, String> {
-    file_ops::read_local_file(filename)
+    runtime::read_local_file(filename)
 }
 
 #[tauri::command]
 pub fn read_local_file_base64(filename: String) -> Result<String, String> {
-    file_ops::read_local_file_base64(filename)
+    runtime::read_local_file_base64(filename)
 }
 
 #[tauri::command]
 pub fn local_file_exists(filename: String) -> Result<bool, String> {
-    file_ops::local_file_exists(filename)
+    runtime::local_file_exists(filename)
 }
 
 #[tauri::command]
 pub fn get_exe_dir() -> Result<String, String> {
-    file_ops::get_exe_dir()
+    runtime::get_exe_dir()
 }
 
 #[tauri::command]
 pub fn get_data_dir() -> Result<String, String> {
-    file_ops::get_data_dir()
+    runtime::get_data_dir()
 }
 
 #[tauri::command]
@@ -556,7 +542,7 @@ pub fn clear_log_files(
     exclude_file_name: Option<String>,
     confirmed: bool,
 ) -> Result<u64, String> {
-    file_ops::clear_log_files(&state, exclude_file_name, confirmed)
+    runtime::clear_log_files(&state, exclude_file_name, confirmed)
 }
 
 #[tauri::command]
@@ -565,23 +551,23 @@ pub async fn cleanup_expired_logs(
     retention_days: u32,
     exclude_file_name: Option<String>,
 ) -> Result<u64, String> {
-    file_ops::cleanup_expired_logs(Arc::clone(state.inner()), retention_days, exclude_file_name)
+    runtime::cleanup_expired_logs(Arc::clone(state.inner()), retention_days, exclude_file_name)
         .await
 }
 
 #[tauri::command]
 pub fn get_cwd() -> Result<String, String> {
-    file_ops::get_cwd()
+    runtime::get_cwd()
 }
 
 #[tauri::command]
 pub fn check_exe_path() -> Option<String> {
-    file_ops::check_exe_path()
+    runtime::check_exe_path()
 }
 
 #[tauri::command]
 pub fn set_executable(file_path: String) -> Result<(), String> {
-    file_ops::set_executable(file_path)
+    runtime::set_executable(file_path)
 }
 
 #[tauri::command]
@@ -590,7 +576,7 @@ pub async fn export_logs(
     project_version: Option<String>,
     client_context: Option<ExportClientContext>,
 ) -> Result<String, String> {
-    file_ops::export_logs(project_name, project_version, client_context).await
+    runtime::export_logs(project_name, project_version, client_context).await
 }
 
 #[tauri::command]
@@ -598,14 +584,14 @@ pub async fn trim_log_budgets(
     state: State<'_, Arc<MaaState>>,
     exclude_file_name: Option<String>,
 ) -> Result<CleanupStats, String> {
-    storage_cleanup::trim_log_budgets_impl(Arc::clone(state.inner()), exclude_file_name).await
+    runtime::trim_log_budgets_impl(Arc::clone(state.inner()), exclude_file_name).await
 }
 
 #[tauri::command]
 pub async fn get_storage_usage(
     pending_update_path: Option<String>,
 ) -> Result<StorageUsageReport, String> {
-    storage_cleanup::get_storage_usage_impl(pending_update_path).await
+    runtime::get_storage_usage_impl(pending_update_path).await
 }
 
 #[tauri::command]
@@ -615,17 +601,13 @@ pub async fn cleanup_cache_artifacts(
     force_manual: Option<bool>,
 ) -> Result<CacheCleanupResult, String> {
     let pearpal_window_open = app.get_webview_window("pearpal-login").is_some();
-    storage_cleanup::cleanup_cache_artifacts_impl(
-        pending_update_path,
-        force_manual,
-        pearpal_window_open,
-    )
-    .await
+    runtime::cleanup_cache_artifacts_impl(pending_update_path, force_manual, pearpal_window_open)
+        .await
 }
 
 #[tauri::command]
 pub async fn clear_unused_webview2_runtime(confirmed: bool) -> Result<CleanupStats, String> {
-    storage_cleanup::clear_unused_webview2_runtime_impl(confirmed).await
+    runtime::clear_unused_webview2_runtime_impl(confirmed).await
 }
 
 // ============================================================================
@@ -641,18 +623,18 @@ pub fn maa_get_instance_state(
         "maa_get_instance_state called, instance_id: {}",
         instance_id
     );
-    core_state::get_instance_state_impl(&state, &instance_id)
+    runtime::get_instance_state_impl(&state, &instance_id)
 }
 
 #[tauri::command]
 pub fn maa_get_all_states(state: State<'_, Arc<MaaState>>) -> Result<AllInstanceStates, String> {
     debug!("maa_get_all_states called");
-    core_state::get_all_states_impl(&state)
+    runtime::get_all_states_impl(&state)
 }
 
 #[tauri::command]
 pub fn log_to_stdout(message: String) {
-    core_state::log_to_stdout(message);
+    runtime::log_to_stdout(message);
 }
 
 #[tauri::command]
@@ -661,14 +643,14 @@ pub fn push_log(
     instance_id: String,
     entry: LogEntryDto,
 ) -> Result<(), String> {
-    core_state::push_log_impl(&state, &instance_id, entry)
+    runtime::push_log_impl(&state, &instance_id, entry)
 }
 
 #[tauri::command]
 pub fn get_all_logs(
     state: State<'_, Arc<MaaState>>,
 ) -> Result<HashMap<String, Vec<LogEntryDto>>, String> {
-    core_state::get_all_logs_impl(&state)
+    runtime::get_all_logs_impl(&state)
 }
 
 #[tauri::command]
@@ -676,7 +658,7 @@ pub fn clear_instance_logs(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
 ) -> Result<(), String> {
-    core_state::clear_instance_logs_impl(&state, &instance_id)
+    runtime::clear_instance_logs_impl(&state, &instance_id)
 }
 
 // ============================================================================
@@ -690,7 +672,7 @@ pub fn set_credential(
     kind: String,
     value: String,
 ) -> Result<CredentialStatus, String> {
-    credential::set_credential_impl(&events, &state, kind, value)
+    runtime::set_credential_impl(&events, &state, kind, value)
 }
 
 #[tauri::command]
@@ -699,14 +681,14 @@ pub fn delete_credential(
     state: State<'_, Arc<AppConfigState>>,
     kind: String,
 ) -> Result<CredentialStatus, String> {
-    credential::delete_credential_impl(&events, &state, kind)
+    runtime::delete_credential_impl(&events, &state, kind)
 }
 
 #[tauri::command]
 pub fn credential_status(
     state: State<'_, Arc<AppConfigState>>,
 ) -> Result<CredentialStatus, String> {
-    credential::credential_status_impl(&state)
+    runtime::credential_status_impl(&state)
 }
 
 #[tauri::command]
@@ -717,7 +699,7 @@ pub async fn check_mirrorchyan_update(
     channel: Option<String>,
     user_agent: Option<String>,
 ) -> Result<Value, String> {
-    mirrorchyan::check_mirrorchyan_update_impl(
+    runtime::check_mirrorchyan_update_impl(
         &state,
         resource_id,
         current_version,
@@ -733,27 +715,27 @@ pub async fn check_mirrorchyan_update(
 
 #[tauri::command]
 pub fn begin_update_install(state: State<'_, Arc<MaaState>>) -> Result<bool, String> {
-    update::try_begin_update_install(&state)
+    runtime::try_begin_update_install(&state)
 }
 
 #[tauri::command]
 pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String> {
-    update::end_update_install_impl(&state)
+    runtime::end_update_install_impl(&state)
 }
 
 #[tauri::command]
 pub fn extract_zip(zip_path: String, dest_dir: String) -> Result<(), String> {
-    update::extract_zip(zip_path, dest_dir)
+    runtime::extract_zip(zip_path, dest_dir)
 }
 
 #[tauri::command]
 pub fn check_changes_json(extract_dir: String) -> Result<Option<ChangesJson>, String> {
-    update::check_changes_json(extract_dir)
+    runtime::check_changes_json(extract_dir)
 }
 
 #[tauri::command]
 pub fn move_file_to_old(file_path: String) -> Result<(), String> {
-    update::move_file_to_old(file_path)
+    runtime::move_file_to_old(file_path)
 }
 
 #[tauri::command]
@@ -763,7 +745,7 @@ pub fn apply_incremental_update(
     deleted_files: Vec<String>,
     deleted_dirs: Option<Vec<String>>,
 ) -> Result<(), String> {
-    update::apply_incremental_update(extract_dir, target_dir, deleted_files, deleted_dirs)
+    runtime::apply_incremental_update(extract_dir, target_dir, deleted_files, deleted_dirs)
 }
 
 #[tauri::command]
@@ -772,17 +754,17 @@ pub async fn apply_project_patch(
     target_dir: String,
     new_version: String,
 ) -> Result<(), String> {
-    project_patch::apply_project_patch(extract_dir, target_dir, new_version).await
+    runtime::apply_project_patch(extract_dir, target_dir, new_version).await
 }
 
 #[tauri::command]
 pub fn apply_full_update(extract_dir: String, target_dir: String) -> Result<(), String> {
-    update::apply_full_update(extract_dir, target_dir)
+    runtime::apply_full_update(extract_dir, target_dir)
 }
 
 #[tauri::command]
 pub fn cleanup_extract_dir(extract_dir: String) -> Result<(), String> {
-    update::cleanup_extract_dir(extract_dir)
+    runtime::cleanup_extract_dir(extract_dir)
 }
 
 #[tauri::command]
@@ -791,12 +773,12 @@ pub fn fallback_update(
     target_dir: String,
     new_version: String,
 ) -> Result<String, String> {
-    update::fallback_update(extract_dir, target_dir, new_version)
+    runtime::fallback_update(extract_dir, target_dir, new_version)
 }
 
 #[tauri::command]
 pub fn cleanup_update_artifacts(target_dir: String, cache_dir: String) -> Result<(), String> {
-    update::cleanup_update_artifacts(target_dir, cache_dir)
+    runtime::cleanup_update_artifacts(target_dir, cache_dir)
 }
 
 // ============================================================================
@@ -813,7 +795,7 @@ pub async fn get_github_release_by_version(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Option<GitHubRelease>, GitHubFetchError> {
-    download::get_github_release_by_version_impl(
+    runtime::get_github_release_by_version_impl(
         &state,
         owner,
         repo,
@@ -834,7 +816,7 @@ pub async fn get_github_releases(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Vec<GitHubRelease>, GitHubFetchError> {
-    download::get_github_releases_impl(
+    runtime::get_github_releases_impl(
         &state,
         owner,
         repo,
@@ -857,7 +839,7 @@ pub async fn download_file(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<DownloadResult, String> {
-    download::download_file_impl(
+    runtime::download_file_impl(
         Arc::clone(events.inner()),
         url,
         save_path,
@@ -872,7 +854,7 @@ pub async fn download_file(
 
 #[tauri::command]
 pub fn cancel_download(save_path: String) -> Result<(), String> {
-    download::cancel_download(save_path)
+    runtime::cancel_download(save_path)
 }
 
 // ============================================================================
@@ -885,7 +867,7 @@ pub async fn send_external_notifications(
     title: String,
     content: String,
 ) -> Vec<NotificationChannelResult> {
-    notification::send_external_notifications(configs, title, content).await
+    runtime::send_external_notifications(configs, title, content).await
 }
 
 #[tauri::command]
@@ -894,7 +876,7 @@ pub async fn send_external_notifications_v2(
     title: String,
     content: String,
 ) -> Vec<ChannelDeliveryResult> {
-    notification::send_external_notifications_v2(configs, title, content).await
+    runtime::send_external_notifications_v2(configs, title, content).await
 }
 
 #[tauri::command]
@@ -903,7 +885,7 @@ pub async fn test_external_notification(
     title: String,
     content: String,
 ) -> Result<(), String> {
-    notification::test_external_notification(config, title, content).await
+    runtime::test_external_notification(config, title, content).await
 }
 
 #[tauri::command]
@@ -911,17 +893,17 @@ pub async fn test_external_notification_v2(
     config: NotificationConfig,
     locale: Option<String>,
 ) -> ChannelDeliveryResult {
-    notification::test_external_notification_v2(config, locale).await
+    runtime::test_external_notification_v2(config, locale).await
 }
 
 #[tauri::command]
 pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
-    notification::qq_bind_start().await
+    runtime::qq_bind_start().await
 }
 
 #[tauri::command]
 pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String> {
-    notification::qq_bind_poll(session_id).await
+    runtime::qq_bind_poll(session_id).await
 }
 
 // ============================================================================
@@ -934,22 +916,22 @@ pub fn notify_config_changed(
     state: State<'_, Arc<AppConfigState>>,
     config: serde_json::Value,
 ) -> Result<(), String> {
-    app_config::notify_config_changed_impl(&events, &state, config)
+    runtime::notify_config_changed_impl(&events, &state, config)
 }
 
 #[tauri::command]
 pub fn take_config_recovery_notice(
     state: State<'_, Arc<AppConfigState>>,
 ) -> Result<Option<ConfigRecoveryNotice>, String> {
-    app_config::take_config_recovery_notice_impl(&state)
+    runtime::take_config_recovery_notice_impl(&state)
 }
 
 #[tauri::command]
 pub async fn telemetry_init(config: TelemetryInitConfig) {
-    telemetry::telemetry_init(config).await;
+    runtime::telemetry_init(config).await;
 }
 
 #[tauri::command]
 pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
-    telemetry::telemetry_set_enabled(enabled, route_telemetry_enabled).await;
+    runtime::telemetry_set_enabled(enabled, route_telemetry_enabled).await;
 }

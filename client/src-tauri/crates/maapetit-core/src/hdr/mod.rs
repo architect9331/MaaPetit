@@ -8,16 +8,16 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU16, AtomicU8, Ordering};
 
 #[cfg(windows)]
-pub mod controller_proxy;
+pub(crate) mod controller_proxy;
 #[cfg(windows)]
-pub mod display;
+pub(crate) mod display;
 #[cfg(windows)]
 mod ffi;
 mod managed;
 #[cfg(windows)]
-pub mod shader;
+pub(crate) mod shader;
 #[cfg(windows)]
-pub mod wgc_capture;
+pub(crate) mod wgc_capture;
 
 pub use managed::{BoundAgentClient, BoundTasker, ManagedController};
 
@@ -35,9 +35,11 @@ pub const MIN_HDR_BRIGHTNESS: u16 = 50;
 pub const MAX_HDR_BRIGHTNESS: u16 = 150;
 
 /// scRGB FP16 最大有限正值（IEEE-754 half precision max）。
-pub const FP16_MAX: f32 = 65504.0;
+#[cfg(test)]
+const FP16_MAX: f32 = 65504.0;
 /// Max-RGB 高光肩部压缩拐点（`<= 0.6` 保持线性，避免破坏中暗部色彩与 UI 模板）。
-pub const TONEMAP_KNEE: f32 = 0.6;
+#[cfg(test)]
+const TONEMAP_KNEE: f32 = 0.6;
 
 /// HDR 画面兼容采集模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -174,6 +176,7 @@ pub fn compute_exposure_scale(white_nits: f32, brightness_pct: u16) -> f32 {
 
 /// 清洗单通道 FP16 线性值：`NaN`/`-Inf`/负值归零，`+Inf` 或超大值钳位至 `65504.0`。
 #[inline]
+#[cfg(test)]
 fn sanitize_hdr_channel(v: f32) -> f32 {
     if v.is_nan() || v <= 0.0 {
         0.0
@@ -187,7 +190,8 @@ fn sanitize_hdr_channel(v: f32) -> f32 {
 /// Max-RGB 保色相色调映射（与 `hdr_tonemap.hlsl` 算法逐项镜像）。
 ///
 /// 三通道按同一比例 `mapped / peak` 缩放，保证红线、金边鱼、咬钩图标等 HSV 色相不漂移。
-pub fn tonemap_max_rgb(rgb: [f32; 3], exposure_scale: f32) -> [f32; 3] {
+#[cfg(test)]
+fn tonemap_max_rgb(rgb: [f32; 3], exposure_scale: f32) -> [f32; 3] {
     let scale = if exposure_scale.is_finite() && exposure_scale > 0.0 {
         exposure_scale
     } else {
@@ -215,7 +219,8 @@ pub fn tonemap_max_rgb(rgb: [f32; 3], exposure_scale: f32) -> [f32; 3] {
 }
 
 /// 标准 IEC 61966-2-1 sRGB OETF 编码。
-pub fn encode_srgb(v: f32) -> f32 {
+#[cfg(test)]
+fn encode_srgb(v: f32) -> f32 {
     let x = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
     if x <= 0.0031308 {
         12.92 * x
@@ -226,7 +231,8 @@ pub fn encode_srgb(v: f32) -> f32 {
 
 /// 由窗口外框（`DWMWA_EXTENDED_FRAME_BOUNDS` 或 `GetWindowRect`）、客户区屏幕原点与尺寸、
 /// 以及 WGC 实际纹理尺寸安全计算客户区裁剪区域；越界或零尺寸返回 `None`。
-pub fn compute_client_crop(
+#[cfg(test)]
+fn compute_client_crop(
     frame_rect: [i32; 4],
     client_origin: [i32; 2],
     client_size: [i32; 2],
