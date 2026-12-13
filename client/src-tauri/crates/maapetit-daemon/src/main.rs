@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use clap::{Parser, ValueEnum};
 use maapetit_aggregator::AggregatorState;
-use maapetit_core::{self as runtime, AppConfigState, EventBus, MaaState};
+use maapetit_config::AppConfigState;
+use maapetit_core::{self as runtime, EventBus, MaaState};
 
 /// 停服阶段等待 HTTP/WS 任务退出的上限时长。
 const WEB_SERVER_JOIN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -280,7 +281,7 @@ fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
     app_config.load_interface(&dirs.base_dir);
     app_config.load_config(&dirs.data_dir);
 
-    match runtime::migrate_legacy_at_startup(&app_config, &dirs.data_dir) {
+    match maapetit_config::migrate_legacy_at_startup(&app_config, &dirs.data_dir) {
         Ok(report) if !report.migrated.is_empty() => {
             log::info!("Credential migration: migrated {:?}", report.migrated);
         }

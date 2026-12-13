@@ -2996,6 +2996,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "maapetit-config"
+version = "2.7.1-maapetit.25"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "log",
+ "maapetit-credentials",
+ "maapetit-storage",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "maapetit-core"
 version = "2.7.1-maapetit.25"
 dependencies = [
@@ -3013,7 +3026,7 @@ dependencies = [
  "maa-framework",
  "maapetit-account",
  "maapetit-aggregator",
- "maapetit-credentials",
+ "maapetit-config",
  "maapetit-hdr",
  "maapetit-storage",
  "machine-uid",
@@ -3055,6 +3068,7 @@ dependencies = [
  "clap",
  "log",
  "maapetit-aggregator",
+ "maapetit-config",
  "maapetit-core",
  "maapetit-storage",
  "serde_json",
@@ -3263,6 +3277,7 @@ dependencies = [
  "log",
  "maapetit-account",
  "maapetit-aggregator",
+ "maapetit-config",
  "maapetit-core",
  "maapetit-notification",
  "maapetit-routes",

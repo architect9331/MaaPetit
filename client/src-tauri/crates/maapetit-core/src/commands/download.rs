@@ -10,8 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::events::{CoreEvent, EventBus};
 
-use super::app_config::AppConfigState;
-use super::credential::{self, CredentialKind};
+use maapetit_config::AppConfigState;
+use maapetit_config::CredentialKind;
 use super::types::GitHubRelease;
 use super::update_mirrors::{self, AssetIntegrity};
 use reqwest::header::{ACCEPT, AUTHORIZATION};
@@ -492,7 +492,7 @@ pub async fn get_github_releases_impl(
 /// 未配置 PAT 时返回 `None`（匿名请求）；只有“配置过但凭据库不可用”才报错，
 /// 避免 Linux 没有 Secret Service 时连匿名查更新都被阻断。
 fn resolve_github_pat(state: &AppConfigState) -> Result<Option<String>, GitHubFetchError> {
-    credential::get_credential_if_configured(state, CredentialKind::GithubPat).map_err(|message| {
+    maapetit_config::get_credential_if_configured(state, CredentialKind::GithubPat).map_err(|message| {
         GitHubFetchError::Network {
             message: format!("GitHub Token 读取失败：{message}"),
         }

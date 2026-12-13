@@ -25,8 +25,8 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use maapetit_aggregator::{AggregatorError, AggregatorFetchRequest, AggregatorMutateRequest, AggregatorState};
 use maapetit_storage::normalize_path;
+use maapetit_config::AppConfigState;
 use crate::commands::{
-    app_config::AppConfigState,
     maa_agent::{start_tasks_impl, stop_agent_impl},
     maa_core::{
         connect_controller_impl, destroy_instance_impl, diagnose_win32_windows_impl,

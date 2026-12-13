@@ -15,7 +15,6 @@ use serde_json::{json, Value};
 
 use super::app_config::AppConfigState;
 use maapetit_credentials as store;
-use crate::events::EventBus;
 
 /// 元数据版本。后续若更换存储后端/账户命名，可据此迁移。
 pub const CREDENTIAL_VERSION: u32 = 1;
@@ -705,13 +704,9 @@ fn persist_metadata(
     Ok(())
 }
 
-fn emit_changed(events: &EventBus) {
-    super::utils::emit_config_changed(events);
-}
-
 /// 写入/更新凭据（无 Tauri 依赖）。写入后立即回读校验，失败则回滚旧值并报错。
-pub fn set_credential_impl(
-    events: &EventBus,
+pub fn set_credential(
+    on_change: impl FnOnce(),
     state: &AppConfigState,
     kind: String,
     value: String,
@@ -747,7 +742,7 @@ pub fn set_credential_impl(
         ));
     }
 
-    emit_changed(events);
+    on_change();
     Ok(status_from_config(
         &state.config.lock().map_err(|e| e.to_string())?.clone(),
         &project,
@@ -756,8 +751,8 @@ pub fn set_credential_impl(
 }
 
 /// 删除凭据并清除元数据（无 Tauri 依赖）；删除失败时不修改配置，避免“看起来已清除”。
-pub fn delete_credential_impl(
-    events: &EventBus,
+pub fn delete_credential(
+    on_change: impl FnOnce(),
     state: &AppConfigState,
     kind: String,
 ) -> Result<CredentialStatus, String> {
@@ -778,7 +773,7 @@ pub fn delete_credential_impl(
         ));
     }
 
-    emit_changed(events);
+    on_change();
     Ok(status_from_config(
         &state.config.lock().map_err(|e| e.to_string())?.clone(),
         &project,
@@ -787,7 +782,7 @@ pub fn delete_credential_impl(
 }
 
 /// 查询凭据状态（无 Tauri 依赖，只返回非敏感元数据）。
-pub fn credential_status_impl(state: &AppConfigState) -> Result<CredentialStatus, String> {
+pub fn credential_status(state: &AppConfigState) -> Result<CredentialStatus, String> {
     let config = state
         .config
         .lock()

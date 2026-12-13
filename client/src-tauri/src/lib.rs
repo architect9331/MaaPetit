@@ -1,7 +1,8 @@
 mod commands;
 mod tray;
 
-use maapetit_core::{self as runtime, AppConfigState, MaaState};
+use maapetit_config::AppConfigState;
+use maapetit_core::{self as runtime, MaaState};
 pub use maapetit_core::{init_cli, is_elevated, run_mouse_guard_cli};
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
@@ -223,7 +224,7 @@ pub fn run() {
 
                     // 把旧版 XOR+Base64 的 CDK / GitHub PAT 迁移到系统凭据库。
                     // 迁移失败不会阻止启动，也不会删除旧字段（可回滚）。
-                    match runtime::migrate_legacy_at_startup(&app_config, &data_dir) {
+                    match maapetit_config::migrate_legacy_at_startup(&app_config, &data_dir) {
                         Ok(report) if !report.migrated.is_empty() => {
                             log::info!("Credential migration: migrated {:?}", report.migrated);
                         }

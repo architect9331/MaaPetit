@@ -3,8 +3,6 @@
 pub(crate) mod types;
 pub(crate) mod utils;
 
-pub(crate) mod app_config;
-pub(crate) mod credential;
 mod diagnostic_images;
 mod diagnostic_upload;
 pub(crate) mod download;

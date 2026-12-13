@@ -7,14 +7,6 @@ mod mxu_actions;
 mod screenshot_service;
 mod web_server;
 
-pub use commands::app_config::{
-    notify_config_changed_impl, take_config_recovery_notice_impl, AppConfigState,
-    ConfigRecoveryNotice,
-};
-pub use commands::credential::{
-    credential_status_impl, delete_credential_impl, migrate_legacy_at_startup, set_credential_impl,
-    CredentialStatus,
-};
 pub use commands::download::{
     cancel_download, download_file_impl, get_github_release_by_version_impl,
     get_github_releases_impl, GitHubFetchError,

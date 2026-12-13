@@ -3,6 +3,7 @@ members = [
     ".",
     "crates/maapetit-account",
     "crates/maapetit-aggregator",
+    "crates/maapetit-config",
     "crates/maapetit-core",
     "crates/maapetit-credentials",
     "crates/maapetit-daemon",
@@ -14,6 +15,7 @@ members = [
 resolver = "2"
 
 [workspace.dependencies]
+maapetit-config = { path = "crates/maapetit-config" }
 maapetit-account = { path = "crates/maapetit-account" }
 maapetit-routes = { path = "crates/maapetit-routes" }
 maapetit-storage = { path = "crates/maapetit-storage" }
@@ -46,6 +48,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+maapetit-config.workspace = true
 maapetit-account.workspace = true
 maapetit-routes.workspace = true
 maapetit-storage.workspace = true

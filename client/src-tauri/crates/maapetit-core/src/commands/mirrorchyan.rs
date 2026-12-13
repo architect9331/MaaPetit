@@ -6,8 +6,8 @@
 use serde_json::Value;
 use std::time::Duration;
 
-use super::app_config::AppConfigState;
-use super::credential::{self, CredentialKind};
+use maapetit_config::AppConfigState;
+use maapetit_config::CredentialKind;
 use super::utils::build_user_agent;
 
 const API_BASES: [&str; 2] = [
@@ -64,7 +64,7 @@ pub async fn check_mirrorchyan_update_impl(
 
     // 未配置 CDK 时仍允许查询版本（只是拿不到下载链接），与旧行为一致；
     // 只有“配置过但凭据库不可用”才明确报错。
-    let cdk = credential::get_credential_if_configured(state, CredentialKind::Cdk)?
+    let cdk = maapetit_config::get_credential_if_configured(state, CredentialKind::Cdk)?
         .filter(|value| !value.trim().is_empty());
 
     let proxy_url = configured_proxy_url(state);

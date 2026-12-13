@@ -8,8 +8,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::events::EventBus;
-
 /// 备份目录（位于 `{data_path}/cache/` 下）
 const BACKUP_SUBDIR: &str = "config_backup";
 /// 备份文件名与 `.corrupt-` 后缀共用的时间戳格式
@@ -54,13 +52,13 @@ pub struct AppConfigState {
     /// 数据目录（配置文件存放位置）
     pub data_path: Mutex<String>,
     /// 项目名称（来自 interface.json 的 "name" 字段）
-    pub project_name: Mutex<Option<String>>,
+    pub(crate) project_name: Mutex<Option<String>>,
     /// 当前 MXU 配置（原始 JSON，启动时从磁盘加载，变更时写回）
     pub config: Mutex<serde_json::Value>,
     /// 配置损坏自愈的结果，等前端取走后清空
-    pub recovery_notice: Mutex<Option<ConfigRecoveryNotice>>,
+    recovery_notice: Mutex<Option<ConfigRecoveryNotice>>,
     /// 下一次允许尝试滚动备份的时刻，仅作为廉价的提前返回缓存
-    pub next_backup_allowed_at: Mutex<Option<NaiveDateTime>>,
+    next_backup_allowed_at: Mutex<Option<NaiveDateTime>>,
 }
 
 impl AppConfigState {
@@ -376,20 +374,20 @@ impl AppConfigState {
 /// 更新 `AppConfigState` 内存缓存，并通过统一事件总线广播 `ConfigChanged`，
 /// 使所有其他客户端（浏览器 WebUI 和 Tauri 桌面端）重新拉取最新配置。
 /// 各端需配合 `consumeSelfSave` 跳过自身触发的通知。
-pub fn notify_config_changed_impl(
-    events: &EventBus,
+pub fn replace_cached_config(
+    on_change: impl FnOnce(),
     state: &AppConfigState,
     config: serde_json::Value,
 ) -> Result<(), String> {
     *state.config.lock().map_err(|e| e.to_string())? = config;
 
-    super::utils::emit_config_changed(events);
+    on_change();
 
     Ok(())
 }
 
 /// 取走并清空配置自愈通知（前端启动时调用一次）
-pub fn take_config_recovery_notice_impl(
+pub fn take_config_recovery_notice(
     state: &AppConfigState,
 ) -> Result<Option<ConfigRecoveryNotice>, String> {
     Ok(state
@@ -406,7 +404,8 @@ pub fn take_config_recovery_notice_impl(
 /// 原子写入配置文件：先写到临时文件并落盘，再 rename 覆盖正式文件。
 /// 与前端 configService.ts 保持一致，避免进程在写入中途被杀时把配置文件截断为 0 字节。
 fn atomic_write_config(config_path: &Path, content: &str) -> Result<(), String> {
-    maapetit_storage::write_atomic(config_path, content).map_err(|e| format!("写入配置文件失败: {}", e))
+    maapetit_storage::write_atomic(config_path, content)
+        .map_err(|e| format!("写入配置文件失败: {}", e))
 }
 
 fn default_config() -> serde_json::Value {

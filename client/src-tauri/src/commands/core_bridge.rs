@@ -12,13 +12,14 @@ use maapetit_aggregator::{
     AggregatorCacheStatus, AggregatorError, AggregatorFetchRequest, AggregatorFetchResponse,
     AggregatorMutateRequest, AggregatorMutateResponse, AggregatorState,
 };
+use maapetit_config::{AppConfigState, ConfigRecoveryNotice, CredentialStatus};
 use maapetit_core::{
     self as runtime, emit_callback_event, emit_state_changed, AdbDevice, AgentConfig,
-    AllInstanceStates, AppConfigState, CacheCleanupResult, ChangesJson, CleanupStats,
-    ConfigRecoveryNotice, ConnectionStatus, ControllerConfig, ControllerInfo, CredentialStatus,
-    DownloadResult, EventBus, ExportClientContext, GamescopeInstance, GitHubFetchError,
-    GitHubRelease, InstanceState, LogEntryDto, MaaState, StorageUsageReport, TaskConfig,
-    TaskStatus, TelemetryInitConfig, VersionCheckResult, Win32Window,
+    AllInstanceStates, CacheCleanupResult, ChangesJson, CleanupStats, ConnectionStatus,
+    ControllerConfig, ControllerInfo, DownloadResult, EventBus, ExportClientContext,
+    GamescopeInstance, GitHubFetchError, GitHubRelease, InstanceState, LogEntryDto, MaaState,
+    StorageUsageReport, TaskConfig, TaskStatus, TelemetryInitConfig, VersionCheckResult,
+    Win32Window,
 };
 use maapetit_notification::{
     ChannelDeliveryResult, NotificationChannelResult, NotificationConfig, QqBindPollResult,
@@ -715,7 +716,14 @@ pub fn set_credential(
     kind: String,
     value: String,
 ) -> Result<CredentialStatus, String> {
-    runtime::set_credential_impl(&events, &state, kind, value)
+    maapetit_config::set_credential(
+        || {
+            events.emit(runtime::CoreEvent::ConfigChanged);
+        },
+        &state,
+        kind,
+        value,
+    )
 }
 
 #[tauri::command]
@@ -724,14 +732,20 @@ pub fn delete_credential(
     state: State<'_, Arc<AppConfigState>>,
     kind: String,
 ) -> Result<CredentialStatus, String> {
-    runtime::delete_credential_impl(&events, &state, kind)
+    maapetit_config::delete_credential(
+        || {
+            events.emit(runtime::CoreEvent::ConfigChanged);
+        },
+        &state,
+        kind,
+    )
 }
 
 #[tauri::command]
 pub fn credential_status(
     state: State<'_, Arc<AppConfigState>>,
 ) -> Result<CredentialStatus, String> {
-    runtime::credential_status_impl(&state)
+    maapetit_config::credential_status(&state)
 }
 
 #[tauri::command]
@@ -959,14 +973,20 @@ pub fn notify_config_changed(
     state: State<'_, Arc<AppConfigState>>,
     config: serde_json::Value,
 ) -> Result<(), String> {
-    runtime::notify_config_changed_impl(&events, &state, config)
+    maapetit_config::replace_cached_config(
+        || {
+            events.emit(runtime::CoreEvent::ConfigChanged);
+        },
+        &state,
+        config,
+    )
 }
 
 #[tauri::command]
 pub fn take_config_recovery_notice(
     state: State<'_, Arc<AppConfigState>>,
 ) -> Result<Option<ConfigRecoveryNotice>, String> {
-    runtime::take_config_recovery_notice_impl(&state)
+    maapetit_config::take_config_recovery_notice(&state)
 }
 
 #[tauri::command]
