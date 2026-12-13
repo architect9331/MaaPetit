@@ -18,6 +18,8 @@ buffers so install paths containing non-ASCII characters work reliably:
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from maapetit.agent.time_budget import timed_fn
 import math
 from pathlib import Path
 import threading
@@ -397,6 +399,7 @@ class CoastalSegmenterAI:
         )
 
 
+@timed_fn("recognition")
 def analyze_pier_obstacle(
     pier_mask: Frame | None,
     *,
