@@ -597,6 +597,7 @@ pub fn autostart_enable(suffix: Option<String>) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
+        let _ = suffix;
         Err("此功能仅在 Windows 上可用".to_string())
     }
 }
@@ -621,6 +622,7 @@ pub fn autostart_disable(suffix: Option<String>) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
+        let _ = suffix;
         Err("此功能仅在 Windows 上可用".to_string())
     }
 }
@@ -644,6 +646,7 @@ pub fn autostart_is_enabled(suffix: Option<String>) -> bool {
     }
     #[cfg(not(windows))]
     {
+        let _ = suffix;
         false
     }
 }

@@ -364,6 +364,7 @@ fn installed_interface_version(content: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+#[cfg(any(windows, test))]
 fn uninstall_location_matches(location: &std::path::Path, target: &std::path::Path) -> bool {
     let (Ok(location), Ok(target)) = (location.canonicalize(), target.canonicalize()) else {
         return false;

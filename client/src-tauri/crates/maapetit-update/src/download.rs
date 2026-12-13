@@ -223,6 +223,7 @@ fn detect_env_proxy(scheme: &str, host: &str) -> Option<String> {
     None
 }
 
+#[cfg(any(windows, test))]
 fn parse_windows_proxy_server(raw: &str, scheme: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
