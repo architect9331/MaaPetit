@@ -53,7 +53,10 @@ jobs:
               - 'CHANGELOG.md'
               - 'client/src/utils/cuisineRecipes.ts'
               - 'client/src/utils/cuisineRecipesEn.ts'
+              - 'client/package.json'
               - 'client/src-tauri/Cargo.toml'
+              - 'client/src-tauri/crates/**/Cargo.toml'
+              - 'client/src-tauri/Cargo.lock'
               - 'client/src-tauri/tauri.conf.json'
               - '.github/workflows/ci.yml'
             client:

@@ -605,6 +605,25 @@ class PrepareReleaseWithFragmentsTests(unittest.TestCase):
             ):
                 publish_release.sync_cargo_workspace_version("2.7.1-maapetit.25")
 
+    def test_verify_client_versions_rejects_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._init_repo(Path(tmp), changelog_text="# Changelog\n")
+            release.verify_client_versions(root)
+            for filename, old, new, error in (
+                ("tauri.conf.json", "../package.json", "1.0.0", "tauri.conf.json"),
+                ("Cargo.toml", "1.0.0", "0.9.0", "workspace.package"),
+                ("crates/maapetit-core/Cargo.toml", "version.workspace = true", 'version = "1.0.0"', "version.workspace"),
+                ("Cargo.lock", "1.0.0", "0.9.0", "maapetit-core"),
+                ("Cargo.lock", "maapetit-daemon", "other", "maapetit-daemon"),
+            ):
+                with self.subTest(filename=filename, old=old):
+                    path = root / "client/src-tauri" / filename
+                    original = path.read_text(encoding="utf-8")
+                    path.write_text(original.replace(old, new, 1), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, error):
+                        release.verify_client_versions(root)
+                    path.write_text(original, encoding="utf-8")
+
     def test_expected_client_version_rejects_missing_or_invalid_semver(self):
         for payload in (
             "{}",
