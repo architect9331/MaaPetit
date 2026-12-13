@@ -117,6 +117,7 @@ class InstallerPackagingTests(unittest.TestCase):
                 stage = self.stage(root)
                 executable = root / 'mxu.exe'
                 executable.write_bytes(b'MZ-fixture-client')
+                (root / 'maapetitd.exe').write_bytes(b'MZ-fixture-daemon')
                 (root / "interface.json").write_text('{"version":"0.2.2"}')
                 source = root / "source.py"
                 source.write_text('pass')
