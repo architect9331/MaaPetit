@@ -4,10 +4,12 @@ members = [
     "crates/maapetit-aggregator",
     "crates/maapetit-core",
     "crates/maapetit-daemon",
+    "crates/maapetit-notification",
 ]
 resolver = "2"
 
 [workspace.dependencies]
+maapetit-notification = { path = "crates/maapetit-notification" }
 maapetit-aggregator = { path = "crates/maapetit-aggregator" }
 
 [workspace.package]
@@ -34,6 +36,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+maapetit-notification.workspace = true
 base64 = "0.22"
 maapetit-aggregator.workspace = true
 maapetit-core = { path = "crates/maapetit-core" }

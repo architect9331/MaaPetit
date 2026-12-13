@@ -18,7 +18,6 @@ pub(crate) mod maa_agent;
 pub(crate) mod maa_core;
 pub(crate) mod maa_library;
 pub(crate) mod mirrorchyan;
-pub(crate) mod notification;
 pub(crate) mod project_patch;
 pub(crate) mod redeem_codes;
 pub(crate) mod state;

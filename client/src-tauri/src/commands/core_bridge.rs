@@ -14,13 +14,15 @@ use maapetit_aggregator::{
 };
 use maapetit_core::{
     self as runtime, emit_callback_event, emit_state_changed, AdbDevice, AgentConfig,
-    AllInstanceStates, AppConfigState, CacheCleanupResult, ChangesJson, ChannelDeliveryResult,
-    CleanupStats, ConfigRecoveryNotice, ConnectionStatus, ControllerConfig, ControllerInfo,
-    CredentialStatus, DownloadResult, EventBus, ExportClientContext, GamescopeInstance,
-    GitHubFetchError, GitHubRelease, InstanceState, LogEntryDto, MaaState,
-    NotificationChannelResult, NotificationConfig, QqBindPollResult, QqBindStartResult,
-    StorageUsageReport, TaskConfig, TaskStatus, TelemetryInitConfig, VersionCheckResult,
-    Win32Window,
+    AllInstanceStates, AppConfigState, CacheCleanupResult, ChangesJson, CleanupStats,
+    ConfigRecoveryNotice, ConnectionStatus, ControllerConfig, ControllerInfo, CredentialStatus,
+    DownloadResult, EventBus, ExportClientContext, GamescopeInstance, GitHubFetchError,
+    GitHubRelease, InstanceState, LogEntryDto, MaaState, StorageUsageReport, TaskConfig,
+    TaskStatus, TelemetryInitConfig, VersionCheckResult, Win32Window,
+};
+use maapetit_notification::{
+    ChannelDeliveryResult, NotificationChannelResult, NotificationConfig, QqBindPollResult,
+    QqBindStartResult,
 };
 
 // ============================================================================
@@ -889,7 +891,7 @@ pub async fn send_external_notifications(
     title: String,
     content: String,
 ) -> Vec<NotificationChannelResult> {
-    runtime::send_external_notifications(configs, title, content).await
+    maapetit_notification::send_external_notifications(configs, title, content).await
 }
 
 #[tauri::command]
@@ -898,7 +900,7 @@ pub async fn send_external_notifications_v2(
     title: String,
     content: String,
 ) -> Vec<ChannelDeliveryResult> {
-    runtime::send_external_notifications_v2(configs, title, content).await
+    maapetit_notification::send_external_notifications_v2(configs, title, content).await
 }
 
 #[tauri::command]
@@ -907,7 +909,7 @@ pub async fn test_external_notification(
     title: String,
     content: String,
 ) -> Result<(), String> {
-    runtime::test_external_notification(config, title, content).await
+    maapetit_notification::test_external_notification(config, title, content).await
 }
 
 #[tauri::command]
@@ -915,17 +917,17 @@ pub async fn test_external_notification_v2(
     config: NotificationConfig,
     locale: Option<String>,
 ) -> ChannelDeliveryResult {
-    runtime::test_external_notification_v2(config, locale).await
+    maapetit_notification::test_external_notification_v2(config, locale).await
 }
 
 #[tauri::command]
 pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
-    runtime::qq_bind_start().await
+    maapetit_notification::qq_bind_start().await
 }
 
 #[tauri::command]
 pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String> {
-    runtime::qq_bind_poll(session_id).await
+    maapetit_notification::qq_bind_poll(session_id).await
 }
 
 // ============================================================================

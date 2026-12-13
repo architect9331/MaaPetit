@@ -2987,7 +2987,6 @@ dependencies = [
 name = "maapetit-core"
 version = "2.7.1-maapetit.25"
 dependencies = [
- "aes-gcm",
  "axum",
  "base64 0.22.1",
  "bytes",
@@ -2995,7 +2994,6 @@ dependencies = [
  "clap",
  "flate2",
  "futures-util",
- "getrandom 0.2.17",
  "image",
  "libc",
  "libloading 0.8.9",
@@ -3005,7 +3003,6 @@ dependencies = [
  "machine-uid",
  "notify-rust",
  "os_info",
- "qrcode",
  "regex",
  "reqwest 0.12.28",
  "rust-embed",
@@ -3038,6 +3035,23 @@ dependencies = [
  "maapetit-core",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "maapetit-notification"
+version = "2.7.1-maapetit.25"
+dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.2.17",
+ "log",
+ "qrcode",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
+ "urlencoding",
 ]
 
 [[package]]
@@ -3198,6 +3212,7 @@ dependencies = [
  "log",
  "maapetit-aggregator",
  "maapetit-core",
+ "maapetit-notification",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -4157,9 +4172,6 @@ name = "qrcode"
 version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
-dependencies = [
- "image",
-]
 
 [[package]]
 name = "quick-xml"
