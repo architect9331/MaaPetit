@@ -556,6 +556,9 @@ _SPRINT_FISH_MAX_PERP_PX: float = 480.0
 # 第一次进入 400px 停步后锁存 0.5s：鱼影游动/反光漏检时不立刻恢复走路，
 # 避免“停一下、走两步、又停一下”。
 _SPRINT_FISH_STOP_LATCH_S: float = 0.5
+# 鱼影已经跑到画面下方（靠近角色脚边）时，即使屏幕欧氏距离还略大于 400，
+# 也进入停车确认，避免从脚边漏过去。
+_FISH_ENGAGE_BOTTOM_Y: float = 500.0
 # 二帧确认期间允许漏检的帧数；放宽到 4 帧，配合 0.5s 锁存。
 _FISH_CONFIRM_MISS_GRACE: int = 4
 # 刹车后的保持时间：盖住检测抖动/漏帧，防止刚按 Shift 又立刻刹车。
@@ -4153,7 +4156,10 @@ class CoastalFishingAction(CustomAction):
                                 fish_target_x = shore_x
                         # 只按距离 400px 触发停车确认；400~515px 保持疾跑靠近，
                         # 不再因为鱼在画面上方（cy）就提前停步。
-                        fish_engage = best_fish.dist_to_player <= _SPRINT_FISH_APPROACH_PX
+                        fish_engage = (
+                            best_fish.dist_to_player <= _SPRINT_FISH_APPROACH_PX
+                            or best_fish.cy >= _FISH_ENGAGE_BOTTOM_Y
+                        )
                         if fish_engage:
                             fish_target_x = None
                         if fish_sprint_block:
