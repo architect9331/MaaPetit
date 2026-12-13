@@ -110,7 +110,7 @@ def budget_scope(enabled: bool = True, clock: _Clock | None = None) -> Generator
 
 
 @contextmanager
-def timed(name: str) -> Generator[None, None, None]:
+def timed(name: str) -> Generator[None]:
     """Attribute the enclosed block's wall time to ``name`` when a budget is active."""
     budget = _BUDGET.get()
     if budget is None:

@@ -18,8 +18,6 @@ buffers so install paths containing non-ASCII characters work reliably:
 from __future__ import annotations
 
 from dataclasses import dataclass
-
-from maapetit.agent.time_budget import timed_fn
 import math
 from pathlib import Path
 import threading
@@ -30,6 +28,7 @@ import numpy as np
 from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.ort_ctypes import OrtCtypesSession, _dml_enabled, create_ort_session
+from maapetit.agent.time_budget import timed_fn
 
 
 FISH_MODEL_PATH = RESOURCE / "model" / "fish" / "fish_det.onnx"

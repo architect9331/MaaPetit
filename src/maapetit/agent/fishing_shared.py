@@ -312,17 +312,18 @@ def ensure_stamina(
     if not food_st.food_configured:
         runtime.log(f"检测到饥饿值为 0，但快捷栏未配置食物，{mode.mode_label}安全停止。")
         return StaminaExhausted(frame=frame)
-    ate_ok, eaten_now, latest = hooks.perform_safe_eat(
-        runtime,
-        food_vision,
-        frame,
-        max_attempts=MAX_EAT_ATTEMPTS,
-        idle_hud_ready_fn=hooks.make_idle_hud_ready_fn(fishing_vision),
-        pre_eat_ready_fn=hooks.make_pre_eat_ready_fn(
-            fishing_vision, dialogue_detector=dialogue_detector
-        ),
-        pre_eat_settle_s=0.12,
-    )
+    with timed("eat"):
+        ate_ok, eaten_now, latest = hooks.perform_safe_eat(
+            runtime,
+            food_vision,
+            frame,
+            max_attempts=MAX_EAT_ATTEMPTS,
+            idle_hud_ready_fn=hooks.make_idle_hud_ready_fn(fishing_vision),
+            pre_eat_ready_fn=hooks.make_pre_eat_ready_fn(
+                fishing_vision, dialogue_detector=dialogue_detector
+            ),
+            pre_eat_settle_s=0.12,
+        )
     if ate_ok:
         if eaten_now > 0:
             runtime.log("检测到饥饿值为 0，已自动按 Z 补充食物。", detail=True)

@@ -110,6 +110,24 @@ class TestTimeBudget(unittest.TestCase):
         self.assertAlmostEqual(budget.get("recognition"), 1.5)
         self.assertEqual(detect.__name__, "detect")
 
+    def test_nested_timed_fn_same_bucket_counts_outer_once(self):
+        start_budget(clock=self.clock)
+
+        @timed_fn("turn")
+        def inner(*, flag: bool = False) -> bool:
+            self.clock.now += 2.0
+            return flag
+
+        @timed_fn("turn")
+        def outer() -> bool:
+            self.clock.now += 1.0
+            return inner(flag=True)
+
+        self.assertTrue(outer())
+        budget = stop_budget()
+        assert budget is not None
+        self.assertAlmostEqual(budget.get("turn"), 3.0)
+
 
 if __name__ == "__main__":
     unittest.main()

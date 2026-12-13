@@ -34,7 +34,7 @@ import math
 import os
 from pathlib import Path
 import time as wall_time
-from typing import ParamSpec, TypedDict, assert_never
+from typing import TypedDict, assert_never
 
 import cv2
 import numpy as np
@@ -166,10 +166,8 @@ from maapetit.agent.navigation.controller import ForegroundInput, relative_camer
 from maapetit.agent.navigation.map_return import return_to_coast_via_map
 from maapetit.agent.navigation.smooth_turn import SmoothTurnConfig, SmoothTurnServo
 from maapetit.agent.registration import agent_action
-
-_P = ParamSpec("_P")
 from maapetit.agent.task_control import active_clock, task_time
-from maapetit.agent.time_budget import start_budget, stop_budget, timed
+from maapetit.agent.time_budget import TimeBudget, start_budget, stop_budget, timed, timed_fn
 
 
 def _cancel_fish_cooldown_s(cancel_reason: str | None) -> float:
@@ -3216,12 +3214,7 @@ class CoastalFishingAction(CustomAction):
         escaped = 0
         misses = 0
         stop_reason = ""
-        # 开发者模式才开启计时账本（普通模式下 timed() 与 stop_budget() 均为空操作）。
-        budget = (
-            start_budget()
-            if os.environ.get("PI_MAAPETIT_DEV_MODE", "0").strip() == "1"
-            else None
-        )
+        budget: TimeBudget | None = None
         pier_recovery_failed = False
         no_catch_stopped = False
         recovery_used_since_catch = False
@@ -3545,6 +3538,10 @@ class CoastalFishingAction(CustomAction):
             )
 
         try:
+            # 开发者模式才开启计时账本（普通模式下 timed() 与 stop_budget() 均为空操作）；
+            # 置于 try 内确保启动阶段任何异常或提前返回都经 finally 清理。
+            if os.environ.get("PI_MAAPETIT_DEV_MODE", "0").strip() == "1":
+                budget = start_budget()
             init_frame = _prepare_patrol_start(after_pier=False)
             if init_frame is None:
                 return False
@@ -3885,18 +3882,17 @@ class CoastalFishingAction(CustomAction):
 
                 # 4. Pre-patrol zero-hunger check.
                 if not patrol_only and now >= post_eat_hunger_grace_until:
-                    with timed("eat"):
-                        stamina = ensure_stamina(
-                            runtime,
-                            adapter,
-                            food_vision,
-                            frame,
-                            auto_eat=auto_eat,
-                            mode=_COASTAL_MODE_CONFIG,
-                            fishing_vision=fishing_vision,
-                            dialogue_detector=detector,
-                            hooks=_runtime_hooks(),
-                        )
+                    stamina = ensure_stamina(
+                        runtime,
+                        adapter,
+                        food_vision,
+                        frame,
+                        auto_eat=auto_eat,
+                        mode=_COASTAL_MODE_CONFIG,
+                        fishing_vision=fishing_vision,
+                        dialogue_detector=detector,
+                        hooks=_runtime_hooks(),
+                    )
                     frame = stamina.frame
                     if isinstance(stamina, StaminaExhausted):
                         walking = False
@@ -4156,19 +4152,20 @@ class CoastalFishingAction(CustomAction):
                                         if _timed_stop_pending():
                                             loop_outcome = CastDurationReached()
                                             break
-                                        eat_res = try_fallback_eat(
-                                            runtime,
-                                            food_vision,
-                                            loop_outcome.frame if loop_outcome.frame is not None else frame,
-                                            auto_eat=auto_eat,
-                                            exhausted_recoveries=exhausted_recoveries,
-                                            reason="抛竿时检测到角色没有力气",
-                                            mode=_COASTAL_MODE_CONFIG,
-                                            fishing_vision=fishing_vision,
-                                            adapter=adapter,
-                                            dialogue_detector=detector,
-                                            hooks=_runtime_hooks(),
-                                        )
+                                        with timed("eat"):
+                                            eat_res = try_fallback_eat(
+                                                runtime,
+                                                food_vision,
+                                                loop_outcome.frame if loop_outcome.frame is not None else frame,
+                                                auto_eat=auto_eat,
+                                                exhausted_recoveries=exhausted_recoveries,
+                                                reason="抛竿时检测到角色没有力气",
+                                                mode=_COASTAL_MODE_CONFIG,
+                                                fishing_vision=fishing_vision,
+                                                adapter=adapter,
+                                                dialogue_detector=detector,
+                                                hooks=_runtime_hooks(),
+                                            )
                                         exhausted_recoveries = eat_res.next_recoveries
                                         if isinstance(eat_res, FallbackEatStopped) or runtime.stopped:
                                             return False
@@ -4465,11 +4462,7 @@ class CoastalFishingAction(CustomAction):
                         priority=True,
                     )
 
-                def _timed_turn_call(fn: Callable[_P, bool], *args: _P.args, **kwargs: _P.kwargs) -> bool:
-                    """掉头流程单独记账（同桶嵌套由 TimeBudget 折叠，不会重复计入）。"""
-                    with timed("turn"):
-                        return fn(*args, **kwargs)
-
+                @timed_fn("turn")
                 def _do_turnaround(*, _streak_updated: bool = False) -> bool:
                     nonlocal walking, ocean_side, turnarounds, lost_coast_ticks, stall_ticks
                     nonlocal turn_in_place_ticks, turn_in_place_yaw_accum, place_warned, prev_motion_frame, stall_grace_until
@@ -4553,11 +4546,11 @@ class CoastalFishingAction(CustomAction):
                         return False
                     return True
 
+                @timed_fn("turn")
                 def _turn_with_smooth_fallback(
                     *,
                     backoff_s: float = _SMOOTH_TURN_BACKOFF_S,
                     label: str = "海岸尽头障碍",
-
                 ) -> bool:
                     nonlocal walking, ocean_side, turnarounds, lost_coast_ticks, stall_ticks
                     nonlocal turn_in_place_ticks, turn_in_place_yaw_accum, place_warned, prev_motion_frame
@@ -4636,7 +4629,7 @@ class CoastalFishingAction(CustomAction):
                         last_turnaround_walk = -999.0
                         quick_stall_streak = 0
                         runtime.log("已驶离木码头一段距离，自动平滑掉头折返准备下一轮绕码头测试……")
-                        if not _timed_turn_call(_turn_with_smooth_fallback, 
+                        if not _turn_with_smooth_fallback(
                             backoff_s=0.0,
                             label="往返测试折返点",
                         ):
@@ -4659,7 +4652,7 @@ class CoastalFishingAction(CustomAction):
                         last_turnaround_walk = -999.0
                         quick_stall_streak = 0
                         runtime.log("开局 12s 内未遇到木码头，自动掉头沿反方向寻找木码头……")
-                        if not _timed_turn_call(_turn_with_smooth_fallback, 
+                        if not _turn_with_smooth_fallback(
                             backoff_s=0.0,
                             label="开局寻码头折返",
                         ):
@@ -4688,7 +4681,7 @@ class CoastalFishingAction(CustomAction):
                                 "改由安全掉头脱困。",
                                 detail=True,
                             )
-                            if not _timed_turn_call(_turn_with_smooth_fallback, label="码头桥面脱困"):
+                            if not _turn_with_smooth_fallback(label="码头桥面脱困"):
                                 break
                             continue
                         runtime.log(
@@ -4841,7 +4834,7 @@ class CoastalFishingAction(CustomAction):
                             )
                         else:
                             runtime.log("码头内陆绕行受阻，回退为安全掉头。", detail=True)
-                        if not _timed_turn_call(_do_turnaround):
+                        if not _do_turnaround():
                             break
                         continue
                 else:
@@ -5164,11 +5157,11 @@ class CoastalFishingAction(CustomAction):
                                         detail=True,
                                     )
                                     continue
-                            if not _timed_turn_call(_turn_with_smooth_fallback, label="内凹湾或礁石"):
+                            if not _turn_with_smooth_fallback(label="内凹湾或礁石"):
                                 break
                         continue
                     if turn_in_place_ticks >= 10:
-                        if not _timed_turn_call(_turn_with_smooth_fallback, label="急弯死角"):
+                        if not _turn_with_smooth_fallback(label="急弯死角"):
                             break
                         continue
                     runtime.sleep(0.10)
@@ -5365,7 +5358,7 @@ class CoastalFishingAction(CustomAction):
                             runtime.log(
                                 f"第 {round_no} 轮绕码头受阻（贴边绿线卡路，海面位于{side_cn}），先安全掉头并续行 {shuttle_post_pass_s:.1f}s 后再次折返测试。"
                             )
-                            if not _timed_turn_call(_turn_with_smooth_fallback, label="贴边绕码头卡路"):
+                            if not _turn_with_smooth_fallback(label="贴边绕码头卡路"):
                                 break
                             continue
                     if (
@@ -5382,16 +5375,17 @@ class CoastalFishingAction(CustomAction):
                             f"2D 贴岸绕行木码头受阻（前方像素 {pier_state.ahead_px // 1000}k），切换内陆绕码头避让。",
                             detail=True,
                         )
-                        bypassed = self._bypass_pier_obstacle(
-                            runtime,
-                            adapter,
-                            ocean_side,
-                            desired_offset_px=desired_offset_px,
-                            tracker=adaptive_tracker,
-                            near_feet_px=pier_state.near_feet_px,
-                            init_frame=frame,
-                            init_ocean=ocean,
-                        )
+                        with timed("pier"):
+                            bypassed = self._bypass_pier_obstacle(
+                                runtime,
+                                adapter,
+                                ocean_side,
+                                desired_offset_px=desired_offset_px,
+                                tracker=adaptive_tracker,
+                                near_feet_px=pier_state.near_feet_px,
+                                init_frame=frame,
+                                init_ocean=ocean,
+                            )
                         if runtime.stopped:
                             return False
                         pier_bypass_cooldown_until = task_time.monotonic() + (4.0 if pier_shuttle_test else 10.0)
@@ -5494,7 +5488,7 @@ class CoastalFishingAction(CustomAction):
                                     detail=True,
                                 )
                             continue
-                    if not _timed_turn_call(_turn_with_smooth_fallback, label="海岸尽头障碍"):
+                    if not _turn_with_smooth_fallback(label="海岸尽头障碍"):
                         break
                     continue
 
