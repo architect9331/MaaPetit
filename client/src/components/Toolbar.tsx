@@ -182,7 +182,6 @@ export function Toolbar({
     selectedResource,
     // 定时执行状态
     scheduleExecutions,
-    setScheduleExecution,
     clearScheduleExecution,
     // 回调 ID 映射
     registerCtrlIdName,
@@ -225,7 +224,6 @@ export function Toolbar({
       selectedController: state.selectedController,
       selectedResource: state.selectedResource,
       scheduleExecutions: state.scheduleExecutions,
-      setScheduleExecution: state.setScheduleExecution,
       clearScheduleExecution: state.clearScheduleExecution,
       registerCtrlIdName: state.registerCtrlIdName,
       registerResIdName: state.registerResIdName,
@@ -396,7 +394,7 @@ export function Toolbar({
    */
   const startTasksForInstance = useCallback(
     async (targetInstance: Instance, options?: TaskStartOptions): Promise<StartOutcome> => {
-      const { schedulePolicyName, onPhaseChange, startFromTaskId, singleTaskId } = options || {};
+      const { onPhaseChange, startFromTaskId, singleTaskId } = options || {};
       const targetId = targetInstance.id;
       const targetTasks = targetInstance.selectedTasks || [];
       lastStartCancelledRef.current = false;
@@ -1382,14 +1380,6 @@ export function Toolbar({
         setInstanceTaskStatus(targetId, 'Running');
         setShowAddTaskPanel(false);
 
-        // 如果是定时执行，记录状态
-        if (schedulePolicyName) {
-          setScheduleExecution(targetId, {
-            policyName: schedulePolicyName,
-            startTime: Date.now(),
-          });
-        }
-
         // 任务可能在 startTasks 返回前就瞬时结束，先启动全局回调缓存再提交。
         await startGlobalCallbackListener();
 
@@ -1514,7 +1504,6 @@ export function Toolbar({
       updateInstance,
       setInstanceTaskStatus,
       setInstanceCurrentTaskId,
-      setScheduleExecution,
       clearScheduleExecution,
       setShowAddTaskPanel,
       addLog,

@@ -44,8 +44,6 @@ vi.mock('@/utils/logger', () => {
 
 import { maaService } from '../src/services/maaService';
 import {
-  clearManualStopRequested,
-  consumeManualStopRequested,
   stopInstanceTasks,
 } from '@/services/taskStopService';
 
@@ -53,7 +51,6 @@ describe('taskStopService & maaService.isRunning (Issue #207)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
-    clearManualStopRequested('inst-1');
     mocks.projectInterface = { agent: { child_exec: 'python', child_args: [] } };
     mocks.isTauri.mockReturnValue(false);
   });
@@ -87,7 +84,6 @@ describe('taskStopService & maaService.isRunning (Issue #207)', () => {
     await expect(promise).resolves.toBe(true);
 
     expect(mocks.updateInstance).toHaveBeenCalledWith('inst-1', { isRunning: false });
-    expect(consumeManualStopRequested('inst-1')).toBe(true);
   });
 
   it('throttles stopTask reposts even when repost throws', async () => {
@@ -110,7 +106,6 @@ describe('taskStopService & maaService.isRunning (Issue #207)', () => {
 
     await vi.advanceTimersByTimeAsync(9500);
     await expect(promise).resolves.toBe(false);
-    expect(consumeManualStopRequested('inst-1')).toBe(false);
   });
 
   it('disconnects dead/stalled agent on stop timeout so Tasker unblocks and completes stop cleanly', async () => {
@@ -127,15 +122,13 @@ describe('taskStopService & maaService.isRunning (Issue #207)', () => {
 
     expect(stopAgentSpy).toHaveBeenCalledTimes(1);
     expect(mocks.updateInstance).toHaveBeenCalledWith('inst-1', { isRunning: false });
-    expect(consumeManualStopRequested('inst-1')).toBe(true);
   });
 
-  it('keeps fail-closed semantics and clears manualStopRequests when initial stopTask and isRunning both fail', async () => {
+  it('keeps fail-closed semantics when initial stopTask and isRunning both fail', async () => {
     vi.spyOn(maaService, 'stopTask').mockRejectedValueOnce(new Error('HTTP 500'));
     vi.spyOn(maaService, 'isRunning').mockRejectedValueOnce(new Error('network down'));
 
     await expect(stopInstanceTasks('inst-1')).rejects.toThrow('HTTP 500');
-    expect(consumeManualStopRequested('inst-1')).toBe(false);
     expect(mocks.updateInstance).not.toHaveBeenCalled();
   });
 
@@ -147,6 +140,5 @@ describe('taskStopService & maaService.isRunning (Issue #207)', () => {
     await expect(stopInstanceTasks('inst-1')).resolves.toBe(true);
     expect(mocks.updateInstance).toHaveBeenCalledWith('inst-1', { isRunning: false });
     expect(mocks.setInstanceTaskStatus).toHaveBeenCalledWith('inst-1', null);
-    expect(consumeManualStopRequested('inst-1')).toBe(true);
   });
 });

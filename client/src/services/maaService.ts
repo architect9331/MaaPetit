@@ -110,6 +110,13 @@ export interface SelfStopRequestedEvent {
 }
 
 /** MaaFramework 服务 */
+export type ActiveRun = {
+  id: string;
+  startedAt: number;
+  trigger: 'manual' | 'startup' | 'schedule';
+  policy: string | null;
+};
+
 export const maaService = {
   /**
    * 初始化 MaaFramework
@@ -752,6 +759,7 @@ export const maaService = {
         resourceLoaded: boolean;
         taskerInited: boolean;
         isRunning: boolean;
+        activeRun?: ActiveRun;
         taskRunState: {
           statuses: Record<string, string>;
           mappings: Record<string, string>;
@@ -779,6 +787,7 @@ export const maaService = {
         resource_loaded: boolean;
         tasker_inited: boolean;
         is_running: boolean;
+        active_run?: ActiveRun | null;
         task_run_state: RawTaskRunState;
       };
       type RawAllStates = {
@@ -802,6 +811,7 @@ export const maaService = {
           resourceLoaded: boolean;
           taskerInited: boolean;
           isRunning: boolean;
+        activeRun?: ActiveRun;
           taskRunState: {
             statuses: Record<string, string>;
             mappings: Record<string, string>;
@@ -819,6 +829,7 @@ export const maaService = {
           resourceLoaded: state.resource_loaded,
           taskerInited: state.tasker_inited,
           isRunning: state.is_running,
+          activeRun: state.active_run ?? undefined,
           taskRunState: {
             statuses: trs.statuses ?? {},
             mappings: trs.mappings ?? {},

@@ -2027,10 +2027,17 @@ export const useAppStore = create<AppState>()(
           return instance;
         });
         const updatedInstances = instancesChanged ? mappedInstances : currentState.instances;
+        const scheduleExecutions: AppState['scheduleExecutions'] = {};
 
         for (const [instanceId, state] of Object.entries(states.instances)) {
           connectionStatus[instanceId] = state.connected ? 'Connected' : 'Disconnected';
           resourceLoaded[instanceId] = state.resourceLoaded;
+          if (state.activeRun?.trigger === 'schedule' && state.activeRun.policy != null) {
+            scheduleExecutions[instanceId] = {
+              policyName: state.activeRun.policy,
+              startTime: state.activeRun.startedAt,
+            };
+          }
 
           // 从后端 task_run_state 恢复任务运行状态
           const trs = state.taskRunState;
@@ -2077,6 +2084,7 @@ export const useAppStore = create<AppState>()(
 
         return {
           instances: updatedInstances,
+          scheduleExecutions,
           instanceConnectionStatus: connectionStatus,
           instanceResourceLoaded: resourceLoaded,
           instanceTaskStatus: taskStatus,
@@ -2625,15 +2633,6 @@ export const useAppStore = create<AppState>()(
 
     // 定时执行状态
     scheduleExecutions: {},
-
-    setScheduleExecution: (instanceId, info) =>
-      set((state) => ({
-        scheduleExecutions: info
-          ? { ...state.scheduleExecutions, [instanceId]: info }
-          : Object.fromEntries(
-              Object.entries(state.scheduleExecutions).filter(([id]) => id !== instanceId),
-            ),
-      })),
 
     clearScheduleExecution: (instanceId) =>
       set((state) => ({

@@ -413,6 +413,7 @@ export interface AppState {
           resourceLoaded: boolean;
           taskerInited: boolean;
           isRunning: boolean;
+          activeRun?: import('@/services/maaService').ActiveRun;
           taskRunState: {
             statuses: Record<string, string>;
             mappings: Record<string, string>;
@@ -638,7 +639,6 @@ export interface AppState {
 
   // 定时执行状态
   scheduleExecutions: Record<string, ScheduleExecutionInfo>;
-  setScheduleExecution: (instanceId: string, info: ScheduleExecutionInfo | null) => void;
   clearScheduleExecution: (instanceId: string) => void;
 
   // 日志管理

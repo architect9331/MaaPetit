@@ -1,6 +1,6 @@
 # 桌面和浏览器的业务能力
 
-入口清单来自 [Tauri 注册表](src/lib.rs)、[HTTP 路由表](crates/maapetit-web/src/lib.rs) 和 [前端服务](../src/services)。当前列出 154 个 IPC 命令、72 个 HTTP 方法与路径组合以及 24 个服务模块。HTTP 路径省略 `/api` 前缀。每行按能力分组，同一行中的调用并不逐项对应。桌面可以把一项操作拆成多个系统调用，浏览器提交业务参数，由宿主决定路径和进程。
+入口清单来自 [Tauri 注册表](src/lib.rs)、[HTTP 路由表](crates/maapetit-web/src/lib.rs) 和 [前端服务](../src/services)。当前列出 154 个 IPC 命令、72 个 HTTP 方法与路径组合以及 23 个服务模块。HTTP 路径省略 `/api` 前缀。每行按能力分组，同一行中的调用并不逐项对应。桌面可以把一项操作拆成多个系统调用，浏览器提交业务参数，由宿主决定路径和进程。
 
 | 功能 | 客户端服务 | 宿主行为 |
 | --- | --- | --- |
@@ -15,7 +15,7 @@
 | [实例与资源](#实例与资源) | `idleReleaseService` | 浏览器用实例快照读取状态。切换资源前先释放旧包。 |
 | [截图与输入](#截图与输入) | `maaService` | 订阅随连接清理。HDR 从共享配置加载。 |
 | [启动准备](#启动准备) | `taskStartService` | 浏览器只能选择已登记的程序和项目声明的启动任务。 |
-| [任务与历史](#任务与历史) | `taskStartService`、`taskStopService`、`scheduleService` | 配置保存计划，宿主时钟认领触发时段，提交后按原始原生任务组结算。 |
+| [任务与历史](#任务与历史) | `taskStartService`、`taskStopService` | 配置保存计划，宿主时钟认领触发时段，提交后按原始原生任务组结算。 |
 | [通知](#通知) | `radiantCatchEventService` | 结果由宿主发送。测试与 QQ 绑定有单独接口。 |
 | [存储与日志](#存储与日志) | `maaService` | 浏览器导出可见日志。完整诊断 ZIP 和 WebView 运行时清理留在本机。 |
 | [更新](#更新) | `proxyService`、`silentUpdater`、`updateService` | Web 可查询官方版本、替换代理和安装符合平台与摘要要求的便携包。补丁、下载位置和解压参数由宿主控制。 |
