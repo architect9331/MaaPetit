@@ -160,25 +160,37 @@ def grid_svg(
     wrong: tuple[tuple[int, int], ...] = (),
     marks: tuple[tuple[int, int, str], ...] = (),
     col_labels: tuple[str, ...] = (),
+    col_widths: tuple[float, ...] | None = None,
     max_width: str | None = None,
     lang: str = "zh",
 ) -> str:
     h, w = len(rows), max(len(r) for r in rows)
     grid = [r.ljust(w, ".") for r in rows]
-    label_h = 22 if col_labels else 0
+    cws = [s * (col_widths[j] if col_widths and j < len(col_widths) else 1.0) for j in range(w)]
     pad = 6
-    width, height = w * s + 2 * pad, h * s + 2 * pad + label_h
+    xs = [pad]
+    for cw in cws:
+        xs.append(xs[-1] + cw)
+    label_h = 22 if col_labels else 0
+    width, height = xs[-1] + pad, h * s + 2 * pad + label_h
     parts: list[str] = []
     for i, row in enumerate(grid):
         for j, ch in enumerate(row):
-            parts += _tile(ch, pad + j * s, pad + i * s, s, grid, i, j)
+            cw = cws[j]
+            if cw != s and ch == ".":
+                parts.append(
+                    f'<rect x="{xs[j]}" y="{pad + i * s}" width="{cw}" height="{s}" '
+                    f'fill="{GRASS}" stroke="{GRASS_EDGE}" stroke-width="1"/>'
+                )
+            else:
+                parts += _tile(ch, xs[j], pad + i * s, s, grid, i, j)
 
     lw = s * 0.16
     for i, row in enumerate(grid):
         for j, ch in enumerate(row):
             if ch not in LINED_TILES:
                 continue
-            cx, cy = pad + j * s + s / 2, pad + i * s + s / 2
+            cx, cy = xs[j] + cws[j] / 2, pad + i * s + s / 2
             ends = []
             for di, dj in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                 ni, nj = i + di, j + dj
@@ -187,7 +199,7 @@ def grid_svg(
                 fi, fj = ni + di, nj + dj
                 beyond = grid[fi][fj] if 0 <= fi < h and 0 <= fj < w else "."
                 if grid[ni][nj] in LINED_TILES or beyond in ROAD_TILES:
-                    ends.append((cx + dj * s / 2, cy + di * s / 2))
+                    ends.append((cx + dj * cws[j] / 2, cy + di * s / 2))
             if not ends:
                 parts.append(f'<circle cx="{cx}" cy="{cy}" r="{lw / 2}" fill="{LINE}"/>')
             for ex, ey in ends:
@@ -197,14 +209,14 @@ def grid_svg(
 
     for i, row in enumerate(grid):
         for j, ch in enumerate(row):
-            parts += _overlay(ch, pad + j * s, pad + i * s, s)
+            parts += _overlay(ch, xs[j], pad + i * s, s)
 
     start_txt = "起" if lang == "zh" else "S"
     end_txt = "终" if lang == "zh" else "E"
     for i, row in enumerate(grid):
         for j, ch in enumerate(row):
             if ch in "SE":
-                cx, cy = pad + j * s + s / 2, pad + i * s + s / 2
+                cx, cy = xs[j] + cws[j] / 2, pad + i * s + s / 2
                 color = ACCENT if ch == "S" else "#8a4bd6"
                 parts.append(f'<circle cx="{cx}" cy="{cy}" r="{s * 0.3}" fill="{color}" stroke="#fff" stroke-width="2"/>')
                 parts.append(
@@ -213,21 +225,21 @@ def grid_svg(
                 )
 
     for i, j in wrong:
-        x, y = pad + j * s, pad + i * s
+        x, y, cw = xs[j], pad + i * s, cws[j]
         parts.append(
-            f'<rect x="{x + 1.5}" y="{y + 1.5}" width="{s - 3}" height="{s - 3}" fill="none" stroke="{WRONG}" '
+            f'<rect x="{x + 1.5}" y="{y + 1.5}" width="{cw - 3}" height="{s - 3}" fill="none" stroke="{WRONG}" '
             f'stroke-width="3" stroke-dasharray="6 3"/>'
         )
 
     for i, j, text in marks:
-        x, y = pad + j * s + s - 4, pad + i * s + 4
+        x, y = xs[j] + cws[j] - 4, pad + i * s + 4
         parts.append(f'<circle cx="{x}" cy="{y}" r="9" fill="#f2a516" stroke="#fff" stroke-width="1.5"/>')
         parts.append(f'<text x="{x}" y="{y + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">{text}</text>')
 
     for j, text in enumerate(col_labels):
         if text:
             parts.append(
-                f'<text x="{pad + j * s + s / 2}" y="{pad + h * s + 16}" text-anchor="middle" font-size="11" '
+                f'<text x="{xs[j] + cws[j] / 2}" y="{pad + h * s + 16}" text-anchor="middle" font-size="10.5" '
                 f'fill="#333">{html.escape(text)}</text>'
             )
 
@@ -260,17 +272,19 @@ def _road_legend(s: float) -> str:
 
 # --- Layouts --------------------------------------------------------------------------------------------------
 
-SHORE_BAND = [
-    ".RWWWW.",
-    ".RWXWW.",
-    ".RWWWW.",
-]
-
-SHORE_ONE_GAP = [
+SHORE_HALF_OFFSET = [
     ".R.WWWW",
     ".R.WXWW",
     ".R.WWWW",
 ]
+SHORE_HALF_WIDTHS = (1.0, 1.0, 0.5, 1.0, 1.0, 1.0, 1.0)
+
+SHORE_STEPPED_BACK = [
+    ".R..WWW",
+    ".R..XWW",
+    ".R..WWW",
+]
+SHORE_STEPPED_WIDTHS = (1.0, 1.0, 1.0, 0.5, 1.0, 1.0, 1.0)
 
 # Best-practice layout inspired by PetitMaker (https://petitmaker.com.cn/)「花树鱼虫」ring pond:
 # Outer ring of 8 segmented ponds separated by 1-tile grass land bridges, inner closed white-line loop
@@ -359,8 +373,8 @@ WRONG_CASES: list[tuple[str, str, list[str], tuple[tuple[int, int], ...], str, s
         "Road Too Far From Pond",
         ["R..WW", "R..XW", "R..WW", "R..WW", "S..WW"],
         ((1, 1), (1, 2), (2, 1), (2, 2)),
-        "路与水边隔了 2 格及以上草地，水面视野变窄且超过靠岸步距，容易漏钓。",
-        "Leaving 2+ grass tiles between road and water narrows water view and exceeds shoreline approach reach.",
+        "地形与路面本身错位 0.5 格，多往外退 1 格铺路就会离水 1.5 格，水面视野变窄且容易超出靠岸步距。",
+        "Terrain and road grids are already offset by 0.5 tiles; stepping back 1 road tile leaves 1.5 tiles and hurts reach.",
     ),
     (
         "白线跨过木桥",
@@ -480,23 +494,27 @@ def _legend(lang: str = "zh") -> str:
 def _wrong_cases() -> str:
     cells = []
     for title_zh, _title_en, rows, wrong, text_zh, _text_en in WRONG_CASES:
+        cw = (1.0, 1.0, 0.5, 1.0, 1.0) if title_zh == "白线离鱼塘太远" else None
         cells.append(
-            f'<div class="wrong"><h4>{html.escape(title_zh)}</h4>{grid_svg(rows, s=22, wrong=wrong)}'
+            f'<div class="wrong"><h4>{html.escape(title_zh)}</h4>{grid_svg(rows, s=22, wrong=wrong, col_widths=cw)}'
             f"<p>{html.escape(text_zh)}</p></div>"
         )
     return '<div class="wrong-grid">' + "".join(cells) + "</div>"
 
 
 def _section_overview_and_prep() -> str:
-    band_zero = grid_svg(
-        SHORE_BAND,
+    band_ok = grid_svg(
+        SHORE_HALF_OFFSET,
         s=42,
-        col_labels=("草地", "白线路", "鱼塘", "鱼影", "鱼塘", "鱼塘", "草地"),
+        col_labels=("草地", "白线路", "0.5格", "鱼塘", "鱼影", "鱼塘", "鱼塘"),
+        col_widths=SHORE_HALF_WIDTHS,
     )
-    band_one = grid_svg(
-        SHORE_ONE_GAP,
+    band_far = grid_svg(
+        SHORE_STEPPED_BACK,
         s=42,
-        col_labels=("草地", "白线路", "1格草", "鱼塘", "鱼影", "鱼塘", "鱼塘"),
+        wrong=((0, 2), (1, 2), (2, 2), (0, 3), (1, 3), (2, 3)),
+        col_labels=("草地", "白线路", "1格", "0.5", "鱼塘", "鱼影", "鱼塘"),
+        col_widths=SHORE_STEPPED_WIDTHS,
     )
     return f"""
 <div class="cover">
@@ -506,24 +524,24 @@ def _section_overview_and_prep() -> str:
 
 <p>鱼塘自动钓鱼会沿着一条<b>印着白线的土路</b>自动巡逻，同时使用轻量本地 AI 模型实时识别鱼塘水面与鱼影。
 发现可抛竿鱼影后，角色会先自动向岸边迈步贴近空气墙，再闭环瞄准抛竿与收线，钓完回到白线上继续巡逻。
-白天、黄昏、夜间均可稳定运行；你要做的主要是一件事：<b>按下面的规则在鱼塘边把白线路铺好，且不让杂物或树冠遮挡跑道</b>。</p>
+白天、黄昏、夜间均可稳定运行；你要做的主要是一件事：<b>按下面的规则紧贴鱼塘边把白线路铺好，且不让杂物或树冠遮挡跑道</b>。</p>
 
 <div class="key">
-<b>一句话记住：</b>沿鱼塘岸边铺一条 <b>一格宽、连续不断的白线路</b>（耕种土路 + 印花「绿茵场」），离水边 <b>0 格紧贴</b> 或 <b>隔 1 格草地</b>，<b>鱼塘边不要有遮挡跑道的事物</b>。
+<b>一句话记住：</b>紧贴鱼塘岸边铺一条 <b>一格宽、连续不断的白线路</b>（耕种土路 + 印花「绿茵场」），游戏地形与路面网格错位，紧贴铺设时路与水边自然空出 <b>0.5 格</b> 草地；<b>鱼塘边不要有遮挡跑道的事物</b>。
 可以首尾相连铺成 <b>环塘闭环</b> 无限挂机，也可以铺成 <b>开放折返线</b> 到头自动 180° 掉头往返。
 </div>
 
 <h2>1. 图例</h2>
 {_legend()}
 
-<h2>2. 鱼塘与岸边结构</h2>
+<h2>2. 鱼塘与岸边结构（0.5 格网格错位）</h2>
 <div class="row figs">
-  <figure>{band_zero}<figcaption>紧贴岸边（0 格草地，最推荐）</figcaption></figure>
-  <figure>{band_one}<figcaption>隔 1 格草地（同样支持，自动靠岸）</figcaption></figure>
+  <figure>{band_ok}<figcaption>推荐：紧贴岸边铺路（地形与路面错位 0.5 格）</figcaption></figure>
+  <figure>{band_far}<figcaption>不推荐：多往外退 1 格（间距变为 1.5 格，过远）</figcaption></figure>
 </div>
 <ul>
-  <li>巡逻时发现鱼影后，程序会自动向水面方向迈几步直到顶到岸边空气墙再抛竿，因此路离水边 <b>0 格或 1 格草地</b> 都能稳稳抛到鱼影上方。</li>
-  <li>鱼塘在路的左边、右边，或者<b>路两侧都是鱼塘</b>都可以自动识别；路宽保持 <b>1 格</b> 即可。</li>
+  <li>游戏里<b>挖水塘（地形）</b>与<b>刷跑道（路面）</b>的网格天然错位 <b>0.5 格</b>，不存在整数 0 格、1 格或 2 格间隔——直接紧贴着鱼塘边铺路即可，此时路与水边自然留出 <b>0.5 格</b> 草皮。</li>
+  <li>巡逻时发现鱼影后，程序会自动跨过这 0.5 格草皮向水边贴近直到顶到岸边空气墙再抛竿，钓完自动回线；鱼塘在路的左边、右边或两侧均可自动识别。</li>
 </ul>
 
 <h2>3. 需要准备的东西</h2>
@@ -636,7 +654,7 @@ def _section_usage_options_faq() -> str:
   <tr><th style="width:31%">现象</th><th>怎么办</th></tr>
   <tr><td>提示「未在角色脚下找到白线」</td><td>人站到白线上，把镜头转到白线朝屏幕上方后再开始；确保起点前方白线没有被树冠挡住。</td></tr>
   <tr><td>走到一半提前掉头或停止</td><td>检查该处白线是否漏印「绿茵场」、是否铺成了两格宽土路，或被大树树冠/家具遮挡。</td></tr>
-  <tr><td>看到鱼影却不抛竿 / 抛不到</td><td>检查白线离水边是否超过 1 格草地，或鱼塘过宽导致鱼影超出抛竿距离；宽塘建议铺环塘闭环。</td></tr>
+  <tr><td>看到鱼影却不抛竿 / 抛不到</td><td>检查白线是否紧贴鱼塘岸边铺设（自然错位 0.5 格，不要多往外退格），或鱼塘过宽导致鱼影超出抛竿距离；宽塘建议铺环塘闭环。</td></tr>
   <tr><td>跨过草地陆桥或木桥附近异常</td><td>木桥上不要铺白线；两塘之间的草地陆桥会自动判定隔断，可沿陆桥一侧或环塘铺线。</td></tr>
   <tr><td>傍晚或入夜偶尔丢白线</td><td>确认「游戏日照设置」与气象钟一致，且路边没有白色高亮家具干扰。</td></tr>
   <tr><td>漏鱼、卡岸、拐错弯等其他问题</td><td>在「设置 → 调试」打开「开发模式」再跑一遍，然后用「设置 → 调试 → 导出日志」打包反馈。</td></tr>
@@ -646,7 +664,7 @@ def _section_usage_options_faq() -> str:
 <ul class="check">
   <li>路面全是耕种土路，一格宽，连续不断，没有岔口（可铺成环塘闭环，也可铺成开放折返线）。</li>
   <li>每一格路都印了「绿茵场」，白线连成一整条，拐角和 Z 字弯处也连贯拐过。</li>
-  <li>白线路离鱼塘水边 0–1 格草地，不跨木桥；单侧钓鱼塘宽适中（建议 3–5 格），宽塘已铺环塘闭环。</li>
+  <li>白线路紧贴鱼塘岸边铺设（地形与路面自然错位 0.5 格草地，不多往外退格），不跨木桥；单侧钓鱼塘宽适中（建议 3–5 格），宽塘已铺环塘闭环。</li>
   <li>鱼塘边与跑道旁没有遮挡跑道的事物（贴跑道的大树已挪到内侧或换为低矮灌木，且无白色家具装饰）。</li>
   <li>背包带有鱼竿，快捷栏放好便携食物。</li>
   <li>启动前角色站在白线上，镜头大致朝向白线前方（白线朝屏幕上方）。</li>
@@ -765,23 +783,47 @@ def render_doc_images(browser: str, out_dir: Path = IMAGES_DIR) -> list[Path]:
         ("legend-en.png", _legend("en"), "920,260"),
         (
             "shore-flush.png",
-            grid_svg(SHORE_BAND, s=46, col_labels=("草地", "白线路", "鱼塘", "鱼影", "鱼塘", "鱼塘", "草地")),
-            "500,260",
+            grid_svg(
+                SHORE_HALF_OFFSET,
+                s=46,
+                col_labels=("草地", "白线路", "0.5格", "鱼塘", "鱼影", "鱼塘", "鱼塘"),
+                col_widths=SHORE_HALF_WIDTHS,
+            ),
+            "520,260",
         ),
         (
             "shore-flush-en.png",
-            grid_svg(SHORE_BAND, s=46, col_labels=("Grass", "Line", "Pond", "Fish", "Pond", "Pond", "Grass"), lang="en"),
-            "500,260",
+            grid_svg(
+                SHORE_HALF_OFFSET,
+                s=46,
+                col_labels=("Grass", "Line", "0.5", "Pond", "Fish", "Pond", "Pond"),
+                col_widths=SHORE_HALF_WIDTHS,
+                lang="en",
+            ),
+            "520,260",
         ),
         (
             "shore-gap1.png",
-            grid_svg(SHORE_ONE_GAP, s=46, col_labels=("草地", "白线路", "1格草", "鱼塘", "鱼影", "鱼塘", "鱼塘")),
-            "500,260",
+            grid_svg(
+                SHORE_STEPPED_BACK,
+                s=46,
+                wrong=((0, 2), (1, 2), (2, 2), (0, 3), (1, 3), (2, 3)),
+                col_labels=("草地", "白线路", "1格", "0.5", "鱼塘", "鱼影", "鱼塘"),
+                col_widths=SHORE_STEPPED_WIDTHS,
+            ),
+            "520,260",
         ),
         (
             "shore-gap1-en.png",
-            grid_svg(SHORE_ONE_GAP, s=46, col_labels=("Grass", "Line", "1 Grass", "Pond", "Fish", "Pond", "Pond"), lang="en"),
-            "500,260",
+            grid_svg(
+                SHORE_STEPPED_BACK,
+                s=46,
+                wrong=((0, 2), (1, 2), (2, 2), (0, 3), (1, 3), (2, 3)),
+                col_labels=("Grass", "Line", "1", "0.5", "Pond", "Fish", "Pond"),
+                col_widths=SHORE_STEPPED_WIDTHS,
+                lang="en",
+            ),
+            "520,260",
         ),
         (
             "example.png",
@@ -829,9 +871,10 @@ def render_doc_images(browser: str, out_dir: Path = IMAGES_DIR) -> list[Path]:
         "mistake-tree-crown",
         "mistake-pond-wide",
     ]
-    for slug, (_tz, _te, rows, wrong, _dz, _de) in zip(mistake_slugs, WRONG_CASES, strict=True):
-        specs.append((f"{slug}.png", grid_svg(rows, s=36, wrong=wrong, lang="zh"), "360,360"))
-        specs.append((f"{slug}-en.png", grid_svg(rows, s=36, wrong=wrong, lang="en"), "360,360"))
+    for slug, (tz, _te, rows, wrong, _dz, _de) in zip(mistake_slugs, WRONG_CASES, strict=True):
+        cw = (1.0, 1.0, 0.5, 1.0, 1.0) if tz == "白线离鱼塘太远" else None
+        specs.append((f"{slug}.png", grid_svg(rows, s=36, wrong=wrong, col_widths=cw, lang="zh"), "360,360"))
+        specs.append((f"{slug}-en.png", grid_svg(rows, s=36, wrong=wrong, col_widths=cw, lang="en"), "360,360"))
 
     def _job(item: tuple[str, str, str]) -> Path:
         name, snippet, viewport = item

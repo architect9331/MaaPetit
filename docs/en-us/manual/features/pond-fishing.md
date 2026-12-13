@@ -3,20 +3,20 @@
 Patrols automatically along a white-line soil road around home ponds or inland lakes while running a lightweight local AI model to segment pond water and detect fish shadows. Whenever a reachable shadow appears, the character steps to the shoreline air-wall, aims with closed-loop reticle lock, casts and reels in, then returns to the white line to keep patrolling. It runs reliably across day, dusk, and night as long as the white-line track is laid along the bank and kept clear of obstructions.
 
 > [!IMPORTANT]
-> Lay a **one-tile-wide, unbroken white-line road** (Tilled Soil Road + "Green Field" print) along the pond bank, **flush with the water (0 tiles) or 1 grass tile away**, with **nothing obstructing the track beside the pond**. You can connect the ends into a **closed loop** for endless AFK patrol, or lay an **open shore line** that automatically turns 180° back and forth at each end.
+> Lay a **one-tile-wide, unbroken white-line road** (Tilled Soil Road + "Green Field" print) right against the pond bank. Because the game's terrain (pond) grid and road grid are naturally offset by **0.5 tiles**, paving right next to the bank leaves a **0.5-tile** grass strip (there is no integer 1-tile or 2-tile spacing). Keep **nothing obstructing the track beside the pond**. You can connect the ends into a **closed loop** for endless AFK patrol, or lay an **open shore line** that automatically turns 180° back and forth at each end.
 
 ## Legend
 
 ![Legend: white-line road, pond water, sunken pond, fish shadow, start, dead end, low shrub, and wrong-position marker](../../../images/pond-fishing/legend-en.png)
 
-## Pond & Shoreline Structure
+## Pond & Shoreline Structure (0.5-Tile Grid Offset)
 
-![Flush with the bank (0 grass tiles, most recommended)](../../../images/pond-fishing/shore-flush-en.png)
+![Recommended: paved right against the bank (natural 0.5-tile offset)](../../../images/pond-fishing/shore-flush-en.png)
 
-![1 grass tile away (also supported via auto shoreline approach)](../../../images/pond-fishing/shore-gap1-en.png)
+![Not recommended: stepping back 1 road tile creates a 1.5-tile gap](../../../images/pond-fishing/shore-gap1-en.png)
 
-- When a fish shadow is spotted during patrol, the character automatically steps toward the water until hitting the shoreline air-wall before casting, so both **0-tile and 1-tile spacing** cast cleanly over the fish.
-- Ponds on the left, right, or both sides of the white line are all supported automatically; keep the road **1 tile wide**.
+- In game, the **terrain (dug pond)** grid and the **road-paving** grid are offset by **0.5 tiles**, so there is no integer 0-, 1-, or 2-tile spacing—simply pave the white-line road right against the pond edge to leave the natural **0.5-tile** grass lip.
+- Whenever a fish shadow appears during patrol, the character automatically steps across that 0.5-tile grass strip up to the shoreline air-wall before casting, then returns to the line; ponds on the left, right, or both sides are all supported.
 
 ## What You Need
 
@@ -85,9 +85,9 @@ The road must be one tile wide. Extra parallel soil tiles confuse center-line tr
 
 ### Road Too Far From Pond
 
-![Road too far from pond: 2+ grass tiles between road and water](../../../images/pond-fishing/mistake-too-far-en.png)
+![Road too far from pond: stepping back 1 road tile leaves a 1.5-tile grass gap](../../../images/pond-fishing/mistake-too-far-en.png)
 
-Leaving 2 or more grass tiles between the road and water narrows water visibility and exceeds the shoreline approach distance.
+Because the terrain and road grids are already offset by 0.5 tiles, stepping back even one road tile leaves a 1.5-tile gap that narrows water visibility and exceeds the shoreline approach reach.
 
 ### Route Crossing a Bridge
 
@@ -155,7 +155,7 @@ Pond Auto-Fishing relies primarily on local AI semantic segmentation for water a
 | --- | --- |
 | Log says no white line was found under the character | Stand on the white line and rotate the camera so the line runs up the screen before starting; make sure no tree crown hides the line ahead. |
 | Turns around or stops halfway | Check whether a tile is missing the Green Field print, was paved two tiles wide, or is hidden by tree crowns or furniture. |
-| Sees fish shadows but does not cast or falls short | Check that the white line is 0–1 grass tiles from water and the pond is not too wide for a single bank; loop around wide ponds. |
+| Sees fish shadows but does not cast or falls short | Make sure the white line is paved right against the pond edge (the natural 0.5-tile offset, without stepping back extra tiles) and loop around wide ponds. |
 | Issues near bridges or grass dividers | Do not run the white line over wooden bridges; grass land bridges between adjacent ponds are separated automatically. |
 | Occasional white-line loss at dusk or night | Verify **In-game Daylight** matches your Weather Clock setting and remove bright white furniture beside the track. |
 | Missed fish, bank snags, or wrong turns | Enable **Developer Mode** under **Settings → Debug**, reproduce once, and send the bundle from **Settings → Debug → Export Logs**. |
@@ -164,7 +164,7 @@ Pond Auto-Fishing relies primarily on local AI semantic segmentation for water a
 
 - [ ] Every road tile is Tilled Soil Road, one tile wide, unbroken, with no forks (either a closed loop or an open turnaround line).
 - [ ] Every road tile is printed with Green Field so the white line connects cleanly through corners and Z-bends.
-- [ ] The white line sits 0–1 grass tiles from the pond bank, never crosses wooden bridges, and wide ponds use a closed loop.
+- [ ] The white line is paved right against the pond bank (natural 0.5-tile grass offset, no extra pullback), never crosses wooden bridges, and wide ponds use a closed loop.
 - [ ] Nothing beside the pond blocks the track (trees beside the road shifted inward or swapped with low shrubs; no white furniture).
 - [ ] A fishing rod is in the inventory and portable food is in the quick bar.
 - [ ] Before starting, stand on the white line with the camera facing roughly along the line (line running up the screen).
