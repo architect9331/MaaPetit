@@ -1198,6 +1198,7 @@ pub(super) async fn start_tasks(
             .clone();
         debug!("[start_tasks] Controller acquired");
 
+        super::update::check_cancellation(maa_state, &instance_id)?;
         instance.stop_in_progress = false;
         instance.stop_started_at = None;
         instance.start_generation = instance.start_generation.wrapping_add(1);

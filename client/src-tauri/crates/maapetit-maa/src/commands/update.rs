@@ -55,25 +55,53 @@ fn has_running_tasks(state: &MaaState) -> Result<bool, String> {
 pub struct Reservation<'a> {
     state: &'a std::sync::Arc<MaaState>,
     _permit: TaskStartGuard<'a>,
+    instance: &'a str,
 }
 
 impl<'a> Reservation<'a> {
     /// Hold the update mutex only for the state transition.
-    pub fn acquire(state: &'a std::sync::Arc<MaaState>) -> Result<Self, String> {
+    pub fn acquire(state: &'a std::sync::Arc<MaaState>, instance: &'a str) -> Result<Self, String> {
         let permit = reserve_task_start(state, Submission::Group)?;
+        state
+            .pre_action_stop_requests
+            .lock()
+            .map_err(|e| e.to_string())?
+            .remove(instance);
         Ok(Self {
+            instance,
             state,
             _permit: permit,
         })
     }
+    /// A stop during discovery must prevent the later submission as well.
+    pub fn check(&self) -> Result<(), String> {
+        check_cancellation(self.state, self.instance)
+    }
+
     /// Consuming the reservation prevents submitting a second group with it.
     pub async fn submit(
         self,
         events: std::sync::Arc<crate::EventBus>,
         request: crate::TaskStart,
     ) -> Result<crate::TaskGroup, String> {
+        if request.instance_id != self.instance {
+            return Err("实例与预约不一致".into());
+        }
         super::maa_agent::start_tasks(events, self.state, request).await
     }
+}
+
+/// Called under the instance lock at the handoff from preparation to native execution.
+pub(super) fn check_cancellation(state: &MaaState, instance: &str) -> Result<(), String> {
+    if state
+        .pre_action_stop_requests
+        .lock()
+        .map_err(|e| e.to_string())?
+        .contains(instance)
+    {
+        return Err("MXU_PRE_ACTION_CANCELLED".into());
+    }
+    Ok(())
 }
 
 /// 尝试获取更新安装锁的核心实现（不依赖 Tauri）。

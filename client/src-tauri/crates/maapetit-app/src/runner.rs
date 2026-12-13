@@ -195,13 +195,13 @@ impl Runner {
                 controller_info: None,
             },
         )?;
-        let permit = maa::Reservation::acquire(&self.maa)?;
+        let permit = maa::Reservation::acquire(&self.maa, id)?;
         maa::create_instance(&self.maa, id)?;
         let state = maa::get_instance_state(&self.maa, id)?;
         if state.is_running {
             return Err("实例正在运行".into());
         }
-        maapetit_core::set_pre_action_stop(&self.maa, id.into(), false)?;
+        permit.check()?;
         if launch_game {
             let seconds = items(&instance["tasks"])
                 .iter()
@@ -220,6 +220,7 @@ impl Runner {
             .iter()
             .filter(|a| a["enabled"] == true)
         {
+            permit.check()?;
             let key = action["id"].as_str().ok_or("前置操作缺少标识")?;
             if super::prepare::action(&self.config, &self.maa, id, key).await? != 0 {
                 return Err("前置操作失败".into());
@@ -229,6 +230,7 @@ impl Runner {
         let callback = Arc::new(move |message: &str, details: &str| {
             maa::emit_callback_event(&events, message, details)
         });
+        permit.check()?;
         if !state.connected {
             let config = discover(self.maa.clone(), controller, &instance["savedDevice"]).await?;
             maa::connect_controller(self.maa.clone(), id.to_owned(), config, callback.clone())
@@ -250,6 +252,7 @@ impl Runner {
         }
         tokio::time::timeout(Duration::from_secs(60), async {
             loop {
+                permit.check()?;
                 let state = maa::get_instance_state(&self.maa, id)?;
                 if state.connected && state.resource_loaded {
                     return Ok::<(), String>(());
@@ -259,7 +262,15 @@ impl Runner {
         })
         .await
         .map_err(|_| "控制器或资源初始化超时")??;
-        if self.config.snapshot().revision != snapshot.revision {
+        let latest = self.config.snapshot();
+        if latest.revision != snapshot.revision
+            && (items(&latest.value["instances"])
+                .iter()
+                .find(|v| v["id"] == id)
+                != Some(instance)
+                || latest.value["globalOptionValues"] != config["globalOptionValues"]
+                || latest.value["settings"]["tcpCompatMode"] != config["settings"]["tcpCompatMode"])
+        {
             return Err("加载期间配置已变化".into());
         }
         if maa::is_running(&self.maa, id)? {
@@ -283,7 +294,15 @@ impl Runner {
         } else if let Err(err) = &result {
             log::error!("Failed to start {id}: {err}");
         }
-        let record = run.finish(result.as_ref().ok(), Outcome::Rejected);
+        let fallback = if result
+            .as_ref()
+            .is_err_and(|e| e == "MXU_PRE_ACTION_CANCELLED")
+        {
+            Outcome::Stopped
+        } else {
+            Outcome::Rejected
+        };
+        let record = run.finish(result.as_ref().ok(), fallback);
         drop(result);
         let outcome = record.outcome.preference();
         record.save(self.config.data()).await;
@@ -371,9 +390,10 @@ impl RunPlan {
     ) -> Result<Vec<i64>, String> {
         let id = self.0.instance_id.clone();
         let run = Run::new(&id, Trigger::Manual);
-        let result = maa::Reservation::acquire(maa)?
-            .submit(events.clone(), self.0)
-            .await;
+        let result = match maa::Reservation::acquire(maa, &id) {
+            Ok(permit) => permit.submit(events.clone(), self.0).await,
+            Err(error) => Err(error),
+        };
         let response = result
             .as_ref()
             .map(|group| group.ids().to_vec())

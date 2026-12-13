@@ -2169,6 +2169,11 @@ pub fn take_stop_request(state: &MaaState, instance_id: &str) -> bool {
 pub fn stop_task(state: &MaaState, instance_id: &str) -> Result<(), String> {
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
+    state
+        .pre_action_stop_requests
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(instance_id.to_owned());
     instance.start_generation = instance.start_generation.wrapping_add(1);
     let Some(tasker) = instance.tasker.as_ref() else {
         instance.stop_in_progress = true;
