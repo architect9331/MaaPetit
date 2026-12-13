@@ -5,33 +5,33 @@ edition = "2021"
 publish = false
 
 [dependencies]
-maapetit-telemetry.workspace = true
+maapetit-hdr.workspace = true
 maapetit-platform.workspace = true
 maapetit-storage.workspace = true
-maapetit-hdr.workspace = true
-log = "0.4"
-chrono = "0.4"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-regex = "1.10"
-base64 = "0.22"
-tokio = { version = "1", features = ["macros", "rt", "sync", "net", "rt-multi-thread", "time"] }
-reqwest = { version = "0.12", features = ["blocking"] }
-libc = "0.2.180"
-semver = "1.0"
+maapetit-telemetry.workspace = true
+log.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+base64.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "net", "rt-multi-thread", "time"] }
+reqwest = { workspace = true, features = ["blocking"] }
+libc.workspace = true
+semver.workspace = true
 notify-rust = "4"
-shell-words = "1.1.1"
-maa-framework = { version = "1.22.0", features = ["dynamic"] }
-sha2 = "0.10"
+shell-words.workspace = true
+maa-framework.workspace = true
+sha2.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 libloading = "=0.8.9"
-winsafe = { version = "0.0.28", features = [
+winsafe = { workspace = true, features = [
     "advapi",
     "kernel",
     "user",
 ] }
-windows = { version = "0.61.3", features = [
+windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",

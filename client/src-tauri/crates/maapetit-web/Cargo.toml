@@ -5,24 +5,24 @@ edition = "2021"
 publish = false
 
 [dependencies]
-maapetit-maa.workspace = true
-maapetit-telemetry.workspace = true
-maapetit-platform.workspace = true
 maapetit-account.workspace = true
 maapetit-aggregator.workspace = true
 maapetit-config.workspace = true
-maapetit-core = { path = "../maapetit-core" }
+maapetit-core.workspace = true
+maapetit-maa.workspace = true
+maapetit-platform.workspace = true
 maapetit-storage.workspace = true
-axum = { version = "0.7", features = ["ws"] }
-base64 = "0.22"
-log = "0.4"
-reqwest = "0.12"
+maapetit-telemetry.workspace = true
+axum = { workspace = true, features = ["ws"] }
+base64.workspace = true
+log.workspace = true
+reqwest.workspace = true
 rust-embed = "8"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sysinfo = "0.32"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
+serde.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
 tower-http = { version = "0.5", features = ["cors", "fs"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61.3", features = ["Win32_Foundation"] }
+windows = { workspace = true, features = ["Win32_Foundation"] }
