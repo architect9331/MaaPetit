@@ -16,6 +16,7 @@
 - [功能与任务队列](manual/features/README.md)：四套内置预设、单条或队列执行、游戏自动启停、定时任务与 Webhook 推送。
   - [日常领奖与自动寻路](manual/features/daily.md)：飞件箱、活动中心、足迹手册、万象收藏、星空街市每日交游、兑换码与 3D 自动寻路。
   - [自动钓鱼](manual/features/fishing.md)：海岸巡逻、星空街市绕桥与定点钓鱼三种模式，含金边筛选、焕彩鱼获统计与自动进食保护。
+  - [鱼塘自动钓鱼](manual/features/pond-fishing.md)：沿白线跑道巡逻的鱼塘钓鱼，紧贴岸边铺线、环塘闭环与折返线、AI 水面识别与参数选项。
   - [自动做菜](manual/features/cooking.md)：灶台连续烹饪、自选食材品质范围与高品质确认弹窗处理。
   - [自动砍树](manual/features/tree-chopping.md)：沿白线路线自动砍树，路线铺法与参数选项。
   - [常驻辅助（11 项）](manual/features/resident-assist.md)：手动探索期间的 11 项后台辅助、全局热键、对话菜单避让与自动拾取过滤。

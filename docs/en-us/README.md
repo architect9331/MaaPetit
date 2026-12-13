@@ -16,6 +16,7 @@ Practical setup and feature guides for *Petit Planet* PC players.
 - [Features & Task Queue](manual/features/README.md): Built-in presets, single-task and queue controls, special actions, auto launch/close, schedules, and webhooks.
   - [Daily Claims & Auto-Navigation](manual/features/daily.md): Mailbox, Event Center, Loomi Footprints, Encyclopedia, Galactic Bazaar daily social rewards, gift codes, and 3D beacon navigation.
   - [Auto-Fishing](manual/features/fishing.md): Coastal patrol, Galactic Bazaar arch bridge, and spot fishing modes, including golden-rim filters, radiant catch tracking, and auto-eat protection.
+  - [Pond Auto-Fishing](manual/features/pond-fishing.md): White-line pond patrol, flush bank track, pond loops and fold-back routes, AI water detection, and options.
   - [Auto-Cooking](manual/features/cooking.md): Continuous stovetop cooking with configurable ingredient quality ranges and confirmation handling.
   - [Auto Tree Chopping](manual/features/tree-chopping.md): Chops trees along a white-line route; route layout and options.
   - [Resident Assist (11 Items)](manual/features/resident-assist.md): Real-time exploration helpers, global hotkeys, dialogue menu protection, and 3-toggle pickup filters.
