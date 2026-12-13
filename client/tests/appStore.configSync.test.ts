@@ -232,7 +232,7 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(useAppStore.getState().instances[0].selectedTasks[0].enabled).toBe(false);
   });
 
-  it('skips saveConfig when only runtime-only isRunning changes via restoreBackendStates', async () => {
+  it('restores a scheduled run on reconnect without echoing runtime state to config', async () => {
     setTauriEnv(true);
     useAppStore.getState().importConfig(makeConfig());
     useAppStore.getState().setConfigPersistenceReady(true);
@@ -244,6 +244,7 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
           resourceLoaded: true,
           taskerInited: true,
           isRunning: true,
+          activeRun: { id: 'run-1', policy: 'daily', startedAt: 42, trigger: 'schedule' },
           taskRunState: {
             statuses: { 'task-1': 'running' },
             mappings: { '101': 'task-1' },
@@ -260,6 +261,9 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     });
 
     expect(useAppStore.getState().instances[0].isRunning).toBe(true);
+    expect(useAppStore.getState().scheduleExecutions['tab-1']).toEqual({
+      policyName: 'daily', startTime: 42,
+    });
     expect(hasPendingConfigSave()).toBe(false);
 
     await vi.advanceTimersByTimeAsync(1000);
