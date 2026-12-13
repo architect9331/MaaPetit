@@ -3,7 +3,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useShallow } from 'zustand/react/shallow';
 
-import { useFishingStore } from '@/services/fishingService';
 import { useAppStore } from '@/stores/appStore';
 import type { TaskRunStatus } from '@/stores/types';
 import type { FishingOverlayShowMode } from '@/types/config';
@@ -12,12 +11,10 @@ import { isTauri } from '@/utils/paths';
 import { loggers } from '@/utils/logger';
 
 const FISHING_TASK_ENTRIES = new Set([
-  'MaaPetit_Fishing',
+  'MaaPetit_InlandLakeFishing',
   'MaaPetit_CoastalFishing',
   'MaaPetit_BazaarBridgeFishing',
 ]);
-
-type QuickFishingStatus = 'idle' | 'starting' | 'fishing' | 'stopping';
 
 function isFishingTask(
   task: Pick<SelectedTask, 'taskName' | 'customName'>,
@@ -38,16 +35,11 @@ function isFishingTask(
  * 若计入会导致「仅钓鱼挂机时显示」无法自动隐藏、且悬浮窗抬头一直停在「挂机中」。
  */
 export function isFishingOverlayActive(params: {
-  quickFishingStatus: QuickFishingStatus;
   instances: ReadonlyArray<Pick<Instance, 'id' | 'isRunning' | 'selectedTasks'>>;
   instanceTaskRunStatus?: Readonly<Record<string, Readonly<Record<string, TaskRunStatus>> | undefined>>;
   projectInterface: Pick<ProjectInterface, 'task'> | null | undefined;
 }): boolean {
-  const { quickFishingStatus, instances, instanceTaskRunStatus, projectInterface } = params;
-
-  if (quickFishingStatus === 'starting' || quickFishingStatus === 'fishing') {
-    return true;
-  }
+  const { instances, instanceTaskRunStatus, projectInterface } = params;
 
   const taskEntriesByName = new Map<string, string>();
   for (const def of projectInterface?.task ?? []) {
@@ -114,17 +106,14 @@ export function useFishingOverlaySync(ready: boolean) {
     })),
   );
 
-  const quickFishingStatus = useFishingStore((state) => state.status);
-
   const fishingActive = useMemo(
     () =>
       isFishingOverlayActive({
-        quickFishingStatus,
         instances,
         instanceTaskRunStatus,
         projectInterface,
       }),
-    [quickFishingStatus, instances, instanceTaskRunStatus, projectInterface],
+    [instances, instanceTaskRunStatus, projectInterface],
   );
 
   // 监听悬浮窗内的交互回写（拖动位置、点击抬头展开/收起、切换穿透锁定）
