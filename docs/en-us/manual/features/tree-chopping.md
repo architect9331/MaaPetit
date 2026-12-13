@@ -11,6 +11,19 @@ These modes work without road markers. Use the Chinese game UI on flat ground wi
 
 For regular plantations, **Two rows** starts between the top two trees. Keep at least three pairs visible below the player on the map. The route follows one row and returns along the other.
 
+### Comparing orchard pacing
+
+**Map selection · Run** and **Two rows** both offer an **Orchard pace** setting. A is the default.
+
+| Pace | After pickup | When to use |
+| --- | --- | --- |
+| A · Steady | Finish reading wood receipts in place before opening the map to plan the next step | First runs, complicated surroundings or heavy occlusion |
+| B · Faster | After wood arrives and the pickup prompt clears, start toward a neighbor in the same row while continuing to read the current tree's receipts | Regularly spaced trees on level ground with visible trunks and ground |
+
+B checks the direction of motion in the game view. It holds off or stops the early move at turns, when the position or receipts are uncertain, or when tracking fails. It still checks the map before the next tree. Both modes share daily records. Switching modes cannot reset the swing budget.
+
+Choose two comparable groups of unattempted trees on the same flat plot. Use the same heading, limit and food settings. Open `comparison.html` in the orchard folder to see the latest run with swings for each mode. Compare confirmed trees, attributed wood and visible missed drops before comparing time per tree. Swing gaps include only consecutive trees with confirmed receipts. The `runs/` folder keeps individual records, including verified pickups from interrupted runs.
+
 Movement uses 40–200 ms segments with combined directions. The planner corrects heading and distance from the measured position after each short leg. If the canopy obscures the player, the camera turns briefly and returns to its original heading. The final step faces the trunk and uses the measured gap.
 
 Each matching position has a budget of three swings per game day. Before holding the action button for up to 2.6 seconds, the task reserves the remaining budget in one operation. Misses, exhaustion and interruptions do not refund the reservation. Restarting skips positions attempted that day. Exclude manually harvested trees and check the selection again if map coordinates change.

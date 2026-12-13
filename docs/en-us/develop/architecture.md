@@ -123,6 +123,8 @@ Both experimental [orchard routes](../manual/features/tree-chopping.md) handle o
 | `orchard_navigation.py` | Lock a reachable target and plan each movement leg and final facing step from measured positions | Simulate yaw, acceleration errors, stalls and row changes |
 | `action/tree_chopping_orchard.py` | Execute movement, camera and map actions through Runtime. Reserve daily swings before input and release controls on interruption | Focus, key release, food, action timing and restart behavior |
 | `orchard_harvest.py` | Associate new receipts with stamina readings and supply one set of counts to the overlay and the local record | Separate earlier drops, direct pickups, recovered items and unconfirmed hits |
+| `orchard_flow.py` | Track trunk and ground features during B's pickup loop and decide whether to take each early step | Cancel remaining steps on occlusion, stalls, direction mismatch or a new pickup prompt |
+| `orchard_report.py` | Record swing times, map reads, wood and interruptions consistently for both modes | Preserve the last nonempty run for each pace and individual trial records |
 
 `Route.approach` accepts a function that executes one short leg and returns a measured position. Only completed legs with plausible displacement update `MotionHistory`. Each measurement updates the remaining path. Similar costs on opposite sides of a tree favor the current side. Arrival at a stand is a navigation result. Harvest verification independently requires stamina readings and consecutive frames of new wood notifications.
 

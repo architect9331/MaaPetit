@@ -26,8 +26,10 @@ from maapetit.agent.orchard import (
     player, project, read_receipt, register, visible_score,
 )
 from maapetit.agent.orchard_harvest import Attempt, HarvestLog
+from maapetit.agent.orchard_flow import MovingPickup, look_while_walking
 from maapetit.agent.orchard_map import Atlas, OX, OY, Selection, publish, terrain
 from maapetit.agent.orchard_navigation import Approach, Route, Travel
+from maapetit.agent.orchard_report import RunTiming, save_trial
 from maapetit.agent.progress_overlay import progress_overlay
 from maapetit.agent.task_control import TaskStopped
 from . import tree_chopping as tc
@@ -41,6 +43,7 @@ class Options:
     heading: int
     auto_eat: bool
     selection: Selection | None
+    pace: str = "steady"
 
     @classmethod
     def parse(cls, params: Mapping[str, object]) -> Options:
@@ -59,7 +62,10 @@ class Options:
         if direction not in ("north", "south") or not isinstance(eat, bool):
             raise OrchardError("请核对镜头朝向和自动进食设置")
         selection = Selection.parse(str(params.get("orchard_code", ""))) if mode == "orchard_select" else None
-        return cls(mode, interval, limit, 1 if direction == "north" else -1, eat, selection)
+        pace = str(params.get("orchard_pace", "steady"))
+        if pace not in ("steady", "flow"):
+            raise OrchardError("未知林区节奏")
+        return cls(mode, interval, limit, 1 if direction == "north" else -1, eat, selection, pace)
 
 
 def _folder() -> Path:
@@ -110,6 +116,8 @@ class Ledger:
 class Controller:
     display: Callable[[str], None] | None = None
     goal = 0
+    moving: MovingPickup | None = None
+    timing: RunTiming | None = None
 
     def __init__(self, rt: tc.Runtime, options: Options):
         self.rt = rt
@@ -130,17 +138,24 @@ class Controller:
         subtitle = "　".join(f"{name} × {count}" for name, count in self.book.total.items()) or "尚未拾取"
         attributed = self.book.attributed.total()
         try:
-            self.display(f"林区 · {phase}\n已确认 {len(self.book.confirmed)} / {self.goal or '—'}　"
+            label = "B" if self.opts.pace == "flow" else "A"
+            self.display(f"林区 {label} · {phase}\n已确认 {len(self.book.confirmed)} / {self.goal or '—'}　"
                          f"关联木材 {attributed}　总计 {self.book.total.total()}\n{subtitle}")
         except (OSError, RuntimeError):
             self.display = None
 
-    def save_progress(self) -> None:
-        write_json(self.folder / "last_run.json", {
+    def save_progress(self, *, final: bool = False, finished: bool = False) -> None:
+        result: dict[str, object] = {
             "day": self.ledger.day,
             "map": self.opts.selection.version if self.opts.selection else "two_rows",
+            "pace": self.opts.pace,
             **self.book.snapshot(),
-        })
+        }
+        if self.timing is not None:
+            result["timing"] = self.timing.summary(self.book, self.goal, time.monotonic(), finished)
+        write_json(self.folder / "last_run.json", result)
+        if final and self.timing is not None and self.timing.swing_at:
+            save_trial(self.folder, self.opts.pace, result)
 
     def guard(self) -> None:
         if self.rt.stopped:
@@ -206,7 +221,7 @@ class Controller:
         if not map_open(self.rt.capture(), self.rt.capture_vertical_scale):
             raise OrchardError("未确认地图，拒绝切换")
         tc._hold_binding_timed(self.adapter, "map", .14)
-        self.rt.sleep(.35)
+        self.rt.sleep(.10 if self.opts.pace == "flow" else .35)
         self._wait_map(False)
         self.hud()
 
@@ -215,13 +230,20 @@ class Controller:
         if not map_open(self.rt.capture(), self.rt.capture_vertical_scale):
             self.hud()
             tc._hold_binding_timed(self.adapter, "map", .14)
-            self.rt.sleep(.45)
+            self.rt.sleep(.12 if self.opts.pace == "flow" else .45)
         frame = self._wait_map(True)
         try:
-            try:
-                player(frame, scale=self.rt.capture_vertical_scale)
-            except OrchardError:
-                # 视口可能停留在刚刚拖动过的位置。复用主线地图搜索，避免把边缘箭头当玩家。
+            for retry in range(2 if self.opts.pace == "flow" else 1):
+                try:
+                    player(frame, scale=self.rt.capture_vertical_scale)
+                    break
+                except OrchardError:
+                    if self.opts.pace != "flow" or retry:
+                        continue
+                    # 快速开图时名牌可能晚于底图出现，再确认后才允许拖动。
+                    self.rt.sleep(.23)
+                    frame = self._wait_map(True)
+            else:
                 found = locate_player_on_map_4way(self.rt, max_swipes=8)
                 if not found["found"] or found["frame"] is None:
                     raise OrchardError("当前视野找不到角色，请打开地图重新定位") from None
@@ -229,6 +251,8 @@ class Controller:
                 player(frame, scale=self.rt.capture_vertical_scale)
             if scan:
                 self.scan(frame)
+            elif self.timing is not None:
+                self.timing.map_reads += 1
         finally:
             if not self.rt.stopped and self.adapter.foreground() and self.adapter.generation == self.generation:
                 if map_open(self.rt.capture(), self.rt.capture_vertical_scale):
@@ -285,6 +309,14 @@ class Controller:
         if pulses:
             self.rt.sleep(.20)
 
+    def view_steps(self, steps: tuple[Pulse, ...]) -> tuple[Pulse, ...]:
+        if len(steps) >= 3 and visible_score(self.hud()) < .25:
+            adjusted = look_while_walking(steps)
+            if self.timing is not None and adjusted != steps:
+                self.timing.look_moves += 1
+            return adjusted
+        return steps
+
     def prompt(self, frame: Frame) -> bool:
         hit = self.pickup.detect(frame, runtime=self.rt)
         return hit is not None and hit.label == PICKUP_LABEL_PICK
@@ -314,8 +346,11 @@ class Controller:
         self.guard()
         start = time.monotonic()
         tc._hold_binding_timed(self.adapter, "interact", 1.05)
+        motion = self.moving if attempt is not None and not recovery else None
+        stepped = False
         for _ in range(32):
-            self.rt.sleep(.11)
+            self.rt.sleep(.018 if stepped else .11)
+            stepped = False
             current = self.hud()
             previous = tracker.total.copy()
             tracker.observe(*self.read_feed(current))
@@ -326,8 +361,23 @@ class Controller:
                 self.save_progress()
                 self.status(f"本次拾取木材 {tracker.total.total()} 份")
             elapsed = time.monotonic() - start
-            if elapsed >= 6.2 or (tracker.settled(elapsed) and not self.prompt(current)):
+            if elapsed >= 6.2:
                 break
+            if motion is not None:
+                prompt = self.prompt(current)
+                step = motion.next_step(current, elapsed, wood=tracker.total.total(), prompt=prompt)
+                if step is not None:
+                    if motion.sent == 1:
+                        self.status(f"边走边核验 · 前往 {motion.transfer.next_tree.name}")
+                    self.pulse(step)
+                    stepped = True
+                    continue
+                if tracker.settled(elapsed) and not prompt:
+                    break
+            elif tracker.settled(elapsed) and not self.prompt(current):
+                break
+        if motion is not None and motion.sent:
+            self.rt.sleep(.18)
         return tracker.total
 
     def peek(self, frame: Frame) -> None:
@@ -400,8 +450,12 @@ class Controller:
         try:
             self.adapter._down(key)
             start = time.monotonic()
+            if self.timing is not None:
+                self.timing.swing_at[tree.name] = start
             # 按实际经过时间调度。在松开鼠标之后才做数字 OCR 和写盘。
-            for deadline in (.65, 1.28, 1.94, duration):
+            checks = (.65, .92, 1.12, 1.28, 1.80, 1.94, 2.22, duration) if self.opts.pace == "flow" else (
+                .65, 1.28, 1.94, duration)
+            for deadline in checks:
                 if deadline > duration:
                     continue
                 self.adapter.wait(max(0., start + deadline - time.monotonic()), restore=False)
@@ -409,8 +463,14 @@ class Controller:
                 if deadline == duration or time.monotonic() - start >= duration:
                     break
                 sample = self.rt.capture()
-                samples.append(sample)
-                if self.food.inspect(sample).hunger_zero:
+                status = self.food.inspect(sample)
+                exhausted = status.hunger_zero or (
+                    self.opts.pace == "flow" and status.hud_visible and status.low_stamina_toast)
+                if deadline in (.65, 1.28, 1.94) or exhausted:
+                    samples.append(sample)
+                if exhausted:
+                    if self.timing is not None:
+                        self.timing.short_holds += 1
                     break
         finally:
             tc._release_binding(self.adapter, key)
@@ -469,9 +529,31 @@ class Controller:
         if not self.prompt(frame):
             self.rt.sleep(.36)
             frame = self.hud()
-        self.collect(frame, attempt)
+        motion = None
+        if (self.opts.pace == "flow" and len(self.book.attempts) < self.goal and attempt.hit
+                and attempt.levels[-1] > 0 and self.prompt(frame)):
+            transfer = route.preview(visit)
+            if transfer is not None:
+                motion = MovingPickup(transfer, attempt.levels[0] - attempt.levels[-1])
+        self.moving = motion
+        try:
+            self.collect(frame, attempt)
+        finally:
+            self.moving = None
+            if motion is not None and self.timing is not None:
+                self.timing.early_moves += int(motion.sent > 0)
+                self.timing.fallbacks += int(bool(motion.stopped))
         measured = None
-        if attempt.hit:
+        if motion is not None and motion.sent:
+            # 先结束上一棵的通知窗口，然后再按 M。不能把新地点的第二次拾取计入原树。
+            if motion.stopped:
+                self.rt.log(f"{tree.name} 预走停止，{motion.stopped}，重新定位", detail=True)
+            measured = travel((), motion.transfer.next_tree.stand())
+            current = self.hud()
+            if self.prompt(current):
+                self.collect(current, attempt if route.near_target(tree, measured) else None, recovery=True)
+            measured = route.rejoin(motion.transfer, measured, travel)
+        elif attempt.hit:
             current = self.hud()
             if self.prompt(current):
                 self.collect(current, attempt, recovery=True)
@@ -493,6 +575,20 @@ class Controller:
         if self.opts.mode == "orchard_scan":
             self.map_frame(scan=True)
             return True
+        self.timing = RunTiming(time.monotonic())
+        finished = False
+        try:
+            finished = self._execute_route()
+            return finished
+        finally:
+            if self.timing.swing_at:
+                try:
+                    self.save_progress(final=True, finished=finished)
+                except OSError as err:
+                    # 比较页不可写时仍需保留原始的停止信号。
+                    self.rt.log(f"林区对比记录保存失败，{err}", after_stop=True)
+
+    def _execute_route(self) -> bool:
         if map_open(self.rt.capture(), self.rt.capture_vertical_scale):
             self.close_map()
         selection = self.opts.selection
@@ -525,7 +621,7 @@ class Controller:
 
         for i in range(self.goal):
             self.status(f"前往第 {i+1} 棵")
-            visit = navigator.approach(at, travel)
+            visit = navigator.approach(at, travel, prepare=self.view_steps if self.opts.pace == "flow" else None)
             measured = self.harvest(visit, navigator, travel)
             if i + 1 < self.goal:
                 at = measured or self.position(base, visit.tree.foot(), canvas)

@@ -76,6 +76,7 @@
           "option": [
             "TreeChopping_OrchardCode",
             "TreeChopping_OrchardHeading",
+            "TreeChopping_OrchardPace",
             "TreeChopping_OrchardMotion",
             "TreeChopping_AutoEat"
           ],
@@ -92,6 +93,7 @@
           "label": "$option.TreeChopping_Orchard.orchard",
           "option": [
             "TreeChopping_OrchardHeading",
+            "TreeChopping_OrchardPace",
             "TreeChopping_OrchardMotion",
             "TreeChopping_AutoEat"
           ],
@@ -575,6 +577,36 @@
             "MaaPetit_TreeChopping": {
               "custom_action_param": {
                 "orchard_heading": "south"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "TreeChopping_OrchardPace": {
+      "type": "select",
+      "label": "$option.TreeChopping_Orchard.pace",
+      "description": "$option.TreeChopping_Orchard.pace_hint",
+      "default_case": "steady",
+      "cases": [
+        {
+          "name": "steady",
+          "label": "$option.TreeChopping_Orchard.pace_steady",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "orchard_pace": "steady"
+              }
+            }
+          }
+        },
+        {
+          "name": "flow",
+          "label": "$option.TreeChopping_Orchard.pace_flow",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "orchard_pace": "flow"
               }
             }
           }

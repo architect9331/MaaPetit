@@ -7,6 +7,7 @@ import math
 
 from .img_types import Frame
 from .orchard import MotionHistory, OrchardError, Point, Pulse, Tree, aligned, movement
+from .orchard_flow import Transfer
 from .orchard_map import cell, clear_segment, next_stop, walkable
 
 # 只有完整执行并重新定位的动作才能进入位移历史。
@@ -108,7 +109,8 @@ class Route:
                 return at
         raise OrchardError("无法安全离开上一棵树，请确认位置")
 
-    def approach(self, start: Point, travel: Travel) -> Approach:
+    def approach(self, start: Point, travel: Travel, *,
+                 prepare: Callable[[tuple[Pulse, ...]], tuple[Pulse, ...]] | None = None) -> Approach:
         if not self.remaining:
             raise OrchardError("没有剩余树位")
         at = self._depart(start, self.last, travel)
@@ -144,6 +146,8 @@ class Route:
             pulses = tuple(movement(at, corrected, self.heading, self.interval))
             if not pulses:
                 raise OrchardError("站位过近且无法确认朝向")
+            if prepare is not None:
+                pulses = prepare(pulses)
             new = travel(pulses, dest)
             self.history.record(tree, at, new, pulses, self.heading)
             stalls = stalls + 1 if new.distance(at) < 2 else 0
@@ -160,6 +164,54 @@ class Route:
                     backed_out = True
                 tree, path = next_stop(self.grid, at, {tree.name: tree.center}, preferred=tree)
         raise OrchardError("未能确认正对树干的站位")
+
+    def preview(self, visit: Approach) -> Transfer | None:
+        """尝试预走同排相邻的一段，不删除下一棵，也不用预估坐标替代下一次定位。"""
+        tree = visit.tree
+        if not self.remaining or self.last != tree or abs(visit.at.y - tree.foot().y) > 5:
+            return None
+        if self.grid is None:
+            other = next(t for t in self.trees if t.name in self.remaining)
+        else:
+            try:
+                other, _ = next_stop(self.grid, tree.stand(), self.remaining)
+            except OrchardError:
+                return None
+        dx = other.center.x - tree.center.x
+        dy = other.foot().y - visit.at.y
+        if (tree.side != other.side or abs(dx) > 7 or not 25 <= abs(dy) <= 46
+                or abs(visit.at.x - tree.center.x) < 7):
+            return None
+        # 挥斧后可能紧贴树干。先从近侧退出，留给下一次地图核对一段制动距离。
+        edge = Point(tree.center.x - 6 * tree.side, visit.at.y)
+        exit_at = Point(tree.stand().x, visit.at.y)
+        goal = Point(other.stand().x, other.stand().y - math.copysign(3., dy))
+        corrected = self.history.correct(exit_at, goal)
+        if not self._near_tree(tree, edge, exit_at):
+            return None
+        if self.grid is not None and not all(clear_segment(self.grid, exit_at, pt) for pt in (goal, corrected)):
+            return None
+        if self.grid is None and not self._near_tree(tree, exit_at, goal):
+            return None
+        exit_steps = movement(edge, exit_at, self.heading, self.interval)
+        forward = movement(exit_at, corrected, self.heading, self.interval)
+        steps = tuple(exit_steps + forward)
+        if not exit_steps or not forward or sum(p.duration_ms for p in steps) > 1350:
+            return None
+        return Transfer(tree, other, steps)
+
+    def rejoin(self, segment: Transfer, at: Point, travel: Travel) -> Point:
+        """提前移动后只信新地图。若落在下一棵的占位边缘，按它的进入侧退出。"""
+        target = segment.next_tree
+        if self.last != segment.tree or self.remaining.get(target.name) != target.center:
+            raise OrchardError("提前走位的目标已失效")
+        if self.grid is None or walkable(self.grid, at):
+            return at
+        x, y = cell(at)
+        tx, ty = cell(target.foot())
+        if abs(x - tx) + abs(y - ty) <= 1:
+            return self._depart(at, target, travel)
+        return self._depart(at, segment.tree, travel)
 
     def near_target(self, tree: Tree, at: Point) -> bool:
         if self.last != tree or at.distance(tree.foot()) > 15:

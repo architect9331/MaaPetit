@@ -171,6 +171,7 @@ def test_selected_tree_keeps_preferred_side_unless_blocked():
 
 def fake_controller():
     c = Controller.__new__(Controller)
+    c.opts = config()
     c.book = HarvestLog()
     c.rt = MagicMock(stopped=False)
     c.adapter = MagicMock(generation=0)
@@ -297,8 +298,10 @@ def test_scan_has_no_swing_or_move():
     c.walk.assert_not_called()
 
 
-def test_map_opens_after_black_frames_and_waits_for_hud():
+@pytest.mark.parametrize("pace", ["steady", "flow"])
+def test_map_opens_after_black_frames_and_waits_for_hud(pace):
     c = fake_controller()
+    c.opts = config(orchard_pace=pace)
     c.vision = MagicMock()
     c.rt.capture_vertical_scale = 1.
     black = np.zeros((720,1280,3),np.uint8)
