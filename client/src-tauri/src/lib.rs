@@ -437,7 +437,7 @@ pub fn run() {
             // 文件操作命令
             commands::core_bridge::read_local_file,
             commands::core_bridge::read_local_file_base64,
-            commands::core_bridge::local_file_exists,
+            commands::core_bridge::preflight,
             commands::core_bridge::get_exe_dir,
             commands::core_bridge::get_data_dir,
             commands::core_bridge::clear_log_files,

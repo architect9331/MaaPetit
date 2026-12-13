@@ -104,6 +104,14 @@ impl Runner {
         if !items(&instance["preActions"]).is_empty() || instance["preAction"].is_object() {
             return Err("前置操作需要桌面确认".into());
         }
+        let reminders = super::preflight::reminders(
+            project,
+            &config["globalOptionValues"]["GameKeysMove"],
+            items(&instance["tasks"]),
+        );
+        if !reminders.is_empty() {
+            return Err(format!("运行前检查需要确认: {reminders:?}"));
+        }
         let controller = named(&project["controller"], &instance["controllerName"])?;
         let resource = named(&project["resource"], &instance["resourceName"])?;
         if controller["permission_required"] == true && !maapetit_core::is_elevated() {

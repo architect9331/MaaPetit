@@ -577,8 +577,12 @@ pub fn read_local_file_base64(filename: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn local_file_exists(filename: String) -> Result<bool, String> {
-    runtime::local_file_exists(filename)
+pub fn preflight(
+    project: State<'_, Arc<AppConfigState>>,
+    movement: Value,
+    tasks: Vec<Value>,
+) -> Vec<maapetit_app::preflight::Reminder> {
+    maapetit_app::preflight::reminders(project.interface().unwrap_or(&Value::Null), &movement, &tasks)
 }
 
 #[tauri::command]

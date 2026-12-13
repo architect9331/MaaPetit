@@ -524,6 +524,7 @@ protected_routes! {
     post "/aggregator/mutate" => aggregator::aggregator_mutate,
     get "/aggregator/status" => aggregator::aggregator_status,
     post "/aggregator/cache/clear" => aggregator::aggregator_clear,
+    post "/preflight" => project::preflight,
     get "/interface" => project::get_interface,
     get "/account-state" => account::get_account_state,
     get "/redeem-codes" => account::get_redeem_codes_state,

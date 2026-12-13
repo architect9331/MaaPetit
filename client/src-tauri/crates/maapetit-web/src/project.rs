@@ -46,3 +46,18 @@ pub(super) async fn put_config(
         Err(_) => StatusCode::CONFLICT.into_response(),
     }
 }
+
+/// Check bindings only. Browser requests never resolve launcher paths.
+pub(super) async fn preflight(
+    State(state): State<WebState>,
+    Json(movement): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    Json(maapetit_app::preflight::reminders(
+        state
+            .app_config
+            .interface()
+            .unwrap_or(&serde_json::Value::Null),
+        &movement,
+        &[],
+    ))
+}
