@@ -5337,24 +5337,25 @@ class CoastalFishingAction(CustomAction):
                             prev_motion_frame = None
                             _sync_sprint(frame, now, want=True)
                             continue
-                    # 90° 死角/前方大面积深水：不能压 W，但也不要站着。
-                    # 松开 W，按住转弯方向的横移键 + 转视角，贴墙滑转；转出来后再恢复 W。
+                    # 90° 死角：改成 45° 斜移——保留 W，同时按横移键，视角只转一半，
+                    # 走出“前进+侧移”的对角线，而不是完全松 W 做 90° 纯侧滑。
                     strafe_corner = (
                         always_sprint
                         and stall_ticks < 2
                         and corner_continuous_ticks < _CORNER_CONTINUOUS_MAX_TICKS
                     )
                     if strafe_corner:
-                        if walking:
-                            adapter._up(fwd_b)
-                            walking = False
+                        if not walking:
+                            adapter._down(fwd_b)
+                            walking = True
                         corner_continuous_ticks += 1
                         turn_key = "left" if steer_dx < 0 else "right"
                         turn_b = adapter.bindings.get(turn_key)
                         if turn_b is not None:
                             adapter._down(turn_b)
                             try:
-                                _nav_ctrl.relative_camera(runtime.controller, steer_dx, 0, humanize=False)
+                                half_dx = int(round(steer_dx * 0.5))
+                                _nav_ctrl.relative_camera(runtime.controller, half_dx, 0, humanize=False)
                                 last_err_x = err_x
                                 runtime.sleep(0.10)
                             finally:
