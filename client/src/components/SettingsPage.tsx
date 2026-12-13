@@ -249,9 +249,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       items.push({ id: 'task-settings', labelKey: 'settings.taskSettings' });
     }
     items.push({ id: 'general', labelKey: 'settings.general' });
-    if (tauriRuntime) {
-      items.push({ id: 'notification', labelKey: 'notification.title' });
-    }
+    items.push({ id: 'notification', labelKey: 'notification.title' });
     items.push({ id: 'hotkeys', labelKey: 'settings.hotkeys' });
     if (tauriRuntime) {
       items.push({ id: 'ai-assistant', labelKey: 'settings.aiAssistant' });
@@ -405,7 +403,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
 
             {effectiveSection === 'general' && <GeneralSection />}
 
-            {effectiveSection === 'notification' && tauriRuntime && <NotificationSection />}
+            {effectiveSection === 'notification' && <NotificationSection />}
 
             {effectiveSection === 'hotkeys' && <HotkeySection />}
 

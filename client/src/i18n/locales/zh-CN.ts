@@ -2040,6 +2040,7 @@ export default {
     reportDispatchError: '通知命令执行失败，请检查通知设置。',
   },
   notification: {
+    hiddenFields: '已保存的渠道凭据不会回显。留空保留原配置，更换地址时请重新填写请求头和正文。',
     deliveryStatus: { accepted: "已受理", failed: "失败", partial: "部分受理", unknown: "结果未知", not_attempted: "未尝试" },
     deliveryPhase: { validation: "校验", token: "获取令牌", connect: "连接准备", send: "发送", response: "响应", finished: "完成" },
     deliverySegments: "已受理 {{accepted}}/{{total}} 段",

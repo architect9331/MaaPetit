@@ -210,6 +210,45 @@ fn merge_options(target: &mut Value, options: &Value) {
     }
 }
 
+/// Channels are replaced as units. Never attach stored headers or body to a new endpoint.
+fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, CommitError> {
+    let mut channels = Vec::new();
+    for item in unique(&incoming["configs"])? {
+        let old = previous(&previous_settings["configs"], item);
+        let (fields, secret) = match item["type"].as_str() {
+            Some("customWebhook") => (&["url", "headers", "body"][..], "url"),
+            Some("legacyWebhook") => (&["url"][..], "url"),
+            Some("qqBot") => (
+                &["appId", "appSecret", "userOpenid", "format"][..],
+                "appSecret",
+            ),
+            _ => return Err(CommitError::Invalid("未知通知渠道")),
+        };
+        let mut channel = select(item, &["id", "type"]);
+        if !item[secret].as_str().is_some_and(|v| !v.is_empty()) && old["type"] == item["type"] {
+            channel = old;
+            if item["type"] == "qqBot" {
+                channel["format"] = item["format"].clone();
+            }
+        } else {
+            replace(&mut channel, item, fields);
+        }
+        channels.push(channel);
+    }
+    Ok(json!({"delivery":select(&incoming["delivery"],DELIVERY),"configs":channels}))
+}
+
+/// No free-form payloads, URLs, identifiers or secrets in the browser snapshot.
+const DELIVERY: &[&str] = &[
+    "enable",
+    "sendWhenComplete",
+    "sendWhenError",
+    "sendWhenStopped",
+    "sendOnRadiantCatch",
+    "detailLevel",
+    "includeFishingStats",
+];
+
 impl AppConfigState {
     /// Global and per-task options share the same declaration and privacy rules.
     fn globals(&self, config: &Value) -> Value {
@@ -227,6 +266,15 @@ impl AppConfigState {
         let mut view = select(data, ROOT);
         view["version"] = data["version"].clone();
         view["settings"] = select(&data["settings"], SETTINGS);
+        let notify = &data["settings"]["externalNotification"];
+        if let Some(channels) = notify["configs"].as_array() {
+            let visible: Vec<_> = channels
+                .iter()
+                .map(|v| select(v, &["id", "type", "format"]))
+                .collect();
+            view["settings"]["externalNotification"] =
+                json!({"delivery":select(&notify["delivery"],DELIVERY),"configs":visible});
+        }
         let mirror = &data["settings"]["mirrorChyan"];
         if mirror.is_object() {
             let mut public = select(mirror, UPDATE);
@@ -277,6 +325,11 @@ impl AppConfigState {
         let mut config = (*snapshot.value).clone();
         replace(&mut config, incoming, ROOT);
         replace(&mut config["settings"], &incoming["settings"], SETTINGS);
+        let notify = &incoming["settings"]["externalNotification"];
+        if notify.is_object() {
+            config["settings"]["externalNotification"] =
+                notifications(&config["settings"]["externalNotification"], notify)?;
+        }
         let mirror = &incoming["settings"]["mirrorChyan"];
         if mirror.is_object() {
             replace(&mut config["settings"]["mirrorChyan"], mirror, UPDATE);
@@ -408,5 +461,17 @@ mod tests {
         store.apply_web(change(1, read)).unwrap();
         assert_eq!(store.snapshot().value["instances"][0]["id"], "b");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hidden_headers_survive_reload_but_never_move_to_a_new_destination() {
+        let saved = json!({"configs":[{"id":"a","type":"customWebhook","url":"original","headers":"private"}]});
+        let mut browser = json!({"configs":[{"id":"a","type":"customWebhook","url":""}]});
+        assert_eq!(
+            notifications(&saved, &browser).unwrap()["configs"][0]["headers"],
+            "private"
+        );
+        browser["configs"][0]["url"] = json!("replacement");
+        assert!(notifications(&saved, &browser).unwrap()["configs"][0]["headers"].is_null());
     }
 }

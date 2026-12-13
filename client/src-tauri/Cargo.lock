@@ -3264,6 +3264,7 @@ dependencies = [
  "maapetit-config",
  "maapetit-core",
  "maapetit-maa",
+ "maapetit-notification",
  "maapetit-platform",
  "maapetit-storage",
  "maapetit-telemetry",

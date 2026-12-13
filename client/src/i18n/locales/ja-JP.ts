@@ -2074,6 +2074,7 @@ export default {
     reportDispatchError: '通知コマンドの実行に失敗しました。通知設定を確認してください。',
   },
   notification: {
+    hiddenFields: '保存済みの認証情報は非表示です。空欄で設定を維持します。URL 変更時はヘッダーと本文を再入力してください。',
     deliveryStatus: { accepted: "受理済み", failed: "失敗", partial: "一部受理", unknown: "結果不明", not_attempted: "未試行" },
     deliveryPhase: { validation: "検証", token: "トークン", connect: "接続準備", send: "送信", response: "応答", finished: "完了" },
     deliverySegments: "{{accepted}}/{{total}} 件受理",

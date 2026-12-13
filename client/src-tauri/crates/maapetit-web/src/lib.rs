@@ -41,6 +41,7 @@ mod logs;
 mod project;
 mod server;
 mod credentials;
+mod notifications;
 mod session;
 mod socket;
 mod tasks;
@@ -535,6 +536,9 @@ protected_routes! {
     post "/fishing-stats/clear" => account::clear_fishing_stats,
     get "/harvest-stats" => account::get_harvest_stats,
     post "/harvest-stats/clear" => account::clear_harvest_stats,
+    post "/notifications/test" => notifications::test,
+    post "/notifications/qq/start" => notifications::start,
+    post "/notifications/qq/poll" => notifications::poll,
     get "/credentials" => credentials::status,
     post "/credentials/set" => credentials::set,
     post "/credentials/remove" => credentials::remove,

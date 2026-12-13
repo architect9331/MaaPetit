@@ -2031,6 +2031,7 @@ export default {
     reportDispatchError: '通知指令執行失敗，請檢查通知設定。',
   },
   notification: {
+    hiddenFields: '已儲存的憑證不會顯示。留空保留原設定，更換網址時請重新填寫標頭和本文。',
     deliveryStatus: { accepted: "已受理", failed: "失敗", partial: "部分受理", unknown: "結果未知", not_attempted: "未嘗試" },
     deliveryPhase: { validation: "驗證", token: "取得權杖", connect: "連線準備", send: "傳送", response: "回應", finished: "完成" },
     deliverySegments: "已受理 {{accepted}}/{{total}} 段",

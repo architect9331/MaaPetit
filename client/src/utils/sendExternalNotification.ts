@@ -1,3 +1,4 @@
+import { command } from '@/services/hostClient';
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { ChannelDeliveryResult, DeliverySource } from '@/stores/types';
@@ -55,6 +56,6 @@ export function dispatchExternalNotification(
 export async function testExternalNotification(config: ExternalNotificationConfig, locale?: string): Promise<void> {
   if (useAppStore.getState().notificationDeliveryHistory.pendingTests.has(config.id)) return;
   return deliver([config], 'test', async () => [
-    await invoke<ChannelDeliveryResult>('test_external_notification_v2', { config: withFieldDefaults(config), locale }),
+    await command<ChannelDeliveryResult>('test_external_notification_v2', '/notifications/test', { config: withFieldDefaults(config), locale }),
   ]);
 }

@@ -2060,6 +2060,7 @@ export default {
     reportDispatchError: '알림 명령 실행 실패. 알림 설정을 확인하세요.',
   },
   notification: {
+    hiddenFields: '저장한 인증 정보는 표시되지 않습니다. 빈 칸은 기존 설정을 유지합니다. URL 변경 시 헤더와 본문을 다시 입력하세요.',
     deliveryStatus: { accepted: "수락됨", failed: "실패", partial: "일부 수락", unknown: "결과 불명", not_attempted: "시도하지 않음" },
     deliveryPhase: { validation: "검증", token: "토큰", connect: "연결 준비", send: "전송", response: "응답", finished: "완료" },
     deliverySegments: "{{accepted}}/{{total}}개 구간 수락",
