@@ -1375,8 +1375,21 @@ mod tests {
         use crate::commands::credential_store::{
             delete_with_service, get_with_service, list_accounts_with_service, set_with_service,
         };
+        struct CleanupGuard<'a> {
+            service: &'a str,
+            account: &'a str,
+        }
+        impl Drop for CleanupGuard<'_> {
+            fn drop(&mut self) {
+                let _ = delete_with_service(self.service, self.account);
+            }
+        }
         set_with_service(service, &account, "secret-value-1234")
             .expect("OS credential store is available but write failed");
+        let _cleanup = CleanupGuard {
+            service,
+            account: &account,
+        };
         assert_eq!(
             get_with_service(service, &account).unwrap().as_deref(),
             Some("secret-value-1234")

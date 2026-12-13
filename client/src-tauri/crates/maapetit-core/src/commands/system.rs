@@ -18,19 +18,21 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::time::sleep;
 
-/// 拒绝盘符根、UNC 根与相对路径，避免维护 CLI 把整盘 MXU* 项当成“当前安装”。
+/// 拒绝盘符根、UNC 根、相对路径与含 `.`/`..` 的路径，避免维护 CLI 把整盘 MXU* 项当成“当前安装”。
 fn is_unsafe_install_dir(path: &Path) -> bool {
     use std::path::Component;
+    if !path.is_absolute() {
+        return true;
+    }
     let mut has_normal = false;
-    let mut has_root = false;
     for component in path.components() {
         match component {
-            Component::Prefix(_) | Component::RootDir => has_root = true,
             Component::Normal(_) => has_normal = true,
             Component::CurDir | Component::ParentDir => return true,
+            Component::Prefix(_) | Component::RootDir => {}
         }
     }
-    !has_root || !has_normal
+    !has_normal
 }
 
 /// 维护 CLI 的诊断输出。
@@ -255,7 +257,7 @@ fn execute_maintenance_cli(cli: &MaintenanceCli) -> i32 {
         };
         if is_unsafe_install_dir(install_dir) {
             maintenance_note!(
-                "--delete-schtasks-elevated refuses a drive/UNC root as --install-dir"
+                "--delete-schtasks-elevated requires a valid non-root absolute --install-dir"
             );
             return EXIT_CLI_USAGE;
         }
@@ -272,7 +274,9 @@ fn execute_maintenance_cli(cli: &MaintenanceCli) -> i32 {
             return EXIT_CLI_USAGE;
         };
         if is_unsafe_install_dir(install_dir) {
-            maintenance_note!("--uninstall-cleanup refuses a drive/UNC root as --install-dir");
+            maintenance_note!(
+                "--uninstall-cleanup requires a valid non-root absolute --install-dir"
+            );
             return EXIT_CLI_USAGE;
         }
         return run_uninstall_cleanup(
@@ -294,14 +298,11 @@ fn execute_maintenance_cli(cli: &MaintenanceCli) -> i32 {
             }
             return run_clear_credentials(Some(project));
         }
-        if let Some(install_dir) = cli
-            .install_dir
-            .as_deref()
-            .filter(|p| !p.as_os_str().is_empty())
-        {
-            if is_unsafe_install_dir(install_dir) {
+        if let Some(install_dir) = cli.install_dir.as_deref() {
+            if install_dir.to_string_lossy().trim().is_empty() || is_unsafe_install_dir(install_dir)
+            {
                 maintenance_note!(
-                    "--clear-credentials refuses a drive/UNC root as --install-dir"
+                    "--clear-credentials requires a valid non-root absolute --install-dir"
                 );
                 return EXIT_CLI_USAGE;
             }
@@ -352,7 +353,7 @@ fn run_uninstall_cleanup(
             exit_code = EXIT_RUNTIME_ERROR;
         }
 
-        match cleanup_schtasks_for_uninstall(install_dir, cli_project, no_elevation) {
+        match cleanup_schtasks_for_uninstall(install_dir, no_elevation) {
             Ok(EXIT_OK) => {}
             Ok(EXIT_ELEVATION_SKIPPED) => {
                 if exit_code == EXIT_OK {
@@ -417,7 +418,7 @@ fn run_delete_schtasks_elevated(install_dir: &Path) -> i32 {
 
 /// 统一生成自启动计划任务名：空或空白后缀回退 `"MXU"`，否则 `"MXU-<trimmed>"`。
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn autostart_task_name(suffix: Option<&str>) -> String {
+fn autostart_task_name(suffix: Option<&str>) -> String {
     match suffix.map(str::trim).filter(|s| !s.is_empty()) {
         Some(name) => format!("MXU-{name}"),
         None => "MXU".to_string(),
@@ -779,7 +780,8 @@ fn enumerate_owned_mxu_tasks(install_dir: &str) -> Result<Vec<String>, String> {
         let exec_paths = collect_task_exec_paths(&task);
         if exec_paths
             .iter()
-            .any(|p| path_belongs_to_install_dir(p, install_dir))
+            .map(|p| extract_executable_from_command(p))
+            .any(|exe| path_belongs_to_install_dir(&exe, install_dir))
         {
             matched.push(name);
         }
@@ -812,7 +814,7 @@ fn delete_owned_mxu_tasks(install_dir: &str) -> Result<usize, String> {
 }
 
 #[cfg(windows)]
-fn run_elevated_schtasks_delete(install_dir: &Path, _project: Option<&str>) -> Result<i32, String> {
+fn run_elevated_schtasks_delete(install_dir: &Path) -> Result<i32, String> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{HRESULT, PCWSTR};
@@ -871,7 +873,7 @@ fn run_elevated_schtasks_delete(install_dir: &Path, _project: Option<&str>) -> R
     const ELEVATED_DELETE_TIMEOUT_MS: u32 = 60_000;
     let wait_res = unsafe { WaitForSingleObject(handle_guard.0, ELEVATED_DELETE_TIMEOUT_MS) };
     if wait_res == WAIT_TIMEOUT {
-        return Ok(EXIT_ELEVATION_SKIPPED);
+        return Err("Elevated scheduled task cleanup timed out after 60s".to_string());
     }
     if wait_res != WAIT_OBJECT_0 {
         return Err(format!("WaitForSingleObject returned unexpected status: {wait_res:?}"));
@@ -887,7 +889,6 @@ fn run_elevated_schtasks_delete(install_dir: &Path, _project: Option<&str>) -> R
 #[cfg(windows)]
 fn cleanup_schtasks_for_uninstall(
     install_dir: &Path,
-    project: Option<&str>,
     no_elevation: bool,
 ) -> Result<i32, String> {
     let install_dir_str = install_dir.to_string_lossy();
@@ -905,7 +906,7 @@ fn cleanup_schtasks_for_uninstall(
         return Ok(EXIT_ELEVATION_SKIPPED);
     }
 
-    run_elevated_schtasks_delete(install_dir, project)
+    run_elevated_schtasks_delete(install_dir)
 }
 
 #[cfg(windows)]
@@ -979,13 +980,18 @@ fn cleanup_hkcu_run_keys_for_install_dir(install_dir: &str) -> Result<usize, Str
             break;
         }
         if status == ERROR_MORE_DATA {
+            let mut grew = false;
             if name_len as usize >= name_buf.len() {
                 name_buf.resize(name_len as usize + 64, 0);
-            } else {
-                name_buf.resize(name_buf.len() * 2, 0);
+                grew = true;
             }
             if data_len as usize > data_buf.len() {
                 data_buf.resize(data_len as usize + 256, 0);
+                grew = true;
+            }
+            if !grew {
+                name_buf.resize(name_buf.len() * 2, 0);
+                data_buf.resize(data_buf.len() * 2, 0);
             }
             continue;
         }
@@ -1692,8 +1698,11 @@ pub fn migrate_legacy_autostart(project_name: Option<&str>) {
         return;
     };
 
-    if has_legacy_registry_autostart() && create_schtask_autostart(project_name).is_ok() {
-        remove_legacy_registry_autostart();
+    let current_dir_str = current_dir.to_string_lossy();
+    if has_owned_legacy_registry_autostart(&current_dir_str)
+        && create_schtask_autostart(project_name).is_ok()
+    {
+        let _ = cleanup_hkcu_run_keys_for_install_dir(&current_dir_str);
     }
 
     let target_name = autostart_task_name(project_name);
@@ -1781,6 +1790,31 @@ fn remove_legacy_registry_autostart() {
             let _ = key.RegDeleteValue(Some(name));
         }
     }
+}
+
+/// 检查旧版注册表中是否存在指向当前安装目录的自启动条目（防止便携版劫持主安装）
+#[cfg(windows)]
+fn has_owned_legacy_registry_autostart(install_dir: &str) -> bool {
+    use winsafe::co::{KEY, REG_OPTION};
+    use winsafe::{RegistryValue, HKEY};
+
+    let Ok(key) = HKEY::CURRENT_USER.RegOpenKeyEx(
+        Some(r"Software\Microsoft\Windows\CurrentVersion\Run"),
+        REG_OPTION::NoValue,
+        KEY::QUERY_VALUE,
+    ) else {
+        return false;
+    };
+
+    ["mxu", "MXU"].iter().any(|name| {
+        match key.RegQueryValueEx(Some(name)) {
+            Ok(RegistryValue::Sz(cmd)) | Ok(RegistryValue::ExpandSz(cmd)) => {
+                let exe = extract_executable_from_command(&cmd);
+                path_belongs_to_install_dir(&exe, install_dir)
+            }
+            _ => false,
+        }
+    })
 }
 
 /// 检查旧版注册表中是否存在自启动条目
@@ -2011,46 +2045,52 @@ pub fn set_mouse_hotkeys_impl(
 mod tests {
     use super::*;
 
-    #[test]
-    fn maintenance_cli_rejects_empty_project_for_clear_credentials() {
-        assert_eq!(
-            maybe_run_maintenance_cli_from_args(&os_args(&[
-                "MaaPetit",
-                "--clear-credentials",
-                "--project",
-                "   "
-            ])),
-            Some(EXIT_CLI_USAGE)
-        );
-    }
-
-    #[test]
-    fn maintenance_cli_rejects_drive_root_install_dir() {
-        assert_eq!(
-            maybe_run_maintenance_cli_from_args(&os_args(&[
-                "MaaPetit",
-                "--uninstall-cleanup",
-                "--install-dir",
-                "C:\\"
-            ])),
-            Some(EXIT_CLI_USAGE)
-        );
-    }
-
-    #[test]
-    fn refuses_drive_and_unc_roots_but_accepts_real_install_dirs() {
-        assert!(is_unsafe_install_dir(Path::new("C:\\")));
-        assert!(is_unsafe_install_dir(Path::new("C:")));
-        assert!(is_unsafe_install_dir(Path::new("\\\\server\\share")));
-        assert!(is_unsafe_install_dir(Path::new("relative\\dir")));
-        assert!(!is_unsafe_install_dir(Path::new(
-            "C:\\Users\\me\\Programs\\MaaPetit"
-        )));
-        assert!(!is_unsafe_install_dir(Path::new("/home/me/MaaPetit")));
-    }
-
     fn os_args(items: &[&str]) -> Vec<OsString> {
         items.iter().map(OsString::from).collect()
+    }
+
+    fn make_unique_temp_dir(label: &str) -> PathBuf {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = std::env::temp_dir().join(format!(
+            "maapetit-{label}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn refuses_unsafe_roots_and_relative_paths_but_accepts_real_install_dirs() {
+        assert!(is_unsafe_install_dir(Path::new("")));
+        assert!(is_unsafe_install_dir(Path::new("relative/dir")));
+        assert!(is_unsafe_install_dir(Path::new("relative\\dir")));
+
+        #[cfg(windows)]
+        {
+            assert!(is_unsafe_install_dir(Path::new("C:\\")));
+            assert!(is_unsafe_install_dir(Path::new("C:")));
+            assert!(is_unsafe_install_dir(Path::new("C:MaaPetit")));
+            assert!(is_unsafe_install_dir(Path::new("\\MaaPetit")));
+            assert!(is_unsafe_install_dir(Path::new("\\\\server\\share")));
+            assert!(is_unsafe_install_dir(Path::new("C:\\Users\\..\\MaaPetit")));
+            assert!(!is_unsafe_install_dir(Path::new(
+                "C:\\Users\\me\\Programs\\MaaPetit"
+            )));
+            assert!(!is_unsafe_install_dir(Path::new(
+                "\\\\server\\share\\MaaPetit"
+            )));
+        }
+
+        #[cfg(not(windows))]
+        {
+            assert!(is_unsafe_install_dir(Path::new("/")));
+            assert!(is_unsafe_install_dir(Path::new("/home/../MaaPetit")));
+            assert!(!is_unsafe_install_dir(Path::new("/home/me/MaaPetit")));
+        }
     }
 
     #[test]
@@ -2105,7 +2145,7 @@ mod tests {
             ])),
             Some(EXIT_CLI_USAGE)
         );
-        // --delete-schtasks-elevated without --install-dir
+        // --delete-schtasks-elevated without --install-dir or combined with --clear-credentials
         assert_eq!(
             maybe_run_maintenance_cli_from_args(&os_args(&[
                 "MaaPetit",
@@ -2113,6 +2153,66 @@ mod tests {
             ])),
             Some(EXIT_CLI_USAGE)
         );
+        assert_eq!(
+            maybe_run_maintenance_cli_from_args(&os_args(&[
+                "MaaPetit",
+                "--delete-schtasks-elevated",
+                "--clear-credentials",
+                "--install-dir",
+                "/tmp/x"
+            ])),
+            Some(EXIT_CLI_USAGE)
+        );
+        // Empty --project or empty/unsafe --install-dir must not fall back to clearing every project
+        assert_eq!(
+            maybe_run_maintenance_cli_from_args(&os_args(&[
+                "MaaPetit",
+                "--clear-credentials",
+                "--project",
+                "   "
+            ])),
+            Some(EXIT_CLI_USAGE)
+        );
+        assert_eq!(
+            maybe_run_maintenance_cli_from_args(&os_args(&[
+                "MaaPetit",
+                "--clear-credentials",
+                "--install-dir",
+                ""
+            ])),
+            Some(EXIT_CLI_USAGE)
+        );
+        assert_eq!(
+            maybe_run_maintenance_cli_from_args(&os_args(&[
+                "MaaPetit",
+                "--clear-credentials",
+                "--install-dir",
+                "   "
+            ])),
+            Some(EXIT_CLI_USAGE)
+        );
+        assert_eq!(
+            maybe_run_maintenance_cli_from_args(&os_args(&[
+                "MaaPetit",
+                "--uninstall-cleanup",
+                "--install-dir",
+                "C:\\"
+            ])),
+            Some(EXIT_CLI_USAGE)
+        );
+        // --clear-credentials --install-dir without interface.json must refuse instead of clearing all
+        let empty_dir = make_unique_temp_dir("clear-creds-no-iface");
+        let empty_dir_str = empty_dir.to_string_lossy().into_owned();
+        assert_eq!(
+            maybe_run_maintenance_cli_from_args(&os_args(&[
+                "MaaPetit",
+                "--clear-credentials",
+                "--install-dir",
+                &empty_dir_str
+            ])),
+            Some(EXIT_CLI_USAGE)
+        );
+        let _ = std::fs::remove_dir_all(&empty_dir);
     }
 
     #[test]
@@ -2249,12 +2349,7 @@ mod tests {
 
     #[test]
     fn resolve_uninstall_project_name_prefers_interface_json_and_never_falls_back_to_all() {
-        let dir = std::env::temp_dir().join(format!(
-            "maapetit-uninstall-proj-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = make_unique_temp_dir("uninstall-proj");
 
         // Both missing -> None (must not clear all)
         assert_eq!(resolve_uninstall_project_name(&dir, None), None);

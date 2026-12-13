@@ -1137,7 +1137,7 @@ fn extract_project_name(interface: &serde_json::Value) -> Option<String> {
 }
 
 /// 从指定目录的 `interface.json` 读取项目名称（支持 JSONC 注释，trim 并过滤空串）。
-pub fn read_interface_project_name(dir: &Path) -> Option<String> {
+pub(crate) fn read_interface_project_name(dir: &Path) -> Option<String> {
     let content = std::fs::read_to_string(dir.join("interface.json")).ok()?;
     let interface: serde_json::Value = parse_jsonc(&content).ok()?;
     extract_project_name(&interface)

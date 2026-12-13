@@ -609,12 +609,13 @@ def resolve_installer_project(stage_dir: Path, project: str | None = None) -> st
         interface_path = stage_dir / "interface.json"
         if interface_path.is_file():
             raw_name = read_json(interface_path).get("name")
-            if isinstance(raw_name, str) and raw_name.strip():
+            if isinstance(raw_name, str) and raw_name != "":
                 candidate = raw_name
-    resolved = candidate.strip() if isinstance(candidate, str) and candidate.strip() else "MaaPetit"
-    if any(ord(c) < 32 or ord(c) == 127 or c in {'"', "'", "`", "\\"} for c in resolved):
-        raise ValueError(f"Invalid installer project name: {resolved!r}")
-    return resolved
+    if isinstance(candidate, str) and any(
+        ord(c) < 32 or ord(c) == 127 or c in {'"', "'", "`", "\\"} for c in candidate
+    ):
+        raise ValueError(f"Invalid installer project name: {candidate!r}")
+    return candidate.strip() if isinstance(candidate, str) and candidate.strip() else "MaaPetit"
 
 
 def build_installer(stage_dir: Path, version: str, output_exe: Path, *,

@@ -503,8 +503,8 @@ class InstallerPackagingTests(unittest.TestCase):
                 release.build_installer(stage, "0.2.2", output, makensis_path=Path("fake-makensis.exe"))
             self.assertEqual(captured[-1]["APP_PROJECT"], "MaaPetit")
 
-            # Unsafe characters rejected
-            for bad in ('Bad"Name', "Bad'Name", "Bad`Name", "Bad\\Name", "Bad\nName"):
+            # Unsafe characters rejected (including leading/trailing/control-only inputs)
+            for bad in ('Bad"Name', "Bad'Name", "Bad`Name", "Bad\\Name", "Bad\nName", "Bad\n", "\tBad", "\n"):
                 with self.subTest(bad=bad):
                     with self.assertRaisesRegex(ValueError, "Invalid installer project name"):
                         release.build_installer(
