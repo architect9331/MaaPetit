@@ -321,7 +321,8 @@ function App() {
             : await readFile(backgroundImage);
           ext = backgroundImage.split('.').pop()?.toLowerCase() || 'png';
         } else {
-          const resp = await fetch(`${getApiBase()}/background-image`);
+          const suffix = /^[a-f0-9]{64}\.\w+$/i.test(backgroundImage) ? `?name=${backgroundImage}` : '';
+          const resp = await fetch(`${getApiBase()}/background-image${suffix}`);
           if (!resp.ok) {
             setBackgroundImageDataUrl(undefined);
             return;

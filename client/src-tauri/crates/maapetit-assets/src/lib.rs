@@ -8,7 +8,7 @@ use std::{
 };
 
 /// Maximum encoded size of one asset.
-const LIMIT: u64 = 16 * 1024 * 1024;
+pub const LIMIT: u64 = 16 * 1024 * 1024;
 
 /// Validated media and its fixed response type.
 pub struct Asset {
@@ -107,25 +107,35 @@ pub fn background(data: &Path, name: &str) -> io::Result<Asset> {
 /// Import through desktop IPC, using a content address instead of a local path.
 pub fn import(data: &Path, source: &Path) -> io::Result<String> {
     let image = load(source, false)?;
+    store(data, &image.bytes)
+}
+
+/// Ignore client filenames and use a canonical extension derived from the bytes.
+pub fn store(data: &Path, bytes: &[u8]) -> io::Result<String> {
+    if bytes.len() as u64 > LIMIT {
+        return Err(denied());
+    }
+    let extension = match image::guess_format(bytes).map_err(|_| denied())? {
+        ImageFormat::Png => "png",
+        ImageFormat::Jpeg => "jpg",
+        ImageFormat::WebP => "webp",
+        ImageFormat::Gif => "gif",
+        ImageFormat::Bmp => "bmp",
+        ImageFormat::Ico => "ico",
+        _ => return Err(denied()),
+    };
     let dir = data.join("assets/backgrounds");
     fs::create_dir_all(&dir)?;
     let dir = data.canonicalize()?.join("assets/backgrounds");
     if dir.canonicalize()? != dir {
         return Err(denied());
     }
-    let name = format!(
-        "{:x}.{}",
-        Sha256::digest(&image.bytes),
-        source
-            .extension()
-            .and_then(|s| s.to_str())
-            .ok_or_else(denied)?
-    );
+    let name = format!("{:x}.{extension}", Sha256::digest(bytes));
     match fs::File::create_new(dir.join(&name)) {
-        Ok(mut file) => file.write_all(&image.bytes)?,
+        Ok(mut file) => file.write_all(bytes)?,
         Err(e)
             if e.kind() == io::ErrorKind::AlreadyExists
-                && background(data, &name)?.bytes == image.bytes => {}
+                && background(data, &name)?.bytes == bytes => {}
         Err(e) => return Err(e),
     }
     Ok(name)

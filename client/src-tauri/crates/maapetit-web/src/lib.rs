@@ -545,6 +545,7 @@ protected_routes! {
     get "/config" => project::get_config,
     put "/config" => project::put_config,
     post "/config" => project::put_config,
+    post "/background-image" => assets::upload,
     get "/background-image" => assets::get_background_image,
     get "/ws" => socket::ws_upgrade,
     get "/maa/state" => instances::get_maa_state,
