@@ -7,6 +7,33 @@ use chrono::{Local, NaiveDateTime};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+/// Domain failures safe for IPC and HTTP. Storage details stay in host logs.
+#[derive(Debug, serde::Serialize)]
+#[serde(tag = "kind", content = "detail", rename_all = "camelCase")]
+pub enum CommitError {
+    /// A newer generation was already committed.
+    Conflict { actual: u64 },
+    /// Malformed or unsupported change.
+    Invalid(&'static str),
+    /// The host could not persist the new snapshot.
+    Persistence,
+}
+
+impl From<String> for CommitError {
+    fn from(error: String) -> Self {
+        log::error!("Config commit failed: {error}");
+        Self::Persistence
+    }
+}
+impl std::fmt::Display for CommitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(reason) => f.write_str(reason),
+            Self::Conflict { actual } => write!(f, "配置已变更，请重新加载 (revision {actual})"),
+            Self::Persistence => f.write_str("无法保存配置，请检查数据目录"),
+        }
+    }
+}
 /// A coherent view of a committed configuration.
 #[derive(Clone, Default)]
 pub struct Snapshot {
@@ -382,16 +409,26 @@ impl AppConfigState {
         }
     }
 
-    /// 保存配置到磁盘并更新内存
+    /// Compatibility boundary for host commands that return display errors.
     pub fn save_config(&self, revision: u64, config: serde_json::Value) -> Result<u64, String> {
+        self.commit(revision, config)
+            .map_err(|error| error.to_string())
+    }
+
+    /// 保存配置到磁盘并更新内存
+    pub fn commit(&self, revision: u64, config: serde_json::Value) -> Result<u64, CommitError> {
         let mut current = self.config.lock().map_err(|e| e.to_string())?;
         if current.revision != revision {
-            return Err("配置已变更，请重新加载".into());
+            return Err(CommitError::Conflict {
+                actual: current.revision,
+            });
         }
         if !is_valid_mxu_config(&config) {
-            return Err("配置结构无效".into());
+            return Err(CommitError::Invalid("配置结构无效"));
         }
-        let next = revision.checked_add(1).ok_or("版本已耗尽")?;
+        let next = revision
+            .checked_add(1)
+            .ok_or(CommitError::Invalid("版本已耗尽"))?;
         let data_path = &self.data;
         let project_name = &self.project_name;
         let config_filename = make_config_filename(project_name.as_deref());
@@ -422,7 +459,7 @@ impl AppConfigState {
                         log::error!(
                             "AppConfigState: refusing to overwrite non-empty config with empty instances"
                         );
-                        return Err("拒绝用空实例列表覆盖已有配置".to_string());
+                        return Err(CommitError::Invalid("拒绝用空实例列表覆盖已有配置"));
                     }
                 }
             }

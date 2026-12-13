@@ -999,8 +999,8 @@ pub fn save_config(
     state: State<'_, Arc<AppConfigState>>,
     revision: u64,
     config: serde_json::Value,
-) -> Result<u64, String> {
-    let next = state.save_config(revision, config)?;
+) -> Result<u64, maapetit_config::CommitError> {
+    let next = state.commit(revision, config)?;
     events.emit(maapetit_maa::CoreEvent::ConfigChanged);
     Ok(next)
 }
