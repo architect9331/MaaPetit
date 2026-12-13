@@ -127,6 +127,8 @@ _CAST_DIRECT_SETTLE_S = 0.120
 _CAST_DIRECT_SAMPLE_GAP_S = 0.030
 _CAST_DIRECT_MAX_TRAVEL_ERROR = 0.25
 _CAST_DIRECT_MAX_SAMPLES = 8
+_CAST_RESPONSE_TIMEOUT_S = 0.45
+_CAST_CHUNK_GAP_S = 0.012
 _CAST_DIRECT_MIN_DISTANCE = 75.0
 _CAST_DIRECT_NEAR_PX = 50.0
 _CAST_DIRECT_DRIFT_PX = 8.0
@@ -379,12 +381,15 @@ class CoastalAdaptiveTracker:
         self._reticle_samples: tuple[int, int] = (0, 0)
         self._flick_overshoots = 0
 
-    def direct_fraction(self, ex: float, ey: float) -> float:
+    def direct_confidence(self, ex: float, ey: float) -> int:
         """Preserve diagonal direction by using the weaker active axis."""
         sx, sy = self._reticle_samples
-        confidence = min(sx if abs(ex) >= 6 else 2, sy if abs(ey) >= 6 else 2)
+        return min(sx if abs(ex) >= 6 else 2, sy if abs(ey) >= 6 else 2)
+
+    def direct_fraction(self, ex: float, ey: float) -> float:
+        confidence = self.direct_confidence(ex, ey)
         if confidence == 0:
-            return 0.72
+            return 0.78
         return 0.84 if confidence == 1 else 0.92
 
     def record_flick_result(self, *, overshot: bool) -> None:
@@ -395,6 +400,7 @@ class CoastalAdaptiveTracker:
         if self._flick_overshoots < 2:
             return True
         self._flick_overshoots = 0
+        self._reticle_samples = (0, 0)
         return False
 
     @property
@@ -1891,11 +1897,15 @@ def _masked_local_mean(
     return _masked_local_means((field,), weight, sigma=sigma, scale=scale)[0]
 
 
-def _split_reticle_move(dx: int, dy: int, *, max_dy_chunk: int = 260) -> list[tuple[int, int]]:
+def _split_reticle_move(
+    dx: int, dy: int, *, max_dy_chunk: int = 260, max_dx_chunk: int | None = None,
+) -> list[tuple[int, int]]:
     """Distribute the requested delta across legal inputs without rounding drift."""
     if dx == 0 and dy == 0:
         return []
     count = max(1, math.ceil(abs(dy) / max_dy_chunk))
+    if max_dx_chunk is not None:
+        count = max(count, math.ceil(abs(dx) / max_dx_chunk))
     if count == 1:
         return [(dx, dy)]
     chunks = []
@@ -3616,6 +3626,10 @@ class _ReticleServo:
 
     def __init__(self, tracker: CoastalAdaptiveTracker, vertical_scale: float, *, flick: bool = False) -> None:
         self.flick = flick
+        # A long or short first move alone does not prove that sensitivity changed.
+        # Require agreement from the next independent correction in this cast.
+        self._gain_candidate: dict[int, tuple[int, float]] = {}
+        self._sample_consumed = False
         self._tracker = tracker
         self._vertical_scale = float(vertical_scale)
         self._history = _ReticleHistory()
@@ -3637,14 +3651,17 @@ class _ReticleServo:
 
     def clear_history(self) -> None:
         self._history.clear()
+        self._gain_candidate.clear()
 
     def calibrate(self, ret: CastReticle, *, direct: bool = False) -> None:
         motion_sample = self._history.motion_sample(ret)
-        if motion_sample is None:
+        if motion_sample is None or self._sample_consumed:
             return
+        self._sample_consumed = True
         sent_dx, sent_dy, drx, dry = motion_sample
 
-        def learn(sent: int, delta: int, gain: float) -> float | None:
+        def learn(axis: int, sent: int, delta: int, gain: float) -> float | None:
+            candidate = self._gain_candidate.pop(axis, None)
             if abs(sent) < 40 or abs(delta) < 6:
                 return None
             observed = sent / delta
@@ -3655,12 +3672,23 @@ class _ReticleServo:
             expected = sent / gain
             tolerance = max(8.0, abs(expected) * _CAST_DIRECT_MAX_TRAVEL_ERROR)
             if (direct or self.flick) and abs(delta - expected) > tolerance:
+                if not self.flick or ret.state == "red" or abs(delta) < 20 or not 0.5 * gain <= observed <= 2 * gain:
+                    return None
+                if direct:
+                    self._gain_candidate[axis] = (sent, observed)
+                elif candidate is not None:
+                    first_sent, first_gain = candidate
+                    # A short move needs another forward observation. An overshoot
+                    # needs the reverse correction to confirm the higher sensitivity.
+                    same_direction = first_sent * sent > 0
+                    if same_direction == (first_gain > gain) and abs(first_gain - observed) <= first_gain * 0.10:
+                        return gain + 0.8 * (min(first_gain, observed) - gain)
                 return None
             weight = 0.20 if self.flick else 0.45
             return (1.0 - weight) * gain + weight * observed
 
-        gx = learn(sent_dx, drx, self.gain_x)
-        gy = learn(sent_dy, dry, self.gain_y)
+        gx = learn(0, sent_dx, drx, self.gain_x)
+        gy = learn(1, sent_dy, dry, self.gain_y)
         if gx is not None or gy is not None:
             self.gain_x = gx if gx is not None else self.gain_x
             self.gain_y = gy if gy is not None else self.gain_y
@@ -3668,6 +3696,19 @@ class _ReticleServo:
             self._tracker.record_reticle_gain(
                 self.gain_x, self.gain_y * self._vertical_scale, observed=(gx is not None, gy is not None),
             )
+
+    def awaiting_response(self, ret: CastReticle) -> bool:
+        """Background animation is not evidence of movement along the commanded axis."""
+        sample = self._history.motion_sample(ret)
+        if sample is None or self._sample_consumed:
+            return False
+        dx, dy, rx, ry = sample
+        ex, ey = dx / self.gain_x, dy / self.gain_y
+        travel = math.hypot(ex, ey)
+        if travel < 10.0:
+            return False
+        progress = (rx * ex + ry * ey) / travel
+        return progress < min(8.0, travel * 0.35)
 
     def crossed_target(self, ret: CastReticle, target: _TrackedFish) -> bool:
         prev = self._history.prev_ret
@@ -3697,6 +3738,7 @@ class _ReticleServo:
         *,
         move_fn: Callable[..., object],
     ) -> None:
+        self._sample_consumed = False
         self._history.record(ret, (dx, dy))
         move_fn(controller, dx, dy, humanize=False)
 
@@ -3708,11 +3750,17 @@ class _ReticleServo:
         dy: int,
         *,
         move_fn: Callable[..., object],
+        between_chunks: Callable[[], None] | None = None,
     ) -> None:
-        self.clear_history()
-        for step_dx, step_dy in _split_reticle_move(dx, dy):
+        self._history.clear()
+        self._sample_consumed = False
+        chunks = _split_reticle_move(dx, dy, max_dx_chunk=460 if between_chunks else None)
+        for index, (step_dx, step_dy) in enumerate(chunks):
+            if index and between_chunks is not None:
+                between_chunks()
             if move_fn(controller, step_dx, step_dy, humanize=False) is False:
                 # The requested total no longer describes the cursor displacement.
+                self._gain_candidate.clear()
                 return
         self._history.record(ret, (dx, dy))
 
@@ -3729,10 +3777,12 @@ class _ReticleServo:
         ey = aim_y - ret.cy
         if direct and dist > _CAST_DIRECT_MIN_DISTANCE:
             # Use one feedback interval, even if the vertical input needs splitting.
-            # Limit travel to four coarse steps and preserve the direction when capped.
+            # Budget more chunks only after observing the relevant axes. Keep the
+            # single-input limits separate from the total travel budget.
             dx, dy = ex * self.gain_x, ey * self.gain_y
             fraction = self._tracker.direct_fraction(ex, ey)
-            limit = max(abs(dx) / (4 * 460), abs(dy) / (4 * 260))
+            budget = (4, 7, 10)[self._tracker.direct_confidence(ex, ey)]
+            limit = max(abs(dx) / (budget * 460), abs(dy) / (budget * 260))
             if limit > 1.0:
                 fraction = min(fraction, 1.0 / limit)
             return round(dx * fraction), round(dy * fraction)
@@ -4636,6 +4686,7 @@ def aim_and_cast_reticle(
     trace_approach = direct_first_move and track_coastal_target
     direct_pending = trace_approach
     settling = False
+    response_deadline = 0.0
     settle_count = 0
     previous_sample: CastReticle | None = None
     previous_pixels: Frame | None = None
@@ -4772,6 +4823,16 @@ def aim_and_cast_reticle(
 
             evidence.observe_reticle(frame, ret)
 
+            # Wait for actual reticle motion, even when the game renders fresh
+            # scenery. Never stack compensation on an unacknowledged command.
+            if trace_approach and ret.state != "hit" and servo.awaiting_response(ret):
+                if now_t >= response_deadline:
+                    runtime.log("落点未响应移动，取消本次瞄准。", detail=True)
+                    loop_exit = _ExitNeedCancelPull(reason="timeout", abort_triggered=False, target=cur_target)
+                    break
+                runtime.sleep(_CAST_DIRECT_SAMPLE_GAP_S)
+                continue
+
             # Observe the long move before calibrating or issuing a second input.
             # Re-enter the normal loop to preserve the deadline and stop checks.
             if settling and cur_target is not None:
@@ -4807,6 +4868,11 @@ def aim_and_cast_reticle(
 
             # Calibrate before processing a solid lock, including single-step hits.
             servo.calibrate(ret, direct=settling)
+            if settling:
+                runtime.log(
+                    f"首段校准：落点 ({ret.cx},{ret.cy})，更新后倍率 ({servo.gain_x:.2f},{servo.gain_y:.2f})。",
+                    detail=True,
+                )
             settling = False
 
             # Gate incidental gold-target hits before the final release check. Ordinary casts
@@ -4928,7 +4994,12 @@ def aim_and_cast_reticle(
                     f"距离 {math.hypot(target.x - ret.cx, target.y - ret.cy):.0f}px，"
                     f"输入 {move_delta}，倍率 ({servo.gain_x:.2f},{servo.gain_y:.2f})。", detail=True,
                 )
-            servo.send_split(runtime.controller, ret, move_delta[0], move_delta[1], move_fn=relative_camera)
+            servo.send_split(
+                runtime.controller, ret, move_delta[0], move_delta[1], move_fn=relative_camera,
+                between_chunks=(lambda: runtime.sleep(_CAST_CHUNK_GAP_S)) if step_outcome.direct else None,
+            )
+            if trace_approach:
+                response_deadline = task_time.monotonic() + _CAST_RESPONSE_TIMEOUT_S
             settling = step_outcome.direct
             runtime.sleep(_CAST_DIRECT_SETTLE_S if settling else _CAST_AIM_STEP_SETTLE_S)
 
