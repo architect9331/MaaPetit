@@ -398,7 +398,7 @@
   "option.TreeChopping_Blind.chop_description": "Hold the action button to swing repeatedly for each tree (default: 1.5 seconds). Increase the time if the tree is still standing, or shorten it if you swing after it falls. Low stamina pauses the hold to eat before resuming.",
   "option.TreeChopping_Blind.eat_description": "Blind chopping only. Use quick-slot food when stamina is low and stop if it cannot be restored.",
   "option.TreeChopping_Route.label": "Route Layout",
-  "option.TreeChopping_Route.description": "White line: Tilled Soil Road with the white Green Field print along its middle, Raw Dirt Road task-spot tiles; followed by the line by day and at night. Colored tiles (old): follows the road by tile colors, with selectable tile styles or custom HSV; easily confused when the lighting changes, and will be removed later.",
+  "option.TreeChopping_Route.description": "White line: Tilled Soil Road with the white Green Field print along its middle, Raw Dirt Road task-spot tiles; followed by the line by day and at night. Blind chopping (paired columns): walks a fixed serpentine grid with a locked camera using custom layout and key-hold timings, without road markers or tree detection, suited for regular tree farms. Colored tiles (old): follows the road by tile colors, with selectable tile styles or custom HSV; easily confused when the lighting changes, and will be removed later.",
   "option.TreeChopping_Route.case.line": "Tilled Soil Road + Green Field Line (Recommended)",
   "option.TreeChopping_Route.case.tiles": "Colored Tiles (Old)",
   "option.TreeChopping_PathTile.label": "Navigation Path Tile",

@@ -13,7 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
 import { isControllerAllowed, isResourceAllowed } from '@/stores/helpers';
 import { useShallow } from 'zustand/react/shallow';
-import { loadIconAsDataUrl, useResolvedContent } from '@/services/contentResolver';
+import { loadIconAsDataUrl, resolveI18nText, useResolvedContent } from '@/services/contentResolver';
 import type { OptionValue, CaseItem, InputItem, OptionDefinition } from '@/types/interface';
 import { findMxuOptionByKey } from '@/types/specialTasks';
 import clsx from 'clsx';
@@ -249,8 +249,8 @@ function OptionDescription({
   const { t } = useTranslation();
   const resolved = useResolvedContent(description, basePath, translations);
   const preview = useRef<HTMLDialogElement>(null);
-  const imageOnly = description && /^!\[[^\]]*\]\([^)]+\)$/.test(description.trim());
-
+  const resolvedText = resolveI18nText(description, translations).trim();
+  const imageOnly = Boolean(resolvedText && /^!\[[^\]]*\]\([^)]+\)$/.test(resolvedText));
 
   if (!description && !resolved.loading) return <>{children}</>;
 
@@ -259,7 +259,7 @@ function OptionDescription({
     const illustration = resolved.html ? (
       <div className="[&_p]:m-0 [&_img]:block [&_img]:mx-auto [&_img]:max-w-full [&_img]:object-contain"
         dangerouslySetInnerHTML={{ __html: resolved.html }} />
-    ) : resolved.loading ? t('optionEditor.loadingDescription') : t('optionEditor.loadDescriptionFailed');
+    ) : resolved.error ? t('optionEditor.loadDescriptionFailed') : t('optionEditor.loadingDescription');
     return (
       <>
         {children}
@@ -270,7 +270,9 @@ function OptionDescription({
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
-              preview.current?.showModal();
+              if (preview.current && !preview.current.open) {
+                preview.current.showModal();
+              }
             }}>
             <CircleHelp className="h-4 w-4" />
           </button>

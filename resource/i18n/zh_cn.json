@@ -398,7 +398,7 @@
   "option.TreeChopping_Blind.chop_description": "每棵树长按攻击键连续挥斧，默认 1.5 秒。树没倒就增加时长，倒树后仍空挥就缩短时长。体力不足时会先松开按键，补充体力后再继续。",
   "option.TreeChopping_Blind.eat_description": "仅用于盲砍。体力不足时使用快捷栏食物，无法恢复时停止。",
   "option.TreeChopping_Route.label": "路线方案",
-  "option.TreeChopping_Route.description": "白线路线：路面铺耕种土路，路中间印「印花 → 绿茵场」白线，砍树点铺原始沙土路，白天夜间都按白线认路。彩色地砖（旧方案）：按地砖颜色认路，可选地砖款式或自定义 HSV，光照变化时容易认错，之后会移除。",
+  "option.TreeChopping_Route.description": "白线路线：路面铺耕种土路，路中间印「印花 → 绿茵场」白线，砍树点铺原始沙土路，白天夜间都按白线认路。盲砍（双列蛇形）：无需铺路与识树，固定镜头后按自定义树阵格数与按键时长走蛇形路线，适合规则排列的人工树场。彩色地砖（旧方案）：按地砖颜色认路，可选地砖款式或自定义 HSV，光照变化时容易认错，之后会移除。",
   "option.TreeChopping_Route.case.line": "耕种土路 + 绿茵场白线（推荐）",
   "option.TreeChopping_Route.case.tiles": "彩色地砖（旧方案）",
   "option.TreeChopping_PathTile.label": "寻路地砖",

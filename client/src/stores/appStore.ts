@@ -1422,14 +1422,10 @@ export const useAppStore = create<AppState>()(
                 pi,
                 get().projectInterface?.name,
               );
-              const defaultValues =
+              const mergedValues =
                 pretaskItem?.option && pi?.option
-                  ? initializeAllOptionValues(pretaskItem.option, pi.option)
-                  : {};
-              const mergedValues = {
-                ...defaultValues,
-                ...cleanedValues,
-              };
+                  ? initializeAllOptionValues(pretaskItem.option, pi.option, { ...cleanedValues })
+                  : cleanedValues;
               return {
                 id: t.id,
                 taskName: t.taskName,
@@ -1723,11 +1719,12 @@ export const useAppStore = create<AppState>()(
           if (!globalKeys || globalKeys.length === 0 || !pi?.option) {
             return restoreOptionValuesFromConfig({ ...legacyFishingOptions(config.instances), ...config.globalOptionValues }, pi, projectName);
           }
-          const defaults = initializeAllOptionValues(globalKeys, pi.option);
-          return {
-            ...defaults,
-            ...restoreOptionValuesFromConfig({ ...legacyFishingOptions(config.instances), ...config.globalOptionValues }, pi, projectName),
-          };
+          const restored = restoreOptionValuesFromConfig(
+            { ...legacyFishingOptions(config.instances), ...config.globalOptionValues },
+            pi,
+            projectName,
+          );
+          return initializeAllOptionValues(globalKeys, pi.option, { ...restored });
         })(),
       };
 

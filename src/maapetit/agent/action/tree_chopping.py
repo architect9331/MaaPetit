@@ -814,7 +814,7 @@ def _execute_chop_and_pickup(
     forced_tree_dir: str | None = None,
     already_facing_tree: bool = False,
     face_seconds: float | None = None,
-    face_wait_s: float = 0.12,
+    face_wait_s: float | None = None,
     pickup_wait_s: float = 0.22,
     on_pickup_frame: Callable[[Frame], None] | None = None,
     chop_hits: int,
@@ -867,7 +867,7 @@ def _execute_chop_and_pickup(
     if not already_facing_tree:
         default_face_s = 0.06 if forced_tree_dir else 0.075
         _hold_binding_timed(adapter, face_key, face_seconds if face_seconds is not None else default_face_s)
-        runtime.sleep(face_wait_s)
+        runtime.sleep(0.12 if face_wait_s is None else face_wait_s)
     else:
         runtime.sleep(0.06)
 
@@ -876,7 +876,7 @@ def _execute_chop_and_pickup(
             runtime, adapter, vision, food_vision, dialogue_detector,
             hold_s=float(chop_hold_s), face_key=face_key, auto_eat=auto_eat, empty_tile_probe=empty_tile_probe,
             reface_s=face_seconds if face_seconds is not None else 0.075,
-            reface_wait_s=face_wait_s if face_seconds is not None else 0.14,
+            reface_wait_s=0.14 if face_wait_s is None else face_wait_s,
         )
         eaten_total += eaten_held
         if held_outcome is not None:

@@ -271,3 +271,32 @@ def test_blind_action_ignores_legacy_options(extra, hold, eat):
                                                    Mock(custom_action_param=json.dumps(params)))
     layout = run.call_args.args[1]
     assert (layout.chop_hold_s, layout.auto_eat, layout.pickup_ms) == (hold, eat, 1000)
+
+
+def test_blind_logs_stopped_summary_on_navigation_error():
+    rt = Mock(stopped=False, display_profile=tc.Runtime.display_profile)
+
+    def stop_on_hold(*_):
+        rt.stopped = True
+        raise tc.NavigationError("stopped")
+
+    rt.hold_key.side_effect = stop_on_hold
+    with (patch.object(tc, 'ensure_axe_equipped', return_value=True), patch.object(tc, '_ensure_walk_mode'),
+          patch.object(tc, '_hold_binding_timed'), patch.object(tc, '_log_stopped_summary') as summary):
+        with pytest.raises(tc.NavigationError):
+            run_blind_tree_route(rt, BlindLayout(rows=1, columns=1))
+    summary.assert_called_once_with(rt, 0)
+    rt._foreground_input.return_value.release.assert_called_once()
+
+
+def test_face_wait_applies_to_reface_without_face_seconds():
+    rt = Mock(stopped=False)
+    vision = Mock(axe_action_ready=False)
+    with (patch.object(tc, '_ensure_stamina', return_value=(True, 0, None)),
+          patch.object(tc, '_hold_binding_timed'),
+          patch.object(tc, '_hold_chop', return_value=('stopped', 0)) as hold):
+        tc._execute_chop_and_pickup(
+            rt, Mock(), vision, Mock(), None, None, ref_frame=Mock(), grid=None, forced_tree_dir='east',
+            face_wait_s=0.33, chop_hits=3, chop_interval_s=1.7, pickup_hold_s=1.0, auto_eat=True, chop_hold_s=3.5,
+        )
+    assert hold.call_args.kwargs['reface_wait_s'] == 0.33

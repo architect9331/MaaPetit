@@ -194,5 +194,9 @@ def run_blind_tree_route(
             done += 1
             runtime.log(f"盲砍：已执行挥斧和拾取 {done}/{total} 个点位。")
         return not runtime.stopped
+    except tc.NavigationError:
+        if runtime.stopped:
+            tc._log_stopped_summary(runtime, done)
+        raise
     finally:
         adapter.release()
