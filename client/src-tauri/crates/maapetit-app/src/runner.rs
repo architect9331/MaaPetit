@@ -152,7 +152,7 @@ impl Runner {
             .then(|| (key.to_owned(), Duration::from_secs(60 * minutes)))
     }
 
-    async fn launch(&self, id: &str) -> Result<maa::TaskGroup, String> {
+    async fn launch(&self, id: &str, active: maa::ActiveRun) -> Result<maa::TaskGroup, String> {
         let project = self.config.interface().ok_or("项目尚未加载")?;
         let snapshot = self.config.snapshot();
         let config = &snapshot.value;
@@ -232,6 +232,7 @@ impl Runner {
         if state.is_running {
             return Err("实例正在运行".into());
         }
+        let permit = permit.begin(active, &self.events)?;
         permit.check()?;
         if launch_game {
             let seconds = items(&instance["tasks"])
@@ -310,9 +311,10 @@ impl Runner {
         permit.submit(self.events.clone(), plan.0).await
     }
 
-    async fn execute(&self, id: &str, trigger: Trigger) {
+    async fn execute(&self, id: &str, trigger: Trigger, policy: Option<Box<str>>) {
         let run = Run::new(id, trigger);
-        self.report(id, run, self.launch(id).await).await;
+        let result = self.launch(id, run.active(policy)).await;
+        self.report(id, run, result).await;
     }
 
     /// Observe a group independently of the HTTP connection that submitted it.
@@ -403,10 +405,10 @@ pub async fn unattended(
     };
     let (tx, mut rx) = tokio::sync::mpsc::channel(64);
     if let Some(id) = startup {
-        let _ = tx.try_send((id, Trigger::Startup));
+        let _ = tx.try_send((id, Trigger::Startup, None));
     }
     let clock = schedule::run(config, move |trigger| {
-        if let Err(e) = tx.try_send((trigger.instance, Trigger::Schedule)) {
+        if let Err(e) = tx.try_send((trigger.instance, Trigger::Schedule, Some(trigger.policy))) {
             log::error!("Schedule dispatch failed: {e}");
         }
     });
@@ -417,12 +419,12 @@ pub async fn unattended(
     loop {
         tokio::select! {
             ()=&mut clock=>return,
-            Some((id,trigger))=rx.recv()=>{
+            Some((id,trigger,policy))=rx.recv()=>{
                 if busy.insert(id.clone()){
                     let runner=runner.clone();
                     let instance=id.clone();
                     let tracker=runner.maa.runs.clone();
-                    let work=tracker.spawn(async move{runner.execute(&instance,trigger).await});
+                    let work=tracker.spawn(async move{runner.execute(&instance,trigger,policy).await});
                     running.spawn(async move{(id,trigger,work.await)});
                 }else{
                     log::warn!("Skipping overlapping trigger for {id}");
@@ -462,7 +464,9 @@ impl RunPlan {
         };
         let (reply, accepted) = tokio::sync::oneshot::channel();
         maa.runs.spawn(async move {
-            let result = match maa::Reservation::acquire(&runner.maa, &id) {
+            let result = match maa::Reservation::acquire(&runner.maa, &id)
+                .and_then(|permit| permit.begin(run.active(None), &runner.events))
+            {
                 Ok(permit) => permit.submit(runner.events.clone(), self.0).await,
                 Err(error) => Err(error),
             };

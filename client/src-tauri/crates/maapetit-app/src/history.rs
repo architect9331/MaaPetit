@@ -3,14 +3,7 @@ use maapetit_maa::{TaskGroup, TaskStatus};
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path};
 
-/// Submission source shared by scheduling and user commands.
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum Trigger {
-    Manual,
-    Schedule,
-    Startup,
-}
+pub(crate) use maapetit_maa::RunTrigger as Trigger;
 
 /// Result of the submitted group, including errors that occurred before any job was posted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +61,16 @@ impl Run {
             instance: instance.into(),
             trigger,
             started_at: chrono::Utc::now().timestamp_millis(),
+        }
+    }
+
+    /// Expose a copy of the identity without user-supplied task parameters.
+    pub(super) fn active(&self, policy: Option<Box<str>>) -> maapetit_maa::ActiveRun {
+        maapetit_maa::ActiveRun {
+            id: self.id.0.clone(),
+            trigger: self.trigger,
+            started_at: self.started_at,
+            policy,
         }
     }
 

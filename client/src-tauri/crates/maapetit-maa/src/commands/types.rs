@@ -188,9 +188,40 @@ pub struct TaskRunState {
     pub overall_status: Option<String>,
 }
 
+/// Host dispatch source, persisted with the same spelling as the live state.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunTrigger {
+    Manual,
+    Schedule,
+    Startup,
+}
+
+/// Stable metadata visible from preparation until the native group settles.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveRun {
+    pub id: String,
+    pub trigger: RunTrigger,
+    pub started_at: i64,
+    pub policy: Option<Box<str>>,
+}
+
+/// The native tasker may still be idle during launch and connection.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunPhase {
+    Idle,
+    Preparing,
+    Running,
+    Stopping,
+}
+
 /// 实例运行时状态（用于前端查询）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstanceState {
+    pub active_run: Option<ActiveRun>,
+    pub phase: RunPhase,
     /// 控制器是否已连接（通过 MaaControllerConnected API 查询）
     pub connected: bool,
     /// 资源是否已加载（通过 MaaResourceLoaded API 查询）
@@ -216,6 +247,7 @@ pub struct AllInstanceStates {
 /// 实例运行时状态（持有 MaaFramework 对象句柄）
 #[derive(Default)]
 pub struct InstanceRuntime {
+    pub(super) active_run: Option<ActiveRun>,
     pub resource: Option<Resource>,
     pub controller: Option<ManagedController>,
     /// 当前控制器的配置（用于 ControllerPool 引用管理）
@@ -434,6 +466,7 @@ impl StopSignal {
 
 /// Own the originally submitted IDs and native handles through result collection.
 pub struct TaskGroup {
+    pub(super) activity: Option<super::update::Activity>,
     pub(super) ids: Box<[i64]>,
     pub(super) tasker: BoundTasker,
     pub(super) _resource: Resource,

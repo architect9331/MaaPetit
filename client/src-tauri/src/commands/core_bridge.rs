@@ -463,7 +463,7 @@ pub fn maa_is_running(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
 ) -> Result<bool, String> {
-    maapetit_maa::is_running(&state, &instance_id)
+    maapetit_maa::get_instance_state(&state, &instance_id).map(|snapshot| snapshot.is_running)
 }
 
 #[tauri::command]

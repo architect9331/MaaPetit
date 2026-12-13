@@ -1544,6 +1544,7 @@ pub(super) async fn start_tasks(
     );
 
     Ok(super::types::TaskGroup {
+        activity: None,
         ids: task_ids_ret.into_boxed_slice(),
         tasker,
         _resource: resource,

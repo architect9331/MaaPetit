@@ -47,16 +47,36 @@ pub(super) fn reserve_task_start(
 fn has_running_tasks(state: &MaaState) -> Result<bool, String> {
     let instances = state.instances.lock().map_err(|e| e.to_string())?;
     Ok(instances.values().any(|instance| {
-        instance
-            .tasker
-            .as_ref()
-            .is_some_and(|tasker| tasker.running())
+        instance.active_run.is_some()
+            || instance
+                .tasker
+                .as_ref()
+                .is_some_and(|tasker| tasker.running())
     }))
+}
+
+/// Move ownership from preparation to the native group without an idle gap.
+pub(super) struct Activity {
+    state: std::sync::Arc<MaaState>,
+    instance: String,
+    id: String,
+}
+impl Drop for Activity {
+    fn drop(&mut self) {
+        if let Ok(mut instances) = self.state.instances.lock() {
+            if let Some(runtime) = instances.get_mut(&self.instance) {
+                if runtime.active_run.as_ref().is_some_and(|v| v.id == self.id) {
+                    runtime.active_run = None;
+                }
+            }
+        }
+    }
 }
 
 /// Exclusivity from controller preparation through task submission, including asynchronous setup.
 pub struct Reservation<'a> {
     state: &'a std::sync::Arc<MaaState>,
+    activity: Option<Activity>,
     _permit: TaskStartGuard<'a>,
     instance: &'a str,
 }
@@ -73,9 +93,35 @@ impl<'a> Reservation<'a> {
         Ok(Self {
             instance,
             state,
+            activity: None,
             _permit: permit,
         })
     }
+    /// Register the run before discovery so reconnecting clients can observe and stop it.
+    pub fn begin(
+        mut self,
+        run: crate::ActiveRun,
+        events: &crate::EventBus,
+    ) -> Result<Self, String> {
+        if self.activity.is_some() {
+            return Err("任务已开始准备".into());
+        }
+        {
+            let mut instances = self.state.instances.lock().map_err(|e| e.to_string())?;
+            let runtime = instances
+                .get_mut(self.instance)
+                .ok_or("Instance not found")?;
+            self.activity = Some(Activity {
+                state: self.state.clone(),
+                instance: self.instance.into(),
+                id: run.id.clone(),
+            });
+            runtime.active_run = Some(run);
+        }
+        crate::emit_state_changed(events, self.instance, "preparing");
+        Ok(self)
+    }
+
     /// A stop during discovery must prevent the later submission as well.
     pub fn check(&self) -> Result<(), String> {
         check_cancellation(self.state, self.instance)
@@ -90,7 +136,9 @@ impl<'a> Reservation<'a> {
         if request.instance_id != self.instance {
             return Err("实例与预约不一致".into());
         }
-        super::maa_agent::start_tasks(events, self.state, request).await
+        let mut group = super::maa_agent::start_tasks(events, self.state, request).await?;
+        group.activity = self.activity;
+        Ok(group)
     }
 }
 
@@ -143,6 +191,40 @@ pub fn verify_update_restart(state: &MaaState) -> Result<(), String> {
 #[cfg(test)]
 mod update_activity_tests {
     use super::*;
+
+    #[test]
+    fn preparation_is_visible_and_cancellable_before_a_native_task_exists() {
+        let state = std::sync::Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        crate::create_instance(&state, "i").unwrap();
+        let run = crate::ActiveRun {
+            id: "run".into(),
+            trigger: crate::RunTrigger::Schedule,
+            started_at: 42,
+            policy: Some("daily".into()),
+        };
+        let permit = Reservation::acquire(&state, "i")
+            .unwrap()
+            .begin(run, &events)
+            .unwrap();
+        let snapshot = crate::get_instance_state(&state, "i").unwrap();
+        assert!(snapshot.is_running && matches!(snapshot.phase, crate::RunPhase::Preparing));
+        assert_eq!(snapshot.active_run.unwrap().id, "run");
+        assert!(crate::destroy_resource(&state, "i").is_err());
+        assert!(crate::destroy_instance(&state, "i").is_err());
+        crate::stop_task(&state, "i").unwrap();
+        assert!(permit.check().is_err());
+        assert!(matches!(
+            crate::get_instance_state(&state, "i").unwrap().phase,
+            crate::RunPhase::Stopping
+        ));
+        drop(permit);
+        assert!(matches!(
+            crate::get_instance_state(&state, "i").unwrap().phase,
+            crate::RunPhase::Idle
+        ));
+        assert!(Reservation::acquire(&state, "i").unwrap().check().is_ok());
+    }
 
     #[test]
     fn update_install_and_task_start_are_mutually_exclusive() {

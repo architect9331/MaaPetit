@@ -26,9 +26,10 @@ pub use commands::state::{
     clear_instance_logs, get_all_logs, get_all_states, get_instance_state, log_to_stdout, push_log,
 };
 pub use commands::types::{
-    AdbDevice, AgentConfig, AllInstanceStates, ConnectionStatus, ControllerConfig,
-    GamescopeInstance, InstanceState, LogEntryDto, MaaCallbackEvent, MaaState, StateChangedEvent,
-    TaskConfig, TaskGroup, TaskStatus, VersionCheckResult, Win32Window,
+    ActiveRun, AdbDevice, AgentConfig, AllInstanceStates, ConnectionStatus, ControllerConfig,
+    GamescopeInstance, InstanceState, LogEntryDto, MaaCallbackEvent, MaaState, RunPhase,
+    RunTrigger, StateChangedEvent, TaskConfig, TaskGroup, TaskStatus, VersionCheckResult,
+    Win32Window,
 };
 pub use commands::update::{
     end_update_install, try_begin_update_install, verify_update_restart, Reservation,

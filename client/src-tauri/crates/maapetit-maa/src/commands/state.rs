@@ -10,25 +10,34 @@ fn snapshot_instance_state(instance: &mut InstanceRuntime) -> InstanceState {
     // 通过 Maa API 查询真实状态
     let is_running = instance.tasker.as_ref().is_some_and(|t| t.running());
 
-    if !is_running && instance.stop_in_progress {
+    if !is_running && instance.active_run.is_none() && instance.stop_in_progress {
         instance.stop_in_progress = false;
         instance.stop_started_at = None;
     }
 
+    use super::types::RunPhase;
+    let phase = if instance.stop_in_progress {
+        RunPhase::Stopping
+    } else if is_running {
+        RunPhase::Running
+    } else if instance.active_run.is_some() {
+        RunPhase::Preparing
+    } else {
+        RunPhase::Idle
+    };
     InstanceState {
+        active_run: instance.active_run.clone(),
+        phase,
         connected: instance.controller.as_ref().is_some_and(|c| c.connected()),
         resource_loaded: instance.resource.as_ref().is_some_and(|r| r.loaded()),
         tasker_inited: instance.tasker.as_ref().is_some_and(|t| t.inited()),
-        is_running,
+        is_running: is_running || instance.active_run.is_some(),
         task_run_state: instance.task_run_state.clone(),
     }
 }
 
 /// 获取单个实例的运行时状态（供 Tauri 命令与 HTTP Web 服务共用）
-pub fn get_instance_state(
-    state: &MaaState,
-    instance_id: &str,
-) -> Result<InstanceState, String> {
+pub fn get_instance_state(state: &MaaState, instance_id: &str) -> Result<InstanceState, String> {
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
 

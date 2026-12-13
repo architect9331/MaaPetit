@@ -1245,6 +1245,11 @@ pub fn destroy_instance(state: &Arc<MaaState>, instance_id: &str) -> Result<(), 
 
     let (removed_instance, cleanup_config) = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
+        if instances.get(instance_id).is_some_and(|v| {
+            v.active_run.is_some() || v.tasker.as_ref().is_some_and(|t| t.running())
+        }) {
+            return Err("任务运行时无法删除实例".into());
+        }
         let old_config = instances
             .get(instance_id)
             .and_then(|inst| inst.controller_config.clone());
@@ -2000,10 +2005,11 @@ pub fn destroy_resource(state: &MaaState, instance_id: &str) -> Result<(), Strin
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
 
-        if instance
-            .tasker
-            .as_ref()
-            .is_some_and(|tasker| tasker.running())
+        if instance.active_run.is_some()
+            || instance
+                .tasker
+                .as_ref()
+                .is_some_and(|tasker| tasker.running())
         {
             return Err("任务运行时无法释放资源".into());
         }
