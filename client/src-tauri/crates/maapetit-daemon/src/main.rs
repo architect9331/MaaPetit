@@ -292,7 +292,7 @@ fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
         }
     }
 
-    runtime::init_telemetry_at_startup(&app_config);
+    maapetit_telemetry::init_at_startup(&app_config);
 
     let web_settings = {
         let config = app_config

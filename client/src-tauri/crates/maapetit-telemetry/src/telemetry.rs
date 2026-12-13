@@ -34,7 +34,7 @@ use self::lifecycle::Lifecycle;
 use super::task_diagnostics::{
     self, DiagnosticLogs, ImageBundle, ImageBundleError, RouteTelemetryStart, TaskEvidenceStart,
 };
-use super::types::ControllerInfo;
+use crate::ControllerInfo;
 use maapetit_storage::get_logs_dir;
 use maapetit_config::AppConfigState;
 
@@ -514,19 +514,14 @@ fn publish_config(config: TelemetryInitConfig) -> Option<u64> {
 }
 
 /// 校正遥测配置的核心实现（不依赖 Tauri）；启动期已初始化时仅更新缓存与开关，不重复建客户端。
-pub async fn telemetry_init_impl(config: TelemetryInitConfig) {
+pub async fn telemetry_init(config: TelemetryInitConfig) {
     if let Some(sequence) = publish_config(config) {
         reconcile_in_background(sequence).await;
     }
 }
 
-/// 前端校正遥测配置；启动期已初始化时仅更新缓存与开关，不重复建客户端。
-pub async fn telemetry_init(config: TelemetryInitConfig) {
-    telemetry_init_impl(config).await;
-}
-
 /// 运行时切换遥测子开关的核心实现（不依赖 Tauri）。
-pub async fn telemetry_set_enabled_impl(enabled: bool, route_telemetry_enabled: Option<bool>) {
+pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
     let sequence = LIFECYCLE.request(|| {
         let route_enabled = route_telemetry_enabled
             .unwrap_or_else(|| ROUTE_TELEMETRY_ENABLED.load(Ordering::SeqCst));
@@ -543,11 +538,6 @@ pub async fn telemetry_set_enabled_impl(enabled: bool, route_telemetry_enabled: 
     if let Some(sequence) = sequence {
         reconcile_in_background(sequence).await;
     }
-}
-
-/// 运行时切换遥测子开关（错误与运行诊断 / 路线与坐标调优）。
-pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
-    telemetry_set_enabled_impl(enabled, route_telemetry_enabled).await;
 }
 
 async fn reconcile_in_background(sequence: u64) {

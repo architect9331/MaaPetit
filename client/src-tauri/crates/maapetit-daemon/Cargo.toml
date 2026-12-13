@@ -10,6 +10,7 @@ name = "maapetitd"
 path = "src/main.rs"
 
 [dependencies]
+maapetit-telemetry.workspace = true
 maapetit-platform.workspace = true
 maapetit-web.workspace = true
 maapetit-config.workspace = true

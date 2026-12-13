@@ -105,15 +105,15 @@ pub fn handle_task_callback(
 
     // 遥测埋点（锁外调用，仅操作 telemetry 内部的 RUNS 锁）
     if is_started {
-        super::telemetry::on_task_start(instance_id, task_id);
+        maapetit_telemetry::on_task_start(instance_id, task_id);
     } else {
-        super::telemetry::on_task_finished(instance_id, task_id, is_succeeded);
+        maapetit_telemetry::on_task_finished(instance_id, task_id, is_succeeded);
         events.emit(CoreEvent::FishingStatsChanged);
         events.emit(CoreEvent::HarvestStatsChanged);
         events.emit(CoreEvent::RedeemCodesChanged);
     }
     if all_done {
-        super::telemetry::on_run_finished(instance_id);
+        maapetit_telemetry::on_run_finished(instance_id);
     }
 
     // 通知前端刷新状态

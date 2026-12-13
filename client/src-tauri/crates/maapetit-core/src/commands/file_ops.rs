@@ -377,7 +377,7 @@ impl<W: Write + Seek> BudgetedZip<W> {
             if has_extension(path, &["png"]) {
                 let sanitized = std::fs::read(path)
                     .map_err(|error| error.to_string())
-                    .and_then(|bytes| super::diagnostic_images::sanitize_png(&bytes));
+                    .and_then(|bytes| maapetit_telemetry::sanitize_png(&bytes));
                 match sanitized {
                     Ok(bytes) if bytes.len() as u64 > available => {
                         return AddOutcome::TooLarge {

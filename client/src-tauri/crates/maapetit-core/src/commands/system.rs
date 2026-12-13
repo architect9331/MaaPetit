@@ -198,7 +198,7 @@ pub fn cleanup_core_before_exit(maa_state: Option<&MaaState>) {
         state.cleanup_all_agent_children();
     }
     maapetit_platform::shutdown_mouse_guard();
-    super::telemetry::on_app_exit();
+    maapetit_telemetry::on_app_exit();
 }
 
 /// 设置全局选项 - 保存调试图像（无 Tauri 依赖）

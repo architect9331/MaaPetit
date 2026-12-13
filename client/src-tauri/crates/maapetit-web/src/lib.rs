@@ -34,7 +34,7 @@ use maapetit_core::{
     find_wlroots_sockets_impl, get_cached_image_impl, load_resource_impl, override_pipeline_impl,
     post_click_impl, post_screencap_impl, release_controller_impl, release_window_hold,
     run_task_impl, start_tasks_impl, stop_agent_impl, stop_task_impl, AgentConfig,
-    ControllerConfig, ControllerInfo, EventBus, MaaState, ReleaseControllerOutcome, TaskConfig,
+    ControllerConfig, EventBus, MaaState, ReleaseControllerOutcome, TaskConfig,
 };
 use maapetit_storage::normalize_path;
 
@@ -1649,7 +1649,7 @@ struct StartTasksRequest {
     reset_state: Option<bool>,
     /// 当前 controller 描述，仅用于遥测埋点
     #[serde(default)]
-    controller_info: Option<ControllerInfo>,
+    controller_info: Option<maapetit_telemetry::ControllerInfo>,
 }
 
 /// POST /api/maa/instances/:id/tasks/start

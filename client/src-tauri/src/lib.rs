@@ -243,7 +243,7 @@ pub fn run() {
             }
 
             // 尽早初始化遥测，使后续启动流程中的崩溃也能上报
-            runtime::init_telemetry_at_startup(&app_config);
+            maapetit_telemetry::init_at_startup(&app_config);
 
             // 先注册共享状态，再启动依赖这些状态的后台任务，避免启动竞态
             app.manage(events.clone());

@@ -403,17 +403,6 @@ pub struct TaskConfig {
     pub options: Option<BTreeMap<String, String>>,
 }
 
-/// 当前 controller 描述（前端传入，仅用于遥测埋点）
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ControllerInfo {
-    /// interface 中的 controller 名，如 `Win32-Front`
-    #[serde(default)]
-    pub name: Option<String>,
-    /// controller 类型，如 `Win32`/`Adb`
-    #[serde(default, rename = "type")]
-    pub type_name: Option<String>,
-}
-
 /// 版本检查结果
 #[derive(Serialize)]
 pub struct VersionCheckResult {

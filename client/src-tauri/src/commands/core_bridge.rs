@@ -16,15 +16,15 @@ use maapetit_config::{AppConfigState, ConfigRecoveryNotice, CredentialStatus};
 use maapetit_core::{
     self as runtime, emit_callback_event, emit_state_changed, AdbDevice, AgentConfig,
     AllInstanceStates, CacheCleanupResult, ChangesJson, CleanupStats, ConnectionStatus,
-    ControllerConfig, ControllerInfo, DownloadResult, EventBus, ExportClientContext,
-    GamescopeInstance, GitHubFetchError, GitHubRelease, InstanceState, LogEntryDto, MaaState,
-    StorageUsageReport, TaskConfig, TaskStatus, TelemetryInitConfig, VersionCheckResult,
-    Win32Window,
+    ControllerConfig, DownloadResult, EventBus, ExportClientContext, GamescopeInstance,
+    GitHubFetchError, GitHubRelease, InstanceState, LogEntryDto, MaaState, StorageUsageReport,
+    TaskConfig, TaskStatus, VersionCheckResult, Win32Window,
 };
 use maapetit_notification::{
     ChannelDeliveryResult, NotificationChannelResult, NotificationConfig, QqBindPollResult,
     QqBindStartResult,
 };
+use maapetit_telemetry::{ControllerInfo, TelemetryInitConfig};
 
 // ============================================================================
 // Aggregator
@@ -991,10 +991,10 @@ pub fn take_config_recovery_notice(
 
 #[tauri::command]
 pub async fn telemetry_init(config: TelemetryInitConfig) {
-    runtime::telemetry_init(config).await;
+    maapetit_telemetry::telemetry_init(config).await;
 }
 
 #[tauri::command]
 pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
-    runtime::telemetry_set_enabled(enabled, route_telemetry_enabled).await;
+    maapetit_telemetry::telemetry_set_enabled(enabled, route_telemetry_enabled).await;
 }

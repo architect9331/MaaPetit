@@ -50,13 +50,9 @@ pub use commands::system::{
     run_and_wait, run_pretask_impl, set_mouse_hotkeys_impl, set_pre_action_stop_impl,
     MouseHotkeyBinding,
 };
-pub use commands::telemetry::{
-    init_at_startup as init_telemetry_at_startup, telemetry_init, telemetry_set_enabled,
-    TelemetryInitConfig,
-};
 pub use commands::types::{
     AdbDevice, AgentConfig, AllInstanceStates, ChangesJson, ConnectionStatus, ControllerConfig,
-    ControllerInfo, DownloadResult, GamescopeInstance, GitHubRelease, InstanceState, LogEntryDto,
+    DownloadResult, GamescopeInstance, GitHubRelease, InstanceState, LogEntryDto,
     MaaCallbackEvent, MaaState, StateChangedEvent, SystemInfo, TaskConfig, TaskStatus,
     VersionCheckResult, WebView2DirInfo, Win32Window,
 };

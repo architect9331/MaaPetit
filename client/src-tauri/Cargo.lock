@@ -3018,7 +3018,6 @@ dependencies = [
  "clap",
  "flate2",
  "futures-util",
- "image",
  "libc",
  "libloading 0.8.9",
  "log",
@@ -3027,18 +3026,16 @@ dependencies = [
  "maapetit-hdr",
  "maapetit-platform",
  "maapetit-storage",
- "machine-uid",
+ "maapetit-telemetry",
  "notify-rust",
  "os_info",
  "regex",
  "reqwest 0.12.28",
  "semver",
- "sentry",
  "serde",
  "serde_json",
  "sha2",
  "shell-words",
- "sysinfo",
  "tar",
  "tokio",
  "urlencoding",
@@ -3068,6 +3065,7 @@ dependencies = [
  "maapetit-core",
  "maapetit-platform",
  "maapetit-storage",
+ "maapetit-telemetry",
  "maapetit-web",
  "serde_json",
  "tokio",
@@ -3122,6 +3120,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "maapetit-telemetry"
+version = "2.7.1-maapetit.25"
+dependencies = [
+ "image",
+ "log",
+ "maapetit-config",
+ "maapetit-storage",
+ "machine-uid",
+ "reqwest 0.12.28",
+ "semver",
+ "sentry",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sysinfo",
+ "tokio",
+ "winsafe",
+ "zip",
+]
+
+[[package]]
 name = "maapetit-web"
 version = "2.7.1-maapetit.25"
 dependencies = [
@@ -3134,6 +3153,7 @@ dependencies = [
  "maapetit-core",
  "maapetit-platform",
  "maapetit-storage",
+ "maapetit-telemetry",
  "reqwest 0.12.28",
  "rust-embed",
  "serde",
@@ -3308,6 +3328,7 @@ dependencies = [
  "maapetit-platform",
  "maapetit-routes",
  "maapetit-storage",
+ "maapetit-telemetry",
  "maapetit-web",
  "reqwest 0.12.28",
  "serde",

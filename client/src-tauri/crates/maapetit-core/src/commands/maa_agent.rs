@@ -20,7 +20,7 @@ use maa_framework::agent_client::AgentClient;
 use maa_framework::resource::Resource;
 use maa_framework::tasker::Tasker;
 
-use super::types::{AgentConfig, ControllerInfo, MaaState, TaskConfig};
+use super::types::{AgentConfig, MaaState, TaskConfig};
 use maapetit_storage::{get_logs_dir, normalize_path};
 use super::utils::{emit_callback_event, handle_task_callback};
 use regex::Regex;
@@ -1124,7 +1124,7 @@ pub async fn start_tasks_impl(
     tcp_compat_mode: bool,
     pi_envs: Option<HashMap<String, String>>,
     reset_state: bool,
-    controller_info: Option<ControllerInfo>,
+    controller_info: Option<maapetit_telemetry::ControllerInfo>,
 ) -> Result<Vec<i64>, String> {
     let _task_start = super::update::reserve_task_start(maa_state)?;
     info!("start_tasks_impl called");
@@ -1213,7 +1213,7 @@ pub async fn start_tasks_impl(
             let inst_id_for_ctx_sink = instance_id.clone();
             t.add_context_sink(move |msg, detail| {
                 // 遥测：把失败节点挂到任务 Span 下，形成失败链路
-                super::telemetry::on_node_event(&inst_id_for_ctx_sink, msg, detail);
+                maapetit_telemetry::on_node_event(&inst_id_for_ctx_sink, msg, detail);
                 emit_callback_event(&events_for_ctx_sink, msg, detail);
             })
             .map_err(|e| e.to_string())?;
@@ -1410,7 +1410,7 @@ pub async fn start_tasks_impl(
             .iter()
             .map(|task| task.task_name.clone().unwrap_or_else(|| task.entry.clone()))
             .collect();
-        super::telemetry::on_run_start(&instance_id, &task_names, controller_info.as_ref());
+        maapetit_telemetry::on_run_start(&instance_id, &task_names, controller_info.as_ref());
     }
 
     debug!("[start_tasks] Submitting {} tasks...", tasks.len());
@@ -1428,7 +1428,7 @@ pub async fn start_tasks_impl(
             .get_mut(&instance_id)
             .ok_or("Instance not found")?;
         // 持锁提交，确保任务开始回调不会早于遥测元数据登记，且遵循 instances -> RUNS 锁顺序
-        let mut telemetry_posting = super::telemetry::begin_posting(&instance_id);
+        let mut telemetry_posting = maapetit_telemetry::begin_posting(&instance_id);
         if reset_state {
             // 首批：重置任务运行状态
             instance.task_ids.clear();
@@ -1460,7 +1460,7 @@ pub async fn start_tasks_impl(
                     if let Some(posting) = telemetry_posting.as_mut() {
                         posting.register(
                             job.id,
-                            super::telemetry::TaskMeta {
+                            maapetit_telemetry::TaskMeta {
                                 // 缺少 interface 任务名时退回 entry，保证 Span 有可读的名字
                                 name: task.task_name.clone().unwrap_or_else(|| task.entry.clone()),
                                 options: task.options.clone().unwrap_or_default(),

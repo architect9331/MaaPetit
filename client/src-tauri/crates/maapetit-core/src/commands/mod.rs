@@ -3,8 +3,6 @@
 pub(crate) mod types;
 pub(crate) mod utils;
 
-mod diagnostic_images;
-mod diagnostic_upload;
 pub(crate) mod download;
 pub(crate) mod file_ops;
 pub(crate) mod library_diagnostics;
@@ -16,8 +14,6 @@ pub(crate) mod project_patch;
 pub(crate) mod state;
 pub(crate) mod storage_cleanup;
 pub(crate) mod system;
-mod task_diagnostics;
-pub(crate) mod telemetry;
 pub(crate) mod update;
 mod update_mirrors;
 mod window_diagnostics;
