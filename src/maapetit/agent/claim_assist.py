@@ -119,7 +119,7 @@ _ORANGE_JUMP_UPPER = np.array([16, 255, 255], dtype=np.uint8)
 _BadgeCore = tuple[int, int, Frame]
 _BadgeVariant = tuple[int, int, Frame, Frame, Frame, int]
 _BADGE_MATCHER_CACHE: dict[
-    tuple[int, tuple[int, ...], int, int],
+    tuple[int, tuple[int, ...], int, int, float],
     tuple[tuple[_BadgeCore, ...], tuple[_BadgeVariant, ...]],
 ] = {}
 _GROUP_GIFT_VARIANTS_CACHE: dict[
@@ -193,7 +193,7 @@ def _encyclopedia_group_gift_roi(frame: Frame) -> tuple[int, int, int, int]:
 
 
 def _get_badge_matcher(
-    tpl: Frame,
+    tpl: Frame, horizontal_scale: float = 1.0,
 ) -> tuple[tuple[_BadgeCore, ...], tuple[_BadgeVariant, ...]]:
     """Build cached corner-free core templates and circular-masked 16:9 / 16:10 badge variants.
 
@@ -204,7 +204,8 @@ def _get_badge_matcher(
     from both corner mismatch and vertical compression.
     """
     th, tw = tpl.shape[:2]
-    key = (id(tpl), tpl.shape, int(tpl[0, 0, 0]), int(tpl[th // 2, tw // 2, 0]))
+    hx = min(1.0, max(0.4, float(horizontal_scale)))
+    key = (id(tpl), tpl.shape, int(tpl[0, 0, 0]), int(tpl[th // 2, tw // 2, 0]), round(hx, 3))
     cached = _BADGE_MATCHER_CACHE.get(key)
     if cached is not None:
         return cached
@@ -219,8 +220,10 @@ def _get_badge_matcher(
     # glyphs horizontally squeezed (`horizontal_scale` 0.74 on 21:9) and a
     # 16:10 capture leaves them vertically squeezed. Cover the ladder instead of plumbing
     # the live scale through every in-menu call site.
-    core_scales = [(sx, sy) for sy in (1.0, 0.86) for sx in (1.0, 0.9, 0.86, 0.78, 0.74)]
-    core_scales.append((0.86, 0.78))
+    # Only build templates for the current squeeze (plus 16:10's vertical squeeze),
+    # cached per scale. The old fixed 5x4 ladder matched 40 variants on every scan.
+    h_scales = list(dict.fromkeys((1.0, hx, (1.0 + hx) / 2 if hx < 0.95 else 1.0)))
+    core_scales = [(sx, sy) for sy in (1.0, 0.9) for sx in h_scales]
     for sx, sy in core_scales:
         ncw = max(8, int(round(cw * sx)))
         nch = max(8, int(round(ch * sy)))
@@ -235,10 +238,9 @@ def _get_badge_matcher(
     base_mask = (((xx - cx) ** 2 + (yy - cy) ** 2) <= radius**2).astype(np.uint8) * 255
     variants: list[_BadgeVariant] = []
     seen_variants: set[tuple[int, int]] = set()
-    h_aspects = (1.0, 0.9, 0.86, 0.78, 0.74)
     for base_scale in (0.85, 0.92, 1.00, 1.10):
         for v_aspect in (1.0, 0.9):
-            for h_aspect in h_aspects:
+            for h_aspect in h_scales:
                 nw = max(12, int(round(tw * base_scale * h_aspect)))
                 nh = max(12, int(round(th * base_scale * v_aspect)))
                 if (nw, nh) in seen_variants:
@@ -286,6 +288,7 @@ def find_gift_badges_roi(
     *,
     threshold: float = 0.76,
     prioritize_sub_x: int | None = None,
+    horizontal_scale: float = 1.0,
 ) -> list[tuple[int, int]]:
     """Detect deduplicated orange gift badges inside `roi` across 16:9 and 16:10 aspect scales."""
     if frame is None or tpl is None or frame.ndim != 3:
@@ -324,7 +327,7 @@ def find_gift_badges_roi(
         if num <= 1:
             return []
 
-        cores, variants = _get_badge_matcher(tpl)
+        cores, variants = _get_badge_matcher(tpl, horizontal_scale)
         crop_h, crop_w = crop.shape[:2]
         coarse_thresh = max(0.50, threshold - 0.24)
         seed_hits: list[tuple[float, int, int]] = []
@@ -851,7 +854,10 @@ class CollectionAssistVision:
 
     def scan_gift_badges(self, frame: Frame | None, *, threshold: float = 0.76) -> list[tuple[int, int]]:
         """Run a single deduplicated orange gift-badge scan across the shared UI union ROI."""
-        return find_gift_badges_roi(frame, self._badge_tpl, BADGE_SCAN_ROI, threshold=threshold)
+        return find_gift_badges_roi(
+            frame, self._badge_tpl, BADGE_SCAN_ROI,
+            threshold=threshold, horizontal_scale=self.horizontal_scale(),
+        )
 
     def has_footprints_cue(
         self,
@@ -1014,10 +1020,16 @@ def _wait_daily_orbit_badge(
     anim_roi = driver.anchor_roi(FOOTPRINTS_DAILY_ANIM_ROI)
     frame = driver.capture()
     while not driver.stopped() and frame is not None:
-        badges = find_gift_badges_roi(frame, badge_tpl, reward_roi, threshold=0.78)
+        badges = find_gift_badges_roi(
+            frame, badge_tpl, reward_roi, threshold=0.78,
+            horizontal_scale=driver.horizontal_scale(),
+        )
         if badges:
             return (frame, badges)
-        tab_has_badge = bool(find_gift_badges_roi(frame, badge_tpl, tab_roi, threshold=0.78))
+        tab_has_badge = bool(find_gift_badges_roi(
+            frame, badge_tpl, tab_roi, threshold=0.78,
+            horizontal_scale=driver.horizontal_scale(),
+        ))
         animating = prev_frame is None or frame_changed(prev_frame, frame, anim_roi)
         if tab_has_badge or animating:
             quiet_polls = 0
@@ -1077,7 +1089,8 @@ def _claim_footprints_daily_orbit(
     if only_if_badged and not on_daily:
         has_tab_badge = bool(
             find_gift_badges_roi(
-                frame, badge_tpl, driver.anchor_roi(FOOTPRINTS_DAILY_TAB_BADGE_ROI), threshold=0.78
+                frame, badge_tpl, driver.anchor_roi(FOOTPRINTS_DAILY_TAB_BADGE_ROI),
+                threshold=0.78, horizontal_scale=driver.horizontal_scale(),
             )
         )
         if not has_tab_badge:

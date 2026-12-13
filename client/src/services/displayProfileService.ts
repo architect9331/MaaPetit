@@ -21,6 +21,7 @@ export type DisplayProfileCase =
 /** Mirrors `game_view.py`: 16:9 reference, 16:10 variant, 21:9 band, 32:9 rejected. */
 const REFERENCE_ASPECT = 1280 / 720;
 const RATIO_TOLERANCE = 0.04;
+const FULLSCREEN_RATIO_DEV = 16 / 10 / REFERENCE_ASPECT;
 const ULTRAWIDE_MIN_ASPECT = 1.95;
 const ULTRAWIDE_MAX_ASPECT = 2.62;
 
@@ -36,11 +37,13 @@ export function displayProfileFromFrameSize(
     return 'Ultrawide';
   }
   const dev = aspect / REFERENCE_ASPECT;
-  if (dev < 1 - RATIO_TOLERANCE / 2) {
-    return 'Fullscreen16x10';
-  }
   if (Math.abs(dev - 1) <= RATIO_TOLERANCE) {
     return 'Windowed16x9';
+  }
+  // Mirror game_view.py: accept only the 16:10 tolerance window. An unbounded
+  // lower check would classify 4:3 or portrait windows as 16:10 fullscreen.
+  if (Math.abs(dev - FULLSCREEN_RATIO_DEV) <= RATIO_TOLERANCE) {
+    return 'Fullscreen16x10';
   }
   return null;
 }

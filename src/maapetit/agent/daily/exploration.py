@@ -1472,9 +1472,14 @@ class Exploration(Runtime):
         tpl = self._tool_tab_tpl
         if tpl is None:
             return None
-        from maapetit.agent.fishing_vision import TOOL_TAB_CC_THRESHOLD, TOOL_TAB_SQ_THRESHOLD, tool_tab_match_scores
+        from maapetit.agent.fishing_vision import (
+            TOOL_TAB_CC_THRESHOLD, TOOL_TAB_ROI, TOOL_TAB_SQ_THRESHOLD, tool_tab_match_scores,
+        )
+        from maapetit.agent.game_view import hud_roi
 
-        cc, sq = tool_tab_match_scores(frame, tpl)
+        cc, sq = tool_tab_match_scores(
+            frame, tpl, roi=hud_roi(TOOL_TAB_ROI, self.capture_horizontal_scale),
+        )
         return cc >= TOOL_TAB_CC_THRESHOLD and sq >= TOOL_TAB_SQ_THRESHOLD
 
     def _is_auto_eat_hud_clear(self, frame: Frame, *, tab_visible: bool | None) -> bool:

@@ -373,15 +373,18 @@ def _dark_bar(band: Frame) -> bool:
     return max_dark_run * 3 >= total_cols
 
 
-def _strip_pillarbox(frame: Frame) -> tuple[int, Frame]:
-    """Crop symmetric dark side bars so a 16:9 render inside a wide window still works.
+def _strip_pillarbox(frame: Frame) -> tuple[int, int]:
+    """Locate symmetric dark side bars so a 16:9 render in a wide window still works.
 
-    Returns the left offset and the cropped frame. Only symmetric bars are stripped:
-    a one-sided dark region is scene content, not a pillarbox.
+    Returns ``(left, right)`` in raw capture space, or ``(0, 0)`` when there is no
+    pillarbox. The frame is deliberately left untouched: ``GameViewport.normalize``
+    performs the single crop, so the viewport keeps the raw ``frame_size`` needed by
+    background clicks. Only symmetric bars are accepted; a one-sided dark region is
+    scene content, not a pillarbox.
     """
     height, width = frame.shape[:2]
     if height <= 0 or width <= 0:
-        return 0, frame
+        return 0, 0
     min_px = max(_MIN_SIDE_BAR, round(width * _MIN_SIDE_BAR / REFERENCE_SIZE[0]))
     step = max(1, width // 160)
     limit = width // 2 - min_px
@@ -389,7 +392,7 @@ def _strip_pillarbox(frame: Frame) -> tuple[int, Frame]:
     while left < limit and _dark_bar(frame[:, left:left + step]):
         left += step
     if left < min_px:
-        return 0, frame
+        return 0, 0
     # `_dark_bar` tolerates a few bright columns (local HUD overlays), so the coarse scan
     # can stop a step inside the content. Back off that step and refine column by column,
     # otherwise a bar width that is not a multiple of `step` eats real pixels.
@@ -400,19 +403,19 @@ def _strip_pillarbox(frame: Frame) -> tuple[int, Frame]:
     while right > width - limit and _dark_bar(frame[:, max(0, right - step):right]):
         right -= step
     if width - right < min_px:
-        return 0, frame
+        return 0, 0
     right = min(width, right + step)
     while right > left and _dark_bar(frame[:, right - 1:right]):
         right -= 1
     stripped = right - left
     if stripped < min_px * 4:
-        return 0, frame
+        return 0, 0
     # Only accept bars that leave a known UI aspect behind. A night scene, a tunnel or a
     # vignette also darkens both edges, and cropping those would shift every coordinate.
     stripped_dev = (stripped / height) / REFERENCE_ASPECT
     if min(abs(stripped_dev - 1.0), abs(stripped_dev - FULLSCREEN_RATIO_DEV)) > RATIO_TOLERANCE:
-        return 0, frame
-    return left, frame[:, left:right]
+        return 0, 0
+    return left, right
 
 
 def _unsupported_hint(width: int, height: int) -> str:
@@ -445,32 +448,38 @@ def parse_game_frame(
     if (width, height) == REFERENCE_SIZE:
         return (REFERENCE_VIEWPORT, frame)
 
-    left, frame = _strip_pillarbox(frame)
-    height, width = frame.shape[:2]
     size = (width, height)
-    if size == REFERENCE_SIZE and left == 0:
+    left, right = _strip_pillarbox(frame)
+    content_width = right - left if right else width
+    if content_width == REFERENCE_SIZE[0] and height == REFERENCE_SIZE[1] and left == 0:
         return (REFERENCE_VIEWPORT, frame)
-    aspect = width / height
+    aspect = content_width / height
     ratio_dev = aspect / REFERENCE_ASPECT
 
-    # Native 16:9 (windowed or a borderless 16:9 render).
+    # Native 16:9 (windowed or a borderless 16:9 render). Keep the raw frame and the
+    # raw frame_size here: normalize() is the only place that crops, otherwise a
+    # pillarbox would be cut twice and background clicks would use the wrong width.
     if abs(ratio_dev - 1.0) <= RATIO_TOLERANCE:
-        return (GameViewport(size, 0, height, left, width), frame)
+        return (GameViewport(size, 0, height, left, content_width), frame)
 
     # 16:10 content: either a native 16:10 fullscreen render, or a 16:9 render
     # letterboxed inside a 16:10 window. MatchWidth keeps the UI full width and shortens
     # it, which is what `vertical_scale` describes.
     if abs(ratio_dev - FULLSCREEN_RATIO_DEV) <= RATIO_TOLERANCE:
-        inner_height = round(width * 9 / 16)
+        inner_height = round(content_width * 9 / 16)
         top = (height - inner_height) // 2
         bottom = top + inner_height
-        if top >= 2 and bottom + 1 < height and _dark_bar(frame[:top - 1]) and _dark_bar(frame[bottom + 1:]):
-            return (GameViewport(size, top, inner_height, left, width), frame)
-        return (GameViewport(size, 0, height, left, width), frame)
+        content = frame[:, left:right] if right else frame
+        if (
+            top >= 2 and bottom + 1 < height
+            and _dark_bar(content[:top - 1]) and _dark_bar(content[bottom + 1:])
+        ):
+            return (GameViewport(size, top, inner_height, left, content_width), frame)
+        return (GameViewport(size, 0, height, left, content_width), frame)
 
     # 21:9 ultrawide: UI is height-scaled, HUD pinned to the left/right edges.
     if ULTRAWIDE_MIN_ASPECT <= aspect <= ULTRAWIDE_MAX_ASPECT:
-        return (GameViewport(size, 0, height, left, width), frame)
+        return (GameViewport(size, 0, height, left, content_width), frame)
 
     raise GameFrameSizeError(
         f"当前游戏截图为 {width}×{height}，与所选画面配置不符。{_unsupported_hint(width, height)}"
@@ -521,11 +530,19 @@ def click_panel(runtime: Any, x: int, y: int, *, post_delay: float = 0.45) -> bo
     declare their layout, otherwise ultrawide shifts them by hundreds of pixels (the
     phone's mail icon at x=368 lands at 1176, not at the stretched 989).
     """
+    # A real Runtime can capture a frame on demand when none exists yet; the
+    # module-level fallback would silently assume 16:9 in that case.
+    handler = getattr(runtime, "click_panel", None)
+    if callable(handler) and hasattr(runtime, "_click_capture"):
+        return bool(handler(x, y, post_delay=post_delay))
     px, py = panel_point(runtime, x, y)
     return bool(runtime.click(px, py, post_delay=post_delay))
 
 
 def click_hud(runtime: Any, x: int, y: int, *, post_delay: float = 0.45) -> bool:
     """Click a hard-coded reference point anchored to the nearest screen edge."""
+    handler = getattr(runtime, "click_hud", None)
+    if callable(handler) and hasattr(runtime, "_click_capture"):
+        return bool(handler(x, y, post_delay=post_delay))
     px, py = hud_point(runtime, x, y)
     return bool(runtime.click(px, py, post_delay=post_delay))

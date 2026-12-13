@@ -60,6 +60,19 @@ class TestDisplayProfiles(unittest.TestCase):
             tasker=SimpleNamespace(controller=controller, stopping=False),
         )
 
+    def test_module_click_helpers_delegate_to_runtime_when_available(self):
+        runtime = SimpleNamespace(
+            _click_capture=object(),
+            click_panel=Mock(return_value=True),
+            click_hud=Mock(return_value=True),
+            click=Mock(return_value=True),
+        )
+        self.assertTrue(click_panel(runtime, 368, 128, post_delay=0.2))
+        self.assertTrue(click_hud(runtime, 1127, 31, post_delay=0.2))
+        runtime.click_panel.assert_called_once_with(368, 128, post_delay=0.2)
+        runtime.click_hud.assert_called_once_with(1127, 31, post_delay=0.2)
+        runtime.click.assert_not_called()
+
     def test_default_keeps_reference_and_auto_detects_16x10(self):
         self.assertEqual(self.option["default_case"], DisplayProfile.WINDOWED)
         frame = np.full((720, 1280, 3), 60, dtype=np.uint8)
@@ -265,8 +278,30 @@ class TestDisplayProfiles(unittest.TestCase):
             viewport, content = parse_game_frame(capture, profile)
             self.assertEqual(viewport.content_size, (2560, 1440))
             self.assertEqual(viewport.left, 440)
+            self.assertEqual(viewport.frame_size, (3440, 1440))
             self.assertAlmostEqual(viewport.horizontal_scale, 1.0, places=6)
-            self.assertEqual(content.shape[1], 2560)
+            # The frame is returned untouched; normalize() performs the only crop.
+            self.assertEqual(content.shape, capture.shape)
+            normalized = viewport.normalize(content)
+            self.assertEqual(normalized.shape[:2], (720, 1280))
+            np.testing.assert_array_equal(normalized[0, 0], capture[0, 440])
+            np.testing.assert_array_equal(normalized[0, -1], capture[0, 2999])
+            self.assertEqual(viewport.to_capture(0, 0), (440, 0))
+            self.assertEqual(viewport.to_capture(1279, 719), (2998, 1438))
+            self.assertEqual(viewport.to_reference(440, 0), (0, 0))
+            self.assertEqual(viewport.to_reference(2998, 1438), (1279, 719))
+
+    def test_pillarboxed_runtime_capture_uses_one_crop_and_raw_frame_size(self):
+        capture = np.zeros((1440, 3440, 3), dtype=np.uint8)
+        capture[:, 440:3000] = 60
+        runtime = Runtime(self.make_context(capture, profile=DisplayProfile.WINDOWED))
+        frame = runtime.capture()
+        self.assertEqual(frame.shape, (720, 1280, 3))
+        np.testing.assert_array_equal(frame, np.full((720, 1280, 3), 60, dtype=np.uint8))
+        viewport = runtime.frame_viewport
+        self.assertEqual(viewport.frame_size, (3440, 1440))
+        self.assertEqual(viewport.to_capture(0, 0), (440, 0))
+        self.assertEqual(viewport.to_capture(1279, 719), (2998, 1438))
 
     def test_dark_scene_edges_are_not_mistaken_for_pillarbox(self):
         for bar in (500, 760):
@@ -544,6 +579,29 @@ class TestUltrawideEndToEnd(unittest.TestCase):
         clicked = viewport.to_capture(*hit.click_point)
         self.assertAlmostEqual(clicked[0], expected[0], delta=2)
         self.assertAlmostEqual(clicked[1], expected[1], delta=2)
+
+    def test_idle_rod_icon_is_matched_inside_the_mapped_hud_roi(self):
+        from maapetit.agent.fishing_vision import (
+            FishingVision, ROD_ACTION_CC_THRESHOLD, ROD_ACTION_ROI,
+        )
+
+        icon = cv2.imdecode(
+            np.fromfile(str(ROOT / "resource" / "image" / "fishing" / "rod_action_icon.png"), np.uint8),
+            cv2.IMREAD_GRAYSCALE,
+        )
+        self.assertIsNotNone(icon)
+        rx, ry, rw, rh = ROD_ACTION_ROI
+        x0 = rx + (rw - icon.shape[1]) // 2
+        y0 = ry + (rh - icon.shape[0]) // 2
+        capture = self._capture_right_edge(np.repeat(icon[:, :, None], 3, axis=2), x0, y0)
+        viewport, _ = parse_game_frame(capture, DisplayProfile.ULTRAWIDE)
+        normalized = viewport.normalize(capture)
+
+        scaled = FishingVision(horizontal_scale_fn=lambda: viewport.horizontal_scale)
+        self.assertGreaterEqual(scaled.rod_action_score(normalized), ROD_ACTION_CC_THRESHOLD)
+        # Without the ROI/ template squeeze the icon sits outside the raw 16:9 ROI.
+        unscaled = FishingVision(horizontal_scale_fn=lambda: 1.0)
+        self.assertLess(unscaled.rod_action_score(normalized), ROD_ACTION_CC_THRESHOLD)
 
     def test_pickup_prompt_is_found_in_the_centred_band(self):
         from maapetit.agent.daily.exploration import INTERACT_F_ROI, PICKUP_PILL_X, PICKUP_PILL_W, PickupDetector

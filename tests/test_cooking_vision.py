@@ -471,6 +471,30 @@ class TestCookingVision(unittest.TestCase):
         self.assertTrue(730 <= hit.confirm_point[0] <= 775)
         self.assertTrue(570 <= hit.confirm_point[1] <= 605)
 
+        # 21:9: the modal stays inside the centred 16:9 band, so both buttons and the
+        # inferred confirm offset must follow the same horizontal squeeze.
+        from maapetit.agent.game_view import panel_x
+        from maapetit.agent.vision import anisotropic_scale
+
+        scale = 0.75
+        ultrawide = CookingVision(horizontal_scale_fn=lambda: scale)
+        squeezed = np.zeros((720, 1280, 3), dtype=np.uint8)
+        squeezed[:] = (40, 42, 44)
+        px = lambda x: panel_x(x, scale)  # noqa: E731
+        cv2.rectangle(squeezed, (px(224), 128), (px(1058), 194), (61, 65, 67), -1)
+        cv2.rectangle(squeezed, (px(224), 194), (px(1058), 624), (212, 234, 236), -1)
+        cv2.rectangle(squeezed, (px(424), 563), (px(634), 613), (42, 46, 53), -1)
+        cv2.rectangle(squeezed, (px(648), 563), (px(858), 613), (42, 46, 53), -1)
+        title = anisotropic_scale(self.hq_title_bgr, scale_x=scale)
+        cancel = anisotropic_scale(self.hq_cancel_bgr, scale_x=scale)
+        squeezed[132:132 + title.shape[0], px(456):px(456) + title.shape[1]] = title
+        squeezed[568:568 + cancel.shape[0], px(430):px(430) + cancel.shape[1]] = cancel
+        hit = ultrawide.detect_high_quality_warning(squeezed)
+        self.assertIsNotNone(hit)
+        assert hit is not None
+        self.assertAlmostEqual(hit.confirm_point[0], panel_x(753, scale), delta=6)
+        self.assertLess(hit.confirm_point[0], 760)
+
         # Normal cooking main screen must never trigger HQ warning even with structural fallback enabled.
         normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
         main_frame = self._make_main_screen([normal_bgr, normal_bgr])

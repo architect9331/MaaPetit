@@ -2330,12 +2330,15 @@ pub fn get_cached_image_impl(state: &MaaState, instance_id: &str) -> Result<Stri
 ///
 /// 这里只返回宽高，不把整张 PNG 传给前端；PNG IHDR 固定在偏移 16..24。
 pub fn capture_frame_size_impl(state: &MaaState, instance_id: &str) -> Result<[u32; 2], String> {
-    let instances = state.instances.lock().map_err(|e| e.to_string())?;
-    let instance = instances.get(instance_id).ok_or("Instance not found")?;
-    let controller = instance
-        .controller
-        .as_ref()
-        .ok_or("Controller not connected")?;
+    // Clone the cheap controller handle and drop the global instances lock before
+    // waiting: blocking on `wait(id)` while holding it would stall the screenshot
+    // service, task control and every other IPC/HTTP request, and could deadlock if
+    // a controller callback needs the same map.
+    let controller = {
+        let instances = state.instances.lock().map_err(|e| e.to_string())?;
+        let instance = instances.get(instance_id).ok_or("Instance not found")?;
+        instance.controller.clone().ok_or("Controller not connected")?
+    };
 
     let id = controller.post_screencap().map_err(|e| e.to_string())?;
     if !controller.wait(id).succeeded() {

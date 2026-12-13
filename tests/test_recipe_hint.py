@@ -101,6 +101,16 @@ class RecipeHintTests(unittest.TestCase):
         self.assertEqual(overlay_frame(frame, DisplayProfile.FULLSCREEN).min(), 180)
         self.assertIsNone(overlay_frame(frame, DisplayProfile.WINDOWED))
 
+    def test_overlay_normalizes_ultrawide_frames(self):
+        from maapetit.agent.action.recipe_hint import overlay_frame
+        from maapetit.agent.game_view import DisplayProfile
+
+        frame = np.full((1440, 3440, 3), 180, dtype=np.uint8)
+        for profile in (DisplayProfile.ULTRAWIDE, DisplayProfile.WINDOWED):
+            frame = frame.copy()
+            self.assertEqual(overlay_frame(frame, profile).shape, (720, 1280, 3))
+            self.assertEqual(overlay_frame(frame, profile).min(), 180)
+
     def test_reserve_is_per_stack_and_repeated_slots_accumulate(self):
         key = (1, "小麦")
         self.assertEqual(usable_stock({key: 3, (2, "小麦"): 1}, 1), {key: 2})

@@ -1743,8 +1743,16 @@ def _run_tree_chopping_route(
         if food_vision is None
         else food_vision
     )
-    p_detector = PickupDetector() if pickup_detector is None else pickup_detector
-    d_detector = DialogueDetector() if dialogue_detector is None else dialogue_detector
+    scale_fn = lambda: getattr(runtime, "capture_horizontal_scale", 1.0)  # noqa: E731
+    p_detector = (
+        PickupDetector(horizontal_scale_fn=scale_fn) if pickup_detector is None else pickup_detector
+    )
+    d_detector = (
+        DialogueDetector(
+            horizontal_scale_fn=scale_fn,
+            vertical_scale_fn=lambda: getattr(runtime, "capture_vertical_scale", 1.0),
+        ) if dialogue_detector is None else dialogue_detector
+    )
     net_guard = NetworkReconnectGuard() if reconnect_guard is None else reconnect_guard
 
     trees_chopped = 0
@@ -2511,7 +2519,10 @@ class TreeChoppingAction(CustomAction):
 
         adapter = runtime._foreground_input()
         vision = TreeChoppingVision(profile=display_profile(context))
-        dialogue_detector = DialogueDetector(vertical_scale_fn=lambda: runtime.capture_vertical_scale)
+        dialogue_detector = DialogueDetector(
+            vertical_scale_fn=lambda: runtime.capture_vertical_scale,
+            horizontal_scale_fn=lambda: runtime.capture_horizontal_scale,
+        )
         reconnect_guard = NetworkReconnectGuard.from_context(
             getattr(runtime, "context", context),
             params=params,

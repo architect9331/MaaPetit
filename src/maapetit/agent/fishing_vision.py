@@ -32,7 +32,7 @@ from maapetit.agent.fish_rarity import (
     normalize_fish_lookup_name,
     resolve_truncated_fish_name,
 )
-from maapetit.agent.game_view import scale_bottom_anchored_roi
+from maapetit.agent.game_view import hud_roi, scale_bottom_anchored_roi
 from maapetit.agent.vision import anisotropic_scale
 from maapetit.paths import app_root
 
@@ -1318,7 +1318,9 @@ class ReelBackgroundModel:
         return aligned
 
 
-def tool_tab_match_scores(frame: Frame, template: Frame) -> tuple[float, float]:
+def tool_tab_match_scores(
+    frame: Frame, template: Frame, *, roi: tuple[int, int, int, int] = TOOL_TAB_ROI,
+) -> tuple[float, float]:
     """Match the idle Tab badge, allowing the equipped tool to change above the keycap."""
     def scores(crop: Frame, tpl: Frame) -> tuple[float, float]:
         th, tw = tpl.shape[:2]
@@ -1330,7 +1332,7 @@ def tool_tab_match_scores(frame: Frame, template: Frame) -> tuple[float, float]:
         sq = 1.0 - float(cv2.matchTemplate(patch, tpl, cv2.TM_SQDIFF_NORMED)[0, 0])
         return float(cc), sq
 
-    x, y, w, h = TOOL_TAB_ROI
+    x, y, w, h = roi
     full_scores = scores(frame[y:y + h, x:x + w], template)
     if full_scores[0] >= TOOL_TAB_CC_THRESHOLD and full_scores[1] >= TOOL_TAB_SQ_THRESHOLD:
         return full_scores
@@ -1341,7 +1343,9 @@ def tool_tab_match_scores(frame: Frame, template: Frame) -> tuple[float, float]:
     kh, kw = key_cap.shape[:2]
     if kh == 0:
         return full_scores
-    crop = frame[y:660, x:]
+    # A larger tool above the keycap pushes it below the nominal ROI, so keep the
+    # original 660 px vertical slack while still honouring the mapped HUD x range.
+    crop = frame[y:min(660, frame.shape[0]), x:min(frame.shape[1], x + w)]
     for scale in (1.0, 0.90, 1.10):
         tpl = key_cap if scale == 1.0 else cv2.resize(key_cap, (kw, round(kh * scale)))
         cc, sq = scores(crop, tpl)
@@ -1614,7 +1618,9 @@ class FishingVision:
         self._sync_horizontal_scale()
         if self._tool_tab is None:
             return (0.0, 0.0)
-        return tool_tab_match_scores(frame, self._tool_tab)
+        return tool_tab_match_scores(
+            frame, self._tool_tab, roi=hud_roi(TOOL_TAB_ROI, self._horizontal_scale),
+        )
 
     def is_tool_visible(
         self,
@@ -1629,7 +1635,10 @@ class FishingVision:
             if cc_score >= TOOL_TAB_CC_THRESHOLD and sq_score >= TOOL_TAB_SQ_THRESHOLD:
                 return True
         if allow_ocr and runtime is not None:
-            hits = runtime.ocr(roi=TOOL_TAB_ROI, frame=frame)
+            self._sync_horizontal_scale()
+            hits = runtime.ocr(
+                roi=hud_roi(TOOL_TAB_ROI, self._horizontal_scale), frame=frame,
+            )
             for hit in hits:
                 if "tab" in hit.text.lower():
                     return True
@@ -1646,7 +1655,7 @@ class FishingVision:
         if not self._rod_action_templates:
             return 0.0
         self._sync_horizontal_scale()
-        rx, ry, rw, rh = roi
+        rx, ry, rw, rh = hud_roi(roi, self._horizontal_scale)
         crop = frame[ry : ry + rh, rx : rx + rw]
         if not crop.size:
             return 0.0

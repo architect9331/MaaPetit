@@ -155,8 +155,16 @@ def run_line_route(
         if food_vision is None
         else food_vision
     )
-    p_detector = PickupDetector() if pickup_detector is None else pickup_detector
-    d_detector = DialogueDetector() if dialogue_detector is None else dialogue_detector
+    scale_fn = lambda: getattr(runtime, "capture_horizontal_scale", 1.0)  # noqa: E731
+    p_detector = (
+        PickupDetector(horizontal_scale_fn=scale_fn) if pickup_detector is None else pickup_detector
+    )
+    d_detector = (
+        DialogueDetector(
+            horizontal_scale_fn=scale_fn,
+            vertical_scale_fn=lambda: getattr(runtime, "capture_vertical_scale", 1.0),
+        ) if dialogue_detector is None else dialogue_detector
+    )
     net_guard = NetworkReconnectGuard() if reconnect_guard is None else reconnect_guard
 
     def _observe(frame: Frame):

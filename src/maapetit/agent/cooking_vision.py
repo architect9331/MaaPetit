@@ -1085,8 +1085,12 @@ class CookingVision:
             if cancel_cc >= HQ_STRUCTURAL_CANCEL_CC:
                 cth, ctw = hq_cancel_gray.shape[:2]
                 cancel_point = (int(cx + lx + ctw // 2), int(cy + ly + cth // 2))
+                # Both buttons live inside the centred panel: scale the offset and the
+                # clamp bounds with the same horizontal squeeze used for the ROI above.
+                dx = panel_x(HQ_CONFIRM_BUTTON_DX, scale) - panel_x(0, scale)
                 confirm_point = (
-                    int(min(840, max(665, cancel_point[0] + HQ_CONFIRM_BUTTON_DX))),
+                    int(min(panel_x(840, scale), max(panel_x(665, scale),
+                                                      cancel_point[0] + dx))),
                     int(cancel_point[1]),
                 )
 

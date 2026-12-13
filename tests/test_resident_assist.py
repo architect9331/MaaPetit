@@ -12,6 +12,7 @@ import numpy as np
 
 from maapetit.agent.game_view import GameViewport, hud_x, panel_x
 from maapetit.agent.claim_assist import (
+    _get_badge_matcher,
     CollectionAssistVision,
     ENCYCLOPEDIA_CAPSULE_ROI,
     ENCYCLOPEDIA_HEADER_ROI,
@@ -118,6 +119,20 @@ class TestResidentAssistSchedulingAndPerf(unittest.TestCase):
 
 
 class TestResidentCollectionClaimAssist(unittest.TestCase):
+    def test_badge_matcher_is_cached_per_horizontal_scale_and_stays_small(self):
+        tpl = cv2.imdecode(
+            np.fromfile(str(ROOT / "resource" / "image" / "ui" / "gift_badge.png"), np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+        self.assertIsNotNone(tpl)
+        normal = _get_badge_matcher(tpl, 1.0)
+        ultrawide = _get_badge_matcher(tpl, 0.744)
+        self.assertIs(normal, _get_badge_matcher(tpl, 1.0))
+        self.assertIs(ultrawide, _get_badge_matcher(tpl, 0.744))
+        self.assertIsNot(normal, ultrawide)
+        # The old fixed ladder built 11 cores and 40 variants for every scale.
+        self.assertLessEqual(len(ultrawide[0]), 6)
+        self.assertLessEqual(len(ultrawide[1]), 24)
     @classmethod
     def setUpClass(cls) -> None:
         cls.vision = CollectionAssistVision()
