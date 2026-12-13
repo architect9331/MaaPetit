@@ -285,12 +285,13 @@ fn execute_maintenance_cli(cli: &MaintenanceCli) -> i32 {
 
     if cli.clear_credentials {
         if let Some(raw) = cli.project.as_deref() {
-            let Some(project) = Some(raw).map(str::trim).filter(|s| !s.is_empty()) else {
+            let project = raw.trim();
+            if project.is_empty() {
                 maintenance_note!(
                     "--clear-credentials received an empty --project; refusing to clear every project"
                 );
                 return EXIT_CLI_USAGE;
-            };
+            }
             return run_clear_credentials(Some(project));
         }
         if let Some(install_dir) = cli
@@ -834,7 +835,7 @@ fn run_elevated_schtasks_delete(install_dir: &Path, _project: Option<&str>) -> R
     }
 
     let exe_path = std::env::current_exe().map_err(|e| format!("current_exe failed: {e}"))?;
-    let mut params = format!(
+    let params = format!(
         "--delete-schtasks-elevated --install-dir {}",
         quote_windows_arg(&install_dir.to_string_lossy())
     );
@@ -1004,8 +1005,9 @@ fn cleanup_hkcu_run_keys_for_install_dir(install_dir: &str) -> Result<usize, Str
 
         let wide_len = (data_len as usize) / 2;
         let mut wide_data = Vec::with_capacity(wide_len);
-        for chunk in data_buf[..wide_len * 2].chunks_exact(2) {
-            wide_data.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+        let (chunks, _) = data_buf[..wide_len * 2].as_chunks::<2>();
+        for chunk in chunks {
+            wide_data.push(u16::from_le_bytes(*chunk));
         }
         while wide_data.last() == Some(&0) {
             wide_data.pop();
