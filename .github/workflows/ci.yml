@@ -167,7 +167,17 @@ jobs:
         run: pnpm test
 
   rust-checks:
-    name: Rust Check & Unit Tests
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Rust Check & Unit Tests
+            mode: test
+            cache: v2-rust-ci
+          - name: Rust Clippy
+            mode: clippy
+            cache: v2-rust-clippy
     needs: preflight
     if: needs.preflight.outputs.rust == 'true'
     runs-on: windows-2022
@@ -200,17 +210,27 @@ jobs:
           }
       - name: Install pinned Rust toolchain
         shell: pwsh
-        run: rustup show
+        run: |
+          # Both build scripts watch dist. Create the CI placeholder before Cargo fingerprints it.
+          if (!(Test-Path ../dist/index.html)) {
+            New-Item -ItemType File -Path ../dist/index.html -Force | Out-Null
+          }
+          rustup show
       - name: Restore Rust compilation cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: client/src-tauri
-          prefix-key: v2-rust-ci
+          prefix-key: ${{ matrix.cache }}
           cache-on-failure: false
+      - name: Lint Rust workspace and all targets (locked)
+        if: matrix.mode == 'clippy'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Build normal binaries and test harnesses together so cargo test can reuse them.
       - name: Build Rust workspace and all test targets (locked)
+        if: matrix.mode == 'test'
         run: cargo build --workspace --all-targets --locked
       - name: Run Rust workspace unit tests (locked)
+        if: matrix.mode == 'test'
         run: cargo test --workspace --locked
 
   ci-gate:
