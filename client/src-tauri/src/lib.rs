@@ -298,7 +298,24 @@ pub fn run() {
                 log::error!("MaaFramework startup initialization failed: {}", error);
             }
 
-            app.manage(std::sync::OnceLock::<tauri::async_runtime::JoinHandle<()>>::new());
+            // Install the clock before constructing any WebView. A reload never relaunches work.
+            let autostart = runtime::is_autostart();
+            let requested = autostart.then(runtime::get_start_instance).flatten();
+            let startup = maapetit_app::schedule::startup(
+                &app_config.snapshot().value, autostart, requested.as_deref(),
+            );
+            app.manage(startup.clone());
+            let quit = runtime::has_quit_after_run_flag();
+            let app_handle = app.handle().clone();
+            let clock = tauri::async_runtime::spawn(maapetit_app::unattended(
+                app_config.clone(), maa_state.clone(), events.clone(), startup,
+                move || {
+                    if quit {
+                        app_handle.exit(0);
+                    }
+                },
+            ));
+            app.manage(std::sync::OnceLock::from(clock));
             app.manage(maa_state);
 
             // 创建主窗口前清理可重建的 WebView2 磁盘缓存（此时 WebView2 尚未锁定文件）
@@ -501,7 +518,6 @@ pub fn run() {
             commands::system::set_mouse_hotkeys,
             commands::system::is_elevated,
             commands::system::is_workstation_locked,
-            commands::system::start_scheduler,
             commands::system::is_autostart,
             commands::system::get_start_instance,
             commands::system::has_quit_after_run_flag,

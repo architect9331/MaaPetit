@@ -195,7 +195,8 @@ async fn serve_until_shutdown(
     web_settings: WebSettings,
 ) -> Result<bool, String> {
     let result = async {
-        let clock=maapetit_app::unattended(app_config.clone(),maa_state.clone(),events.clone());
+        let startup = maapetit_app::schedule::startup(&app_config.snapshot().value,false,None);
+        let clock=maapetit_app::unattended(app_config.clone(),maa_state.clone(),events.clone(),startup,||{});
         if !web_settings.enabled {
             tokio::select!{()=clock=>return Err("Scheduler exited unexpectedly".into()),()=wait_for_shutdown_signal()=>{}}
             return Ok(false);

@@ -64,8 +64,8 @@ import {
   startGlobalCallbackListener,
   waitForResResult,
 } from '@/components/connection/callbackCache';
-import { clearScheduleTrigger, recordScheduleTrigger } from '@/services/scheduleService';
-import { notifyScheduleStartFailure } from '@/utils/scheduleStartFailureNotice';
+
+
 import { stopInstanceTasks } from '@/services/taskStopService';
 import {
   taskStartService,
@@ -1526,9 +1526,9 @@ export function Toolbar({
     ],
   );
 
-  // 调度服务：使用 ref 保持回调始终指向最新闭包
-  const scheduleTriggerRef = useRef<typeof startTasksForInstance>(startTasksForInstance);
-  scheduleTriggerRef.current = startTasksForInstance;
+  // 快捷键始终读取最新的手动启动处理器。
+  const hotkeyStartRef = useRef<typeof startTasksForInstance>(startTasksForInstance);
+  hotkeyStartRef.current = startTasksForInstance;
 
   useEffect(() => {
     taskStartService.setHandler((instance, options) => startTasksForInstance(instance, options));
@@ -1540,63 +1540,6 @@ export function Toolbar({
 
   const tRef = useRef(t);
   tRef.current = t;
-
-  useEffect(() => {
-    if (!isTauri()) return;
-
-    let disposed = false;
-    const registration = import('@tauri-apps/api/event').then(async ({ listen }) => {
-      const unlisten = await listen<{ instance: string; policy: string; slot: string }>('schedule-due', async ({ payload }) => {
-          if (disposed) return;
-          const { instance, policy: policyName, slot: slotLabel } = payload;
-          const inst = useAppStore.getState().instances.find(item => item.id === instance);
-          if (!inst || inst.isRunning) return;
-          const currentT = tRef.current;
-          const currentAddLog = addLogRef.current;
-
-          currentAddLog(inst.id, {
-            type: 'info',
-            message: currentT('logs.messages.scheduleStarting', {
-              policy: policyName,
-              time: slotLabel,
-            }),
-          });
-
-          // 来源标记先于启动写入：极短的任务可能在 trigger 返回前就结束并结算，
-          // 结算必须能看到来源；启动失败或取消时再清除，避免被下一次运行继承。
-          recordScheduleTrigger(inst.id, policyName, slotLabel);
-
-          const outcome = await scheduleTriggerRef.current(inst, {
-            schedulePolicyName: policyName,
-          });
-
-          if (outcome === 'started') {
-            log.info(`定时任务启动成功: 实例 "${inst.name}"`);
-          } else {
-            clearScheduleTrigger(inst.id);
-            log.warn(
-              `定时任务${outcome === 'cancelled' ? '被用户取消' : '启动失败'}: 实例 "${inst.name}"`,
-            );
-            // 用户取消前置动作不是失败：按「手动停止不通知」规则跳过。
-            // 真启动失败意味着这一轮不会有任何运行结果通知，属于每日汇报的盲区：
-            // 单独发一条失败通知（按「有任务失败时发送」门控），让用户在手机上能区分
-            // 「没执行」与「执行了但没出问题」。提交前失败与异步启动/部分提交后失败
-            // 都会落到 failed，前端无法证明零提交/零执行，因此文案只保守提示本地确认
-            // （见 scheduleStartFailureNotice）。
-            if (outcome === 'failed') {
-              void notifyScheduleStartFailure(inst, policyName, slotLabel);
-            }
-          }
-      });
-      if (disposed) { unlisten(); return; }
-      try { const { invoke } = await import('@tauri-apps/api/core'); await invoke('start_scheduler'); } catch (error) { unlisten(); throw error; }
-      return unlisten;
-    }).catch(error => log.error('启动调度器失败', error));
-    return () => {
-      disposed = true;
-      void registration.then(unlisten => unlisten?.());
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * 检查当前控制器是否需要管理员权限
@@ -1774,7 +1717,7 @@ export function Toolbar({
       // 直接使用从 store 获取的最新 instance 和最新启动闭包，避免闭包捕获旧状态
       hotkeyStartingRef.current = true;
       try {
-        const outcome = await scheduleTriggerRef.current(currentInstance, {
+        const outcome = await hotkeyStartRef.current(currentInstance, {
           onPhaseChange: setAutoConnectPhase,
         });
         if (isHotkey && outcome === 'started') {

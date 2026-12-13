@@ -315,15 +315,21 @@ impl Runner {
     }
 }
 
-/// Run the headless clock and execution queue until host shutdown.
-pub async fn unattended(config: Arc<AppConfigState>, maa: Arc<MaaState>, events: Arc<EventBus>) {
+/// Run a host-owned clock and execution queue. Only the host reads launch arguments.
+pub async fn unattended(
+    config: Arc<AppConfigState>,
+    maa: Arc<MaaState>,
+    events: Arc<EventBus>,
+    startup: Option<Box<str>>,
+    on_startup_finished: impl Fn() + Send + 'static,
+) {
     let runner = Runner {
         config: config.clone(),
         maa,
         events,
     };
     let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-    if let Some(id) = schedule::startup(&config.snapshot().value, false, None) {
+    if let Some(id) = startup {
         let _ = tx.try_send((id, Trigger::Startup));
     }
     let clock = schedule::run(config, move |trigger| {
@@ -341,14 +347,14 @@ pub async fn unattended(config: Arc<AppConfigState>, maa: Arc<MaaState>, events:
             Some((id,trigger))=rx.recv()=>{
                 if busy.insert(id.clone()){
                     let runner=runner.clone();
-                    running.spawn(async move{runner.execute(&id,trigger).await;id});
+                    running.spawn(async move{runner.execute(&id,trigger).await;(id,trigger)});
                 }else{
                     log::warn!("Skipping overlapping trigger for {id}");
                     Run::new(&id,trigger).finish(None,Outcome::Skipped).save(runner.config.data()).await;
                 }
             }
             Some(result)=running.join_next()=>match result{
-                Ok(id)=>{busy.remove(&id);}
+                Ok((id,trigger))=>{busy.remove(&id);if matches!(trigger,Trigger::Startup){on_startup_finished();}}
                 Err(err)=>log::error!("Scheduled execution failed: {err}"),
             }
         }

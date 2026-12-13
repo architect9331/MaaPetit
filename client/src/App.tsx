@@ -46,7 +46,6 @@ import {
   checkForSilentUpdate,
   MANDATORY_AUTO_UPDATE_INTERVAL_MINUTES,
   scheduleAutoUpdateChecks,
-  setAutoTaskLaunchPending,
   tryAutoInstallUpdate,
 } from '@/services/silentUpdater';
 import { initTelemetry, isTelemetryBlockedByBuild } from '@/services/telemetryService';
@@ -62,7 +61,7 @@ async function getGlobalShortcut() {
   }
   return _globalShortcutModule;
 }
-import { flushFileLogs, logClientDiagnosticContext, loggers } from '@/utils/logger';
+import { logClientDiagnosticContext, loggers } from '@/utils/logger';
 import { collectRuntimeDiagnosticContext } from '@/utils/diagnosticContext';
 import { setBackendPort, getApiBase } from '@/utils/backendApi';
 import { getAllLogsFromBackend, type LogEntryDto } from '@/utils/logStdout';
@@ -884,72 +883,14 @@ function App() {
         }
       }, 0);
 
-      // 检查是否为开机自启动，若配置了自动执行的实例则激活并启动任务
-      // 或者手动启动时，如果勾选了"手动启动时也自动执行"，也自动执行
-      // 更新检查与下载不会阻塞本次自动任务启动。
-      let autoStartTasksPending = false;
+      // The native host owns launch and scheduling. Reloads only restore selection.
       if (isTauri()) {
-        try {
-          // 复用启动早期已检测的自启动结果，避免重复调用 is_autostart
-          if (isAutoStart) {
-            useAppStore.getState().setIsAutoStartMode(true);
-          }
-
-          const targetInstanceId = await invoke<string | null>('get_start_instance');
-          if (targetInstanceId) {
-            const targetInstance = useAppStore
-              .getState()
-              .instances.find((i) => i.id === targetInstanceId);
-            if (targetInstance) {
-              const source = isAutoStart ? '开机自启动' : '手动启动';
-              log.info(`${source}：激活配置并启动任务:`, targetInstance.name);
-              useAppStore.getState().setActiveInstance(targetInstanceId);
-
-              // 检查 -q/--quit-after-run 参数：任务完成后关闭自身
-              const shouldQuit = await invoke<boolean>('has_quit_after_run_flag');
-              if (shouldQuit) {
-                log.info('命令行 --quit-after-run 参数：任务完成后将关闭自身');
-                const unsub = useAppStore.subscribe(
-                  (state) => state.instances.find((i) => i.id === targetInstanceId)?.isRunning,
-                  (isRunning, prevIsRunning) => {
-                    if (prevIsRunning && !isRunning) {
-                      log.info('自动执行任务完成，关闭自身');
-                      unsub();
-                      void flushFileLogs(1500).then(() =>
-                        import('@tauri-apps/plugin-process').then(({ exit }) => exit(0)),
-                      );
-                    }
-                  },
-                );
-              }
-
-              autoStartTasksPending = true;
-            } else {
-              log.warn('自动执行：目标实例不存在，跳过自动执行');
-            }
-          }
-        } catch (err) {
-          log.warn('检查开机自启动状态失败:', err);
+        const target = await invoke<string | null>('get_start_instance');
+        const store = useAppStore.getState();
+        if (target && store.instances.some(item => item.id === target)) {
+          store.setActiveInstance(target);
         }
       }
-
-      const dispatchPendingAutoStartTasks = () => {
-        if (!autoStartTasksPending) return;
-        autoStartTasksPending = false;
-        setAutoTaskLaunchPending(true);
-        setTimeout(() => {
-          document.dispatchEvent(
-            new CustomEvent('mxu-start-tasks', {
-              detail: {
-                source: 'autostart',
-                onSettled: () => {
-                  setAutoTaskLaunchPending(false);
-                },
-              },
-            }),
-          );
-        }, 500);
-      };
 
       // Interactive startup alone consumes update notes. Unattended startup preserves them.
       const autoStart = useAppStore.getState().isAutoStartMode;
@@ -1017,7 +958,6 @@ function App() {
         }
       }
 
-      dispatchPendingAutoStartTasks();
       setUpdateStartupReady(true);
     } catch (err) {
       log.error('加载 interface.json 失败:', err);
@@ -1200,6 +1140,7 @@ function App() {
     let pendingTaskKind = false;
 
     const isTaskKind = (kind: string) =>
+      kind === 'run-finished' ||
       kind === 'task-started' ||
       kind === 'task-stopped' ||
       kind === 'task-progress' ||
