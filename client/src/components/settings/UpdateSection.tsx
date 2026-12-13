@@ -138,9 +138,8 @@ export function UpdateSection() {
 
   // 从操作系统凭据库读取“是否已配置 / 末四位”；不会读取完整凭据。
   useEffect(() => {
-    if (!isDesktop) return;
     void refreshCredentialStatus();
-  }, [isDesktop, refreshCredentialStatus, projectInterface?.name]);
+  }, [refreshCredentialStatus, projectInterface?.name]);
 
   // Mirror酱下载直连；回退 GitHub 后仍可配置代理。
   const isProxyDisabled = useMemo(() => {
@@ -852,8 +851,7 @@ export function UpdateSection() {
                 </button>
               </div>
               <div className="mp-set-row-right">
-                {isDesktop ? (
-                  <>
+                <>
                     <div className="relative w-[220px]">
                       <input
                         ref={cdkInputRef}
@@ -901,11 +899,6 @@ export function UpdateSection() {
                       </button>
                     )}
                   </>
-                ) : (
-                  <span className="text-xs text-text-muted">
-                    {t('mirrorChyan.credentialDesktopOnly')}
-                  </span>
-                )}
               </div>
             </div>
           )}
@@ -936,8 +929,7 @@ export function UpdateSection() {
               </div>
             </div>
             <div className="mp-set-row-right">
-              {isDesktop ? (
-                <>
+              <>
                   <div className="relative w-[220px]">
                     <input
                       type={showGithubPat ? 'text' : 'password'}
@@ -988,11 +980,6 @@ export function UpdateSection() {
                     </button>
                   )}
                 </>
-              ) : (
-                <span className="text-xs text-text-muted">
-                  {t('mirrorChyan.credentialDesktopOnly')}
-                </span>
-              )}
             </div>
           </div>
 

@@ -70,10 +70,19 @@ describe('credentialService Tauri command wrappers', () => {
     expect(invokeMock).toHaveBeenCalledWith('credential_status');
   });
 
-  it('refuses to call Tauri when not running inside the desktop shell', async () => {
+  it('uses the authenticated API in a browser', async () => {
     pathState.tauriAvailable = false;
-    await expect(setCredential('cdk', 'abc')).rejects.toThrow('仅支持桌面端');
-    expect(invokeMock).not.toHaveBeenCalled();
+    const post = vi.fn().mockResolvedValue(Response.json(status));
+    vi.stubGlobal('fetch', post);
+    try {
+      expect(await setCredential('cdk', 'abc')).toEqual(status);
+      expect(post).toHaveBeenCalledWith('/api/credentials/set', expect.objectContaining({
+        method: 'POST', body: JSON.stringify({ kind: 'cdk', value: 'abc' }),
+      }));
+      expect(invokeMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('allows credential changes to reload the committed revision', async () => {

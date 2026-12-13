@@ -40,6 +40,7 @@ mod instances;
 mod logs;
 mod project;
 mod server;
+mod credentials;
 mod session;
 mod socket;
 mod tasks;
@@ -533,6 +534,9 @@ protected_routes! {
     post "/fishing-stats/clear" => account::clear_fishing_stats,
     get "/harvest-stats" => account::get_harvest_stats,
     post "/harvest-stats/clear" => account::clear_harvest_stats,
+    get "/credentials" => credentials::status,
+    post "/credentials/set" => credentials::set,
+    post "/credentials/remove" => credentials::remove,
     get "/config" => project::get_config,
     put "/config" => project::put_config,
     post "/config" => project::put_config,

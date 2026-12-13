@@ -1,0 +1,18 @@
+/** One invocation surface. Only this adapter selects a transport. */
+import { invoke } from '@tauri-apps/api/core';
+import { isTauri } from '@/utils/paths';
+import { apiGet, apiPost, apiPut } from '@/utils/backendApi';
+
+export function query<T>(command: string, path: string): Promise<T> {
+  return isTauri() ? invoke<T>(command) : apiGet<T>(path);
+}
+
+export function command<T>(name: string, path: string, body?: Record<string, unknown>): Promise<T> {
+  if (isTauri()) return body ? invoke<T>(name, body) : invoke<T>(name);
+  return apiPost<T>(path, body ?? {});
+}
+
+export async function commitConfig(body: Record<string, unknown>): Promise<number> {
+  if (isTauri()) return invoke<number>('save_config', body);
+  return (await apiPut<{ revision: number }>('/config', body)).revision;
+}
