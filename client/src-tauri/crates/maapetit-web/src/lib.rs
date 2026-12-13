@@ -1197,27 +1197,11 @@ async fn handle_ws_connection(mut socket: WebSocket, state: WebState) {
 /// GET /api/interface
 /// 返回已处理的 interface.json 内容、翻译文件及路径信息
 async fn handle_get_interface(State(state): State<WebState>) -> impl IntoResponse {
-    let (pi, translations, base_path, data_path) = match (
-        state.app_config.project_interface.lock(),
-        state.app_config.translations.lock(),
-        state.app_config.base_path.lock(),
-        state.app_config.data_path.lock(),
-    ) {
-        (Ok(pi), Ok(translations), Ok(base_path), Ok(data_path)) => (
-            pi.clone(),
-            translations.clone(),
-            base_path.clone(),
-            data_path.clone(),
-        ),
-        _ => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": "读取 interface 状态失败" })),
-            )
-                .into_response();
-        }
-    };
-
+    let project = &state.app_config;
+    let pi = project.interface();
+    let translations = project.translations();
+    let base_path = project.base();
+    let data_path = project.data();
     match pi {
         Some(interface) => Json(serde_json::json!({
             "interface": interface,
@@ -1483,17 +1467,8 @@ async fn handle_connect_controller(
     axum::extract::Path(instance_id): axum::extract::Path<String>,
     Json(config): Json<ControllerConfig>,
 ) -> impl IntoResponse {
-    let project_interface = match state.app_config.project_interface.lock() {
-        Ok(pi) => pi.clone(),
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": "读取 interface 状态失败" })),
-            )
-                .into_response();
-        }
-    };
-    if !is_controller_allowed_by_interface(&config, project_interface.as_ref()) {
+    let project_interface = state.app_config.interface();
+    if !is_controller_allowed_by_interface(&config, project_interface) {
         log::warn!(
             "Web server rejected undeclared controller type on instance {}",
             instance_id
@@ -1549,16 +1524,7 @@ async fn handle_load_resource(
         }
     };
 
-    let base_path = match state.app_config.base_path.lock() {
-        Ok(base_path) => base_path.clone(),
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": "读取基础路径失败" })),
-            )
-                .into_response();
-        }
-    };
+    let base_path = state.app_config.base().to_string_lossy();
     if paths.iter().any(|p| !is_path_within_base(p, &base_path)) {
         log::warn!(
             "Web server rejected resource path outside base_path for instance {}",
@@ -1657,20 +1623,8 @@ async fn handle_start_tasks(
     axum::extract::Path(instance_id): axum::extract::Path<String>,
     Json(body): Json<StartTasksRequest>,
 ) -> impl IntoResponse {
-    let (base_path, project_interface) = match (
-        state.app_config.base_path.lock(),
-        state.app_config.project_interface.lock(),
-    ) {
-        (Ok(base_path), Ok(pi)) => (base_path.clone(), pi.clone()),
-        _ => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": "读取服务端配置状态失败" })),
-            )
-                .into_response();
-        }
-    };
-
+    let base_path = state.app_config.base().to_string_lossy().into_owned();
+    let project_interface = state.app_config.interface();
     if let Some(requested_cwd) = body.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         if requested_cwd != "." && !is_path_within_base(requested_cwd, &base_path) {
             log::warn!(
@@ -1686,7 +1640,7 @@ async fn handle_start_tasks(
     }
 
     let trusted_agent_configs =
-        match resolve_http_agent_configs(body.agent_configs, project_interface.as_ref()) {
+        match resolve_http_agent_configs(body.agent_configs, project_interface) {
             Ok(cfgs) => cfgs,
             Err(msg) => {
                 log::warn!(
@@ -2189,7 +2143,9 @@ async fn handle_clear_harvest_stats(
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     maapetit_account::clear_harvest_stats(
         || {
-            state.events.emit(maapetit_maa::CoreEvent::HarvestStatsChanged);
+            state
+                .events
+                .emit(maapetit_maa::CoreEvent::HarvestStatsChanged);
         },
         query.account_key,
         query.kind,

@@ -44,15 +44,15 @@ pub struct ConfigRecoveryNotice {
 #[derive(Default)]
 pub struct AppConfigState {
     /// 已加载（含 import 合并、注释剥离）的 interface.json 内容
-    pub project_interface: Mutex<Option<serde_json::Value>>,
-    /// 翻译文件内容 (lang -> translations map)
-    pub translations: Mutex<HashMap<String, serde_json::Value>>,
-    /// exe 目录（基础路径，用于解析资源相对路径）
-    pub base_path: Mutex<String>,
-    /// 数据目录（配置文件存放位置）
-    pub data_path: Mutex<String>,
-    /// 项目名称（来自 interface.json 的 "name" 字段）
-    pub(crate) project_name: Mutex<Option<String>>,
+    interface: Option<serde_json::Value>,
+    /// Imported translations for this project.
+    translations: HashMap<String, serde_json::Value>,
+    /// Read-only project directory.
+    base: PathBuf,
+    /// Writable configuration root.
+    data: PathBuf,
+    /// Original project name before imports.
+    pub(crate) project_name: Option<String>,
     /// 当前 MXU 配置（原始 JSON，启动时从磁盘加载，变更时写回）
     pub config: Mutex<serde_json::Value>,
     /// 配置损坏自愈的结果，等前端取走后清空
@@ -63,7 +63,7 @@ pub struct AppConfigState {
 
 impl AppConfigState {
     /// 从 exe 目录加载 interface.json（含 import 处理）及翻译文件，写入内存
-    pub fn load_interface(&self, exe_dir: &Path) {
+    fn load_interface(&mut self, exe_dir: &Path) {
         let interface_path = exe_dir.join("interface.json");
 
         if !interface_path.exists() {
@@ -106,17 +106,43 @@ impl AppConfigState {
         // 加载翻译文件
         let translations = load_translations(&interface, exe_dir);
 
-        *self.project_interface.lock().unwrap() = Some(interface);
-        *self.translations.lock().unwrap() = translations;
-        *self.project_name.lock().unwrap() = project_name;
-        *self.base_path.lock().unwrap() = exe_dir.to_string_lossy().to_string();
+        self.interface = Some(interface);
+        self.translations = translations;
+        self.project_name = project_name;
     }
 
-    /// 从数据目录加载配置文件，写入内存
-    pub fn load_config(&self, data_dir: &Path) {
-        *self.data_path.lock().unwrap() = data_dir.to_string_lossy().to_string();
+    /// Load the complete project before publishing it to either host.
+    pub fn open(base: &Path, data: &Path) -> Self {
+        let mut state = Self {
+            base: base.into(),
+            data: data.into(),
+            ..Self::default()
+        };
+        state.load_interface(base);
+        state.load_config(data);
+        state
+    }
 
-        let project_name = self.project_name.lock().unwrap().clone();
+    /// Project definition, absent if loading failed.
+    pub fn interface(&self) -> Option<&serde_json::Value> {
+        self.interface.as_ref()
+    }
+    /// Project translations.
+    pub fn translations(&self) -> &HashMap<String, serde_json::Value> {
+        &self.translations
+    }
+    /// Resource directory.
+    pub fn base(&self) -> &Path {
+        &self.base
+    }
+    /// Persistent data directory.
+    pub fn data(&self) -> &Path {
+        &self.data
+    }
+
+    /// Read configuration during construction.
+    fn load_config(&self, data_dir: &Path) {
+        let project_name = &self.project_name;
         let config_filename = make_config_filename(project_name.as_deref());
         let config_path = data_dir.join("config").join(&config_filename);
 
@@ -310,12 +336,8 @@ impl AppConfigState {
 
     /// 保存配置到磁盘并更新内存
     pub fn save_config(&self, config: serde_json::Value) -> Result<(), String> {
-        let data_path = self.data_path.lock().unwrap().clone();
-        if data_path.is_empty() {
-            return Err("数据路径未初始化".to_string());
-        }
-
-        let project_name = self.project_name.lock().unwrap().clone();
+        let data_path = &self.data;
+        let project_name = &self.project_name;
         let config_filename = make_config_filename(project_name.as_deref());
         let config_dir = Path::new(&data_path).join("config");
 

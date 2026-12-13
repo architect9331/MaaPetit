@@ -196,7 +196,9 @@ pub fn run() {
             let maa_state = Arc::new(MaaState::default());
 
             // 创建 AppConfigState：加载 interface.json 和配置文件
-            let app_config = Arc::new(AppConfigState::default());
+            let base = maapetit_storage::get_exe_directory()?;
+            let data_dir = maapetit_storage::get_app_data_dir()?;
+            let app_config = Arc::new(AppConfigState::open(&base, &data_dir));
 
             // 创建统一领域事件总线（容量 256，同时桥接 Tauri WebView 与 WebSocket 客户端）
             let events = Arc::new(maapetit_maa::EventBus::with_sink(
@@ -204,41 +206,20 @@ pub fn run() {
                 Arc::new(TauriEventSink(app.handle().clone())),
             ));
 
-            // 加载 interface.json（含 import 处理和翻译）
-            match maapetit_storage::get_exe_directory() {
-                Ok(exe_dir) => {
-                    app_config.load_interface(&exe_dir);
+            // 把旧版 XOR+Base64 的 CDK / GitHub PAT 迁移到系统凭据库。
+            // 迁移失败不会阻止启动，也不会删除旧字段（可回滚）。
+            match maapetit_config::migrate_legacy_at_startup(&app_config, &data_dir) {
+                Ok(report) if !report.migrated.is_empty() => {
+                    log::info!("Credential migration: migrated {:?}", report.migrated);
                 }
-                Err(e) => {
-                    log::warn!("AppConfigState: could not get exe dir: {}", e);
-                }
-            }
-
-            // 加载配置文件
-            match maapetit_storage::get_app_data_dir() {
-                Ok(data_dir) => {
-                    app_config.load_config(&data_dir);
-
-                    // 把旧版 XOR+Base64 的 CDK / GitHub PAT 迁移到系统凭据库。
-                    // 迁移失败不会阻止启动，也不会删除旧字段（可回滚）。
-                    match maapetit_config::migrate_legacy_at_startup(&app_config, &data_dir) {
-                        Ok(report) if !report.migrated.is_empty() => {
-                            log::info!("Credential migration: migrated {:?}", report.migrated);
-                        }
-                        Ok(_) => {}
-                        Err(error) => {
-                            log::error!(
-                                "Credential migration failed (legacy fields preserved): {}",
-                                error
-                            );
-                        }
-                    }
-                }
-                Err(e) => {
-                    log::warn!("AppConfigState: could not get data dir: {}", e);
+                Ok(_) => {}
+                Err(error) => {
+                    log::error!(
+                        "Credential migration failed (legacy fields preserved): {}",
+                        error
+                    );
                 }
             }
-
             // 尽早初始化遥测，使后续启动流程中的崩溃也能上报
             maapetit_telemetry::init_at_startup(&app_config);
 

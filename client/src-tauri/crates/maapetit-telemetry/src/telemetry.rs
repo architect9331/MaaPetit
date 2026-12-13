@@ -387,12 +387,7 @@ pub fn init_at_startup(app_config: &AppConfigState) {
 
 /// 从已加载的 interface + config 组装初始化参数；未声明 DSN 时返回 None。
 fn build_startup_config(app_config: &AppConfigState) -> Option<TelemetryInitConfig> {
-    let project_interface = app_config
-        .project_interface
-        .lock()
-        .ok()
-        .and_then(|pi| pi.clone())?;
-
+    let project_interface = app_config.interface()?;
     let sentry_cfg = project_interface.get("telemetry")?.get("sentry")?;
     let dsn = sentry_cfg.get("dsn")?.as_str()?.trim().to_string();
     if dsn.is_empty() {

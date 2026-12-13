@@ -279,10 +279,7 @@ fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
         dirs.data_dir.display()
     );
 
-    let app_config = Arc::new(AppConfigState::default());
-    app_config.load_interface(&dirs.base_dir);
-    app_config.load_config(&dirs.data_dir);
-
+    let app_config = Arc::new(AppConfigState::open(&dirs.base_dir, &dirs.data_dir));
     match maapetit_config::migrate_legacy_at_startup(&app_config, &dirs.data_dir) {
         Ok(report) if !report.migrated.is_empty() => {
             log::info!("Credential migration: migrated {:?}", report.migrated);

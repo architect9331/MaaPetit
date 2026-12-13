@@ -157,9 +157,7 @@ fn normalize_project(project: &str) -> String {
 pub fn project_name(state: &AppConfigState) -> String {
     state
         .project_name
-        .lock()
-        .ok()
-        .and_then(|v| v.clone())
+        .clone()
         .unwrap_or_else(|| "default".to_string())
 }
 
@@ -669,18 +667,6 @@ pub fn get_credential_if_configured(
     }
 }
 
-fn data_dir(state: &AppConfigState) -> Result<PathBuf, String> {
-    let path = state
-        .data_path
-        .lock()
-        .map_err(|e| format!("读取数据目录锁失败：{e}"))?
-        .clone();
-    if path.is_empty() {
-        return Err("数据目录未初始化".to_string());
-    }
-    Ok(PathBuf::from(path))
-}
-
 fn persist_metadata(
     state: &AppConfigState,
     kind: CredentialKind,
@@ -696,8 +682,8 @@ fn persist_metadata(
     apply_metadata(settings, kind, configured, last);
     state.save_config(config)?;
 
-    let dir = data_dir(state)?;
-    if let Err(error) = scrub_backup_directory(&dir) {
+    let dir = state.data();
+    if let Err(error) = scrub_backup_directory(dir) {
         log::warn!("Credential: failed to scrub backups after metadata update: {error}");
     }
     Ok(())
@@ -1052,7 +1038,7 @@ mod tests {
         let invalid = backup_dir.join("mxu-MaaEnd-20260102-000000.json");
         std::fs::write(&invalid, "{not json").unwrap();
 
-        let count = scrub_backup_directory(&dir).unwrap();
+        let count = scrub_backup_directory(dir).unwrap();
         assert_eq!(count, 1);
 
         let sanitized: Value =
