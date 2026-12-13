@@ -270,7 +270,7 @@ fn apply(extract: &Path, target: &Path, new_version: &str) -> Result<(), String>
 }
 
 /// 应用项目文件级增量补丁的核心实现（不依赖 Tauri）。
-pub async fn apply_project_patch_impl(
+pub async fn apply_project_patch(
     extract_dir: String,
     target_dir: String,
     new_version: String,
@@ -286,13 +286,4 @@ pub async fn apply_project_patch_impl(
     })
     .await
     .map_err(|e| e.to_string())?
-}
-
-/// 应用项目文件级增量补丁（Tauri 命令封装）。
-pub async fn apply_project_patch(
-    extract_dir: String,
-    target_dir: String,
-    new_version: String,
-) -> Result<(), String> {
-    apply_project_patch_impl(extract_dir, target_dir, new_version).await
 }

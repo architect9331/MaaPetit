@@ -15,16 +15,16 @@ use maapetit_aggregator::{
 use maapetit_config::{AppConfigState, ConfigRecoveryNotice, CredentialStatus};
 use maapetit_core::{
     self as runtime, emit_callback_event, emit_state_changed, AdbDevice, AgentConfig,
-    AllInstanceStates, CacheCleanupResult, ChangesJson, CleanupStats, ConnectionStatus,
-    ControllerConfig, DownloadResult, EventBus, ExportClientContext, GamescopeInstance,
-    GitHubFetchError, GitHubRelease, InstanceState, LogEntryDto, MaaState, StorageUsageReport,
-    TaskConfig, TaskStatus, VersionCheckResult, Win32Window,
+    AllInstanceStates, CacheCleanupResult, CleanupStats, ConnectionStatus, ControllerConfig,
+    EventBus, ExportClientContext, GamescopeInstance, InstanceState, LogEntryDto, MaaState,
+    StorageUsageReport, TaskConfig, TaskStatus, VersionCheckResult, Win32Window,
 };
 use maapetit_notification::{
     ChannelDeliveryResult, NotificationChannelResult, NotificationConfig, QqBindPollResult,
     QqBindStartResult,
 };
 use maapetit_telemetry::{ControllerInfo, TelemetryInitConfig};
+use maapetit_update::{ChangesJson, DownloadResult, GitHubFetchError, GitHubRelease};
 
 // ============================================================================
 // Aggregator
@@ -756,7 +756,7 @@ pub async fn check_mirrorchyan_update(
     channel: Option<String>,
     user_agent: Option<String>,
 ) -> Result<Value, String> {
-    runtime::check_mirrorchyan_update_impl(
+    maapetit_update::check_mirrorchyan_update(
         &state,
         resource_id,
         current_version,
@@ -782,17 +782,17 @@ pub fn end_update_install(state: State<'_, Arc<MaaState>>) -> Result<(), String>
 
 #[tauri::command]
 pub fn extract_zip(zip_path: String, dest_dir: String) -> Result<(), String> {
-    runtime::extract_zip(zip_path, dest_dir)
+    maapetit_update::extract_zip(zip_path, dest_dir)
 }
 
 #[tauri::command]
 pub fn check_changes_json(extract_dir: String) -> Result<Option<ChangesJson>, String> {
-    runtime::check_changes_json(extract_dir)
+    maapetit_update::check_changes_json(extract_dir)
 }
 
 #[tauri::command]
 pub fn move_file_to_old(file_path: String) -> Result<(), String> {
-    runtime::move_file_to_old(file_path)
+    maapetit_update::move_file_to_old(file_path)
 }
 
 #[tauri::command]
@@ -802,7 +802,7 @@ pub fn apply_incremental_update(
     deleted_files: Vec<String>,
     deleted_dirs: Option<Vec<String>>,
 ) -> Result<(), String> {
-    runtime::apply_incremental_update(extract_dir, target_dir, deleted_files, deleted_dirs)
+    maapetit_update::apply_incremental_update(extract_dir, target_dir, deleted_files, deleted_dirs)
 }
 
 #[tauri::command]
@@ -811,17 +811,17 @@ pub async fn apply_project_patch(
     target_dir: String,
     new_version: String,
 ) -> Result<(), String> {
-    runtime::apply_project_patch(extract_dir, target_dir, new_version).await
+    maapetit_update::apply_project_patch(extract_dir, target_dir, new_version).await
 }
 
 #[tauri::command]
 pub fn apply_full_update(extract_dir: String, target_dir: String) -> Result<(), String> {
-    runtime::apply_full_update(extract_dir, target_dir)
+    maapetit_update::apply_full_update(extract_dir, target_dir)
 }
 
 #[tauri::command]
 pub fn cleanup_extract_dir(extract_dir: String) -> Result<(), String> {
-    runtime::cleanup_extract_dir(extract_dir)
+    maapetit_update::cleanup_extract_dir(extract_dir)
 }
 
 #[tauri::command]
@@ -830,12 +830,12 @@ pub fn fallback_update(
     target_dir: String,
     new_version: String,
 ) -> Result<String, String> {
-    runtime::fallback_update(extract_dir, target_dir, new_version)
+    maapetit_update::fallback_update(extract_dir, target_dir, new_version)
 }
 
 #[tauri::command]
 pub fn cleanup_update_artifacts(target_dir: String, cache_dir: String) -> Result<(), String> {
-    runtime::cleanup_update_artifacts(target_dir, cache_dir)
+    maapetit_update::cleanup_update_artifacts(target_dir, cache_dir)
 }
 
 // ============================================================================
@@ -852,7 +852,7 @@ pub async fn get_github_release_by_version(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Option<GitHubRelease>, GitHubFetchError> {
-    runtime::get_github_release_by_version_impl(
+    maapetit_update::get_github_release_by_version(
         &state,
         owner,
         repo,
@@ -873,7 +873,7 @@ pub async fn get_github_releases(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Vec<GitHubRelease>, GitHubFetchError> {
-    runtime::get_github_releases_impl(
+    maapetit_update::get_github_releases(
         &state,
         owner,
         repo,
@@ -887,7 +887,7 @@ pub async fn get_github_releases(
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn download_file(
-    events: State<'_, Arc<EventBus>>,
+    app: tauri::AppHandle,
     url: String,
     save_path: String,
     total_size: Option<u64>,
@@ -896,8 +896,13 @@ pub async fn download_file(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<DownloadResult, String> {
-    runtime::download_file_impl(
-        Arc::clone(events.inner()),
+    maapetit_update::download_file(
+        move |progress| {
+            use tauri::Emitter;
+            if let Err(error) = app.emit("download-progress", progress) {
+                log::error!("Failed to emit download progress: {error}");
+            }
+        },
         url,
         save_path,
         total_size,
@@ -911,7 +916,7 @@ pub async fn download_file(
 
 #[tauri::command]
 pub fn cancel_download(save_path: String) -> Result<(), String> {
-    runtime::cancel_download(save_path)
+    maapetit_update::cancel_download(save_path)
 }
 
 // ============================================================================

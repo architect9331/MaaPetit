@@ -19,15 +19,11 @@ regex = "1.10"
 base64 = "0.22"
 zip = "7.2.0"
 flate2 = "1.0"
-tar = "0.4"
 tokio = { version = "1", features = ["macros", "rt", "sync", "net", "rt-multi-thread", "time"] }
-reqwest = { version = "0.12", features = ["stream", "blocking", "json", "socks"] }
-futures-util = "0.3"
-bytes = "1"
+reqwest = { version = "0.12", features = ["blocking"] }
 libc = "0.2.180"
 semver = "1.0"
 os_info = "3"
-urlencoding = "2.1"
 notify-rust = "4"
 shell-words = "1.1.1"
 maa-framework = { version = "1.22.0", features = ["dynamic"] }

@@ -84,10 +84,6 @@ impl runtime::EventSink for TauriEventSink {
                 "redeem-codes-changed",
                 self.0.emit("redeem-codes-changed", ()),
             ),
-            runtime::CoreEvent::DownloadProgress(progress) => (
-                "download-progress",
-                self.0.emit("download-progress", progress.clone()),
-            ),
             runtime::CoreEvent::MouseHotkey { action } => (
                 "mxu-mouse-hotkey",
                 self.0.emit("mxu-mouse-hotkey", action.clone()),
@@ -313,7 +309,7 @@ pub fn run() {
                 let old_dir = std::path::Path::new(&data_dir).join("cache").join("old");
                 if old_dir.exists() {
                     std::thread::spawn(move || {
-                        let (deleted, failed) = runtime::cleanup_dir_contents(&old_dir);
+                        let (deleted, failed) = maapetit_update::cleanup_dir_contents(&old_dir);
                         if deleted > 0 || failed > 0 {
                             if failed == 0 {
                                 log::info!("Cleaned up cache/old: {} items deleted", deleted);

@@ -5,10 +5,6 @@ mod events;
 mod mxu_actions;
 mod screenshot_service;
 
-pub use commands::download::{
-    cancel_download, download_file_impl, get_github_release_by_version_impl,
-    get_github_releases_impl, GitHubFetchError,
-};
 pub use commands::file_ops::{
     check_exe_path, cleanup_expired_logs, clear_log_files, export_logs, get_cwd, get_data_dir,
     get_exe_dir, local_file_exists, read_local_file, read_local_file_base64,
@@ -28,8 +24,6 @@ pub use commands::maa_core::{
     ReleaseControllerOutcome,
 };
 pub use commands::maa_library::{initialized_version, load as load_maa_library};
-pub use commands::mirrorchyan::check_mirrorchyan_update_impl;
-pub use commands::project_patch::apply_project_patch;
 pub use commands::state::{
     clear_instance_logs_impl, get_all_logs_impl, get_all_states_impl, get_instance_state_impl,
     log_to_stdout, push_log_impl,
@@ -51,18 +45,13 @@ pub use commands::system::{
     MouseHotkeyBinding,
 };
 pub use commands::types::{
-    AdbDevice, AgentConfig, AllInstanceStates, ChangesJson, ConnectionStatus, ControllerConfig,
-    DownloadResult, GamescopeInstance, GitHubRelease, InstanceState, LogEntryDto,
-    MaaCallbackEvent, MaaState, StateChangedEvent, SystemInfo, TaskConfig, TaskStatus,
-    VersionCheckResult, WebView2DirInfo, Win32Window,
+    AdbDevice, AgentConfig, AllInstanceStates, ConnectionStatus, ControllerConfig,
+    GamescopeInstance, InstanceState, LogEntryDto, MaaCallbackEvent, MaaState, StateChangedEvent,
+    SystemInfo, TaskConfig, TaskStatus, VersionCheckResult, WebView2DirInfo, Win32Window,
 };
 pub use commands::update::{
-    apply_full_update, apply_incremental_update, check_changes_json, cleanup_dir_contents,
-    cleanup_extract_dir, cleanup_update_artifacts, end_update_install_impl, extract_zip,
-    fallback_update, move_file_to_old, try_begin_update_install, verify_update_restart,
+    end_update_install_impl, try_begin_update_install, verify_update_restart,
 };
-pub use commands::utils::{
-    emit_callback_event, emit_config_changed, emit_state_changed,
-};
+pub use commands::utils::{emit_callback_event, emit_config_changed, emit_state_changed};
 pub use commands::window_hold::{acquire_window_hold, release_window_hold};
 pub use events::{CoreEvent, EventBus, EventSink};

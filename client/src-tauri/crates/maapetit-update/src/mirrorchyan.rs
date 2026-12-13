@@ -50,7 +50,7 @@ fn configured_proxy_url(state: &AppConfigState) -> Option<String> {
 ///
 /// 返回原始 `{ code, msg, data }`，由前端复用既有的版本比较与 7001-7005
 /// 错误码展示逻辑（保持 PR #67 的 UI 语义不变）。
-pub async fn check_mirrorchyan_update_impl(
+pub async fn check_mirrorchyan_update(
     state: &AppConfigState,
     resource_id: String,
     current_version: String,

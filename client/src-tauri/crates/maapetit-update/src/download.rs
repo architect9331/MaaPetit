@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::events::{CoreEvent, EventBus};
 
 use maapetit_config::AppConfigState;
 use maapetit_config::CredentialKind;
@@ -467,7 +466,7 @@ fn build_github_routes(
 /// 获取 GitHub Release 列表的核心实现（不依赖 Tauri）。
 ///
 /// PAT 由 Rust 侧从系统凭据库读取，前端不再传递明文 Token。
-pub async fn get_github_releases_impl(
+pub async fn get_github_releases(
     state: &AppConfigState,
     owner: String,
     repo: String,
@@ -794,7 +793,7 @@ async fn fetch_release_from_sha256sums(
 /// 根据版本号获取 GitHub Release 的核心实现（不依赖 Tauri）。
 /// 当 GitHub API 触发限流或不可用时，自动回退读取官方发布的 `SHA256SUMS.txt` 清单。
 /// PAT 由 Rust 侧从系统凭据库读取，前端不再传递明文 Token。
-pub async fn get_github_release_by_version_impl(
+pub async fn get_github_release_by_version(
     state: &AppConfigState,
     owner: String,
     repo: String,
@@ -914,8 +913,8 @@ pub(crate) async fn get_github_release_by_version_with_pat(
 /// 如果检测到重定向后的 URL 或 Content-Disposition 包含正确的文件名，
 /// 会使用该文件名保存（替换原始 save_path 的文件名部分）。
 #[allow(clippy::too_many_arguments)]
-pub async fn download_file_impl(
-    events: Arc<EventBus>,
+pub async fn download_file(
+    progress_sink: impl Fn(DownloadProgressEvent) + Clone + Send + Sync + 'static,
     url: String,
     save_path: String,
     total_size: Option<u64>,
@@ -1072,14 +1071,14 @@ pub async fn download_file_impl(
             .is_some_and(|asset| asset.size > 1024 * 1024)
         && probe_count > 1
     {
-        events.emit(CoreEvent::DownloadProgress(DownloadProgressEvent {
+        progress_sink(DownloadProgressEvent {
             session_id,
             source_name: "正在选择下载线路".into(),
             downloaded_size: 0,
             total_size: expected.as_ref().map_or(0, |asset| asset.size),
             speed: 0,
             progress: 0.0,
-        }));
+        });
         tokio::select! {
             _ = download_cancelled(session_id) => return Err("下载已取消".into()),
             _ = rank_download_sources(
@@ -1103,7 +1102,7 @@ pub async fn download_file_impl(
             candidates.len()
         );
         let result = download_file_attempt(
-            Arc::clone(&events),
+            progress_sink.clone(),
             source.clone(),
             name.clone(),
             save_path.clone(),
@@ -1253,7 +1252,7 @@ async fn download_cancelled(session_id: u64) {
 
 #[allow(clippy::too_many_arguments)]
 async fn download_file_attempt(
-    events: Arc<EventBus>,
+    progress_sink: impl Fn(DownloadProgressEvent) + Clone + Send + Sync + 'static,
     url: String,
     source_name: String,
     save_path: String,
@@ -1379,7 +1378,7 @@ async fn download_file_attempt(
     let downloaded_for_emitter = downloaded_shared.clone();
 
     // 启动独立任务定期上报进度，避免在下载循环中因 emit 阻塞导致”卡卡停停”
-    let events_for_emitter = Arc::clone(&events);
+    let events_for_emitter = progress_sink.clone();
     let source_for_emitter = source_name.clone();
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
     let progress_guard = ProgressEmitterGuard(Some(stop_tx));
@@ -1420,14 +1419,14 @@ async fn download_file_attempt(
                         0.0
                     };
 
-                    events_for_emitter.emit(CoreEvent::DownloadProgress(DownloadProgressEvent {
+                    events_for_emitter(DownloadProgressEvent {
                         session_id,
                         source_name: source_for_emitter.clone(),
                         downloaded_size: downloaded,
                         total_size: total,
                         speed: smoothed_speed as u64,
                         progress,
-                    }));
+                    });
 
                     last_downloaded = downloaded;
                     last_instant = now;
@@ -1566,14 +1565,14 @@ async fn download_file_attempt(
     }
 
     // 发送最终进度
-    events.emit(CoreEvent::DownloadProgress(DownloadProgressEvent {
+    progress_sink(DownloadProgressEvent {
         session_id,
         source_name,
         downloaded_size: downloaded,
         total_size: if total > 0 { total } else { downloaded },
         speed: 0,
         progress: 100.0,
-    }));
+    });
 
     // 将可能存在的旧文件移动到 old 文件夹
     if actual_save_path_obj.exists() {

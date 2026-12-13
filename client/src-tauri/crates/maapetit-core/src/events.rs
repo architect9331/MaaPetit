@@ -12,7 +12,6 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 
 use crate::commands::maa_agent::AgentEventPayload;
-use crate::commands::types::DownloadProgressEvent;
 
 /// 通过 WebSocket 推送给浏览器客户端的事件线格式。
 ///
@@ -70,8 +69,6 @@ pub enum CoreEvent {
     HarvestStatsChanged,
     /// 兑换码状态更新。
     RedeemCodesChanged,
-    /// 文件下载进度更新。
-    DownloadProgress(DownloadProgressEvent),
     /// 全局鼠标快捷键触发。
     MouseHotkey { action: String },
 }
@@ -103,7 +100,6 @@ impl CoreEvent {
             | Self::FishingStatsChanged
             | Self::HarvestStatsChanged
             | Self::RedeemCodesChanged
-            | Self::DownloadProgress(_)
             | Self::MouseHotkey { .. } => None,
         }
     }
@@ -177,7 +173,6 @@ mod tests {
                 CoreEvent::FishingStatsChanged => "fishing".to_string(),
                 CoreEvent::HarvestStatsChanged => "harvest".to_string(),
                 CoreEvent::RedeemCodesChanged => "redeem".to_string(),
-                CoreEvent::DownloadProgress(p) => format!("dl:{}", p.session_id),
                 CoreEvent::MouseHotkey { action } => format!("hotkey:{action}"),
             };
             self.0.lock().unwrap().push(tag);
