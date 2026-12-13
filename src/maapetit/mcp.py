@@ -263,6 +263,22 @@ _BACKUP_CREDENTIALS = {
 }
 
 
+def _remove_legacy_webhooks(config):
+    settings = config.get("settings")
+    if not isinstance(settings, dict):
+        return
+    had_url = "runResultWebhook" in settings
+    settings.pop("runResultWebhook", None)
+    notification = settings.get("externalNotification")
+    if not isinstance(notification, dict) or not isinstance(notification.get("configs"), list):
+        return
+    channels = notification["configs"]
+    kept = [c for c in channels if not isinstance(c, dict) or c.get("type") != "legacyWebhook"]
+    notification["configs"] = kept
+    if not kept and (channels or had_url) and isinstance(notification.get("delivery"), dict):
+        notification["delivery"]["enable"] = False
+
+
 def _scrub_backup(value, parent=""):
     """Keep local v2 envelopes for rollback, never copy legacy secrets."""
     if isinstance(value, list):
@@ -287,6 +303,7 @@ def save_config(config):
     BACKUPS.mkdir(parents=True, exist_ok=True)
     backup = BACKUPS / f"mxu-MaaPetit-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:6]}.json"
     previous = read_json(CONFIG)
+    _remove_legacy_webhooks(previous)
     _scrub_backup(previous)
     backup.write_text(json.dumps(previous, ensure_ascii=False, indent=2), encoding="utf-8")
     for old in sorted(BACKUPS.glob("mxu-MaaPetit-*.json"))[:-MAX_BACKUPS]:
@@ -294,6 +311,7 @@ def save_config(config):
     handle, temp = tempfile.mkstemp(dir=CONFIG.parent, prefix=".mxu-ai-", suffix=".json")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            _remove_legacy_webhooks(config)
             json.dump(config, stream, ensure_ascii=False, indent=2)
         os.replace(temp, CONFIG)
     except BaseException:

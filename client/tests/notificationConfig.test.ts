@@ -8,25 +8,28 @@ import {
 } from '@/utils/notificationConfig';
 
 describe('external notification config migration and normalization', () => {
-  it('migrates legacy runResultWebhook to legacyWebhook with delivery enabled', () => {
-    const s = loadExternalNotificationSettings({
-      runResultWebhook: 'https://hook.example/{title}',
-    });
-    expect(s.configs).toHaveLength(1);
-    expect(s.configs[0].type).toBe('legacyWebhook');
-    expect(s.delivery.enable).toBe(true);
+  it('drops the old GET setting even when the channel list is malformed', () => {
+    for (const externalNotification of [undefined, { configs: 'invalid' }]) {
+      const settings = { runResultWebhook: 'https://legacy.example', externalNotification };
+      expect(loadExternalNotificationSettings(settings as unknown as AppSettings))
+        .toEqual(defaultExternalNotificationSettings);
+    }
   });
 
-  it('preserves effective presentation defaults on legacy migration and restores saved preferences', () => {
-    const legacy = loadExternalNotificationSettings({ runResultWebhook: 'https://hook.example/secret={content}' });
-    expect(legacy.delivery).toEqual({ ...defaultExternalNotificationSettings.delivery, enable: true });
-    const delivery = { ...legacy.delivery, detailLevel: 'compact' as const, includeFishingStats: false };
-    const saved = serializeExternalNotificationSettings({ delivery, configs: legacy.configs });
-    const previous = { ...saved, delivery: { ...saved.delivery, includeConfigName: false } };
-    const backup = sanitizeCredentialBackup(JSON.stringify({ settings: { externalNotification: previous } }));
-    expect(backup).not.toContain('https://hook.example');
-    expect(loadExternalNotificationSettings(JSON.parse(backup!).settings, 'project'))
-      .toEqual({ delivery, configs: [{ ...legacy.configs[0], url: '' }] });
+  it('removes retired channels before decryption, backup and reload', () => {
+    const settings = {
+      runResultWebhook: 'enc:v2:retired',
+      externalNotification: {
+        delivery: { enable: true, detailLevel: 'compact' },
+        configs: [{ type: 'legacyWebhook', id: 'old', url: 'enc:v2:retired' }],
+      },
+    };
+    const runtime = loadExternalNotificationSettings(settings as unknown as AppSettings);
+    expect(runtime.delivery.enable).toBe(false);
+    expect(serializeExternalNotificationSettings(runtime).configs).toEqual([]);
+    const backup = sanitizeCredentialBackup(JSON.stringify({ settings }))!;
+    expect(backup).not.toMatch(/retired|legacyWebhook|runResultWebhook/);
+    expect(loadExternalNotificationSettings(JSON.parse(backup).settings)).toEqual(runtime);
   });
 
   it('reads legacy v1 and prepares plaintext for authenticated encryption', () => {
@@ -34,7 +37,7 @@ describe('external notification config migration and normalization', () => {
     const migrated = loadExternalNotificationSettings({
       externalNotification: {
         ...defaultExternalNotificationSettings,
-        configs: [{ type: 'legacyWebhook', id: 'old', url: encoded }],
+        configs: [{ type: 'customWebhook', id: 'old', url: encoded, headers: '', body: '{}' }],
       },
     }, 'project');
     expect(serializeExternalNotificationSettings(migrated).configs[0]).toMatchObject({ url: 'old-key' });
@@ -65,73 +68,24 @@ describe('external notification config migration and normalization', () => {
     expect(optedOut.delivery.sendOnRadiantCatch).toBe(false);
   });
 
-  it('prefers valid externalNotification over legacy runResultWebhook', () => {
-    const s = loadExternalNotificationSettings({
-      runResultWebhook: 'https://legacy.example/',
+  it('preserves the order and delivery preferences of remaining channels', () => {
+    const mixed = {
       externalNotification: {
-        delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },
+        delivery: { enable: true, detailLevel: 'compact', includeFishingStats: false },
         configs: [
-          {
-            id: 'c1',
-            type: 'customWebhook',
-            url: 'https://a.example/',
-            headers: '',
-            body: '{}',
-          },
+          { id: 'q', type: 'qqBot', appId: 'kept' },
+          { id: 'old', type: 'legacyWebhook', url: 'https://legacy.example/' },
+          { id: 'unknown', type: 'serverChan' },
+          { id: 'custom', type: 'customWebhook', url: 'https://a.example/' },
         ],
       },
-    });
-    expect(s.configs).toHaveLength(1);
-    expect(s.configs[0].type).toBe('customWebhook');
-  });
-
-  it('migrates idempotently and does not resurrect deleted migrated channels', () => {
-    const once = loadExternalNotificationSettings({
-      runResultWebhook: 'https://hook.example/',
-    });
-    const saved = serializeExternalNotificationSettings(once);
-    const twice = loadExternalNotificationSettings({ externalNotification: saved });
-    expect(twice.configs).toHaveLength(1);
-    expect(twice.configs[0].type).toBe('legacyWebhook');
-
-    const emptied = serializeExternalNotificationSettings({
-      delivery: once.delivery,
-      configs: [],
-    });
-    const reloaded = loadExternalNotificationSettings({
-      runResultWebhook: 'https://hook.example/',
-      externalNotification: emptied,
-    });
-    expect(reloaded.configs).toHaveLength(0);
-  });
-
-  it('falls back to legacy migration when externalNotification is malformed', () => {
-    const s = loadExternalNotificationSettings({
-      runResultWebhook: 'https://hook.example/',
-      externalNotification: {
-        configs: 'not-an-array',
-      } as unknown as ExternalNotificationSettings,
-    });
-    expect(s.configs).toHaveLength(1);
-    expect(s.configs[0].type).toBe('legacyWebhook');
-
-    const s2 = loadExternalNotificationSettings({
-      externalNotification: { configs: 42 } as unknown as ExternalNotificationSettings,
-    });
-    expect(s2.configs).toHaveLength(0);
-  });
-
-  it('filters unknown channel types while keeping supported ones', () => {
-    const s = loadExternalNotificationSettings({
-      externalNotification: {
-        configs: [
-          { id: 'x1', type: 'serverChan', sendKey: 'k' },
-          { id: 'x2', type: 'legacyWebhook', url: 'https://a.example/' },
-        ],
-      } as unknown as ExternalNotificationSettings,
-    });
-    expect(s.configs).toHaveLength(1);
-    expect(s.configs[0].id).toBe('x2');
+    };
+    const saved = serializeExternalNotificationSettings(
+      loadExternalNotificationSettings(mixed as unknown as AppSettings),
+    );
+    expect(saved.configs.map((c) => c.id)).toEqual(['q', 'custom']);
+    expect(saved.delivery).toMatchObject(mixed.externalNotification.delivery);
+    expect(loadExternalNotificationSettings({ externalNotification: saved })).toEqual(saved);
   });
 
   it('keeps the in-memory snapshot stable before the desktop encryption boundary', () => {

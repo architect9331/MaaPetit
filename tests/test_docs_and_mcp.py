@@ -559,6 +559,25 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
             self.assertIn("dark", saved)
             self.assertEqual(mcp_server.read_json(config), original)
 
+    def test_retired_webhooks_are_removed_from_live_and_backup_configs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "mxu-MaaPetit.json"
+            config = {"settings": {
+                "runResultWebhook": "old",
+                "externalNotification": {
+                    "delivery": {"enable": True},
+                    "configs": [{"type": "legacyWebhook", "url": "enc:v2:old"}],
+                },
+            }}
+            path.write_text(json.dumps(config), encoding="utf-8")
+            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=path, BACKUPS=root / "ai-backups"):
+                backup = root / mcp_server.save_config(config)
+            for source in (path, backup):
+                self.assertEqual(mcp_server.read_json(source)["settings"], {
+                    "externalNotification": {"delivery": {"enable": False}, "configs": []},
+                })
+
     def test_visible_blocks_developer_only_and_route_test_tasks(self):
         self.assertFalse(mcp_server.visible({"name": "x", "group": ["daily"], "developer_only": True}))
         self.assertFalse(mcp_server.visible({"name": "y", "group": ["routine"], "entry": "MaaPetit_RouteTest"}))

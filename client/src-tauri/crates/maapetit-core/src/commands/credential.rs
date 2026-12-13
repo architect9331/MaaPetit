@@ -316,7 +316,7 @@ fn apply_metadata(
 /// 返回删除的字段数量。保留 `credentialStorage` / `credentialVersion` 等非敏感元数据，
 /// 但 `*Last4`、`*Configured` 也一并删除，避免备份泄露凭据是否存在及其尾号。
 pub fn strip_credential_fields(value: &mut Value) -> usize {
-    scrub_fields(value, "")
+    super::config_secrets::remove_legacy_webhooks(value) + scrub_fields(value, "")
 }
 
 // Keep authenticated envelopes for local rollback. Legacy XOR and plaintext never go into backups.
@@ -327,12 +327,12 @@ fn scrub_fields(value: &mut Value, parent: &str) -> usize {
             map.retain(|key, child| {
                 let text = child.as_str().unwrap_or_default();
                 let sensitive = parent == "encryptedValues"
-                    || matches!(
-                        key.as_str(),
-                        "appSecret" | "headers" | "body" | "args" | "runResultWebhook"
-                    )
+                    || matches!(key.as_str(), "appSecret" | "headers" | "body" | "args")
                     || key == "url" && (parent != "proxy" || text.contains('@'));
-                if is_credential_key(key) || sensitive && !text.starts_with("enc:v2:") {
+                if key == "runResultWebhook"
+                    || is_credential_key(key)
+                    || sensitive && !text.starts_with("enc:v2:")
+                {
                     removed += 1;
                     return false;
                 }
@@ -929,9 +929,21 @@ mod tests {
             fail_set: true,
             ..Default::default()
         };
-        let mut config = json!({"settings":{"runResultWebhook":""}});
+        let mut config = json!({"settings":{
+            "runResultWebhook":"enc:v2:invalid",
+            "externalNotification":{"delivery":{"enable":true},"configs":[
+                {"type":"legacyWebhook","url":"enc:v2:invalid"}
+            ]}
+        }});
+        transform_with_store(&store, "test", &mut config, Operation::Open).unwrap();
+        assert_eq!(
+            config["settings"]["externalNotification"]["delivery"]["enable"],
+            false
+        );
+        assert!(!config.to_string().contains("invalid"));
         transform_with_store(&store, "test", &mut config, Operation::Seal).unwrap();
-        config["settings"]["runResultWebhook"] = json!("private");
+        config["settings"]["externalNotification"]["configs"] =
+            json!([{"type":"customWebhook","url":"private"}]);
         assert!(transform_with_store(&store, "test", &mut config, Operation::Seal).is_err());
     }
 

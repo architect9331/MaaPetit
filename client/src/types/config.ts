@@ -273,17 +273,7 @@ export interface QqBotNotificationConfig {
   userOpenid: string;
 }
 
-/** 旧版「运行结果推送」迁移而来的 GET 模板地址，保留 {title} / {content} 占位符语义 */
-export interface LegacyWebhookNotificationConfig {
-  id: string;
-  type: 'legacyWebhook';
-  url: string;
-}
-
-export type ExternalNotificationConfig =
-  | CustomWebhookNotificationConfig
-  | QqBotNotificationConfig
-  | LegacyWebhookNotificationConfig;
+export type ExternalNotificationConfig = CustomWebhookNotificationConfig | QqBotNotificationConfig;
 
 // 外部通知投递条件
 export interface ExternalNotificationDeliverySettings {
@@ -398,8 +388,6 @@ export interface AppSettings {
   onboardingCompleted?: boolean; // 新用户引导是否已完成
   setupVersion?: number; // 已完成的首次设置和使用须知版本
   preflightAcks?: string[]; // 运行前检查中选择不再提示的项目
-  /** @deprecated 旧版运行结果推送地址，仅用于向后兼容读取并迁移为 externalNotification 中的 legacyWebhook 配置 */
-  runResultWebhook?: string;
   externalNotification?: ExternalNotificationSettings; // 外部通知设置（多渠道 + 投递条件）
   hotkeys?: HotkeySettings; // 快捷键设置
   tcpCompatMode?: boolean; // 通信兼容模式，强制使用 TCP 而非 IPC

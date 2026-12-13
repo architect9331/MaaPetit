@@ -75,9 +75,22 @@ function stripCredentialFields(value: unknown, parent = ''): boolean {
     const protectedValue = typeof field === 'string' && field.startsWith('enc:v2:');
     const sensitive =
       parent === 'encryptedValues' ||
-      ['runResultWebhook', 'appSecret', 'headers', 'body', 'args'].includes(key) ||
+      ['appSecret', 'headers', 'body', 'args'].includes(key) ||
       (key === 'url' && (parent !== 'proxy' || String(field).includes('@')));
-    if (CREDENTIAL_BACKUP_KEYS.has(key) || (sensitive && !protectedValue)) {
+    if (key === 'externalNotification' && field && typeof field === 'object') {
+      const notification = field as Record<string, unknown>;
+      if (Array.isArray(notification.configs)) {
+        const kept = notification.configs.filter((channel) => channel?.type !== 'legacyWebhook');
+        if (kept.length !== notification.configs.length) {
+          notification.configs = kept;
+          if (!kept.length && notification.delivery && typeof notification.delivery === 'object') {
+            Object.assign(notification.delivery, { enable: false });
+          }
+          changed = true;
+        }
+      }
+    }
+    if (key === 'runResultWebhook' || CREDENTIAL_BACKUP_KEYS.has(key) || (sensitive && !protectedValue)) {
       delete record[key];
       changed = true;
     } else if (stripCredentialFields(record[key], key)) {
@@ -606,13 +619,14 @@ async function tryRecoverConfig(basePath: string, projectName?: string): Promise
         log.warn(`备份已损坏，尝试更早的一份: ${backup.name}`);
         continue;
       }
-      const parsed = parseJsonc<MxuConfig>(content, backup.path);
-      if (!isValidMxuConfig(parsed)) {
+      const cleaned = sanitizeCredentialBackup(content);
+      const parsed = cleaned && JSON.parse(cleaned);
+      if (!cleaned || !isValidMxuConfig(parsed)) {
         log.warn(`备份结构无效，尝试更早的一份: ${backup.name}`);
         continue;
       }
 
-      await writeTextFile(configPath, content);
+      await writeTextFile(configPath, cleaned);
       _recoveryNotice = { kind: 'restored', backupTime: formatBackupDisplayTime(backup.time) };
       log.info(`配置已从备份恢复: ${backup.name}`);
       return parsed;

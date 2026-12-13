@@ -129,7 +129,17 @@ impl AppConfigState {
                         log::error!("AppConfigState: config is corrupt (empty or all-NUL bytes)");
                     } else {
                         match serde_json::from_str::<serde_json::Value>(&content) {
-                            Ok(config) if is_valid_mxu_config(&config) => {
+                            Ok(mut config) if is_valid_mxu_config(&config) => {
+                                if super::config_secrets::remove_legacy_webhooks(&mut config) > 0 {
+                                    if let Err(error) = serde_json::to_string_pretty(&config)
+                                        .map_err(|error| error.to_string())
+                                        .and_then(|json| atomic_write_config(&config_path, &json))
+                                    {
+                                        log::warn!(
+                                            "Failed to persist retired Webhook removal: {error}"
+                                        );
+                                    }
+                                }
                                 log::info!("AppConfigState: config loaded from {:?}", config_path);
                                 *self.config.lock().unwrap() = config;
                                 return;
@@ -212,7 +222,7 @@ impl AppConfigState {
                 continue;
             }
 
-            let parsed = match serde_json::from_str::<serde_json::Value>(&content) {
+            let mut parsed = match serde_json::from_str::<serde_json::Value>(&content) {
                 Ok(v) if is_valid_mxu_config(&v) => v,
                 _ => {
                     log::warn!(
@@ -223,6 +233,8 @@ impl AppConfigState {
                 }
             };
 
+            super::config_secrets::remove_legacy_webhooks(&mut parsed);
+            let content = serde_json::to_string_pretty(&parsed).ok()?;
             // 写回磁盘，让随后读盘的前端直接拿到好文件；写失败也仍然可以用内存里这份
             if let Err(e) = atomic_write_config(config_path, &content) {
                 log::error!("AppConfigState: failed to restore config to disk: {}", e);
@@ -824,6 +836,33 @@ fn strip_jsonc_comments(content: &str) -> String {
 #[cfg(test)]
 mod backup_sanitize_tests {
     use super::sanitize_backup_content;
+
+    #[test]
+    fn startup_removes_retired_webhooks_from_disk_without_accessing_keys() {
+        let root = std::env::temp_dir().join(format!("mxu-webhook-{}", std::process::id()));
+        let dir = root.join("config");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mxu.json");
+        let config = serde_json::json!({"version":"1.0","instances":[],"settings":{
+            "runResultWebhook":"old", "externalNotification":{"delivery":{"enable":true},"configs":[
+                {"type":"legacyWebhook","url":"enc:v2:old"},
+                {"type":"customWebhook","url":"enc:v2:kept"},
+                {"type":"qqBot","appId":"kept"}
+            ]}
+        }});
+        std::fs::write(&path, config.to_string()).unwrap();
+        let state = super::AppConfigState::default();
+        state.load_config(&root);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved, *state.config.lock().unwrap());
+        assert!(!saved.to_string().contains("old"));
+        let notification = &saved["settings"]["externalNotification"];
+        assert_eq!(notification["configs"].as_array().unwrap().len(), 2);
+        assert_eq!(notification["configs"][0]["url"], "enc:v2:kept");
+        assert_eq!(notification["delivery"]["enable"], true);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn corrupt_retention_only_prunes_this_projects_timestamped_files() {

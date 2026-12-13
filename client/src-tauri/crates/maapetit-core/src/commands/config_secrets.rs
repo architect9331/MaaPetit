@@ -16,6 +16,34 @@ const PREFIX: &str = "enc:v2:";
 const INVALID: &str = "无法验证配置密文，请检查系统凭据库或恢复原配置";
 static KEY_LOCK: Mutex<()> = Mutex::new(());
 
+/// Drop retired GET channels before touching the keychain, including unreadable v2 URLs.
+pub(super) fn remove_legacy_webhooks(config: &mut Value) -> usize {
+    let Some(settings) = config.get_mut("settings").and_then(Value::as_object_mut) else {
+        return 0;
+    };
+    let mut removed = usize::from(settings.remove("runResultWebhook").is_some());
+    let Some(notification) = settings.get_mut("externalNotification") else {
+        return removed;
+    };
+    if let Some(channels) = notification
+        .get_mut("configs")
+        .and_then(Value::as_array_mut)
+    {
+        let before = channels.len();
+        channels.retain(|channel| channel["type"] != "legacyWebhook");
+        removed += before - channels.len();
+        if removed > 0 && channels.is_empty() {
+            if let Some(delivery) = notification
+                .get_mut("delivery")
+                .and_then(Value::as_object_mut)
+            {
+                delivery.insert("enable".into(), Value::Bool(false));
+            }
+        }
+    }
+    removed
+}
+
 fn load_cipher(
     store: &dyn CredentialStore,
     project: &str,
@@ -164,7 +192,6 @@ impl ConfigCipher<'_> {
                 }
                 for (name, child) in map {
                     match name.as_str() {
-                        "runResultWebhook" => self.field(child, "runResultWebhook")?,
                         "args" if matches!(parent, "preAction" | "preActions") => {
                             self.field(child, "preActions:args")?
                         }
@@ -199,6 +226,7 @@ pub(super) fn transform_with_store(
     config: &mut Value,
     operation: Operation,
 ) -> Result<(), String> {
+    remove_legacy_webhooks(config);
     ConfigCipher {
         store,
         project,

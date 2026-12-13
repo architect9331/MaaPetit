@@ -1233,11 +1233,10 @@ async fn handle_put_config(
         let Ok(current) = state.app_config.config.lock() else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
-        for key in ["externalNotification", "runResultWebhook"] {
-            settings.remove(key);
-            if let Some(value) = current["settings"].get(key) {
-                settings.insert(key.into(), value.clone());
-            }
+        settings.remove("runResultWebhook");
+        settings.remove("externalNotification");
+        if let Some(value) = current["settings"].get("externalNotification") {
+            settings.insert("externalNotification".into(), value.clone());
         }
     }
     match state.app_config.save_config(new_config) {
