@@ -207,6 +207,6 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Build
 
 已有 ZIP 或干净 staged 目录可单独编包：`python scripts/release.py installer --input artifacts/MaaPetit-v<版本>-win-x86_64.zip`。编译器按 `MAAPETIT_MAKENSIS`、PATH、`NSISDIR`、Program Files 与 `.build/nsis/*/makensis.exe` 查找，脚本不会安装全局软件。GitHub Actions Windows 2022 使用 `Auto`：找到 NSIS 时记录版本并构建安装器，未找到时跳过可选安装器；发布时安装器一并进入 SHA256SUMS 校验。
 
-安装器使用每用户权限，默认目录为 `%LOCALAPPDATA%\Programs\MaaPetit`；拒绝磁盘根目录、Temp、Program Files 与 Windows 目录。覆盖升级保留 `config/`、`cache/`、`logs/`、`debug/`，卸载默认也保留用户数据（静默 `/S` 不删除用户数据）。安装前须关闭 MaaPetit；安装向导支持简体中文与英文。
+安装器使用每用户权限，默认目录为 `%LOCALAPPDATA%\Programs\MaaPetit`；拒绝磁盘根目录、Temp、Program Files 与 Windows 目录。覆盖升级保留 `config/`、`cache/`、`logs/`、`debug/`、`debug_exports/`，卸载默认也保留用户数据（静默 `/S` 不删除用户数据，且不触发 UAC 弹窗）。主安装实例交互卸载并选择删除数据时，还会一并清理对应项目的系统凭据与配置加密主密钥，同时清理指向当前安装目录的自启动计划任务与旧版注册表启动项。安装前须关闭 MaaPetit；安装向导支持简体中文与英文。
 
 自动更新默认每 30 分钟静默检查并下载，可在设置中关闭或选择 15/30/60/360 分钟。顶栏进度环只展示下载状态，就绪后变为下载箭头；点击箭头且无任务运行时才应用并重启。软件内更新始终优先 ZIP/增量补丁，不能把 setup.exe 当成补丁。升级后交互启动显示本次更新日志；首次安装与无人值守自启动不会弹出。

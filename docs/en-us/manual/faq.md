@@ -71,3 +71,11 @@ Solutions for the most common startup, window capture, simulated input, HDR, fis
 2. Share the exported archive along with your game resolution, display profile (`16:9` or `16:10`), Windows HDR mode, and scene description in:
    - **User QQ Groups**: `1131051992` (Group 1) / `1139251633` (Group 2) / `1129074063` (Group 3)
    - **GitHub Issues**: [architect9331/MaaPetit/issues](https://github.com/architect9331/MaaPetit/issues)
+
+## Uninstalling MaaPetit & Cleaning Up Residual Data
+
+- **Windows installer removal**: Running `Uninstall.exe` or uninstalling from Windows Settings keeps `config/`, `cache/`, `logs/`, `debug/`, `debug_exports/`, and OS credentials by default (silent `/S` uninstall also keeps user data and never triggers a UAC prompt).
+- **Choosing to delete data**: If you choose **Yes** to delete data during an interactive uninstall of the registered primary installation, the uninstaller removes the runtime directories above along with autostart scheduled tasks (`MXU` / `MXU-<project>`), legacy `HKCU\...\Run` entries owned by that directory, and the project's OS credentials (`mirrorchyan-cdk`, `github-pat`, and the `config-v2` config master key).
+- **Coexisting with a portable copy**: OS credentials under service `com.maapetit.mxu` are shared per Windows account and project name. If you also use a portable copy of MaaPetit, choose **No** when uninstalling the primary installation so the shared config master key is preserved. Uninstalling a secondary or portable directory automatically skips OS credential removal.
+- **Manual cleanup if UAC was cancelled or `MaaPetit.exe` was missing**: In an elevated terminal, run `schtasks /delete /tn "MXU-MaaPetit" /f` (and `schtasks /delete /tn "MXU" /f` if present). To remove stored credentials manually, delete `com.maapetit.mxu/*` entries in Windows Credential Manager or run `MaaPetit.exe --clear-credentials`.
+- **macOS / Linux cleanup**: Disable autostart in Settings (or remove the LaunchAgent / autostart `.desktop` entry), then delete entries under service `com.maapetit.mxu` in Keychain Access / Secret Service, or run `./MaaPetit --clear-credentials`.
