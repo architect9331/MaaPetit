@@ -7,7 +7,6 @@ mod mxu_actions;
 mod screenshot_service;
 mod web_server;
 
-pub use commands::account_state::get_account_state_impl;
 pub use commands::app_config::{
     notify_config_changed_impl, take_config_recovery_notice_impl, AppConfigState,
     ConfigRecoveryNotice,
@@ -25,8 +24,6 @@ pub use commands::file_ops::{
     get_exe_dir, local_file_exists, read_local_file, read_local_file_base64, set_executable,
     ExportClientContext,
 };
-pub use commands::harvest_stats::{get_harvest_stats_impl,clear_harvest_stats_impl};
-pub use commands::fishing_stats::{clear_fishing_stats_impl, get_fishing_stats_impl};
 pub use commands::library_diagnostics::FailureNotice;
 pub use commands::maa_agent::{start_tasks_impl, stop_agent_impl, AgentOutputEvent};
 pub use commands::maa_core::{
@@ -43,7 +40,6 @@ pub use commands::maa_core::{
 pub use commands::maa_library::load as load_maa_library;
 pub use commands::mirrorchyan::check_mirrorchyan_update_impl;
 pub use commands::project_patch::apply_project_patch;
-pub use commands::redeem_codes::{get_redeem_codes_state_impl, set_redeem_code_status_impl};
 pub use commands::state::{
     clear_instance_logs_impl, get_all_logs_impl, get_all_states_impl, get_instance_state_impl,
     log_to_stdout, push_log_impl,
@@ -79,7 +75,7 @@ pub use commands::update::{
     cleanup_extract_dir, cleanup_update_artifacts, end_update_install_impl, extract_zip,
     fallback_update, move_file_to_old, try_begin_update_install, verify_update_restart,
 };
-pub use commands::utils::{emit_callback_event, emit_state_changed, set_user_agent_runtime};
+pub use commands::utils::{build_user_agent, emit_callback_event, emit_state_changed, set_user_agent_runtime};
 pub use commands::window_hold::{acquire_window_hold, release_window_hold};
 pub use events::{CoreEvent, EventBus, EventSink};
 pub use mouse_guard::{is_armed as mouse_guard_is_armed, maybe_run_cli as run_mouse_guard_cli};

@@ -2041,7 +2041,7 @@ async fn handle_restart_as_admin(State(state): State<WebState>) -> impl IntoResp
 }
 
 async fn handle_get_account_state() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::account_state::get_account_state_impl()
+    maapetit_account::get_account_state()
         .await
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
@@ -2066,7 +2066,7 @@ struct RedeemCodeStatusPayload {
 async fn handle_get_redeem_codes_state(
     Query(query): Query<RedeemCodesQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::redeem_codes::get_redeem_codes_state_impl(
+    maapetit_account::get_redeem_codes_state(&crate::build_user_agent(),
         query.account_key,
         query.force_refresh,
     )
@@ -2079,8 +2079,7 @@ async fn handle_set_redeem_code_status(
     State(state): State<WebState>,
     Json(payload): Json<RedeemCodeStatusPayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::redeem_codes::set_redeem_code_status_impl(
-        &state.events,
+    maapetit_account::set_redeem_code_status(|| { state.events.emit(crate::CoreEvent::RedeemCodesChanged); },
         payload.account_key,
         payload.code,
         payload.redeemed,
@@ -2099,7 +2098,7 @@ struct FishingStatsQuery {
 async fn handle_get_fishing_stats(
     Query(query): Query<FishingStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::fishing_stats::get_fishing_stats_impl(query.account_key)
+    maapetit_account::get_fishing_stats(query.account_key)
         .await
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
@@ -2109,7 +2108,7 @@ async fn handle_clear_fishing_stats(
     State(state): State<WebState>,
     Query(query): Query<FishingStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::fishing_stats::clear_fishing_stats_impl(&state.events, query.account_key)
+    maapetit_account::clear_fishing_stats(|| { state.events.emit(crate::CoreEvent::FishingStatsChanged); }, query.account_key)
         .await
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
@@ -2125,7 +2124,7 @@ struct HarvestStatsQuery {
 async fn handle_get_harvest_stats(
     Query(query): Query<HarvestStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::harvest_stats::get_harvest_stats_impl(query.account_key)
+    maapetit_account::get_harvest_stats(query.account_key)
         .await
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
@@ -2135,8 +2134,7 @@ async fn handle_clear_harvest_stats(
     State(state): State<WebState>,
     Query(query): Query<HarvestStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::commands::harvest_stats::clear_harvest_stats_impl(
-        &state.events,
+    maapetit_account::clear_harvest_stats(|| { state.events.emit(crate::CoreEvent::HarvestStatsChanged); },
         query.account_key,
         query.kind,
     )

@@ -5,11 +5,10 @@ use std::path::{Path, PathBuf};
 use chrono::{Local, SecondsFormat};
 use serde_json::{json, Value};
 
-use crate::events::{CoreEvent, EventBus};
 
-use super::account_state::{read_json, valid_account_key};
+use super::account_state::valid_account_key;
 use super::fishing_stats::normalize_stale_running_sessions;
-use super::utils::{get_app_data_dir, write_atomic};
+use maapetit_storage::{get_app_data_dir, read_json, write_atomic};
 
 const VALID_KINDS: [&str; 2] = ["shore", "insect"];
 
@@ -234,22 +233,22 @@ pub fn clear_harvest_stats_file(
 }
 
 /// 获取本地常驻收获统计数据的核心实现（不依赖 Tauri）。
-pub async fn get_harvest_stats_impl(account_key: Option<String>) -> Result<Value, String> {
+pub async fn get_harvest_stats(account_key: Option<String>) -> Result<Value, String> {
     tokio::task::spawn_blocking(move || build_harvest_stats_response(account_key))
         .await
         .map_err(|error| error.to_string())?
 }
 
 /// 清空指定账号常驻收获统计并通过事件总线广播变更的核心实现（不依赖 Tauri）。
-pub async fn clear_harvest_stats_impl(
-    events: &EventBus,
+pub async fn clear_harvest_stats(
+    on_change: impl FnOnce(),
     account_key: Option<String>,
     kind: Option<String>,
 ) -> Result<Value, String> {
     let result = tokio::task::spawn_blocking(move || clear_harvest_stats_file(account_key, kind))
         .await
         .map_err(|error| error.to_string())??;
-    events.emit(CoreEvent::HarvestStatsChanged);
+    on_change();
     Ok(result)
 }
 

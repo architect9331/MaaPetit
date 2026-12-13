@@ -94,7 +94,7 @@ pub async fn aggregator_clear_cache(
 
 #[tauri::command]
 pub async fn get_account_state() -> Result<Value, String> {
-    runtime::get_account_state_impl().await
+    maapetit_account::get_account_state().await
 }
 
 #[tauri::command]
@@ -102,7 +102,12 @@ pub async fn get_redeem_codes_state(
     account_key: Option<String>,
     force_refresh: Option<bool>,
 ) -> Result<Value, String> {
-    runtime::get_redeem_codes_state_impl(account_key, force_refresh).await
+    maapetit_account::get_redeem_codes_state(
+        &runtime::build_user_agent(),
+        account_key,
+        force_refresh,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -112,12 +117,20 @@ pub async fn set_redeem_code_status(
     code: String,
     redeemed: bool,
 ) -> Result<Value, String> {
-    runtime::set_redeem_code_status_impl(&events, account_key, code, redeemed).await
+    maapetit_account::set_redeem_code_status(
+        || {
+            events.emit(runtime::CoreEvent::RedeemCodesChanged);
+        },
+        account_key,
+        code,
+        redeemed,
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, String> {
-    runtime::get_fishing_stats_impl(account_key).await
+    maapetit_account::get_fishing_stats(account_key).await
 }
 
 #[tauri::command]
@@ -125,12 +138,18 @@ pub async fn clear_fishing_stats(
     events: State<'_, Arc<EventBus>>,
     account_key: Option<String>,
 ) -> Result<Value, String> {
-    runtime::clear_fishing_stats_impl(&events, account_key).await
+    maapetit_account::clear_fishing_stats(
+        || {
+            events.emit(runtime::CoreEvent::FishingStatsChanged);
+        },
+        account_key,
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn get_harvest_stats(account_key: Option<String>) -> Result<Value, String> {
-    runtime::get_harvest_stats_impl(account_key).await
+    maapetit_account::get_harvest_stats(account_key).await
 }
 
 #[tauri::command]
@@ -139,7 +158,7 @@ pub async fn clear_harvest_stats(
     account_key: Option<String>,
     kind: Option<String>,
 ) -> Result<Value, String> {
-    runtime::clear_harvest_stats_impl(&events, account_key, kind).await
+    maapetit_account::clear_harvest_stats(|| { events.emit(runtime::CoreEvent::HarvestStatsChanged); }, account_key, kind).await
 }
 
 #[tauri::command]

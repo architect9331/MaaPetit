@@ -5,8 +5,6 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, NaiveDateTime};
 use serde_json::{json, Value};
 
-use crate::events::{CoreEvent, EventBus};
-
 use super::account_state::valid_account_key;
 use maapetit_storage::read_json;
 use maapetit_storage::{get_app_data_dir, write_atomic};
@@ -254,21 +252,21 @@ pub fn clear_fishing_stats_file(account_key: Option<String>) -> Result<Value, St
 }
 
 /// 获取本地钓鱼统计数据的核心实现（不依赖 Tauri）。
-pub async fn get_fishing_stats_impl(account_key: Option<String>) -> Result<Value, String> {
+pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, String> {
     tokio::task::spawn_blocking(move || build_fishing_stats_response(account_key))
         .await
         .map_err(|error| error.to_string())?
 }
 
 /// 清空指定账号钓鱼统计并通过事件总线广播变更的核心实现（不依赖 Tauri）。
-pub async fn clear_fishing_stats_impl(
-    events: &EventBus,
+pub async fn clear_fishing_stats(
+    on_change: impl FnOnce(),
     account_key: Option<String>,
 ) -> Result<Value, String> {
     let result = tokio::task::spawn_blocking(move || clear_fishing_stats_file(account_key))
         .await
         .map_err(|error| error.to_string())??;
-    events.emit(CoreEvent::FishingStatsChanged);
+    on_change();
     Ok(result)
 }
 

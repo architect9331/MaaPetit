@@ -7,12 +7,9 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::events::{CoreEvent, EventBus};
-
 use super::account_state::valid_account_key;
 use maapetit_storage::read_json;
 use maapetit_storage::{get_app_data_dir, get_exe_directory, write_atomic};
-use super::utils::build_user_agent;
 
 pub const REDEEM_CODES_API_URL: &str = "https://petiti-planet.holyfox.net/api/codes";
 const CACHE_TTL_SECS: i64 = 10 * 60;
@@ -267,10 +264,10 @@ fn is_cache_fresh(snapshot: &CatalogSnapshot, now_ts: i64) -> bool {
         .is_some_and(|fetched_ts| now_ts.saturating_sub(fetched_ts) < CACHE_TTL_SECS)
 }
 
-async fn fetch_remote_catalog() -> Result<(String, Vec<RedeemCodeEntry>), String> {
+async fn fetch_remote_catalog(user_agent: &str) -> Result<(String, Vec<RedeemCodeEntry>), String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
-        .user_agent(build_user_agent())
+        .user_agent(user_agent)
         .build()
         .map_err(|e| format!("无法创建网络客户端：{e}"))?;
 
@@ -307,17 +304,10 @@ async fn resolve_catalog(
     root: &Path,
     exe_dir: &Path,
     force_refresh: bool,
-    allow_network: bool,
+    user_agent: &str,
 ) -> CatalogSnapshot {
     let cached = read_cached_catalog(root);
     let now_ts = Utc::now().timestamp();
-
-    if !allow_network {
-        if let Some(c) = cached {
-            return c;
-        }
-        return read_builtin_catalog(exe_dir);
-    }
 
     if !force_refresh {
         if let Some(ref c) = cached {
@@ -327,7 +317,7 @@ async fn resolve_catalog(
         }
     }
 
-    match fetch_remote_catalog().await {
+    match fetch_remote_catalog(user_agent).await {
         Ok((author, codes)) => {
             let fetched_at = now_server_rfc3339();
             save_catalog_cache(root, &author, &codes, &fetched_at);
@@ -488,10 +478,11 @@ fn discover_accounts(root: &Path) -> DiscoveredAccounts {
             if let Some(stem) = path.file_stem().and_then(|v| v.to_str()) {
                 let key = format!("CN:{stem}");
                 if valid_account_key(&key) {
-                    let fish_updated = read_json(&path)
-                        .ok()
-                        .flatten()
-                        .and_then(|v| v.get("updated_at").and_then(Value::as_str).map(str::to_string));
+                    let fish_updated = read_json(&path).ok().flatten().and_then(|v| {
+                        v.get("updated_at")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    });
                     let entry_slot = updated_by_key.entry(key.clone()).or_insert(None);
                     *entry_slot = latest_timestamp(entry_slot.take(), fish_updated);
                     keys.insert(key);
@@ -552,8 +543,10 @@ fn discover_accounts(root: &Path) -> DiscoveredAccounts {
         if a_active != b_active {
             return b_active.cmp(&a_active);
         }
-        let ta = parse_rfc3339_ts(updated_by_key.get(a).and_then(|v| v.as_deref())).unwrap_or(i64::MIN);
-        let tb = parse_rfc3339_ts(updated_by_key.get(b).and_then(|v| v.as_deref())).unwrap_or(i64::MIN);
+        let ta =
+            parse_rfc3339_ts(updated_by_key.get(a).and_then(|v| v.as_deref())).unwrap_or(i64::MIN);
+        let tb =
+            parse_rfc3339_ts(updated_by_key.get(b).and_then(|v| v.as_deref())).unwrap_or(i64::MIN);
         tb.cmp(&ta).then_with(|| a.cmp(b))
     });
 
@@ -700,9 +693,7 @@ fn update_code_status_file(
     redeemed: bool,
 ) -> Result<String, String> {
     let clean_code = code.trim();
-    if clean_code.is_empty()
-        || clean_code.len() > 64
-        || clean_code.chars().any(|c| c.is_control())
+    if clean_code.is_empty() || clean_code.len() > 64 || clean_code.chars().any(|c| c.is_control())
     {
         return Err("兑换码格式无效。".to_string());
     }
@@ -820,24 +811,24 @@ fn update_code_status_file(
 }
 
 /// 获取兑换码目录与当前账号兑换状态的核心实现（不依赖 Tauri）。
-pub async fn get_redeem_codes_state_impl(
+pub async fn get_redeem_codes_state(
+    user_agent: &str,
     account_key: Option<String>,
     force_refresh: Option<bool>,
 ) -> Result<Value, String> {
     let root = get_app_data_dir()?;
     let exe_dir = get_exe_directory()?;
-    let catalog = resolve_catalog(&root, &exe_dir, force_refresh.unwrap_or(false), true).await;
+    let catalog =
+        resolve_catalog(&root, &exe_dir, force_refresh.unwrap_or(false), user_agent).await;
     let now_utc = Utc::now();
-    tokio::task::spawn_blocking(move || {
-        build_state_response(&root, catalog, account_key, now_utc)
-    })
-    .await
-    .map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || build_state_response(&root, catalog, account_key, now_utc))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// 更新指定账号的兑换码状态并通过事件总线广播变更的核心实现（不依赖 Tauri）。
-pub async fn set_redeem_code_status_impl(
-    events: &EventBus,
+pub async fn set_redeem_code_status(
+    on_change: impl FnOnce(),
     account_key: Option<String>,
     code: String,
     redeemed: bool,
@@ -851,14 +842,14 @@ pub async fn set_redeem_code_status_impl(
     .await
     .map_err(|e| e.to_string())??;
 
-    let catalog = resolve_catalog(&root, &exe_dir, false, false).await;
+    let catalog = read_cached_catalog(&root).unwrap_or_else(|| read_builtin_catalog(&exe_dir));
     let now_utc = Utc::now();
     let result = tokio::task::spawn_blocking(move || {
         build_state_response(&root, catalog, Some(target_key), now_utc)
     })
     .await
     .map_err(|e| e.to_string())?;
-    events.emit(CoreEvent::RedeemCodesChanged);
+    on_change();
     Ok(result)
 }
 
@@ -946,11 +937,17 @@ mod tests {
         let now = "2026-12-11T12:00:00Z".parse().unwrap();
         let response = build_state_response(&root, catalog, Some("default".into()), now);
         let codes = response["codes"].as_array().unwrap();
-        assert!(codes.iter().map(|item| item["code"].as_str().unwrap()).eq(["A1", "A2", "R1", "R2", "I1", "E1"]));
-        assert_eq!(response["summary"], json!({
-            "available": 2, "redeemed": 2, "invalid": 1, "expired": 1,
-            "activeTotal": 4, "total": 6,
-        }));
+        assert!(codes
+            .iter()
+            .map(|item| item["code"].as_str().unwrap())
+            .eq(["A1", "A2", "R1", "R2", "I1", "E1"]));
+        assert_eq!(
+            response["summary"],
+            json!({
+                "available": 2, "redeemed": 2, "invalid": 1, "expired": 1,
+                "activeTotal": 4, "total": 6,
+            })
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1004,7 +1001,10 @@ mod tests {
             .iter()
             .filter_map(|v| v["key"].as_str())
             .collect();
-        assert_eq!(account_keys, vec!["CN:200000002", "CN:100000001", "default"]);
+        assert_eq!(
+            account_keys,
+            vec!["CN:200000002", "CN:100000001", "default"]
+        );
         assert_eq!(resp["codes"][0]["code"], "XBGD666");
         assert_eq!(resp["codes"][1]["code"], "XBGD1204");
         assert_eq!(resp["codes"][1]["status"], "redeemed");
