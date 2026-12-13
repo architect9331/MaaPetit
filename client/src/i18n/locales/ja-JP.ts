@@ -1240,6 +1240,9 @@ export default {
   },
 
   webserver: {
+    devices: '端末と有効期限',
+    revokeAll: 'すべてログアウト',
+    deviceError: '端末を管理できません',
     running: '実行中',
     notListening: '待受停止中',
     addressHint: '接続する端末と同じネットワークのアドレスを選択してください。選択はコピーと開く操作にのみ反映されます。',

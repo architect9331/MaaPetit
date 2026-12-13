@@ -45,6 +45,7 @@ mod notifications;
 mod session;
 mod socket;
 mod tasks;
+pub use session::SessionInfo;
 pub use server::{ServerHandle, WebServer, WebSettings};
 /// Web 服务器默认监听端口
 pub const DEFAULT_PORT: u16 = 12701;
@@ -576,6 +577,8 @@ protected_routes! {
     get "/heartbeat" => handle_heartbeat,
     get "/system/is-elevated" => handle_is_elevated,
     get "/assets/project" => assets::project_asset,
+    get "/sessions" => session::list,
+    post "/sessions/revoke" => session::revoke,
     delete "/session" => session::logout,
 }
 

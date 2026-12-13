@@ -1232,6 +1232,9 @@ export default {
   },
 
   webserver: {
+    devices: '기기 및 만료 시간',
+    revokeAll: '모두 로그아웃',
+    deviceError: '기기를 관리할 수 없습니다',
     running: '실행 중',
     notListening: '수신 대기 안 함',
     addressHint: '접속할 기기와 같은 네트워크의 주소를 선택하세요. 선택은 복사 및 열기에만 적용됩니다.',

@@ -1214,6 +1214,9 @@ export default {
   },
 
   webserver: {
+    devices: '已配对设备和到期时间',
+    revokeAll: '全部退出',
+    deviceError: '无法管理设备',
     running: '运行中',
     notListening: '未监听',
     addressHint: '多地址时可选择与访问设备处于同一网络的地址。选择只影响复制和打开。',

@@ -180,6 +180,11 @@ function onClose(event: CloseEvent) {
     hasUnexpectedDisconnect = true;
     notifyConnectionStatus(false, shouldForceNotify);
     scheduleReconnect();
+    if (hasEverConnected && typeof fetch !== 'undefined') {
+      void fetch('/api/heartbeat', { cache: 'no-store' }).then(response => {
+        if (response.status === 401 && !currentlyConnected && !stopped) window.location.reload();
+      }).catch(() => { /* A host restart is handled by the reconnect timer. */ });
+    }
   }
 }
 

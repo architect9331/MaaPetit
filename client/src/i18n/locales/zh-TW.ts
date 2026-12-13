@@ -1215,6 +1215,9 @@ export default {
   },
 
   webserver: {
+    devices: '配對裝置與到期時間',
+    revokeAll: '全部登出',
+    deviceError: '無法管理裝置',
     running: '執行中',
     notListening: '未監聽',
     addressHint: '有多個位址時，請選擇與存取裝置位於同一網路的位址。選擇只影響複製和開啟。',

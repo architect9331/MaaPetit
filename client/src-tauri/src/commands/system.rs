@@ -298,3 +298,23 @@ pub fn start_scheduler(
         ))
     });
 }
+
+/// Active paired browsers for the local settings page.
+#[tauri::command]
+pub fn web_sessions(web: State<'_, Web>) -> Result<Vec<maapetit_web::SessionInfo>, String> {
+    Ok(web
+        .lock()
+        .map_err(|e| e.to_string())?
+        .as_ref()
+        .map(|server| server.sessions())
+        .unwrap_or_default())
+}
+
+/// Revoke without disclosing a session cookie through IPC.
+#[tauri::command]
+pub fn revoke_session(web: State<'_, Web>, id: String) -> Result<(), String> {
+    if let Some(server) = web.lock().map_err(|e| e.to_string())?.as_ref() {
+        server.revoke(&id);
+    }
+    Ok(())
+}

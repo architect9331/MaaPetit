@@ -156,6 +156,14 @@ pub struct ServerHandle {
     task: JoinHandle<io::Result<()>>,
 }
 impl ServerHandle {
+    /// List connected clients without their authentication credentials.
+    pub fn sessions(&self) -> Vec<super::SessionInfo> {
+        self.sessions.list(None)
+    }
+    /// Disconnect a device by its public identifier.
+    pub fn revoke(&self, id: &str) {
+        self.sessions.revoke(id)
+    }
     /// Show only through local IPC or the controlling terminal.
     pub fn pair(&self) -> String {
         self.sessions.issue()

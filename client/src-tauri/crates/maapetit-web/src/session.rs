@@ -27,8 +27,28 @@ pub(super) struct Sessions {
 #[derive(Default)]
 struct Registry {
     pair: Option<(String, Instant)>,
-    active: HashMap<String, (Instant, watch::Sender<()>)>,
+    active: HashMap<String, Active>,
+    failures: u8,
+    cooldown: Option<Instant>,
     closed: bool,
+}
+
+/// Internal revocation key is independent of the bearer credential.
+struct Active {
+    id: String,
+    until: Instant,
+    device: String,
+    tx: watch::Sender<()>,
+}
+
+/// Non-secret device metadata for authenticated administration.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    id: String,
+    device: String,
+    current: bool,
+    seconds_left: u64,
 }
 
 /// Randomness comes from the operating system.
@@ -59,27 +79,74 @@ impl Sessions {
         state.pair = None;
         state.active.clear();
     }
-    fn redeem(&self, code: &str) -> Option<String> {
+    /// Expired sessions are pruned without disclosing bearer keys.
+    pub(super) fn list(&self, caller: Option<&str>) -> Vec<SessionInfo> {
+        let mut state = self
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = Instant::now();
+        state.active.retain(|_, v| v.until > now);
+        let mut visible: Vec<_> = state
+            .active
+            .iter()
+            .map(|(key, v)| SessionInfo {
+                id: v.id.clone(),
+                device: v.device.clone(),
+                current: Some(key.as_str()) == caller,
+                seconds_left: (v.until - now).as_secs(),
+            })
+            .collect();
+        visible.sort_by_key(|v| v.seconds_left);
+        visible
+    }
+    /// Dropping the sender also closes existing WebSocket leases.
+    pub(super) fn revoke(&self, id: &str) {
+        let mut state = self
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.active.retain(|_, v| id != "all" && v.id != id);
+    }
+    fn redeem(&self, code: &str, device: &str) -> Option<String> {
         let mut state = self.registry.lock().ok()?;
+        if state
+            .cooldown
+            .is_some_and(|deadline| deadline > Instant::now())
+        {
+            return None;
+        }
         let (expected, until) = state.pair.as_ref()?;
         let now = Instant::now();
         if state.closed || now >= *until || !bool::from(expected.as_bytes().ct_eq(code.as_bytes()))
         {
+            state.failures += 1;
+            if state.failures >= 10 {
+                state.failures = 0;
+                state.cooldown = Some(now + Duration::from_secs(5));
+            }
             return None;
         }
+        state.failures = 0;
+        state.cooldown = None;
         state.pair = None;
         self.redeemed.notify_one();
-        state.active.retain(|_, (end, _)| *end > now);
+        state.active.retain(|_, v| v.until > now);
         let session = secret();
         state.active.insert(
             session.clone(),
-            (now + Duration::from_secs(43200), watch::channel(()).0),
+            Active {
+                id: secret(),
+                device: device.chars().take(128).collect(),
+                until: now + Duration::from_secs(43200),
+                tx: watch::channel(()).0,
+            },
         );
         Some(session)
     }
     fn lease(&self, key: &str) -> Option<Lease> {
         let state = self.registry.lock().ok()?;
-        let (until, tx) = state.active.get(key)?;
+        let Active { until, tx, .. } = state.active.get(key)?;
         (Instant::now() < *until).then(|| Lease {
             until: *until,
             revoked: tx.subscribe(),
@@ -119,9 +186,16 @@ pub(super) async fn require(
 /// Pairing is deliberately separate from protected business routes.
 pub(super) async fn login(
     State(state): State<WebState>,
+    headers: HeaderMap,
     Json(code): Json<String>,
 ) -> axum::response::Response {
-    let Some(key) = state.sessions.redeem(&code) else {
+    let Some(key) = state.sessions.redeem(
+        &code,
+        headers
+            .get(header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("API"),
+    ) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let secure = if state.allow_lan_access {
@@ -131,6 +205,25 @@ pub(super) async fn login(
     };
     (StatusCode::NO_CONTENT,[(header::SET_COOKIE,format!("maapetit_session={key}; HttpOnly; SameSite=Strict; Path=/api; Max-Age=43200{secure}"))]).into_response()
 }
+/// List active browsers, including the caller.
+pub(super) async fn list(State(state): State<WebState>, headers: HeaderMap) -> impl IntoResponse {
+    Json(state.sessions.list(credential(&headers)))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct Revocation {
+    id: String,
+}
+
+/// Remove one device or all sessions without issuing a new credential.
+pub(super) async fn revoke(
+    State(state): State<WebState>,
+    Json(target): Json<Revocation>,
+) -> StatusCode {
+    state.sessions.revoke(&target.id);
+    StatusCode::NO_CONTENT
+}
+
 /// Revoke the current browser session, including upgraded connections.
 pub(super) async fn logout(State(state): State<WebState>, headers: HeaderMap) -> impl IntoResponse {
     if let (Some(key), Ok(mut registry)) = (credential(&headers), state.sessions.registry.lock()) {
@@ -185,8 +278,8 @@ mod tests {
             );
         }
         let code = sessions.issue();
-        let key = sessions.redeem(&code).unwrap();
-        assert!(sessions.redeem(&code).is_none());
+        let key = sessions.redeem(&code, "browser").unwrap();
+        assert!(sessions.redeem(&code, "browser").is_none());
         let lease = sessions.lease(&key).unwrap();
         for path in [
             "/api/local-file?path=interface.json",
@@ -218,5 +311,23 @@ mod tests {
             .await
             .unwrap();
         assert!(sessions.lease(&key).is_none());
+    }
+
+    #[tokio::test]
+    async fn revoke_one_device_without_disclosing_keys_or_disconnecting_neighbors() {
+        let sessions = Sessions::default();
+        let first = sessions.redeem(&sessions.issue(), "one").unwrap();
+        let second = sessions.redeem(&sessions.issue(), "two").unwrap();
+        let visible = sessions.list(Some(&first));
+        assert!(!serde_json::to_string(&visible).unwrap().contains(&first));
+        let lease = sessions.lease(&first).unwrap();
+        sessions.revoke(&visible.iter().find(|v| v.current).unwrap().id);
+        tokio::time::timeout(Duration::from_secs(1), lease.expired())
+            .await
+            .unwrap();
+        assert!(sessions.lease(&first).is_none());
+        assert!(sessions.lease(&second).is_some());
+        sessions.revoke("all");
+        assert!(sessions.list(None).is_empty());
     }
 }

@@ -1239,6 +1239,9 @@ export default {
   },
 
   webserver: {
+    devices: 'Paired devices and expiry',
+    revokeAll: 'Sign out all',
+    deviceError: 'Could not manage devices',
     running: 'Running',
     notListening: 'Not listening',
     addressHint: 'Choose an address on the same network as your device. This only affects Copy and Open.',

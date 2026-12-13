@@ -1,3 +1,4 @@
+import { query, command } from '@/services/hostClient';
 import { useTranslation } from 'react-i18next';
 import { Check, Copy, ExternalLink } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -169,7 +170,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
 
   if (!isTauri()) {
     return <section id="section-webserver" className="mp-card space-y-3 p-4">
-      <p>{t('webserver.localSettings')}</p>
+      <Devices />
       <button className="mp-pill" onClick={async () => {
         await fetch('/api/session', { method: 'DELETE' });
         window.location.reload();
@@ -188,6 +189,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
           const { invoke } = await import('@tauri-apps/api/core');
           setPairing(await invoke<string>('pair_web'));
         }}>{t('webserver.pair')}</button>
+        <Devices />
         {pairing && <code className="block select-all break-all">{pairing}</code>}
       </div>}
       <div className="mp-card">
@@ -335,4 +337,51 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
       )}
     </section>
   );
+}
+
+interface Device {
+  id: string;
+  device: string;
+  current: boolean;
+  secondsLeft: number;
+}
+
+/** Host identity is separate from the session ID used to revoke access. */
+function Devices() {
+  const { t } = useTranslation();
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      try {
+        const rows = await query<Device[]>('web_sessions', '/sessions');
+        if (active) { setDevices(rows); setError(false); }
+      } catch { if (active) setError(true); }
+    };
+    void refresh();
+    const timer = setInterval(refresh, 15000);
+    return () => { active = false; clearInterval(timer); };
+  }, []);
+  const revoke = async (id: string) => {
+    try {
+      await command('revoke_session', '/sessions/revoke', { id });
+      if (!isTauri() && (id === 'all' || devices.some(row => row.id === id && row.current))) {
+        window.location.reload();
+      }
+      setDevices(rows => rows.filter(row => id !== 'all' && row.id !== id));
+    } catch { setError(true); }
+  };
+  return <div className="space-y-2">
+    <div className="flex items-center justify-between">
+      <strong>{t('webserver.devices')} ({devices.length})</strong>
+      {!!devices.length && <button className="mp-btn mp-btn-sm" onClick={() => void revoke('all')}>{t('webserver.revokeAll')}</button>}
+    </div>
+    {error && <p role="alert">{t('webserver.deviceError')}</p>}
+    {devices.map(row => <div key={row.id} className="flex items-center gap-3 text-xs">
+      <span className="min-w-0 flex-1 truncate" title={row.device}>{row.device}</span>
+      <time>{new Date(Date.now() + row.secondsLeft * 1000).toLocaleString()}</time>
+      <button className="mp-btn mp-btn-sm" onClick={() => void revoke(row.id)}>{t('webserver.logout')}</button>
+    </div>)}
+  </div>;
 }

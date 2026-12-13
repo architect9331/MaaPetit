@@ -513,6 +513,8 @@ pub fn run() {
             commands::system::get_os,
             commands::system::get_system_info,
             commands::system::pair_web,
+            commands::system::web_sessions,
+            commands::system::revoke_session,
             commands::system::get_web_server_port,
             commands::system::get_web_server_info,
             commands::system::get_webview2_dir,
