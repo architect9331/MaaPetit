@@ -429,7 +429,15 @@ pub async fn unattended(
                 }
             }
             Some(result)=running.join_next()=>match result{
-                Ok((id,trigger,work))=>{busy.remove(&id);if let Err(err)=work{log::error!("Run failed: {err}");}if matches!(trigger,Trigger::Startup){on_startup_finished();}}
+                Ok((id, trigger, work)) => {
+                    busy.remove(&id);
+                    if let Err(err) = work {
+                        log::error!("Run failed: {err}");
+                    }
+                    if matches!(trigger, Trigger::Startup) {
+                        on_startup_finished();
+                    }
+                }
                 Err(err)=>log::error!("Scheduled execution failed: {err}"),
             }
         }
