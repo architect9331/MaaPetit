@@ -4,11 +4,13 @@ members = [
     "crates/maapetit-aggregator",
     "crates/maapetit-core",
     "crates/maapetit-daemon",
+    "crates/maapetit-hdr",
     "crates/maapetit-notification",
 ]
 resolver = "2"
 
 [workspace.dependencies]
+maapetit-hdr = { path = "crates/maapetit-hdr" }
 maapetit-notification = { path = "crates/maapetit-notification" }
 maapetit-aggregator = { path = "crates/maapetit-aggregator" }
 

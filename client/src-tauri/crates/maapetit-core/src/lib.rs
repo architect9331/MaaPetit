@@ -2,7 +2,6 @@
 
 mod commands;
 mod events;
-mod hdr;
 mod mouse_guard;
 mod mxu_actions;
 mod screenshot_service;

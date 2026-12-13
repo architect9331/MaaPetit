@@ -6,6 +6,7 @@ authors = ["MaaPetit contributors"]
 edition = "2021"
 
 [dependencies]
+maapetit-hdr.workspace = true
 maapetit-aggregator.workspace = true
 log = "0.4"
 chrono = "0.4"
@@ -54,18 +55,7 @@ winsafe = { version = "0.0.28", features = [
     "user",
 ] }
 windows = { version = "0.61.3", features = [
-    "Foundation",
-    "Graphics_Capture",
-    "Graphics_DirectX",
-    "Graphics_DirectX_Direct3D11",
-    "Win32_Devices_Display",
     "Win32_Foundation",
-    "Win32_Graphics_Direct3D",
-    "Win32_Graphics_Direct3D11",
-    "Win32_Graphics_Dwm",
-    "Win32_Graphics_Dxgi",
-    "Win32_Graphics_Dxgi_Common",
-    "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_Security",
@@ -75,10 +65,6 @@ windows = { version = "0.61.3", features = [
     "Win32_System_JobObjects",
     "Win32_System_Threading",
     "Win32_System_Variant",
-    "Win32_System_WinRT",
-    "Win32_System_WinRT_Direct3D11",
-    "Win32_System_WinRT_Graphics_Capture",
-    "Win32_UI_WindowsAndMessaging",
 ] }
 
 # 跨平台系统凭据库：密钥只保存在 OS 凭据服务中，不写入配置文件/备份。

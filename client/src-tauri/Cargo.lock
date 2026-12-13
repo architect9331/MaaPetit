@@ -3000,6 +3000,7 @@ dependencies = [
  "log",
  "maa-framework",
  "maapetit-aggregator",
+ "maapetit-hdr",
  "machine-uid",
  "notify-rust",
  "os_info",
@@ -3035,6 +3036,18 @@ dependencies = [
  "maapetit-core",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "maapetit-hdr"
+version = "2.7.1-maapetit.25"
+dependencies = [
+ "libloading 0.8.9",
+ "log",
+ "maa-framework",
+ "serde",
+ "serde_json",
+ "windows 0.61.3",
 ]
 
 [[package]]

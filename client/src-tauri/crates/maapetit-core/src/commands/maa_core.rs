@@ -327,9 +327,9 @@ fn build_linux_controller_config(
 
 /// 热更新全局 Windows HDR 采集模式与亮度补偿的内部实现（无需重连即可生效亮度与 `auto <-> force`）。
 pub fn set_hdr_capture_settings_impl(mode: &str, brightness: u16) -> Result<(), String> {
-    let parsed = crate::hdr::HdrCaptureMode::from_str_lossy(mode);
-    crate::hdr::global_config().set(parsed, brightness);
-    let clamped = crate::hdr::global_config().brightness();
+    let parsed = maapetit_hdr::HdrCaptureMode::from_str_lossy(mode);
+    maapetit_hdr::global_config().set(parsed, brightness);
+    let clamped = maapetit_hdr::global_config().brightness();
     info!(
         "HDR capture settings updated: mode={}, brightness={}%",
         parsed.as_str(),
@@ -353,10 +353,10 @@ fn normalize_win32_hdr_config(config: ControllerConfig) -> ControllerConfig {
             hdr_brightness,
             hdr_proxy: _,
         } => {
-            let cfg = crate::hdr::global_config();
+            let cfg = maapetit_hdr::global_config();
             let eff_mode = match hdr_mode.as_deref() {
                 Some(raw) => {
-                    let parsed = crate::hdr::HdrCaptureMode::from_str_lossy(raw);
+                    let parsed = maapetit_hdr::HdrCaptureMode::from_str_lossy(raw);
                     cfg.set_mode(parsed);
                     parsed
                 }
@@ -392,7 +392,7 @@ fn normalize_win32_hdr_config(config: ControllerConfig) -> ControllerConfig {
 fn update_instance_controller(
     state: &super::types::MaaState,
     instance_id: &str,
-    controller: crate::hdr::ManagedController,
+    controller: maapetit_hdr::ManagedController,
     new_config: super::types::ControllerConfig,
 ) -> Result<(), String> {
     let (old_tasker, old_ctrl, cleanup_config) = {
@@ -1497,9 +1497,9 @@ fn connect_win32_ordered(
             .to_string());
     };
     #[cfg(windows)]
-    let controller: crate::hdr::ManagedController = if use_hdr_proxy {
+    let controller: maapetit_hdr::ManagedController = if use_hdr_proxy {
         if let Some(method) = selected_method {
-            match crate::hdr::controller_proxy::HdrControllerHandle::wrap(
+            match maapetit_hdr::HdrControllerHandle::wrap(
                 native_controller.clone(),
                 *handle,
                 method,
@@ -1512,29 +1512,29 @@ fn connect_win32_ordered(
                         .unwrap_or(false);
                     if outer_ok {
                         info!("HDR CustomController proxy attached (target_short_side={target_short_side})");
-                        crate::hdr::ManagedController::HdrCustom(hdr_ctrl)
+                        maapetit_hdr::ManagedController::HdrCustom(hdr_ctrl)
                     } else {
                         warn!("HDR CustomController 外层连接失败，回退原生 Win32Controller");
                         let _ = native_controller.set_screenshot_use_raw_size(false);
                         let _ = native_controller.set_screenshot_target_short_side(target_short_side);
-                        crate::hdr::ManagedController::Native(native_controller)
+                        maapetit_hdr::ManagedController::Native(native_controller)
                     }
                 }
                 Err(err) => {
                     warn!("HDR CustomController 包装失败，回退原生 Win32Controller: {err}");
                     let _ = native_controller.set_screenshot_use_raw_size(false);
                     let _ = native_controller.set_screenshot_target_short_side(target_short_side);
-                    crate::hdr::ManagedController::Native(native_controller)
+                    maapetit_hdr::ManagedController::Native(native_controller)
                 }
             }
         } else {
-            crate::hdr::ManagedController::Native(native_controller)
+            maapetit_hdr::ManagedController::Native(native_controller)
         }
     } else {
-        crate::hdr::ManagedController::Native(native_controller)
+        maapetit_hdr::ManagedController::Native(native_controller)
     };
     #[cfg(not(windows))]
-    let controller = crate::hdr::ManagedController::Native(native_controller);
+    let controller = maapetit_hdr::ManagedController::Native(native_controller);
     // Internal connection failures are hidden until the fallback chain ends.
     // Register the normal sink only after all connection work has completed.
     let sink = on_event.clone();
@@ -1618,7 +1618,7 @@ pub async fn connect_controller_impl(
             return connect_win32_ordered(&state_arc, &instance_id, config, &on_event);
         }
 
-        let controller: crate::hdr::ManagedController = match &config {
+        let controller: maapetit_hdr::ManagedController = match &config {
             ControllerConfig::Adb {
                 adb_path,
                 address,
@@ -1675,12 +1675,12 @@ pub async fn connect_controller_impl(
                 #[cfg(windows)]
                 {
                     if hdr_proxy.unwrap_or(false) {
-                        match crate::hdr::controller_proxy::HdrControllerHandle::wrap(
+                        match maapetit_hdr::HdrControllerHandle::wrap(
                             native.clone(),
                             *handle,
                             *screencap_method,
                         ) {
-                            Ok(h) => crate::hdr::ManagedController::HdrCustom(h),
+                            Ok(h) => maapetit_hdr::ManagedController::HdrCustom(h),
                             Err(err) => {
                                 warn!("HDR CustomController 包装失败，回退原生 Win32Controller: {err}");
                                 let _ = native.set_screenshot_use_raw_size(false);
@@ -2031,7 +2031,7 @@ pub fn run_task_impl(
 ) -> Result<i64, String> {
     let _task_start = super::update::reserve_task_start(state)?;
     // 提前声明在锁守卫之前，确保即使重建过程中提前 `?` 返回也在释放 instances 锁后 drop。
-    let mut stale_tasker: Option<crate::hdr::BoundTasker> = None;
+    let mut stale_tasker: Option<maapetit_hdr::BoundTasker> = None;
     let task_id = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
@@ -2084,7 +2084,7 @@ pub fn run_task_impl(
 
             controller.bind_tasker(&tasker, resource)?;
 
-            instance.tasker = Some(crate::hdr::BoundTasker::new(tasker, controller));
+            instance.tasker = Some(maapetit_hdr::BoundTasker::new(tasker, controller));
         }
 
         let Some(tasker) = instance.tasker.as_ref() else {

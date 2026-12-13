@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use crate::hdr::{BoundAgentClient, BoundTasker, ManagedController};
+use maapetit_hdr::{BoundAgentClient, BoundTasker, ManagedController};
 use maa_framework::resource::Resource;
 
 // ============================================================================

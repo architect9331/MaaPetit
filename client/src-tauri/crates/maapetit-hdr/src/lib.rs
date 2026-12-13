@@ -8,17 +8,19 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU16, AtomicU8, Ordering};
 
 #[cfg(windows)]
-pub(crate) mod controller_proxy;
+mod controller_proxy;
 #[cfg(windows)]
-pub(crate) mod display;
+mod display;
 #[cfg(windows)]
 mod ffi;
 mod managed;
 #[cfg(windows)]
-pub(crate) mod shader;
+mod shader;
 #[cfg(windows)]
-pub(crate) mod wgc_capture;
+mod wgc_capture;
 
+#[cfg(windows)]
+pub use controller_proxy::HdrControllerHandle;
 pub use managed::{BoundAgentClient, BoundTasker, ManagedController};
 
 /// `compute_client_crop_best` 允许的 DPI/DWM 坐标取整误差上限（像素）。

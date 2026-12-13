@@ -15,7 +15,7 @@ use chrono::Local;
 use serde::{Deserialize, Serialize};
 
 use crate::events::{CoreEvent, EventBus};
-use crate::hdr::{BoundAgentClient, BoundTasker, ManagedController};
+use maapetit_hdr::{BoundAgentClient, BoundTasker, ManagedController};
 use maa_framework::agent_client::AgentClient;
 use maa_framework::resource::Resource;
 use maa_framework::tasker::Tasker;
