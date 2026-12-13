@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   state: {
     instances: [{ id: 'q', isRunning: true }],
     restoreBackendStates: vi.fn(),
+    updateInstance: vi.fn(),
     setInstanceCurrentTaskId: vi.fn(),
     clearScheduleExecution: vi.fn(),
     setInstanceTaskStatus: vi.fn(),
@@ -15,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/stores/appStore', () => ({ useAppStore: { getState: () => mocks.state } }));
 vi.mock('@/services/maaService', () => ({ maaService: mocks }));
 
-import { reconcileStartError, refreshBackendStates, registerSubmittedTaskNames } from '@/services/taskRuntimeSync';
+import { beginTaskStart, reconcileStartError, refreshBackendStates, registerSubmittedTaskNames } from '@/services/taskRuntimeSync';
 
 const snapshot = (isRunning: boolean) => ({
   instances: { q: { isRunning, taskRunState: { mappings: { 21: 'b', 23: 'c' } } } },
@@ -25,7 +26,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.state.instances = [{ id: 'q', isRunning: true }];
   mocks.state.restoreBackendStates.mockImplementation((data) => {
-    mocks.state.instances[0].isRunning = data.instances.q.isRunning;
+    if (data.instances.q) mocks.state.instances[0].isRunning = data.instances.q.isRunning;
   });
 });
 
@@ -56,6 +57,31 @@ describe('start error recovery', () => {
       expect(mocks.getAllStates).toHaveBeenCalledTimes(2);
       expect(mocks.state.clearScheduleExecution).not.toHaveBeenCalled();
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears optimistic running state for a destroyed instance', async () => {
+    mocks.getAllStates.mockResolvedValueOnce({ instances: {} });
+    await reconcileStartError('q', false);
+    expect(mocks.state.updateInstance).toHaveBeenCalledWith('q', { isRunning: false });
+    expect(mocks.state.setInstanceTaskStatus).toHaveBeenCalledWith('q', 'Failed');
+  });
+
+  it.each([true, false])('recovers after two missed snapshots unless replaced (restart=%s)', async (restart) => {
+    vi.useFakeTimers();
+    try {
+      mocks.getAllStates.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(snapshot(false));
+      const recovering = reconcileStartError('q', false);
+      await vi.advanceTimersByTimeAsync(300);
+      await recovering;
+      expect(mocks.state.clearScheduleExecution).not.toHaveBeenCalled();
+      if (restart) beginTaskStart('q');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mocks.state.clearScheduleExecution).toHaveBeenCalledTimes(restart ? 0 : 1);
+      expect(mocks.state.instances[0].isRunning).toBe(restart);
+    } finally {
+      mocks.getAllStates.mockReset();
       vi.useRealTimers();
     }
   });

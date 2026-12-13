@@ -481,15 +481,13 @@ export const maaService = {
    * 停止任务
    * @param instanceId 实例 ID
    */
-  async stopTask(instanceId: string): Promise<void> {
-    log.info('停止任务, 实例:', instanceId);
-    if (!isTauri()) {
-      await apiPost(`/maa/instances/${instanceId}/tasks/stop`);
-      log.info('停止任务请求已发送 (HTTP)');
-      return;
-    }
-    await invoke('maa_stop_task', { instanceId });
-    log.info('停止任务请求已发送');
+  async stopTask(instanceId: string, stopToken?: string): Promise<string | null> {
+    if (isTauri()) return invoke<string | null>('maa_stop_task', { instanceId, stopToken });
+    const query = stopToken ? '?stop_token=' + encodeURIComponent(stopToken) : '';
+    const result = await apiPost<{ ok: boolean; stopToken?: string }>(
+      '/maa/instances/' + instanceId + '/tasks/stop' + query,
+    );
+    return result.ok ? result.stopToken ?? null : null;
   },
 
   /**
@@ -718,15 +716,13 @@ export const maaService = {
    * 停止 Agent 并断开连接
    * @param instanceId 实例 ID
    */
-  async stopAgent(instanceId: string): Promise<void> {
-    log.info('停止 Agent, 实例:', instanceId);
-    if (!isTauri()) {
-      await apiPost(`/maa/instances/${instanceId}/agent/stop`, {});
-      log.info('停止 Agent 成功 (HTTP)');
-      return;
-    }
-    await invoke('maa_stop_agent', { instanceId });
-    log.info('停止 Agent 成功');
+  async stopAgent(instanceId: string, stopToken: string): Promise<boolean> {
+    if (isTauri()) return invoke<boolean>('maa_stop_agent', { instanceId, stopToken });
+    const result = await apiPost<{ ok: boolean }>(
+      '/maa/instances/' + instanceId + '/agent/stop?stop_token=' + encodeURIComponent(stopToken),
+      {},
+    );
+    return result.ok;
   },
 
   /**

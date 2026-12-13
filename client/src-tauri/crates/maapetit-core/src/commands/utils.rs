@@ -63,6 +63,10 @@ pub fn handle_task_callback(
             Some(i) => i,
             None => return,
         };
+        // task_ids 只保留尚未结束的原生任务；忽略旧队列和重复终态回调。
+        let Some(pos) = instance.task_ids.iter().position(|&id| id == task_id) else {
+            return;
+        };
         let state = &mut instance.task_run_state;
 
         if is_started {
@@ -86,22 +90,12 @@ pub fn handle_task_callback(
                 state.statuses.insert(selected_id, status_str.to_string());
             }
 
-            // 检查所有已入队任务是否均已完成
-            let all_completed = state.pending_task_ids.contains(&task_id)
-                && state.pending_task_ids.iter().all(|id| {
-                    state
-                        .mappings
-                        .get(id)
-                        .and_then(|sel_id| state.statuses.get(sel_id))
-                        .map(|s| s == "succeeded" || s == "failed")
-                        .unwrap_or(false)
-                });
-
-            if all_completed {
-                let has_failed = state.statuses.values().any(|s| s == "failed");
-                state.overall_status =
-                    Some(if has_failed { "Failed" } else { "Succeeded" }.to_string());
-                instance.task_ids.clear();
+            // pending_task_ids 是完整历史，不能用可选的 selected_task_id 判定结束。
+            instance.task_ids.swap_remove(pos);
+            instance.task_failed |= is_failed;
+            if instance.task_ids.is_empty() {
+                let result = if instance.task_failed { "Failed" } else { "Succeeded" };
+                state.overall_status = Some(result.to_string());
                 #[cfg(windows)]
                 {
                     instance.task_power = None;
@@ -459,6 +453,54 @@ pub fn build_launch_command(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn unmapped_terminal_events_finish_once_and_preserve_failures() {
+        for (terminal, expected) in [("Tasker.Task.Failed", "Failed"), ("Tasker.Task.Succeeded", "Succeeded")] {
+            let state = Arc::new(MaaState::default());
+            let events = EventBus::new(32);
+            let mut rx = events.subscribe();
+            {
+                let mut instances = state.instances.lock().unwrap();
+                let instance = instances.entry("api".into()).or_default();
+                instance.task_ids = vec![1, 2];
+                instance.task_run_state.pending_task_ids = vec![1, 2];
+                instance.task_run_state.mappings.insert(2, "ui".into());
+            }
+            handle_task_callback(&state, &events, "api", terminal, r#"{"task_id":1}"#);
+            assert_eq!(state.instances.lock().unwrap()["api"].task_ids, [2]);
+            for _ in 0..2 {
+                handle_task_callback(&state, &events, "api", "Tasker.Task.Succeeded", r#"{"task_id":2}"#);
+            }
+            let instances = state.instances.lock().unwrap();
+            let run = &instances["api"].task_run_state;
+            assert_eq!(run.overall_status.as_deref(), Some(expected));
+            assert_eq!(run.pending_task_ids, [1, 2]);
+            let mut completed = 0;
+            while let Ok(event) = rx.try_recv() {
+                if matches!(event, CoreEvent::StateChanged { kind, .. } if kind == "tasks-completed") {
+                    completed += 1;
+                }
+            }
+            assert_eq!(completed, 1);
+        }
+    }
+
+    #[test]
+    fn stale_stop_cannot_repost_or_disconnect_a_replacement_instance() {
+        use super::super::{maa_agent::stop_agent_if_current, maa_core::stop_task_impl};
+        let state = Arc::new(MaaState::default());
+        state.instances.lock().unwrap().entry("q".into()).or_default();
+        let token = stop_task_impl(&state, "q", None).unwrap().unwrap();
+        assert!(stop_agent_if_current(&state, "q", Some(&token)).unwrap());
+        assert_eq!(stop_task_impl(&state, "q", Some(&token)).unwrap().as_ref(), Some(&token));
+        state.instances.lock().unwrap().insert("q".into(), Default::default());
+        assert!(stop_task_impl(&state, "q", Some(&token)).unwrap().is_none());
+        assert!(!stop_agent_if_current(&state, "q", Some(&token)).unwrap());
+        let instances = state.instances.lock().unwrap();
+        assert_eq!(instances["q"].start_generation, 0);
+        assert!(!instances["q"].stop_in_progress);
+    }
 
     #[test]
     fn completion_event_cannot_cancel_a_new_start_on_the_same_instance() {

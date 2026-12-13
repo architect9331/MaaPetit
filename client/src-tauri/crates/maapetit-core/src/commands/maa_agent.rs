@@ -1166,6 +1166,7 @@ fn post_queue_tasks<'a>(
 
     if reset_state {
         instance.task_ids.clear();
+        instance.task_failed = false;
         instance.task_run_state = Default::default();
         #[cfg(windows)]
         {
@@ -1290,6 +1291,7 @@ pub async fn start_tasks_impl(
             .clone();
         debug!("[start_tasks] Controller acquired");
 
+        instance.stop_token = None;
         instance.stop_in_progress = false;
         instance.stop_started_at = None;
         instance.start_generation = instance.start_generation.wrapping_add(1);
@@ -1497,12 +1499,27 @@ pub async fn start_tasks_impl(
 
 /// 停止所有 Agent 的核心实现（Tauri invoke 和 HTTP handler 共享）
 pub fn stop_agent_impl(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(), String> {
-    info!("stop_agent_impl called for instance: {}", instance_id);
+    stop_agent_if_current(maa_state, instance_id, None).map(|_| ())
+}
+
+/// 检查停止令牌和取出 Agent 必须在同一个实例锁内完成。
+pub fn stop_agent_if_current(
+    maa_state: &Arc<MaaState>,
+    instance_id: &str,
+    stop_token: Option<&str>,
+) -> Result<bool, String> {
 
     let (clients, children) = {
         let mut instances = maa_state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
-        instance.start_generation = instance.start_generation.wrapping_add(1);
+        if let Some(token) = stop_token {
+            if instance.stop_token.as_deref() != Some(token) {
+                return Ok(false);
+            }
+        } else {
+            instance.stop_token = None;
+            instance.start_generation = instance.start_generation.wrapping_add(1);
+        }
 
         (
             std::mem::take(&mut instance.agent_clients),
@@ -1511,7 +1528,7 @@ pub fn stop_agent_impl(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(
     };
 
     shutdown_agents(clients, children);
-    Ok(())
+    Ok(true)
 }
 
 /// 只清理调用者在锁内取出的句柄，不能再次按实例 ID 查找当前一轮。

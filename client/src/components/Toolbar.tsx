@@ -21,7 +21,7 @@ import {
   isTaskCompatible,
 } from '@/stores/helpers';
 import { maaService } from '@/services/maaService';
-import { reconcileStartError, registerSubmittedTaskNames } from '@/services/taskRuntimeSync';
+import { beginTaskStart, reconcileStartError, registerSubmittedTaskNames } from '@/services/taskRuntimeSync';
 import { syncDisplayProfile } from '@/services/displayProfileService';
 import { buildTaskOptionSummary } from '@/services/telemetryService';
 import { collectPasswordPlaintextsFromRunnableTasks } from '@/utils/passwordOptionValues';
@@ -1378,6 +1378,7 @@ export function Toolbar({
             })
           : undefined;
 
+        beginTaskStart(targetId);
         updateInstance(targetId, { isRunning: true });
         setInstanceTaskStatus(targetId, 'Running');
         setShowAddTaskPanel(false);

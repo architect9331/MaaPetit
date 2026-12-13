@@ -4,6 +4,34 @@ import { maaService } from '@/services/maaService';
 // 事件刷新、配置同步和启动失败后的恢复共用序号，避免旧快照覆盖新队列。
 let sequence = 0;
 let pendingRunningSync = false;
+const pendingRecovery = new Map<string, boolean>();
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let retryDelay = 1000;
+
+function clearRetry() {
+  if (retryTimer !== undefined) clearTimeout(retryTimer);
+  retryTimer = undefined;
+  retryDelay = 1000;
+}
+
+// 新一轮启动不能被上轮尚未返回的空闲快照撤销。
+export function beginTaskStart(instanceId: string) {
+  sequence++;
+  pendingRecovery.delete(instanceId);
+  if (!pendingRecovery.size) {
+    clearRetry();
+    pendingRunningSync = false;
+  }
+}
+
+function scheduleRecovery() {
+  if (!pendingRecovery.size || retryTimer !== undefined) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = undefined;
+    void refreshBackendStates(true);
+  }, retryDelay);
+  retryDelay = Math.min(15000, retryDelay * 2);
+}
 
 export async function refreshBackendStates(syncRunning: boolean): Promise<boolean> {
   if (syncRunning) pendingRunningSync = true;
@@ -15,20 +43,32 @@ export async function refreshBackendStates(syncRunning: boolean): Promise<boolea
     if (seq !== sequence) return false;
     snapshot = await maaService.getAllStates();
   }
-  if (seq !== sequence || !snapshot) return false;
-  useAppStore.getState().restoreBackendStates(snapshot, { skipRunningState: !pendingRunningSync });
+  if (seq !== sequence) return false;
+  if (!snapshot) {
+    scheduleRecovery();
+    return false;
+  }
+  clearRetry();
+  const state = useAppStore.getState();
+  state.restoreBackendStates(snapshot, { skipRunningState: !pendingRunningSync });
   pendingRunningSync = false;
+  // 使用最新成功快照结算所有待恢复项，即使原请求已被事件刷新取代。
+  for (const [id, cancelled] of pendingRecovery) {
+    pendingRecovery.delete(id);
+    const backend = snapshot.instances[id];
+    if (backend?.isRunning) continue;
+    if (!backend) state.updateInstance(id, { isRunning: false });
+    state.setInstanceCurrentTaskId(id, null);
+    state.clearScheduleExecution(id);
+    if (!cancelled) state.setInstanceTaskStatus(id, 'Failed');
+  }
   return true;
 }
 
-/** 后端负责回收本次启动的 Agent；前端只能同步状态，不能按实例 ID 停止另一轮。 */
+/** 暂时失联时保留状态并退避重试，不把后端不可达误判为任务已停止。 */
 export async function reconcileStartError(instanceId: string, cancelled: boolean): Promise<void> {
-  if (!(await refreshBackendStates(true))) return;
-  const state = useAppStore.getState();
-  if (state.instances.some((instance) => instance.id === instanceId && instance.isRunning)) return;
-  state.setInstanceCurrentTaskId(instanceId, null);
-  state.clearScheduleExecution(instanceId);
-  if (!cancelled) state.setInstanceTaskStatus(instanceId, 'Failed');
+  pendingRecovery.set(instanceId, cancelled);
+  await refreshBackendStates(true);
 }
 
 /** 只有整批成功时才保证与请求顺序一一对应。部分成功时必须使用后端映射。 */

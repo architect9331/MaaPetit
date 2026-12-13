@@ -228,6 +228,10 @@ pub struct InstanceRuntime {
     pub agent_children: Vec<Child>,
     /// 当前运行的任务 ID 列表（用于刷新后恢复状态）
     pub task_ids: Vec<i64>,
+    /// 独立于可选的前端任务映射，记录本轮是否有原生任务失败。
+    pub(super) task_failed: bool,
+    /// 首次停止时签发；重启、重连或同名实例重建后旧停止请求失效。
+    pub(super) stop_token: Option<String>,
     /// 启动批次代数（用于识别 Agent 启动期间穿插的 stop/重启请求）
     pub start_generation: u64,
     /// 是否正在停止任务（用于防重复 stop）
