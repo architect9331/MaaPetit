@@ -50,9 +50,12 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 "maa-agent-event",
                 self.0.emit("maa-agent-event", payload.clone()),
             ),
-            maapetit_maa::CoreEvent::ConfigChanged {revision,change} => (
+            maapetit_maa::CoreEvent::ConfigChanged { revision, change } => (
                 "config-changed-external",
-                self.0.emit("config-changed-external", serde_json::json!({"revision":revision,"change":change})),
+                self.0.emit(
+                    "config-changed-external",
+                    serde_json::json!({"revision":revision,"change":change}),
+                ),
             ),
             maapetit_maa::CoreEvent::StateChanged { instance_id, kind } => (
                 "state-changed",
@@ -302,13 +305,18 @@ pub fn run() {
             let autostart = runtime::is_autostart();
             let requested = autostart.then(runtime::get_start_instance).flatten();
             let startup = maapetit_app::schedule::startup(
-                &app_config.snapshot().value, autostart, requested.as_deref(),
+                &app_config.snapshot().value,
+                autostart,
+                requested.as_deref(),
             );
             app.manage(startup.clone());
             let quit = runtime::has_quit_after_run_flag();
             let app_handle = app.handle().clone();
             let clock = tauri::async_runtime::spawn(maapetit_app::unattended(
-                app_config.clone(), maa_state.clone(), events.clone(), startup,
+                app_config.clone(),
+                maa_state.clone(),
+                events.clone(),
+                startup,
                 move || {
                     if quit {
                         app_handle.exit(0);
@@ -553,6 +561,10 @@ pub fn run() {
             // 配置同步命令（WebUI 实时同步）
             commands::core_bridge::import_background,
             commands::core_bridge::read_background,
+            commands::core_bridge::config_backups,
+            commands::core_bridge::config_backup,
+            commands::core_bridge::config_export,
+            commands::core_bridge::config_import,
             commands::core_bridge::run_history,
             commands::core_bridge::read_config,
             commands::core_bridge::save_config,

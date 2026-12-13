@@ -1,3 +1,4 @@
+import { ConfigTransfer } from './ConfigTransfer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle } from 'lucide-react';
@@ -180,9 +181,10 @@ export function GeneralSection() {
     <section id="section-general" className="space-y-4">
       <h2 className="text-base font-bold text-text-primary">{t('settings.general')}</h2>
 
+      <ConfigTransfer />
       {/* 启动、托盘与交互 */}
       <div className="mp-card">
-        <DesktopOnlyWrapper embedded>
+
           <div>
             {isTauri() && (
               <div className="mp-set-row">
@@ -253,7 +255,7 @@ export function GeneralSection() {
               </div>
             </div>
 
-            <div className="mp-set-row">
+            {isTauri() && (<div className="mp-set-row">
               <div className="mp-set-row-left">
                 <div className="mp-set-row-label">
                   <span>{t('settings.minimizeToTray')}</span>
@@ -263,7 +265,7 @@ export function GeneralSection() {
               <div className="mp-set-row-right">
                 <SwitchButton value={minimizeToTray} onChange={(v) => setMinimizeToTray(v)} />
               </div>
-            </div>
+            </div>)}
 
             {/* 截图捕获导致掉帧的问题只在 Windows 上出现 */}
             {isWindowsOS(backendOS) && (
@@ -283,7 +285,7 @@ export function GeneralSection() {
               </div>
             )}
           </div>
-        </DesktopOnlyWrapper>
+
 
         <div className="mp-set-row border-t border-border">
           <div className="mp-set-row-left">

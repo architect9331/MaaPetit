@@ -2751,8 +2751,7 @@ function canPersistConfig(state: AppState): state is AppState & { projectInterfa
   return Boolean(
     state.configPersistenceReady &&
       state.projectInterface?.name &&
-      state.dataPath &&
-      state.dataPath !== '.',
+      (!isTauri() || (state.dataPath && state.dataPath !== '.')),
   );
 }
 

@@ -582,7 +582,11 @@ pub fn preflight(
     movement: Value,
     tasks: Vec<Value>,
 ) -> Vec<maapetit_app::preflight::Reminder> {
-    maapetit_app::preflight::reminders(project.interface().unwrap_or(&Value::Null), &movement, &tasks)
+    maapetit_app::preflight::reminders(
+        project.interface().unwrap_or(&Value::Null),
+        &movement,
+        &tasks,
+    )
 }
 
 #[tauri::command]
@@ -1045,6 +1049,43 @@ pub fn read_background(
 
 /// History shared with the headless host.
 #[tauri::command]
-pub fn run_history(state: State<'_, Arc<AppConfigState>>) -> Result<Vec<maapetit_app::history::Record>, String> {
+pub fn run_history(
+    state: State<'_, Arc<AppConfigState>>,
+) -> Result<Vec<maapetit_app::history::Record>, String> {
     maapetit_app::history::records(state.data()).map_err(|error| error.to_string())
+}
+
+/// Names of this project's rolling and explicit backups.
+#[tauri::command]
+pub fn config_backups(state: State<'_, Arc<AppConfigState>>) -> Vec<String> {
+    state.backup_names()
+}
+
+/// Take a backup before applying an imported configuration.
+#[tauri::command]
+pub fn config_backup(state: State<'_, Arc<AppConfigState>>) -> Result<String, String> {
+    state.backup().map_err(|e| e.to_string())
+}
+
+/// Export the same portable fields as the browser.
+#[tauri::command]
+pub fn config_export(
+    state: State<'_, Arc<AppConfigState>>,
+    backup: Option<String>,
+) -> Result<Value, String> {
+    state
+        .export_config(backup.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// Both transports parse imports as constrained business changes, including desktop imports.
+#[tauri::command]
+pub fn config_import(
+    state: State<'_, Arc<AppConfigState>>,
+    events: State<'_, Arc<EventBus>>,
+    payload: maapetit_config::ConfigChange,
+) -> Result<u64, maapetit_config::CommitError> {
+    let revision = state.apply_web(payload)?;
+    maapetit_maa::emit_config_changed(&events, revision, None);
+    Ok(revision)
 }

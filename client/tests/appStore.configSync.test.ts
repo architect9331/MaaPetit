@@ -304,6 +304,7 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     useAppStore.getState().importConfig(makeConfig({ lastActiveInstanceId: 'tab-1' }));
     useAppStore.getState().setConfigPersistenceReady(true);
 
+    useAppStore.setState({ dataPath: '' });
     // Clicking tab-2 on WebUI stores preference locally and does NOT trigger saveConfig
     useAppStore.getState().setActiveInstance('tab-2');
     expect(useAppStore.getState().activeInstanceId).toBe('tab-2');

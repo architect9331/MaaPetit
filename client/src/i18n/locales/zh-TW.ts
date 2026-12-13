@@ -1214,6 +1214,7 @@ export default {
     lockedHint: '已鎖定穿透（按 Alt 解鎖）',
   },
 
+  transfer: {title: '設定轉移',backup: '備份',restore: '還原',import: '匯入',export: '匯出',confirm: '取代實例、任務和共用設定？操作前將自動備份。憑證、通知管道和本機路徑不會轉移。',done: '完成'},
   webserver: {
     devices: '配對裝置與到期時間',
     revokeAll: '全部登出',

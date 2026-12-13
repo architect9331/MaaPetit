@@ -35,19 +35,19 @@ mod account;
 mod aggregator;
 mod assets;
 mod captures;
+mod credentials;
 mod frontend;
 mod instances;
 mod logs;
+mod notifications;
 mod project;
 mod server;
-mod credentials;
-mod notifications;
-mod updates;
 mod session;
 mod socket;
 mod tasks;
-pub use session::SessionInfo;
+mod updates;
 pub use server::{ServerHandle, WebServer, WebSettings};
+pub use session::SessionInfo;
 /// Web 服务器默认监听端口
 pub const DEFAULT_PORT: u16 = 12701;
 /// 端口搜索范围上限
@@ -547,6 +547,9 @@ protected_routes! {
     get "/credentials" => credentials::status,
     post "/credentials/set" => credentials::set,
     post "/credentials/remove" => credentials::remove,
+    get "/config/backups" => project::backups,
+    post "/config/backups" => project::backup,
+    post "/config/export" => project::export,
     get "/config" => project::get_config,
     put "/config" => project::put_config,
     post "/config" => project::put_config,

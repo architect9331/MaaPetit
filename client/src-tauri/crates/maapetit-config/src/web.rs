@@ -11,12 +11,14 @@ fn select(source: &Value, fields: &[&str]) -> Value {
             .collect(),
     )
 }
-const SETTINGS: &[&str] = &[
+const DISPLAY: &[&str] = &[
     "language",
     "theme",
     "accentColor",
     "backgroundOpacity",
     "showOptionPreview",
+];
+const SETTINGS: &[&str] = &[
     "screenshotFrameRate",
     "setupVersion",
     "onboardingCompleted",
@@ -262,10 +264,29 @@ impl AppConfigState {
     /// Project a versioned browser view, excluding credentials even after failed migration.
     pub fn web_config(&self) -> Value {
         let snapshot = self.snapshot();
-        let data = &snapshot.value;
+        json!({"revision":snapshot.revision,"config":self.project_config(&snapshot.value)})
+    }
+
+    /// Backups and live data share the same projection, including nested password filtering.
+    pub fn export_config(&self, backup: Option<&str>) -> std::io::Result<Value> {
+        let mut view = match backup {
+            Some(id) => self.project_config(&self.read_backup(id)?),
+            None => self.project_config(&self.snapshot().value),
+        };
+        if let Some(settings) = view["settings"].as_object_mut() {
+            settings.remove("backgroundImage");
+            settings.remove("externalNotification");
+            settings.remove("mirrorChyan");
+        }
+        Ok(view)
+    }
+
+    /// Shared positive selection of transferable settings and project tasks.
+    fn project_config(&self, data: &Value) -> Value {
         let mut view = select(data, ROOT);
         view["version"] = data["version"].clone();
         view["settings"] = select(&data["settings"], SETTINGS);
+        replace(&mut view["settings"], &data["settings"], DISPLAY);
         let notify = &data["settings"]["externalNotification"];
         if let Some(channels) = notify["configs"].as_array() {
             let visible: Vec<_> = channels
@@ -334,7 +355,7 @@ impl AppConfigState {
                 })
                 .collect(),
         );
-        json!({"revision":snapshot.revision,"config":view})
+        view
     }
 
     /// Merge a complete ordered instance selection against exactly its base revision.
@@ -522,5 +543,21 @@ mod tests {
         );
         browser["configs"][0]["url"] = json!("replacement");
         assert!(notifications(&saved, &browser).unwrap()["configs"][0]["headers"].is_null());
+    }
+
+    #[test]
+    fn backup_catalog_never_returns_an_unrelated_file_or_private_fields() {
+        let dir = std::env::temp_dir().join(format!("maapetit-backup-{}", std::process::id()));
+        let store = AppConfigState::open(&dir, &dir);
+        store.save_config(0,json!({"version":"1.0","instances":[],"settings":{"proxy":{"url":"private"},"externalNotification":{"configs":[{"url":"private"}]}}})).unwrap();
+        let id = store.backup().unwrap();
+        assert!(store.backup_names().contains(&id));
+        assert!(!store
+            .export_config(Some(&id))
+            .unwrap()
+            .to_string()
+            .contains("private"));
+        assert!(store.export_config(Some("../config/mxu.json")).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

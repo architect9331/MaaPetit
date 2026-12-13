@@ -85,3 +85,30 @@ pub(super) async fn history(State(state): State<WebState>) -> impl IntoResponse 
         _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
+
+/// Only catalog IDs can select older versions.
+#[derive(serde::Deserialize)]
+pub(super) struct Export {
+    backup: Option<String>,
+}
+
+pub(super) async fn backups(State(state): State<WebState>) -> impl IntoResponse {
+    Json(state.app_config.backup_names())
+}
+pub(super) async fn backup(State(state): State<WebState>) -> impl IntoResponse {
+    state
+        .app_config
+        .backup()
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+pub(super) async fn export(
+    State(state): State<WebState>,
+    Json(request): Json<Export>,
+) -> impl IntoResponse {
+    state
+        .app_config
+        .export_config(request.backup.as_deref())
+        .map(Json)
+        .map_err(|_| StatusCode::NOT_FOUND)
+}

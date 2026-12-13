@@ -12,7 +12,7 @@ export function command<T>(name: string, path: string, body?: Record<string, unk
   return apiPost<T>(path, body ?? {});
 }
 
-export async function commitConfig(body: Record<string, unknown>): Promise<number> {
-  if (isTauri()) return invoke<number>('save_config', body);
+export async function commitConfig(body: Record<string, unknown>, portable = false): Promise<number> {
+  if (isTauri()) return portable ? invoke<number>('config_import', {payload: body}) : invoke<number>('save_config', body);
   return (await apiPut<{ revision: number }>('/config', body)).revision;
 }

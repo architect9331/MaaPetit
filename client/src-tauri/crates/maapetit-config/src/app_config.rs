@@ -481,6 +481,45 @@ impl AppConfigState {
         Ok(next)
     }
 
+    /// Names are looked up only in the host-generated catalog. No caller path is joined.
+    pub fn backup_names(&self) -> Vec<String> {
+        list_backups_newest_first(
+            self.data(),
+            &make_config_filename(self.project_name.as_deref()),
+        )
+        .into_iter()
+        .take(BACKUP_KEEP_COUNT)
+        .map(|entry| entry.name)
+        .collect()
+    }
+
+    /// Create a user-requested backup independently of the daily rolling interval.
+    pub fn backup(&self) -> std::io::Result<String> {
+        let name = make_config_filename(self.project_name.as_deref());
+        let content = serde_json::to_string_pretty(&*self.snapshot().value)?;
+        let created = write_backup(self.data(), &name, &content)?;
+        prune_backups(self.data(), &name);
+        Ok(created)
+    }
+
+    /// Read a known regular file inside the canonical backup directory.
+    pub(crate) fn read_backup(&self, id: &str) -> std::io::Result<serde_json::Value> {
+        let name = make_config_filename(self.project_name.as_deref());
+        let found = list_backups_newest_first(self.data(), &name)
+            .into_iter()
+            .find(|v| v.name == id)
+            .ok_or(std::io::ErrorKind::NotFound)?;
+        let expected = backup_dir(&self.data().canonicalize()?).join(id);
+        if found.path.canonicalize()? != expected || !found.path.is_file() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        let config: serde_json::Value = serde_json::from_slice(&std::fs::read(expected)?)?;
+        if !is_valid_mxu_config(&config) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        Ok(config)
+    }
+
     /// Take a snapshot without holding the lock during serialization or callbacks.
     pub fn snapshot(&self) -> Snapshot {
         self.config
@@ -561,7 +600,7 @@ fn make_backup_prefix(config_filename: &str) -> String {
 
 fn parse_backup_timestamp(filename: &str, prefix: &str) -> Option<NaiveDateTime> {
     let stem = filename.strip_prefix(prefix)?.strip_suffix(".json")?;
-    NaiveDateTime::parse_from_str(stem, BACKUP_TIMESTAMP_FORMAT).ok()
+    NaiveDateTime::parse_from_str(stem, "%Y%m%d-%H%M%S%.f").ok()
 }
 
 /// 供前端展示的备份时间
@@ -610,7 +649,7 @@ fn write_backup(
     let name = format!(
         "{}{}.json",
         make_backup_prefix(config_filename),
-        Local::now().format(BACKUP_TIMESTAMP_FORMAT)
+        Local::now().format("%Y%m%d-%H%M%S%.6f")
     );
     std::fs::write(dir.join(&name), sanitize_backup_content(content))?;
     Ok(name)

@@ -392,3 +392,9 @@ export async function backupConfigBeforeUpdate(
     log.warn('备份配置文件失败（不影响更新流程）:', error);
   }
 }
+
+/** The host applies the portable subset, then broadcasts the new snapshot revision. */
+export async function importConfiguration(config: unknown): Promise<void> {
+  if (!isValidMxuConfig(config)) throw new Error('Invalid MaaPetit configuration');
+  await commitConfig({revision, config}, true);
+}

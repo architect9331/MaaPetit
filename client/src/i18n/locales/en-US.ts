@@ -1238,6 +1238,7 @@ export default {
     lockedHint: 'Click-through locked (hold Alt)',
   },
 
+  transfer: {title: 'Transfer configuration',backup: 'Back up',restore: 'Restore',import: 'Import',export: 'Export',confirm: 'Replace instances, tasks and shared settings? A backup will be created first. Credentials, notification channels and local paths are excluded.',done: 'Done'},
   webserver: {
     devices: 'Paired devices and expiry',
     revokeAll: 'Sign out all',

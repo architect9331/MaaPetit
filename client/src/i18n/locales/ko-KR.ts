@@ -1231,6 +1231,7 @@ export default {
     lockedHint: '클릭 통과 잠금됨 (Alt 유지)',
   },
 
+  transfer: {title: '설정 이전',backup: '백업',restore: '복원',import: '가져오기',export: '내보내기',confirm: '인스턴스, 작업 및 공유 설정을 바꿀까요? 먼저 백업합니다. 자격 증명, 알림 채널 및 로컬 경로는 제외됩니다.',done: '완료'},
   webserver: {
     devices: '기기 및 만료 시간',
     revokeAll: '모두 로그아웃',
