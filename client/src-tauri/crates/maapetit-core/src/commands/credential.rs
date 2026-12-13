@@ -9,12 +9,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use base64::Engine;
 use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::app_config::AppConfigState;
-use super::credential_store as store;
+use super::config_secrets::decrypt_legacy_secret;
+use super::credential_store::{CredentialStore, OsCredentialStore};
 use crate::events::EventBus;
 
 /// 元数据版本。后续若更换存储后端/账户命名，可据此迁移。
@@ -96,30 +96,6 @@ impl CredentialKind {
     }
 }
 
-/// 统一凭据后端抽象：生产环境使用 OS 凭据库，测试使用内存实现。
-pub trait CredentialStore {
-    fn set(&self, account: &str, secret: &str) -> Result<(), String>;
-    fn get(&self, account: &str) -> Result<Option<String>, String>;
-    fn delete(&self, account: &str) -> Result<(), String>;
-}
-
-/// 操作系统凭据库。
-pub struct OsCredentialStore;
-
-impl CredentialStore for OsCredentialStore {
-    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
-        store::set(account, secret)
-    }
-
-    fn get(&self, account: &str) -> Result<Option<String>, String> {
-        store::get(account)
-    }
-
-    fn delete(&self, account: &str) -> Result<(), String> {
-        store::delete(account)
-    }
-}
-
 /// 前端可见的凭据状态，只含非敏感元数据。
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -154,16 +130,6 @@ fn normalize_project(project: &str) -> String {
     }
 }
 
-/// 项目名（来自 interface.json）。缺失时回退到 default，保证账户名稳定。
-pub fn project_name(state: &AppConfigState) -> String {
-    state
-        .project_name
-        .lock()
-        .ok()
-        .and_then(|v| v.clone())
-        .unwrap_or_else(|| "default".to_string())
-}
-
 /// 只取末四位；按字符而不是字节截取，避免非 ASCII 边界 panic。
 ///
 /// 长度不超过 8 个字符的凭据不生成末四位：短凭据的“末四位”几乎等于完整
@@ -176,29 +142,6 @@ fn last4(secret: &str) -> Option<String> {
     }
     let start = chars.len() - 4;
     Some(chars[start..].iter().collect())
-}
-
-/// 旧版加密算法：Base64(XOR(utf8, key))。仅用于迁移读取，禁止用于新写入。
-pub fn decrypt_legacy_secret(encrypted: &str, key: &str) -> Result<String, String> {
-    if encrypted.is_empty() {
-        return Ok(String::new());
-    }
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode(encrypted.as_bytes())
-        .map_err(|e| format!("旧版 CDK/PAT 密文不是合法 Base64：{e}"))?;
-    // 旧前端 `secretCrypto.ts` 用 `new TextEncoder().encode(key)`（UTF-8）
-    // 生成密钥字节；这里必须保持 UTF-8，不能用 UTF-16 截断，
-    // 否则含非 ASCII 字符的项目名会迁移解密失败。
-    let key_bytes: Vec<u8> = key.as_bytes().to_vec();
-    if key_bytes.is_empty() {
-        return Err("旧版加密密钥为空".to_string());
-    }
-    let plain: Vec<u8> = decoded
-        .iter()
-        .enumerate()
-        .map(|(i, byte)| byte ^ key_bytes[i % key_bytes.len()])
-        .collect();
-    String::from_utf8(plain).map_err(|_| "旧版 CDK/PAT 解密结果不是合法 UTF-8".to_string())
 }
 
 /// 从 mirrorChyan 设置对象中读取旧版 secret。
@@ -326,12 +269,13 @@ fn scrub_fields(value: &mut Value, parent: &str) -> usize {
             let mut removed = 0;
             map.retain(|key, child| {
                 let text = child.as_str().unwrap_or_default();
+                let empty_string = child.as_str().is_some_and(str::is_empty);
                 let sensitive = parent == "encryptedValues"
                     || matches!(key.as_str(), "appSecret" | "headers" | "body" | "args")
                     || key == "url" && (parent != "proxy" || text.contains('@'));
                 if key == "runResultWebhook"
                     || is_credential_key(key)
-                    || sensitive && !text.starts_with("enc:v2:")
+                    || sensitive && !empty_string && !text.starts_with("enc:v2:")
                 {
                     removed += 1;
                     return false;
@@ -368,7 +312,7 @@ fn is_credential_key(key: &str) -> bool {
 /// 迁移旧配置：写 OS 凭据库并回读验证，全部成功后才修改内存中的配置。
 ///
 /// 失败时 `config` 保持不变（旧字段仍可用于下次重试），已写入的凭据不会被删除。
-pub fn migrate_legacy_config(
+fn migrate_legacy_config(
     config: &mut Value,
     project: &str,
     store: &dyn CredentialStore,
@@ -449,25 +393,24 @@ pub fn migrate_legacy_at_startup(
     state: &AppConfigState,
     data_dir: &Path,
 ) -> Result<MigrationReport, String> {
-    let project = project_name(state);
-    let migration = (|| -> Result<MigrationReport, String> {
-        let _guard = state.write_lock.lock().map_err(|e| e.to_string())?;
-        let mut config = state
-            .config
-            .lock()
-            .map_err(|e| format!("读取配置锁失败：{e}"))?
-            .clone();
-        let report = migrate_legacy_config(&mut config, &project, &OsCredentialStore)?;
-
-        if !report.migrated.is_empty() {
-            state.save_config_locked(config, super::config_secrets::Operation::MigrateStored)?;
-            log::info!(
-                "Credential migration: moved {} legacy secret(s) to OS credential store",
-                report.migrated.len()
-            );
-        }
-        Ok(report)
-    })();
+    let project = state.project_name();
+    let migration = state
+        .update_config(
+            super::config_secrets::Operation::MigrateStored,
+            |config| {
+                let report = migrate_legacy_config(config, &project, &OsCredentialStore)?;
+                let changed = !report.migrated.is_empty();
+                Ok((report, changed))
+            },
+        )
+        .inspect(|report| {
+            if !report.migrated.is_empty() {
+                log::info!(
+                    "Credential migration: moved {} legacy secret(s) to OS credential store",
+                    report.migrated.len()
+                );
+            }
+        });
 
     // 无论迁移成功与否都清理历史备份中的旧凭据字段：
     // 备份里残留的明文/密文本身就是泄露面，且不影响失败回滚。
@@ -568,7 +511,7 @@ fn metadata_from_config(config: &Value) -> (bool, Option<String>, bool, Option<S
 }
 
 /// 生成凭据状态。以凭据库实际内容为准，元数据仅用于凭据库不可用时的降级展示。
-pub fn status_from_config(
+fn status_from_config(
     config: &Value,
     project: &str,
     store: &dyn CredentialStore,
@@ -633,7 +576,7 @@ pub fn get_credential(
     state: &AppConfigState,
     kind: CredentialKind,
 ) -> Result<Option<String>, String> {
-    let project = project_name(state);
+    let project = state.project_name();
     OsCredentialStore.get(&kind.account(&project))
 }
 
@@ -646,10 +589,7 @@ pub fn get_credential_if_configured(
     kind: CredentialKind,
 ) -> Result<Option<String>, String> {
     let meta_expected = {
-        let config = state
-            .config
-            .lock()
-            .map_err(|e| format!("读取配置锁失败：{e}"))?;
+        let config = state.config_snapshot()?;
         let Some(settings) = config
             .get("settings")
             .and_then(|s| s.get("mirrorChyan"))
@@ -692,15 +632,7 @@ pub fn get_credential_if_configured(
 }
 
 fn data_dir(state: &AppConfigState) -> Result<PathBuf, String> {
-    let path = state
-        .data_path
-        .lock()
-        .map_err(|e| format!("读取数据目录锁失败：{e}"))?
-        .clone();
-    if path.is_empty() {
-        return Err("数据目录未初始化".to_string());
-    }
-    Ok(PathBuf::from(path))
+    state.data_dir()
 }
 
 fn persist_metadata(
@@ -709,15 +641,14 @@ fn persist_metadata(
     configured: bool,
     last: Option<&str>,
 ) -> Result<(), String> {
-    let _guard = state.write_lock.lock().map_err(|e| e.to_string())?;
-    let mut config = state
-        .config
-        .lock()
-        .map_err(|e| format!("读取配置锁失败：{e}"))?
-        .clone();
-    let settings = ensure_mirror_chyan_settings(&mut config);
-    apply_metadata(settings, kind, configured, last);
-    state.save_config_locked(config, super::config_secrets::Operation::MigrateStored)?;
+    state.update_config(
+        super::config_secrets::Operation::MigrateStored,
+        |config| {
+            let settings = ensure_mirror_chyan_settings(config);
+            apply_metadata(settings, kind, configured, last);
+            Ok(((), true))
+        },
+    )?;
 
     let dir = data_dir(state)?;
     if let Err(error) = scrub_backup_directory(&dir) {
@@ -743,7 +674,7 @@ pub fn set_credential_impl(
         return Err("凭据内容为空；如需清除请调用清除操作".to_string());
     }
 
-    let project = project_name(state);
+    let project = state.project_name();
     let account = kind.account(&project);
     let previous = OsCredentialStore.get(&account).ok().flatten();
 
@@ -770,7 +701,7 @@ pub fn set_credential_impl(
 
     emit_changed(events);
     Ok(status_from_config(
-        &state.config.lock().map_err(|e| e.to_string())?.clone(),
+        &state.config_snapshot()?,
         &project,
         &OsCredentialStore,
     ))
@@ -783,7 +714,7 @@ pub fn delete_credential_impl(
     kind: String,
 ) -> Result<CredentialStatus, String> {
     let kind = CredentialKind::parse(&kind)?;
-    let project = project_name(state);
+    let project = state.project_name();
     let account = kind.account(&project);
     let previous = OsCredentialStore.get(&account).ok().flatten();
 
@@ -801,7 +732,7 @@ pub fn delete_credential_impl(
 
     emit_changed(events);
     Ok(status_from_config(
-        &state.config.lock().map_err(|e| e.to_string())?.clone(),
+        &state.config_snapshot()?,
         &project,
         &OsCredentialStore,
     ))
@@ -809,14 +740,10 @@ pub fn delete_credential_impl(
 
 /// 查询凭据状态（无 Tauri 依赖，只返回非敏感元数据）。
 pub fn credential_status_impl(state: &AppConfigState) -> Result<CredentialStatus, String> {
-    let config = state
-        .config
-        .lock()
-        .map_err(|e| format!("读取配置锁失败：{e}"))?
-        .clone();
+    let config = state.config_snapshot()?;
     Ok(status_from_config(
         &config,
-        &project_name(state),
+        &state.project_name(),
         &OsCredentialStore,
     ))
 }
@@ -838,6 +765,7 @@ fn restore_previous(account: &str, previous: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
+    use base64::Engine;
     use super::*;
     use std::sync::Mutex;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -880,7 +808,6 @@ mod tests {
             open_tasks_with_store, transform_with_store, Operation,
         };
         let store = MemoryStore::default();
-        let state = AppConfigState::default();
         for (entry, field) in [("MXU_LAUNCH", "args"), ("MXU_WEBHOOK", "url")] {
             let option = format!("__{entry}_OPTION__");
             let mut config = json!({"instances":[{"id":"tab","tasks":[{
@@ -890,7 +817,6 @@ mod tests {
             transform_with_store(&store, "default", &mut config, Operation::Seal).unwrap();
             let mut params =
                 config["instances"][0]["tasks"][0]["optionValues"][&option]["values"].clone();
-            *state.config.lock().unwrap() = config;
             let make_task = |params: &Value| {
                 serde_json::from_value(json!({
                 "entry":entry,"selected_task_id":"task",
@@ -898,25 +824,35 @@ mod tests {
             })).unwrap()
             };
             let mut tasks = [make_task(&params)];
-            assert!(open_tasks_with_store(&store, &state, "other", &mut tasks).is_err());
-            open_tasks_with_store(&store, &state, "tab", &mut tasks).unwrap();
+            assert!(
+                open_tasks_with_store(&store, "default", &config, "other", &mut tasks).is_err()
+            );
+            open_tasks_with_store(&store, "default", &config, "tab", &mut tasks).unwrap();
             assert!(tasks[0].pipeline_override.contains("private-value"));
-            assert!(!state
-                .config
-                .lock()
-                .unwrap()
-                .to_string()
-                .contains("private-value"));
+            assert!(!config.to_string().contains("private-value"));
             if entry == "MXU_LAUNCH" {
                 params["program"] = json!("other");
                 assert!(
-                    open_tasks_with_store(&store, &state, "tab", &mut [make_task(&params)])
-                        .is_err()
+                    open_tasks_with_store(
+                        &store,
+                        "default",
+                        &config,
+                        "tab",
+                        &mut [make_task(&params)]
+                    )
+                    .is_err()
                 );
             }
             params[field] = json!("enc:v2:unrelated");
             assert!(
-                open_tasks_with_store(&store, &state, "tab", &mut [make_task(&params)]).is_err()
+                open_tasks_with_store(
+                    &store,
+                    "default",
+                    &config,
+                    "tab",
+                    &mut [make_task(&params)]
+                )
+                .is_err()
             );
         }
     }
@@ -1234,6 +1170,41 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&invalid).unwrap(), "{not json");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_scrub_keeps_empty_sensitive_strings() {
+        let mut config = json!({
+            "instances": [{
+                "preActions": [{ "program": "demo", "args": "" }]
+            }],
+            "settings": {
+                "externalNotification": {
+                    "configs": [{ "body": "", "headers": "", "appSecret": "", "url": "" }]
+                }
+            },
+            "globalOptionValues": {
+                "input": {
+                    "values": { "pin": "" },
+                    "encryptedValues": { "pin": "" }
+                }
+            }
+        });
+
+        assert_eq!(strip_credential_fields(&mut config), 0);
+        assert_eq!(config["instances"][0]["preActions"][0]["args"], json!(""));
+        assert_eq!(
+            config["settings"]["externalNotification"]["configs"][0]["body"],
+            json!("")
+        );
+        assert_eq!(
+            config["settings"]["externalNotification"]["configs"][0]["headers"],
+            json!("")
+        );
+        assert_eq!(
+            config["globalOptionValues"]["input"]["encryptedValues"]["pin"],
+            json!("")
+        );
     }
 
     #[test]

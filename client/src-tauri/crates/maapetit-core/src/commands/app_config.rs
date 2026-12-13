@@ -10,6 +10,8 @@ use std::sync::Mutex;
 
 use crate::events::EventBus;
 
+use super::credential_store::OsCredentialStore;
+
 /// 备份目录（位于 `{data_path}/cache/` 下）
 const BACKUP_SUBDIR: &str = "config_backup";
 /// 备份文件名与 `.corrupt-` 后缀共用的时间戳格式
@@ -45,27 +47,135 @@ pub struct ConfigRecoveryNotice {
 /// 应用配置状态（供 HTTP server 使用）
 #[derive(Default)]
 pub struct AppConfigState {
-    pub(super) write_lock: Mutex<()>,
+    write_lock: Mutex<()>,
     save_blocked: std::sync::atomic::AtomicBool,
     /// 已加载（含 import 合并、注释剥离）的 interface.json 内容
-    pub project_interface: Mutex<Option<serde_json::Value>>,
+    project_interface: Mutex<Option<serde_json::Value>>,
     /// 翻译文件内容 (lang -> translations map)
-    pub translations: Mutex<HashMap<String, serde_json::Value>>,
+    translations: Mutex<HashMap<String, serde_json::Value>>,
     /// exe 目录（基础路径，用于解析资源相对路径）
-    pub base_path: Mutex<String>,
+    base_path: Mutex<String>,
     /// 数据目录（配置文件存放位置）
-    pub data_path: Mutex<String>,
+    data_path: Mutex<String>,
     /// 项目名称（来自 interface.json 的 "name" 字段）
-    pub project_name: Mutex<Option<String>>,
+    project_name: Mutex<Option<String>>,
     /// 当前 MXU 配置（原始 JSON，启动时从磁盘加载，变更时写回）
-    pub config: Mutex<serde_json::Value>,
+    config: Mutex<serde_json::Value>,
     /// 配置损坏自愈的结果，等前端取走后清空
-    pub recovery_notice: Mutex<Option<ConfigRecoveryNotice>>,
+    recovery_notice: Mutex<Option<ConfigRecoveryNotice>>,
     /// 下一次允许尝试滚动备份的时刻，仅作为廉价的提前返回缓存
-    pub next_backup_allowed_at: Mutex<Option<NaiveDateTime>>,
+    next_backup_allowed_at: Mutex<Option<NaiveDateTime>>,
 }
 
 impl AppConfigState {
+    /// 项目名（来自 interface.json）。缺失时回退到 default，保证账户名稳定。
+    pub fn project_name(&self) -> String {
+        self.project_name
+            .lock()
+            .ok()
+            .and_then(|value| value.clone())
+            .unwrap_or_else(|| "default".to_string())
+    }
+
+    /// 当前配置的只读快照。
+    pub fn config_snapshot(&self) -> Result<serde_json::Value, String> {
+        self.config
+            .lock()
+            .map(|config| config.clone())
+            .map_err(|_| "读取配置锁失败".to_string())
+    }
+
+    /// 已加载 interface 的只读快照。
+    pub fn interface_snapshot(&self) -> Result<Option<serde_json::Value>, String> {
+        self.project_interface
+            .lock()
+            .map(|interface| interface.clone())
+            .map_err(|_| "读取 interface 状态失败".to_string())
+    }
+
+    /// 已加载翻译文件的只读快照。
+    pub fn translations_snapshot(&self) -> Result<HashMap<String, serde_json::Value>, String> {
+        self.translations
+            .lock()
+            .map(|translations| translations.clone())
+            .map_err(|_| "读取翻译状态失败".to_string())
+    }
+
+    /// 资源基础目录快照。
+    pub fn base_path(&self) -> Result<String, String> {
+        self.base_path
+            .lock()
+            .map(|path| path.clone())
+            .map_err(|_| "读取基础路径失败".to_string())
+    }
+
+    /// 配置数据目录原始值快照。
+    pub fn data_path(&self) -> Result<String, String> {
+        let path = self
+            .data_path
+            .lock()
+            .map_err(|_| "读取数据目录锁失败".to_string())?
+            .clone();
+        Ok(path)
+    }
+
+    /// 配置数据目录快照。
+    pub fn data_dir(&self) -> Result<PathBuf, String> {
+        let path = self.data_path()?;
+        if path.is_empty() {
+            return Err("数据目录未初始化".to_string());
+        }
+        Ok(PathBuf::from(path))
+    }
+
+    /// 取走配置自愈通知。
+    pub fn take_recovery_notice(&self) -> Result<Option<ConfigRecoveryNotice>, String> {
+        self.recovery_notice
+            .lock()
+            .map_err(|error| error.to_string())
+            .map(|mut notice| notice.take())
+    }
+
+    /// 持锁提交配置，供桌面端和其他核心模块使用。
+    fn save_config(
+        &self,
+        config: serde_json::Value,
+        operation: super::config_secrets::Operation,
+    ) -> Result<(), String> {
+        let _guard = self.write_lock.lock().map_err(|e| e.to_string())?;
+        self.save_config_locked(config, operation)
+    }
+
+    /// 原子读取、修改、保存配置；`changed` 为 false 时不写盘。
+    pub fn update_config<T>(
+        &self,
+        operation: super::config_secrets::Operation,
+        update: impl FnOnce(&mut serde_json::Value) -> Result<(T, bool), String>,
+    ) -> Result<T, String> {
+        let _guard = self.write_lock.lock().map_err(|e| e.to_string())?;
+        let mut config = self.config.lock().map_err(|e| e.to_string())?.clone();
+        let (result, changed) = update(&mut config)?;
+        if changed {
+            self.save_config_locked(config, operation)?;
+        }
+        Ok(result)
+    }
+
+    /// 在系统凭据库边界打开或封装配置中的敏感字段。
+    pub fn transform_config(
+        &self,
+        mut config: serde_json::Value,
+        operation: super::config_secrets::Operation,
+    ) -> Result<serde_json::Value, String> {
+        super::config_secrets::transform_with_store(
+            &OsCredentialStore,
+            &self.project_name(),
+            &mut config,
+            operation,
+        )?;
+        Ok(config)
+    }
+
     /// 从 exe 目录加载 interface.json（含 import 处理）及翻译文件，写入内存
     pub fn load_interface(&self, exe_dir: &Path) {
         let interface_path = exe_dir.join("interface.json");
@@ -132,8 +242,7 @@ impl AppConfigState {
                     } else {
                         match parse_jsonc(&content) {
                             Ok(mut config) if is_valid_mxu_config(&config) => {
-                                if super::config_secrets::transform(
-                                    self,
+                                if self.transform_config(
                                     config.clone(),
                                     super::config_secrets::Operation::Open,
                                 )
@@ -257,8 +366,7 @@ impl AppConfigState {
 
             super::config_secrets::remove_legacy_webhooks(&mut parsed);
             // 仅验证副本。写回磁盘和缓存的仍是密文。
-            if let Err(error) = super::config_secrets::transform(
-                self,
+            if let Err(error) = self.transform_config(
                 parsed.clone(),
                 super::config_secrets::Operation::Open,
             ) {
@@ -382,7 +490,7 @@ impl AppConfigState {
     }
 
     /// 调用方持有 write_lock，直到磁盘与内存都更新完成。
-    pub(super) fn save_config_locked(
+    fn save_config_locked(
         &self,
         config: serde_json::Value,
         operation: super::config_secrets::Operation,
@@ -390,7 +498,7 @@ impl AppConfigState {
         if self.save_blocked.load(std::sync::atomic::Ordering::Acquire) {
             return Err(super::config_secrets::INVALID.into());
         }
-        let config = super::config_secrets::transform(self, config, operation)?;
+        let config = self.transform_config(config, operation)?;
         let data_path = self.data_path.lock().unwrap().clone();
         if data_path.is_empty() {
             return Err("数据路径未初始化".to_string());
@@ -453,10 +561,7 @@ pub fn save_desktop_config_impl(
     state: &AppConfigState,
     config: serde_json::Value,
 ) -> Result<(), String> {
-    {
-        let _guard = state.write_lock.lock().map_err(|e| e.to_string())?;
-        state.save_config_locked(config, super::config_secrets::Operation::Seal)?;
-    }
+    state.save_config(config, super::config_secrets::Operation::Seal)?;
 
     super::utils::emit_config_changed(events);
 
@@ -467,11 +572,7 @@ pub fn save_desktop_config_impl(
 pub fn take_config_recovery_notice_impl(
     state: &AppConfigState,
 ) -> Result<Option<ConfigRecoveryNotice>, String> {
-    Ok(state
-        .recovery_notice
-        .lock()
-        .map_err(|e| e.to_string())?
-        .take())
+    state.take_recovery_notice()
 }
 
 // ============================================================================

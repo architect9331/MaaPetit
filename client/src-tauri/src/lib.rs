@@ -267,7 +267,9 @@ pub fn run() {
                 let aggregator_clone = aggregator.clone();
                 let restart_handle = app.handle().clone();
 
-                let settings = app_config.config.lock().unwrap();
+                let settings = app_config
+                    .config_snapshot()
+                    .map_err(std::io::Error::other)?;
                 let settings_obj = settings.get("settings");
 
                 let web_server_enabled = settings_obj
@@ -288,8 +290,6 @@ pub fn run() {
                     .unwrap_or(web_server::DEFAULT_PORT);
 
                 web_server::set_web_server_enabled(web_server_enabled);
-
-                drop(settings);
 
                 if web_server_enabled {
                     tauri::async_runtime::spawn(async move {

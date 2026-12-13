@@ -675,7 +675,7 @@ pub fn open_config_secrets(
     state: State<'_, Arc<AppConfigState>>,
     config: Value,
 ) -> Result<Value, String> {
-    config_secrets::transform(&state, config, config_secrets::Operation::Open)
+    state.transform_config(config, config_secrets::Operation::Open)
 }
 
 #[tauri::command]

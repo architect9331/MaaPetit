@@ -14,6 +14,15 @@ const options = {
   field: { type: 'input', inputs: [{ name: 'visible' }, { name: 'pin', password: true }] },
 } as Record<string, OptionDefinition>;
 
+async function buildLegacyShareText(wire: unknown): Promise<string> {
+  const compressed = await new Response(
+    new Blob([JSON.stringify(wire)]).stream().pipeThrough(new CompressionStream('deflate-raw')),
+  ).arrayBuffer();
+  const binary = Array.from(new Uint8Array(compressed), (byte) => String.fromCharCode(byte)).join('');
+  const base64 = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `project://tab-sharing/v1/tab/${base64}`;
+}
+
 describe('config secret boundaries', () => {
   it('does not cache a failed browser save or report success', async () => {
     const setItem = vi.fn();
@@ -38,6 +47,23 @@ describe('config secret boundaries', () => {
     expect(backup).not.toContain('unsafe');
     expect(backup).toContain('enc:v2:sealed');
     expect(backup).toContain('enc:v2:other');
+  });
+
+  it('keeps empty sensitive strings in local backups', () => {
+    const backup = sanitizeCredentialBackup(JSON.stringify({
+      instances: [{ preActions: [{ program: 'demo', args: '' }] }],
+      settings: {
+        externalNotification: { configs: [{ body: '', headers: '', appSecret: '', url: '' }] },
+      },
+      globalOptionValues: { input: { values: { pin: '' }, encryptedValues: { pin: '' } } },
+    }));
+    const parsed = JSON.parse(backup ?? '{}');
+
+    expect(parsed.instances[0].preActions[0].args).toBe('');
+    expect(parsed.settings.externalNotification.configs[0]).toMatchObject({
+      body: '', headers: '', appSecret: '', url: '',
+    });
+    expect(parsed.globalOptionValues.input.encryptedValues.pin).toBe('');
   });
 
   it('migrates legacy passwords and preserves opaque WebUI values', () => {
@@ -69,5 +95,29 @@ describe('config secret boundaries', () => {
     expect(JSON.stringify(payload)).toContain('demo');
     if (known) expect(JSON.stringify(payload)).toContain('ok');
     expect(JSON.stringify(instance)).toContain('unsafe');
+  });
+
+  it('drops encrypted values from legacy share codes during import', async () => {
+    const text = await buildLegacyShareText({
+      t: [{
+        i: 'task',
+        tn: '__MXU_WEBHOOK__',
+        e: true,
+        ov: {
+          field: {
+            t: 'in',
+            v: { visible: 'ok' },
+            ev: { pin: 'enc:v2:foreign' },
+          },
+        },
+      }],
+    });
+
+    const { payload } = await importTabConfigFromText('project', text);
+    expect(payload.selectedTasks[0].optionValues.field).toEqual({
+      type: 'input',
+      values: { visible: 'ok' },
+    });
+    expect(JSON.stringify(payload)).not.toMatch(/encryptedValues|enc:v2:foreign/);
   });
 });

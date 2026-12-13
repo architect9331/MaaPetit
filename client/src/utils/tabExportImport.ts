@@ -29,7 +29,7 @@ type WireOptionValue =
   | { t: 's'; c: string } // select:   caseName
   | { t: 'cb'; c: string[] } // checkbox: caseNames
   | { t: 'sw'; v: boolean } // switch:   value
-  | { t: 'in'; v: Record<string, string>; ev?: Record<string, string> } // input: values + encryptedValues
+  | { t: 'in'; v: Record<string, string>; ev?: Record<string, string> } // input: values + ignored legacy encryptedValues
   | { t: 'hk'; v: Record<string, string> };
 
 interface WireTask {
@@ -130,7 +130,6 @@ function decodeOptionValue(w: WireOptionValue): OptionValue {
       return {
         type: 'input',
         values: w.v,
-        ...(w.ev && Object.keys(w.ev).length > 0 ? { encryptedValues: w.ev } : {}),
       };
     case 'hk':
       return { type: 'hotkey', values: w.v };

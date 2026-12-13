@@ -69,6 +69,7 @@ function stripCredentialFields(value: unknown, parent = ''): boolean {
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
     const field = record[key];
+    const emptyString = field === '';
     const protectedValue = typeof field === 'string' && field.startsWith('enc:v2:');
     const sensitive =
       parent === 'encryptedValues' ||
@@ -87,7 +88,11 @@ function stripCredentialFields(value: unknown, parent = ''): boolean {
         }
       }
     }
-    if (key === 'runResultWebhook' || CREDENTIAL_BACKUP_KEYS.has(key) || (sensitive && !protectedValue)) {
+    if (
+      key === 'runResultWebhook'
+      || CREDENTIAL_BACKUP_KEYS.has(key)
+      || (sensitive && !emptyString && !protectedValue)
+    ) {
       delete record[key];
       changed = true;
     } else if (stripCredentialFields(record[key], key)) {

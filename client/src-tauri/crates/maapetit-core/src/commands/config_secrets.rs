@@ -1,8 +1,8 @@
 //! Desktop-only plaintext boundary. The OS store holds one verified 256-bit key per
 //! project, so large templates and old snapshots don't need separate credentials.
 use super::{
-    app_config::AppConfigState,
-    credential::{decrypt_legacy_secret, project_name, CredentialStore, OsCredentialStore},
+    credential_store::{CredentialStore, OsCredentialStore},
+    types::TaskConfig,
 };
 use aes_gcm::{
     aead::{Aead, Payload},
@@ -15,6 +15,27 @@ use std::sync::Mutex;
 const PREFIX: &str = "enc:v2:";
 pub(super) const INVALID: &str = "无法验证配置密文，请检查系统凭据库或恢复原配置";
 static KEY_LOCK: Mutex<()> = Mutex::new(());
+
+/// 旧版加密算法：Base64(XOR(utf8, key))。仅用于迁移读取，禁止用于新写入。
+pub(super) fn decrypt_legacy_secret(encrypted: &str, key: &str) -> Result<String, String> {
+    if encrypted.is_empty() {
+        return Ok(String::new());
+    }
+    let decoded = STANDARD
+        .decode(encrypted.as_bytes())
+        .map_err(|e| format!("旧版 CDK/PAT 密文不是合法 Base64：{e}"))?;
+    // 旧前端 `secretCrypto.ts` 用 UTF-8 密钥字节；含非 ASCII 项目名时不能按字符截断。
+    let key_bytes = key.as_bytes();
+    if key_bytes.is_empty() {
+        return Err("旧版加密密钥为空".to_string());
+    }
+    let plain: Vec<u8> = decoded
+        .iter()
+        .enumerate()
+        .map(|(i, byte)| byte ^ key_bytes[i % key_bytes.len()])
+        .collect();
+    String::from_utf8(plain).map_err(|_| "旧版 CDK/PAT 解密结果不是合法 UTF-8".to_string())
+}
 
 /// Drop retired GET channels before touching the keychain, including unreadable v2 URLs.
 pub(super) fn remove_legacy_webhooks(config: &mut Value) -> usize {
@@ -213,20 +234,6 @@ impl ConfigCipher<'_> {
     }
 }
 
-pub fn transform(
-    state: &AppConfigState,
-    mut config: Value,
-    operation: Operation,
-) -> Result<Value, String> {
-    transform_with_store(
-        &OsCredentialStore,
-        &project_name(state),
-        &mut config,
-        operation,
-    )?;
-    Ok(config)
-}
-
 pub(super) fn transform_with_store(
     store: &dyn CredentialStore,
     project: &str,
@@ -244,23 +251,16 @@ pub(super) fn transform_with_store(
 }
 
 /// Only substitute ciphertext from the selected saved task, at its original action.
-pub(crate) fn open_web_tasks(
-    state: &AppConfigState,
-    instance_id: &str,
-    tasks: &mut [super::types::TaskConfig],
-) -> Result<(), String> {
-    open_tasks_with_store(&OsCredentialStore, state, instance_id, tasks)
-}
-
 pub(super) fn open_tasks_with_store(
     store: &dyn CredentialStore,
-    state: &AppConfigState,
+    project: &str,
+    saved_config: &Value,
     instance_id: &str,
-    tasks: &mut [super::types::TaskConfig],
+    tasks: &mut [TaskConfig],
 ) -> Result<(), String> {
     let mut cipher = ConfigCipher {
         store,
-        project: &project_name(state),
+        project,
         operation: Operation::Open,
         cipher: None,
     };
@@ -292,34 +292,47 @@ pub(super) fn open_tasks_with_store(
         {
             return Err(INVALID.into());
         }
+        let saved = saved_config["instances"]
+            .as_array()
+            .ok_or(INVALID)?
+            .iter()
+            .find(|item| item["id"] == instance_id)
+            .ok_or(INVALID)?["tasks"]
+            .as_array()
+            .ok_or(INVALID)?
+            .iter()
+            .find(|item| item["id"] == id && item["taskName"] == format!("__{}__", task.entry))
+            .ok_or(INVALID)?;
+        let options = &saved["optionValues"];
+        let values = &options[option]["values"];
+        if values[field] != params[field]
+            || (field == "args"
+                && (values["program"] != params["program"]
+                    || params["use_cmd"].as_bool().unwrap_or(false)
+                        != options["__MXU_LAUNCH_CMD_OPTION__"]["value"]
+                            .as_bool()
+                            .unwrap_or(false)))
         {
-            let config = state.config.lock().map_err(|_| INVALID)?;
-            let saved = config["instances"]
-                .as_array()
-                .ok_or(INVALID)?
-                .iter()
-                .find(|item| item["id"] == instance_id)
-                .ok_or(INVALID)?["tasks"]
-                .as_array()
-                .ok_or(INVALID)?
-                .iter()
-                .find(|item| item["id"] == id && item["taskName"] == format!("__{}__", task.entry))
-                .ok_or(INVALID)?;
-            let options = &saved["optionValues"];
-            let values = &options[option]["values"];
-            if values[field] != params[field]
-                || (field == "args"
-                    && (values["program"] != params["program"]
-                        || params["use_cmd"].as_bool().unwrap_or(false)
-                            != options["__MXU_LAUNCH_CMD_OPTION__"]["value"]
-                                .as_bool()
-                                .unwrap_or(false)))
-            {
-                return Err(INVALID.into());
-            }
+            return Err(INVALID.into());
         }
         cipher.field(&mut params[field], option)?;
         task.pipeline_override = pipeline.to_string();
     }
     Ok(())
+}
+
+/// Open selected WebUI task secrets from one authenticated config snapshot.
+pub(crate) fn open_web_tasks(
+    project: &str,
+    saved_config: &Value,
+    instance_id: &str,
+    tasks: &mut [TaskConfig],
+) -> Result<(), String> {
+    open_tasks_with_store(
+        &OsCredentialStore,
+        project,
+        saved_config,
+        instance_id,
+        tasks,
+    )
 }
