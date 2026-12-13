@@ -51,7 +51,7 @@ def window(title: str) -> None:
         user.DispatchMessageW(ctypes.byref(msg))
 
 
-def fixture(base: Path) -> dict:
+def fixture(base: Path) -> dict[str, object]:
     """Run only a no-op pipeline, without the project agent or game."""
     title = f"MaaPetit verification {os.getpid()}"
     threading.Thread(target=window, args=(title,), daemon=True).start()
@@ -82,15 +82,6 @@ def fixture(base: Path) -> dict:
         "resourceName": "default",
         "tasks": [
             {"id": "task", "taskName": "Probe", "enabled": True, "optionValues": {}}
-        ],
-        "schedulePolicies": [
-            {
-                "id": "daily",
-                "name": "clock",
-                "enabled": True,
-                "times": [],
-                "weekdays": list(range(7)),
-            }
         ],
     }
     return instance
@@ -124,7 +115,7 @@ def exercise(base: Path) -> None:
                 raise RuntimeError(
                     f"{path} returned {response.status}, expected {expected}"
                 )
-            return response.read()
+            return bytes(response.read())
 
     def wait_for(message: str, count=1) -> str:
         deadline = time.monotonic() + 30
@@ -170,7 +161,15 @@ def exercise(base: Path) -> None:
             now = datetime.now()
             if now.second >= 55:
                 time.sleep(61 - now.second)
-            instance["schedulePolicies"][0]["times"] = [datetime.now().strftime("%H:%M")]
+            instance["schedulePolicies"] = [
+                {
+                    "id": "daily",
+                    "name": "clock",
+                    "enabled": True,
+                    "times": [datetime.now().strftime("%H:%M")],
+                    "weekdays": list(range(7)),
+                }
+            ]
             snapshot["config"]["instances"] = [instance]
             request("/api/config", snapshot, method="PUT")
             request("/api/config", snapshot, 409, "PUT", other)
