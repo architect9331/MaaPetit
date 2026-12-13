@@ -37,8 +37,50 @@ const TASK: &[&str] = &[
     "expanded",
     "collapsedOptions",
     "customName",
-    "optionValues",
 ];
+
+/// Project only declared options and exclude password and filesystem inputs.
+fn task_view(task: &Value, project: Option<&Value>) -> Value {
+    let mut visible = select(task, TASK);
+    let mut options = serde_json::Map::new();
+    for (key, value) in task["optionValues"].as_object().into_iter().flatten() {
+        let Some(def) = project.and_then(|pi| pi["option"].get(key)) else {
+            continue;
+        };
+        let view = match value["type"].as_str() {
+            Some("select") => select(value, &["type", "caseName"]),
+            Some("checkbox") => select(value, &["type", "caseNames"]),
+            Some("switch") => select(value, &["type", "value"]),
+            Some("input" | "hotkey") => {
+                let mut input = select(value, &["type"]);
+                let mut fields = serde_json::Map::new();
+                for field in def["inputs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .chain(def["hotkeys"].as_array().into_iter().flatten())
+                {
+                    if field["password"] == true
+                        || matches!(field["input_type"].as_str(), Some("file" | "directory"))
+                    {
+                        continue;
+                    }
+                    if let Some(name) = field["name"].as_str() {
+                        if let Some(text) = value["values"][name].as_str() {
+                            fields.insert(name.to_owned(), json!(text));
+                        }
+                    }
+                }
+                input["values"] = Value::Object(fields);
+                input
+            }
+            _ => continue,
+        };
+        options.insert(key.clone(), view);
+    }
+    visible["optionValues"] = Value::Object(options);
+    visible
+}
 
 /// Restrict remote edits to task selection and presentation.
 /// Host actions, schedules and saved device paths remain local.
@@ -94,7 +136,7 @@ impl AppConfigState {
                             .as_array()
                             .into_iter()
                             .flatten()
-                            .map(|task| select(task, TASK))
+                            .map(|task| task_view(task, self.interface()))
                             .collect(),
                     );
                     public
@@ -137,6 +179,15 @@ fn find<'a>(items: &'a mut Value, id: &str) -> Result<&'a mut Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exclude_secret_and_local_input_fields() {
+        let project = json!({"option":{"form":{"inputs":[{"name":"password","password":true},{"name":"path","input_type":"file"},{"name":"label"}]}}});
+        let task = json!({"optionValues":{"form":{"type":"input","values":{"password":"secret","path":"secret","label":"visible"},"encryptedValues":{"password":"secret"}}}});
+        let view = task_view(&task, Some(&project));
+        assert!(!view.to_string().contains("secret"));
+        assert_eq!(view["optionValues"]["form"]["values"]["label"], "visible");
+    }
+
     #[test]
     fn internal_fields_never_round_trip() {
         let dir = std::env::temp_dir().join(format!(

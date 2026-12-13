@@ -148,23 +148,23 @@ mod tests {
             sessions: sessions.clone(),
             actual_port: 12701,
             allow_lan_access: false,
-            app_config: Arc::new(AppConfigState::default()),
+            app_config: Arc::new(AppConfigState::open(
+                std::path::Path::new("missing"),
+                std::path::Path::new("missing"),
+            )),
             maa_state: Arc::default(),
             events: Arc::new(EventBus::new(16)),
             aggregator: Arc::new(AggregatorState::new(None).unwrap()),
         };
         let api = router(state);
-        for route in [
-            "interface",
-            "config",
-            "ws",
-            "heartbeat",
-            "maa/instances/test/screenshot",
-            "background-image",
-            "aggregator/status",
-        ] {
+        for &(method, path) in ENDPOINTS {
+            let route = path
+                .replace(":id", "test")
+                .replace(":task_id", "42")
+                .replace(":hold_id", "42");
             let request = axum::http::Request::builder()
-                .uri(format!("/api/{route}"))
+                .method(method.to_ascii_uppercase().as_str())
+                .uri(format!("/api{route}"))
                 .header("host", "127.0.0.1:12701")
                 .body(Body::empty())
                 .unwrap();

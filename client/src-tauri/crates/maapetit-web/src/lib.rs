@@ -11,7 +11,7 @@ use axum::{
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::IntoResponse,
-    routing::{get, post},
+    routing::post,
     Json, Router,
 };
 #[cfg(not(debug_assertions))]
@@ -596,12 +596,11 @@ fn is_controller_allowed_by_interface(
         .and_then(|pi| pi.get("controller"))
         .and_then(|v| v.as_array())
     else {
-        // interface 尚未加载时拒绝高风险的外部可执行文件控制器（Adb）
-        return !matches!(config, ControllerConfig::Adb { .. });
+        return false;
     };
 
     let expected_type = match config {
-        ControllerConfig::Adb { .. } => "Adb",
+        ControllerConfig::Adb { .. } => return false,
         ControllerConfig::Win32 { .. } => "Win32",
         ControllerConfig::MacOS { .. } => "MacOS",
         ControllerConfig::WlRoots { .. } => "WlRoots",
@@ -618,117 +617,71 @@ fn is_controller_allowed_by_interface(
     })
 }
 
+/// A single table registers business routes and feeds the anonymous-request test.
+macro_rules! protected_routes {
+    ($($method:ident $path:literal => $handler:path),+ $(,)?) => {
+        fn business_routes()->Router<WebState>{
+            Router::new()$(.route($path,axum::routing::$method($handler)))+
+        }
+        #[cfg(test)]
+        const ENDPOINTS:&[(&str,&str)]=&[$((stringify!($method),$path)),+];
+    };
+}
+protected_routes! {
+    post "/aggregator/fetch" => handle_aggregator_fetch,
+    get "/aggregator/icon" => handle_aggregator_icon,
+    post "/aggregator/mutate" => handle_aggregator_mutate,
+    get "/aggregator/status" => handle_aggregator_status,
+    post "/aggregator/cache/clear" => handle_aggregator_clear,
+    get "/interface" => handle_get_interface,
+    get "/account-state" => handle_get_account_state,
+    get "/redeem-codes" => handle_get_redeem_codes_state,
+    post "/redeem-codes/status" => handle_set_redeem_code_status,
+    get "/fishing-stats" => handle_get_fishing_stats,
+    post "/fishing-stats/clear" => handle_clear_fishing_stats,
+    get "/harvest-stats" => handle_get_harvest_stats,
+    post "/harvest-stats/clear" => handle_clear_harvest_stats,
+    get "/config" => handle_get_config,
+    put "/config" => handle_put_config,
+    post "/config" => handle_put_config,
+    get "/background-image" => handle_get_background_image,
+    get "/ws" => handle_ws_upgrade,
+    get "/maa/state" => handle_get_maa_state,
+    get "/maa/initialized" => handle_get_maa_initialized,
+    get "/maa/devices" => handle_get_adb_devices,
+    get "/maa/windows" => handle_get_win32_windows,
+    get "/maa/wlroots-sockets" => handle_get_wlroots_sockets,
+    get "/maa/gamescope-instances" => handle_get_gamescope_instances,
+    put "/maa/instances/:id" => handle_create_instance,
+    delete "/maa/instances/:id" => handle_destroy_instance,
+    post "/maa/instances/:id/connect" => handle_connect_controller,
+    post "/maa/instances/:id/disconnect" => handle_release_controller,
+    post "/maa/instances/:id/window-hold" => handle_acquire_window_hold,
+    delete "/maa/instances/:id/window-hold/:hold_id" => handle_release_window_hold,
+    post "/maa/instances/:id/resource/load" => handle_load_resource,
+    post "/maa/instances/:id/tasks/run" => handle_run_task,
+    post "/maa/instances/:id/tasks/start" => handle_start_tasks,
+    post "/maa/instances/:id/tasks/stop" => handle_stop_task,
+    post "/maa/instances/:id/tasks/:task_id/pipeline" => handle_override_pipeline,
+    post "/maa/instances/:id/agent/stop" => handle_stop_agent,
+    post "/maa/instances/:id/click" => handle_post_click,
+    post "/maa/instances/:id/screenshot" => handle_get_screenshot,
+    post "/maa/instances/:id/screenshot/subscribe" => handle_screenshot_subscribe,
+    post "/maa/instances/:id/screenshot/unsubscribe" => handle_screenshot_unsubscribe,
+    get "/logs" => handle_get_all_logs,
+    post "/logs/:id" => handle_push_log,
+    delete "/logs/:id" => handle_clear_instance_logs,
+    get "/heartbeat" => handle_heartbeat,
+    get "/system/is-elevated" => handle_is_elevated,
+    get "/assets/project" => handle_project_asset,
+    delete "/session" => session::logout,
+}
+
 /// Build the application independently of listener ownership.
 fn router(state: WebState) -> Router {
     let actual_port = state.actual_port;
     let allow_lan_access = state.allow_lan_access;
-    // API 路由（统一附加来源白名单校验，拦截跨站请求与简单 POST CSRF）
-    let api_routes = Router::new()
-        .route("/aggregator/fetch", post(handle_aggregator_fetch))
-        .route("/aggregator/icon", get(handle_aggregator_icon))
-        .route("/aggregator/mutate", post(handle_aggregator_mutate))
-        .route("/aggregator/status", get(handle_aggregator_status))
-        .route("/aggregator/cache/clear", post(handle_aggregator_clear))
-        // 配置 & 接口
-        .route("/interface", get(handle_get_interface))
-        .route("/account-state", get(handle_get_account_state))
-        .route("/redeem-codes", get(handle_get_redeem_codes_state))
-        .route("/redeem-codes/status", post(handle_set_redeem_code_status))
-        .route("/fishing-stats", get(handle_get_fishing_stats))
-        .route("/fishing-stats/clear", post(handle_clear_fishing_stats))
-        .route("/harvest-stats", get(handle_get_harvest_stats))
-        .route("/harvest-stats/clear", post(handle_clear_harvest_stats))
-        .route(
-            "/config",
-            get(handle_get_config)
-                .put(handle_put_config)
-                .post(handle_put_config),
-        )
-        .route("/background-image", get(handle_get_background_image))
-        // WebSocket 实时推送
-        .route("/ws", get(handle_ws_upgrade))
-        // Maa 状态查询
-        .route("/maa/state", get(handle_get_maa_state))
-        .route("/maa/initialized", get(handle_get_maa_initialized))
-        // Maa 设备扫描
-        .route("/maa/devices", get(handle_get_adb_devices))
-        .route("/maa/windows", get(handle_get_win32_windows))
-        .route("/maa/wlroots-sockets", get(handle_get_wlroots_sockets))
-        .route(
-            "/maa/gamescope-instances",
-            get(handle_get_gamescope_instances),
-        )
-        // Maa 实例管理
-        .route(
-            "/maa/instances/:id",
-            axum::routing::put(handle_create_instance).delete(handle_destroy_instance),
-        )
-        // Maa 实例操作（通过 instance_id 路径参数）
-        .route(
-            "/maa/instances/:id/connect",
-            axum::routing::post(handle_connect_controller),
-        )
-        .route(
-            "/maa/instances/:id/disconnect",
-            axum::routing::post(handle_release_controller),
-        )
-        .route(
-            "/maa/instances/:id/window-hold",
-            axum::routing::post(handle_acquire_window_hold),
-        )
-        .route(
-            "/maa/instances/:id/window-hold/:hold_id",
-            axum::routing::delete(handle_release_window_hold),
-        )
-        .route(
-            "/maa/instances/:id/resource/load",
-            axum::routing::post(handle_load_resource),
-        )
-        .route(
-            "/maa/instances/:id/tasks/run",
-            axum::routing::post(handle_run_task),
-        )
-        .route(
-            "/maa/instances/:id/tasks/start",
-            axum::routing::post(handle_start_tasks),
-        )
-        .route(
-            "/maa/instances/:id/tasks/stop",
-            axum::routing::post(handle_stop_task),
-        )
-        .route(
-            "/maa/instances/:id/tasks/:task_id/pipeline",
-            axum::routing::post(handle_override_pipeline),
-        )
-        .route(
-            "/maa/instances/:id/agent/stop",
-            axum::routing::post(handle_stop_agent),
-        )
-        .route(
-            "/maa/instances/:id/click",
-            axum::routing::post(handle_post_click),
-        )
-        .route("/maa/instances/:id/screenshot", post(handle_get_screenshot))
-        .route(
-            "/maa/instances/:id/screenshot/subscribe",
-            axum::routing::post(handle_screenshot_subscribe),
-        )
-        .route(
-            "/maa/instances/:id/screenshot/unsubscribe",
-            axum::routing::post(handle_screenshot_unsubscribe),
-        )
-        // 运行日志（跨刷新持久化）
-        .route("/logs", get(handle_get_all_logs))
-        .route(
-            "/logs/:id",
-            axum::routing::post(handle_push_log).delete(handle_clear_instance_logs),
-        )
-        // 心跳
-        .route("/heartbeat", get(handle_heartbeat))
-        // 系统信息
-        .route("/system/is-elevated", get(handle_is_elevated))
-        .route("/assets/project", get(handle_project_asset))
-        .route("/session", axum::routing::delete(session::logout))
+    let api_routes = business_routes()
         .layer(middleware::from_fn_with_state(
             state.clone(),
             session::require,

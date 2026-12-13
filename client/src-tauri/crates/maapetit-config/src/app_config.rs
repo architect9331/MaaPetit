@@ -49,7 +49,6 @@ pub struct ConfigRecoveryNotice {
 }
 
 /// 应用配置状态（供 HTTP server 使用）
-#[derive(Default)]
 pub struct AppConfigState {
     /// 已加载（含 import 合并、注释剥离）的 interface.json 内容
     interface: Option<serde_json::Value>,
@@ -124,7 +123,12 @@ impl AppConfigState {
         let mut state = Self {
             base: base.into(),
             data: data.into(),
-            ..Self::default()
+            interface: None,
+            translations: HashMap::new(),
+            project_name: None,
+            config: Mutex::default(),
+            recovery_notice: Mutex::default(),
+            next_backup_allowed_at: Mutex::default(),
         };
         state.load_interface(base);
         state.load_config(data);
