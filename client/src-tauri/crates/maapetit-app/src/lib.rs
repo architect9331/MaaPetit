@@ -3,6 +3,77 @@ use maapetit_config::AppConfigState;
 use maapetit_maa::{AgentConfig, EventBus, MaaState, TaskStart};
 use std::sync::Arc;
 
+/// Developer-only tasks cannot be appended to an existing queue.
+pub fn check_entry(project: &AppConfigState, entry: &str, group: bool) -> Result<(), String> {
+    let developer = entry == "MaaPetit_RouteTest"
+        || project.interface().is_some_and(|pi| {
+            options::items(&pi["task"])
+                .iter()
+                .any(|def| def["entry"] == entry && def["developer_only"] == true)
+        });
+    if developer && (!group || project.snapshot().value["settings"]["devMode"] != true) {
+        return Err("开发者任务必须在本地启用开发模式后通过任务组启动".into());
+    }
+    Ok(())
+}
+
+/// Only the local project and user preferences can enable diagnostics or choose endpoints.
+fn environment(project: &AppConfigState, request: &mut TaskStart) {
+    let snapshot = project.snapshot();
+    let settings = &snapshot.value["settings"];
+    let pi = project.interface().unwrap_or(&serde_json::Value::Null);
+    let version = pi["version"].as_str().unwrap_or_default();
+    let env = request.pi_envs.get_or_insert_with(Default::default);
+    env.retain(|key, _| {
+        matches!(
+            key.as_str(),
+            "PI_INTERFACE_VERSION"
+                | "PI_CLIENT_NAME"
+                | "PI_CLIENT_VERSION"
+                | "PI_CLIENT_LANGUAGE"
+                | "PI_CLIENT_MAAFW_VERSION"
+                | "PI_CONTROLLER"
+                | "PI_RESOURCE"
+                | "PI_VERSION"
+        )
+    });
+    let reports =
+        !cfg!(debug_assertions) && !version.contains("DEBUG") && !version.contains("-ci.");
+    for (key, enabled) in [
+        ("PI_MAAPETIT_DEV_MODE", settings["devMode"] == true),
+        (
+            "PI_MAAPETIT_ROUTE_TELEMETRY",
+            reports && settings["helpImproveRouteTelemetry"] == true,
+        ),
+        (
+            "PI_MAAPETIT_COASTAL_SAMPLES",
+            reports && settings["helpImproveCoastalSamples"] == true,
+        ),
+        (
+            "PI_MAAPETIT_BLESSING_STATS",
+            reports && settings["helpImproveBlessingStats"] == true,
+        ),
+    ] {
+        env.insert(key.into(), if enabled { "1" } else { "0" }.into());
+    }
+    env.insert(
+        "PI_MAAPETIT_COASTAL_UPLOAD_URL".into(),
+        pi["telemetry"]["sentry"]["coastal_sample_endpoint"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    );
+    env.insert("PI_MAAPETIT_APP_VERSION".into(), version.into());
+    env.insert(
+        "PI_MAAPETIT_RUN_PLAN".into(),
+        serde_json::json!({
+            "schema_version":1,"id":uuid::Uuid::new_v4().to_string(),"instance":request.instance_id,
+            "entries":request.tasks.iter().map(|task|task.entry.as_str()).collect::<Vec<_>>()
+        })
+        .to_string(),
+    );
+}
+
 /// Launch parameters resolved against the immutable project.
 pub struct RunPlan(TaskStart);
 
@@ -13,6 +84,7 @@ impl RunPlan {
             return Err("实例和任务不能为空".into());
         }
         for task in &request.tasks {
+            check_entry(project, &task.entry, true)?;
             if task.entry.trim().is_empty() {
                 return Err("任务入口不能为空".into());
             }
@@ -33,13 +105,7 @@ impl RunPlan {
         }
         request.cwd = project.base().to_string_lossy().into_owned();
         request.agent_configs = resolve_agents(request.agent_configs, project.interface())?;
-        if let Some(env) = &request.pi_envs {
-            if env.keys().any(|k| {
-                !k.starts_with("PI_") || !k.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
-            }) {
-                return Err("无效的 Agent 环境变量".into());
-            }
-        }
+        environment(project, &mut request);
         Ok(Self(request))
     }
 
@@ -158,7 +224,7 @@ mod tests {
     }
 }
 
-pub mod schedule;
 mod options;
 mod runner;
+pub mod schedule;
 pub use runner::unattended;

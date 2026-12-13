@@ -403,6 +403,7 @@ pub fn maa_destroy_resource(
 
 #[tauri::command]
 pub fn maa_run_task(
+    project: State<'_, Arc<AppConfigState>>,
     events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
@@ -410,7 +411,7 @@ pub fn maa_run_task(
     pipeline_override: String,
     selected_task_id: Option<String>,
 ) -> Result<i64, String> {
-    info!("maa_run_task called, entry: {}", entry);
+    maapetit_app::check_entry(&project, &entry, false)?;
     let result = maapetit_maa::run_task(
         events.inner(),
         state.inner(),

@@ -17,13 +17,10 @@ import type {
 import { loggers } from '@/utils/logger';
 import { redactSecretsInText } from '@/utils/passwordOptionValues';
 import { isTauri } from '@/utils/paths';
-import { randomUUID } from '@/utils/randomUUID';
 import i18n from '@/i18n';
 import { apiDelete, apiGet, apiPost, apiPut, getApiBase } from '@/utils/backendApi';
 import * as wsService from '@/services/wsService';
 import { useAppStore } from '@/stores/appStore';
-import { isDeveloperTask, ROUTE_TEST_ENTRY } from '@/utils/developerTasks';
-import { isTelemetryBlockedByBuild } from '@/services/telemetryService';
 
 const log = loggers.maa;
 
@@ -446,10 +443,6 @@ export const maaService = {
     pipelineOverride: string = '{}',
     selectedTaskId?: string,
   ): Promise<number> {
-    const { projectInterface } = useAppStore.getState();
-    if (entry === ROUTE_TEST_ENTRY || isDeveloperTask(projectInterface?.task.find((def) => def.entry === entry))) {
-      throw new Error('开发者任务请在停止当前任务后，通过任务列表启动。');
-    }
     log.info(
       '运行任务, 实例:',
       instanceId,
@@ -594,18 +587,6 @@ export const maaService = {
     controllerInfo?: ControllerTelemetryInfo,
     logRedactSecrets?: string[],
   ): Promise<number[]> {
-    const {
-      devMode,
-      projectInterface,
-      helpImproveRouteTelemetry,
-      helpImproveCoastalSamples,
-      helpImproveBlessingStats,
-    } = useAppStore.getState();
-    const hasDeveloperTask = tasks.some((task) => task.entry === ROUTE_TEST_ENTRY ||
-      isDeveloperTask(projectInterface?.task.find((def) => def.entry === task.entry)));
-    if (hasDeveloperTask && !devMode) {
-      throw new Error('路线测试需要开启设置中的开发模式。');
-    }
     if (document.documentElement.dataset.maapetitStarting === 'yes')
       throw new Error('已有任务正在启动，请稍候。');
     document.documentElement.dataset.maapetitStarting = 'yes';
@@ -616,24 +597,6 @@ export const maaService = {
       // 是否还在执行以 MaaTaskerRunning 的实时结果为准。
       if (Object.values(state.instances).some(item => item.isRunning))
         throw new Error('请先停止正在运行的任务组，再启动日常或辅助功能。');
-    const coastalSamplesEnabled =
-      !isTelemetryBlockedByBuild(projectInterface) && helpImproveCoastalSamples;
-    piEnvs = {
-      ...piEnvs,
-      PI_MAAPETIT_DEV_MODE: devMode ? '1' : '0',
-      PI_MAAPETIT_ROUTE_TELEMETRY: helpImproveRouteTelemetry ? '1' : '0',
-      PI_MAAPETIT_COASTAL_SAMPLES: coastalSamplesEnabled ? '1' : '0',
-      PI_MAAPETIT_COASTAL_UPLOAD_URL:
-        projectInterface?.telemetry?.sentry?.coastal_sample_endpoint ?? '',
-      PI_MAAPETIT_APP_VERSION: projectInterface?.version ?? '',
-      PI_MAAPETIT_BLESSING_STATS: helpImproveBlessingStats ? '1' : '0',
-      PI_MAAPETIT_RUN_PLAN: JSON.stringify({
-        schema_version: 1,
-        id: randomUUID(),
-        instance: instanceId,
-        entries: tasks.map(task => task.entry),
-      }),
-    };
     log.info('启动任务, 实例:', instanceId, ', 任务数:', tasks.length, ', cwd:', cwd || '.');
     tasks.forEach((task, i) => {
       const override =

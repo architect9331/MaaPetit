@@ -1183,6 +1183,12 @@ async fn handle_run_task(
     axum::extract::Path(instance_id): axum::extract::Path<String>,
     Json(tasks): Json<Vec<TaskConfig>>,
 ) -> impl IntoResponse {
+    if tasks
+        .iter()
+        .any(|task| maapetit_app::check_entry(&state.app_config, &task.entry, false).is_err())
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let mut task_ids = Vec::new();
     let maa = state.maa_state;
 
