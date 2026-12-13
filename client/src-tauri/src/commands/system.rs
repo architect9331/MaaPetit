@@ -7,11 +7,25 @@ use tauri::{Manager, State};
 use maapetit_core::{self as runtime, MouseHotkeyBinding, SystemInfo, WebView2DirInfo};
 use maapetit_maa::{EventBus, FailureNotice, MaaState};
 
+/// The desktop owns at most one serving task.
+type Web = std::sync::Mutex<Option<maapetit_web::ServerHandle>>;
+
+fn listener(state: &Web) -> Option<(u16, bool)> {
+    state.lock().ok()?.as_ref()?.listener()
+}
+
 /// 退出或重启前的统一收尾：在核心清理之外一并销毁桌面悬浮窗。
 ///
 /// 各子步骤均幂等，可安全在 `restart_app`、`restart_as_admin` 与 `RunEvent::Exit` 中重复调用。
 pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
-    maapetit_web::shutdown_web_server();
+    if let Some(server) = app_handle
+        .try_state::<Web>()
+        .and_then(|web| web.lock().ok()?.take())
+    {
+        if let Err(error) = tauri::async_runtime::block_on(server.stop()) {
+            log::error!("Web shutdown: {error}");
+        }
+    }
     runtime::cleanup_core_before_exit(
         app_handle
             .try_state::<Arc<MaaState>>()
@@ -220,14 +234,19 @@ pub fn get_os() -> String {
 }
 
 #[tauri::command]
-pub async fn get_web_server_port() -> u16 {
-    maapetit_web::get_web_server_port().await
+pub fn get_web_server_port(web: State<'_, Web>) -> u16 {
+    listener(&web).map_or(0, |v| v.0)
 }
 
 /// 查询实际监听状态和当前网卡，避免在主线程枚举网卡。
 #[tauri::command]
-pub async fn get_web_server_info() -> Result<maapetit_web::WebServerInfo, String> {
-    maapetit_web::get_web_server_info().await
+pub async fn get_web_server_info(
+    web: State<'_, Web>,
+) -> Result<maapetit_web::WebServerInfo, String> {
+    let addr = listener(&web);
+    tauri::async_runtime::spawn_blocking(move || maapetit_web::web_server_info(addr))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

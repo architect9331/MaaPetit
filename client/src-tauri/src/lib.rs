@@ -236,55 +236,28 @@ pub fn run() {
             );
             app.manage(aggregator.clone());
 
-            // 启动 HTTP Web 服务器（后台 tokio 任务，不阻塞 Tauri 启动）
-            {
-                let maa_clone = maa_state.clone();
-                let cfg_clone = app_config.clone();
-                let events_clone = events.clone();
-                let aggregator_clone = aggregator.clone();
-                let restart_handle = app.handle().clone();
-
-                let settings = app_config.snapshot().value;
-                let settings_obj = settings.get("settings");
-
-                let web_server_enabled = settings_obj
-                    .and_then(|s| s.get("webServerEnabled"))
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-
-                let allow_lan_access = settings_obj
-                    .and_then(|s| s.get("allowLanAccess"))
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-
-                let web_port = settings_obj
-                    .and_then(|s| s.get("webServerPort"))
-                    .and_then(|v| v.as_u64())
-                    .and_then(|v| u16::try_from(v).ok())
-                    .filter(|&p| p > 0)
-                    .unwrap_or(maapetit_web::DEFAULT_PORT);
-
-                maapetit_web::set_web_server_enabled(web_server_enabled);
-
-                drop(settings);
-
-                if web_server_enabled {
-                    tauri::async_runtime::spawn(async move {
-                        maapetit_web::start_web_server(
-                            cfg_clone,
-                            maa_clone,
-                            events_clone,
-                            aggregator_clone,
-                            web_port,
-                            allow_lan_access,
-                            Some(Arc::new(move || {
-                                commands::system::restart_as_admin(restart_handle.clone())
-                            })),
-                        )
-                        .await;
-                    });
-                }
-            }
+            let settings = maapetit_web::WebSettings::desktop(&app_config.snapshot().value);
+            let server = if settings.enabled {
+                tauri::async_runtime::block_on(async {
+                    match maapetit_web::WebServer::bind(
+                        settings,
+                        true,
+                        app_config.clone(),
+                        maa_state.clone(),
+                        events.clone(),
+                        aggregator.clone(),
+                    ) {
+                        Ok(server) => Some(server.spawn()),
+                        Err(err) => {
+                            log::error!("Web service unavailable: {err}");
+                            None
+                        }
+                    }
+                })
+            } else {
+                None
+            };
+            app.manage(std::sync::Mutex::new(server));
 
             // 启动时异步清理 cache/old 目录（更新残留的旧文件），不阻塞应用启动
             if let Ok(data_dir) = runtime::get_data_dir() {

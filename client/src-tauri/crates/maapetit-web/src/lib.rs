@@ -4,10 +4,7 @@
 //! 与 Tauri invoke IPC 并列，实现同一套后端状态的双通道访问。
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant};
-
+use std::sync::Arc;
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
@@ -37,152 +34,12 @@ use maapetit_maa::{
 };
 use maapetit_storage::normalize_path;
 
-/// 获取 Web 服务器实际监听端口
-///
-/// 若服务器尚未完成绑定，最多等待 5 秒后返回（0 表示超时未启动或用户手动禁用）。
-pub async fn get_web_server_port() -> u16 {
-    if !is_web_server_enabled() {
-        return 0;
-    }
-    let port = get_actual_port();
-    if port != 0 {
-        return port;
-    }
-    for _ in 0..50 {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let port = get_actual_port();
-        if port != 0 {
-            return port;
-        }
-    }
-    0
-}
-
-/// 查询实际监听状态和当前网卡，避免在主线程枚举网卡。
-pub async fn get_web_server_info() -> Result<WebServerInfo, String> {
-    tokio::task::spawn_blocking(web_server_info)
-        .await
-        .map_err(|err| err.to_string())
-}
-
-/// 外部宿主注入的“以管理员权限重启”回调（桌面壳挂载；无头模式可为 `None`）。
-pub type RestartAsAdminHook = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
-
+mod server;
+pub use server::{ServerHandle, WebServer, WebSettings};
 /// Web 服务器默认监听端口
 pub const DEFAULT_PORT: u16 = 12701;
 /// 端口搜索范围上限
 const MAX_PORT_ATTEMPTS: u16 = 10;
-
-/// 全局存储 Web 服务器是否已启用（由配置控制，默认关闭以缩小本地攻击面）
-static WEB_SERVER_ENABLED: AtomicBool = AtomicBool::new(false);
-
-/// 绑定成功后同时发布实际端口和监听范围，避免混用待重启的配置。
-static LISTENER: Mutex<Option<(u16, bool)>> = Mutex::new(None);
-
-/// 获取 Web 服务器是否已启用
-fn is_web_server_enabled() -> bool {
-    WEB_SERVER_ENABLED.load(Ordering::Relaxed)
-}
-
-/// 设置 Web 服务器启用状态
-pub fn set_web_server_enabled(value: bool) {
-    WEB_SERVER_ENABLED.store(value, Ordering::Relaxed);
-}
-
-/// 获取 Web 服务器实际监听端口（0 表示尚未启动或启动失败）
-fn get_actual_port() -> u16 {
-    LISTENER.lock().unwrap().map_or(0, |(port, _)| port)
-}
-
-/// Web 服务器生命周期控制：支持在应用退出或重启前同步触发停服并等待监听套接字关闭，
-/// 避免新拉起的进程在旧进程退出前抢绑同一端口时被迫回退到 `port + 1`。
-#[derive(Default)]
-struct ServerLifecycleState {
-    running: bool,
-    shutdown_requested: bool,
-    shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
-}
-
-struct ServerLifecycle {
-    state: Mutex<ServerLifecycleState>,
-    stopped: Condvar,
-}
-
-impl ServerLifecycle {
-    fn new() -> Self {
-        Self {
-            state: Mutex::new(ServerLifecycleState::default()),
-            stopped: Condvar::new(),
-        }
-    }
-
-    /// 标记服务器开始运行并返回停服信号接收端；若停服已被提前请求则返回 None。
-    fn register(&self) -> Option<(tokio::sync::oneshot::Receiver<()>, ServerRunningGuard<'_>)> {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.shutdown_requested {
-            return None;
-        }
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        guard.running = true;
-        guard.shutdown_tx = Some(tx);
-        Some((rx, ServerRunningGuard { lifecycle: self }))
-    }
-
-    /// 触发停服并等待监听套接字释放（最多等待 `timeout`）。可重复安全调用。
-    fn shutdown(&self, timeout: Duration) {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.shutdown_requested = true;
-        if let Some(tx) = guard.shutdown_tx.take() {
-            let _ = tx.send(());
-        }
-        let deadline = Instant::now() + timeout;
-        while guard.running {
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                log::warn!("Timed out waiting for web server shutdown");
-                break;
-            };
-            let (next_guard, wait_res) = self
-                .stopped
-                .wait_timeout(guard, remaining)
-                .unwrap_or_else(|e| e.into_inner());
-            guard = next_guard;
-            if wait_res.timed_out() && guard.running {
-                log::warn!("Timed out waiting for web server shutdown");
-                break;
-            }
-        }
-        *LISTENER.lock().unwrap() = None;
-    }
-}
-
-struct ServerRunningGuard<'a> {
-    lifecycle: &'a ServerLifecycle,
-}
-
-impl Drop for ServerRunningGuard<'_> {
-    fn drop(&mut self) {
-        *LISTENER.lock().unwrap() = None;
-        let mut guard = self
-            .lifecycle
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        guard.running = false;
-        guard.shutdown_tx = None;
-        self.lifecycle.stopped.notify_all();
-    }
-}
-
-static SERVER_LIFECYCLE: OnceLock<ServerLifecycle> = OnceLock::new();
-
-fn server_lifecycle() -> &'static ServerLifecycle {
-    SERVER_LIFECYCLE.get_or_init(ServerLifecycle::new)
-}
-
-/// 停止内置 Web 服务器并等待监听端口释放（退出 / 重启前调用）。
-pub fn shutdown_web_server() {
-    server_lifecycle().shutdown(Duration::from_secs(2));
-}
 
 /// 创建并绑定不可被子进程继承的异步 TcpListener。
 ///
@@ -219,8 +76,6 @@ fn disable_socket_inheritance(listener: &std::net::TcpListener) -> std::io::Resu
 }
 
 /// 探测本机局域网 IP（UDP 连接不发送数据，仅通过路由表推导本地地址）
-static LOCAL_LAN_IP: OnceLock<Option<String>> = OnceLock::new();
-
 fn detect_local_ip() -> Option<Ipv4Addr> {
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("223.5.5.5:80").ok()?;
@@ -228,13 +83,6 @@ fn detect_local_ip() -> Option<Ipv4Addr> {
         IpAddr::V4(ip) => Some(ip),
         IpAddr::V6(_) => None,
     }
-}
-
-// 仅供 Origin 校验使用，设置页单独查询当前网卡。
-fn get_local_ip() -> Option<&'static str> {
-    LOCAL_LAN_IP
-        .get_or_init(|| detect_local_ip().map(|ip| ip.to_string()))
-        .as_deref()
 }
 
 #[derive(serde::Serialize)]
@@ -341,8 +189,7 @@ fn rank_addresses(mut addresses: Vec<LanAddress>, route: Option<Ipv4Addr>) -> Ve
     addresses
 }
 
-fn web_server_info() -> WebServerInfo {
-    let listener = *LISTENER.lock().unwrap();
+pub fn web_server_info(listener: Option<(u16,bool)>) -> WebServerInfo {
     let allow_lan_access = listener.is_some_and(|(_, lan)| lan);
     let mut addresses = Vec::new();
     if allow_lan_access {
@@ -556,7 +403,6 @@ struct WebState {
     app_config: Arc<AppConfigState>,
     maa_state: Arc<MaaState>,
     events: Arc<EventBus>,
-    on_restart_as_admin: Option<RestartAsAdminHook>,
     actual_port: u16,
     allow_lan_access: bool,
 }
@@ -584,7 +430,7 @@ fn is_lan_host(host: &str) -> bool {
         };
     }
     trimmed.to_ascii_lowercase().ends_with(".local")
-        || get_local_ip().is_some_and(|lan| trimmed.eq_ignore_ascii_case(lan))
+        || detect_local_ip().is_some_and(|lan| trimmed == lan.to_string())
 }
 
 /// 校验浏览器 Origin 是否在允许的本地/Tauri/局域网白名单内。
@@ -813,126 +659,10 @@ fn is_allowed_background_image_ext(ext: &str) -> bool {
     )
 }
 
-/// 启动 Web 服务器（在独立的 tokio 任务中运行，不阻塞宿主启动）
-///
-/// `allow_lan_access` 为 true 时绑定 0.0.0.0（局域网可访问），否则绑定 127.0.0.1（仅本机）。
-pub async fn start_web_server(
-    app_config: Arc<AppConfigState>,
-    maa_state: Arc<MaaState>,
-    events: Arc<EventBus>,
-    aggregator: Arc<AggregatorState>,
-    port: u16,
-    allow_lan_access: bool,
-    on_restart_as_admin: Option<RestartAsAdminHook>,
-) {
-    let Some((mut shutdown_rx, _running_guard)) = server_lifecycle().register() else {
-        log::info!("Web server startup skipped because shutdown was already requested");
-        return;
-    };
-
-    let (bind_host, bind_ip) = if allow_lan_access {
-        ("0.0.0.0", IpAddr::V4(Ipv4Addr::UNSPECIFIED))
-    } else {
-        ("127.0.0.1", IpAddr::V4(Ipv4Addr::LOCALHOST))
-    };
-
-    // 端口绑定策略：
-    // 1. 先对默认端口重试几次（处理开发热重载或重启瞬间旧进程尚未完全释放的瞬态冲突）
-    // 2. 若仍失败，尝试后续端口（port+1, port+2, ...）
-    let listener = {
-        let mut result = None;
-
-        // Phase 1: 重试默认端口（最多 3 次，间隔 1s）
-        for attempt in 0..3 {
-            if shutdown_rx.try_recv().is_ok() {
-                log::info!("Web server bind aborted due to shutdown");
-                return;
-            }
-            let addr = SocketAddr::new(bind_ip, port);
-            match bind_non_inheritable_listener(addr) {
-                Ok(l) => {
-                    result = Some((l, port));
-                    break;
-                }
-                Err(e) => {
-                    log::warn!(
-                        "Web server bind attempt {}/3 on port {}: {}, retrying in 1s...",
-                        attempt + 1,
-                        port,
-                        e
-                    );
-                    tokio::select! {
-                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-                        _ = &mut shutdown_rx => {
-                            log::info!("Web server bind retry interrupted by shutdown");
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Phase 2: 默认端口不可用，尝试递增端口
-        if result.is_none() {
-            for offset in 1..MAX_PORT_ATTEMPTS {
-                if shutdown_rx.try_recv().is_ok() {
-                    log::info!("Web server fallback bind aborted due to shutdown");
-                    return;
-                }
-                let Some(try_port) = port.checked_add(offset) else {
-                    break;
-                };
-                let addr = SocketAddr::new(bind_ip, try_port);
-                match bind_non_inheritable_listener(addr) {
-                    Ok(l) => {
-                        result = Some((l, try_port));
-                        break;
-                    }
-                    Err(e) => {
-                        log::warn!("Web server port {} unavailable: {}", try_port, e);
-                    }
-                }
-            }
-        }
-
-        result
-    };
-
-    let Some((listener, actual_port)) = listener else {
-        log::error!(
-            "Web server failed to bind on any port in range {}-{}",
-            port,
-            port.saturating_add(MAX_PORT_ATTEMPTS - 1)
-        );
-        return;
-    };
-
-    *LISTENER.lock().unwrap() = Some((actual_port, allow_lan_access));
-    if actual_port != port {
-        log::info!(
-            "Web server listening on http://{}:{} (fallback from default port {})",
-            bind_host,
-            actual_port,
-            port
-        );
-    } else {
-        log::info!(
-            "Web server listening on http://{}:{}",
-            bind_host,
-            actual_port
-        );
-    }
-
-    let state = WebState {
-        aggregator,
-        app_config,
-        maa_state,
-        events,
-        on_restart_as_admin,
-        actual_port,
-        allow_lan_access,
-    };
-
+/// Build the application independently of listener ownership.
+fn router(state:WebState) -> Router {
+    let actual_port=state.actual_port;
+    let allow_lan_access=state.allow_lan_access;
     // API 路由（统一附加来源白名单校验，拦截跨站请求与简单 POST CSRF）
     let api_routes = Router::new()
         .route("/aggregator/fetch", post(handle_aggregator_fetch))
@@ -1038,10 +768,6 @@ pub async fn start_web_server(
         .route("/heartbeat", get(handle_heartbeat))
         // 系统信息
         .route("/system/is-elevated", get(handle_is_elevated))
-        .route(
-            "/system/restart-as-admin",
-            axum::routing::post(handle_restart_as_admin),
-        )
         // 本地文件代理（浏览器通过此端点访问 exe 目录下的资源文件）
         .route("/local-file", get(handle_serve_local_file))
         .layer(middleware::from_fn_with_state(
@@ -1095,20 +821,7 @@ pub async fn start_web_server(
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
         .allow_headers([header::CONTENT_TYPE, header::ACCEPT, header::AUTHORIZATION]);
 
-    let app = app.layer(cors);
-
-    // 在 _running_guard 之前完成并释放 listener，确保 shutdown_web_server() 返回时
-    // 监听套接字已在内核关闭，新启动的进程能直接复用原端口。
-    tokio::select! {
-        res = axum::serve(listener, app) => {
-            if let Err(e) = res {
-                log::error!("Web server error: {}", e);
-            }
-        }
-        _ = &mut shutdown_rx => {
-            log::info!("Web server shutting down on port {}", actual_port);
-        }
-    }
+    app.layer(cors)
 }
 
 // ============================================================================
@@ -1208,7 +921,7 @@ async fn handle_get_interface(State(state): State<WebState>) -> impl IntoRespons
             "translations": translations,
             "basePath": base_path,
             "dataPath": data_path,
-            "webServerPort": get_actual_port(),
+            "webServerPort": state.actual_port,
             "backendOS": std::env::consts::OS,
             "backendArch": std::env::consts::ARCH,
         }))
@@ -1996,26 +1709,6 @@ async fn handle_is_elevated() -> impl IntoResponse {
     .into_response()
 }
 
-/// POST /api/system/restart-as-admin
-/// 以管理员权限重启应用
-async fn handle_restart_as_admin(State(state): State<WebState>) -> impl IntoResponse {
-    let Some(cb) = &state.on_restart_as_admin else {
-        return (
-            StatusCode::NOT_IMPLEMENTED,
-            Json(serde_json::json!({ "error": "当前运行模式不支持以管理员身份重启" })),
-        )
-            .into_response();
-    };
-    match cb() {
-        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": e })),
-        )
-            .into_response(),
-    }
-}
-
 async fn handle_get_account_state() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     maapetit_account::get_account_state()
         .await
@@ -2278,45 +1971,15 @@ async fn handle_aggregator_clear(
 mod listener_lifecycle_tests {
     use super::*;
 
-    #[test]
-    fn lifecycle_shutdown_releases_listener_immediately() {
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("build tokio runtime");
-        let lifecycle = Arc::new(ServerLifecycle::new());
-        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
-
-        let (bound_tx, bound_rx) = std::sync::mpsc::channel();
-        let lifecycle_task = Arc::clone(&lifecycle);
-        let handle = rt.spawn(async move {
-            let (mut shutdown_rx, _guard) = lifecycle_task.register().expect("register server");
-            let listener = bind_non_inheritable_listener(addr).expect("bind listener");
-            let port = listener.local_addr().expect("local addr").port();
-            bound_tx.send(port).expect("send port");
-
-            let app = Router::new().route("/ping", get(|| async { "pong" }));
-            tokio::select! {
-                _ = axum::serve(listener, app) => {}
-                _ = &mut shutdown_rx => {}
-            }
-        });
-
-        let port = bound_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("receive bound port");
-        // Shutdown must wait until the listener is dropped so the same port is immediately free.
-        lifecycle.shutdown(Duration::from_secs(2));
-        let rebound = rt.block_on(async {
-            bind_non_inheritable_listener(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port))
-        });
-        assert!(
-            rebound.is_ok(),
-            "expected port {} to be reusable immediately after shutdown, got {:?}",
-            port,
-            rebound.err()
-        );
-        rt.block_on(handle).expect("join server task");
+    #[tokio::test]
+    async fn lifecycle_shutdown_releases_listener_immediately() {
+        let addr=SocketAddr::from((Ipv4Addr::LOCALHOST,0));
+        let listener=bind_non_inheritable_listener(addr).unwrap();
+        let addr=listener.local_addr().unwrap();
+        let handle=WebServer{listener,router:Router::new(),address:addr}.spawn();
+        assert!(bind_non_inheritable_listener(addr).is_err());
+        handle.stop().await.unwrap();
+        bind_non_inheritable_listener(addr).unwrap();
     }
 
     #[cfg(windows)]

@@ -927,8 +927,7 @@ export const maaService = {
    */
   async restartAsAdmin(): Promise<void> {
     if (!isTauri()) {
-      await apiPost('/system/restart-as-admin');
-      return;
+      throw new Error('请在运行 MaaPetit 的电脑上以管理员权限重启');
     }
     await invoke('restart_as_admin');
   },
