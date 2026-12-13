@@ -362,65 +362,6 @@ export function NotificationSection() {
         </div>
       </div>
 
-      {/* 报告详略与预览 */}
-      <div className="mp-card">
-        <div className="mp-set-row">
-          <div className="mp-set-row-left">
-            <div className="mp-set-row-label">
-              <span>{t('notificationReport.detailLevel')}</span>
-            </div>
-          </div>
-          <div className="mp-set-row-right">
-            <div
-              className="mp-segmented"
-              role="group"
-              aria-label={t('notificationReport.detailLevel')}
-            >
-              {([
-                { value: 'detailed', label: t('notificationReport.detailDetailed') },
-                { value: 'compact', label: t('notificationReport.detailCompact') },
-              ] as const).map((option) => {
-                const active = delivery.detailLevel === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setExternalNotificationDelivery({ detailLevel: option.value })}
-                    className={clsx('mp-segmented-item', active && 'is-active')}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-        <div className="mp-set-row">
-          <div className="mp-set-row-left">
-            <div className="mp-set-row-label">
-              <span>{t('notificationReport.includeFishingStats')}</span>
-            </div>
-          </div>
-          <div className="mp-set-row-right">
-            <SwitchButton
-              ariaLabel={t('notificationReport.includeFishingStats')}
-              value={delivery.includeFishingStats}
-              onChange={(v) => setExternalNotificationDelivery({ includeFishingStats: v })}
-            />
-          </div>
-        </div>
-      </div>
-
-      <div className="mp-card p-4 space-y-3">
-        <h3 className="text-sm font-medium text-text-primary">{t('notificationReport.previewTitle')}</h3>
-        <p className="text-xs text-text-muted">{t('notificationReport.previewHint')}</p>
-        <div className="rounded-lg border border-border bg-bg-primary p-3 text-sm text-text-primary">
-          <div className="font-medium">{preview.title}</div>
-          <div className="mt-1 whitespace-pre-wrap break-words">{preview.content}</div>
-        </div>
-      </div>
-
       {/* 渠道列表头（方案 B） */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-sm font-bold text-text-primary">
@@ -502,7 +443,15 @@ export function NotificationSection() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-text-secondary">{t('notification.channelAutomatic')}</span>
+                  <SwitchButton
+                    ariaLabel={t('notification.channelAutomatic')}
+                    value={config.enabled !== false}
+                    onChange={(enabled) => updateExternalNotificationConfig(config.id, { ...config, enabled })}
+                  />
+                </div>
                 {configured && (
                   <button
                     type="button"
@@ -779,6 +728,65 @@ export function NotificationSection() {
           </div>
         </div>
       )}
+
+      {/* 报告详略与预览 */}
+      <div className="mp-card">
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('notificationReport.detailLevel')}</span>
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <div
+              className="mp-segmented"
+              role="group"
+              aria-label={t('notificationReport.detailLevel')}
+            >
+              {([
+                { value: 'detailed', label: t('notificationReport.detailDetailed') },
+                { value: 'compact', label: t('notificationReport.detailCompact') },
+              ] as const).map((option) => {
+                const active = delivery.detailLevel === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setExternalNotificationDelivery({ detailLevel: option.value })}
+                    className={clsx('mp-segmented-item', active && 'is-active')}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('notificationReport.includeFishingStats')}</span>
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              ariaLabel={t('notificationReport.includeFishingStats')}
+              value={delivery.includeFishingStats}
+              onChange={(v) => setExternalNotificationDelivery({ includeFishingStats: v })}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="mp-card p-4 space-y-3">
+        <h3 className="text-sm font-medium text-text-primary">{t('notificationReport.previewTitle')}</h3>
+        <p className="text-xs text-text-muted">{t('notificationReport.previewHint')}</p>
+        <div className="rounded-lg border border-border bg-bg-primary p-3 text-sm text-text-primary">
+          <div className="font-medium">{preview.title}</div>
+          <div className="mt-1 whitespace-pre-wrap break-words">{preview.content}</div>
+        </div>
+      </div>
     </section>
   );
 }
