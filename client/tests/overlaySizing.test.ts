@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  applyLayoutEventToSnapshot,
   computePhysicalDimensions,
   evaluateViewportCalibration,
   isSameSizeRequest,
@@ -8,6 +9,9 @@ import {
   resolveEffectivePixelRatio,
   sanitizeFitScale,
   sanitizePixelRatio,
+  subscribeDevicePixelRatioChange,
+  type DprMediaQueryLike,
+  type OverlayLayoutSnapshot,
 } from '@/utils/overlaySizing';
 
 describe('overlaySizing', () => {
@@ -233,5 +237,127 @@ describe('overlaySizing', () => {
     // Moving to a 150% monitor invalidates the 125% calibration override
     expect(resolveEffectivePixelRatio(1.5, calibration)).toBe(1.5);
     expect(resolveEffectivePixelRatio(1.0, calibration)).toBe(1.0);
+  });
+
+  it('syncs layoutEvent updates into pending/settled snapshots with sanitized fitScale and new references', () => {
+    expect(
+      applyLayoutEventToSnapshot(null, {
+        appliedWidthPx: 617,
+        appliedHeightPx: 653,
+        fitScale: 0.75,
+      }),
+    ).toBeNull();
+
+    const initial: OverlayLayoutSnapshot = {
+      seq: 3,
+      measured: { cssWidth: 548, cssHeight: 580, headerCssHeight: 36 },
+      requestedPixelRatio: 1.5,
+      appliedWidthPx: 822,
+      appliedHeightPx: 870,
+      fitScale: 1,
+    };
+
+    // Identical geometry keeps the same reference so in-flight calibration is not spuriously invalidated
+    const unchanged = applyLayoutEventToSnapshot(initial, {
+      appliedWidthPx: 822,
+      appliedHeightPx: 870,
+      fitScale: 0.9998,
+    });
+    expect(unchanged).toBe(initial);
+
+    // Backend shrinks fitScale mid-calibration (resyncRequested=false): returns a fresh reference
+    const updated = applyLayoutEventToSnapshot(initial, {
+      appliedWidthPx: 617,
+      appliedHeightPx: 653,
+      fitScale: 0.75,
+    });
+    expect(updated).not.toBe(initial);
+    expect(updated).toEqual({
+      ...initial,
+      appliedWidthPx: 617,
+      appliedHeightPx: 653,
+      fitScale: 0.75,
+    });
+
+    // Calibration against the updated snapshot settles once innerSize reaches 617x653
+    expect(
+      evaluateViewportCalibration({
+        naturalCssWidth: updated!.measured.cssWidth,
+        naturalCssHeight: updated!.measured.cssHeight,
+        requestedPixelRatio: updated!.requestedPixelRatio,
+        appliedWidthPx: updated!.appliedWidthPx,
+        appliedHeightPx: updated!.appliedHeightPx,
+        fitScale: updated!.fitScale,
+        actualInnerWidthPx: 617,
+        actualInnerHeightPx: 653,
+        viewportCssWidth: 411,
+        viewportCssHeight: 435,
+        attemptsUsed: 0,
+      }),
+    ).toEqual({ status: 'settled' });
+  });
+
+  it('removes matchMedia change listeners cleanly on DPR rebind and unmount', () => {
+    interface FakeMediaQuery extends DprMediaQueryLike {
+      query: string;
+      listeners: Set<() => void>;
+      trigger: () => void;
+    }
+
+    const queries: FakeMediaQuery[] = [];
+    let currentDpr = 1.25;
+    let changeCount = 0;
+
+    const matchMediaMock = (query: string): FakeMediaQuery => {
+      const listeners = new Set<() => void>();
+      const mq: FakeMediaQuery = {
+        query,
+        listeners,
+        addEventListener(_type, listener) {
+          listeners.add(listener);
+        },
+        removeEventListener(_type, listener) {
+          listeners.delete(listener);
+        },
+        trigger() {
+          for (const listener of Array.from(listeners)) {
+            listener();
+          }
+        },
+      };
+      queries.push(mq);
+      return mq;
+    };
+
+    const unsubscribe = subscribeDevicePixelRatioChange(
+      () => currentDpr,
+      matchMediaMock,
+      () => {
+        changeCount += 1;
+      },
+    );
+
+    expect(queries).toHaveLength(1);
+    expect(queries[0].query).toBe('(resolution: 1.25dppx)');
+    expect(queries[0].listeners.size).toBe(1);
+
+    // Simulate runtime DPR switch from 1.25 -> 1.50
+    currentDpr = 1.5;
+    queries[0].trigger();
+
+    expect(changeCount).toBe(1);
+    expect(queries[0].listeners.size).toBe(0);
+    expect(queries).toHaveLength(2);
+    expect(queries[1].query).toBe('(resolution: 1.5dppx)');
+    expect(queries[1].listeners.size).toBe(1);
+
+    // Unmount detaches the active listener from the current MediaQueryList
+    unsubscribe();
+    expect(queries[1].listeners.size).toBe(0);
+
+    // Late trigger after unmount does nothing
+    queries[1].trigger();
+    expect(changeCount).toBe(1);
+    expect(queries).toHaveLength(2);
   });
 });

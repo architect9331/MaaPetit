@@ -49,6 +49,24 @@ export interface PixelRatioCalibration {
   effectiveRatio: number;
 }
 
+export interface OverlayLayoutSnapshot {
+  seq: number;
+  measured: OverlayMeasuredSize;
+  requestedPixelRatio: number;
+  appliedWidthPx: number;
+  appliedHeightPx: number;
+  fitScale: number;
+}
+
+export interface DprMediaQueryLike {
+  addEventListener: (
+    type: 'change',
+    listener: () => void,
+    options?: { once?: boolean },
+  ) => void;
+  removeEventListener: (type: 'change', listener: () => void) => void;
+}
+
 export interface ViewportCalibrationInput {
   naturalCssWidth: number;
   naturalCssHeight: number;
@@ -177,6 +195,76 @@ export function resolveEffectivePixelRatio(
     return sanitizePixelRatio(calibration.effectiveRatio, safeDpr);
   }
   return safeDpr;
+}
+
+/**
+ * 将后端推送的 `*-overlay-layout` 几何更新同步到当前快照（存在才更新）。
+ * 若目标物理尺寸或 `fitScale` 有变化则返回新对象引用，供在途异步校准通过引用比较识别过期目标。
+ */
+export function applyLayoutEventToSnapshot(
+  snapshot: OverlayLayoutSnapshot | null,
+  payload: Pick<OverlayLayoutEventPayload, 'appliedWidthPx' | 'appliedHeightPx' | 'fitScale'>,
+): OverlayLayoutSnapshot | null {
+  if (!snapshot) return null;
+  const nextFit = sanitizeFitScale(payload.fitScale);
+  if (
+    snapshot.appliedWidthPx === payload.appliedWidthPx &&
+    snapshot.appliedHeightPx === payload.appliedHeightPx &&
+    Math.abs(snapshot.fitScale - nextFit) <= 1e-6
+  ) {
+    return snapshot;
+  }
+  return {
+    ...snapshot,
+    appliedWidthPx: payload.appliedWidthPx,
+    appliedHeightPx: payload.appliedHeightPx,
+    fitScale: nextFit,
+  };
+}
+
+/**
+ * 订阅当前 `devicePixelRatio` 的 `matchMedia(dppx)` 变化：
+ * 保存当前 `MediaQueryList` 与处理函数，确保每次重绑与卸载时都能准确移除 `change` 监听器。
+ */
+export function subscribeDevicePixelRatioChange(
+  getDevicePixelRatio: () => number,
+  matchMediaFn: ((query: string) => DprMediaQueryLike) | undefined,
+  onChange: () => void,
+): () => void {
+  let mediaQuery: DprMediaQueryLike | null = null;
+  let currentHandler: (() => void) | null = null;
+  let disposed = false;
+
+  const detach = () => {
+    if (mediaQuery && currentHandler) {
+      mediaQuery.removeEventListener('change', currentHandler);
+    }
+    mediaQuery = null;
+    currentHandler = null;
+  };
+
+  const bind = () => {
+    detach();
+    if (disposed || typeof matchMediaFn !== 'function') return;
+    const dpr = sanitizePixelRatio(getDevicePixelRatio(), 1);
+    const nextMediaQuery = matchMediaFn(`(resolution: ${dpr}dppx)`);
+    const nextHandler = () => {
+      detach();
+      if (disposed) return;
+      onChange();
+      bind();
+    };
+    mediaQuery = nextMediaQuery;
+    currentHandler = nextHandler;
+    nextMediaQuery.addEventListener('change', nextHandler, { once: true });
+  };
+
+  bind();
+
+  return () => {
+    disposed = true;
+    detach();
+  };
 }
 
 /**

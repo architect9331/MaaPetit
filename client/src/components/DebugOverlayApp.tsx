@@ -297,7 +297,7 @@ export function DebugOverlayApp() {
           ds.pointerDown = false;
           ds.started = false;
           await invoke('debug_overlay_drag_end').catch(() => {});
-          requestResync();
+          requestResync({ resetCalibration: false });
         }
       })();
     };

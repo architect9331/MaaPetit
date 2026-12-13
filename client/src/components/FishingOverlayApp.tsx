@@ -226,7 +226,7 @@ export function FishingOverlayApp() {
             } finally {
               draggingRef.current = false;
               await invoke('fishing_overlay_finish_drag').catch(() => {});
-              requestResync();
+              requestResync({ resetCalibration: false });
             }
           })();
         }

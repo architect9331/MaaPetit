@@ -13,6 +13,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 import {
+  applyLayoutEventToSnapshot,
   evaluateViewportCalibration,
   isSameSizeRequest,
   MAX_VIEWPORT_CALIBRATION_ATTEMPTS,
@@ -20,8 +21,9 @@ import {
   resolveEffectivePixelRatio,
   sanitizeFitScale,
   sanitizePixelRatio,
+  subscribeDevicePixelRatioChange,
   type OverlayLayoutEventPayload,
-  type OverlayMeasuredSize,
+  type OverlayLayoutSnapshot,
   type OverlaySizeRequest,
   type OverlaySizeResponse,
   type PixelRatioCalibration,
@@ -41,15 +43,6 @@ export interface UseOverlayWindowSyncResult {
   fitScale: number;
   fitTransformStyle: CSSProperties | undefined;
   requestResync: (options?: { resetCalibration?: boolean }) => void;
-}
-
-interface ActiveLayoutSnapshot {
-  seq: number;
-  measured: OverlayMeasuredSize;
-  requestedPixelRatio: number;
-  appliedWidthPx: number;
-  appliedHeightPx: number;
-  fitScale: number;
 }
 
 const SCALE_CHANGE_SETTLE_DELAY_MS = 120;
@@ -81,9 +74,10 @@ export function useOverlayWindowSync({
   const lastRequestRef = useRef<OverlaySizeRequest | null>(null);
   const calibrationRef = useRef<PixelRatioCalibration | null>(null);
   const calibrationAttemptsRef = useRef(0);
-  const pendingSettlementRef = useRef<ActiveLayoutSnapshot | null>(null);
-  const settledSnapshotRef = useRef<ActiveLayoutSnapshot | null>(null);
+  const pendingSettlementRef = useRef<OverlayLayoutSnapshot | null>(null);
+  const settledSnapshotRef = useRef<OverlayLayoutSnapshot | null>(null);
   const checkingCalibrationRef = useRef(false);
+  const recheckRequestedWhileBusyRef = useRef(false);
 
   useLayoutEffect(() => {
     committedFitScaleRef.current = fitScale;
@@ -104,29 +98,36 @@ export function useOverlayWindowSync({
   }, []);
 
   const syncSizeRef = useRef<(force?: boolean) => void>(() => {});
+  const runCalibrationCheckRef = useRef<(allowSettledRecheck?: boolean) => Promise<void>>(
+    async () => {},
+  );
 
   const runCalibrationCheck = useCallback(async (allowSettledRecheck = false) => {
-    if (disposedRef.current || !isTauri() || checkingCalibrationRef.current) return;
-    const target =
+    if (disposedRef.current || !isTauri()) return;
+    if (checkingCalibrationRef.current) {
+      if (pendingSettlementRef.current) {
+        recheckRequestedWhileBusyRef.current = true;
+      }
+      return;
+    }
+    const getCurrentTarget = () =>
       pendingSettlementRef.current ?? (allowSettledRecheck ? settledSnapshotRef.current : null);
+    const target = getCurrentTarget();
     if (!target) return;
 
     checkingCalibrationRef.current = true;
+    recheckRequestedWhileBusyRef.current = false;
     try {
       const inner = await getCurrentWindow().innerSize();
-      if (disposedRef.current) return;
-
-      const currentTarget =
-        pendingSettlementRef.current ?? (allowSettledRecheck ? settledSnapshotRef.current : null);
-      if (!currentTarget || currentTarget.seq !== target.seq) return;
+      if (disposedRef.current || getCurrentTarget() !== target) return;
 
       const decision = evaluateViewportCalibration({
-        naturalCssWidth: currentTarget.measured.cssWidth,
-        naturalCssHeight: currentTarget.measured.cssHeight,
-        requestedPixelRatio: currentTarget.requestedPixelRatio,
-        appliedWidthPx: currentTarget.appliedWidthPx,
-        appliedHeightPx: currentTarget.appliedHeightPx,
-        fitScale: currentTarget.fitScale,
+        naturalCssWidth: target.measured.cssWidth,
+        naturalCssHeight: target.measured.cssHeight,
+        requestedPixelRatio: target.requestedPixelRatio,
+        appliedWidthPx: target.appliedWidthPx,
+        appliedHeightPx: target.appliedHeightPx,
+        fitScale: target.fitScale,
         actualInnerWidthPx: inner.width,
         actualInnerHeightPx: inner.height,
         viewportCssWidth: window.innerWidth,
@@ -148,11 +149,9 @@ export function useOverlayWindowSync({
         await new Promise<void>((resolve) => {
           requestAnimationFrame(() => resolve());
         });
-        if (disposedRef.current) return;
-        const latestTarget =
-          pendingSettlementRef.current ?? (allowSettledRecheck ? settledSnapshotRef.current : null);
-        if (!latestTarget || latestTarget.seq !== target.seq) return;
+        if (disposedRef.current || getCurrentTarget() !== target) return;
         const confirmInner = await getCurrentWindow().innerSize();
+        if (disposedRef.current || getCurrentTarget() !== target) return;
         if (
           confirmInner.width !== firstInnerW ||
           confirmInner.height !== firstInnerH ||
@@ -164,7 +163,7 @@ export function useOverlayWindowSync({
 
         clearCalibrationTimers();
         pendingSettlementRef.current = null;
-        settledSnapshotRef.current = currentTarget;
+        settledSnapshotRef.current = target;
         calibrationAttemptsRef.current += 1;
         calibrationRef.current = {
           baseDpr: sanitizePixelRatio(window.devicePixelRatio, 1),
@@ -176,13 +175,25 @@ export function useOverlayWindowSync({
 
       clearCalibrationTimers();
       pendingSettlementRef.current = null;
-      settledSnapshotRef.current = currentTarget;
+      settledSnapshotRef.current = target;
     } catch {
       // 忽略窗口关闭或不可用时的瞬态异常
     } finally {
       checkingCalibrationRef.current = false;
+      if (
+        !disposedRef.current &&
+        recheckRequestedWhileBusyRef.current &&
+        pendingSettlementRef.current
+      ) {
+        recheckRequestedWhileBusyRef.current = false;
+        queueMicrotask(() => {
+          void runCalibrationCheckRef.current(false);
+        });
+      }
     }
   }, [clearCalibrationTimers]);
+
+  runCalibrationCheckRef.current = runCalibrationCheck;
 
   const scheduleCalibrationChecks = useCallback(() => {
     clearCalibrationTimers();
@@ -241,7 +252,7 @@ export function useOverlayWindowSync({
           const nextFit = sanitizeFitScale(res.fitScale);
           setFitScale((prev) => (Math.abs(prev - nextFit) > 0.001 ? nextFit : prev));
 
-          const snapshot: ActiveLayoutSnapshot = {
+          const snapshot: OverlayLayoutSnapshot = {
             seq,
             measured,
             requestedPixelRatio: nextRequest.pixelRatio,
@@ -322,25 +333,17 @@ export function useOverlayWindowSync({
 
   // 3. 监听 devicePixelRatio（系统显示缩放 / 辅助文本放大 / 跨屏 DPI）与视口变化
   useEffect(() => {
-    let mediaQuery: MediaQueryList | null = null;
     let disposed = false;
 
-    const bindDprListener = () => {
-      if (disposed || typeof window.matchMedia !== 'function') return;
-      const dpr = sanitizePixelRatio(window.devicePixelRatio, 1);
-      mediaQuery = window.matchMedia(`(resolution: ${dpr}dppx)`);
-      const onDprChange = () => {
-        if (disposed) return;
-        mediaQuery?.removeEventListener('change', onDprChange);
+    const unsubscribeDpr = subscribeDevicePixelRatioChange(
+      () => window.devicePixelRatio,
+      typeof window.matchMedia === 'function' ? (query) => window.matchMedia(query) : undefined,
+      () => {
         calibrationRef.current = null;
         calibrationAttemptsRef.current = 0;
         scheduleSync({ force: true, withSettleFollowUp: true });
-        bindDprListener();
-      };
-      mediaQuery.addEventListener('change', onDprChange, { once: true });
-    };
-
-    bindDprListener();
+      },
+    );
 
     let resizeRaf = 0;
     const onWindowResize = () => {
@@ -363,7 +366,7 @@ export function useOverlayWindowSync({
       disposed = true;
       cancelAnimationFrame(resizeRaf);
       window.removeEventListener('resize', onWindowResize);
-      mediaQuery = null;
+      unsubscribeDpr();
     };
   }, [runCalibrationCheck, scheduleSync]);
 
@@ -392,19 +395,31 @@ export function useOverlayWindowSync({
       const nextFit = sanitizeFitScale(payload.fitScale);
       setFitScale((prev) => (Math.abs(prev - nextFit) > 0.001 ? nextFit : prev));
 
-      if (settledSnapshotRef.current) {
-        settledSnapshotRef.current = {
-          ...settledSnapshotRef.current,
-          appliedWidthPx: payload.appliedWidthPx,
-          appliedHeightPx: payload.appliedHeightPx,
-          fitScale: nextFit,
-        };
+      const prevPending = pendingSettlementRef.current;
+      const nextPending = applyLayoutEventToSnapshot(prevPending, payload);
+      const pendingUpdated = nextPending !== prevPending;
+      if (pendingUpdated) {
+        pendingSettlementRef.current = nextPending;
+      }
+
+      const prevSettled = settledSnapshotRef.current;
+      const nextSettled =
+        prevSettled && prevSettled === prevPending
+          ? nextPending
+          : applyLayoutEventToSnapshot(prevSettled, payload);
+      if (nextSettled !== prevSettled) {
+        settledSnapshotRef.current = nextSettled;
       }
 
       if (payload.resyncRequested) {
         calibrationRef.current = null;
         calibrationAttemptsRef.current = 0;
         scheduleSync({ force: true, withSettleFollowUp: true });
+      } else if (pendingUpdated && nextPending) {
+        if (checkingCalibrationRef.current) {
+          recheckRequestedWhileBusyRef.current = true;
+        }
+        scheduleCalibrationChecks();
       }
     })
       .then((unlisten) => {
@@ -417,7 +432,7 @@ export function useOverlayWindowSync({
       disposed = true;
       unlisteners.forEach((fn) => fn());
     };
-  }, [layoutEvent, scheduleSync]);
+  }, [layoutEvent, scheduleCalibrationChecks, scheduleSync]);
 
   const fitTransformStyle = useMemo<CSSProperties | undefined>(() => {
     if (fitScale >= 0.999) return undefined;
