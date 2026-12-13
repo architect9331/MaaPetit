@@ -173,10 +173,10 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | 设置组 `setting.name` | 中文名称 | 默认展开 | 包含的 `global_option` 键 |
 | --- | --- | --- | --- |
 | `game_keys` | 游戏键位与对话辅助 | `true` | `GameKey_Skip`, `AssistDialogueChoice`, `AssistDialogueChoiceSkipNpc`, `AssistDialogueChoiceBlacklist` |
-| `runtime_behavior` | 运行行为 | `true` | `FocusLostBehavior`, `TaskKeepAwake`, `GameDisplayProfile`, `MouseMotionSpeed` |
+| `runtime_behavior` | 运行行为 | `true` | `FocusLostBehavior`, `TaskKeepAwake`, `GameDisplayProfile`, `MouseMotionSpeed`, `DirectMLAcceleration`, `NetworkReconnect` |
 | `pickup_assist` | 自动拾取过滤 | `false` | `AssistPickupAllowPick`, `AssistPickupAllowHarvest`, `AssistPickupAllowSnowball`, `AssistPickupAllowOpen`, `AssistPickupWhitelist`, `AssistPickupBlacklist` |
 
-### 全量选项参考表（共 68 项）
+### 选项参考表
 
 #### 1. 全局运行、游戏键位与对话辅助（12 项）
 
@@ -208,7 +208,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `Nav_Mode` | 寻路目标 | `select` | `"bazaar"` | `bazaar`（星空街市入口）、`aisashani`（找艾莎莎尼）、`custom`（指定友邻） |
 | `Nav_CustomNpc` | 指定友邻名称 | `input` | `"艾莎莎尼"` | 字段 `npc_name` |
 
-#### 3. 自动钓鱼、自动做菜与开发采图（23 项）
+#### 3. 自动钓鱼、自动做菜与开发采图（17 项）
 
 | 选项键名 | 中文标签 | 类型 | 默认值 | 可选 `cases` 或 `inputs` 字段 |
 | --- | --- | --- | --- | --- |

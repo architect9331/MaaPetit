@@ -1441,8 +1441,8 @@ pub async fn start_tasks_impl(
     }
 
     debug!("[start_tasks] Submitting {} tasks...", tasks.len());
-    // (maa_task_id, selected_task_id) 配对列表，用于后续初始化 TaskRunState
-    let mut task_id_pairs: Vec<(i64, Option<String>)> = Vec::new();
+    // 仅记录成功入队的任务，避免提交失败的普通任务触发常驻辅助防睡眠。
+    let mut submitted = Vec::with_capacity(tasks.len());
     let task_ids_ret;
     {
         // 初始化/追加后端 TaskRunState（单一真相来源）并缓存 task_ids
@@ -1476,7 +1476,7 @@ pub async fn start_tasks_impl(
             match tasker.post_task(&task.entry, &task.pipeline_override) {
                 Ok(job) => {
                     info!("[start_tasks] post_task returned task_id: {}", job.id);
-                    task_id_pairs.push((job.id, task.selected_task_id.clone()));
+                    submitted.push((job.id, task.entry.as_str()));
                     // 立即登记，保证回调不会先于状态
                     let state = &mut instance.task_run_state;
                     state.pending_task_ids.push(job.id);
@@ -1504,7 +1504,7 @@ pub async fn start_tasks_impl(
                 }
             }
         }
-        let task_ids: Vec<i64> = task_id_pairs.iter().map(|(id, _)| *id).collect();
+        let task_ids: Vec<i64> = submitted.iter().map(|(id, _)| *id).collect();
         task_ids_ret = task_ids.clone();
         debug!(
             "[start_tasks] All tasks submitted, total: {} task_ids",
@@ -1518,15 +1518,13 @@ pub async fn start_tasks_impl(
             instance.task_ids.extend(task_ids);
         }
         #[cfg(windows)]
-        if reset_state || instance.task_power.is_none() {
-            let active_queue = tasks.iter().any(|task| task.entry != "MaaPetit_Exploration");
-            instance.task_power = super::task_power::TaskPower::start(
-                maa_state,
-                &instance_id,
-                keep_awake.as_deref(),
-                active_queue && !task_ids_ret.is_empty(),
-            );
-        }
+        super::task_power::QueuePower::on_submitted(
+            &mut instance.task_power,
+            reset_state,
+            keep_awake.as_deref(),
+            &submitted,
+            |display| super::task_power::TaskPower::start(maa_state, &instance_id, display),
+        );
         debug!("[start_tasks] TaskRunState updated");
         drop(telemetry_posting);
     }

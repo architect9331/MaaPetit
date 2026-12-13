@@ -221,9 +221,9 @@ pub struct InstanceRuntime {
     /// 当前控制器的配置（用于 ControllerPool 引用管理）
     pub controller_config: Option<ControllerConfig>,
     pub tasker: Option<BoundTasker>,
-    /// One Windows power request per active queue, never persisted in snapshots.
+    /// 每轮队列固定电源策略，即使关闭或尚未申请到句柄也保留。
     #[cfg(windows)]
-    pub(super) task_power: Option<super::task_power::TaskPower>,
+    pub(super) task_power: Option<super::task_power::QueuePower>,
     pub agent_clients: Vec<BoundAgentClient>,
     pub agent_children: Vec<Child>,
     /// 当前运行的任务 ID 列表（用于刷新后恢复状态）
