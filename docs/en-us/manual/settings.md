@@ -76,6 +76,10 @@ In General settings, back up and restore shared settings or transfer JSON betwee
 
 The browser can check official releases. Installation requires a matching Windows x64 portable package with a digest and both host executables in the project directory. Pair again after the host restarts.
 
+| Pair with the host using a one-time code | Choose starter instances on first use |
+| --- | --- |
+| ![Pair with the host using a one-time code](../../images/web-pairing.png) | ![Choose starter instances on first use](../../images/web-setup.png) |
+
 ## Online Incremental Updates & Proxy
 
 MaaPetit keeps automatic updates always enabled: new releases are checked and downloaded automatically, then installed and restarted once no task or resident assist is running. Open **Settings -> Update** and switch between the **Stable** and **Beta** channels to control update frequency and stability:
