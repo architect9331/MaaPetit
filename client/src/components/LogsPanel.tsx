@@ -267,7 +267,6 @@ export function LogsPanel({
           id: 'export-logs',
           label: t('debug.exportLogs'),
           icon: Archive,
-          disabled: !isTauri(),
           onClick: handleExportLogs,
         },
         {
@@ -414,12 +413,10 @@ export function LogsPanel({
               <button
                 type="button"
                 onClick={handleExportLogs}
-                disabled={!isTauri() || (exportModal.show && exportModal.status === 'exporting')}
+                disabled={(exportModal.show && exportModal.status === 'exporting')}
                 className={clsx(
                   'p-1 rounded-lg transition-colors',
-                  !isTauri()
-                    ? 'text-text-muted cursor-not-allowed'
-                    : 'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
+                  'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
                 )}
                 title={t('debug.exportLogs')}
               >
@@ -483,12 +480,10 @@ export function LogsPanel({
                 e.stopPropagation();
                 handleExportLogs();
               }}
-              disabled={!isTauri() || (exportModal.show && exportModal.status === 'exporting')}
+              disabled={(exportModal.show && exportModal.status === 'exporting')}
               className={clsx(
                 'p-1 rounded-lg transition-colors',
-                !isTauri()
-                  ? 'text-text-muted cursor-not-allowed'
-                  : 'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
+                'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
               )}
               title={t('debug.exportLogs')}
             >

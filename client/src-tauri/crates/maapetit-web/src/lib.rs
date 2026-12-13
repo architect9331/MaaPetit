@@ -46,6 +46,7 @@ mod session;
 mod socket;
 mod tasks;
 mod updates;
+mod diagnostics;
 pub use server::{ServerHandle, WebServer, WebSettings};
 pub use session::SessionInfo;
 /// Web 服务器默认监听端口
@@ -542,6 +543,9 @@ protected_routes! {
     post "/notifications/test" => notifications::test,
     post "/notifications/qq/start" => notifications::start,
     post "/notifications/qq/poll" => notifications::poll,
+    post "/storage/usage" => diagnostics::usage,
+    post "/storage/cleanup" => diagnostics::cleanup,
+    post "/storage/logs" => diagnostics::logs,
     get "/updates" => updates::check,
     post "/updates/install" => updates::install,
     get "/credentials" => credentials::status,
