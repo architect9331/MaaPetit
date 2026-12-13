@@ -76,13 +76,12 @@ describe('credentialService Tauri command wrappers', () => {
     expect(invokeMock).not.toHaveBeenCalled();
   });
 
-  it('marks self-save on set/delete success and releases the mark on failure', async () => {
+  it('allows credential changes to reload the committed revision', async () => {
     await setCredential('cdk', 'secret-123456789');
-    expect(consumeSelfSave()).toBe(true);
     expect(consumeSelfSave()).toBe(false);
 
     await deleteCredential('cdk');
-    expect(consumeSelfSave()).toBe(true);
+    expect(consumeSelfSave()).toBe(false);
 
     invokeMock.mockRejectedValueOnce(new Error('vault unavailable'));
     await expect(setCredential('cdk', 'secret-123456789')).rejects.toThrow('vault unavailable');
