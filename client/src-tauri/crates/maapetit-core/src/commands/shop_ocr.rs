@@ -214,7 +214,11 @@ fn capture_via_existing_instance(state: &MaaState) -> Option<MaaImageBuffer> {
     controller.cached_image().ok()
 }
 
-fn wrap_win32_controller(native: Controller, hwnd: usize, method: u64) -> ManagedController {
+fn wrap_connected_win32_controller(
+    native: Controller,
+    hwnd: usize,
+    method: u64,
+) -> ManagedController {
     #[cfg(windows)]
     {
         match crate::hdr::controller_proxy::HdrControllerHandle::wrap(
@@ -222,18 +226,31 @@ fn wrap_win32_controller(native: Controller, hwnd: usize, method: u64) -> Manage
             hwnd as u64,
             method,
         ) {
-            Ok(hdr_ctrl) => ManagedController::HdrCustom(hdr_ctrl),
+            Ok(hdr_ctrl) => {
+                let _ = hdr_ctrl.set_screenshot_target_short_side(720);
+                let outer_ok = hdr_ctrl
+                    .post_connection()
+                    .map(|id| hdr_ctrl.wait(id) == MaaStatus::SUCCEEDED && hdr_ctrl.connected())
+                    .unwrap_or(false);
+                if outer_ok {
+                    ManagedController::HdrCustom(hdr_ctrl)
+                } else {
+                    let _ = native.set_screenshot_use_raw_size(false);
+                    let _ = native.set_screenshot_target_short_side(720);
+                    ManagedController::Native(native)
+                }
+            }
             Err(_) => {
+                let _ = native.set_screenshot_use_raw_size(false);
                 let _ = native.set_screenshot_target_short_side(720);
-                native.into()
+                ManagedController::Native(native)
             }
         }
     }
     #[cfg(not(windows))]
     {
         let _ = (hwnd, method);
-        let _ = native.set_screenshot_target_short_side(720);
-        native.into()
+        ManagedController::Native(native)
     }
 }
 
@@ -281,13 +298,13 @@ fn capture_via_win32_window() -> Result<MaaImageBuffer, String> {
             continue;
         };
         let _ = native.set_screenshot_target_short_side(720);
-        let controller = wrap_win32_controller(native, hwnd, method.bits());
-        let Ok(conn_id) = controller.post_connection() else {
+        let Ok(conn_id) = native.post_connection() else {
             continue;
         };
-        if controller.wait(conn_id) != MaaStatus::SUCCEEDED {
+        if native.wait(conn_id) != MaaStatus::SUCCEEDED || !native.connected() {
             continue;
         }
+        let controller = wrap_connected_win32_controller(native, hwnd, method.bits());
         let Ok(cap_id) = controller.post_screencap() else {
             continue;
         };

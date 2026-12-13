@@ -149,7 +149,19 @@ export function createAggregatorDevClient(fetcher: typeof fetch = (...args) => f
     for (const [key, value] of cache) if (value.windowKey !== aggregatorWindowKey(value.endpoint, clock())) cache.delete(key);
   };
   const status = (): AggregatorCacheStatus => { purge(); return { memoryEntries: cache.size, diskEntries: 0, inFlightRequests: flights.size, backoffUntil: backoffUntil > clock() ? backoffUntil : null, totalUpstreamRequests: requests, totalCacheHits: hits, totalNotModifiedHits: notModified }; };
-  const touch = (key: string, value: AggregatorFetchResponse) => { cache.delete(key); cache.set(key, value); while (cache.size > 120) cache.delete(cache.keys().next().value!); };
+  const touch = (key: string, value: AggregatorFetchResponse) => {
+    cache.delete(key);
+    cache.set(key, value);
+    if (value.endpoint === 'shop_item_catalog') {
+      const catalogKeys = [...cache.entries()]
+        .filter(([, entry]) => entry.endpoint === 'shop_item_catalog')
+        .map(([k]) => k);
+      while (catalogKeys.length > 32) {
+        cache.delete(catalogKeys.shift()!);
+      }
+    }
+    while (cache.size > 120) cache.delete(cache.keys().next().value!);
+  };
   const stale = (old: AggregatorFetchResponse | undefined, error: unknown, upstreamStatus: number | null): AggregatorFetchResponse => {
     if (!old || old.windowKey !== aggregatorWindowKey(old.endpoint, clock())) throw error;
     return { ...old, source: 'stale_fallback', stale: true, degradedReason: error instanceof Error ? error.message : String(error), upstreamStatus };
@@ -202,7 +214,9 @@ export function createAggregatorDevClient(fetcher: typeof fetch = (...args) => f
               const seconds = Number(resp.headers.get('Retry-After'));
               const date = Date.parse(resp.headers.get('Retry-After') ?? '');
               const retry = Number.isFinite(seconds) ? Math.max(0, seconds * 1000) : Number.isFinite(date) ? Math.max(0, date - clock()) : 0;
-              backoffUntil = clock() + Math.max(retry, 15_000 * 2 ** Math.min(failures++, 3));
+              if (resp.status === 429 || n.endpoint !== 'shop_item_catalog') {
+                backoffUntil = clock() + Math.max(retry, 15_000 * 2 ** Math.min(failures++, 3));
+              }
               throw new Error(`Aggregator upstream unavailable (${resp.status})`);
             }
             const timestamp = clock();
@@ -223,7 +237,9 @@ export function createAggregatorDevClient(fetcher: typeof fetch = (...args) => f
             if (n.ttl && generation === startedGeneration && (endpointGenerations.get(n.endpoint) ?? 0) === startedEndpointGeneration) touch(n.key, result);
             return result;
           } catch (error) {
-            if (backoffUntil <= clock()) backoffUntil = clock() + 15_000 * 2 ** Math.min(failures++, 3);
+            if (backoffUntil <= clock() && (statusCode === 429 || n.endpoint !== 'shop_item_catalog')) {
+              backoffUntil = clock() + 15_000 * 2 ** Math.min(failures++, 3);
+            }
             return stale(old, error, statusCode);
           }
         })();

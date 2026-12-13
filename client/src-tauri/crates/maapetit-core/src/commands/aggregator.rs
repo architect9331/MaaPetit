@@ -18,6 +18,7 @@ use tokio::sync::{Mutex, Semaphore};
 
 const ORIGIN: &str = "https://xbgd.sanha2333.cn";
 const CAPACITY: usize = 120;
+const CATALOG_CAPACITY: usize = 32;
 const COOLDOWN: i64 = 8_000;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const SNAPSHOT_BYTES: usize = 1536 * 1024;
@@ -1391,26 +1392,50 @@ impl AggregatorState {
                         .unwrap_or(0),
                 ) == generation
                 {
+                    let entry = CacheEntry {
+                        response: r.clone(),
+                        disk: false,
+                    };
+                    let should_persist = r.source != "network_304" && persistable(&entry);
                     i.lru.retain(|k| k != &n.key);
                     i.lru.push_back(n.key.clone());
-                    i.entries.insert(
-                        n.key.clone(),
-                        CacheEntry {
-                            response: r.clone(),
-                            disk: false,
-                        },
-                    );
+                    i.entries.insert(n.key.clone(), entry);
+                    if n.endpoint == AggregatorEndpoint::ShopItemCatalog {
+                        let catalog_count = i
+                            .entries
+                            .values()
+                            .filter(|e| e.response.endpoint == AggregatorEndpoint::ShopItemCatalog)
+                            .count();
+                        let mut excess = catalog_count.saturating_sub(CATALOG_CAPACITY);
+                        while excess > 0 {
+                            let Some(pos) = i.lru.iter().position(|k| {
+                                i.entries.get(k).is_some_and(|e| {
+                                    e.response.endpoint == AggregatorEndpoint::ShopItemCatalog
+                                })
+                            }) else {
+                                break;
+                            };
+                            if let Some(k) = i.lru.remove(pos) {
+                                i.entries.remove(&k);
+                            }
+                            excess -= 1;
+                        }
+                    }
                     while i.entries.len() > CAPACITY {
                         if let Some(k) = i.lru.pop_front() {
                             i.entries.remove(&k);
                         }
                     }
-                    if r.source != "network_304" { self.persist(&mut i); }
+                    if should_persist {
+                        self.persist(&mut i);
+                    }
                 }
                 Ok(r)
             }
             Err(mut e) => {
-                if e.status == 429 || e.status >= 500 {
+                if e.status == 429
+                    || (e.status >= 500 && n.endpoint != AggregatorEndpoint::ShopItemCatalog)
+                {
                     let delay = e
                         .retry_after_ms
                         .max(15_000_i64 * (1_i64 << i.failures.min(3)));

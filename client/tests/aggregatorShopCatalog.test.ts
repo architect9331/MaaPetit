@@ -53,6 +53,29 @@ describe('shop_item_catalog endpoint contract', () => {
     expect(String(fetcher.mock.calls[0][0])).toContain('/shop/item-catalog/search?');
     expect(String(fetcher.mock.calls[0][0])).toContain('limit=5');
   });
+
+  it('caps catalog entries at 32 without evicting feed entries or triggering global backoff on 500', async () => {
+    const fetcher = vi.fn<typeof fetch>(async url => {
+      if (String(url).includes('q=fail500')) {
+        return new Response('server error', { status: 500 });
+      }
+      return new Response(
+        JSON.stringify({ success: true, data: { items: [{ id: '1', itemName: 'item' }], pagination: { total: 1 } } }),
+        { status: 200 },
+      );
+    });
+    const client = createAggregatorDevClient(fetcher);
+    await client.fetch({ endpoint: 'shop_items' });
+    for (let i = 0; i < 40; i++) {
+      await client.fetch({ endpoint: 'shop_item_catalog', search: `kw-${i}` });
+    }
+    // 1 shop_items + 32 capped shop_item_catalog = 33 entries
+    expect(client.status().memoryEntries).toBe(33);
+    expect((await client.fetch({ endpoint: 'shop_items' })).source).toBe('memory_cache');
+
+    await expect(client.fetch({ endpoint: 'shop_item_catalog', search: 'fail500' })).rejects.toThrow('500');
+    expect(client.status().backoffUntil).toBeNull();
+  });
 });
 
 describe('shopCatalogValidation helpers', () => {
