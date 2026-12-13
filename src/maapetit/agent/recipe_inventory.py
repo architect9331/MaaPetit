@@ -2,6 +2,7 @@
 from itertools import permutations
 
 
+FREE_SLOT_LIMIT = 3
 QUALITY_KEYS = ("white", "blue", "purple", "gold")
 SLOT_QUALITY = ("normal", "blue", "purple", "gold")
 QUALITY_LABELS = ("白色", "蓝色", "紫色", "金色")
@@ -108,9 +109,10 @@ def stack_count(frame, center, read):
 
 
 def alternative_recipes(name, recipes, slots):
-    """Only consider competitors requiring the same or higher ingredient quality."""
+    """Specific recipes outrank mixed dishes. Within each group, compare quality."""
     dish = recipes[name]
     tier = max(SLOT_QUALITY.index(i["quality"]) for i in dish["ingredients"])
+    mixed = any("veg_dish" in i["accepts"] for i in dish["ingredients"])
     conflicts = []
     for other, groups in slots.items():
         if other == name or other not in recipes or len(groups) != len(slots[name]):
@@ -118,10 +120,12 @@ def alternative_recipes(name, recipes, slots):
         recipe = recipes[other]
         if recipe["appliance"] != dish["appliance"]:
             continue
-        if any("veg_dish" in i["accepts"] for i in recipe["ingredients"]):
+        # Specific dishes take precedence. Mixed dishes also compete with higher tiers.
+        other_mixed = any("veg_dish" in i["accepts"] for i in recipe["ingredients"])
+        if not mixed and other_mixed:
             continue
         requirements = [i["quality"] for i in recipe["ingredients"]]
-        if requirements and max(SLOT_QUALITY.index(q) for q in requirements) >= tier:
+        if requirements and ((mixed and not other_mixed) or max(SLOT_QUALITY.index(q) for q in requirements) >= tier):
             conflicts.append((groups, requirements))
     return conflicts
 
@@ -152,7 +156,7 @@ def batch_candidates(recipes, slots, stock, excluded, supported, limit=1, *, blo
     drink_items = drink_ingredients(recipes, slots)
     candidates = []
     for name, recipe in recipes.items():
-        if name in excluded or not supported(name):
+        if name in excluded or not supported(name) or len(slots[name]) > FREE_SLOT_LIMIT:
             continue
         conflicts = alternative_recipes(name, recipes, slots)
         generic = any("veg_dish" in i["accepts"] for i in recipe["ingredients"])
@@ -174,6 +178,10 @@ def single_portion(lines):
     return [line for line in lines if "份" in line] == ["可烹饪1份"]
 
 
-def within_reserve(count, chosen, key, reserve):
-    # The displayed quantity is the whole stack, including units in the tray.
-    return count >= reserve + chosen.count(key) + 1
+def within_reserve(count, chosen, key, reserve, initial=None):
+    # Some stacks display the total, others the remaining quantity. Keep the
+    # initial budget even if the display switches between those two values.
+    used = chosen.count(key)
+    if initial is None:
+        initial = count
+    return count in (initial, initial - used) and initial - used > reserve

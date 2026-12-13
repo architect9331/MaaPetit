@@ -12,6 +12,15 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "resource/data"
 
 
+def report_missing(slots, names):
+    required = {item for groups in slots.values() for group in groups for item in group}
+    missing = sorted(required.difference(names))
+    print(f"Missing ingredient templates: {len(missing)}/{len(required)}")
+    for item in missing:
+        print(f"  - {item}")
+    return missing
+
+
 def build():
     def load(name):
         return json.loads((ROOT / "client/src/data" / name).read_text(encoding="utf-8"))
@@ -23,7 +32,9 @@ def build():
     cache.mkdir(exist_ok=True)
 
     def thumbnail(name):
-        path = paths[name]
+        path = paths.get(name)
+        if not path:
+            return None
         dest = cache / path.split("/")[-1]
         for attempt in range(3):
             try:
@@ -49,8 +60,18 @@ def build():
     np.savez_compressed(DATA / "cuisine_ingredient_icons.npz", names=names, icons=np.stack(icons))
     slots = {name: [[handbook["items"][i]["name"] for i in group] for group in recipe["slotItems"]]
              for name, recipe in handbook["recipes"].items()}
+    report_missing(slots, names)
     (DATA / "cuisine_slot_items.json").write_text(json.dumps(slots, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
 if __name__ == "__main__":
-    build()
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-missing", action="store_true", help="List missing templates without rebuilding")
+    if parser.parse_args().check_missing:
+        slots = json.loads((DATA / "cuisine_slot_items.json").read_text(encoding="utf8"))
+        with np.load(DATA / "cuisine_ingredient_icons.npz") as atlas:
+            report_missing(slots, atlas["names"].tolist())
+    else:
+        build()

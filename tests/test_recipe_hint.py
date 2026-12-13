@@ -43,6 +43,64 @@ class RecipeHintTests(unittest.TestCase):
         self.assertFalse(finish_batch(rt, show, "批量解锁", "未发现待掌握菜谱"))
         rt.sleep.assert_called_once()
 
+    def test_free_planner_skips_four_slots_and_prefers_specific_mixed_tier(self):
+        recipes = {r["name"]: r for r in json.loads((ROOT / "resource/data/cuisine_recipes.json").read_bytes())}
+        slots = json.loads((ROOT / "resource/data/cuisine_slot_items.json").read_bytes())
+        stock = usable_stock({(0, item): 2 for item in ["小麦", "水稻", "香菇", "竹笋"]}, 1)
+        self.assertIsNotNone(plan_ingredients(slots["年糕蔬菇面"], stock))
+        self.assertEqual(batch_candidates(recipes, slots, stock, set(), lambda n: n == "年糕蔬菇面"), [])
+        stock = usable_stock({(2, "奇异辣椒"): 5}, 1)
+        allowed = {"家常什锦烧烤", "珍稀什锦烧烤"}
+        plans = dict(batch_candidates(recipes, slots, stock, set(), allowed.__contains__, 2))
+        self.assertEqual(set(plans), {"珍稀什锦烧烤"})
+        self.assertFalse(batch_candidates(recipes, slots, stock, {"珍稀什锦烧烤"}, allowed.__contains__, 2))
+
+    @patch("maapetit.agent.action.recipe_explore.remove_button", return_value=(1228, 254))
+    def test_hq_template_requires_consent_and_verified_rare_slot(self, badge):
+        import cv2
+        from maapetit.agent.cooking_vision import CookingVision
+        frame = np.full((720, 1280, 3), (120, 130, 140), dtype=np.uint8)
+        path = ROOT / "resource/image/exploration/cook_start_btn_hq.png"
+        button = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+        h, w = button.shape[:2]
+        frame[647:647+h, 1052:1052+w] = button
+        hit = CookingVision().detect_cook_button(frame)
+        self.assertEqual(hit.kind, "start_hq")
+        report = SimpleNamespace(allowed=True, slots=[IngredientSlotInspection((1204, 278), "purple")])
+        def ready(allow):
+            return portion_confirmed(frame, [], free=True, button=hit, report=report, planned=1, allow_rare=allow)
+        self.assertFalse(ready(False))
+        self.assertTrue(ready(True))
+        report.allowed = False
+        self.assertFalse(ready(True))
+        report.allowed = True
+        report.slots = [IngredientSlotInspection((1204, 278), "blue")]
+        self.assertFalse(ready(True))
+
+    @patch("maapetit.agent.action.recipe_explore.selected_ingredients")
+    def test_reserve_handles_both_display_conventions(self, selected):
+        best = (1, "小麦", (272, 243))
+        selected.return_value = [best]
+        def check(initial, before, after, used):
+            return confirm_selection(None, None, best, [best[:2]] * used, 1,
+                                     Mock(return_value=str(after)), 1, before, initial)
+        self.assertTrue(check(2, 2, 1, 0))
+        self.assertTrue(check(2, 2, 2, 0))
+        self.assertFalse(check(2, 1, 1, 1))
+        self.assertFalse(check(2, 2, 2, 1))
+        self.assertTrue(check(3, 2, 1, 1))
+        self.assertTrue(check(3, 3, 3, 1))
+        self.assertFalse(check(3, 2, 0, 1))
+
+    def test_overlay_uses_fullscreen_profile_for_native_and_letterboxed_frames(self):
+        from maapetit.agent.action.recipe_hint import overlay_frame
+        from maapetit.agent.game_view import DisplayProfile
+        frame = np.full((1200, 1920, 3), 180, dtype=np.uint8)
+        self.assertEqual(overlay_frame(frame, DisplayProfile.FULLSCREEN).shape, (720, 1280, 3))
+        frame[:60] = frame[-60:] = 0
+        self.assertEqual(overlay_frame(frame, DisplayProfile.FULLSCREEN).min(), 180)
+        self.assertIsNone(overlay_frame(frame, DisplayProfile.WINDOWED))
+
     def test_reserve_is_per_stack_and_repeated_slots_accumulate(self):
         key = (1, "小麦")
         self.assertEqual(usable_stock({key: 3, (2, "小麦"): 1}, 1), {key: 2})
@@ -243,6 +301,18 @@ class RecipeHintTests(unittest.TestCase):
         RecipeExploreAction.run.__wrapped__(None, context, argv)
         hint.return_value.run_overlay.assert_called_once_with(context)
         runtime.assert_not_called()
+
+    def test_mixed_tier_does_not_reuse_a_specific_lower_tier_recipe(self):
+        recipes = {r["name"]: r for r in json.loads((ROOT / "resource/data/cuisine_recipes.json").read_bytes())}
+        slots = json.loads((ROOT / "resource/data/cuisine_slot_items.json").read_bytes())
+        stock = {(2, "东星斑"): 2}
+        allowed = {"时鱼汤", "珍稀什锦砂锅"}
+        def plans(excluded):
+            return dict(batch_candidates(recipes, slots, stock, excluded, allowed.__contains__, 2))
+        self.assertEqual(set(plans(set())), {"时鱼汤"})
+        self.assertFalse(plans({"时鱼汤"}))
+        stock[0, "橙美人蕉"] = 1
+        self.assertEqual(plans({"时鱼汤"})["珍稀什锦砂锅"], [(2, "东星斑"), (0, "橙美人蕉")])
 
     def test_mixed_drink_filters_fish_and_respects_rejection(self):
         recipes = {r["name"]: r for r in json.loads((ROOT / "resource/data/cuisine_recipes.json").read_text(encoding="utf8"))}
@@ -483,6 +553,9 @@ class RecipeHintTests(unittest.TestCase):
             self.assertFalse(run(None, rt, opts, Mock()))
             self.assertEqual(load_names(pending), {"烤米布丁"})
             scan.side_effect = lambda *a, **k: iter(())
+            self.assertTrue(run(None, rt, opts, Mock()))
+            self.assertEqual(load_names(pending), set())
+            save_names(pending, {"烤米布丁"})
             self.assertTrue(run(None, rt, {"mode": "pending"}, Mock()))
             self.assertEqual(load_names(pending), set())
             scan.reset_mock()
@@ -675,6 +748,13 @@ class RecipeHintTests(unittest.TestCase):
         self.assertIsNone(shift_catalog(rt, Mock(return_value=animated), frame, True))
         rt.swipe.assert_called_once()
         wheel.assert_not_called()
+
+    @patch("maapetit.agent.action.recipe_explore.shift_catalog")
+    def test_catalog_cycle_is_not_a_complete_scan(self, shift):
+        for frame in (self.catalog_position(300), np.zeros((720, 1280, 3), dtype=np.uint8)):
+            shift.side_effect = [frame, None]
+            with self.assertRaises(InventoryStalled):
+                list(catalog_walk(Mock(stopped=False), lambda: frame, frame, True))
 
     def test_long_catalog_walk_continues_until_both_edges(self):
         positions = [89 + 18 * n for n in range(24)] + [517]

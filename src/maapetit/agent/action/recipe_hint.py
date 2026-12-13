@@ -14,6 +14,8 @@ from maa.custom_action import CustomAction
 
 from maapetit.agent.cooking_vision import CookingVision
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
+from maapetit.agent.game_view import DisplayProfile, parse_game_frame
+from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.navigation.controller import is_win32_controller_info
 from maapetit.agent.recipe_survey import RecipeSurvey, read_card, read_exploration_picker
 from maapetit.agent.registration import agent_action
@@ -43,13 +45,28 @@ def recipe_card(recipe: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def read_dish(runtime: Runtime, vision: CookingVision, frame) -> str:
-    if frame is None or frame.ndim != 3:
-        return ""
+def overlay_frame(frame, profile):
+    if frame is None or frame.ndim != 3 or not frame.size:
+        return None
+    if profile == DisplayProfile.FULLSCREEN:
+        try:
+            viewport, valid = parse_game_frame(frame, profile)
+        except NavigationError:
+            return None
+        return viewport.normalize(valid)
     height, width = frame.shape[:2]
-    if height == 0 or abs(width / height - 16 / 9) > 0.025:
+    if abs(width / height - 16 / 9) > 0.025:
+        return None
+    if (width, height) == (1280, 720):
+        return frame
+    return cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+
+
+def read_dish(runtime: Runtime, vision: CookingVision, frame) -> str:
+    normalized = overlay_frame(frame, runtime.display_profile)
+    if normalized is None:
         return ""
-    normalized = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+
     def read_roi(roi):
         x, y, width, height = roi
         title = normalized[y:y + height, x:x + width]
@@ -108,8 +125,8 @@ class _RecipeOverlayAction(CustomAction):
                     time.sleep(0.15)
                     continue
                 captured = controller.post_screencap().wait()
+                frame = overlay_frame(controller.cached_image, runtime.display_profile) if captured.succeeded else None
                 if survey:
-                    frame = controller.cached_image if captured.succeeded else None
                     card = survey.update(read_card(frame, vision, read_text))
                     if card and game_is_foreground(hwnd) and not runtime.stopped:
                         overlay.display(hwnd, card)
@@ -117,10 +134,9 @@ class _RecipeOverlayAction(CustomAction):
                         overlay.hide()
                     time.sleep(0.2)
                     continue
-                frame = controller.cached_image if captured.succeeded else None
                 text = read_dish(runtime, vision, frame)
                 if waiting and not text and frame is not None and frame.size:
-                    view = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+                    view = frame
                     if (vision.detect_cook_button(view) or vision.detect_explore_button(view)
                             or "烹饪能力" in recipe_key(read_text(view[12:47, 1038:1153]))):
                         waiting = False

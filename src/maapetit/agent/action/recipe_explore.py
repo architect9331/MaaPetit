@@ -5,7 +5,7 @@ from maapetit.agent import diagnostics
 from maapetit.agent.recipe_history import history_path, load_names, save_names
 from maapetit.agent.recipe_result import finish_cooking, RejectedIngredient, rejected_ingredient
 from maapetit.agent.recipe_inventory import (
-    INVENTORY_TABS, QUALITY_KEYS, QUALITY_LABELS, category_index, inventory_tabs,
+    FREE_SLOT_LIMIT, INVENTORY_TABS, QUALITY_KEYS, QUALITY_LABELS, category_index, inventory_tabs,
     single_portion, usable_stock, within_reserve, slot_ranks, stack_count, batch_candidates, conflicting_plan, alternative_recipes,
 )
 from maapetit.agent.recipe_vision import (
@@ -310,19 +310,24 @@ def remove_button(frame, center):
     return None
 
 
-def portion_confirmed(frame, lines, *, free, button, report, planned):
+def portion_confirmed(frame, lines, *, free, button, report, planned, allow_rare=False):
     """Free cooking shows one removable slot per unit instead of a batch counter.
 
     The caller already verified the tray contents and the appliance. Reject any
     partial or conflicting count, even when the selection looks correct.
     """
+    if not button or not button.enabled or not report.allowed:
+        return False
+    if button.kind == "start_hq":
+        if not allow_rare or not any(slot.rarity in ("purple", "gold") for slot in report.slots):
+            return False
+    elif button.kind != "start":
+        return False
     if not free:
         return single_portion(lines)
     if any(line for line in lines) and not single_portion(lines):
         return False
-    if not button or not button.enabled or button.kind != "start" or not report.allowed:
-        return False
-    if not 1 <= planned <= 3 or len(report.slots) != planned:
+    if not 1 <= planned <= FREE_SLOT_LIMIT or len(report.slots) != planned:
         return False
     badges = {remove_button(frame, slot.center) for slot in report.slots}
     return None not in badges and len(badges) == planned
@@ -463,7 +468,7 @@ def catalog_walk(rt, capture, frame, down):
         if thumb:
             position = thumb[0] if down else -thumb[0]
             if furthest is not None and position <= furthest:
-                return
+                raise InventoryStalled("菜谱滚动位置未继续前进，保留原待掌握记录。")
             furthest = position
         else:
             # Detect cycles if the thumb disappears against a bright background.
@@ -471,7 +476,7 @@ def catalog_walk(rt, capture, frame, down):
             signature = tuple((x, y // 5, cv2.resize(card_image(frame, x, y), (4, 4)).tobytes())
                               for x, y, _ in cards) or tuple(locked_rows(frame))
             if signature in untracked:
-                return
+                raise InventoryStalled("菜谱列表出现重复页面，保留原待掌握记录。")
             untracked.add(signature)
         yield frame
         if rt.stopped:
@@ -693,13 +698,14 @@ def scan_free_inventory(rt, capture, read_category, atlas, read, show, limit):
     return stock
 
 
-def confirm_selection(frame, atlas, best, chosen, reserve, read, limit, before):
+def confirm_selection(frame, atlas, best, chosen, reserve, read, limit, before, initial=None):
     rank, name, (x, y) = best
     for quality, actual, center in selected_ingredients(frame, atlas, {name}, limit):
         if (quality, actual) != (rank, name) or max(abs(x-center[0]), abs(y-center[1])) > 4:
             continue
         count = stack_count(frame, center, read)
-        return count in (before, before - 1) and within_reserve(count, chosen, best[:2], reserve)
+        return (count > 0 and count in (before, before - 1)
+                and within_reserve(before, chosen, best[:2], reserve, initial))
     return False
 
 
@@ -906,6 +912,7 @@ class RecipeExploreAction(CustomAction):
                 return stop("厨具切换或收起失败，请检查底部厨具选择栏。", halt=True)
             conflicts = alternative_recipes(name, recipes, slots) if free_target else []
             chosen = []
+            initial_counts = {}
             for i, group in enumerate(groups):
                 show(f"{card}\n正在寻找第 {i+1}/{len(groups)} 份食材")
                 frame = capture()
@@ -943,7 +950,7 @@ class RecipeExploreAction(CustomAction):
                         items = list(inventory(page, atlas, group, limit=3))
                         observed.update(QUALITY_LABELS[r] for r, _, _ in items)
                         return [item for item in items if item[0] in ranks and within_reserve(
-                            stack_count(page, item[2], enlarged_text), chosen, item[:2], reserve)]
+                            stack_count(page, item[2], enlarged_text), chosen, item[:2], reserve, initial_counts.get(item[:2]))]
 
                     best = min(candidates_on(frame), default=None)
                     if best and (best[0] == ranks[0] or not inventory_thumb(frame)):
@@ -993,14 +1000,15 @@ class RecipeExploreAction(CustomAction):
                 if not best:
                     return stop(ingredient_missing("、".join(searched), ingredient["label"], ranks, observed))
                 before = stack_count(confirmed, best[2], enlarged_text)
-                if not within_reserve(before, chosen, best[:2], reserve):
+                initial = initial_counts.setdefault(best[:2], before)
+                if not within_reserve(before, chosen, best[:2], reserve, initial):
                     return stop("库存变化或数量未确认。", halt=True)
                 if best[0] > limit:
                     return stop("食材超过本次自动投料上限。", halt=True)
                 if rt.stopped or not rt.click(*best[2]):
                     return stop("未能点击食材。", halt=True)
                 after = capture()
-                if not confirm_selection(after, atlas, best, chosen, reserve, enlarged_text, limit, before):
+                if not confirm_selection(after, atlas, best, chosen, reserve, enlarged_text, limit, before, initial):
                     return stop(f"{best[1]} 选中标记、食材名称或库存未确认，取消制作。", halt=True)
                 report = vision.inspect_slots(after, max_quality=max_quality)
                 chosen.append(best[:2])
@@ -1018,7 +1026,8 @@ class RecipeExploreAction(CustomAction):
             if not portions:
                 portions = [enlarged_text(frame, (1060, 590, 155, 50))]
             if not portion_confirmed(frame, portions, free=bool(free_target), button=btn,
-                                     report=report, planned=len(groups)):
+                                     report=report, planned=len(groups),
+                                     allow_rare=params.get("confirm_rare") is True and limit >= 2):
                 reason = "自由烹饪的投料数量或槽位标记未确认" if free_target else "未明确识别到「可烹饪1份」"
                 return stop(f"{reason}，已取消制作。", halt=True)
             if free_target:
@@ -1194,7 +1203,8 @@ class RecipeExploreAction(CustomAction):
                 return False
             if missed:
                 return stop(f"有 {len(missed)} 张卡片未核实，未覆盖待掌握清单，请重新扫描。")
-            if not reuse and account and (records or pending_batch):
+            # Only reached after a complete walk without cancellations or missed cards.
+            if not reuse and account:
                 remaining = {name for name, waiting in records.items() if waiting} - history
                 try:
                     save_names(account, archived | history)
@@ -1246,7 +1256,12 @@ class RecipeExploreAction(CustomAction):
                 recipes[name]["category"] not in visible_categories or records.get(name) is True
             )
 
-        queue = batch_candidates(recipes, slots, stock, history | attempted, eligible, limit)
+        excluded = history | attempted
+        oversized = sum(1 for name in recipes if name not in excluded and eligible(name)
+                        and len(slots[name]) > FREE_SLOT_LIMIT)
+        if oversized:
+            rt.log(f"自由烹饪最多支持 {FREE_SLOT_LIMIT} 格，已跳过 {oversized} 道四格配方，可在普通菜谱中探索。")
+        queue = batch_candidates(recipes, slots, stock, excluded, eligible, limit)
         if not queue:
             return finish_batch(rt, show, "自由烹饪", "当前库存和设置下无可解锁菜谱")
         rt.log(f"根据现有食材匹配到 {len(queue)} 道候选菜谱，逐道核对。")
