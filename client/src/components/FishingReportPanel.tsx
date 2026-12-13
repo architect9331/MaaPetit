@@ -239,9 +239,9 @@ export const MODE_META: Record<
     tone: 'bg-purple-500/15 text-purple-700 dark:text-purple-300',
   },
   inland_lake: {
-    label: '内陆湖沿线自动钓鱼',
-    shortLabel: '内陆湖钓',
-    desc: '沿白线 2D 巡逻、轻量语义分割水体并自动靠岸抛竿垂钓',
+    label: '鱼塘自动钓鱼',
+    shortLabel: '鱼塘钓鱼',
+    desc: '沿白线 2D 巡逻、轻量语义分割鱼塘水体并自动靠岸抛竿垂钓',
     tone: 'bg-teal-500/15 text-teal-700 dark:text-teal-300',
   },
   assist: {
@@ -1212,7 +1212,7 @@ export function FishingReportPanel({
                     ['all', '全部'],
                     ['coastal', '海岸巡逻'],
                     ['bazaar_bridge', '街市绕桥'],
-                    ['inland_lake', '内陆湖钓'],
+                    ['inland_lake', '鱼塘钓鱼'],
                     ['spot', '定点钓鱼'],
                     ['assist', '常驻提竿'],
                   ] as const

@@ -192,7 +192,7 @@ _OPPOSITE_MOVE_KEY: dict[str, str] = {
 _LSHIFT_BINDING = Binding("key", VK_LSHIFT)
 
 _INLAND_MODE_CONFIG = FishingModeConfig(
-    mode_label="内陆湖沿线钓鱼",
+    mode_label="鱼塘自动钓鱼",
     pitch_steps=7,
     pitch_dy=200,
     pitch_settle_s=0.10,
@@ -621,7 +621,7 @@ class _ContinuousLinePatrol:
         if not want:
             self.last_sprint_stop_at = now
         self.currently_sprinting = want
-        runtime.log(f"内陆湖沿线巡逻自动{'开启' if want else '退出'}奔跑。", detail=True)
+        runtime.log(f"鱼塘沿线巡逻自动{'开启' if want else '退出'}奔跑。", detail=True)
         return True
 
     def restore_pitch_quick(self, runtime: Runtime, adapter: ForegroundInput) -> None:
@@ -668,7 +668,7 @@ class _ContinuousLinePatrol:
 
         if not plan.found or plan.at_dead_end:
             runtime.log(
-                "未在角色脚下找到白线。内陆湖沿线钓鱼需要在湖边铺设「耕种土路」并在路中间印上"
+                "未在角色脚下找到白线。鱼塘自动钓鱼需要在鱼塘岸边铺设「耕种土路」并在路中间印上"
                 "「印花 → 绿茵场」白线（可铺成环湖闭环，也可沿湖岸铺成往返折返线）；"
                 "请站在白线上并确认前方一段不被树冠挡住后重试。"
             )
@@ -1015,7 +1015,7 @@ def _fish_confirmed_target(
             counters.aim_cancels += 1
             reason = aim_res.cancel_reason or "timeout"
             runtime.log(
-                f"内陆湖鱼影瞄准未锁定实线（{reason}），已跳过该位置并继续沿白线巡逻。",
+                f"鱼塘鱼影瞄准未锁定实线（{reason}），已跳过该位置并继续沿白线巡逻。",
                 detail=True,
             )
             skip_ttl = SKIP_ZONE_OUT_OF_RANGE_TTL_S if reason == "out_of_range" else SKIP_ZONE_TTL_S
@@ -1227,7 +1227,7 @@ def _guard_patrol_frame(
         is not None
     ):
         counters.stop_reason = "联机生机值已耗尽"
-        runtime.log("检测到「联机生机值已耗尽」提示，内陆湖沿线钓鱼安全停止。")
+        runtime.log("检测到「联机生机值已耗尽」提示，鱼塘自动钓鱼安全停止。")
         return ("stop", frame)
 
     stam = ensure_stamina(
@@ -1442,13 +1442,13 @@ def run_inland_lake_fishing(
 
     stop_policy = parse_fishing_stop_policy(params, mode="inland_lake")
     if stop_policy.is_invalid_custom:
-        runtime.log("已启用自定义停止条件，但未设置有效的钓获条数或最长执行时长，内陆湖沿线钓鱼安全停止。")
+        runtime.log("已启用自定义停止条件，但未设置有效的钓获条数或最长执行时长，鱼塘自动钓鱼安全停止。")
         return InlandLakeFishingResult(False, 0, 0, 0, 0, "invalid_custom_stop")
     if not f_vision.bite_ready:
-        runtime.log("缺少咬钩图标模板 resource/image/fishing/bite_icon.png，无法启动内陆湖沿线钓鱼。")
+        runtime.log("缺少咬钩图标模板 resource/image/fishing/bite_icon.png，无法启动鱼塘自动钓鱼。")
         return InlandLakeFishingResult(False, 0, 0, 0, 0, "missing_bite_template")
     if not c_vision.reticle_ready:
-        runtime.log("缺少抛竿落点指示器模板，无法启动内陆湖沿线钓鱼。")
+        runtime.log("缺少抛竿落点指示器模板，无法启动鱼塘自动钓鱼。")
         return InlandLakeFishingResult(False, 0, 0, 0, 0, "missing_reticle_template")
 
     inland_seg: InlandSegmenterAI | None = (
@@ -1473,7 +1473,7 @@ def run_inland_lake_fishing(
         detect_fish = fish_detector_fn
     else:
         if get_fish_detector() is None:
-            runtime.log("缺少鱼影识别 ONNX 模型 resource/model/fish/fish_det.onnx，无法启动内陆湖沿线钓鱼。")
+            runtime.log("缺少鱼影识别 ONNX 模型 resource/model/fish/fish_det.onnx，无法启动鱼塘自动钓鱼。")
             return InlandLakeFishingResult(False, 0, 0, 0, 0, "missing_fish_model")
         detect_fish = detect_inland_fish_shadows
 
@@ -1538,7 +1538,7 @@ def run_inland_lake_fishing(
         )
         harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
         return (
-            f"内陆湖沿线钓鱼{ending}{reason_tag}：沿白线走 {patrol.grid_steps} 步，"
+            f"鱼塘自动钓鱼{ending}{reason_tag}：沿白线走 {patrol.grid_steps} 步，"
             f"共抛竿 {counters.casts} 次，完成收竿 {counters.catches} 条{eat_note}{fp_note}{harvest_note}。"
         )
 
@@ -1563,7 +1563,7 @@ def run_inland_lake_fishing(
         )
         if not ok:
             if start_reason == "empty_frame":
-                runtime.log("未获取到游戏画面，内陆湖沿线钓鱼停止。")
+                runtime.log("未获取到游戏画面，鱼塘自动钓鱼停止。")
             return InlandLakeFishingResult(False, 0, 0, 0, 0, start_reason or "no_start_line")
 
         stop_ctrl.start()
@@ -1577,14 +1577,14 @@ def run_inland_lake_fishing(
         sprint_zh = "直道自动奔跑" if enable_sprint else "全程步行"
         seg_zh = f"AI 语义分割({inland_seg.backend})" if inland_seg is not None else "纯白线视觉"
         runtime.log(
-            f"内陆湖沿线钓鱼已启动（{stop_policy.startup_target_note()}，{quality_zh}，{end_mode_zh}，{sprint_zh}；"
+            f"鱼塘自动钓鱼已启动（{stop_policy.startup_target_note()}，{quality_zh}，{end_mode_zh}，{sprint_zh}；"
             f"2D 连续沿线追踪 + {seg_zh}，{light_zh(light, sunrise_h, sunset_h)}）。"
         )
 
         while not runtime.stopped:
             if max_grid_steps > 0 and patrol.grid_steps >= max_grid_steps:
                 counters.stop_reason = "达到最大步数上限"
-                runtime.log(f"已达到最大步数保护上限（{max_grid_steps} 步），内陆湖沿线钓鱼完成。")
+                runtime.log(f"已达到最大步数保护上限（{max_grid_steps} 步），鱼塘自动钓鱼完成。")
                 return InlandLakeFishingResult(
                     True, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "max_steps_reached"
                 )
@@ -1594,7 +1594,7 @@ def run_inland_lake_fishing(
                 reached_reason = _timed_stop_label(stop_ctrl)
             if reached_reason is not None:
                 counters.stop_reason = reached_reason
-                runtime.log(f"已满足停止条件（{reached_reason}），内陆湖沿线钓鱼安全收尾。")
+                runtime.log(f"已满足停止条件（{reached_reason}），鱼塘自动钓鱼安全收尾。")
                 break
 
             patrol.refresh_lighting()
@@ -1717,7 +1717,7 @@ def run_inland_lake_fishing(
                 debug_hud.update_fishing(
                     mode="inland_lake",
                     phase="patrolling",
-                    phase_label="内陆湖 2D 沿线巡逻",
+                    phase_label="鱼塘 2D 沿线巡逻",
                     detail=(
                         f"bearing={plan.bearing_deg:+.1f}° preview={plan.preview_bearing_deg:+.1f}° "
                         f"reach={int(plan.reach_px)}px {'RUN' if patrol.currently_sprinting else 'WALK'}"
@@ -1744,14 +1744,14 @@ def run_inland_lake_fishing(
                 skip_fish_until = 0.0
             elif step_status == "corner_needs_camera":
                 counters.stop_reason = "需要自动转镜头"
-                runtime.log("白线在此转弯或到达终点，但未开启自动转镜头，内陆湖沿线钓鱼停止。")
+                runtime.log("白线在此转弯或到达终点，但未开启自动转镜头，鱼塘自动钓鱼停止。")
                 return InlandLakeFishingResult(
                     False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "corner_needs_camera"
                 )
             elif step_status == "line_lost":
                 counters.stop_reason = "丢失白线"
                 runtime.log(
-                    f"看不到脚下的白线，内陆湖沿线钓鱼停止（共钓获 {counters.catches} 条）。"
+                    f"看不到脚下的白线，鱼塘自动钓鱼停止（共钓获 {counters.catches} 条）。"
                     "请检查白线是否连续、有没有被物件挡住。"
                 )
                 return InlandLakeFishingResult(
@@ -1780,7 +1780,7 @@ def run_inland_lake_fishing(
             return InlandLakeFishingResult(
                 False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "stopped"
             )
-        runtime.log(f"内陆湖沿线钓鱼因操作异常安全停止：{exc}")
+        runtime.log(f"鱼塘自动钓鱼因操作异常安全停止：{exc}")
         return InlandLakeFishingResult(
             False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "navigation_error"
         )
