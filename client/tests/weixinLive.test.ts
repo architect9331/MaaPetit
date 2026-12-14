@@ -5,11 +5,18 @@ import { VerificationCode, WeixinLive } from '@/components/settings/notification
 import { invoke } from '@tauri-apps/api/core';
 import { restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, confirmWeixin, automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
 
+const history = vi.hoisted(() => ({ pendingTests: new Map<string, number>(), channels: {} as Record<string, unknown> }));
+vi.mock('@/stores/appStore', () => ({
+  useAppStore: (select: (state: unknown) => unknown) => select({ notificationDeliveryHistory: history }),
+}));
+
 vi.mock('@tauri-apps/api/core', async importOriginal => ({
   ...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke: vi.fn(),
 }));
 
 afterEach(() => {
+  history.channels = {};
+  history.pendingTests.clear();
   vi.resetAllMocks();
   setWeixinSession('');
   vi.unstubAllEnvs();
@@ -129,4 +136,15 @@ it('replaces the delivery handle only after confirmation and resets automatic de
   expect(automaticWeixin()).toBeNull();
   expect(currentWeixin()).toEqual({ id: 'new', type: 'clawbotLive' });
   expect(renderPanel()).not.toMatch(/••••|重新绑定/);
+});
+
+it('restores pending tests and shows only the current binding’s delivery feedback', () => {
+  setWeixinSession('current');
+  history.pendingTests.set('current', 1);
+  expect(renderPanel()).toContain('发送中…');
+  history.pendingTests.clear();
+  history.channels.current = { source: 'run', result: { safeErrorCode: 'weixin_candidate' } };
+  expect(renderPanel()).toContain('请在手机上确认是否收到任务报告');
+  setWeixinSession('next');
+  expect(renderPanel()).not.toContain('请在手机上确认');
 });

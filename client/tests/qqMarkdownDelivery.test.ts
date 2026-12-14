@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { defaultExternalNotificationSettings } from '@/types/config';
 import { buildNotificationPreview } from '@/utils/notificationReport';
-import { dispatchExternalNotification, testExternalNotification } from '@/utils/sendExternalNotification';
+import { dispatchExternalNotification, testExternalNotification, testWeixinNotification } from '@/utils/sendExternalNotification';
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
@@ -116,6 +116,22 @@ it('pauses only the explicitly revoked session, ignoring late replies after rebi
     expect(automaticWeixin()).toBeNull();
     await send();
     expect(invoke).toHaveBeenCalledTimes(3);
+  } finally {
+    setWeixinSession('');
+    vi.unstubAllEnvs();
+  }
+});
+
+it('deduplicates manual Weixin tests across views and ignores stale handles', async () => {
+  const { setWeixinSession } = await import('@/utils/weixinSession');
+  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  try {
+    setWeixinSession('current', false);
+    invoke.mockClear().mockResolvedValueOnce({ id: 'current', type: 'clawbotLive', success: false, status: 'unknown', safeErrorCode: 'weixin_candidate' });
+    await Promise.all(['previous', 'current', 'current'].map(id => testWeixinNotification(id, 'zh-CN')));
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('test_external_notification_v2', {
+      config: { id: 'current', type: 'clawbotLive' }, locale: 'zh-CN',
+    });
   } finally {
     setWeixinSession('');
     vi.unstubAllEnvs();

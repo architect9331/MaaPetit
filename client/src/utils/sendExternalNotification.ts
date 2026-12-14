@@ -1,4 +1,4 @@
-import { automaticWeixin, handleWeixinResult } from '@/utils/weixinSession';
+import { automaticWeixin, currentWeixin, handleWeixinResult } from '@/utils/weixinSession';
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { ChannelDeliveryResult, DeliverySource } from '@/stores/types';
@@ -26,7 +26,7 @@ async function deliver(
     results = configs.map(({ id, type }) => normalizeDeliveryResult({ id, type, success: false }));
   }
   results.forEach(handleWeixinResult);
-  if (results.some(({ success }) => !success)) {
+  if (results.some(result => !result.success && !(result.type === 'clawbotLive' && result.safeErrorCode === 'weixin_candidate'))) {
     loggers.app.warn(i18n.t('notificationReport.reportDispatchError'));
   }
   useAppStore.getState().finishNotificationDispatch(generation, results, source);
@@ -57,9 +57,18 @@ export function dispatchExternalNotification(
   });
 }
 
-export async function testExternalNotification(config: ExternalNotificationConfig, locale?: string): Promise<void> {
+export function testExternalNotification(config: ExternalNotificationConfig, locale?: string) {
+  return testChannel(withFieldDefaults(config), locale);
+}
+
+export function testWeixinNotification(id: string, locale?: string) {
+  const config = currentWeixin();
+  if (config?.id === id) return testChannel(config, locale);
+}
+
+async function testChannel(config: { id: string; type: string }, locale?: string): Promise<void> {
   if (useAppStore.getState().notificationDeliveryHistory.pendingTests.has(config.id)) return;
   return deliver([config], 'test', async () => [
-    await invoke<ChannelDeliveryResult>('test_external_notification_v2', { config: withFieldDefaults(config), locale }),
+    await invoke<ChannelDeliveryResult>('test_external_notification_v2', { config, locale }),
   ]);
 }

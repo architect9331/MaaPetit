@@ -3,8 +3,9 @@ import { Check, Copy, ChevronDown, ChevronUp, LoaderCircle, QrCode, Send } from 
 import { useTranslation } from 'react-i18next';
 import { ChannelAutomatic } from '../ChannelAutomatic';
 import { invoke } from '@tauri-apps/api/core';
-import { confirmWeixin, currentWeixin, handleWeixinResult, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, useWeixinSession } from '@/utils/weixinSession';
-import type { ChannelDeliveryResult } from '@/stores/types';
+import { confirmWeixin, currentWeixin, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, useWeixinSession } from '@/utils/weixinSession';
+import { useAppStore } from '@/stores/appStore';
+import { testWeixinNotification } from '@/utils/sendExternalNotification';
 
 export const weixinName = '微信 ClawBot（实验性功能）';
 
@@ -43,32 +44,18 @@ export function VerificationCode({ code }: { code: string }) {
 }
 
 export function WeixinLive({ onClose }: { onClose: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [editing, setEditing] = useState(false);
   const { id, error, busy, automatic, recipient } = useWeixinSession();
   const [action, setAction] = useState<'view' | 'remove' | 'rebind'>('view');
   const removing = action === 'remove';
   const rebinding = action === 'rebind';
-  const [testing, setTesting] = useState(false);
-  const [feedback, setFeedback] = useState('');
-  async function test() {
-    setTesting(true);
-    setFeedback('');
-    const unknown = '结果未知，请先检查手机，避免重复发送。';
-    try {
-      const result = await invoke<ChannelDeliveryResult>('test_external_notification_v2', {
-        config: currentWeixin(), locale: 'zh-CN',
-      });
-      handleWeixinResult(result);
-      setFeedback(result.safeErrorCode === 'weixin_candidate'
-        ? '微信接口已返回成功，请在手机上确认是否收到测试消息。'
-        : result.error ?? unknown);
-    } catch {
-      setFeedback(unknown);
-    } finally {
-      setTesting(false);
-    }
-  }
+  const testing = useAppStore(state => state.notificationDeliveryHistory.pendingTests.has(id));
+  const delivery = useAppStore(state => state.notificationDeliveryHistory.channels[id]);
+  const result = delivery?.result;
+  const feedback = result?.safeErrorCode === 'weixin_candidate'
+    ? '微信接口已返回成功，请在手机上确认是否收到' + (delivery.source === 'test' ? '测试消息。' : '任务报告。')
+    : result?.error ?? (result?.status === 'unknown' ? '结果未知，请先检查手机，避免重复发送。' : '');
   const disabled = testing || busy || rebinding;
   const expanded = !id || editing;
   const Chevron = expanded ? ChevronUp : ChevronDown;
@@ -92,7 +79,7 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
         <div className="flex flex-wrap items-center gap-2">
           {id && <>
             <ChannelAutomatic channel={weixinName} value={automatic} disabled={disabled} onChange={saveWeixinAutomatic} />
-            <button type="button" className={button} disabled={disabled} onClick={test}>
+            <button type="button" className={button} disabled={disabled} onClick={() => void testWeixinNotification(id, i18n.resolvedLanguage)}>
               {testing ? <LoaderCircle className="animate-spin" size={14} /> : <Send size={14} />}
               <span>{testing ? '发送中…' : '发送测试'}</span>
             </button>
@@ -132,7 +119,7 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
           </div>
           {action === 'view' && (
             <button type="button" className={button} disabled={disabled}
-              onClick={() => { setFeedback(''); setAction('rebind'); }}><QrCode size={14} />重新绑定</button>
+              onClick={() => setAction('rebind')}><QrCode size={14} />重新绑定</button>
           )}
         </div>}
         {rebinding && <p className="text-xs text-text-secondary">确认后才会替换本机绑定。新绑定默认关闭，请按需重新启用。</p>}
@@ -141,7 +128,6 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
           <button type="button" className={button} disabled={disabled} onClick={() => setAction('view')}>取消</button>
           <button type="button" className={button + ' text-error'} disabled={disabled} onClick={async () => {
             setAction('view');
-            setFeedback('');
             setEditing(false);
             if (await unlinkWeixin()) onClose();
           }}>确认删除</button>

@@ -6,6 +6,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
+use tokio::sync::oneshot;
 
 const ROOT: &str = "https://ilinkai.weixin.qq.com";
 const NETWORK: &str = "微信请求未完成，请检查网络或服务权限。";
@@ -125,11 +126,26 @@ struct Session {
     until: Option<Instant>,
     pin: bool,
 }
+// Dropping a pending verification closes its receiver and aborts the network wait.
+struct Pending {
+    session: Session,
+    poll: Option<oneshot::Sender<()>>,
+}
+
+impl Pending {
+    fn new(session: Session) -> Self {
+        Self {
+            session,
+            poll: None,
+        }
+    }
+}
+
 // Changing the active handle invalidates any outstanding verification.
 #[derive(Default)]
 struct Sessions {
     active: Option<String>,
-    pending: Option<Session>,
+    pending: Option<Pending>,
 }
 static STATE: Mutex<Sessions> = Mutex::new(Sessions {
     active: None,
@@ -144,8 +160,38 @@ impl Sessions {
         Ok(())
     }
 
+    fn begin_poll(&mut self, id: &str) -> Result<(Session, oneshot::Receiver<()>)> {
+        if self.pending.as_ref().is_some_and(|p| p.session.expired()) {
+            self.pending = None;
+        }
+        let pending = self
+            .pending
+            .as_mut()
+            .filter(|p| p.session.id == id)
+            .ok_or(EXPIRED)?;
+        if pending.poll.as_ref().is_some_and(|tx| !tx.is_closed()) {
+            return Err("上次请求尚未结束");
+        }
+        let (tx, rx) = oneshot::channel();
+        pending.poll = Some(tx);
+        Ok((pending.session.clone(), rx))
+    }
+
+    fn commit_poll(&mut self, session: Session) -> Result<()> {
+        if session.expired()
+            || !self
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.session.id == session.id)
+        {
+            return Err(EXPIRED);
+        }
+        self.pending = Some(Pending::new(session));
+        Ok(())
+    }
+
     fn cancel(&mut self, id: &str) {
-        if self.pending.as_ref().is_some_and(|s| s.id == id) {
+        if self.pending.as_ref().is_some_and(|p| p.session.id == id) {
             self.pending = None;
         }
     }
@@ -164,6 +210,7 @@ impl Sessions {
         let s = self
             .pending
             .as_ref()
+            .map(|p| &p.session)
             .filter(|s| s.id == id && !s.context.is_empty() && !s.expired())
             .ok_or(EXPIRED)?;
         let binding = vault::Binding::new(
@@ -193,32 +240,13 @@ fn masked_owner(owner: &str) -> String {
     let hash = Sha256::digest(owner.as_bytes());
     format!("指纹 {:02X}{:02X}{:02X}", hash[0], hash[1], hash[2])
 }
-static POLL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 impl Session {
     fn expired(&self) -> bool {
         self.until.is_some_and(|t| Instant::now() >= t)
     }
 
-    fn current(id: &str) -> Result<Self> {
-        let state = &mut STATE.lock().unwrap().pending;
-        if state.as_ref().is_some_and(|s| s.expired()) {
-            *state = None;
-        }
-        state
-            .as_ref()
-            .filter(|s| s.id == id)
-            .cloned()
-            .ok_or(EXPIRED)
-    }
-    fn commit(self) -> Result<()> {
-        let state = &mut STATE.lock().unwrap().pending;
-        if !state.as_ref().is_some_and(|v| v.id == self.id) || self.expired() {
-            return Err(EXPIRED);
-        }
-        *state = Some(self);
-        Ok(())
-    }
     fn restore() -> Result<Value> {
         let mut state = STATE.lock().unwrap();
         let saved = vault::local()?.load()?;
@@ -243,7 +271,7 @@ impl Session {
     }
 }
 pub async fn start(replace_id: Option<String>) -> Result<Value> {
-    let _guard = POLL.try_lock().map_err(|_| "上次请求尚未结束")?;
+    let _guard = START.try_lock().map_err(|_| "上次请求尚未结束")?;
     {
         let state = STATE.lock().unwrap();
         state.check_target(replace_id.as_deref())?;
@@ -275,7 +303,7 @@ impl Session {
             .build();
         let mut state = STATE.lock().unwrap();
         state.check_target(replace_id)?;
-        state.pending = Some(s);
+        state.pending = Some(Pending::new(s));
         Ok(json!({"id":id,"image":format!("data:image/svg+xml;base64,{}",STANDARD.encode(svg))}))
     }
 
@@ -373,12 +401,18 @@ impl Session {
 }
 
 pub async fn poll(id: String, pin: Option<String>) -> Result<Value> {
-    let _guard = POLL.try_lock().map_err(|_| "上次请求尚未结束")?;
-    Session::current(&id)?.poll(pin).await
+    let (mut session, mut cancelled) = STATE.lock().unwrap().begin_poll(&id)?;
+    let out = tokio::select! {
+        biased;
+        _ = &mut cancelled => return Err(EXPIRED),
+        result = session.poll(pin) => result?,
+    };
+    STATE.lock().unwrap().commit_poll(session)?;
+    Ok(out)
 }
 
 impl Session {
-    async fn poll(mut self, pin: Option<String>) -> Result<Value> {
+    async fn poll(&mut self, pin: Option<String>) -> Result<Value> {
         if !self.context.is_empty() {
             return Err("请确认本人单聊");
         }
@@ -404,7 +438,6 @@ impl Session {
             .await;
             self.receive(reply)?
         };
-        self.commit()?;
         Ok(out)
     }
 }
@@ -420,7 +453,7 @@ pub fn clear(id: String) -> Result<()> {
 }
 
 pub fn restore() -> Result<Value> {
-    let _guard = POLL.try_lock().map_err(|_| "微信正在绑定，请稍后重试。")?;
+    let _guard = START.try_lock().map_err(|_| "微信正在绑定，请稍后重试。")?;
     Session::restore()
 }
 
@@ -728,11 +761,11 @@ mod tests {
             context: "context".into(),
             ..Default::default()
         };
-        state.pending = Some(next.clone());
+        state.pending = Some(Pending::new(next.clone()));
         state.cancel("new");
         assert!(state.confirm("new".into(), |_| panic!()).is_err());
         state.check_target(Some("old")).unwrap();
-        state.pending = Some(next);
+        state.pending = Some(Pending::new(next));
         state.cancel("stale");
         assert!(state.confirm("new".into(), |_| Err("failed")).is_err());
         state.check_target(Some("old")).unwrap();
@@ -744,5 +777,34 @@ mod tests {
         assert!(state.pending.is_none());
         assert!(state.check_target(Some("old")).is_err());
         assert!(masked_owner("short@im.wechat").starts_with("指纹 "));
+    }
+
+    #[test]
+    fn cancelling_poll_releases_wait_and_rejects_late_results() {
+        let mut state = Sessions::default();
+        let start = |id: &str| {
+            Pending::new(Session {
+                id: id.into(),
+                ..Session::default()
+            })
+        };
+        state.pending = Some(start("old"));
+        let (old, mut cancel) = state.begin_poll("old").unwrap();
+        assert!(state.begin_poll("old").is_err());
+        state.cancel("other");
+        assert!(matches!(
+            cancel.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        state.cancel("old");
+        assert!(matches!(
+            cancel.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        ));
+        state.pending = Some(start("new"));
+        let (new, _cancel) = state.begin_poll("new").unwrap();
+        assert!(state.commit_poll(old).is_err());
+        state.commit_poll(new).unwrap();
+        assert!(state.begin_poll("new").is_ok());
     }
 }
