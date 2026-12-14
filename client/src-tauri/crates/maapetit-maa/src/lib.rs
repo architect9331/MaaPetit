@@ -32,7 +32,7 @@ pub use commands::types::{
     VersionCheckResult, Win32Window,
 };
 pub use commands::update::{
-    end_update_install, try_begin_update_install, verify_update_restart, Prepared, Reservation,
+    end_update_install, try_begin_update_install, verify_update_restart, AdmissionError, Prepared, Reservation,
 };
 pub use commands::utils::maa_library_filename;
 pub use commands::utils::{emit_callback_event, emit_config_changed, emit_state_changed};

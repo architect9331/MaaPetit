@@ -192,9 +192,7 @@ fn capture_via_existing_instance(state: &MaaState) -> Option<MaaImageBuffer> {
                 if !ctrl.connected() {
                     return None;
                 }
-                let busy =
-                    inst.active_run.is_some() || inst.tasker.as_ref().is_some_and(|t| t.running());
-                Some((ctrl.clone(), busy))
+                Some((ctrl.clone(), inst.busy()))
             })
             .next()?
     };

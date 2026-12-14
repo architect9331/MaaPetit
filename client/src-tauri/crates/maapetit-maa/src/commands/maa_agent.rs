@@ -1152,7 +1152,7 @@ pub(super) async fn start_tasks(
     events: Arc<EventBus>,
     maa_state: &Arc<MaaState>,
     start: TaskStart,
-) -> Result<super::types::TaskGroup, String> {
+) -> Result<super::types::Jobs, String> {
     #[cfg(windows)]
     let mut regular = false;
     let TaskStart {
@@ -1538,12 +1538,11 @@ pub(super) async fn start_tasks(
         task_ids_ret.len()
     );
 
-    Ok(super::types::TaskGroup {
+    Ok(super::types::Jobs {
         #[cfg(windows)]
         regular,
         #[cfg(windows)]
         power: None,
-        activity: None,
         ids: task_ids_ret.into_boxed_slice(),
         tasker,
         _resource: resource,

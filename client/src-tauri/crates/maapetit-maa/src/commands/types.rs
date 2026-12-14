@@ -279,6 +279,10 @@ pub struct InstanceRuntime {
 }
 
 impl InstanceRuntime {
+    /// Preparation and result collection still own the instance when the native queue is idle.
+    pub(super) fn busy(&self) -> bool {
+        self.active_run.is_some() || self.tasker.as_ref().is_some_and(|t| t.running())
+    }
     pub(super) fn check_setup(&self, run: Option<&str>) -> Result<(), String> {
         match (&self.active_run, run) {
             (None, None) if !self.tasker.as_ref().is_some_and(|t| t.running()) => Ok(()),
@@ -394,7 +398,7 @@ pub struct MaaState {
     pub resource_dir: Mutex<Option<PathBuf>>,
     pub(crate) instances: Mutex<HashMap<String, InstanceRuntime>>,
     /// 协调更新安装/重启与任务启动，避免在任务运行或启动窗口期触发自动重启
-    pub(super) update_activity: Mutex<super::update::UpdateActivity>,
+    pub(super) installing: Mutex<bool>,
     /// Controller 连接池：相同配置的 Controller 复用同一个 MaaControllerHandle
     pub controller_pool: Mutex<HashMap<ControllerConfig, ManagedController>>,
     /// 缓存的 ADB 设备列表（全局共享，避免重复搜索）
@@ -518,11 +522,15 @@ impl StopSignal {
 
 /// Own the originally submitted IDs and native handles through result collection.
 pub struct TaskGroup {
+    pub(super) jobs: Jobs,
+    pub(super) reservation: super::update::Reservation,
+}
+
+pub(super) struct Jobs {
     #[cfg(windows)]
     pub(super) regular: bool,
     #[cfg(windows)]
     pub(super) power: Option<super::task_power::TaskPower>,
-    pub(super) activity: Option<super::update::Activity>,
     pub(super) ids: Box<[i64]>,
     pub(super) tasker: BoundTasker,
     pub(super) _resource: Resource,
@@ -534,57 +542,54 @@ impl TaskGroup {
     /// Apply the host setting only to groups with accepted non-resident tasks.
     #[cfg(windows)]
     pub fn hold_power(&mut self, mode: Option<&str>) {
-        if self.regular && !self.stopped() && self.running() {
-            self.power = super::task_power::TaskPower::for_queue(mode);
+        if self.jobs.regular && !self.stopped() && self.running() {
+            self.jobs.power = super::task_power::TaskPower::for_queue(mode);
         }
     }
 
     /// Release before waiting for native cancellation to settle.
     #[cfg(windows)]
     pub fn release_power(&mut self) {
-        self.power = None;
+        self.jobs.power = None;
     }
 
     /// IDs accepted by MaaFramework.
     pub fn ids(&self) -> &[i64] {
-        &self.ids
+        &self.jobs.ids
     }
     /// Includes failed submissions, which have no native ID.
     pub fn expected(&self) -> usize {
-        self.expected
+        self.jobs.expected
     }
     /// Query this group's task IDs even if the instance has since been replaced.
     pub fn statuses(&self) -> Box<[TaskStatus]> {
-        self.ids
+        self.jobs.ids
             .iter()
-            .map(|id| super::maa_core::task_status(&self.tasker, *id).unwrap_or(TaskStatus::Failed))
+            .map(|id| super::maa_core::task_status(&self.jobs.tasker, *id).unwrap_or(TaskStatus::Failed))
             .collect()
     }
     /// The stop signal is scoped to the original group.
     pub fn stopped(&self) -> bool {
-        self.stop.requested()
+        self.jobs.stop.requested()
     }
     pub fn exit_requested(&self) -> bool {
-        self.stop.exit_requested()
+        self.jobs.stop.exit_requested()
     }
     /// Target this group's retained handle even when the requesting client disconnects.
     pub fn request_stop(&self) -> Result<(), String> {
-        self.tasker
+        self.jobs.tasker
             .post_stop()
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
     /// Pending tasks are included while the framework processes the queue.
     pub fn running(&mut self) -> bool {
-        let Some(activity) = &self.activity else {
-            return self.tasker.running();
-        };
         // Serialize the final running check with post_task, including late additions.
-        let Some(ids) = activity.finished_ids(&self.tasker) else {
+        let Some(ids) = self.reservation.finished_ids(&self.jobs.tasker) else {
             return true;
         };
-        self.expected += ids.len().saturating_sub(self.ids.len());
-        self.ids = ids;
+        self.jobs.expected += ids.len().saturating_sub(self.jobs.ids.len());
+        self.jobs.ids = ids;
         false
     }
 }

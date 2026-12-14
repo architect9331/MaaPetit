@@ -1,67 +1,86 @@
 //! Exclusion between task starts and installation.
-use super::types::MaaState;
-use std::sync::Mutex;
+use super::types::{InstanceRuntime, MaaState};
+use std::sync::Arc;
 
-/// 协调更新安装与任务提交（含 Agent 启动阶段），避免任务运行中被自动更新打断重启。
-#[derive(Default)]
-pub(super) struct UpdateActivity {
-    starting_tasks: usize,
-    installing: bool,
+#[derive(Debug)]
+pub enum AdmissionError {
+    Busy,
+    Updating,
+    Closing,
+    Unavailable,
 }
 
-pub(super) struct TaskStartGuard<'a>(&'a Mutex<UpdateActivity>);
-
-impl Drop for TaskStartGuard<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut activity) = self.0.lock() {
-            activity.starting_tasks = activity.starting_tasks.saturating_sub(1);
-        }
+impl std::fmt::Display for AdmissionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Busy => "已有任务正在启动或运行，请先停止当前任务组",
+            Self::Updating => "正在安装更新并准备重启，请稍候片刻再启动任务。",
+            Self::Closing => "宿主正在退出",
+            Self::Unavailable => "运行状态不可用",
+        })
     }
-}
-
-/// Queue additions may extend a running instance. A new group must be exclusive.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Submission {
-    Group,
-    Append,
-}
-
-pub(super) fn reserve_task_start(
-    state: &MaaState,
-    kind: Submission,
-) -> Result<TaskStartGuard<'_>, String> {
-    let mut activity = state.update_activity.lock().map_err(|e| e.to_string())?;
-    if state.runs.is_closed() {
-        return Err("宿主正在退出".into());
-    }
-    if activity.installing {
-        return Err("正在安装更新并准备重启，请稍候片刻再启动任务。".into());
-    }
-    if kind == Submission::Group && (activity.starting_tasks != 0 || has_running_tasks(state)?) {
-        return Err("已有任务正在启动或运行，请先停止当前任务组".into());
-    }
-    activity.starting_tasks += 1;
-    Ok(TaskStartGuard(&state.update_activity))
 }
 
 fn has_running_tasks(state: &MaaState) -> Result<bool, String> {
     let instances = state.instances.lock().map_err(|e| e.to_string())?;
-    Ok(instances.values().any(|instance| {
-        instance.active_run.is_some()
-            || instance
-                .tasker
-                .as_ref()
-                .is_some_and(|tasker| tasker.running())
-    }))
+    Ok(instances.values().any(InstanceRuntime::busy))
 }
 
-/// Move ownership from preparation to the native group without an idle gap.
-pub(super) struct Activity {
-    state: std::sync::Arc<MaaState>,
+/// Own the active run from admission through collection of the last appended task.
+pub struct Reservation {
+    state: Arc<MaaState>,
     instance: String,
     id: String,
 }
-impl Activity {
+
+impl Reservation {
+    /// Lock order is installation then instances. No native work is submitted between
+    /// checking availability and publishing the active run.
+    pub fn acquire(
+        state: &Arc<MaaState>,
+        instance: &str,
+        run: crate::ActiveRun,
+        events: &crate::EventBus,
+    ) -> Result<Self, AdmissionError> {
+        let reservation = {
+            let installing = state
+                .installing
+                .lock()
+                .map_err(|_| AdmissionError::Unavailable)?;
+            let mut instances = state
+                .instances
+                .lock()
+                .map_err(|_| AdmissionError::Unavailable)?;
+            if state.runs.is_closed() {
+                return Err(AdmissionError::Closing);
+            }
+            if *installing {
+                return Err(AdmissionError::Updating);
+            }
+            if instances.values().any(InstanceRuntime::busy) {
+                return Err(AdmissionError::Busy);
+            }
+            let runtime = instances.entry(instance.to_owned()).or_default();
+            let reservation = Self {
+                state: Arc::clone(state),
+                instance: instance.to_owned(),
+                id: run.id.clone(),
+            };
+            runtime.task_run_state = Default::default();
+            runtime.stop = Default::default();
+            runtime.active_run = Some(run);
+            runtime.preparing = true;
+            runtime.connection = None;
+            reservation
+        };
+        crate::emit_state_changed(events, instance, "preparing");
+        Ok(reservation)
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     pub(super) fn finished_ids(&self, tasker: &maapetit_hdr::BoundTasker) -> Option<Box<[i64]>> {
         let instances = self
             .state
@@ -86,7 +105,7 @@ impl Activity {
     }
 }
 
-impl Drop for Activity {
+impl Drop for Reservation {
     fn drop(&mut self) {
         if let Ok(mut instances) = self.state.instances.lock() {
             if let Some(runtime) = instances.get_mut(&self.instance) {
@@ -101,59 +120,12 @@ impl Drop for Activity {
     }
 }
 
-/// Exclusivity from controller preparation through task submission, including asynchronous setup.
-pub struct Reservation<'a> {
-    state: &'a std::sync::Arc<MaaState>,
-    activity: Option<Activity>,
-    _permit: TaskStartGuard<'a>,
-    instance: &'a str,
-}
-
-impl<'a> Reservation<'a> {
-    /// Hold the update mutex only for the state transition.
-    pub fn acquire(state: &'a std::sync::Arc<MaaState>, instance: &'a str) -> Result<Self, String> {
-        let permit = reserve_task_start(state, Submission::Group)?;
-        Ok(Self {
-            instance,
-            state,
-            activity: None,
-            _permit: permit,
-        })
-    }
-    /// Register the run before discovery so reconnecting clients can observe and stop it.
-    pub fn begin(
-        mut self,
-        run: crate::ActiveRun,
-        events: &crate::EventBus,
-    ) -> Result<Self, String> {
-        if self.activity.is_some() {
-            return Err("任务已开始准备".into());
-        }
-        {
-            let mut instances = self.state.instances.lock().map_err(|e| e.to_string())?;
-            let runtime = instances
-                .get_mut(self.instance)
-                .ok_or("Instance not found")?;
-            self.activity = Some(Activity {
-                state: self.state.clone(),
-                instance: self.instance.into(),
-                id: run.id.clone(),
-            });
-            runtime.task_run_state = Default::default();
-            runtime.stop = Default::default();
-            runtime.active_run = Some(run);
-            runtime.preparing = true;
-            runtime.connection = None;
-        }
-        crate::emit_state_changed(events, self.instance, "preparing");
-        Ok(self)
-    }
-
+impl Reservation {
     /// A stop during discovery must prevent the later submission as well.
     pub fn check(&self) -> Result<(), String> {
         let instances = self.state.instances.lock().map_err(|e| e.to_string())?;
-        let instance = instances.get(self.instance).ok_or("Instance not found")?;
-        if self.state.runs.is_closed() || self.activity.is_some() && instance.stop.requested() {
+        let instance = instances.get(&self.instance).ok_or("Instance not found")?;
+        if self.state.runs.is_closed() || instance.stop.requested() {
             return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
         Ok(())
@@ -169,36 +141,37 @@ impl<'a> Reservation<'a> {
             return Err("实例与预约不一致".into());
         }
         self.check()?;
-        let activity = self.activity.as_ref().ok_or("任务尚未开始准备")?;
         {
             let mut instances = self.state.instances.lock().map_err(|e| e.to_string())?;
             let runtime = instances
-                .get_mut(self.instance)
+                .get_mut(&self.instance)
                 .ok_or("Instance not found")?;
-            runtime.check_setup(Some(&activity.id))?;
+            runtime.check_setup(Some(&self.id))?;
             runtime.preparing = false;
             runtime.connection = None;
         }
         request.pi_envs.get_or_insert_with(Default::default).insert(
             "PI_MAAPETIT_RUN_PLAN".into(),
             serde_json::json!({
-                "schema_version":1, "id":activity.id, "instance":self.instance,
+                "schema_version":1, "id":self.id, "instance":self.instance,
                 "entries":request.tasks.iter().map(|task|task.entry.as_str()).collect::<Vec<_>>()
             })
             .to_string(),
         );
-        let mut group = match super::maa_agent::start_tasks(events, self.state, request).await {
-            Ok(group) => group,
+        let jobs = match super::maa_agent::start_tasks(events, &self.state, request).await {
+            Ok(jobs) => jobs,
             Err(error) => {
-                if let Err(cleanup) = super::maa_agent::stop_agent(self.state, self.instance) {
+                if let Err(cleanup) = super::maa_agent::stop_agent(&self.state, &self.instance) {
                     log::warn!("Agent cleanup failed: {cleanup}");
                 }
                 self.check()?;
                 return Err(error);
             }
         };
-        group.activity = self.activity;
-        Ok(group)
+        Ok(crate::TaskGroup {
+            jobs,
+            reservation: self,
+        })
     }
 }
 
@@ -208,14 +181,14 @@ pub struct Prepared {
     pub reply: tokio::sync::oneshot::Sender<Result<Vec<i64>, String>>,
 }
 
-impl Reservation<'_> {
+impl Reservation {
     /// Install the one-shot handoff before acknowledging preparation.
     pub fn listen(&self) -> Result<tokio::sync::oneshot::Receiver<Prepared>, String> {
         let mut instances = self.state.instances.lock().map_err(|e| e.to_string())?;
         let runtime = instances
-            .get_mut(self.instance)
+            .get_mut(&self.instance)
             .ok_or("Instance not found")?;
-        if runtime.stop.requested() || runtime.pending.is_some() || self.activity.is_none() {
+        if runtime.stop.requested() || runtime.pending.is_some() {
             return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -259,30 +232,26 @@ impl MaaState {
 
 /// Reserve exclusive installation while no run owns the framework.
 pub fn try_begin_update_install(state: &MaaState) -> Result<bool, String> {
-    let mut activity = state.update_activity.lock().map_err(|e| e.to_string())?;
-    if activity.installing || activity.starting_tasks > 0 || has_running_tasks(state)? {
+    let mut installing = state.installing.lock().map_err(|e| e.to_string())?;
+    if *installing || has_running_tasks(state)? {
         return Ok(false);
     }
-    activity.installing = true;
+    *installing = true;
     Ok(true)
 }
 
 /// 释放更新安装锁的核心实现（不依赖 Tauri）。
 pub fn end_update_install(state: &MaaState) -> Result<(), String> {
-    state
-        .update_activity
-        .lock()
-        .map_err(|e| e.to_string())?
-        .installing = false;
+    *state.installing.lock().map_err(|e| e.to_string())? = false;
     Ok(())
 }
 
 pub fn verify_update_restart(state: &MaaState) -> Result<(), String> {
-    let activity = state.update_activity.lock().map_err(|e| e.to_string())?;
-    if !activity.installing {
+    let installing = state.installing.lock().map_err(|e| e.to_string())?;
+    if !*installing {
         return Err("更新安装锁已释放，已取消重启。".to_string());
     }
-    if activity.starting_tasks > 0 || has_running_tasks(state)? {
+    if has_running_tasks(state)? {
         return Err("检测到任务正在运行，等待任务结束后再自动安装重启。".to_string());
     }
     Ok(())
@@ -303,10 +272,7 @@ mod update_activity_tests {
             started_at: 42,
             policy: Some("daily".into()),
         };
-        let permit = Reservation::acquire(&state, "i")
-            .unwrap()
-            .begin(run, &events)
-            .unwrap();
+        let permit = Reservation::acquire(&state, "i", run, &events).unwrap();
         let snapshot = crate::get_instance_state(&state, "i").unwrap();
         assert!(snapshot.is_running && matches!(snapshot.phase, crate::RunPhase::Preparing));
         assert_eq!(snapshot.active_run.unwrap().id, "run");
@@ -337,7 +303,7 @@ mod update_activity_tests {
             crate::get_instance_state(&state, "i").unwrap().phase,
             crate::RunPhase::Idle
         ));
-        assert!(Reservation::acquire(&state, "i").unwrap().check().is_ok());
+        assert!(try_begin_update_install(&state).unwrap());
     }
 
     #[test]
@@ -360,10 +326,7 @@ mod update_activity_tests {
                 started_at: 0,
                 policy: None,
             };
-            let _permit = Reservation::acquire(&state, "i")
-                .unwrap()
-                .begin(run, &events)
-                .unwrap();
+            let _permit = Reservation::acquire(&state, "i", run, &events).unwrap();
             {
                 let mut instances = state.instances.lock().unwrap();
                 let runtime = instances.get_mut("i").unwrap();
@@ -400,10 +363,7 @@ mod update_activity_tests {
                 started_at: 0,
                 policy: None,
             };
-            let permit = Reservation::acquire(&state, "i")
-                .unwrap()
-                .begin(run, &events)
-                .unwrap();
+            let permit = Reservation::acquire(&state, "i", run, &events).unwrap();
             let signal = state.preparation_signal("i", &task.to_string()).unwrap();
             state
                 .instances
@@ -423,21 +383,33 @@ mod update_activity_tests {
     #[test]
     fn update_install_and_task_start_are_mutually_exclusive() {
         let state = MaaState::default();
-        let first = reserve_task_start(&state, Submission::Append).unwrap();
-        assert!(reserve_task_start(&state, Submission::Group).is_err());
-        let second = reserve_task_start(&state, Submission::Append).unwrap();
+        let state = Arc::new(state);
+        let events = crate::EventBus::new(8);
+        let acquire = |id: &str| {
+            Reservation::acquire(
+                &state,
+                id,
+                crate::ActiveRun {
+                    id: id.into(),
+                    trigger: crate::RunTrigger::Manual,
+                    started_at: 0,
+                    policy: None,
+                },
+                &events,
+            )
+        };
+        let first = acquire("a").unwrap();
+        assert!(matches!(acquire("b"), Err(AdmissionError::Busy)));
+        assert!(!state.instances.lock().unwrap().contains_key("b"));
         assert!(!try_begin_update_install(&state).unwrap());
         drop(first);
-        assert!(!try_begin_update_install(&state).unwrap());
-        drop(second);
-
         assert!(try_begin_update_install(&state).unwrap());
-        assert!(!try_begin_update_install(&state).unwrap());
-        assert!(reserve_task_start(&state, Submission::Append).is_err());
+        assert!(matches!(acquire("b"), Err(AdmissionError::Updating)));
         verify_update_restart(&state).unwrap();
-
-        state.update_activity.lock().unwrap().installing = false;
+        end_update_install(&state).unwrap();
         assert!(verify_update_restart(&state).is_err());
-        reserve_task_start(&state, Submission::Append).unwrap();
+        drop(acquire("b").unwrap());
+        state.runs.close();
+        assert!(matches!(acquire("a"), Err(AdmissionError::Closing)));
     }
 }

@@ -1231,9 +1231,7 @@ pub fn destroy_instance(state: &Arc<MaaState>, instance_id: &str) -> Result<(), 
 
     let (removed_instance, cleanup_config) = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
-        if instances.get(instance_id).is_some_and(|v| {
-            v.active_run.is_some() || v.tasker.as_ref().is_some_and(|t| t.running())
-        }) {
+        if instances.get(instance_id).is_some_and(|v| v.busy()) {
             return Err("任务运行时无法删除实例".into());
         }
         let old_config = instances
@@ -1299,9 +1297,7 @@ pub fn release_controller(
     instance_id: &str,
 ) -> Result<ReleaseControllerOutcome, String> {
     let is_busy = |instance: &super::types::InstanceRuntime| -> Result<bool, String> {
-        Ok(instance.active_run.is_some()
-            || instance.tasker.as_ref().is_some_and(|t| t.running())
-            || super::window_hold::is_window_held(state, instance_id)?)
+        Ok(instance.busy() || super::window_hold::is_window_held(state, instance_id)?)
     };
 
     let (clients, children, old_tasker, old_ctrl, removed_pool_ctrl) = {
@@ -1990,7 +1986,10 @@ pub fn run_task(
     selected_task_id: Option<&str>,
 ) -> Result<i64, String> {
     maapetit_config::reject_sealed_payload(pipeline_override)?;
-    let _task_start = super::update::reserve_task_start(state, super::update::Submission::Append)?;
+    // The active run already excludes installation. Check ownership and append under one lock.
+    if state.runs.is_closed() {
+        return Err("宿主正在退出".into());
+    }
     let task_id = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;

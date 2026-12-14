@@ -211,14 +211,9 @@ impl Runner {
                 controller_info: None,
             },
         )?;
-        let permit = maa::Reservation::acquire(&self.maa, id)?;
-        maa::create_instance(&self.maa, id)?;
-        let state = maa::get_instance_state(&self.maa, id)?;
-        if state.is_running {
-            return Err("实例正在运行".into());
-        }
-        let run_id = active.id.clone();
-        let permit = permit.begin(active, &self.events)?;
+        let permit = maa::Reservation::acquire(&self.maa, id, active, &self.events)
+            .map_err(|error| error.to_string())?;
+        let run_id = permit.id();
         permit.check()?;
         if launch_game {
             let seconds = items(&instance["tasks"])
@@ -230,7 +225,7 @@ impl Runner {
                 .unwrap_or("900")
                 .parse()
                 .map_err(|_| "无效启动等待时间")?;
-            if super::prepare::start_game(&self.config, &self.maa, id, &run_id, seconds).await? != 0
+            if super::prepare::start_game(&self.config, &self.maa, id, run_id, seconds).await? != 0
             {
                 return Err("游戏启动失败".into());
             }
@@ -241,7 +236,7 @@ impl Runner {
         {
             permit.check()?;
             let key = action["id"].as_str().ok_or("前置操作缺少标识")?;
-            if super::prepare::action(&self.config, &self.maa, id, &run_id, key).await? != 0 {
+            if super::prepare::action(&self.config, &self.maa, id, run_id, key).await? != 0 {
                 return Err("前置操作失败".into());
             }
         }
@@ -250,12 +245,13 @@ impl Runner {
             maa::emit_callback_event(&events, message, details)
         });
         permit.check()?;
+        let state = maa::get_instance_state(&self.maa, id)?;
         if !state.connected {
             let config = discover(self.maa.clone(), controller, &instance["savedDevice"]).await?;
             maa::connect_controller(
                 self.maa.clone(),
                 id.to_owned(),
-                Some(&run_id),
+                Some(run_id),
                 config,
                 callback.clone(),
             )
@@ -277,7 +273,7 @@ impl Runner {
                 &self.maa,
                 id,
                 &paths,
-                Some(&run_id),
+                Some(run_id),
                 callback,
                 Some(&self.events),
             )?;
@@ -528,9 +524,8 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
         let run = Run::new(&id, Trigger::Manual);
         let active = run.active(None);
         let run_id = active.id.clone();
-        let reservation = maa::create_instance(&runner.maa, &id)
-            .and_then(|()| maa::Reservation::acquire(&runner.maa, &id))
-            .and_then(|permit| permit.begin(active, &runner.events))
+        let reservation = maa::Reservation::acquire(&runner.maa, &id, active, &runner.events)
+            .map_err(|error| error.to_string())
             .and_then(|permit| Ok((permit.listen()?, permit)));
         let (rx, permit) = match reservation {
             Ok(pair) => pair,
