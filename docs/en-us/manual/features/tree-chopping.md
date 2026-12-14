@@ -20,7 +20,9 @@ For regular plantations, **Two rows** starts between the top two trees. Keep at 
 | A · Steady | Finish reading wood receipts in place before opening the map to plan the next step | First runs, complicated surroundings or heavy occlusion |
 | B · Faster | After wood arrives and the pickup prompt clears, start toward a neighbor in the same row while continuing to read the current tree's receipts | Regularly spaced trees on level ground with visible trunks and ground |
 
-B checks the direction of motion in the game view. It holds off or stops the early move at turns, when the position or receipts are uncertain, or when tracking fails. It still checks the map before the next tree. Both modes share daily records. Switching modes cannot reset the swing budget.
+B checks the direction of motion in the game view. If the background stays still after a step, B waits one more frame without repeating the input. The player marker must settle before the next correction. Each axis learns its own speed. After two overshoots, B skips the next early move.
+
+When the canopy obscures the player or drops, B adjusts camera pitch in small steps and stops when visual feedback is unreliable. It holds off or stops the early move at turns, when the position or receipts are uncertain, or when tracking fails. It still checks the map before the next tree. Both modes share daily records. Switching modes cannot reset the swing budget.
 
 Choose two comparable groups of unattempted trees on the same flat plot. Use the same heading, limit and food settings. Open `comparison.html` in the orchard folder to see the latest run with swings for each mode. Compare confirmed trees, attributed wood and visible missed drops before comparing time per tree. Swing gaps include only consecutive trees with confirmed receipts. The `runs/` folder keeps individual records, including verified pickups from interrupted runs.
 

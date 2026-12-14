@@ -130,6 +130,10 @@ Both experimental [orchard routes](../manual/features/tree-chopping.md) handle o
 
 The design draws on [Syte's action planning](https://www.frisson-labs.com/syte) and [Reyn Pair's target switching](https://github.com/frisson-labs/Reyn/blob/main/pair/docs/inputs.md). Screen recognition and deterministic rules run locally without either project's model or game state interface.
 
+Mode B adapts the [fishing aim correction strategy](https://github.com/architect9331/MaaPetit/pull/536). It waits for a stable player marker and requires two consistent independent observations to update speed on each axis. Two consecutive overshoots reset the calibration history and suppress the next early move.
+
+The canopy check draws on [pitch control](https://github.com/architect9331/MaaPetit/pull/414) and [beachcombing target recovery](https://github.com/architect9331/MaaPetit/pull/512). It makes at most two pitch adjustments near a trunk and checks optical flow on both sides of the player. The task stops when the window, position or receipt cannot be confirmed. No beachcombing models are required.
+
 ### DirectML and Humanized Mouse Motion
 
 - **DirectML**: Inference defaults to CPU. With `MaaPetit_DirectMLAcceleration` enabled, `ort_ctypes.py` tries DirectML devices in turn and falls back to a CPU session if none works or the first inference fails.

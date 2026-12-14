@@ -26,7 +26,7 @@ from maapetit.agent.orchard import (
     player, project, read_receipt, register, visible_score,
 )
 from maapetit.agent.orchard_harvest import Attempt, HarvestLog
-from maapetit.agent.orchard_flow import MovingPickup, look_while_walking
+from maapetit.agent.orchard_flow import MovingPickup, SceneTrack, look_while_walking
 from maapetit.agent.orchard_map import Atlas, OX, OY, Selection, publish, terrain
 from maapetit.agent.orchard_navigation import Approach, Route, Travel
 from maapetit.agent.orchard_report import RunTiming, save_trial
@@ -118,6 +118,7 @@ class Controller:
     goal = 0
     moving: MovingPickup | None = None
     timing: RunTiming | None = None
+    food_ready_at = 0.
 
     def __init__(self, rt: tc.Runtime, options: Options):
         self.rt = rt
@@ -203,6 +204,7 @@ class Controller:
     def _wait_map(self, opening: bool) -> Frame:
         """切图期间可能短暂全黑。等界面连续两帧稳定，期间不要再按 M。"""
         stable = 0
+        last_mark = None
         for _ in range(32):
             self.guard()
             frame = self.rt.capture()
@@ -211,6 +213,18 @@ class Controller:
                 not is_map and self.vision.is_tool_visible(frame, runtime=self.rt)
             )
             stable = stable + 1 if ready else 0
+            if ready and opening and self.opts.pace == "flow":
+                try:
+                    mark = player(frame, scale=self.rt.capture_vertical_scale)
+                except OrchardError:
+                    # 两帧都无名牌时交回地图搜索；仅一帧出现时不能判稳。
+                    mark = None
+                if ((last_mark is None) != (mark is None)
+                        or (last_mark is not None and mark is not None and last_mark.distance(mark) > 1.5)):
+                    stable = 1
+                    if self.timing is not None and last_mark is not None:
+                        self.timing.landing_waits += 1
+                last_mark = mark
             if stable >= 2:
                 return frame
             self.rt.sleep(.085)
@@ -384,6 +398,9 @@ class Controller:
         """遮挡时先左右分步查看，确认拾取提示。恢复航向后才允许继续走位。"""
         if visible_score(frame) >= .25:
             return
+        if self.opts.pace == "flow":
+            self.probe_canopy(frame)
+            return
         dx = dy = 0
         for x, y in ((115, 55), (0, 0), (-115, 55), (0, 0)):
             self.pulse(Pulse(dx=x-dx, dy=y-dy, duration_ms=108))
@@ -396,6 +413,42 @@ class Controller:
                 self.pulse(Pulse(dx=-x, dy=-y, duration_ms=108))
                 self.rt.sleep(.18)
                 break
+
+    def probe_canopy(self, frame: Frame, attempt: Attempt | None = None) -> None:
+        """仅在树旁调整镜头。小步观察两侧背景，检测到俯视限位时不再下压。"""
+        if self.timing is not None:
+            self.timing.canopy_checks += 1
+        self.status("检查树冠遮挡" if attempt is None else "检查树下掉落")
+        undo: list[Pulse] = []
+        anchor = SceneTrack(frame)
+        amount = 60
+        try:
+            for _ in range(2):
+                self.pulse(Pulse(dy=amount, duration_ms=100))
+                undo.append(Pulse(dy=-amount, duration_ms=100))
+                self.rt.sleep(.14)
+                view = self.hud()
+                track = SceneTrack(view)
+                response = anchor.pitch_response(track)
+                if response is not None and abs(response) < .8:
+                    self.rt.sleep(.12)
+                    view = self.hud()
+                    track = SceneTrack(view)
+                    response = anchor.pitch_response(track)
+                limited = response is not None and abs(response) < .8 and anchor.unchanged(track)
+                if limited:
+                    # 到限位时该步没有生效，反向发等量输入反而会使视角漂移。
+                    undo.pop()
+                if self.prompt(view):
+                    self.collect(view, attempt, recovery=attempt is not None)
+                    return
+                if (attempt is None and visible_score(view) >= .25) or limited or response is None:
+                    return
+                amount = round(min(90., max(30., 12. * amount / max(1., abs(response)))))
+                anchor = track
+        finally:
+            if undo and not self.rt.stopped and self.adapter.foreground() and self.adapter.generation == self.generation:
+                self.play(tuple(reversed(undo)))
 
     def ensure_stamina(self) -> None:
         """零值有闪烁动画。仅在可操作画面复核，复用原有补给开关和食物检查。"""
@@ -413,6 +466,8 @@ class Controller:
                 continue
             if status.hunger_zero or status.low_stamina_toast:
                 low = True
+                if self.opts.pace == "flow" and time.monotonic() < self.food_ready_at:
+                    continue
                 self.guard()
                 ok, eaten, _ = tc._ensure_stamina(
                     self.rt, self.adapter, self.vision, self.food, frame, auto_eat=self.opts.auto_eat,
@@ -421,6 +476,8 @@ class Controller:
                 if not ok:
                     raise OrchardError("体力不足，无法补给")
                 if eaten:
+                    if self.opts.pace == "flow":
+                        self.food_ready_at = time.monotonic() + 5.
                     return
             elif (level := self.energy(frame)) is not None:
                 if level > 0:
@@ -529,8 +586,11 @@ class Controller:
         if not self.prompt(frame):
             self.rt.sleep(.36)
             frame = self.hud()
+        if self.opts.pace == "flow" and attempt.hit and not self.prompt(frame) and visible_score(frame) < .25:
+            self.probe_canopy(frame, attempt)
+            frame = self.hud()
         motion = None
-        if (self.opts.pace == "flow" and len(self.book.attempts) < self.goal and attempt.hit
+        if (self.opts.pace == "flow" and not attempt.recovered and len(self.book.attempts) < self.goal and attempt.hit
                 and attempt.levels[-1] > 0 and self.prompt(frame)):
             transfer = route.preview(visit)
             if transfer is not None:
@@ -543,6 +603,7 @@ class Controller:
             if motion is not None and self.timing is not None:
                 self.timing.early_moves += int(motion.sent > 0)
                 self.timing.fallbacks += int(bool(motion.stopped))
+                self.timing.landing_waits += motion.waits
         measured = None
         if motion is not None and motion.sent:
             # 先结束上一棵的通知窗口，然后再按 M。不能把新地点的第二次拾取计入原树。
@@ -608,7 +669,7 @@ class Controller:
             grid = floor = None
         attempted = {t.name for t in route if self.ledger.count(t)}
         navigator = Route(route, attempted, heading=self.opts.heading, interval=self.opts.interval,
-                          grid=grid, floor=floor)
+                          grid=grid, floor=floor, adaptive=self.opts.pace == "flow")
         self.goal = min(len(navigator.remaining), self.opts.limit)
         self.status("核对路线")
         self.rt.log(f"地图识别 {len(route)} 个目标，今日未尝试 {len(navigator.remaining)} 个，本轮上限 {self.opts.limit} 棵")

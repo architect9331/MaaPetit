@@ -53,15 +53,28 @@ class Route:
     """每次只交付一棵已对齐的树。执行方反馈实际落点，走位期间保持同一目标。"""
 
     def __init__(self, trees: list[Tree], attempted: set[str], *, heading: int, interval: int,
-                 grid: Frame | None = None, floor: Frame | None = None):
+                 grid: Frame | None = None, floor: Frame | None = None, adaptive: bool = False):
         if (grid is None) != (floor is None) or (grid is not None and floor is not None and grid.shape != floor.shape):
             raise OrchardError("地面与树木地图不一致")
         self.trees = trees
         self.remaining = {t.name: t.center for t in trees if t.name not in attempted}
         self.heading, self.interval = heading, interval
         self.grid, self.floor = grid, floor
-        self.history = MotionHistory()
+        self.history = MotionHistory(separate_axes=adaptive)
+        self.overshoots = 0
+        self.hold_transfer = False
         self.last: Tree | None = None
+
+    def _check_landing(self, start: Point, goal: Point, at: Point) -> None:
+        if not self.history.separate_axes or start.distance(goal) < 15:
+            return
+        distance = start.distance(goal)
+        beyond = ((goal.x - start.x) * (at.x - goal.x) + (goal.y - start.y) * (at.y - goal.y)) / distance
+        self.overshoots = self.overshoots + 1 if beyond > max(5., distance * .18) else 0
+        if self.overshoots >= 2:
+            self.history.history.clear()
+            self.hold_transfer = True
+            self.overshoots = 0
 
     def _near_tree(self, tree: Tree, a: Point, b: Point) -> bool:
         """只忽略当前树自身的占位，水边、禁行区和相邻树始终有效。"""
@@ -150,6 +163,7 @@ class Route:
                 pulses = prepare(pulses)
             new = travel(pulses, dest)
             self.history.record(tree, at, new, pulses, self.heading)
+            self._check_landing(at, dest, new)
             stalls = stalls + 1 if new.distance(at) < 2 else 0
             if stalls >= 2 and not aligned(new, tree, self.trees):
                 raise OrchardError("连续两次移动无进展，请检查朝向、地形和障碍")
@@ -169,6 +183,9 @@ class Route:
         """尝试预走同排相邻的一段，不删除下一棵，也不用预估坐标替代下一次定位。"""
         tree = visit.tree
         if not self.remaining or self.last != tree or abs(visit.at.y - tree.foot().y) > 5:
+            return None
+        if self.hold_transfer:
+            self.hold_transfer = False
             return None
         if self.grid is None:
             other = next(t for t in self.trees if t.name in self.remaining)
@@ -205,6 +222,7 @@ class Route:
         target = segment.next_tree
         if self.last != segment.tree or self.remaining.get(target.name) != target.center:
             raise OrchardError("提前走位的目标已失效")
+        self._check_landing(segment.tree.stand(), target.stand(), at)
         if self.grid is None or walkable(self.grid, at):
             return at
         x, y = cell(at)

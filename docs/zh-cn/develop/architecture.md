@@ -152,6 +152,10 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 
 短期动作历史和目标保持分别参考 [Syte 的动作规划](https://www.frisson-labs.com/syte) 与 [Reyn Pair 的目标视角切换](https://github.com/frisson-labs/Reyn/blob/main/pair/docs/inputs.md)。这里使用屏幕识别和确定性规则，不依赖这两个项目的模型或游戏状态接口。
 
+B 版的落点复核与分轴校准参考了 [钓鱼瞄准纠偏方案](https://github.com/architect9331/MaaPetit/pull/536)。角色标记移动时等待坐标稳定，两个相近的独立样本才更新对应轴的速度。连续两次越过目标会清空校准记录，并暂停一次提前移动。
+
+遮挡检查参考了[俯仰角控制](https://github.com/architect9331/MaaPetit/pull/414)和[赶海时的遮挡搜索](https://github.com/architect9331/MaaPetit/pull/512)。树旁最多做两步俯仰探测，利用两侧背景的光流判断响应，限制继续转动。未确认游戏窗口、树位或到账时保持停止。林区没有引入赶海模型。
+
 ### DirectML 与拟人鼠标
 
 - **DirectML**：推理默认使用 CPU。启用 `MaaPetit_DirectMLAcceleration` 后，`ort_ctypes.py` 依次尝试 DirectML 设备；设备不可用或首次推理失败时回退到 CPU 会话。

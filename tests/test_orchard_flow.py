@@ -123,6 +123,8 @@ def test_notifications_and_tracking_gate_every_step():
     assert moving.next_step(f, 2.2, wood=2, prompt=False) == step
     assert moving.next_step(shifted(f, 0, 18), 2.4, wood=2, prompt=False) == step
     assert moving.next_step(shifted(f, 0, 18), 2.6, wood=2, prompt=False) is None
+    assert moving.waiting and not moving.stopped and moving.sent == 2
+    assert moving.next_step(shifted(f, 0, 18), 2.7, wood=2, prompt=False) is None
     assert moving.stopped and moving.sent == 2
     assert moving.next_step(shifted(f, 0, 40), 2.8, wood=3, prompt=False) is None
     moving = MovingPickup(segment, 1)
@@ -322,3 +324,106 @@ def test_comparison_uses_same_entrypoint_late_pages_and_daily_ledger(tmp_path, m
     interrupted = json.loads((tmp_path / "last_flow.json").read_text("utf8"))
     assert not interrupted["timing"]["completed"] and interrupted["confirmed"] == {"T01": {"碎木": 1}}
     assert len(list((tmp_path/"runs").glob("*.json"))) == 3
+
+
+def test_late_motion_keeps_the_old_anchor_without_an_extra_press():
+    frame = woods()
+    step = Pulse(forward_ms=150, duration_ms=150)
+    move = MovingPickup(Transfer(*trees(), (step, step, step)), 1)
+    assert move.next_step(frame, 1.2, wood=1, prompt=False) is None
+    assert move.next_step(frame, 1.4, wood=1, prompt=False) == step
+    assert move.next_step(frame, 1.6, wood=1, prompt=False) is None
+    assert move.waiting and move.sent == 1
+    assert move.next_step(shifted(frame, 0, 18), 1.8, wood=1, prompt=False) == step
+    assert not move.waiting and move.sent == 2 and move.waits == 1
+    assert move.next_step(frame, 2., wood=1, prompt=False) is None
+    assert move.stopped and move.sent == 2
+
+
+def test_b_waits_for_a_stable_marker_after_open():
+    c = fake_controller()
+    c.opts = config(orchard_pace="flow")
+    c.rt.capture_vertical_scale = 1.
+    c.timing = RunTiming(0.)
+    frames = [scene() for _ in range(3)]
+    c.rt.capture.side_effect = frames
+    with patch.object(action, "map_open", return_value=True), patch.object(
+        action, "player", side_effect=[Point(600, 185), Point(611, 185), Point(611.5, 185)]
+    ):
+        assert c._wait_map(True) is frames[-1]
+    assert c.timing.landing_waits == 1 and c.rt.capture.call_count == 3
+    c.adapter._down.assert_not_called()
+
+
+def test_axis_calibration_does_not_apply_vertical_speed_to_a_side_step():
+    from maapetit.agent.orchard import MotionHistory, movement
+    history = MotionHistory(separate_axes=True)
+    start, end = Point(300, 300), Point(300, 330)
+    walk = tuple(movement(start, end, 1, 150))
+    history.record(trees()[0], start, Point(300, 336), walk, 1)
+    assert history.correct(start, end) == end
+    history.record(trees()[1], start, Point(300, 336), walk, 1)
+    assert history.correct(start, end).y == pytest.approx(325)
+    assert history.correct(start, Point(330, 300)) == Point(330, 300)
+    history.record(trees()[0], start, Point(300, 322), walk, 1)
+    assert history.correct(start, end) == end
+
+
+def test_two_overshoots_disable_only_next_transfer():
+    first, _ = trees()
+    route = Route(trees(), set(), heading=1, interval=160, adaptive=True)
+    visit = route.approach(first.stand(), MagicMock())
+    segment = route.preview(visit)
+    assert segment is not None
+    overshot = Point(643, 219)
+    route.rejoin(segment, overshot, MagicMock())
+    assert route.preview(visit) is not None
+    route.rejoin(segment, overshot, MagicMock())
+    assert route.preview(visit) is None
+    assert route.preview(visit) is not None
+
+
+def test_pitch_probe_uses_both_sides_and_never_backs_away_from_a_limit():
+    frame = woods()
+    anchor = SceneTrack(frame)
+    assert abs(anchor.pitch_response(SceneTrack(shifted(frame, 0, 20)))) == pytest.approx(10, abs=1)
+    assert anchor.pitch_response(SceneTrack(frame*0)) is None
+    c = fake_controller()
+    c.opts = config(orchard_pace="flow")
+    c.hud = MagicMock(return_value=frame)
+    c.prompt = MagicMock(return_value=False)
+    c.pulse = MagicMock()
+    c.probe_canopy(frame)
+    assert [s.args[0].dy for s in c.pulse.call_args_list] == [60]
+
+
+def test_pitch_probe_restores_view_after_pickup_and_aborts_on_focus_loss():
+    frame = woods()
+    c = fake_controller()
+    c.opts = config(orchard_pace="flow")
+    c.hud = MagicMock(side_effect=[shifted(frame, 0, 20), shifted(frame, 0, 44)])
+    c.prompt = MagicMock(side_effect=[False, True])
+    c.collect, c.pulse = MagicMock(), MagicMock()
+    attempt = Attempt(trees()[0], Point(642, 174), reserved=3, levels=(12, 11))
+    c.probe_canopy(frame, attempt)
+    values = [s.args[0].dy for s in c.pulse.call_args_list]
+    assert len(values) == 4 and sum(values) == 0 and values[1] != values[0]
+    assert c.collect.call_args.args[1] is attempt and c.collect.call_args.kwargs["recovery"]
+    c.pulse.reset_mock()
+    c.adapter.foreground.return_value = False
+    c.hud = MagicMock(side_effect=TaskStopped("focus"))
+    with pytest.raises(TaskStopped):
+        c.probe_canopy(frame, attempt)
+    assert c.pulse.call_count == 1
+
+
+def test_b_does_not_eat_again_on_a_stale_zero():
+    c = fake_controller()
+    c.opts = config(auto_eat=True, orchard_pace="flow")
+    c.hud, c.food, c.vision, c.dialogue = MagicMock(), MagicMock(), MagicMock(), MagicMock()
+    c.food.inspect_resident.return_value = FoodStatus(True, True, True)
+    with patch.object(tc, "_ensure_stamina", return_value=(True, 1, None)) as eat:
+        c.ensure_stamina()
+        with pytest.raises(OrchardError, match="体力"):
+            c.ensure_stamina()
+        assert eat.call_count == 1

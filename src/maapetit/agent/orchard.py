@@ -252,8 +252,23 @@ class MotionSample:
 
 class MotionHistory:
     """由最近实际执行的短步和地图位移估计偏航与步速，碰撞或转镜时不学习。"""
-    def __init__(self) -> None:
+    def __init__(self, *, separate_axes: bool = False) -> None:
         self.history: deque[MotionSample] = deque(maxlen=6)
+        self.separate_axes = separate_axes
+
+    def _axis_gain(self, horizontal: bool) -> float:
+        # 只从主方向明确的行程学习该轴。两个独立落点不一致时先保留标称速度。
+        samples = []
+        for step in reversed(self.history):
+            dx, dy = abs(step.end.x - step.start.x), abs(step.end.y - step.start.y)
+            main, cross = (dx, dy) if horizontal else (dy, dx)
+            if main >= 15 and main >= 2 * cross:
+                samples.append(step.gain)
+                if len(samples) == 2:
+                    break
+        if len(samples) < 2 or max(samples) > 1.18 * min(samples):
+            return 1.
+        return min(1.2, max(.86, median(samples)))
 
     def record(self, tree: Tree, start: Point, end: Point,
                commands: tuple[Pulse, ...], heading: int) -> None:
@@ -281,7 +296,11 @@ class MotionHistory:
         yaw = median(s.angle for s in self.history) * blend
         gain = median(s.gain for s in self.history) if len(self.history) >= 3 else 1.
         delta = complex(destination.x - at.x, destination.y - at.y)
-        corrected = delta * complex(math.cos(yaw), -math.sin(yaw)) / min(1.2, max(.86, gain))
+        rotated = delta * complex(math.cos(yaw), -math.sin(yaw))
+        if self.separate_axes:
+            corrected = complex(rotated.real / self._axis_gain(True), rotated.imag / self._axis_gain(False))
+        else:
+            corrected = rotated / min(1.2, max(.86, gain))
         if abs(corrected.real) > 40 or abs(corrected.imag) > 54:
             return destination
         return Point(at.x + corrected.real, at.y + corrected.imag)

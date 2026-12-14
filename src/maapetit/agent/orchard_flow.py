@@ -50,26 +50,56 @@ class SceneTrack:
     def usable(self) -> bool:
         return self.points is not None and len(self.points) >= 10
 
-    def follows(self, current: SceneTrack, step: Pulse) -> bool:
-        """画面运动应与按键方向相反。只做继续或停止的判断，不积分出绝对树位。"""
-        if not self.usable or not current.usable or step.dx or step.dy:
-            return False
+    def _vectors(self, current: SceneTrack) -> tuple[Frame, Frame] | None:
+        if not self.usable or not current.usable:
+            return None
         a = self.points
         b, ok, _ = cv2.calcOpticalFlowPyrLK(self.gray, current.gray, a, np.empty_like(a), winSize=(21, 21), maxLevel=3)
         if b is None or ok is None:
-            return False
+            return None
         back, reverse, _ = cv2.calcOpticalFlowPyrLK(current.gray, self.gray, b, np.empty_like(b),
                                                    winSize=(21, 21), maxLevel=3)
         if back is None or reverse is None:
-            return False
+            return None
         valid = ((ok[:, 0] > 0) & (reverse[:, 0] > 0)
                  & (np.linalg.norm((back-a)[:, 0], axis=1) <= 1.6))
         if np.count_nonzero(valid) < max(8, len(a) * .22):
+            return None
+        return a[valid, 0], (a-b)[valid, 0]
+
+    def pitch_response(self, current: SceneTrack) -> float | None:
+        """两侧背景须同向移动。用位移大小判断俯仰限位，不把树叶抖动当成镜头响应。"""
+        pair = self._vectors(current)
+        if pair is None:
+            return None
+        points, shifts = pair
+        sides = (shifts[points[:, 0] < 265], shifts[points[:, 0] > 375])
+        if min(map(len, sides)) < 5:
+            return None
+        left, right = (np.median(side, axis=0) for side in sides)
+        dy = float((left[1] + right[1]) / 2)
+        if (abs(left[1] - right[1]) > max(1.4, abs(dy)*.55)
+                or abs(left[0] + right[0]) > max(3., abs(dy))):
+            return None
+        return dy
+
+    def unchanged(self, current: SceneTrack) -> bool:
+        """排除角色和通知区域，只有两侧同时静止才允许等一个迟到的帧。"""
+        delta = cv2.absdiff(self.gray, current.gray)
+        return all(float(np.mean(band > 12)) < .04 for band in (
+            delta[120:265, 165:262], delta[80:170, 382:530]))
+
+    def follows(self, current: SceneTrack, step: Pulse) -> bool:
+        """画面运动应与按键方向相反。只做继续或停止的判断，不积分出绝对树位。"""
+        if step.dx or step.dy:
             return False
-        shifts = (a-b)[valid, 0]
+        pair = self._vectors(current)
+        if pair is None:
+            return False
+        points, shifts = pair
         # 低机位前进时，两侧树干向外分开。只看整幅画面的平移会把这种运动判成静止。
         if abs(step.forward_ms) > 3 * abs(step.right_ms):
-            x = a[valid, 0, 0]
+            x = points[:, 0]
             along = shifts * (1 if step.forward_ms > 0 else -1)
             left, right = along[x < 265], along[x > 375]
             if (min(len(left), len(right)) >= 6
@@ -83,7 +113,7 @@ class SceneTrack:
         close = np.linalg.norm(shifts - center, axis=1) <= max(3., length * .42)
         if np.count_nonzero(close) < max(7, len(shifts) * .5):
             return False
-        span = np.ptp(a[valid, 0][close], axis=0)
+        span = np.ptp(points[close], axis=0)
         if max(span) < 80:
             return False
         command = math.hypot(step.right_ms, step.forward_ms)
@@ -101,6 +131,8 @@ class MovingPickup:
         self.stopped = ""
         self.anchor: SceneTrack | None = None
         self.clear_since: float | None = None
+        self.waiting = False
+        self.waits = 0
 
     def next_step(self, frame: Frame, elapsed: float, *, wood: int, prompt: bool) -> Pulse | None:
         if self.stopped or self.sent >= len(self.transfer.steps):
@@ -120,8 +152,14 @@ class MovingPickup:
             return None
         steps = self.transfer.steps
         if self.anchor is not None and not self.anchor.follows(current, steps[self.sent-1]):
+            if not self.waiting and self.anchor.unchanged(current) and elapsed < 5.55:
+                # 此时不能再发移动。保留原锚点，下一帧继续读到账通知并复查。
+                self.waiting = True
+                self.waits += 1
+                return None
             self.stopped = "画面与预期位移不符"
             return None
+        self.waiting = False
         self.anchor = current
         result = steps[self.sent]
         if elapsed + result.duration_ms / 1000 >= 5.95:
