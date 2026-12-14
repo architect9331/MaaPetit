@@ -668,7 +668,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
     def test_cast_strategy_option_forwards_direct_first_move_and_logs(self) -> None:
         cells = {(0, y): "path" for y in range(0, -5, -1)}
         for raw_strategy, expected_direct, expected_label in (
-            (None, True, "甩狙"),
+            (None, False, "落点复核微调"),
             ("flick_cast", True, "甩狙"),
             ("center_recheck", False, "落点复核微调"),
         ):
@@ -865,39 +865,41 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(result.catches, 1)
 
     def test_out_of_range_walks_line_then_recasts_once(self) -> None:
-        for second_result in ("hit_cast", "cancelled"):
-            with self.subTest(second_result=second_result):
-                world = _VirtualTileWorld(
-                    {(0, y): "path" for y in range(0, -8, -1)}, start_xy=(0.0, -1.0),
-                    axe_equipped=True, enable_camera_yaw=True, camera_yaw_deg=0.0, route_style="line",
-                )
-                aimed = []
-
-                def detect(_frame):
-                    y = 265.0 + (-1.0 - world.wy) * 75.0
-                    if y > 550:
-                        return []
-                    return [FishShadow(840, y, 800, 52, (815, int(y) - 20, 50, 40),
-                                       (200 ** 2 + (y - 420) ** 2) ** 0.5)]
-
-                def aim(*_args, initial_target, **_kw):
-                    aimed.append(initial_target)
-                    if len(aimed) == 1 or second_result == "cancelled":
-                        return AimResult("cancelled", world.capture(), cancel_reason="out_of_range")
-                    return AimResult("hit_cast", world.capture(), drop_xy=(840, 320))
-
-                with patch.object(_DummyFishingVision, "tool_tab_ready", True):
-                    result = self._run_world(
-                        world, params={"route_end_mode": "stop", "max_catches": 1, "max_grid_steps": 50,
-                                       "approach_shore": False, "enable_sprint": False},
-                        fish_detector_fn=detect, aim_side_effect=aim,
-                        reel_side_effect=lambda *_a, **_kw: CastCaught(name="鲤鱼"),
+        for strategy in ("center_recheck", "flick_cast"):
+            for second_result in ("hit_cast", "cancelled"):
+                with self.subTest(strategy=strategy, second_result=second_result):
+                    world = _VirtualTileWorld(
+                        {(0, y): "path" for y in range(0, -8, -1)}, start_xy=(0.0, -1.0),
+                        axe_equipped=True, enable_camera_yaw=True, camera_yaw_deg=0.0, route_style="line",
                     )
-                self.assertEqual(len(aimed), 2, aimed)
-                self.assertGreater(aimed[1].cy, aimed[0].cy)
-                self.assertLess(aimed[1].dist_to_player, aimed[0].dist_to_player)
-                self.assertEqual(result.catches, int(second_result == "hit_cast"))
-                self.assertEqual(result.casts, result.catches)
+                    aimed = []
+
+                    def detect(_frame):
+                        y = 265.0 + (-1.0 - world.wy) * 75.0
+                        if y > 550:
+                            return []
+                        return [FishShadow(840, y, 800, 52, (815, int(y) - 20, 50, 40),
+                                           (200 ** 2 + (y - 420) ** 2) ** 0.5)]
+
+                    def aim(*_args, initial_target, **_kw):
+                        self.assertEqual(_kw["direct_first_move"], strategy == "flick_cast")
+                        aimed.append(initial_target)
+                        if len(aimed) == 1 or second_result == "cancelled":
+                            return AimResult("cancelled", world.capture(), cancel_reason="out_of_range")
+                        return AimResult("hit_cast", world.capture(), drop_xy=(840, 320))
+
+                    with patch.object(_DummyFishingVision, "tool_tab_ready", True):
+                        result = self._run_world(
+                            world, params={"route_end_mode": "stop", "max_catches": 1, "max_grid_steps": 50,
+                                           "cast_strategy": strategy, "approach_shore": False, "enable_sprint": False},
+                            fish_detector_fn=detect, aim_side_effect=aim,
+                            reel_side_effect=lambda *_a, **_kw: CastCaught(name="鲤鱼"),
+                        )
+                    self.assertEqual(len(aimed), 2, aimed)
+                    self.assertGreater(aimed[1].cy, aimed[0].cy)
+                    self.assertLess(aimed[1].dist_to_player, aimed[0].dist_to_player)
+                    self.assertEqual(result.catches, int(second_result == "hit_cast"))
+                    self.assertEqual(result.casts, result.catches)
 
     def test_range_retry_reuses_white_line_and_shore_approach(self) -> None:
         world = _VirtualTileWorld(
