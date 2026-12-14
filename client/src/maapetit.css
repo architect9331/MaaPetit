@@ -231,7 +231,8 @@ html.dark .mp-icon-btn:hover:not(:disabled) {
   cursor: not-allowed;
 }
 
-/* 顶部操作按钮文字：窄窗（<1024px，与悬浮小地图按钮的收起断点一致）下只保留图标，
+/* 自动流顶部操作按钮文字（新建自动流/最近关闭/小地图/定时/开始停止）：
+   窄窗（<1024px，与悬浮小地图按钮的收起断点一致）下只保留图标，
    文字以视觉隐藏方式保留，避免仅图标按钮丢失读屏名称。 */
 @media (max-width: 1023px) {
   .mp-header-action-label {

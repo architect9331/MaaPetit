@@ -11,6 +11,10 @@ const schedule = readFileSync(
   'utf8',
 );
 const toolbar = readFileSync(new URL('../src/components/Toolbar.tsx', import.meta.url), 'utf8');
+const workspace = readFileSync(
+  new URL('../src/components/shell/DesktopMainWorkspace.tsx', import.meta.url),
+  'utf8',
+);
 
 describe('narrow desktop header action collapse', () => {
   it('defines the shared visually-hidden label at the minimap lg breakpoint', () => {
@@ -25,6 +29,15 @@ describe('narrow desktop header action collapse', () => {
     expect(schedule).not.toContain('hidden @[420px]:inline sm:inline');
     expect(toolbar).toContain("desktopHeaderMode && !isMobile && 'mp-header-action-label'");
     expect(toolbar).toContain("desktopHeaderMode && isMobile && 'truncate min-w-0'");
+  });
+
+  it('uses the shared label for the new-flow and recently-closed header buttons', () => {
+    expect(workspace).toContain(
+      '<span className="mp-header-action-label">\n                    {t(\'redesign.nav.newInstance\', \'新建自动流\')}\n                  </span>',
+    );
+    expect(workspace).toContain(
+      '<span className="mp-header-action-label">\n                    {t(\'recentlyClosed.title\', \'最近关闭\')}\n                  </span>',
+    );
   });
 
   it('keeps tooltips for the icon-only header controls', () => {

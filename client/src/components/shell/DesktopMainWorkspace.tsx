@@ -1346,7 +1346,9 @@ export function DesktopMainWorkspace() {
                   )}
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t('redesign.nav.newInstance', '新建自动流')}</span>
+                  <span className="mp-header-action-label">
+                    {t('redesign.nav.newInstance', '新建自动流')}
+                  </span>
                 </button>
               )}
 
@@ -1365,7 +1367,9 @@ export function DesktopMainWorkspace() {
                   )}
                 >
                   <History className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t('recentlyClosed.title', '最近关闭')}</span>
+                  <span className="mp-header-action-label">
+                    {t('recentlyClosed.title', '最近关闭')}
+                  </span>
                 </button>
               )}
 
