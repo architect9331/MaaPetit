@@ -1,18 +1,21 @@
 //! Only matched windows and diagnostic summaries leave this module.
+use super::desktop_windows;
 use log::info;
 #[cfg(windows)]
 use log::warn;
+use maa_framework::toolkit::DesktopWindow;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+#[cfg(windows)]
+use win32::{describe_hwnd, describe_monitors, enumerate_all_windows};
+use window_diagnostics::mismatch_reason;
 #[cfg(windows)]
 mod win32;
 mod window_diagnostics;
 #[cfg(windows)]
 pub(in crate::commands) fn describe_target(handle: u64) -> String {
-    format!(
-        "{} ({})",
-        win32::describe_hwnd(handle),
-        win32::describe_monitors()
-    )
+    format!("{} ({})", describe_hwnd(handle), describe_monitors())
 }
 
 /// Win32 窗口信息
@@ -39,8 +42,8 @@ struct DesktopWindowCandidate {
     from_enum_windows: bool,
 }
 
-impl From<maa_framework::toolkit::DesktopWindow> for DesktopWindowCandidate {
-    fn from(w: maa_framework::toolkit::DesktopWindow) -> Self {
+impl From<DesktopWindow> for DesktopWindowCandidate {
+    fn from(w: DesktopWindow) -> Self {
         Self {
             handle: w.hwnd as u64,
             class_name: w.class_name,
@@ -73,8 +76,8 @@ pub(in crate::commands) fn diagnose_windows(
 
 fn select_matching_desktop_windows<'a>(
     candidates: &'a [DesktopWindowCandidate],
-    class_re: Option<&regex::Regex>,
-    window_re: Option<&regex::Regex>,
+    class_re: Option<&Regex>,
+    window_re: Option<&Regex>,
 ) -> Vec<(usize, &'a DesktopWindowCandidate)> {
     let mut matched: Vec<(usize, &DesktopWindowCandidate)> = candidates
         .iter()
@@ -118,8 +121,8 @@ fn select_matching_desktop_windows<'a>(
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn collect_near_miss_windows<'a>(
     candidates: &'a [DesktopWindowCandidate],
-    class_re: Option<&regex::Regex>,
-    window_re: Option<&regex::Regex>,
+    class_re: Option<&Regex>,
+    window_re: Option<&Regex>,
 ) -> Vec<&'a DesktopWindowCandidate> {
     candidates
         .iter()
@@ -144,7 +147,7 @@ fn merge_window_candidates(
     fallback_toolkit: Vec<DesktopWindowCandidate>,
 ) -> Vec<DesktopWindowCandidate> {
     let mut merged = Vec::with_capacity(primary.len() + fallback_toolkit.len());
-    let mut seen = std::collections::HashSet::with_capacity(primary.len() + fallback_toolkit.len());
+    let mut seen = HashSet::with_capacity(primary.len() + fallback_toolkit.len());
     for item in primary.into_iter().chain(fallback_toolkit) {
         if item.handle != 0 && seen.insert(item.handle) {
             merged.push(item);
@@ -158,15 +161,13 @@ fn discover_desktop_windows(
     window_regex: Option<String>,
     diagnostics: bool,
 ) -> Result<(Vec<Win32Window>, &'static str), String> {
-    let class_re = class_regex.as_ref().and_then(|r| regex::Regex::new(r).ok());
-    let window_re = window_regex
-        .as_ref()
-        .and_then(|r| regex::Regex::new(r).ok());
+    let class_re = class_regex.as_ref().and_then(|r| Regex::new(r).ok());
+    let window_re = window_regex.as_ref().and_then(|r| Regex::new(r).ok());
 
     #[cfg(target_os = "windows")]
     let (all_candidates, enum_count, toolkit_count) = {
-        let enum_res = win32::enumerate_all_windows();
-        let toolkit_res = super::desktop_windows();
+        let enum_res = enumerate_all_windows();
+        let toolkit_res = desktop_windows();
 
         let enum_list = match enum_res {
             Ok(list) => list,
@@ -192,7 +193,7 @@ fn discover_desktop_windows(
 
     #[cfg(not(target_os = "windows"))]
     let all_candidates: Vec<DesktopWindowCandidate> = {
-        let windows = super::desktop_windows()?;
+        let windows = desktop_windows()?;
 
         windows
             .into_iter()
@@ -215,17 +216,14 @@ fn discover_desktop_windows(
     if diagnostics {
         let reason = match (class_re.as_ref(), window_re.as_ref()) {
             (Some(class), Some(title)) if result_windows.is_empty() => {
-                window_diagnostics::mismatch_reason(
-                    all_candidates
-                        .iter()
-                        .filter(|window| window.visible)
-                        .map(|window| {
-                            (
-                                class.is_match(&window.class_name),
-                                title.is_match(&window.window_name),
-                            )
-                        }),
-                )
+                mismatch_reason(all_candidates.iter().filter(|window| window.visible).map(
+                    |window| {
+                        (
+                            class.is_match(&window.class_name),
+                            title.is_match(&window.window_name),
+                        )
+                    },
+                ))
             }
             _ => "noWindowsHint",
         };
@@ -258,7 +256,7 @@ fn discover_desktop_windows(
                     "find_win32_windows: 0 matched window(s) (enum_total={}, toolkit_total={}, {}, class_regex={:?}, window_regex={:?}, near_misses=[{}])",
                     enum_count,
                     toolkit_count,
-                    win32::describe_monitors(),
+                    describe_monitors(),
                     class_regex,
                     window_regex,
                     near_summary.join("; ")
@@ -285,7 +283,7 @@ fn discover_desktop_windows(
                 result_windows.len(),
                 enum_count,
                 toolkit_count,
-                win32::describe_monitors(),
+                describe_monitors(),
                 matched_summary.join("; ")
             );
         }
@@ -372,8 +370,8 @@ mod tests {
 
     #[test]
     fn prefers_visible_full_size_secondary_monitor_game_window() {
-        let class_re = regex::Regex::new("^(UnityWndClass|UnrealWindow)$").unwrap();
-        let window_re = regex::Regex::new(r"^\s*(Petit\s*Planet|星布谷地)\s*$").unwrap();
+        let class_re = Regex::new("^(UnityWndClass|UnrealWindow)$").unwrap();
+        let window_re = Regex::new(r"^\s*(Petit\s*Planet|星布谷地)\s*$").unwrap();
 
         let candidates = vec![
             // 隐形 Unity 辅助窗口（不可见应被过滤）
@@ -456,8 +454,8 @@ mod tests {
 
     #[test]
     fn collects_near_miss_candidates_for_zero_match_diagnostics() {
-        let class_re = regex::Regex::new("^(UnityWndClass|UnrealWindow)$").unwrap();
-        let window_re = regex::Regex::new(r"^\s*(Petit\s*Planet|星布谷地)\s*$").unwrap();
+        let class_re = Regex::new("^(UnityWndClass|UnrealWindow)$").unwrap();
+        let window_re = Regex::new(r"^\s*(Petit\s*Planet|星布谷地)\s*$").unwrap();
 
         let candidates = vec![
             DesktopWindowCandidate {

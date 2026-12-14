@@ -2,7 +2,11 @@
 //!
 //! 提供实例状态和缓存数据查询功能
 
-use super::discovery::{self, AdbDevice, Devices, GamescopeInstance, Win32Window};
+use super::types::LogEntryDto;
+use chrono::Local;
+use tokio::task::spawn_blocking;
+
+use super::discovery::{diagnose_windows, AdbDevice, Devices, GamescopeInstance, Win32Window};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -12,15 +16,15 @@ fn snapshot_instance_state(instance: &mut InstanceRuntime) -> InstanceState {
     // 通过 Maa API 查询真实状态
     let is_running = instance.tasker.as_ref().is_some_and(|t| t.running());
 
-    use super::types::RunPhase;
+    use super::types::RunPhase::{Idle, Preparing, Running, Stopping};
     let phase = if instance.active_run.is_some() && instance.stop.requested() {
-        RunPhase::Stopping
+        Stopping
     } else if is_running {
-        RunPhase::Running
+        Running
     } else if instance.active_run.is_some() {
-        RunPhase::Preparing
+        Preparing
     } else {
-        RunPhase::Idle
+        Idle
     };
     InstanceState {
         active_run: instance.active_run.clone(),
@@ -67,7 +71,7 @@ async fn search<T: Send + 'static>(
     run: impl FnOnce(&Devices) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     state.library.ensure_loaded()?;
-    tokio::task::spawn_blocking(move || run(&state.devices))
+    spawn_blocking(move || run(&state.devices))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -92,10 +96,7 @@ pub async fn diagnose_win32_windows(
     class_regex: Option<String>,
     window_regex: Option<String>,
 ) -> Result<&'static str, String> {
-    search(state, move |_| {
-        discovery::diagnose_windows(class_regex, window_regex)
-    })
-    .await
+    search(state, move |_| diagnose_windows(class_regex, window_regex)).await
 }
 
 pub async fn find_wlroots_sockets(state: Arc<MaaState>) -> Result<Vec<String>, String> {
@@ -110,27 +111,21 @@ pub async fn find_gamescope_instances(
 
 /// 将已格式化的日志行输出到 stdout（供 Tauri 命令与外部调用共用）
 pub fn log_to_stdout(message: &str) {
-    let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S.%3f");
+    let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S.%3f");
     for line in message.lines() {
         println!("[{timestamp}] {line}");
     }
 }
 
 /// 推送一条运行日志到后端缓冲区（供 Tauri 命令与 HTTP Web 服务共用）
-pub fn push_log(
-    state: &MaaState,
-    instance_id: &str,
-    entry: super::types::LogEntryDto,
-) -> Result<(), String> {
+pub fn push_log(state: &MaaState, instance_id: &str, entry: LogEntryDto) -> Result<(), String> {
     let mut buffer = state.log_buffer.lock().map_err(|e| e.to_string())?;
     buffer.push(instance_id, entry);
     Ok(())
 }
 
 /// 获取所有实例的运行日志（供 Tauri 命令与 HTTP Web 服务共用）
-pub fn get_all_logs(
-    state: &MaaState,
-) -> Result<HashMap<String, Vec<super::types::LogEntryDto>>, String> {
+pub fn get_all_logs(state: &MaaState) -> Result<HashMap<String, Vec<LogEntryDto>>, String> {
     let buffer = state.log_buffer.lock().map_err(|e| e.to_string())?;
     Ok(buffer
         .get_all()

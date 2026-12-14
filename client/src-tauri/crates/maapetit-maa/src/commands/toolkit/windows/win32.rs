@@ -1,3 +1,6 @@
+use std::ptr::null;
+use std::ptr::null_mut;
+
 use super::DesktopWindowCandidate;
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -223,8 +226,8 @@ pub(super) fn describe_monitors() -> String {
     let mut monitors: Vec<(bool, [i32; 4])> = Vec::new();
     unsafe {
         let _ = EnumDisplayMonitors(
-            std::ptr::null_mut(),
-            std::ptr::null(),
+            null_mut(),
+            null(),
             enum_monitors_cb,
             (&mut monitors as *mut Vec<(bool, [i32; 4])>) as isize,
         );

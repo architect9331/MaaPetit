@@ -1,12 +1,25 @@
 //! Native operations shared by discovery and controller creation.
 #[cfg(target_os = "macos")]
+use libc::sysctlbyname;
+#[cfg(target_os = "macos")]
 use log::warn;
+use maa_framework::common::LinuxControllerConfig;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use maa_framework::maa_version;
 #[cfg(target_os = "macos")]
 use maa_framework::toolkit::MacOSPermission;
 use maa_framework::{
     controller::Controller,
-    toolkit::{self, Toolkit},
+    toolkit::{DesktopWindow, GamescopeInstance, PortalHelper, Toolkit},
 };
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+use semver::Version;
+use std::panic::catch_unwind;
+use std::panic::AssertUnwindSafe;
+#[cfg(target_os = "macos")]
+use std::{io::Error as IoError, panic::UnwindSafe, ptr::null_mut, str::from_utf8};
+#[cfg(target_os = "macos")]
+use MacOSPermission::{Accessibility, ScreenCapture};
 
 /// Linux 控制器所需的最小 MaaFramework 版本（libei 输入 / gamescope 发现 / Portal 辅助）
 #[cfg(any(target_os = "linux", test))]
@@ -35,7 +48,7 @@ fn macos_system_version_supported(current: &str) -> Result<bool, String> {
     let major_component = components
         .next()
         .ok_or_else(|| format!("macOS version has no components: '{normalized}'"))?;
-    let major = major_component.parse::<u64>().map_err(|e| {
+    let major: u64 = major_component.parse().map_err(|e| {
         format!("invalid macOS major version '{major_component}' in '{normalized}': {e}")
     })?;
 
@@ -43,7 +56,7 @@ fn macos_system_version_supported(current: &str) -> Result<bool, String> {
         if component.is_empty() {
             return Err(format!("empty macOS version component in '{normalized}'"));
         }
-        component.parse::<u64>().map_err(|e| {
+        let _: u64 = component.parse().map_err(|e| {
             format!("invalid macOS version component '{component}' in '{normalized}': {e}")
         })?;
     }
@@ -60,16 +73,16 @@ fn current_macos_system_version() -> Result<String, String> {
     // SAFETY: OS_PRODUCT_VERSION is NUL-terminated, buffer is valid for `size` bytes,
     // and this is a read-only sysctl call with no new value supplied.
     let result = unsafe {
-        libc::sysctlbyname(
+        sysctlbyname(
             OS_PRODUCT_VERSION.as_ptr().cast(),
             buffer.as_mut_ptr().cast(),
             &mut size,
-            std::ptr::null_mut(),
+            null_mut(),
             0,
         )
     };
     if result != 0 {
-        return Err(std::io::Error::last_os_error().to_string());
+        return Err(IoError::last_os_error().to_string());
     }
     if size == 0 || size > buffer.len() {
         return Err(format!("invalid kern.osproductversion size: {size}"));
@@ -83,7 +96,7 @@ fn current_macos_system_version() -> Result<String, String> {
         return Err("kern.osproductversion returned an empty value".to_string());
     }
 
-    std::str::from_utf8(&buffer[..end])
+    from_utf8(&buffer[..end])
         .map(str::to_owned)
         .map_err(|e| format!("invalid kern.osproductversion value: {e}"))
 }
@@ -112,10 +125,10 @@ fn ensure_macos_system_version() -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 fn macos_maafw_version_supported(current: &str) -> bool {
-    let Ok(current) = semver::Version::parse(current.trim().trim_start_matches('v')) else {
+    let Ok(current) = Version::parse(current.trim().trim_start_matches('v')) else {
         return false;
     };
-    let Ok(minimum) = semver::Version::parse(MIN_MACOS_MAAFW_VERSION) else {
+    let Ok(minimum) = Version::parse(MIN_MACOS_MAAFW_VERSION) else {
         return false;
     };
 
@@ -123,11 +136,8 @@ fn macos_maafw_version_supported(current: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn catch_macos_maafw_ffi<T>(
-    api: &str,
-    call: impl FnOnce() -> T + std::panic::UnwindSafe,
-) -> Result<T, String> {
-    std::panic::catch_unwind(call).map_err(|_| {
+fn catch_macos_maafw_ffi<T>(api: &str, call: impl FnOnce() -> T + UnwindSafe) -> Result<T, String> {
+    catch_unwind(call).map_err(|_| {
         format!(
             "MACOS_MAAFW_VERSION_REQUIRED: {api} unavailable, minimum=v{MIN_MACOS_MAAFW_VERSION}"
         )
@@ -136,7 +146,7 @@ fn catch_macos_maafw_ffi<T>(
 
 #[cfg(target_os = "macos")]
 fn ensure_macos_maafw_version() -> Result<(), String> {
-    let current = catch_macos_maafw_ffi("MaaVersion", || maa_framework::maa_version().to_string())?;
+    let current = catch_macos_maafw_ffi("MaaVersion", || maa_version().to_string())?;
 
     if macos_maafw_version_supported(&current) {
         Ok(())
@@ -149,10 +159,10 @@ fn ensure_macos_maafw_version() -> Result<(), String> {
 
 #[cfg(any(target_os = "linux", test))]
 fn linux_maafw_version_supported(current: &str) -> bool {
-    let Ok(current) = semver::Version::parse(current.trim().trim_start_matches('v')) else {
+    let Ok(current) = Version::parse(current.trim().trim_start_matches('v')) else {
         return false;
     };
-    let Ok(minimum) = semver::Version::parse(MIN_LINUX_MAAFW_VERSION) else {
+    let Ok(minimum) = Version::parse(MIN_LINUX_MAAFW_VERSION) else {
         return false;
     };
 
@@ -161,7 +171,7 @@ fn linux_maafw_version_supported(current: &str) -> bool {
 
 #[cfg(target_os = "linux")]
 fn ensure_linux_maafw_version() -> Result<(), String> {
-    let current = maa_framework::maa_version().to_string();
+    let current = maa_version().to_string();
     if linux_maafw_version_supported(&current) {
         Ok(())
     } else {
@@ -179,7 +189,7 @@ fn ensure_linux_maafw_version() -> Result<(), String> {
 /// `CompositeLibrary` 对 `libMaaToolkit` 是静默可选加载；缺库时直接调用 FFI shim 会 panic。
 /// 这里统一转成可读错误，避免整个客户端进程被终止。
 fn catch_toolkit_ffi<T>(api: &str, call: impl FnOnce() -> T) -> Result<T, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).map_err(|_| {
+    catch_unwind(AssertUnwindSafe(call)).map_err(|_| {
         format!("{api} 调用失败：MaaFramework 工具库不可用（缺少 libMaaToolkit 或其依赖库）。")
     })
 }
@@ -202,12 +212,8 @@ fn ensure_macos_requirements(require_accessibility: bool) -> Result<(), String> 
     ensure_macos_maafw_version()?;
 
     let permissions = [
-        (MacOSPermission::ScreenCapture, "ScreenCapture", true),
-        (
-            MacOSPermission::Accessibility,
-            "Accessibility",
-            require_accessibility,
-        ),
+        (ScreenCapture, "ScreenCapture", true),
+        (Accessibility, "Accessibility", require_accessibility),
     ];
     let mut missing = Vec::new();
 
@@ -271,7 +277,7 @@ pub(super) fn create_macos_controller(
     }
 }
 
-fn desktop_windows() -> Result<Vec<toolkit::DesktopWindow>, String> {
+fn desktop_windows() -> Result<Vec<DesktopWindow>, String> {
     #[cfg(target_os = "macos")]
     {
         ensure_macos_requirements(false)?;
@@ -312,19 +318,16 @@ impl LinuxToolkit {
         Ok(Self(()))
     }
 
-    pub(super) fn portal(&self) -> Result<toolkit::PortalHelper, String> {
-        catch_toolkit_ffi("MaaToolkitPortalHelperCreate", toolkit::PortalHelper::new)?
+    pub(super) fn portal(&self) -> Result<PortalHelper, String> {
+        catch_toolkit_ffi("MaaToolkitPortalHelperCreate", PortalHelper::new)?
             .map_err(|e| e.to_string())
     }
 
-    pub(super) fn controller(
-        &self,
-        config: &maa_framework::common::LinuxControllerConfig,
-    ) -> Result<Controller, String> {
+    pub(super) fn controller(&self, config: &LinuxControllerConfig) -> Result<Controller, String> {
         Controller::new_linux(config).map_err(|e| e.to_string())
     }
 
-    pub(super) fn gamescope_instances(&self) -> Result<Vec<toolkit::GamescopeInstance>, String> {
+    pub(super) fn gamescope_instances(&self) -> Result<Vec<GamescopeInstance>, String> {
         catch_toolkit_ffi(
             "MaaToolkitFindGamescopeInstances",
             Toolkit::find_gamescope_instances,
@@ -342,7 +345,8 @@ mod tests {
     use super::*;
     #[test]
     fn toolkit_panics_become_readable_errors() {
-        let result = catch_toolkit_ffi::<()>("MaaToolkitDesktopWindowList", || panic!("boom"));
+        let result: Result<(), String> =
+            catch_toolkit_ffi("MaaToolkitDesktopWindowList", || panic!("boom"));
         let error = result.unwrap_err();
         assert!(error.contains("MaaToolkitDesktopWindowList"));
         assert!(error.contains("libMaaToolkit"));

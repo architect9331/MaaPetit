@@ -2,6 +2,14 @@
 //!
 //! 包含 Tauri 命令使用的数据结构和枚举
 
+use super::maa_library::Library;
+use super::window_hold::WindowHolds;
+use crate::agent::Agent;
+use crate::stream::Stream;
+use maapetit_telemetry::ControllerInfo;
+use tokio::sync::oneshot::Sender;
+use tokio_util::task::TaskTracker;
+
 use crate::StopSignal;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -125,6 +133,7 @@ impl TaskStatus {
     /// Query a native task without looking up an instance that may have been replaced.
     pub(super) fn query(tasker: &BoundTasker, task_id: i64) -> Result<TaskStatus, String> {
         use maa_framework::MaaStatus;
+        use TaskStatus::{Failed, Pending, Running, Succeeded};
         let status = tasker
             .get_task_detail(task_id)
             .map_err(|e| e.to_string())?
@@ -132,10 +141,10 @@ impl TaskStatus {
             .unwrap_or(MaaStatus::INVALID);
 
         let result = match status {
-            MaaStatus::PENDING => TaskStatus::Pending,
-            MaaStatus::RUNNING => TaskStatus::Running,
-            MaaStatus::SUCCEEDED => TaskStatus::Succeeded,
-            _ => TaskStatus::Failed,
+            MaaStatus::PENDING => Pending,
+            MaaStatus::RUNNING => Running,
+            MaaStatus::SUCCEEDED => Succeeded,
+            _ => Failed,
         };
 
         Ok(result)
@@ -227,7 +236,7 @@ pub struct AllInstanceStates {
 /// 实例运行时状态（持有 MaaFramework 对象句柄）
 #[derive(Default)]
 pub struct InstanceRuntime {
-    pub(crate) stream: Option<crate::stream::Stream>,
+    pub(crate) stream: Option<Stream>,
     pub(super) active_run: Option<ActiveRun>,
     pub(super) preparing: bool,
     /// Replaced whenever a connection or reservation supersedes an in-flight attempt.
@@ -237,11 +246,11 @@ pub struct InstanceRuntime {
     /// 当前控制器的配置（用于 ControllerPool 引用管理）
     pub controller_config: Option<ControllerConfig>,
     pub tasker: Option<BoundTasker>,
-    pub(super) agents: Vec<crate::agent::Agent>,
+    pub(super) agents: Vec<Agent>,
     /// 启动批次代数（用于识别 Agent 启动期间穿插的 stop/重启请求）
     pub start_generation: u64,
     /// Present only until the client hands its prepared task list to the host.
-    pub(super) pending: Option<tokio::sync::oneshot::Sender<Prepared>>,
+    pub(super) pending: Option<Sender<Prepared>>,
     /// New allocation per run, shared with preparation and the native group.
     pub(super) stop: StopSignal,
     /// 任务运行状态（后端管理，单一真相来源）
@@ -267,7 +276,7 @@ impl InstanceRuntime {
     pub(super) fn begin_connection(&mut self, run: Option<&str>) -> Result<Arc<()>, String> {
         self.check_setup(run)?;
         let ticket = Arc::new(());
-        self.connection = Some(ticket.clone());
+        self.connection = Some(Arc::clone(&ticket));
         Ok(ticket)
     }
     pub(super) fn finish_connection(&mut self, ticket: &Arc<()>) -> Result<(), String> {
@@ -351,8 +360,8 @@ impl LogBuffer {
 #[derive(Default)]
 pub struct MaaState {
     /// All accepted runs, including reporting after the requesting client disconnects.
-    pub runs: tokio_util::task::TaskTracker,
-    pub library: super::maa_library::Library,
+    pub runs: TaskTracker,
+    pub library: Library,
     pub resource_dir: Mutex<Option<PathBuf>>,
     pub(crate) instances: Mutex<HashMap<String, InstanceRuntime>>,
     /// 协调更新安装/重启与任务启动，避免在任务运行或启动窗口期触发自动重启
@@ -365,18 +374,18 @@ pub struct MaaState {
     /// 运行日志缓冲区（前端推送，页面刷新后恢复）
     pub log_buffer: Mutex<LogBuffer>,
     /// 开始任务期间对游戏窗口的占用（桌面端与 WebUI 共用），空闲断开时跳过被占用的实例
-    pub window_holds: Mutex<super::window_hold::WindowHolds>,
+    pub window_holds: Mutex<WindowHolds>,
 }
 
 impl MaaState {
     /// 清理所有实例的 agent 子进程
     pub fn cleanup_all_agent_children(&self) {
-        let agents = {
+        let agents: Vec<_> = {
             let mut instances = self.instances.lock().unwrap_or_else(|e| e.into_inner());
             instances
                 .values_mut()
                 .flat_map(|runtime| runtime.agents.drain(..))
-                .collect::<Vec<_>>()
+                .collect()
         };
         drop(agents);
     }
@@ -428,11 +437,11 @@ pub struct TaskStart {
     pub tcp_compat_mode: bool,
     pub pi_envs: Option<HashMap<String, String>>,
     pub reset_state: bool,
-    pub controller_info: Option<maapetit_telemetry::ControllerInfo>,
+    pub controller_info: Option<ControllerInfo>,
 }
 
 /// A single handoff from a prepared client to the host-owned run.
 pub struct Prepared {
-    pub request: crate::TaskStart,
-    pub reply: tokio::sync::oneshot::Sender<Result<Vec<i64>, String>>,
+    pub request: TaskStart,
+    pub reply: Sender<Result<Vec<i64>, String>>,
 }

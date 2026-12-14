@@ -1,7 +1,8 @@
 //! Each search publishes only its own successful result. No native work holds the cache lock.
+
 pub(super) use super::toolkit::diagnose_windows;
 pub use super::toolkit::Win32Window;
-use super::toolkit::{self, LinuxToolkit};
+use super::toolkit::{find_windows, wlroots_sockets, LinuxToolkit};
 use log::info;
 use maa_framework::toolkit::Toolkit;
 use serde::{Deserialize, Serialize};
@@ -36,7 +37,7 @@ mod u64_as_string {
         D: Deserializer<'de>,
     {
         let s = String::deserialize(deserializer)?;
-        s.parse::<u64>().map_err(serde::de::Error::custom)
+        s.parse().map_err(serde::de::Error::custom)
     }
 }
 
@@ -101,12 +102,12 @@ impl Devices {
         class_regex: Option<String>,
         window_regex: Option<String>,
     ) -> Result<Vec<Win32Window>, String> {
-        let windows = toolkit::find_windows(class_regex, window_regex)?;
+        let windows = find_windows(class_regex, window_regex)?;
         self.publish(windows, |s| &mut s.windows)
     }
 
     pub(super) fn find_sockets(&self) -> Result<Vec<String>, String> {
-        let result_sockets = toolkit::wlroots_sockets()?;
+        let result_sockets = wlroots_sockets()?;
         info!(
             "find_wlroots_sockets: {} wlroots socket(s)",
             result_sockets.len()
