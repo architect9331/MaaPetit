@@ -453,6 +453,7 @@ export const maaService = {
    */
   async runTask(
     instanceId: string,
+    runId: string,
     entry: string,
     pipelineOverride: string = '{}',
     selectedTaskId?: string,
@@ -468,13 +469,14 @@ export const maaService = {
     if (!isTauri()) {
       const result = await apiPost<{ taskIds: number[] }>(
         `/maa/instances/${instanceId}/tasks/run`,
-        [{ entry, pipeline_override: pipelineOverride, selected_task_id: selectedTaskId }],
+        { run_id: runId, tasks: [{ entry, pipeline_override: pipelineOverride, selected_task_id: selectedTaskId }] },
       );
       const taskId = result.taskIds[0] ?? 0;
       log.info('任务已提交 (HTTP), taskId:', taskId);
       return taskId;
     }
     const taskId = await invoke<number>('maa_run_task', {
+      runId,
       instanceId,
       entry,
       pipelineOverride,

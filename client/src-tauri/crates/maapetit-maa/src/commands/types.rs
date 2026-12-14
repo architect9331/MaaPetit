@@ -187,6 +187,17 @@ pub struct TaskRunState {
     pub overall_status: Option<String>,
 }
 
+impl TaskRunState {
+    pub(super) fn register(&mut self, id: i64, selected: Option<&str>) {
+        self.pending_task_ids.push(id);
+        if let Some(key) = selected {
+            self.mappings.insert(id, key.into());
+            self.statuses.insert(key.into(), "pending".into());
+        }
+        self.overall_status = Some("Running".into());
+    }
+}
+
 /// Host dispatch source, persisted with the same spelling as the live state.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -254,8 +265,6 @@ pub struct InstanceRuntime {
     pub tasker: Option<BoundTasker>,
     pub agent_clients: Vec<BoundAgentClient>,
     pub agent_children: Vec<Child>,
-    /// 当前运行的任务 ID 列表（用于刷新后恢复状态）
-    pub task_ids: Vec<i64>,
     /// 启动批次代数（用于识别 Agent 启动期间穿插的 stop/重启请求）
     pub start_generation: u64,
     /// Present only until the client hands its prepared task list to the host.
@@ -517,8 +526,17 @@ impl TaskGroup {
             .map_err(|e| e.to_string())
     }
     /// Pending tasks are included while the framework processes the queue.
-    pub fn running(&self) -> bool {
-        self.tasker.running()
+    pub fn running(&mut self) -> bool {
+        let Some(activity) = &self.activity else {
+            return self.tasker.running();
+        };
+        // Serialize the final running check with post_task, including late additions.
+        let Some(ids) = activity.finished_ids(&self.tasker) else {
+            return true;
+        };
+        self.expected += ids.len().saturating_sub(self.ids.len());
+        self.ids = ids;
+        false
     }
 }
 

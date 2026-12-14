@@ -61,6 +61,31 @@ pub(super) struct Activity {
     instance: String,
     id: String,
 }
+impl Activity {
+    pub(super) fn finished_ids(&self, tasker: &maapetit_hdr::BoundTasker) -> Option<Box<[i64]>> {
+        let instances = self
+            .state
+            .instances
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if tasker.running() {
+            return None;
+        }
+        let runtime = instances.get(&self.instance)?;
+        debug_assert_eq!(
+            runtime.active_run.as_ref().map(|run| &run.id),
+            Some(&self.id)
+        );
+        Some(
+            runtime
+                .task_run_state
+                .pending_task_ids
+                .clone()
+                .into_boxed_slice(),
+        )
+    }
+}
+
 impl Drop for Activity {
     fn drop(&mut self) {
         if let Ok(mut instances) = self.state.instances.lock() {

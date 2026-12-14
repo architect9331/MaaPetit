@@ -1,13 +1,16 @@
 //! Tasks HTTP endpoints.
 use super::*;
 
-/// POST /api/maa/instances/:id/tasks/run
-/// 运行一批任务（不启动 agent，适用于已连接的实例）
-/// Body: `[{"entry": "TaskName", "pipelineOverride": "{}", "selected_task_id": "..." }]`
+#[derive(serde::Deserialize)]
+pub(super) struct Append {
+    run_id: String,
+    tasks: Vec<TaskConfig>,
+}
+
 pub(super) async fn run_task(
     State(state): State<WebState>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
-    Json(tasks): Json<Vec<TaskConfig>>,
+    Json(Append { run_id, tasks }): Json<Append>,
 ) -> impl IntoResponse {
     if tasks
         .iter()
@@ -36,6 +39,7 @@ pub(super) async fn run_task(
         match maapetit_maa::run_task(
             &maa,
             &instance_id,
+            &run_id,
             &task.entry,
             &task.pipeline_override,
             task.selected_task_id.as_deref(),
@@ -43,7 +47,7 @@ pub(super) async fn run_task(
             Ok(id) => task_ids.push(id),
             Err(e) => {
                 return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
+                    StatusCode::CONFLICT,
                     Json(serde_json::json!({ "error": e })),
                 )
                     .into_response();

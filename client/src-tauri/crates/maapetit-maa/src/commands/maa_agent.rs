@@ -1448,8 +1448,6 @@ pub(super) async fn start_tasks(
     }
 
     debug!("[start_tasks] Submitting {} tasks...", tasks.len());
-    // (maa_task_id, selected_task_id) 配对列表，用于后续初始化 TaskRunState
-    let mut task_id_pairs: Vec<(i64, Option<String>)> = Vec::new();
     let task_ids_ret;
     let stop;
     {
@@ -1470,7 +1468,6 @@ pub(super) async fn start_tasks(
         let mut telemetry_posting = maapetit_telemetry::begin_posting(&instance_id);
         if reset_state {
             // 首批：重置任务运行状态
-            instance.task_ids.clear();
             let state = &mut instance.task_run_state;
             state.statuses.clear();
             state.mappings.clear();
@@ -1493,14 +1490,9 @@ pub(super) async fn start_tasks(
                     {
                         regular |= task.entry != "MaaPetit_Exploration";
                     }
-                    task_id_pairs.push((job.id, task.selected_task_id.clone()));
-                    // 立即登记，保证回调不会先于状态
-                    let state = &mut instance.task_run_state;
-                    state.pending_task_ids.push(job.id);
-                    if let Some(sel_id) = &task.selected_task_id {
-                        state.mappings.insert(job.id, sel_id.clone());
-                        state.statuses.insert(sel_id.clone(), "pending".to_string());
-                    }
+                    instance
+                        .task_run_state
+                        .register(job.id, task.selected_task_id.as_deref());
                     if let Some(posting) = telemetry_posting.as_mut() {
                         posting.register(
                             job.id,
@@ -1521,7 +1513,7 @@ pub(super) async fn start_tasks(
                 }
             }
         }
-        let task_ids: Vec<i64> = task_id_pairs.iter().map(|(id, _)| *id).collect();
+        let task_ids = &instance.task_run_state.pending_task_ids;
         if task_ids.is_empty() {
             drop(telemetry_posting);
             if reset_state {
@@ -1535,14 +1527,6 @@ pub(super) async fn start_tasks(
             "[start_tasks] All tasks submitted, total: {} task_ids",
             task_ids.len()
         );
-        let state = &mut instance.task_run_state;
-        state.overall_status = Some("Running".to_string());
-        if reset_state {
-            instance.task_ids = task_ids;
-        } else {
-            instance.task_ids.extend(task_ids);
-        }
-        debug!("[start_tasks] TaskRunState updated");
         drop(telemetry_posting);
     }
 

@@ -220,9 +220,15 @@ def exercise(base: Path) -> None:
             assert successor != run
             assert json.loads(request(prefix + "/tasks/stop", {"run_id": run})) == "noLongerActive"
             request(prefix + "/tasks/start", {"tasks": [task], "cwd": ".", "run_id": successor})
+            request(prefix + "/tasks/run", {"run_id": run, "tasks": [task]}, 409)
+            added = {**task, "selected_task_id": "appended"}
+            extra = json.loads(request(prefix + "/tasks/run", {"run_id": successor, "tasks": [added]}))
             request("/api/session", expected=204, method="DELETE")
             request("/api/config", expected=401)
             wait_for(completed, 2)
+            final = json.loads((base / "config/runs.json").read_text(encoding="utf8"))[0]
+            assert final["expected"] == len(final["tasks"]) == 2
+            assert final["tasks"][1] == [extra["taskIds"][0], "Succeeded"]
             children = psutil.Process(daemon.pid).children(recursive=True)
             assert not any("webview" in child.name().lower() for child in children)
         finally:

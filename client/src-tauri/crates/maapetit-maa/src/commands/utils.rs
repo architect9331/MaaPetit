@@ -2,7 +2,7 @@
 //!
 //! 提供路径处理和其他通用工具函数
 
-use super::types::{MaaState, MaaCallbackEvent};
+use super::types::{MaaCallbackEvent, MaaState};
 use crate::events::{CoreEvent, EventBus};
 use maapetit_storage::get_exe_directory;
 use std::path::PathBuf;
@@ -109,7 +109,6 @@ pub fn handle_task_callback(
                 let has_failed = state.statuses.values().any(|s| s == "failed");
                 state.overall_status =
                     Some(if has_failed { "Failed" } else { "Succeeded" }.to_string());
-                instance.task_ids.clear();
             }
 
             all_completed

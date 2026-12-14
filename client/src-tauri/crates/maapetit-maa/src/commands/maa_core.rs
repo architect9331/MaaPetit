@@ -2030,6 +2030,7 @@ pub fn destroy_resource(state: &MaaState, instance_id: &str) -> Result<(), Strin
 pub fn run_task(
     state: &Arc<MaaState>,
     instance_id: &str,
+    run_id: &str,
     entry: &str,
     pipeline_override: &str,
     selected_task_id: Option<&str>,
@@ -2039,7 +2040,9 @@ pub fn run_task(
     let task_id = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
-        if instance.active_run.is_none() || instance.stop.requested() {
+        if instance.active_run.as_ref().map(|r| r.id.as_str()) != Some(run_id)
+            || instance.stop.requested()
+        {
             return Err("没有可追加的任务组".into());
         }
         let tasker = instance
@@ -2055,24 +2058,16 @@ pub fn run_task(
             return Err("无效任务编号".into());
         }
 
-        if !instance.task_ids.contains(&task_id) {
-            instance.task_ids.push(task_id);
+        instance.task_run_state.register(task_id, selected_task_id);
+        if let Some(mut posting) = maapetit_telemetry::begin_posting(instance_id) {
+            posting.register(
+                task_id,
+                maapetit_telemetry::TaskMeta {
+                    name: entry.into(),
+                    options: Default::default(),
+                },
+            );
         }
-
-        if let Some(selected_task_id) = selected_task_id {
-            let task_run_state = &mut instance.task_run_state;
-            if !task_run_state.pending_task_ids.contains(&task_id) {
-                task_run_state.pending_task_ids.push(task_id);
-            }
-            task_run_state
-                .mappings
-                .insert(task_id, selected_task_id.to_string());
-            task_run_state
-                .statuses
-                .insert(selected_task_id.to_string(), "pending".to_string());
-            task_run_state.overall_status = Some("Running".to_string());
-        }
-
         task_id
     };
     Ok(task_id)
@@ -2136,7 +2131,6 @@ pub fn stop_task(state: &MaaState, instance_id: &str, run: &str) -> Result<StopO
     instance.stop.request();
     instance.pending = None;
     instance.start_generation = instance.start_generation.wrapping_add(1);
-    instance.task_ids.clear();
     // 将剩余 pending 任务标记为 failed，更新整体状态
     {
         let state = &mut instance.task_run_state;
@@ -2272,7 +2266,10 @@ pub fn capture_frame_size(state: &MaaState, instance_id: &str) -> Result<[u32; 2
     let controller = {
         let instances = state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances.get(instance_id).ok_or("Instance not found")?;
-        instance.controller.clone().ok_or("Controller not connected")?
+        instance
+            .controller
+            .clone()
+            .ok_or("Controller not connected")?
     };
 
     let id = controller.post_screencap().map_err(|e| e.to_string())?;

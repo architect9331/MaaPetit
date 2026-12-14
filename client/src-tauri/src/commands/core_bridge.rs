@@ -410,12 +410,14 @@ pub fn maa_run_task(
     entry: String,
     pipeline_override: String,
     selected_task_id: Option<String>,
+    run_id: String,
 ) -> Result<i64, String> {
     maapetit_app::check_entry(&project, &entry, false)?;
     project.check_task_secrets(&instance_id, &[selected_task_id.as_deref()])?;
     let result = maapetit_maa::run_task(
         state.inner(),
         &instance_id,
+        &run_id,
         &entry,
         &pipeline_override,
         selected_task_id.as_deref(),

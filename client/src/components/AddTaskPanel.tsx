@@ -357,7 +357,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
     const taskId = addMxuSpecialTask(instance.id, specialTask.taskName, initialValues);
 
     // 如果实例正在运行，立即调用 PostTask 追加到执行队列
-    if (instance.isRunning) {
+    if (instance.isRunning && instance.activeRunId) {
       try {
         const latestState = useAppStore.getState();
         const updatedInstance = latestState.instances.find((i) => i.id === instance.id);
@@ -382,6 +382,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
         // 调用 PostTask（使用注册表中的 entry）
         const maaTaskId = await maaService.runTask(
           instance.id,
+          instance.activeRunId,
           specialTask.entry,
           pipelineOverride,
           addedTask.id,
@@ -420,7 +421,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
     addTaskToInstance(instance.id, task);
 
     // 如果实例正在运行，立即调用 PostTask 追加到执行队列
-    if (instance.isRunning && !isDeveloperTask(task)) {
+    if (instance.isRunning && instance.activeRunId && !isDeveloperTask(task)) {
       try {
         // 使用 getState() 获取最新状态（zustand 状态更新是同步的）
         const latestState = useAppStore.getState();
@@ -448,6 +449,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
         // 调用 PostTask
         const maaTaskId = await maaService.runTask(
           instance.id,
+          instance.activeRunId,
           task.entry,
           pipelineOverride,
           addedTask.id,
