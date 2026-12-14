@@ -222,7 +222,9 @@ function parseWebApiError(err: unknown): { errorKind?: SecretErrorKind; errorMes
 export async function loadConfig(
   basePath: string,
   projectName?: string,
+  options?: { allowFallback?: boolean },
 ): Promise<OpenConfigResponse> {
+  const allowFallback = options?.allowFallback !== false;
   if (isTauri()) {
     // 旧版本备份可能含明文或可逆的 CDK / GitHub Token；启动时先清理，避免恢复时带回来。
     await scrubCredentialFieldsFromBackups(projectName);
@@ -255,8 +257,13 @@ export async function loadConfig(
           storeError: status?.storeError ?? null,
         };
       }
-    } catch {
-      // API 不可用，继续尝试静态文件
+    } catch (err) {
+      // API 不可用：严格模式下直接失败，避免把默认配置误当成后端快照
+      if (!allowFallback) throw err instanceof Error ? err : new Error(String(err));
+    }
+
+    if (!allowFallback) {
+      throw new Error('配置读取失败，请检查原文件、备份和系统凭据库');
     }
 
     // 回退：尝试从 public 目录加载（纯前端开发预览模式）

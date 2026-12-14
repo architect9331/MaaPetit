@@ -584,7 +584,7 @@ function App() {
                 action: {
                   label: t('config.resetLockedSecretsButton'),
                   onClick: () => {
-                    window.location.hash = '#/settings';
+                    setCurrentPage('settings');
                   },
                 },
               }
@@ -1188,9 +1188,12 @@ function App() {
       }
       log.info('收到 config-changed（来自其他客户端），重新拉取配置...');
       try {
+        // 外部变更重新同步时必须走后端权威快照：禁止回退到静态文件或默认配置，
+        // 否则后端短暂不可用会用空实例列表覆盖当前界面。
         const loaded = await loadConfig(
           useAppStore.getState().dataPath,
           useAppStore.getState().projectInterface?.name,
+          { allowFallback: false },
         );
         if (hasPendingConfigSave()) {
           log.debug('拉取配置期间本端产生新的未落盘修改，跳过旧快照导入');

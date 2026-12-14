@@ -689,6 +689,21 @@ impl AppConfigState {
             operation,
             allow_delete_locked,
         )?;
+        // 桌面端允许删除含锁定密文的实体，但删除会永久丢弃其他账户的密文。
+        // 滚动备份有 1 天限流，这里在检测到锁定密文减少时强制写一份唯一备份。
+        let baseline_locked = if allow_delete_locked {
+            super::config_secrets::inspect_locked_with_store(
+                store,
+                &self.project_name(),
+                &baseline,
+            )
+            .locked_secrets
+            .len()
+        } else {
+            0
+        };
+        let deletes_locked_secrets =
+            allow_delete_locked && baseline_locked > lock_status.locked_secrets.len();
         let data_path = self.data_path.lock().map_err(|e| SaveConfigError::Message(e.to_string()))?.clone();
         if data_path.is_empty() {
             return Err(SaveConfigError::Message("数据路径未初始化".to_string()));
@@ -729,6 +744,21 @@ impl AppConfigState {
         // 内含 1 天间隔判定，绝大多数保存会在这里直接返回。
         self.rolling_backup(Path::new(&data_path), &config_filename, &config_path);
 
+        if deletes_locked_secrets && config_path.exists() {
+            let previous = std::fs::read_to_string(&config_path).map_err(|e| {
+                SaveConfigError::Message(format!("删除锁定密文前读取原配置失败: {}", e))
+            })?;
+            let name = write_backup_unique(Path::new(&data_path), &config_filename, &previous)
+                .map_err(|e| {
+                    SaveConfigError::Message(format!(
+                        "删除锁定密文前创建安全备份失败，已中止保存: {}",
+                        e
+                    ))
+                })?;
+            log::info!("AppConfigState: pre-delete backup written {}", name);
+            prune_backups(Path::new(&data_path), &config_filename);
+        }
+
         let content = serde_json::to_string_pretty(&config)
             .map_err(|e| SaveConfigError::Message(format!("序列化配置失败: {}", e)))?;
 
@@ -762,6 +792,14 @@ impl AppConfigState {
         let config_path = config_dir.join(&config_filename);
 
         let mut current = self.config.lock().map_err(|e| e.to_string())?.clone();
+        // 凭据库临时不可用时，本账户原本可解密的密文也会表现为锁定；
+        // 此时清空会丢失恢复能力，直接中止并提示稍后重试。
+        if super::config_secrets::inspect_locked_with_store(store, &self.project_name(), &current)
+            .store_error
+            .is_some()
+        {
+            return Err("系统凭据库不可用，已中止重置；请稍后重试".to_string());
+        }
         let backup_source = if config_path.exists() {
             std::fs::read_to_string(&config_path)
                 .map_err(|e| format!("重置前读取原配置失败，已中止操作: {}", e))?
@@ -1580,6 +1618,116 @@ mod reset_and_degraded_tests {
 
         let backups = list_backups_newest_first(&dir, "mxu.json");
         assert!(backups.len() >= 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[derive(Default)]
+    struct FailingStore;
+
+    impl CredentialStore for FailingStore {
+        fn get(&self, _account: &str) -> Result<Option<String>, String> {
+            Err("DBus Secret Service locked".to_string())
+        }
+        fn set(&self, _account: &str, _secret: &str) -> Result<(), String> {
+            Err("DBus Secret Service locked".to_string())
+        }
+        fn delete(&self, _account: &str) -> Result<(), String> {
+            Err("DBus Secret Service locked".to_string())
+        }
+        fn list_accounts(&self) -> Result<Vec<String>, String> {
+            Err("DBus Secret Service locked".to_string())
+        }
+    }
+
+    fn sealed_config_with_locked_pre_action() -> serde_json::Value {
+        let store_a = TestStore::default();
+        let mut cfg = serde_json::json!({
+            "version": "1.0",
+            "instances": [{
+                "id": "inst-1",
+                "preActions": [{ "id": "pa-1", "program": "a.exe", "args": "--secret" }],
+                "tasks": []
+            }],
+            "settings": { "theme": "light" }
+        });
+        super::super::config_secrets::transform_with_store(
+            &store_a,
+            "default",
+            &mut cfg,
+            super::super::config_secrets::Operation::Seal,
+        )
+        .unwrap();
+        cfg
+    }
+
+    #[test]
+    fn reset_aborts_when_credential_store_unavailable() {
+        let dir = fresh_temp_dir("reset-unavailable");
+        let cfg_dir = dir.join("config");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        let cfg = sealed_config_with_locked_pre_action();
+        std::fs::write(cfg_dir.join("mxu.json"), cfg.to_string()).unwrap();
+
+        let state = AppConfigState::default();
+        state.load_config(&dir);
+        let before = std::fs::read_to_string(cfg_dir.join("mxu.json")).unwrap();
+
+        let err = state
+            .reset_locked_secrets_with_store(&FailingStore)
+            .unwrap_err();
+        assert!(err.contains("凭据库"), "unexpected error: {err}");
+        let after = std::fs::read_to_string(cfg_dir.join("mxu.json")).unwrap();
+        assert_eq!(before, after);
+        assert!(list_backups_newest_first(&dir, "mxu.json").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_locked_entity_writes_forced_unique_backup() {
+        let dir = fresh_temp_dir("delete-locked");
+        let cfg_dir = dir.join("config");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        let cfg = sealed_config_with_locked_pre_action();
+        let sealed = cfg.to_string();
+        std::fs::write(cfg_dir.join("mxu.json"), &sealed).unwrap();
+
+        let state = AppConfigState::default();
+        state.load_config(&dir);
+        // 模拟 1 天内已写过滚动备份：后续保存不会再触发滚动备份
+        write_backup_unique(&dir, "mxu.json", &sealed).unwrap();
+
+        let store_b = TestStore::default();
+        assert_eq!(
+            state
+                .load_desktop_config_with_store(&store_b)
+                .unwrap()
+                .locked_secrets
+                .len(),
+            1
+        );
+
+        let mut incoming: serde_json::Value = serde_json::from_str(&sealed).unwrap();
+        incoming["instances"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("preActions");
+        state
+            .save_config_locked_with_store(
+                &store_b,
+                incoming,
+                super::super::config_secrets::Operation::Seal,
+                true,
+            )
+            .unwrap();
+
+        let backups = list_backups_newest_first(&dir, "mxu.json");
+        assert_eq!(backups.len(), 2);
+        assert!(
+            backups.iter().any(|b| std::fs::read_to_string(&b.path)
+                .unwrap()
+                .contains("enc:v2:")),
+            "forced backup must keep locked ciphertext"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

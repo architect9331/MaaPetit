@@ -1302,6 +1302,7 @@ export default {
     lockedRecentlyClosedBlocked: '此最近關閉記錄包含由其他系統帳戶加密的設定，降級模式下無法還原',
     lockedImportSecretsStripped: '目前處於加密相容模式，已自動略過匯入設定中的敏感欄位',
     resetLockedSecretsButton: '重設已鎖定的加密設定',
+    resetLockedSecretsFailed: '重設已鎖定的加密設定失敗，請稍後重試',
     resetLockedSecretsTitle: '確認重設已鎖定的加密設定',
     resetLockedSecretsConfirm: '將先自動建立設定備份，再清空所有目前帳戶無法解密的加密欄位（一般任務與設定不受影響）。原帳戶若需還原可從備份目錄取回。是否繼續？',
     recoveryFailed: '設定檔已損壞且沒有可用的備份，已重設為預設設定',

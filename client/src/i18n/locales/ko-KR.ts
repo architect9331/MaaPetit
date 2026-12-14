@@ -1320,6 +1320,7 @@ export default {
     lockedRecentlyClosedBlocked: '잠긴 암호화 항목이 포함된 최근 닫은 탭은 호환 모드에서 복원할 수 없습니다',
     lockedImportSecretsStripped: '암호화 호환 모드이므로 가져온 설정의 민감 필드를 자동으로 제외했습니다',
     resetLockedSecretsButton: '잠긴 암호화 설정 초기화',
+    resetLockedSecretsFailed: '잠긴 암호화 설정 초기화에 실패했습니다. 잠시 후 다시 시도하세요.',
     resetLockedSecretsTitle: '잠긴 암호화 설정을 초기화할까요?',
     resetLockedSecretsConfirm: '먼저 안전 백업을 생성한 뒤 현재 계정에서 복호화할 수 없는 암호화 필드만 비웁니다. 일반 설정과 작업은 유지됩니다. 계속할까요?',
     recoveryFailed:

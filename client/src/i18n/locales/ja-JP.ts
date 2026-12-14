@@ -1327,6 +1327,7 @@ export default {
     lockedRecentlyClosedBlocked: 'ロックされた暗号化項目を含む履歴は互換モードでは復元できません',
     lockedImportSecretsStripped: '暗号化互換モードのため、インポート設定内の機密フィールドをスキップしました',
     resetLockedSecretsButton: 'ロック中の暗号化設定をリセット',
+    resetLockedSecretsFailed: 'ロックされた暗号化設定のリセットに失敗しました。しばらくしてから再試行してください。',
     resetLockedSecretsTitle: 'ロック中の暗号化設定をリセットしますか？',
     resetLockedSecretsConfirm: '先にバックアップを作成してから、このアカウントで復号できない暗号化フィールドのみを消去します。通常の設定やタスクは維持されます。続行しますか？',
     recoveryFailed:

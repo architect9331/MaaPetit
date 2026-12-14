@@ -286,7 +286,8 @@ pub enum Operation {
 
 enum CipherSlot {
     Unloaded,
-    Loaded(Aes256Gcm),
+    // Aes256Gcm 体积较大，装箱避免枚举整体膨胀（clippy::large_enum_variant）。
+    Loaded(Box<Aes256Gcm>),
     Failed(SecretError),
 }
 
@@ -343,12 +344,12 @@ impl<'a> ConfigCipher<'a> {
         };
         if should_load {
             match load_cipher(self.store, self.project, create) {
-                Ok(c) => self.cipher = CipherSlot::Loaded(c),
+                Ok(c) => self.cipher = CipherSlot::Loaded(Box::new(c)),
                 Err(e) => self.cipher = CipherSlot::Failed(e),
             }
         }
         match &self.cipher {
-            CipherSlot::Loaded(c) => Ok(c),
+            CipherSlot::Loaded(c) => Ok(c.as_ref()),
             CipherSlot::Failed(e) => Err(e.clone()),
             CipherSlot::Unloaded => unreachable!(),
         }

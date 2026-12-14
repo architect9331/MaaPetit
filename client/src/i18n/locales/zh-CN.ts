@@ -1301,6 +1301,7 @@ export default {
     lockedRecentlyClosedBlocked: '该最近关闭记录包含由其他系统账户加密的配置，降级模式下无法恢复',
     lockedImportSecretsStripped: '当前处于加密兼容模式，已自动跳过导入配置中的敏感字段',
     resetLockedSecretsButton: '重置已锁定的加密配置',
+    resetLockedSecretsFailed: '重置已锁定的加密配置失败，请稍后重试',
     resetLockedSecretsTitle: '确认重置已锁定的加密配置',
     resetLockedSecretsConfirm: '将先自动创建配置备份，再清空所有当前账户无法解密的加密字段（普通任务和设置不受影响）。原账户若需恢复可从备份目录取回。是否继续？',
     recoveryFailed: '配置文件已损坏且没有可用备份，已重置为默认配置',

@@ -588,7 +588,7 @@ export interface AppState {
   setExternalNotificationDelivery: (patch: Partial<ExternalNotificationDeliverySettings>) => void;
   addExternalNotificationConfig: (config: ExternalNotificationConfig) => void;
   updateExternalNotificationConfig: (id: string, config: ExternalNotificationConfig) => void;
-  removeExternalNotificationConfig: (id: string) => void;
+  removeExternalNotificationConfig: (id: string, index?: number) => void;
   /** 最近一次发送结果（内存态，不落盘） */
   notificationDeliveryHistory: DeliveryHistory;
   beginNotificationDispatch: (ids: string[], source: DeliverySource) => number;

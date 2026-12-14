@@ -539,7 +539,7 @@ export function NotificationSection() {
                     type="button"
                     onClick={() => {
                       stopBindPolling(config.id);
-                      removeExternalNotificationConfig(config.id);
+                      removeExternalNotificationConfig(config.id, index);
                     }}
                     className="mp-btn mp-btn-sm mp-btn-ghost text-error hover:text-error"
                   >

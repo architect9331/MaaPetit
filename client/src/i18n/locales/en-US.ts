@@ -1330,6 +1330,7 @@ export default {
     lockedRecentlyClosedBlocked: 'Cannot reopen this closed tab while its encrypted secrets are locked by another OS account',
     lockedImportSecretsStripped: 'Compatibility mode active: sensitive fields in the imported config were skipped',
     resetLockedSecretsButton: 'Reset Locked Encrypted Secrets',
+    resetLockedSecretsFailed: 'Failed to reset locked encrypted secrets. Please try again later.',
     resetLockedSecretsTitle: 'Reset Locked Encrypted Secrets?',
     resetLockedSecretsConfirm: 'A safety backup will be created before clearing all encrypted fields that cannot be decrypted on this account. Regular settings and tasks are unaffected. Continue?',
     recoveryFailed:
