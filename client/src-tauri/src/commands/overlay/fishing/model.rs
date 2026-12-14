@@ -131,7 +131,7 @@ impl Default for OverlayState {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum ReconcileAction {
+enum ReconcileAction {
     None,
     WaitDestroy,
     Destroy,
@@ -329,17 +329,20 @@ impl CoordinatorGuard {
         anchor_state: OverlayAnchor,
         scale: f64,
         now: Instant,
-    ) -> ReconcileAction {
+    ) -> Plan<'static> {
         let (lock, _) = state_pair();
         let mut st = lock.lock().unwrap();
-        st.plan_reconcile_step(
-            window_exists,
-            native_visible,
-            anchor_state,
-            scale,
-            cfg!(target_os = "windows"),
-            now,
-        )
+        Plan {
+            state: lock,
+            action: st.plan_reconcile_step(
+                window_exists,
+                native_visible,
+                anchor_state,
+                scale,
+                cfg!(target_os = "windows"),
+                now,
+            ),
+        }
     }
     pub(super) fn next_poll(&mut self, window_exists: bool, now: Instant) -> Option<Poll> {
         let (lock, _) = state_pair();
@@ -366,12 +369,6 @@ pub(super) struct Poll {
     pub cursor_dirty: bool,
     pub wait_duration: Duration,
 }
-pub(super) fn is_generation_current(generation: u64) -> bool {
-    let (lock, _) = state_pair();
-    let st = lock.lock().unwrap();
-    st.is_current(generation)
-}
-
 pub(super) fn create_failed(now: Instant) -> Duration {
     let (lock, _) = state_pair();
     let mut st = lock.lock().unwrap();
@@ -932,6 +929,8 @@ impl OverlayState {
             return None;
         }
         self.window_id = self.window_id.wrapping_add(1);
+        self.lifecycle_gen = self.lifecycle_gen.wrapping_add(1);
+        self.drag_session = None;
         self.create_failure_count = 0;
         self.create_retry_after = None;
         self.window_is_hidden = true;
@@ -1014,42 +1013,113 @@ pub(super) fn may_focus_game() -> bool {
     state_pair().0.lock().unwrap().may_focus_game()
 }
 
-pub(super) fn hidden(
-    generation: u64,
-    due_to_game_state: bool,
-) -> Option<(FishingOverlayOptions, u64)> {
-    state_pair()
-        .0
-        .lock()
-        .unwrap()
-        .commit_hide_and_prepare_emit(generation, due_to_game_state)
+/// The executor sees native work only. Keep the revisions that authorize its commit here.
+pub(super) struct Plan<'a> {
+    state: &'a Mutex<OverlayState>,
+    action: ReconcileAction,
 }
-pub(super) fn shown(
-    generation: u64,
-    anchor: ScreenRect,
-    position: Option<(i32, i32)>,
-    geometry_revision: u64,
-    reposition_revision: u64,
-    need_config_emit: bool,
-) -> Option<(FishingOverlayOptions, u64)> {
-    state_pair().0.lock().unwrap().commit_show_and_prepare_emit(
-        generation,
-        anchor,
-        position,
-        geometry_revision,
-        reposition_revision,
-        need_config_emit,
-    )
+
+pub(super) enum Effect {
+    Idle,
+    Create,
+    Destroy,
+    Hide,
+    Place {
+        show: bool,
+        resize: Option<(u32, u32)>,
+        position: Option<(i32, i32)>,
+    },
 }
-pub(super) fn layout_sent(event: &OverlayLayoutEvent) {
-    state_pair().0.lock().unwrap().confirm_layout_emitted(event)
+
+impl Plan<'_> {
+    pub(super) fn effect(&self) -> Effect {
+        match self.action {
+            ReconcileAction::None | ReconcileAction::WaitDestroy => Effect::Idle,
+            ReconcileAction::Create => Effect::Create,
+            ReconcileAction::Destroy => Effect::Destroy,
+            ReconcileAction::Hide { .. } => Effect::Hide,
+            ReconcileAction::ShowAndUpdate {
+                need_show,
+                resize,
+                position,
+                ..
+            } => Effect::Place {
+                show: need_show,
+                resize,
+                position,
+            },
+        }
+    }
+    pub(super) fn is_current(&self) -> bool {
+        match self.action {
+            ReconcileAction::Hide { generation, .. }
+            | ReconcileAction::ShowAndUpdate { generation, .. } => {
+                self.state.lock().unwrap().is_current(generation)
+            }
+            _ => false,
+        }
+    }
+    /// Commit native success before broadcasting. A callback may invalidate the window during either emit.
+    pub(super) fn complete(
+        self,
+        send_layout: impl FnOnce(&OverlayLayoutEvent) -> bool,
+        send_config: impl FnOnce(&FishingOverlayOptions) -> bool,
+    ) {
+        let lock = self.state;
+        let (generation, layout, config) = {
+            let mut state = lock.lock().unwrap();
+            match self.action {
+                ReconcileAction::Hide {
+                    generation,
+                    due_to_game_state,
+                } => (
+                    generation,
+                    None,
+                    state.commit_hide_and_prepare_emit(generation, due_to_game_state),
+                ),
+                ReconcileAction::ShowAndUpdate {
+                    generation,
+                    anchor,
+                    position,
+                    geometry_revision,
+                    reposition_revision,
+                    layout_event,
+                    need_config_emit,
+                    ..
+                } if state.is_current(generation) => (
+                    generation,
+                    layout_event,
+                    state.commit_show_and_prepare_emit(
+                        generation,
+                        anchor,
+                        position,
+                        geometry_revision,
+                        reposition_revision,
+                        need_config_emit,
+                    ),
+                ),
+                _ => return,
+            }
+        };
+        if let Some(event) = layout {
+            if send_layout(&event) {
+                let mut state = lock.lock().unwrap();
+                if state.is_current(generation) {
+                    state.confirm_layout_emitted(&event);
+                }
+            }
+        }
+        if let Some((cfg, rev)) = config {
+            let current = lock.lock().unwrap().is_current(generation);
+            if current && send_config(&cfg) {
+                let mut state = lock.lock().unwrap();
+                if state.is_current(generation) {
+                    state.confirm_config_emitted(rev, cfg.visible);
+                }
+            }
+        }
+    }
 }
-pub(super) fn config_sent(rev: u64, visible: bool) {
-    state_pair()
-        .0
-        .lock()
-        .unwrap()
-        .confirm_config_emitted(rev, visible)
-}
+
 #[cfg(test)]
 mod tests;

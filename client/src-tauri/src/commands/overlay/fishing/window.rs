@@ -1,7 +1,7 @@
 //! Execute the state machine’s decisions on Tauri windows and acknowledge completed effects.
 use super::super::{
-    apply_physical_size_if_needed, build_size_result, log_geometry_debug, resolve_overlay_anchor,
-    sanitize_scale, win32_overlay, window_origin_px, HitArea, Measurement, OverlaySizeResult,
+    build_size_result, log_geometry_debug, resolve_overlay_anchor, sanitize_scale, win32_overlay,
+    window_origin_px, HitArea, Measurement, OverlaySizeResult,
 };
 use super::{model::*, FishingOverlayDragResult, FishingOverlayOptions};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -65,6 +65,50 @@ fn create_overlay_window_for_coordinator(app: &AppHandle) {
     win32_overlay::configure_overlay_window(&window, "fishing_overlay");
     let _ = window.set_ignore_cursor_events(true);
 }
+
+fn apply_plan(plan: Plan<'_>, window: &tauri::WebviewWindow) {
+    if !plan.is_current() {
+        return;
+    }
+    match plan.effect() {
+        Effect::Hide => {
+            if !win32_overlay::hide_window(window) {
+                return;
+            }
+        }
+        Effect::Place {
+            show,
+            resize,
+            position,
+        } => {
+            if show {
+                win32_overlay::configure_overlay_window(window, "fishing_overlay");
+            }
+            if let Some((w, h)) = resize {
+                if window
+                    .set_size(tauri::PhysicalSize::new(w.max(1), h.max(1)))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            if let Some((x, y)) = position {
+                if window.set_position(PhysicalPosition::new(x, y)).is_err() {
+                    return;
+                }
+            }
+            if show && (!plan.is_current() || !win32_overlay::show_no_activate(window)) {
+                return;
+            }
+        }
+        _ => return,
+    }
+    plan.complete(
+        |event| window.emit(OVERLAY_LAYOUT_EVENT, event).is_ok(),
+        |config| window.emit("fishing-overlay-config", config).is_ok(),
+    );
+}
+
 fn ensure_coordinator_running(app: &AppHandle) {
     let Some(mut guard) = claim_coordinator() else {
         return;
@@ -89,99 +133,32 @@ fn ensure_coordinator_running(app: &AppHandle) {
                     let native_visible = existing.as_ref().and_then(|w| w.is_visible().ok());
                     let anchor_state = resolve_overlay_anchor(existing.as_ref());
 
-                    let action = guard.plan(
+                    let plan = guard.plan(
                         window_exists,
                         native_visible,
                         anchor_state,
                         scale,
                         Instant::now(),
                     );
-                    match action {
-                        ReconcileAction::None | ReconcileAction::WaitDestroy => {}
-                        ReconcileAction::Destroy => {
+                    match plan.effect() {
+                        Effect::Idle => {}
+                        Effect::Destroy => {
                             if let Some(window) = existing.as_ref() {
                                 let _ = window.destroy();
                             }
                             last_ignore = None;
                         }
-                        ReconcileAction::Create => {
+                        Effect::Create => {
                             create_overlay_window_for_coordinator(&app_handle);
                             last_ignore = None;
                         }
-                        ReconcileAction::Hide {
-                            generation,
-                            due_to_game_state,
-                        } => {
+                        Effect::Hide | Effect::Place { .. } => {
                             if let Some(window) = existing.as_ref() {
-                                if is_generation_current(generation)
-                                    && win32_overlay::hide_window(window)
-                                {
-                                    // 先提交快照与 config_seq，再在锁外广播事件
-                                    let emit_payload = { hidden(generation, due_to_game_state) };
-                                    if let Some((cfg, rev)) = emit_payload {
-                                        if window.emit("fishing-overlay-config", &cfg).is_ok() {
-                                            config_sent(rev, false);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        ReconcileAction::ShowAndUpdate {
-                            generation,
-                            need_show,
-                            resize,
-                            position,
-                            anchor,
-                            geometry_revision,
-                            reposition_revision,
-                            layout_event,
-                            need_config_emit,
-                        } => {
-                            if let Some(window) = existing.as_ref() {
-                                if is_generation_current(generation) {
-                                    if need_show {
-                                        win32_overlay::configure_overlay_window(
-                                            window,
-                                            "fishing_overlay",
-                                        );
-                                    }
-                                    if let Some((w_px, h_px)) = resize {
-                                        apply_physical_size_if_needed(window, w_px, h_px, true);
-                                    }
-                                    if let Some((x, y)) = position {
-                                        let _ = window.set_position(PhysicalPosition::new(x, y));
-                                    }
-                                    if is_generation_current(generation)
-                                        && (!need_show || win32_overlay::show_no_activate(window))
-                                    {
-                                        // 先提交有效可见性、修订号与快照序号，再在锁外广播事件
-                                        let emit_payload = {
-                                            shown(
-                                                generation,
-                                                anchor,
-                                                position,
-                                                geometry_revision,
-                                                reposition_revision,
-                                                need_config_emit,
-                                            )
-                                        };
-                                        if let Some(event) = layout_event {
-                                            if window.emit(OVERLAY_LAYOUT_EVENT, &event).is_ok() {
-                                                layout_sent(&event);
-                                            }
-                                        }
-                                        if let Some((cfg, rev)) = emit_payload {
-                                            if window.emit("fishing-overlay-config", &cfg).is_ok() {
-                                                config_sent(rev, true);
-                                            }
-                                        }
-                                    }
-                                }
+                                apply_plan(plan, window);
                             }
                         }
                     }
                 }
-
                 // 每 ~55ms 更新一次智能鼠标穿透状态（仅窗口存活且可见时）
                 let live_window = app_handle.get_webview_window(OVERLAY_WINDOW_LABEL);
 

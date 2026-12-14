@@ -1071,3 +1071,55 @@ fn destroyed_callback_only_invalidates_its_own_window() {
         .is_none());
     assert!(st.window_is_hidden);
 }
+
+#[test]
+fn first_placement_commits_before_emit_and_cannot_acknowledge_a_replacement() {
+    let mut state = OverlayState::default();
+    state.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        ..Default::default()
+    });
+    let id = state.created().unwrap();
+    let action = state.plan_reconcile_step(
+        true,
+        Some(false),
+        OverlayAnchor::GameActive(test_rect()),
+        1.0,
+        true,
+        Instant::now(),
+    );
+    let state = Mutex::new(state);
+    let plan = Plan {
+        state: &state,
+        action,
+    };
+    assert!(matches!(
+        plan.effect(),
+        Effect::Place {
+            show: true,
+            resize: Some(_),
+            position: Some(_)
+        }
+    ));
+    let mut sent = false;
+    plan.complete(
+        |_| true,
+        |cfg| {
+            let mut st = state
+                .try_lock()
+                .expect("broadcast must not hold the overlay lock");
+            assert!(cfg.visible);
+            assert_eq!(&st.build_config_snapshot(), cfg);
+            st.destroyed(id);
+            st.created().unwrap();
+            sent = true;
+            true
+        },
+    );
+    assert!(sent);
+    let st = state.lock().unwrap();
+    assert_eq!(st.emitted_visibility, None);
+    assert!(!st.build_config_snapshot().visible);
+    assert!(st.geometry_revision > st.applied_geometry_revision);
+}
