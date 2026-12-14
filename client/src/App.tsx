@@ -56,7 +56,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { bindGlobalHotkeys, isGlobalHotkeyActive } from '@/services/globalHotkeys';
 import { logClientDiagnosticContext, loggers } from '@/utils/logger';
 import { collectRuntimeDiagnosticContext } from '@/utils/diagnosticContext';
-import { setBackendPort, getApiBase } from '@/utils/backendApi';
+import { getApiBase } from '@/utils/backendApi';
 import { getAllLogsFromBackend, type LogEntryDto } from '@/utils/logStdout';
 import { cleanupExpiredLogs, cleanupOrphanCache, trimLogBudgets } from '@/utils/logRetention';
 import { useMaaCallbackLogger, useMaaAgentLogger } from '@/utils/useMaaCallbackLogger';
@@ -165,6 +165,11 @@ function App() {
   useEffect(() => monitorExploration(), []);
   useEffect(() => monitorIdleRelease(), []);
   const [loadingState, setLoadingState] = useState<LoadingState>('loading');
+  useEffect(() => {
+    if (isTauri() || loadingState !== 'success') return;
+    wsService.connect();
+    return wsService.disconnect;
+  }, [loadingState]);
   useFishingOverlaySync(loadingState === 'success');
   useWindowPinSync(loadingState === 'success');
   useEffect(() => {
@@ -879,15 +884,6 @@ function App() {
         .catch((err) => log.warn('采集排障环境快照失败:', err));
       if (isTauri()) {
         initializeExploration(useAppStore.getState().explorationEnabled);
-      }
-
-      // 浏览器环境：设置后端直连端口并建立 WebSocket 连接
-      if (!isTauri() && result.webServerPort) {
-        setBackendPort(result.webServerPort);
-        wsService.setServerPort(result.webServerPort);
-        wsService.connect();
-      } else if (!isTauri()) {
-        wsService.connect();
       }
 
       // 检查是否缺少 VC++ 运行库
