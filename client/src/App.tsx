@@ -1140,7 +1140,8 @@ function App() {
     const isTaskKind = (kind: string) =>
       kind === 'run-finished' ||
       kind === 'task-started' ||
-      kind === 'task-stopped' ||
+      kind === 'preparing' ||
+      kind === 'stopping' ||
       kind === 'task-progress' ||
       kind === 'tasks-completed';
 

@@ -110,6 +110,8 @@ export interface SelfStopRequestedEvent {
 }
 
 /** MaaFramework 服务 */
+type StopOutcome = 'requested' | 'alreadyStopping' | 'noLongerActive';
+
 export type ActiveRun = {
   id: string;
   startedAt: number;
@@ -485,15 +487,14 @@ export const maaService = {
    * 停止任务
    * @param instanceId 实例 ID
    */
-  async stopTask(instanceId: string): Promise<void> {
-    log.info('停止任务, 实例:', instanceId);
-    if (!isTauri()) {
-      await apiPost(`/maa/instances/${instanceId}/tasks/stop`);
-      log.info('停止任务请求已发送 (HTTP)');
-      return;
-    }
-    await invoke('maa_stop_task', { instanceId });
-    log.info('停止任务请求已发送');
+  async beginManual(instanceId: string): Promise<string> {
+    if (isTauri()) return invoke<string>('maa_begin_manual', { instanceId });
+    return apiPost<string>(`/maa/instances/${encodeURIComponent(instanceId)}/tasks/begin`, {});
+  },
+
+  async stopTask(instanceId: string, runId: string): Promise<StopOutcome> {
+    if (isTauri()) return invoke<StopOutcome>('maa_stop_task', { instanceId, runId });
+    return apiPost<StopOutcome>(`/maa/instances/${encodeURIComponent(instanceId)}/tasks/stop`, { run_id: runId });
   },
 
   /**
@@ -582,6 +583,7 @@ export const maaService = {
     piEnvs?: Record<string, string>,
     controllerInfo?: ControllerTelemetryInfo,
     logRedactSecrets?: string[],
+    runId?: string,
   ): Promise<number[]> {
     if (document.documentElement.dataset.maapetitStarting === 'yes')
       throw new Error('已有任务正在启动，请稍候。');
@@ -591,7 +593,7 @@ export const maaService = {
       if (!state) throw new Error('无法确认任务运行状态，请稍后重试。');
       // pendingTaskIds 保留整轮执行历史，结束/停止后仍可能非空。
       // 是否还在执行以 MaaTaskerRunning 的实时结果为准。
-      if (Object.values(state.instances).some(item => item.isRunning))
+      if (Object.values(state.instances).some(item => item.isRunning && (!runId || item.activeRun?.id !== runId)))
         throw new Error('请先停止正在运行的任务组，再启动日常或辅助功能。');
     log.info('启动任务, 实例:', instanceId, ', 任务数:', tasks.length, ', cwd:', cwd || '.');
     tasks.forEach((task, i) => {
@@ -616,6 +618,7 @@ export const maaService = {
         `/maa/instances/${instanceId}/tasks/start`,
         {
           tasks,
+          run_id: runId,
           agent_configs: agentConfigs && agentConfigs.length > 0 ? agentConfigs : null,
           cwd: cwd || null,
           tcp_compat_mode: tcpCompatMode || false,
@@ -630,6 +633,7 @@ export const maaService = {
     const taskIds = await invoke<number[]>('maa_start_tasks', {
       instanceId,
       tasks,
+      runId,
       agentConfigs: hasAgent ? agentConfigs : null,
       cwd: cwd || '.',
       tcpCompatMode: tcpCompatMode || false,
@@ -639,21 +643,6 @@ export const maaService = {
     log.info('任务已提交, taskIds:', taskIds);
     return taskIds;
     } finally { delete document.documentElement.dataset.maapetitStarting; }
-  },
-
-  /**
-   * 停止 Agent 并断开连接
-   * @param instanceId 实例 ID
-   */
-  async stopAgent(instanceId: string): Promise<void> {
-    log.info('停止 Agent, 实例:', instanceId);
-    if (!isTauri()) {
-      await apiPost(`/maa/instances/${instanceId}/agent/stop`, {});
-      log.info('停止 Agent 成功 (HTTP)');
-      return;
-    }
-    await invoke('maa_stop_agent', { instanceId });
-    log.info('停止 Agent 成功');
   },
 
   /**
@@ -918,6 +907,7 @@ export const maaService = {
    */
   async runAction(
     instanceId: string,
+    runId: string,
     program: string,
     args: string,
     cwd?: string,
@@ -927,12 +917,12 @@ export const maaService = {
     if (!isTauri()) {
       if (!program.startsWith('registered:')) throw new Error('前置程序需在宿主登记');
       return apiPost<number>(`/maa/instances/${encodeURIComponent(instanceId)}/prepare`,
-        { kind: 'action', id: program.slice('registered:'.length) });
+        { run: runId, kind: 'action', id: program.slice('registered:'.length) });
     }
-    log.info('执行动作:', program, args, '等待:', waitForExit, '使用cmd:', useCmd);
+    log.info('执行动作:', program, '等待:', waitForExit, '使用cmd:', useCmd);
     try {
       const exitCode = await invoke<number>('run_action', {
-        instanceId,
+        instanceId, runId,
         program,
         args,
         cwd: cwd || null,
@@ -947,20 +937,13 @@ export const maaService = {
     }
   },
 
-  async setPreActionStop(instanceId: string, stop: boolean): Promise<void> {
-    if (!isTauri()) {
-      await apiPost(`/maa/instances/${encodeURIComponent(instanceId)}/prepare`, { kind: 'cancel', stop });
-      return;
-    }
-    await invoke('set_pre_action_stop', { instanceId, stop });
-  },
-
   /**
    * 执行 PI v2.7.0 pretask 外部程序（连接 Controller 前调用）。
    * args 以数组形式直传后端，保留 option 序列化生成的 JSON 参数。
    */
   async runPretask(
     instanceId: string,
+    runId: string,
     program: string,
     args: string[],
     cwd?: string,
@@ -970,11 +953,11 @@ export const maaService = {
       if (!args.includes('maapetit.agent.start_game')) throw new Error('未知预任务');
       const options = JSON.parse(args[args.length - 1]);
       return apiPost<number>(`/maa/instances/${encodeURIComponent(instanceId)}/prepare`,
-        { kind: 'startGame', timeout: Number(options.StartGameTimeout?.seconds ?? 900) });
+        { run: runId, kind: 'startGame', timeout: Number(options.StartGameTimeout?.seconds ?? 900) });
     }
-    log.info('执行预任务:', program, args);
+    log.info('执行预任务:', program);
     const exitCode = await invoke<number>('run_pretask', {
-      instanceId,
+      instanceId, runId,
       program,
       args,
       cwd: cwd || null,

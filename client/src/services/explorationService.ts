@@ -38,7 +38,7 @@ let queue: Promise<unknown> = Promise.resolve();
 let dailyReservations = 0;
 let created = false;
 let active = false;
-let needsStop = false;
+let pendingRun: string | undefined;
 let appliedSettings = '';
 let resourceKey = '';
 let revision = 0;
@@ -61,9 +61,9 @@ async function stop(destroy = false) {
   if (!created) return;
   // Await the Python action's finally blocks (input release and overlay close)
   // before allowing a daily controller to acquire the window.
-  if (needsStop && !await stopInstanceTasks(instanceId)) throw new Error(i18n.t('residentAssist.error.stopTimeout'));
+  if (pendingRun && !await stopInstanceTasks(instanceId, pendingRun)) throw new Error(i18n.t('residentAssist.error.stopTimeout'));
   active = false;
-  needsStop = false;
+  pendingRun = undefined;
   appliedSettings = '';
   // Controller 仍在连接池中：日常结束后重连不会再次弹出 Portal 授权框。
   if (!destroy) portalConnectArmed = true;
@@ -206,11 +206,11 @@ async function reconcile() {
     translations: state.interfaceTranslations[getInterfaceLangKey(state.language)],
   });
   state.registerEntryTaskName('MaaPetit_Exploration', assistTaskLabel);
-  needsStop = true;
+  pendingRun = await maaService.beginManual(instanceId);
   const ids = await maaService.startTasks(instanceId, [{
     entry: 'MaaPetit_Exploration', task_name: 'exploration', selected_task_id: instanceId,
     pipeline_override: generateTaskPipelineOverride(task, runtimeInterface, controller.name, resource.name, state.globalOptionValues),
-  }], normalizeAgentConfigs(pi.agent), state.basePath, state.tcpCompatMode, envs, { name: controller.name, type: controller.type });
+  }], normalizeAgentConfigs(pi.agent), state.basePath, state.tcpCompatMode, envs, { name: controller.name, type: controller.type }, undefined, pendingRun);
   ids.forEach((id) => state.registerTaskIdName(id, assistTaskLabel));
   active = true;
   appliedSettings = signature;
@@ -257,7 +257,7 @@ export function initializeExploration(enabled: boolean) {
 }
 
 export function explorationOwnsWindow() {
-  return needsStop;
+  return pendingRun !== undefined;
 }
 
 /** 常驻辅助开关是否打开（含 starting / waiting：尚未占用窗口，但轮询随时会拉起任务）。 */

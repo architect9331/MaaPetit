@@ -85,7 +85,7 @@ async function run(status: Status, label: string, entry: string, params: Record<
   signal: AbortSignal, poll?: () => Promise<void>) {
   let release: (() => void) | undefined;
   let created = false;
-  let submitted = false;
+  let pendingRun: string | undefined;
   let timer: number | undefined;
   const check = () => { if (signal.aborted) throw new Error(`${label}已停止`); };
   try {
@@ -139,10 +139,10 @@ async function run(status: Status, label: string, entry: string, params: Record<
       language: state.language, maaVersion: state.maaVersion,
       translations: state.interfaceTranslations[getInterfaceLangKey(state.language)] });
     state.registerEntryTaskName(entry, label);
-    submitted = true;
+    pendingRun = await maaService.beginManual(INSTANCE_ID);
     const ids = await maaService.startTasks(INSTANCE_ID, [{ entry, task_name: taskName, selected_task_id: INSTANCE_ID,
       pipeline_override: JSON.stringify([...override, { [entry]: { custom_action_param: params } }]) }],
-    normalizeAgentConfigs(pi.agent), state.basePath, state.tcpCompatMode, envs, { name: controller.name, type: controller.type });
+    normalizeAgentConfigs(pi.agent), state.basePath, state.tcpCompatMode, envs, { name: controller.name, type: controller.type }, undefined, pendingRun);
     ids.forEach((value) => state.registerTaskIdName(value, label));
     if (ids.length !== 1) throw new Error(`${label}提交失败。`);
     useRouteStudioStore.setState({ status });
@@ -156,13 +156,13 @@ async function run(status: Status, label: string, entry: string, params: Record<
   } finally {
     window.clearInterval(timer);
     try {
-      if (submitted && !await stopInstanceTasks(INSTANCE_ID)) toast.error(`${label}尚未停止，请稍后再试。`);
+      if (pendingRun && !await stopInstanceTasks(INSTANCE_ID, pendingRun)) toast.error(`${label}尚未停止，请稍后再试。`);
       if (created) await maaService.destroyInstance(INSTANCE_ID);
     } catch (error) {
       toast.error(String(error instanceof Error ? error.message : error));
     }
     release?.();
-    if (submitted) await focusWindow().catch(() => {});
+    if (pendingRun) await focusWindow().catch(() => {});
     await poll?.();
   }
 }

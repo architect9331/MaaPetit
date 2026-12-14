@@ -2018,9 +2018,10 @@ export const useAppStore = create<AppState>()(
           const backendState = states.instances[instance.id];
           if (backendState) {
             const isRunning = skipRunning ? instance.isRunning : backendState.isRunning;
-            if (isRunning !== instance.isRunning) {
+            const activeRunId = skipRunning ? instance.activeRunId : backendState.activeRun?.id;
+            if (isRunning !== instance.isRunning || activeRunId !== instance.activeRunId) {
               instancesChanged = true;
-              return { ...instance, isRunning };
+              return { ...instance, isRunning, activeRunId };
             }
           }
           return instance;

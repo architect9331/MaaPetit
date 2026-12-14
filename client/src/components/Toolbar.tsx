@@ -341,7 +341,6 @@ export function Toolbar({
   };
 
   const beginPreActionControl = useCallback(async (targetInstanceId: string) => {
-    await maaService.setPreActionStop(targetInstanceId, false);
     preActionControlledInstanceIdRef.current = targetInstanceId;
     preActionStopRequestedRef.current = false;
     setPreActionControlledInstanceId(targetInstanceId);
@@ -354,11 +353,6 @@ export function Toolbar({
       setPreActionControlledInstanceId((current) =>
         current === targetInstanceId ? null : current,
       );
-    }
-    try {
-      await maaService.setPreActionStop(targetInstanceId, false);
-    } catch (err) {
-      log.warn('清理前置程序停止标记失败:', err);
     }
   }, []);
 
@@ -585,9 +579,14 @@ export function Toolbar({
       let releaseExploration: (() => void) | undefined;
       let releaseWindowHold: (() => Promise<void>) | undefined;
       let markedConnecting = false;
+      let runId: string | undefined;
+      let submitted = false;
       try {
         if (fishingBusy()) throw new Error(t('taskRuntime.fishingBusy'));
         releaseExploration = await reserveDailyWindow();
+        runId = await maaService.beginManual(targetId);
+        updateInstance(targetId, { activeRunId: runId, isRunning: true });
+        await beginPreActionControl(targetId);
         // 在后端登记占用，桌面端空闲断开会跳过正在开始任务的实例（包括 WebUI 发起的）
         releaseWindowHold = await maaService.holdWindow(targetId).catch((err) => {
           log.warn(`实例 ${targetInstance.name}: 登记窗口占用失败:`, err);
@@ -605,7 +604,6 @@ export function Toolbar({
           .filter((p): p is { task: (typeof compatibleTasks)[0]; item: PretaskItem } => !!p.item);
 
         if (enabledPretasks.length > 0) {
-          await beginPreActionControl(targetId);
           let requiredPretask = false;
           try {
             for (const { task, item } of enabledPretasks) {
@@ -628,7 +626,7 @@ export function Toolbar({
 
               throwIfPreActionStopped(targetId);
               const exitCode = await maaService.runPretask(
-                targetId, item.exec, args, basePath, item.cancel_on_stop,
+                targetId, runId, item.exec, args, basePath, item.cancel_on_stop,
               );
               throwIfPreActionStopped(targetId);
 
@@ -660,8 +658,6 @@ export function Toolbar({
               message: t('action.pretaskFailed', { error: String(err) }),
             });
             if (requiredPretask) throw err;
-          } finally {
-            await endPreActionControl(targetId);
           }
         }
 
@@ -669,12 +665,9 @@ export function Toolbar({
         const allPreActions = (targetInstance.preActions ?? []).filter(
           (a) => a.enabled && a.program.trim(),
         );
-        let preActionControlStarted = false;
 
         if (allPreActions.length > 0) {
           await flushSaveConfigAsync();
-          preActionControlStarted = true;
-          await beginPreActionControl(targetId);
 
           try {
             for (const preAction of allPreActions) {
@@ -702,6 +695,7 @@ export function Toolbar({
               throwIfPreActionStopped(targetId);
               const exitCode = await maaService.runAction(
                 targetId,
+                runId,
                 programPath,
                 preAction.args,
                 basePath,
@@ -870,10 +864,6 @@ export function Toolbar({
               type: 'error',
               message: t('action.preActionFailed', { error: String(err) }),
             });
-          } finally {
-            if (preActionControlStarted) {
-              await endPreActionControl(targetId);
-            }
           }
         }
 
@@ -1399,7 +1389,9 @@ export function Toolbar({
             useAppStore.getState().globalOptionValues,
             projectInterface?.option ?? {},
           ),
+          runId,
         );
+        submitted = true;
 
         startedTaskIds.forEach((maaTaskId, index) => {
           const runnable = runnableTasks[index];
@@ -1461,17 +1453,13 @@ export function Toolbar({
               });
             }
           }
-          try {
-            await maaService.stopAgent(targetId);
-          } catch {
-            // 忽略停止 agent 的错误
-          }
         }
 
-        updateInstance(targetId, { isRunning: false });
-        setInstanceTaskStatus(targetId, cancelled ? null : 'Failed');
-        setInstanceCurrentTaskId(targetId, null);
-        clearScheduleExecution(targetId);
+        if (runId && useAppStore.getState().instances.find(i => i.id === targetId)?.activeRunId === runId) {
+          setInstanceTaskStatus(targetId, cancelled ? null : 'Failed');
+          setInstanceCurrentTaskId(targetId, null);
+          clearScheduleExecution(targetId);
+        }
         if (cancelled) {
           lastStartCancelledRef.current = true;
           setIsStopping(false);
@@ -1479,6 +1467,12 @@ export function Toolbar({
 
         return cancelled ? 'cancelled' : 'failed';
       } finally {
+        if (runId) {
+          await endPreActionControl(targetId);
+          if (!submitted) {
+            await maaService.stopTask(targetId, runId).catch(error => log.warn('取消准备失败', error));
+          }
+        }
         releaseExploration?.();
         void releaseWindowHold?.().catch((err) => {
           log.warn(`实例 ${targetInstance.name}: 释放窗口占用失败:`, err);
@@ -1572,30 +1566,13 @@ export function Toolbar({
   const performStop = async (targetInstanceId: string): Promise<boolean> => {
     if (isStopping) return false;
     setIsStopping(true);
-    let keepStoppingForPreAction = false;
     try {
       if (preActionControlledInstanceIdRef.current === targetInstanceId) {
         preActionStopRequestedRef.current = true;
-        try {
-          await maaService.setPreActionStop(targetInstanceId, true);
-          keepStoppingForPreAction = true;
-        } catch (err) {
-          preActionStopRequestedRef.current = false;
-          log.error('发送前置程序停止请求失败:', err);
-          throw err;
-        }
-        // 前置程序仅收到停止请求，尚未完成整个任务的停止。
-        return false;
       }
-      const stopped = await stopInstanceTasks(targetInstanceId);
-      if (!stopped) {
-        log.warn('等待任务停止超时，保留运行状态以避免 UI 与实际不一致');
-      }
-      return stopped;
+      return await stopInstanceTasks(targetInstanceId);
     } finally {
-      if (!keepStoppingForPreAction) {
-        setIsStopping(false);
-      }
+      setIsStopping(false);
     }
   };
 

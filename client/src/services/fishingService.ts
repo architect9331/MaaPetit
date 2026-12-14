@@ -55,7 +55,7 @@ export function startFishing(): Promise<void> {
 async function run(signal: AbortSignal) {
   let release: (() => void) | undefined;
   let created = false;
-  let submitted = false;
+  let pendingRun: string | undefined;
   const check = () => { if (signal.aborted) throw new Error('钓鱼已停止'); };
   try {
     if (!isTauri()) throw new Error('请在桌面客户端钓鱼。');
@@ -106,10 +106,10 @@ async function run(signal: AbortSignal) {
       language: state.language, maaVersion: state.maaVersion,
       translations: state.interfaceTranslations[getInterfaceLangKey(state.language)] });
     state.registerEntryTaskName('MaaPetit_Fishing', '当前位置钓鱼');
-    submitted = true;
+    pendingRun = await maaService.beginManual(INSTANCE_ID);
     const ids = await maaService.startTasks(INSTANCE_ID, [{ entry: 'MaaPetit_Fishing', task_name: 'current_fishing', selected_task_id: INSTANCE_ID,
       pipeline_override: generateTaskPipelineOverride(task, definition, controller.name, resource.name, state.globalOptionValues) }],
-    normalizeAgentConfigs(pi.agent), state.basePath, state.tcpCompatMode, envs, { name: controller.name, type: controller.type });
+    normalizeAgentConfigs(pi.agent), state.basePath, state.tcpCompatMode, envs, { name: controller.name, type: controller.type }, undefined, pendingRun);
     ids.forEach((value) => state.registerTaskIdName(value, '当前位置钓鱼'));
     if (ids.length !== 1) throw new Error('钓鱼任务提交失败。');
     useFishingStore.setState({ status: 'fishing' });
@@ -121,12 +121,12 @@ async function run(signal: AbortSignal) {
     if (!signal.aborted) toast.error(String(error instanceof Error ? error.message : error));
   } finally {
     try {
-      if (submitted && !await stopInstanceTasks(INSTANCE_ID)) toast.error('钓鱼尚未停止，请稍后再试。');
+      if (pendingRun && !await stopInstanceTasks(INSTANCE_ID, pendingRun)) toast.error('钓鱼尚未停止，请稍后再试。');
       if (created) await maaService.destroyInstance(INSTANCE_ID);
     } catch (error) {
       toast.error(String(error instanceof Error ? error.message : error));
     }
     release?.();
-    if (submitted) await focusWindow().catch(() => {});
+    if (pendingRun) await focusWindow().catch(() => {});
   }
 }
