@@ -538,7 +538,7 @@ export function CreatureWorkbenchModal({
                       <HandbookSearch
                         value={filters.query}
                         onChange={(value) => change('query', value)}
-                        placeholder="搜索生物名称、套装或拼音"
+                        placeholder={t('handbook.creatureSearchPlaceholder')}
                       />
                       <HandbookChoice
                         value={filters.kind}
@@ -772,7 +772,7 @@ export function CreatureWorkbenchModal({
                         }
                         subtitle={[
                           label(item.habitat),
-                          item.price !== null && `${item.price} 碎钱`,
+                          item.price !== null && t('handbook.coinsAmount', { price: item.price }),
                           item.seasons.map(label).join(' · ') || label('yearRound'),
                           item.time !== 'all' && label(item.time),
                           item.weather !== 'all' && label(item.weather),
@@ -797,28 +797,28 @@ export function CreatureWorkbenchModal({
                       const rankTone =
                         item.rank === 3 ? 'gold' : item.rank === 2 ? 'purple' : 'neutral';
                       const rankText =
-                        item.rank === 3 ? '金色' : item.rank === 2 ? '紫色' : '普通';
+                        label(item.rank === 3 ? 'gold' : item.rank === 2 ? 'purple' : 'common');
                       const whereText =
                         item.where === 'hexia'
-                          ? '禾夏'
+                          ? t('handbook.whereShort.hexia')
                           : item.where === 'tafa'
-                            ? '塔法'
+                            ? t('handbook.whereShort.tafa')
                             : item.where.startsWith('starsea')
-                              ? '星海'
-                              : '家园';
+                              ? t('handbook.whereShort.starsea')
+                              : t('handbook.whereShort.home');
                       const locText = item.habitat
                         ? `${whereText} · ${label(item.habitat)}`
                         : whereText;
                       const seasonPart =
                         item.seasons.length === 0 || item.seasons.length >= 4
                           ? label('yearRound')
-                          : item.seasons.map(label).join('');
+                          : item.seasons.map(label).join(language.toLowerCase().startsWith('zh') ? '' : '/');
                       const timePart =
                         item.weather !== 'all'
                           ? label(item.weather)
                           : item.time !== 'all'
                             ? label(item.time)
-                            : '全天';
+                            : label('allDay');
                       const isRestricted =
                         item.time !== 'all' || item.weather !== 'all' || item.seasons.length === 1;
                       const footPillText = `${seasonPart} · ${timePart}`;
@@ -844,7 +844,7 @@ export function CreatureWorkbenchModal({
                               {item.price !== null && (
                                 <div className="mp-dex-card-meta">
                                   <span className="font-semibold text-text-primary">
-                                    {item.price} 碎钱
+                                    {t('handbook.coinsAmount', { price: item.price })}
                                   </span>
                                 </div>
                               )}

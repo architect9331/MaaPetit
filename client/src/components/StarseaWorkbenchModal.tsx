@@ -119,7 +119,7 @@ function IsletDetails({
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-accent">
                 {getRegion(islet.region ?? 'encounter')} · {label(islet.type)}
-                {islet.plus ? '（进阶）' : ''}
+                {islet.plus ? t('handbook.plusSuffix') : ''}
               </p>
               <h3 className="mt-1 text-base font-bold text-text-primary leading-tight truncate">
                 {name}
@@ -203,10 +203,10 @@ function IsletDetails({
                                   {handbookName(creature.names, locale)}
                                 </span>
                                 {creature.rank === 3 && (
-                                  <span className="mp-pill gold shrink-0">金色</span>
+                                  <span className="mp-pill gold shrink-0">{label('gold')}</span>
                                 )}
                                 {creature.rank === 2 && (
-                                  <span className="mp-pill purple shrink-0">紫色</span>
+                                  <span className="mp-pill purple shrink-0">{label('purple')}</span>
                                 )}
                               </button>
                               <div className="flex items-center gap-1 shrink-0">
@@ -219,7 +219,7 @@ function IsletDetails({
                                   className="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-xs text-text-secondary hover:bg-bg-panel hover:text-accent transition-colors"
                                 >
                                   <MapPin className="w-3 h-3 shrink-0" />
-                                  <span>点亮</span>
+                                  <span>{t('handbook.locateOnIslet')}</span>
                                 </button>
                                 {onJumpToCreature && (
                                   <button
@@ -260,7 +260,7 @@ function IsletDetails({
                   {t('handbook.specialties')}
                 </h4>
                 <span className="text-xs text-text-muted tabular-nums">
-                  {islet.specialties.length} 项
+                  {t('handbook.specialtyCount', { count: islet.specialties.length })}
                 </span>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -956,7 +956,7 @@ export function StarseaWorkbenchModal({
               <span className="font-semibold text-accent">
                 {getRegion(islet.region ?? 'encounter')} ·{' '}
                 {t(`handbook.labels.${islet.type}`, { defaultValue: islet.type })}
-                {islet.plus ? '（进阶）' : ''}
+                {islet.plus ? t('handbook.plusSuffix') : ''}
               </span>
             }
             headerRight={

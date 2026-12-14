@@ -1,5 +1,17 @@
 export default {
   handbook: {
+    plusSuffix: "（上級）",
+    locateOnIslet: "ハイライト",
+    coinsAmount: "{{price}} コイン",
+    creatureSearchPlaceholder: "生き物の名前・セット・ピンインで検索",
+    backTo: "{{label}} に戻る",
+    whereShort: {
+      hexia: "禾夏",
+      tafa: "タファ",
+      starsea: "星海",
+      home: "ホーム",
+    },
+    neighborSearchPlaceholder: "友隣の名前・ニックネーム・特技・ピンインで検索",
     advancedIslet: "上級",
     notVisited: "未訪問",
     fruitIndexPill: "果実図鑑",

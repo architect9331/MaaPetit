@@ -1,6 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { aggregatorIconFallback, type AggregatorItemIcon } from '@/components/aggregator/aggregatorIcons';
+import { useTranslation } from 'react-i18next';
+import { isVietnameseLanguage, vietnameseName } from '@/utils/handbook';
 import { resolveHandbookIcon } from '@/utils/handbookIcons';
 
 interface HandbookItemIconProps {
@@ -37,7 +39,10 @@ function IconImage({ icon, placeholder, size }: {
 
 export function HandbookItemIcon({ name, size = 48, rounded = false, className, fallbackIcon }: HandbookItemIconProps) {
   const icon = resolveHandbookIcon(name);
-  const placeholder = fallbackIcon ?? Array.from(name.trim())[0] ?? '·';
+  const { i18n } = useTranslation();
+  // The text placeholder shows the first letter of the name the UI language displays.
+  const shownName = (isVietnameseLanguage(i18n?.language || '') && vietnameseName(name.trim())) || name;
+  const placeholder = fallbackIcon ?? Array.from(shownName.trim())[0] ?? '·';
   return (
     <span aria-hidden="true" style={{ width: size, height: size }} className={clsx(
       'inline-flex shrink-0 items-center justify-center overflow-hidden bg-bg-tertiary p-0.5 font-semibold text-text-secondary',

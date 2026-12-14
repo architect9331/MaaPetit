@@ -1,5 +1,17 @@
 export default {
   handbook: {
+    plusSuffix: " (Advanced)",
+    locateOnIslet: "Highlight",
+    coinsAmount: "{{price}} coins",
+    creatureSearchPlaceholder: "Search creature names, sets or pinyin",
+    backTo: "Back to {{label}}",
+    whereShort: {
+      hexia: "Hexia",
+      tafa: "Taffeh",
+      starsea: "Starsea",
+      home: "Home",
+    },
+    neighborSearchPlaceholder: "Search neighbor names, nicknames, hobbies or pinyin",
     advancedIslet: "Advanced",
     notVisited: "Not Visited",
     fruitIndexPill: "Fruit Index",

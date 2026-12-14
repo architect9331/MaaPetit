@@ -2,6 +2,18 @@
 // Community-maintained locale: new keys need not be added here; missing keys fall back to en-US at runtime.
 export default {
   handbook: {
+    plusSuffix: " (Nâng cao)",
+    locateOnIslet: "Tô sáng",
+    coinsAmount: "{{price}} xu",
+    creatureSearchPlaceholder: "Tìm theo tên sinh vật hoặc bộ sưu tập",
+    backTo: "Quay lại {{label}}",
+    whereShort: {
+      hexia: "Hexia",
+      tafa: "Taffeh",
+      starsea: "Biển Sao",
+      home: "Quê nhà",
+    },
+    neighborSearchPlaceholder: "Tìm theo tên, biệt danh hoặc sở trường của hàng xóm",
     advancedIslet: "Nâng cao",
     notVisited: "Chưa ghé thăm",
     fruitIndexPill: "Sổ tay trái cây",

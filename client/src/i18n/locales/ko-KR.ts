@@ -1,5 +1,17 @@
 export default {
   handbook: {
+    plusSuffix: " (고급)",
+    locateOnIslet: "강조",
+    coinsAmount: "{{price}} 코인",
+    creatureSearchPlaceholder: "생물 이름, 세트 또는 병음 검색",
+    backTo: "{{label}}(으)로 돌아가기",
+    whereShort: {
+      hexia: "허샤",
+      tafa: "타파",
+      starsea: "별바다",
+      home: "홈",
+    },
+    neighborSearchPlaceholder: "이웃 이름, 별명, 특기 또는 병음 검색",
     advancedIslet: "고급",
     notVisited: "미방문",
     fruitIndexPill: "과실 도감",

@@ -1,5 +1,17 @@
 export default {
   handbook: {
+    plusSuffix: "（進階）",
+    locateOnIslet: "點亮",
+    coinsAmount: "{{price}} 碎錢",
+    creatureSearchPlaceholder: "搜尋生物名稱、套裝或拼音",
+    backTo: "返回 {{label}}",
+    whereShort: {
+      hexia: "禾夏",
+      tafa: "塔法",
+      starsea: "星海",
+      home: "家園",
+    },
+    neighborSearchPlaceholder: "搜尋友鄰姓名、暱稱、特長或拼音",
     advancedIslet: "進階",
     notVisited: "未探訪",
     fruitIndexPill: "果實圖鑑",
