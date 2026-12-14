@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TFunction } from 'i18next';
 import enUS from '@/i18n/locales/en-US';
 import viVN from '@/i18n/locales/vi-VN';
-import { catalogTagLabel, marketItemName } from '@/components/aggregator/aggregatorLocale';
+import { catalogTagLabel, marketItemName, marketKeywordLabel } from '@/components/aggregator/aggregatorLocale';
 import { DEFAULT_VEGETABLE_CROPS, FEATURED_FLOWER_TYPES } from '@/components/aggregator/aggregatorUtils';
 
 const translator = (dict: Record<string, unknown>) => ((key: string) =>
@@ -32,6 +32,15 @@ describe('community market localisation', () => {
     for (const name of [...DEFAULT_VEGETABLE_CROPS, ...FEATURED_FLOWER_TYPES]) {
       expect(marketItemName(name, 'vi-VN'), name).not.toMatch(/[一-鿿]/);
     }
+  });
+
+  it('labels hot keyword fragments with the words shared by matching official names', () => {
+    expect(marketKeywordLabel('浴缸', 'vi-VN')).toBe('Bồn Tắm');
+    expect(marketKeywordLabel('专业', 'vi-VN')).toBe('Chuyên Nghiệp');
+    expect(marketKeywordLabel('飞行家', 'vi-VN')).toContain('Phi Hành Gia');
+    expect(marketKeywordLabel('行人信号灯', 'vi-VN')).toBe('Đèn Cho Người Đi Bộ');
+    expect(marketKeywordLabel('星布谷工坊', 'vi-VN')).toBe('星布谷工坊');
+    expect(marketKeywordLabel('浴缸', 'zh-CN')).toBe('浴缸');
   });
 
   it('translates catalog categories and qualities, passing unknown tags through', () => {
