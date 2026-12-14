@@ -408,8 +408,7 @@ pub fn run() {
                 // 窗口销毁时清理所有 agent 子进程与悬浮窗
                 tauri::WindowEvent::Destroyed => {
                     commands::window_pin::reset(window.app_handle());
-                    commands::fishing_overlay::destroy_overlay(window.app_handle());
-                    commands::debug_overlay::destroy_overlay(window.app_handle());
+                    commands::overlay::close(window.app_handle());
                 }
                 _ => {}
             }

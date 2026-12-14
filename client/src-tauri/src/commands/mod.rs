@@ -4,14 +4,12 @@
 //! 所有核心业务命令均通过 `core_bridge` / `system` 薄封装委托给 `maapetit_core`。
 
 pub(crate) mod core_bridge;
-pub(crate) mod debug_overlay;
-pub(crate) mod fishing_overlay;
+pub(crate) mod overlay;
 pub(crate) mod system;
 pub(crate) mod tray;
 pub(crate) mod minimap;
 pub(crate) mod minimap_logic;
 pub(crate) mod window_pin;
-pub(crate) mod overlay_common;
 
 /// Keep the IPC surface in the desktop adapter. The application only installs it.
 pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
@@ -28,20 +26,20 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
     core_bridge::clear_fishing_stats,
     core_bridge::get_harvest_stats,
     core_bridge::clear_harvest_stats,
-    fishing_overlay::sync_fishing_overlay,
-    fishing_overlay::get_fishing_overlay_config,
-    fishing_overlay::fishing_overlay_set_size,
-    fishing_overlay::fishing_overlay_begin_drag,
-    fishing_overlay::fishing_overlay_finish_drag,
-    fishing_overlay::fishing_overlay_focus_game,
-    debug_overlay::sync_debug_overlay,
-    debug_overlay::set_debug_overlay_size,
-    debug_overlay::debug_overlay_drag_start,
-    debug_overlay::debug_overlay_drag_end,
-    debug_overlay::get_debug_overlay_options,
-    debug_overlay::get_debug_overlay_snapshot,
-    debug_overlay::push_debug_overlay_ui_log,
-    debug_overlay::clear_debug_overlay_logs,
+    overlay::fishing::window::sync_fishing_overlay,
+    overlay::fishing::window::get_fishing_overlay_config,
+    overlay::fishing::window::fishing_overlay_set_size,
+    overlay::fishing::window::fishing_overlay_begin_drag,
+    overlay::fishing::window::fishing_overlay_finish_drag,
+    overlay::fishing::window::fishing_overlay_focus_game,
+    overlay::debug::sync_debug_overlay,
+    overlay::debug::set_debug_overlay_size,
+    overlay::debug::debug_overlay_drag_start,
+    overlay::debug::debug_overlay_drag_end,
+    overlay::debug::get_debug_overlay_options,
+    overlay::debug::get_debug_overlay_snapshot,
+    overlay::debug::push_debug_overlay_ui_log,
+    overlay::debug::clear_debug_overlay_logs,
     core_bridge::list_routes,
     core_bridge::save_user_route,
     core_bridge::delete_user_route,
@@ -177,7 +175,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
     core_bridge::run_history,
     core_bridge::aggregator_capture_shop_item,
     core_bridge::aggregator_release_shop_ocr,
-    fishing_overlay::begin_fishing_overlay_sync_session,
+    overlay::fishing::window::begin_fishing_overlay_sync_session,
     window_pin::sync_window_pin,
     core_bridge::maa_capture_frame_size,
     core_bridge::wx_start,

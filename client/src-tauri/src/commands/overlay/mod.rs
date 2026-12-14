@@ -8,16 +8,24 @@
 //!    避免物理像素沿用旧逻辑上限或被周期性配置同步覆写；
 //! 4. 封装 Per-Monitor DPI 感知的游戏窗口探测、显示器工作区解析、截图排除与穿透辅助。
 
+pub(super) mod debug;
+pub(super) mod fishing;
+
+pub(crate) fn close(app: &tauri::AppHandle) {
+    fishing::window::destroy_overlay(app);
+    debug::destroy_overlay(app);
+}
+
 use serde::Serialize;
 use tauri::{PhysicalSize, WebviewWindow};
 
-pub const OVERLAY_ANCHOR_MARGIN_LOGICAL: f64 = 12.0;
-pub const MIN_OVERLAY_FIT_SCALE: f64 = 0.35;
-pub const MIN_PIXEL_RATIO: f64 = 0.5;
-pub const MAX_PIXEL_RATIO: f64 = 8.0;
+const OVERLAY_ANCHOR_MARGIN_LOGICAL: f64 = 12.0;
+const MIN_OVERLAY_FIT_SCALE: f64 = 0.35;
+const MIN_PIXEL_RATIO: f64 = 0.5;
+const MAX_PIXEL_RATIO: f64 = 8.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScreenRect {
+struct ScreenRect {
     pub left: i32,
     pub top: i32,
     pub right: i32,
@@ -25,11 +33,11 @@ pub struct ScreenRect {
 }
 
 impl ScreenRect {
-    pub fn width(self) -> i32 {
+    fn width(self) -> i32 {
         (self.right - self.left).max(1)
     }
 
-    pub fn height(self) -> i32 {
+    fn height(self) -> i32 {
         (self.bottom - self.top).max(1)
     }
 }
@@ -38,7 +46,7 @@ impl ScreenRect {
 ///
 /// 注意：只约束物理换算前的自然 CSS 维度，绝不用逻辑上限去截断高分屏/文本放大后的物理像素。
 #[derive(Debug, Clone, Copy)]
-pub struct OverlaySizeLimits {
+struct OverlaySizeLimits {
     pub min_css_width: f64,
     pub max_css_width: f64,
     pub min_css_height: f64,
@@ -48,7 +56,7 @@ pub struct OverlaySizeLimits {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct OverlayGeometryRequest {
+struct OverlayGeometryRequest {
     pub css_width: f64,
     pub css_height: f64,
     pub header_css_height: f64,
@@ -56,7 +64,7 @@ pub struct OverlayGeometryRequest {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ResolvedOverlayGeometry {
+struct ResolvedOverlayGeometry {
     pub css_width: f64,
     pub css_height: f64,
     pub header_css_height: f64,
@@ -71,7 +79,7 @@ pub struct ResolvedOverlayGeometry {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct OverlaySizeResult {
+pub(in crate::commands) struct OverlaySizeResult {
     pub applied_width_px: u32,
     pub applied_height_px: u32,
     pub applied_header_height_px: u32,
@@ -83,7 +91,7 @@ pub struct OverlaySizeResult {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct OverlayLayoutEvent {
+struct OverlayLayoutEvent {
     pub applied_width_px: u32,
     pub applied_height_px: u32,
     pub applied_header_height_px: u32,
@@ -95,7 +103,7 @@ pub struct OverlayLayoutEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AnchorRecomputeOutcome {
+struct AnchorRecomputeOutcome {
     pub resolved: ResolvedOverlayGeometry,
     pub size_changed: bool,
     pub fit_scale_changed: bool,
@@ -104,7 +112,7 @@ pub struct AnchorRecomputeOutcome {
 
 /// 独立保存的悬浮窗测量与物理几何状态，与用户配置选项解耦，防止 `sync_*_overlay` 覆写实测尺寸与抬头高度。
 #[derive(Debug, Clone)]
-pub struct OverlayGeometryState {
+struct OverlayGeometryState {
     default_css_width: f64,
     default_css_height: f64,
     default_header_css_height: f64,
@@ -115,7 +123,7 @@ pub struct OverlayGeometryState {
 }
 
 impl OverlayGeometryState {
-    pub fn new(
+    fn new(
         default_css_width: f64,
         default_css_height: f64,
         default_header_css_height: f64,
@@ -149,7 +157,7 @@ impl OverlayGeometryState {
         }
     }
 
-    pub fn reset(&mut self) {
+    fn reset(&mut self) {
         *self = Self::new(
             self.default_css_width,
             self.default_css_height,
@@ -157,7 +165,7 @@ impl OverlayGeometryState {
         );
     }
 
-    pub fn apply_measurement(
+    fn apply_measurement(
         &mut self,
         req: OverlayGeometryRequest,
         limits: OverlaySizeLimits,
@@ -183,7 +191,7 @@ impl OverlayGeometryState {
         (next, changed)
     }
 
-    pub fn recompute_for_anchor(
+    fn recompute_for_anchor(
         &mut self,
         limits: OverlaySizeLimits,
         available: ScreenRect,
@@ -220,20 +228,20 @@ impl OverlayGeometryState {
         }
     }
 
-    pub fn header_height_px(&self) -> i32 {
+    fn header_height_px(&self) -> i32 {
         self.resolved.header_height_px.max(1) as i32
     }
 
-    pub fn width_px(&self) -> i32 {
+    fn width_px(&self) -> i32 {
         self.resolved.width_px.max(1) as i32
     }
 
-    pub fn height_px(&self) -> i32 {
+    fn height_px(&self) -> i32 {
         self.resolved.height_px.max(1) as i32
     }
 }
 
-pub fn sanitize_f64(value: f64, fallback: f64) -> f64 {
+fn sanitize_f64(value: f64, fallback: f64) -> f64 {
     if value.is_finite() {
         value
     } else {
@@ -241,11 +249,11 @@ pub fn sanitize_f64(value: f64, fallback: f64) -> f64 {
     }
 }
 
-pub fn sanitize_scale(scale: f64) -> f64 {
+fn sanitize_scale(scale: f64) -> f64 {
     sanitize_f64(scale, 1.0).clamp(MIN_PIXEL_RATIO, MAX_PIXEL_RATIO)
 }
 
-pub fn resolve_overlay_geometry(
+fn resolve_overlay_geometry(
     req: OverlayGeometryRequest,
     limits: OverlaySizeLimits,
     available: ScreenRect,
@@ -304,7 +312,7 @@ pub fn resolve_overlay_geometry(
     }
 }
 
-pub fn build_size_result(
+fn build_size_result(
     resolved: ResolvedOverlayGeometry,
     window_scale_factor: f64,
 ) -> OverlaySizeResult {
@@ -319,7 +327,7 @@ pub fn build_size_result(
     }
 }
 
-pub fn build_layout_event(
+fn build_layout_event(
     resolved: ResolvedOverlayGeometry,
     window_scale_factor: f64,
     resync_requested: bool,
@@ -337,11 +345,7 @@ pub fn build_layout_event(
 }
 
 /// 仅记录纯数值几何诊断，不输出窗口标题、路径、账号或 UID 等隐私信息。
-pub fn log_geometry_debug(
-    label: &str,
-    resolved: ResolvedOverlayGeometry,
-    window_scale_factor: f64,
-) {
+fn log_geometry_debug(label: &str, resolved: ResolvedOverlayGeometry, window_scale_factor: f64) {
     let safe_scale = sanitize_scale(window_scale_factor);
     if (resolved.pixel_ratio - safe_scale).abs() > 0.02 || resolved.fit_scale < 0.999 {
         log::debug!(
@@ -362,7 +366,7 @@ pub fn log_geometry_debug(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn compute_anchor_position(
+fn compute_anchor_position(
     anchor: ScreenRect,
     width_px: i32,
     height_px: i32,
@@ -414,10 +418,13 @@ pub fn compute_anchor_position(
         _ => (anchor.right - width_px - margin, anchor.top + margin),
     };
 
-    (raw_x.clamp(anchor.left, max_x), raw_y.clamp(anchor.top, max_y))
+    (
+        raw_x.clamp(anchor.left, max_x),
+        raw_y.clamp(anchor.top, max_y),
+    )
 }
 
-pub fn compute_custom_drag_offset(
+fn compute_custom_drag_offset(
     anchor: ScreenRect,
     origin_x: i32,
     origin_y: i32,
@@ -440,7 +447,7 @@ pub fn compute_custom_drag_offset(
 ///
 /// 即使逻辑缓存未变，若 `tao` 在 `WM_DPICHANGED`（如关闭「拖动时显示窗口内容」）时跳过了原生缩放，
 /// 仍会通过比较 `window.inner_size()` 补发精确物理尺寸。
-pub fn apply_physical_size_if_needed(
+fn apply_physical_size_if_needed(
     window: &WebviewWindow,
     width_px: u32,
     height_px: u32,
@@ -457,7 +464,7 @@ pub fn apply_physical_size_if_needed(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OverlayAnchor {
+enum OverlayAnchor {
     GameActive(ScreenRect),
     GameMinimized(ScreenRect),
     GameNotReady(ScreenRect),
@@ -465,7 +472,7 @@ pub enum OverlayAnchor {
 }
 
 impl OverlayAnchor {
-    pub fn rect(self) -> ScreenRect {
+    fn rect(self) -> ScreenRect {
         match self {
             Self::GameActive(rect)
             | Self::GameMinimized(rect)
@@ -475,7 +482,7 @@ impl OverlayAnchor {
     }
 }
 
-pub fn resolve_overlay_anchor(window: Option<&WebviewWindow>) -> OverlayAnchor {
+fn resolve_overlay_anchor(window: Option<&WebviewWindow>) -> OverlayAnchor {
     if let Some(game) = win32_overlay::probe_game_window() {
         if game.minimized {
             return OverlayAnchor::GameMinimized(win32_overlay::work_area_for_window(window));
@@ -489,7 +496,7 @@ pub fn resolve_overlay_anchor(window: Option<&WebviewWindow>) -> OverlayAnchor {
     OverlayAnchor::NoGameWindow(win32_overlay::work_area_for_window(window))
 }
 
-pub fn anchor_to_debug_rect(anchor: OverlayAnchor) -> (ScreenRect, bool) {
+fn anchor_to_debug_rect(anchor: OverlayAnchor) -> (ScreenRect, bool) {
     match anchor {
         OverlayAnchor::GameActive(rect) => (rect, false),
         OverlayAnchor::GameMinimized(work) => (work, true),
@@ -498,11 +505,11 @@ pub fn anchor_to_debug_rect(anchor: OverlayAnchor) -> (ScreenRect, bool) {
     }
 }
 
-pub fn resolve_anchor_rect(window: Option<&WebviewWindow>) -> (ScreenRect, bool) {
+fn resolve_anchor_rect(window: Option<&WebviewWindow>) -> (ScreenRect, bool) {
     anchor_to_debug_rect(resolve_overlay_anchor(window))
 }
 
-pub fn window_origin_px(window: &WebviewWindow) -> Result<(i32, i32), String> {
+fn window_origin_px(window: &WebviewWindow) -> Result<(i32, i32), String> {
     if let Some(rect) = win32_overlay::window_rect(window) {
         return Ok((rect.left, rect.top));
     }
@@ -513,7 +520,7 @@ pub fn window_origin_px(window: &WebviewWindow) -> Result<(i32, i32), String> {
 }
 
 #[cfg(target_os = "windows")]
-pub mod win32_overlay {
+mod win32_overlay {
     use super::ScreenRect;
     use std::ffi::c_void;
     use tauri::WebviewWindow;
@@ -688,7 +695,7 @@ pub mod win32_overlay {
         0
     }
 
-    pub fn probe_game_window() -> Option<GameWindowAnchor> {
+    pub(super) fn probe_game_window() -> Option<GameWindowAnchor> {
         let _dpi = PerMonitorDpiGuard::enter();
         let mut found: Option<GameWindowAnchor> = None;
         unsafe {
@@ -700,7 +707,7 @@ pub mod win32_overlay {
         found
     }
 
-    pub fn primary_work_area() -> ScreenRect {
+    fn primary_work_area() -> ScreenRect {
         let _dpi = PerMonitorDpiGuard::enter();
         let mut rect = Rect::default();
         let ok = unsafe {
@@ -729,7 +736,7 @@ pub mod win32_overlay {
     }
 
     /// 优先返回悬浮窗当前所在显示器的工作区，兼容多屏异 DPI 下拖动或无游戏窗口时的正确边界。
-    pub fn work_area_for_window(window: Option<&WebviewWindow>) -> ScreenRect {
+    pub(super) fn work_area_for_window(window: Option<&WebviewWindow>) -> ScreenRect {
         if let Some(win) = window {
             let _dpi = PerMonitorDpiGuard::enter();
             if let Ok(raw_hwnd) = win.hwnd() {
@@ -756,7 +763,7 @@ pub mod win32_overlay {
         primary_work_area()
     }
 
-    pub fn configure_overlay_window(window: &WebviewWindow, log_prefix: &str) {
+    pub(super) fn configure_overlay_window(window: &WebviewWindow, log_prefix: &str) {
         let Ok(raw_hwnd) = window.hwnd() else {
             return;
         };
@@ -770,15 +777,13 @@ pub mod win32_overlay {
             // 自身的 WindowState 维护，避免 set_ignore_cursor_events 与原生状态失步。
             let ok = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             if ok == 0 {
-                log::warn!(
-                    "{log_prefix}: SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) failed"
-                );
+                log::warn!("{log_prefix}: SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) failed");
             }
         }
     }
 
     /// 返回 `true` 表示窗口当前已可见，或显示请求已成功提交给事件循环（实际显隐由后续 `is_visible()` 持续校验）。
-    pub fn show_no_activate(window: &WebviewWindow) -> bool {
+    pub(super) fn show_no_activate(window: &WebviewWindow) -> bool {
         if window.is_visible().unwrap_or(false) {
             return true;
         }
@@ -786,14 +791,14 @@ pub mod win32_overlay {
     }
 
     /// 返回 `true` 表示窗口当前已隐藏，或隐藏请求已成功提交给事件循环（实际显隐由后续 `is_visible()` 持续校验）。
-    pub fn hide_window(window: &WebviewWindow) -> bool {
+    pub(super) fn hide_window(window: &WebviewWindow) -> bool {
         if !window.is_visible().unwrap_or(true) {
             return true;
         }
         window.hide().is_ok()
     }
 
-    pub fn window_rect(window: &WebviewWindow) -> Option<ScreenRect> {
+    pub(super) fn window_rect(window: &WebviewWindow) -> Option<ScreenRect> {
         let _dpi = PerMonitorDpiGuard::enter();
         let raw_hwnd = window.hwnd().ok()?;
         let mut rect = Rect::default();
@@ -810,7 +815,7 @@ pub mod win32_overlay {
         }
     }
 
-    pub fn cursor_in_window(window: &WebviewWindow) -> bool {
+    pub(super) fn cursor_in_window(window: &WebviewWindow) -> bool {
         let _dpi = PerMonitorDpiGuard::enter();
         let Some(rect) = window_rect(window) else {
             return false;
@@ -822,7 +827,7 @@ pub mod win32_overlay {
         pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom
     }
 
-    pub fn cursor_in_header(window: &WebviewWindow, header_height_px: i32) -> bool {
+    pub(super) fn cursor_in_header(window: &WebviewWindow, header_height_px: i32) -> bool {
         let _dpi = PerMonitorDpiGuard::enter();
         let Some(rect) = window_rect(window) else {
             return false;
@@ -835,11 +840,11 @@ pub mod win32_overlay {
         pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= header_bottom
     }
 
-    pub fn is_alt_pressed() -> bool {
+    pub(super) fn is_alt_pressed() -> bool {
         unsafe { (GetAsyncKeyState(VK_MENU) as u16 & 0x8000) != 0 }
     }
 
-    pub fn focus_game_window() -> bool {
+    pub(super) fn focus_game_window() -> bool {
         let Some(anchor) = probe_game_window() else {
             return false;
         };
@@ -851,7 +856,7 @@ pub mod win32_overlay {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub mod win32_overlay {
+mod win32_overlay {
     use super::ScreenRect;
     use tauri::WebviewWindow;
 
@@ -860,11 +865,11 @@ pub mod win32_overlay {
         pub client_rect: Option<ScreenRect>,
     }
 
-    pub fn probe_game_window() -> Option<GameWindowAnchor> {
+    pub(super) fn probe_game_window() -> Option<GameWindowAnchor> {
         None
     }
 
-    pub fn work_area_for_window(window: Option<&WebviewWindow>) -> ScreenRect {
+    pub(super) fn work_area_for_window(window: Option<&WebviewWindow>) -> ScreenRect {
         if let Some(win) = window {
             if let Ok(Some(monitor)) = win.current_monitor() {
                 let work = monitor.work_area();
@@ -886,10 +891,10 @@ pub mod win32_overlay {
         }
     }
 
-    pub fn configure_overlay_window(_window: &WebviewWindow, _log_prefix: &str) {}
+    pub(super) fn configure_overlay_window(_window: &WebviewWindow, _log_prefix: &str) {}
 
     /// 返回 `true` 表示窗口当前已可见，或显示请求已成功提交给事件循环（实际显隐由后续 `is_visible()` 持续校验）。
-    pub fn show_no_activate(window: &WebviewWindow) -> bool {
+    pub(super) fn show_no_activate(window: &WebviewWindow) -> bool {
         if window.is_visible().unwrap_or(false) {
             return true;
         }
@@ -897,30 +902,30 @@ pub mod win32_overlay {
     }
 
     /// 返回 `true` 表示窗口当前已隐藏，或隐藏请求已成功提交给事件循环（实际显隐由后续 `is_visible()` 持续校验）。
-    pub fn hide_window(window: &WebviewWindow) -> bool {
+    pub(super) fn hide_window(window: &WebviewWindow) -> bool {
         if !window.is_visible().unwrap_or(true) {
             return true;
         }
         window.hide().is_ok()
     }
 
-    pub fn window_rect(_window: &WebviewWindow) -> Option<ScreenRect> {
+    pub(super) fn window_rect(_window: &WebviewWindow) -> Option<ScreenRect> {
         None
     }
 
-    pub fn cursor_in_window(_window: &WebviewWindow) -> bool {
+    pub(super) fn cursor_in_window(_window: &WebviewWindow) -> bool {
         false
     }
 
-    pub fn cursor_in_header(_window: &WebviewWindow, _header_height_px: i32) -> bool {
+    pub(super) fn cursor_in_header(_window: &WebviewWindow, _header_height_px: i32) -> bool {
         true
     }
 
-    pub fn is_alt_pressed() -> bool {
+    pub(super) fn is_alt_pressed() -> bool {
         false
     }
 
-    pub fn focus_game_window() -> bool {
+    pub(super) fn focus_game_window() -> bool {
         false
     }
 }
@@ -1059,7 +1064,16 @@ mod tests {
             bottom: 50 + 1080,
         };
         // Margin = round(12 * 1.25) = 15
-        let pos = compute_anchor_position(anchor, 822, 840, 1.25, "bottom-right", "top-right", None, None);
+        let pos = compute_anchor_position(
+            anchor,
+            822,
+            840,
+            1.25,
+            "bottom-right",
+            "top-right",
+            None,
+            None,
+        );
         assert_eq!(pos, (2020 - 822 - 15, 1130 - 840 - 15));
         assert!(pos.0 + 822 <= anchor.right);
         assert!(pos.1 + 840 <= anchor.bottom);
@@ -1145,9 +1159,104 @@ mod tests {
 }
 
 /// Only the Windows host can take exclusive ownership of mouse input.
-pub(super) fn mouse_guard_armed() -> bool {
+fn mouse_guard_armed() -> bool {
     #[cfg(windows)]
-    { maapetit_platform::mouse_guard_is_armed() }
+    {
+        maapetit_platform::mouse_guard_is_armed()
+    }
     #[cfg(not(windows))]
-    { false }
+    {
+        false
+    }
+}
+
+/// Alt unlocks the debug log for scrolling. The fishing HUD never intercepts
+/// input below its header, even with Alt held.
+enum HitArea {
+    Header,
+    Log,
+}
+
+impl HitArea {
+    fn update(
+        self,
+        window: &WebviewWindow,
+        dragging: bool,
+        locked: bool,
+        header: i32,
+        last: &mut Option<bool>,
+    ) {
+        let interactive = !mouse_guard_armed()
+            && (dragging
+                || match self {
+                    Self::Header => {
+                        (!locked || win32_overlay::is_alt_pressed())
+                            && win32_overlay::cursor_in_header(window, header)
+                    }
+                    Self::Log => {
+                        (win32_overlay::is_alt_pressed() && win32_overlay::cursor_in_window(window))
+                            || (!locked && win32_overlay::cursor_in_header(window, header))
+                    }
+                });
+        let ignore = !interactive;
+        if *last != Some(ignore) && window.set_ignore_cursor_events(ignore).is_ok() {
+            *last = Some(ignore);
+        }
+    }
+}
+
+/// Read the window before locking overlay state. Only commit the measurement under the lock.
+struct Measurement {
+    scale: f64,
+    anchor: ScreenRect,
+    width: f64,
+    height: f64,
+    header: Option<f64>,
+    ratio: Option<f64>,
+}
+
+impl Measurement {
+    fn read(
+        window: Option<&WebviewWindow>,
+        width: f64,
+        height: f64,
+        header: Option<f64>,
+        ratio: Option<f64>,
+    ) -> Self {
+        Self {
+            scale: window
+                .and_then(|w| w.scale_factor().ok())
+                .map(sanitize_scale)
+                .unwrap_or(1.0),
+            anchor: resolve_overlay_anchor(window).rect(),
+            width,
+            height,
+            header,
+            ratio,
+        }
+    }
+
+    fn apply(
+        &self,
+        geometry: &mut OverlayGeometryState,
+        limits: OverlaySizeLimits,
+        header: f64,
+    ) -> (ResolvedOverlayGeometry, bool) {
+        let fallback = if geometry.has_measured_size {
+            geometry.last_request.header_css_height
+        } else {
+            header
+        };
+        geometry.apply_measurement(
+            OverlayGeometryRequest {
+                css_width: self.width,
+                css_height: self.height,
+                header_css_height: self.header.unwrap_or(fallback),
+                pixel_ratio: self.ratio.unwrap_or(self.scale),
+            },
+            limits,
+            self.anchor,
+            self.scale,
+        )
+    }
 }

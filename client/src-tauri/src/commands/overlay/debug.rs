@@ -20,11 +20,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow};
 
-use super::overlay_common::{
+use super::{
     apply_physical_size_if_needed, build_layout_event, build_size_result, compute_anchor_position,
     compute_custom_drag_offset, log_geometry_debug, resolve_anchor_rect, sanitize_scale,
-    win32_overlay, window_origin_px, OverlayGeometryRequest, OverlayGeometryState,
-    OverlaySizeLimits, OverlaySizeResult, ScreenRect,
+    win32_overlay, window_origin_px, HitArea, Measurement, OverlayGeometryState, OverlaySizeLimits,
+    OverlaySizeResult, ScreenRect,
 };
 
 pub const OVERLAY_WINDOW_LABEL: &str = "debug-overlay";
@@ -481,7 +481,9 @@ fn reposition_overlay_window(window: &WebviewWindow, force: bool) {
                 None
             };
             let layout = if st.geometry.has_measured_size
-                && (outcome.size_changed || outcome.fit_scale_changed || outcome.scale_factor_changed)
+                && (outcome.size_changed
+                    || outcome.fit_scale_changed
+                    || outcome.scale_factor_changed)
             {
                 Some(build_layout_event(
                     outcome.resolved,
@@ -578,20 +580,7 @@ fn ensure_tracker_running(app: &AppHandle) {
                 // - 按住 Alt 且光标位于调试窗任意区域时允许交互（方便滚动日志或临时解锁）；
                 // - 未锁定时仅抬头栏允许点击与拖动（直接使用已下发的物理抬头高度），日志主体始终穿透。
                 if !hidden_by_min {
-                    let mouse_guard_armed = super::overlay_common::mouse_guard_armed();
-
-                    let want_interactive = !mouse_guard_armed
-                        && (dragging
-                            || (win32_overlay::is_alt_pressed()
-                                && win32_overlay::cursor_in_window(&window))
-                            || (!locked && win32_overlay::cursor_in_header(&window, header_px)));
-
-                    let ignore = !want_interactive;
-                    if last_ignore != Some(ignore)
-                        && window.set_ignore_cursor_events(ignore).is_ok()
-                    {
-                        last_ignore = Some(ignore);
-                    }
+                    HitArea::Log.update(&window, dragging, locked, header_px, &mut last_ignore);
                 }
 
                 tick = tick.wrapping_add(1);
@@ -755,29 +744,13 @@ pub async fn set_debug_overlay_size(
     pixel_ratio: Option<f64>,
 ) -> Result<OverlaySizeResult, String> {
     let window = app.get_webview_window(OVERLAY_WINDOW_LABEL);
-    let scale = window
-        .as_ref()
-        .and_then(|w| w.scale_factor().ok())
-        .map(sanitize_scale)
-        .unwrap_or(1.0);
-    let (anchor, _) = resolve_anchor_rect(window.as_ref());
+    let measurement = Measurement::read(window.as_ref(), width, height, header_height, pixel_ratio);
+    let scale = measurement.scale;
 
     let (resolved, changed) = {
         let mut st = state_lock().lock().unwrap();
-        let fallback_header = if st.geometry.has_measured_size {
-            st.geometry.last_request.header_css_height
-        } else {
-            st.options.header_height
-        };
-        let req = OverlayGeometryRequest {
-            css_width: width,
-            css_height: height,
-            header_css_height: header_height.unwrap_or(fallback_header),
-            pixel_ratio: pixel_ratio.unwrap_or(scale),
-        };
-        let (resolved, changed) = st
-            .geometry
-            .apply_measurement(req, DEBUG_SIZE_LIMITS, anchor, scale);
+        let header = st.options.header_height;
+        let (resolved, changed) = measurement.apply(&mut st.geometry, DEBUG_SIZE_LIMITS, header);
         st.options.header_height = resolved.header_css_height;
         (resolved, changed)
     };
@@ -922,6 +895,7 @@ pub fn clear_debug_overlay_logs(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::OverlayGeometryRequest;
     use super::*;
 
     #[test]

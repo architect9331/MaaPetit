@@ -42,8 +42,7 @@ pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
             .as_deref()
             .map(Arc::as_ref),
     );
-    super::fishing_overlay::destroy_overlay(app_handle);
-    super::debug_overlay::destroy_overlay(app_handle);
+    super::overlay::close(app_handle);
 }
 
 /// 优雅重启应用：先清理 Agent 子进程并等待 Web 服务器关闭监听套接字，再拉起新进程。
