@@ -609,9 +609,9 @@ function isProvenNoFishingActivity(aggregate: FishingAggregate): boolean {
   );
 }
 
-/** 钓鱼账本由 HUD 识别账号，可能与日常任务的账号缓存不同。只凭任务编号和本轮时间跨账本匹配。 */
 export type FishingProgressScope = Exclude<FishingScope, 'completed'>;
 
+/** 钓鱼账本由 HUD 识别账号，可能与日常任务的账号缓存不同。只凭任务编号和本轮时间跨账本匹配。 */
 async function loadTaskProgress(
   scope: FishingProgressScope,
   start: number, end: number, accountKey: string | null, taskId: number,

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fishing from '../../tasks/Fishing.json';
 
 // ---------------------------------------------------------------------------
 // The notifier is the only place where "what was reported" is decided. These
@@ -691,9 +692,21 @@ describe('自定义通知', () => {
     useAppStore.setState({ instanceTaskRunStatus: { [INSTANCE_ID]: { [FIRST_TASK_SELECTED_ID]: value } } });
   }
 
-  it('读取渔获期间不重复请求，任务结束后丢弃迟到的进度', async () => {
+  const intervalTasks = fishing.task.flatMap(({ name, option }) =>
+    (option ?? []).filter((key) => key.endsWith('_IntervalNotify')).map((toggle) => ({ name, toggle })),
+  );
+
+  it.each(intervalTasks)('$name 按任务读取渔获，避免重复请求和迟到进度', async ({ name, toggle }) => {
     vi.useFakeTimers();
-    startFishing('1');
+    setNotification();
+    startNotifier();
+    startInstances([buildInstance({ selectedTasks: [buildSelectedTask(FIRST_TASK_SELECTED_ID, {
+      taskName: name,
+      optionValues: {
+        [toggle]: { type: 'switch', value: true },
+        [toggle.replace(/Notify$/, 'Minutes')]: { type: 'input', values: { minutes: '1' } },
+      },
+    })] })]);
     mapTasks({ 101: FIRST_TASK_SELECTED_ID });
     const runStart = Date.now();
     await vi.advanceTimersByTimeAsync(5_000);
@@ -704,7 +717,8 @@ describe('自定义通知', () => {
     status('running');
     await vi.advanceTimersByTimeAsync(180_000);
     expect(h.fishingSummary).toHaveBeenCalledTimes(1);
-    expect(h.fishingSummary).toHaveBeenCalledWith(runStart, expect.any(Number), 'coastal_progress', 101);
+    const scope = name.replace(/^fishing_/, '') + '_progress';
+    expect(h.fishingSummary).toHaveBeenCalledWith(runStart, expect.any(Number), scope, 101);
     status('succeeded');
     finish();
     await flushFake();

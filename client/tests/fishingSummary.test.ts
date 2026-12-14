@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import fishing from '../../tasks/Fishing.json';
 import { invoke } from '@tauri-apps/api/core';
 import i18n from '@/i18n';
 import { useAccountStateStore } from '@/stores/accountStateStore';
@@ -9,6 +10,7 @@ import {
   collectFishingSessions,
   formatFishingSummary,
   loadFishingAggregate,
+  type FishingProgressScope,
 } from '@/utils/fishingSummary';
 import type { FishingSessionEntry, FishingStatsResponse } from '@/components/FishingReportPanel';
 
@@ -122,20 +124,25 @@ describe('collectFishingSessions', () => {
     expect(mockInvoke).not.toHaveBeenCalled();
   });
 
-  it('账号缓存为空时只采用本轮任务编号对应的运行场次，保留零渔获', async () => {
+  const intervalModes = fishing.task
+    .filter((task) => task.option?.some((key) => key.endsWith('_IntervalNotify')))
+    .map((task) => task.name.replace(/^fishing_/, ''));
+
+  it.each(intervalModes)('%s 账号缓存为空时按模式和本轮任务编号匹配，保留零渔获', async (mode) => {
     mockGetState.mockReturnValue({ data: null } as never);
     const live = {
-      mode: 'coastal', status: 'running', ended_at: null, meta: { maa_task_id: 101 },
+      mode, status: 'running', ended_at: null, meta: { maa_task_id: 101 },
       casts: 2, catches: 0, fish: {}, escaped: 1, timeouts: 1,
     };
     const first = makeStats([rawSession({ ...live, meta: { maa_task_id: 102 } })]);
     first.accounts.push({ ...first.accounts[0], key: 'other' });
     mockInvoke.mockResolvedValueOnce(first).mockResolvedValueOnce(makeStats([
       rawSession(live),
+      rawSession({ ...live, mode: mode === 'coastal' ? 'inland_lake' : 'coastal' }),
       rawSession({ ...live, started_at: '2025-12-31T09:00:00+08:00' }),
       rawSession({ ...live, meta: undefined }),
     ], { selected_key: 'other' }));
-    const result = await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', 101);
+    const result = await loadFishingAggregate(RUN_START, RUN_END, `${mode}_progress` as FishingProgressScope, 101);
     expect(result).toMatchObject({
       sessions: 1, casts: { total: 2 }, catches: { total: 0 },
       escaped: { total: 1 }, timeouts: { total: 1 },
