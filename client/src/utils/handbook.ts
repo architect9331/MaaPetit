@@ -39,11 +39,11 @@ function stripVietnameseMarks(value: string): string {
 
 export function matchesHandbookQuery(query: string, ...values: (string | undefined)[]): boolean {
   if (matchesPinyinQuery(query, ...values)) return true;
-  // In the Vietnamese UI, also match official Vietnamese names with or without diacritics.
+  // In the Vietnamese UI, also match official Vietnamese names and already-localized values
+  // (e.g. flower family / colour labels) with or without diacritics.
   if (!isVietnameseLanguage(i18n.language || '')) return false;
-  const vi = values.map(vietnameseName).filter((name): name is string => !!name);
-  if (vi.length === 0) return false;
-  return matchesPinyinQuery(stripVietnameseMarks(query), ...vi.map(stripVietnameseMarks));
+  const candidates = [...new Set([...values, ...values.map(vietnameseName)].filter((value): value is string => !!value))];
+  return matchesPinyinQuery(stripVietnameseMarks(query), ...candidates.map(stripVietnameseMarks));
 }
 
 export function matchesProgress(mode: 'all' | 'missing' | 'owned', owned: boolean): boolean {

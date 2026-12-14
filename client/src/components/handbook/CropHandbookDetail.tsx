@@ -4,6 +4,7 @@ import { CROP_CATALOG, type CropDef } from '@/utils/cropPlanting';
 import { cropDetails, dreamcrownNotes, recipesForCrop } from '@/utils/handbookCrops';
 import { localizedItemName, readKnownProgress } from '@/utils/handbook';
 import { cuisineById } from '@/utils/handbookCooking';
+import { localizeFlowerText } from '@/utils/handbookFlowers';
 import { HandbookItemIcon } from './HandbookItemIcon';
 import { HandbookHero, HandbookLink, HandbookSection, handbookControl } from './HandbookUI';
 
@@ -37,6 +38,7 @@ export function CropHandbookDetail({ crop, owned, onToggle, onRadiant, onRecipe 
   }
   const recipes = recipesForCrop(crop.seedId);
   if (!detail) return null;
+  const seedName = localizedItemName(detail.seedName, detail.seedEnName, i18n.language);
   const getFruit = (tier: string) => crop.fruits.find((fruit) => fruit.id === detail.fruits[tier]);
   const normal = getFruit('normal');
   const dream = getFruit('dreamcrown');
@@ -96,8 +98,16 @@ export function CropHandbookDetail({ crop, owned, onToggle, onRadiant, onRecipe 
         </details>
       </HandbookSection>
       <HandbookSection title={t('handbook.cropInfo')}>
-        <HandbookLink icon={detail.seedName}>{detail.seedName} · {detail.seedEnName}</HandbookLink>
-        {detail.seedShop.map((shop) => <p className="text-sm" key={shop.name}>{shop.name} · {shop.prices.join(' / ')} {shop.currency}</p>)}
+        <HandbookLink icon={detail.seedName}>
+          {seedName}
+          {seedName !== detail.seedEnName ? ` · ${detail.seedEnName}` : ''}
+        </HandbookLink>
+        {detail.seedShop.map((shop) => (
+          <p className="text-sm" key={shop.name}>
+            {localizeFlowerText(shop.name, t, i18n.language) ?? shop.name} · {shop.prices.join(' / ')}{' '}
+            {localizeFlowerText(shop.currency, t, i18n.language) ?? shop.currency}
+          </p>
+        ))}
         <p className="text-sm text-text-secondary">{t('handbook.cropMetrics', { stages: crop.stages, rounds: crop.rounds, fruits: detail.maxFruits })}</p>
         <p className="text-xs text-text-secondary">{t('handbook.stagesHint')}</p>
       </HandbookSection>

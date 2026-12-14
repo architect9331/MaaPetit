@@ -112,6 +112,8 @@ def main() -> None:
 
     flower_families: dict[str, str] = {}
     for slug, family_id in FLOWER_FAMILY_IDS.items():
+        if slug not in pages["flowers"]["vi"]:
+            raise KeyError(f"gameta flower family '{slug}' ({family_id}) is missing from the Vietnamese flowers listing")
         flower_families[family_id] = pages["flowers"]["vi"][slug]
         for zh, vi in detail_variants("flowers", slug, pages["flowers"]).items():
             by_zh.setdefault(zh, vi)
@@ -134,8 +136,18 @@ def main() -> None:
     for neighbor in json.loads((HANDBOOK / "neighbors.json").read_text(encoding="utf-8")):
         add(neighbor["names"]["zh-CN"], neighbor["names"]["en"])
         add(neighbor["recipe"]["names"]["zh-CN"], neighbor["recipe"]["names"]["en"])
-    for zh, recipe in json.loads((HANDBOOK / "cookingDetails.json").read_text(encoding="utf-8"))["recipes"].items():
+    cooking = json.loads((HANDBOOK / "cookingDetails.json").read_text(encoding="utf-8"))
+    for zh, recipe in cooking["recipes"].items():
         add(zh, recipe.get("enName"))
+    for item in cooking["items"].values():
+        add(item["name"], item.get("enName"))
+    # Crop names live in the planner catalog; English names and seeds come from cropDetails.json.
+    crop_details = json.loads((HANDBOOK / "cropDetails.json").read_text(encoding="utf-8"))["crops"]
+    catalog = (ROOT / "client" / "src" / "utils" / "cropPlantingData.ts").read_text(encoding="utf-8")
+    for seed_id, zh in re.findall(r'"seedId": (\d+),\s*"name": "([^"]+)"', catalog):
+        if crop := crop_details.get(seed_id):
+            add(zh, crop.get("enName"))
+            add(crop.get("seedName") or "", crop.get("seedEnName"))
 
     OUTPUT.write_text(
         json.dumps(
@@ -149,6 +161,7 @@ def main() -> None:
         )
         + "\n",
         encoding="utf-8",
+        newline="\n",
     )
     print(f"Wrote {len(by_zh)} names and {len(flower_families)} flower families to {OUTPUT.relative_to(ROOT)}")
 

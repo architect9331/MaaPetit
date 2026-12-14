@@ -129,6 +129,7 @@ export function CropWorkbenchModal({
 }: CropWorkbenchModalProps) {
   const { t, i18n } = useTranslation();
   const isZh = (i18n.language || 'zh-CN').toLowerCase().startsWith('zh');
+  const cropName = (crop: { seedId: number; name: string }) => localizedItemName(crop.name, cropDetails[crop.seedId]?.enName, i18n.language || 'zh-CN');
   const isPage = variant === 'page';
 
   const dialog = useRef<HTMLDivElement>(null);
@@ -600,7 +601,7 @@ export function CropWorkbenchModal({
                   </button>
                   <span className="text-xs text-text-secondary">
                     {t('cropWorkbench.cropSummaryMeta', {
-                      name: selectedCrop.name,
+                      name: cropName(selectedCrop),
                       cycle: selectedCrop.singleDay
                         ? t('cropWorkbench.singleDayCrop')
                         : t('cropWorkbench.multiDayCrop', { rounds: selectedCrop.rounds }),
@@ -630,7 +631,7 @@ export function CropWorkbenchModal({
                         )}
                       >
                         <HandbookItemIcon name={crop.name} size={24} />
-                        <span>{crop.name}</span>
+                        <span>{cropName(crop)}</span>
                         <span
                           className={clsx(
                             'rounded px-1 py-0.5 text-[10px] font-medium',
@@ -733,7 +734,7 @@ export function CropWorkbenchModal({
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="text-sm font-bold text-text-primary">
-                                    {entry.mutant.name}
+                                    {localizedItemName(entry.mutant.name, undefined, i18n.language || 'zh-CN')}
                                   </span>
                                   {entry.mutant.isMaterial && (
                                     <span className="rounded bg-warning/20 px-1.5 py-0.5 text-[10px] font-bold text-text-primary">

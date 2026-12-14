@@ -169,6 +169,10 @@ describe('Vietnamese handbook names', () => {
       expect(vietnameseName(neighbor.recipe.names['zh-CN']), neighbor.recipe.names.en).toBeTruthy();
     }
     for (const name of Object.keys(cookingDetails)) expect(vietnameseName(name), name).toBeTruthy();
+    for (const crop of CROP_CATALOG) {
+      expect(vietnameseName(crop.name), crop.name).toBeTruthy();
+      for (const mutant of crop.mutants) expect(vietnameseName(mutant.name), mutant.name).toBeTruthy();
+    }
     for (const family of FLOWER_FAMILIES) {
       for (const { color } of getFamilyColorTiers(family.id)) {
         expect(vietnameseName(getFlowerIconName(family.id, color)), `${family.id}:${color}`).toBeTruthy();
@@ -206,6 +210,14 @@ describe('Vietnamese handbook names', () => {
       const fish = creatures.find((item) => item.kind === 'fish')!;
       expect(matchesHandbookQuery('ca', fish.names['zh-CN'], fish.names.en)).toBe(matchesHandbookQuery('ca', fish.names['zh-CN'], fish.names.en, fish.names['zh-TW']));
       expect(vietnameseName(fish.names['zh-CN'])?.startsWith('Cá')).toBe(true);
+    });
+
+    it('matches already-localized Vietnamese values without diacritics', () => {
+      expect(matchesHandbookQuery('cuc trang', 'Cúc Trắng')).toBe(true);
+      expect(matchesHandbookQuery('tim', 'Tím')).toBe(true);
+      expect(matchesHandbookQuery('cuc trang', getFamilyName('daisy'))).toBe(true);
+      setLanguage('en-US');
+      expect(matchesHandbookQuery('cuc trang', 'Cúc Trắng')).toBe(false);
     });
 
     it('shows flower family names and Vietnamese colour words for every variant', () => {
