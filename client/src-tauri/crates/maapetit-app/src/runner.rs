@@ -302,8 +302,13 @@ impl Runner {
     }
 
     /// Observe a group independently of the HTTP connection that submitted it.
-    async fn report(&self, id: &str, run: Run, result: Result<maa::TaskGroup, String>) {
-        if let Ok(group) = &result {
+    async fn report(&self, id: &str, run: Run, mut result: Result<maa::TaskGroup, String>) {
+        if let Ok(group) = &mut result {
+            #[cfg(windows)]
+            group.hold_power(
+                self.config.snapshot().value["globalOptionValues"]["TaskKeepAwake"]["caseName"]
+                    .as_str(),
+            );
             log::info!("Started {id} with {} tasks", group.ids().len());
             let mut timer = None;
             let mut sending = tokio::task::JoinSet::new();
@@ -312,6 +317,8 @@ impl Runner {
             let mut detached = false;
             while group.running() {
                 if group.stopped() {
+                    #[cfg(windows)]
+                    group.release_power();
                     let now = tokio::time::Instant::now();
                     let since = *stopping.get_or_insert(now);
                     if !detached && now.duration_since(since) >= Duration::from_secs(5) {

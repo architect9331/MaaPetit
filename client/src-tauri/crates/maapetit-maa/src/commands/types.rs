@@ -461,6 +461,10 @@ impl StopSignal {
 
 /// Own the originally submitted IDs and native handles through result collection.
 pub struct TaskGroup {
+    #[cfg(windows)]
+    pub(super) regular: bool,
+    #[cfg(windows)]
+    pub(super) power: Option<super::task_power::TaskPower>,
     pub(super) activity: Option<super::update::Activity>,
     pub(super) ids: Box<[i64]>,
     pub(super) tasker: BoundTasker,
@@ -470,6 +474,20 @@ pub struct TaskGroup {
 }
 
 impl TaskGroup {
+    /// Apply the host setting only to groups with accepted non-resident tasks.
+    #[cfg(windows)]
+    pub fn hold_power(&mut self, mode: Option<&str>) {
+        if self.regular && !self.stopped() && self.running() {
+            self.power = super::task_power::TaskPower::for_queue(mode);
+        }
+    }
+
+    /// Release before waiting for native cancellation to settle.
+    #[cfg(windows)]
+    pub fn release_power(&mut self) {
+        self.power = None;
+    }
+
     /// IDs accepted by MaaFramework.
     pub fn ids(&self) -> &[i64] {
         &self.ids

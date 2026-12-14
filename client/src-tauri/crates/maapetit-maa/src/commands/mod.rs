@@ -11,3 +11,6 @@ pub(crate) mod state;
 pub(crate) mod update;
 mod window_diagnostics;
 pub(crate) mod window_hold;
+
+#[cfg(windows)]
+mod task_power;

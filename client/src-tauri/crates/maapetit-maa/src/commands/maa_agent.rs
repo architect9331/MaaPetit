@@ -1153,6 +1153,8 @@ pub(super) async fn start_tasks(
     maa_state: &Arc<MaaState>,
     start: TaskStart,
 ) -> Result<super::types::TaskGroup, String> {
+    #[cfg(windows)]
+    let mut regular = false;
     let TaskStart {
         instance_id,
         tasks,
@@ -1487,6 +1489,10 @@ pub(super) async fn start_tasks(
                 Ok(job) if job.id == 0 => warn!("Invalid task ID for {}", task.entry),
                 Ok(job) => {
                     info!("[start_tasks] post_task returned task_id: {}", job.id);
+                    #[cfg(windows)]
+                    {
+                        regular |= task.entry != "MaaPetit_Exploration";
+                    }
                     task_id_pairs.push((job.id, task.selected_task_id.clone()));
                     // 立即登记，保证回调不会先于状态
                     let state = &mut instance.task_run_state;
@@ -1544,6 +1550,10 @@ pub(super) async fn start_tasks(
     );
 
     Ok(super::types::TaskGroup {
+        #[cfg(windows)]
+        regular,
+        #[cfg(windows)]
+        power: None,
         activity: None,
         ids: task_ids_ret.into_boxed_slice(),
         tasker,
