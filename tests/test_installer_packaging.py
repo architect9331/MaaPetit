@@ -301,8 +301,10 @@ class InstallerPackagingTests(unittest.TestCase):
             compiled = subprocess.run([str(release.find_makensis()), '/INPUTCHARSET', 'UTF8', str(source)],
                                       cwd=root, capture_output=True, text=True, timeout=30)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
-            for candidate in (f'D:/Games/{suffix}', f'D:\\Games/{suffix}',
-                              f'D:\\Games\\{suffix}', f'D:/星布谷地/Name (space)/{suffix}/'):
+            # The real MUI page queries free space. A missing drive opens a modal dialog.
+            drive = root.drive
+            for candidate in (f'{drive}/Games/{suffix}', f'{drive}\\Games/{suffix}',
+                              f'{drive}\\Games\\{suffix}', f'{drive}/星布谷地/Name (space)/{suffix}/'):
                 with self.subTest(candidate=candidate):
                     (root / 'candidate.txt').write_text(candidate, encoding='utf-16-le')
                     result = subprocess.run([str(executable)], cwd=root, timeout=30)
