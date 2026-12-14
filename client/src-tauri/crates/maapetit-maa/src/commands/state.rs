@@ -2,7 +2,9 @@
 //!
 //! 提供实例状态和缓存数据查询功能
 
+use super::discovery::{self, AdbDevice, Devices, GamescopeInstance, Win32Window};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::types::{AllInstanceStates, InstanceRuntime, InstanceState, MaaState};
 
@@ -42,33 +44,68 @@ pub fn get_instance_state(state: &MaaState, instance_id: &str) -> Result<Instanc
 /// 获取所有实例的状态快照（供 Tauri 命令与 HTTP Web 服务共用）
 pub fn get_all_states(state: &MaaState) -> Result<AllInstanceStates, String> {
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
-    let cached_adb = state.cached_adb_devices.lock().map_err(|e| e.to_string())?;
-    let cached_win32 = state
-        .cached_win32_windows
-        .lock()
-        .map_err(|e| e.to_string())?;
-    let cached_wlroots = state
-        .cached_wlroots_sockets
-        .lock()
-        .map_err(|e| e.to_string())?;
-    let cached_gamescope_instances = state
-        .cached_gamescope_instances
-        .lock()
-        .map_err(|e| e.to_string())?;
-
     let mut instance_states = HashMap::new();
 
     for (id, instance) in instances.iter_mut() {
         instance_states.insert(id.clone(), snapshot_instance_state(instance));
     }
 
+    drop(instances);
+    let devices = state.devices.snapshot()?;
     Ok(AllInstanceStates {
         instances: instance_states,
-        cached_adb_devices: cached_adb.clone(),
-        cached_win32_windows: cached_win32.clone(),
-        cached_wlroots_sockets: cached_wlroots.clone(),
-        cached_gamescope_instances: cached_gamescope_instances.clone(),
+        cached_adb_devices: devices.adb,
+        cached_win32_windows: devices.windows,
+        cached_wlroots_sockets: devices.sockets,
+        cached_gamescope_instances: devices.gamescope,
     })
+}
+
+/// Keep the framework loaded while blocking native searches run.
+async fn search<T: Send + 'static>(
+    state: Arc<MaaState>,
+    run: impl FnOnce(&Devices) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    state.library.ensure_loaded()?;
+    tokio::task::spawn_blocking(move || run(&state.devices))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub async fn find_adb_devices(state: Arc<MaaState>) -> Result<Vec<AdbDevice>, String> {
+    search(state, Devices::find_adb).await
+}
+
+pub async fn find_win32_windows(
+    state: Arc<MaaState>,
+    class_regex: Option<String>,
+    window_regex: Option<String>,
+) -> Result<Vec<Win32Window>, String> {
+    search(state, move |devices| {
+        devices.find_windows(class_regex, window_regex)
+    })
+    .await
+}
+
+pub async fn diagnose_win32_windows(
+    state: Arc<MaaState>,
+    class_regex: Option<String>,
+    window_regex: Option<String>,
+) -> Result<&'static str, String> {
+    search(state, move |_| {
+        discovery::diagnose_windows(class_regex, window_regex)
+    })
+    .await
+}
+
+pub async fn find_wlroots_sockets(state: Arc<MaaState>) -> Result<Vec<String>, String> {
+    search(state, Devices::find_sockets).await
+}
+
+pub async fn find_gamescope_instances(
+    state: Arc<MaaState>,
+) -> Result<Vec<GamescopeInstance>, String> {
+    search(state, Devices::find_gamescope).await
 }
 
 /// 将已格式化的日志行输出到 stdout（供 Tauri 命令与外部调用共用）

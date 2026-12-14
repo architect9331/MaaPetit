@@ -10,7 +10,8 @@ mod screenshot_service;
 mod stream;
 pub use screenshot_service::{screenshot_subscribe, screenshot_unsubscribe};
 
-pub use commands::discovery::{
+pub use commands::discovery::{AdbDevice, GamescopeInstance, Win32Window};
+pub use commands::state::{
     diagnose_win32_windows, find_adb_devices, find_gamescope_instances, find_win32_windows,
     find_wlroots_sockets,
 };
@@ -34,9 +35,9 @@ pub use commands::state::{
     clear_instance_logs, get_all_logs, get_all_states, get_instance_state, log_to_stdout, push_log,
 };
 pub use commands::types::{
-    ActiveRun, AdbDevice, AgentConfig, AllInstanceStates, ConnectionStatus, ControllerConfig,
-    GamescopeInstance, InstanceState, LogEntryDto, MaaState, Prepared, RunPhase, RunTrigger,
-    TaskConfig, TaskStart, TaskStatus, VersionCheckResult, Win32Window,
+    ActiveRun, AgentConfig, AllInstanceStates, ConnectionStatus, ControllerConfig,
+    InstanceState, LogEntryDto, MaaState, Prepared, RunPhase, RunTrigger,
+    TaskConfig, TaskStart, TaskStatus, VersionCheckResult,
 };
 pub use commands::utils::{emit_callback_event, emit_config_changed, emit_state_changed};
 pub use events::{

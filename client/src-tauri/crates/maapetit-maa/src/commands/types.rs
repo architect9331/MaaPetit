@@ -12,58 +12,7 @@ use serde::{Deserialize, Serialize};
 use maa_framework::resource::Resource;
 use maapetit_hdr::{BoundTasker, ManagedController};
 
-// ============================================================================
-// 数据类型定义
-// ============================================================================
-
-/// ADB 设备信息
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AdbDevice {
-    pub name: String,
-    pub adb_path: String,
-    pub address: String,
-    #[serde(with = "u64_as_string")]
-    pub screencap_methods: u64,
-    #[serde(with = "u64_as_string")]
-    pub input_methods: u64,
-    pub config: String,
-}
-
-/// 将 u64 序列化/反序列化为字符串，避免 JavaScript 精度丢失
-mod u64_as_string {
-    use serde::{self, Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S>(value: &u64, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str(&value.to_string())
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<u64, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let s = String::deserialize(deserializer)?;
-        s.parse::<u64>().map_err(serde::de::Error::custom)
-    }
-}
-
-/// Win32 窗口信息
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Win32Window {
-    pub handle: u64,
-    pub class_name: String,
-    pub window_name: String,
-}
-
-/// gamescope 实例（同一 display 上的截图节点 + libei 输入 socket）
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GamescopeInstance {
-    pub display_no: u32,
-    pub pipewire_node_id: u32,
-    pub eis_socket_path: String,
-}
+use super::discovery::{AdbDevice, Devices, GamescopeInstance, Win32Window};
 
 /// 控制器类型
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -413,14 +362,7 @@ pub struct MaaState {
     pub(super) installing: Mutex<bool>,
     /// Controller 连接池：相同配置的 Controller 复用同一个 MaaControllerHandle
     pub controller_pool: Mutex<HashMap<ControllerConfig, ManagedController>>,
-    /// 缓存的 ADB 设备列表（全局共享，避免重复搜索）
-    pub cached_adb_devices: Mutex<Vec<AdbDevice>>,
-    /// 缓存的 Win32 窗口列表（全局共享）
-    pub cached_win32_windows: Mutex<Vec<Win32Window>>,
-    /// 缓存的 WlRoots socket 列表（全局共享）
-    pub cached_wlroots_sockets: Mutex<Vec<String>>,
-    /// 缓存的 gamescope 实例列表（全局共享）
-    pub cached_gamescope_instances: Mutex<Vec<GamescopeInstance>>,
+    pub(super) devices: Devices,
     /// Portal ScreenCast 会话的 restore token（仅存内存，不落盘）
     pub portal_restore_token: Mutex<Option<String>>,
     /// 运行日志缓冲区（前端推送，页面刷新后恢复）
