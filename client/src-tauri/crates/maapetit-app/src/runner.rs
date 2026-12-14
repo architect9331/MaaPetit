@@ -137,7 +137,7 @@ impl Runner {
             .then(|| (key.to_owned(), Duration::from_secs(60 * minutes)))
     }
 
-    async fn launch(&self, id: &str, active: maa::ActiveRun) -> Result<maa::TaskGroup, String> {
+    async fn launch(&self, id: &str, permit: maa::Reservation) -> Result<maa::TaskGroup, String> {
         let project = self.config.interface().ok_or("项目尚未加载")?;
         let snapshot = self.config.snapshot();
         let config = &snapshot.value;
@@ -211,8 +211,6 @@ impl Runner {
                 controller_info: None,
             },
         )?;
-        let permit = maa::Reservation::acquire(&self.maa, id, active, &self.events)
-            .map_err(|error| error.to_string())?;
         let run_id = permit.id();
         permit.check()?;
         if launch_game {
@@ -307,10 +305,35 @@ impl Runner {
         permit.submit(self.events.clone(), plan.0).await
     }
 
-    async fn execute(&self, id: &str, trigger: Trigger, policy: Option<Box<str>>) {
-        let run = Run::new(id, trigger);
-        let result = self.launch(id, run.active(policy)).await;
-        self.report(id, run, result).await;
+    /// Admit triggers in clock order, before spawning work that may run out of order.
+    fn dispatch(
+        self: &Arc<Self>,
+        id: Box<str>,
+        trigger: Trigger,
+        policy: Option<Box<str>>,
+    ) -> tokio::task::JoinHandle<()> {
+        use maa::AdmissionError;
+        let runner = Arc::clone(self);
+        let run = Run::new(&id, trigger);
+        let admission = maa::Reservation::acquire(&self.maa, &id, run.active(policy), &self.events);
+        self.maa.runs.spawn(async move {
+            let result = match admission {
+                Ok(permit) => runner.launch(&id, permit).await,
+                Err(
+                    reason @ (AdmissionError::Busy
+                    | AdmissionError::Updating
+                    | AdmissionError::Closing),
+                ) => {
+                    log::info!("Skipping {trigger:?} for {id}: {reason}");
+                    run.finish(None, Outcome::Skipped)
+                        .save(runner.config.data())
+                        .await;
+                    return;
+                }
+                Err(error) => Err(error.to_string()),
+            };
+            runner.report(&id, run, result).await;
+        })
     }
 
     /// Observe a group independently of the HTTP connection that submitted it.
@@ -456,26 +479,16 @@ pub async fn unattended(
     });
     tokio::pin!(clock);
     let mut running = tokio::task::JoinSet::new();
-    let mut busy = std::collections::HashSet::new();
     let runner = Arc::new(runner);
     loop {
         tokio::select! {
-            ()=&mut clock=>return,
-            Some((id,trigger,policy))=rx.recv()=>{
-                if busy.insert(id.clone()){
-                    let runner=runner.clone();
-                    let instance=id.clone();
-                    let tracker=runner.maa.runs.clone();
-                    let work=tracker.spawn(async move{runner.execute(&instance,trigger,policy).await});
-                    running.spawn(async move{(id,trigger,work.await)});
-                }else{
-                    log::warn!("Skipping overlapping trigger for {id}");
-                    Run::new(&id,trigger).finish(None,Outcome::Skipped).save(runner.config.data()).await;
-                }
+            () = &mut clock => return,
+            Some((id, trigger, policy)) = rx.recv() => {
+                let work = runner.dispatch(id, trigger, policy);
+                running.spawn(async move { (trigger, work.await) });
             }
-            Some(result)=running.join_next()=>match result{
-                Ok((id, trigger, work)) => {
-                    busy.remove(&id);
+            Some(result) = running.join_next() => match result {
+                Ok((trigger, work)) => {
                     if let Err(err) = work {
                         log::error!("Run failed: {err}");
                     }
@@ -483,7 +496,7 @@ pub async fn unattended(
                         on_startup_finished();
                     }
                 }
-                Err(err)=>log::error!("Scheduled execution failed: {err}"),
+                Err(err) => log::error!("Scheduled execution failed: {err}"),
             }
         }
     }
@@ -592,6 +605,52 @@ impl RunPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn scheduled_work_skips_manual_runs_and_updates_but_reports_plan_errors() {
+        let dir = std::env::temp_dir().join(format!("maapetit-admission-{}", uuid::Uuid::new_v4()));
+        let runner = Arc::new(Runner {
+            maa: Arc::default(),
+            events: Arc::new(EventBus::new(8)),
+            config: Arc::new(AppConfigState::open(&dir, &dir)),
+        });
+        let active = Run::new("manual", Trigger::Manual).active(None);
+        let permit =
+            maa::Reservation::acquire(&runner.maa, "manual", active, &runner.events).unwrap();
+        for id in ["manual", "other"] {
+            runner
+                .dispatch(id.into(), Trigger::Schedule, None)
+                .await
+                .unwrap();
+        }
+        drop(permit);
+        assert!(maa::try_begin_update_install(&runner.maa).unwrap());
+        runner
+            .dispatch("other".into(), Trigger::Startup, None)
+            .await
+            .unwrap();
+        maa::end_update_install(&runner.maa).unwrap();
+        runner
+            .dispatch("missing".into(), Trigger::Schedule, None)
+            .await
+            .unwrap();
+        let outcomes: Vec<_> = crate::history::records(&dir)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.outcome)
+            .collect();
+        assert_eq!(
+            outcomes,
+            [
+                Outcome::Rejected,
+                Outcome::Skipped,
+                Outcome::Skipped,
+                Outcome::Skipped
+            ]
+        );
+        assert!(maa::try_begin_update_install(&runner.maa).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn persisted_webhook_fields_are_decoded_before_dispatch() {
         let mut raw = json!({"id":"a","type":"customWebhook","url":"enc:v1:JSwhXT11e2YjMSIsJCUqYEQjFwA8DBA="});
