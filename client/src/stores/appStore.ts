@@ -3,7 +3,7 @@ import { beginDelivery, finishDelivery } from '@/utils/notificationDeliveryHisto
 import i18n, { getInterfaceLangKey, setLanguage as setI18nLanguage } from '@/i18n';
 import { toast } from 'sonner';
 import {
-  loadConfig,
+  refreshConfiguration,
   resetLockedConfigSecrets as resetLockedConfigSecretsApi,
   saveConfig,
 } from '@/services/configService';
@@ -3108,6 +3108,18 @@ function generateConfig(): MxuConfig {
   };
 }
 
+function reloadAfterSecretChange(generation: number, expected: string) {
+  return refreshConfiguration((config, status) => {
+    if (generation !== _configPersistenceGeneration || JSON.stringify(generateConfig()) !== expected) {
+      return false;
+    }
+    const state = useAppStore.getState();
+    state.setLockedSecretStatus({ lockedSecrets: status.lockedSecrets, storeError: status.storeError });
+    state.importConfig(config, { preserveLocalState: true });
+    return true;
+  });
+}
+
 async function drainConfigSaveQueue(): Promise<boolean> {
   let lastSaved = true;
   let lastFailedSnapshot: string | null = null;
@@ -3157,18 +3169,7 @@ async function drainConfigSaveQueue(): Promise<boolean> {
           toast.error(i18n.t('config.lockedMixedKeyRejected'));
         }
         try {
-          const reloaded = await loadConfig(state.dataPath, state.projectInterface.name, {
-            allowFallback: false,
-          });
-          if (generation !== _configPersistenceGeneration) {
-            return false;
-          }
-          const latestState = useAppStore.getState();
-          latestState.setLockedSecretStatus({
-            lockedSecrets: reloaded.lockedSecrets,
-            storeError: reloaded.storeError,
-          });
-          latestState.importConfig(reloaded.config, { preserveLocalState: true });
+          if (!await reloadAfterSecretChange(generation, serialized)) return false;
           if (res.errorKind === 'staleDegradedView') {
             toast.info(i18n.t('config.staleDegradedViewReloaded'));
           }
@@ -3221,17 +3222,7 @@ async function drainConfigSaveQueue(): Promise<boolean> {
           : serialized;
       if (exitedDegraded) {
         try {
-          const reloaded = await loadConfig(state.dataPath, state.projectInterface.name, {
-            allowFallback: false,
-          });
-          if (generation === _configPersistenceGeneration) {
-            const latestState = useAppStore.getState();
-            latestState.setLockedSecretStatus({
-              lockedSecrets: reloaded.lockedSecrets,
-              storeError: reloaded.storeError,
-            });
-            latestState.importConfig(reloaded.config, { preserveLocalState: true });
-          }
+          await reloadAfterSecretChange(generation, _lastPersistedConfigJson);
         } catch (reloadErr) {
           loggers.config.warn('退出降级模式后重载配置失败:', reloadErr);
         }
