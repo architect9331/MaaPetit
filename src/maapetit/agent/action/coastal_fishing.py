@@ -3385,7 +3385,7 @@ class CoastalFishingAction(CustomAction):
             fp_note = " + 自动领足迹" if (footprints_vision is not None and footprints_vision.ready) else ""
             sprint_note = " + 全程 Shift 加速" if always_sprint else ""
             if coast_arc_pier_mode:
-                pier_note = " + 海岸线延长预测绕码头（全程疾跑大弧线）"
+                pier_note = " + 弯道快才是真的快（全程疾跑大弧线）"
             else:
                 pier_note = " + 经典 3-DOF 绕码头" if pier_bypass_mode == "3dof" else ""
             runtime.log(
@@ -3541,7 +3541,7 @@ class CoastalFishingAction(CustomAction):
             sprint_sync.reset_command()
 
         def _coast_arc_pier_bypass(frame: Frame, now: float) -> None:
-            """全程疾跑大弧线绕码头：W/Shift 不松，只提前转视角绕凸起，再按延长线回正。"""
+            """弯道快才是真的快：W/Shift 全程不松，提前转大弧线绕过码头后连续回正。"""
             nonlocal walking, stall_ticks
             if not walking:
                 adapter._down(fwd_b)
@@ -3564,15 +3564,24 @@ class CoastalFishingAction(CustomAction):
                     return
                 _nav_ctrl.relative_camera(runtime.controller, inland_dx, 0, humanize=False)
                 runtime.sleep(0.10)
-            # 第二段：按缓存海岸线的延长点回正；W 仍保持按下。
+            # 第二段：紧接第一段按延长线回正，中间不松 W、不停步、不退出疾跑。
             predicted_x: float | None = None
             if coast.ahead_x is not None and coast.side_x is not None:
                 ahead_f = float(coast.ahead_x)
                 side_f = float(coast.side_x)
                 predicted_x = max(60.0, min(1220.0, ahead_f + (ahead_f - side_f) * 1.2))
             if predicted_x is not None:
+                # 回正必须以“反打方向”为主，预测点只做少量修正；否则预测点落在屏幕中心时
+                # rejoin_dx 会变成 0，角色会保持向内陆的朝向一直跑。
                 rejoin_dx = int(
-                    max(-180.0, min(180.0, (predicted_x - float(PLAYER_SCREEN_CENTER[0])) * 0.25))
+                    max(
+                        -180.0,
+                        min(
+                            180.0,
+                            -inland_dx * 0.9
+                            + (predicted_x - float(PLAYER_SCREEN_CENTER[0])) * 0.10,
+                        ),
+                    )
                 )
             else:
                 rejoin_dx = -inland_dx
@@ -3584,7 +3593,7 @@ class CoastalFishingAction(CustomAction):
                 _nav_ctrl.relative_camera(runtime.controller, rejoin_dx, 0, humanize=False)
                 runtime.sleep(0.10)
             runtime.log(
-                "海岸线延长预测：提前大弧线绕码头，全程 W+Shift 未停步，已按延长线回正。",
+                "弯道快才是真的快：提前大弧线绕码头，W+Shift 全程未松，已连续回正。",
                 detail=True,
             )
 
