@@ -453,38 +453,31 @@ pub async fn unattended(
         maa,
         events,
     };
-    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-    if let Some(id) = startup {
-        let _ = tx.try_send((id, Trigger::Startup, None));
-    }
+    let runner = Arc::new(runner);
+    let startup = startup.map(|id| runner.dispatch(id, Trigger::Startup, None));
+    // Admission is synchronous. Every claimed slot gets a tracked worker, even
+    // when another run owns the controller and the outcome is Skipped.
     let clock = schedule::run(config, move |trigger| {
-        if let Err(e) = tx.try_send((trigger.instance, Trigger::Schedule, Some(trigger.policy))) {
-            log::error!("Schedule dispatch failed: {e}");
-        }
+        let work = runner.dispatch(trigger.instance, Trigger::Schedule, Some(trigger.policy));
+        tokio::spawn(async move {
+            if let Err(err) = work.await {
+                log::error!("Scheduled execution failed: {err}");
+            }
+        });
     });
     tokio::pin!(clock);
-    let mut running = tokio::task::JoinSet::new();
-    let runner = Arc::new(runner);
-    loop {
+    if let Some(work) = startup {
         tokio::select! {
             () = &mut clock => return,
-            Some((id, trigger, policy)) = rx.recv() => {
-                let work = runner.dispatch(id, trigger, policy);
-                running.spawn(async move { (trigger, work.await) });
-            }
-            Some(result) = running.join_next() => match result {
-                Ok((trigger, work)) => {
-                    if let Err(err) = work {
-                        log::error!("Run failed: {err}");
-                    }
-                    if matches!(trigger, Trigger::Startup) {
-                        on_startup_finished();
-                    }
+            result = work => {
+                if let Err(err) = result {
+                    log::error!("Startup execution failed: {err}");
                 }
-                Err(err) => log::error!("Scheduled execution failed: {err}"),
+                on_startup_finished();
             }
         }
     }
+    clock.await;
 }
 
 /// Reserve the run before the desktop or browser starts discovery and preparation.
@@ -638,6 +631,43 @@ mod tests {
             assert_eq!(records[0].outcome, expected);
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn every_claim_in_a_large_minute_reaches_admission() {
+        use chrono::{Datelike, Local};
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = Arc::new(AppConfigState::open(&dir, &dir));
+        let now = Local::now();
+        let next = now + chrono::TimeDelta::minutes(1);
+        let policy = json!({"enabled":true,"name":"batch",
+            "weekdays":[now.weekday().num_days_from_sunday(),next.weekday().num_days_from_sunday()],
+            "times":[now.format("%H:%M").to_string(),next.format("%H:%M").to_string()]});
+        let instances: Vec<_> = (0..65)
+            .map(|id| json!({"id":id.to_string(),"schedulePolicies":[policy]}))
+            .collect();
+        config
+            .commit(0, json!({"version":"1.0","settings":{},"instances":instances}))
+            .unwrap();
+        let maa = Arc::new(MaaState::default());
+        let events = Arc::new(EventBus::new(8));
+        let active = Run::new("manual", Trigger::Manual).active(None);
+        let permit = maa::Reservation::acquire(&maa, "manual", active, &events).unwrap();
+        let clock = unattended(config, Arc::clone(&maa), events, None, || {});
+        tokio::pin!(clock);
+        // Poll the first minute once, without racing the next wall-clock tick.
+        tokio::select! {
+            biased;
+            () = &mut clock => panic!("clock stopped"),
+            () = std::future::ready(()) => {}
+        }
+        maa.runs.close();
+        maa.runs.wait().await;
+        drop(permit);
+        let records = crate::history::records(&dir).unwrap();
+        assert_eq!(records.len(), 65);
+        assert!(records.iter().all(|r| r.outcome == Outcome::Skipped));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
