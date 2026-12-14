@@ -1328,6 +1328,7 @@ export default {
     lockedMixedKeyRejected: '다른 계정으로 암호화된 항목과 새 키를 혼합 저장할 수 없습니다. 잠긴 항목을 삭제하거나 초기화하세요',
     lockedDeleteForbidden: 'WebUI에서는 다른 계정의 잠긴 암호화 항목을 삭제할 수 없습니다. 데스크톱 앱에서 작업하거나 잠긴 항목을 먼저 초기화하세요',
     staleDegradedViewReloaded: '시스템 자격 증명 저장소가 복구되어 전체 설정을 다시 불러왔습니다. 방금 변경한 내용을 다시 시도해 주세요',
+    loadFailed: '설정을 불러오지 못했습니다. 잠시 후 다시 시도하세요.',
     lockedRunBlocked: '"{{label}}"에 다른 OS 계정으로 암호화된 민감 설정이 있어 현재 계정에서 실행할 수 없습니다',
     lockedRecentlyClosedBlocked: '잠긴 암호화 항목이 포함된 최근 닫은 탭은 호환 모드에서 복원할 수 없습니다',
     lockedImportSecretsStripped: '암호화 호환 모드이므로 가져온 설정의 민감 필드를 자동으로 제외했습니다',

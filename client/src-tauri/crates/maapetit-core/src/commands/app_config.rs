@@ -98,6 +98,8 @@ pub struct ConfigRecoveryNotice {
 pub struct AppConfigState {
     write_lock: Mutex<()>,
     save_blocked: std::sync::atomic::AtomicBool,
+    /// save_blocked 是否由 MalformedCiphertext 触发（允许桌面端加载并走显式重置自救）
+    malformed_blocked: std::sync::atomic::AtomicBool,
     /// 桌面端当前加载视图是否处于降级脱敏状态（存在锁定项、凭据库错误或被置空的共存旧密文）
     desktop_degraded_view: std::sync::atomic::AtomicBool,
     /// 已加载（含 import 合并、注释剥离）的 interface.json 内容
@@ -253,7 +255,11 @@ impl AppConfigState {
         store: &dyn CredentialStore,
     ) -> Result<OpenConfigResponse, String> {
         let _guard = self.write_lock.lock().map_err(|e| e.to_string())?;
-        if self.save_blocked.load(std::sync::atomic::Ordering::Acquire) {
+        // Malformed 密文仍允许加载视图，让用户能进入设置页执行“备份并重置”自救；
+        // 其它 save_blocked（损坏文件等）继续保持 fail-closed。
+        if self.save_blocked.load(std::sync::atomic::Ordering::Acquire)
+            && !self.malformed_blocked.load(std::sync::atomic::Ordering::Acquire)
+        {
             return Err(super::config_secrets::INVALID.into());
         }
         let data_path = self.data_path.lock().map_err(|e| e.to_string())?.clone();
@@ -312,7 +318,8 @@ impl AppConfigState {
         {
             self.save_blocked
                 .store(true, std::sync::atomic::Ordering::Release);
-            return Err(super::config_secrets::INVALID.into());
+            self.malformed_blocked
+                .store(true, std::sync::atomic::Ordering::Release);
         }
         let degraded = !opened.locked_secrets.is_empty() || opened.store_error.is_some();
         self.desktop_degraded_view
@@ -422,6 +429,8 @@ impl AppConfigState {
                                     .any(|entry| entry.reason == SecretErrorKind::MalformedCiphertext)
                                 {
                                     self.save_blocked
+                                        .store(true, std::sync::atomic::Ordering::Release);
+                                    self.malformed_blocked
                                         .store(true, std::sync::atomic::Ordering::Release);
                                     log::error!(
                                         "AppConfigState: config at {:?} contains malformed ciphertext, blocking saves",
@@ -852,7 +861,9 @@ impl AppConfigState {
         store: &dyn CredentialStore,
     ) -> Result<OpenConfigResponse, String> {
         let _guard = self.write_lock.lock().map_err(|e| e.to_string())?;
-        if self.save_blocked.load(std::sync::atomic::Ordering::Acquire) {
+        if self.save_blocked.load(std::sync::atomic::Ordering::Acquire)
+            && !self.malformed_blocked.load(std::sync::atomic::Ordering::Acquire)
+        {
             return Err(super::config_secrets::INVALID.into());
         }
         let data_path = self.data_path.lock().map_err(|e| e.to_string())?.clone();
@@ -899,6 +910,10 @@ impl AppConfigState {
                 &self.project_name(),
                 current,
             );
+            self.save_blocked
+                .store(false, std::sync::atomic::Ordering::Release);
+            self.malformed_blocked
+                .store(false, std::sync::atomic::Ordering::Release);
             let degraded = !opened.locked_secrets.is_empty() || opened.store_error.is_some();
             self.desktop_degraded_view
                 .store(degraded, std::sync::atomic::Ordering::Release);
@@ -922,6 +937,10 @@ impl AppConfigState {
             serde_json::to_string_pretty(&current).map_err(|e| format!("序列化配置失败: {}", e))?;
         atomic_write_config(&config_path, &content)?;
         *self.config.lock().map_err(|e| e.to_string())? = current;
+        self.save_blocked
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.malformed_blocked
+            .store(false, std::sync::atomic::Ordering::Release);
         let degraded = !opened.locked_secrets.is_empty() || opened.store_error.is_some();
         self.desktop_degraded_view
             .store(degraded, std::sync::atomic::Ordering::Release);
@@ -1962,10 +1981,39 @@ mod reset_and_degraded_tests {
             state.save_blocked.load(Ordering::Acquire),
             "load_config must fail-closed on MalformedCiphertext"
         );
-        let err = state
+        // Malformed 仍可加载视图用于自救，但保存必须保持 blocked
+        let opened = state
             .load_desktop_config_with_store(&store)
-            .expect_err("load_desktop_config must remain blocked");
-        assert_eq!(err, super::super::config_secrets::INVALID);
+            .expect("malformed config should stay loadable for reset");
+        assert_eq!(opened.locked_secrets.len(), 1);
+        assert_eq!(
+            opened.locked_secrets[0].reason,
+            super::super::config_secrets::SecretErrorKind::MalformedCiphertext
+        );
+        let save_err = state
+            .save_config_locked_with_store(
+                &store,
+                opened.config.clone(),
+                super::super::config_secrets::Operation::Seal,
+                true,
+            )
+            .expect_err("malformed config must remain save-blocked");
+        assert_eq!(
+            save_err.message(),
+            super::super::config_secrets::INVALID
+        );
+
+        // 显式重置应可用，并在成功后解除 save_blocked
+        let reset = state
+            .reset_locked_secrets_with_store(&store)
+            .expect("reset must recover a malformed config");
+        assert!(reset.locked_secrets.is_empty());
+        assert!(!state.save_blocked.load(Ordering::Acquire));
+        assert!(!state.malformed_blocked.load(Ordering::Acquire));
+        let reopened = state
+            .load_desktop_config_with_store(&store)
+            .expect("config must load after successful reset");
+        assert!(reopened.locked_secrets.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

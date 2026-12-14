@@ -13,7 +13,8 @@ export type SecretErrorKind =
   | 'malformedCiphertext'
   | 'mixedKeyRejected'
   | 'lockedDeleteForbidden'
-  | 'staleDegradedView';
+  | 'staleDegradedView'
+  | 'webUiPasswordUnsupported';
 
 export type ConfigContainer = 'instances' | 'recentlyClosed';
 
@@ -110,7 +111,8 @@ export function parseSecretErrorKindFromMessage(message: unknown): SecretErrorKi
     code === 'malformedCiphertext' ||
     code === 'mixedKeyRejected' ||
     code === 'lockedDeleteForbidden' ||
-    code === 'staleDegradedView'
+    code === 'staleDegradedView' ||
+    code === 'webUiPasswordUnsupported'
   ) {
     return code;
   }

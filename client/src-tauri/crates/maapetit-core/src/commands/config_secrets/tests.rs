@@ -373,6 +373,8 @@ mod multi_account_tests {
         let store_b = MemStore::default();
         let mut stored = sample_rich_config();
         transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+        // Isolate special-task lookups from the WebUI global-password rejection.
+        stored["globalOptionValues"] = serde_json::json!({});
 
         // Blank pipeline_override with locked selected_task_id -> KeyMissing
         let mut tasks_blank = vec![TaskConfig {
@@ -386,7 +388,7 @@ mod multi_account_tests {
             .unwrap_err();
         assert_eq!(err.kind, SecretErrorKind::KeyMissing);
 
-        // Password option task -> KeyMissing
+        // Password option task -> WebUI cannot inject decrypted password into pipeline
         let mut tasks_pw = vec![TaskConfig {
             task_name: Some("DailyTask".into()),
             entry: "DailyTask".into(),
@@ -396,7 +398,7 @@ mod multi_account_tests {
         }];
         let err_pw = open_tasks_with_store(&store_b, "MaaPetit", &stored, "inst-1", &mut tasks_pw)
             .unwrap_err();
-        assert_eq!(err_pw.kind, SecretErrorKind::KeyMissing);
+        assert_eq!(err_pw.kind, SecretErrorKind::WebUiPasswordUnsupported);
 
         // Missing selected_task_id on MXU_LAUNCH when instance has sealed MXU_LAUNCH
         // (isolated from globalOptionValues) -> rejected with MalformedCiphertext
@@ -489,7 +491,7 @@ mod multi_account_tests {
         transform_with_store(&store_a, "MaaPetit", &mut sealed, Operation::Seal)
             .expect("seal under account A");
 
-        // 1. Account B trying to run an unrelated task is blocked by locked globalOptionValues
+        // 1. WebUI cannot inject decrypted global password options into the pipeline
         let mut tasks = vec![crate::commands::types::TaskConfig {
             task_name: Some("DailyTask".to_string()),
             entry: "DailyTask".to_string(),
@@ -498,8 +500,8 @@ mod multi_account_tests {
             selected_task_id: None,
         }];
         let err = open_tasks_with_store(&store_b, "MaaPetit", &sealed, "inst-1", &mut tasks)
-            .expect_err("locked globalOptionValues must block task run");
-        assert!(err.kind.is_key_or_store_issue());
+            .expect_err("global password options must block WebUI task run");
+        assert_eq!(err.kind, SecretErrorKind::WebUiPasswordUnsupported);
 
         // 2. Without globalOptionValues, omitting selected_task_id on LoginTask is still blocked
         let mut no_global = sealed.clone();
@@ -512,8 +514,69 @@ mod multi_account_tests {
             selected_task_id: None,
         }];
         let err2 = open_tasks_with_store(&store_b, "MaaPetit", &no_global, "inst-1", &mut login_tasks)
-            .expect_err("omitted selected_task_id must still check matching saved task passwords");
-        assert!(err2.kind.is_key_or_store_issue());
+            .expect_err("omitted selected_task_id must still reject WebUI password options");
+        assert_eq!(err2.kind, SecretErrorKind::WebUiPasswordUnsupported);
+    }
+
+    #[test]
+    fn coexisting_plaintext_secret_is_preserved_but_not_reported_locked() {
+        let store_a = MemStore::default();
+        let store_b = MemStore::default();
+        let mut stored = sample_rich_config();
+        transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+        stored["instances"][0]["preActions"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "pa-plain",
+                "program": "c.exe",
+                "args": "--plain-arg"
+            }));
+
+        let opened = open_lenient_with_store(&store_b, "MaaPetit", stored.clone());
+        assert!(
+            opened.locked_secrets.iter().all(|entry| !matches!(
+                &entry.scope,
+                LockedSecretScope::PreAction { action_key, .. } if action_key == "pa-plain"
+            )),
+            "plaintext coexisting value must not be reported as locked: {:?}",
+            opened.locked_secrets
+        );
+        assert_eq!(
+            opened.config["instances"][0]["preActions"][2]["args"],
+            "--plain-arg"
+        );
+
+        let mut incoming = opened.config.clone();
+        incoming["settings"]["theme"] = serde_json::json!("dark");
+        let outcome = seal_preserving_locked_with_store(
+            &store_b,
+            "MaaPetit",
+            &stored,
+            incoming,
+            Operation::Seal,
+            true,
+        )
+        .expect("plaintext coexisting secret must not trigger mixedKeyRejected");
+        assert_eq!(
+            outcome.config["instances"][0]["preActions"][2]["args"],
+            "--plain-arg"
+        );
+
+        let mut reopened = outcome.config;
+        transform_with_store(&store_a, "MaaPetit", &mut reopened, Operation::Open).unwrap();
+        assert!(reopened["settings"]["externalNotification"]["configs"][0]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://"));
+    }
+
+    #[test]
+    fn reject_sealed_payload_blocks_only_leading_ciphertext() {
+        assert!(reject_sealed_payload("enc:v2:abc").is_err());
+        assert!(reject_sealed_payload("{\"url\":\"enc:v2:abc\"}").is_err());
+        assert!(reject_sealed_payload("--note=enc:v2:abc").is_ok());
+        assert!(reject_sealed_payload("{\"url\":\"https://example/enc:v2:abc\"}").is_ok());
     }
 
     #[test]
@@ -802,7 +865,7 @@ mod multi_account_tests {
         }];
         let err = open_tasks_with_store(&store_b, "MaaPetit", &sealed, "inst-1", &mut tasks)
             .expect_err("omitted selected_task_id with entry != taskName must still block");
-        assert!(err.kind.is_key_or_store_issue());
+        assert_eq!(err.kind, SecretErrorKind::WebUiPasswordUnsupported);
 
         assert!(reject_sealed_payload("{\"k\":\"enc:v2:abc\"}").is_err());
         assert!(reject_sealed_payload("{\"k\":\"enc\\u003av2:abc\"}").is_err());

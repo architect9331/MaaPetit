@@ -1309,6 +1309,7 @@ export default {
     lockedMixedKeyRejected: '当前配置包含其他账户加密的敏感项，无法混合写入新密钥；请先删除锁定项或重置已锁定的加密配置',
     lockedDeleteForbidden: 'WebUI 不允许删除包含其他账户锁定密文的配置项；请在桌面端操作或先重置已锁定的加密配置',
     staleDegradedViewReloaded: '系统凭据库已恢复，已自动重新加载完整配置，请重试刚才的修改',
+    loadFailed: '配置文件加载失败，请稍后重试',
     lockedRunBlocked: '任务或前置动作「{{label}}」包含由其他系统账户加密的敏感配置，当前账户无法运行',
     lockedRecentlyClosedBlocked: '该最近关闭记录包含由其他系统账户加密的配置，降级模式下无法恢复',
     lockedImportSecretsStripped: '当前处于加密兼容模式，已自动跳过导入配置中的敏感字段',

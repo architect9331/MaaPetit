@@ -1310,6 +1310,7 @@ export default {
     lockedMixedKeyRejected: '目前設定包含其他帳戶加密的敏感項目，無法混合寫入新金鑰；請先刪除鎖定項或重設已鎖定的加密設定',
     lockedDeleteForbidden: 'WebUI 不允許刪除包含其他帳戶鎖定密文的設定項目；請在桌面端操作或先重設已鎖定的加密設定',
     staleDegradedViewReloaded: '系統憑證庫已恢復，已自動重新載入完整設定，請重試剛才的修改',
+    loadFailed: '設定檔載入失敗，請稍後重試',
     lockedRunBlocked: '任務或前置動作「{{label}}」包含由其他系統帳戶加密的敏感設定，目前帳戶無法執行',
     lockedRecentlyClosedBlocked: '此最近關閉記錄包含由其他系統帳戶加密的設定，降級模式下無法還原',
     lockedImportSecretsStripped: '目前處於加密相容模式，已自動略過匯入設定中的敏感欄位',

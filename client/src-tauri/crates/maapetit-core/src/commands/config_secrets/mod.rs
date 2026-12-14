@@ -35,6 +35,8 @@ const STALE_DEGRADED_MSG: &str =
     "系统凭据库已恢复，请重新加载配置后再保存，避免覆盖已恢复的加密凭据";
 const SEALED_EXEC_BLOCKED_MSG: &str =
     "任务或前置动作包含未解密的锁定密文，当前账户无法直接执行";
+const WEBUI_PASSWORD_MSG: &str =
+    "WebUI 暂不支持运行包含密码选项的任务，请在桌面端启动";
 
 static KEY_LOCK: Mutex<()> = Mutex::new(());
 
@@ -45,7 +47,7 @@ pub fn has_sealed_prefix(value: &str) -> bool {
 /// Reject any string containing an undecrypted `enc:v2:` ciphertext at execution boundaries.
 fn json_contains_sealed_prefix(value: &Value) -> bool {
     match value {
-        Value::String(s) => s.contains(PREFIX),
+        Value::String(s) => s.starts_with(PREFIX),
         Value::Array(items) => items.iter().any(json_contains_sealed_prefix),
         Value::Object(map) => map.values().any(json_contains_sealed_prefix),
         _ => false,
@@ -53,7 +55,7 @@ fn json_contains_sealed_prefix(value: &Value) -> bool {
 }
 
 pub fn reject_sealed_payload(value: &str) -> Result<(), String> {
-    if value.contains(PREFIX) {
+    if value.starts_with(PREFIX) {
         return Err(SEALED_EXEC_BLOCKED_MSG.to_string());
     }
     if let Ok(parsed) = serde_json::from_str::<Value>(value) {
@@ -74,6 +76,7 @@ pub enum SecretErrorKind {
     MixedKeyRejected,
     LockedDeleteForbidden,
     StaleDegradedView,
+    WebUiPasswordUnsupported,
 }
 
 impl SecretErrorKind {
@@ -86,6 +89,7 @@ impl SecretErrorKind {
             Self::MixedKeyRejected => "mixedKeyRejected",
             Self::LockedDeleteForbidden => "lockedDeleteForbidden",
             Self::StaleDegradedView => "staleDegradedView",
+            Self::WebUiPasswordUnsupported => "webUiPasswordUnsupported",
         }
     }
 
@@ -917,19 +921,9 @@ fn scan_locked_snapshot_with_slot(
     // If any v2 secret is locked, also protect coexisting legacy v1/XOR secrets so saving
     // ordinary settings doesn't submit legacy plaintext and trip the single-KEK guard.
     if snap.has_locked_v2 {
-        let primary_reason = snap
-            .ordered
-            .first()
-            .map(|e| e.reason)
-            .unwrap_or(SecretErrorKind::KeyMissing);
-        for (key, scope, field, raw_value) in legacy_candidates {
+        for (key, _scope, _field, raw_value) in legacy_candidates {
             if !snap.records.contains_key(&key) {
                 snap.has_legacy_coexisting = true;
-                snap.ordered.push(LockedSecretEntry {
-                    scope,
-                    field,
-                    reason: primary_reason,
-                });
                 snap.records.insert(
                     key,
                     LockedFieldRecord {
@@ -951,6 +945,12 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
     if snap.records.is_empty() {
         return skip_paths;
     }
+    // 共存旧密文/明文只用于保存时原样回填，不属于“其他账户锁定”，不能脱敏或上报给前端。
+    let is_locked = |key: &LogicalSecretKey| {
+        snap.records
+            .get(key)
+            .is_some_and(|record| !record.is_legacy_coexisting)
+    };
 
     if let Some(channels) = config
         .get_mut("settings")
@@ -967,7 +967,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
                     empty_id_index,
                     field: field.to_string(),
                 };
-                if snap.records.contains_key(&key) {
+                if is_locked(&key) {
                     if let Some(slot) = channel.get_mut(field) {
                         *slot = Value::String(String::new());
                     }
@@ -989,7 +989,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
                 instance_id: instance_id.clone(),
                 action_key: LEGACY_PREACTION_KEY.to_string(),
             };
-            if snap.records.contains_key(&singular_key) {
+            if is_locked(&singular_key) {
                 if let Some(slot) = inst.get_mut("preAction").and_then(|a| a.get_mut("args")) {
                     *slot = Value::String(String::new());
                 }
@@ -1004,7 +1004,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
                         instance_id: instance_id.clone(),
                         action_key,
                     };
-                    if snap.records.contains_key(&key) {
+                    if is_locked(&key) {
                         if let Some(slot) = action.get_mut("args") {
                             *slot = Value::String(String::new());
                         }
@@ -1037,7 +1037,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
                                 option_key: opt_key.clone(),
                                 field: field.to_string(),
                             };
-                            if snap.records.contains_key(&key) {
+                            if is_locked(&key) {
                                 if let Some(slot) =
                                     opt_val.get_mut("values").and_then(|v| v.get_mut(field))
                                 {
@@ -1062,7 +1062,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
                                     option_key: opt_key.clone(),
                                     input_name: input_name.clone(),
                                 };
-                                if snap.records.contains_key(&key) {
+                                if is_locked(&key) {
                                     masked_inputs.push(input_name.clone());
                                 }
                             }
@@ -1102,7 +1102,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
                         option_key: opt_key.clone(),
                         input_name: input_name.clone(),
                     };
-                    if snap.records.contains_key(&key) {
+                    if is_locked(&key) {
                         masked_inputs.push(input_name.clone());
                     }
                 }
@@ -1815,6 +1815,18 @@ pub(super) fn transform_with_store(
 
 /// Active-lookup WebUI task secret opening: always inspect `saved_config` first so clients
 /// cannot bypass locked checks by sending blank `pipeline_override` or omitting `selected_task_id`.
+fn has_v2_encrypted_values(options: &serde_json::Map<String, Value>) -> bool {
+    options.values().any(|opt_val| {
+        opt_val
+            .get("encryptedValues")
+            .and_then(Value::as_object)
+            .is_some_and(|enc| {
+                enc.values()
+                    .any(|v| v.as_str().is_some_and(|s| s.starts_with(PREFIX)))
+            })
+    })
+}
+
 pub(super) fn open_tasks_with_store(
     store: &dyn CredentialStore,
     project: &str,
@@ -1830,6 +1842,12 @@ pub(super) fn open_tasks_with_store(
         .get("globalOptionValues")
         .and_then(Value::as_object)
     {
+        if has_v2_encrypted_values(global_opts) {
+            return Err(SecretError::new(
+                SecretErrorKind::WebUiPasswordUnsupported,
+                WEBUI_PASSWORD_MSG,
+            ));
+        }
         for (opt_key, opt_val) in global_opts {
             if let Some(enc_map) = opt_val.get("encryptedValues").and_then(Value::as_object) {
                 for (input_name, secret) in enc_map {
@@ -1859,7 +1877,19 @@ pub(super) fn open_tasks_with_store(
 
         // 1. Check saved_config for matched selected_task_id
         if let Some(saved) = saved_task {
-                // 1a. Verify any encryptedValues (password: true) on this task are decryptable
+                // 1a. WebUI 无法把 v2 密码项注入 pipeline（values 在磁盘上已清空），
+                // 明确拒绝而不是用空口令执行；桌面端走解密后的视图，不受影响。
+                if special.is_none() {
+                    if let Some(opts) = saved.get("optionValues").and_then(Value::as_object) {
+                        if has_v2_encrypted_values(opts) {
+                            return Err(SecretError::new(
+                                SecretErrorKind::WebUiPasswordUnsupported,
+                                WEBUI_PASSWORD_MSG,
+                            ));
+                        }
+                    }
+                }
+                // Verify any encryptedValues (password: true) on this task are decryptable
                 if let Some(opts) = saved.get("optionValues").and_then(Value::as_object) {
                     for (opt_key, opt_val) in opts {
                         if let Some(enc_map) =
@@ -1973,6 +2003,16 @@ pub(super) fn open_tasks_with_store(
             }
             continue;
         } else if let Some(arr) = saved_tasks {
+            if arr.iter().any(|item| {
+                item.get("optionValues")
+                    .and_then(Value::as_object)
+                    .is_some_and(has_v2_encrypted_values)
+            }) {
+                return Err(SecretError::new(
+                    SecretErrorKind::WebUiPasswordUnsupported,
+                    WEBUI_PASSWORD_MSG,
+                ));
+            }
             // Fallback for normal tasks when selected_task_id is omitted or unmatched:
             // `taskName` (e.g. "daily_routine") and `entry` (e.g. "MaaPetit_DailyRoutine")
             // generally differ, so conservatively verify all saved tasks on this instance.

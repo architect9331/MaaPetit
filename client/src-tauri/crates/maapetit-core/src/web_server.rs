@@ -1639,6 +1639,10 @@ fn open_web_tasks_error_response(
             StatusCode::LOCKED,
             "系统凭据库当前不可用，无法解密任务中的敏感配置，请先解锁系统凭据库后重试",
         ),
+        crate::commands::config_secrets::SecretErrorKind::WebUiPasswordUnsupported => (
+            StatusCode::CONFLICT,
+            "WebUI 暂不支持运行包含密码选项的任务，请在桌面端启动",
+        ),
         kind if kind.is_key_or_store_issue() => (
             StatusCode::LOCKED,
             "任务包含由其他系统账户加密的敏感配置，当前账户无法解密运行，请在原账户运行或先在桌面端重置已锁定的加密配置",
@@ -1869,7 +1873,9 @@ async fn handle_override_pipeline(
     axum::extract::Path((instance_id, task_id)): axum::extract::Path<(String, i64)>,
     Json(body): Json<OverridePipelineRequest>,
 ) -> impl IntoResponse {
-    if let Err(msg) = crate::commands::config_secrets::reject_sealed_payload(&body.pipeline_override) {
+    if let Err(msg) =
+        crate::commands::config_secrets::reject_sealed_payload(&body.pipeline_override)
+    {
         return (
             StatusCode::LOCKED,
             Json(serde_json::json!({

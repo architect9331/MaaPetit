@@ -1335,6 +1335,7 @@ export default {
     lockedMixedKeyRejected: '別アカウントの暗号化項目と新しい鍵を混在して保存できません。ロック項目を削除またはリセットしてください',
     lockedDeleteForbidden: 'WebUI では別アカウントでロックされた暗号化項目を削除できません。デスクトップ版で操作するか、ロックされた項目をリセットしてください',
     staleDegradedViewReloaded: 'OS の資格情報ストアが復旧したため、完全な設定を再読み込みしました。先ほどの変更をもう一度お試しください',
+    loadFailed: '設定の読み込みに失敗しました。しばらくしてから再試行してください。',
     lockedRunBlocked: '「{{label}}」は別アカウントで暗号化された機密設定を含むため実行できません',
     lockedRecentlyClosedBlocked: 'ロックされた暗号化項目を含む履歴は互換モードでは復元できません',
     lockedImportSecretsStripped: '暗号化互換モードのため、インポート設定内の機密フィールドをスキップしました',

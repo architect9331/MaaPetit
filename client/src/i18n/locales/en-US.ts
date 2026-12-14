@@ -1338,6 +1338,7 @@ export default {
     lockedMixedKeyRejected: 'Cannot mix secrets encrypted by two different OS accounts; remove locked items or reset locked secrets first',
     lockedDeleteForbidden: 'WebUI cannot delete items containing secrets locked by another OS account; use the desktop app or reset locked secrets first',
     staleDegradedViewReloaded: 'System credential store has recovered; full configuration reloaded automatically. Please retry your change',
+    loadFailed: 'Failed to load configuration. Please try again later.',
     lockedRunBlocked: '"{{label}}" contains secrets encrypted by another OS account and cannot run on this account',
     lockedRecentlyClosedBlocked: 'Cannot reopen this closed tab while its encrypted secrets are locked by another OS account',
     lockedImportSecretsStripped: 'Compatibility mode active: sensitive fields in the imported config were skipped',
