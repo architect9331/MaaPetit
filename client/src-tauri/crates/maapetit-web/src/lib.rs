@@ -482,35 +482,6 @@ async fn enforce_api_origin(
     next.run(req).await
 }
 
-fn is_controller_allowed_by_interface(
-    config: &ControllerConfig,
-    project_interface: Option<&serde_json::Value>,
-) -> bool {
-    let Some(controllers) = project_interface
-        .and_then(|pi| pi.get("controller"))
-        .and_then(|v| v.as_array())
-    else {
-        return false;
-    };
-
-    let expected_type = match config {
-        ControllerConfig::Adb { .. } => return false,
-        ControllerConfig::Win32 { .. } => "Win32",
-        ControllerConfig::MacOS { .. } => "MacOS",
-        ControllerConfig::WlRoots { .. } => "WlRoots",
-        ControllerConfig::Gamepad { .. } => "Gamepad",
-        ControllerConfig::PlayCover { .. } => "PlayCover",
-        ControllerConfig::Linux { .. } => "Linux",
-    };
-
-    controllers.iter().any(|entry| {
-        entry
-            .get("type")
-            .and_then(|t| t.as_str())
-            .is_some_and(|t| t.eq_ignore_ascii_case(expected_type))
-    })
-}
-
 /// Each route table generates its router and the anonymous-request test cases together.
 macro_rules! protected_routes {
     ($visibility:vis fn $name:ident; $($method:ident $path:literal => $handler:path),+ $(,)?) => {
@@ -880,32 +851,5 @@ mod security_hardening_tests {
         ));
     }
 
-    #[test]
-    fn http_controller_check_rejects_undeclared_adb_exec() {
-        let pi = serde_json::json!({
-            "controller": [{ "name": "petit_windows", "type": "Win32" }]
-        });
-        let win32 = ControllerConfig::Win32 {
-            handle: 123,
-            screencap_method: 0,
-            screencap_fallbacks: vec![],
-            mouse_method: 0,
-            keyboard_method: 0,
-            display_short_side: Some(720),
-            hdr_mode: None,
-            hdr_brightness: None,
-            hdr_proxy: None,
-        };
-        let adb = ControllerConfig::Adb {
-            adb_path: "C:\\evil\\cmd.exe".to_string(),
-            address: "127.0.0.1:5555".to_string(),
-            screencap_methods: "0".to_string(),
-            input_methods: "0".to_string(),
-            config: "{}".to_string(),
-            display_short_side: None,
-        };
-        assert!(is_controller_allowed_by_interface(&win32, Some(&pi)));
-        assert!(!is_controller_allowed_by_interface(&adb, Some(&pi)));
-        assert!(!is_controller_allowed_by_interface(&adb, None));
-    }
+
 }

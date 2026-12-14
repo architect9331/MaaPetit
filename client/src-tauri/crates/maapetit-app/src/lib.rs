@@ -114,7 +114,10 @@ impl RunPlan {
             return Err("任务工作目录必须为项目目录".into());
         }
         request.cwd = project.base().to_string_lossy().into_owned();
-        request.agent_configs = resolve_agents(request.agent_configs, project.project().and_then(|p| p.agents))?;
+        request.agent_configs = resolve_agents(
+            request.agent_configs,
+            project.project().and_then(|p| p.agents),
+        )?;
         environment(project, &mut request);
         Ok(Self(request))
     }
@@ -152,8 +155,7 @@ fn resolve_agents(
         return Ok(None);
     }
 
-    let trusted = agents.map(declared_agents)
-        .unwrap_or_default();
+    let trusted = agents.map(declared_agents).unwrap_or_default();
     if trusted.is_empty() {
         return Err("当前配置未声明受信任的 Agent，拒绝 启动自定义进程");
     }
@@ -181,7 +183,9 @@ mod tests {
         });
 
         assert!(resolve_agents(None, pi.get("agent")).unwrap().is_none());
-        assert!(resolve_agents(Some(vec![]), pi.get("agent")).unwrap().is_none());
+        assert!(resolve_agents(Some(vec![]), pi.get("agent"))
+            .unwrap()
+            .is_none());
 
         let legitimate = AgentConfig {
             child_exec: "./python/python.exe".to_string(),
@@ -228,4 +232,4 @@ pub mod preflight;
 pub mod prepare;
 mod runner;
 pub mod schedule;
-pub use runner::{begin_manual, begin_manual_until, start_interactive, shutdown, unattended};
+pub use runner::{begin_manual, begin_manual_until, shutdown, start_interactive, unattended};

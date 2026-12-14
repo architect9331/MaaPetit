@@ -23,8 +23,8 @@ pub struct Project<'a> {
     pub name: &'a str,
     pub options: &'a serde_json::Value,
     pub global: &'a serde_json::Value,
-    pub controllers: &'a serde_json::Value,
-    pub resources: &'a serde_json::Value,
+    pub controllers: &'a [serde_json::Value],
+    pub resources: &'a [serde_json::Value],
     pub version: Option<&'a str>,
     pub sentry: &'a serde_json::Value,
     pub tasks: &'a [serde_json::Value],
@@ -230,17 +230,20 @@ impl AppConfigState {
     }
 
     pub fn project(&self) -> Option<Project<'_>> {
+        fn list(value: &serde_json::Value) -> &[serde_json::Value] {
+            value.as_array().map(Vec::as_slice).unwrap_or_default()
+        }
         let pi = self.interface.as_ref()?;
         Some(Project {
             name: self.loaded_project_name().unwrap_or_default(),
             options: &pi["option"],
             global: &pi["global_option"],
-            controllers: &pi["controller"],
-            resources: &pi["resource"],
+            controllers: list(&pi["controller"]),
+            resources: list(&pi["resource"]),
             version: pi["version"].as_str(),
             sentry: &pi["telemetry"]["sentry"],
-            tasks: pi["task"].as_array().map(Vec::as_slice).unwrap_or_default(),
-            pre_tasks: pi["pretask"].as_array().map(Vec::as_slice).unwrap_or_default(),
+            tasks: list(&pi["task"]),
+            pre_tasks: list(&pi["pretask"]),
             agents: pi.get("agent"),
         })
     }

@@ -10,8 +10,7 @@ use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 
 /// Resolve a declared controller or resource without accepting client-supplied paths.
-fn named<'a>(definitions: &'a Value, name: &Value) -> Result<&'a Value, String> {
-    let candidates = items(definitions);
+fn named<'a>(candidates: &'a [Value], name: &Value) -> Result<&'a Value, String> {
     let selected = match name.as_str().filter(|s| !s.is_empty()) {
         Some(key) => candidates.iter().find(|v| v["name"] == key),
         None => candidates.first(),

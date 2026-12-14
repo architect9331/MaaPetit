@@ -200,6 +200,25 @@ pub(super) async fn release_window_hold(
 }
 
 /// POST /api/maa/instances/:id/connect
+fn allows_controller(config: &ControllerConfig, controllers: &[serde_json::Value]) -> bool {
+    let expected_type = match config {
+        ControllerConfig::Adb { .. } => return false,
+        ControllerConfig::Win32 { .. } => "Win32",
+        ControllerConfig::MacOS { .. } => "MacOS",
+        ControllerConfig::WlRoots { .. } => "WlRoots",
+        ControllerConfig::Gamepad { .. } => "Gamepad",
+        ControllerConfig::PlayCover { .. } => "PlayCover",
+        ControllerConfig::Linux { .. } => "Linux",
+    };
+
+    controllers.iter().any(|entry| {
+        entry
+            .get("type")
+            .and_then(|t| t.as_str())
+            .is_some_and(|t| t.eq_ignore_ascii_case(expected_type))
+    })
+}
+
 /// 连接控制器；自动创建不存在的实例
 pub(super) async fn connect_controller(
     State(state): State<WebState>,
@@ -207,8 +226,11 @@ pub(super) async fn connect_controller(
     axum::extract::Query(owner): axum::extract::Query<SetupOwner>,
     Json(config): Json<ControllerConfig>,
 ) -> impl IntoResponse {
-    let project_interface = state.app_config.interface();
-    if !is_controller_allowed_by_interface(&config, project_interface) {
+    let allowed = state
+        .app_config
+        .project()
+        .is_some_and(|project| allows_controller(&config, project.controllers));
+    if !allowed {
         log::warn!(
             "Web server rejected undeclared controller type on instance {}",
             instance_id
@@ -266,21 +288,19 @@ pub(super) struct LoadResources {
 
 /// Resource bundles are selected from the local project, never by directory prefix.
 fn resources(project: &AppConfigState, requested: &[String]) -> Option<Vec<String>> {
-    let pi = project.interface()?;
+    let pi = project.project()?;
     let base = project.base().canonicalize().ok()?;
-    let declared = |group: &str, key: &str| {
-        pi[group]
-            .as_array()
-            .into_iter()
-            .flatten()
+    let declared = |group: &[serde_json::Value], key: &str| {
+        group
+            .iter()
             .flat_map(move |entry| entry[key].as_array().into_iter().flatten())
             .filter_map(serde_json::Value::as_str)
             .filter_map(|relative| base.join(relative).canonicalize().ok())
             .filter(|path| path.starts_with(&base) && path.is_dir())
             .collect::<Vec<_>>()
     };
-    let mut bundles = declared("resource", "path");
-    bundles.extend(declared("controller", "attach_resource_path"));
+    let mut bundles = declared(pi.resources, "path");
+    bundles.extend(declared(pi.controllers, "attach_resource_path"));
     if requested.is_empty() || requested.len() > bundles.len() {
         return None;
     }
@@ -357,6 +377,41 @@ pub(super) async fn release_resource(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_controller_check_rejects_undeclared_adb_exec() {
+        let pi = serde_json::json!({
+            "controller": [{ "name": "petit_windows", "type": "Win32" }]
+        });
+        let win32 = ControllerConfig::Win32 {
+            handle: 123,
+            screencap_method: 0,
+            screencap_fallbacks: vec![],
+            mouse_method: 0,
+            keyboard_method: 0,
+            display_short_side: Some(720),
+            hdr_mode: None,
+            hdr_brightness: None,
+            hdr_proxy: None,
+        };
+        let adb = ControllerConfig::Adb {
+            adb_path: "C:\\evil\\cmd.exe".to_string(),
+            address: "127.0.0.1:5555".to_string(),
+            screencap_methods: "0".to_string(),
+            input_methods: "0".to_string(),
+            config: "{}".to_string(),
+            display_short_side: None,
+        };
+        assert!(allows_controller(
+            &win32,
+            pi["controller"].as_array().unwrap()
+        ));
+        assert!(!allows_controller(
+            &adb,
+            pi["controller"].as_array().unwrap()
+        ));
+        assert!(!allows_controller(&win32, &[]));
+    }
     #[test]
     fn only_project_declared_bundles_can_be_loaded() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
