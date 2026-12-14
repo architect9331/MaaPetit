@@ -170,9 +170,7 @@ impl CoordinatorGuard {
 
     fn release_locked(&mut self, st: &mut OverlayState) {
         if self.owner_id != 0 {
-            if st.coordinator_owner_id == Some(self.owner_id) {
-                st.coordinator_owner_id = None;
-            }
+            st.release(self.owner_id);
             self.owner_id = 0;
         }
     }
@@ -227,17 +225,6 @@ fn options_with_effective_visibility(
     out
 }
 
-fn build_config_snapshot(st: &OverlayState) -> FishingOverlayOptions {
-    let effectively_visible =
-        !st.shutdown && st.options.enabled && st.options.visible && !st.window_is_hidden;
-    options_with_effective_visibility(&st.options, effectively_visible, st.config_seq)
-}
-
-fn needs_config_emit(st: &OverlayState, target_visible: bool) -> bool {
-    st.emitted_visibility != Some(target_visible)
-        || st.emitted_options_revision < st.options_revision
-}
-
 fn classify_drag_start(
     options: &FishingOverlayOptions,
     anchor_state: OverlayAnchor,
@@ -285,83 +272,6 @@ fn decide_drag_finish(
     }
 }
 
-/// 将前端同步的新配置应用到内存状态；按 `(sync_session, sync_seq)` 丢弃旧会话或乱序请求。
-fn apply_synced_options(st: &mut OverlayState, mut options: FishingOverlayOptions) -> bool {
-    if st.shutdown {
-        return false;
-    }
-
-    match (options.sync_session, options.sync_seq) {
-        (Some(session), Some(seq)) => {
-            if session < st.last_sync_session {
-                return false;
-            }
-            if session > st.last_sync_session {
-                st.last_sync_session = session;
-                st.last_sync_seq = Some(seq);
-            } else {
-                if st.last_sync_seq.is_some_and(|prev| seq < prev) {
-                    return false;
-                }
-                st.last_sync_seq = Some(seq);
-            }
-        }
-        (Some(session), None) => {
-            if session < st.last_sync_session {
-                return false;
-            }
-            if session > st.last_sync_session {
-                st.last_sync_session = session;
-                st.last_sync_seq = None;
-            }
-        }
-        (None, Some(seq)) => {
-            if st.last_sync_session > 0 {
-                return false;
-            }
-            if st.last_sync_seq.is_some_and(|prev| seq < prev) {
-                return false;
-            }
-            st.last_sync_seq = Some(seq);
-        }
-        (None, None) => {}
-    }
-
-    // 保留前端已实测的抬头高度，防止主窗口周期性配置同步用默认 36px 覆写实测热区。
-    if st.geometry.has_measured_size {
-        options.header_height = st.geometry.last_request.header_css_height;
-    }
-
-    let lifecycle_changed = st.options.enabled != options.enabled
-        || st.options.visible != options.visible
-        || st.options.preview != options.preview;
-    let position_changed = st.options.position != options.position
-        || st.options.custom_x != options.custom_x
-        || st.options.custom_y != options.custom_y;
-    let preview_reset_changed = options.preview_reset_nonce.is_some()
-        && options.preview_reset_nonce != st.last_preview_reset_nonce;
-
-    if preview_reset_changed {
-        st.last_preview_reset_nonce = options.preview_reset_nonce;
-    }
-    if !options.preview || position_changed || preview_reset_changed {
-        st.preview_custom_pos = None;
-    }
-
-    options.config_seq = st.config_seq;
-    st.options = options;
-
-    if lifecycle_changed {
-        st.lifecycle_gen = st.lifecycle_gen.wrapping_add(1);
-        st.create_failure_count = 0;
-        st.create_retry_after = None;
-    }
-    st.options_revision = st.options_revision.wrapping_add(1);
-    st.reposition_revision = st.reposition_revision.wrapping_add(1);
-    st.wakeup_requested = true;
-    true
-}
-
 fn compute_fishing_anchor_position(
     anchor: ScreenRect,
     width_px: i32,
@@ -396,280 +306,11 @@ fn compute_fishing_anchor_position(
     )
 }
 
-/// 纯状态机决策：优先采纳实测 `native_visible` 做双向自愈，且不提前提交未执行的显隐或配置确认。
-
-fn plan_reconcile_step(
-    st: &mut OverlayState,
-    window_exists: bool,
-    native_visible: Option<bool>,
-    anchor_state: OverlayAnchor,
-    scale: f64,
-    require_game_on_platform: bool,
-    now: Instant,
-) -> ReconcileAction {
-    st.wakeup_requested = false;
-
-    if st.shutdown {
-        if window_exists && st.destroying_since.is_none() {
-            st.destroying_since = Some(now);
-            return ReconcileAction::Destroy;
-        }
-        return ReconcileAction::None;
-    }
-
-    if let Some(since) = st.destroying_since {
-        if !window_exists || now.saturating_duration_since(since) >= DESTROY_WAIT_TIMEOUT {
-            st.destroying_since = None;
-        } else {
-            return ReconcileAction::WaitDestroy;
-        }
-    }
-
-    if !st.options.enabled {
-        st.drag_session = None;
-        st.hidden_by_game_state = false;
-        st.preview_custom_pos = None;
-        st.emitted_visibility = None;
-        st.create_failure_count = 0;
-        st.create_retry_after = None;
-        if window_exists {
-            st.geometry.reset();
-            st.pending_layout_event = None;
-            st.last_anchor = None;
-            st.last_placed = None;
-            st.window_is_hidden = true;
-
-            st.destroying_since = Some(now);
-            return ReconcileAction::Destroy;
-        }
-        st.window_is_hidden = true;
-        return ReconcileAction::None;
-    }
-
-    // 双向自愈：原生查询成功时以真实窗口可见性为准，失败时回退到缓存
-    let currently_hidden = if !window_exists {
-        true
-    } else if let Some(visible) = native_visible {
-        !visible
-    } else {
-        st.window_is_hidden
-    };
-
-    if !st.options.visible {
-        st.drag_session = None;
-        st.hidden_by_game_state = false;
-        if window_exists {
-            if !currently_hidden || needs_config_emit(st, false) {
-                return ReconcileAction::Hide {
-                    generation: st.lifecycle_gen,
-                    due_to_game_state: false,
-                };
-            }
-            return ReconcileAction::None;
-        }
-        st.window_is_hidden = true;
-        return ReconcileAction::None;
-    }
-
-    if st.drag_session.is_some() {
-        return ReconcileAction::None;
-    }
-
-    let should_display =
-        should_display_for_anchor(&st.options, anchor_state, require_game_on_platform);
-    if !should_display {
-        if window_exists {
-            if !currently_hidden || !st.hidden_by_game_state || needs_config_emit(st, false) {
-                return ReconcileAction::Hide {
-                    generation: st.lifecycle_gen,
-                    due_to_game_state: true,
-                };
-            }
-            return ReconcileAction::None;
-        }
-        st.window_is_hidden = true;
-        st.hidden_by_game_state = true;
-        return ReconcileAction::None;
-    }
-
-    if !window_exists {
-        if st.create_retry_after.is_some_and(|until| now < until) {
-            return ReconcileAction::None;
-        }
-        return ReconcileAction::Create;
-    }
-
-    let need_show = currently_hidden || st.hidden_by_game_state;
-    let anchor = anchor_state.rect();
-    let outcome = st
-        .geometry
-        .recompute_for_anchor(FISHING_SIZE_LIMITS, anchor, scale);
-    if outcome.size_changed {
-        st.geometry_revision = st.geometry_revision.wrapping_add(1);
-    }
-    if st.geometry.has_measured_size
-        && (outcome.size_changed || outcome.fit_scale_changed || outcome.scale_factor_changed)
-    {
-        let prev_resync = st
-            .pending_layout_event
-            .as_ref()
-            .is_some_and(|prev| prev.resync_requested);
-        st.pending_layout_event = Some(build_layout_event(
-            outcome.resolved,
-            scale,
-            outcome.scale_factor_changed || prev_resync,
-        ));
-    }
-
-    let width_px = st.geometry.width_px();
-    let height_px = st.geometry.height_px();
-    let pos = compute_fishing_anchor_position(
-        anchor,
-        width_px,
-        height_px,
-        scale,
-        &st.options,
-        st.preview_custom_pos,
-    );
-    let geometry_revision = st.geometry_revision;
-    let reposition_revision = st.reposition_revision;
-    let pending_resize = st.applied_geometry_revision < geometry_revision;
-    let pending_reposition = st.applied_reposition_revision < reposition_revision;
-
-    let moved = pending_reposition
-        || need_show
-        || outcome.size_changed
-        || pending_resize
-        || st.last_anchor != Some(anchor)
-        || st.last_placed != Some(pos);
-
-    let resize = if outcome.size_changed || pending_resize {
-        Some((outcome.resolved.width_px, outcome.resolved.height_px))
-    } else {
-        None
-    };
-
-    let layout_event = st.pending_layout_event.clone();
-
-    let need_config_emit = need_show || needs_config_emit(st, true);
-
-    ReconcileAction::ShowAndUpdate {
-        generation: st.lifecycle_gen,
-        need_show,
-        resize,
-        position: if moved { Some(pos) } else { None },
-        anchor,
-        geometry_revision,
-        reposition_revision,
-        layout_event,
-        need_config_emit,
-    }
-}
-
-/// 原生隐藏成功后先提交快照状态并分配 `config_seq`，再由调用方在锁外广播事件，消除冷启动丢终态窗口。
-fn commit_hide_and_prepare_emit(
-    st: &mut OverlayState,
-    generation: u64,
-    due_to_game_state: bool,
-) -> Option<(FishingOverlayOptions, u64)> {
-    if st.shutdown || st.lifecycle_gen != generation {
-        return None;
-    }
-    st.window_is_hidden = true;
-    st.hidden_by_game_state = due_to_game_state;
-    if needs_config_emit(st, false) {
-        st.config_seq = st.config_seq.wrapping_add(1);
-        let rev = st.options_revision;
-        let cfg = options_with_effective_visibility(&st.options, false, st.config_seq);
-        Some((cfg, rev))
-    } else {
-        None
-    }
-}
-
-/// 原生显示/定位/缩放完成后先提交快照与已确认修订号，再由调用方在锁外广播事件。
-
-fn commit_show_and_prepare_emit(
-    st: &mut OverlayState,
-    generation: u64,
-    anchor: ScreenRect,
-    placed: Option<(i32, i32)>,
-    geometry_revision: u64,
-    reposition_revision: u64,
-    force_emit: bool,
-) -> Option<(FishingOverlayOptions, u64)> {
-    if st.shutdown || st.lifecycle_gen != generation {
-        return None;
-    }
-    st.window_is_hidden = false;
-    st.hidden_by_game_state = false;
-    st.applied_geometry_revision = st.applied_geometry_revision.max(geometry_revision);
-    st.applied_reposition_revision = st.applied_reposition_revision.max(reposition_revision);
-    st.last_anchor = Some(anchor);
-    if let Some(pos) = placed {
-        st.last_placed = Some(pos);
-    }
-    if force_emit || needs_config_emit(st, true) {
-        st.config_seq = st.config_seq.wrapping_add(1);
-        let rev = st.options_revision;
-        let cfg = options_with_effective_visibility(&st.options, true, st.config_seq);
-        Some((cfg, rev))
-    } else {
-        None
-    }
-}
-
-/// 仅在 `window.emit("fishing-overlay-layout", ...)` 成功后清除对应的待发布局事件（新事件不被旧确认清掉）。
-fn confirm_layout_emitted(st: &mut OverlayState, emitted: &OverlayLayoutEvent) {
-    if st.pending_layout_event.as_ref() == Some(emitted) {
-        st.pending_layout_event = None;
-    }
-}
-
-/// 仅在 `window.emit("fishing-overlay-config", ...)` 实际返回 `Ok(())` 后确认已广播修订号与可见性。
-fn confirm_config_emitted(st: &mut OverlayState, emitted_revision: u64, emitted_visible: bool) {
-    if st.shutdown {
-        return;
-    }
-    st.emitted_options_revision = st.emitted_options_revision.max(emitted_revision);
-    st.emitted_visibility = Some(emitted_visible);
-}
-
-fn record_create_failure(st: &mut OverlayState, now: Instant) -> Duration {
-    st.create_failure_count = st.create_failure_count.saturating_add(1);
-    let backoff = next_create_backoff(st.create_failure_count);
-    st.create_retry_after = Some(now + backoff);
-    backoff
-}
-
-fn should_coordinator_exit(st: &OverlayState, window_exists: bool) -> bool {
-    if st.shutdown {
-        return !window_exists || st.destroying_since.is_some();
-    }
-    if st.wakeup_requested || st.destroying_since.is_some() {
-        return false;
-    }
-    if !st.options.enabled {
-        return !window_exists;
-    }
-    if !st.options.visible {
-        return !window_exists || (st.window_is_hidden && !needs_config_emit(st, false));
-    }
-    false
-}
-
 pub(super) fn claim_coordinator() -> Option<CoordinatorGuard> {
     let (lock, cvar) = state_pair();
     let spawned_owner_id = {
         let mut st = lock.lock().unwrap();
-        if st.shutdown || st.coordinator_owner_id.is_some() {
-            None
-        } else {
-            st.next_coordinator_id = st.next_coordinator_id.wrapping_add(1).max(1);
-            let id = st.next_coordinator_id;
-            st.coordinator_owner_id = Some(id);
-            Some(id)
-        }
+        st.claim()
     };
     cvar.notify_one();
 
@@ -679,13 +320,7 @@ impl CoordinatorGuard {
     pub(super) fn should_poll(&self, window_exists: bool, tick: u32) -> bool {
         let (lock, _) = state_pair();
         let st = lock.lock().unwrap();
-        // 隐藏/未建窗时本就按 220ms 休眠，每轮直接探测游戏窗口，避免 220ms*4=880ms 双重降频
-        st.wakeup_requested
-            || st.shutdown
-            || st.destroying_since.is_some()
-            || !window_exists
-            || st.window_is_hidden
-            || tick.is_multiple_of(4)
+        st.should_poll(window_exists, tick)
     }
     pub(super) fn plan(
         &self,
@@ -697,8 +332,7 @@ impl CoordinatorGuard {
     ) -> ReconcileAction {
         let (lock, _) = state_pair();
         let mut st = lock.lock().unwrap();
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             window_exists,
             native_visible,
             anchor_state,
@@ -710,42 +344,16 @@ impl CoordinatorGuard {
     pub(super) fn next_poll(&mut self, window_exists: bool, now: Instant) -> Option<Poll> {
         let (lock, _) = state_pair();
         let mut st = lock.lock().unwrap();
-        if should_coordinator_exit(&st, window_exists) {
+        if st.should_coordinator_exit(window_exists) {
             self.release_locked(&mut st);
             return None;
         }
-        let dirty_cursor = st.cursor_sync_dirty;
-        st.cursor_sync_dirty = false;
-        let visible_now = window_exists
-            && st.options.enabled
-            && st.options.visible
-            && !st.window_is_hidden
-            && st.destroying_since.is_none()
-            && !st.shutdown;
-        let wait = if visible_now {
-            Duration::from_millis(TRACKER_POLL_MS)
-        } else if st.destroying_since.is_some() {
-            Duration::from_millis(TRACKER_POLL_MS * 2)
-        } else if let Some(until) = st.create_retry_after {
-            let remaining = until.saturating_duration_since(now);
-            remaining.max(Duration::from_millis(HIDDEN_POLL_MS))
-        } else {
-            Duration::from_millis(HIDDEN_POLL_MS)
-        };
-
-        Some(Poll {
-            can_poll_cursor: visible_now,
-            dragging: st.drag_session.is_some(),
-            locked: st.options.click_through_locked,
-            header_px: st.geometry.header_height_px(),
-            cursor_dirty: dirty_cursor,
-            wait_duration: wait,
-        })
+        Some(st.poll(window_exists, now))
     }
     pub(super) fn wait(&self, wait_duration: Duration) {
         let (lock, cvar) = state_pair();
         let st = lock.lock().unwrap();
-        if !st.wakeup_requested && !st.shutdown {
+        if st.can_wait() {
             let _ = cvar.wait_timeout(st, wait_duration);
         }
     }
@@ -761,20 +369,568 @@ pub(super) struct Poll {
 pub(super) fn is_generation_current(generation: u64) -> bool {
     let (lock, _) = state_pair();
     let st = lock.lock().unwrap();
-    !st.shutdown && st.lifecycle_gen == generation
+    st.is_current(generation)
 }
 
 pub(super) fn create_failed(now: Instant) -> Duration {
     let (lock, _) = state_pair();
     let mut st = lock.lock().unwrap();
-    record_create_failure(&mut st, now)
+    st.record_create_failure(now)
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct WindowId(u64);
 
 impl OverlayState {
-    fn created(&mut self) -> WindowId {
+    fn release(&mut self, owner_id: u64) {
+        if self.coordinator_owner_id == Some(owner_id) {
+            self.coordinator_owner_id = None;
+        }
+    }
+
+    fn claim(&mut self) -> Option<u64> {
+        if self.shutdown || self.coordinator_owner_id.is_some() {
+            None
+        } else {
+            self.next_coordinator_id = self.next_coordinator_id.wrapping_add(1).max(1);
+            let id = self.next_coordinator_id;
+            self.coordinator_owner_id = Some(id);
+            Some(id)
+        }
+    }
+
+    fn should_poll(&self, window_exists: bool, tick: u32) -> bool {
+        // 隐藏/未建窗时本就按 220ms 休眠，每轮直接探测游戏窗口，避免 220ms*4=880ms 双重降频
+        self.wakeup_requested
+            || self.shutdown
+            || self.destroying_since.is_some()
+            || !window_exists
+            || self.window_is_hidden
+            || tick.is_multiple_of(4)
+    }
+
+    fn poll(&mut self, window_exists: bool, now: Instant) -> Poll {
+        let dirty_cursor = self.cursor_sync_dirty;
+        self.cursor_sync_dirty = false;
+        let visible_now = window_exists
+            && self.options.enabled
+            && self.options.visible
+            && !self.window_is_hidden
+            && self.destroying_since.is_none()
+            && !self.shutdown;
+        let wait = if visible_now {
+            Duration::from_millis(TRACKER_POLL_MS)
+        } else if self.destroying_since.is_some() {
+            Duration::from_millis(TRACKER_POLL_MS * 2)
+        } else if let Some(until) = self.create_retry_after {
+            let remaining = until.saturating_duration_since(now);
+            remaining.max(Duration::from_millis(HIDDEN_POLL_MS))
+        } else {
+            Duration::from_millis(HIDDEN_POLL_MS)
+        };
+
+        Poll {
+            can_poll_cursor: visible_now,
+            dragging: self.drag_session.is_some(),
+            locked: self.options.click_through_locked,
+            header_px: self.geometry.header_height_px(),
+            cursor_dirty: dirty_cursor,
+            wait_duration: wait,
+        }
+    }
+
+    fn can_wait(&self) -> bool {
+        !self.wakeup_requested && !self.shutdown
+    }
+    fn is_current(&self, generation: u64) -> bool {
+        !self.shutdown && self.lifecycle_gen == generation
+    }
+
+    fn shutdown(&mut self, now: Instant) {
+        self.shutdown = true;
+        self.options.enabled = false;
+        self.options.visible = false;
+        self.options.preview = false;
+        self.lifecycle_gen = self.lifecycle_gen.wrapping_add(1);
+        self.geometry.reset();
+        self.pending_layout_event = None;
+        self.drag_session = None;
+
+        self.window_is_hidden = true;
+        self.hidden_by_game_state = false;
+        self.emitted_visibility = None;
+
+        self.destroying_since = Some(now);
+        self.wakeup_requested = true;
+        self.create_failure_count = 0;
+        self.create_retry_after = None;
+        self.preview_custom_pos = None;
+        self.last_anchor = None;
+        self.last_placed = None;
+    }
+
+    fn needs_coordinator(&self) -> bool {
+        self.options.enabled || self.destroying_since.is_some()
+    }
+    fn may_focus_game(&self) -> bool {
+        !self.options.preview
+    }
+    fn measure(&mut self, measurement: Measurement) -> (ResolvedOverlayGeometry, bool) {
+        let header = self.options.header_height;
+        let (resolved, changed) =
+            measurement.apply(&mut self.geometry, FISHING_SIZE_LIMITS, header);
+        self.options.header_height = resolved.header_css_height;
+        self.geometry_revision = self.geometry_revision.wrapping_add(1);
+        self.reposition_revision = self.reposition_revision.wrapping_add(1);
+        self.wakeup_requested = true;
+
+        (resolved, changed)
+    }
+    fn begin_drag(&mut self, anchor_state: OverlayAnchor) -> bool {
+        if self.shutdown {
+            return false;
+        }
+        if let Some(kind) = classify_drag_start(&self.options, anchor_state) {
+            self.drag_session = Some(ActiveDragSession {
+                kind,
+                generation: self.lifecycle_gen,
+            });
+            self.cursor_sync_dirty = true;
+            self.wakeup_requested = true;
+
+            true
+        } else {
+            false
+        }
+    }
+    fn cancel_drag(&mut self) {
+        self.drag_session = None;
+        self.cursor_sync_dirty = true;
+        self.wakeup_requested = true;
+    }
+    fn finish_drag(
+        &mut self,
+        anchor_state: OverlayAnchor,
+        scale: f64,
+        (origin_x, origin_y): (i32, i32),
+    ) -> (Option<FishingOverlayDragResult>, Option<OverlayLayoutEvent>) {
+        let anchor = anchor_state.rect();
+
+        let session = self.drag_session.take();
+        self.cursor_sync_dirty = true;
+        let outcome = self
+            .geometry
+            .recompute_for_anchor(FISHING_SIZE_LIMITS, anchor, scale);
+        let width_px = self.geometry.width_px();
+        let height_px = self.geometry.height_px();
+        let (cx, cy) =
+            compute_custom_drag_offset(anchor, origin_x, origin_y, width_px, height_px, scale);
+        self.last_anchor = Some(anchor);
+        self.last_placed = Some((origin_x, origin_y));
+        self.wakeup_requested = true;
+        if outcome.size_changed {
+            self.geometry_revision = self.geometry_revision.wrapping_add(1);
+        }
+
+        let finish_outcome = decide_drag_finish(
+            session,
+            self.lifecycle_gen,
+            self.options.preview,
+            anchor_state,
+        );
+        let persist = match finish_outcome {
+            DragFinishOutcome::PersistGameOffset => {
+                self.preview_custom_pos = None;
+                self.options.position = "custom".to_string();
+                self.options.custom_x = Some(cx);
+                self.options.custom_y = Some(cy);
+                Some(FishingOverlayDragResult {
+                    position: "custom".to_string(),
+                    custom_x: cx,
+                    custom_y: cy,
+                })
+            }
+            DragFinishOutcome::StoreTransientPreview => {
+                self.preview_custom_pos = Some((cx, cy));
+                None
+            }
+            DragFinishOutcome::Discard => {
+                self.reposition_revision = self.reposition_revision.wrapping_add(1);
+                None
+            }
+        };
+
+        let layout = if self.geometry.has_measured_size
+            && (outcome.size_changed || outcome.fit_scale_changed || outcome.scale_factor_changed)
+        {
+            Some(build_layout_event(
+                outcome.resolved,
+                scale,
+                outcome.scale_factor_changed,
+            ))
+        } else {
+            None
+        };
+
+        (persist, layout)
+    }
+    fn build_config_snapshot(&self) -> FishingOverlayOptions {
+        let effectively_visible = !self.shutdown
+            && self.options.enabled
+            && self.options.visible
+            && !self.window_is_hidden;
+        options_with_effective_visibility(&self.options, effectively_visible, self.config_seq)
+    }
+
+    fn needs_config_emit(&self, target_visible: bool) -> bool {
+        self.emitted_visibility != Some(target_visible)
+            || self.emitted_options_revision < self.options_revision
+    }
+
+    /// 将前端同步的新配置应用到内存状态；按 `(sync_session, sync_seq)` 丢弃旧会话或乱序请求。
+    fn apply_synced_options(&mut self, mut options: FishingOverlayOptions) -> bool {
+        if self.shutdown {
+            return false;
+        }
+
+        match (options.sync_session, options.sync_seq) {
+            (Some(session), Some(seq)) => {
+                if session < self.last_sync_session {
+                    return false;
+                }
+                if session > self.last_sync_session {
+                    self.last_sync_session = session;
+                    self.last_sync_seq = Some(seq);
+                } else {
+                    if self.last_sync_seq.is_some_and(|prev| seq < prev) {
+                        return false;
+                    }
+                    self.last_sync_seq = Some(seq);
+                }
+            }
+            (Some(session), None) => {
+                if session < self.last_sync_session {
+                    return false;
+                }
+                if session > self.last_sync_session {
+                    self.last_sync_session = session;
+                    self.last_sync_seq = None;
+                }
+            }
+            (None, Some(seq)) => {
+                if self.last_sync_session > 0 {
+                    return false;
+                }
+                if self.last_sync_seq.is_some_and(|prev| seq < prev) {
+                    return false;
+                }
+                self.last_sync_seq = Some(seq);
+            }
+            (None, None) => {}
+        }
+
+        // 保留前端已实测的抬头高度，防止主窗口周期性配置同步用默认 36px 覆写实测热区。
+        if self.geometry.has_measured_size {
+            options.header_height = self.geometry.last_request.header_css_height;
+        }
+
+        let lifecycle_changed = self.options.enabled != options.enabled
+            || self.options.visible != options.visible
+            || self.options.preview != options.preview;
+        let position_changed = self.options.position != options.position
+            || self.options.custom_x != options.custom_x
+            || self.options.custom_y != options.custom_y;
+        let preview_reset_changed = options.preview_reset_nonce.is_some()
+            && options.preview_reset_nonce != self.last_preview_reset_nonce;
+
+        if preview_reset_changed {
+            self.last_preview_reset_nonce = options.preview_reset_nonce;
+        }
+        if !options.preview || position_changed || preview_reset_changed {
+            self.preview_custom_pos = None;
+        }
+
+        options.config_seq = self.config_seq;
+        self.options = options;
+
+        if lifecycle_changed {
+            self.lifecycle_gen = self.lifecycle_gen.wrapping_add(1);
+            self.create_failure_count = 0;
+            self.create_retry_after = None;
+        }
+        self.options_revision = self.options_revision.wrapping_add(1);
+        self.reposition_revision = self.reposition_revision.wrapping_add(1);
+        self.wakeup_requested = true;
+        true
+    }
+
+    /// 采纳原生可见性，但仅在执行成功后确认显隐和广播。
+    fn plan_reconcile_step(
+        &mut self,
+        window_exists: bool,
+        native_visible: Option<bool>,
+        anchor_state: OverlayAnchor,
+        scale: f64,
+        require_game_on_platform: bool,
+        now: Instant,
+    ) -> ReconcileAction {
+        self.wakeup_requested = false;
+
+        if self.shutdown {
+            if window_exists && self.destroying_since.is_none() {
+                self.destroying_since = Some(now);
+                return ReconcileAction::Destroy;
+            }
+            return ReconcileAction::None;
+        }
+
+        if let Some(since) = self.destroying_since {
+            if !window_exists || now.saturating_duration_since(since) >= DESTROY_WAIT_TIMEOUT {
+                self.destroying_since = None;
+            } else {
+                return ReconcileAction::WaitDestroy;
+            }
+        }
+
+        if !self.options.enabled {
+            self.drag_session = None;
+            self.hidden_by_game_state = false;
+            self.preview_custom_pos = None;
+            self.emitted_visibility = None;
+            self.create_failure_count = 0;
+            self.create_retry_after = None;
+            if window_exists {
+                self.geometry.reset();
+                self.pending_layout_event = None;
+                self.last_anchor = None;
+                self.last_placed = None;
+                self.window_is_hidden = true;
+
+                self.destroying_since = Some(now);
+                return ReconcileAction::Destroy;
+            }
+            self.window_is_hidden = true;
+            return ReconcileAction::None;
+        }
+
+        // 双向自愈：原生查询成功时以真实窗口可见性为准，失败时回退到缓存
+        let currently_hidden = if !window_exists {
+            true
+        } else if let Some(visible) = native_visible {
+            !visible
+        } else {
+            self.window_is_hidden
+        };
+
+        if !self.options.visible {
+            self.drag_session = None;
+            self.hidden_by_game_state = false;
+            if window_exists {
+                if !currently_hidden || self.needs_config_emit(false) {
+                    return ReconcileAction::Hide {
+                        generation: self.lifecycle_gen,
+                        due_to_game_state: false,
+                    };
+                }
+                return ReconcileAction::None;
+            }
+            self.window_is_hidden = true;
+            return ReconcileAction::None;
+        }
+
+        if self.drag_session.is_some() {
+            return ReconcileAction::None;
+        }
+
+        let should_display =
+            should_display_for_anchor(&self.options, anchor_state, require_game_on_platform);
+        if !should_display {
+            if window_exists {
+                if !currently_hidden || !self.hidden_by_game_state || self.needs_config_emit(false)
+                {
+                    return ReconcileAction::Hide {
+                        generation: self.lifecycle_gen,
+                        due_to_game_state: true,
+                    };
+                }
+                return ReconcileAction::None;
+            }
+            self.window_is_hidden = true;
+            self.hidden_by_game_state = true;
+            return ReconcileAction::None;
+        }
+
+        if !window_exists {
+            if self.create_retry_after.is_some_and(|until| now < until) {
+                return ReconcileAction::None;
+            }
+            return ReconcileAction::Create;
+        }
+
+        let need_show = currently_hidden || self.hidden_by_game_state;
+        let anchor = anchor_state.rect();
+        let outcome = self
+            .geometry
+            .recompute_for_anchor(FISHING_SIZE_LIMITS, anchor, scale);
+        if outcome.size_changed {
+            self.geometry_revision = self.geometry_revision.wrapping_add(1);
+        }
+        if self.geometry.has_measured_size
+            && (outcome.size_changed || outcome.fit_scale_changed || outcome.scale_factor_changed)
+        {
+            let prev_resync = self
+                .pending_layout_event
+                .as_ref()
+                .is_some_and(|prev| prev.resync_requested);
+            self.pending_layout_event = Some(build_layout_event(
+                outcome.resolved,
+                scale,
+                outcome.scale_factor_changed || prev_resync,
+            ));
+        }
+
+        let width_px = self.geometry.width_px();
+        let height_px = self.geometry.height_px();
+        let pos = compute_fishing_anchor_position(
+            anchor,
+            width_px,
+            height_px,
+            scale,
+            &self.options,
+            self.preview_custom_pos,
+        );
+        let geometry_revision = self.geometry_revision;
+        let reposition_revision = self.reposition_revision;
+        let pending_resize = self.applied_geometry_revision < geometry_revision;
+        let pending_reposition = self.applied_reposition_revision < reposition_revision;
+
+        let moved = pending_reposition
+            || need_show
+            || outcome.size_changed
+            || pending_resize
+            || self.last_anchor != Some(anchor)
+            || self.last_placed != Some(pos);
+
+        let resize = if outcome.size_changed || pending_resize {
+            Some((outcome.resolved.width_px, outcome.resolved.height_px))
+        } else {
+            None
+        };
+
+        let layout_event = self.pending_layout_event.clone();
+
+        let need_config_emit = need_show || self.needs_config_emit(true);
+
+        ReconcileAction::ShowAndUpdate {
+            generation: self.lifecycle_gen,
+            need_show,
+            resize,
+            position: if moved { Some(pos) } else { None },
+            anchor,
+            geometry_revision,
+            reposition_revision,
+            layout_event,
+            need_config_emit,
+        }
+    }
+
+    /// 原生隐藏成功后先提交快照状态并分配 `config_seq`，再由调用方在锁外广播事件，消除冷启动丢终态窗口。
+    fn commit_hide_and_prepare_emit(
+        &mut self,
+        generation: u64,
+        due_to_game_state: bool,
+    ) -> Option<(FishingOverlayOptions, u64)> {
+        if !self.is_current(generation) {
+            return None;
+        }
+        self.window_is_hidden = true;
+        self.hidden_by_game_state = due_to_game_state;
+        if self.needs_config_emit(false) {
+            self.config_seq = self.config_seq.wrapping_add(1);
+            let rev = self.options_revision;
+            let cfg = options_with_effective_visibility(&self.options, false, self.config_seq);
+            Some((cfg, rev))
+        } else {
+            None
+        }
+    }
+
+    /// 原生显示/定位/缩放完成后先提交快照与已确认修订号，再由调用方在锁外广播事件。
+
+    fn commit_show_and_prepare_emit(
+        &mut self,
+        generation: u64,
+        anchor: ScreenRect,
+        placed: Option<(i32, i32)>,
+        geometry_revision: u64,
+        reposition_revision: u64,
+        force_emit: bool,
+    ) -> Option<(FishingOverlayOptions, u64)> {
+        if !self.is_current(generation) {
+            return None;
+        }
+        self.window_is_hidden = false;
+        self.hidden_by_game_state = false;
+        self.applied_geometry_revision = self.applied_geometry_revision.max(geometry_revision);
+        self.applied_reposition_revision =
+            self.applied_reposition_revision.max(reposition_revision);
+        self.last_anchor = Some(anchor);
+        if let Some(pos) = placed {
+            self.last_placed = Some(pos);
+        }
+        if force_emit || self.needs_config_emit(true) {
+            self.config_seq = self.config_seq.wrapping_add(1);
+            let rev = self.options_revision;
+            let cfg = options_with_effective_visibility(&self.options, true, self.config_seq);
+            Some((cfg, rev))
+        } else {
+            None
+        }
+    }
+
+    /// 仅在 `window.emit("fishing-overlay-layout", ...)` 成功后清除对应的待发布局事件（新事件不被旧确认清掉）。
+    fn confirm_layout_emitted(&mut self, emitted: &OverlayLayoutEvent) {
+        if self.pending_layout_event.as_ref() == Some(emitted) {
+            self.pending_layout_event = None;
+        }
+    }
+
+    /// 仅在 `window.emit("fishing-overlay-config", ...)` 实际返回 `Ok(())` 后确认已广播修订号与可见性。
+    fn confirm_config_emitted(&mut self, emitted_revision: u64, emitted_visible: bool) {
+        if self.shutdown {
+            return;
+        }
+        self.emitted_options_revision = self.emitted_options_revision.max(emitted_revision);
+        self.emitted_visibility = Some(emitted_visible);
+    }
+
+    fn record_create_failure(&mut self, now: Instant) -> Duration {
+        self.create_failure_count = self.create_failure_count.saturating_add(1);
+        let backoff = next_create_backoff(self.create_failure_count);
+        self.create_retry_after = Some(now + backoff);
+        backoff
+    }
+
+    fn should_coordinator_exit(&self, window_exists: bool) -> bool {
+        if self.shutdown {
+            return !window_exists || self.destroying_since.is_some();
+        }
+        if self.wakeup_requested || self.destroying_since.is_some() {
+            return false;
+        }
+        if !self.options.enabled {
+            return !window_exists;
+        }
+        if !self.options.visible {
+            return !window_exists || (self.window_is_hidden && !self.needs_config_emit(false));
+        }
+        false
+    }
+
+    fn created(&mut self) -> Option<WindowId> {
+        if self.shutdown {
+            return None;
+        }
         self.window_id = self.window_id.wrapping_add(1);
         self.create_failure_count = 0;
         self.create_retry_after = None;
@@ -784,7 +940,7 @@ impl OverlayState {
         self.geometry_revision = self.geometry_revision.wrapping_add(1);
         self.cursor_sync_dirty = true;
         self.wakeup_requested = true;
-        WindowId(self.window_id)
+        Some(WindowId(self.window_id))
     }
     fn destroyed(&mut self, id: WindowId) {
         if self.window_id != id.0 {
@@ -800,10 +956,7 @@ impl OverlayState {
 }
 pub(super) fn created() -> Option<WindowId> {
     let mut st = state_pair().0.lock().unwrap();
-    if st.shutdown {
-        return None;
-    }
-    Some(st.created())
+    st.created()
 }
 pub(super) fn destroyed(id: WindowId) {
     let (lock, cvar) = state_pair();
@@ -816,159 +969,60 @@ pub(super) fn shutdown() {
     let (lock, cvar) = state_pair();
     {
         let mut st = lock.lock().unwrap();
-        st.shutdown = true;
-        st.options.enabled = false;
-        st.options.visible = false;
-        st.options.preview = false;
-        st.lifecycle_gen = st.lifecycle_gen.wrapping_add(1);
-        st.geometry.reset();
-        st.pending_layout_event = None;
-        st.drag_session = None;
-
-        st.window_is_hidden = true;
-        st.hidden_by_game_state = false;
-        st.emitted_visibility = None;
-
-        st.destroying_since = Some(Instant::now());
-        st.wakeup_requested = true;
-        st.create_failure_count = 0;
-        st.create_retry_after = None;
-        st.preview_custom_pos = None;
-        st.last_anchor = None;
-        st.last_placed = None;
+        st.shutdown(Instant::now());
     }
     cvar.notify_all();
 }
 pub(super) fn sync(options: FishingOverlayOptions) -> Option<bool> {
     let (lock, cvar) = state_pair();
     let mut st = lock.lock().unwrap();
-    if !apply_synced_options(&mut st, options) {
+    if !st.apply_synced_options(options) {
         return None;
     }
-    let need = st.options.enabled || st.destroying_since.is_some();
+    let need = st.needs_coordinator();
     cvar.notify_one();
     Some(need)
 }
 pub(super) fn snapshot() -> FishingOverlayOptions {
     let (lock, _) = state_pair();
     let st = lock.lock().unwrap();
-    build_config_snapshot(&st)
+    st.build_config_snapshot()
+}
+fn update<R>(change: impl FnOnce(&mut OverlayState) -> R) -> R {
+    let (lock, cvar) = state_pair();
+    let result = change(&mut lock.lock().unwrap());
+    cvar.notify_one();
+    result
 }
 pub(super) fn measure(measurement: Measurement) -> (ResolvedOverlayGeometry, bool) {
-    let (lock, cvar) = state_pair();
-    let mut st = lock.lock().unwrap();
-    let header = st.options.header_height;
-    let (resolved, changed) = measurement.apply(&mut st.geometry, FISHING_SIZE_LIMITS, header);
-    st.options.header_height = resolved.header_css_height;
-    st.geometry_revision = st.geometry_revision.wrapping_add(1);
-    st.reposition_revision = st.reposition_revision.wrapping_add(1);
-    st.wakeup_requested = true;
-    cvar.notify_one();
-    (resolved, changed)
+    update(|st| st.measure(measurement))
 }
 pub(super) fn begin_drag(anchor_state: OverlayAnchor) -> bool {
-    let (lock, cvar) = state_pair();
-    let mut st = lock.lock().unwrap();
-    if st.shutdown {
-        return false;
-    }
-    if let Some(kind) = classify_drag_start(&st.options, anchor_state) {
-        st.drag_session = Some(ActiveDragSession {
-            kind,
-            generation: st.lifecycle_gen,
-        });
-        st.cursor_sync_dirty = true;
-        st.wakeup_requested = true;
-        cvar.notify_one();
-        true
-    } else {
-        false
-    }
+    update(|st| st.begin_drag(anchor_state))
 }
 pub(super) fn cancel_drag() {
-    let (lock, cvar) = state_pair();
-    let mut st = lock.lock().unwrap();
-    st.drag_session = None;
-    st.cursor_sync_dirty = true;
-    st.wakeup_requested = true;
-    cvar.notify_one();
+    update(|st| st.cancel_drag())
 }
 pub(super) fn finish_drag(
     anchor_state: OverlayAnchor,
     scale: f64,
     (origin_x, origin_y): (i32, i32),
 ) -> (Option<FishingOverlayDragResult>, Option<OverlayLayoutEvent>) {
-    let anchor = anchor_state.rect();
-    let (lock, cvar) = state_pair();
-    let mut st = lock.lock().unwrap();
-    let session = st.drag_session.take();
-    st.cursor_sync_dirty = true;
-    let outcome = st
-        .geometry
-        .recompute_for_anchor(FISHING_SIZE_LIMITS, anchor, scale);
-    let width_px = st.geometry.width_px();
-    let height_px = st.geometry.height_px();
-    let (cx, cy) =
-        compute_custom_drag_offset(anchor, origin_x, origin_y, width_px, height_px, scale);
-    st.last_anchor = Some(anchor);
-    st.last_placed = Some((origin_x, origin_y));
-    st.wakeup_requested = true;
-    if outcome.size_changed {
-        st.geometry_revision = st.geometry_revision.wrapping_add(1);
-    }
-
-    let finish_outcome =
-        decide_drag_finish(session, st.lifecycle_gen, st.options.preview, anchor_state);
-    let persist = match finish_outcome {
-        DragFinishOutcome::PersistGameOffset => {
-            st.preview_custom_pos = None;
-            st.options.position = "custom".to_string();
-            st.options.custom_x = Some(cx);
-            st.options.custom_y = Some(cy);
-            Some(FishingOverlayDragResult {
-                position: "custom".to_string(),
-                custom_x: cx,
-                custom_y: cy,
-            })
-        }
-        DragFinishOutcome::StoreTransientPreview => {
-            st.preview_custom_pos = Some((cx, cy));
-            None
-        }
-        DragFinishOutcome::Discard => {
-            st.reposition_revision = st.reposition_revision.wrapping_add(1);
-            None
-        }
-    };
-
-    let layout = if st.geometry.has_measured_size
-        && (outcome.size_changed || outcome.fit_scale_changed || outcome.scale_factor_changed)
-    {
-        Some(build_layout_event(
-            outcome.resolved,
-            scale,
-            outcome.scale_factor_changed,
-        ))
-    } else {
-        None
-    };
-    cvar.notify_one();
-
-    (persist, layout)
+    update(|st| st.finish_drag(anchor_state, scale, (origin_x, origin_y)))
 }
 pub(super) fn may_focus_game() -> bool {
-    !state_pair().0.lock().unwrap().options.preview
+    state_pair().0.lock().unwrap().may_focus_game()
 }
 
 pub(super) fn hidden(
     generation: u64,
     due_to_game_state: bool,
 ) -> Option<(FishingOverlayOptions, u64)> {
-    commit_hide_and_prepare_emit(
-        &mut state_pair().0.lock().unwrap(),
-        generation,
-        due_to_game_state,
-    )
+    state_pair()
+        .0
+        .lock()
+        .unwrap()
+        .commit_hide_and_prepare_emit(generation, due_to_game_state)
 }
 pub(super) fn shown(
     generation: u64,
@@ -978,8 +1032,7 @@ pub(super) fn shown(
     reposition_revision: u64,
     need_config_emit: bool,
 ) -> Option<(FishingOverlayOptions, u64)> {
-    commit_show_and_prepare_emit(
-        &mut state_pair().0.lock().unwrap(),
+    state_pair().0.lock().unwrap().commit_show_and_prepare_emit(
         generation,
         anchor,
         position,
@@ -989,10 +1042,14 @@ pub(super) fn shown(
     )
 }
 pub(super) fn layout_sent(event: &OverlayLayoutEvent) {
-    confirm_layout_emitted(&mut state_pair().0.lock().unwrap(), event)
+    state_pair().0.lock().unwrap().confirm_layout_emitted(event)
 }
 pub(super) fn config_sent(rev: u64, visible: bool) {
-    confirm_config_emitted(&mut state_pair().0.lock().unwrap(), rev, visible)
+    state_pair()
+        .0
+        .lock()
+        .unwrap()
+        .confirm_config_emitted(rev, visible)
 }
 #[cfg(test)]
 mod tests;

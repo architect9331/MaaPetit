@@ -101,17 +101,14 @@ fn sync_options_does_not_overwrite_measured_header_height_or_physical_hitbox() {
     );
     assert_eq!(st.geometry.header_height_px(), 62);
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            header_height: 36.0,
-            sync_session: Some(1),
-            sync_seq: Some(1),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        header_height: 36.0,
+        sync_session: Some(1),
+        sync_seq: Some(1),
+        ..Default::default()
+    },));
     assert_eq!(st.options.header_height, 41.0);
     assert_eq!(st.geometry.header_height_px(), 62);
 }
@@ -194,23 +191,19 @@ fn same_generation_config_update_during_show_is_not_swallowed() {
     let game = test_rect();
 
     // 1. 接收配置 A（opacity=0.8）并规划 ShowAndUpdate
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            opacity: 0.8,
-            sync_session: Some(1),
-            sync_seq: Some(1),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        opacity: 0.8,
+        sync_session: Some(1),
+        sync_seq: Some(1),
+        ..Default::default()
+    },));
 
     st.window_is_hidden = false;
     let gen_a = st.lifecycle_gen;
 
-    let (geom_rev, repo_rev) = match plan_reconcile_step(
-        &mut st,
+    let (geom_rev, repo_rev) = match st.plan_reconcile_step(
         true,
         Some(true),
         OverlayAnchor::GameActive(game),
@@ -231,29 +224,26 @@ fn same_generation_config_update_during_show_is_not_swallowed() {
     };
 
     // 2. 先提交配置 A 并准备广播载荷（尚未确认 emit）
-    let (cfg_a, rev_a) =
-        commit_show_and_prepare_emit(&mut st, gen_a, game, None, geom_rev, repo_rev, true).unwrap();
+    let (cfg_a, rev_a) = st
+        .commit_show_and_prepare_emit(gen_a, game, None, geom_rev, repo_rev, true)
+        .unwrap();
     assert_eq!(cfg_a.opacity, 0.8);
 
     // 3. 模拟锁外广播配置 A 期间收到同代次配置 B（opacity=0.9）
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            opacity: 0.9,
-            sync_session: Some(1),
-            sync_seq: Some(2),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        opacity: 0.9,
+        sync_session: Some(1),
+        sync_seq: Some(2),
+        ..Default::default()
+    },));
     assert_eq!(st.lifecycle_gen, gen_a);
     assert!(st.options_revision > rev_a);
 
     // 4. 配置 A 广播完成并确认 rev_a：因为 emitted_options_revision == rev_a < options_revision，下一轮必须继续广播配置 B
-    confirm_config_emitted(&mut st, rev_a, true);
-    match plan_reconcile_step(
-        &mut st,
+    st.confirm_config_emitted(rev_a, true);
+    match st.plan_reconcile_step(
         true,
         Some(true),
         OverlayAnchor::GameActive(game),
@@ -279,17 +269,14 @@ fn cancelled_anchor_resize_preserves_pending_resize_and_layout_event_next_round(
         bottom: 80 + 400,
     };
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            preview: false,
-            sync_session: Some(1),
-            sync_seq: Some(1),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        preview: false,
+        sync_session: Some(1),
+        sync_seq: Some(1),
+        ..Default::default()
+    },));
 
     st.window_is_hidden = false;
     st.emitted_visibility = Some(true);
@@ -308,8 +295,7 @@ fn cancelled_anchor_resize_preserves_pending_resize_and_layout_event_next_round(
     st.applied_geometry_revision = st.geometry_revision;
 
     // 1. 游戏窗口缩小，规划出 resize + layout_event（但执行前被新代次取消）
-    let (planned_resize, planned_layout) = match plan_reconcile_step(
-        &mut st,
+    let (planned_resize, planned_layout) = match st.plan_reconcile_step(
         true,
         Some(true),
         OverlayAnchor::GameActive(tiny_game),
@@ -329,21 +315,17 @@ fn cancelled_anchor_resize_preserves_pending_resize_and_layout_event_next_round(
     };
     assert!(planned_layout.fit_scale < 1.0);
     // 动作取消，未调用 commit_show_and_prepare_emit / confirm_layout_emitted
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            preview: true,
-            sync_session: Some(1),
-            sync_seq: Some(2),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        preview: true,
+        sync_session: Some(1),
+        sync_seq: Some(2),
+        ..Default::default()
+    },));
 
     // 2. 下一轮面对同一个缩小后的游戏客户区，即使 geometry.resolved 未再变化，也必须继续给出 resize 与 layout_event
-    match plan_reconcile_step(
-        &mut st,
+    match st.plan_reconcile_step(
         true,
         Some(true),
         OverlayAnchor::GameActive(tiny_game),
@@ -364,8 +346,7 @@ fn cancelled_anchor_resize_preserves_pending_resize_and_layout_event_next_round(
             assert_eq!(resize, Some(planned_resize));
             let evt = layout_event.expect("pending layout event must be preserved");
             assert_eq!(evt, planned_layout);
-            commit_show_and_prepare_emit(
-                &mut st,
+            st.commit_show_and_prepare_emit(
                 generation,
                 anchor,
                 position,
@@ -373,7 +354,7 @@ fn cancelled_anchor_resize_preserves_pending_resize_and_layout_event_next_round(
                 reposition_revision,
                 false,
             );
-            confirm_layout_emitted(&mut st, &evt);
+            st.confirm_layout_emitted(&evt);
             assert!(st.pending_layout_event.is_none());
             assert_eq!(st.applied_geometry_revision, st.geometry_revision);
         }
@@ -386,23 +367,19 @@ fn failed_show_leaves_wakeup_cleared_so_coordinator_waits_instead_of_spinning() 
     let mut st = OverlayState::default();
     let game = test_rect();
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            sync_session: Some(1),
-            sync_seq: Some(1),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        sync_session: Some(1),
+        sync_seq: Some(1),
+        ..Default::default()
+    },));
 
     st.window_is_hidden = true;
 
     // 规划 ShowAndUpdate 消费掉 wakeup_requested；若 show_no_activate 返回 false 则不提交且不置 wakeup_requested
     assert!(matches!(
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             true,
             Some(false),
             OverlayAnchor::GameActive(game),
@@ -424,23 +401,19 @@ fn concurrent_measurement_during_show_is_not_cleared_by_old_commit() {
     let mut st = OverlayState::default();
     let game = test_rect();
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            sync_session: Some(1),
-            sync_seq: Some(1),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        sync_session: Some(1),
+        sync_seq: Some(1),
+        ..Default::default()
+    },));
 
     st.window_is_hidden = false;
     let gen = st.lifecycle_gen;
 
     // 1. 规划旧尺寸动作（geometry_revision = 0）
-    let (old_geom_rev, old_repo_rev) = match plan_reconcile_step(
-        &mut st,
+    let (old_geom_rev, old_repo_rev) = match st.plan_reconcile_step(
         true,
         Some(true),
         OverlayAnchor::GameActive(game),
@@ -472,12 +445,11 @@ fn concurrent_measurement_during_show_is_not_cleared_by_old_commit() {
     st.reposition_revision += 1;
 
     // 3. 旧动作提交：只能确认 old_geom_rev，绝不能吞掉新尺寸修订号
-    commit_show_and_prepare_emit(&mut st, gen, game, None, old_geom_rev, old_repo_rev, false);
+    st.commit_show_and_prepare_emit(gen, game, None, old_geom_rev, old_repo_rev, false);
     assert!(st.applied_geometry_revision < st.geometry_revision);
 
     // 4. 下一轮即使 geometry.resolved 已经是新尺寸（outcome.size_changed=false），也必须产生 resize
-    match plan_reconcile_step(
-        &mut st,
+    match st.plan_reconcile_step(
         true,
         Some(true),
         OverlayAnchor::GameActive(game),
@@ -497,35 +469,33 @@ fn commit_before_emit_guarantees_snapshot_sees_effective_state_and_seq_even_if_e
     let mut st = OverlayState::default();
     let game = test_rect();
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            sync_session: Some(1),
-            sync_seq: Some(1),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        sync_session: Some(1),
+        sync_seq: Some(1),
+        ..Default::default()
+    },));
 
     st.window_is_hidden = true;
     let gen = st.lifecycle_gen;
 
     // 1. 原生 show 成功后先调用 commit_show_and_prepare_emit（尚未调用 window.emit）
-    let (emitted_cfg, rev) =
-        commit_show_and_prepare_emit(&mut st, gen, game, Some((10, 20)), 0, 1, true).unwrap();
+    let (emitted_cfg, rev) = st
+        .commit_show_and_prepare_emit(gen, game, Some((10, 20)), 0, 1, true)
+        .unwrap();
     assert!(emitted_cfg.visible);
     assert!(emitted_cfg.config_seq >= 1);
 
     // 2. 即使前端错过事件、紧接着读取 get_fishing_overlay_config 快照，也必然看到一致的 visible 与序号
-    let snapshot = build_config_snapshot(&st);
+    let snapshot = st.build_config_snapshot();
     assert!(snapshot.visible);
     assert_eq!(snapshot.config_seq, emitted_cfg.config_seq);
 
     // 3. 若广播失败（不调用 confirm_config_emitted），仍保持待重试；广播成功后才确认
-    assert!(needs_config_emit(&st, true));
-    confirm_config_emitted(&mut st, rev, true);
-    assert!(!needs_config_emit(&st, true));
+    assert!(st.needs_config_emit(true));
+    st.confirm_config_emitted(rev, true);
+    assert!(!st.needs_config_emit(true));
 }
 
 #[test]
@@ -533,16 +503,13 @@ fn bidirectional_native_visibility_heals_stuck_visible_window_when_cache_says_hi
     let mut st = OverlayState::default();
     let work = work_rect();
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            sync_session: Some(1),
-            sync_seq: Some(1),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        sync_session: Some(1),
+        sync_seq: Some(1),
+        ..Default::default()
+    },));
     // 内存缓存误以为已隐藏且已广播，但原生窗口实际仍可见（native_visible = Some(true)）
 
     st.window_is_hidden = true;
@@ -551,8 +518,7 @@ fn bidirectional_native_visibility_heals_stuck_visible_window_when_cache_says_hi
     st.emitted_options_revision = st.options_revision;
 
     assert!(matches!(
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             true,
             Some(true),
             OverlayAnchor::GameMinimized(work),
@@ -572,19 +538,15 @@ fn wait_destroy_blocks_recreate_until_destroyed_or_timeout() {
     let mut st = OverlayState::default();
     let work = work_rect();
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: false,
-            visible: false,
-            sync_session: Some(1),
-            sync_seq: Some(1),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: false,
+        visible: false,
+        sync_session: Some(1),
+        sync_seq: Some(1),
+        ..Default::default()
+    },));
     assert_eq!(
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             true,
             Some(true),
             OverlayAnchor::NoGameWindow(work),
@@ -596,20 +558,16 @@ fn wait_destroy_blocks_recreate_until_destroyed_or_timeout() {
     );
 
     // 异步销毁中重新开启预览：旧窗口仍在，必须 WaitDestroy
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            preview: true,
-            sync_session: Some(1),
-            sync_seq: Some(2),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        preview: true,
+        sync_session: Some(1),
+        sync_seq: Some(2),
+        ..Default::default()
+    },));
     assert_eq!(
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             true,
             Some(false),
             OverlayAnchor::NoGameWindow(work),
@@ -622,8 +580,7 @@ fn wait_destroy_blocks_recreate_until_destroyed_or_timeout() {
 
     // 收到 Destroyed（window_exists=false）后立即建窗
     assert!(matches!(
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             false,
             None,
             OverlayAnchor::NoGameWindow(work),
@@ -638,8 +595,7 @@ fn wait_destroy_blocks_recreate_until_destroyed_or_timeout() {
     let now = Instant::now();
     st.destroying_since = Some(now);
     assert!(matches!(
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             true,
             Some(false),
             OverlayAnchor::NoGameWindow(work),
@@ -660,23 +616,19 @@ fn cancelled_show_does_not_mark_window_visible_and_retries_show_next_round() {
     let mut st = OverlayState::default();
     let game = test_rect();
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            preview: false,
-            sync_session: Some(1),
-            sync_seq: Some(1),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        preview: false,
+        sync_session: Some(1),
+        sync_seq: Some(1),
+        ..Default::default()
+    },));
 
     st.window_is_hidden = true;
     st.hidden_by_game_state = true;
 
-    let first_gen = match plan_reconcile_step(
-        &mut st,
+    let first_gen = match st.plan_reconcile_step(
         true,
         Some(false),
         OverlayAnchor::GameActive(game),
@@ -696,26 +648,21 @@ fn cancelled_show_does_not_mark_window_visible_and_retries_show_next_round() {
     };
     assert!(st.window_is_hidden);
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            preview: true,
-            sync_session: Some(1),
-            sync_seq: Some(2),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        preview: true,
+        sync_session: Some(1),
+        sync_seq: Some(2),
+        ..Default::default()
+    },));
     assert_ne!(st.lifecycle_gen, first_gen);
-    assert!(
-        commit_show_and_prepare_emit(&mut st, first_gen, game, Some((10, 10)), 0, 1, true)
-            .is_none()
-    );
+    assert!(st
+        .commit_show_and_prepare_emit(first_gen, game, Some((10, 10)), 0, 1, true)
+        .is_none());
     assert!(st.window_is_hidden);
 
-    match plan_reconcile_step(
-        &mut st,
+    match st.plan_reconcile_step(
         true,
         Some(false),
         OverlayAnchor::GameActive(game),
@@ -732,18 +679,18 @@ fn cancelled_show_does_not_mark_window_visible_and_retries_show_next_round() {
         } => {
             assert_eq!(generation, st.lifecycle_gen);
             assert!(need_show);
-            let (cfg, rev) = commit_show_and_prepare_emit(
-                &mut st,
-                generation,
-                game,
-                Some((10, 10)),
-                geometry_revision,
-                reposition_revision,
-                true,
-            )
-            .expect("must prepare visible=true config");
+            let (cfg, rev) = st
+                .commit_show_and_prepare_emit(
+                    generation,
+                    game,
+                    Some((10, 10)),
+                    geometry_revision,
+                    reposition_revision,
+                    true,
+                )
+                .expect("must prepare visible=true config");
             assert!(cfg.visible);
-            confirm_config_emitted(&mut st, rev, true);
+            st.confirm_config_emitted(rev, true);
             assert!(!st.window_is_hidden);
         }
         other => panic!("expected ShowAndUpdate on retry, got {other:?}"),
@@ -756,22 +703,18 @@ fn reconcile_lifecycle_no_game_to_launch_minimize_restore_and_exit() {
     let game = test_rect();
     let work = work_rect();
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            preview: false,
-            sync_session: Some(1),
-            sync_seq: Some(1),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        preview: false,
+        sync_session: Some(1),
+        sync_seq: Some(1),
+        ..Default::default()
+    },));
 
     // 1. 游戏未启动：不建窗
     assert_eq!(
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             false,
             None,
             OverlayAnchor::NoGameWindow(work),
@@ -785,8 +728,7 @@ fn reconcile_lifecycle_no_game_to_launch_minimize_restore_and_exit() {
 
     // 2. 游戏窗口出现但客户区尚未就绪：仍不建窗
     assert_eq!(
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             false,
             None,
             OverlayAnchor::GameNotReady(work),
@@ -799,8 +741,7 @@ fn reconcile_lifecycle_no_game_to_launch_minimize_restore_and_exit() {
 
     // 3. 游戏窗口就绪：按需建窗
     assert!(matches!(
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             false,
             None,
             OverlayAnchor::GameActive(game),
@@ -817,8 +758,7 @@ fn reconcile_lifecycle_no_game_to_launch_minimize_restore_and_exit() {
     st.emitted_options_revision = st.options_revision;
 
     // 4. 游戏最小化：隐藏、先提交后广播，确认后不再重复 Hide
-    let hide_seq = match plan_reconcile_step(
-        &mut st,
+    let hide_seq = match st.plan_reconcile_step(
         true,
         Some(true),
         OverlayAnchor::GameMinimized(work),
@@ -831,17 +771,17 @@ fn reconcile_lifecycle_no_game_to_launch_minimize_restore_and_exit() {
             due_to_game_state,
         } => {
             assert!(due_to_game_state);
-            let (cfg, rev) =
-                commit_hide_and_prepare_emit(&mut st, generation, due_to_game_state).unwrap();
+            let (cfg, rev) = st
+                .commit_hide_and_prepare_emit(generation, due_to_game_state)
+                .unwrap();
             assert!(!cfg.visible);
-            confirm_config_emitted(&mut st, rev, false);
+            st.confirm_config_emitted(rev, false);
             cfg.config_seq
         }
         other => panic!("expected Hide, got {other:?}"),
     };
     assert_eq!(
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             true,
             Some(false),
             OverlayAnchor::GameMinimized(work),
@@ -853,8 +793,7 @@ fn reconcile_lifecycle_no_game_to_launch_minimize_restore_and_exit() {
     );
 
     // 5. 游戏恢复：重新显示并携带更高 config_seq
-    match plan_reconcile_step(
-        &mut st,
+    match st.plan_reconcile_step(
         true,
         Some(false),
         OverlayAnchor::GameActive(game),
@@ -874,27 +813,26 @@ fn reconcile_lifecycle_no_game_to_launch_minimize_restore_and_exit() {
         } => {
             assert!(need_show);
             assert!(need_config_emit);
-            let (cfg, rev) = commit_show_and_prepare_emit(
-                &mut st,
-                generation,
-                anchor,
-                position,
-                geometry_revision,
-                reposition_revision,
-                need_config_emit,
-            )
-            .unwrap();
+            let (cfg, rev) = st
+                .commit_show_and_prepare_emit(
+                    generation,
+                    anchor,
+                    position,
+                    geometry_revision,
+                    reposition_revision,
+                    need_config_emit,
+                )
+                .unwrap();
             assert!(cfg.visible);
             assert!(cfg.config_seq > hide_seq);
-            confirm_config_emitted(&mut st, rev, true);
+            st.confirm_config_emitted(rev, true);
         }
         other => panic!("expected ShowAndUpdate, got {other:?}"),
     }
 
     // 6. 游戏退出：再次隐藏
     assert!(matches!(
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             true,
             Some(true),
             OverlayAnchor::NoGameWindow(work),
@@ -913,55 +851,43 @@ fn reconcile_lifecycle_no_game_to_launch_minimize_restore_and_exit() {
 fn sync_session_resets_seq_on_remount_and_rejects_old_session_in_flight() {
     let mut st = OverlayState::default();
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            preview: true,
-            sync_session: Some(1),
-            sync_seq: Some(30),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        preview: true,
+        sync_session: Some(1),
+        sync_seq: Some(30),
+        ..Default::default()
+    },));
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: false,
-            visible: false,
-            preview: false,
-            sync_session: Some(2),
-            sync_seq: Some(1),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: false,
+        visible: false,
+        preview: false,
+        sync_session: Some(2),
+        sync_seq: Some(1),
+        ..Default::default()
+    },));
     assert!(!st.options.enabled);
     assert!(!st.options.preview);
 
-    assert!(!apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            preview: true,
-            sync_session: Some(1),
-            sync_seq: Some(31),
-            ..Default::default()
-        },
-    ));
+    assert!(!st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        preview: true,
+        sync_session: Some(1),
+        sync_seq: Some(31),
+        ..Default::default()
+    },));
     assert!(!st.options.enabled);
 
-    assert!(!apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            sync_session: Some(2),
-            sync_seq: Some(0),
-            ..Default::default()
-        },
-    ));
+    assert!(!st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        sync_session: Some(2),
+        sync_seq: Some(0),
+        ..Default::default()
+    },));
     assert!(!st.options.enabled);
 }
 
@@ -1055,22 +981,18 @@ fn create_failure_applies_bounded_backoff_and_prevents_busy_retry_loop() {
     let mut st = OverlayState::default();
     let work = work_rect();
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            preview: true,
-            sync_session: Some(1),
-            sync_seq: Some(1),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        preview: true,
+        sync_session: Some(1),
+        sync_seq: Some(1),
+        ..Default::default()
+    },));
     assert!(st.wakeup_requested);
 
     assert!(matches!(
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             false,
             None,
             OverlayAnchor::NoGameWindow(work),
@@ -1083,13 +1005,9 @@ fn create_failure_applies_bounded_backoff_and_prevents_busy_retry_loop() {
     assert!(!st.wakeup_requested);
 
     let t0 = Instant::now();
+    assert_eq!(st.record_create_failure(t0), Duration::from_millis(250));
     assert_eq!(
-        record_create_failure(&mut st, t0),
-        Duration::from_millis(250)
-    );
-    assert_eq!(
-        plan_reconcile_step(
-            &mut st,
+        st.plan_reconcile_step(
             false,
             None,
             OverlayAnchor::NoGameWindow(work),
@@ -1101,79 +1019,55 @@ fn create_failure_applies_bounded_backoff_and_prevents_busy_retry_loop() {
     );
     assert!(!st.wakeup_requested);
 
-    assert_eq!(
-        record_create_failure(&mut st, t0),
-        Duration::from_millis(500)
-    );
-    assert_eq!(
-        record_create_failure(&mut st, t0),
-        Duration::from_millis(1000)
-    );
-    assert_eq!(
-        record_create_failure(&mut st, t0),
-        Duration::from_millis(2000)
-    );
-    assert_eq!(
-        record_create_failure(&mut st, t0),
-        Duration::from_millis(4000)
-    );
-    assert_eq!(
-        record_create_failure(&mut st, t0),
-        Duration::from_millis(5000)
-    );
-    assert_eq!(
-        record_create_failure(&mut st, t0),
-        Duration::from_millis(5000)
-    );
+    assert_eq!(st.record_create_failure(t0), Duration::from_millis(500));
+    assert_eq!(st.record_create_failure(t0), Duration::from_millis(1000));
+    assert_eq!(st.record_create_failure(t0), Duration::from_millis(2000));
+    assert_eq!(st.record_create_failure(t0), Duration::from_millis(4000));
+    assert_eq!(st.record_create_failure(t0), Duration::from_millis(5000));
+    assert_eq!(st.record_create_failure(t0), Duration::from_millis(5000));
 }
 
 #[test]
 fn preview_reset_nonce_clears_transient_preview_offset_even_when_position_unchanged() {
     let mut st = OverlayState::default();
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            position: "top-right".into(),
-            preview: true,
-            preview_reset_nonce: Some(0),
-            sync_session: Some(1),
-            sync_seq: Some(1),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        position: "top-right".into(),
+        preview: true,
+        preview_reset_nonce: Some(0),
+        sync_session: Some(1),
+        sync_seq: Some(1),
+        ..Default::default()
+    },));
     st.preview_custom_pos = Some((300.0, 400.0));
 
-    assert!(apply_synced_options(
-        &mut st,
-        FishingOverlayOptions {
-            enabled: true,
-            visible: true,
-            position: "top-right".into(),
-            preview: true,
-            preview_reset_nonce: Some(1),
-            sync_session: Some(1),
-            sync_seq: Some(2),
-            ..Default::default()
-        },
-    ));
+    assert!(st.apply_synced_options(FishingOverlayOptions {
+        enabled: true,
+        visible: true,
+        position: "top-right".into(),
+        preview: true,
+        preview_reset_nonce: Some(1),
+        sync_session: Some(1),
+        sync_seq: Some(2),
+        ..Default::default()
+    },));
     assert_eq!(st.preview_custom_pos, None);
 }
 
 #[test]
 fn destroyed_callback_only_invalidates_its_own_window() {
     let mut st = OverlayState::default();
-    let old = st.created();
-    let current = st.created();
+    let old = st.created().unwrap();
+    let current = st.created().unwrap();
     let generation = st.lifecycle_gen;
     st.window_is_hidden = false;
     st.destroyed(old);
     assert!(!st.window_is_hidden);
     assert_eq!(generation, st.lifecycle_gen);
     st.destroyed(current);
-    assert!(
-        commit_show_and_prepare_emit(&mut st, generation, test_rect(), None, 0, 0, true).is_none()
-    );
+    assert!(st
+        .commit_show_and_prepare_emit(generation, test_rect(), None, 0, 0, true)
+        .is_none());
     assert!(st.window_is_hidden);
 }
