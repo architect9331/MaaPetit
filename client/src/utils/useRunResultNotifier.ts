@@ -322,12 +322,16 @@ export function createRunResultNotifier(): () => void {
     const instance = latest.instances.find((item) => item.id === instanceId);
     const generation = runGeneration.get(instanceId);
     const progress = timers.get(instanceId);
+    const maaTaskId = status === 'progress' && progress
+      ? latest.findMaaTaskIdBySelectedTaskId(instanceId, progress.taskId)
+      : null;
     const fishing = startedAt === undefined || delivery.includeFishingStats === false
       ? null
       : status === 'progress'
         ? await loadFishingAggregate(
-            startedAt, endedAt, 'coastal_progress',
-            progress && latest.findMaaTaskIdBySelectedTaskId(instanceId, progress.taskId),
+            // 任务可能早于前端收到 running 或重设计时器，编号匹配时以本轮启动时间为下界。
+            maaTaskId ? runStartedAt.get(instanceId) ?? startedAt : startedAt,
+            endedAt, 'coastal_progress', maaTaskId,
           )
         : await loadFishingAggregate(startedAt, endedAt);
     const current = useAppStore.getState();
