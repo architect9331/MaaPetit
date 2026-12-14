@@ -275,6 +275,28 @@ mod tests {
     use axum::body::Body;
     use tower::ServiceExt;
 
+    #[tokio::test(start_paused = true)]
+    async fn only_the_original_session_and_run_extend_preparation() {
+        let sessions = Sessions::default();
+        let connect = || {
+            let key = sessions.redeem(&sessions.issue(), "test").unwrap();
+            sessions.lease(&key).unwrap()
+        };
+        let owner = connect();
+        let other = connect();
+        let start = Instant::now();
+        let timeout = owner.clone().preparation_expired("run".into());
+        let heartbeat = async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            owner.renew("run".into());
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            owner.renew("previous".into());
+            other.renew("run".into());
+        };
+        tokio::join!(timeout, heartbeat);
+        assert_eq!(start.elapsed().as_secs(), 150);
+    }
+
     #[tokio::test]
     async fn pairing_is_single_use_and_revocation_ends_leases() {
         let sessions = Arc::new(Sessions::default());

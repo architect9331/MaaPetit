@@ -36,4 +36,5 @@ tower-http = { version = "0.5", features = ["cors", "fs"] }
 windows = { workspace = true, features = ["Win32_Foundation"] }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 tower = {version="0.5",features=["util"]}

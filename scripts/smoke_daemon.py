@@ -222,6 +222,17 @@ def exercise(base: Path) -> None:
             assert history[0]["id"] == state["active_run"]["id"]
             assert history[0]["id"] != history[1]["id"]
             assert isinstance(json.loads(request("/api/system/locked")), bool)
+            self_stop = json.loads(request(prefix + "/tasks/begin", {}))
+            action = {
+                "action": "Custom",
+                "custom_action": "MXU_KILLPROC_ACTION",
+                "custom_action_param": {"kill_self": True},
+            }
+            stop_task = {**task, "pipeline_override": json.dumps({"Probe": action})}
+            request(prefix + "/tasks/start", {"tasks": [stop_task], "cwd": ".", "run_id": self_stop})
+            wait_for("Finished smoke: sendWhenStopped", 4)
+            stopped = json.loads(request("/api/runs"))[0]
+            assert stopped["id"] == self_stop and stopped["outcome"] == "stopped"
             successor = json.loads(request(prefix + "/tasks/begin", {}))
             assert successor != run
             assert json.loads(request(prefix + "/tasks/stop", {"run_id": run})) == "noLongerActive"
