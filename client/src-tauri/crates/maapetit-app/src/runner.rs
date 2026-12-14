@@ -6,8 +6,8 @@ use super::{
     schedule, RunPlan,
 };
 use maapetit_config::AppConfigState;
-use maapetit_maa::{self as maa, ControllerConfig, EventBus, MaaState, TaskStart};
-use serde_json::{json, Value};
+use maapetit_maa::{self as maa, EventBus, MaaState, TaskStart};
+use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
 /// Resolve a declared controller or resource without accepting client-supplied paths.
@@ -17,73 +17,6 @@ fn named<'a>(candidates: &'a [Value], name: &Value) -> Result<&'a Value, String>
         None => candidates.first(),
     };
     selected.ok_or_else(|| format!("未找到项目定义 {name}"))
-}
-
-/// Discover fresh handles on every reconnect. Never persist an HWND or PipeWire node.
-async fn discover(
-    maa: Arc<MaaState>,
-    definition: &Value,
-    device: &Value,
-) -> Result<ControllerConfig, String> {
-    let side = definition["display_short_side"]
-        .as_i64()
-        .and_then(|n| i32::try_from(n).ok());
-    match definition["type"].as_str() {
-        Some("Win32") => {
-            let win = &definition["win32"];
-            let windows = maa::find_win32_windows(
-                maa,
-                win["class_regex"].as_str().map(str::to_owned),
-                win["window_regex"].as_str().map(str::to_owned),
-            )
-            .await?;
-            let mut candidates = windows.iter().filter(|v| {
-                device["windowName"]
-                    .as_str()
-                    .is_none_or(|s| s.is_empty() || s == v.window_name)
-            });
-            let window = candidates.next().ok_or("未发现匹配的游戏窗口")?;
-            if candidates.next().is_some() {
-                return Err("多个窗口匹配，无法自动选择".into());
-            }
-            let capture = |name: &Value| match name.as_str() {
-                Some("FramePool") => Ok(2),
-                Some("GDI") => Ok(1),
-                Some("DXGI_DesktopDup_Window") => Ok(8),
-                Some("PrintWindow") => Ok(16),
-                Some("ScreenDC") => Ok(32),
-                _ => Err("未知截图方式"),
-            };
-            let input = |name: &Value| match name.as_str() {
-                Some("Seize") => Ok(1),
-                Some("SendMessage") => Ok(2),
-                Some("PostMessage") => Ok(4),
-                _ => Err("未知输入方式"),
-            };
-            Ok(ControllerConfig::Win32 {
-                handle: window.handle,
-                screencap_method: capture(&win["screencap"])?,
-                screencap_fallbacks: items(&win["screencap_fallbacks"])
-                    .iter()
-                    .map(capture)
-                    .collect::<Result<_, _>>()?,
-                mouse_method: input(&win["mouse"])?,
-                keyboard_method: input(&win["keyboard"])?,
-                display_short_side: side,
-                hdr_mode: None,
-                hdr_brightness: None,
-                hdr_proxy: None,
-            })
-        }
-        Some("Linux") if definition["linux"]["pipewire_source"] == "Gamescope" => {
-            let instances = maa::find_gamescope_instances(maa).await?;
-            let [target] = instances.as_slice() else {
-                return Err("需要唯一的 Gamescope 实例".into());
-            };
-            serde_json::from_value(json!({"type":"Linux","screencap_method":4,"input_method":4,"pipewire_source":"Gamescope","pw_node_id":target.pipewire_node_id,"eis_socket_path":target.eis_socket_path,"use_win32_vk_code":definition["linux"]["use_win32_vk_code"],"display_short_side":side})).map_err(|e|e.to_string())
-        }
-        _ => Err("控制器需要交互式连接".into()),
-    }
 }
 
 /// Borrow host-owned services for the lifetime of a scheduled run.
@@ -145,9 +78,7 @@ impl Runner {
         }
         let controller = named(project.controllers, &instance["controllerName"])?;
         let resource = named(project.resources, &instance["resourceName"])?;
-        if controller["permission_required"] == true && !maapetit_core::is_elevated() {
-            return Err("当前控制器需要管理员权限".into());
-        }
+        super::device::check(controller)?;
         let options = Options {
             project,
             controller,
@@ -203,11 +134,13 @@ impl Runner {
                 return Err("游戏启动失败".into());
             }
         }
+        let mut reconnect = queue.launch.is_some();
         for action in items(&instance["preActions"])
             .iter()
             .filter(|a| a["enabled"] == true)
         {
             permit.check()?;
+            reconnect = true;
             let key = action["id"].as_str().ok_or("前置操作缺少标识")?;
             if super::prepare::action(&self.config, &self.maa, id, run_id, key).await? != 0 {
                 return Err("前置操作失败".into());
@@ -219,8 +152,17 @@ impl Runner {
         });
         permit.check()?;
         let state = maa::get_instance_state(&self.maa, id)?;
-        if !state.connected {
-            let config = discover(self.maa.clone(), controller, &instance["savedDevice"]).await?;
+        if reconnect || !state.connected {
+            let config = super::device::ready(
+                &self.maa,
+                controller,
+                &instance["savedDevice"],
+                reconnect.then_some(&config["settings"]),
+                permit.signal(),
+            )
+            .await?;
+            permit.check()?;
+            super::device::check(controller)?;
             maa::connect_controller(
                 self.maa.clone(),
                 id.to_owned(),
@@ -592,6 +534,7 @@ pub async fn start_interactive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     #[tokio::test]
     async fn preparation_history_distinguishes_cancellation_from_failure() {
         use maa::StopReason::*;

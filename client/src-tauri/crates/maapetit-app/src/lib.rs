@@ -226,6 +226,7 @@ mod tests {
 }
 
 mod delivery;
+mod device;
 pub mod history;
 mod options;
 pub mod preflight;
