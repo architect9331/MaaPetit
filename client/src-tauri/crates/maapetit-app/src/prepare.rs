@@ -279,6 +279,11 @@ impl super::RunPlan {
                 return Err("提交前配置已变化".into());
             }
             let saved = Saved::resolve(store, &snapshot, &request.instance_id)?;
+            // Saved runs use the same project defaults as schedules. Explicit requests
+            // still go through the allowlist in RunPlan::parse.
+            if request.agent_configs.is_none() {
+                request.agent_configs = Some(super::project_agents(saved.options.project.agents)?);
+            }
             let ids = request
                 .tasks
                 .iter()

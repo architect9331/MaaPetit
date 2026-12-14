@@ -107,13 +107,7 @@ impl Runner {
             return Err(format!("运行前检查需要确认: {reminders:?}"));
         }
         let queue = saved.options.compile(saved.instance, None)?;
-        let agents = project
-            .agents
-            .map(super::declared_agents)
-            .unwrap_or_default();
-        if project.agents.is_some_and(|a| !a.is_null()) && agents.is_empty() {
-            return Err("无法解析项目 Agent".into());
-        }
+        let agents = super::project_agents(project.agents)?;
         let env = [
             ("PI_INTERFACE_VERSION", "v2.10.1".to_owned()),
             ("PI_CLIENT_NAME", "MaaPetit".to_owned()),

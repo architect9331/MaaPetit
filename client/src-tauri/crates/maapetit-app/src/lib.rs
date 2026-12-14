@@ -122,6 +122,17 @@ impl RunPlan {
         Ok(Self(request))
     }
 }
+fn project_agents(agents: Option<&serde_json::Value>) -> Result<Vec<AgentConfig>, &'static str> {
+    let Some(value) = agents.filter(|value| !value.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let declared = declared_agents(value);
+    if declared.is_empty() {
+        return Err("无法解析项目 Agent");
+    }
+    Ok(declared)
+}
+
 fn declared_agents(agent_val: &serde_json::Value) -> Vec<AgentConfig> {
     if agent_val.is_array() {
         serde_json::from_value::<Vec<AgentConfig>>(agent_val.clone()).unwrap_or_default()
