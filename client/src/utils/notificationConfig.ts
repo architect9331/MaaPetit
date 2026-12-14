@@ -47,6 +47,8 @@ function mapConfigFields(
     case 'qqBot':
       // 只有 ClientSecret 是凭据；AppID 与 openid 是公开标识，明文保存
       return { ...config, appSecret: map(config.appSecret) };
+    case 'serverChanMax':
+      return { ...config, sendKey: map(config.sendKey) };
   }
 }
 
@@ -73,6 +75,8 @@ export function withFieldDefaults(config: ExternalNotificationConfig): ExternalN
         appSecret: asString(config.appSecret),
         userOpenid: asString(config.userOpenid),
       };
+    case 'serverChanMax':
+      return { ...common, type: config.type, sendKey: asString(config.sendKey) };
   }
 }
 
@@ -92,7 +96,7 @@ function normalizeSettings(
           (c): c is ExternalNotificationConfig =>
             !!c &&
             typeof c === 'object' &&
-            (c.type === 'customWebhook' || c.type === 'qqBot'),
+            (c.type === 'customWebhook' || c.type === 'qqBot' || c.type === 'serverChanMax'),
         )
         .map((c) =>
           mapConfigFields(

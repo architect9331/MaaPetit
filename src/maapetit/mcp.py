@@ -292,7 +292,7 @@ def _prepare_backup(value, parent=""):
         for key, child in list(value.items()):
             sensitive = (
                 parent == "encryptedValues"
-                or key in {"runResultWebhook", "appSecret", "headers", "body", "args"}
+                or key in {"runResultWebhook", "appSecret", "sendKey", "headers", "body", "args"}
                 or (key == "url" and (parent != "proxy" or "@" in str(child)))
             )
             sealed = isinstance(child, str) and child.startswith("enc:v2:")

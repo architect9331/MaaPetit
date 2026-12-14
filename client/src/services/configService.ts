@@ -73,7 +73,7 @@ function stripCredentialFields(value: unknown, parent = ''): boolean {
     const protectedValue = typeof field === 'string' && field.startsWith('enc:v2:');
     const sensitive =
       parent === 'encryptedValues' ||
-      ['appSecret', 'headers', 'body', 'args'].includes(key) ||
+      ['appSecret', 'sendKey', 'headers', 'body', 'args'].includes(key) ||
       (key === 'url' && (parent !== 'proxy' || String(field).includes('@')));
     if (key === 'externalNotification' && field && typeof field === 'object') {
       const notification = field as Record<string, unknown>;

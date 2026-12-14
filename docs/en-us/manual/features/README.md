@@ -60,7 +60,7 @@ Add these from **Add Task -> Game Control** (or **Pre-tasks**) for end-to-end un
 ## Schedules & Run Result Notifications
 
 - **Scheduled Tasks**: Click **Schedule** on the bottom bar to add one or more policies by **Repeat Days** and **Start Time** (evaluated in your PC's local timezone). Keep MaaPetit open or enable **Settings -> General -> Minimize to tray on close**. To run tasks automatically after Windows boots, configure **Launch at startup** and **Auto-execute on startup** under **Settings -> General**.
-- **Run result notifications** are available under **Settings → Notifications** in the desktop app. Add a Custom Webhook (POST JSON) or a QQ Bot and choose when to send results. Upgrading removes legacy GET endpoints without converting them to new channels.
+- **Run result notifications** are available under **Settings → Notifications** in the desktop app. Add a Custom Webhook (POST JSON), a QQ Bot, or ServerChan Max (paste the SendKey starting with `scx-` from its console) and choose when to send results. Upgrading removes legacy GET endpoints without converting them to new channels.
 
 | Only legacy GET configured | Other channels configured |
 | --- | --- |

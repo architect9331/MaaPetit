@@ -120,6 +120,41 @@ describe('external notification config migration and normalization', () => {
     }
   });
 
+  it('keeps the ServerChan Max sendKey and automatic switch across a save round-trip', () => {
+    const runtime = loadExternalNotificationSettings({
+      externalNotification: {
+        delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },
+        configs: [{ id: 's1', type: 'serverChanMax', sendKey: 'scx-10331-secret', enabled: false }],
+      },
+    });
+    expect(runtime.configs[0].type).toBe('serverChanMax');
+
+    const saved = serializeExternalNotificationSettings(runtime);
+    // Rust encrypts the key on the way to disk; the in-memory snapshot stays plain.
+    expect(saved.configs[0]).toEqual({
+      id: 's1',
+      type: 'serverChanMax',
+      sendKey: 'scx-10331-secret',
+      enabled: false,
+    });
+
+    const back = loadExternalNotificationSettings({ externalNotification: saved });
+    const backCfg = back.configs[0];
+    expect(backCfg.type === 'serverChanMax' && backCfg.sendKey).toBe('scx-10331-secret');
+  });
+
+  it('keeps serverChanMax while filtering genuinely unknown channel types', () => {
+    const s = loadExternalNotificationSettings({
+      externalNotification: {
+        configs: [
+          { id: 's1', type: 'serverChanMax', sendKey: 'scx-1-k' },
+          { id: 'x1', type: 'serverChan', sendKey: 'k' },
+        ],
+      } as unknown as ExternalNotificationSettings,
+    });
+    expect(s.configs.map((config) => config.id)).toEqual(['s1']);
+  });
+
   it('reads unprefixed plaintext fields and preserves undecryptable values without clearing', () => {
     const plain = loadExternalNotificationSettings({
       externalNotification: {

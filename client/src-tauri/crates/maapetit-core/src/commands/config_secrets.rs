@@ -170,7 +170,7 @@ impl ConfigCipher<'_> {
                 {
                     for channel in channels {
                         let id = channel["id"].as_str().unwrap_or_default().to_owned();
-                        for field in ["url", "headers", "body", "appSecret"] {
+                        for field in ["url", "headers", "body", "appSecret", "sendKey"] {
                             if let Some(secret) = channel.get_mut(field) {
                                 self.field(secret, &format!("notification:{id}:{field}"))?;
                             }

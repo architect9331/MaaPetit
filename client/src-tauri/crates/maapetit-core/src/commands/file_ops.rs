@@ -77,6 +77,7 @@ fn is_sensitive_config_key(key: &str) -> bool {
             | "passwd"
             | "secret"
             | "apikey"
+            | "sendkey"
             | "privatekey"
             | "credential"
             | "credentials"
@@ -1824,7 +1825,8 @@ mod config_redaction_tests {
                 },
                 "nested": [
                     {"access_token": "token-secret"},
-                    {"apiKey": "key-secret"}
+                    {"apiKey": "key-secret"},
+                    {"type": "serverChanMax", "sendKey": "enc:v1:sendkey-cipher"}
                 ]
             }
         });
@@ -1842,6 +1844,8 @@ mod config_redaction_tests {
         assert_eq!(value["settings"]["proxy"]["url"], "[REDACTED]");
         assert_eq!(value["settings"]["nested"][0]["access_token"], "[REDACTED]");
         assert_eq!(value["settings"]["nested"][1]["apiKey"], "[REDACTED]");
+        assert_eq!(value["settings"]["nested"][2]["sendKey"], "[REDACTED]");
+        assert_eq!(value["settings"]["nested"][2]["type"], "serverChanMax");
     }
 
     #[test]

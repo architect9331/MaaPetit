@@ -38,6 +38,7 @@ enum NotificationOperation {
     QqToken,
     QqSend,
     CustomWebhook,
+    ServerChanMax,
 }
 
 impl NotificationOperation {
@@ -48,6 +49,7 @@ impl NotificationOperation {
             Self::QqToken => "qq_token",
             Self::QqSend => "qq_send",
             Self::CustomWebhook => "custom_webhook",
+            Self::ServerChanMax => "serverchan_max",
         }
     }
 }
@@ -246,6 +248,9 @@ pub struct NotificationConfig {
     pub url: Option<String>,
     pub headers: Option<String>,
     pub body: Option<String>,
+    // serverChanMax
+    #[serde(rename = "sendKey")]
+    pub send_key: Option<String>,
     // qqBot（扫码绑定后回填）
     #[serde(rename = "appId")]
     pub app_id: Option<String>,
@@ -444,6 +449,55 @@ fn parse_custom_headers(
         parsed.push((name_parsed, value_parsed));
     }
     Ok(parsed)
+}
+
+/// Server酱 Max 新版 POST /v1/send，SendKey 格式为 scx-uid-token。
+///
+/// 官方文档：<https://doc.max.ft07.com/api/send.md>
+fn serverchan_max_request(
+    client: &reqwest::Client,
+    config: &NotificationConfig,
+    title: &str,
+    content: &str,
+) -> Result<reqwest::Request, String> {
+    let send_key = config.send_key.as_deref().unwrap_or("").trim();
+    // 必须把 uid 与 token 分开校验：只比较总长度会让 "scx-123-" 这类空 token 漏过。
+    let Some((uid, token)) = send_key
+        .strip_prefix("scx-")
+        .and_then(|value| value.split_once('-'))
+    else {
+        return Err("Server酱 Max SendKey 格式无效（应为 scx-uid-token）".to_string());
+    };
+    if uid.is_empty()
+        || !uid.bytes().all(|byte| byte.is_ascii_digit())
+        || token.trim().is_empty()
+    {
+        return Err("Server酱 Max SendKey 格式无效（应为 scx-uid-token）".to_string());
+    }
+    let url = format!("https://{uid}.max.ft07.com/v1/send");
+    let body = serde_json::json!({"title": title, "desp": content});
+    let request = client.post(url)
+        .bearer_auth(send_key)
+        .json(&body)
+        .build()
+        .map_err(|_| "Server酱 Max 请求配置无效".to_string())?;
+    Ok(request)
+}
+
+/// 官方约定：HTTP 200 且响应 JSON 同时带有非空的 `pushid` 与 `message_id` 才表示受理成功。
+/// 仅凭 2xx 状态码不能确认业务受理，错误码见
+/// <https://doc.max.ft07.com/api/send.md#常见错误响应>。
+fn serverchan_max_received(body: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return false;
+    };
+    let non_empty = |key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|text| !text.trim().is_empty())
+    };
+    non_empty("pushid") && non_empty("message_id")
 }
 
 /// 自定义 Webhook：POST JSON，Body 模板支持 {title} / {content} / {time}，Headers 每行 "名称: 值"
@@ -964,6 +1018,7 @@ enum DeliveryCode {
     WebhookHttpError,
     QqRejected,
     QqResponseUnconfirmed,
+    ServerChanResponseUnconfirmed,
     ResponseReadFailed,
     Interrupted,
 }
@@ -1120,33 +1175,76 @@ async fn send_webhook(
     deadline: Deadline,
     progress: &Progress,
 ) -> Result<(), Failure> {
-    let operation = NotificationOperation::CustomWebhook;
+    let serverchan = config.kind == "serverChanMax";
+    let operation = if serverchan {
+        NotificationOperation::ServerChanMax
+    } else {
+        NotificationOperation::CustomWebhook
+    };
     let client = reqwest::Client::builder().build().map_err(|error| {
         (
             DeliveryCode::ClientInit,
             report_reqwest_error(operation, RequestStage::ClientBuild, &error, None),
         )
     })?;
-    let url = config.url.as_deref().unwrap_or("").trim();
-    ensure_http_url(url).map_err(|error| (DeliveryCode::InvalidUrl, error))?;
-    let request = custom_webhook_request(&client, config, title, content)
-        .map_err(|error| (DeliveryCode::InvalidConfig, error))?;
+    let request = if serverchan {
+        serverchan_max_request(&client, config, title, content)
+    } else {
+        let url = config.url.as_deref().unwrap_or("").trim();
+        ensure_http_url(url).map_err(|error| (DeliveryCode::InvalidUrl, error))?;
+        custom_webhook_request(&client, config, title, content)
+    }
+    .map_err(|error| (DeliveryCode::InvalidConfig, error))?;
     {
         let mut progress = progress.lock().unwrap();
         progress.total = Some(1);
         progress.prepare(1, DeliveryPhase::Connect);
     }
-    let response = send_request(
-        operation,
-        &client,
-        request,
-        request_deadline(deadline),
-        progress,
-    )
-    .await?;
+    let request_end = request_deadline(deadline);
+    let response = send_request(operation, &client, request, request_end, progress).await?;
+    let status = response.status();
+    let serverchan_response = if serverchan {
+        let body = before_deadline(request_end, response.bytes())
+            .await?
+            .map_err(|error| {
+                report_reqwest_error(
+                    operation,
+                    RequestStage::ResponseRead,
+                    &error,
+                    Some(status.as_u16()),
+                );
+                (
+                    DeliveryCode::ResponseReadFailed,
+                    "无法读取 Server酱 Max 响应".into(),
+                )
+            })?;
+        Some(body)
+    } else {
+        None
+    };
     let mut progress = progress.lock().unwrap();
     progress.phase = DeliveryPhase::Response;
-    if response.status().is_success() {
+    if let Some(body) = serverchan_response {
+        if status == reqwest::StatusCode::OK && serverchan_max_received(&body) {
+            progress.accept();
+            return Ok(());
+        }
+        if status.is_success() {
+            // 200 但缺少 pushid / message_id：无法确认业务受理。保持 in-flight，
+            // 由快照归类为 Unknown，避免把可能已送达的消息当成失败后重发。
+            return Err((
+                DeliveryCode::ServerChanResponseUnconfirmed,
+                "未能确认 Server酱 Max 已受理".into(),
+            ));
+        }
+        progress.segment.state = SegmentState::Rejected;
+        progress.failure = Some((
+            DeliveryCode::WebhookHttpError,
+            status_error(status),
+        ));
+        return Ok(());
+    }
+    if status.is_success() {
         progress.accept();
         Ok(())
     } else {
@@ -1154,7 +1252,7 @@ async fn send_webhook(
         // A Webhook rejection is scoped to HTTP status, independently of downstream delivery.
         let failure = (
             DeliveryCode::WebhookHttpError,
-            status_error(response.status()),
+            status_error(status),
         );
         progress.failure = Some(failure);
         Ok(())
@@ -1494,7 +1592,7 @@ async fn send_one(
                 )
                 .await
             }
-            "customWebhook" => {
+            "customWebhook" | "serverChanMax" => {
                 send_webhook(config, title, content, deadline, progress).await
             }
             _ => Err((DeliveryCode::InvalidConfig, "不支持的通知渠道类型".into())),
@@ -2095,6 +2193,82 @@ mod tests {
         fast_server.join().unwrap();
         assert_eq!(results[0].status, DeliveryStatus::Unknown);
         assert_eq!(results[1].status, DeliveryStatus::Accepted);
+    }
+
+    #[test]
+    fn serverchan_max_send_key_requires_uid_and_non_empty_token() {
+        let client = reqwest::Client::new();
+        for key in [
+            "",
+            "scx-",
+            "scx-123",
+            "scx-123-",
+            "scx-123-   ",
+            "scx--token",
+            "scx-abc-token",
+        ] {
+            let config = NotificationConfig {
+                send_key: Some(key.into()),
+                ..delivery_config("serverChanMax")
+            };
+            assert!(
+                serverchan_max_request(&client, &config, "t", "c").is_err(),
+                "SendKey {key:?} 应被拒绝"
+            );
+        }
+    }
+
+    #[test]
+    fn serverchan_max_request_matches_official_endpoint_contract() {
+        let client = reqwest::Client::new();
+        let config = NotificationConfig {
+            send_key: Some("scx-10331-abcDEF123".into()),
+            ..delivery_config("serverChanMax")
+        };
+        let request = serverchan_max_request(&client, &config, "标题", "正文")
+            .expect("合法 SendKey 应生成请求");
+        assert_eq!(request.method(), reqwest::Method::POST);
+        assert_eq!(
+            request.url().as_str(),
+            "https://10331.max.ft07.com/v1/send"
+        );
+        assert_eq!(
+            request
+                .headers()
+                .get(reqwest::header::AUTHORIZATION)
+                .and_then(|value| value.to_str().ok()),
+            Some("Bearer scx-10331-abcDEF123")
+        );
+        let body = request
+            .body()
+            .and_then(reqwest::Body::as_bytes)
+            .expect("请求体应可读取");
+        let body: serde_json::Value = serde_json::from_slice(body).expect("请求体应为 JSON");
+        assert_eq!(body, serde_json::json!({"title": "标题", "desp": "正文"}));
+    }
+
+    #[test]
+    fn serverchan_max_acceptance_requires_pushid_and_message_id() {
+        // 官方文档：HTTP 200 返回 {"pushid","message_id"} 才表示受理成功。
+        assert!(serverchan_max_received(
+            br#"{"pushid":"401","message_id":"401"}"#
+        ));
+        for body in [
+            br#"{}"#.as_slice(),
+            br#"{"pushid":""}"#.as_slice(),
+            br#"{"pushid":"401"}"#.as_slice(),
+            br#"{"message_id":"401"}"#.as_slice(),
+            br#"{"pushid":"401","message_id":"  "}"#.as_slice(),
+            br#"{"pushid":401,"message_id":401}"#.as_slice(),
+            br#"{"code":0,"message":"ok"}"#.as_slice(),
+            b"not json".as_slice(),
+        ] {
+            assert!(
+                !serverchan_max_received(body),
+                "{} 不应被当作已受理",
+                String::from_utf8_lossy(body)
+            );
+        }
     }
 
     #[test]

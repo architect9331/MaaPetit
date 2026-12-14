@@ -370,7 +370,7 @@ fn scrub_fields(value: &mut Value, parent: &str) -> usize {
                 let text = child.as_str().unwrap_or_default();
                 let empty_string = child.as_str().is_some_and(str::is_empty);
                 let sensitive = parent == "encryptedValues"
-                    || matches!(key.as_str(), "appSecret" | "headers" | "body" | "args")
+                    || matches!(key.as_str(), "appSecret" | "sendKey" | "headers" | "body" | "args")
                     || key == "url" && (parent != "proxy" || text.contains('@'));
                 if key == "runResultWebhook"
                     || is_credential_key(key)
@@ -983,7 +983,8 @@ mod tests {
         let mut config = json!({
             "settings": {"externalNotification": {"configs": [
                 {"id":"c1", "url":"private-url", "body":template, "headers":"private-header"},
-                {"id":"q", "appSecret":"private-token", "appId":"public"}
+                {"id":"q", "appSecret":"private-token", "appId":"public"},
+                {"id":"s", "type":"serverChanMax", "sendKey":"private-sendkey"}
             ]}},
             "instances": [{"preActions":[{"args":"private-args"}], "tasks":[{"optionValues":{
                 "__MXU_WEBHOOK_OPTION__":{"values":{"url":"private-webhook"}},
