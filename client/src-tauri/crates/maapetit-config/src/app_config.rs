@@ -3,7 +3,7 @@
 //! 为 HTTP 服务器提供 interface.json 和配置文件的内存缓存，
 //! 与现有 MaaState 并列，由 `app.manage()` 注入。
 
-use super::config_secrets::{self, Operation};
+use super::config_secrets::{self, Change, Prepared};
 use crate::CommitError;
 use chrono::{Local, NaiveDateTime};
 use std::collections::HashMap;
@@ -101,7 +101,11 @@ pub struct AppConfigState {
 impl AppConfigState {
     /// Consume the startup recovery notice once, across all clients.
     pub fn take_recovery_notice(&self) -> Result<Option<ConfigRecoveryNotice>, String> {
-        Ok(self.recovery_notice.lock().map_err(|e| e.to_string())?.take())
+        Ok(self
+            .recovery_notice
+            .lock()
+            .map_err(|e| e.to_string())?
+            .take())
     }
 
     /// 从 exe 目录加载 interface.json（含 import 处理）及翻译文件，写入内存
@@ -287,19 +291,18 @@ impl AppConfigState {
         config: serde_json::Value,
         degraded: bool,
     ) -> Result<CommitReceipt, CommitError> {
-        self.write_revision(revision, config, Some(degraded), false)
+        self.write_revision(revision, Change::Desktop { config, degraded })
     }
 
     pub fn reset_locked(&self, revision: u64) -> Result<u64, CommitError> {
-        self.write_revision(revision, serde_json::Value::Null, None, true)
+        self.write_revision(revision, Change::ResetLocked)
             .map(|r| r.revision)
     }
 
     /// Legacy inputs are encoded differently from new desktop submissions.
     fn seal_loaded(&self, config: &mut serde_json::Value) -> Result<(), String> {
         let project = self.project_name.as_deref().unwrap_or_default();
-        self.key
-            .seal(project, self.interface(), config, Operation::MigrateStored)
+        self.key.migrate(project, self.interface(), config)
     }
 
     /// Read configuration during construction.
@@ -534,16 +537,14 @@ impl AppConfigState {
 
     /// 保存配置到磁盘并更新内存
     pub fn commit(&self, revision: u64, config: serde_json::Value) -> Result<u64, CommitError> {
-        self.write_revision(revision, config, None, false)
+        self.write_revision(revision, Change::Replace(config))
             .map(|r| r.revision)
     }
 
     pub(crate) fn write_revision(
         &self,
         revision: u64,
-        mut config: serde_json::Value,
-        desktop: Option<bool>,
-        reset: bool,
+        change: Change,
     ) -> Result<CommitReceipt, CommitError> {
         let mut current = self.config.lock().map_err(|e| e.to_string())?;
         if current.revision != revision {
@@ -551,38 +552,22 @@ impl AppConfigState {
                 actual: current.revision,
             });
         }
-        if !reset && !is_valid_mxu_config(&config) {
-            return Err(CommitError::Invalid("配置结构无效"));
+        if let Change::Replace(config) | Change::Desktop { config, .. } = &change {
+            if !is_valid_mxu_config(config) {
+                return Err(CommitError::Invalid("配置结构无效"));
+            }
         }
         if self.blocked {
             return Err(CommitError::Invalid(config_secrets::INVALID));
         }
         let project = self.project_name.as_deref().unwrap_or_default();
-        let (backup_required, status) = if reset {
-            let store = config_secrets::store();
-            let locked =
-                config_secrets::prepare_reset_locked_with_store(store, project, &current.value)?;
-            if !locked.has_locked_v2 {
-                return Err(CommitError::Invalid("没有锁定的配置，请重新加载"));
-            }
-            config = (*current.value).clone();
-            config_secrets::apply_reset_locked_with_snapshot(store, project, &mut config, &locked);
-            self.seal_loaded(&mut config)?;
-            (true, Default::default())
-        } else {
-            let result = self.key.prepare(
-                project,
-                self.interface(),
-                &current.value,
-                &mut config,
-                Operation::Seal,
-                desktop,
-            )?;
-            (
-                result.deleted_locked_secrets || result.had_legacy_coexisting,
-                result.status,
-            )
-        };
+        let Prepared {
+            config,
+            status,
+            backup_required,
+        } = self
+            .key
+            .prepare(project, self.interface(), &current.value, change)?;
         let next = revision
             .checked_add(1)
             .ok_or(CommitError::Invalid("版本已耗尽"))?;
@@ -1241,7 +1226,10 @@ mod ownership {
         ));
         let mut owner = Some(first);
         let next = AppConfigState::acquire_writer(&dir, &dir, || owner.take().is_some()).unwrap();
-        assert!(owner.is_none(), "the successor must encounter the existing writer");
+        assert!(
+            owner.is_none(),
+            "the successor must encounter the existing writer"
+        );
         assert!(AppConfigState::acquire(&dir, &dir).is_err());
         drop(next);
         std::fs::remove_dir_all(dir).unwrap();

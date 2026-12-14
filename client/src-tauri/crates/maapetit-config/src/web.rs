@@ -535,7 +535,10 @@ impl AppConfigState {
             instances.push(instance);
         }
         config["instances"] = Value::Array(instances);
-        let mut receipt = self.write_revision(change.revision, config, None, false)?;
+        let mut receipt = self.write_revision(
+            change.revision,
+            super::config_secrets::Change::Replace(config),
+        )?;
         receipt.status.locked_secrets.retain(|e| {
             !matches!(
                 e.scope,

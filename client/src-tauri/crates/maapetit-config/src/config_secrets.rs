@@ -1,7 +1,6 @@
 //! Desktop-only plaintext boundary. The OS store holds one verified 256-bit key per
 //! project, so large templates and old snapshots don't need separate credentials.
 mod seal;
-pub(super) use seal::ProjectKey;
 use crate::keychain::CredentialStore;
 use crate::redact::remove_legacy_webhooks;
 use aes_gcm::{
@@ -9,6 +8,7 @@ use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
+pub(super) use seal::{Change, Prepared, ProjectKey};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -240,10 +240,7 @@ fn load_cipher(
     let _guard = KEY_LOCK
         .lock()
         .map_err(|_| SecretError::new(SecretErrorKind::StoreUnavailable, UNAVAILABLE))?;
-    let account = format!(
-        "config-v2:{}",
-        crate::keychain::normalize_project(project)
-    );
+    let account = format!("config-v2:{}", crate::keychain::normalize_project(project));
     let encoded = match store
         .get(&account)
         .map_err(|e| SecretError::new(SecretErrorKind::StoreUnavailable, e))?
@@ -641,14 +638,14 @@ struct LockedFieldRecord {
 }
 
 #[derive(Default)]
-pub(super) struct LockedSnapshot {
+struct LockedSnapshot {
     records: HashMap<LogicalSecretKey, LockedFieldRecord>,
     ordered: Vec<LockedSecretEntry>,
     store_error: Option<String>,
-    pub(super) has_locked_v2: bool,
-    pub(super) decrypted_v2_count: usize,
-    pub(super) has_legacy_candidates: bool,
-    pub(super) has_legacy_coexisting: bool,
+    has_locked_v2: bool,
+    decrypted_v2_count: usize,
+    has_legacy_candidates: bool,
+    has_legacy_coexisting: bool,
 }
 
 fn preaction_key_for_array(action: &Value, index: usize) -> (String, bool) {
@@ -1122,7 +1119,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
 }
 
 /// Inspect locked status without mutating config.
-pub(super) fn inspect_locked_with_store(
+fn inspect_locked_with_store(
     store: &dyn CredentialStore,
     project: &str,
     config: &Value,
@@ -1130,7 +1127,7 @@ pub(super) fn inspect_locked_with_store(
     inspect_locked_with_counts_with_store(store, project, config).0
 }
 
-pub(super) fn inspect_locked_with_counts_with_store(
+fn inspect_locked_with_counts_with_store(
     store: &dyn CredentialStore,
     project: &str,
     config: &Value,
@@ -1152,7 +1149,7 @@ pub(crate) fn inspect_locked(project: &str, config: &Value) -> SecretLockStatus 
 
 /// Leniently open config for desktop view: undecryptable `enc:v2:` fields are blanked
 /// and reported in `locked_secrets` instead of blocking startup.
-pub(super) fn open_lenient_with_store(
+fn open_lenient_with_store(
     store: &dyn CredentialStore,
     project: &str,
     mut config: Value,
@@ -1187,16 +1184,16 @@ pub(crate) fn open_lenient(project: &str, config: Value) -> OpenConfigResponse {
 
 /// Result of sealing while preserving locked `enc:v2:` ciphertexts.
 #[derive(Debug)]
-pub(super) struct SealPreservingOutcome {
-    pub(super) config: Value,
-    pub(super) status: SecretLockStatus,
-    pub(super) deleted_locked_secrets: bool,
-    pub(super) had_legacy_coexisting: bool,
+struct SealPreservingOutcome {
+    config: Value,
+    status: SecretLockStatus,
+    deleted_locked_secrets: bool,
+    had_legacy_coexisting: bool,
 }
 
 /// Inspect locked secrets once for reset, returning `Err` if the OS credential store is
 /// temporarily unavailable so callers can abort before writing backups or mutating disk.
-pub(super) fn prepare_reset_locked_with_store(
+fn prepare_reset_locked_with_store(
     store: &dyn CredentialStore,
     project: &str,
     config: &Value,
@@ -1209,7 +1206,7 @@ pub(super) fn prepare_reset_locked_with_store(
 }
 
 /// Clear all undecryptable `enc:v2:` fields in-place using a previously captured snapshot.
-pub(super) fn apply_reset_locked_with_snapshot(
+fn apply_reset_locked_with_snapshot(
     store: &dyn CredentialStore,
     project: &str,
     config: &mut Value,
@@ -1374,7 +1371,7 @@ pub(super) fn apply_reset_locked_with_snapshot(
 }
 
 #[cfg(test)]
-pub(super) fn reset_locked_with_store(
+fn reset_locked_with_store(
     store: &dyn CredentialStore,
     project: &str,
     config: &mut Value,
@@ -1387,7 +1384,7 @@ pub(super) fn reset_locked_with_store(
 /// Seal or migrate `incoming` while preserving any locked `enc:v2:` secrets from `baseline`
 /// and enforcing the single-KEK invariant.
 #[cfg(test)]
-pub(super) fn seal_preserving_locked_with_store(
+fn seal_preserving_locked_with_store(
     store: &dyn CredentialStore,
     project: &str,
     baseline: &Value,
@@ -1406,7 +1403,7 @@ pub(super) fn seal_preserving_locked_with_store(
     )
 }
 
-pub(super) fn seal_preserving_locked_with_store_and_view(
+fn seal_preserving_locked_with_store_and_view(
     store: &dyn CredentialStore,
     project: &str,
     baseline: &Value,
@@ -1800,7 +1797,7 @@ pub(super) fn seal_preserving_locked_with_store_and_view(
     })
 }
 
-pub(super) fn transform_with_store(
+fn transform_with_store(
     store: &dyn CredentialStore,
     project: &str,
     config: &mut Value,
@@ -1863,7 +1860,7 @@ pub fn notification(project: &str, channel: &Value) -> Result<Value, String> {
 }
 
 /// Use the platform store in production and isolate test keys from user accounts.
-pub(super) fn store() -> &'static dyn CredentialStore {
+fn store() -> &'static dyn CredentialStore {
     #[cfg(test)]
     {
         static KEYS: std::sync::LazyLock<crate::credential::tests::MemoryStore> =
@@ -1885,19 +1882,20 @@ mod tests {
     #[test]
     fn missing_or_replaced_project_key_cannot_silently_rekey_a_live_snapshot() {
         let pin = ProjectKey::default();
-        let mut config = json!({"preActions":[{"args":"private"}]});
-        pin.seal("isolated", None, &mut config, Operation::Seal)
+        let config = json!({"preActions":[{"args":"private"}]});
+        let saved = pin
+            .prepare("isolated", None, &json!({}), Change::Replace(config))
             .unwrap();
         store().delete("config-v2:isolated").unwrap();
         assert!(pin
-            .seal("isolated", None, &mut json!({}), Operation::Seal)
+            .prepare("isolated", None, &saved.config, Change::Replace(json!({})))
             .is_err());
         assert!(store().get("config-v2:isolated").unwrap().is_none());
         store()
             .set("config-v2:isolated", &STANDARD.encode([0u8; 32]))
             .unwrap();
         assert!(pin
-            .seal("isolated", None, &mut json!({}), Operation::Seal)
+            .prepare("isolated", None, &saved.config, Change::Replace(json!({})))
             .is_err());
     }
 

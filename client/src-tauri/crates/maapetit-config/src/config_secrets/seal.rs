@@ -1,4 +1,5 @@
 //! Pin the project key and protect password inputs in the same transaction.
+use super::{apply_reset_locked_with_snapshot, prepare_reset_locked_with_store, SecretLockStatus};
 use super::{
     json_contains_sealed_prefix, seal_preserving_locked_with_store_and_view, store, ConfigCipher,
     ConfigContainer, Operation, SealPreservingOutcome, INVALID,
@@ -7,20 +8,38 @@ use crate::CommitError;
 use serde_json::Value;
 use std::collections::HashSet;
 
+pub(crate) enum Change {
+    Replace(Value),
+    Desktop { config: Value, degraded: bool },
+    ResetLocked,
+}
+pub(crate) struct Prepared {
+    pub config: Value,
+    pub status: SecretLockStatus,
+    pub backup_required: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct ProjectKey(std::sync::OnceLock<String>);
 impl ProjectKey {
-    pub(crate) fn seal(
+    pub(crate) fn migrate(
         &self,
         project: &str,
         pi: Option<&Value>,
         config: &mut Value,
-        operation: Operation,
     ) -> Result<(), String> {
-        let baseline = config.clone();
-        self.prepare(project, pi, &baseline, config, operation, None)
-            .map(|_| ())
-            .map_err(|err| err.to_string())
+        let result = self
+            .seal(
+                project,
+                pi,
+                config,
+                config.clone(),
+                Operation::MigrateStored,
+                None,
+            )
+            .map_err(|err| err.to_string())?;
+        *config = result.config;
+        Ok(())
     }
 
     pub(crate) fn prepare(
@@ -28,7 +47,41 @@ impl ProjectKey {
         project: &str,
         pi: Option<&Value>,
         baseline: &Value,
-        config: &mut Value,
+        change: Change,
+    ) -> Result<Prepared, CommitError> {
+        let (config, desktop) = match change {
+            Change::Replace(value) => (value, None),
+            Change::Desktop { config, degraded } => (config, Some(degraded)),
+            Change::ResetLocked => {
+                let store = store();
+                let locked = prepare_reset_locked_with_store(store, project, baseline)?;
+                if !locked.has_locked_v2 {
+                    return Err(CommitError::Invalid("没有锁定的配置，请重新加载"));
+                }
+                let mut config = baseline.clone();
+                apply_reset_locked_with_snapshot(store, project, &mut config, &locked);
+                self.migrate(project, pi, &mut config)?;
+                return Ok(Prepared {
+                    config,
+                    status: Default::default(),
+                    backup_required: true,
+                });
+            }
+        };
+        let result = self.seal(project, pi, baseline, config, Operation::Seal, desktop)?;
+        Ok(Prepared {
+            config: result.config,
+            status: result.status,
+            backup_required: result.deleted_locked_secrets || result.had_legacy_coexisting,
+        })
+    }
+
+    fn seal(
+        &self,
+        project: &str,
+        pi: Option<&Value>,
+        baseline: &Value,
+        config: Value,
         operation: Operation,
         desktop: Option<bool>,
     ) -> Result<SealPreservingOutcome, CommitError> {
@@ -42,7 +95,7 @@ impl ProjectKey {
             store(),
             project,
             baseline,
-            config.take(),
+            config,
             operation,
             desktop.is_some(),
             desktop.unwrap_or(false),
@@ -68,7 +121,6 @@ impl ProjectKey {
                 return Err(CommitError::Invalid(INVALID));
             }
         }
-        *config = outcome.config.take();
         Ok(outcome)
     }
 }
