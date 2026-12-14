@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -184,6 +185,68 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         self.assertEqual({stamp for stamp, _ in moves}, {1, 6})
         self.assertEqual(len([dx for stamp, dx in moves if stamp == 6]), 1)
 
+    def test_small_response_only_counts_for_close_corrections(self) -> None:
+        servo = cv_mod._ReticleServo(cv_mod.CoastalAdaptiveTracker(), 1.0, flick=True)
+        start = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
+        servo.send_split(None, start, 128, 0, move_fn=lambda *a, **kw: True)
+        self.assertTrue(servo.awaiting_response(replace(start, cx=505)))
+        self.assertFalse(servo.awaiting_response(replace(start, cx=505), near=True))
+        self.assertTrue(servo.awaiting_response(replace(start, cy=365), near=True))
+        self.assertTrue(servo.awaiting_response(replace(start, cx=501), near=True))
+
+    def test_flick_rechecks_before_one_bounded_retry(self) -> None:
+        fish = cv_mod.FishShadow(690, 340, 400, 82, (670, 325, 40, 30), 180, False, "ai_fish")
+        for outcome, expected_moves in (("late_hit", 1), ("retry_hit", 2), ("stuck", 2), ("frozen", 1)):
+            with self.subTest(outcome=outcome):
+                moves: list[int] = []
+                hints: list[object] = []
+                logs: list[str] = []
+                now = [0.0]
+                frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+                tracker = cv_mod.CoastalAdaptiveTracker()
+
+                def sleep(seconds):
+                    now[0] += seconds
+
+                def detect(_coastal, _runtime, _img, *, hint_xy):
+                    hints.append(hint_xy)
+                    if outcome != "frozen":
+                        frame[0, 0, 0] += 1
+                    hit = (outcome == "late_hit" and any("复测落点" in s for s in logs)) or (
+                        outcome == "retry_hit" and len(moves) == 2
+                    )
+                    return cv_mod.CastReticle("hit" if hit else "miss", 690 if hit else 640, 340, 0.9, 0.4, 8, 50)
+
+                rt = SimpleNamespace(stopped=False, controller=object(), capture_vertical_scale=1.0,
+                                     capture=lambda: frame, sleep=sleep, log=lambda s, **kw: logs.append(s))
+                with (
+                    patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: now[0]),
+                    patch("maapetit.agent.navigation.controller.relative_camera",
+                          side_effect=lambda _c, dx, dy, **kw: moves.append(dx)),
+                    patch.object(cv_mod, "detect_runtime_reticle", side_effect=detect),
+                    patch.object(fv_mod, "set_left_hold", return_value=True),
+                    patch.object(cv_mod, "_execute_cancel_pull", return_value=cv_mod._ReleaseCancelled(
+                        reason="timeout", on_red=True, target=None,
+                    )) as cancel,
+                ):
+                    result = cv_mod.aim_and_cast_reticle(
+                        rt, SimpleNamespace(release=lambda: None, check=lambda: None),
+                        SimpleNamespace(), SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
+                        ocean_side="right", initial_target=fish, tracker=tracker,
+                        fish_detector=lambda _: [fish], direct_first_move=True,
+                    )
+                self.assertEqual(len(moves), expected_moves)
+                self.assertTrue(any("复测落点" in s and "沿输入方向" in s for s in logs))
+                self.assertGreaterEqual(hints.count(None), 2)
+                if expected_moves == 2:
+                    self.assertEqual(moves[1], round(moves[0] / 2))
+                    self.assertIsNone(tracker.reticle_gain)
+                if outcome.endswith("hit"):
+                    self.assertEqual(result.status, "hit_cast")
+                    cancel.assert_not_called()
+                else:
+                    cancel.assert_called_once()
+
     def test_flick_rejects_delayed_motion_and_keeps_unobserved_axis_conservative(self) -> None:
         tracker = cv_mod.CoastalAdaptiveTracker()
         start = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
@@ -239,8 +302,8 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         servo = cv_mod._ReticleServo(tracker, 1.0, flick=True)
         start = cv_mod.CastReticle("miss", 640, 480, 0.9, 0.4, 8, 50)
         dx, dy = servo.approach_move(start, 840, 80, 447, direct=True)
-        self.assertAlmostEqual(dy / 5.2, -368, delta=1)
-        self.assertAlmostEqual(dx / 5.2, 184, delta=1)
+        self.assertAlmostEqual(dy / 5.2, -400, delta=1)
+        self.assertAlmostEqual(dx / 5.2, 200, delta=1)
         events = []
         servo.send_split(None, start, dx, dy, move_fn=lambda _, x, y, **kw: events.append((x, y)),
                          between_chunks=lambda: events.append(None))
@@ -266,7 +329,42 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         self.assertTrue(servo.awaiting_response(ring(999)))
         self.assertFalse(servo.awaiting_response(ring(899)))
         servo.calibrate(ring(899))
-        self.assertAlmostEqual(servo.gain_x, 2.24)
+        self.assertAlmostEqual(servo.gain_x, 2.06)
+
+    def test_flick_learns_from_coastal_corrections_despite_camera_shift(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+
+        def ring(x, y):
+            return cv_mod.CastReticle("miss", x, y, 0.9, 0.4, 8, 50)
+
+        # Recorded first moves include a camera shift. Corrections are independent
+        # observations on the locked camera, not confirmations of the first ratio.
+        for start, move, settled, correction, after in (
+            ((623, 248), (1042, 80), (741, 293), (320, 42), (795, 301)),
+            ((624, 236), (577, -31), (691, 282), (260, -25), (730, 282)),
+            ((624, 235), (326, 0), (666, 282), (246, -1), (704, 287)),
+        ):
+            servo = cv_mod._ReticleServo(tracker, 1.0, flick=True)
+            servo.send_split(None, ring(*start), *move, move_fn=lambda *a, **kw: True)
+            servo.calibrate(ring(*settled), direct=True)
+            servo.send_split(None, ring(*settled), *correction, move_fn=lambda *a, **kw: True)
+            servo.calibrate(ring(*after))
+
+        fresh = cv_mod._ReticleServo(tracker, 1.0, flick=True)
+        self.assertGreater(fresh.gain_x, 5.0)
+        self.assertLess(fresh.gain_x, 7.0)
+        self.assertEqual(fresh.gain_y, 3.2)
+        dx, dy = fresh.approach_move(ring(624, 235), 1024, 246, 400, direct=True)
+        self.assertGreater(dx, 1900)
+        self.assertLessEqual(dy, 36)
+
+    def test_flick_does_not_promote_a_single_slow_correction(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        servo = cv_mod._ReticleServo(tracker, 1.0, flick=True)
+        ret = cv_mod.CastReticle("miss", 500, 300, 0.9, 0.4, 8, 50)
+        servo.send_split(None, ret, 320, 0, move_fn=lambda *a, **kw: True)
+        servo.calibrate(cv_mod.CastReticle("miss", 554, 300, 0.9, 0.4, 8, 50))
+        self.assertIsNone(tracker.reticle_gain)
 
     def test_flick_overrun_in_either_direction_falls_back_for_one_cast(self) -> None:
         tracker = cv_mod.CoastalAdaptiveTracker()
