@@ -1,6 +1,6 @@
 # Interface & Task Schema
 
-MaaPetit implements the MaaFramework ProjectInterface v2 contract split across a root `interface.json` manifest and ten modular fragments under `options/` and `tasks/` at the repository root.
+MaaPetit implements the MaaFramework ProjectInterface v2 contract split across a root `interface.json` manifest and modular fragments under `options/` and `tasks/` at the repository root.
 
 > [!IMPORTANT]
 > `tasks/*.json` and `options/*.json` sit at the repository root alongside `interface.json`, not inside `resource/`. Only `resource/i18n/*.json`, `resource/pipeline/*.json`, `resource/model/**`, and `resource/image/**` live under `resource/`.
@@ -24,10 +24,10 @@ MaaPetit implements the MaaFramework ProjectInterface v2 contract split across a
 | `languages` | `object` | `zh_cn`, `zh_tw`, `en_us`, `ja_jp`, `ko_kr` | Maps locale codes to translation JSON files |
 | `controller` | `object[]` | `[petit_windows, petit_linux_gamescope, petit_linux_portal]` | Win32 and Linux controller definitions (filtered by backend OS) |
 | `resource` | `object[]` | `[default]` | Points MaaFramework at `./resource` for Windows and Linux controllers |
-| `agent` | `object` | `child_exec`, `child_args` | Spawns `./python/python.exe -u ./agent/main.py <socket_id>` (auto-resolved on Linux) |
+| `agent` | `object` | `child_exec`, `child_args` | Spawns `./python/python.exe -u -m maapetit.agent <socket_id>` (auto-resolved on Linux) |
 | `group` | `object[]` | 6 task groups | UI grouping metadata (`routine`, `game_control`, `periodic`, `experimental`, `daily`, `developer`) |
 | `telemetry` | `object` | `sentry` config | Production crash/trace DSN and diagnostic upload endpoints |
-| `import` | `string[]` | 10 relative paths | Ordered list of `options/*.json` and `tasks/*.json` fragments |
+| `import` | `string[]` | Relative paths | Ordered list of `options/*.json` and `tasks/*.json` fragments |
 | `task` | `object[]` | `[]` | Empty in root manifest; populated from `import` files |
 
 ### Controller Contracts (`petit_windows`, `petit_linux_gamescope`, `petit_linux_portal`)
@@ -82,7 +82,7 @@ MaaPetit implements the MaaFramework ProjectInterface v2 contract split across a
 ```
 
 - `display_short_side: 720` instructs MaaFramework to scale captured frames so the shorter dimension equals `720` pixels (`1280x720` on `16:9` windows).
-- On Windows, `permission_required: true` prompts elevation checks when the game runs as Administrator. When HDR capture (`hdrCaptureMode = auto` on an active HDR display, or `force`) is enabled in the desktop client, Rust wraps the underlying `Win32` controller with a `MaaCustomControllerCreate` proxy that replaces 8-bit `FramePool` capture with WGC FP16 + GPU tone mapping while forwarding `Seize` mouse and keyboard calls unchanged.
+- On Windows, `permission_required: true` prompts elevation checks when the game runs as Administrator. When HDR capture (`hdrCaptureMode = auto` on an active HDR display, or `force`) is enabled in the desktop client, Rust wraps the underlying `Win32` controller with a `MaaCustomControllerCreate` proxy that replaces 8-bit `FramePool` capture with WGC FP16 + GPU tone mapping while forwarding `Seize` mouse and keyboard calls unchanged; the inner `Win32Controller` keeps native resolution via `set_screenshot_use_raw_size(true)`, and the outer `CustomController` scales output frames to `display_short_side: 720` (`CV_8UC3`).
 - On Linux, both controllers set `use_win32_vk_code: true` so MaaFramework translates Win32 virtual-key codes to Linux `evdev` keycodes; `petit_linux_gamescope` discovers Gamescope PipeWire + `libei` EIS sockets automatically, while `petit_linux_portal` opens an `xdg-desktop-portal` ScreenCast stream and sends input via `/dev/uinput`.
 - On non-Windows hosts, when `agent.child_exec` (`"./python/python.exe"`) does not exist on disk, `maa_agent.rs` resolves the interpreter in order: `MAAPETIT_PYTHON` -> `./python/bin/python3` -> `./python/bin/python` -> `./.venv/bin/python3` -> `./venv/bin/python3` -> `python3` on `PATH`, preserving the Windows portable layout and HTTP trusted-agent allowlist.
 
@@ -126,13 +126,16 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 4. `tasks/Routine.json`
 5. `tasks/Fishing.json`
 6. `tasks/Cooking.json`
-7. `tasks/CloseGame.json`
-8. `tasks/Daily.json`
-9. `tasks/Exploration.json`
-10. `tasks/Presets.json`
-11. `tasks/AutoRecovery.json`
+7. `tasks/TreeChopping.json`
+8. `tasks/CloseGame.json`
+9. `tasks/Daily.json`
+10. `tasks/Exploration.json`
+11. `tasks/Presets.json`
+12. `tasks/AutoRecovery.json`
 
 ## Presets Reference (`tasks/Presets.json`)
+
+Applying a preset (`applyPreset`) creates only the tasks listed in `preset.task` and does not auto-add `start_game`; each task entry may include optional `option` overrides applied on top of default option values.
 
 | Preset `name` | English Label | Icon | Default Queue (`enabled`) |
 | --- | --- | --- | --- |
@@ -143,10 +146,12 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 | `CoastalFishing` | Coastal Patrol Fishing | `Compass` | `fishing_coastal` (`true`), `close_game` (`false`) |
 | `BazaarBridgeFishing` | Bazaar Bridge Fishing | `Compass` | `fishing_bazaar_bridge` (`true`), `close_game` (`false`) |
 
-## Pretasks & Tasks Reference
+## Pretasks & Tasks (Excerpt)
+
+The tables below are excerpts; the complete task and pretask definitions are authoritative in the `tasks/*.json` fragments imported by `interface.json`.
 
 > [!NOTE]
-> `start_game` is declared under `pretask` in `tasks/StartGame.json` rather than `task`. On Windows it runs `./python/python.exe -m maapetit.agent.start_game`. In `config/mxu-MaaPetit.json` and `ai/mcp_server.py`, its task identifier is prefixed as `__MXU_PRETASK__start_game`. Resident Assist (`MaaPetit_Exploration`) runs from its dedicated sidebar toggle rather than a queue `task` entry, reading its 13 switches from `tasks/Exploration.json`.
+> `start_game` is declared under `pretask` in `tasks/StartGame.json` rather than `task`. On Windows it runs `./python/python.exe -m maapetit.agent.start_game`. In `config/mxu-MaaPetit.json` and `ai/mcp_server.py`, its task identifier is prefixed as `__MXU_PRETASK__start_game`. Resident Assist (`MaaPetit_Exploration`) runs from its dedicated sidebar toggle rather than a queue `task` entry, reading its Assist switches from `tasks/Exploration.json`.
 
 | Name | Source File | Pipeline `entry` | Group | Default Check | Options |
 | --- | --- | --- | --- | --- | --- |
@@ -172,16 +177,16 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 
 ## Option Types & Stored Config Representation
 
-Each entry in an `option` map uses one of four schema types (`select` is assumed if `type` is omitted; `ai/mcp_server.py` also accepts `hotkey` objects following the `input` field layout):
+Each entry in an `option` map uses one of four schema types (`select` is assumed if `type` is omitted; `ai/mcp_server.py` also accepts `hotkey` objects following the `input` field layout). Task-level values are stored under `instances[].tasks[].optionValues` in `config/mxu-MaaPetit.json`; global options live under root `globalOptionValues`.
 
 | Schema `type` | Schema Fields | Stored Shape in `config/mxu-MaaPetit.json` | `pipeline_override` Mechanism |
 | --- | --- | --- | --- |
 | `select` | `default_case` (`string`), `cases[]` (`name`, `label`, optional child `option[]`, `pipeline_override`) | `{"type": "select", "caseName": "<case>"}` | Applies the selected case's `pipeline_override` |
 | `switch` | `default_case` (`"Yes"` or `"No"`), `cases[]` (`Yes` / `No` with `pipeline_override`) | `{"type": "switch", "value": true \| false}` | UI & MCP store boolean `value` and map `true -> "Yes"`, `false -> "No"` when applying case overrides |
-| `checkbox` | `default_case` (`string[]`), `cases[]` (`name`, `label`, `pipeline_override`) | `{"type": "checkbox", "caseNames": ["..."]}` | Merges `pipeline_override` blocks from every checked case in order |
+| `checkbox` | `default_case` (`string[]`), `cases[]` (`name`, `label`, `pipeline_override`) | `{"type": "checkbox", "caseNames": ["..."]}` | Merges `pipeline_override` blocks from every checked case in the order the `cases` are defined (independent of selection order) |
 | `input` | `inputs[]` (`name`, `label`, `default`, optional `pipeline_type`, regex `verify`, `pattern_msg`), optional `min_filled`, `min_filled_msg`, `pipeline_override` | `{"type": "input", "values": {"<field>": "<text>"}}` | Interpolates `{field_name}` placeholders inside the option's `pipeline_override` (`pipeline_type: "int"` falls back to `0` when empty; `verify` checks non-empty values when `min_filled > 0`) |
 
-Cases on `select` and `switch` options can declare nested `option: ["ChildOptionKey"]` arrays (for example, `Nav_Mode` case `custom` reveals `Nav_CustomNpc`, and `CoastalFishing_CustomStop` case `Yes` reveals `CoastalFishing_CustomStopLimits`). Resolvers traverse nested `cases[].option` recursively when collecting a task's valid option keys.
+Cases on `select` and `switch` options can declare nested `option: ["ChildOptionKey"]` arrays (for example, `CoastalFishing_CustomStop` case `Yes` reveals `CoastalFishing_CustomStopLimits`). Resolvers traverse nested `cases[].option` recursively when collecting a task's valid option keys.
 
 ## Global, Setting & Resident Assist Options
 
@@ -195,7 +200,7 @@ Cases on `select` and `switch` options can declare nested `option: ["ChildOption
 | `AssistDialogueChoiceBlacklist` | `options/GameKeys.json` (`game_keys`) | `input` | `keywords` (string) | `""` | `MaaPetit_Assist_DialogueChoice` |
 | `FocusLostBehavior` | `options/Runtime.json` (`runtime_behavior`) | `select` | `Pause`, `Return`, `Background` | `"Pause"` | `MaaPetit_FocusLost` |
 | `TaskKeepAwake` | `options/Runtime.json` (`runtime_behavior`, Windows only) | `select` | `Off`, `System`, `Display` | `"System"` | — |
-| `GameDisplayProfile` | `options/Runtime.json` (`runtime_behavior`) | `select` | `Windowed16x9`, `Fullscreen16x10` | `"Windowed16x9"` | `MaaPetit_DisplayProfile` |
+| `GameDisplayProfile` | `options/Runtime.json` (`runtime_behavior`) | `select` | `Windowed16x9`, `Fullscreen16x10`, `Ultrawide` | `"Windowed16x9"` | `MaaPetit_DisplayProfile` |
 | `MouseMotionSpeed` | `options/Runtime.json` (`runtime_behavior`) | `select` | `Instant`, `Brisk`, `Natural`, `Relaxed` | `"Instant"` | `MaaPetit_MouseMotion` |
 | `AssistPickupAllowPick` | `tasks/Exploration.json` (`pickup_assist`) | `switch` | `Yes`, `No` | `"Yes"` | `MaaPetit_Assist_PickupFilter` |
 | `AssistPickupAllowHarvest` | `tasks/Exploration.json` (`pickup_assist`) | `switch` | `Yes`, `No` | `"No"` | `MaaPetit_Assist_PickupFilter` |
@@ -208,7 +213,7 @@ Cases on `select` and `switch` options can declare nested `option: ["ChildOption
 
 ### Resident Assist Switches (`tasks/Exploration.json`)
 
-All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding their corresponding `MaaPetit_Assist_*` settings carrier node in `resource/pipeline/exploration.json`:
+All Resident Assist items are `switch` options (`Yes` / `No`) overriding their corresponding `MaaPetit_Assist_*` settings carrier node in `resource/pipeline/exploration.json`:
 
 | Option Key | English Label | Default | Target Override Node |
 | --- | --- | --- | --- |
@@ -235,7 +240,7 @@ All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `StartGameProgram` | `start_game` | `input` | `path` | `""` |
 | `StartGameTimeout` | `start_game` | `input` | `seconds` (`^(?:[3-9][0-9]\|[1-8][0-9]{2}\|900)$`, 30-900 s) | `"900"` |
 | `Mail_DeleteRead` | `claim_mail` | `select` | `keep`, `delete` | `"keep"` |
-| `Nav_Mode` | `auto_navigate` | `select` | `bazaar`, `aisashani`, `custom` (reveals `Nav_CustomNpc`) | `"bazaar"` |
+| `Nav_Mode` | `auto_navigate` | `select` | `bazaar`, `aisashani`, `custom` | `"bazaar"` |
 | `Nav_CustomNpc` | `auto_navigate` | `input` | `npc_name` | `"艾莎莎尼"` |
 | `Redeem_UseBuiltin` | `redeem_codes` | `switch` | `Yes`, `No` | `"Yes"` |
 | `Redeem_Codes` | `redeem_codes` | `input` | `codes` | `""` |
@@ -260,7 +265,7 @@ All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 
 ### Development Placeholder Options (`tasks/Daily.json`)
 
-These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `crop_market_check`) and remain under development:
+These options belong to the `[daily]` placeholder tasks (`daily_routine`, `crop_market_check`) and remain under development:
 
 | Option Key | Type | Cases | Default |
 | --- | --- | --- | --- |

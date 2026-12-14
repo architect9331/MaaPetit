@@ -17,31 +17,34 @@ resource/
 │   │   └── reticle_cls.onnx     # Fishing cast-reticle classifier
 │   ├── fish/
 │   │   └── fish_det.onnx        # Fish shadow & golden-rim detector
+│   ├── inland/
+│   │   └── inland_seg.onnx      # Inland lake / white-line 3-class segmenter
 │   └── ocr/
 │       ├── det.onnx             # PP-OCRv6 small text detection
 │       ├── rec.onnx             # PP-OCRv6 small text recognition
 │       └── keys.txt             # Character dictionary
 └── pipeline/
-    ├── common.json              # 24 nodes: task entries, main-screen OCR, message sink
-    ├── exploration.json         # 14 nodes: Resident Assist entry + 13 carrier nodes
-    ├── game_keys.json           # 7 nodes: configurable keybind dispatchers
-    ├── runtime_options.json     # 3 nodes: FocusLost, DisplayProfile & MouseMotion carriers
-    └── start_game.json          # 14 nodes: launcher & login OCR state machine
+    ├── auto_recovery.json       # AutoRecovery entry
+    ├── common.json              # task entries, main-screen OCR, message sink
+    ├── exploration.json         # Resident Assist entry + carrier nodes
+    ├── game_keys.json           # configurable keybind dispatchers
+    ├── runtime_options.json     # FocusLost, DisplayProfile, MouseMotion, DirectML & NetworkReconnect carriers
+    └── start_game.json          # launcher & login OCR state machine
 ```
 
 ## Coordinate System (`720p` Short Side)
 
-`petit_windows` sets `"display_short_side": 720` in `interface.json`. All `roi` rectangles (`[x, y, width, height]`) and template crops inside `resource/pipeline/*.json` and `resource/image/` use `1280x720` coordinates assuming a `16:9` viewport.
+`interface.json` sets `"display_short_side": 720` on all controllers, scaling captured frames so the shorter side is `720` pixels (`1280x720` in default `Windowed16x9` 16:9 mode). All `roi` rectangles (`[x, y, width, height]`) and template crops inside `resource/pipeline/*.json` and `resource/image/` use `1280x720` coordinates assuming a `16:9` viewport.
 
-When `GameDisplayProfile` is switched to `Fullscreen16x10` (`MaaPetit_DisplayProfile`), `agent/game_view.py` validates the `16:10` aspect ratio and maps UI anchor coordinates inside Python vision modules before clicking. Incompatible aspect ratios trigger `GameFrameSizeError` in `ForegroundSession.validate_frame()` before any recovery click can fire.
+`agent/game_view.py` derives the layout from the actual capture aspect ratio (`GameDisplayProfile` is only a hint for error messages): 16:10 frames keep a `vertical_scale < 1` residual distortion, while 21:9 ultrawide frames (aspect ratio 1.95–2.62, e.g. `2560x1080` or `3440x1440`) keep a `horizontal_scale < 1` horizontal squeeze and remap centred panels versus edge-anchored HUD via `panel_x` / `hud_x` / `anchor_roi` after normalization to `1280x720`. Unsupported aspect ratios trigger `GameFrameSizeError`, which `ForegroundSession.validate_frame()` turns into `TaskStopped` before any recovery click can fire.
 
 ## Pipeline JSON Files & Node Patterns
 
-MaaFramework merges all five `resource/pipeline/*.json` files (62 nodes total) into one flat namespace prefixed with `MaaPetit_`:
+MaaFramework merges all `resource/pipeline/*.json` files into one flat namespace prefixed with `MaaPetit_`:
 
-### 1. Custom Action Entry Nodes (`common.json`, `exploration.json`, `start_game.json`)
+### 1. Custom Action Entry Nodes (`common.json`, `exploration.json`, `start_game.json`, `auto_recovery.json`)
 
-Each user-facing task points its `entry` at a `DirectHit` node that invokes a Python `@agent_action` handler with default `custom_action_param` values and an outer `timeout` in milliseconds:
+Each user-facing task points its `entry` at a `DirectHit` node that invokes a Python `@agent_action` handler with optional default `custom_action_param` values and an outer `timeout` in milliseconds:
 
 ```json
 {
@@ -67,9 +70,9 @@ When a user changes an option in the UI, the option's `pipeline_override` overwr
 
 ### 2. Settings Carrier Nodes (`runtime_options.json`, `exploration.json`)
 
-Global options that affect every task (such as `FocusLostBehavior`, `GameDisplayProfile`, `MouseMotionSpeed`, and the 11 Resident Assist toggles) target carrier nodes bound to `"custom_action": "maapetit.feature_settings"`:
+Global options that affect every task (such as `FocusLostBehavior`, `GameDisplayProfile`, `MouseMotionSpeed`, `DirectMLAcceleration`, `NetworkReconnect`, and the Resident Assist toggles) target carrier nodes bound to `"custom_action": "maapetit.feature_settings"`:
 
-- `runtime_options.json`: `MaaPetit_FocusLost` (`mode: "pause"`), `MaaPetit_DisplayProfile` (`profile: "Windowed16x9"`), `MaaPetit_MouseMotion` (`speed: "instant"`).
+- `runtime_options.json`: `MaaPetit_FocusLost` (`mode: "pause"`), `MaaPetit_DisplayProfile` (`profile: "Windowed16x9"`), `MaaPetit_MouseMotion` (`speed: "instant"`), `MaaPetit_DirectMLAcceleration` (`enabled: false`), `MaaPetit_NetworkReconnect` (`enabled: true`, `max_retries: 3`, `max_wait_seconds: 90`).
 - `exploration.json`: `MaaPetit_Assist_Dialogue`, `MaaPetit_Assist_DialogueChoice`, `MaaPetit_Assist_Pickup`, `MaaPetit_Assist_PickupFilter`, `MaaPetit_Assist_Fishing`, `MaaPetit_Assist_AutoEat`, `MaaPetit_Assist_AutoJump`, `MaaPetit_Assist_AutoSprint`, `MaaPetit_Assist_AutoCatch`, `MaaPetit_Assist_AutoBug`, `MaaPetit_Assist_Rhythm`, `MaaPetit_Assist_Cooking`, `MaaPetit_Assist_Crafting`, `MaaPetit_Assist_Footprints`, `MaaPetit_Assist_Encyclopedia`.
 
 These carrier nodes return `RunResult(success=True)` if executed directly; their primary role is holding overridden `custom_action_param` JSON so any active Python session can query `client_config.node_action_params(context, "MaaPetit_FocusLost")` via `context.get_node_data()`.
@@ -85,11 +88,13 @@ These carrier nodes return `RunResult(success=True)` if executed directly; their
 
 ## Registered Custom Actions & Recognitions
 
-All Python extensions register through decorators in `agent/registration.py` (`@agent_action` and `@agent_recognition`) when `agent/main.py` imports the 11 modules under `agent/action/` and 1 module under `agent/recognition/`.
+All Python extensions register through decorators in `agent/registration.py` (`@agent_action` and `@agent_recognition`) when `agent/main.py` imports the action and recognition modules.
 
-The codebase registers **17 `maapetit.*` namespaced custom actions**, **4 PascalCase utility/placeholder custom actions** (21 `@agent_action` handlers total), and **1 custom recognition** (`maapetit.ui_template`).
+The codebase registers `maapetit.*` namespaced custom actions, PascalCase utility/placeholder custom actions, and the `maapetit.ui_template` custom recognition.
 
-### Custom Actions (`@agent_action`)
+### Custom Actions (`@agent_action`, Excerpt)
+
+The table below is an excerpt; the complete action registry is authoritative in the `@agent_action` registrations under `agent/action/`.
 
 | Registration Name | Python Class | Source File | Flags / Telemetry | Responsibility |
 | --- | --- | --- | --- | --- |
@@ -105,8 +110,8 @@ The codebase registers **17 `maapetit.*` namespaced custom actions**, **4 Pascal
 | `maapetit.coastal_fishing` | `CoastalFishingAction` | `agent/action/coastal_fishing.py` | Standard | Coastal patrol sprint, coastline segmentation, smooth 180-deg turn, `M`-map return to sea, and fishing (supports `patrol_only: true` via `MaaPetit_CoastalPatrolTest`) |
 | `maapetit.bazaar_bridge_fishing` | `BazaarBridgeFishingAction` | `agent/action/bazaar_bridge_fishing.py` | Standard | Galactic Bazaar H-bridge patrol fishing with player-competition avoidance |
 | `maapetit.auto_cook` | `AutoCookAction` | `agent/action/cooking.py` | Standard | Continuous stovetop cooking with configurable ingredient quality range (`blue`/`purple`/`gold`) and confirmation modal handling |
-| `maapetit.exploration` | `ExplorationAction` | `agent/action/exploration.py` | Standard | Resident Assist background loop driving all 11 exploration helpers |
-| `maapetit.feature_settings` | `FeatureSettingsAction` | `agent/action/daily_config.py` | Telemetry-silent | No-op carrier action storing `pipeline_override` settings on `MaaPetit_FocusLost`, `MaaPetit_DisplayProfile`, `MaaPetit_MouseMotion`, and `MaaPetit_Assist_*` |
+| `maapetit.exploration` | `ExplorationAction` | `agent/action/exploration.py` | Standard | Resident Assist background loop driving the enabled exploration helpers |
+| `maapetit.feature_settings` | `FeatureSettingsAction` | `agent/action/daily_config.py` | Telemetry-silent | No-op carrier action storing `pipeline_override` settings on `runtime_options.json` carrier nodes (`MaaPetit_FocusLost`, `MaaPetit_DisplayProfile`, `MaaPetit_MouseMotion`, `MaaPetit_DirectMLAcceleration`, `MaaPetit_NetworkReconnect`) and `MaaPetit_Assist_*` |
 | `maapetit.daily_module` | `DailyModuleAction` | `agent/action/daily_tasks.py` | Standard | Dispatches single `[daily]` placeholder modules (`crop_market`, `galactic_bazaar`) |
 | `maapetit.game_key` | `GameKeyAction` | `agent/action/game_key.py` | Telemetry-silent | Resolves and sends configured logical game key actions |
 | `PressConfiguredKeyAction` | `PressConfiguredKeyAction` | `agent/action/game_key.py` | Telemetry-silent | Sends the key configured on `MaaPetit_Key_*` nodes in `game_keys.json` |
@@ -129,21 +134,25 @@ The codebase registers **17 `maapetit.*` namespaced custom actions**, **4 Pascal
 | `gray_limit` | `[int, int]` | `[210, 255]` | Binary grayscale threshold `[low, high]` (`0 <= low < high <= 255`) used when `color` is omitted |
 | `color` | `[[int,int,int], [int,int,int]]` | `null` | Optional HSV bounds `[[h_low, s_low, v_low], [h_high, s_high, v_high]]` within `(180, 255, 255)` |
 | `mask` | `boolean` | `false` | Uses the template PNG alpha channel as a `matchTemplate` mask |
+| `scale_x` | `float` | `1.0` | Anisotropic horizontal template scale in `[0.2, 5.0]` for 21:9 ultrawide captures; when not `1.0`, echoed in `detail.scale_x` |
 
 On match, `analyze()` returns `CustomRecognition.AnalyzeResult(box=[x, y, w, h], detail={"score": ..., "template": ..., "method": 3, ...})`.
 
 ## ONNX Model Manifest & Lock Verification
 
-`resource/model/` contains six files across three subdirectories:
+`resource/model/` contains the following model and dictionary files:
 
 | Path | Size (Bytes) | Runtime Engine | Role |
 | --- | --- | --- | --- |
 | `resource/model/ocr/det.onnx` | `9,893,172` | MaaFramework ONNX Runtime | PP-OCRv6 small text box detection |
 | `resource/model/ocr/rec.onnx` | `21,146,753` | MaaFramework ONNX Runtime | PP-OCRv6 small text line recognition |
 | `resource/model/ocr/keys.txt` | `93,655` | MaaFramework ONNX Runtime | PP-OCRv6 character vocabulary |
-| `resource/model/fish/fish_det.onnx` | `12,706,983` | `agent/ort_ctypes.py` (`cv2.dnn` fallback) | Fish shadow bounding-box and golden-rim detection |
-| `resource/model/coastal/coastal_seg.onnx` | `7,650,710` | `agent/ort_ctypes.py` (`cv2.dnn` fallback) | Walkable shoreline vs water segmentation for coastal patrol |
-| `resource/model/coastal/reticle_cls.onnx` | `224,536` | `agent/coastal_ai.py` (`ort_ctypes` / `cv2.dnn`) | Cast landing reticle classification |
+| `resource/model/fish/fish_det.onnx` | `12,706,988` | `agent/coastal_ai.py` (`FishDetectorAI`) | YOLOv8n (640x384) fish detection: class 0 ordinary fish shadow/school, class 1 gold-rimmed high-quality fish |
+| `resource/model/coastal/coastal_seg.onnx` | `7,650,710` | `agent/coastal_ai.py` (`CoastalSegmenterAI`) | 3-class coastal segmentation: 0 background/inland (grass, snow, rocks, town), 1 open fish-bearing ocean, 2 wooden piers/ramps |
+| `resource/model/coastal/reticle_cls.onnx` | `224,536` | `agent/coastal_ai.py` (`ReticleClassifierAI`) | 4-class cast reticle crop classifier (`none` / `miss` / `solid` / `red`) |
+| `resource/model/inland/inland_seg.onnx` | `7,650,710` | `agent/inland_ai.py` (`InlandSegmenterAI`) | 3-class inland lake segmentation: 0 land/grass/soil/buildings/HUD, 1 white route line, 2 inland water |
+
+All four vision/segmentation/classification models above run through `agent/ort_ctypes.py`, which loads MaaFramework's bundled ONNX Runtime across platforms (Windows `onnxruntime_maa.dll`, Linux `libonnxruntime_maa.so` / `libonnxruntime.so.1` / `libonnxruntime.so`, macOS `libonnxruntime_maa.dylib` / `libonnxruntime.dylib`) and falls back to `cv2.dnn` when unavailable.
 
 ### `build/resource-models.lock.json`
 

@@ -12,20 +12,21 @@ MaaPetit 采用 MaaFramework ProjectInterface v2 规范（`interface_version: 2`
 - **列表型字段**（`task`、`pretask`、`preset`、`global_option`、`setting`）：按 `import` 顺序追加拼接。
 - **字典型字段**（`option`）：按选项键名合并到同一命名空间，后导入的同名键会覆盖先导入的定义，因此所有分片中的选项键名须保持全局唯一。
 
-当前 `interface.json` 导入的 10 个分片文件如下：
+当前 `interface.json` 导入的分片文件如下：
 
 | 路径 | 包含顶层键 | 职责说明 |
 | --- | --- | --- |
 | `options/GameKeys.json` | `global_option`, `setting`, `option` | 游戏内手机、地图、背包、交互、对话推进键位，以及自动对话分支策略 |
-| `options/Runtime.json` | `global_option`, `setting`, `option` | 游戏窗口失焦行为（`FocusLostBehavior`）、任务运行期间防止自动睡眠（`TaskKeepAwake`）、画面比例配置（`GameDisplayProfile`）与鼠标/镜头移动风格（`MouseMotionSpeed`） |
+| `options/Runtime.json` | `global_option`, `setting`, `option` | 游戏窗口失焦行为（`FocusLostBehavior`）、任务运行期间防止自动睡眠（`TaskKeepAwake`）、画面比例配置（`GameDisplayProfile`）、鼠标/镜头移动风格（`MouseMotionSpeed`）、DirectML GPU 加速（`DirectMLAcceleration`）与断线自动重连（`NetworkReconnect`） |
 | `tasks/StartGame.json` | `pretask`, `option` | 队列前置预任务 `start_game`（启动官方启动器并进入主界面） |
-| `tasks/Routine.json` | `option`, `task` | 飞件箱、活动中心、足迹手册、万象收藏、星空街市交游、自动寻路、兑换码共 7 项日常任务 |
+| `tasks/Routine.json` | `option`, `task` | 飞件箱、活动中心、足迹手册、万象收藏、星空街市交游、自动寻路、兑换码等日常任务 |
 | `tasks/Fishing.json` | `option`, `task` | 鱼塘自动钓鱼、海岸巡逻钓鱼、星空街市绕桥钓鱼，以及开发任务 `coastal_patrol_test` 与 `inspect_daily_ui` |
 | `tasks/Cooking.json` | `option`, `task` | 自动做菜 `auto_cook`、商店批量购买食材 `shop_bulk_buy` 及其品质范围、轮数与购买参数选项 |
+| `tasks/TreeChopping.json` | `option`, `task` | 自动砍树 `tree_chopping` 及其路线与参数选项 |
 | `tasks/CloseGame.json` | `option`, `task` | 队列收尾关闭游戏任务 `close_game` |
 | `tasks/Daily.json` | `option`, `task` | 开发中占位任务（`daily_routine`、`crop_market_check`、`galactic_bazaar_daily`）及其子模块选项 |
-| `tasks/Exploration.json` | `global_option`, `setting`, `option` | 11 项常驻辅助开关与自动拾取过滤规则（通过设置项与 `MaaPetit_Exploration` 会话生效，不含队列 `task`） |
-| `tasks/Presets.json` | `preset` | 新建配置页时可选的 6 套内置任务预设 |
+| `tasks/Exploration.json` | `global_option`, `setting`, `option` | 常驻辅助开关与自动拾取过滤规则（通过设置项与 `MaaPetit_Exploration` 会话生效，不含队列 `task`） |
+| `tasks/Presets.json` | `preset` | 新建配置页时可选的内置任务预设 |
 | `tasks/AutoRecovery.json` | `option`, `task` | 独立自动复位任务，通过友呼拜访好友星球，确认回家加载完成后按配置移动或等待 |
 
 ## interface.json 顶层字段
@@ -73,7 +74,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | 输入方式 | `mouse: "Seize"`, `keyboard: "Seize"` | `input: "Libei"`（`use_win32_vk_code: true`） | `input: "UInput"`（`use_win32_vk_code: true`） | Linux 启用 `use_win32_vk_code: true`，自动将 Win32 VK 键码映射为 Linux evdev 码 |
 | 其他关键字段 | `permission_required: true`，`class_regex` / `window_regex` | 运行时自动发现 Gamescope 节点与 EIS socket | 连接时弹出 ScreenCast 门户并由桌面输入屏幕像素尺寸 | Windows 端开启 HDR 兼容时还会外挂 `CustomController` 代理 |
 
-当桌面端 `hdrCaptureMode` 处于 `auto`（默认）或 `force` 时，Rust 宿主会在 `Win32Controller` 外层透明挂载零 PNG 编解码的 `CustomController` 完成 FP16 GPU 色调映射，外层同样按 `display_short_side: 720` 输出 `CV_8UC3` 图像（16:10 全屏模式下改由 `set_screenshot_use_raw_size(true)` 保留原生尺寸并交由 Python `game_view.py` 换算）。
+当桌面端 `hdrCaptureMode` 处于 `auto`（默认）或 `force` 时，Rust 宿主会在 `Win32Controller` 外层透明挂载零 PNG 编解码的 `CustomController` 完成 FP16 GPU 色调映射，内层 `Win32Controller` 固定启用 `set_screenshot_use_raw_size(true)` 保留原生尺寸，外层 `CustomController` 同样按 `display_short_side: 720` 缩放输出 `CV_8UC3` 图像。
 
 ### 资源与 Agent 进程（`resource` / `agent`）
 
@@ -82,7 +83,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 ### 任务分组与开发隐藏组（`group` / `HIDDEN_GROUPS`）
 
-`interface.json` 共定义 6 个任务分组：
+`interface.json` 定义以下任务分组：
 
 | 分组 `name` | 中文名称 | 图标 | 可见性规则 |
 | --- | --- | --- | --- |
@@ -105,7 +106,9 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 - `failure_upload_endpoint`：失败现场诊断包上传地址。
 - `coastal_sample_endpoint`：海岸巡逻困难帧（已预先遮黑右下角 UID）上传地址。
 
-## 任务与预任务全表
+## 任务与预任务选摘
+
+以下为选摘示例，完整任务与预任务定义以 `interface.json` 导入的 `tasks/*.json` 清单为准。
 
 ### 预任务（`pretask`）
 
@@ -117,7 +120,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 ### 正式任务与开发任务（`task`）
 
-仓库当前共声明 18 个 `task`（其中 13 个面向普通用户，5 个标记 `"developer_only": true`）：
+仓库当前声明以下正式任务与开发任务：
 
 | 任务 `name` | 中文标签 | 定义文件 | 分组 | 默认勾选 | 开发者专属 | 入口节点 `entry` | 关联选项 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -142,7 +145,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 ## 内置预设全表
 
-`tasks/Presets.json` 定义了新建配置页时的 6 套预设模板（前置 `start_game` 会由客户端按默认规则自动挂载）：
+`tasks/Presets.json` 定义了新建配置页时的预设模板：应用预设（`applyPreset`）只按 `task` 列表创建任务，不会自动挂载 `start_game`；任务项可通过可选的 `option` 字段覆盖默认选项值。
 
 | 预设 `name` | 中文标签 | 图标 | 默认启用的任务（`enabled: true`） | 默认附带但未勾选的任务（`enabled: false`） |
 | --- | --- | --- | --- | --- |
@@ -157,13 +160,13 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 ### 四种选项类型契约
 
-任务与全局设置共使用 `select`、`switch`、`checkbox`、`input` 四种选项类型（客户端与 MCP 校验器另兼容 `hotkey` 结构）。清单定义、MCP 简写传参与 `config/mxu-MaaPetit.json` 落盘格式的对应关系如下：
+任务与全局设置共使用 `select`、`switch`、`checkbox`、`input` 四种选项类型（客户端与 MCP 校验器另兼容 `hotkey` 结构）。任务级选项保存在 `config/mxu-MaaPetit.json` 的 `instances[].tasks[].optionValues` 中，全局选项保存在根级 `globalOptionValues` 中。清单定义、MCP 简写传参与落盘格式的对应关系如下：
 
 | 类型 `type` | 清单定义关键字段 | `pipeline_override` 生效方式 | MCP 调用传参示例 | `mxu-MaaPetit.json` 存储形态 |
 | --- | --- | --- | --- | --- |
 | `select` | `cases: [{name, label, pipeline_override, option?}]`, `default_case: "<name>"` | 命中单个 `case.name` 后注入其 `pipeline_override`；若该 `case` 含嵌套 `option` 数组则激活子选项 | `"gold_priority"` | `{"type": "select", "caseName": "gold_priority"}` |
 | `switch` | `cases: [{name: "Yes", ...}, {name: "No", ...}]`, `default_case: "Yes" \| "No"` | 清单层面采用 `Yes` / `No` 二元 `cases` 声明各自的 `pipeline_override`；界面渲染为布尔开关 | `true` 或 `false` | `{"type": "switch", "value": true}`（运行时由客户端映射回 `"Yes"` / `"No"` 分支） |
-| `checkbox` | `cases: [{name, label, pipeline_override}]`, `default_case: ["..."]` | 按勾选的多个 `case.name` 依次深度合并各自的 `pipeline_override`（常用于拼接 `modules` 布尔字典） | `["vip_card", "letter_box"]` | `{"type": "checkbox", "caseNames": ["vip_card", "letter_box"]}` |
+| `checkbox` | `cases: [{name, label, pipeline_override}]`, `default_case: ["..."]` | 按 `cases` 定义顺序遍历并深度合并所有已勾选 `case.name` 的 `pipeline_override`（与保存的勾选顺序无关，常用于拼接 `modules` 布尔字典） | `["vip_card", "letter_box"]` | `{"type": "checkbox", "caseNames": ["vip_card", "letter_box"]}` |
 | `input` | `inputs: [{name, label?, default, input_type?, pipeline_type?, verify?, pattern_msg?}]`, `min_filled?`, `min_filled_msg?`, `pipeline_override` | 将 `pipeline_override` 中的 `"{field_name}"` 占位符替换为用户输入文本；若声明 `pipeline_type: "int"` 则转为整数（空值回退 `0`）；`verify` 校验非空值，`min_filled` 要求至少填写指定数量字段 | `{"seconds": "600"}` | `{"type": "input", "values": {"seconds": "600"}}` |
 
 ### 全局选项与设置面板分组
@@ -178,13 +181,13 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 ### 选项参考表
 
-#### 1. 全局运行、游戏键位与对话辅助（12 项）
+#### 1. 全局运行、游戏键位与对话辅助
 
 | 选项键名 | 中文标签 | 类型 | 默认值 | 可选 `cases` 或 `inputs` 字段（含校验规则） |
 | --- | --- | --- | --- | --- |
 | `FocusLostBehavior` | 游戏离开前台时 | `select` | `"Pause"` | `Pause`（暂停等待）、`Return`（自动切回）、`Background`（后台继续） |
 | `TaskKeepAwake` | 任务运行期间防止自动睡眠（Windows） | `select` | `"System"` | `Off`（遵循系统电源设置）、`System`（允许息屏）、`Display`（屏幕常亮） |
-| `GameDisplayProfile` | 游戏画面配置 | `select` | `"Windowed16x9"` | `Windowed16x9`（16:9 窗口模式）、`Fullscreen16x10`（16:10 全屏模式） |
+| `GameDisplayProfile` | 游戏画面配置 | `select` | `"Windowed16x9"` | `Windowed16x9`（16:9 窗口模式）、`Fullscreen16x10`（16:10 全屏模式）、`Ultrawide`（21:9 超宽屏） |
 | `MouseMotionSpeed` | 鼠标/镜头移动风格 | `select` | `"Instant"` | `Instant`（瞬时，默认，原始速度不做平滑）、`Brisk`（轻快）、`Natural`（自然）、`Relaxed`（舒缓） |
 | `GameKey_Skip` | 自动对话推进键 | `select` | `"f"` | `f`, `space`, `mouse_left`（对应 `MouseLeft`） |
 | `GameKey_Phone` | 手机键 | `select` | `"esc"` | `esc`, `tab`, `p`, `f1` |
@@ -195,7 +198,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `AssistDialogueChoiceSkipNpc` | 对话选项默认避开友邻与功能菜单 | `switch` | `"Yes"` | `Yes`, `No` |
 | `AssistDialogueChoiceBlacklist` | 对话选项自定义排除关键词（黑名单） | `input` | `""` | 字段 `keywords` |
 
-#### 2. 游戏启停与日常寻路（8 项）
+#### 2. 游戏启停与日常寻路
 
 | 选项键名 | 中文标签 | 类型 | 默认值 | 可选 `cases` 或 `inputs` 字段（含校验规则） |
 | --- | --- | --- | --- | --- |
@@ -208,7 +211,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `Nav_Mode` | 寻路目标 | `select` | `"bazaar"` | `bazaar`（星空街市入口）、`aisashani`（找艾莎莎尼）、`custom`（指定友邻） |
 | `Nav_CustomNpc` | 指定友邻名称 | `input` | `"艾莎莎尼"` | 字段 `npc_name` |
 
-#### 3. 自动钓鱼、自动做菜与开发采图（17 项）
+#### 3. 自动钓鱼、自动做菜与开发采图
 
 | 选项键名 | 中文标签 | 类型 | 默认值 | 可选 `cases` 或 `inputs` 字段 |
 | --- | --- | --- | --- | --- |
@@ -230,7 +233,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `ShopBuy_CustomLoops` | 自定义循环次数（1~999） | `input` | `"15"` | 字段 `custom_loops`（`pipeline_type: "int"`，正则 `^[1-9][0-9]{0,2}$`） |
 | `Inspect_Tag` | 采样标签 | `input` | `"fishing"` | 字段 `tag` |
 
-#### 4. 常驻辅助与自动拾取过滤（19 项）
+#### 4. 常驻辅助与自动拾取过滤
 
 | 选项键名 | 中文标签 | 类型 | 默认值 | 可选 `cases` 或 `inputs` 字段 |
 | --- | --- | --- | --- | --- |
@@ -254,7 +257,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `AssistPickupWhitelist` | 自动拾取补充触发词（白名单） | `input` | `""` | 字段 `keywords` |
 | `AssistPickupBlacklist` | 自动拾取排除关键词（黑名单） | `input` | `""` | 字段 `keywords` |
 
-#### 5. 开发中日常占位选项（10 项，`tasks/Daily.json`）
+#### 5. 开发中日常占位选项（`tasks/Daily.json`）
 
 | 选项键名 | 中文标签 | 类型 | 默认值 | 可选 `cases` |
 | --- | --- | --- | --- | --- |
