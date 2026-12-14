@@ -1,8 +1,10 @@
+import { migrateSharedTab } from '@/utils/spotFishingMigration';
 import {
   lazy,
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -43,6 +45,12 @@ import { TaskList, AddTaskPanel, LogsPanel } from '@/components';
 import { EmptyInstanceGuide } from '@/components/TaskList';
 import { TaskDetailPanel } from '@/components/TaskItem';
 import { ContextMenu, useContextMenu, type MenuItem } from '@/components/ContextMenu';
+import {
+  FlowTabCloseController,
+  getFlowTabCloseVisualState,
+  INITIAL_FLOW_TAB_CLOSE_SNAPSHOT,
+  type FlowTabCloseSnapshot,
+} from '@/components/shell/flowTabCloseState';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { getInterfaceLangKey } from '@/i18n';
 import { resolveI18nText } from '@/services/contentResolver';
@@ -140,6 +148,23 @@ export function computeTabRailWheelScrollDelta(
   return deltaY * scale;
 }
 
+export interface FlowTabCloseState {
+  openInstanceCount: number;
+  isRunning: boolean;
+  isEditing: boolean;
+  isClosing: boolean;
+}
+
+/** Whether a desktop flow tab can be closed without stopping or losing the last flow. */
+export function canCloseFlowTab({
+  openInstanceCount,
+  isRunning,
+  isEditing,
+  isClosing,
+}: FlowTabCloseState): boolean {
+  return openInstanceCount > 1 && !isRunning && !isEditing && !isClosing;
+}
+
 export interface FlowQuickPickItem {
   id: string;
   name: string;
@@ -180,7 +205,16 @@ export function FlowQuickPickMenu({
         return (
           <div
             key={inst.id}
+            onMouseDown={(e) => {
+              if (e.button === 1 && canClose) e.preventDefault();
+            }}
             onContextMenu={onContextMenu ? (e) => onContextMenu(e, inst.id) : undefined}
+            onAuxClick={(e) => {
+              if (e.button !== 1 || !canClose) return;
+              e.preventDefault();
+              e.stopPropagation();
+              onCloseInstance(inst);
+            }}
             className={clsx(
               'group w-full h-8 px-1 rounded-[6px] transition-colors flex items-center gap-1',
               active
@@ -335,6 +369,8 @@ export function DesktopMainWorkspace() {
     () => instances.find((i) => i.id === activeInstanceId) ?? instances[0] ?? null,
     [instances, activeInstanceId],
   );
+  const closingTabSet = useMemo(() => new Set(closingTabIds), [closingTabIds]);
+  const openInstanceCount = instances.filter((instance) => !closingTabSet.has(instance.id)).length;
 
   const langKey = getInterfaceLangKey(language);
   const translations = interfaceTranslations[langKey];
@@ -362,6 +398,64 @@ export function DesktopMainWorkspace() {
   const [mobileFlowSheetOpen, setMobileFlowSheetOpen] = useState(false);
   const [closeConfirm, setCloseConfirm] = useState<CloseConfirmData>(null);
   const { state: menuState, show: showMenu, hide: hideMenu } = useContextMenu();
+
+  const closableFlowTabIds = useMemo(() => {
+    if (isMobile) return new Set<string>();
+    const ids = new Set<string>();
+    for (const item of instances) {
+      if (
+        canCloseFlowTab({
+          openInstanceCount,
+          isRunning: item.isRunning,
+          isEditing: editingId === item.id,
+          isClosing: closingTabSet.has(item.id),
+        })
+      ) {
+        ids.add(item.id);
+      }
+    }
+    return ids;
+  }, [isMobile, instances, openInstanceCount, closingTabSet, editingId]);
+
+  const currentActiveFlowId = activeInstance?.id ?? null;
+  const flowTabCloseContextRef = useRef({
+    activeId: currentActiveFlowId,
+    closableIds: closableFlowTabIds,
+  });
+
+  const [flowTabCloseSnapshot, setFlowTabCloseSnapshot] = useState<FlowTabCloseSnapshot>(
+    INITIAL_FLOW_TAB_CLOSE_SNAPSHOT,
+  );
+  const flowTabCloseControllerRef = useRef<FlowTabCloseController | null>(null);
+  if (!flowTabCloseControllerRef.current) {
+    flowTabCloseControllerRef.current = new FlowTabCloseController(
+      () => flowTabCloseContextRef.current,
+      setFlowTabCloseSnapshot,
+    );
+  }
+  const prevActiveFlowIdRef = useRef<string | null>(currentActiveFlowId);
+
+  useLayoutEffect(() => {
+    flowTabCloseContextRef.current = {
+      activeId: currentActiveFlowId,
+      closableIds: closableFlowTabIds,
+    };
+    const controller = flowTabCloseControllerRef.current;
+    if (!controller) return;
+    const prevId = prevActiveFlowIdRef.current;
+    if (prevId !== currentActiveFlowId) {
+      prevActiveFlowIdRef.current = currentActiveFlowId;
+      controller.handleActiveChange(prevId, currentActiveFlowId);
+    }
+    controller.syncContext();
+  }, [currentActiveFlowId, closableFlowTabIds]);
+
+  useEffect(() => {
+    const controller = flowTabCloseControllerRef.current;
+    return () => {
+      controller?.dispose();
+    };
+  }, []);
 
   // Clear breakpoint-specific popovers/sheets/context menu/inline edit when crossing the 768px threshold
   useEffect(() => {
@@ -665,7 +759,9 @@ export function DesktopMainWorkspace() {
           ? await importTabConfigFromFile(projectName)
           : await importTabConfigFromClipboard(projectName);
       if (!result) return;
-      const { tabName, payload } = result;
+      const { tabName } = result;
+      const migration = migrateSharedTab(result.payload, useAppStore.getState());
+      const { payload } = migration;
       const specialTaskDefs = getAllMxuSpecialTasks().map((item) => item.taskDef);
       const specialTaskOptions = getAllMxuSpecialTasksOptions();
       const mergedDefs = [...projectInterface.task, ...specialTaskDefs];
@@ -694,7 +790,8 @@ export function DesktopMainWorkspace() {
         })
         .filter((task): task is SavedTask & { expanded: boolean } => task !== null);
 
-      const newId = createInstance(tabName || t('instance.defaultName'), true, { blank: true });
+      const displayName = tabName || t('instance.defaultName');
+      const newId = createInstance(displayName, true, { blank: true });
       updateInstance(newId, {
         selectedTasks: importedTasks,
         ...(payload.controllerName !== undefined && { controllerName: payload.controllerName }),
@@ -708,7 +805,11 @@ export function DesktopMainWorkspace() {
         setSelectedResource(newId, payload.resourceName);
       }
       setActiveInstance(newId);
-      toast.success(t('preset.importSuccess', '已导入配置并创建自动流'));
+      if (migration.migrated) {
+        toast.warning(t('config.spotFishingRetired', { names: displayName }));
+      } else {
+        toast.success(t('preset.importSuccess', '已导入配置并创建自动流'));
+      }
     } catch (err) {
       const errorType = getImportErrorType(err);
       if (errorType === 'project_mismatch') {
@@ -1036,11 +1137,25 @@ export function DesktopMainWorkspace() {
                   onScroll={updateRailFade}
                   role="tablist"
                   aria-label={t('redesign.nav.instances', '自动流')}
-                  className="mp-rail-scroll"
+                  className="mp-rail-scroll mp-flow-rail-scroll"
                 >
                   {instances.map((inst) => {
                     const isActive = inst.id === activeInstance?.id;
                     const isEditing = editingId === inst.id;
+                    const isClosing = closingTabSet.has(inst.id);
+                    const canClose = canCloseFlowTab({
+                      openInstanceCount,
+                      isRunning: inst.isRunning,
+                      isEditing,
+                      isClosing,
+                    });
+                    const isClosable = closableFlowTabIds.has(inst.id);
+                    const { isVisible: isCloseVisible, isArmed: isCloseArmed } =
+                      getFlowTabCloseVisualState(flowTabCloseSnapshot, {
+                        id: inst.id,
+                        isActive,
+                        isClosable,
+                      });
                     return (
                       <div
                         key={inst.id}
@@ -1054,19 +1169,48 @@ export function DesktopMainWorkspace() {
                         data-instance-id={inst.id}
                         role="tab"
                         aria-selected={isActive}
+                        onMouseDown={(e) => {
+                          if (e.button === 1 && canClose) e.preventDefault();
+                        }}
+                        onAuxClick={(e) => {
+                          if (e.button !== 1 || !canClose) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleRequestCloseInstances([inst.id], inst.name);
+                        }}
+                        onPointerEnter={() => {
+                          flowTabCloseControllerRef.current?.handlePointerEnter(inst.id);
+                        }}
+                        onPointerLeave={() => {
+                          flowTabCloseControllerRef.current?.handlePointerLeave(inst.id);
+                        }}
+                        onPointerDown={() => {
+                          flowTabCloseControllerRef.current?.handlePointerDown(inst.id);
+                        }}
                         onClick={() => {
-                          if (!isEditing) setActiveInstance(inst.id);
+                          if (isClosing || isEditing) return;
+                          setActiveInstance(inst.id);
                         }}
                         onDoubleClick={(e) => {
+                          if (isClosing) return;
+                          if ((e.target as HTMLElement | null)?.closest('.mp-rail-tab-close')) return;
                           e.stopPropagation();
                           setEditingId(inst.id);
                           setEditName(inst.name);
                         }}
-                        onContextMenu={(e) => openInstanceContextMenu(e, inst.id)}
+                        onContextMenu={(e) => {
+                          if (isClosing) {
+                            e.preventDefault();
+                            return;
+                          }
+                          openInstanceContextMenu(e, inst.id);
+                        }}
                         className={clsx(
                           'group mp-rail-tab max-w-[168px]',
                           isActive && 'active',
-                          !isEditing && instances.length > 1 && !inst.isRunning && 'mp-rail-tab-closable',
+                          !isEditing && (canClose || isClosing) && 'mp-rail-tab-closable',
+                          isCloseVisible && 'is-close-visible',
+                          isCloseArmed && 'is-close-armed',
                         )}
                       >
                         {isEditing ? (
@@ -1096,12 +1240,12 @@ export function DesktopMainWorkspace() {
                             <span
                               className={clsx(
                                 'truncate',
-                                instances.length > 1 && !inst.isRunning && 'mp-rail-tab-label',
+                                isClosable && 'mp-rail-tab-label',
                               )}
                             >
                               {inst.name}
                             </span>
-                            {instances.length > 1 && !inst.isRunning && (
+                            {canClose && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -1110,9 +1254,9 @@ export function DesktopMainWorkspace() {
                                 }}
                                 aria-label={t('common.close')}
                                 title={t('common.close')}
-                                className="mp-rail-tab-close w-4 h-4 inline-flex items-center justify-center rounded text-text-muted hover:text-error hover:bg-error/10"
+                                className="mp-rail-tab-close w-4 h-4 rounded text-text-muted"
                               >
-                                <X className="w-3 h-3" />
+                                <X className="w-3.5 h-3.5" strokeWidth={2} />
                               </button>
                             )}
                           </>
@@ -1185,7 +1329,7 @@ export function DesktopMainWorkspace() {
                   type="button"
                   onClick={handleOpenAddFlowMenu}
                   aria-expanded={addFlowOpen}
-                  title={t('tabBar.newInstance', '新建自动流')}
+                  title={t('redesign.nav.newInstance', '新建自动流')}
                   className={clsx(
                     'h-8 px-2 rounded-[8px] inline-flex items-center gap-1 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0',
                     addFlowOpen
@@ -1194,7 +1338,7 @@ export function DesktopMainWorkspace() {
                   )}
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t('tabBar.newInstance', '新建自动流')}</span>
+                  <span>{t('redesign.nav.newInstance', '新建自动流')}</span>
                 </button>
               )}
 
@@ -1376,11 +1520,19 @@ export function DesktopMainWorkspace() {
               {isRunning && runProgress ? (
                 <>
                   <span className="tabular-nums text-[12.5px] text-text-secondary truncate">
-                    {enabledCount}/{tasks.length} 已选 · 按顺序执行
+                    {t('redesign.task.selectedRunInOrder', {
+                      selected: enabledCount,
+                      total: tasks.length,
+                      defaultValue: `${enabledCount}/${tasks.length} 已选 · 按顺序执行`,
+                    })}
                   </span>
                   {!isMobile && (
                     <span className="tabular-nums text-[12px] text-text-muted shrink-0">
-                      已完成 {runProgress.completed}/{runProgress.total}
+                      {t('redesign.task.completedProgress', {
+                        completed: runProgress.completed,
+                        total: runProgress.total,
+                        defaultValue: `已完成 ${runProgress.completed}/${runProgress.total}`,
+                      })}
                     </span>
                   )}
                 </>
@@ -1408,7 +1560,11 @@ export function DesktopMainWorkspace() {
                       ) : null}
                     </span>
                     <span className="tabular-nums">
-                      {enabledCount}/{tasks.length} 已选
+                      {t('redesign.mobile.selectedCount', {
+                        selected: enabledCount,
+                        total: tasks.length,
+                        defaultValue: `${enabledCount}/${tasks.length} 已选`,
+                      })}
                     </span>
                   </button>
 
@@ -1814,7 +1970,7 @@ export function DesktopMainWorkspace() {
             {/* Create new flow (blank / presets / import) */}
             <div className="p-3 space-y-1">
               <div className="px-2 pb-1 text-xs font-semibold text-text-muted">
-                {t('tabBar.newInstance', '新建自动流')}
+                {t('redesign.nav.newInstance', '新建自动流')}
               </div>
               <button
                 type="button"

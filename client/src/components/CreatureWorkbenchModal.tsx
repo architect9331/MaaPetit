@@ -487,7 +487,7 @@ export function CreatureWorkbenchModal({
         isPage ? (
           <>
             <HandbookProgressPill
-              label="生物收集"
+              label={t('handbook.creatureCollectionPill', '生物收集')}
               current={owned.size}
               total={creatures.length}
             />
@@ -538,7 +538,7 @@ export function CreatureWorkbenchModal({
                       <HandbookSearch
                         value={filters.query}
                         onChange={(value) => change('query', value)}
-                        placeholder="搜索生物名称或图鉴套装"
+                        placeholder="搜索生物名称、套装或拼音"
                       />
                       <HandbookChoice
                         value={filters.kind}

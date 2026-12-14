@@ -184,6 +184,28 @@
     },
     "timeout": 150000
   },
+  "MaaPetit_NpcChat": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.npc_chat",
+    "custom_action_param": {
+      "target_mode": "云果",
+      "custom_name": "",
+      "max_rounds": 5,
+      "nav_mode": "auto",
+      "nav_timeout_s": 65.0,
+      "round_timeout_s": 90.0,
+      "reacquire_wait_s": 2.5
+    },
+    "timeout": 7200000
+  },
+  "MaaPetit_StarVisit": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.star_visit",
+    "custom_action_param": { "star_code": "" },
+    "timeout": 150000
+  },
   "MaaPetit_RedeemCodes": {
     "recognition": "DirectHit",
     "action": "Custom",
@@ -193,22 +215,6 @@
       "codes": ""
     },
     "timeout": 180000
-  },
-  "MaaPetit_Fishing": {
-    "recognition": "DirectHit",
-    "action": "Custom",
-    "custom_action": "maapetit.fishing",
-    "custom_action_param": {
-      "max_casts": 20,
-      "cast_hold": 0.35,
-      "bite_timeout": 18.0,
-      "reel_timeout": 45.0,
-      "auto_eat": true,
-      "auto_aim": true,
-      "target_quality": "all",
-      "record_harvest": true
-    },
-    "timeout": 1800000
   },
   "MaaPetit_CoastalFishing": {
     "recognition": "DirectHit",
@@ -271,13 +277,40 @@
     },
     "timeout": 7200000
   },
+  "MaaPetit_InlandLakeFishing": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.inland_lake_fishing",
+    "custom_action_param": {
+      "max_catches": 0,
+      "bite_timeout": 20.0,
+      "reel_timeout": 45.0,
+      "auto_eat": true,
+      "target_quality": "all",
+      "cast_strategy": "flick_cast",
+      "route_end_mode": "turnaround",
+      "enable_sprint": true,
+      "sunrise": "07:00",
+      "sunset": "16:00",
+      "record_harvest": true,
+      "align_camera": true
+    },
+    "timeout": 7200000
+  },
+  "MaaPetit_RecipeExplore": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.recipe_explore",
+    "timeout": 7200000
+  },
   "MaaPetit_AutoCook": {
     "recognition": "DirectHit",
     "action": "Custom",
     "custom_action": "maapetit.auto_cook",
     "custom_action_param": {
       "max_rounds": 0,
-      "max_quality": "blue"
+      "max_quality": "blue",
+      "auto_max_batch": true
     },
     "timeout": 3600000
   },
@@ -339,5 +372,35 @@
       "tag": "screen"
     },
     "timeout": 30000
+  },
+  "MaaPetit_MapPlayerLocate": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.map_player_locate",
+    "custom_action_param": {
+      "target_name": "",
+      "max_steps": 28,
+      "close_on_finish": false
+    },
+    "timeout": 120000
+  },
+  "MaaPetit_MinimapGoto": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.minimap_goto",
+    "custom_action_param": {
+      "standby_sec": 25.0
+    },
+    "timeout": 900000
+  },
+  "MaaPetit_CoastalRouteTest": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.coastal_route_test",
+    "custom_action_param": {
+      "clockwise": true,
+      "laps": 1
+    },
+    "timeout": 1200000
   }
 }
