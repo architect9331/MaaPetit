@@ -34,18 +34,15 @@ use maapetit_maa::{
 mod account;
 mod aggregator;
 mod assets;
-mod captures;
 mod credentials;
 mod diagnostics;
 mod frontend;
-mod instances;
 mod logs;
 mod notifications;
 mod project;
 mod server;
 mod session;
 mod socket;
-mod tasks;
 mod updates;
 pub use server::{ServerHandle, WebServer, WebSettings};
 pub use session::SessionInfo;
@@ -514,17 +511,19 @@ fn is_controller_allowed_by_interface(
     })
 }
 
-/// A single table registers business routes and feeds the anonymous-request test.
+/// Each route table generates its router and the anonymous-request test cases together.
 macro_rules! protected_routes {
-    ($($method:ident $path:literal => $handler:path),+ $(,)?) => {
-        fn business_routes()->Router<WebState>{
+    ($visibility:vis fn $name:ident; $($method:ident $path:literal => $handler:path),+ $(,)?) => {
+        $visibility fn $name()->Router<WebState>{
             Router::new()$(.route($path,axum::routing::$method($handler)))+
         }
         #[cfg(test)]
-        const ENDPOINTS:&[(&str,&str)]=&[$((stringify!($method),$path)),+];
+        $visibility const ENDPOINTS:&[(&str,&str)]=&[$((stringify!($method),$path)),+];
     };
 }
+mod maa;
 protected_routes! {
+    fn business_routes;
     post "/aggregator/fetch" => aggregator::aggregator_fetch,
     get "/aggregator/icon" => aggregator::aggregator_icon,
     post "/aggregator/mutate" => aggregator::aggregator_mutate,
@@ -561,33 +560,8 @@ protected_routes! {
     post "/background-image" => assets::upload,
     get "/background-image" => assets::get_background_image,
     get "/ws" => socket::ws_upgrade,
-    get "/maa/state" => instances::get_maa_state,
-    get "/maa/initialized" => instances::get_maa_initialized,
-    get "/maa/devices" => instances::get_adb_devices,
-    get "/maa/windows" => instances::get_win32_windows,
-    get "/maa/wlroots-sockets" => instances::get_wlroots_sockets,
-    get "/maa/gamescope-instances" => instances::get_gamescope_instances,
-    put "/maa/instances/:id" => instances::create_instance,
-    delete "/maa/instances/:id" => instances::destroy_instance,
-    post "/maa/instances/:id/connect" => instances::connect_controller,
-    post "/maa/instances/:id/disconnect" => instances::release_controller,
-    post "/maa/instances/:id/window-hold" => instances::acquire_window_hold,
-    delete "/maa/instances/:id/window-hold/:hold_id" => instances::release_window_hold,
-    delete "/maa/instances/:id/resource" => instances::release_resource,
     get "/system/locked" => diagnostics::locked,
     post "/maa/save-draw" => diagnostics::draw,
-    post "/maa/instances/:id/resource/load" => instances::load_resource,
-    post "/maa/instances/:id/tasks/run" => tasks::run_task,
-    post "/maa/instances/:id/prepare" => tasks::prepare,
-    post "/maa/instances/:id/tasks/start" => tasks::start_tasks,
-    post "/maa/instances/:id/tasks/stop" => tasks::stop_task,
-    post "/maa/instances/:id/tasks/:task_id/pipeline" => tasks::override_pipeline,
-    post "/maa/instances/:id/tasks/renew" => tasks::renew,
-    post "/maa/instances/:id/tasks/begin" => tasks::begin_manual,
-    post "/maa/instances/:id/click" => tasks::post_click,
-    post "/maa/instances/:id/screenshot" => captures::get_screenshot,
-    post "/maa/instances/:id/screenshot/subscribe" => captures::screenshot_subscribe,
-    post "/maa/instances/:id/screenshot/unsubscribe" => captures::screenshot_unsubscribe,
     get "/logs" => logs::get_all_logs,
     post "/logs/:id" => logs::push_log,
     delete "/logs/:id" => logs::clear_instance_logs,
@@ -623,6 +597,7 @@ fn router(state: WebState) -> Router {
     let actual_port = state.actual_port;
     let allow_lan_access = state.allow_lan_access;
     let api_routes = business_routes()
+        .merge(maa::routes())
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(middleware::from_fn_with_state(
             state.clone(),

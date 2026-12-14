@@ -377,7 +377,7 @@ mod tests {
     async fn pairing_is_single_use_and_revocation_ends_leases() {
         let sessions = Arc::new(Sessions::default());
         let api = router(state(sessions.clone()));
-        for &(method, path) in ENDPOINTS {
+        for &(method, path) in ENDPOINTS.iter().chain(maa::ENDPOINTS) {
             let route = path
                 .replace(":id", "test")
                 .replace(":task_id", "42")
