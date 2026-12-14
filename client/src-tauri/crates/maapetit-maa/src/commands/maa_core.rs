@@ -6,19 +6,13 @@ use log::{debug, info, warn};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
+use super::toolkit::{create_macos_controller, LinuxToolkit};
 use maa_framework::controller::{AdbControllerBuilder, Controller};
 use maa_framework::resource::Resource;
-#[cfg(target_os = "macos")]
-use super::discovery::{macos_window_id, ensure_macos_requirements, catch_macos_maafw_ffi};
-use super::discovery::{ensure_linux_maafw_version, catch_toolkit_ffi};
-#[cfg(windows)]
-use super::discovery::win32_window_probe;
 use maa_framework::toolkit::Toolkit;
 
-use super::types::{
-    ConnectionStatus, ControllerConfig, MaaState, TaskStatus, VersionCheckResult,
-};
 use super::library_path::get_maafw_dir;
+use super::types::{ConnectionStatus, ControllerConfig, MaaState, TaskStatus, VersionCheckResult};
 use crate::events::EventBus;
 use maapetit_storage::normalize_path;
 
@@ -30,28 +24,6 @@ static SYNTHETIC_CONN_ID: AtomicI64 = AtomicI64::new(-1);
 
 fn next_synthetic_conn_id() -> i64 {
     SYNTHETIC_CONN_ID.fetch_sub(1, Ordering::Relaxed)
-}
-
-fn create_macos_controller(
-    handle: u64,
-    screencap_method: u64,
-    input_method: u64,
-) -> Result<Controller, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let window_id = macos_window_id(handle)?;
-        ensure_macos_requirements(input_method != 0)?;
-        catch_macos_maafw_ffi("MaaMacOSControllerCreate", || {
-            Controller::new_macos(window_id, screencap_method, input_method)
-        })?
-        .map_err(|e| e.to_string())
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (handle, screencap_method, input_method);
-        Err("MACOS_UNSUPPORTED_PLATFORM".to_string())
-    }
 }
 
 /// 构建 Linux 控制器配置（`Controller::new_linux` 所需）
@@ -283,7 +255,10 @@ fn unused_controller(
     instances: &std::collections::HashMap<String, super::types::InstanceRuntime>,
     config: &ControllerConfig,
 ) -> Option<maapetit_hdr::ManagedController> {
-    if instances.values().any(|i| i.controller_config.as_ref() == Some(config)) {
+    if instances
+        .values()
+        .any(|i| i.controller_config.as_ref() == Some(config))
+    {
         return None;
     }
     state.controller_pool.lock().ok()?.remove(config)
@@ -299,7 +274,8 @@ pub fn destroy_instance(state: &Arc<MaaState>, instance_id: &str) -> Result<(), 
             return Err("任务运行时无法删除实例".into());
         }
         let removed = instances.remove(instance_id);
-        let controller = removed.as_ref()
+        let controller = removed
+            .as_ref()
             .and_then(|runtime| runtime.controller_config.as_ref())
             .and_then(|config| unused_controller(state, &instances, config));
         if let Ok(mut logs) = state.log_buffer.lock() {
@@ -352,7 +328,9 @@ pub fn release_controller(
         let old_tasker = instance.tasker.take();
         instance.stream = None;
         let old_ctrl = instance.controller.take();
-        let removed = instance.controller_config.take()
+        let removed = instance
+            .controller_config
+            .take()
             .and_then(|config| unused_controller(state, &instances, &config));
         (agents, old_tasker, old_ctrl, removed)
     };
@@ -420,9 +398,8 @@ fn connect_win32_ordered(
     }
     #[cfg(target_os = "windows")]
     info!(
-        "connect_win32_ordered target: {} ({})",
-        win32_window_probe::describe_hwnd(*handle),
-        win32_window_probe::describe_monitors()
+        "connect_win32_ordered target: {}",
+        super::toolkit::describe_target(*handle)
     );
     let conn_id = next_synthetic_conn_id();
     let mut details = serde_json::json!({"ctrl_id": conn_id, "action": "Connect"});
@@ -486,11 +463,7 @@ fn connect_win32_ordered(
     };
     #[cfg(windows)]
     let controller: maapetit_hdr::ManagedController = if use_hdr_proxy {
-        match maapetit_hdr::HdrControllerHandle::wrap(
-            native_controller.clone(),
-            *handle,
-            method,
-        ) {
+        match maapetit_hdr::HdrControllerHandle::wrap(native_controller.clone(), *handle, method) {
             Ok(hdr_ctrl) => {
                 let _ = hdr_ctrl.set_screenshot_target_short_side(target_short_side);
                 let outer_ok = hdr_ctrl
@@ -503,8 +476,7 @@ fn connect_win32_ordered(
                 } else {
                     warn!("HDR CustomController 外层连接失败，回退原生 Win32Controller");
                     let _ = native_controller.set_screenshot_use_raw_size(false);
-                    let _ =
-                        native_controller.set_screenshot_target_short_side(target_short_side);
+                    let _ = native_controller.set_screenshot_target_short_side(target_short_side);
                     maapetit_hdr::ManagedController::Native(native_controller)
                 }
             }
@@ -679,7 +651,7 @@ pub async fn connect_controller(
                 ..
             } => {
                 // 迁移：WlRoots 已废弃，内部改用 Linux 控制器（Wlr 截图 + Wlr 输入）
-                ensure_linux_maafw_version()?;
+                let linux=LinuxToolkit::load()?;
                 let linux_config = build_linux_controller_config(
                     maa_framework::common::LinuxScreencapMethod::WLR.bits(),
                     maa_framework::common::LinuxInputMethod::WLR.bits(),
@@ -692,7 +664,7 @@ pub async fn connect_controller(
                     None,
                     Some(*use_win32_vk_code),
                 );
-                Controller::new_linux(&linux_config).map_err(|e| e.to_string())?.into()
+                linux.controller(&linux_config)?.into()
             }
             ControllerConfig::PlayCover { address, uuid, .. } => {
                 let uuid_str = uuid.as_deref().unwrap_or("");
@@ -731,7 +703,7 @@ pub async fn connect_controller(
                 use_win32_vk_code,
                 ..
             } => {
-                ensure_linux_maafw_version()?;
+                let linux=LinuxToolkit::load()?;
                 let mut pw_fd = *pw_socket_fd;
                 let mut pw_node = *pw_node_id;
 
@@ -745,11 +717,7 @@ pub async fn connect_controller(
                         guard.clone()
                     };
 
-                    let helper = catch_toolkit_ffi(
-                        "MaaToolkitPortalHelperCreate",
-                        maa_framework::toolkit::PortalHelper::new,
-                    )
-                    .and_then(|result| result.map_err(|e| e.to_string()))?;
+let helper = linux.portal()?;
 
                     if let Some(t) = token.as_deref() {
                         if !t.is_empty() {
@@ -793,7 +761,7 @@ pub async fn connect_controller(
                     eis_socket_path.as_deref(),
                     *use_win32_vk_code,
                 );
-                Controller::new_linux(&linux_config).map_err(|e| e.to_string())?.into()
+                linux.controller(&linux_config)?.into()
             }
         };
 
@@ -902,7 +870,8 @@ pub fn load_resource(
             let id = instance_id.to_owned();
             let desktop = event_bus.has_sink();
             if let Err(e) = crate::mxu_actions::register_all_mxu_actions(&res, move |task| {
-                host.upgrade().is_some_and(|state| stop_from_action(&state, &id, task, desktop))
+                host.upgrade()
+                    .is_some_and(|state| stop_from_action(&state, &id, task, desktop))
             }) {
                 warn!("Failed to register MXU custom actions: {}", e);
             }
@@ -1322,5 +1291,4 @@ mod linux_controller_tests {
         assert_eq!(portal.uinput_screen_height, Some(1080));
         assert_eq!(portal.use_win32_vk_code, Some(true));
     }
-
 }
