@@ -80,10 +80,42 @@ it('only appends the opted-in Weixin session to task reports', async () => {
     setWeixinSession('fixture', true);
     invoke.mockClear().mockResolvedValue([]);
     const hook = { id: 'hook', type: 'customWebhook', headers: '', body: '{}', url: 'https://example.org' } as const;
-    await dispatchExternalNotification([{ ...hook, enabled: false }], 'title', 'body', 'run');
+    const context = { report: buildNotificationPreview(), delivery: defaultExternalNotificationSettings.delivery, weixinId: 'fixture' };
+    await dispatchExternalNotification([{ ...hook, enabled: false }], 'title', 'body', 'run', context);
     expect(invoke.mock.calls[0][1].configs).toEqual([{ id: 'fixture', type: 'clawbotLive' }]);
-    await dispatchExternalNotification([hook], 'title', 'body', 'radiant');
+    await dispatchExternalNotification([hook], 'title', 'body', 'radiant', context);
     expect(invoke.mock.calls[1][1].configs).toEqual([hook]);
+    setWeixinSession('replacement', true);
+    await dispatchExternalNotification([hook], 'title', 'body', 'run', context);
+    expect(invoke.mock.calls[2][1].configs).toEqual([hook]);
+    await dispatchExternalNotification([], 'title', 'body', 'run', { ...context, weixinId: undefined });
+    expect(invoke).toHaveBeenCalledTimes(3);
+  } finally {
+    setWeixinSession('');
+    vi.unstubAllEnvs();
+  }
+});
+
+it('pauses only the explicitly revoked session, ignoring late replies after rebinding', async () => {
+  const { setWeixinSession, automaticWeixin } = await import('@/utils/weixinSession');
+  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  try {
+    setWeixinSession('current', true);
+    invoke.mockClear();
+    const context = { report: buildNotificationPreview(), delivery: defaultExternalNotificationSettings.delivery, weixinId: 'current' };
+    const send = () => dispatchExternalNotification([], 'title', 'body', 'run', context);
+    const failure = { type: 'clawbotLive', success: false, status: 'failed', safeErrorCode: 'weixin_revoked' };
+    invoke.mockResolvedValueOnce([{ ...failure, id: 'previous' }]);
+    await send();
+    expect(automaticWeixin()?.id).toBe('current');
+    invoke.mockResolvedValueOnce([{ ...failure, id: 'current', safeErrorCode: 'request_failed', status: 'unknown' }]);
+    await send();
+    expect(automaticWeixin()?.id).toBe('current');
+    invoke.mockResolvedValueOnce([{ ...failure, id: 'current' }]);
+    await send();
+    expect(automaticWeixin()).toBeNull();
+    await send();
+    expect(invoke).toHaveBeenCalledTimes(3);
   } finally {
     setWeixinSession('');
     vi.unstubAllEnvs();

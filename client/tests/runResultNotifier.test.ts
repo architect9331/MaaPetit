@@ -691,6 +691,54 @@ describe('自定义通知', () => {
     useAppStore.setState({ instanceTaskRunStatus: { [INSTANCE_ID]: { [FIRST_TASK_SELECTED_ID]: value } } });
   }
 
+  it('微信作为唯一渠道时，开启和关闭开关即时同步巡逻计时器', async () => {
+    const { setWeixinSession } = await import('@/utils/weixinSession');
+    vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+    vi.useFakeTimers();
+    try {
+      startFishing('1');
+      const { externalNotification } = useAppStore.getState();
+      useAppStore.setState({ externalNotification: { ...externalNotification, configs: [] } });
+      status('running');
+      setWeixinSession('fixture', true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.dispatch.mock.calls[0][4]).toMatchObject({ weixinId: 'fixture' });
+      setWeixinSession('fixture', false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.fishingSummary).toHaveBeenCalledTimes(1);
+      expect(h.dispatch).toHaveBeenCalledTimes(1);
+      setWeixinSession('fixture', true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.dispatch).toHaveBeenCalledTimes(2);
+    } finally {
+      setWeixinSession('');
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('渔获查询未结束时换绑不会把已有报告改投新微信', async () => {
+    const { setWeixinSession } = await import('@/utils/weixinSession');
+    vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+    vi.useFakeTimers();
+    try {
+      setWeixinSession('original', true);
+      startFishing('1');
+      let finish!: () => void;
+      h.fishingSummary.mockImplementationOnce(() => new Promise(resolve => {
+        finish = () => resolve(null);
+      }));
+      status('running');
+      await vi.advanceTimersByTimeAsync(60_000);
+      setWeixinSession('replacement', true);
+      finish();
+      await flushFake();
+      expect(h.dispatch.mock.calls[0][4]).toMatchObject({ weixinId: 'original' });
+    } finally {
+      setWeixinSession('');
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('读取渔获期间不重复请求，任务结束后丢弃迟到的进度', async () => {
     vi.useFakeTimers();
     startFishing('1');

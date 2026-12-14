@@ -1,4 +1,4 @@
-import { automaticWeixin } from '@/utils/weixinSession';
+import { automaticWeixin, handleWeixinResult } from '@/utils/weixinSession';
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { ChannelDeliveryResult, DeliverySource } from '@/stores/types';
@@ -25,6 +25,7 @@ async function deliver(
     // The IPC response may have been lost after the backend started sending.
     results = configs.map(({ id, type }) => normalizeDeliveryResult({ id, type, success: false }));
   }
+  results.forEach(handleWeixinResult);
   if (results.some(({ success }) => !success)) {
     loggers.app.warn(i18n.t('notificationReport.reportDispatchError'));
   }
@@ -36,10 +37,11 @@ export function dispatchExternalNotification(
   title: string,
   content: string,
   source: DeliverySource = 'run',
-  context?: { report: NotificationReport; delivery: ExternalNotificationDeliverySettings },
+  context?: { report: NotificationReport; delivery: ExternalNotificationDeliverySettings; weixinId?: string },
 ): Promise<void> {
   const enabledConfigs = configs.filter((config) => config.enabled !== false);
-  const wx = source === 'run' ? automaticWeixin() : null;
+  const current = source === 'run' ? automaticWeixin() : null;
+  const wx = current && current.id === context?.weixinId ? current : null;
   return deliver(wx ? [...enabledConfigs, wx] : enabledConfigs, source, () => {
     let markdown: string | undefined;
     const channels = enabledConfigs.map((raw) => {

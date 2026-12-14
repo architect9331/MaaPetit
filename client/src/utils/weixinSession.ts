@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 
 // Only an opaque process handle crosses IPC. Never serialize it into notification configs.
 type Session = { id: string; automatic: boolean };
+const revoked = '微信会话已失效，请解除本地绑定后重新扫码。';
 const empty = { id: '', automatic: false, error: '', busy: false };
 let state = empty;
 const listeners = new Set<() => void>();
@@ -11,13 +12,13 @@ function publish(next: typeof state) {
   state = next;
   listeners.forEach(listener => listener());
 }
-function subscribe(listener: () => void) {
+export function subscribeWeixin(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 const snapshot = () => state;
 export function useWeixinSession() {
-  return useSyncExternalStore(subscribe, snapshot, snapshot);
+  return useSyncExternalStore(subscribeWeixin, snapshot, snapshot);
 }
 export function setWeixinSession(id: string, automatic = false) {
   publish({ ...empty, id, automatic });
@@ -30,15 +31,24 @@ export function automaticWeixin() {
   return !state.busy && state.automatic ? currentWeixin() : null;
 }
 
+export function handleWeixinResult(result: { id: string; type: string; safeErrorCode: string | null }) {
+  if (result.type === 'clawbotLive' && result.id === state.id && result.safeErrorCode === 'weixin_revoked') {
+    publish({ ...empty, error: revoked });
+  }
+}
+
 async function update(operation: () => Promise<Session | null>) {
   if (state.busy || import.meta.env.VITE_CLAWBOT_LIVE !== '1') return false;
-  publish({ ...state, busy: true });
+  const pending = { ...state, busy: true };
+  publish(pending);
   try {
     const saved = await operation();
+    if (state !== pending) return false;
     setWeixinSession(saved?.id ?? '', saved?.automatic);
     return true;
-  } catch {
-    publish({ ...empty, error: '无法确认本机绑定状态，微信通知已暂停。请检查系统凭据库和目录权限，退出其他实例后重新读取。上次修改可能未保存。' });
+  } catch (error) {
+    if (state !== pending) return false;
+    publish({ ...empty, error: error === revoked ? revoked : '无法确认本机绑定状态，微信通知已暂停。请检查系统凭据库和目录权限，退出其他实例后重新读取。上次修改可能未保存。' });
     return false;
   }
 }

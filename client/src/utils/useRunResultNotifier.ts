@@ -1,4 +1,4 @@
-import { automaticWeixin } from '@/utils/weixinSession';
+import { automaticWeixin, subscribeWeixin } from '@/utils/weixinSession';
 import { useEffect } from 'react';
 
 import { maaService, type MaaCallbackDetails } from '@/services/maaService';
@@ -323,6 +323,8 @@ export function createRunResultNotifier(): () => void {
     const instance = latest.instances.find((item) => item.id === instanceId);
     const generation = runGeneration.get(instanceId);
     const progress = timers.get(instanceId);
+    // A report waiting on fishing statistics must never follow a rebind.
+    const weixinId = automaticWeixin()?.id;
     const fishing = startedAt === undefined || delivery.includeFishingStats === false
       ? null
       : status === 'progress'
@@ -347,7 +349,7 @@ export function createRunResultNotifier(): () => void {
       fishing: fishing ?? undefined,
     }, notificationSecrets(configs));
     const { title, content } = renderPlain(report, delivery);
-    await dispatchExternalNotification(configs, title, content, 'run', { report, delivery });
+    await dispatchExternalNotification(configs, title, content, 'run', { report, delivery, weixinId });
   }
 
   // The queue can contain several tasks. Start the interval only when the
@@ -401,6 +403,7 @@ export function createRunResultNotifier(): () => void {
       if (!active.has(id)) stopProgress(id);
     }
   };
+  const unsubscribeWeixin = subscribeWeixin(syncProgress);
   const unsubscribeProgress = useAppStore.subscribe((state, previous) => {
     if (state.instances !== previous.instances ||
         state.instanceTaskRunStatus !== previous.instanceTaskRunStatus ||
@@ -531,6 +534,7 @@ export function createRunResultNotifier(): () => void {
   return () => {
     cancelled = true;
     unsubscribeProgress();
+    unsubscribeWeixin();
     for (const id of timers.keys()) stopProgress(id);
     unlisten?.();
     unsubscribeMapping();

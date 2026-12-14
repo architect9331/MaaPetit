@@ -967,6 +967,7 @@ enum DeliveryCode {
     QqRejected,
     QqResponseUnconfirmed,
     WeixinCandidate,
+    WeixinRevoked,
     ResponseReadFailed,
     Interrupted,
 }
@@ -1018,7 +1019,7 @@ impl DeliveryProgress {
         if let Err((code, message)) = result {
             // Only explicit rejections resolve an in-flight segment. A lost
             // response must remain unknown to prevent unsafe automatic retries.
-            if matches!(code, DeliveryCode::QqRejected | DeliveryCode::WebhookHttpError) {
+            if matches!(code, DeliveryCode::QqRejected | DeliveryCode::WebhookHttpError | DeliveryCode::WeixinRevoked) {
                 self.segment.state = SegmentState::Rejected;
             }
             self.failure = Some((code, message));
@@ -1506,14 +1507,15 @@ async fn send_one(
                             p.prepare(1, 1, DeliveryPhase::Connect);
                             p.advance(DeliveryPhase::Send);
                         }
-                        let reply = before_deadline(request_deadline(deadline), weixin::send(req)).await;
-                        let code = if matches!(reply, Ok(true)) {
-                            DeliveryCode::WeixinCandidate
-                        } else {
-                            DeliveryCode::RequestFailed
-                        };
+                        let reply = before_deadline(
+                            request_deadline(deadline), weixin::send(&config.id, req),
+                        ).await;
                         progress.lock().unwrap().advance(DeliveryPhase::Response);
-                        Err((code, "请在微信确认是否收到。".into()))
+                        match reply {
+                            Ok(weixin::SendOutcome::Revoked) => Err((DeliveryCode::WeixinRevoked, weixin::REVOKED.into())),
+                            Ok(weixin::SendOutcome::Candidate) => Err((DeliveryCode::WeixinCandidate, "请在微信确认是否收到。".into())),
+                            _ => Err((DeliveryCode::RequestFailed, "微信请求结果未知。".into())),
+                        }
                     }
                 }
             }
@@ -1690,6 +1692,11 @@ pub async fn test_external_notification(
     title: String,
     content: String,
 ) -> Result<(), String> {
+    // The legacy test command accepts arbitrary text. Only V2 generates the
+    // fixed sample that a disabled Weixin channel may send.
+    if config.kind == "clawbotLive" {
+        return Err("请使用微信渠道的发送测试按钮。".into());
+    }
     deliver_test(config, title, content)
         .await
         .legacy
@@ -1782,6 +1789,14 @@ mod tests {
 
     fn delivery_config(kind: &str) -> NotificationConfig {
         serde_json::from_value(serde_json::json!({ "id": "channel", "type": kind })).unwrap()
+    }
+
+    #[test]
+    fn legacy_test_cannot_supply_arbitrary_weixin_content() {
+        let result = run_async(test_external_notification(
+            delivery_config("clawbotLive"), "title".into(), "custom content".into(),
+        ));
+        assert_eq!(result.unwrap_err(), "请使用微信渠道的发送测试按钮。");
     }
 
     #[test]

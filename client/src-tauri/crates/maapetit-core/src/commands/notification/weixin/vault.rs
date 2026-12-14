@@ -17,6 +17,7 @@ const DAMAGED: &str = "微信凭据缺失或版本不兼容，已暂停发送。
 const PENDING: &str = "上次微信凭据操作未完成，已暂停发送。请清理后重新绑定。";
 const ACTIVE: &str = "v1:active";
 const PENDING_WRITE: &str = "v1:writing";
+const SUSPENDED: &str = "v1:suspended";
 const DELETING: &str = "v1:deleting";
 
 #[derive(Serialize, Deserialize)]
@@ -95,9 +96,23 @@ impl Vault {
         hash.update(root.as_os_str().as_encoded_bytes());
         hash.update([0]);
         hash.update(app.as_bytes());
+        let scope = format!("{:x}", hash.finalize());
+        let account = format!("clawbot:v1:{scope}");
+        let marker = dir.join(format!("clawbot-{scope}.state"));
+        // The earlier desktop preview had one marker for the entire directory.
+        // Claim it only if the matching credential exists, under the directory lock.
+        let legacy = dir.join("clawbot.state");
+        if !marker.try_exists().map_err(|_| IO)?
+            && legacy.try_exists().map_err(|_| IO)?
+            && credential_store::get(&account)
+                .map_err(|_| STORE)?
+                .is_some()
+        {
+            fs::rename(legacy, &marker).map_err(|_| IO)?;
+        }
         Ok(Self {
-            account: format!("clawbot:v1:{:x}", hash.finalize()),
-            marker: dir.join("clawbot.state"),
+            account,
+            marker,
             _lock: lock,
         })
     }
@@ -112,6 +127,7 @@ impl Vault {
             Err(_) => return Err(IO),
             Ok(status) => match status.as_str() {
                 ACTIVE => (),
+                SUSPENDED => return Err(super::REVOKED),
                 DELETING => {
                     self.erase()?;
                     return Ok(None);
@@ -141,6 +157,10 @@ impl Vault {
             return Err(STORE);
         }
         self.mark(ACTIVE)
+    }
+
+    pub(super) fn suspend(&self) -> Result<()> {
+        self.mark(SUSPENDED)
     }
 
     pub(super) fn erase(&self) -> Result<()> {
@@ -187,16 +207,35 @@ mod tests {
         )
         .unwrap();
         v.save(&b).unwrap();
+        let legacy = root.join("config/clawbot.state");
+        fs::rename(&v.marker, &legacy).unwrap();
         drop(v);
+        let other = Vault::open(root.clone(), "separate").unwrap();
+        assert!(other.load().unwrap().is_none());
+        other.erase().unwrap();
+        drop(other);
+        assert!(legacy.exists());
         let v = open().unwrap();
+        assert!(!legacy.exists());
         assert!(!v.load().unwrap().unwrap().automatic);
         b.automatic = true;
         v.save(&b).unwrap();
         drop(v);
         let v = open().unwrap();
+        let original_marker = v.marker.clone();
+        drop(v);
+        let other = Vault::open(root.clone(), "separate").unwrap();
+        assert_ne!(original_marker, other.marker);
+        other.erase().unwrap();
+        drop(other);
+        let v = open().unwrap();
         let restored = v.load().unwrap().unwrap();
         assert!(restored.automatic && restored.token == b.token && restored.context == b.context);
         assert_eq!(fs::read_to_string(&v.marker).unwrap(), ACTIVE);
+        v.suspend().unwrap();
+        drop(v);
+        let v = open().unwrap();
+        assert!(matches!(v.load(), Err(super::super::REVOKED)));
         v.mark("unknown").unwrap();
         assert!(v.load().is_err());
         assert_eq!(fs::read_to_string(&v.marker).unwrap(), "unknown");

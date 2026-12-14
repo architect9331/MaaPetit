@@ -9,6 +9,7 @@ use std::{
 
 const ROOT: &str = "https://ilinkai.weixin.qq.com";
 const NETWORK: &str = "微信请求未完成，请检查网络或服务权限。";
+pub(super) const REVOKED: &str = "微信会话已失效，请解除本地绑定后重新扫码。";
 const INVALID: &str = "微信返回缺少必要字段，已停止。";
 const EXPIRED: &str = "会话已取消或超时，请重新绑定。";
 type Result<T> = std::result::Result<T, &'static str>;
@@ -98,7 +99,7 @@ async fn response(req: reqwest::RequestBuilder) -> Result<Value> {
 
 fn check_response(v: &Value) -> Result<()> {
     if v["ret"] == -14 || v["errcode"] == -14 {
-        return Err("微信会话已失效，请检查原有连接。");
+        return Err(REVOKED);
     }
     if !v.is_object()
         || ["ret", "errcode"]
@@ -193,23 +194,18 @@ impl Session {
         Ok(json!({"id":id,"automatic":binding.automatic}))
     }
 
-    fn set_automatic(id: &str, enabled: bool) -> Result<()> {
+    // Serialize handle validation and credential access with unlink and rebind.
+    // Never retain the state lock while waiting on the network.
+    fn with_binding<T>(
+        id: &str,
+        operation: impl FnOnce(&vault::Vault, vault::Binding) -> Result<T>,
+    ) -> Result<T> {
         let state = STATE.lock().unwrap();
-        let session = state
-            .as_ref()
-            .filter(|s| s.matches(id) && s.confirmed)
-            .ok_or(EXPIRED)?;
-        let store = vault::local()?;
-        let mut binding = session.binding()?;
-        binding.automatic = enabled;
-        store.save(&binding)
-    }
-
-    fn binding(&self) -> Result<vault::Binding> {
-        if !self.confirmed {
-            return Err("请先确认微信本人会话");
+        if !state.as_ref().is_some_and(|s| s.matches(id) && s.confirmed) {
+            return Err(EXPIRED);
         }
-        vault::local()?.load()?.ok_or(EXPIRED)
+        let store = vault::local()?;
+        operation(store, store.load()?.ok_or(EXPIRED)?)
     }
 
     fn cancel(id: &str) {
@@ -401,7 +397,10 @@ pub fn restore() -> Result<Value> {
 }
 
 pub fn set_automatic(id: String, enabled: bool) -> Result<()> {
-    Session::set_automatic(&id, enabled)
+    Session::with_binding(&id, |store, mut binding| {
+        binding.automatic = enabled;
+        store.save(&binding)
+    })
 }
 
 pub fn unlink() -> Result<()> {
@@ -411,28 +410,58 @@ pub fn unlink() -> Result<()> {
 }
 
 pub(super) fn prepare(id: &str, text: &str, manual: bool) -> Result<reqwest::RequestBuilder> {
-    Session::current(id)?.text_request(text, manual)
+    Session::with_binding(id, |_, binding| binding.text_request(text, manual))
 }
 
-impl Session {
+impl vault::Binding {
     fn text_request(&self, text: &str, manual: bool) -> Result<reqwest::RequestBuilder> {
-        let binding = self.binding()?;
-        if !manual && !binding.automatic {
+        if !manual && !self.automatic {
             return Err("微信渠道已关闭");
         }
         if text.chars().count() > 1800 {
             return Err("超过本地验证版单条限制，请使用简洁通知");
         }
         Ok(request("sendmessage", false)?
-            .bearer_auth(&binding.token)
+            .bearer_auth(&self.token)
             .json(&json!({
- "base_info":metadata(),"msg":{"from_user_id":"","to_user_id":binding.owner,"client_id":random()?,
- "message_type":2,"message_state":2,"context_token":binding.context,
- "item_list":[{"type":1,"text_item":{"text":text}}]}})))
+                "base_info": metadata(),
+                "msg": {
+                    "from_user_id": "", "to_user_id": self.owner, "client_id": random()?,
+                    "message_type": 2, "message_state": 2, "context_token": self.context,
+                    "item_list": [{"type": 1, "text_item": {"text": text}}]
+                }
+            })))
     }
 }
-pub(super) async fn send(req: reqwest::RequestBuilder) -> bool {
-    response(req).await.is_ok_and(|v| v["ret"] == 0)
+
+#[derive(Debug, PartialEq)]
+pub(super) enum SendOutcome {
+    Candidate,
+    Revoked,
+    Unknown,
+}
+
+fn classify(reply: Result<Value>) -> SendOutcome {
+    match reply {
+        Err(REVOKED) => SendOutcome::Revoked,
+        Ok(v) if v["ret"] == 0 => SendOutcome::Candidate,
+        _ => SendOutcome::Unknown,
+    }
+}
+
+pub(super) async fn send(id: &str, req: reqwest::RequestBuilder) -> SendOutcome {
+    let outcome = classify(response(req).await);
+    if outcome == SendOutcome::Revoked {
+        let mut state = STATE.lock().unwrap();
+        // A late reply must not suspend a newly bound account.
+        if state.as_ref().is_some_and(|s| s.confirmed && s.matches(id)) {
+            *state = None;
+            if vault::local().and_then(vault::Vault::suspend).is_err() {
+                log::warn!("微信会话已失效，无法保存暂停状态，请解除本地绑定");
+            }
+        }
+    }
+    outcome
 }
 
 #[cfg(test)]
@@ -565,6 +594,47 @@ mod tests {
             assert_eq!(s.bind(&json!({"status":status})).unwrap()["stage"], "pin");
         }
         assert!(prepare("no-session", "sample", false).is_err());
+    }
+
+    #[test]
+    fn only_explicit_expiry_suspends_delivery() {
+        let reply = |v: Value| classify(check_response(&v).map(|_| v));
+        assert_eq!(reply(json!({"ret": -14})), SendOutcome::Revoked);
+        assert_eq!(
+            reply(json!({"ret": 0, "errcode": -14})),
+            SendOutcome::Revoked
+        );
+        assert_eq!(reply(json!({"ret": 0})), SendOutcome::Candidate);
+        assert_eq!(reply(json!({})), SendOutcome::Unknown);
+        assert_eq!(classify(Err(NETWORK)), SendOutcome::Unknown);
+    }
+
+    #[test]
+    fn disabled_binding_rejects_reports_and_only_allows_manual_samples() {
+        let binding = vault::Binding::new(
+            "fixture".into(),
+            "owner".into(),
+            "bot".into(),
+            "context".into(),
+            false,
+        )
+        .unwrap();
+        assert!(matches!(
+            binding.text_request("report", false),
+            Err("微信渠道已关闭")
+        ));
+        assert!(binding.text_request(&"字".repeat(1801), true).is_err());
+        if application_id(option_env!("MAAPETIT_ILINK_APP_ID")).is_ok() {
+            let req = binding
+                .text_request("sample", true)
+                .unwrap()
+                .build()
+                .unwrap();
+            let body: Value =
+                serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
+            assert_eq!(body["msg"]["to_user_id"], "owner");
+            assert_eq!(body["msg"]["context_token"], "context");
+        }
     }
 
     #[test]

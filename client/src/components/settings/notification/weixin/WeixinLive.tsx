@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, ChevronDown, ChevronUp, LoaderCircle, QrCode, Send } from 'lucide-react';
 import { ChannelAutomatic } from '../ChannelAutomatic';
 import { invoke } from '@tauri-apps/api/core';
-import { confirmWeixin, currentWeixin, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, useWeixinSession } from '@/utils/weixinSession';
+import { confirmWeixin, currentWeixin, handleWeixinResult, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, useWeixinSession } from '@/utils/weixinSession';
 import type { ChannelDeliveryResult } from '@/stores/types';
 
 const stages = {
@@ -53,6 +53,7 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
       const result = await invoke<ChannelDeliveryResult>('test_external_notification_v2', {
         config: currentWeixin(), locale: 'zh-CN',
       });
+      handleWeixinResult(result);
       setFeedback(result.safeErrorCode === 'weixin_candidate'
         ? '微信接口已返回成功，请在手机上确认是否收到测试消息。'
         : result.error ?? unknown);
