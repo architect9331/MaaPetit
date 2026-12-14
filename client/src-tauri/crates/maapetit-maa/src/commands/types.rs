@@ -256,7 +256,7 @@ pub struct AllInstanceStates {
 /// 实例运行时状态（持有 MaaFramework 对象句柄）
 #[derive(Default)]
 pub struct InstanceRuntime {
-    pub(crate) stream: Option<crate::screenshot_service::Stream>,
+    pub(crate) stream: Option<crate::stream::Stream>,
     pub(super) active_run: Option<ActiveRun>,
     pub(super) preparing: bool,
     /// Replaced whenever a connection or reservation supersedes an in-flight attempt.
@@ -413,22 +413,6 @@ impl MaaState {
         };
         drop(agents);
     }
-}
-
-/// Maa回调事件
-#[derive(Clone, Serialize, Deserialize, Debug, Eq, PartialEq)]
-pub struct MaaCallbackEvent {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub instance_id: Option<String>,
-    pub message: String,
-    pub details: String,
-}
-
-/// 实例状态变更事件（用于 Tauri WebView 端监听）
-#[derive(Clone, Serialize, Deserialize)]
-pub struct StateChangedEvent {
-    pub instance_id: String,
-    pub kind: String,
 }
 
 /// Agent 配置

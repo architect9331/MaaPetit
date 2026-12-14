@@ -6,13 +6,53 @@
 //! - Tauri 桌面壳通过 `EventSink` 将 `CoreEvent` 同步桥接到 `AppHandle::emit`；
 //! - Headless 守护进程直接使用 `EventBus::new(capacity)` 即可。
 
-use crate::MaaCallbackEvent;
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use crate::commands::maa_agent::AgentEventPayload;
+/// Maa回调事件
+#[derive(Clone, Serialize, Deserialize, Debug, Eq, PartialEq)]
+pub struct MaaCallbackEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance_id: Option<String>,
+    pub message: String,
+    pub details: String,
+}
+
+/// 实例状态变更事件（用于 Tauri WebView 端监听）
+#[derive(Clone, Serialize, Deserialize)]
+pub struct StateChangedEvent {
+    pub instance_id: String,
+    pub kind: String,
+}
+
+/// Agent 输出事件载荷
+#[derive(Clone, serde::Serialize)]
+pub struct AgentOutputEvent {
+    pub instance_id: String,
+    pub stream: String,
+    pub line: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct RadiantCatchData {
+    pub mode: String,
+    pub fish_name: Option<String>,
+    pub cast_index: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct AgentEventPayload {
+    pub v: u8,
+    pub event_id: String,
+    pub kind: String,
+    pub occurred_at: String,
+    pub instance_id: String,
+    pub data: RadiantCatchData,
+}
+
+
 
 /// 通过 WebSocket 推送给浏览器客户端的事件线格式。
 ///
@@ -279,7 +319,7 @@ mod tests {
 
     #[test]
     fn agent_event_has_a_single_payload_layer() {
-        use crate::commands::maa_agent::RadiantCatchData;
+
 
         let event = AgentEventPayload {
             v: 1,

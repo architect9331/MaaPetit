@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use chrono::Local;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use crate::events::{AgentEventPayload, RadiantCatchData};
 
 use crate::events::{CoreEvent, EventBus};
 use maa_framework::agent_client::AgentClient;
@@ -94,33 +95,8 @@ mod agent_job {
     }
 }
 
-/// Agent 输出事件载荷
-#[derive(Clone, serde::Serialize)]
-pub struct AgentOutputEvent {
-    pub instance_id: String,
-    pub stream: String,
-    pub line: String,
-}
-
 const CLIENT_EVENT_PREFIX: &str = "__MAAPETIT_EVENT_V1__";
 const MAX_CLIENT_EVENT_BYTES: usize = 8 * 1024;
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub struct RadiantCatchData {
-    pub mode: String,
-    pub fish_name: Option<String>,
-    pub cast_index: Option<u64>,
-}
-
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-pub struct AgentEventPayload {
-    pub v: u8,
-    pub event_id: String,
-    pub kind: String,
-    pub occurred_at: String,
-    pub instance_id: String,
-    pub data: RadiantCatchData,
-}
 
 #[derive(Deserialize)]
 struct RawAgentEvent {

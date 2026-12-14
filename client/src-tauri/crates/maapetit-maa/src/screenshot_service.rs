@@ -1,38 +1,10 @@
 //! One capture worker per subscribed instance. Removing the stream cancels its worker.
 use crate::commands::types::MaaState;
+use crate::stream::{Stream, TTL};
 use std::{
-    collections::HashMap,
     sync::{Arc, Weak},
     time::{Duration, Instant},
 };
-use tokio::task::JoinHandle;
-
-const TTL: Duration = Duration::from_secs(30);
-const MIN_INTERVAL: Duration = Duration::from_millis(100);
-
-struct Subscriber {
-    interval: Duration,
-    updated: Instant,
-}
-
-pub(crate) struct Stream {
-    subscribers: HashMap<String, Subscriber>,
-    worker: JoinHandle<()>,
-}
-
-impl Drop for Stream {
-    fn drop(&mut self) {
-        self.worker.abort();
-    }
-}
-
-impl Stream {
-    fn interval(&mut self, now: Instant) -> Option<Duration> {
-        self.subscribers
-            .retain(|_, sub| now.duration_since(sub.updated) < TTL);
-        self.subscribers.values().map(|sub| sub.interval).min()
-    }
-}
 
 /// Renewal replaces the previous interval for the same subscriber.
 pub fn screenshot_subscribe(
@@ -49,16 +21,13 @@ pub fn screenshot_subscribe(
     if !instance.controller.as_ref().is_some_and(|c| c.connected()) {
         return Err("Controller not connected".into());
     }
-    let stream = instance.stream.get_or_insert_with(|| Stream {
-        subscribers: HashMap::new(),
-        worker: handle.spawn(capture(Arc::downgrade(&state), instance_id)),
+    let stream = instance.stream.get_or_insert_with(|| {
+        Stream::new(handle.spawn(capture(Arc::downgrade(&state), instance_id)))
     });
-    stream.subscribers.insert(
+    stream.renew(
         subscriber_id,
-        Subscriber {
-            interval: Duration::from_millis(interval_ms).max(MIN_INTERVAL),
-            updated: Instant::now(),
-        },
+        Duration::from_millis(interval_ms),
+        Instant::now(),
     );
     Ok(())
 }
@@ -71,8 +40,7 @@ pub fn screenshot_unsubscribe(
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
     if let Some(instance) = instances.get_mut(instance_id) {
         if let Some(stream) = &mut instance.stream {
-            stream.subscribers.remove(subscriber_id);
-            if stream.subscribers.is_empty() {
+            if stream.unsubscribe(subscriber_id) {
                 instance.stream = None;
             }
         }
@@ -93,7 +61,7 @@ fn tick(state: &Weak<MaaState>, id: &str, last: &mut Option<Instant>) -> Option<
     let instance = instances.get_mut(id)?;
     let stream = instance.stream.as_mut()?;
     // A cancelled worker may already be waiting on the lock when the ID is reused.
-    if stream.worker.id() != tokio::task::id() {
+    if !stream.owns(tokio::task::id()) {
         return None;
     }
     let now = Instant::now();
@@ -137,26 +105,11 @@ mod tests {
         let worker = tokio::spawn(std::future::pending());
         let handle = worker.abort_handle();
         let now = Instant::now();
-        let mut stream = Stream {
-            worker,
-            subscribers: HashMap::from([
-                (
-                    "idle".into(),
-                    Subscriber {
-                        interval: MIN_INTERVAL,
-                        updated: now,
-                    },
-                ),
-                (
-                    "live".into(),
-                    Subscriber {
-                        interval: Duration::from_secs(1),
-                        updated: now + MIN_INTERVAL,
-                    },
-                ),
-            ]),
-        };
-        assert_eq!(stream.interval(now + MIN_INTERVAL), Some(MIN_INTERVAL));
+        let mut stream = Stream::new(worker);
+        let min_interval = Duration::from_millis(100);
+        stream.renew("idle".into(), Duration::ZERO, now);
+        stream.renew("live".into(), Duration::from_secs(1), now + min_interval);
+        assert_eq!(stream.interval(now + min_interval), Some(min_interval));
         assert_eq!(stream.interval(now + TTL), Some(Duration::from_secs(1)));
         state.instances.lock().unwrap().get_mut("i").unwrap().stream = Some(stream);
         screenshot_unsubscribe(&state, "i", "live").unwrap();

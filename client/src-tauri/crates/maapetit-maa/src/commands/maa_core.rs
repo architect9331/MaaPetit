@@ -1847,12 +1847,12 @@ pub fn load_resource(
 
         // 注册 MXU Custom Actions
         if let Some(event_bus) = events {
-            if let Err(e) = crate::mxu_actions::register_all_mxu_actions(
-                &res,
-                event_bus,
-                instance_id,
-                Arc::downgrade(state),
-            ) {
+            let host = Arc::downgrade(state);
+            let id = instance_id.to_owned();
+            let desktop = event_bus.has_sink();
+            if let Err(e) = crate::mxu_actions::register_all_mxu_actions(&res, event_bus, move |task| {
+                host.upgrade().is_some_and(|state| stop_from_action(&state, &id, task, desktop))
+            }) {
                 warn!("Failed to register MXU custom actions: {}", e);
             }
         }

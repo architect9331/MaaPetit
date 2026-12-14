@@ -2,7 +2,8 @@
 //!
 //! 提供路径处理和其他通用工具函数
 
-use super::types::{MaaCallbackEvent, MaaState};
+use super::types::MaaState;
+use crate::events::MaaCallbackEvent;
 use crate::events::{CoreEvent, EventBus};
 use maapetit_storage::get_exe_directory;
 use std::path::PathBuf;

@@ -3,12 +3,13 @@
 mod commands;
 mod events;
 mod mxu_actions;
+mod stream;
 mod screenshot_service;
 pub use screenshot_service::{screenshot_subscribe, screenshot_unsubscribe};
 
 pub use commands::library_diagnostics::FailureNotice;
 pub use commands::maa_agent::resolve_agent_exec_path;
-pub use commands::maa_agent::{stop_agent, AgentOutputEvent, TaskStart};
+pub use commands::maa_agent::{stop_agent, TaskStart};
 pub use commands::maa_core::{
     check_version, connect_controller, create_instance, destroy_instance, destroy_resource,
     diagnose_win32_windows, find_adb_devices, find_gamescope_instances, find_win32_windows,
@@ -28,8 +29,8 @@ pub use commands::state::{
 };
 pub use commands::types::{
     ActiveRun, AdbDevice, AgentConfig, AllInstanceStates, ConnectionStatus, ControllerConfig,
-    GamescopeInstance, InstanceState, LogEntryDto, MaaCallbackEvent, MaaState, RunPhase,
-    RunTrigger, StateChangedEvent, StopReason, StopSignal, TaskConfig, TaskGroup, TaskStatus,
+    GamescopeInstance, InstanceState, LogEntryDto, MaaState, RunPhase,
+    RunTrigger, StopReason, StopSignal, TaskConfig, TaskGroup, TaskStatus,
     VersionCheckResult, Win32Window,
 };
 pub use commands::update::{
@@ -38,8 +39,9 @@ pub use commands::update::{
 pub use commands::utils::maa_library_filename;
 pub use commands::utils::{emit_callback_event, emit_config_changed, emit_state_changed};
 pub use commands::window_hold::{acquire_window_hold, release_window_hold};
-pub use events::{CoreEvent, EventBus, EventSink};
+pub use events::{AgentOutputEvent, MaaCallbackEvent, StateChangedEvent, CoreEvent, EventBus, EventSink};
 
 pub use commands::{maa_core::capture_frame_size, shop_ocr};
 
+#[cfg(test)]
 pub(crate) use commands::maa_core::stop_from_action;

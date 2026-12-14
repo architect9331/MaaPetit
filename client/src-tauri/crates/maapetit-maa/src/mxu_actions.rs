@@ -445,9 +445,7 @@ const MXU_KILLPROC_ACTION: &str = "MXU_KILLPROC_ACTION";
 fn mxu_killproc_action_impl(
     ctx: &maa_framework::context::Context,
     args: &maa_framework::custom::ActionArgs,
-    host: &std::sync::Weak<crate::MaaState>,
-    instance_id: &str,
-    desktop: bool,
+    stop: &dyn Fn(i64) -> bool,
 ) -> bool {
     let param_str = args.param;
     info!("[MXU_KILLPROC] Received param: {}", param_str);
@@ -469,10 +467,7 @@ fn mxu_killproc_action_impl(
         info!("[MXU_KILLPROC] Requesting graceful self-stop");
 
         // Resolve the native task while its callback still owns the context.
-        let Some(host) = host.upgrade() else {
-            return false;
-        };
-        if !crate::stop_from_action(&host, instance_id, ctx.task_id(), desktop) {
+        if !stop(ctx.task_id()) {
             return false;
         }
         if !request_tasker_stop(ctx) {
@@ -963,8 +958,7 @@ fn execute_power_set_mute(muted: bool) -> bool {
 pub fn register_all_mxu_actions(
     resource: &Resource,
     events: &Arc<EventBus>,
-    instance_id: &str,
-    host: std::sync::Weak<crate::MaaState>,
+    stop: impl Fn(i64) -> bool + Send + Sync + 'static,
 ) -> Result<(), String> {
     let mut failed_count = 0;
 
@@ -1005,13 +999,12 @@ pub fn register_all_mxu_actions(
     reg_action!(MXU_NOTIFY_ACTION, mxu_notify_action_fn);
     reg_action!(MXU_POWER_ACTION, mxu_power_action_fn);
 
-    let desktop = events.has_sink();
-    let killproc_instance_id = instance_id.to_string();
+
     let killproc_wrapper = move |ctx: &maa_framework::context::Context,
                                  args: &maa_framework::custom::ActionArgs|
           -> bool {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            mxu_killproc_action_impl(ctx, args, &host, &killproc_instance_id, desktop)
+            mxu_killproc_action_impl(ctx, args, &stop)
         }))
         .unwrap_or_else(|e| {
             let msg = if let Some(s) = e.downcast_ref::<&str>() {
