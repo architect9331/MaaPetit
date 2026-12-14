@@ -569,3 +569,41 @@ def test_skip_position_adjustment_when_standing_at_the_edge_of_reach():
     at = Point(633.5, 173.5)
     assert r.approach(at, move).at == at
     move.assert_not_called()
+
+
+def test_sweep_reaches_safe_offset_when_both_default_stands_are_blocked():
+    import numpy as np
+    from maapetit.agent.orchard import aligned
+    from maapetit.agent.orchard_map import cell, clear_segment, walkable
+    from maapetit.agent.orchard_navigation import Route
+    tree = Tree("edge", Point(648, 200), 1, 40.)
+    grid = np.ones((200, 300), dtype=np.uint8)
+    for side in (1, -1):
+        x, y = cell(Tree(tree.name, tree.center, side, 40.).stand())
+        grid[y, x] = 0
+    before = grid.copy()
+    route = Route([tree], set(), heading=1, interval=160, grid=grid,
+                  floor=grid.copy(), sweep=True)
+    start = Point(616, 228)
+    visit = route.approach(start, lambda steps, goal: goal)
+    assert aligned(visit.at, visit.tree, [tree]) and visit.facing
+    assert clear_segment(grid, start, visit.at) and walkable(grid, visit.at)
+    assert np.array_equal(grid, before)
+
+
+def test_sweep_checks_last_step_to_trunk_before_committing_to_a_stand():
+    import numpy as np
+    from maapetit.agent.orchard_map import cell, clear_segment
+    from maapetit.agent.orchard_navigation import Route
+    tree = Tree("edge", Point(650, 200), 1, 40.)
+    floor = np.ones((200, 300), dtype=np.uint8)
+    x, y = cell(Point(642, 215))
+    floor[y, x] = 0
+    grid = floor.copy()
+    grid[y, x + 1] = 0
+    assert not clear_segment(floor, tree.stand(), Point(642, 215))
+    route = Route([tree], set(), heading=1, interval=160, grid=grid, floor=floor, sweep=True)
+    visit = route.approach(Point(614, 215), lambda steps, goal: goal)
+    edge = Point(tree.center.x - visit.tree.side * 8, visit.at.y)
+    assert visit.facing and clear_segment(floor, visit.at, edge)
+    assert visit.at != tree.stand()

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import hashlib
 import heapq
@@ -305,7 +305,8 @@ class NoStand(OrchardError):
 
 
 def next_stop(grid: Frame, start: Point, remaining: dict[str, Point], *,
-              preferred: Tree | None = None, required_side: int | None = None) -> tuple[Tree, list[Point]]:
+              preferred: Tree | None = None, required_side: int | None = None,
+              can_face: Callable[[Tree, Point], bool] | None = None) -> tuple[Tree, list[Point]]:
     """一次多目标 Dijkstra，取最短可达站位。每次仅执行下一小段，再根据实测位置重算。"""
     h, w = grid.shape
     def allowed(c: Cell) -> bool:
@@ -320,15 +321,19 @@ def next_stop(grid: Frame, start: Point, remaining: dict[str, Point], *,
                 continue
             tree = Tree(name, point, side, 40.)
             dest = cell(tree.stand())
-            if required_side is not None and not allowed(dest):
-                # 背面拾取不需要踩中某一个像素。检查相邻格，绝不放宽地面和禁行条件。
+            usable = allowed(dest) and (can_face is None or can_face(tree, tree.stand()))
+            if (required_side is not None or can_face is not None) and not usable:
+                # 巡收或背面补捡时允许停靠相邻格，仍须正对目标且远离其他树干。
                 for x in range(dest[0] - 1, dest[0] + 2):
                     for y in range(dest[1] - 1, dest[1] + 2):
                         spot = Point(x * STEP - OX, y * STEP - OY)
-                        if (allowed((x, y)) and aligned(spot, tree, [tree])
-                                and spot.distance(tree.foot()) <= 17):
+                        if (allowed((x, y)) and ((x, y) not in goals or tree == preferred)
+                                and aligned(spot, tree, [tree]) and spot.distance(tree.foot()) <= 17
+                                and (can_face is None or can_face(tree, spot))
+                                and all(point == p or spot.distance(p.tree_foot()) > 14
+                                        for p in remaining.values() if abs(p.x-point.x) < 32)):
                             goals[x, y] = tree
-            if (allowed(dest) and (dest not in goals or tree == preferred)
+            if (usable and (dest not in goals or tree == preferred)
                     and all(point == p or tree.stand().distance(p.tree_foot()) > 14
                             for p in remaining.values() if abs(p.x-point.x) < 32)):
                 goals[dest] = tree
