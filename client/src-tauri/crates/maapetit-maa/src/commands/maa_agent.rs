@@ -181,136 +181,33 @@ fn parse_agent_event_line(line: &str) -> Result<Option<AgentEventPayload>, Strin
     }))
 }
 
-struct AgentOutputBatchState {
-    lines: Vec<String>,
-    first_stream: Option<String>,
-    has_mixed_streams: bool,
-    flush_deadline: Option<Instant>,
-    flush_running: bool,
+/// One bounded queue per agent. Closing both pipes drains the last batch.
+type Line = (&'static str, String);
+
+fn output(events: Arc<EventBus>, instance_id: String) -> std::sync::mpsc::SyncSender<Line> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(256);
+    thread::spawn(move || {
+        while let Some((stream, text)) = batch(&rx, Duration::from_millis(1)) {
+            emit_agent_output(&events, &instance_id, stream, &text);
+        }
+    });
+    tx
 }
 
-/// Agent 输出批处理器，合并 1ms 窗口内的连续输出行以降低事件发送频率。
-pub(crate) struct AgentOutputBatcher {
-    events: Arc<EventBus>,
-    instance_id: String,
-    state: Mutex<AgentOutputBatchState>,
-}
-
-impl AgentOutputBatcher {
-    /// 创建绑定到指定事件总线与实例的批处理器。
-    pub(crate) fn new(events: Arc<EventBus>, instance_id: String) -> Arc<Self> {
-        Arc::new(Self {
-            events,
-            instance_id,
-            state: Mutex::new(AgentOutputBatchState {
-                lines: Vec::new(),
-                first_stream: None,
-                has_mixed_streams: false,
-                flush_deadline: None,
-                flush_running: false,
-            }),
-        })
-    }
-
-    /// 入队一行 stdout/stderr 输出并在需要时拉起后台刷新线程。
-    pub(crate) fn enqueue(self: &Arc<Self>, stream: &str, line: &str) {
-        let should_spawn = {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            state.lines.push(line.to_string());
-            match state.first_stream.as_ref() {
-                None => state.first_stream = Some(stream.to_string()),
-                Some(existing) if existing != stream => state.has_mixed_streams = true,
-                _ => {}
-            }
-            state.flush_deadline = Some(Instant::now() + Duration::from_millis(1));
-
-            if state.flush_running {
-                false
-            } else {
-                state.flush_running = true;
-                true
-            }
+fn batch(rx: &std::sync::mpsc::Receiver<Line>, window: Duration) -> Option<Line> {
+    let (mut stream, mut text) = rx.recv().ok()?;
+    let deadline = Instant::now() + window;
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        let Ok((source, line)) = rx.recv_timeout(remaining) else {
+            break;
         };
-
-        if should_spawn {
-            let batcher = Arc::clone(self);
-            thread::spawn(move || batcher.flush_loop());
+        if source != stream {
+            stream = "mixed";
         }
+        text.push('\n');
+        text.push_str(&line);
     }
-
-    fn flush_loop(self: Arc<Self>) {
-        loop {
-            let deadline = {
-                let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                match state.flush_deadline {
-                    Some(deadline) => deadline,
-                    None => {
-                        drop(state);
-                        self.finish_flush_loop();
-                        return;
-                    }
-                }
-            };
-
-            let now = Instant::now();
-            if deadline > now {
-                thread::sleep(deadline.duration_since(now));
-                continue;
-            }
-
-            let payload = {
-                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                match state.flush_deadline {
-                    Some(current_deadline) if Instant::now() >= current_deadline => {
-                        if state.lines.is_empty() {
-                            state.flush_deadline = None;
-                            state.flush_running = false;
-                            None
-                        } else {
-                            let merged_line = state.lines.join("\n");
-                            state.lines.clear();
-                            let stream = if state.has_mixed_streams {
-                                "mixed".to_string()
-                            } else {
-                                state
-                                    .first_stream
-                                    .take()
-                                    .unwrap_or_else(|| "stdout".to_string())
-                            };
-                            state.has_mixed_streams = false;
-                            state.flush_deadline = None;
-                            Some((stream, merged_line))
-                        }
-                    }
-                    Some(_) => continue,
-                    None => {
-                        state.flush_running = false;
-                        None
-                    }
-                }
-            };
-
-            match payload {
-                Some((stream, merged_line)) => {
-                    emit_agent_output(&self.events, &self.instance_id, &stream, &merged_line);
-                }
-                None => {
-                    let should_exit = {
-                        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                        !state.flush_running
-                    };
-                    if should_exit {
-                        return;
-                    }
-                }
-            }
-        }
-    }
-
-    fn finish_flush_loop(&self) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.flush_running = false;
-    }
+    Some((stream, text))
 }
 
 /// 发送 Agent 输出事件（经统一事件总线分发到 WebSocket 与可选桌面宿主）
@@ -1025,7 +922,7 @@ async fn start_single_agent(
         let agent_log_path = Arc::new(get_logs_dir().join(&log_filename));
         let log_file: Arc<Mutex<Option<std::fs::File>>> = Arc::new(Mutex::new(None));
         let event_bus = events.clone();
-        let output_batcher = AgentOutputBatcher::new(events, instance_id.clone());
+        let output = output(events, instance_id.clone());
         let recent_output = recent_output_new();
         let event_instance_id = instance_id.clone();
 
@@ -1033,7 +930,7 @@ async fn start_single_agent(
         if let Some(stdout) = child.stdout.take() {
             let lf = log_file.clone();
             let lf_path = agent_log_path.clone();
-            let batcher = output_batcher.clone();
+            let output = output.clone();
             let recent = recent_output.clone();
             thread::spawn(move || {
                 let mut reader = BufReader::new(stdout);
@@ -1070,7 +967,7 @@ async fn start_single_agent(
                                 }
                             }
                             info!(target: "agent", "[agent#{}][stdout] {}", agent_index, clean_line);
-                            batcher.enqueue("stdout", clean_line);
+                            let _ = output.send(("stdout", clean_line.to_owned()));
                             push_recent_output(&recent, "stdout", clean_line);
                         }
                         Err(_) => break,
@@ -1083,7 +980,7 @@ async fn start_single_agent(
         if let Some(stderr) = child.stderr.take() {
             let lf = log_file.clone();
             let lf_path = agent_log_path.clone();
-            let batcher = output_batcher.clone();
+            let output = output.clone();
             let recent = recent_output.clone();
             thread::spawn(move || {
                 let mut reader = BufReader::new(stderr);
@@ -1109,7 +1006,7 @@ async fn start_single_agent(
                                 }
                             }
                             warn!(target: "agent", "[agent#{}][stderr] {}", agent_index, clean_line);
-                            batcher.enqueue("stderr", clean_line);
+                            let _ = output.send(("stderr", clean_line.to_owned()));
                             push_recent_output(&recent, "stderr", clean_line);
                         }
                         Err(_) => break,
@@ -1117,6 +1014,8 @@ async fn start_single_agent(
                 }
             });
         }
+
+        drop(output);
 
         // 设置连接超时：`-1` 在 MaaFramework 中等于无限等待，会让任务永久卡在启动阶段。
         let connect_timeout = effective_connect_timeout(agent.timeout);
@@ -1584,6 +1483,16 @@ mod agent_runtime_tests {
             assert!(Instant::now() < deadline, "handshake left the child alive");
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn closing_the_output_queue_drains_both_streams_in_order() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        tx.send(("stdout", "first".into())).unwrap();
+        tx.send(("stderr", "last".into())).unwrap();
+        drop(tx);
+        assert_eq!(batch(&rx, Duration::from_secs(1)), Some(("mixed", "first\nlast".into())));
+        assert!(batch(&rx, Duration::ZERO).is_none());
     }
 
     #[test]
