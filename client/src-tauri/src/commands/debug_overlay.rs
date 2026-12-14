@@ -2,8 +2,7 @@
 //!
 //! 职责：
 //! 1. 按需创建/销毁无边框透明置顶副窗口 `debug-overlay`（与钓鱼数据悬浮窗完全独立，关闭时零开销）；
-//! 2. Windows 下调用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`，彻底排除在
-//!    WGC / DXGI / ScreenDC 截图采集之外，确保视觉识别与 ONNX 检测零干扰；
+//! 2. Windows 下默认排除桌面捕获，可单独关闭防截屏以供录屏或远程查看。
 //! 3. 开启时在 `127.0.0.1:0` 启动非阻塞本地 UDP 遥测接收线程，写入 `debug/debug_hud_endpoint.json`
 //!    供 Python Agent 零阻塞推送高频状态与 `detail=True` 详细日志；关闭或退出时自动清理端点文件；
 //! 4. 内存维护最新状态快照与有界日志环形缓冲（最多 200 条），任务停止/异常时自动保留最后一帧供排障；
@@ -22,7 +21,8 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWi
 
 use super::overlay_common::{
     apply_physical_size_if_needed, build_layout_event, build_size_result, compute_anchor_position,
-    compute_custom_drag_offset, log_geometry_debug, resolve_anchor_rect, sanitize_scale,
+    compute_custom_drag_offset, default_anti_capture, log_geometry_debug, resolve_anchor_rect,
+    sanitize_scale,
     win32_overlay, window_origin_px, OverlayGeometryRequest, OverlayGeometryState,
     OverlaySizeLimits, OverlaySizeResult, ScreenRect,
 };
@@ -60,6 +60,8 @@ pub struct DebugOverlayOptions {
     pub collapsed: bool,
     #[serde(default)]
     pub click_through_locked: bool,
+    #[serde(default = "default_anti_capture")]
+    pub anti_capture: bool,
     #[serde(default = "default_opacity")]
     pub opacity: f64,
     #[serde(default = "default_header_height")]
@@ -104,6 +106,7 @@ impl Default for DebugOverlayOptions {
             custom_y: None,
             collapsed: false,
             click_through_locked: false,
+            anti_capture: default_anti_capture(),
             opacity: default_opacity(),
             header_height: default_header_height(),
             show_detail_logs: default_show_detail_logs(),
@@ -638,7 +641,7 @@ fn create_overlay_window(
         .build()
         .map_err(|e| format!("创建调试悬浮窗失败: {e}"))?;
 
-    win32_overlay::configure_overlay_window(&window, "debug_overlay");
+    win32_overlay::configure_overlay_window(&window, "debug_overlay", options.anti_capture);
     let _ = window.set_ignore_cursor_events(true);
 
     let scale = sanitize_scale(window.scale_factor().unwrap_or(1.0));
@@ -723,7 +726,7 @@ pub async fn sync_debug_overlay(
     }
 
     let window = if let Some(existing) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        win32_overlay::configure_overlay_window(&existing, "debug_overlay");
+        win32_overlay::configure_overlay_window(&existing, "debug_overlay", options.anti_capture);
         existing
     } else {
         create_overlay_window(&app, &effective_options)?
@@ -923,6 +926,16 @@ pub fn clear_debug_overlay_logs(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_protection_defaults_on_and_accepts_explicit_opt_out() {
+        let mut payload = serde_json::json!({"enabled": true, "visible": true});
+        let legacy: DebugOverlayOptions = serde_json::from_value(payload.clone()).unwrap();
+        assert!(legacy.anti_capture);
+        payload["antiCapture"] = false.into();
+        let updated: DebugOverlayOptions = serde_json::from_value(payload).unwrap();
+        assert!(!updated.anti_capture);
+    }
 
     #[test]
     fn computes_all_six_presets_and_custom_clamping() {
