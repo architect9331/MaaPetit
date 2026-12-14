@@ -3323,7 +3323,12 @@ useAppStore.subscribe(
       helpImproveSoftware: state.helpImproveSoftware,
       helpImproveUsageTelemetry: state.helpImproveUsageTelemetry,
       helpImproveCoastalSamples: state.helpImproveCoastalSamples,
-      mirrorChyanSettings: state.mirrorChyanSettings,
+      // Credential metadata is already persisted by the host.
+      channel: state.mirrorChyanSettings.channel,
+      autoUpdate: state.mirrorChyanSettings.autoUpdate,
+      autoCheckIntervalMinutes: state.mirrorChyanSettings.autoCheckIntervalMinutes,
+      customMirrors: state.mirrorChyanSettings.customMirrors,
+      customMirrorsOnly: state.mirrorChyanSettings.customMirrorsOnly,
       proxySettings: state.proxySettings,
       welcomeShownHash: state.welcomeShownHash,
       devMode: state.devMode,

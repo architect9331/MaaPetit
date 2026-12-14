@@ -27,6 +27,11 @@ const _saveQueues = new Map<string, Promise<unknown>>();
 let revision = 0;
 let degraded = false;
 
+/** A metadata-only write can advance our base only if no other edit intervened. */
+export function acceptCredential(revisionWritten: number): void {
+  if (revisionWritten === revision + 1) revision = revisionWritten;
+}
+
 function acceptSnapshot(snapshot: OpenConfigResponse & { revision: number }) {
   revision = snapshot.revision;
   degraded = !!snapshot.lockedSecrets?.length || !!snapshot.storeError;

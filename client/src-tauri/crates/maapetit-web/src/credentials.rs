@@ -15,8 +15,8 @@ pub(super) struct Remove {
 }
 
 /// Platform vaults can block, so run outside the HTTP executor.
-async fn vault(
-    operation: impl FnOnce() -> Result<maapetit_config::CredentialStatus, String> + Send + 'static,
+async fn vault<T: serde::Serialize + Send + 'static>(
+    operation: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> impl IntoResponse {
     match tokio::task::spawn_blocking(operation).await {
         Ok(Ok(status)) => Json(status).into_response(),
@@ -36,7 +36,7 @@ pub(super) async fn set(
 ) -> impl IntoResponse {
     vault(move || {
         maapetit_config::set_credential(
-            || emit_config_changed(&state.events, state.app_config.snapshot().revision, None),
+            |revision| emit_config_changed(&state.events, revision, None),
             &state.app_config,
             change.kind,
             change.value,
@@ -52,7 +52,7 @@ pub(super) async fn remove(
 ) -> impl IntoResponse {
     vault(move || {
         maapetit_config::delete_credential(
-            || emit_config_changed(&state.events, state.app_config.snapshot().revision, None),
+            |revision| emit_config_changed(&state.events, revision, None),
             &state.app_config,
             change.kind,
         )

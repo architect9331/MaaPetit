@@ -747,11 +747,9 @@ pub fn set_credential(
     state: State<'_, Arc<AppConfigState>>,
     kind: String,
     value: String,
-) -> Result<CredentialStatus, String> {
+) -> Result<maapetit_config::CredentialReceipt, String> {
     maapetit_config::set_credential(
-        || {
-            maapetit_maa::emit_config_changed(&events, state.snapshot().revision, None);
-        },
+        |revision| maapetit_maa::emit_config_changed(&events, revision, None),
         &state,
         kind,
         value,
@@ -763,11 +761,9 @@ pub fn delete_credential(
     events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<AppConfigState>>,
     kind: String,
-) -> Result<CredentialStatus, String> {
+) -> Result<maapetit_config::CredentialReceipt, String> {
     maapetit_config::delete_credential(
-        || {
-            maapetit_maa::emit_config_changed(&events, state.snapshot().revision, None);
-        },
+        |revision| maapetit_maa::emit_config_changed(&events, revision, None),
         &state,
         kind,
     )

@@ -775,32 +775,40 @@ pub fn get_credential_if_configured(
     }
 }
 
+/// Use the revision returned by the write, even if a different client has since saved.
+#[derive(Serialize)]
+pub struct CredentialReceipt {
+    pub revision: u64,
+    #[serde(flatten)]
+    pub status: CredentialStatus,
+}
+
 fn persist_metadata(
     state: &AppConfigState,
     kind: CredentialKind,
     configured: bool,
     last: Option<&str>,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     let snapshot = state.snapshot();
     let mut config = (*snapshot.value).clone();
     let settings = ensure_mirror_chyan_settings(&mut config);
     apply_metadata(settings, kind, configured, last);
-    state.save_config(snapshot.revision, config)?;
+    let revision = state.save_config(snapshot.revision, config)?;
 
     let dir = state.data();
     if let Err(error) = scrub_backup_directory(dir) {
         log::warn!("Credential: failed to scrub backups after metadata update: {error}");
     }
-    Ok(())
+    Ok(revision)
 }
 
 /// 写入/更新凭据（无 Tauri 依赖）。写入后立即回读校验，失败则回滚旧值并报错。
 pub fn set_credential(
-    on_change: impl FnOnce(),
+    on_change: impl FnOnce(u64),
     state: &AppConfigState,
     kind: String,
     value: String,
-) -> Result<CredentialStatus, String> {
+) -> Result<CredentialReceipt, String> {
     let kind = CredentialKind::parse(&kind)?;
     let secret = value.trim();
     if secret.is_empty() {
@@ -824,28 +832,28 @@ pub fn set_credential(
         }
     }
 
-    if let Err(error) = persist_metadata(state, kind, true, last4(secret).as_deref()) {
-        restore_previous(&account, previous.as_deref());
-        return Err(format!(
-            "{} 已写入系统凭据库，但配置元数据保存失败，已回滚凭据：{error}",
-            kind.label()
-        ));
-    }
+    let revision =
+        persist_metadata(state, kind, true, last4(secret).as_deref()).map_err(|error| {
+            restore_previous(&account, previous.as_deref());
+            format!(
+                "{} 已写入系统凭据库，但配置元数据保存失败，已回滚凭据：{error}",
+                kind.label()
+            )
+        })?;
 
-    on_change();
-    Ok(status_from_config(
-        &state.snapshot().value,
-        &project,
-        &OsCredentialStore,
-    ))
+    on_change(revision);
+    Ok(CredentialReceipt {
+        revision,
+        status: status_from_config(&state.snapshot().value, &project, &OsCredentialStore),
+    })
 }
 
 /// 删除凭据并清除元数据（无 Tauri 依赖）；删除失败时不修改配置，避免“看起来已清除”。
 pub fn delete_credential(
-    on_change: impl FnOnce(),
+    on_change: impl FnOnce(u64),
     state: &AppConfigState,
     kind: String,
-) -> Result<CredentialStatus, String> {
+) -> Result<CredentialReceipt, String> {
     let kind = CredentialKind::parse(&kind)?;
     let project = project_name(state);
     let account = kind.account(&project);
@@ -853,22 +861,21 @@ pub fn delete_credential(
 
     OsCredentialStore.delete(&account)?;
 
-    if let Err(error) = persist_metadata(state, kind, false, None) {
+    let revision = persist_metadata(state, kind, false, None).map_err(|error| {
         if let Some(old) = previous {
             let _ = OsCredentialStore.set(&account, &old);
         }
-        return Err(format!(
+        format!(
             "{} 删除后配置元数据保存失败，已尝试恢复凭据：{error}",
             kind.label()
-        ));
-    }
+        )
+    })?;
 
-    on_change();
-    Ok(status_from_config(
-        &state.snapshot().value,
-        &project,
-        &OsCredentialStore,
-    ))
+    on_change(revision);
+    Ok(CredentialReceipt {
+        revision,
+        status: status_from_config(&state.snapshot().value, &project, &OsCredentialStore),
+    })
 }
 
 /// 查询凭据状态（无 Tauri 依赖，只返回非敏感元数据）。

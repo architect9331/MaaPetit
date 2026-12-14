@@ -12,6 +12,7 @@ vi.mock('@/utils/paths', async () => {
   };
 });
 
+import { setCredential, deleteCredential } from '@/services/credentialService';
 import { refreshConfiguration, saveConfig, configChange, needsConfigRefresh } from '@/services/configService';
 import type { MxuConfig } from '@/types/config';
 
@@ -70,4 +71,15 @@ it('does not adopt another writer’s revision while saving a locked form', asyn
   expect(invoke.mock.calls.length - before).toBe(1);
   expect(configChange(config).revision).toBe(base + 1);
   expect(needsConfigRefresh({ revision: base + 2, change: 'other' })).toBe(true);
+});
+
+it('accepts the credential write without skipping an unrelated revision', async () => {
+  const base = configChange(config).revision;
+  invoke.mockResolvedValueOnce({ revision: base + 1, cdkConfigured: true });
+  await setCredential('cdk', 'fixture');
+  expect(configChange(config).revision).toBe(base + 1);
+  invoke.mockResolvedValueOnce({ revision: base + 3, cdkConfigured: false });
+  await deleteCredential('cdk');
+  expect(configChange(config).revision).toBe(base + 1);
+  expect(needsConfigRefresh({ revision: base + 3, change: null })).toBe(true);
 });
