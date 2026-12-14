@@ -12,7 +12,7 @@ import { daysUntilBirthday, handbookName, localizedItemName, matchesHandbookQuer
 import { cookingDetails, cookingItems, cuisineByName, recipeUsesItem } from '@/utils/handbookCooking';
 import { creatures, creatureSets, filterCreatures, type CreatureFilters } from '@/utils/handbookCreatures';
 import { cropDetails, recipesForCrop } from '@/utils/handbookCrops';
-import { flowerTargets } from '@/utils/handbookFlowers';
+import { flowerIsletName, flowerTargets, localizeFlowerText } from '@/utils/handbookFlowers';
 import { resolveHandbookIcon } from '@/utils/handbookIcons';
 import { filterNeighbors, getCompanions, neighbors } from '@/utils/handbookNeighbors';
 import { filterIslets, galaxies, getIsletCreatureIds, getIsletTiers, getSimilarIslets, isletById, islets, isletsForCreature, regions, starItems, starMaps } from '@/utils/handbookStarsea';
@@ -222,6 +222,17 @@ describe('Vietnamese handbook names', () => {
           if (family.id !== 'violet' || color !== 'purple') expect(getFlowerDisplayName(family.id, color)).toContain(name);
         }
       }
+    });
+
+    it('translates known flower data text and hides Chinese-only notes outside Chinese UIs', () => {
+      const t = (key: string) => `t:${key}`;
+      expect(localizeFlowerText('格连商店', t, 'vi-VN')).toBe('t:flowerWorkbench.seedShopGlenn');
+      expect(localizeFlowerText('碎钱', t, 'en-US')).toBe('t:flowerWorkbench.currencyCoins');
+      expect(localizeFlowerText('未知来源', t, 'vi-VN')).toBeUndefined();
+      expect(localizeFlowerText('未知来源', t, 'zh-CN')).toBe('未知来源');
+      const islet = islets[0];
+      expect(flowerIsletName({ id: islet.id, name: islet.names['zh-CN'] }, 'en-US')).toBe(islet.names.en);
+      expect(flowerIsletName({ id: 'missing', name: '未知' }, 'en-US')).toBe('未知');
     });
 
     it('finds cooking recipes by the Vietnamese name shown on the card', () => {
