@@ -51,6 +51,11 @@ import {
 const IDS = new Set(creatureById.keys());
 const PAGE_SIZE = 36;
 const MAX_COMPARE_PLANS = 3;
+/** Creature catalog sources are published in Chinese; unknown ones are shown as-is. */
+const SOURCE_LABEL_KEYS: Record<string, string> = {
+  钓鱼: 'sourceFishing', 捕虫: 'sourceBugCatching', 赶海: 'sourceClamming',
+  海岸区域捕获: 'sourceCoastalCatch', 河域钓取: 'sourceRiverFishing', 海域钓取: 'sourceSeaFishing',
+};
 
 const FILTER_OPTIONS = {
   progress: ['all', 'missing', 'owned'],
@@ -385,7 +390,7 @@ export function CreatureWorkbenchModal({
             </div>
           ))}
         </dl>
-        <p className="text-sm">{creature.sources.join(' · ')}</p>
+        <p className="text-sm">{creature.sources.map((source) => label(SOURCE_LABEL_KEYS[source] ?? source)).join(' · ')}</p>
         <p className="text-xs text-text-secondary">{t('handbook.conditionsHint')}</p>
       </HandbookSection>
 
