@@ -4996,11 +4996,22 @@ class CoastalFishingAction(CustomAction):
                 # cleanly inland instead of hugging the L-shaped stair corner too tightly.
                 pier_state = analyze_pier_obstacle(pier_mask)
                 pier_triggers_bypass = isinstance(pier_state, PierDetected) and pier_state.triggers_bypass
+                # 弯道快要“提前”拐，不能等 triggers_bypass（16k/32k）到拐角才触发。
+                # 逆时针时码头更容易贴到桥面才发现，这里统一用更早的 6k 前瞻。
+                coast_arc_early = (
+                    isinstance(pier_state, PierDetected)
+                    and pier_state.total_px >= 6000
+                    and pier_state.ahead_px >= 6000
+                )
                 if (
                     coast_arc_pier_mode
-                    and pier_triggers_bypass
+                    and (pier_triggers_bypass or coast_arc_early)
                     and now >= pier_bypass_cooldown_until
                 ):
+                    runtime.log(
+                        f"弯道快才是真的快：提前检测到码头（前方 {pier_state.ahead_px // 1000}k），开始大弧线。",
+                        detail=True,
+                    )
                     _coast_arc_pier_bypass(frame, now)
                     pier_bypass_cooldown_until = now + 8.0
                     pier_seen_ticks = 0
