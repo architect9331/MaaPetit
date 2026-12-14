@@ -2,22 +2,14 @@
 use super::{
     delivery::FishingMode,
     history::{Outcome, Run, Trigger},
-    options::{items, Options},
+    options::items,
+    prepare::Saved,
     schedule, RunPlan,
 };
 use maapetit_config::AppConfigState;
 use maapetit_maa::{self as maa, EventBus, MaaState, TaskStart};
-use serde_json::Value;
-use std::{sync::Arc, time::Duration};
 
-/// Resolve a declared controller or resource without accepting client-supplied paths.
-fn named<'a>(candidates: &'a [Value], name: &Value) -> Result<&'a Value, String> {
-    let selected = match name.as_str().filter(|s| !s.is_empty()) {
-        Some(key) => candidates.iter().find(|v| v["name"] == key),
-        None => candidates.first(),
-    };
-    selected.ok_or_else(|| format!("未找到项目定义 {name}"))
-}
+use std::{sync::Arc, time::Duration};
 
 /// Borrow host-owned services for the lifetime of a scheduled run.
 struct Runner {
@@ -58,34 +50,21 @@ impl Runner {
     }
 
     async fn launch(&self, id: &str, permit: maa::Reservation) -> Result<maa::TaskGroup, String> {
-        let project = self.config.project().ok_or("项目尚未加载")?;
         let snapshot = self.config.snapshot();
+        let saved = Saved::resolve(&self.config, &snapshot, id)?;
+        let project = saved.options.project;
+        let controller = saved.options.controller;
+        let resource = saved.options.resource;
         let config = &snapshot.value;
-        let instance = items(&config["instances"])
-            .iter()
-            .find(|item| item["id"] == id)
-            .ok_or("实例已移除")?;
-        if instance["preAction"]["enabled"] == true && !instance["preActions"].is_array() {
-            return Err("前置操作需要桌面确认".into());
-        }
         let reminders = super::preflight::reminders(
             project.options,
             &config["globalOptionValues"]["GameKeysMove"],
-            items(&instance["tasks"]),
+            items(&saved.instance["tasks"]),
         );
         if !reminders.is_empty() {
             return Err(format!("运行前检查需要确认: {reminders:?}"));
         }
-        let controller = named(project.controllers, &instance["controllerName"])?;
-        let resource = named(project.resources, &instance["resourceName"])?;
-        super::device::check(controller)?;
-        let options = Options {
-            project,
-            controller,
-            resource,
-            global: &config["globalOptionValues"],
-        };
-        let queue = options.compile(instance, None)?;
+        let queue = saved.options.compile(saved.instance, None)?;
         let agents = project
             .agents
             .map(super::declared_agents)
@@ -128,53 +107,18 @@ impl Runner {
         )?;
         let run_id = permit.id();
         permit.check()?;
-        if let Some(seconds) = queue.launch {
-            if super::prepare::start_game(&self.config, &self.maa, id, run_id, seconds).await? != 0
-            {
-                return Err("游戏启动失败".into());
-            }
-        }
-        let mut reconnect = queue.launch.is_some();
-        for action in items(&instance["preActions"])
-            .iter()
-            .filter(|a| a["enabled"] == true)
-        {
-            permit.check()?;
-            reconnect = true;
-            let key = action["id"].as_str().ok_or("前置操作缺少标识")?;
-            if super::prepare::action(&self.config, &self.maa, id, run_id, key).await? != 0 {
-                return Err("前置操作失败".into());
-            }
-        }
-        let events = self.events.clone();
-        let callback = Arc::new(move |message: &str, details: &str| {
-            maa::emit_callback_event(&events, message, details)
-        });
+        saved
+            .connect(&self.maa, &self.events, run_id, queue.launch)
+            .await?;
         permit.check()?;
-        let state = maa::get_instance_state(&self.maa, id)?;
-        if reconnect || !state.connected {
-            let config = super::device::ready(
-                &self.maa,
-                controller,
-                &instance["savedDevice"],
-                reconnect.then_some(&config["settings"]),
-                permit.signal(),
-            )
-            .await?;
-            permit.check()?;
-            super::device::check(controller)?;
-            maa::connect_controller(
-                self.maa.clone(),
-                id.to_owned(),
-                Some(run_id),
-                config,
-                callback.clone(),
-            )
-            .await?;
-        }
-        if !state.resource_loaded {
+        if !maa::is_resource_loaded(&self.maa, id)? {
+            let events = Arc::clone(&self.events);
+            let callback = Arc::new(move |message: &str, details: &str| {
+                maa::emit_callback_event(&events, message, details)
+            });
             let paths = items(&resource["path"])
                 .iter()
+                .chain(items(&controller["attach_resource_path"]))
                 .map(|path| {
                     path.as_str()
                         .map(|v| self.config.base().join(v).to_string_lossy().into_owned())
@@ -184,7 +128,7 @@ impl Runner {
             if paths.is_empty() {
                 return Err("项目缺少资源路径".into());
             }
-            maa::load_resource(
+            let jobs = maa::load_resource(
                 &self.maa,
                 id,
                 &paths,
@@ -192,6 +136,10 @@ impl Runner {
                 callback,
                 Some(&self.events),
             )?;
+            if jobs.len() != paths.len() {
+                maa::destroy_resource(&self.maa, id, Some(run_id))?;
+                return Err("资源提交不完整".into());
+            }
         }
         tokio::time::timeout(Duration::from_secs(60), async {
             loop {
@@ -205,17 +153,7 @@ impl Runner {
         })
         .await
         .map_err(|_| "控制器或资源初始化超时")??;
-        let latest = self.config.snapshot();
-        if latest.revision != snapshot.revision
-            && (items(&latest.value["instances"])
-                .iter()
-                .find(|v| v["id"] == id)
-                != Some(instance)
-                || latest.value["globalOptionValues"] != config["globalOptionValues"]
-                || latest.value["settings"]["tcpCompatMode"] != config["settings"]["tcpCompatMode"])
-        {
-            return Err("加载期间配置已变化".into());
-        }
+        saved.check_current()?;
         if maa::is_running(&self.maa, id)? {
             return Err("实例正在运行".into());
         }

@@ -141,7 +141,13 @@ async fn discover(
             }))
         }
         Some("Linux") if definition["linux"]["pipewire_source"] == "Gamescope" => {
-            let instances = maa::find_gamescope_instances(maa).await?;
+            let mut instances = maa::find_gamescope_instances(maa).await?;
+            let display = device["gamescopeDisplayNo"].as_u64();
+            instances.retain(|instance| {
+                instance.pipewire_node_id != 0
+                    && !instance.eis_socket_path.is_empty()
+                    && display.is_none_or(|n| n == u64::from(instance.display_no))
+            });
             if instances.is_empty() {
                 return Ok(None);
             }
