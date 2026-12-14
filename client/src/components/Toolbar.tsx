@@ -21,6 +21,7 @@ import {
   isTaskCompatible,
 } from '@/stores/helpers';
 import { maaService } from '@/services/maaService';
+import { configRevision } from '@/services/configService';
 import { beginTaskStart, registerSubmittedTaskNames } from '@/services/taskRuntimeSync';
 import { syncDisplayProfile } from '@/services/displayProfileService';
 import { buildTaskOptionSummary } from '@/services/telemetryService';
@@ -556,10 +557,20 @@ export function Toolbar({
         return failStart(t('errors.controllerNotFound'));
       }
 
+      // Portal permissions, custom controllers and MXU-only entries still need
+      // interactive discovery or client-defined overrides.
+      const useSavedPlan =
+        (controller.type === 'Win32' ||
+          (controller.type === 'Linux' && controller.linux?.pipewire_source === 'Gamescope')) &&
+        compatibleTasks.every(task =>
+          !getMxuSpecialTask(task.taskName) &&
+          (!isPretaskName(task.taskName) || task.taskName === '__MXU_PRETASK__start_game'),
+        );
+
       // 只有依赖 Windows 交互式桌面的实际控制器才受锁屏限制。
       // ADB、Linux 和 PlayCover 均可在锁屏时运行。
       if (
-        requiresUnlockedWorkstation(controller.type) &&
+        !useSavedPlan && requiresUnlockedWorkstation(controller.type) &&
         (await maaService.isWorkstationLocked())
       ) {
         return failStart(t('taskList.autoConnect.workstationLocked'));
@@ -591,17 +602,8 @@ export function Toolbar({
       let runId: string | undefined;
       let endRenewal: (() => void) | undefined;
       let preparation: 'preparationFailed' | 'preparationCancelled' | 'submitted' = 'preparationFailed';
-      try {
-        releaseExploration = await reserveDailyWindow();
-        runId = await maaService.beginManual(targetId);
-        endRenewal = maaService.keepPreparationAlive(targetId, runId);
-        updateInstance(targetId, { activeRunId: runId, isRunning: true });
-        await beginPreActionControl(targetId);
-        // 在后端登记占用，桌面端空闲断开会跳过正在开始任务的实例（包括 WebUI 发起的）
-        releaseWindowHold = await maaService.holdWindow(targetId).catch((err) => {
-          log.warn(`实例 ${targetInstance.name}: 登记窗口占用失败:`, err);
-          return undefined;
-        });
+
+      const connectInteractive = async (runId: string): Promise<StartOutcome | undefined> => {
         let needsReconnect = false;
         let shouldDelayAfterAdbConnected = false;
 
@@ -1240,6 +1242,34 @@ export function Toolbar({
             }
           }
         }
+        return undefined;
+      };
+
+      try {
+        releaseExploration = await reserveDailyWindow();
+        runId = await maaService.beginManual(targetId);
+        endRenewal = maaService.keepPreparationAlive(targetId, runId);
+        updateInstance(targetId, { activeRunId: runId, isRunning: true });
+        await beginPreActionControl(targetId);
+        // 在后端登记占用，桌面端空闲断开会跳过正在开始任务的实例（包括 WebUI 发起的）
+        releaseWindowHold = await maaService.holdWindow(targetId).catch((err) => {
+          log.warn(`实例 ${targetInstance.name}: 登记窗口占用失败:`, err);
+          return undefined;
+        });
+        if (useSavedPlan) {
+          await ensureMaaInitialized();
+          await flushSaveConfigAsync();
+          throwIfPreActionStopped(targetId);
+          onPhaseChange?.('searching');
+          setInstanceConnectionStatus(targetId, 'Connecting');
+          markedConnecting = true;
+          await maaService.prepareSaved(targetId, runId, configRevision(), compatibleTasks.map(task => task.id));
+          throwIfPreActionStopped(targetId);
+          setInstanceConnectionStatus(targetId, 'Connected');
+        } else {
+          const failure = await connectInteractive(runId);
+          if (failure) return failure;
+        }
 
         // 查询后端真实状态，纠正前端可能过时的缓存
         const backendState = await maaService.getInstanceState(targetId);
@@ -1335,6 +1365,7 @@ export function Toolbar({
         // 每个自动流开始时识别一次画面比例并写入设置；下面的 pipeline override
         // 会读取更新后的设置，Agent 侧只读取不再反复回写配置。
         await syncDisplayProfile(targetId);
+        if (useSavedPlan) await flushSaveConfigAsync();
 
         const taskNames = new Map<string, string>();
         const taskConfigs: TaskConfig[] = runnableTasks.map(
@@ -1350,7 +1381,7 @@ export function Toolbar({
 
             return {
               entry: taskDef.entry,
-              pipeline_override: generateTaskPipelineOverride(
+              pipeline_override: useSavedPlan ? '[]' : generateTaskPipelineOverride(
                 selectedTask,
                 projectInterface,
                 currentControllerName,
@@ -1408,6 +1439,7 @@ export function Toolbar({
             projectInterface?.option ?? {},
           ),
           runId,
+          useSavedPlan ? configRevision() : undefined,
         );
         preparation = 'submitted';
 

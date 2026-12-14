@@ -63,6 +63,7 @@ pub(super) async fn run_task(
 /// POST /api/maa/instances/:id/tasks/start 请求体
 #[derive(serde::Deserialize)]
 pub(super) struct StartTasksRequest {
+    saved_revision: Option<u64>,
     run_id: Option<String>,
     tasks: Vec<TaskConfig>,
     #[serde(default)]
@@ -87,7 +88,7 @@ pub(super) async fn start_tasks(
     axum::extract::Path(instance_id): axum::extract::Path<String>,
     Json(body): Json<StartTasksRequest>,
 ) -> impl IntoResponse {
-    let plan = maapetit_app::RunPlan::parse(
+    let plan = maapetit_app::RunPlan::interactive(
         &state.app_config,
         TaskStart {
             instance_id,
@@ -99,6 +100,7 @@ pub(super) async fn start_tasks(
             reset_state: body.reset_state.unwrap_or(true),
             controller_info: body.controller_info,
         },
+        body.saved_revision,
     );
     let plan = match plan {
         Ok(plan) => plan,
@@ -262,6 +264,7 @@ pub(super) async fn post_click(
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Preparation {
+    Saved { run: String, revision: u64, selected: Vec<String> },
     StartGame { timeout: u16, run: String },
     Action { id: String, run: String },
 }
@@ -273,6 +276,12 @@ pub(super) async fn prepare(
     Json(request): Json<Preparation>,
 ) -> impl IntoResponse {
     let result = match request {
+        Preparation::Saved { run, revision, selected } => {
+            maapetit_app::prepare::saved(
+                &state.app_config, &state.maa_state, &state.events,
+                &instance, &run, revision, &selected,
+            ).await.map(|()| 0)
+        }
         Preparation::StartGame { timeout, run } => {
             maapetit_app::prepare::start_game(
                 &state.app_config,
@@ -288,7 +297,17 @@ pub(super) async fn prepare(
                 .await
         }
     };
-    result
-        .map(Json)
-        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)
+    result.map(Json).map_err(|error| {
+        // Spawn errors can include the local executable path. Only send public diagnostics.
+        let message = match error.as_str() {
+            "MXU_PRE_ACTION_CANCELLED" | "所选任务或配置已变化" | "加载期间配置已变化"
+            | "检测到电脑处于锁屏状态，请先解锁后再运行任务" | "当前控制器需要管理员权限"
+            | "多个窗口匹配，无法自动选择" | "等待游戏窗口或设备就绪超时"
+            | "未发现匹配的游戏窗口或设备" | "需要唯一的 Gamescope 实例"
+            | "游戏启动失败" | "前置操作失败" | "控制器连接超时" => error.as_str(),
+            _ => "任务准备失败，请检查宿主日志",
+        };
+        log::warn!("Preparation failed for {instance}: {error}");
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({"error":message})))
+    })
 }

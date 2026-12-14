@@ -492,6 +492,14 @@ export const maaService = {
     return () => window.clearInterval(timer);
   },
 
+  async prepareSaved(instanceId: string, runId: string, revision: number, selected: string[]): Promise<void> {
+    if (isTauri()) {
+      return invoke('maa_prepare_saved', { instanceId, runId, revision, selected });
+    }
+    await apiPost<number>(`/maa/instances/${encodeURIComponent(instanceId)}/prepare`,
+      { kind: 'saved', run: runId, revision, selected });
+  },
+
   async beginManual(instanceId: string): Promise<string> {
     if (isTauri()) return invoke<string>('maa_begin_manual', { instanceId });
     return apiPost<string>(`/maa/instances/${encodeURIComponent(instanceId)}/tasks/begin`, {});
@@ -618,6 +626,7 @@ export const maaService = {
     controllerInfo?: ControllerTelemetryInfo,
     logRedactSecrets?: string[],
     runId?: string,
+    savedRevision?: number,
   ): Promise<number[]> {
     if (document.documentElement.dataset.maapetitStarting === 'yes')
       throw new Error('已有任务正在启动，请稍候。');
@@ -657,6 +666,7 @@ export const maaService = {
         {
           tasks,
           run_id: runId,
+          saved_revision: savedRevision,
           agent_configs: agentConfigs && agentConfigs.length > 0 ? agentConfigs : null,
           cwd: cwd || null,
           tcp_compat_mode: tcpCompatMode || false,
@@ -672,6 +682,7 @@ export const maaService = {
       instanceId,
       tasks,
       runId,
+      savedRevision,
       agentConfigs: hasAgent ? agentConfigs : null,
       cwd: cwd || '.',
       tcpCompatMode: tcpCompatMode || false,

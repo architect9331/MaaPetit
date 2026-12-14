@@ -29,6 +29,8 @@
 - 配置、实例、Agent、统计和兑换码事件通过 `EventBus` 分发。WebSocket 只发送增量信号。断线或消息积压后重新连接并重读配置、实例和日志。代理与通知密钥不通过快照返回。
 - 手动启动可以在客户端进行交互式设备选择和运行前确认。定时与自启动由 Rust 根据项目声明和已保存的实例解析。宿主保留任务组、原生任务 ID 和停止标志，结算后将最近 200 条记录原子写入 `config/runs.json`。主动停止与执行失败使用不同的通知条件。已提交的任务在网页关闭后继续运行。
 - 手动启动先调用 `tasks/begin`，宿主返回本轮 `run_id`。准备期间 `connect` 和 `DELETE resource` 通过查询参数传入 `run_id`，`resource/load` 在请求体中传入。空闲时允许独立连接和切换资源。旧连接完成时不能替换当前控制器。
+- Win32 和 Gamescope 的项目任务在保存配置后调用 `POST /maa/instances/:id/prepare`，传入 `{kind:"saved", run, revision, selected}`。其中 `selected` 是选中任务的 ID 数组。宿主检查权限和锁屏状态，执行已登记的前置操作，等待设备就绪并连接。桌面端使用 `maa_prepare_saved`。
+- 识别画面比例并保存后，`tasks/start` 携带 `saved_revision`。宿主按该版本重新生成任务参数，核对选中 ID、顺序和入口。未指定版本的自定义任务仍使用原提交格式。
 - Web 发起会话每 20 秒调用 `tasks/renew`，请求体为 `{run_id}`。准备期间撤销会话、会话到期或 90 秒未续期，宿主取消准备。`tasks/start` 提交后由宿主接管。
 - `tasks/run` 用 `{run_id, tasks}` 追加任务，追加的原生任务 ID 纳入本轮记录和通知。`tasks/stop` 用 `{run_id}` 停止指定轮次。准备阶段的清理请求另带 `reason`（`preparationFailed` 或 `preparationCancelled`），仅在宿主尚未接收任务时生效。原生自停动作由宿主核对触发任务的 ID，桌面端结算后退出，daemon 继续服务。
 - 现有 IPC 包含桌面专属的窗口、文件与进程参数。直接批量生成它们的 HTTP 映射会扩大浏览器权限。协议类型生成应以 Rust 的可序列化业务类型为输入，先覆盖配置变更、提交错误和事件，再考虑其余接口。当前保留手写适配，配置以外部分旧命令仍各自返回字符串错误。修改公开字段时需要同时验证两端。
@@ -92,7 +94,7 @@
 
 ### 任务与历史
 
-- IPC　`maa_begin_manual`、`maa_run_task`、`maa_get_task_status`、`maa_stop_task`、`maa_override_pipeline`、`maa_is_running`、`maa_start_tasks`、`run_history`
+- IPC　`maa_begin_manual`、`maa_prepare_saved`、`maa_run_task`、`maa_get_task_status`、`maa_stop_task`、`maa_override_pipeline`、`maa_is_running`、`maa_start_tasks`、`run_history`
 - HTTP　`GET /runs`、`POST /maa/instances/:id/tasks/begin`、`POST /maa/instances/:id/tasks/renew`、`POST /maa/instances/:id/tasks/run`、`POST /maa/instances/:id/tasks/start`、`POST /maa/instances/:id/tasks/stop`、`POST /maa/instances/:id/tasks/:task_id/pipeline`
 
 ### 通知

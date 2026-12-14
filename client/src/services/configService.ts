@@ -25,6 +25,11 @@ const BACKUP_SUBDIR = 'config_backup';
 /** 同一目标配置路径的串行写入队列，防止并发保存互踩临时文件或旧快照反盖新配置 */
 const _saveQueues = new Map<string, Promise<unknown>>();
 let revision = 0;
+
+/** Read after flushing pending edits to bind the run to acknowledged settings. */
+export function configRevision(): number {
+  return revision;
+}
 let degraded = false;
 
 /** A metadata-only write can advance our base only if no other edit intervened. */

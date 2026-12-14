@@ -78,6 +78,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         // Agent 命令
         core_bridge::maa_start_tasks,
         core_bridge::maa_begin_manual,
+        core_bridge::maa_prepare_saved,
         // 文件操作命令
         core_bridge::read_local_file,
         core_bridge::read_local_file_base64,

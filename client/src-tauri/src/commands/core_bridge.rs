@@ -473,6 +473,21 @@ pub async fn maa_begin_manual(
 }
 
 #[tauri::command]
+pub async fn maa_prepare_saved(
+    project: State<'_, Arc<AppConfigState>>,
+    events: State<'_, Arc<EventBus>>,
+    state: State<'_, Arc<MaaState>>,
+    instance_id: String,
+    run_id: String,
+    revision: u64,
+    selected: Vec<String>,
+) -> Result<(), String> {
+    maapetit_app::prepare::saved(
+        &project, &state, &events, &instance_id, &run_id, revision, &selected,
+    ).await
+}
+
+#[tauri::command]
 pub fn maa_override_pipeline(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
@@ -559,8 +574,9 @@ pub async fn maa_start_tasks(
     pi_envs: Option<HashMap<String, String>>,
     reset_state: Option<bool>,
     controller_info: Option<ControllerInfo>,
+    saved_revision: Option<u64>,
 ) -> Result<Vec<i64>, String> {
-    let plan = maapetit_app::RunPlan::parse(
+    let plan = maapetit_app::RunPlan::interactive(
         &project,
         maapetit_maa::TaskStart {
             instance_id,
@@ -572,6 +588,7 @@ pub async fn maa_start_tasks(
             reset_state: reset_state.unwrap_or(true),
             controller_info,
         },
+        saved_revision,
     )?;
     maapetit_app::start_interactive(plan, &project, events.inner().clone(), &state, run_id).await
 }
