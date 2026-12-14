@@ -189,6 +189,8 @@ export interface AppState {
   lockedSecrets: LockedSecretEntry[];
   secretStoreError: string | null;
   setLockedSecretStatus: (status: SecretLockStatus) => void;
+  /** 保存成功后按上传快照的下标重映射旧版无 id 通知渠道的合成键 */
+  applyLegacyChannelIdRemap: (remap: ReadonlyMap<string, string>) => void;
   resetLockedConfigSecrets: () => Promise<boolean>;
 
   // 主题和语言

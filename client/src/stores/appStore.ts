@@ -12,6 +12,9 @@ import {
   isRecentlyClosedLocked,
   LEGACY_PREACTION_INDEX_PREFIX,
   LEGACY_PREACTION_KEY,
+  makeLegacyChannelId,
+  parseLegacyChannelIndex,
+  remapLegacyChannelIds,
   stripLockedSecretsFromInstance,
   stripLockedSecretsFromPreAction,
   stripLockedSecretsFromTask,
@@ -511,6 +514,14 @@ export const useAppStore = create<AppState>()(
       set({
         lockedSecrets: status.lockedSecrets,
         secretStoreError: status.storeError ?? null,
+      }),
+    applyLegacyChannelIdRemap: (remap) =>
+      set((state) => {
+        if (remap.size === 0) return state;
+        const configs = state.externalNotification.configs;
+        const next = remapLegacyChannelIds(configs, remap);
+        if (next.every((config, index) => config === configs[index])) return state;
+        return { externalNotification: { ...state.externalNotification, configs: next } };
       }),
     resetLockedConfigSecrets: async () => {
       if (saveTimeout) {
@@ -3051,6 +3062,16 @@ async function drainConfigSaveQueue(): Promise<boolean> {
     }
     const config = generateConfig();
     const serialized = JSON.stringify(config);
+    // 上传快照里旧版无 id 渠道的数组下标就是落盘后的新下标；保存成功后据此重映射合成键。
+    // 只记录真正发生变化的映射，避免每次保存都写回相同的对象。
+    const uploadedChannels = config.settings.externalNotification?.configs ?? [];
+    const legacyIdRemap = new Map<string, string>();
+    for (const [index, channel] of uploadedChannels.entries()) {
+      if (parseLegacyChannelIndex(channel.id) === undefined) continue;
+      const nextId = makeLegacyChannelId(index);
+      if (nextId !== channel.id) legacyIdRemap.set(channel.id, nextId);
+    }
+    const legacyIdRemapChanged = legacyIdRemap.size > 0;
     if (serialized === _lastPersistedConfigJson) {
       break;
     }
@@ -3094,14 +3115,30 @@ async function drainConfigSaveQueue(): Promise<boolean> {
       continue;
     }
     lastFailedSnapshot = null;
-    if (res.lockedSecrets !== undefined) {
-      useAppStore.getState().setLockedSecretStatus({
+    if (res.lockedSecrets !== undefined && generation === _configPersistenceGeneration) {
+      const latestState = useAppStore.getState();
+      latestState.setLockedSecretStatus({
         lockedSecrets: res.lockedSecrets,
         storeError: res.storeError ?? null,
       });
+      // 保存后磁盘数组顺序即新的运行期下标：按上传快照重映射旧版无 id 渠道的合成键，
+      // 否则删除前序渠道后下一次保存会按旧下标匹配，导致锁定状态/密文错位。
+      if (legacyIdRemapChanged) {
+        latestState.applyLegacyChannelIdRemap(legacyIdRemap);
+        // 基准快照只能用「本次上传的快照 + 新合成键」，不能用 live state：
+        // 保存请求在途期间用户可能已经产生新的编辑，否则会被误判为已落盘而丢失。
+        for (const [index, channel] of uploadedChannels.entries()) {
+          if (parseLegacyChannelIndex(channel.id) !== undefined) {
+            channel.id = makeLegacyChannelId(index);
+          }
+        }
+      }
     }
     if (generation === _configPersistenceGeneration) {
-      _lastPersistedConfigJson = serialized;
+      _lastPersistedConfigJson =
+        legacyIdRemapChanged && res.lockedSecrets !== undefined
+          ? JSON.stringify(config)
+          : serialized;
     }
     lastSaved = true;
     // 普通防抖保存写完后退出，让后续高频改动继续走 500ms 防抖；

@@ -124,6 +124,23 @@ export function parseLegacyChannelIndex(channelId: string): number | undefined {
   return Number.parseInt(inner, 10);
 }
 
+/**
+ * 保存成功后按「上传快照的数组下标」重映射旧版无 id 渠道的合成键。
+ *
+ * 合成键对应的是上传时磁盘快照的数组下标；落盘后数组下标已变化，必须重映射，
+ * 否则下一次保存会按旧下标去基线里找记录，导致锁定状态丢失甚至清空密文。
+ * 用上传快照而不是当前数组计算，可覆盖保存请求在途期间用户又增删渠道的情况。
+ */
+export function remapLegacyChannelIds<T extends { id: string }>(
+  configs: readonly T[],
+  remap: ReadonlyMap<string, string>,
+): T[] {
+  return configs.map((config) => {
+    const nextId = remap.get(config.id);
+    return nextId && nextId !== config.id ? { ...config, id: nextId } : config;
+  });
+}
+
 function matchesExternalNotificationScope(
   entry: LockedSecretEntry,
   channelId: string,

@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   saved: [] as Array<{ dataPath: string; config: Record<string, unknown>; projectName: string }>,
   saveImpl: null as
-    | ((dataPath: string, config: Record<string, unknown>, projectName: string) => Promise<boolean>)
+    | ((
+        dataPath: string,
+        config: Record<string, unknown>,
+        projectName: string,
+      ) => Promise<boolean | { ok: boolean; lockedSecrets?: unknown[]; storeError?: string | null }>)
     | null,
   credentialCalls: [] as Array<{ op: 'set' | 'delete'; kind: string; value?: string }>,
 }));
@@ -26,7 +30,8 @@ vi.mock('@/services/configService', () => ({
       return await h.saveImpl(dataPath, config, projectName);
     }
     h.saved.push({ dataPath, config, projectName });
-    return true;
+    // 与生产返回结构一致，确保 drainConfigSaveQueue 的锁定状态/合成键分支被真正执行
+    return { ok: true, lockedSecrets: [] };
   },
 }));
 
@@ -614,6 +619,46 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     // The in-flight save must complete BEFORE flush resolves and BEFORE credential write completes.
     expect(events.indexOf('save:done')).toBeLessThan(events.indexOf('flush:done'));
     expect(events.indexOf('save:done')).toBeLessThan(events.indexOf('cred:done'));
+  });
+
+  it('persists edits made while a save with lockedSecrets is in flight', async () => {
+    setTauriEnv(true);
+    useAppStore.getState().importConfig(makeConfig());
+    useAppStore.getState().setConfigPersistenceReady(true);
+
+    let releaseFirstSave!: () => void;
+    let firstSaveStarted!: () => void;
+    const firstSaveStartedPromise = new Promise<void>((res) => {
+      firstSaveStarted = res;
+    });
+    const firstSaveGate = new Promise<void>((res) => {
+      releaseFirstSave = res;
+    });
+    let saveCount = 0;
+
+    h.saveImpl = async (dataPath, config, projectName) => {
+      saveCount++;
+      if (saveCount === 1) {
+        firstSaveStarted();
+        await firstSaveGate;
+      }
+      h.saved.push({ dataPath, config, projectName });
+      return { ok: true, lockedSecrets: [] };
+    };
+
+    useAppStore.getState().setWebServerPort(18081);
+    await vi.advanceTimersByTimeAsync(500);
+    await firstSaveStartedPromise;
+
+    // 保存请求在途期间产生的新编辑不能被当成已落盘
+    useAppStore.getState().setTheme('light');
+    releaseFirstSave();
+    await flushSaveConfigAsync();
+
+    expect(saveCount).toBe(2);
+    const last = h.saved[h.saved.length - 1].config as { settings: { theme: string } };
+    expect(last.settings.theme).toBe('light');
+    expect(hasPendingConfigSave()).toBe(false);
   });
 
   it('does not advance the persisted baseline when saveConfig returns false, allowing a subsequent retry', async () => {

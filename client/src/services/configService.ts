@@ -422,6 +422,13 @@ async function getBackupDir(): Promise<string> {
   return joinPath(await getCacheDir(), BACKUP_SUBDIR);
 }
 
+/** 从备份文件名解析同秒唯一后缀（基准文件返回 0）。 */
+export function parseBackupSuffix(filename: string): number {
+  // 只把「时间戳之后的 -N」当作后缀；否则基准文件名的秒字段会被误当成后缀
+  const match = /-\d{8}-\d{6}-(\d+)\.json$/.exec(filename);
+  return match ? Number.parseInt(match[1], 10) : 0;
+}
+
 /** 列出该项目的所有备份，按时间从新到旧排序 */
 async function listBackupsNewestFirst(projectName?: string): Promise<BackupEntry[]> {
   const { exists, readDir } = await import('@tauri-apps/plugin-fs');
@@ -432,11 +439,6 @@ async function listBackupsNewestFirst(projectName?: string): Promise<BackupEntry
   const prefix = getBackupPrefix(projectName);
   const entries = await readDir(backupDir);
   const backups: BackupEntry[] = [];
-
-  const parseSuffix = (filename: string): number => {
-    const match = /-(\d+)\.json$/.exec(filename);
-    return match ? Number.parseInt(match[1], 10) : 0;
-  };
 
   for (const entry of entries) {
     if (!entry.name || entry.isDirectory) continue;
@@ -449,7 +451,7 @@ async function listBackupsNewestFirst(projectName?: string): Promise<BackupEntry
   backups.sort(
     (a, b) =>
       b.time.getTime() - a.time.getTime() ||
-      parseSuffix(b.name) - parseSuffix(a.name) ||
+      parseBackupSuffix(b.name) - parseBackupSuffix(a.name) ||
       b.name.localeCompare(a.name),
   );
   return backups;

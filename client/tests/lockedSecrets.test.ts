@@ -7,6 +7,7 @@ import {
   isChannelFieldLocked,
   makeLegacyChannelId,
   parseLegacyChannelIndex,
+  remapLegacyChannelIds,
   isChannelLocked,
   isGlobalPasswordOptionLocked,
   isInstanceLocked,
@@ -289,6 +290,49 @@ describe('lockedSecrets utilities', () => {
     expect(settings.configs[0].id).toBe(makeLegacyChannelId(0));
     expect(settings.configs[1].id).not.toBe('');
     expect(settings.configs[1].id).not.toBe(makeLegacyChannelId(1));
+  });
+
+  it('keeps raw config indices when invalid channels precede a locked legacy channel', () => {
+    const settings = loadExternalNotificationSettings(
+      {
+        externalNotification: {
+          configs: [
+            { type: 'unsupported-channel' },
+            { id: '', type: 'customWebhook', name: 'Legacy', enabled: true, url: '' },
+          ],
+        },
+      } as unknown as Parameters<typeof loadExternalNotificationSettings>[0],
+      'MaaPetit',
+      [
+        {
+          scope: { kind: 'externalNotification', channelId: '', index: 1 },
+          field: 'url',
+          reason: 'keyMissing',
+        },
+      ],
+    );
+    expect(settings.configs).toHaveLength(1);
+    expect(settings.configs[0].id).toBe(makeLegacyChannelId(1));
+  });
+
+  it('remaps synthetic legacy channels to persisted snapshot positions after a save', () => {
+    // 删除 idx0 后保存：剩余渠道在磁盘上的新下标为 0、1
+    const sent = [{ id: makeLegacyChannelId(1) }, { id: makeLegacyChannelId(2) }];
+    const remap = new Map(
+      sent.map((config, index) => [config.id, makeLegacyChannelId(index)] as const),
+    );
+    const remapped = remapLegacyChannelIds(sent, remap);
+    expect(remapped.map((config) => config.id)).toEqual([
+      makeLegacyChannelId(0),
+      makeLegacyChannelId(1),
+    ]);
+
+    // 普通 id 与未出现在上传快照里的渠道保持原样
+    const untouched = remapLegacyChannelIds(
+      [{ id: 'ch-1' }, { id: makeLegacyChannelId(9) }],
+      remap,
+    );
+    expect(untouched.map((config) => config.id)).toEqual(['ch-1', makeLegacyChannelId(9)]);
   });
 
   it('matches legacy id-less channels via synthetic runtime ID even after index shifts', () => {

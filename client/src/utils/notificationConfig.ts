@@ -88,23 +88,26 @@ function normalizeSettings(
       configs: [],
     };
   }
+  // 后端按配置文件里的「原始数组下标」记录锁定项，过滤非法条目时必须保留 rawIndex，
+  // 否则前置非法渠道会让后续锁定渠道的合成键与后端记录错位。
   const configs = Array.isArray(raw.configs)
     ? raw.configs
+        .map((c, rawIndex) => ({ c, rawIndex }))
         .filter(
-          (c): c is ExternalNotificationConfig =>
+          ({ c }) =>
             !!c &&
             typeof c === 'object' &&
             (c.type === 'customWebhook' || c.type === 'qqBot'),
         )
-        .map((c, index) => {
+        .map(({ c, rawIndex }) => {
           const hasId = typeof c.id === 'string' && c.id.length > 0;
           let resolvedId: string;
           if (hasId) {
             resolvedId = c.id;
-          } else if (isChannelLocked(lockedSecrets, '', index)) {
+          } else if (isChannelLocked(lockedSecrets, '', rawIndex)) {
             // 缺失 id 且处于锁定态的旧渠道分配确定性合成键，既避免删除前序渠道时下标漂移，
             // 又可在 Rust 保存回填时还原为空串以维持原 AAD（notification::field）。
-            resolvedId = makeLegacyChannelId(index);
+            resolvedId = makeLegacyChannelId(rawIndex);
           } else {
             resolvedId = generateId();
           }

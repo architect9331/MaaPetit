@@ -995,8 +995,10 @@ fn write_backup(
     Ok(name)
 }
 
-/// 原子写入不覆盖同秒已有备份的唯一命名备份（先写临时文件并 sync，再 hard_link 落位，
-/// 避免写入中途失败在备份池残留截断文件）。
+/// 写入不覆盖同秒已有备份的唯一命名备份。
+///
+/// 优先用「临时文件 + sync_all + hard_link」原子落位，避免写入中途失败在备份池残留
+/// 截断文件；不支持硬链接的文件系统（exFAT/FAT32 U 盘、部分网络盘）退回独占创建后写入。
 fn write_backup_unique(
     data_path: &Path,
     config_filename: &str,
@@ -1046,14 +1048,46 @@ fn write_backup_unique(
                 break;
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => {
-                link_result = Err(e);
-                break;
+            Err(link_err) => {
+                // exFAT / FAT32 U 盘、部分网络盘不支持硬链接：退回独占创建后写入，
+                // 保证便携版在无硬链接能力的文件系统上仍能生成备份（原子性退化为尽力而为）。
+                log::warn!(
+                    "AppConfigState: hard_link backup failed ({}), falling back to exclusive write",
+                    link_err
+                );
+                match write_backup_file_new(&path, &sanitized) {
+                    Ok(()) => {
+                        link_result = Ok(name);
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => {
+                        link_result = Err(e);
+                        break;
+                    }
+                }
             }
         }
     }
     let _ = std::fs::remove_file(&tmp_path);
     link_result
+}
+
+/// 独占创建并写入备份文件；失败时清理可能残留的半截文件。
+fn write_backup_file_new(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    let result = file
+        .write_all(content.as_bytes())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    if result.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    result
 }
 
 fn sanitize_backup_content(content: &str) -> std::io::Result<String> {
@@ -1752,6 +1786,19 @@ mod reset_and_degraded_tests {
                 .contains("enc:v2:")),
             "forced backup must keep locked ciphertext"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_backup_file_new_is_exclusive() {
+        let dir = fresh_temp_dir("backup-file-new");
+        let path = dir.join("mxu-20260501-120000.json");
+        write_backup_file_new(&path, "{\"a\":1}").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":1}");
+
+        let err = write_backup_file_new(&path, "{\"a\":2}").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":1}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
