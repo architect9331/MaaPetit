@@ -68,7 +68,7 @@ flowchart TD
     App --> Delivery["delivery · 渠道解析与通知"]
     Run --> Agent["agent · 客户端与子进程"]
     Run --> Events["events · 领域事件与载荷"]
-    Run --> Native["crates/system · HDR、进程和系统服务"]
+    Run --> Native["crates/system · HDR、凭据、平台与存储"]
     Config --> Native
 ```
 
@@ -80,9 +80,29 @@ flowchart TD
 - **回收**　`agent.rs` 管理客户端与子进程的释放顺序。截图订阅归实例所有，最后一个订阅者离开会停止截图任务。
 - **结算**　`maapetit-app` 根据任务结果记录历史。`delivery` 解码已启用的渠道并生成通知，无需回调调度器。遥测的日志编码与分块由 `maapetit-telemetry/src/telemetry/logs.rs` 负责。
 
+### 哪些模块可以修改状态
+
+下图的箭头表示调用方向。每行右侧的模块负责维护一组必须同时成立的约束。
+
+```mermaid
+flowchart LR
+    Window["fishing/window.rs<br/>执行原生操作"] -->|测量、拖动、提交计划| Model["fishing/model.rs<br/>窗口身份、可见性与修订号"]
+    Config["AppConfigState<br/>检查版本、备份和落盘"] -->|替换、桌面保存、重置| Key["ProjectKey<br/>校验密钥、处理锁定项、重新加密"]
+    State["state.rs<br/>异步查询与状态汇总"] -->|搜索或读取快照| Devices["discovery.rs<br/>各来源最近一次成功的搜索结果"]
+    Devices --> Toolkit["toolkit<br/>平台要求和原生调用"]
+    State -->|只读诊断| Windows["toolkit/windows<br/>窗口筛选与未命中原因"]
+    Toolkit --> Windows
+    Connect["maa_core.rs<br/>连接控制器"] --> Toolkit
+```
+
+- **悬浮窗**　新窗口先隐藏，由协调线程按最新配置安排首次定位与显示。窗口实例 ID 区分新旧窗口，生命周期代次使过期的操作失效。原生调用和广播期间释放状态锁。执行层消费原计划来确认结果，无法自行选取要确认的尺寸和位置修订号。
+- **配置写入**　重置请求只携带预期版本。版本匹配后，`ProjectKey` 从当前配置检查锁定项，使用同一份检查结果清理并重新加密。`AppConfigState` 收到待写配置、锁定状态和备份要求后才写盘。
+- **设备发现**　设备枚举在缓存锁外执行。每次成功搜索只替换对应来源的列表，四个列表可能来自不同时刻。窗口诊断不接收缓存。汇总状态时先释放实例锁，再获取设备快照。
+
 ### 桌面与系统服务
 
-- `src/commands/overlay/` 统一处理悬浮窗尺寸与鼠标交互。钓鱼窗在 `fishing/mod.rs` 决定下一步动作，`fishing/window.rs` 执行原生窗口操作并确认结果。调试窗允许按 Alt 操作日志区域，钓鱼窗始终限制在抬头栏。
+- `src/commands/overlay/` 统一处理悬浮窗尺寸与鼠标交互。调试窗允许按 Alt 操作日志区域，钓鱼窗始终限制在抬头栏。
+- `crates/system/` 按系统能力收纳四个独立的 crate。Rust 可见性由各自的 crate 和模块边界决定。它们当前均不依赖工作区内的其他 crate。
 - `maapetit-core/src/commands/process.rs` 根据启动策略处理等待、停止和子进程回收。`crates/system/platform/src/mouse_guard.rs` 维护 Windows 鼠标钩子及租约期限。
 - `maapetit-update` 的整包和差分安装共享 `installer.rs` 的安装位置核验。聚合数据缓存、账号统计和路线文件分别由 `maapetit-aggregator`、`maapetit-account`、`maapetit-routes` 管理。
 - `webview2/`（`detection.rs`、`dialog.rs`、`install.rs`、`mod.rs`）：启动前探测系统 WebView2 Runtime，缺失时弹窗引导下载。
