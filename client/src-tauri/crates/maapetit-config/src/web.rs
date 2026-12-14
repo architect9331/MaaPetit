@@ -263,11 +263,20 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
         let mut channel = select(item, &["id", "type"]);
         if !item[secret].as_str().is_some_and(|v| !v.is_empty()) && old["type"] == item["type"] {
             channel = old;
-            if item["type"] == "qqBot" {
-                channel["format"] = item["format"].clone();
+            // Redacted fields round-trip as empty strings. Only explicit replacements edit them.
+            for &key in fields {
+                if item[key].as_str().is_some_and(|s| !s.is_empty()) {
+                    channel[key] = item[key].clone();
+                }
             }
         } else {
             replace(&mut channel, item, fields);
+        }
+        if let Some(enabled) = item.get("enabled") {
+            if !enabled.is_boolean() {
+                return Err(CommitError::Invalid("无效的通知渠道开关"));
+            }
+            channel["enabled"] = enabled.clone();
         }
         channels.push(channel);
     }
@@ -331,7 +340,7 @@ impl AppConfigState {
         if let Some(channels) = notify["configs"].as_array() {
             let visible: Vec<_> = channels
                 .iter()
-                .map(|v| select(v, &["id", "type", "format"]))
+                .map(|v| select(v, &["id", "type", "enabled", "format"]))
                 .collect();
             view["settings"]["externalNotification"] =
                 json!({"delivery":select(&notify["delivery"],DELIVERY),"configs":visible});
@@ -669,6 +678,29 @@ mod tests {
         assert!(copied["useCmd"].is_null());
         assert!(!store.web_config().to_string().contains("private"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn disabled_channels_round_trip_and_can_be_edited_without_reentering_secrets() {
+        let root = std::env::temp_dir().join(format!("maapetit-channels-{}", std::process::id()));
+        let store = AppConfigState::open(&root, &root);
+        let saved = json!({"configs":[{"id":"a","type":"customWebhook","enabled":false,
+            "url":"original","headers":"private","body":"old"}]});
+        let view = store.project_config(&json!({"settings":{"externalNotification":saved}}));
+        let mut edit = view["settings"]["externalNotification"].clone();
+        assert_eq!(
+            edit["configs"][0],
+            json!({"id":"a","type":"customWebhook","enabled":false})
+        );
+        edit["configs"][0]["enabled"] = json!(true);
+        edit["configs"][0]["body"] = json!("new");
+        edit["configs"][0]["headers"] = json!("");
+        let result = notifications(&saved, &edit).unwrap();
+        assert_eq!(
+            result["configs"][0],
+            json!({"id":"a","type":"customWebhook","enabled":true,
+            "url":"original","headers":"private","body":"new"})
+        );
     }
 
     #[test]

@@ -91,6 +91,9 @@ pub(super) fn channel(
     value: &Value,
     project: Option<&str>,
 ) -> Option<maapetit_notification::NotificationConfig> {
+    if value["enabled"] == false {
+        return None;
+    }
     let opened = maapetit_config::notification(project.unwrap_or_default(), value).ok()?;
     serde_json::from_value(opened).ok()
 }
@@ -596,11 +599,13 @@ mod tests {
     use super::*;
     #[test]
     fn persisted_webhook_fields_are_decoded_before_dispatch() {
-        let raw = json!({"id":"a","type":"customWebhook","url":"enc:v1:JSwhXT11e2YjMSIsJCUqYEQjFwA8DBA="});
+        let mut raw = json!({"id":"a","type":"customWebhook","url":"enc:v1:JSwhXT11e2YjMSIsJCUqYEQjFwA8DBA="});
         assert_eq!(
             channel(&raw, Some("MaaPetit")).unwrap().url.as_deref(),
             Some("https://example.invalid")
         );
+        raw["enabled"] = json!(false);
+        assert!(channel(&raw, Some("MaaPetit")).is_none());
         assert!(channel(
             &json!({"id":"b","type":"qqBot","appSecret":"enc:v1:!!"}),
             None
