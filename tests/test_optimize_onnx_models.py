@@ -257,6 +257,68 @@ class OptimizeOnnxModelsTest(unittest.TestCase):
             self.assertEqual(out_ort.shape, out_cv.shape)
             self.assertLess(float(np.max(np.abs(out_ort - out_cv))), 5e-3)
 
+    def test_fp16_compute_without_cast_is_rejected(self) -> None:
+        import onnx
+        from onnx import TensorProto, helper, numpy_helper
+
+        # FP16-A: FP16 weights and FP16 compute, with FP32 I/O restored only by
+        # a trailing Cast.  Scheme B requires one Cast per FP16 initializer.
+        weight = np.full((8, 3, 3, 3), 0.1, dtype=np.float16)
+        init = numpy_helper.from_array(weight, name="w")
+        nodes = [
+            helper.make_node("Cast", ["x"], ["x16"], name="Cast_in", to=TensorProto.FLOAT16),
+            helper.make_node(
+                "Conv",
+                inputs=["x16", "w"],
+                outputs=["y16"],
+                name="Conv0",
+                kernel_shape=[3, 3],
+                pads=[1, 1, 1, 1],
+            ),
+            helper.make_node("Cast", ["y16"], ["y"], name="Cast_out", to=TensorProto.FLOAT),
+        ]
+        graph = helper.make_graph(
+            nodes,
+            "fp16_compute_test",
+            inputs=[helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 3, 8, 8])],
+            outputs=[helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 8, 8, 8])],
+            initializer=[init],
+        )
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)], ir_version=7)
+        onnx.checker.check_model(model, full_check=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fp16_compute.onnx"
+            path.write_bytes(model.SerializeToString())
+            report = opt_mod.validate_model_bytes(path.read_bytes())
+            self.assertEqual(report.fp16_initializers, 1)
+            self.assertEqual(report.cast_nodes, 0)
+            self.assertFalse(report.structural_ok())
+            self.assertEqual(opt_mod.main(["--check", str(path)]), 1)
+
+    def test_validate_runtime_requires_backend_evidence(self) -> None:
+        import onnx
+        from onnx import TensorProto, helper
+
+        nodes = [helper.make_node("Add", inputs=["a", "b"], outputs=["y"], name="Add0")]
+        graph = helper.make_graph(
+            nodes,
+            "two_input_test",
+            inputs=[
+                helper.make_tensor_value_info("a", TensorProto.FLOAT, [1, 4]),
+                helper.make_tensor_value_info("b", TensorProto.FLOAT, [1, 4]),
+            ],
+            outputs=[helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 4])],
+        )
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)], ir_version=7)
+        onnx.checker.check_model(model, full_check=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "two_input.onnx"
+            raw = model.SerializeToString()
+            path.write_bytes(raw)
+            self.assertEqual(opt_mod.main(["--validate-runtime", str(path)]), 1)
+            self.assertEqual(path.read_bytes(), raw)
 
     def test_empty_tensor_and_cli_check_error_guards(self) -> None:
         import onnx
@@ -350,6 +412,7 @@ class InlandSegmenterModelParityTest(unittest.TestCase):
                 seg_ort.close()
         finally:
             seg_cv.close()
+
 
 if __name__ == "__main__":
     unittest.main()

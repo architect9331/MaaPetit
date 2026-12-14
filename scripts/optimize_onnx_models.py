@@ -57,6 +57,7 @@ class ValidationReport:
             and self.fp32_io_ok
             and self.conv_kernel_shape_ok
             and self.checker_ok
+            and self.cast_nodes >= self.fp16_initializers
         )
 
 
@@ -478,7 +479,10 @@ def main(argv: list[str] | None = None) -> int:
         ref = raw_before if args.validate_runtime else None
         v_report = validate_model_bytes(out_bytes, reference_raw=ref, min_opset=policy.min_opset, path=rel)
 
-        runtime_ok = v_report.max_abs_diff != float("inf")
+        runtime_ok = True
+        if args.validate_runtime:
+            diff = v_report.max_abs_diff
+            runtime_ok = diff is not None and diff != float("inf")
         passed = v_report.structural_ok(policy.min_opset) and runtime_ok
         ok = ok and passed
         if args.in_place and passed and out_bytes != raw_before:
