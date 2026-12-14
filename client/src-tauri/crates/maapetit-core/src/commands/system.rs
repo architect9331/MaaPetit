@@ -63,6 +63,8 @@ static CLI: OnceLock<Cli> = OnceLock::new();
 pub struct Cli {
     #[arg(long)]
     pub autostart: bool,
+    #[arg(long, hide = true)]
+    pub wait_for_host: bool,
     #[arg(short = 'h', long)]
     pub help: bool,
     #[arg(short = 'i', long = "instance")]

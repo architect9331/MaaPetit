@@ -77,6 +77,7 @@ pub fn restart_as_admin(app_handle: tauri::AppHandle) -> Result<(), String> {
 
         let result = ShellExecuteEx(&SHELLEXECUTEINFO {
             file: &exe_path_str,
+            parameters: Some("--wait-for-host"),
             verb: Option::from("runas"),
             show: SW::SHOWNORMAL,
             mask: SEE_MASK::NOASYNC | SEE_MASK::FLAG_NO_UI,

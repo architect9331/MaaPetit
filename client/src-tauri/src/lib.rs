@@ -180,7 +180,14 @@ pub fn run() {
             // 创建 AppConfigState：加载 interface.json 和配置文件
             let base = maapetit_storage::get_exe_directory()?;
             let data_dir = maapetit_storage::get_app_data_dir()?;
-            let app_config = Arc::new(AppConfigState::acquire(&base, &data_dir)?);
+            // Elevation launches before shutdown (UAC can fail). Tauri relaunches
+            // after draining services, just before the old process exits.
+            let timeout = if init_cli().wait_for_host {
+                std::time::Duration::from_secs(20)
+            } else {
+                std::time::Duration::from_secs(1)
+            };
+            let app_config = Arc::new(AppConfigState::acquire_with_timeout(&base, &data_dir, timeout)?);
 
             // 创建统一领域事件总线（容量 256，同时桥接 Tauri WebView 与 WebSocket 客户端）
             let events = Arc::new(maapetit_maa::EventBus::with_sink(
