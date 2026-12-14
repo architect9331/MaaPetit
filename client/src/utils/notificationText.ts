@@ -65,10 +65,6 @@ export function notificationSecrets(configs: readonly ExternalNotificationConfig
       secrets.add(config.appSecret);
       continue;
     }
-    if (config.type === 'serverChanMax') {
-      secrets.add(config.sendKey);
-      continue;
-    }
     if (config.type === 'customWebhook') {
       for (const line of config.headers?.split(/\r?\n/) ?? []) {
         const colon = line.indexOf(':');

@@ -277,20 +277,7 @@ export interface QqBotNotificationConfig {
   userOpenid: string;
 }
 
-/** Server酱 Max 新版推送：SendKey 形如 scx-uid-token，按官方 POST /v1/send 发送 */
-export interface ServerChanMaxNotificationConfig {
-  id: string;
-  /** Automatic delivery is enabled when omitted. */
-  enabled?: boolean;
-  type: 'serverChanMax';
-  /** Max SendKey（scx-uid-token，落盘加密） */
-  sendKey: string;
-}
-
-export type ExternalNotificationConfig =
-  | CustomWebhookNotificationConfig
-  | QqBotNotificationConfig
-  | ServerChanMaxNotificationConfig;
+export type ExternalNotificationConfig = CustomWebhookNotificationConfig | QqBotNotificationConfig;
 
 // 外部通知投递条件
 export interface ExternalNotificationDeliverySettings {

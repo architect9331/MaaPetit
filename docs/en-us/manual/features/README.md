@@ -47,7 +47,7 @@ Built-in **Special Tasks** let you chain custom workflow steps between game task
 
 - **Countdown** and **Wait Until**: Pause for a fixed number of seconds, or wait until a target wall-clock time (within 24 hours) before running subsequent rows.
 - **Custom Program** and **Kill Process**: Launch external scripts or helper tools (with optional `Wait for Exit`, `Skip if Running`, and `Launch via cmd`), or terminate a specified process or MaaPetit itself on completion.
-- **System Notification**, **External Notification**, and **Webhook**: Post a local desktop notification, send a custom title and body to the external channels configured under **Settings -> Notifications**, or fire a custom HTTP request mid-queue. External Notification can target all channels, QQ Bot only, Webhook only, or ServerChan Max only via **Send To**, supports `{time}`, `{instance}`, and `{project}` placeholders and requires the master switch plus at least one matching channel with **Automatic delivery** turned on.
+- **System Notification**, **External Notification**, and **Webhook**: Post a local desktop notification, send a custom title and body to the external channels configured under **Settings -> Notifications**, or fire a custom HTTP request mid-queue. External Notification can target all channels, QQ Bot only, or Webhook only via **Send To**, supports `{time}`, `{instance}`, and `{project}` placeholders and requires the master switch plus at least one matching channel with **Automatic delivery** turned on.
 - **Power Action**: Trigger system `Sleep`, `Turn Off Screen`, `Mute` / `Unmute`, `Restart`, or `Shutdown` after an overnight run finishes.
 
 ## Auto Launch & Auto Close
@@ -60,7 +60,7 @@ Add these from **Add Task -> Game Control** (or **Pre-tasks**) for end-to-end un
 ## Schedules & Run Result Notifications
 
 - **Scheduled Tasks**: Click **Schedule** on the bottom bar to add one or more policies by **Repeat Days** and **Start Time** (evaluated in your PC's local timezone). Keep MaaPetit open or enable **Settings -> General -> Minimize to tray on close**. To run tasks automatically after Windows boots, configure **Launch at startup** and **Auto-execute on startup** under **Settings -> General**.
-- **Run result notifications** are available under **Settings → Notifications** in the desktop app. Add a Custom Webhook (POST JSON), a QQ Bot, or ServerChan Max (paste the SendKey starting with `scx-` from its console) and choose when to send results. Upgrading removes legacy GET endpoints without converting them to new channels.
+- **Run result notifications** are available under **Settings → Notifications** in the desktop app. Add a Custom Webhook (POST JSON) or a QQ Bot and choose when to send results. Upgrading removes legacy GET endpoints without converting them to new channels.
 
 | Only legacy GET configured | Other channels configured |
 | --- | --- |

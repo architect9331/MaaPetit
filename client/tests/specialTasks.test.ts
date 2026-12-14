@@ -49,7 +49,7 @@ describe('external notification special task', () => {
     ]);
   });
 
-  it.each(['qqBot', 'webhook', 'serverChanMax'])('limits delivery to the %s channel type', (channel) => {
+  it.each(['qqBot', 'webhook'])('limits delivery to the %s channel type', (channel) => {
     const task: SelectedTask = {
       id: 'task-1',
       taskName: MXU_EXTERNAL_NOTIFY_TASK_NAME,
