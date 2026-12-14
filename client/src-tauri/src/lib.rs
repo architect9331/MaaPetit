@@ -157,11 +157,6 @@ pub fn run() {
     // 确保日志目录存在
     let _ = std::fs::create_dir_all(&logs_dir);
 
-    // 自动迁移旧版注册表自启动到任务计划程序
-    //TODO：26年2月写的，应该过几个月这自动迁移就能去除了，等旧版的都更上来
-    #[cfg(windows)]
-    core_commands::system::migrate_legacy_autostart();
-
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
@@ -218,6 +213,10 @@ pub fn run() {
                     log::warn!("AppConfigState: could not get exe dir: {}", e);
                 }
             }
+
+            // 在加载 interface.json 获取真实项目名后再执行旧版自启动迁移
+            #[cfg(windows)]
+            core_commands::system::migrate_legacy_autostart(app_config.loaded_project_name().as_deref());
 
             // 加载配置文件
             match core_commands::utils::get_app_data_dir() {
@@ -340,6 +339,7 @@ pub fn run() {
             }
 
             app.manage(maa_state);
+            app.manage(Arc::new(commands::minimap::MinimapState::default()));
 
             // 创建主窗口前清理可重建的 WebView2 磁盘缓存（此时 WebView2 尚未锁定文件）
             if let Ok(data_dir) = core_commands::utils::get_app_data_dir() {
@@ -428,6 +428,8 @@ pub fn run() {
             commands::core_bridge::aggregator_get_icon,
             commands::core_bridge::aggregator_cache_status,
             commands::core_bridge::aggregator_clear_cache,
+            commands::core_bridge::aggregator_capture_shop_item,
+            commands::core_bridge::aggregator_release_shop_ocr,
             commands::core_bridge::get_account_state,
             commands::core_bridge::get_redeem_codes_state,
             commands::core_bridge::set_redeem_code_status,
@@ -436,6 +438,7 @@ pub fn run() {
             commands::core_bridge::get_harvest_stats,
             commands::core_bridge::clear_harvest_stats,
             commands::fishing_overlay::sync_fishing_overlay,
+            commands::fishing_overlay::begin_fishing_overlay_sync_session,
             commands::fishing_overlay::get_fishing_overlay_config,
             commands::fishing_overlay::fishing_overlay_set_size,
             commands::fishing_overlay::fishing_overlay_begin_drag,
@@ -449,6 +452,7 @@ pub fn run() {
             commands::debug_overlay::get_debug_overlay_snapshot,
             commands::debug_overlay::push_debug_overlay_ui_log,
             commands::debug_overlay::clear_debug_overlay_logs,
+            commands::window_pin::sync_window_pin,
             commands::core_bridge::list_routes,
             commands::core_bridge::save_user_route,
             commands::core_bridge::delete_user_route,
@@ -482,6 +486,7 @@ pub fn run() {
             commands::core_bridge::maa_post_click,
             commands::core_bridge::maa_post_screencap,
             commands::core_bridge::maa_get_cached_image,
+            commands::core_bridge::maa_capture_frame_size,
             commands::core_bridge::maa_screenshot_subscribe,
             commands::core_bridge::maa_screenshot_unsubscribe,
             commands::core_bridge::set_hdr_capture_settings,
@@ -580,6 +585,25 @@ pub fn run() {
             // 匿名遥测命令
             commands::core_bridge::telemetry_init,
             commands::core_bridge::telemetry_set_enabled,
+            // 悬浮小地图命令
+            commands::minimap::open_minimap_window,
+            commands::minimap::close_minimap_window,
+            commands::minimap::set_minimap_edit_mode,
+            commands::minimap::set_minimap_window_mode,
+            commands::minimap::set_minimap_allow_capture,
+            commands::minimap::save_minimap_screenshot,
+            commands::minimap::get_minimap_edit_mode,
+            commands::minimap::get_minimap_visible,
+            commands::minimap::sync_minimap_settings,
+            commands::minimap::get_minimap_settings,
+            commands::minimap::set_minimap_auto_show,
+            commands::minimap::get_minimap_snapshot,
+            commands::minimap::list_cached_islands,
+            commands::minimap::get_minimap_island_objects,
+            commands::minimap::get_minimap_pano_data_url,
+            commands::minimap::get_minimap_overrides,
+            commands::minimap::save_minimap_overrides,
+            commands::minimap::request_minimap_navigate,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {
@@ -596,6 +620,7 @@ pub fn run() {
                 tauri::WindowEvent::Destroyed => {
                     commands::fishing_overlay::destroy_overlay(window.app_handle());
                     commands::debug_overlay::destroy_overlay(window.app_handle());
+                    commands::window_pin::reset(window.app_handle());
                     if let Some(state) = window.try_state::<Arc<MaaState>>() {
                         state.cleanup_all_agent_children();
                     }

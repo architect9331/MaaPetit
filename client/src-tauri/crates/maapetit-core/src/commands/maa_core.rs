@@ -400,6 +400,7 @@ fn update_instance_controller(
         let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
 
         // 递增代数以取消在途异步 `start_single_agent`，防止旧控制器下的 Agent 在切控后落库。
+        instance.stop_token = None;
         instance.start_generation = instance.start_generation.wrapping_add(1);
         // 移出旧 tasker 与旧 controller 到锁外析构，避免与 `handle_task_callback` 产生锁序死锁。
         // 既有 `BoundTasker` / `BoundAgentClient` 各自持有 `ManagedController` 守卫，保证零 UAF。
@@ -2102,24 +2103,27 @@ pub fn run_task_impl(
             .post_task(entry, pipeline_override)
             .map_err(|e| e.to_string())?;
         let task_id = job.id;
+        if task_id == 0 {
+            return Err("MaaTaskerPostTask returned an invalid task ID".to_string());
+        }
 
+        instance.stop_token = None;
+        instance.stop_in_progress = false;
+        instance.stop_started_at = None;
+        if instance.task_ids.is_empty() {
+            instance.task_failed = false;
+            instance.task_run_state = Default::default();
+        }
+        let run = &mut instance.task_run_state;
         if !instance.task_ids.contains(&task_id) {
             instance.task_ids.push(task_id);
+            run.pending_task_ids.push(task_id);
         }
-
-        if let Some(selected_task_id) = selected_task_id {
-            let task_run_state = &mut instance.task_run_state;
-            if !task_run_state.pending_task_ids.contains(&task_id) {
-                task_run_state.pending_task_ids.push(task_id);
-            }
-            task_run_state
-                .mappings
-                .insert(task_id, selected_task_id.to_string());
-            task_run_state
-                .statuses
-                .insert(selected_task_id.to_string(), "pending".to_string());
-            task_run_state.overall_status = Some("Running".to_string());
+        if let Some(selected_id) = selected_task_id {
+            run.mappings.insert(task_id, selected_id.to_string());
+            run.statuses.insert(selected_id.to_string(), "pending".to_string());
         }
+        run.overall_status = Some("Running".to_string());
 
         task_id
     };
@@ -2198,28 +2202,47 @@ pub fn take_stop_request_impl(instance_id: &str) -> bool {
 
 /// 停止任务
 /// 停止任务的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
-pub fn stop_task_impl(state: &MaaState, instance_id: &str) -> Result<(), String> {
+/// 返回本次停止令牌；过期的重试返回 None，不触碰新一轮状态。
+pub fn stop_task_impl(
+    state: &MaaState,
+    instance_id: &str,
+    expected: Option<&str>,
+) -> Result<Option<String>, String> {
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
-    instance.start_generation = instance.start_generation.wrapping_add(1);
+    let token = if let Some(token) = expected {
+        if instance.stop_token.as_deref() != Some(token) {
+            return Ok(None);
+        }
+        token.to_owned()
+    } else {
+        let token = sentry::types::random_uuid().to_string();
+        instance.start_generation = instance.start_generation.wrapping_add(1);
+        instance.stop_token = Some(token.clone());
+        token
+    };
+    #[cfg(windows)]
+    {
+        instance.task_power = None;
+    }
     let Some(tasker) = instance.tasker.as_ref() else {
         instance.stop_in_progress = true;
         instance.stop_started_at = Some(Instant::now());
-        return Ok(());
+        return Ok(Some(token));
     };
 
     if instance.stop_in_progress {
         if !tasker.running() {
             instance.stop_in_progress = false;
             instance.stop_started_at = None;
-            return Ok(());
+            return Ok(Some(token));
         }
         let elapsed = instance
             .stop_started_at
             .map(|t| t.elapsed())
             .unwrap_or(Duration::from_secs(0));
         if elapsed < Duration::from_millis(500) {
-            return Ok(());
+            return Ok(Some(token));
         }
     }
 
@@ -2245,7 +2268,7 @@ pub fn stop_task_impl(state: &MaaState, instance_id: &str) -> Result<(), String>
     record_stop_request(instance_id);
 
     tasker.post_stop().map_err(|e| e.to_string())?;
-    Ok(())
+    Ok(Some(token))
 }
 
 /// 覆盖已提交任务的 Pipeline 配置（用于运行中修改尚未执行的任务选项）
@@ -2324,6 +2347,39 @@ pub fn get_cached_image_impl(state: &MaaState, instance_id: &str) -> Result<Stri
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     let base64_str = STANDARD.encode(&data);
     Ok(format!("data:image/png;base64,{}", base64_str))
+}
+
+/// 抓取一帧并返回原始画面尺寸，供客户端在连接窗口/启动自动流时识别画面比例。
+///
+/// 这里只返回宽高，不把整张 PNG 传给前端；PNG IHDR 固定在偏移 16..24。
+pub fn capture_frame_size_impl(state: &MaaState, instance_id: &str) -> Result<[u32; 2], String> {
+    // Clone the cheap controller handle and drop the global instances lock before
+    // waiting: blocking on `wait(id)` while holding it would stall the screenshot
+    // service, task control and every other IPC/HTTP request, and could deadlock if
+    // a controller callback needs the same map.
+    let controller = {
+        let instances = state.instances.lock().map_err(|e| e.to_string())?;
+        let instance = instances.get(instance_id).ok_or("Instance not found")?;
+        instance.controller.clone().ok_or("Controller not connected")?
+    };
+
+    let id = controller.post_screencap().map_err(|e| e.to_string())?;
+    if !controller.wait(id).succeeded() {
+        return Err("截图失败，无法识别游戏画面比例".to_string());
+    }
+    let buffer = controller.cached_image().map_err(|e| e.to_string())?;
+    let data = buffer
+        .to_vec()
+        .ok_or("Failed to convert image buffer".to_string())?;
+    if data.len() < 24 || &data[..8] != b"\x89PNG\r\n\x1a\n" {
+        return Err("截图数据不是有效的 PNG".to_string());
+    }
+    let width = u32::from_be_bytes([data[16], data[17], data[18], data[19]]);
+    let height = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
+    if width == 0 || height == 0 {
+        return Err("截图尺寸无效".to_string());
+    }
+    Ok([width, height])
 }
 
 /// 订阅实例实时截图的内部实现（须在 tokio 运行时上下文中调用）。

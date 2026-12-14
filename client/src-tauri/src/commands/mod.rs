@@ -6,9 +6,12 @@
 pub mod core_bridge;
 pub mod debug_overlay;
 pub mod fishing_overlay;
+pub mod minimap;
+pub mod minimap_logic;
 pub mod overlay_common;
 pub mod system;
 pub mod tray;
+pub mod window_pin;
 
 // 为 `main.rs` 与 `webview2` 模块保留工具路径重导出
 pub use maapetit_core::commands::utils;
