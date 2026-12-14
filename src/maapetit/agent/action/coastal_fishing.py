@@ -3311,9 +3311,10 @@ class CoastalFishingAction(CustomAction):
         node_name = argv.node_name or ""
         pier_shuttle_test = bool(params.get("pier_shuttle_test", False)) or node_name == "MaaPetit_PierBypassTest"
         pier_bypass_mode = str(params.get("pier_bypass_mode", "contour_2d")).strip().lower()
-        if pier_bypass_mode not in ("contour_2d", "3dof"):
+        if pier_bypass_mode not in ("contour_2d", "3dof", "coast_arc"):
             pier_bypass_mode = "contour_2d"
         always_sprint = bool(params.get("always_sprint", False))
+        coast_arc_pier_mode = pier_bypass_mode == "coast_arc"
         patrol_only = pier_shuttle_test or bool(params.get("patrol_only", False)) or node_name == "MaaPetit_CoastalPatrolTest"
         shuttle_post_pass_s = max(0.8, min(12.0, float(params.get("shuttle_post_pass_s", 2.5))))
         if pier_shuttle_test:
@@ -3390,7 +3391,10 @@ class CoastalFishingAction(CustomAction):
             eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
             fp_note = " + 自动领足迹" if (footprints_vision is not None and footprints_vision.ready) else ""
             sprint_note = " + 全程 Shift 加速" if always_sprint else ""
-            pier_note = " + 经典 3-DOF 绕码头" if pier_bypass_mode == "3dof" else ""
+            if coast_arc_pier_mode:
+                pier_note = " + 弯道快才是真的快（全程疾跑大弧线）"
+            else:
+                pier_note = " + 经典 3-DOF 绕码头" if pier_bypass_mode == "3dof" else ""
             runtime.log(
                 f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 抛竿策略：{cast_strategy.label_zh}{quality_note}{sprint_note}{pier_note}{eat_note}{fp_note}；"
                 "如未开启 GPU 加速推理，建议开启，CPU 推理会拖慢鱼影识别与转向）……"
@@ -3544,6 +3548,63 @@ class CoastalFishingAction(CustomAction):
                 walking = False
             # 停步是游戏最可能自动取消疾跑的时点；清掉命令态，下一次重新观察。
             sprint_sync.reset_command()
+
+        def _coast_arc_pier_bypass(frame: Frame, now: float) -> None:
+            """弯道快才是真的快：W/Shift 全程不松，提前转大弧线绕过码头后连续回正。"""
+            nonlocal walking, stall_ticks
+            if not walking:
+                adapter._down(fwd_b)
+                walking = True
+            stall_ticks = 0
+            inland_dx = 90 if ocean_side == "left" else -90
+
+            def _hold_sprint() -> bool:
+                if fish_sprint_block:
+                    _sync_sprint(frame, now, want=False, reason="fish")
+                    return False
+                _sync_sprint(frame, now, want=True)
+                return True
+
+            # 第一段：提前向内陆转大弧线，W 一直按着，不调用 _stop_walking。
+            for _ in range(8):
+                if runtime.stopped:
+                    return
+                if not _hold_sprint():
+                    return
+                _nav_ctrl.relative_camera(runtime.controller, inland_dx, 0, humanize=False)
+                runtime.sleep(0.10)
+            # 第二段：紧接第一段按延长线回正，中间不松 W、不停步、不退出疾跑。
+            predicted_x: float | None = None
+            if coast.ahead_x is not None and coast.side_x is not None:
+                ahead_f = float(coast.ahead_x)
+                side_f = float(coast.side_x)
+                predicted_x = max(60.0, min(1220.0, ahead_f + (ahead_f - side_f) * 1.2))
+            if predicted_x is not None:
+                # 回正必须以“反打方向”为主，预测点只做少量修正；否则预测点落在屏幕中心时
+                # rejoin_dx 会变成 0，角色会保持向内陆的朝向一直跑。
+                rejoin_dx = int(
+                    max(
+                        -180.0,
+                        min(
+                            180.0,
+                            -inland_dx * 0.9
+                            + (predicted_x - float(PLAYER_SCREEN_CENTER[0])) * 0.10,
+                        ),
+                    )
+                )
+            else:
+                rejoin_dx = -inland_dx
+            for _ in range(7):
+                if runtime.stopped:
+                    return
+                if not _hold_sprint():
+                    return
+                _nav_ctrl.relative_camera(runtime.controller, rejoin_dx, 0, humanize=False)
+                runtime.sleep(0.10)
+            runtime.log(
+                "弯道快才是真的快：提前大弧线绕码头，W+Shift 全程未松，已连续回正。",
+                detail=True,
+            )
 
         def _reset_contour_pier_state() -> None:
             nonlocal contour_pier_active, contour_pier_seen_beside
@@ -4958,6 +5019,28 @@ class CoastalFishingAction(CustomAction):
                 # cleanly inland instead of hugging the L-shaped stair corner too tightly.
                 pier_state = analyze_pier_obstacle(pier_mask)
                 pier_triggers_bypass = isinstance(pier_state, PierDetected) and pier_state.triggers_bypass
+                # 弯道快要“提前”拐，不能等 triggers_bypass（16k/32k）到拐角才触发。
+                # 逆时针时码头更容易贴到桥面才发现，这里统一用更早的 6k 前瞻。
+                coast_arc_early = (
+                    isinstance(pier_state, PierDetected)
+                    and pier_state.total_px >= 6000
+                    and pier_state.ahead_px >= 6000
+                )
+                if (
+                    coast_arc_pier_mode
+                    and (pier_triggers_bypass or coast_arc_early)
+                    and now >= pier_bypass_cooldown_until
+                ):
+                    runtime.log(
+                        f"弯道快才是真的快：提前检测到码头（前方 {pier_state.ahead_px // 1000}k），开始大弧线。",
+                        detail=True,
+                    )
+                    _coast_arc_pier_bypass(frame, now)
+                    pier_bypass_cooldown_until = now + 8.0
+                    pier_seen_ticks = 0
+                    prev_motion_frame = None
+                    stall_grace_until = task_time.monotonic() + 1.5
+                    continue
                 if pier_shuttle_test and not pier_triggers_bypass:
                     if shuttle_turn_at_walk is not None and walk_clock.elapsed >= shuttle_turn_at_walk:
                         shuttle_turn_at_walk = None
@@ -5003,7 +5086,7 @@ class CoastalFishingAction(CustomAction):
                 has_visible_pier = isinstance(pier_state, PierDetected)
                 effective_pier_mask = pier_mask if has_visible_pier else None
                 effective_has_pier = has_visible_pier
-                if unified_pier_contour:
+                if unified_pier_contour and not coast_arc_pier_mode:
                     # 统一 2D 绿线贴边绕码头：把整体外扩后的木码头直接并入海岸等高线，保持与海岸一致的走线与转视角。
                     # 仅在脚底紧邻区域（±50px）真正大面积踩上木板时才触发退桥，避免用宽幅 near_feet_px（±166px）在安全贴边时误判。
                     feet_on_pier_ratio = (
@@ -5084,7 +5167,8 @@ class CoastalFishingAction(CustomAction):
                         effective_pier_mask = last_pier_mask
                         effective_has_pier = True
                 elif (
-                    isinstance(pier_state, PierDetected)
+                    not coast_arc_pier_mode
+                    and isinstance(pier_state, PierDetected)
                     and pier_state.triggers_bypass
                     and now >= pier_bypass_cooldown_until
                 ):
@@ -5190,6 +5274,7 @@ class CoastalFishingAction(CustomAction):
                 pier_arc_active = (
                     always_sprint
                     and unified_pier_contour
+                    and not coast_arc_pier_mode
                     and (effective_has_pier or contour_pier_active)
                 )
                 if pier_arc_active:
