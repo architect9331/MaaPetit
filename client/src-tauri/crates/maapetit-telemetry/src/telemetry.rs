@@ -387,23 +387,15 @@ pub fn init_at_startup(app_config: &AppConfigState) {
 
 /// 从已加载的 interface + config 组装初始化参数；未声明 DSN 时返回 None。
 fn build_startup_config(app_config: &AppConfigState) -> Option<TelemetryInitConfig> {
-    let project_interface = app_config.interface()?;
-    let sentry_cfg = project_interface.get("telemetry")?.get("sentry")?;
+    let project_interface = app_config.project()?;
+    let sentry_cfg = project_interface.sentry;
     let dsn = sentry_cfg.get("dsn")?.as_str()?.trim().to_string();
     if dsn.is_empty() {
         return None;
     }
 
-    let app_name = project_interface
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let app_version = project_interface
-        .get("version")
-        .and_then(|v| v.as_str())
-        .unwrap_or("0.0.0")
-        .to_string();
+    let app_name = app_config.loaded_project_name().unwrap_or_default().to_string();
+    let app_version = project_interface.version.unwrap_or("0.0.0").to_string();
 
     // 用户开关缺省视为开启，与前端 `helpImproveSoftware ?? true` 一致
     let (enabled, route_telemetry_enabled, channel) = {

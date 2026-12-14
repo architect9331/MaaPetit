@@ -142,7 +142,7 @@ impl Summary {
                 }
             }
         }
-        let project = config.interface().and_then(|pi| pi["name"].as_str());
+        let project = config.loaded_project_name();
         let channels = items(&notification["configs"])
             .iter()
             .filter_map(|item| {

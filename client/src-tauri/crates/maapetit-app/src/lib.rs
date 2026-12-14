@@ -19,8 +19,8 @@ pub fn apply_capture_settings(project: &AppConfigState) {
 /// Developer-only tasks cannot be appended to an existing queue.
 pub fn check_entry(project: &AppConfigState, entry: &str, group: bool) -> Result<(), String> {
     let developer = entry == "MaaPetit_RouteTest"
-        || project.interface().is_some_and(|pi| {
-            options::items(&pi["task"])
+        || project.project().is_some_and(|pi| {
+            pi.tasks
                 .iter()
                 .any(|def| def["entry"] == entry && def["developer_only"] == true)
         });
@@ -34,8 +34,8 @@ pub fn check_entry(project: &AppConfigState, entry: &str, group: bool) -> Result
 fn environment(project: &AppConfigState, request: &mut TaskStart) {
     let snapshot = project.snapshot();
     let settings = &snapshot.value["settings"];
-    let pi = project.interface().unwrap_or(&serde_json::Value::Null);
-    let version = pi["version"].as_str().unwrap_or_default();
+    let pi = project.project();
+    let version = pi.as_ref().and_then(|p| p.version).unwrap_or_default();
     let env = request.pi_envs.get_or_insert_with(Default::default);
     env.retain(|key, _| {
         matches!(
@@ -70,8 +70,7 @@ fn environment(project: &AppConfigState, request: &mut TaskStart) {
     }
     env.insert(
         "PI_MAAPETIT_COASTAL_UPLOAD_URL".into(),
-        pi["telemetry"]["sentry"]["coastal_sample_endpoint"]
-            .as_str()
+        pi.and_then(|p| p.sentry["coastal_sample_endpoint"].as_str())
             .unwrap_or_default()
             .into(),
     );
@@ -115,15 +114,12 @@ impl RunPlan {
             return Err("任务工作目录必须为项目目录".into());
         }
         request.cwd = project.base().to_string_lossy().into_owned();
-        request.agent_configs = resolve_agents(request.agent_configs, project.interface())?;
+        request.agent_configs = resolve_agents(request.agent_configs, project.project().and_then(|p| p.agents))?;
         environment(project, &mut request);
         Ok(Self(request))
     }
 }
-fn trusted_agent_configs_from_interface(interface: &serde_json::Value) -> Vec<AgentConfig> {
-    let Some(agent_val) = interface.get("agent") else {
-        return Vec::new();
-    };
+fn declared_agents(agent_val: &serde_json::Value) -> Vec<AgentConfig> {
     if agent_val.is_array() {
         serde_json::from_value::<Vec<AgentConfig>>(agent_val.clone()).unwrap_or_default()
     } else if agent_val.is_object() {
@@ -147,7 +143,7 @@ fn agent_config_matches(a: &AgentConfig, b: &AgentConfig) -> bool {
 /// 应用层绝不执行客户端任意下发的 Agent 可执行文件；仅允许与当前 interface.json 声明完全一致的受信任 Agent。
 fn resolve_agents(
     requested: Option<Vec<AgentConfig>>,
-    project_interface: Option<&serde_json::Value>,
+    agents: Option<&serde_json::Value>,
 ) -> Result<Option<Vec<AgentConfig>>, &'static str> {
     let Some(requested_list) = requested else {
         return Ok(None);
@@ -156,8 +152,7 @@ fn resolve_agents(
         return Ok(None);
     }
 
-    let trusted = project_interface
-        .map(trusted_agent_configs_from_interface)
+    let trusted = agents.map(declared_agents)
         .unwrap_or_default();
     if trusted.is_empty() {
         return Err("当前配置未声明受信任的 Agent，拒绝 启动自定义进程");
@@ -185,8 +180,8 @@ mod tests {
             }
         });
 
-        assert!(resolve_agents(None, Some(&pi)).unwrap().is_none());
-        assert!(resolve_agents(Some(vec![]), Some(&pi)).unwrap().is_none());
+        assert!(resolve_agents(None, pi.get("agent")).unwrap().is_none());
+        assert!(resolve_agents(Some(vec![]), pi.get("agent")).unwrap().is_none());
 
         let legitimate = AgentConfig {
             child_exec: "./python/python.exe".to_string(),
@@ -198,7 +193,7 @@ mod tests {
             identifier: None,
             timeout: None,
         };
-        let resolved = resolve_agents(Some(vec![legitimate]), Some(&pi))
+        let resolved = resolve_agents(Some(vec![legitimate]), pi.get("agent"))
             .expect("interface agent should be allowed")
             .expect("should return trusted agent");
         assert_eq!(resolved.len(), 1);
@@ -210,7 +205,7 @@ mod tests {
             identifier: None,
             timeout: None,
         };
-        assert!(resolve_agents(Some(vec![malicious_exec]), Some(&pi)).is_err());
+        assert!(resolve_agents(Some(vec![malicious_exec]), pi.get("agent")).is_err());
 
         let tampered_args = AgentConfig {
             child_exec: "./python/python.exe".to_string(),
@@ -221,7 +216,7 @@ mod tests {
             identifier: None,
             timeout: None,
         };
-        assert!(resolve_agents(Some(vec![tampered_args]), Some(&pi)).is_err());
+        assert!(resolve_agents(Some(vec![tampered_args]), pi.get("agent")).is_err());
         assert!(resolve_agents(Some(vec![resolved[0].clone()]), None).is_err());
     }
 }

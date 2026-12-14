@@ -34,8 +34,7 @@ pub async fn action(
         program.into(),
         maapetit_config::action_arguments(
             project
-                .interface()
-                .and_then(|pi| pi["name"].as_str())
+                .loaded_project_name()
                 .unwrap_or_default(),
             action["args"].as_str().unwrap_or_default(),
         )?,
@@ -57,8 +56,8 @@ pub async fn start_game(
     if !(30..=900).contains(&timeout) {
         return Err("启动等待时间超出范围".into());
     }
-    let pi = project.interface().ok_or("项目未加载")?;
-    let launch = items(&pi["pretask"])
+    let pi = project.project().ok_or("项目未加载")?;
+    let launch = pi.pre_tasks
         .iter()
         .find(|def| def["name"] == "start_game")
         .ok_or("项目未声明启动任务")?;

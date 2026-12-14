@@ -2,7 +2,7 @@ use super::*;
 
 mod multi_account_tests {
     use super::*;
-    use crate::credential::CredentialStore;
+    use crate::keychain::CredentialStore;
     use std::collections::HashMap;
     use std::sync::Mutex;
 
@@ -783,7 +783,7 @@ mod multi_account_tests {
         let corrupt_store = MemStore::default();
         let acct = format!(
             "config-v2:{}",
-            crate::credential::normalize_project("MaaPetit")
+            crate::keychain::normalize_project("MaaPetit")
         );
         corrupt_store.set(&acct, "not-valid-base64!!!").unwrap();
         let status = inspect_locked_with_store(&corrupt_store, "MaaPetit", &stored);

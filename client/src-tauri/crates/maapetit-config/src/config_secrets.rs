@@ -1,6 +1,9 @@
 //! Desktop-only plaintext boundary. The OS store holds one verified 256-bit key per
 //! project, so large templates and old snapshots don't need separate credentials.
-use super::credential::CredentialStore;
+mod seal;
+pub(super) use seal::ProjectKey;
+use crate::keychain::CredentialStore;
+use crate::redact::remove_legacy_webhooks;
 use aes_gcm::{
     aead::{Aead, Payload},
     Aes256Gcm, KeyInit, Nonce,
@@ -229,34 +232,6 @@ pub(super) fn decrypt_legacy_secret(encrypted: &str, key: &str) -> Result<String
     String::from_utf8(plain).map_err(|_| "旧版 CDK/PAT 解密结果不是合法 UTF-8".to_string())
 }
 
-/// Drop retired GET channels before touching the keychain, including unreadable v2 URLs.
-pub(super) fn remove_legacy_webhooks(config: &mut Value) -> usize {
-    let Some(settings) = config.get_mut("settings").and_then(Value::as_object_mut) else {
-        return 0;
-    };
-    let mut removed = usize::from(settings.remove("runResultWebhook").is_some());
-    let Some(notification) = settings.get_mut("externalNotification") else {
-        return removed;
-    };
-    if let Some(channels) = notification
-        .get_mut("configs")
-        .and_then(Value::as_array_mut)
-    {
-        let before = channels.len();
-        channels.retain(|channel| channel["type"] != "legacyWebhook");
-        removed += before - channels.len();
-        if removed > 0 && channels.is_empty() {
-            if let Some(delivery) = notification
-                .get_mut("delivery")
-                .and_then(Value::as_object_mut)
-            {
-                delivery.insert("enable".into(), Value::Bool(false));
-            }
-        }
-    }
-    removed
-}
-
 fn load_cipher(
     store: &dyn CredentialStore,
     project: &str,
@@ -267,7 +242,7 @@ fn load_cipher(
         .map_err(|_| SecretError::new(SecretErrorKind::StoreUnavailable, UNAVAILABLE))?;
     let account = format!(
         "config-v2:{}",
-        super::credential::normalize_project(project)
+        crate::keychain::normalize_project(project)
     );
     let encoded = match store
         .get(&account)
@@ -1891,157 +1866,19 @@ pub fn notification(project: &str, channel: &Value) -> Result<Value, String> {
 pub(super) fn store() -> &'static dyn CredentialStore {
     #[cfg(test)]
     {
-        static KEYS: std::sync::LazyLock<super::credential::tests::MemoryStore> =
+        static KEYS: std::sync::LazyLock<crate::credential::tests::MemoryStore> =
             std::sync::LazyLock::new(Default::default);
         &*KEYS
     }
     #[cfg(not(test))]
     {
-        &super::credential::OsCredentialStore
+        &crate::keychain::OsCredentialStore
     }
-}
-
-#[derive(Default)]
-pub(super) struct ProjectKey(std::sync::OnceLock<String>);
-impl ProjectKey {
-    pub(super) fn seal(
-        &self,
-        project: &str,
-        pi: Option<&Value>,
-        config: &mut Value,
-        operation: Operation,
-    ) -> Result<(), String> {
-        let baseline = config.clone();
-        self.prepare(project, pi, &baseline, config, operation, None)
-            .map(|_| ())
-            .map_err(|err| err.to_string())
-    }
-
-    pub(super) fn prepare(
-        &self,
-        project: &str,
-        pi: Option<&Value>,
-        baseline: &Value,
-        config: &mut Value,
-        operation: Operation,
-        desktop: Option<bool>,
-    ) -> Result<SealPreservingOutcome, super::CommitError> {
-        let account = format!(
-            "config-v2:{}",
-            super::credential::normalize_project(project)
-        );
-        if let Some(pin) = self.0.get() {
-            if store().get(&account)?.as_ref() != Some(pin) {
-                return Err(super::CommitError::Invalid(INVALID));
-            }
-        }
-        let mut outcome = seal_preserving_locked_with_store_and_view(
-            store(),
-            project,
-            baseline,
-            config.take(),
-            operation,
-            desktop.is_some(),
-            desktop.unwrap_or(false),
-        )
-        .map_err(|err| super::CommitError::Invalid(err.kind.as_code()))?;
-        if let Some(pi) = pi {
-            let skips = HashSet::new();
-            let mut cipher = ConfigCipher::new(
-                store(),
-                project,
-                Operation::Seal,
-                &skips,
-                !outcome.status.locked_secrets.is_empty(),
-            );
-            protect_inputs(&mut cipher, pi, &mut outcome.config)?;
-        }
-        if outcome.status.locked_secrets.is_empty() && json_contains_sealed_prefix(&outcome.config)
-        {
-            let key = store()
-                .get(&account)?
-                .ok_or(super::CommitError::Invalid(INVALID))?;
-            if self.0.get_or_init(|| key.clone()) != &key {
-                return Err(super::CommitError::Invalid(INVALID));
-            }
-        }
-        *config = outcome.config.take();
-        Ok(outcome)
-    }
-}
-/// Move old plaintext password values into authenticated storage, including global options.
-fn protect_inputs(
-    cipher: &mut ConfigCipher<'_>,
-    pi: &Value,
-    config: &mut Value,
-) -> Result<(), super::CommitError> {
-    let Some(options) = pi["option"].as_object() else {
-        return Ok(());
-    };
-    fn visit(
-        cipher: &mut ConfigCipher<'_>,
-        options: &serde_json::Map<String, Value>,
-        values: &mut Value,
-    ) -> Result<(), super::CommitError> {
-        for (key, saved) in values.as_object_mut().into_iter().flatten() {
-            let Some(def) = options.get(key) else {
-                continue;
-            };
-            for input in def["inputs"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|v| v["password"] == true)
-            {
-                let name = input["name"]
-                    .as_str()
-                    .ok_or(super::CommitError::Invalid(INVALID))?;
-                if !saved["values"][name]
-                    .as_str()
-                    .is_some_and(|v| !v.is_empty())
-                {
-                    continue;
-                }
-                let mut text = saved["values"][name].take();
-                cipher
-                    .field(&mut text, &format!("input:{key}:{name}"), "")
-                    .map_err(|err| super::CommitError::Invalid(err.kind.as_code()))?;
-                saved["values"][name] = Value::String(String::new());
-                if !saved["encryptedValues"].is_null() && !saved["encryptedValues"].is_object() {
-                    return Err(super::CommitError::Invalid(INVALID));
-                }
-                saved["encryptedValues"][name] = text;
-            }
-        }
-        Ok(())
-    }
-    if let Some(global) = config.get_mut("globalOptionValues") {
-        visit(cipher, options, global)?
-    }
-    for container in [ConfigContainer::Instances, ConfigContainer::RecentlyClosed] {
-        for instance in config
-            .get_mut(container.key())
-            .and_then(Value::as_array_mut)
-            .into_iter()
-            .flatten()
-        {
-            for task in instance
-                .get_mut("tasks")
-                .and_then(Value::as_array_mut)
-                .into_iter()
-                .flatten()
-            {
-                if let Some(values) = task.get_mut("optionValues") {
-                    visit(cipher, options, values)?
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use super::seal::protect_inputs;
     use super::*;
     use serde_json::json;
 

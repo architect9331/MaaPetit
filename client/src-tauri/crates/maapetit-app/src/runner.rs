@@ -137,7 +137,7 @@ impl Runner {
     }
 
     async fn launch(&self, id: &str, permit: maa::Reservation) -> Result<maa::TaskGroup, String> {
-        let project = self.config.interface().ok_or("项目尚未加载")?;
+        let project = self.config.project().ok_or("项目尚未加载")?;
         let snapshot = self.config.snapshot();
         let config = &snapshot.value;
         let instance = items(&config["instances"])
@@ -148,15 +148,15 @@ impl Runner {
             return Err("前置操作需要桌面确认".into());
         }
         let reminders = super::preflight::reminders(
-            project,
+            project.options,
             &config["globalOptionValues"]["GameKeysMove"],
             items(&instance["tasks"]),
         );
         if !reminders.is_empty() {
             return Err(format!("运行前检查需要确认: {reminders:?}"));
         }
-        let controller = named(&project["controller"], &instance["controllerName"])?;
-        let resource = named(&project["resource"], &instance["resourceName"])?;
+        let controller = named(project.controllers, &instance["controllerName"])?;
+        let resource = named(project.resources, &instance["resourceName"])?;
         if controller["permission_required"] == true && !maapetit_core::is_elevated() {
             return Err("当前控制器需要管理员权限".into());
         }
@@ -167,8 +167,11 @@ impl Runner {
             global: &config["globalOptionValues"],
         };
         let queue = options.compile(instance)?;
-        let agents = super::trusted_agent_configs_from_interface(project);
-        if !project["agent"].is_null() && agents.is_empty() {
+        let agents = project
+            .agents
+            .map(super::declared_agents)
+            .unwrap_or_default();
+        if project.agents.is_some_and(|a| !a.is_null()) && agents.is_empty() {
             return Err("无法解析项目 Agent".into());
         }
         let env = [
@@ -176,10 +179,7 @@ impl Runner {
             ("PI_CLIENT_NAME", "MaaPetit".to_owned()),
             ("PI_CLIENT_VERSION", env!("CARGO_PKG_VERSION").to_owned()),
             ("PI_CLIENT_MAAFW_VERSION", maa::get_version(&self.maa)?),
-            (
-                "PI_VERSION",
-                project["version"].as_str().unwrap_or_default().to_owned(),
-            ),
+            ("PI_VERSION", project.version.unwrap_or_default().to_owned()),
             ("PI_CONTROLLER", controller.to_string()),
             ("PI_RESOURCE", resource.to_string()),
             (

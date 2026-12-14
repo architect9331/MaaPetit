@@ -67,9 +67,8 @@ fn select(
 
 /// Integrity metadata must originate at GitHub, even if a download uses a mirror.
 pub async fn check(state: &AppConfigState) -> Result<Option<Offer>, String> {
-    let project = state.interface().ok_or("Project unavailable")?;
-    let current = project["version"]
-        .as_str()
+    let project = state.project().ok_or("Project unavailable")?;
+    let current = project.version
         .ok_or("Missing version")?
         .trim_start_matches('v');
     let current = Version::parse(current).map_err(|_| "Invalid project version")?;

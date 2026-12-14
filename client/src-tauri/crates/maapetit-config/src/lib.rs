@@ -1,10 +1,14 @@
 //! Shared project configuration, backup recovery and credential migration.
 mod app_config;
+mod keychain;
+mod redact;
+mod error;
+pub use error::CommitError;
 mod config_secrets;
 mod credential;
 
 pub use app_config::{
-    take_config_recovery_notice, AppConfigState, CommitError, CommitReceipt, ConfigRecoveryNotice,
+    AppConfigState, Project, CommitReceipt, ConfigRecoveryNotice,
     Snapshot,
 };
 pub use credential::{

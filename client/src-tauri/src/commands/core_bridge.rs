@@ -597,7 +597,7 @@ pub fn preflight(
     tasks: Vec<Value>,
 ) -> Vec<maapetit_app::preflight::Reminder> {
     maapetit_app::preflight::reminders(
-        project.interface().unwrap_or(&Value::Null),
+        project.project().map_or(&Value::Null, |p| p.options),
         &movement,
         &tasks,
     )
@@ -1113,7 +1113,7 @@ pub fn save_config(
 pub fn take_config_recovery_notice(
     state: State<'_, Arc<AppConfigState>>,
 ) -> Result<Option<ConfigRecoveryNotice>, String> {
-    maapetit_config::take_config_recovery_notice(&state)
+    state.take_recovery_notice()
 }
 
 #[tauri::command]

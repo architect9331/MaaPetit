@@ -77,7 +77,7 @@ pub(super) struct Queue {
 
 /// Borrow immutable declarations while compiling a single instance.
 pub(super) struct Options<'a> {
-    pub project: &'a Value,
+    pub project: maapetit_config::Project<'a>,
     pub controller: &'a Value,
     pub resource: &'a Value,
     pub global: &'a Value,
@@ -95,7 +95,7 @@ impl Options<'_> {
         }
         for key in items(keys) {
             let key = key.as_str().ok_or("无效选项名称")?;
-            let option = &self.project["option"][key];
+            let option = &self.project.options[key];
             if !compatible(option, self.controller, self.resource) {
                 continue;
             }
@@ -111,13 +111,8 @@ impl Options<'_> {
                         let secret = saved["encryptedValues"][name]
                             .as_str()
                             .map(|encoded| {
-                                maapetit_config::input_secret(
-                                    self.project["name"].as_str().unwrap_or_default(),
-                                    key,
-                                    name,
-                                    encoded,
-                                )
-                                .map_err(|_| format!("无法读取 {key}.{name}"))
+                                maapetit_config::input_secret(self.project.name, key, name, encoded)
+                                    .map_err(|_| format!("无法读取 {key}.{name}"))
                             })
                             .transpose()?;
                         let text = secret
@@ -203,14 +198,18 @@ impl Options<'_> {
             if !enabled {
                 continue;
             }
-            let (scope, entry) = name
-                .strip_prefix("__MXU_PRETASK__")
-                .map_or(("task", name), |key| ("pretask", key));
-            let def = items(&self.project[scope])
+            let pre_task = name.strip_prefix("__MXU_PRETASK__");
+            let entry = pre_task.unwrap_or(name);
+            let definitions = if pre_task.is_some() {
+                self.project.pre_tasks
+            } else {
+                self.project.tasks
+            };
+            let def = definitions
                 .iter()
                 .find(|v| v["name"] == entry)
                 .ok_or_else(|| format!("需要桌面端处理的任务 {name}"))?;
-            if scope == "pretask" && entry != "start_game" {
+            if pre_task.is_some() && entry != "start_game" {
                 return Err(format!("未知预任务 {name}"));
             }
             if !compatible(def, self.controller, self.resource) {
@@ -218,12 +217,7 @@ impl Options<'_> {
             }
             let mut overrides = Vec::new();
             overrides.extend(def.get("pipeline_override").cloned());
-            self.collect(
-                &self.project["global_option"],
-                self.global,
-                &mut overrides,
-                0,
-            )?;
+            self.collect(self.project.global, self.global, &mut overrides, 0)?;
             for scope in [self.resource, self.controller, def] {
                 self.collect(&scope["option"], &saved["optionValues"], &mut overrides, 0)?;
             }
@@ -239,7 +233,7 @@ impl Options<'_> {
                 }
             }
             let entry = def["entry"].as_str().ok_or("缺少入口")?;
-            if scope == "pretask" && launch.is_none() {
+            if pre_task.is_some() && launch.is_none() {
                 let seconds = parameters
                     .get(entry)
                     .and_then(|params| params.get("timeout"));
@@ -279,11 +273,11 @@ mod tests {
             &root,
             &std::env::temp_dir().join("maapetit-empty-fixture"),
         );
-        let pi = store.interface().unwrap();
+        let pi = store.project().unwrap();
         let options = Options {
             project: pi,
-            controller: &pi["controller"][0],
-            resource: &pi["resource"][0],
+            controller: &pi.controllers[0],
+            resource: &pi.resources[0],
             global: &Value::Null,
         };
         for prefix in ["CoastalFishing", "InlandLakeFishing"] {
@@ -317,15 +311,16 @@ mod tests {
             &root,
             &std::env::temp_dir().join("maapetit-empty-fixture"),
         );
-        let pi = store.interface().unwrap();
-        assert!(!items(&pi["global_option"]).is_empty());
+        let pi = store.project().unwrap();
+        assert!(!items(pi.global).is_empty());
         let options = Options {
             project: pi,
-            controller: &pi["controller"][0],
-            resource: &pi["resource"][0],
+            controller: &pi.controllers[0],
+            resource: &pi.resources[0],
             global: &Value::Null,
         };
-        let tasks = items(&pi["task"])
+        let tasks = pi
+            .tasks
             .iter()
             .map(|def| json!({"taskName":def["name"],"enabled":true}))
             .collect::<Vec<_>>();

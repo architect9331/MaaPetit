@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::app_config::AppConfigState;
-use maapetit_credentials as store;
+use super::keychain::{normalize_project, CredentialStore, OsCredentialStore};
 
 /// 元数据版本。后续若更换存储后端/账户命名，可据此迁移。
 pub const CREDENTIAL_VERSION: u32 = 1;
@@ -194,33 +194,6 @@ pub fn clear_os_credentials(project: Option<&str>) -> Result<ClearCredentialsRep
     clear_credentials(&OsCredentialStore, project)
 }
 
-pub trait CredentialStore {
-    fn list_accounts(&self) -> Result<Vec<String>, String>;
-    fn set(&self, account: &str, secret: &str) -> Result<(), String>;
-    fn get(&self, account: &str) -> Result<Option<String>, String>;
-    fn delete(&self, account: &str) -> Result<(), String>;
-}
-
-/// 操作系统凭据库。
-pub struct OsCredentialStore;
-
-impl CredentialStore for OsCredentialStore {
-    fn list_accounts(&self) -> Result<Vec<String>, String> {
-        store::list_accounts()
-    }
-    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
-        store::set(account, secret)
-    }
-
-    fn get(&self, account: &str) -> Result<Option<String>, String> {
-        store::get(account)
-    }
-
-    fn delete(&self, account: &str) -> Result<(), String> {
-        store::delete(account)
-    }
-}
-
 /// 前端可见的凭据状态，只含非敏感元数据。
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -244,15 +217,6 @@ pub struct CredentialStatus {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct MigrationReport {
     pub migrated: Vec<CredentialKind>,
-}
-
-pub(super) fn normalize_project(project: &str) -> String {
-    let trimmed = project.trim();
-    if trimmed.is_empty() {
-        "default".to_string()
-    } else {
-        trimmed.to_string()
-    }
 }
 
 /// 项目名（来自 interface.json）。缺失时回退到 default，保证账户名稳定。
@@ -410,61 +374,6 @@ fn apply_metadata(
     obj.insert("credentialVersion".to_string(), json!(CREDENTIAL_VERSION));
 }
 
-/// 从配置中删除旧版凭据字段（备份/导出脱敏使用）。
-///
-/// 返回删除的字段数量。保留 `credentialStorage` / `credentialVersion` 等非敏感元数据，
-/// 但 `*Last4`、`*Configured` 也一并删除，避免备份泄露凭据是否存在及其尾号。
-pub fn strip_credential_fields(value: &mut Value) -> usize {
-    super::config_secrets::remove_legacy_webhooks(value) + scrub_fields(value, "")
-}
-
-// Keep authenticated envelopes for local rollback. Legacy XOR and plaintext never go into backups.
-fn scrub_fields(value: &mut Value, parent: &str) -> usize {
-    match value {
-        Value::Object(map) => {
-            let mut removed = 0;
-            map.retain(|key, child| {
-                let text = child.as_str().unwrap_or_default();
-                let empty_string = child.as_str().is_some_and(str::is_empty);
-                let sensitive = parent == "encryptedValues"
-                    || matches!(key.as_str(), "appSecret" | "headers" | "body" | "args")
-                    || key == "url" && (parent != "proxy" || text.contains('@'));
-                if key == "runResultWebhook"
-                    || is_credential_key(key)
-                    || sensitive && !empty_string && !text.starts_with("enc:v2:")
-                {
-                    removed += 1;
-                    return false;
-                }
-                removed += scrub_fields(child, key);
-                true
-            });
-            removed
-        }
-        Value::Array(items) => items.iter_mut().map(|v| scrub_fields(v, parent)).sum(),
-        _ => 0,
-    }
-}
-
-fn is_credential_key(key: &str) -> bool {
-    let normalized: String = key
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    matches!(
-        normalized.as_str(),
-        "cdk"
-            | "cdkencrypted"
-            | "cdklast4"
-            | "cdkconfigured"
-            | "githubpat"
-            | "githubpatencrypted"
-            | "githubpatlast4"
-            | "githubpatconfigured"
-    )
-}
-
 /// 迁移旧配置：写 OS 凭据库并回读验证，全部成功后才修改内存中的配置。
 ///
 /// 失败时 `config` 保持不变（旧字段仍可用于下次重试），已写入的凭据不会被删除。
@@ -602,7 +511,7 @@ pub fn scrub_backup_directory(data_dir: &Path) -> Result<usize, String> {
         let Ok(mut value) = serde_json::from_str::<Value>(&content) else {
             continue;
         };
-        if strip_credential_fields(&mut value) == 0 {
+        if super::redact::strip_credential_fields(&mut value) == 0 {
             continue;
         }
         let Ok(redacted) = serde_json::to_string_pretty(&value) else {

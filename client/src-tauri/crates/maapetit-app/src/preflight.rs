@@ -14,9 +14,9 @@ pub enum Reminder {
 }
 
 /// Browser callers pass no launcher tasks so they can never probe local paths.
-pub fn reminders(project: &Value, movement: &Value, tasks: &[Value]) -> Vec<Reminder> {
+pub fn reminders(options: &Value, movement: &Value, tasks: &[Value]) -> Vec<Reminder> {
     let mut issues = Vec::new();
-    let definition = &project["option"]["GameKeysMove"];
+    let definition = &options["GameKeysMove"];
     if definition["type"] == "input" {
         let mut owners = BTreeMap::<String, Vec<&str>>::new();
         for input in items(&definition["inputs"]) {
@@ -79,17 +79,17 @@ mod tests {
     #[test]
     fn overrides_collide_with_defaults_but_unbound_keys_do_not() {
         let project = json!({"option":{"GameKeysMove":{"type":"input","inputs":[{"name":"left","default":"A"},{"name":"right","default":"D"},{"name":"up"},{"name":"down"}]}}});
-        assert!(reminders(&project, &Value::Null, &[]).is_empty());
+        assert!(reminders(&project["option"], &Value::Null, &[]).is_empty());
         let saved = json!({"type":"input","values":{"left":" d "}});
         assert_eq!(
-            reminders(&project, &saved, &[]),
+            reminders(&project["option"], &saved, &[]),
             [Reminder::DuplicateKeys {
                 duplicates: "D（left、right）".into()
             }]
         );
         let task = json!({"taskName":"__MXU_PRETASK__start_game","enabled":true,"optionValues":{"StartGameProgram":{"type":"input","values":{"path":"missing-preflight-launcher.exe"}}}});
         assert!(matches!(
-            reminders(&project, &Value::Null, &[task]).as_slice(),
+            reminders(&project["option"], &Value::Null, &[task]).as_slice(),
             [Reminder::LauncherMissing { .. }]
         ));
     }

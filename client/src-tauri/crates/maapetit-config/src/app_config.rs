@@ -4,22 +4,11 @@
 //! 与现有 MaaState 并列，由 `app.manage()` 注入。
 
 use super::config_secrets::{self, Operation};
+use crate::CommitError;
 use chrono::{Local, NaiveDateTime};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-/// Domain failures safe for IPC and HTTP. Storage details stay in host logs.
-#[derive(Debug, serde::Serialize)]
-#[serde(tag = "kind", content = "detail", rename_all = "camelCase")]
-pub enum CommitError {
-    /// A newer generation was already committed.
-    Conflict { actual: u64 },
-    /// Malformed or unsupported change.
-    Invalid(&'static str),
-    /// The host could not persist the new snapshot.
-    Persistence,
-}
-
 /// The lock indicators and revision describe the same persisted edit.
 #[derive(serde::Serialize)]
 pub struct CommitReceipt {
@@ -28,21 +17,21 @@ pub struct CommitReceipt {
     pub(crate) status: config_secrets::SecretLockStatus,
 }
 
-impl From<String> for CommitError {
-    fn from(error: String) -> Self {
-        log::error!("Config commit failed: {error}");
-        Self::Persistence
-    }
+/// Borrow only the declarations used by the host. The frontend also receives the original JSON.
+#[derive(Clone, Copy)]
+pub struct Project<'a> {
+    pub name: &'a str,
+    pub options: &'a serde_json::Value,
+    pub global: &'a serde_json::Value,
+    pub controllers: &'a serde_json::Value,
+    pub resources: &'a serde_json::Value,
+    pub version: Option<&'a str>,
+    pub sentry: &'a serde_json::Value,
+    pub tasks: &'a [serde_json::Value],
+    pub pre_tasks: &'a [serde_json::Value],
+    pub agents: Option<&'a serde_json::Value>,
 }
-impl std::fmt::Display for CommitError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Invalid(reason) => f.write_str(reason),
-            Self::Conflict { actual } => write!(f, "配置已变更，请重新加载 (revision {actual})"),
-            Self::Persistence => f.write_str("无法保存配置，请检查数据目录"),
-        }
-    }
-}
+
 /// A coherent view of a committed configuration.
 #[derive(Clone, Default)]
 pub struct Snapshot {
@@ -110,6 +99,11 @@ pub struct AppConfigState {
 }
 
 impl AppConfigState {
+    /// Consume the startup recovery notice once, across all clients.
+    pub fn take_recovery_notice(&self) -> Result<Option<ConfigRecoveryNotice>, String> {
+        Ok(self.recovery_notice.lock().map_err(|e| e.to_string())?.take())
+    }
+
     /// 从 exe 目录加载 interface.json（含 import 处理）及翻译文件，写入内存
     fn load_interface(&mut self, exe_dir: &Path) {
         let interface_path = exe_dir.join("interface.json");
@@ -222,6 +216,22 @@ impl AppConfigState {
         state.load_interface(base);
         state.load_config(data);
         state
+    }
+
+    pub fn project(&self) -> Option<Project<'_>> {
+        let pi = self.interface.as_ref()?;
+        Some(Project {
+            name: self.loaded_project_name().unwrap_or_default(),
+            options: &pi["option"],
+            global: &pi["global_option"],
+            controllers: &pi["controller"],
+            resources: &pi["resource"],
+            version: pi["version"].as_str(),
+            sentry: &pi["telemetry"]["sentry"],
+            tasks: pi["task"].as_array().map(Vec::as_slice).unwrap_or_default(),
+            pre_tasks: pi["pretask"].as_array().map(Vec::as_slice).unwrap_or_default(),
+            agents: pi.get("agent"),
+        })
     }
 
     /// Project definition, absent if loading failed.
@@ -671,17 +681,6 @@ impl AppConfigState {
     }
 }
 
-/// 取走并清空配置自愈通知（前端启动时调用一次）
-pub fn take_config_recovery_notice(
-    state: &AppConfigState,
-) -> Result<Option<ConfigRecoveryNotice>, String> {
-    Ok(state
-        .recovery_notice
-        .lock()
-        .map_err(|e| e.to_string())?
-        .take())
-}
-
 // ============================================================================
 // 内部辅助函数
 // ============================================================================
@@ -810,7 +809,7 @@ fn write_backup(
 /// Never copy input text that could not be inspected into a backup.
 fn sanitize_backup_content(content: &str) -> serde_json::Result<String> {
     let mut value = serde_json::from_str(content)?;
-    super::credential::strip_credential_fields(&mut value);
+    super::redact::strip_credential_fields(&mut value);
     serde_json::to_string_pretty(&value)
 }
 
