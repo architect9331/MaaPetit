@@ -468,29 +468,38 @@ pub struct VersionCheckResult {
     pub is_compatible: bool,
 }
 
-/// Shared by the instance and the immutable submitted task group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StopReason {
+    #[default]
+    User,
+    PreparationFailed,
+    PreparationCancelled,
+    #[serde(skip)]
+    Expired,
+    #[serde(skip)]
+    Exit,
+}
+
+/// The first accepted stop belongs to this run, even after the instance is reused.
 #[derive(Default, Clone)]
-pub struct StopSignal(std::sync::Arc<std::sync::atomic::AtomicU8>);
+pub struct StopSignal(std::sync::Arc<std::sync::OnceLock<StopReason>>);
+
 impl StopSignal {
-    const STOP: u8 = 1;
-    const EXIT: u8 = 2;
-    /// Duplicate requests are idempotent.
-    pub(super) fn request(&self) {
-        self.0
-            .fetch_or(Self::STOP, std::sync::atomic::Ordering::Release);
+    pub(super) fn set(&self, reason: StopReason) {
+        let _ = self.0.set(reason);
     }
-    pub(super) fn request_exit(&self) {
-        self.0.store(
-            Self::STOP | Self::EXIT,
-            std::sync::atomic::Ordering::Release,
-        );
+
+    pub fn reason(&self) -> Option<StopReason> {
+        self.0.get().copied()
     }
+
     pub(super) fn exit_requested(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Acquire) & Self::EXIT != 0
+        self.reason() == Some(StopReason::Exit)
     }
-    /// A completed run always retains its own stop reason.
+
     pub fn requested(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Acquire) != 0
+        self.reason().is_some()
     }
 }
 
@@ -575,12 +584,12 @@ mod stop_tests {
     fn old_observers_cannot_consume_the_next_stop() {
         let first = StopSignal::default();
         let observer = first.clone();
-        first.request();
+        first.set(crate::StopReason::User);
         let second = StopSignal::default();
         assert!(!second.requested());
-        first.request();
+        first.set(crate::StopReason::User);
         assert!(observer.requested());
-        second.request();
+        second.set(crate::StopReason::User);
         assert!(second.requested());
     }
 }

@@ -204,7 +204,7 @@ mod tests {
             Outcome::Failed,
             Outcome::Rejected,
         ] {
-            let record = Run::new("one", Trigger::Manual).finish(None, outcome);
+            let record = Run::new("one", Trigger::Manual).finish(Err(outcome));
             let report = Summary::from(&record);
             assert!(!report.enabled(&json!({"enable":false})));
             assert_eq!(report.enabled(&json!({"enable":true,"sendWhenComplete":false,"sendWhenError":false,"sendWhenStopped":true})),outcome==Outcome::Stopped);

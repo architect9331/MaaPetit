@@ -31,6 +31,7 @@ pub struct Reservation {
     state: Arc<MaaState>,
     instance: String,
     id: String,
+    stop: crate::StopSignal,
 }
 
 impl Reservation {
@@ -65,9 +66,10 @@ impl Reservation {
                 state: Arc::clone(state),
                 instance: instance.to_owned(),
                 id: run.id.clone(),
+                stop: Default::default(),
             };
             runtime.task_run_state = Default::default();
-            runtime.stop = Default::default();
+            runtime.stop = reservation.stop.clone();
             runtime.active_run = Some(run);
             runtime.preparing = true;
             runtime.connection = None;
@@ -121,11 +123,12 @@ impl Drop for Reservation {
 }
 
 impl Reservation {
-    /// A stop during discovery must prevent the later submission as well.
+    pub fn signal(&self) -> &crate::StopSignal {
+        &self.stop
+    }
+
     pub fn check(&self) -> Result<(), String> {
-        let instances = self.state.instances.lock().map_err(|e| e.to_string())?;
-        let instance = instances.get(&self.instance).ok_or("Instance not found")?;
-        if self.state.runs.is_closed() || instance.stop.requested() {
+        if self.state.runs.is_closed() || self.stop.requested() {
             return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
         Ok(())
@@ -260,6 +263,47 @@ pub fn verify_update_restart(state: &MaaState) -> Result<(), String> {
 #[cfg(test)]
 mod update_activity_tests {
     use super::*;
+
+    #[test]
+    fn accepted_submission_survives_late_cleanup_before_receiver_polls() {
+        let state = Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        let run = crate::ActiveRun {
+            id: "run".into(),
+            trigger: crate::RunTrigger::Manual,
+            started_at: 42,
+            policy: None,
+        };
+        let permit = Reservation::acquire(&state, "i", run, &events).unwrap();
+        let mut rx = permit.listen().unwrap();
+        let (reply, _accepted) = tokio::sync::oneshot::channel();
+        let request = crate::TaskStart {
+            instance_id: "i".into(),
+            tasks: vec![],
+            agent_configs: None,
+            cwd: String::new(),
+            tcp_compat_mode: false,
+            pi_envs: None,
+            reset_state: true,
+            controller_info: None,
+        };
+        state
+            .submit_prepared("run", Prepared { request, reply })
+            .unwrap();
+        use crate::StopReason::*;
+        for reason in [PreparationFailed, PreparationCancelled, Expired] {
+            assert_eq!(
+                crate::request_stop(&state, "i", "run", reason).unwrap(),
+                crate::StopOutcome::NoLongerActive
+            );
+        }
+        permit.check().unwrap();
+        assert_eq!(rx.try_recv().unwrap().request.instance_id, "i");
+        assert_eq!(
+            crate::stop_task(&state, "i", "run").unwrap(),
+            crate::StopOutcome::Requested
+        );
+    }
 
     #[test]
     fn preparation_is_visible_and_cancellable_before_a_native_task_exists() {

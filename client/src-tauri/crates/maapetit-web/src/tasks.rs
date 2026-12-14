@@ -159,6 +159,8 @@ pub(super) async fn begin_manual(
 #[derive(serde::Deserialize)]
 pub(super) struct StopRequest {
     run_id: String,
+    #[serde(default)]
+    reason: maapetit_maa::StopReason,
 }
 
 pub(super) async fn renew(
@@ -184,7 +186,7 @@ pub(super) async fn stop_task(
     axum::extract::Path(id): axum::extract::Path<String>,
     Json(body): Json<StopRequest>,
 ) -> impl IntoResponse {
-    let outcome = maapetit_maa::stop_task(&state.maa_state, &id, &body.run_id)
+    let outcome = maapetit_maa::request_stop(&state.maa_state, &id, &body.run_id, body.reason)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if outcome == maapetit_maa::StopOutcome::Requested {
         emit_state_changed(&state.events, &id, "stopping");

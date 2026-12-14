@@ -453,8 +453,9 @@ pub fn maa_stop_task(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
     run_id: String,
+    reason: Option<maapetit_maa::StopReason>,
 ) -> Result<maapetit_maa::StopOutcome, String> {
-    let result = maapetit_maa::stop_task(&state, &instance_id, &run_id)?;
+    let result = maapetit_maa::request_stop(&state, &instance_id, &run_id, reason.unwrap_or_default())?;
     if result == maapetit_maa::StopOutcome::Requested {
         emit_state_changed(&events, &instance_id, "stopping");
     }

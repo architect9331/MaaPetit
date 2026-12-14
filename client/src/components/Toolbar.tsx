@@ -590,7 +590,7 @@ export function Toolbar({
       let markedConnecting = false;
       let runId: string | undefined;
       let endRenewal: (() => void) | undefined;
-      let submitted = false;
+      let preparation: 'preparationFailed' | 'preparationCancelled' | 'submitted' = 'preparationFailed';
       try {
         releaseExploration = await reserveDailyWindow();
         runId = await maaService.beginManual(targetId);
@@ -1409,7 +1409,7 @@ export function Toolbar({
           ),
           runId,
         );
-        submitted = true;
+        preparation = 'submitted';
 
         await registerSubmittedTaskNames(targetId, startedTaskIds, taskNames);
 
@@ -1425,6 +1425,7 @@ export function Toolbar({
         const errMsg = err instanceof Error ? err.message : String(err);
         const cancelled =
           errMsg === PRE_ACTION_CANCELLED_ERROR || errMsg.includes(PRE_ACTION_CANCELLED_ERROR);
+        if (cancelled && preparation !== 'submitted') preparation = 'preparationCancelled';
         if (!cancelled) {
           const localizedErrMsg = errMsg
             .replace(
@@ -1475,8 +1476,8 @@ export function Toolbar({
         endRenewal?.();
         if (runId) {
           await endPreActionControl(targetId);
-          if (!submitted) {
-            await maaService.stopTask(targetId, runId).catch(error => log.warn('取消准备失败', error));
+          if (preparation !== 'submitted') {
+            await maaService.stopTask(targetId, runId, preparation).catch(error => log.warn('取消准备失败', error));
           }
         }
         releaseExploration?.();

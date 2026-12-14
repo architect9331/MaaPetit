@@ -78,9 +78,9 @@ impl Run {
     }
 
     /// Consume exactly one run. Missing jobs are never counted as successes.
-    pub(crate) fn finish(self, group: Option<&TaskGroup>, fallback: Outcome) -> Record {
-        let (expected, tasks, outcome) = match group {
-            Some(group) => {
+    pub(crate) fn finish(self, result: Result<&TaskGroup, Outcome>) -> Record {
+        let (expected, tasks, outcome) = match result {
+            Ok(group) => {
                 let statuses = group.statuses();
                 let outcome = if group.stopped() {
                     Outcome::Stopped
@@ -97,7 +97,7 @@ impl Run {
                     outcome,
                 )
             }
-            None => (0, Box::default(), fallback),
+            Err(outcome) => (0, Box::default(), outcome),
         };
         Record {
             run: self,
@@ -159,7 +159,7 @@ mod tests {
                 scope.spawn(move || {
                     append(
                         data,
-                        Run::new(instance, Trigger::Schedule).finish(None, Outcome::Rejected),
+                        Run::new(instance, Trigger::Schedule).finish(Err(Outcome::Rejected)),
                     )
                     .unwrap()
                 });

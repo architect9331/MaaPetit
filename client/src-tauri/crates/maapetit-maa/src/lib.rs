@@ -16,7 +16,7 @@ pub use commands::maa_core::{
     get_task_status, get_version, init, is_resource_loaded, is_running, load_resource,
     override_pipeline, post_click, post_screencap, release_controller, run_task,
     set_hdr_capture_settings, set_resource_dir,
-    stop_task, ReleaseControllerOutcome, StopOutcome,
+    request_stop, stop_task, ReleaseControllerOutcome, StopOutcome,
 };
 pub use commands::maa_library::{
     check_vcredist_missing, configure_logging, ensure_loaded,
@@ -29,7 +29,7 @@ pub use commands::state::{
 pub use commands::types::{
     ActiveRun, AdbDevice, AgentConfig, AllInstanceStates, ConnectionStatus, ControllerConfig,
     GamescopeInstance, InstanceState, LogEntryDto, MaaCallbackEvent, MaaState, RunPhase,
-    RunTrigger, StateChangedEvent, StopSignal, TaskConfig, TaskGroup, TaskStatus,
+    RunTrigger, StateChangedEvent, StopReason, StopSignal, TaskConfig, TaskGroup, TaskStatus,
     VersionCheckResult, Win32Window,
 };
 pub use commands::update::{

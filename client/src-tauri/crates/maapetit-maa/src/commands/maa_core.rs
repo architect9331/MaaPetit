@@ -2026,11 +2026,20 @@ pub enum StopOutcome {
 
 /// Check identity and mark cancellation in the same critical section.
 pub fn stop_task(state: &MaaState, instance_id: &str, run: &str) -> Result<StopOutcome, String> {
-    stop_matching(state, instance_id, StopSource::Client(run))
+    request_stop(state, instance_id, run, crate::StopReason::User)
+}
+
+pub fn request_stop(
+    state: &MaaState,
+    instance_id: &str,
+    run: &str,
+    reason: crate::StopReason,
+) -> Result<StopOutcome, String> {
+    stop_matching(state, instance_id, StopSource::Client(run, reason))
 }
 
 enum StopSource<'a> {
-    Client(&'a str),
+    Client(&'a str, crate::StopReason),
     Native { task: i64, exit: bool },
 }
 
@@ -2049,7 +2058,9 @@ fn stop_matching(
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
     let Some(instance) = instances.get_mut(instance_id).filter(|i| {
         i.active_run.as_ref().is_some_and(|r| match source {
-            StopSource::Client(id) => r.id == id,
+            // Submission takes the sender under this same lock. Cleanup can only win once.
+            StopSource::Client(id, crate::StopReason::User) => r.id == id,
+            StopSource::Client(id, _) => r.id == id && i.pending.is_some(),
             StopSource::Native { task, .. } => i.task_run_state.pending_task_ids.contains(&task),
         })
     }) else {
@@ -2058,11 +2069,11 @@ fn stop_matching(
     if instance.stop.requested() {
         return Ok(StopOutcome::AlreadyStopping);
     }
-    if matches!(source, StopSource::Native { exit: true, .. }) {
-        instance.stop.request_exit();
-    } else {
-        instance.stop.request();
-    }
+    instance.stop.set(match source {
+        StopSource::Client(_, reason) => reason,
+        StopSource::Native { exit: true, .. } => crate::StopReason::Exit,
+        StopSource::Native { exit: false, .. } => crate::StopReason::User,
+    });
     instance.pending = None;
     instance.connection = None;
     instance.start_generation = instance.start_generation.wrapping_add(1);

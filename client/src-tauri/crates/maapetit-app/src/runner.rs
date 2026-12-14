@@ -105,6 +105,17 @@ struct Runner {
     events: Arc<EventBus>,
 }
 
+fn start_error(id: &str, stop: &maa::StopSignal, error: String) -> Outcome {
+    use maa::StopReason::*;
+    match stop.reason() {
+        Some(User | Exit | PreparationCancelled) => return Outcome::Stopped,
+        Some(Expired) => log::warn!("Preparation expired for {id}"),
+        Some(PreparationFailed) => log::warn!("Client preparation failed for {id}"),
+        None => log::error!("Failed to start {id}: {error}"),
+    }
+    Outcome::Rejected
+}
+
 impl Runner {
     /// Resolve the running selected task only when the user has enabled progress reports.
     fn coastal_interval(&self, id: &str) -> Option<(String, Duration)> {
@@ -306,26 +317,35 @@ impl Runner {
         let admission = maa::Reservation::acquire(&self.maa, &id, run.active(policy), &self.events);
         self.maa.runs.spawn(async move {
             let result = match admission {
-                Ok(permit) => runner.launch(&id, permit).await,
+                Ok(permit) => {
+                    let stop = permit.signal().clone();
+                    runner
+                        .launch(&id, permit)
+                        .await
+                        .map_err(|e| start_error(&id, &stop, e))
+                }
                 Err(
                     reason @ (AdmissionError::Busy
                     | AdmissionError::Updating
                     | AdmissionError::Closing),
                 ) => {
                     log::info!("Skipping {trigger:?} for {id}: {reason}");
-                    run.finish(None, Outcome::Skipped)
+                    run.finish(Err(Outcome::Skipped))
                         .save(runner.config.data())
                         .await;
                     return;
                 }
-                Err(error) => Err(error.to_string()),
+                Err(error) => {
+                    log::error!("Failed to admit {id}: {error}");
+                    Err(Outcome::Rejected)
+                }
             };
             runner.report(&id, run, result).await;
         })
     }
 
     /// Observe a group independently of the HTTP connection that submitted it.
-    async fn report(&self, id: &str, run: Run, mut result: Result<maa::TaskGroup, String>) {
+    async fn report(&self, id: &str, run: Run, mut result: Result<maa::TaskGroup, Outcome>) {
         if let Ok(group) = &mut result {
             #[cfg(windows)]
             group.hold_power(
@@ -385,18 +405,8 @@ impl Runner {
                     log::warn!("Agent cleanup for {id}: {error}");
                 }
             }
-        } else if let Err(err) = &result {
-            log::error!("Failed to start {id}: {err}");
         }
-        let fallback = if result
-            .as_ref()
-            .is_err_and(|e| e == "MXU_PRE_ACTION_CANCELLED")
-        {
-            Outcome::Stopped
-        } else {
-            Outcome::Rejected
-        };
-        let record = run.finish(result.as_ref().ok(), fallback);
+        let record = run.finish(result.as_ref().map_err(|&outcome| outcome));
         let exit = result.as_ref().is_ok_and(maa::TaskGroup::exit_requested);
         if exit {
             // Close admission while we still own the run, before a successor can start.
@@ -528,20 +538,33 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
         let reservation = maa::Reservation::acquire(&runner.maa, &id, active, &runner.events)
             .map_err(|error| error.to_string())
             .and_then(|permit| Ok((permit.listen()?, permit)));
-        let (rx, permit) = match reservation {
+        let (mut rx, permit) = match reservation {
             Ok(pair) => pair,
             Err(error) => {
                 let _ = ready.send(Err(error));
                 return;
             }
         };
-        if ready.send(Ok(run_id.clone())).is_err() {
-            return;
-        }
-        let prepared = tokio::select! {
-            biased;
-            result = rx => result.ok(),
-            () = expires(run_id.clone()) => None,
+        let stop = permit.signal().clone();
+        let expire = || maa::request_stop(&runner.maa, &id, &run_id, maa::StopReason::Expired);
+        let prepared = if ready.send(Ok(run_id.clone())).is_err() {
+            let _ = expire();
+            None
+        } else {
+            tokio::select! {
+                biased;
+                result = &mut rx => result.ok(),
+                () = expires(run_id.clone()) => {
+                    // A submission may have taken the sender since the last poll.
+                    match expire() {
+                        Ok(_) => rx.await.ok(),
+                        Err(error) => {
+                            log::error!("Cannot expire preparation for {id}: {error}");
+                            None
+                        }
+                    }
+                },
+            }
         };
         let result = match prepared {
             Some(prepared) => {
@@ -552,12 +575,11 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
                         .map(|group| group.ids().to_vec())
                         .map_err(Clone::clone),
                 );
-                result
+                result.map_err(|e| start_error(&id, &stop, e))
             }
-            _ => {
-                let _ = maa::stop_task(&runner.maa, &id, &run_id);
+            None => {
                 drop(permit);
-                Err("MXU_PRE_ACTION_CANCELLED".into())
+                Err(start_error(&id, &stop, "Preparation interrupted".into()))
             }
         };
         runner.report(&id, run, result).await;
@@ -593,6 +615,45 @@ impl RunPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn preparation_history_distinguishes_cancellation_from_failure() {
+        use maa::StopReason::*;
+        for (reason, expected) in [
+            (User, Outcome::Stopped),
+            (PreparationCancelled, Outcome::Stopped),
+            (PreparationFailed, Outcome::Rejected),
+            (Expired, Outcome::Rejected),
+        ] {
+            let dir =
+                std::env::temp_dir().join(format!("maapetit-manual-{}", uuid::Uuid::new_v4()));
+            let config = Arc::new(AppConfigState::open(&dir, &dir));
+            let state = Arc::new(MaaState::default());
+            let events = Arc::new(EventBus::new(8));
+            let run =
+                begin_manual_until(&config, events, &state, "i".into(), move |_| async move {
+                    if reason != Expired {
+                        std::future::pending::<()>().await;
+                    }
+                })
+                .await
+                .unwrap();
+            if reason != Expired {
+                assert_eq!(
+                    maa::request_stop(&state, "i", &run, reason).unwrap(),
+                    maa::StopOutcome::Requested
+                );
+            }
+            state.runs.close();
+            tokio::time::timeout(Duration::from_secs(5), state.runs.wait())
+                .await
+                .unwrap();
+            let records = crate::history::records(&dir).unwrap();
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0].outcome, expected);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn scheduled_work_skips_manual_runs_and_updates_but_reports_plan_errors() {
         let dir = std::env::temp_dir().join(format!("maapetit-admission-{}", uuid::Uuid::new_v4()));

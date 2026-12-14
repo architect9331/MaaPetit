@@ -1475,7 +1475,7 @@ mod agent_runtime_tests {
         let mut process = Process(child);
         let stop = crate::StopSignal::default();
         process.handshake(&stop, || {
-            stop.request();
+            stop.set(crate::StopReason::User);
             thread::sleep(Duration::from_millis(300));
         });
         let deadline = Instant::now() + Duration::from_secs(2);
