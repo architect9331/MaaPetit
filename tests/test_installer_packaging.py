@@ -1,6 +1,6 @@
 """NSIS structure and packaging integration with an optional compiler smoke test."""
+from collections.abc import Mapping
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -154,7 +154,7 @@ class InstallerPackagingTests(unittest.TestCase):
 
     @unittest.skipUnless(release.find_makensis() is not None, "NSIS makensis not installed")
     def test_real_makensis_compiles_nsis_when_available(self):
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             stage = root / "stage"
             stage.mkdir()
@@ -170,10 +170,46 @@ class InstallerPackagingTests(unittest.TestCase):
             self.assertTrue(output.is_file())
             self.assertGreater(output.stat().st_size, 0)
 
-    @unittest.skipUnless(release.find_makensis() is not None, "NSIS makensis not installed")
+    def _require_makensis(self) -> Path:
+        makensis = release.find_makensis()
+        if makensis is None:
+            self.fail("NSIS makensis not available")
+        return makensis
+
+    @staticmethod
+    def _nsis_env(
+        root: Path,
+        name: str = "tmp",
+        *,
+        base_env: Mapping[str, str] | None = None,
+    ) -> dict[str, str]:
+        # Isolate TEMP/TMP per NSIS runtime invocation so concurrent processes or
+        # pytest-xdist workers cannot collide in InitPluginsDir (GetTempFileName
+        # -> DeleteFile -> CreateDirectory in shared %TEMP%).
+        temp_dir = root / name
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        source_env = os.environ if base_env is None else base_env
+        env = {
+            key: value
+            for key, value in source_env.items()
+            if key.upper() not in ("TEMP", "TMP")
+        }
+        env["TEMP"] = str(temp_dir)
+        env["TMP"] = str(temp_dir)
+        return env
+
+    @staticmethod
+    def _nsis_uninstaller_command(uninstaller: Path, target_dir: Path) -> str:
+        # NSIS requires _?= last and unquoted, even when target_dir contains spaces;
+        # passing a list lets subprocess.list2cmdline quote _?=..., causing NSIS
+        # to ignore _?= and copy itself asynchronously to %TEMP%.
+        return f'"{uninstaller}" /S _?={target_dir}'
+
+    @unittest.skipUnless(os.name == "nt" and release.find_makensis() is not None, "Windows NSIS makensis not available")
     def test_real_makensis_command_line_preserves_install_directory(self):
         # No fixture normalization: run the real .onInit with a real /D= argument.
         # Removing the production input handling must change the observed target.
+        makensis = self._require_makensis()
         text = (ROOT / "build/installer/maapetit.nsi").read_text(encoding="utf-8-sig")
         definitions = "\n".join(
             match.group(0) for match in
@@ -184,7 +220,7 @@ class InstallerPackagingTests(unittest.TestCase):
         input_instance = ('!insertmacro DefineInstallDirectoryInput'
                           if '!macro DefineInstallDirectoryInput' in text else '')
         suffix = "MaaPetit-cli-test-" + uuid.uuid4().hex
-        with tempfile.TemporaryDirectory(prefix="maapetit-nsis-input-") as temp:
+        with tempfile.TemporaryDirectory(prefix="maapetit-nsis-input-", ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             executable = root / "input.exe"
             source = root / "input.nsi"
@@ -208,55 +244,126 @@ class InstallerPackagingTests(unittest.TestCase):
                 '  ${Else}', '    FileWriteUTF16LE $R9 "ACCEPT"', '  ${EndIf}',
                 '  FileClose $R9', 'SectionEnd',
             ]) + '\n', encoding="utf-8-sig")
-            subprocess.run([str(release.find_makensis()), "/INPUTCHARSET", "UTF8", str(source)],
-                           cwd=root, check=True, capture_output=True, text=True, timeout=30)
+            subprocess.run(
+                [str(makensis), "/INPUTCHARSET", "UTF8", str(source)],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
             candidates = [
                 f"D:/Games/{suffix}", f"D:\\Games/{suffix}", f"D:\\Games\\{suffix}",
                 f"E:/星布谷地/Name (space)/{suffix}/", f"A:/Games/{suffix}",
                 f"D:/Games/sub/../{suffix}",
             ]
-            for candidate in candidates:
+            for index, candidate in enumerate(candidates):
                 with self.subTest(candidate=candidate):
                     (root / 'input.txt').unlink(missing_ok=True)
                     # NSIS requires /D= last and unquoted, even when its value has spaces.
-                    result = subprocess.run(f'"{executable}" /S /D={candidate}',
-                                            cwd=root, timeout=30)
+                    result = subprocess.run(
+                        f'"{executable}" /S /D={candidate}',
+                        cwd=root,
+                        env=self._nsis_env(root, f"tmp-accept-{index}"),
+                        timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 0)
                     actual = (root / "input.txt").read_text(encoding="utf-16-le").splitlines()
                     expected = candidate.replace('/', '\\').rstrip('\\').replace('sub\\..\\', '')
                     print(f"NSIS /D= input={candidate!r}, actual={actual!r}, exit={result.returncode}")
-                    self.assertEqual(result.returncode, 0)
                     self.assertEqual(actual, [expected, "ACCEPT"])
                     self.assertFalse(Path(expected).exists(), "Probe must not create its install target")
-            (root / 'input.txt').unlink(missing_ok=True)
             rejected_candidates = (
                 '', 'D:/', 'D:relative', 'relative', '//server/share/MaaPetit',
                 '1:/MaaPetit', 'D:/foo/..', 'C:/Windows/MaaPetit',
                 'C:/Program Files/MaaPetit', f'D:/Games/literal"/{suffix}',
                 'D:/' + 'a' * 1100,
             )
-            rejected_procs = [
-                (candidate, subprocess.Popen(f'"{executable}" /S /D={candidate}', cwd=root))
-                for candidate in rejected_candidates
-            ]
-            for candidate, proc in rejected_procs:
+            for index, candidate in enumerate(rejected_candidates):
                 with self.subTest(rejected=candidate):
-                    rc = proc.wait(timeout=30)
-                    print(f"NSIS /D= rejected={candidate!r}, exit={rc}")
-                    self.assertEqual(rc, 1)
-            self.assertFalse((root / 'input.txt').exists(), 'Invalid /D= must abort before the section')
+                    (root / 'input.txt').unlink(missing_ok=True)
+                    result = subprocess.run(
+                        f'"{executable}" /S /D={candidate}',
+                        cwd=root,
+                        env=self._nsis_env(root, f"tmp-reject-{index}"),
+                        timeout=30,
+                    )
+                    print(f"NSIS /D= rejected={candidate!r}, exit={result.returncode}")
+                    self.assertEqual(result.returncode, 1)
+                    self.assertFalse((root / 'input.txt').exists(), 'Invalid /D= must abort before the section')
             # Preserve default selection and ignore /D= embedded in a quoted earlier argument.
-            for options in ('/S', '/S "/NOTE=ignore /D=D:/wrong"'):
-                result = subprocess.run(f'"{executable}" {options}', cwd=root, timeout=30)
-                self.assertEqual(result.returncode, 0)
-                actual = (root / 'input.txt').read_text(encoding='utf-16-le').splitlines()
-                self.assertEqual(actual, [str(Path(os.environ['LOCALAPPDATA']) / 'Programs' /
-                                              'MaaPetit-cli-default'), 'ACCEPT'])
+            for index, options in enumerate(('/S', '/S "/NOTE=ignore /D=D:/wrong"')):
+                with self.subTest(options=options):
+                    (root / 'input.txt').unlink(missing_ok=True)
+                    result = subprocess.run(
+                        f'"{executable}" {options}',
+                        cwd=root,
+                        env=self._nsis_env(root, f"tmp-default-{index}"),
+                        timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 0)
+                    actual = (root / 'input.txt').read_text(encoding='utf-16-le').splitlines()
+                    self.assertEqual(actual, [str(Path(os.environ['LOCALAPPDATA']) / 'Programs' /
+                                                  'MaaPetit-cli-default'), 'ACCEPT'])
 
-    @unittest.skipUnless(release.find_makensis() is not None, "NSIS makensis not installed")
+    def test_nsis_env_isolates_temp_dirs_and_replaces_case_variants(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base_env = {
+                "TEMP": "/shared/temp",
+                "TMP": "/shared/tmp",
+                "Temp": "/shared/mixed",
+                "tmp": "/shared/lower",
+                "LOCALAPPDATA": "/keep/local",
+            }
+            snapshot = base_env.copy()
+            env = self._nsis_env(root, "tmp-reject-0", base_env=base_env)
+            self.assertEqual(base_env, snapshot)
+            self.assertEqual(Path(env["TEMP"]), root / "tmp-reject-0")
+            self.assertTrue((root / "tmp-reject-0").is_dir())
+            self.assertEqual(env["TMP"], env["TEMP"])
+            self.assertEqual({k for k in env if k.upper() in ("TEMP", "TMP")}, {"TEMP", "TMP"})
+            self.assertEqual(env["LOCALAPPDATA"], "/keep/local")
+
+            env_second = self._nsis_env(root, "tmp-reject-1", base_env=base_env)
+            self.assertNotEqual(env_second["TEMP"], env["TEMP"])
+            self.assertTrue(Path(env_second["TEMP"]).is_dir())
+
+            env_empty = self._nsis_env(root, "tmp-empty", base_env={})
+            self.assertEqual(
+                env_empty,
+                {"TEMP": str(root / "tmp-empty"), "TMP": str(root / "tmp-empty")},
+            )
+
+            environ_before = os.environ.copy()
+            env_default = self._nsis_env(root, "tmp-default")
+            self.assertEqual(dict(os.environ), environ_before)
+            self.assertEqual(Path(env_default["TEMP"]), root / "tmp-default")
+            self.assertEqual(env_default["TMP"], env_default["TEMP"])
+
+    def test_nsis_uninstaller_command_keeps_target_unquoted_with_spaces(self):
+        space_target = Path("temp with spaces") / "maapetit dir"
+        plain_target = Path("tempdir") / "maapetit"
+        for target in (space_target, plain_target):
+            with self.subTest(target=target):
+                uninstaller = target / "verify-un.exe"
+                cmd = self._nsis_uninstaller_command(uninstaller, target)
+                self.assertTrue(cmd.startswith(f'"{uninstaller}" /S '))
+                self.assertTrue(cmd.endswith(f"_?={target}"))
+                self.assertFalse(cmd.endswith('"'))
+                self.assertNotIn('"_?=', cmd)
+                self.assertNotIn('_?="', cmd)
+        list_cmd = subprocess.list2cmdline(
+            [str(space_target / "verify-un.exe"), "/S", f"_?={space_target}"]
+        )
+        self.assertIn('"_?=', list_cmd)
+
+    @unittest.skipUnless(os.name == "nt" and release.find_makensis() is not None, "Windows NSIS makensis not available")
     def test_real_makensis_directory_page_preserves_raw_input(self):
         # Run an isolated real MUI directory page, never the product installer.
         # The fixture only types raw text and clicks Next; the product leave callback
         # must preserve its hierarchy before NSIS sanitizes the special variable.
+        makensis = self._require_makensis()
         text = (ROOT / 'build/installer/maapetit.nsi').read_text(encoding='utf-8-sig')
         definitions = '\n'.join(
             match.group(0) for match in
@@ -269,7 +376,7 @@ class InstallerPackagingTests(unittest.TestCase):
         directory_leave = re.search(r'(?ms)^Function DirectoryLeave\n.*?^FunctionEnd', text).group(0)
         on_verify = re.search(r'(?ms)^Function \.onVerifyInstDir\n.*?^FunctionEnd', text).group(0)
         suffix = 'MaaPetit-page-test-' + uuid.uuid4().hex
-        with tempfile.TemporaryDirectory(prefix='maapetit-nsis-page-') as temp:
+        with tempfile.TemporaryDirectory(prefix='maapetit-nsis-page-', ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             executable = root / 'page.exe'
             source = root / 'page.nsi'
@@ -297,24 +404,36 @@ class InstallerPackagingTests(unittest.TestCase):
                 'Section', '  FileOpen $R9 "$EXEDIR\\page.txt" a', '  FileSeek $R9 0 END',
                 '  FileWriteUTF16LE $R9 "$INSTDIR$\\r$\\n"', '  FileClose $R9', 'SectionEnd',
             ]) + '\n', encoding='utf-8-sig')
-            compiled = subprocess.run([str(release.find_makensis()), '/INPUTCHARSET', 'UTF8', str(source)],
-                                      cwd=root, capture_output=True, text=True, timeout=30)
+            compiled = subprocess.run(
+                [str(makensis), '/INPUTCHARSET', 'UTF8', str(source)],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
-            for candidate in (f'D:/Games/{suffix}', f'D:\\Games/{suffix}',
-                              f'D:\\Games\\{suffix}', f'D:/星布谷地/Name (space)/{suffix}/'):
+            for index, candidate in enumerate((f'D:/Games/{suffix}', f'D:\\Games/{suffix}',
+                                              f'D:\\Games\\{suffix}', f'D:/星布谷地/Name (space)/{suffix}/')):
                 with self.subTest(candidate=candidate):
                     (root / 'candidate.txt').write_text(candidate, encoding='utf-16-le')
-                    result = subprocess.run([str(executable)], cwd=root, timeout=30)
+                    (root / 'page.txt').unlink(missing_ok=True)
+                    result = subprocess.run(
+                        [str(executable)],
+                        cwd=root,
+                        env=self._nsis_env(root, f"tmp-page-{index}"),
+                        timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 0)
                     actual = (root / 'page.txt').read_text(encoding='utf-16-le').splitlines()
                     expected = candidate.replace('/', '\\').rstrip('\\')
                     print(f'NSIS page input={candidate!r}, actual={actual!r}, exit={result.returncode}')
-                    self.assertEqual(result.returncode, 0)
                     self.assertEqual(actual, ['1', expected])
                     self.assertFalse(Path(expected).exists(), 'Probe must not install files')
 
-    @unittest.skipUnless(release.find_makensis() is not None, "NSIS makensis not installed")
+    @unittest.skipUnless(os.name == "nt" and release.find_makensis() is not None, "Windows NSIS makensis not available")
     def test_real_makensis_verify_directory_accepts_nonexistent_and_rejects_unsafe(self):
         # Compile the production macros, not a Python reimplementation of their policy.
+        makensis = self._require_makensis()
         text = (ROOT / "build/installer/maapetit.nsi").read_text(encoding="utf-8-sig")
         macros = {
             match.group(1): match.group(0)
@@ -427,7 +546,7 @@ class InstallerPackagingTests(unittest.TestCase):
                 '  FileWrite $R9 "reject_registers:$0|$1|$2|$3|$4|$5$\\r$\\n"',
             ])
 
-        with tempfile.TemporaryDirectory(prefix="maapetit-nsis-path-") as temp:
+        with tempfile.TemporaryDirectory(prefix="maapetit-nsis-path-", ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             executable = root / "verify-path.exe"
             source = root / "verify-path.nsi"
@@ -450,11 +569,31 @@ class InstallerPackagingTests(unittest.TestCase):
                 ]) + '\n', encoding="utf-8-sig",
             )
             # Only this isolated harness is executed. No production installer or registry code.
-            subprocess.run([str(release.find_makensis()), "/INPUTCHARSET", "UTF8", str(source)],
-                           cwd=root, check=True, capture_output=True, text=True, timeout=30)
-            subprocess.run([str(executable), "/S"], cwd=root, check=True, timeout=30)
-            subprocess.run([str(root / "verify-un.exe"), "/S", f"_?={root}"],
-                           cwd=root, check=True, timeout=30)
+            subprocess.run(
+                [str(makensis), "/INPUTCHARSET", "UTF8", str(source)],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            # root sits under host %TEMP%, so existing root/tmp-install and
+            # root/tmp-uninstall retain any parent 8.3 short-path alias (for
+            # temp_long_alias/temp_short_alias) while $TEMP-safe remains absent.
+            subprocess.run(
+                [str(executable), "/S"],
+                cwd=root,
+                env=self._nsis_env(root, "tmp-install"),
+                check=True,
+                timeout=30,
+            )
+            subprocess.run(
+                self._nsis_uninstaller_command(root / "verify-un.exe", root),
+                cwd=root,
+                env=self._nsis_env(root, "tmp-uninstall"),
+                check=True,
+                timeout=30,
+            )
             for prefix in ("install", "uninstall"):
                 actual = dict(line.split(":", 1) for line in
                               (root / f"verify-{prefix}.txt").read_text(encoding="ascii").splitlines())
@@ -513,6 +652,7 @@ class InstallerPackagingTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt" and release.find_makensis() is not None, "Windows NSIS makensis not available")
     def test_real_makensis_clean_legacy_run_keys_isolated_registry(self):
+        makensis = self._require_makensis()
         text = (ROOT / "build/installer/maapetit.nsi").read_text(encoding="utf-8-sig")
         normalize_macro = re.search(
             r"(?ms)^!macro DefineNormalizePath PREFIX\n.*?^!macroend[^\S\n]*$", text
@@ -531,7 +671,7 @@ class InstallerPackagingTests(unittest.TestCase):
                 check=False,
             )
         )
-        with tempfile.TemporaryDirectory(prefix="maapetit-nsis-runkeys-") as temp:
+        with tempfile.TemporaryDirectory(prefix="maapetit-nsis-runkeys-", ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             executable = root / "runkeys.exe"
             source = root / "runkeys.nsi"
@@ -614,11 +754,28 @@ class InstallerPackagingTests(unittest.TestCase):
                 ]) + "\n",
                 encoding="utf-8-sig",
             )
-            subprocess.run([str(release.find_makensis()), "/INPUTCHARSET", "UTF8", str(source)],
-                           cwd=root, check=True, capture_output=True, text=True, timeout=30)
-            subprocess.run([str(executable), "/S"], cwd=root, check=True, timeout=30)
-            subprocess.run([str(root / "runkeys-un.exe"), "/S", f"_?={root}"],
-                           cwd=root, check=True, timeout=30)
+            subprocess.run(
+                [str(makensis), "/INPUTCHARSET", "UTF8", str(source)],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            subprocess.run(
+                [str(executable), "/S"],
+                cwd=root,
+                env=self._nsis_env(root, "tmp-install"),
+                check=True,
+                timeout=30,
+            )
+            subprocess.run(
+                self._nsis_uninstaller_command(root / "runkeys-un.exe", root),
+                cwd=root,
+                env=self._nsis_env(root, "tmp-uninstall"),
+                check=True,
+                timeout=30,
+            )
             actual = dict(
                 line.split(":", 1)
                 for line in (root / "runkeys.txt").read_text(encoding="ascii").splitlines()
