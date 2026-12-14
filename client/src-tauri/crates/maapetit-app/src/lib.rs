@@ -233,4 +233,4 @@ pub mod preflight;
 pub mod prepare;
 mod runner;
 pub mod schedule;
-pub use runner::{begin_manual, shutdown, unattended};
+pub use runner::{begin_manual, begin_manual_until, shutdown, unattended};

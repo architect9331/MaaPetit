@@ -582,6 +582,7 @@ protected_routes! {
     post "/maa/instances/:id/tasks/start" => tasks::start_tasks,
     post "/maa/instances/:id/tasks/stop" => tasks::stop_task,
     post "/maa/instances/:id/tasks/:task_id/pipeline" => tasks::override_pipeline,
+    post "/maa/instances/:id/tasks/renew" => tasks::renew,
     post "/maa/instances/:id/tasks/begin" => tasks::begin_manual,
     post "/maa/instances/:id/click" => tasks::post_click,
     post "/maa/instances/:id/screenshot" => captures::get_screenshot,

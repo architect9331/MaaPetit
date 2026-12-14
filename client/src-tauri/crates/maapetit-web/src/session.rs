@@ -9,8 +9,34 @@ use tokio::{sync::watch, time::Instant};
 pub(super) struct Lease {
     until: Instant,
     revoked: watch::Receiver<()>,
+    renewal: watch::Sender<Option<(String, Instant)>>,
 }
 impl Lease {
+    pub fn renew(&self, run: String) {
+        self.renewal.send_replace(Some((run, Instant::now())));
+    }
+
+    pub async fn preparation_expired(self, run: String) {
+        // Background tabs can throttle timers to once a minute.
+        const TTL: Duration = Duration::from_secs(90);
+        let mut heartbeat = self.renewal.subscribe();
+        let mut deadline = Instant::now() + TTL;
+        let expired = self.expired();
+        tokio::pin!(expired);
+        loop {
+            tokio::select! {
+                ()=&mut expired=>return,
+                ()=tokio::time::sleep_until(deadline)=>return,
+                update=heartbeat.changed()=>{
+                    if update.is_err(){return;}
+                    if let Some((id,at))=&*heartbeat.borrow_and_update(){
+                        if id==&run && *at<deadline {deadline=*at+TTL;}
+                    }
+                }
+            }
+        }
+    }
+
     /// Sender drop revokes all open sockets for this session.
     pub async fn expired(mut self) {
         tokio::select! { _=self.revoked.changed()=>{}, _=tokio::time::sleep_until(self.until)=>{} }
@@ -39,6 +65,7 @@ struct Active {
     until: Instant,
     device: String,
     tx: watch::Sender<()>,
+    renewal: watch::Sender<Option<(String, Instant)>>,
 }
 
 /// Non-secret device metadata for authenticated administration.
@@ -140,16 +167,20 @@ impl Sessions {
                 device: device.chars().take(128).collect(),
                 until: now + Duration::from_secs(43200),
                 tx: watch::channel(()).0,
+                renewal: watch::channel(None).0,
             },
         );
         Some(session)
     }
     fn lease(&self, key: &str) -> Option<Lease> {
         let state = self.registry.lock().ok()?;
-        let Active { until, tx, .. } = state.active.get(key)?;
+        let Active {
+            until, tx, renewal, ..
+        } = state.active.get(key)?;
         (Instant::now() < *until).then(|| Lease {
             until: *until,
             revoked: tx.subscribe(),
+            renewal: renewal.clone(),
         })
     }
 }

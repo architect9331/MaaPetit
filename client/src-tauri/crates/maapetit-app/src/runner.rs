@@ -476,6 +476,20 @@ pub async fn begin_manual(
     maa: &Arc<MaaState>,
     id: String,
 ) -> Result<String, String> {
+    begin_manual_until(config, events, maa, id, |_| {
+        tokio::time::sleep(Duration::from_secs(1800))
+    })
+    .await
+}
+
+/// Only preparation depends on a client. After handoff the host owns the run.
+pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'static>(
+    config: &Arc<AppConfigState>,
+    events: Arc<EventBus>,
+    maa: &Arc<MaaState>,
+    id: String,
+    expires: impl FnOnce(String) -> F + Send + 'static,
+) -> Result<String, String> {
     if id.trim().is_empty() {
         return Err("缺少实例".into());
     }
@@ -503,8 +517,13 @@ pub async fn begin_manual(
         if ready.send(Ok(run_id.clone())).is_err() {
             return;
         }
-        let result = match tokio::time::timeout(Duration::from_secs(1800), rx).await {
-            Ok(Ok(prepared)) => {
+        let prepared = tokio::select! {
+            biased;
+            result = rx => result.ok(),
+            () = expires(run_id.clone()) => None,
+        };
+        let result = match prepared {
+            Some(prepared) => {
                 let result = permit.submit(runner.events.clone(), prepared.request).await;
                 let _ = prepared.reply.send(
                     result

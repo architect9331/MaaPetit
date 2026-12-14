@@ -589,10 +589,12 @@ export function Toolbar({
       let releaseWindowHold: (() => Promise<void>) | undefined;
       let markedConnecting = false;
       let runId: string | undefined;
+      let endRenewal: (() => void) | undefined;
       let submitted = false;
       try {
         releaseExploration = await reserveDailyWindow();
         runId = await maaService.beginManual(targetId);
+        endRenewal = maaService.keepPreparationAlive(targetId, runId);
         updateInstance(targetId, { activeRunId: runId, isRunning: true });
         await beginPreActionControl(targetId);
         // 在后端登记占用，桌面端空闲断开会跳过正在开始任务的实例（包括 WebUI 发起的）
@@ -1470,6 +1472,7 @@ export function Toolbar({
 
         return cancelled ? 'cancelled' : 'failed';
       } finally {
+        endRenewal?.();
         if (runId) {
           await endPreActionControl(targetId);
           if (!submitted) {

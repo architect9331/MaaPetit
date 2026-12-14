@@ -490,6 +490,15 @@ export const maaService = {
    * 停止任务
    * @param instanceId 实例 ID
    */
+  keepPreparationAlive(instanceId: string, runId: string) {
+    if (isTauri()) return;
+    const timer = window.setInterval(() => {
+      void apiPost('/maa/instances/' + encodeURIComponent(instanceId) + '/tasks/renew', { run_id: runId })
+        .catch(error => log.warn('续期任务准备失败', error));
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  },
+
   async beginManual(instanceId: string): Promise<string> {
     if (isTauri()) return invoke<string>('maa_begin_manual', { instanceId });
     return apiPost<string>(`/maa/instances/${encodeURIComponent(instanceId)}/tasks/begin`, {});

@@ -183,8 +183,6 @@ def exercise(base: Path) -> None:
             request("/api/storage/logs", {"confirmed": False}, 400)
             devices = json.loads(request("/api/sessions"))
             target = next(device for device in devices if not device["current"])
-            request("/api/sessions/revoke", {"id": target["id"]}, 204)
-            request("/api/config", expected=401, session=other)
             wait_for(completed)
             history = json.loads(request("/api/runs"))
             assert history[0]["trigger"] == "schedule" and history[0]["outcome"] == "completed"
@@ -195,10 +193,16 @@ def exercise(base: Path) -> None:
                 "pipeline_override": "{}",
                 "selected_task_id": "probe",
             }
+            orphan = json.loads(request(prefix + "/tasks/begin", {}, session=other))
+            request(prefix + "/tasks/renew", {"run_id": orphan}, 204, session=other)
+            request("/api/sessions/revoke", {"id": target["id"]}, 204)
+            request("/api/config", expected=401, session=other)
+            wait_for("Finished smoke: sendWhenStopped")
+            assert json.loads(request("/api/runs"))[0]["id"] == orphan
             aborted = json.loads(request(prefix + "/tasks/begin", {}))
             request(prefix + "/tasks/begin", {}, 409)
             assert json.loads(request(prefix + "/tasks/stop", {"run_id": aborted})) == "requested"
-            wait_for("Finished smoke: sendWhenStopped")
+            wait_for("Finished smoke: sendWhenStopped", 2)
             run = json.loads(request(prefix + "/tasks/begin", {}))
             assert json.loads(request(prefix + "/tasks/stop", {"run_id": aborted})) == "noLongerActive"
             request(prefix + "/tasks/start", {"tasks": [task], "cwd": ".", "run_id": aborted}, 409)
@@ -210,7 +214,7 @@ def exercise(base: Path) -> None:
             request(prefix + "/resource", expected=409, method="DELETE")
             assert state["active_run"]["id"] == run
             assert json.loads(request(prefix + "/tasks/stop", {"run_id": run})) == "requested"
-            wait_for("Finished smoke: sendWhenStopped", 2)
+            wait_for("Finished smoke: sendWhenStopped", 3)
             history = json.loads(request("/api/runs"))
             assert history[0]["trigger"] == "manual" and history[0]["outcome"] == "stopped"
             assert history[0]["id"] == state["active_run"]["id"]

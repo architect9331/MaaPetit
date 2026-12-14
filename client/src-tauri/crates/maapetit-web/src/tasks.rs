@@ -134,14 +134,16 @@ pub(super) async fn start_tasks(
 
 /// Reserve a manual run before the first prerequisite.
 pub(super) async fn begin_manual(
+    axum::Extension(lease): axum::Extension<session::Lease>,
     State(state): State<WebState>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
-    maapetit_app::begin_manual(
+    maapetit_app::begin_manual_until(
         &state.app_config,
         state.events.clone(),
         &state.maa_state,
         id,
+        move |run| lease.preparation_expired(run),
     )
     .await
     .map(Json)
@@ -157,6 +159,23 @@ pub(super) async fn begin_manual(
 #[derive(serde::Deserialize)]
 pub(super) struct StopRequest {
     run_id: String,
+}
+
+pub(super) async fn renew(
+    axum::Extension(lease): axum::Extension<session::Lease>,
+    State(state): State<WebState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Json(body): Json<StopRequest>,
+) -> StatusCode {
+    if state
+        .maa_state
+        .preparation_signal(&id, &body.run_id)
+        .is_err()
+    {
+        return StatusCode::CONFLICT;
+    }
+    lease.renew(body.run_id);
+    StatusCode::NO_CONTENT
 }
 
 /// The host owns retries and cleanup after acknowledging this request.
