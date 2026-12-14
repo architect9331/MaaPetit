@@ -1,12 +1,16 @@
 //! Pin the project key and protect password inputs in the same transaction.
-use super::{apply_reset_locked_with_snapshot, prepare_reset_locked_with_store, SecretLockStatus};
 use super::{
-    json_contains_sealed_prefix, seal_preserving_locked_with_store_and_view, store, ConfigCipher,
-    ConfigContainer, Operation, SealPreservingOutcome, INVALID,
+    apply_reset_locked_with_snapshot, json_contains_sealed_prefix, prepare_reset_locked_with_store,
+    seal_preserving_locked_with_store_and_view, store, ConfigCipher,
+    ConfigContainer::{Instances, RecentlyClosed},
+    Operation,
+    Operation::{MigrateStored, Seal},
+    SealPreservingOutcome, SecretLockStatus, INVALID,
 };
-use crate::CommitError;
-use serde_json::Value;
-use std::collections::HashSet;
+use crate::{keychain::normalize_project, CommitError, CommitError::Invalid};
+use serde_json::{Map, Value, Value::String as JsonString};
+use std::{collections::HashSet, sync::OnceLock};
+use Change::{Desktop, Replace, ResetLocked};
 
 pub(crate) enum Change {
     Replace(Value),
@@ -20,7 +24,7 @@ pub(crate) struct Prepared {
 }
 
 #[derive(Default)]
-pub(crate) struct ProjectKey(std::sync::OnceLock<String>);
+pub(crate) struct ProjectKey(OnceLock<String>);
 impl ProjectKey {
     pub(crate) fn migrate(
         &self,
@@ -29,14 +33,7 @@ impl ProjectKey {
         config: &mut Value,
     ) -> Result<(), String> {
         let result = self
-            .seal(
-                project,
-                pi,
-                config,
-                config.clone(),
-                Operation::MigrateStored,
-                None,
-            )
+            .seal(project, pi, config, config.clone(), MigrateStored, None)
             .map_err(|err| err.to_string())?;
         *config = result.config;
         Ok(())
@@ -50,13 +47,13 @@ impl ProjectKey {
         change: Change,
     ) -> Result<Prepared, CommitError> {
         let (config, desktop) = match change {
-            Change::Replace(value) => (value, None),
-            Change::Desktop { config, degraded } => (config, Some(degraded)),
-            Change::ResetLocked => {
+            Replace(value) => (value, None),
+            Desktop { config, degraded } => (config, Some(degraded)),
+            ResetLocked => {
                 let store = store();
                 let locked = prepare_reset_locked_with_store(store, project, baseline)?;
                 if !locked.has_locked_v2 {
-                    return Err(CommitError::Invalid("没有锁定的配置，请重新加载"));
+                    return Err(Invalid("没有锁定的配置，请重新加载"));
                 }
                 let mut config = baseline.clone();
                 apply_reset_locked_with_snapshot(store, project, &mut config, &locked);
@@ -68,7 +65,7 @@ impl ProjectKey {
                 });
             }
         };
-        let result = self.seal(project, pi, baseline, config, Operation::Seal, desktop)?;
+        let result = self.seal(project, pi, baseline, config, Seal, desktop)?;
         Ok(Prepared {
             config: result.config,
             status: result.status,
@@ -85,10 +82,10 @@ impl ProjectKey {
         operation: Operation,
         desktop: Option<bool>,
     ) -> Result<SealPreservingOutcome, CommitError> {
-        let account = format!("config-v2:{}", crate::keychain::normalize_project(project));
+        let account = format!("config-v2:{}", normalize_project(project));
         if let Some(pin) = self.0.get() {
             if store().get(&account)?.as_ref() != Some(pin) {
-                return Err(CommitError::Invalid(INVALID));
+                return Err(Invalid(INVALID));
             }
         }
         let mut outcome = seal_preserving_locked_with_store_and_view(
@@ -100,13 +97,13 @@ impl ProjectKey {
             desktop.is_some(),
             desktop.unwrap_or(false),
         )
-        .map_err(|err| CommitError::Invalid(err.kind.as_code()))?;
+        .map_err(|err| Invalid(err.kind.as_code()))?;
         if let Some(pi) = pi {
             let skips = HashSet::new();
             let mut cipher = ConfigCipher::new(
                 store(),
                 project,
-                Operation::Seal,
+                Seal,
                 &skips,
                 !outcome.status.locked_secrets.is_empty(),
             );
@@ -114,11 +111,9 @@ impl ProjectKey {
         }
         if outcome.status.locked_secrets.is_empty() && json_contains_sealed_prefix(&outcome.config)
         {
-            let key = store()
-                .get(&account)?
-                .ok_or(CommitError::Invalid(INVALID))?;
+            let key = store().get(&account)?.ok_or(Invalid(INVALID))?;
             if self.0.get_or_init(|| key.clone()) != &key {
-                return Err(CommitError::Invalid(INVALID));
+                return Err(Invalid(INVALID));
             }
         }
         Ok(outcome)
@@ -135,7 +130,7 @@ pub(super) fn protect_inputs(
     };
     fn visit(
         cipher: &mut ConfigCipher<'_>,
-        options: &serde_json::Map<String, Value>,
+        options: &Map<String, Value>,
         values: &mut Value,
     ) -> Result<(), CommitError> {
         for (key, saved) in values.as_object_mut().into_iter().flatten() {
@@ -148,9 +143,7 @@ pub(super) fn protect_inputs(
                 .flatten()
                 .filter(|v| v["password"] == true)
             {
-                let name = input["name"]
-                    .as_str()
-                    .ok_or(CommitError::Invalid(INVALID))?;
+                let name = input["name"].as_str().ok_or(Invalid(INVALID))?;
                 if !saved["values"][name]
                     .as_str()
                     .is_some_and(|v| !v.is_empty())
@@ -160,10 +153,10 @@ pub(super) fn protect_inputs(
                 let mut text = saved["values"][name].take();
                 cipher
                     .field(&mut text, &format!("input:{key}:{name}"), "")
-                    .map_err(|err| CommitError::Invalid(err.kind.as_code()))?;
-                saved["values"][name] = Value::String(String::new());
+                    .map_err(|err| Invalid(err.kind.as_code()))?;
+                saved["values"][name] = JsonString(String::new());
                 if !saved["encryptedValues"].is_null() && !saved["encryptedValues"].is_object() {
-                    return Err(CommitError::Invalid(INVALID));
+                    return Err(Invalid(INVALID));
                 }
                 saved["encryptedValues"][name] = text;
             }
@@ -173,7 +166,7 @@ pub(super) fn protect_inputs(
     if let Some(global) = config.get_mut("globalOptionValues") {
         visit(cipher, options, global)?
     }
-    for container in [ConfigContainer::Instances, ConfigContainer::RecentlyClosed] {
+    for container in [Instances, RecentlyClosed] {
         for instance in config
             .get_mut(container.key())
             .and_then(Value::as_array_mut)

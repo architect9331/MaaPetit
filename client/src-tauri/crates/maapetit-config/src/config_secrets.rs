@@ -1,18 +1,39 @@
 //! Desktop-only plaintext boundary. The OS store holds one verified 256-bit key per
 //! project, so large templates and old snapshots don't need separate credentials.
 mod seal;
-use crate::keychain::CredentialStore;
+use crate::keychain::{normalize_project, CredentialStore};
 use crate::redact::remove_legacy_webhooks;
 use aes_gcm::{
     aead::{Aead, Payload},
     Aes256Gcm, KeyInit, Nonce,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
+use getrandom::getrandom;
 pub(super) use seal::{Change, Prepared, ProjectKey};
-use serde_json::Value;
+use serde_json::{
+    from_str as parse_json, Value,
+    Value::{Array, Bool, Object, String as JsonString},
+};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Mutex;
+use CipherSlot::{Failed, Loaded, Unloaded};
+use ConfigContainer::{Instances, RecentlyClosed};
+use LockedSecretScope::{
+    ExternalNotification as ExternalNotificationScope,
+    GlobalPasswordOption as GlobalPasswordOptionScope, PasswordOption as PasswordOptionScope,
+    PreAction as PreActionScope, SpecialTask as SpecialTaskScope,
+};
+use LogicalSecretKey::{
+    ExternalNotification as ExternalNotificationKey,
+    GlobalPasswordOption as GlobalPasswordOptionKey, PasswordOption as PasswordOptionKey,
+    PreAction as PreActionKey, SpecialTask as SpecialTaskKey,
+};
+use Operation::{MigrateStored, Open, Seal};
+use SecretErrorKind::{
+    DecryptFailed, KeyMissing, LockedDeleteForbidden, MalformedCiphertext, MixedKeyRejected,
+    StaleDegradedView, StoreUnavailable,
+};
 
 const PREFIX: &str = "enc:v2:";
 pub const LEGACY_PREACTION_KEY: &str = "__legacy_preaction__";
@@ -22,7 +43,7 @@ const LEGACY_CHANNEL_INDEX_PREFIX: &str = "__legacy_channel_idx_";
 fn parse_legacy_channel_index(id: &str) -> Option<usize> {
     id.strip_prefix(LEGACY_CHANNEL_INDEX_PREFIX)?
         .strip_suffix("__")?
-        .parse::<usize>()
+        .parse()
         .ok()
 }
 
@@ -44,9 +65,9 @@ pub fn has_sealed_prefix(value: &str) -> bool {
 /// Reject any string containing an undecrypted `enc:v2:` ciphertext at execution boundaries.
 pub(super) fn json_contains_sealed_prefix(value: &Value) -> bool {
     match value {
-        Value::String(s) => s.starts_with(PREFIX),
-        Value::Array(items) => items.iter().any(json_contains_sealed_prefix),
-        Value::Object(map) => map.values().any(json_contains_sealed_prefix),
+        JsonString(s) => s.starts_with(PREFIX),
+        Array(items) => items.iter().any(json_contains_sealed_prefix),
+        Object(map) => map.values().any(json_contains_sealed_prefix),
         _ => false,
     }
 }
@@ -55,7 +76,7 @@ pub fn reject_sealed_payload(value: &str) -> Result<(), String> {
     if value.starts_with(PREFIX) {
         return Err(SEALED_EXEC_BLOCKED_MSG.to_string());
     }
-    if let Ok(parsed) = serde_json::from_str::<Value>(value) {
+    if let Ok(parsed) = parse_json(value) {
         if json_contains_sealed_prefix(&parsed) {
             return Err(SEALED_EXEC_BLOCKED_MSG.to_string());
         }
@@ -78,13 +99,13 @@ pub enum SecretErrorKind {
 impl SecretErrorKind {
     pub fn as_code(self) -> &'static str {
         match self {
-            Self::KeyMissing => "keyMissing",
-            Self::StoreUnavailable => "storeUnavailable",
-            Self::DecryptFailed => "decryptFailed",
-            Self::MalformedCiphertext => "malformedCiphertext",
-            Self::MixedKeyRejected => "mixedKeyRejected",
-            Self::LockedDeleteForbidden => "lockedDeleteForbidden",
-            Self::StaleDegradedView => "staleDegradedView",
+            KeyMissing => "keyMissing",
+            StoreUnavailable => "storeUnavailable",
+            DecryptFailed => "decryptFailed",
+            MalformedCiphertext => "malformedCiphertext",
+            MixedKeyRejected => "mixedKeyRejected",
+            LockedDeleteForbidden => "lockedDeleteForbidden",
+            StaleDegradedView => "staleDegradedView",
         }
     }
 }
@@ -104,15 +125,15 @@ impl SecretError {
     }
 
     pub fn mixed_key_rejected() -> Self {
-        Self::new(SecretErrorKind::MixedKeyRejected, MIXED_KEY_MSG)
+        Self::new(MixedKeyRejected, MIXED_KEY_MSG)
     }
 
     pub fn locked_delete_forbidden() -> Self {
-        Self::new(SecretErrorKind::LockedDeleteForbidden, LOCKED_DELETE_MSG)
+        Self::new(LockedDeleteForbidden, LOCKED_DELETE_MSG)
     }
 
     pub fn stale_degraded_view() -> Self {
-        Self::new(SecretErrorKind::StaleDegradedView, STALE_DEGRADED_MSG)
+        Self::new(StaleDegradedView, STALE_DEGRADED_MSG)
     }
 }
 
@@ -138,8 +159,8 @@ pub enum ConfigContainer {
 impl ConfigContainer {
     fn key(self) -> &'static str {
         match self {
-            Self::Instances => "instances",
-            Self::RecentlyClosed => "recentlyClosed",
+            Instances => "instances",
+            RecentlyClosed => "recentlyClosed",
         }
     }
 }
@@ -239,40 +260,38 @@ fn load_cipher(
 ) -> Result<Aes256Gcm, SecretError> {
     let _guard = KEY_LOCK
         .lock()
-        .map_err(|_| SecretError::new(SecretErrorKind::StoreUnavailable, UNAVAILABLE))?;
-    let account = format!("config-v2:{}", crate::keychain::normalize_project(project));
+        .map_err(|_| SecretError::new(StoreUnavailable, UNAVAILABLE))?;
+    let account = format!("config-v2:{}", normalize_project(project));
     let encoded = match store
         .get(&account)
-        .map_err(|e| SecretError::new(SecretErrorKind::StoreUnavailable, e))?
+        .map_err(|e| SecretError::new(StoreUnavailable, e))?
     {
         Some(key) => key,
         None if create => {
             let mut key = [0u8; 32];
-            getrandom::getrandom(&mut key).map_err(|_| {
-                SecretError::new(SecretErrorKind::StoreUnavailable, "无法生成配置密钥")
-            })?;
+            getrandom(&mut key)
+                .map_err(|_| SecretError::new(StoreUnavailable, "无法生成配置密钥"))?;
             let encoded = STANDARD.encode(key);
             store
                 .set(&account, &encoded)
-                .map_err(|e| SecretError::new(SecretErrorKind::StoreUnavailable, e))?;
+                .map_err(|e| SecretError::new(StoreUnavailable, e))?;
             let readback = store
                 .get(&account)
-                .map_err(|e| SecretError::new(SecretErrorKind::StoreUnavailable, e))?;
+                .map_err(|e| SecretError::new(StoreUnavailable, e))?;
             if readback.as_ref() != Some(&encoded) {
                 return Err(SecretError::new(
-                    SecretErrorKind::StoreUnavailable,
+                    StoreUnavailable,
                     "系统凭据库密钥回读校验失败",
                 ));
             }
             encoded
         }
-        None => return Err(SecretError::new(SecretErrorKind::KeyMissing, UNAVAILABLE)),
+        None => return Err(SecretError::new(KeyMissing, UNAVAILABLE)),
     };
     let key = STANDARD
         .decode(encoded)
-        .map_err(|_| SecretError::new(SecretErrorKind::StoreUnavailable, UNAVAILABLE))?;
-    Aes256Gcm::new_from_slice(&key)
-        .map_err(|_| SecretError::new(SecretErrorKind::StoreUnavailable, UNAVAILABLE))
+        .map_err(|_| SecretError::new(StoreUnavailable, UNAVAILABLE))?;
+    Aes256Gcm::new_from_slice(&key).map_err(|_| SecretError::new(StoreUnavailable, UNAVAILABLE))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -313,7 +332,7 @@ impl<'a> ConfigCipher<'a> {
             operation,
             skip_paths,
             forbid_new_encryption,
-            CipherSlot::Unloaded,
+            Unloaded,
         )
     }
 
@@ -337,43 +356,37 @@ impl<'a> ConfigCipher<'a> {
 
     fn ensure_cipher(&mut self, create: bool) -> Result<&Aes256Gcm, SecretError> {
         let should_load = match &self.cipher {
-            CipherSlot::Unloaded => true,
-            CipherSlot::Failed(err) if create && err.kind == SecretErrorKind::KeyMissing => true,
+            Unloaded => true,
+            Failed(err) if create && err.kind == KeyMissing => true,
             _ => false,
         };
         if should_load {
             match load_cipher(self.store, self.project, create) {
-                Ok(c) => self.cipher = CipherSlot::Loaded(Box::new(c)),
-                Err(e) => self.cipher = CipherSlot::Failed(e),
+                Ok(c) => self.cipher = Loaded(Box::new(c)),
+                Err(e) => self.cipher = Failed(e),
             }
         }
         match &self.cipher {
-            CipherSlot::Loaded(c) => Ok(c.as_ref()),
-            CipherSlot::Failed(e) => Err(e.clone()),
-            CipherSlot::Unloaded => unreachable!(),
+            Loaded(c) => Ok(c.as_ref()),
+            Failed(e) => Err(e.clone()),
+            Unloaded => unreachable!(),
         }
     }
 
     fn decrypt_v2(&mut self, text: &str, context: &str) -> Result<String, SecretError> {
         let Some(encoded) = text.strip_prefix(PREFIX) else {
-            return Err(SecretError::new(
-                SecretErrorKind::MalformedCiphertext,
-                INVALID,
-            ));
+            return Err(SecretError::new(MalformedCiphertext, INVALID));
         };
         let data = STANDARD
             .decode(encoded)
-            .map_err(|_| SecretError::new(SecretErrorKind::MalformedCiphertext, INVALID))?;
+            .map_err(|_| SecretError::new(MalformedCiphertext, INVALID))?;
         if data.len() < 28 {
-            return Err(SecretError::new(
-                SecretErrorKind::MalformedCiphertext,
-                INVALID,
-            ));
+            return Err(SecretError::new(MalformedCiphertext, INVALID));
         }
         let cipher = self.ensure_cipher(false)?;
         let (nonce, msg) = data
             .split_at_checked(12)
-            .ok_or_else(|| SecretError::new(SecretErrorKind::MalformedCiphertext, INVALID))?;
+            .ok_or_else(|| SecretError::new(MalformedCiphertext, INVALID))?;
         let plain = cipher
             .decrypt(
                 Nonce::from_slice(nonce),
@@ -382,9 +395,8 @@ impl<'a> ConfigCipher<'a> {
                     aad: context.as_bytes(),
                 },
             )
-            .map_err(|_| SecretError::new(SecretErrorKind::DecryptFailed, INVALID))?;
-        String::from_utf8(plain)
-            .map_err(|_| SecretError::new(SecretErrorKind::DecryptFailed, INVALID))
+            .map_err(|_| SecretError::new(DecryptFailed, INVALID))?;
+        String::from_utf8(plain).map_err(|_| SecretError::new(DecryptFailed, INVALID))
     }
 
     fn field(&mut self, value: &mut Value, context: &str, path: &str) -> Result<(), SecretError> {
@@ -395,13 +407,13 @@ impl<'a> ConfigCipher<'a> {
             return Ok(());
         };
         let is_v2 = text.starts_with(PREFIX);
-        if self.operation == Operation::Open && !is_v2 {
+        if self.operation == Open && !is_v2 {
             return Ok(());
         }
         if is_v2 {
             let plain = self.decrypt_v2(text, context)?;
-            if self.operation == Operation::Open {
-                *value = Value::String(plain);
+            if self.operation == Open {
+                *value = JsonString(plain);
             }
         } else {
             if self.forbid_new_encryption {
@@ -409,9 +421,8 @@ impl<'a> ConfigCipher<'a> {
             }
             let cipher = self.ensure_cipher(true)?;
             let mut nonce = [0u8; 12];
-            getrandom::getrandom(&mut nonce).map_err(|_| {
-                SecretError::new(SecretErrorKind::StoreUnavailable, "无法生成配置随机数")
-            })?;
+            getrandom(&mut nonce)
+                .map_err(|_| SecretError::new(StoreUnavailable, "无法生成配置随机数"))?;
             let encrypted = cipher
                 .encrypt(
                     Nonce::from_slice(&nonce),
@@ -420,23 +431,23 @@ impl<'a> ConfigCipher<'a> {
                         aad: context.as_bytes(),
                     },
                 )
-                .map_err(|_| SecretError::new(SecretErrorKind::StoreUnavailable, "配置加密失败"))?;
+                .map_err(|_| SecretError::new(StoreUnavailable, "配置加密失败"))?;
             let mut data = nonce.to_vec();
             data.extend(encrypted);
-            *value = Value::String(format!("{PREFIX}{}", STANDARD.encode(data)));
+            *value = JsonString(format!("{PREFIX}{}", STANDARD.encode(data)));
         }
         Ok(())
     }
 
     fn walk(&mut self, value: &mut Value, parent: &str, path: &str) -> Result<(), SecretError> {
         match value {
-            Value::Array(items) => {
+            Array(items) => {
                 for (idx, item) in items.iter_mut().enumerate() {
                     let child_path = format!("{path}/{idx}");
                     self.walk(item, parent, &child_path)?;
                 }
             }
-            Value::Object(map) => {
+            Object(map) => {
                 if let Some(channels) = map
                     .get_mut("externalNotification")
                     .and_then(|v| v.get_mut("configs"))
@@ -453,14 +464,10 @@ impl<'a> ConfigCipher<'a> {
                                     .and_then(|text| text.strip_prefix("enc:v1:"))
                                 {
                                     let key = legacy_key("MXU-NOTIFICATION", self.project);
-                                    *secret = Value::String(
-                                        decrypt_legacy_secret(payload, &key).map_err(|_| {
-                                            SecretError::new(
-                                                SecretErrorKind::MalformedCiphertext,
-                                                INVALID,
-                                            )
-                                        })?,
-                                    );
+                                    *secret =
+                                        JsonString(decrypt_legacy_secret(payload, &key).map_err(
+                                            |_| SecretError::new(MalformedCiphertext, INVALID),
+                                        )?);
                                 }
                                 self.field(
                                     secret,
@@ -471,18 +478,18 @@ impl<'a> ConfigCipher<'a> {
                         }
                     }
                 }
-                if let Some(Value::Object(mut inputs)) = map.remove("encryptedValues") {
+                if let Some(Object(mut inputs)) = map.remove("encryptedValues") {
                     for (name, secret) in &mut inputs {
                         let field_path = format!("{path}/encryptedValues/{name}");
                         if self.skip_paths.contains(&field_path) {
                             continue;
                         }
-                        if self.operation == Operation::Open
+                        if self.operation == Open
                             && !secret.as_str().is_some_and(|s| s.starts_with(PREFIX))
                         {
                             continue;
                         }
-                        if self.operation == Operation::MigrateStored {
+                        if self.operation == MigrateStored {
                             if let Some(legacy) = secret.as_str().filter(|s| !s.starts_with(PREFIX))
                             {
                                 if self.forbid_new_encryption {
@@ -492,31 +499,25 @@ impl<'a> ConfigCipher<'a> {
                                     "{}-{parent}-{name}",
                                     legacy_key("MXU-INPUT", self.project)
                                 );
-                                *secret = Value::String(
-                                    decrypt_legacy_secret(legacy, &key).map_err(|_| {
-                                        SecretError::new(
-                                            SecretErrorKind::MalformedCiphertext,
-                                            INVALID,
-                                        )
-                                    })?,
-                                );
+                                *secret =
+                                    JsonString(decrypt_legacy_secret(legacy, &key).map_err(
+                                        |_| SecretError::new(MalformedCiphertext, INVALID),
+                                    )?);
                             }
                         }
                         self.field(secret, &format!("input:{parent}:{name}"), &field_path)?;
-                        if self.operation == Operation::Open {
+                        if self.operation == Open {
                             let values =
                                 map.entry("values").or_insert_with(|| serde_json::json!({}));
                             values
                                 .as_object_mut()
-                                .ok_or_else(|| {
-                                    SecretError::new(SecretErrorKind::MalformedCiphertext, INVALID)
-                                })?
+                                .ok_or_else(|| SecretError::new(MalformedCiphertext, INVALID))?
                                 .insert(name.clone(), secret.take());
                         }
                     }
                     inputs.retain(|_, secret| !secret.is_null());
                     if !inputs.is_empty() {
-                        map.insert("encryptedValues".into(), Value::Object(inputs));
+                        map.insert("encryptedValues".into(), Object(inputs));
                     }
                 }
                 let special = match parent {
@@ -587,39 +588,39 @@ enum LogicalSecretKey {
 impl LogicalSecretKey {
     fn other_container(&self) -> Option<Self> {
         let flip = |c: ConfigContainer| match c {
-            ConfigContainer::Instances => ConfigContainer::RecentlyClosed,
-            ConfigContainer::RecentlyClosed => ConfigContainer::Instances,
+            Instances => RecentlyClosed,
+            RecentlyClosed => Instances,
         };
         match self {
-            Self::SpecialTask {
+            SpecialTaskKey {
                 container,
                 instance_id,
                 task_id,
                 option_key,
                 field,
-            } => Some(Self::SpecialTask {
+            } => Some(SpecialTaskKey {
                 container: flip(*container),
                 instance_id: instance_id.clone(),
                 task_id: task_id.clone(),
                 option_key: option_key.clone(),
                 field: field.clone(),
             }),
-            Self::PreAction {
+            PreActionKey {
                 container,
                 instance_id,
                 action_key,
-            } => Some(Self::PreAction {
+            } => Some(PreActionKey {
                 container: flip(*container),
                 instance_id: instance_id.clone(),
                 action_key: action_key.clone(),
             }),
-            Self::PasswordOption {
+            PasswordOptionKey {
                 container,
                 instance_id,
                 task_id,
                 option_key,
                 input_name,
-            } => Some(Self::PasswordOption {
+            } => Some(PasswordOptionKey {
                 container: flip(*container),
                 instance_id: instance_id.clone(),
                 task_id: task_id.clone(),
@@ -682,7 +683,7 @@ fn scan_locked_snapshot_with_slot(
     config: &Value,
 ) -> (LockedSnapshot, CipherSlot) {
     let empty_skips = HashSet::new();
-    let mut cipher = ConfigCipher::new(store, project, Operation::Open, &empty_skips, false);
+    let mut cipher = ConfigCipher::new(store, project, Open, &empty_skips, false);
     let mut snap = LockedSnapshot::default();
     let mut legacy_candidates: Vec<(LogicalSecretKey, LockedSecretScope, String, String)> =
         Vec::new();
@@ -699,9 +700,7 @@ fn scan_locked_snapshot_with_slot(
                     }
                     Err(err) => {
                         snap.has_locked_v2 = true;
-                        if err.kind == SecretErrorKind::StoreUnavailable
-                            && snap.store_error.is_none()
-                        {
+                        if err.kind == StoreUnavailable && snap.store_error.is_none() {
                             snap.store_error = Some(err.message.clone());
                         }
                         snap.ordered.push(LockedSecretEntry {
@@ -737,12 +736,12 @@ fn scan_locked_snapshot_with_slot(
             let empty_id_index = channel_id.is_empty().then_some(idx);
             for field in ["url", "headers", "body", "appSecret"] {
                 if let Some(raw) = channel.get(field).and_then(Value::as_str) {
-                    let key = LogicalSecretKey::ExternalNotification {
+                    let key = ExternalNotificationKey {
                         channel_id: channel_id.clone(),
                         empty_id_index,
                         field: field.to_string(),
                     };
-                    let scope = LockedSecretScope::ExternalNotification {
+                    let scope = ExternalNotificationScope {
                         channel_id: channel_id.clone(),
                         index: idx,
                     };
@@ -759,7 +758,7 @@ fn scan_locked_snapshot_with_slot(
     }
 
     // 2. instances & recentlyClosed
-    for container in [ConfigContainer::Instances, ConfigContainer::RecentlyClosed] {
+    for container in [Instances, RecentlyClosed] {
         let Some(instances) = config.get(container.key()).and_then(Value::as_array) else {
             continue;
         };
@@ -772,12 +771,12 @@ fn scan_locked_snapshot_with_slot(
                 .and_then(|a| a.get("args"))
                 .and_then(Value::as_str)
             {
-                let key = LogicalSecretKey::PreAction {
+                let key = PreActionKey {
                     container,
                     instance_id: instance_id.clone(),
                     action_key: LEGACY_PREACTION_KEY.to_string(),
                 };
-                let scope = LockedSecretScope::PreAction {
+                let scope = PreActionScope {
                     container,
                     instance_id: instance_id.clone(),
                     action_key: LEGACY_PREACTION_KEY.to_string(),
@@ -794,12 +793,12 @@ fn scan_locked_snapshot_with_slot(
                         continue;
                     };
                     let (action_key, legacy_without_id) = preaction_key_for_array(action, idx);
-                    let key = LogicalSecretKey::PreAction {
+                    let key = PreActionKey {
                         container,
                         instance_id: instance_id.clone(),
                         action_key: action_key.clone(),
                     };
-                    let scope = LockedSecretScope::PreAction {
+                    let scope = PreActionScope {
                         container,
                         instance_id: instance_id.clone(),
                         action_key,
@@ -829,14 +828,14 @@ fn scan_locked_snapshot_with_slot(
                                 .and_then(|v| v.get(field))
                                 .and_then(Value::as_str)
                             {
-                                let key = LogicalSecretKey::SpecialTask {
+                                let key = SpecialTaskKey {
                                     container,
                                     instance_id: instance_id.clone(),
                                     task_id: task_id.clone(),
                                     option_key: opt_key.clone(),
                                     field: field.to_string(),
                                 };
-                                let scope = LockedSecretScope::SpecialTask {
+                                let scope = SpecialTaskScope {
                                     container,
                                     instance_id: instance_id.clone(),
                                     task_id: task_id.clone(),
@@ -851,14 +850,14 @@ fn scan_locked_snapshot_with_slot(
                         {
                             for (input_name, secret) in enc_map {
                                 if let Some(raw) = secret.as_str() {
-                                    let key = LogicalSecretKey::PasswordOption {
+                                    let key = PasswordOptionKey {
                                         container,
                                         instance_id: instance_id.clone(),
                                         task_id: task_id.clone(),
                                         option_key: opt_key.clone(),
                                         input_name: input_name.clone(),
                                     };
-                                    let scope = LockedSecretScope::PasswordOption {
+                                    let scope = PasswordOptionScope {
                                         container,
                                         instance_id: instance_id.clone(),
                                         task_id: task_id.clone(),
@@ -886,11 +885,11 @@ fn scan_locked_snapshot_with_slot(
             if let Some(enc_map) = opt_val.get("encryptedValues").and_then(Value::as_object) {
                 for (input_name, secret) in enc_map {
                     if let Some(raw) = secret.as_str() {
-                        let key = LogicalSecretKey::GlobalPasswordOption {
+                        let key = GlobalPasswordOptionKey {
                             option_key: opt_key.clone(),
                             input_name: input_name.clone(),
                         };
-                        let scope = LockedSecretScope::GlobalPasswordOption {
+                        let scope = GlobalPasswordOptionScope {
                             option_key: opt_key.clone(),
                         };
                         check_v2(
@@ -951,14 +950,14 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
             let channel_id = channel["id"].as_str().unwrap_or_default().to_string();
             let empty_id_index = channel_id.is_empty().then_some(idx);
             for field in ["url", "headers", "body", "appSecret"] {
-                let key = LogicalSecretKey::ExternalNotification {
+                let key = ExternalNotificationKey {
                     channel_id: channel_id.clone(),
                     empty_id_index,
                     field: field.to_string(),
                 };
                 if is_locked(&key) {
                     if let Some(slot) = channel.get_mut(field) {
-                        *slot = Value::String(String::new());
+                        *slot = JsonString(String::new());
                     }
                     skip_paths.insert(format!(
                         "/settings/externalNotification/configs/{idx}/{field}"
@@ -968,7 +967,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
         }
     }
 
-    for container in [ConfigContainer::Instances, ConfigContainer::RecentlyClosed] {
+    for container in [Instances, RecentlyClosed] {
         let Some(instances) = config
             .get_mut(container.key())
             .and_then(Value::as_array_mut)
@@ -978,14 +977,14 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
         for (inst_idx, inst) in instances.iter_mut().enumerate() {
             let instance_id = inst["id"].as_str().unwrap_or_default().to_string();
 
-            let singular_key = LogicalSecretKey::PreAction {
+            let singular_key = PreActionKey {
                 container,
                 instance_id: instance_id.clone(),
                 action_key: LEGACY_PREACTION_KEY.to_string(),
             };
             if is_locked(&singular_key) {
                 if let Some(slot) = inst.get_mut("preAction").and_then(|a| a.get_mut("args")) {
-                    *slot = Value::String(String::new());
+                    *slot = JsonString(String::new());
                 }
                 skip_paths.insert(format!("/{}/{inst_idx}/preAction/args", container.key()));
             }
@@ -993,14 +992,14 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
             if let Some(actions) = inst.get_mut("preActions").and_then(Value::as_array_mut) {
                 for (act_idx, action) in actions.iter_mut().enumerate() {
                     let (action_key, _) = preaction_key_for_array(action, act_idx);
-                    let key = LogicalSecretKey::PreAction {
+                    let key = PreActionKey {
                         container,
                         instance_id: instance_id.clone(),
                         action_key,
                     };
                     if is_locked(&key) {
                         if let Some(slot) = action.get_mut("args") {
-                            *slot = Value::String(String::new());
+                            *slot = JsonString(String::new());
                         }
                         skip_paths.insert(format!(
                             "/{}/{inst_idx}/preActions/{act_idx}/args",
@@ -1024,7 +1023,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
                             _ => None,
                         };
                         if let Some(field) = special {
-                            let key = LogicalSecretKey::SpecialTask {
+                            let key = SpecialTaskKey {
                                 container,
                                 instance_id: instance_id.clone(),
                                 task_id: task_id.clone(),
@@ -1035,7 +1034,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
                                 if let Some(slot) =
                                     opt_val.get_mut("values").and_then(|v| v.get_mut(field))
                                 {
-                                    *slot = Value::String(String::new());
+                                    *slot = JsonString(String::new());
                                 }
                                 skip_paths.insert(format!(
                                     "/{}/{inst_idx}/tasks/{task_idx}/optionValues/{opt_key}/values/{field}",
@@ -1049,7 +1048,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
                         {
                             let mut masked_inputs = Vec::new();
                             for input_name in enc_map.keys() {
-                                let key = LogicalSecretKey::PasswordOption {
+                                let key = PasswordOptionKey {
                                     container,
                                     instance_id: instance_id.clone(),
                                     task_id: task_id.clone(),
@@ -1071,7 +1070,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
                                 opt_val.get_mut("values").and_then(Value::as_object_mut)
                             {
                                 for input_name in masked_inputs {
-                                    vals.insert(input_name, Value::String(String::new()));
+                                    vals.insert(input_name, JsonString(String::new()));
                                 }
                             }
                         }
@@ -1092,7 +1091,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
             {
                 let mut masked_inputs = Vec::new();
                 for input_name in enc_map.keys() {
-                    let key = LogicalSecretKey::GlobalPasswordOption {
+                    let key = GlobalPasswordOptionKey {
                         option_key: opt_key.clone(),
                         input_name: input_name.clone(),
                     };
@@ -1108,7 +1107,7 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
                 }
                 if let Some(vals) = opt_val.get_mut("values").and_then(Value::as_object_mut) {
                     for input_name in masked_inputs {
-                        vals.insert(input_name, Value::String(String::new()));
+                        vals.insert(input_name, JsonString(String::new()));
                     }
                 }
             }
@@ -1157,14 +1156,8 @@ fn open_lenient_with_store(
     remove_legacy_webhooks(&mut config);
     let (snap, loaded_slot) = scan_locked_snapshot_with_slot(store, project, &config);
     let skip_paths = mask_locked_fields_for_open(&mut config, &snap);
-    let mut opener = ConfigCipher::with_cipher_slot(
-        store,
-        project,
-        Operation::Open,
-        &skip_paths,
-        false,
-        loaded_slot,
-    );
+    let mut opener =
+        ConfigCipher::with_cipher_slot(store, project, Open, &skip_paths, false, loaded_slot);
     if let Err(err) = opener.walk(&mut config, "", "") {
         log::warn!(
             "config_secrets: lenient open encountered unexpected error: {}",
@@ -1232,14 +1225,14 @@ fn apply_reset_locked_with_snapshot(
             let empty_id_index = channel_id.is_empty().then_some(idx);
             let mut cleared_critical = false;
             for field in ["url", "headers", "body", "appSecret"] {
-                let key = LogicalSecretKey::ExternalNotification {
+                let key = ExternalNotificationKey {
                     channel_id: channel_id.clone(),
                     empty_id_index,
                     field: field.to_string(),
                 };
                 if is_locked_v2(&key) {
                     if let Some(slot) = channel.get_mut(field) {
-                        *slot = Value::String(String::new());
+                        *slot = JsonString(String::new());
                     }
                     if matches!(field, "url" | "appSecret") {
                         cleared_critical = true;
@@ -1248,13 +1241,13 @@ fn apply_reset_locked_with_snapshot(
             }
             if cleared_critical {
                 if let Some(obj) = channel.as_object_mut() {
-                    obj.insert("enabled".into(), Value::Bool(false));
+                    obj.insert("enabled".into(), Bool(false));
                 }
             }
         }
     }
 
-    for container in [ConfigContainer::Instances, ConfigContainer::RecentlyClosed] {
+    for container in [Instances, RecentlyClosed] {
         let Some(instances) = config
             .get_mut(container.key())
             .and_then(Value::as_array_mut)
@@ -1264,28 +1257,28 @@ fn apply_reset_locked_with_snapshot(
         for inst in instances {
             let instance_id = inst["id"].as_str().unwrap_or_default().to_string();
 
-            let singular_key = LogicalSecretKey::PreAction {
+            let singular_key = PreActionKey {
                 container,
                 instance_id: instance_id.clone(),
                 action_key: LEGACY_PREACTION_KEY.to_string(),
             };
             if is_locked_v2(&singular_key) {
                 if let Some(slot) = inst.get_mut("preAction").and_then(|a| a.get_mut("args")) {
-                    *slot = Value::String(String::new());
+                    *slot = JsonString(String::new());
                 }
             }
 
             if let Some(actions) = inst.get_mut("preActions").and_then(Value::as_array_mut) {
                 for (act_idx, action) in actions.iter_mut().enumerate() {
                     let (action_key, _) = preaction_key_for_array(action, act_idx);
-                    let key = LogicalSecretKey::PreAction {
+                    let key = PreActionKey {
                         container,
                         instance_id: instance_id.clone(),
                         action_key,
                     };
                     if is_locked_v2(&key) {
                         if let Some(slot) = action.get_mut("args") {
-                            *slot = Value::String(String::new());
+                            *slot = JsonString(String::new());
                         }
                     }
                 }
@@ -1305,7 +1298,7 @@ fn apply_reset_locked_with_snapshot(
                             _ => None,
                         };
                         if let Some(field) = special {
-                            let key = LogicalSecretKey::SpecialTask {
+                            let key = SpecialTaskKey {
                                 container,
                                 instance_id: instance_id.clone(),
                                 task_id: task_id.clone(),
@@ -1316,7 +1309,7 @@ fn apply_reset_locked_with_snapshot(
                                 if let Some(slot) =
                                     opt_val.get_mut("values").and_then(|v| v.get_mut(field))
                                 {
-                                    *slot = Value::String(String::new());
+                                    *slot = JsonString(String::new());
                                 }
                             }
                         }
@@ -1325,7 +1318,7 @@ fn apply_reset_locked_with_snapshot(
                             .and_then(Value::as_object_mut)
                         {
                             enc_map.retain(|input_name, _| {
-                                let key = LogicalSecretKey::PasswordOption {
+                                let key = PasswordOptionKey {
                                     container,
                                     instance_id: instance_id.clone(),
                                     task_id: task_id.clone(),
@@ -1354,7 +1347,7 @@ fn apply_reset_locked_with_snapshot(
                 .and_then(Value::as_object_mut)
             {
                 enc_map.retain(|input_name, _| {
-                    let key = LogicalSecretKey::GlobalPasswordOption {
+                    let key = GlobalPasswordOptionKey {
                         option_key: opt_key.clone(),
                         input_name: input_name.clone(),
                     };
@@ -1419,7 +1412,7 @@ fn seal_preserving_locked_with_store_and_view(
         // was temporarily locked) and the store has since recovered so baseline v2 secrets are
         // now decryptable, refuse to overwrite them with the client's blanked "" fields.
         if client_in_degraded_view
-            && operation == Operation::Seal
+            && operation == Seal
             && (snap.decrypted_v2_count > 0 || snap.has_legacy_candidates)
         {
             return Err(SecretError::stale_degraded_view());
@@ -1463,7 +1456,7 @@ fn seal_preserving_locked_with_store_and_view(
             let (channel_id, empty_id_index) =
                 if let Some(orig_idx) = parse_legacy_channel_index(&raw_channel_id) {
                     if let Some(obj) = channel.as_object_mut() {
-                        obj.insert("id".into(), Value::String(String::new()));
+                        obj.insert("id".into(), JsonString(String::new()));
                     }
                     (String::new(), Some(orig_idx))
                 } else {
@@ -1471,7 +1464,7 @@ fn seal_preserving_locked_with_store_and_view(
                     (raw_channel_id, empty_idx)
                 };
             for field in ["url", "headers", "body", "appSecret"] {
-                let key = LogicalSecretKey::ExternalNotification {
+                let key = ExternalNotificationKey {
                     channel_id: channel_id.clone(),
                     empty_id_index,
                     field: field.to_string(),
@@ -1485,7 +1478,7 @@ fn seal_preserving_locked_with_store_and_view(
                     .unwrap_or_default();
                 if current.is_empty() || current == rec.raw_value {
                     if let Some(obj) = channel.as_object_mut() {
-                        obj.insert(field.to_string(), Value::String(rec.raw_value.clone()));
+                        obj.insert(field.to_string(), JsonString(rec.raw_value.clone()));
                         matched_keys.insert(matched_key);
                         skip_paths.insert(format!(
                             "/settings/externalNotification/configs/{idx}/{field}"
@@ -1499,7 +1492,7 @@ fn seal_preserving_locked_with_store_and_view(
     }
 
     // 2. Backfill instances & recentlyClosed
-    for container in [ConfigContainer::Instances, ConfigContainer::RecentlyClosed] {
+    for container in [Instances, RecentlyClosed] {
         let Some(instances) = incoming
             .get_mut(container.key())
             .and_then(Value::as_array_mut)
@@ -1511,7 +1504,7 @@ fn seal_preserving_locked_with_store_and_view(
 
             // 2a. singular preAction
             if let Some(pre_action) = inst.get_mut("preAction").and_then(Value::as_object_mut) {
-                let key = LogicalSecretKey::PreAction {
+                let key = PreActionKey {
                     container,
                     instance_id: instance_id.clone(),
                     action_key: LEGACY_PREACTION_KEY.to_string(),
@@ -1522,7 +1515,7 @@ fn seal_preserving_locked_with_store_and_view(
                         .and_then(Value::as_str)
                         .unwrap_or_default();
                     if current.is_empty() || current == rec.raw_value {
-                        pre_action.insert("args".into(), Value::String(rec.raw_value.clone()));
+                        pre_action.insert("args".into(), JsonString(rec.raw_value.clone()));
                         matched_keys.insert(matched_key);
                         skip_paths
                             .insert(format!("/{}/{inst_idx}/preAction/args", container.key()));
@@ -1536,7 +1529,7 @@ fn seal_preserving_locked_with_store_and_view(
             if let Some(actions) = inst.get_mut("preActions").and_then(Value::as_array_mut) {
                 for (act_idx, action) in actions.iter_mut().enumerate() {
                     let (action_key, _) = preaction_key_for_array(action, act_idx);
-                    let key = LogicalSecretKey::PreAction {
+                    let key = PreActionKey {
                         container,
                         instance_id: instance_id.clone(),
                         action_key,
@@ -1548,7 +1541,7 @@ fn seal_preserving_locked_with_store_and_view(
                             .unwrap_or_default();
                         if current.is_empty() || current == rec.raw_value {
                             if let Some(obj) = action.as_object_mut() {
-                                obj.insert("args".into(), Value::String(rec.raw_value.clone()));
+                                obj.insert("args".into(), JsonString(rec.raw_value.clone()));
                                 matched_keys.insert(matched_key);
                                 skip_paths.insert(format!(
                                     "/{}/{inst_idx}/preActions/{act_idx}/args",
@@ -1571,7 +1564,7 @@ fn seal_preserving_locked_with_store_and_view(
                     let mut pw_by_opt: HashMap<(String, String), (LogicalSecretKey, String)> =
                         HashMap::new();
                     for (k, rec) in &snap.records {
-                        if let LogicalSecretKey::PasswordOption {
+                        if let PasswordOptionKey {
                             container: rec_container,
                             instance_id: rid,
                             task_id: rtid,
@@ -1616,7 +1609,7 @@ fn seal_preserving_locked_with_store_and_view(
                             _ => None,
                         };
                         if let Some(field) = special {
-                            let key = LogicalSecretKey::SpecialTask {
+                            let key = SpecialTaskKey {
                                 container,
                                 instance_id: instance_id.clone(),
                                 task_id: task_id.clone(),
@@ -1637,7 +1630,7 @@ fn seal_preserving_locked_with_store_and_view(
                                         if let Some(vals_obj) = vals.as_object_mut() {
                                             vals_obj.insert(
                                                 field.to_string(),
-                                                Value::String(rec.raw_value.clone()),
+                                                JsonString(rec.raw_value.clone()),
                                             );
                                             matched_keys.insert(matched_key);
                                             skip_paths.insert(format!(
@@ -1684,7 +1677,7 @@ fn seal_preserving_locked_with_store_and_view(
                                     .entry("encryptedValues")
                                     .or_insert_with(|| serde_json::json!({}));
                                 if let Some(enc_obj) = enc_map.as_object_mut() {
-                                    enc_obj.insert(input_name.clone(), Value::String(raw_value));
+                                    enc_obj.insert(input_name.clone(), JsonString(raw_value));
                                     matched_keys.insert(matched_key);
                                     skip_paths.insert(format!(
                                         "/{}/{inst_idx}/tasks/{task_idx}/optionValues/{opt_key}/encryptedValues/{input_name}",
@@ -1704,7 +1697,7 @@ fn seal_preserving_locked_with_store_and_view(
         .records
         .iter()
         .filter_map(|(k, rec)| match k {
-            LogicalSecretKey::GlobalPasswordOption {
+            GlobalPasswordOptionKey {
                 option_key,
                 input_name,
             } => Some((
@@ -1746,7 +1739,7 @@ fn seal_preserving_locked_with_store_and_view(
                             .entry("encryptedValues")
                             .or_insert_with(|| serde_json::json!({}));
                         if let Some(enc_obj) = enc_map.as_object_mut() {
-                            enc_obj.insert(input_name.clone(), Value::String(raw_value));
+                            enc_obj.insert(input_name.clone(), JsonString(raw_value));
                             matched_keys.insert(matched_key);
                             skip_paths.insert(format!(
                                 "/globalOptionValues/{opt_key}/encryptedValues/{input_name}"
@@ -1843,11 +1836,11 @@ pub fn action_arguments(project: &str, args: &str) -> Result<String, String> {
 
 /// Authenticate a field using the same context used at commit.
 fn open_field(project: &str, text: &str, context: &str) -> Result<String, String> {
-    let mut field = Value::String(text.to_owned());
-    ConfigCipher::new(store(), project, Operation::Open, &HashSet::new(), false)
+    let mut field = JsonString(text.to_owned());
+    ConfigCipher::new(store(), project, Open, &HashSet::new(), false)
         .field(&mut field, context, "")?;
     match field {
-        Value::String(s) => Ok(s),
+        JsonString(s) => Ok(s),
         _ => Err(INVALID.into()),
     }
 }
@@ -1855,7 +1848,7 @@ fn open_field(project: &str, text: &str, context: &str) -> Result<String, String
 /// Decrypt only the channel selected for delivery.
 pub fn notification(project: &str, channel: &Value) -> Result<Value, String> {
     let mut copy = serde_json::json!({"externalNotification":{"configs":[channel]}});
-    transform(project, &mut copy, Operation::Open)?;
+    transform(project, &mut copy, Open)?;
     Ok(copy["externalNotification"]["configs"][0].take())
 }
 
@@ -1863,13 +1856,15 @@ pub fn notification(project: &str, channel: &Value) -> Result<Value, String> {
 fn store() -> &'static dyn CredentialStore {
     #[cfg(test)]
     {
-        static KEYS: std::sync::LazyLock<crate::credential::tests::MemoryStore> =
-            std::sync::LazyLock::new(Default::default);
+        use crate::credential::tests::MemoryStore;
+        use std::sync::LazyLock;
+        static KEYS: LazyLock<MemoryStore> = LazyLock::new(Default::default);
         &*KEYS
     }
     #[cfg(not(test))]
     {
-        &crate::keychain::OsCredentialStore
+        use crate::keychain::OsCredentialStore;
+        &OsCredentialStore
     }
 }
 
@@ -1877,25 +1872,27 @@ fn store() -> &'static dyn CredentialStore {
 mod tests {
     use super::seal::protect_inputs;
     use super::*;
+    use crate::CommitError::Invalid;
     use serde_json::json;
+    use Change::Replace;
 
     #[test]
     fn missing_or_replaced_project_key_cannot_silently_rekey_a_live_snapshot() {
         let pin = ProjectKey::default();
         let config = json!({"preActions":[{"args":"private"}]});
         let saved = pin
-            .prepare("isolated", None, &json!({}), Change::Replace(config))
+            .prepare("isolated", None, &json!({}), Replace(config))
             .unwrap();
         store().delete("config-v2:isolated").unwrap();
         assert!(pin
-            .prepare("isolated", None, &saved.config, Change::Replace(json!({})))
+            .prepare("isolated", None, &saved.config, Replace(json!({})))
             .is_err());
         assert!(store().get("config-v2:isolated").unwrap().is_none());
         store()
             .set("config-v2:isolated", &STANDARD.encode([0u8; 32]))
             .unwrap();
         assert!(pin
-            .prepare("isolated", None, &saved.config, Change::Replace(json!({})))
+            .prepare("isolated", None, &saved.config, Replace(json!({})))
             .is_err());
     }
 
@@ -1906,10 +1903,10 @@ mod tests {
             "login":{"values":{"pin":"sample"}}
         }}]}]});
         let skips = HashSet::new();
-        let cipher = |locked| ConfigCipher::new(store(), "closed", Operation::Seal, &skips, locked);
+        let cipher = |locked| ConfigCipher::new(store(), "closed", Seal, &skips, locked);
         assert!(matches!(
             protect_inputs(&mut cipher(true), &pi, &mut config.clone()),
-            Err(crate::CommitError::Invalid("mixedKeyRejected"))
+            Err(Invalid("mixedKeyRejected"))
         ));
         protect_inputs(&mut cipher(false), &pi, &mut config).unwrap();
         let login = &config["recentlyClosed"][0]["tasks"][0]["optionValues"]["login"];
@@ -1923,18 +1920,13 @@ mod tests {
     #[test]
     fn migrates_legacy_inputs_and_notifications_once() {
         let key = b"MXU-INPUT-MaaPetit-login-pin";
-        let encoded = STANDARD.encode(
-            b"sample"
-                .iter()
-                .zip(key)
-                .map(|(a, b)| a ^ b)
-                .collect::<Vec<_>>(),
-        );
+        let bytes: Vec<_> = b"sample".iter().zip(key).map(|(a, b)| a ^ b).collect();
+        let encoded = STANDARD.encode(bytes);
         let mut saved = json!({"globalOptionValues":{"login":{"encryptedValues":{"pin":encoded}}},
             "settings":{"externalNotification":{"configs":[{"id":"channel","url":"enc:v1:JSwhXT11e2YjMSIsJCUqYEQjFwA8DBA="}]}}});
-        transform("MaaPetit", &mut saved, Operation::MigrateStored).unwrap();
+        transform("MaaPetit", &mut saved, MigrateStored).unwrap();
         let sealed = saved.clone();
-        transform("MaaPetit", &mut saved, Operation::MigrateStored).unwrap();
+        transform("MaaPetit", &mut saved, MigrateStored).unwrap();
         assert_eq!(saved, sealed);
         let pin = saved["globalOptionValues"]["login"]["encryptedValues"]["pin"]
             .as_str()
