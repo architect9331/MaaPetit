@@ -776,6 +776,78 @@ fn wanted_offers_are_uncached_and_never_persist_tokens() {
         );
     });
 }
+fn my_posts_request(tokens: Value) -> AggregatorFetchRequest {
+    serde_json::from_value(json!({"endpoint":"my_posts","ownerTokens":tokens})).unwrap()
+}
+#[test]
+fn my_posts_sends_grouped_tokens_once_and_never_caches_them() {
+    runtime(async {
+        let dir = std::env::temp_dir().join(format!(
+            "aggregator-my-posts-test-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let (s, m) = fixture(Some(dir.clone())).await;
+        *m.body.lock().unwrap() = json!({"success":true,"data":{"items":[{"id":"post-1","type":"gelian_shop","title":"fixture","ownerToken":"secret","nested":{"owner_token":"secret"}}],"matchedByStarCode":false}});
+        let r = my_posts_request(json!({
+            "tickets":[" ticket-owner ","ticket-owner",""],
+            "shop":["shop-owner"],
+            "consignment":["consignment-owner"],
+            "featuredFlowers":["flower-owner"]
+        }));
+        for _ in 0..2 {
+            let result = s.fetch(r.clone()).await.unwrap();
+            assert_eq!(result.source, "network_fresh");
+            assert_eq!(result.cache_key, "my_posts");
+            assert!(result.etag.is_none());
+            assert_eq!(result.data["items"][0]["id"], "post-1");
+            assert!(result.data.get("matchedByStarCode").is_none());
+            assert!(!serde_json::to_string(&result).unwrap().contains("secret"));
+        }
+        assert_eq!(m.calls.load(Ordering::Relaxed), 2);
+        let (method, path, body) = m.requests.lock().unwrap()[0].clone();
+        assert_eq!((method.as_str(), path.as_str()), ("POST", "/api/my-posts"));
+        assert_eq!(
+            body,
+            json!({"tokens":{"tickets":["ticket-owner"],"shop":["shop-owner"],"wanted":[],"consignment":["consignment-owner"],"featuredFlowers":["flower-owner"]}})
+        );
+        assert_eq!(s.status().await.memory_entries, 0);
+        assert!(!dir.join("snapshot.json").exists());
+    });
+}
+#[test]
+fn my_posts_without_tokens_skips_the_network() {
+    runtime(async {
+        let (s, m) = fixture(None).await;
+        for tokens in [json!({}), json!({"shop":["  "],"wanted":[]})] {
+            let result = s.fetch(my_posts_request(tokens)).await.unwrap();
+            assert_eq!(result.data, json!({"items":[]}));
+        }
+        let result = s.fetch(request(AggregatorEndpoint::MyPosts)).await.unwrap();
+        assert_eq!(result.data, json!({"items":[]}));
+        assert_eq!(m.calls.load(Ordering::Relaxed), 0);
+    });
+}
+#[test]
+fn my_posts_rejects_bad_tokens_before_network_and_skips_backoff() {
+    runtime(async {
+        let (s, m) = fixture(None).await;
+        assert!(serde_json::from_value::<AggregatorFetchRequest>(
+            json!({"endpoint":"my_posts","ownerTokens":{"evil":["x"]}})
+        )
+        .is_err());
+        let too_many: Vec<String> = (0..=MY_POSTS_TOKENS_PER_GROUP).map(|i| format!("owner-{i}")).collect();
+        for tokens in [json!({"shop":["x".repeat(513)]}), json!({"wanted":too_many})] {
+            let error = s.fetch(my_posts_request(tokens)).await.unwrap_err();
+            assert_eq!(error.code, "INVALID_REQUEST");
+        }
+        assert_eq!(m.calls.load(Ordering::Relaxed), 0);
+        m.status.store(500, Ordering::Relaxed);
+        let error = s.fetch(my_posts_request(json!({"shop":["owner"]}))).await.unwrap_err();
+        assert_eq!(error.code, "UPSTREAM_UNAVAILABLE");
+        assert!(s.status().await.backoff_until.is_none());
+    });
+}
 #[test]
 fn reset_purges_disk_memory_and_denies_old_stale_under_backoff() {
     runtime(async {
