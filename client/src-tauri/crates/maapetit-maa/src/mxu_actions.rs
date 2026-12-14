@@ -2,14 +2,12 @@
 //!
 //! 提供 MXU 特有的自定义动作实现，如 MXU_SLEEP 等
 
-use std::sync::Arc;
 
 use chrono::TimeZone;
 use log::{info, warn};
 use maa_framework::custom::FnAction;
 use maa_framework::resource::Resource;
 
-use crate::events::EventBus;
 
 // ============================================================================
 // MXU_SLEEP Custom Action
@@ -957,7 +955,6 @@ fn execute_power_set_mute(muted: bool) -> bool {
 /// 在资源创建后调用此函数
 pub fn register_all_mxu_actions(
     resource: &Resource,
-    events: &Arc<EventBus>,
     stop: impl Fn(i64) -> bool + Send + Sync + 'static,
 ) -> Result<(), String> {
     let mut failed_count = 0;

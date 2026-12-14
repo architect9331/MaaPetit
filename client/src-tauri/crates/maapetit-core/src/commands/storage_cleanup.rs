@@ -424,7 +424,7 @@ pub fn rotate_active_maafw_log_if_oversized(
     debug_dir: &Path,
     min_bytes: u64,
 ) -> bool {
-    if maapetit_maa::ensure_loaded(state).is_err() {
+    if state.library.ensure_loaded().is_err() {
         return false;
     }
     let lock = ACTIVE_LOG_ROTATE_LOCK.get_or_init(|| Mutex::new(()));

@@ -286,7 +286,7 @@ pub fn run() {
             }
 
             // 启动、手动初始化和安装运行库后的重试共用加载状态。
-            if let Err(error) = maapetit_maa::load_maa_library(&maa_state, None) {
+            if let Err(error) = maa_state.library.load(None) {
                 log::error!("MaaFramework startup initialization failed: {}", error);
             }
 

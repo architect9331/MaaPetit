@@ -17,7 +17,7 @@ pub(super) async fn get_maa_state(State(state): State<WebState>) -> impl IntoRes
 /// GET /api/maa/initialized
 /// 返回 Maa 库初始化状态及版本号
 pub(super) async fn get_maa_initialized(State(state): State<WebState>) -> impl IntoResponse {
-    let version = match maapetit_maa::initialized_version(&state.maa_state) {
+    let version = match state.maa_state.library.initialized_version() {
         Ok(version) => version,
         Err(error) => {
             log::error!(

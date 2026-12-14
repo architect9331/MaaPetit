@@ -125,7 +125,7 @@ pub fn is_workstation_locked() -> bool {
 
 #[tauri::command]
 pub fn maa_set_save_draw(state: State<'_, Arc<MaaState>>, enabled: bool) -> Result<bool, String> {
-    maapetit_maa::maa_set_save_draw(&state, enabled)
+    state.library.set_save_draw(enabled)
 }
 
 #[tauri::command]
@@ -191,14 +191,14 @@ pub async fn run_pretask(
 #[tauri::command]
 pub async fn retry_load_maa_library(state: State<'_, Arc<MaaState>>) -> Result<String, String> {
     info!("retry_load_maa_library");
-    maapetit_maa::load_maa_library(&state, None)
+    state.library.load(None)
 }
 
 #[tauri::command]
 pub fn get_maa_library_failure(
     state: State<'_, Arc<MaaState>>,
 ) -> Result<Option<FailureNotice>, String> {
-    maapetit_maa::maa_library_failure(&state)
+    state.library.failure_notice()
 }
 
 #[tauri::command]

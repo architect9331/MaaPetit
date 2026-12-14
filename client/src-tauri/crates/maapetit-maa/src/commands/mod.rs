@@ -2,10 +2,12 @@
 
 pub(crate) mod types;
 pub(crate) mod utils;
+pub(crate) mod library_path;
 
 pub(crate) mod library_diagnostics;
 pub(crate) mod maa_agent;
 pub(crate) mod maa_core;
+pub(crate) mod discovery;
 pub(crate) mod maa_library;
 pub(crate) mod state;
 pub(crate) mod update;

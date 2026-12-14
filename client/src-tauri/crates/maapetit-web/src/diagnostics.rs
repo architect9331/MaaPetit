@@ -75,7 +75,7 @@ pub(super) async fn draw(
     State(state): State<WebState>,
     Json(request): Json<Draw>,
 ) -> impl IntoResponse {
-    maapetit_maa::maa_set_save_draw(&state.maa_state, request.enabled)
+    state.maa_state.library.set_save_draw(request.enabled)
         .map(Json)
         .map_err(|_| StatusCode::CONFLICT)
 }

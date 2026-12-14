@@ -15,7 +15,6 @@ use serde_json::{json, Value};
 
 use maapetit_hdr::ManagedController;
 
-use super::maa_library;
 use super::types::MaaState;
 use maapetit_storage as utils;
 
@@ -697,7 +696,7 @@ pub async fn aggregator_capture_shop_item_impl(
 ) -> Result<ShopOcrCaptureResult, String> {
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
-        maa_library::ensure_loaded(&state).map_err(|_| ERR_MAA_UNAVAILABLE.to_string())?;
+        state.library.ensure_loaded().map_err(|_| ERR_MAA_UNAVAILABLE.to_string())?;
         let image = match capture_via_existing_instance(&state) {
             Some(img) if img.width() > 0 && img.height() > 0 => img,
             _ => capture_via_win32_window()?,

@@ -108,3 +108,36 @@ pub fn clear_instance_logs(state: &MaaState, instance_id: &str) -> Result<(), St
     buffer.clear_instance(instance_id);
     Ok(())
 }
+
+use log::debug;
+use std::time::Instant;
+pub fn acquire_window_hold(state: &MaaState, instance_id: &str) -> Result<u64, String> {
+    let hold_id = state
+        .window_holds
+        .lock()
+        .map_err(|e| e.to_string())?
+        .acquire(instance_id, Instant::now())?;
+    debug!(
+        "Window hold {} acquired for instance {}",
+        hold_id, instance_id
+    );
+    Ok(hold_id)
+}
+
+pub fn release_window_hold(state: &MaaState, hold_id: u64) -> Result<(), String> {
+    state
+        .window_holds
+        .lock()
+        .map_err(|e| e.to_string())?
+        .release(hold_id);
+    debug!("Window hold {} released", hold_id);
+    Ok(())
+}
+
+pub fn is_window_held(state: &MaaState, instance_id: &str) -> Result<bool, String> {
+    Ok(state
+        .window_holds
+        .lock()
+        .map_err(|e| e.to_string())?
+        .is_held(instance_id, Instant::now()))
+}

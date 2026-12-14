@@ -8,7 +8,7 @@ use std::path::Path;
 #[cfg(windows)]
 use std::path::PathBuf;
 
-use super::utils::maa_library_filename;
+use super::library_path::maa_library_filename;
 
 #[derive(Clone, Serialize)]
 pub struct FailureNotice {

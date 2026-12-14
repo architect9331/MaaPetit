@@ -267,7 +267,7 @@ fn run(cli: &Cli, dirs: &RuntimeDirs) -> Result<(), String> {
             .map_err(|err| format!("Failed to initialize aggregator state: {err}"))?,
     );
 
-    match maapetit_maa::load_maa_library(&maa_state, None) {
+    match maa_state.library.load(None) {
         Ok(version) => log::info!("MaaFramework loaded, version: {version}"),
         Err(err) => {
             log::error!(
