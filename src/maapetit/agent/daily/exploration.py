@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+import random
 import re
 import time as wall_time
 from typing import TYPE_CHECKING
@@ -1786,7 +1787,7 @@ class Exploration(Runtime):
                 self.log("缺少咬钩图标模板（resource/image/fishing/bite_icon.png），自动提竿将跳过。")
                 fishing_on = False
         if auto_eat_on:
-            from maapetit.agent.food_vision import FoodVision, VK_Z, dismiss_overeat_confirm
+            from maapetit.agent.food_vision import FoodBagGuard, FoodVision, dismiss_overeat_confirm, is_food_bag
             self._food_vision = FoodVision(
                 horizontal_scale_fn=lambda: getattr(self, "capture_horizontal_scale", 1.0)
             )
@@ -1794,7 +1795,6 @@ class Exploration(Runtime):
                 self.log("缺少食物状态识别模板（resource/image/exploration/food_*.png），自动吃食物将跳过。")
                 auto_eat_on = False
         else:
-            VK_Z = ord("Z")
             dismiss_overeat_confirm = None
         if auto_jump_on:
             from maapetit.agent.jump_vision import has_jump_prompt
@@ -2040,6 +2040,11 @@ class Exploration(Runtime):
         catches = 0
         bugs = 0
         rhythm_runs = 0
+        rhythm_rounds = 0
+        rhythm_notes = 0
+        rhythm_failures = 0
+        rhythm_bar_sum = 0.0
+        rhythm_bar_n = 0
         cooking_clicks = 0
         crafting_clicks = 0
         footprints_claims = 0
@@ -2051,6 +2056,7 @@ class Exploration(Runtime):
         eat_pending_verify = False
         eat_started_from_zero = False
         eat_retry_armed = False
+        bag_guard = FoodBagGuard() if auto_eat_on else None
         eat_cooldown_until = 0.0
         last_dialogue_seen_at = 0.0
         dialogue_burst_active = False
@@ -2076,6 +2082,7 @@ class Exploration(Runtime):
 
         def _loop() -> bool:
             nonlocal advances, choice_blocks, pickups, reels, eats, jumps, sprints, catches, bugs, rhythm_runs, cooking_clicks, crafting_clicks
+            nonlocal rhythm_rounds, rhythm_notes, rhythm_failures, rhythm_bar_sum, rhythm_bar_n
             nonlocal harvest_last_passive_sig
             nonlocal footprints_claims, encyclopedia_claims
             nonlocal eat_stall_streak, eat_pending_verify, eat_started_from_zero, eat_retry_armed
@@ -2219,21 +2226,34 @@ class Exploration(Runtime):
                                 log_fn=lambda msg: self.log(msg, detail=True),
                             )
                             rhythm_dur = round(max(0.0, wall_time.monotonic() - rhythm_t0), 1)
+                            rhythm_rounds += int(result.rounds)
+                            rhythm_notes += int(result.notes_played)
+                            if str(result.outcome) != "completed":
+                                rhythm_failures += 1
+                            if float(result.avg_bar_sec) > 0.0:
+                                rhythm_bar_sum += float(result.avg_bar_sec)
+                                rhythm_bar_n += 1
                             try:
                                 from maapetit.agent.telemetry import emit_event, get_perf_summary
 
-                                perf = get_perf_summary()
-                                r_payload = {
-                                    "outcome": str(result.outcome),
-                                    "rounds": int(result.rounds),
-                                    "notes_played": int(result.notes_played),
-                                    "avg_bar_sec": round(float(result.avg_bar_sec), 3),
-                                    "duration_s": rhythm_dur,
-                                }
-                                if "capture_ms_p50" in perf:
-                                    r_payload["capture_ms_p50"] = perf["capture_ms_p50"]
-                                    r_payload["capture_ms_p95"] = perf["capture_ms_p95"]
-                                emit_event("rhythm_session", r_payload)
+                                # Downsample completed rhythm sessions (10%) to avoid flooding
+                                # daily quotas; always emit non-completed outcomes for diagnosis.
+                                should_emit_rhythm = (
+                                    str(result.outcome) != "completed" or random.random() < 0.10
+                                )
+                                if should_emit_rhythm:
+                                    perf = get_perf_summary()
+                                    r_payload = {
+                                        "outcome": str(result.outcome),
+                                        "rounds": int(result.rounds),
+                                        "notes_played": int(result.notes_played),
+                                        "avg_bar_sec": round(float(result.avg_bar_sec), 3),
+                                        "duration_s": rhythm_dur,
+                                    }
+                                    if "capture_ms_p50" in perf:
+                                        r_payload["capture_ms_p50"] = perf["capture_ms_p50"]
+                                        r_payload["capture_ms_p95"] = perf["capture_ms_p95"]
+                                    emit_event("rhythm_session", r_payload)
                             except Exception:
                                 pass
                             bar_note = f"，平均小节 {result.avg_bar_sec:.2f}s" if result.avg_bar_sec > 0 else ""
@@ -2520,7 +2540,7 @@ class Exploration(Runtime):
 
                 def _check_auto_eat(*, force_schedule_mark: bool = False) -> bool:
                     nonlocal eats, eat_stall_streak, eat_pending_verify, eat_started_from_zero, eat_retry_armed
-                    nonlocal last_eat_at, eat_confirmed_at, eat_cooldown_until
+                    nonlocal last_eat_at, eat_confirmed_at, eat_cooldown_until, bag_guard
                     if self._food_vision is None or frame_cache.eat_checked:
                         return frame_cache.eat_blocks_stamina_tools
                     frame_cache.mark_eat_checked()
@@ -2534,6 +2554,34 @@ class Exploration(Runtime):
                     if in_eat_anim:
                         frame_cache.set_eat_blocked(True)
                     if frame is not None and adapter.foreground() and not self.stopped:
+                        # 仅本轮 Z 后接管背包。跨帧确认，不阻塞常驻其他功能。
+                        if eat_pending_verify and bag_guard is not None:
+                            age = now_e - last_eat_at
+                            visible = (
+                                0 <= age < (5.2 if bag_guard.presses else self.AUTO_EAT_GUARD)
+                                and not self._food_vision.is_hud_visible(frame)
+                                and is_food_bag(frame, self.capture_horizontal_scale)
+                            )
+                            if bag_guard.should_close(visible, now_e):
+                                eat_retry_armed = False
+                                closed = self._press_escape(adapter, foreground=True)
+                                self.log("自动吃食物误开背包，已发送 Esc。" if closed else "食物背包关闭按键发送失败。")
+                            if bag_guard.presses and not visible:
+                                ready = self._food_vision.is_hud_visible(frame) and self._is_auto_eat_hud_clear(
+                                    frame, tab_visible=_get_tab_visible()
+                                )
+                                if ready or age >= 5.2:
+                                    eat_pending_verify = False
+                                    eat_stall_streak += 1
+                                    delay = self.AUTO_EAT_RETRY_COOLDOWN if ready and eat_stall_streak == 1 else self.AUTO_EAT_COOLDOWN
+                                    eat_cooldown_until = now_e + delay
+                                    if not ready:
+                                        self.log("食物背包关闭后未确认快捷栏恢复，停止本轮补按。")
+                            if visible or bag_guard.presses:
+                                schedule.cooldowns["auto_eat"] = bag_guard.POLL_S
+                                schedule.checked("auto_eat", now_e, acted=True)
+                                frame_cache.set_eat_blocked(True)
+                                return True
                         # The overeat prompt ("现在似乎还不是很饿，需要吃饭吗？" + 继续食用/取消)
                         # renders as a dialogue choice bubble, so `dialogue_active_now` is True
                         # while it is open. Check and cancel it BEFORE the `in_dialogue_guard`
@@ -2604,10 +2652,11 @@ class Exploration(Runtime):
                                 if not hud_clear or eat_pending_verify:
                                     pass
                                 elif fast_retry or now_e >= eat_cooldown_until:
-                                    eat_acted = bool(self.controller.post_click_key(VK_Z).wait().succeeded)
+                                    eat_acted = self._tap_food(self.game_keys.get("food").code)
                                     if eat_acted:
                                         eats += 1
                                         last_eat_at = wall_time.monotonic()
+                                        bag_guard = FoodBagGuard()
                                         eat_pending_verify = True
                                         eat_started_from_zero = food_st.hunger_zero
                                         eat_retry_armed = not rejected
@@ -2711,8 +2760,18 @@ class Exploration(Runtime):
                                     used_background=bool(result.used_background),
                                     now=wall_time.monotonic(),
                                 )
-                            elif result.outcome in ("timeout", "focus_lost"):
-                                harvest_coord.record_assist_fishing_timeout()
+                            else:
+                                uid_probe_frame = (
+                                    result.catch_toast_frames[0]
+                                    if result.catch_toast_frames
+                                    else (result.dialogue_frame if result.dialogue_frame is not None else frame)
+                                )
+                                harvest_coord.record_assist_fishing_uncaught_reel(
+                                    self,
+                                    probe_frame=uid_probe_frame,
+                                    used_background=bool(result.used_background),
+                                    timed_out=result.outcome in ("timeout", "focus_lost"),
+                                )
                             radiant_tag = "【焕彩】" if caught_radiant else ""
                             name_tag = f"{caught_name}{radiant_tag}，" if caught_name else (f"{radiant_tag}，" if radiant_tag else "")
                             bg_tag = "，后台收线" if result.used_background else ""
@@ -3209,9 +3268,14 @@ class Exploration(Runtime):
                     "cooking_clicks": cooking_clicks,
                     "crafting_clicks": crafting_clicks,
                     "rhythm_runs": rhythm_runs,
+                    "rhythm_rounds": rhythm_rounds,
+                    "rhythm_notes": rhythm_notes,
+                    "rhythm_failures": rhythm_failures,
                     "footprints_claims": footprints_claims,
                     "encyclopedia_claims": encyclopedia_claims,
                 }
+                if rhythm_bar_n > 0:
+                    assist_counts["rhythm_avg_bar_sec"] = round(rhythm_bar_sum / rhythm_bar_n, 3)
                 record_task_metrics(**assist_counts)
                 if assist_dur >= 10.0:
                     emit_event(

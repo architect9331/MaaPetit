@@ -1,11 +1,13 @@
 import { useAccountStateStore } from '@/stores/accountStateStore';
 import { useFishingOverlaySync } from '@/hooks/useFishingOverlaySync';
+import { useWindowPinSync } from '@/hooks/useWindowPinSync';
 import {
   initializeExploration,
   monitorExploration,
   setExplorationEnabled,
   useExplorationStore,
 } from '@/services/explorationService';
+import { refreshBackendStates } from '@/services/taskRuntimeSync';
 import { monitorIdleRelease } from '@/services/idleReleaseService';
 import { explorationFeatures } from '@/types/exploration';
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
@@ -164,6 +166,7 @@ function App() {
   useEffect(() => monitorIdleRelease(), []);
   const [loadingState, setLoadingState] = useState<LoadingState>('loading');
   useFishingOverlaySync(loadingState === 'success');
+  useWindowPinSync(loadingState === 'success');
   useEffect(() => {
     if (loadingState !== 'success' || !isTauri()) return;
     const runLogMaintenance = async () => {
@@ -566,9 +569,9 @@ function App() {
       }
 
       // 应用配置
-      if (config.instances.length > 0) {
-        importConfig(config);
-      }
+      const migratedFlows = config.instances.length || config.recentlyClosed?.length
+        ? importConfig(config)
+        : [];
 
       // 初始化匿名遥测（仅当 interface 声明了 telemetry.sentry.dsn 且非调试 / 开发版本）
       // 即便用户当前关闭，也传入配置以便后端缓存，用户在设置中开启时无需重启
@@ -581,7 +584,7 @@ function App() {
         void initTelemetry({
           dsn: sentryCfg.dsn,
           enabled: config.settings.helpImproveSoftware ?? true,
-          routeTelemetryEnabled: config.settings.helpImproveRouteTelemetry ?? true,
+          routeTelemetryEnabled: false,
           release: `MXU@${mxuVersion}+${appName}@${appVersion}`,
           environment: sentryCfg.environment ?? channel,
           tracing: sentryCfg.tracing ?? true,
@@ -811,6 +814,12 @@ function App() {
       setLoadingState('success');
       // 完成配置加载后，允许后续状态变更自动保存
       setConfigPersistenceReady(true);
+      if (migratedFlows.length > 0) {
+        if (isTauri()) flushSaveConfig();
+        toast.warning(t('config.spotFishingRetired', { names: migratedFlows.join(', ') }), {
+          duration: 12000,
+        });
+      }
       // 白名单环境与客户端配置摘要：写入会话日志，导出时再由 Rust 写入清单。
       void collectRuntimeDiagnosticContext()
         .then((snapshot) => logClientDiagnosticContext(snapshot))
@@ -1140,24 +1149,6 @@ function App() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, []);
 
-  // 从后端拉取运行时状态快照并恢复到 store。
-  // 多个刷新请求可能重叠（state-changed 防抖、config-changed），用递增序号丢弃
-  // 先发后至的旧快照，避免旧响应覆盖新状态；被丢弃的请求若需要同步 isRunning，
-  // 该需求会保留并由最新一次应用的快照一并同步。
-  const backendStatesSeqRef = useRef(0);
-  const pendingRunningSyncRef = useRef(false);
-  const refreshBackendStates = useCallback(async (syncRunning: boolean): Promise<boolean> => {
-    if (syncRunning) pendingRunningSyncRef.current = true;
-    const seq = ++backendStatesSeqRef.current;
-    const backendStates = await maaService.getAllStates();
-    if (seq !== backendStatesSeqRef.current || !backendStates) return false;
-    useAppStore.getState().restoreBackendStates(backendStates, {
-      skipRunningState: !pendingRunningSyncRef.current,
-    });
-    pendingRunningSyncRef.current = false;
-    return true;
-  }, []);
-
   // 监听 config-changed 事件（其他客户端修改配置后重新拉取）
   // Tauri 桌面端通过 Tauri 事件接收，浏览器 WebUI 通过 WebSocket 接收
   useEffect(() => {
@@ -1199,7 +1190,7 @@ function App() {
       () => wsService.onConfigChanged(handleConfigChanged),
       (err) => log.warn('注册 config-changed 监听失败:', err),
     );
-  }, [refreshBackendStates]);
+  }, []);
 
   // 监听 state-changed 事件（后端状态变更后通知刷新，包含任务进度更新）
   // Tauri 桌面端通过 Tauri 事件接收，浏览器 WebUI 通过 WebSocket 接收
@@ -1252,7 +1243,7 @@ function App() {
       if (debounceTimer) clearTimeout(debounceTimer);
       unsubscribe();
     };
-  }, [refreshBackendStates]);
+  }, []);
 
   // 检查 VC++ 运行库缺失（在加载完成后检查）
   const checkVCRedistMissing = useCallback(async () => {
