@@ -23,7 +23,7 @@ pub struct AdbDevice {
 
 /// 将 u64 序列化/反序列化为字符串，避免 JavaScript 精度丢失
 mod u64_as_string {
-    use serde::{self, Deserialize, Deserializer, Serializer};
+    use serde::{de::Error as DeserializeError, Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S>(value: &u64, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -37,7 +37,7 @@ mod u64_as_string {
         D: Deserializer<'de>,
     {
         let s = String::deserialize(deserializer)?;
-        s.parse().map_err(serde::de::Error::custom)
+        s.parse().map_err(DeserializeError::custom)
     }
 }
 

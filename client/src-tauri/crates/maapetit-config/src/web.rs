@@ -553,7 +553,7 @@ impl AppConfigState {
 mod tests {
     use super::*;
     use chrono::Local;
-    use serde_json::from_value;
+    use serde_json::{from_value, Result as JsonResult};
     use std::{
         env::temp_dir,
         fs::{create_dir_all, remove_dir_all, write},
@@ -603,7 +603,7 @@ mod tests {
         let store = AppConfigState::open(&dir, &dir);
         store.save_config(0,json!({"version":"1","settings":{"mirrorChyan":{"cdk":"secret"},"proxy":{"url":"secret"},"backgroundImage":"secret"},"instances":[{"id":"a","preActions":["secret"],"tasks":[{"id":"b","enabled":false}]}]})).unwrap();
         assert!(!store.web_config().to_string().contains("secret"));
-        let invalid: serde_json::Result<ConfigChange> =
+        let invalid: JsonResult<ConfigChange> =
             from_value(json!({"revision":1,"instances":[],"settings":{}}));
         assert!(invalid.is_err());
         store.apply_web(from_value(json!({"revision":1,"config":{"settings":{},"instances":[{"id":"a","tasks":[{"id":"b","enabled":true}]}]}})).unwrap()).unwrap();

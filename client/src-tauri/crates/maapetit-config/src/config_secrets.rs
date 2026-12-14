@@ -15,7 +15,7 @@ use serde_json::{
     Value::{Array, Bool, Object, String as JsonString},
 };
 use std::collections::{HashMap, HashSet};
-use std::fmt;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::sync::Mutex;
 use CipherSlot::{Failed, Loaded, Unloaded};
 use ConfigContainer::{Instances, RecentlyClosed};
@@ -137,8 +137,8 @@ impl SecretError {
     }
 }
 
-impl fmt::Display for SecretError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for SecretError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.message)
     }
 }
