@@ -333,6 +333,38 @@ mod update_activity_tests {
     }
 
     #[test]
+    fn self_stop_only_accepts_a_task_owned_by_the_current_run() {
+        let state = std::sync::Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        crate::create_instance(&state, "i").unwrap();
+        for task in [41, 42] {
+            let run = crate::ActiveRun {
+                id: task.to_string(),
+                trigger: crate::RunTrigger::Manual,
+                started_at: 0,
+                policy: None,
+            };
+            let permit = Reservation::acquire(&state, "i")
+                .unwrap()
+                .begin(run, &events)
+                .unwrap();
+            let signal = state.preparation_signal("i", &task.to_string()).unwrap();
+            state
+                .instances
+                .lock()
+                .unwrap()
+                .get_mut("i")
+                .unwrap()
+                .task_run_state
+                .register(task, None);
+            assert!(!crate::stop_from_action(&state, "i", task - 1, true));
+            permit.check().unwrap();
+            assert!(crate::stop_from_action(&state, "i", task, true));
+            assert!(signal.requested() && signal.exit_requested());
+        }
+    }
+
+    #[test]
     fn update_install_and_task_start_are_mutually_exclusive() {
         let state = MaaState::default();
         let first = reserve_task_start(&state, Submission::Append).unwrap();

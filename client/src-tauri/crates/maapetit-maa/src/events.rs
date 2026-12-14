@@ -79,7 +79,7 @@ pub enum CoreEvent {
     /// 实例运行时状态变更。
     StateChanged { instance_id: String, kind: String },
     /// `MXU_KILLPROC` 触发的自停请求。
-    SelfStopRequested { instance_id: String },
+    ExitAfterRun { instance_id: String },
     /// 钓鱼统计文件更新。
     FishingStatsChanged,
     /// 常驻收获统计文件更新。
@@ -116,7 +116,7 @@ impl CoreEvent {
             Self::FishingStatsChanged => Some(WsEvent::FishingStatsChanged),
             Self::HarvestStatsChanged => Some(WsEvent::HarvestStatsChanged),
             Self::RedeemCodesChanged => Some(WsEvent::RedeemCodesChanged),
-            Self::SelfStopRequested { .. } | Self::MouseHotkey { .. } => None,
+            Self::ExitAfterRun { .. } | Self::MouseHotkey { .. } => None,
         }
     }
 }
@@ -185,7 +185,7 @@ mod tests {
                 }
                 CoreEvent::ConfigChanged { .. } => "config".to_string(),
                 CoreEvent::StateChanged { kind, .. } => format!("state:{kind}"),
-                CoreEvent::SelfStopRequested { instance_id } => format!("self-stop:{instance_id}"),
+                CoreEvent::ExitAfterRun { instance_id } => format!("self-stop:{instance_id}"),
                 CoreEvent::FishingStatsChanged => "fishing".to_string(),
                 CoreEvent::HarvestStatsChanged => "harvest".to_string(),
                 CoreEvent::RedeemCodesChanged => "redeem".to_string(),
@@ -206,7 +206,7 @@ mod tests {
             instance_id: "inst-1".to_string(),
             kind: "task-started".to_string(),
         }));
-        assert!(bus.emit(CoreEvent::SelfStopRequested {
+        assert!(bus.emit(CoreEvent::ExitAfterRun {
             instance_id: "inst-1".to_string(),
         }));
 
@@ -259,7 +259,12 @@ mod tests {
         let bus = EventBus::new(1);
         let mut rx = bus.subscribe();
         let details = r#"{"task_id":101}"#;
-        crate::commands::utils::emit_instance_callback(&bus, "tab-b", "Tasker.Task.Failed", details);
+        crate::commands::utils::emit_instance_callback(
+            &bus,
+            "tab-b",
+            "Tasker.Task.Failed",
+            details,
+        );
         let event = rx.try_recv().unwrap();
         let CoreEvent::MaaCallback(payload) = &event else {
             panic!("expected task callback");

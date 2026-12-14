@@ -1913,7 +1913,7 @@ pub fn get_connection_status(
 
 /// 加载资源的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
 pub fn load_resource(
-    state: &MaaState,
+    state: &Arc<MaaState>,
     instance_id: &str,
     paths: &[String],
     on_event: MaaCallback,
@@ -1942,9 +1942,12 @@ pub fn load_resource(
 
         // 注册 MXU Custom Actions
         if let Some(event_bus) = events {
-            if let Err(e) =
-                crate::mxu_actions::register_all_mxu_actions(&res, event_bus, instance_id)
-            {
+            if let Err(e) = crate::mxu_actions::register_all_mxu_actions(
+                &res,
+                event_bus,
+                instance_id,
+                Arc::downgrade(state),
+            ) {
                 warn!("Failed to register MXU custom actions: {}", e);
             }
         }
@@ -2118,17 +2121,43 @@ pub enum StopOutcome {
 
 /// Check identity and mark cancellation in the same critical section.
 pub fn stop_task(state: &MaaState, instance_id: &str, run: &str) -> Result<StopOutcome, String> {
+    stop_matching(state, instance_id, StopSource::Client(run))
+}
+
+enum StopSource<'a> {
+    Client(&'a str),
+    Native { task: i64, exit: bool },
+}
+
+pub(crate) fn stop_from_action(state: &MaaState, instance_id: &str, task: i64, exit: bool) -> bool {
+    matches!(
+        stop_matching(state, instance_id, StopSource::Native { task, exit }),
+        Ok(StopOutcome::Requested)
+    )
+}
+
+fn stop_matching(
+    state: &MaaState,
+    instance_id: &str,
+    source: StopSource<'_>,
+) -> Result<StopOutcome, String> {
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
-    let Some(instance) = instances
-        .get_mut(instance_id)
-        .filter(|i| i.active_run.as_ref().is_some_and(|r| r.id == run))
-    else {
+    let Some(instance) = instances.get_mut(instance_id).filter(|i| {
+        i.active_run.as_ref().is_some_and(|r| match source {
+            StopSource::Client(id) => r.id == id,
+            StopSource::Native { task, .. } => i.task_run_state.pending_task_ids.contains(&task),
+        })
+    }) else {
         return Ok(StopOutcome::NoLongerActive);
     };
     if instance.stop.requested() {
         return Ok(StopOutcome::AlreadyStopping);
     }
-    instance.stop.request();
+    if matches!(source, StopSource::Native { exit: true, .. }) {
+        instance.stop.request_exit();
+    } else {
+        instance.stop.request();
+    }
     instance.pending = None;
     instance.start_generation = instance.start_generation.wrapping_add(1);
     // 将剩余 pending 任务标记为 failed，更新整体状态

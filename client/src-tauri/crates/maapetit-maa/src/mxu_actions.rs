@@ -9,7 +9,7 @@ use log::{info, warn};
 use maa_framework::custom::FnAction;
 use maa_framework::resource::Resource;
 
-use crate::events::{CoreEvent, EventBus};
+use crate::events::EventBus;
 
 // ============================================================================
 // MXU_SLEEP Custom Action
@@ -442,28 +442,12 @@ fn mxu_notify_action_fn(
 /// MXU_KILLPROC 动作名称常量
 const MXU_KILLPROC_ACTION: &str = "MXU_KILLPROC_ACTION";
 
-/// 向外部宿主派发自停请求事件；仅在存在桌面宿主接收器且投递成功时返回 `true`。
-fn emit_self_stop_requested(events: &EventBus, instance_id: &str) -> bool {
-    if !events.has_sink() {
-        warn!("[MXU_KILLPROC] No host event sink attached for self-stop event");
-        return false;
-    }
-    if events.emit(CoreEvent::SelfStopRequested {
-        instance_id: instance_id.to_string(),
-    }) {
-        true
-    } else {
-        log::error!("[MXU_KILLPROC] Failed to emit self-stop event");
-        false
-    }
-}
-
-/// `MXU_KILLPROC` 自定义动作实现。
 fn mxu_killproc_action_impl(
     ctx: &maa_framework::context::Context,
     args: &maa_framework::custom::ActionArgs,
-    events: Option<&EventBus>,
-    instance_id: Option<&str>,
+    host: &std::sync::Weak<crate::MaaState>,
+    instance_id: &str,
+    desktop: bool,
 ) -> bool {
     let param_str = args.param;
     info!("[MXU_KILLPROC] Received param: {}", param_str);
@@ -484,21 +468,17 @@ fn mxu_killproc_action_impl(
     if kill_self {
         info!("[MXU_KILLPROC] Requesting graceful self-stop");
 
-        // 控制器已断开（如前序任务关闭了游戏）时 PostStop 投递停止任务会失败，
-        // 但停止标志已置位，前端的停止流程也能兜底，因此不阻断退出。
-        if !request_tasker_stop(ctx) {
-            warn!(
-                "[MXU_KILLPROC] MaaTaskerPostStop failed (controller may be disconnected), continue self-stop"
-            );
-        }
-
-        return match (events, instance_id) {
-            (Some(bus), Some(id)) => emit_self_stop_requested(bus, id),
-            _ => {
-                warn!("[MXU_KILLPROC] Missing event bus or instance id for self-stop event");
-                false
-            }
+        // Resolve the native task while its callback still owns the context.
+        let Some(host) = host.upgrade() else {
+            return false;
         };
+        if !crate::stop_from_action(&host, instance_id, ctx.task_id(), desktop) {
+            return false;
+        }
+        if !request_tasker_stop(ctx) {
+            warn!("[MXU_KILLPROC] Native stop deferred to the run owner");
+        }
+        return true;
     }
 
     let process_name = match json.get("process_name").and_then(|v| v.as_str()) {
@@ -984,6 +964,7 @@ pub fn register_all_mxu_actions(
     resource: &Resource,
     events: &Arc<EventBus>,
     instance_id: &str,
+    host: std::sync::Weak<crate::MaaState>,
 ) -> Result<(), String> {
     let mut failed_count = 0;
 
@@ -1024,18 +1005,13 @@ pub fn register_all_mxu_actions(
     reg_action!(MXU_NOTIFY_ACTION, mxu_notify_action_fn);
     reg_action!(MXU_POWER_ACTION, mxu_power_action_fn);
 
-    let killproc_events = Arc::clone(events);
+    let desktop = events.has_sink();
     let killproc_instance_id = instance_id.to_string();
     let killproc_wrapper = move |ctx: &maa_framework::context::Context,
                                  args: &maa_framework::custom::ActionArgs|
           -> bool {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            mxu_killproc_action_impl(
-                ctx,
-                args,
-                Some(killproc_events.as_ref()),
-                Some(&killproc_instance_id),
-            )
+            mxu_killproc_action_impl(ctx, args, &host, &killproc_instance_id, desktop)
         }))
         .unwrap_or_else(|e| {
             let msg = if let Some(s) = e.downcast_ref::<&str>() {

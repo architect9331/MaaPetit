@@ -374,13 +374,22 @@ impl Runner {
             Outcome::Rejected
         };
         let record = run.finish(result.as_ref().ok(), fallback);
+        let exit = result.as_ref().is_ok_and(maa::TaskGroup::exit_requested);
+        if exit {
+            // Close admission while we still own the run, before a successor can start.
+            self.maa.runs.close();
+        }
         drop(result);
         let outcome = record.outcome.preference();
         let summary = super::delivery::Summary::from(&record);
         record.save(self.config.data()).await;
         log::info!("Finished {id}: {outcome}");
         maa::emit_state_changed(&self.events, id, "run-finished");
-        if !self.maa.runs.is_closed() {
+        if exit {
+            self.events.emit(maa::CoreEvent::ExitAfterRun {
+                instance_id: id.to_owned(),
+            });
+        } else if !self.maa.runs.is_closed() {
             summary.send(&self.config).await;
         }
     }

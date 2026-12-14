@@ -1,5 +1,4 @@
-import { flushFileLogs, loggers } from '@/utils/logger';
-import { isTauri } from '@/utils/paths';
+import { loggers } from '@/utils/logger';
 import { useAppStore } from '@/stores/appStore';
 import { maaService } from './maaService';
 
@@ -24,20 +23,4 @@ export async function stopInstanceTasks(instanceId: string, observedRun?: string
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   return false;
-}
-
-export async function stopInstanceTasksAndExitApp(instanceId: string): Promise<boolean> {
-  const stopped = await stopInstanceTasks(instanceId);
-  if (!stopped) {
-    return false;
-  }
-
-  if (!isTauri()) {
-    return true;
-  }
-
-  await flushFileLogs(1500);
-  const { exit } = await import('@tauri-apps/plugin-process');
-  await exit(0);
-  return true;
 }

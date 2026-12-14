@@ -458,15 +458,27 @@ pub struct VersionCheckResult {
 
 /// Shared by the instance and the immutable submitted task group.
 #[derive(Default, Clone)]
-pub struct StopSignal(std::sync::Arc<std::sync::atomic::AtomicBool>);
+pub struct StopSignal(std::sync::Arc<std::sync::atomic::AtomicU8>);
 impl StopSignal {
+    const STOP: u8 = 1;
+    const EXIT: u8 = 2;
     /// Duplicate requests are idempotent.
     pub(super) fn request(&self) {
-        self.0.store(true, std::sync::atomic::Ordering::Release);
+        self.0
+            .fetch_or(Self::STOP, std::sync::atomic::Ordering::Release);
+    }
+    pub(super) fn request_exit(&self) {
+        self.0.store(
+            Self::STOP | Self::EXIT,
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+    pub(super) fn exit_requested(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire) & Self::EXIT != 0
     }
     /// A completed run always retains its own stop reason.
     pub fn requested(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Acquire)
+        self.0.load(std::sync::atomic::Ordering::Acquire) != 0
     }
 }
 
@@ -517,6 +529,9 @@ impl TaskGroup {
     /// The stop signal is scoped to the original group.
     pub fn stopped(&self) -> bool {
         self.stop.requested()
+    }
+    pub fn exit_requested(&self) -> bool {
+        self.stop.exit_requested()
     }
     /// Target this group's retained handle even when the requesting client disconnects.
     pub fn request_stop(&self) -> Result<(), String> {

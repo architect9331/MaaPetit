@@ -3,17 +3,11 @@ mod tray;
 
 use maapetit_config::AppConfigState;
 use maapetit_core as runtime;
-pub use maapetit_core::{init_cli, maybe_run_maintenance_cli, is_elevated};
+pub use maapetit_core::{init_cli, is_elevated, maybe_run_maintenance_cli};
 use maapetit_maa::MaaState;
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
-
-#[derive(Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SelfStopRequestedEvent {
-    instance_id: String,
-}
 
 /// Tauri 桌面宿主事件接收器：将核心层 [`maapetit_maa::CoreEvent`] 桥接到原 Tauri 事件名与载荷。
 struct TauriEventSink(tauri::AppHandle);
@@ -21,7 +15,9 @@ struct TauriEventSink(tauri::AppHandle);
 impl maapetit_maa::EventSink for TauriEventSink {
     fn emit(&self, event: &maapetit_maa::CoreEvent) -> bool {
         let (event_name, result) = match event {
-            maapetit_maa::CoreEvent::MaaCallback(event) => ("maa-callback", self.0.emit("maa-callback", event)),
+            maapetit_maa::CoreEvent::MaaCallback(event) => {
+                ("maa-callback", self.0.emit("maa-callback", event))
+            }
             maapetit_maa::CoreEvent::AgentOutput {
                 instance_id,
                 stream,
@@ -58,15 +54,11 @@ impl maapetit_maa::EventSink for TauriEventSink {
                     },
                 ),
             ),
-            maapetit_maa::CoreEvent::SelfStopRequested { instance_id } => (
-                "mxu-self-stop-requested",
-                self.0.emit(
-                    "mxu-self-stop-requested",
-                    SelfStopRequestedEvent {
-                        instance_id: instance_id.clone(),
-                    },
-                ),
-            ),
+            maapetit_maa::CoreEvent::ExitAfterRun { instance_id } => {
+                log::info!("Exiting after {instance_id} settled");
+                self.0.exit(0);
+                return true;
+            }
             maapetit_maa::CoreEvent::FishingStatsChanged => (
                 "fishing-stats-changed",
                 self.0.emit("fishing-stats-changed", ()),
