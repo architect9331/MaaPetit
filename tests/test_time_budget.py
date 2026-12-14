@@ -139,6 +139,16 @@ class TestTimeBudget(unittest.TestCase):
         self.assertAlmostEqual(stats["p50_ms"], 30.0)
         self.assertAlmostEqual(stats["p95_ms"], 100.0)
 
+    def test_stats_reservoir_caps_samples_at_256(self):
+        budget = TimeBudget(clock=self.clock)
+        for i in range(1000):
+            budget.add("capture", 0.001 + (i % 10) * 0.001)
+        stats = budget.stats("capture")
+        self.assertEqual(stats["count"], 1000)
+        self.assertLessEqual(len(budget._samples["capture"]), 256)
+        self.assertGreater(stats["p50_ms"], 0.0)
+        self.assertGreaterEqual(stats["p95_ms"], stats["p50_ms"])
+
 
 if __name__ == "__main__":
     unittest.main()

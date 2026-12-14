@@ -19,6 +19,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 import functools
+import random
 import time as _wall_time
 from typing import ParamSpec, TypeVar, cast
 
@@ -57,14 +58,16 @@ class TimeBudget:
     def add(self, name: str, seconds: float) -> None:
         if seconds > 0.0:
             self._buckets[name] = self._buckets.get(name, 0.0) + float(seconds)
-            samples = self._samples.setdefault(name, [])
-            if len(samples) < 256:
-                samples.append(float(seconds))
         self._counts[name] = self._counts.get(name, 0) + 1
-
-    def note(self, name: str) -> None:
-        """Count an event without attributing wall time to it."""
-        self._counts[name] = self._counts.get(name, 0) + 1
+        samples = self._samples.setdefault(name, [])
+        if len(samples) < 256:
+            samples.append(float(seconds))
+        else:
+            # Reservoir sampling keeps O(1) memory while representing the whole run,
+            # not just the cold-start first 256 calls.
+            j = random.randrange(self._counts[name])
+            if j < 256:
+                samples[j] = float(seconds)
 
     def count(self, name: str) -> int:
         return self._counts.get(name, 0)

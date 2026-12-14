@@ -3863,8 +3863,8 @@ class CoastalFishingAction(CustomAction):
             runtime.log(f"{stop_reason}，停止海岸巡逻钓鱼。")
             return None
 
-        def _budget_note() -> str:
-            """本局耗时与性能统计：只写日志，不落前端。"""
+        def _diagnostics_note() -> str:
+            """本局耗时与性能统计：只写 detail 日志，不推前端。"""
             if budget is None:
                 return ""
             total = budget.total()
@@ -3938,7 +3938,7 @@ class CoastalFishingAction(CustomAction):
             harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
             return (
                 f"海岸巡逻自动钓鱼{ending}{reason_tag}：共抛竿 {casts} 次，完成收竿 {catches} 次"
-                f"{gold_note_end}{turn_note_end}{eat_note_end}{fp_note_end}{sprint_note_end}{harvest_note}{_budget_note()}。"
+                f"{gold_note_end}{turn_note_end}{eat_note_end}{fp_note_end}{sprint_note_end}{harvest_note}。"
             )
 
         try:
@@ -4609,6 +4609,12 @@ class CoastalFishingAction(CustomAction):
                                     if _timed_stop_pending():
                                         loop_outcome = CastDurationReached()
                                         break
+                                    if last_catch_at is not None:
+                                        post_catch_wait_total += max(
+                                            0.0, task_time.monotonic() - last_catch_at
+                                        )
+                                        post_catch_wait_count += 1
+                                        last_catch_at = None
                                     with timed("cast"):
                                         aim_res = aim_and_cast_reticle(
                                             runtime,
@@ -4696,12 +4702,6 @@ class CoastalFishingAction(CustomAction):
                                     else:
                                         if not isinstance(loop_outcome, _AimCancelled):
                                             casts += 1
-                                            if last_catch_at is not None:
-                                                post_catch_wait_total += max(
-                                                    0.0, task_time.monotonic() - last_catch_at
-                                                )
-                                                post_catch_wait_count += 1
-                                                last_catch_at = None
                                         if isinstance(loop_outcome, CastStopped) or (runtime.stopped and not isinstance(loop_outcome, CastCaught)):
                                             return False
                                         aim_extra_meta = {
@@ -4738,6 +4738,10 @@ class CoastalFishingAction(CustomAction):
                                             escaped += 1
                                         else:
                                             misses += 1
+                                            if isinstance(loop_outcome, CastMiss) and loop_outcome.after_bite:
+                                                hooked_lost += 1
+                                            else:
+                                                empty_casts += 1
                                         submit_aim_samples(
                                             sampler,
                                             aim_res,
@@ -6342,6 +6346,9 @@ class CoastalFishingAction(CustomAction):
 
                 runtime.sleep(0.08)
         finally:
+            # 诊断明细只写 detail 日志文件，不进入前端日志面板；异常中断也落盘。
+            if budget is not None and budget.total() >= 1.0 and not patrol_only:
+                runtime.log(_diagnostics_note(), detail=True)
             # 无论正常结束还是提前返回，都归还账本，避免残留到同一 agent 线程的下一局。
             if budget is not None:
                 stop_budget()
