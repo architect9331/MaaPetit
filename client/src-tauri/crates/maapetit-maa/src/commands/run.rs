@@ -1,4 +1,4 @@
-//! Exclusion between task starts and installation.
+//! Exclusive admission, one-shot preparation and native result collection.
 use super::maa_agent::Jobs;
 use super::types::{InstanceRuntime, MaaState, Prepared, TaskStatus};
 use std::sync::Arc;
@@ -84,7 +84,7 @@ impl Reservation {
         &self.id
     }
 
-    pub(super) fn finished_ids(&self, tasker: &maapetit_hdr::BoundTasker) -> Option<Box<[i64]>> {
+    fn finished_ids(&self, tasker: &maapetit_hdr::BoundTasker) -> Option<Box<[i64]>> {
         let instances = self
             .state
             .instances
@@ -293,7 +293,7 @@ impl TaskGroup {
             .ids
             .iter()
             .map(|id| {
-                super::maa_core::task_status(&self.jobs.tasker, *id).unwrap_or(TaskStatus::Failed)
+                TaskStatus::query(&self.jobs.tasker, *id).unwrap_or(TaskStatus::Failed)
             })
             .collect()
     }

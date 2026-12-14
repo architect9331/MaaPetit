@@ -14,7 +14,6 @@ use super::discovery::{ensure_linux_maafw_version, catch_toolkit_ffi};
 #[cfg(windows)]
 use super::discovery::win32_window_probe;
 use maa_framework::toolkit::Toolkit;
-use maa_framework::MaaStatus;
 
 use super::types::{
     ConnectionStatus, ControllerConfig, MaaState, TaskStatus, VersionCheckResult,
@@ -1043,28 +1042,7 @@ pub fn get_task_status(
     let instance = instances.get(instance_id).ok_or("Instance not found")?;
     let tasker = instance.tasker.as_ref().ok_or("Tasker not created")?;
 
-    task_status(tasker, task_id)
-}
-
-/// Query a native task without looking up an instance that may have been replaced.
-pub(super) fn task_status(
-    tasker: &maapetit_hdr::BoundTasker,
-    task_id: i64,
-) -> Result<TaskStatus, String> {
-    let status = tasker
-        .get_task_detail(task_id)
-        .map_err(|e| e.to_string())?
-        .map(|d| d.status)
-        .unwrap_or(MaaStatus::INVALID);
-
-    let result = match status {
-        MaaStatus::PENDING => TaskStatus::Pending,
-        MaaStatus::RUNNING => TaskStatus::Running,
-        MaaStatus::SUCCEEDED => TaskStatus::Succeeded,
-        _ => TaskStatus::Failed,
-    };
-
-    Ok(result)
+    TaskStatus::query(tasker, task_id)
 }
 
 /// The caller can distinguish a duplicate request from a completed or replaced run.

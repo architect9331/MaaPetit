@@ -172,6 +172,30 @@ pub enum TaskStatus {
     Failed,
 }
 
+impl TaskStatus {
+    /// Query a native task without looking up an instance that may have been replaced.
+    pub(super) fn query(
+        tasker: &BoundTasker,
+        task_id: i64,
+    ) -> Result<TaskStatus, String> {
+        use maa_framework::MaaStatus;
+        let status = tasker
+            .get_task_detail(task_id)
+            .map_err(|e| e.to_string())?
+            .map(|d| d.status)
+            .unwrap_or(MaaStatus::INVALID);
+
+        let result = match status {
+            MaaStatus::PENDING => TaskStatus::Pending,
+            MaaStatus::RUNNING => TaskStatus::Running,
+            MaaStatus::SUCCEEDED => TaskStatus::Succeeded,
+            _ => TaskStatus::Failed,
+        };
+
+        Ok(result)
+    }
+}
+
 /// 任务运行状态（后端管理，作为单一真相来源）
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TaskRunState {

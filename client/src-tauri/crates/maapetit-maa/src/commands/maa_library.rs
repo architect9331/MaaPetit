@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::library_diagnostics::{self, FailureNotice};
+use super::library_path::maa_library_filename;
+
 /// Serialize SDK loading and failure reporting without borrowing unrelated instances.
 #[derive(Default)]
 pub struct Library(std::sync::Mutex<LibraryState>);
-use super::library_path::maa_library_filename;
 
 struct LoadedLibrary {
     path: PathBuf,
