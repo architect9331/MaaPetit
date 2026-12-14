@@ -1225,56 +1225,39 @@ pub fn create_instance(state: &MaaState, instance_id: &str) -> Result<(), String
     Ok(())
 }
 
+/// Decide and remove under the same instance lock used to publish controllers.
+/// The caller retains the returned handle until after unlocking.
+fn unused_controller(
+    state: &MaaState,
+    instances: &std::collections::HashMap<String, super::types::InstanceRuntime>,
+    config: &ControllerConfig,
+) -> Option<maapetit_hdr::ManagedController> {
+    if instances.values().any(|i| i.controller_config.as_ref() == Some(config)) {
+        return None;
+    }
+    state.controller_pool.lock().ok()?.remove(config)
+}
+
 /// 销毁实例的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
 pub fn destroy_instance(state: &Arc<MaaState>, instance_id: &str) -> Result<(), String> {
     info!("destroy_instance called, instance_id: {}", instance_id);
 
-    let (removed_instance, cleanup_config) = {
+    let retired = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
         if instances.get(instance_id).is_some_and(|v| v.busy()) {
             return Err("任务运行时无法删除实例".into());
         }
-        let old_config = instances
-            .get(instance_id)
-            .and_then(|inst| inst.controller_config.clone());
-        let removed_instance = instances.remove(instance_id);
-
-        let cleanup_config = if removed_instance.is_some() {
-            info!("destroy_instance success, instance_id: {}", instance_id);
-            old_config.filter(|cfg| {
-                !instances
-                    .values()
-                    .any(|inst| inst.controller_config.as_ref() == Some(cfg))
-            })
-        } else {
-            warn!(
-                "destroy_instance: instance not found, instance_id: {}",
-                instance_id
-            );
-            None
-        };
-        (removed_instance, cleanup_config)
+        let removed = instances.remove(instance_id);
+        let controller = removed.as_ref()
+            .and_then(|runtime| runtime.controller_config.as_ref())
+            .and_then(|config| unused_controller(state, &instances, config));
+        if let Ok(mut logs) = state.log_buffer.lock() {
+            logs.clear_instance(instance_id);
+        }
+        (removed, controller)
     };
-
-    // 在 instances 锁外析构 InstanceRuntime（含断开 agent、回收子进程与销毁 Tasker/Controller）。
-    drop(removed_instance);
-
-    // ControllerPool: 清理不再被任何实例使用的条目（同样在锁外 drop）。
-    let removed_pool_ctrl = if let Some(cfg) = cleanup_config {
-        state.controller_pool.lock().ok().and_then(|mut pool| {
-            let removed = pool.remove(&cfg);
-            info!("ControllerPool: cleaned up entry after instance destroy");
-            removed
-        })
-    } else {
-        None
-    };
-    drop(removed_pool_ctrl);
-
-    if let Ok(mut log_buffer) = state.log_buffer.lock() {
-        log_buffer.clear_instance(instance_id);
-    }
-
+    // Native destructors may call back into the instance table.
+    drop(retired);
     Ok(())
 }
 
@@ -1319,13 +1302,8 @@ pub fn release_controller(
         let old_tasker = instance.tasker.take();
         instance.stream = None;
         let old_ctrl = instance.controller.take();
-        let cleanup_config = instance.controller_config.take().filter(|cfg| {
-            !instances
-                .values()
-                .any(|inst| inst.controller_config.as_ref() == Some(cfg))
-        });
-        let removed =
-            cleanup_config.and_then(|cfg| state.controller_pool.lock().ok()?.remove(&cfg));
+        let removed = instance.controller_config.take()
+            .and_then(|config| unused_controller(state, &instances, &config));
         (clients, children, old_tasker, old_ctrl, removed)
     };
     super::maa_agent::disconnect_agents(clients, children)?;

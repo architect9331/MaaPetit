@@ -384,9 +384,7 @@ impl LogBuffer {
     }
 
     pub fn clear_instance(&mut self, instance_id: &str) {
-        if let Some(entries) = self.logs.get_mut(instance_id) {
-            entries.clear();
-        }
+        self.logs.remove(instance_id);
     }
 }
 
