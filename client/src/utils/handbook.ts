@@ -11,6 +11,8 @@ export interface HandbookNames {
 /** Official Vietnamese game names keyed by Simplified Chinese name (scripts/sync_handbook_vi_names.py). */
 const VI_NAMES: Readonly<Record<string, string>> = viNames.names;
 export const VI_FLOWER_FAMILY_NAMES: Readonly<Record<string, string>> = viNames.flowerFamilies;
+/** Vietnamese neighbor handbook texts (nicknames, hobbies, gifts, abilities, quests) keyed by Chinese text. */
+const VI_NEIGHBOR_TEXTS: Readonly<Record<string, string>> = viNames.neighborTexts;
 
 export function isVietnameseLanguage(language: string): boolean {
   return language.toLowerCase().startsWith('vi');
@@ -18,6 +20,26 @@ export function isVietnameseLanguage(language: string): boolean {
 
 export function vietnameseName(zhName: string | undefined | null): string | undefined {
   return zhName ? VI_NAMES[zhName] : undefined;
+}
+
+/** Neighbor handbook text for the UI language; only the Vietnamese UI has translations, others keep the data text. */
+export function neighborText(zhText: string, language: string): string {
+  return isVietnameseLanguage(language) ? (VI_NEIGHBOR_TEXTS[zhText.replace(/^#/, '')] ?? zhText) : zhText;
+}
+
+/** Whether a neighbor text has a Vietnamese translation (used to hide untranslated player nicknames). */
+export function hasNeighborText(zhText: string): boolean {
+  return zhText.replace(/^#/, '') in VI_NEIGHBOR_TEXTS;
+}
+
+/** Bond unlock condition ("完成《任务》后可升级"), rebuilt from the translated quest title in Vietnamese. */
+export function neighborBondUnlock(unlock: string, t: (key: string, options?: Record<string, unknown>) => string, language: string): string {
+  if (!isVietnameseLanguage(language)) return unlock;
+  const quest = /^完成《(.+)》后可升级$/.exec(unlock);
+  if (quest && VI_NEIGHBOR_TEXTS[quest[1]]) return t('handbook.bondUnlockQuest', { quest: VI_NEIGHBOR_TEXTS[quest[1]] });
+  const step = /^(.+)后可升级$/.exec(unlock);
+  if (step && VI_NEIGHBOR_TEXTS[step[1]]) return t('handbook.bondUnlockAfter', { step: VI_NEIGHBOR_TEXTS[step[1]] });
+  return unlock;
 }
 
 /** Picks a game item name for the UI language; Vietnamese falls back to English when no official name exists. */
@@ -39,10 +61,11 @@ function stripVietnameseMarks(value: string): string {
 
 export function matchesHandbookQuery(query: string, ...values: (string | undefined)[]): boolean {
   if (matchesPinyinQuery(query, ...values)) return true;
-  // In the Vietnamese UI, also match official Vietnamese names and already-localized values
-  // (e.g. flower family / colour labels) with or without diacritics.
+  // In the Vietnamese UI, also match official Vietnamese names, neighbor texts and already-localized
+  // values (e.g. flower family / colour labels) with or without diacritics.
   if (!isVietnameseLanguage(i18n.language || '')) return false;
-  const candidates = [...new Set([...values, ...values.map(vietnameseName)].filter((value): value is string => !!value))];
+  const localized = values.map((value) => vietnameseName(value) ?? (value ? VI_NEIGHBOR_TEXTS[value] : undefined));
+  const candidates = [...new Set([...values, ...localized].filter((value): value is string => !!value))];
   return matchesPinyinQuery(stripVietnameseMarks(query), ...candidates.map(stripVietnameseMarks));
 }
 

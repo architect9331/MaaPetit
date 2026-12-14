@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Check, ChevronRight, MapPin, X } from 'lucide-react';
 import clsx from 'clsx';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
-import { handbookName } from '@/utils/handbook';
+import { handbookName, neighborText } from '@/utils/handbook';
 import { creatureById } from '@/utils/handbookCreatures';
 import { getCompanions, neighborById } from '@/utils/handbookNeighbors';
 import { flowerTargets } from '@/utils/handbookFlowers';
@@ -105,7 +105,7 @@ function IsletDetails({
     {
       id: 'companions',
       label: group[0]
-        ? handbookName(group[0].neighbor.names, locale) + (group[0].hobby ? ' · ' + group[0].hobby : '')
+        ? handbookName(group[0].neighbor.names, locale) + (group[0].hobby ? ' · ' + neighborText(group[0].hobby, locale) : '')
         : t('handbook.companions'),
     },
   ];
@@ -317,7 +317,7 @@ function IsletDetails({
                     <HandbookItemIcon name={neighbor.names['zh-CN']} size={16} rounded />
                     <span>
                       {handbookName(neighbor.names, locale)}
-                      {hobby ? ` · ${hobby}` : ''}
+                      {hobby ? ` · ${neighborText(hobby, locale)}` : ''}
                     </span>
                     {onJumpToNeighbor && <ChevronRight className="w-3.5 h-3.5 text-text-muted" />}
                   </button>
@@ -501,7 +501,7 @@ function IsletDetails({
               active={rank === 2}
               onClick={onJumpToNeighbor && (() => onJumpToNeighbor(neighbor.id))}
             >
-              {handbookName(neighbor.names, locale)} {rank === 2 && '☆'} {hobby && `· ${hobby}`}
+              {handbookName(neighbor.names, locale)} {rank === 2 && '☆'} {hobby && `· ${neighborText(hobby, locale)}`}
             </HandbookLink>
           ))}
         </div>

@@ -14,6 +14,8 @@ export default {
       home: "Quê nhà",
     },
     neighborSearchPlaceholder: "Tìm theo tên, biệt danh hoặc sở trường của hàng xóm",
+    bondUnlockQuest: "Hoàn thành “{{quest}}” để lên cấp",
+    bondUnlockAfter: "Lên cấp sau khi: {{step}}",
     advancedIslet: "Nâng cao",
     notVisited: "Chưa ghé thăm",
     fruitIndexPill: "Sổ tay trái cây",

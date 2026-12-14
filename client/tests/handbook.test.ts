@@ -8,7 +8,8 @@ import { CROP_CATALOG } from '@/utils/cropPlanting';
 import i18n from '@/i18n';
 import { CUISINE_RECIPES, filterRecipes, getRecipeName } from '@/utils/cuisineRecipes';
 import { FLOWER_FAMILIES, FLOWER_RECIPES, getColorName, getFamilyColorTiers, getFamilyName, getFamilyRecipes, getFlowerDisplayName, getFlowerIconName } from '@/utils/flowerHybrid';
-import { daysUntilBirthday, handbookName, localizedItemName, matchesHandbookQuery, readKnownProgress, vietnameseName } from '@/utils/handbook';
+import { daysUntilBirthday, handbookName, localizedItemName, matchesHandbookQuery, neighborBondUnlock, neighborText, readKnownProgress, vietnameseName } from '@/utils/handbook';
+import { filterNeighbors, neighbors } from '@/utils/handbookNeighbors';
 import { cookingDetails, cookingItems, cuisineByName, recipeUsesItem } from '@/utils/handbookCooking';
 import { creatures, creatureSets, filterCreatures, type CreatureFilters } from '@/utils/handbookCreatures';
 import { cropDetails, recipesForCrop } from '@/utils/handbookCrops';
@@ -162,6 +163,38 @@ describe('handbook catalog integration', () => {
 });
 
 describe('Vietnamese handbook names', () => {
+  it('translates neighbor handbook texts from gameta in the Vietnamese UI only', () => {
+    expect(neighborText('阿蛮', 'vi-VN')).toBe('Mannie');
+    expect(neighborText('敲矿高手', 'vi-VN')).toBe('Cao Thủ Đập Quặng');
+    expect(neighborText('#黑色', 'vi-VN')).toBe('Đen');
+    expect(neighborText('交换联络方式', 'vi-VN')).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(neighborText('敲矿高手', 'zh-CN')).toBe('敲矿高手');
+    const t = (key: string, options?: Record<string, unknown>) => `${key}:${String(options?.quest ?? options?.step)}`;
+    expect(neighborBondUnlock('完成《慧眼，识演员》后可升级', t, 'vi-VN')).toBe('handbook.bondUnlockQuest:Mắt Tinh Nhận Diện Diễn Viên');
+    expect(neighborBondUnlock('与友邻在星海再会后可升级', t, 'vi-VN')).toBe('handbook.bondUnlockAfter:Gặp Lại Hàng Xóm Tại Biển Sao');
+    expect(neighborBondUnlock('完成《慧眼，识演员》后可升级', t, 'zh-CN')).toBe('完成《慧眼，识演员》后可升级');
+  });
+
+  it('covers every hobby, nickname, ability and bond quest of the neighbor handbook', () => {
+    const t = (key: string) => key;
+    for (const neighbor of neighbors) {
+      for (const text of [neighbor.nickname, ...neighbor.hobbies, ...neighbor.abilities.flatMap((a) => [a.name, a.desc])]) {
+        expect(neighborText(text, 'vi-VN'), text).not.toMatch(/[\u4e00-\u9fff]/);
+      }
+      for (const { unlock } of neighbor.bond) expect(neighborBondUnlock(unlock, t, 'vi-VN'), unlock).not.toMatch(/[\u4e00-\u9fff]/);
+    }
+  });
+
+  it('finds neighbors by Vietnamese hobby in the Vietnamese UI', () => {
+    const previous = i18n.language;
+    (i18n as { language: string }).language = 'vi-VN';
+    try {
+      expect(filterNeighbors('dap quang', 'all', new Set()).map((n) => n.id)).toContain('manna');
+    } finally {
+      (i18n as { language: string }).language = previous;
+    }
+  });
+
   it('covers every creature, neighbor, enriched recipe and flower variant with an official name', () => {
     for (const item of creatures) expect(vietnameseName(item.names['zh-CN']), item.names.en).toBeTruthy();
     for (const neighbor of neighbors) {
@@ -169,6 +202,7 @@ describe('Vietnamese handbook names', () => {
       expect(vietnameseName(neighbor.recipe.names['zh-CN']), neighbor.recipe.names.en).toBeTruthy();
     }
     for (const name of Object.keys(cookingDetails)) expect(vietnameseName(name), name).toBeTruthy();
+    for (const entry of [...galaxies, ...regions, ...islets]) expect(vietnameseName(entry.names['zh-CN']), entry.names.en).toBeTruthy();
     for (const crop of CROP_CATALOG) {
       expect(vietnameseName(crop.name), crop.name).toBeTruthy();
       for (const mutant of crop.mutants) expect(vietnameseName(mutant.name), mutant.name).toBeTruthy();

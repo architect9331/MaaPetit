@@ -57,7 +57,7 @@ export function localizeFlowerText(text: string, t: (key: string) => string, lan
   return readsFlowerDataText(language) ? text : undefined;
 }
 
-/** Islet names come from the Starsea catalog (zh-CN / zh-TW / en); the Vietnamese UI shows the English name until official Vietnamese names exist. */
+/** Islet names come from the Starsea catalog; Vietnamese names come from viNames.json (gameta Starsea map). */
 export function flowerIsletName(islet: { id: string; name: string }, language: string): string {
   const entry = isletById.get(islet.id);
   return entry ? handbookName(entry.names, language) : islet.name;

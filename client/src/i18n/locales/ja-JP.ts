@@ -12,6 +12,8 @@ export default {
       home: "ホーム",
     },
     neighborSearchPlaceholder: "友隣の名前・ニックネーム・特技・ピンインで検索",
+    bondUnlockQuest: "『{{quest}}』を完了すると昇級",
+    bondUnlockAfter: "{{step}}後に昇級",
     advancedIslet: "上級",
     notVisited: "未訪問",
     fruitIndexPill: "果実図鑑",

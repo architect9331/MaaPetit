@@ -12,6 +12,8 @@ export default {
       home: "家园",
     },
     neighborSearchPlaceholder: "搜索友邻姓名、昵称、特长或拼音",
+    bondUnlockQuest: "完成《{{quest}}》后可升级",
+    bondUnlockAfter: "{{step}}后可升级",
     advancedIslet: "进阶",
     notVisited: "未探访",
     fruitIndexPill: "果实图鉴",

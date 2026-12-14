@@ -12,6 +12,8 @@ export default {
       home: "홈",
     },
     neighborSearchPlaceholder: "이웃 이름, 별명, 특기 또는 병음 검색",
+    bondUnlockQuest: "《{{quest}}》 완료 후 승급",
+    bondUnlockAfter: "{{step}} 후 승급",
     advancedIslet: "고급",
     notVisited: "미방문",
     fruitIndexPill: "과실 도감",

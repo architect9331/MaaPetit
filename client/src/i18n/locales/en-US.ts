@@ -12,6 +12,8 @@ export default {
       home: "Home",
     },
     neighborSearchPlaceholder: "Search neighbor names, nicknames, hobbies or pinyin",
+    bondUnlockQuest: "Complete “{{quest}}” to level up",
+    bondUnlockAfter: "Level up after: {{step}}",
     advancedIslet: "Advanced",
     notVisited: "Not Visited",
     fruitIndexPill: "Fruit Index",
