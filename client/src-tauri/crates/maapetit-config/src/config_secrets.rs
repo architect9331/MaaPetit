@@ -7,7 +7,12 @@ use aes_gcm::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
-use std::sync::Mutex;
+use sha2::{Digest, Sha256};
+use std::sync::{Mutex, OnceLock};
+
+/// Detect key loss or replacement between reading and saving without retaining the key.
+#[derive(Default)]
+pub(super) struct ProjectKey(OnceLock<[u8; 32]>);
 
 const PREFIX: &str = "enc:v2:";
 pub(super) const INVALID: &str = "无法验证配置密文，请检查系统凭据库或恢复原配置";
@@ -55,6 +60,7 @@ fn load_cipher(
     store: &dyn CredentialStore,
     project: &str,
     create: bool,
+    pin: Option<&ProjectKey>,
 ) -> Result<Aes256Gcm, String> {
     const UNAVAILABLE: &str = "系统凭据库中的配置密钥不可用";
     let _guard = KEY_LOCK.lock().map_err(|_| UNAVAILABLE)?;
@@ -64,7 +70,7 @@ fn load_cipher(
     );
     let encoded = match store.get(&account)? {
         Some(key) => key,
-        None if create => {
+        None if create && pin.is_none_or(|p| p.0.get().is_none()) => {
             let mut key = [0u8; 32];
             getrandom::getrandom(&mut key).map_err(|_| "无法生成配置密钥")?;
             let encoded = STANDARD.encode(key);
@@ -77,7 +83,14 @@ fn load_cipher(
         None => return Err(UNAVAILABLE.into()),
     };
     let key = STANDARD.decode(encoded).map_err(|_| UNAVAILABLE)?;
-    Aes256Gcm::new_from_slice(&key).map_err(|_| UNAVAILABLE.into())
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| UNAVAILABLE)?;
+    if let Some(pin) = pin {
+        let digest: [u8; 32] = Sha256::digest(&key).into();
+        if *pin.0.get_or_init(|| digest) != digest {
+            return Err(INVALID.into());
+        }
+    }
+    Ok(cipher)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -90,6 +103,7 @@ pub(super) enum Operation {
 
 struct ConfigCipher<'a> {
     store: &'a dyn CredentialStore,
+    pin: Option<&'a ProjectKey>,
     project: &'a str,
     cipher: Option<Aes256Gcm>,
     operation: Operation,
@@ -112,7 +126,12 @@ impl ConfigCipher<'_> {
             return Err(INVALID.into());
         }
         if self.cipher.is_none() {
-            self.cipher = Some(load_cipher(self.store, self.project, stored.is_none())?);
+            self.cipher = Some(load_cipher(
+                self.store,
+                self.project,
+                stored.is_none(),
+                self.pin,
+            )?);
         }
         let cipher = self.cipher.as_ref().ok_or(INVALID)?;
         let aad = context.as_bytes();
@@ -244,6 +263,7 @@ fn transform_with_store(
 ) -> Result<(), String> {
     remove_legacy_webhooks(config);
     ConfigCipher {
+        pin: None,
         store,
         project,
         operation,
@@ -282,6 +302,7 @@ pub fn action_arguments(project: &str, args: &str) -> Result<String, String> {
 fn open_field(project: &str, text: &str, context: &str) -> Result<String, String> {
     let mut field = Value::String(text.to_owned());
     ConfigCipher {
+        pin: None,
         store: store(),
         project,
         operation: Operation::Open,
@@ -315,14 +336,41 @@ fn store() -> &'static dyn CredentialStore {
     }
 }
 
+impl ProjectKey {
+    /// Authenticate the current key even when an edit removes the final protected field.
+    pub(super) fn seal(
+        &self,
+        project: &str,
+        pi: Option<&Value>,
+        config: &mut Value,
+        operation: Operation,
+    ) -> Result<(), String> {
+        remove_legacy_webhooks(config);
+        let mut cipher = ConfigCipher {
+            store: store(),
+            project,
+            operation,
+            pin: Some(self),
+            cipher: self
+                .0
+                .get()
+                .map(|_| load_cipher(store(), project, false, Some(self)))
+                .transpose()?,
+        };
+        cipher.walk(config, "")?;
+        if let Some(pi) = pi {
+            protect_inputs(&mut cipher, pi, config)?;
+        }
+        Ok(())
+    }
+}
+
 /// Move old plaintext password values into authenticated storage, including global options.
-pub(super) fn protect_inputs(project: &str, pi: &Value, config: &mut Value) -> Result<(), String> {
-    let mut cipher = ConfigCipher {
-        store: store(),
-        project,
-        operation: Operation::Seal,
-        cipher: None,
-    };
+fn protect_inputs(
+    cipher: &mut ConfigCipher<'_>,
+    pi: &Value,
+    config: &mut Value,
+) -> Result<(), String> {
     let Some(options) = pi["option"].as_object() else {
         return Ok(());
     };
@@ -360,7 +408,7 @@ pub(super) fn protect_inputs(project: &str, pi: &Value, config: &mut Value) -> R
         Ok(())
     }
     if let Some(global) = config.get_mut("globalOptionValues") {
-        visit(&mut cipher, options, global)?
+        visit(cipher, options, global)?
     }
     for instance in config
         .get_mut("instances")
@@ -375,7 +423,7 @@ pub(super) fn protect_inputs(project: &str, pi: &Value, config: &mut Value) -> R
             .flatten()
         {
             if let Some(values) = task.get_mut("optionValues") {
-                visit(&mut cipher, options, values)?
+                visit(cipher, options, values)?
             }
         }
     }
@@ -386,6 +434,25 @@ pub(super) fn protect_inputs(project: &str, pi: &Value, config: &mut Value) -> R
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn missing_or_replaced_project_key_cannot_silently_rekey_a_live_snapshot() {
+        let pin = ProjectKey::default();
+        let mut config = json!({"preActions":[{"args":"private"}]});
+        pin.seal("isolated", None, &mut config, Operation::Seal)
+            .unwrap();
+        store().delete("config-v2:isolated").unwrap();
+        assert!(pin
+            .seal("isolated", None, &mut json!({}), Operation::Seal)
+            .is_err());
+        assert!(store().get("config-v2:isolated").unwrap().is_none());
+        store()
+            .set("config-v2:isolated", &STANDARD.encode([0u8; 32]))
+            .unwrap();
+        assert!(pin
+            .seal("isolated", None, &mut json!({}), Operation::Seal)
+            .is_err());
+    }
 
     #[test]
     fn migrates_legacy_inputs_and_notifications_once() {

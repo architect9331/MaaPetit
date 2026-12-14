@@ -94,6 +94,7 @@ pub struct AppConfigState {
     config: Mutex<Snapshot>,
     /// Preserve unreadable credentials until the key is restored and the host reopened.
     blocked: bool,
+    key: config_secrets::ProjectKey,
     /// 配置损坏自愈的结果，等前端取走后清空
     recovery_notice: Mutex<Option<ConfigRecoveryNotice>>,
     /// 下一次允许尝试滚动备份的时刻，仅作为廉价的提前返回缓存
@@ -185,6 +186,7 @@ impl AppConfigState {
             project_name: None,
             config: Mutex::default(),
             blocked: false,
+            key: Default::default(),
             recovery_notice: Mutex::default(),
             next_backup_allowed_at: Mutex::default(),
         };
@@ -228,11 +230,8 @@ impl AppConfigState {
     /// Legacy inputs are encoded differently from new desktop submissions.
     fn seal_loaded(&self, config: &mut serde_json::Value) -> Result<(), String> {
         let project = self.project_name.as_deref().unwrap_or_default();
-        config_secrets::transform(project, config, Operation::MigrateStored)?;
-        if let Some(pi) = self.interface() {
-            config_secrets::protect_inputs(project, pi, config)?;
-        }
-        Ok(())
+        self.key
+            .seal(project, self.interface(), config, Operation::MigrateStored)
     }
 
     /// Read configuration during construction.
@@ -480,10 +479,8 @@ impl AppConfigState {
             return Err(CommitError::Invalid(config_secrets::INVALID));
         }
         let project = self.project_name.as_deref().unwrap_or_default();
-        if let Some(pi) = self.interface() {
-            config_secrets::protect_inputs(project, pi, &mut config)?;
-        }
-        config_secrets::transform(project, &mut config, Operation::Seal)?;
+        self.key
+            .seal(project, self.interface(), &mut config, Operation::Seal)?;
         let next = revision
             .checked_add(1)
             .ok_or(CommitError::Invalid("版本已耗尽"))?;
@@ -709,22 +706,15 @@ fn write_backup(
         make_backup_prefix(config_filename),
         Local::now().format("%Y%m%d-%H%M%S%.6f")
     );
-    std::fs::write(dir.join(&name), sanitize_backup_content(content))?;
+    std::fs::write(dir.join(&name), sanitize_backup_content(content)?)?;
     Ok(name)
 }
 
-/// 备份脱敏：解析失败时原样返回（调用方已有有效性校验，正常不会走到这里）。
-fn sanitize_backup_content(content: &str) -> String {
-    match serde_json::from_str::<serde_json::Value>(content) {
-        Ok(mut value) => {
-            if super::credential::strip_credential_fields(&mut value) > 0 {
-                serde_json::to_string_pretty(&value).unwrap_or_else(|_| content.to_string())
-            } else {
-                content.to_string()
-            }
-        }
-        Err(_) => content.to_string(),
-    }
+/// Never copy input text that could not be inspected into a backup.
+fn sanitize_backup_content(content: &str) -> serde_json::Result<String> {
+    let mut value = serde_json::from_str(content)?;
+    super::credential::strip_credential_fields(&mut value);
+    serde_json::to_string_pretty(&value)
 }
 
 /// 按份数裁剪备份池，只保留最近 `BACKUP_KEEP_COUNT` 份
@@ -1026,7 +1016,7 @@ mod backup_sanitize_tests {
           }
         }"#;
 
-        let sanitized = sanitize_backup_content(content);
+        let sanitized = sanitize_backup_content(content).unwrap();
         assert!(!sanitized.contains("cdk-secret"));
         assert!(!sanitized.contains("cdk-cipher"));
         assert!(!sanitized.contains("1234"));
@@ -1038,8 +1028,8 @@ mod backup_sanitize_tests {
     }
 
     #[test]
-    fn backup_sanitize_keeps_unparsable_content() {
-        assert_eq!(sanitize_backup_content("not json"), "not json");
+    fn backup_sanitize_rejects_unparsable_content() {
+        assert!(sanitize_backup_content("not json").is_err());
     }
 }
 
