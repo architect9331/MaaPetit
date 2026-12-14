@@ -113,6 +113,12 @@ Rather than shipping a separate `onnxruntime` Python wheel, `ort_ctypes.py` bind
   - `fish_rarity.py` and `fishing_vision.py`: combine `fish_det.onnx` shadow detection with `recognize_catch_info()`, matching dialogue bubbles against `ALL_KNOWN_FISH_NAMES` (the union of `ACTIVE_FISH_NAMES` and `EXTRA_FISH_NAMES`) to record first-time catches and radiant individuals (`fishing_stats.py` + `FishingReportPanel.tsx`).
   - `food_vision.py`: verifies an unobstructed main HUD before pressing `Z` to consume stamina food so popups or transitions do not swallow keystrokes.
 
+### Orchard map and route planner
+
+- `orchard.py` uses `GameViewport` to separate edge controls from the centred map. Check the map controls on the normalized capture, then restore the central band to 1280×720. Labels, crowns and standing positions share that reference. Map drag endpoints back to the capture before swiping.
+- `Atlas` in `orchard_map.py` masks the UID and candidate nameplates before stitching. The offline picker embeds the map and supports Chinese and English. The selection code contains a joint digest of both reference images, crown coordinates and exclusion points. The digest only detects version mismatches. Unseen areas, water and exclusions are impassable.
+- `Route.approach` in `orchard_navigation.py` plans one leg to a reachable standing position at a time. Its callback supplies measured positions. A return visit generates no facing input and preserves the outstanding targets. The planner has no window or input access and cannot infer elevation or maturity from the map.
+
 ### DirectML and Humanized Mouse Motion
 
 - **DirectML**: Inference defaults to CPU. With `MaaPetit_DirectMLAcceleration` enabled, `ort_ctypes.py` tries DirectML devices in turn and falls back to a CPU session if none works or the first inference fails.
