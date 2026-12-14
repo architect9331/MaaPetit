@@ -58,46 +58,64 @@ const TASK: &[&str] = &[
     "customName",
 ];
 
-/// Project only declared options and exclude password and filesystem inputs.
-fn task_view(task: &Value, project: Option<&Value>) -> Value {
-    let mut visible = select(task, TASK);
-    let mut options = serde_json::Map::new();
-    for (key, value) in task["optionValues"].as_object().into_iter().flatten() {
-        let Some(def) = project.and_then(|pi| pi["option"].get(key)) else {
-            continue;
-        };
-        let view = match value["type"].as_str() {
-            Some("select") => select(value, &["type", "caseName"]),
-            Some("checkbox") => select(value, &["type", "caseNames"]),
-            Some("switch") => select(value, &["type", "value"]),
-            Some("input" | "hotkey") => {
-                let mut input = select(value, &["type"]);
-                let mut fields = serde_json::Map::new();
-                for field in def["inputs"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .chain(def["hotkeys"].as_array().into_iter().flatten())
+/// A missing type denotes a select in ProjectInterface v2.
+fn option_view(def: &Value, value: &Value) -> Option<Value> {
+    let kind = def["type"].as_str().unwrap_or("select");
+    if value["type"] != kind {
+        return None;
+    }
+    let view = match kind {
+        "select" => select(value, &["type", "caseName"]),
+        "checkbox" => select(value, &["type", "caseNames"]),
+        "switch" => select(value, &["type", "value"]),
+        "input" | "hotkey" => {
+            let mut input = select(value, &["type"]);
+            let mut fields = serde_json::Map::new();
+            for field in def["inputs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain(def["hotkeys"].as_array().into_iter().flatten())
+            {
+                if field["password"] == true
+                    || matches!(
+                        field["input_type"].as_str(),
+                        Some("file" | "directory" | "folder")
+                    )
                 {
-                    if field["password"] == true
-                        || matches!(field["input_type"].as_str(), Some("file" | "directory"))
-                    {
-                        continue;
-                    }
-                    if let Some(name) = field["name"].as_str() {
-                        if let Some(text) = value["values"][name].as_str() {
-                            fields.insert(name.to_owned(), json!(text));
-                        }
+                    continue;
+                }
+                if let Some(name) = field["name"].as_str() {
+                    if let Some(text) = value["values"][name].as_str() {
+                        fields.insert(name.to_owned(), json!(text));
                     }
                 }
-                input["values"] = Value::Object(fields);
-                input
             }
-            _ => continue,
-        };
-        options.insert(key.clone(), view);
-    }
-    visible["optionValues"] = Value::Object(options);
+            input["values"] = Value::Object(fields);
+            input
+        }
+        _ => return None,
+    };
+    Some(view)
+}
+
+fn options(values: &Value, project: Option<&Value>) -> Value {
+    Value::Object(
+        values
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, value)| {
+                let def = project?["option"].get(key)?;
+                Some((key.clone(), option_view(def, value)?))
+            })
+            .collect(),
+    )
+}
+
+fn task_view(task: &Value, project: Option<&Value>) -> Value {
+    let mut visible = select(task, TASK);
+    visible["optionValues"] = options(&task["optionValues"], project);
     visible
 }
 
@@ -197,11 +215,20 @@ fn schedules(value: &Value) -> Result<(), CommitError> {
 }
 
 /// Preserve password, encrypted and path fields omitted from a client snapshot.
-fn merge_options(target: &mut Value, options: &Value) {
+fn merge_options(
+    target: &mut Value,
+    options: &Value,
+    project: Option<&Value>,
+) -> Result<(), CommitError> {
     if !target.is_object() {
         *target = json!({});
     }
     for (key, value) in options.as_object().into_iter().flatten() {
+        let Some(def) = project.and_then(|pi| pi["option"].get(key)) else {
+            continue;
+        };
+        let value =
+            option_view(def, value).ok_or(CommitError::Invalid("选项类型与项目声明不符"))?;
         if let Some(fields) = value["values"].as_object() {
             if !target[key].is_object() {
                 target[key] = json!({});
@@ -214,9 +241,10 @@ fn merge_options(target: &mut Value, options: &Value) {
                 target[key]["values"][name] = text.clone();
             }
         } else {
-            target[key] = value.clone();
+            target[key] = value;
         }
     }
+    Ok(())
 }
 
 /// Channels are replaced as units. Never attach stored headers or body to a new endpoint.
@@ -258,15 +286,6 @@ const DELIVERY: &[&str] = &[
 ];
 
 impl AppConfigState {
-    /// Global and per-task options share the same declaration and privacy rules.
-    fn globals(&self, config: &Value) -> Value {
-        task_view(
-            &json!({"optionValues":config["globalOptionValues"]}),
-            self.interface(),
-        )["optionValues"]
-            .take()
-    }
-
     /// Project a versioned browser view, excluding credentials even after failed migration.
     pub fn web_config(&self) -> Value {
         let snapshot = self.snapshot();
@@ -326,7 +345,7 @@ impl AppConfigState {
         if data["settings"]["backgroundImage"].is_string() {
             view["settings"]["backgroundImage"] = json!("managed");
         }
-        view["globalOptionValues"] = self.globals(data);
+        view["globalOptionValues"] = options(&data["globalOptionValues"], self.interface());
         view["instances"] = Value::Array(
             data["instances"]
                 .as_array()
@@ -403,7 +422,11 @@ impl AppConfigState {
         if mirror.is_object() {
             replace(&mut config["settings"]["mirrorChyan"], mirror, UPDATE);
         }
-        merge_options(&mut config["globalOptionValues"], &self.globals(incoming));
+        merge_options(
+            &mut config["globalOptionValues"],
+            &incoming["globalOptionValues"],
+            self.interface(),
+        )?;
         let mut instances = Vec::new();
         for selection in unique(&incoming["instances"])? {
             let mut instance = previous(&config["instances"], selection);
@@ -491,9 +514,12 @@ impl AppConfigState {
                     }
                     saved = json!({});
                 }
-                let public = task_view(task, self.interface());
-                replace(&mut saved, &public, TASK);
-                merge_options(&mut saved["optionValues"], &public["optionValues"]);
+                replace(&mut saved, task, TASK);
+                merge_options(
+                    &mut saved["optionValues"],
+                    &task["optionValues"],
+                    self.interface(),
+                )?;
                 tasks.push(saved);
             }
             instance["tasks"] = Value::Array(tasks);
@@ -517,11 +543,36 @@ mod tests {
     use super::*;
     #[test]
     fn exclude_secret_and_local_input_fields() {
-        let project = json!({"option":{"form":{"inputs":[{"name":"password","password":true},{"name":"path","input_type":"file"},{"name":"label"}]}}});
+        let project = json!({"option":{"form":{"type":"input","inputs":[{"name":"password","password":true},{"name":"path","input_type":"file"},{"name":"label"}]}}});
         let task = json!({"optionValues":{"form":{"type":"input","values":{"password":"secret","path":"secret","label":"visible"},"encryptedValues":{"password":"secret"}}}});
         let view = task_view(&task, Some(&project));
         assert!(!view.to_string().contains("secret"));
         assert_eq!(view["optionValues"]["form"]["values"]["label"], "visible");
+    }
+
+    #[test]
+    fn edits_follow_declared_types_and_keep_hidden_inputs() {
+        let pi = json!({"option":{"form":{"type":"input","inputs":[
+            {"name":"path","input_type":"folder"},{"name":"label"}
+        ]},"mode":{}}});
+        let mut saved = json!({"form":{"type":"input","values":{"path":"local","label":"old"},
+            "encryptedValues":{"pwd":"sealed"}},"mode":{"type":"select","caseName":"default"}});
+        let mut edit = options(&saved, Some(&pi));
+        assert_eq!(edit["mode"], saved["mode"]);
+        assert_eq!(edit["form"]["values"], json!({"label":"old"}));
+        edit["form"]["values"] = json!({"label":"new","path":"other"});
+        merge_options(&mut saved, &edit, Some(&pi)).unwrap();
+        assert_eq!(
+            saved["form"]["values"],
+            json!({"label":"new","path":"local"})
+        );
+        assert_eq!(saved["form"]["encryptedValues"]["pwd"], "sealed");
+        edit["form"] = json!({"type":"switch","value":true});
+        assert!(matches!(
+            merge_options(&mut saved, &edit, Some(&pi)),
+            Err(CommitError::Invalid(_))
+        ));
+        assert_eq!(saved["form"]["encryptedValues"]["pwd"], "sealed");
     }
 
     #[test]
