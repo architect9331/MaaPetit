@@ -3585,17 +3585,22 @@ class CoastalFishingAction(CustomAction):
                 return True
 
             def _fish_appeared() -> bool:
-                if not always_sprint:
+                if (
+                    not always_sprint
+                    or stats_tracker is None
+                    or task_time.monotonic() < skip_fish_until
+                ):
                     return False
                 cur = runtime.capture()
+                cur_ocean, cur_pier = segment_coastal_scene(cur, tracker=adaptive_tracker)
                 detected = detect_fish_shadows(
                     cur,
-                    ocean_mask=ocean,
+                    ocean_mask=cur_ocean,
                     max_y=COASTAL_FISH_MAX_Y,
                     tracker=adaptive_tracker,
-                    pier_mask=pier_mask,
+                    pier_mask=cur_pier,
                 )
-                if not detected:
+                if not select_fish_shadows(detected, target_quality=target_quality):
                     return False
                 _sync_sprint(cur, task_time.monotonic(), want=False, reason="fish")
                 return True
@@ -6164,6 +6169,7 @@ class CoastalFishingAction(CustomAction):
                             continue
                     if (
                         (not unified_pier_contour)
+                        and not coast_arc_pier_mode
                         and use_contour_2d
                         and isinstance(pier_state, PierDetected)
                         and pier_state.triggers_bypass
