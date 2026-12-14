@@ -122,6 +122,38 @@ describe('collectFishingSessions', () => {
     expect(mockInvoke).not.toHaveBeenCalled();
   });
 
+  it('账号缓存为空时只采用本轮任务编号对应的运行场次，保留零渔获', async () => {
+    mockGetState.mockReturnValue({ data: null } as never);
+    const live = {
+      mode: 'coastal', status: 'running', ended_at: null, meta: { maa_task_id: 101 },
+      casts: 2, catches: 0, fish: {}, escaped: 1, timeouts: 1,
+    };
+    const first = makeStats([rawSession({ ...live, meta: { maa_task_id: 102 } })]);
+    first.accounts.push({ ...first.accounts[0], key: 'other' });
+    mockInvoke.mockResolvedValueOnce(first).mockResolvedValueOnce(makeStats([
+      rawSession(live),
+      rawSession({ ...live, started_at: '2025-12-31T09:00:00+08:00' }),
+      rawSession({ ...live, meta: undefined }),
+    ], { selected_key: 'other' }));
+    const result = await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', 101);
+    expect(result).toMatchObject({
+      sessions: 1, casts: { total: 2 }, catches: { total: 0 },
+      escaped: { total: 1 }, timeouts: { total: 1 },
+    });
+  });
+
+  it('任务编号不符、归属不唯一或读取时切换账号均不外发统计', async () => {
+    const live = rawSession({ mode: 'coastal', status: 'running', ended_at: null, meta: { maa_task_id: 101 } });
+    mockInvoke.mockResolvedValueOnce(makeStats([live]));
+    expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', 102)).toBeNull();
+    mockInvoke.mockResolvedValueOnce(makeStats([live, live]));
+    expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', 101)).toBeNull();
+    mockInvoke.mockResolvedValueOnce(makeStats([live]));
+    mockGetState.mockReturnValueOnce({ data: { account_key: 'default' } } as never)
+      .mockReturnValueOnce({ data: { account_key: 'other' } } as never);
+    expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', 101)).toBeNull();
+  });
+
   it('巡逻进度只汇总当前账号运行中的海岸场次，不回查其他账号', async () => {
     const live = rawSession({ mode: 'coastal', status: 'running', ended_at: null, catches: 7 });
     const stats = makeStats([

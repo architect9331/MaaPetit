@@ -2059,6 +2059,7 @@ export default {
     enable: '외부 알림 사용',
     enableHint: '실행 중 진행 상황과 종료 시 결과를 전송합니다.',
     sendWhenStopped: '수동 중지 시 전송',
+    progressStatsUnavailable: '이번 순찰의 낚시 통계를 아직 가져오지 못했습니다.',
     progressTitle: '해안 순찰 낚시 진행 중',
     stoppedTitle: '작업 수동 중지',
     sendWhenComplete: '실패 기록 없이 실행이 끝나면 전송',

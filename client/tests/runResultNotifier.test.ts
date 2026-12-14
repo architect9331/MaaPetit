@@ -694,6 +694,7 @@ describe('自定义通知', () => {
   it('读取渔获期间不重复请求，任务结束后丢弃迟到的进度', async () => {
     vi.useFakeTimers();
     startFishing('1');
+    mapTasks({ 101: FIRST_TASK_SELECTED_ID });
     let finish!: () => void;
     h.fishingSummary.mockImplementationOnce(() => new Promise((resolve) => {
       finish = () => resolve(null);
@@ -701,7 +702,7 @@ describe('自定义通知', () => {
     status('running');
     await vi.advanceTimersByTimeAsync(180_000);
     expect(h.fishingSummary).toHaveBeenCalledTimes(1);
-    expect(h.fishingSummary).toHaveBeenCalledWith(expect.any(Number), expect.any(Number), 'coastal_progress');
+    expect(h.fishingSummary).toHaveBeenCalledWith(expect.any(Number), expect.any(Number), 'coastal_progress', 101);
     status('succeeded');
     finish();
     await flushFake();

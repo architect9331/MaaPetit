@@ -325,7 +325,10 @@ export function createRunResultNotifier(): () => void {
     const fishing = startedAt === undefined || delivery.includeFishingStats === false
       ? null
       : status === 'progress'
-        ? await loadFishingAggregate(startedAt, endedAt, 'coastal_progress')
+        ? await loadFishingAggregate(
+            startedAt, endedAt, 'coastal_progress',
+            progress && latest.findMaaTaskIdBySelectedTaskId(instanceId, progress.taskId),
+          )
         : await loadFishingAggregate(startedAt, endedAt);
     const current = useAppStore.getState();
     if (cancelled || generation !== runGeneration.get(instanceId)) return;
