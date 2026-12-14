@@ -1,5 +1,6 @@
 //! Release discovery, download integrity and installation.
 mod download;
+mod installer;
 mod mirrorchyan;
 mod project_patch;
 mod types;
