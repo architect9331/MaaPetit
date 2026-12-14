@@ -853,7 +853,6 @@ impl OverlayState {
     }
 
     /// 原生显示/定位/缩放完成后先提交快照与已确认修订号，再由调用方在锁外广播事件。
-
     fn commit_show_and_prepare_emit(
         &mut self,
         generation: u64,

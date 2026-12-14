@@ -930,6 +930,109 @@ mod win32_overlay {
     }
 }
 
+/// Only the Windows host can take exclusive ownership of mouse input.
+fn mouse_guard_armed() -> bool {
+    #[cfg(windows)]
+    {
+        maapetit_platform::mouse_guard_is_armed()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Alt unlocks the debug log for scrolling. The fishing HUD never intercepts
+/// input below its header, even with Alt held.
+enum HitArea {
+    Header,
+    Log,
+}
+
+impl HitArea {
+    fn update(
+        self,
+        window: &WebviewWindow,
+        dragging: bool,
+        locked: bool,
+        header: i32,
+        last: &mut Option<bool>,
+    ) {
+        let interactive = !mouse_guard_armed()
+            && (dragging
+                || match self {
+                    Self::Header => {
+                        (!locked || win32_overlay::is_alt_pressed())
+                            && win32_overlay::cursor_in_header(window, header)
+                    }
+                    Self::Log => {
+                        (win32_overlay::is_alt_pressed() && win32_overlay::cursor_in_window(window))
+                            || (!locked && win32_overlay::cursor_in_header(window, header))
+                    }
+                });
+        let ignore = !interactive;
+        if *last != Some(ignore) && window.set_ignore_cursor_events(ignore).is_ok() {
+            *last = Some(ignore);
+        }
+    }
+}
+
+/// Read the window before locking overlay state. Only commit the measurement under the lock.
+struct Measurement {
+    scale: f64,
+    anchor: ScreenRect,
+    width: f64,
+    height: f64,
+    header: Option<f64>,
+    ratio: Option<f64>,
+}
+
+impl Measurement {
+    fn read(
+        window: Option<&WebviewWindow>,
+        width: f64,
+        height: f64,
+        header: Option<f64>,
+        ratio: Option<f64>,
+    ) -> Self {
+        Self {
+            scale: window
+                .and_then(|w| w.scale_factor().ok())
+                .map(sanitize_scale)
+                .unwrap_or(1.0),
+            anchor: resolve_overlay_anchor(window).rect(),
+            width,
+            height,
+            header,
+            ratio,
+        }
+    }
+
+    fn apply(
+        &self,
+        geometry: &mut OverlayGeometryState,
+        limits: OverlaySizeLimits,
+        header: f64,
+    ) -> (ResolvedOverlayGeometry, bool) {
+        let fallback = if geometry.has_measured_size {
+            geometry.last_request.header_css_height
+        } else {
+            header
+        };
+        geometry.apply_measurement(
+            OverlayGeometryRequest {
+                css_width: self.width,
+                css_height: self.height,
+                header_css_height: self.header.unwrap_or(fallback),
+                pixel_ratio: self.ratio.unwrap_or(self.scale),
+            },
+            limits,
+            self.anchor,
+            self.scale,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1155,108 +1258,5 @@ mod tests {
             anchor_to_debug_rect(OverlayAnchor::NoGameWindow(work_rect)),
             (work_rect, false)
         );
-    }
-}
-
-/// Only the Windows host can take exclusive ownership of mouse input.
-fn mouse_guard_armed() -> bool {
-    #[cfg(windows)]
-    {
-        maapetit_platform::mouse_guard_is_armed()
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
-}
-
-/// Alt unlocks the debug log for scrolling. The fishing HUD never intercepts
-/// input below its header, even with Alt held.
-enum HitArea {
-    Header,
-    Log,
-}
-
-impl HitArea {
-    fn update(
-        self,
-        window: &WebviewWindow,
-        dragging: bool,
-        locked: bool,
-        header: i32,
-        last: &mut Option<bool>,
-    ) {
-        let interactive = !mouse_guard_armed()
-            && (dragging
-                || match self {
-                    Self::Header => {
-                        (!locked || win32_overlay::is_alt_pressed())
-                            && win32_overlay::cursor_in_header(window, header)
-                    }
-                    Self::Log => {
-                        (win32_overlay::is_alt_pressed() && win32_overlay::cursor_in_window(window))
-                            || (!locked && win32_overlay::cursor_in_header(window, header))
-                    }
-                });
-        let ignore = !interactive;
-        if *last != Some(ignore) && window.set_ignore_cursor_events(ignore).is_ok() {
-            *last = Some(ignore);
-        }
-    }
-}
-
-/// Read the window before locking overlay state. Only commit the measurement under the lock.
-struct Measurement {
-    scale: f64,
-    anchor: ScreenRect,
-    width: f64,
-    height: f64,
-    header: Option<f64>,
-    ratio: Option<f64>,
-}
-
-impl Measurement {
-    fn read(
-        window: Option<&WebviewWindow>,
-        width: f64,
-        height: f64,
-        header: Option<f64>,
-        ratio: Option<f64>,
-    ) -> Self {
-        Self {
-            scale: window
-                .and_then(|w| w.scale_factor().ok())
-                .map(sanitize_scale)
-                .unwrap_or(1.0),
-            anchor: resolve_overlay_anchor(window).rect(),
-            width,
-            height,
-            header,
-            ratio,
-        }
-    }
-
-    fn apply(
-        &self,
-        geometry: &mut OverlayGeometryState,
-        limits: OverlaySizeLimits,
-        header: f64,
-    ) -> (ResolvedOverlayGeometry, bool) {
-        let fallback = if geometry.has_measured_size {
-            geometry.last_request.header_css_height
-        } else {
-            header
-        };
-        geometry.apply_measurement(
-            OverlayGeometryRequest {
-                css_width: self.width,
-                css_height: self.height,
-                header_css_height: self.header.unwrap_or(fallback),
-                pixel_ratio: self.ratio.unwrap_or(self.scale),
-            },
-            limits,
-            self.anchor,
-            self.scale,
-        )
     }
 }
