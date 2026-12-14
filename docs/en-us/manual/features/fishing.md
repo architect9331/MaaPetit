@@ -19,6 +19,7 @@ Choose Coastal Patrol, [Pond Auto-Fishing](pond-fishing.md), or Bazaar Bridge fr
 
 Coastal Patrol is built for long AFK sessions across starter and expanded Level 2/3 home islands:
 
+- **Out-of-range retry**: After the first out-of-range aim, patrol continues along the coast and tracks the fish. If it gets closer and passes verification, the character retries once. Otherwise, patrol continues.
 - **Adaptive Patrol Sprint & Instant Braking**: Sprints automatically along open stretches of shoreline to cover empty water faster, then brakes immediately as soon as a fish shadow, wooden pier, sharp corner, or obstacle enters range.
 - **Pier Gliding & Layered Obstacle Bypass**: Follows the water line at a steady seaward viewing angle, skirts around coastal wooden piers, and steps inland around small rocks or deep shallow-water bays before slanting back to the coast.
 - **Smooth 180-Degree Turnaround**: Uses an S-curve camera-turn servo when reversing direction at dead-end reefs or island boundaries, adapting to full-island coastlines and bright nearshore surf bands. If terrain blocks movement repeatedly, it escalates to unstuck recovery and recenters the camera before retrying.

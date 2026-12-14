@@ -43,6 +43,18 @@ class CoastalSprintFishHelperTests(unittest.TestCase):
         _pier_perp, pier_target_x, pier_target_y = pier_result
         self.assertEqual(int(pier[int(round(pier_target_y)), int(round(pier_target_x))]), 0)
 
+    def test_route_retry_uses_patrol_distance_and_tolerates_a_missed_frame(self) -> None:
+        start = _fish(870, 182, 330)
+        retry = cf.RouteRecast(start, 10.0, 20.0)
+        closer = _fish(840, 240, 275)
+        self.assertIsNone(retry.observe([closer], 10.0))  # camera change before walking
+        self.assertIsNone(retry.observe([], 10.3))
+        self.assertIsNone(retry.observe([_fish(868, 194, 325)], 10.4))
+        self.assertEqual(retry.observe([closer], 10.5), closer)
+        self.assertFalse(retry.expired(10.5, 21.0))
+        self.assertTrue(retry.expired(11.7, 21.7))
+        self.assertTrue(retry.expired(10.0, 24.1))
+
     def test_sprint_sync_recovers_after_game_cancels_sprint(self) -> None:
         class _Adapter:
             def __init__(self) -> None:

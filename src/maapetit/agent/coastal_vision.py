@@ -220,6 +220,36 @@ def match_fish_shadow(
     return best
 
 
+@dataclass
+class RouteRecast:
+    """Track a cancelled target while normal route steering continues, without issuing input."""
+
+    target: FishShadow
+    start_walk: float
+    started_at: float
+    start_distance: float = field(init=False)
+    ready: bool = False
+
+    def __post_init__(self) -> None:
+        self.start_distance = self.target.dist_to_player
+
+    def expired(self, walk: float, now: float) -> bool:
+        # The wall-clock bound also covers pivots or a blocked patrol with no walking.
+        return walk - self.start_walk >= 1.6 or now - self.started_at >= 4.0
+
+    def observe(self, fishes: Iterable[FishShadow], walk: float) -> FishShadow | None:
+        # Track across frames including turns. A missed detection does not end the retry.
+        fish = match_fish_shadow(
+            fishes, (self.target.cx, self.target.cy), max_distance=145.0, is_gold=self.target.is_gold,
+        )
+        if fish is None:
+            return None
+        self.target = fish
+        # Compare distances in the patrol view, never against coordinates from the cast camera.
+        self.ready = walk - self.start_walk >= 0.10 and self.start_distance - fish.dist_to_player >= 15.0
+        return fish if self.ready else None
+
+
 def reacquire_nearby_fish(
     runtime: RuntimeProtocol,
     target: FishShadow,
