@@ -375,7 +375,45 @@ function App() {
   }, [setCurrentPage]);
 
   const initialized = useRef(false);
+  // 启动阶段（LoadingScreen）与主界面是两棵不同的树，Toaster 会随切换重挂；
+  // 加载期间弹出的 toast 会随之丢失，因此先记录，等主界面挂载后再提示。
+  const pendingLockedBannerRef = useRef(0);
+  const pendingRecoveryRef = useRef<ConfigRecoveryNotice | null>(null);
   const [updateStartupReady, setUpdateStartupReady] = useState(false);
+
+  useEffect(() => {
+    if (loadingState !== 'success') return;
+    const lockedCount = pendingLockedBannerRef.current;
+    if (lockedCount > 0) {
+      pendingLockedBannerRef.current = 0;
+      toast.warning(
+        i18n.t('config.lockedSecretsBanner', { count: lockedCount }),
+        isTauri()
+          ? {
+              duration: 10000,
+              action: {
+                label: i18n.t('config.resetLockedSecretsButton'),
+                onClick: () => {
+                  useAppStore.getState().setSettingsTargetSection('notification');
+                  useAppStore.getState().setCurrentPage('settings');
+                },
+              },
+            }
+          : undefined,
+      );
+    }
+    const recovery = pendingRecoveryRef.current;
+    if (recovery) {
+      pendingRecoveryRef.current = null;
+      if (recovery.kind === 'restored') {
+        toast.warning(
+          i18n.t('config.recoveredFromBackup', { time: recovery.backupTime ?? '' }),
+        );
+      } else {
+        toast.error(i18n.t('config.recoveryFailed'));
+      }
+    }
+  }, [loadingState]);
   useEffect(() => {
     if (
       !updateStartupReady
@@ -569,29 +607,11 @@ function App() {
           log.debug('获取后端配置自愈通知失败:', err);
         }
       }
-      if (recovery?.kind === 'restored') {
-        toast.warning(t('config.recoveredFromBackup', { time: recovery.backupTime ?? '' }));
-      } else if (recovery?.kind === 'reset') {
-        toast.error(t('config.recoveryFailed'));
+      if (recovery) {
+        pendingRecoveryRef.current = recovery;
       }
 
-      if (loaded.lockedSecrets.length > 0) {
-        toast.warning(
-          t('config.lockedSecretsBanner', { count: loaded.lockedSecrets.length }),
-          isTauri()
-            ? {
-                duration: 10000,
-                action: {
-                  label: t('config.resetLockedSecretsButton'),
-                  onClick: () => {
-                    useAppStore.getState().setSettingsTargetSection('notification');
-                    setCurrentPage('settings');
-                  },
-                },
-              }
-            : undefined,
-        );
-      }
+      pendingLockedBannerRef.current = loaded.lockedSecrets.length;
 
       // 应用配置（含空实例但存在锁定项/外部通知/全局选项的场景）
       const shouldImport =
