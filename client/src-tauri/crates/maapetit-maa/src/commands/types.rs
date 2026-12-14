@@ -123,10 +123,7 @@ pub enum TaskStatus {
 
 impl TaskStatus {
     /// Query a native task without looking up an instance that may have been replaced.
-    pub(super) fn query(
-        tasker: &BoundTasker,
-        task_id: i64,
-    ) -> Result<TaskStatus, String> {
+    pub(super) fn query(tasker: &BoundTasker, task_id: i64) -> Result<TaskStatus, String> {
         use maa_framework::MaaStatus;
         let status = tasker
             .get_task_detail(task_id)
@@ -376,7 +373,10 @@ impl MaaState {
     pub fn cleanup_all_agent_children(&self) {
         let agents = {
             let mut instances = self.instances.lock().unwrap_or_else(|e| e.into_inner());
-            instances.values_mut().flat_map(|runtime| runtime.agents.drain(..)).collect::<Vec<_>>()
+            instances
+                .values_mut()
+                .flat_map(|runtime| runtime.agents.drain(..))
+                .collect::<Vec<_>>()
         };
         drop(agents);
     }
