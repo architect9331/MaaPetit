@@ -123,12 +123,13 @@ async function run(status: Status, label: string, entry: string, params: Record<
       brightness: state.hdrBrightness,
     });
     if (!connection) throw new Error('请先打开游戏。');
-    const ctrlId = await maaService.connectController(INSTANCE_ID, connection.config);
+    pendingRun = await maaService.beginManual(INSTANCE_ID);
+    const ctrlId = await maaService.connectController(INSTANCE_ID, connection.config, pendingRun);
     state.registerCtrlIdName(INSTANCE_ID, ctrlId, connection.deviceName, connection.targetType);
     if (await waitForCtrlResult(ctrlId) !== 'succeeded') throw new Error('连接游戏窗口失败。');
     await syncDisplayProfile(INSTANCE_ID);
     check();
-    const resources = await maaService.loadResource(INSTANCE_ID, computeResourcePaths(resource, controller, state.basePath));
+    const resources = await maaService.loadResource(INSTANCE_ID, computeResourcePaths(resource, controller, state.basePath), pendingRun);
     const loaded = await Promise.all(resources.map((value) => waitForResResult(value, 60000)));
     if (!resources.length || loaded.some((result) => result !== 'succeeded')) throw new Error(`${label}资源加载失败。`);
     check();
@@ -140,7 +141,6 @@ async function run(status: Status, label: string, entry: string, params: Record<
       language: state.language, maaVersion: state.maaVersion,
       translations: state.interfaceTranslations[getInterfaceLangKey(state.language)] });
     state.registerEntryTaskName(entry, label);
-    pendingRun = await maaService.beginManual(INSTANCE_ID);
     const ids = await maaService.startTasks(INSTANCE_ID, [{ entry, task_name: taskName, selected_task_id: INSTANCE_ID,
       pipeline_override: JSON.stringify([...override, { [entry]: { custom_action_param: params } }]) }],
     normalizeAgentConfigs(pi.agent), state.basePath, state.tcpCompatMode, envs, { name: controller.name, type: controller.type }, undefined, pendingRun);

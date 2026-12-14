@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::process::Child;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
@@ -258,6 +258,9 @@ pub struct AllInstanceStates {
 #[derive(Default)]
 pub struct InstanceRuntime {
     pub(super) active_run: Option<ActiveRun>,
+    pub(super) preparing: bool,
+    /// Replaced whenever a connection or reservation supersedes an in-flight attempt.
+    pub(super) connection: Option<Arc<()>>,
     pub resource: Option<Resource>,
     pub controller: Option<ManagedController>,
     /// 当前控制器的配置（用于 ControllerPool 引用管理）
@@ -273,6 +276,37 @@ pub struct InstanceRuntime {
     pub(super) stop: StopSignal,
     /// 任务运行状态（后端管理，单一真相来源）
     pub task_run_state: TaskRunState,
+}
+
+impl InstanceRuntime {
+    pub(super) fn check_setup(&self, run: Option<&str>) -> Result<(), String> {
+        match (&self.active_run, run) {
+            (None, None) if !self.tasker.as_ref().is_some_and(|t| t.running()) => Ok(()),
+            (Some(active), Some(id))
+                if self.preparing && active.id == id && !self.stop.requested() =>
+            {
+                Ok(())
+            }
+            _ => Err("MXU_PRE_ACTION_CANCELLED".into()),
+        }
+    }
+    pub(super) fn begin_connection(&mut self, run: Option<&str>) -> Result<Arc<()>, String> {
+        self.check_setup(run)?;
+        let ticket = Arc::new(());
+        self.connection = Some(ticket.clone());
+        Ok(ticket)
+    }
+    pub(super) fn finish_connection(&mut self, ticket: &Arc<()>) -> Result<(), String> {
+        if !self
+            .connection
+            .as_ref()
+            .is_some_and(|pending| Arc::ptr_eq(pending, ticket))
+        {
+            return Err("MXU_PRE_ACTION_CANCELLED".into());
+        }
+        self.connection = None;
+        Ok(())
+    }
 }
 
 impl Drop for InstanceRuntime {

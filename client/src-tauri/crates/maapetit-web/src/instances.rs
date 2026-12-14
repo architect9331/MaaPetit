@@ -204,6 +204,7 @@ pub(super) async fn release_window_hold(
 pub(super) async fn connect_controller(
     State(state): State<WebState>,
     axum::extract::Path(instance_id): axum::extract::Path<String>,
+    axum::extract::Query(owner): axum::extract::Query<SetupOwner>,
     Json(config): Json<ControllerConfig>,
 ) -> impl IntoResponse {
     let project_interface = state.app_config.interface();
@@ -227,27 +228,43 @@ pub(super) async fn connect_controller(
         emit_callback_event(&events, msg, detail);
     });
 
-    match maapetit_maa::connect_controller(state.maa_state, instance_id.clone(), config, on_event)
-        .await
+    match maapetit_maa::connect_controller(
+        state.maa_state,
+        instance_id.clone(),
+        owner.run_id.as_deref(),
+        config,
+        on_event,
+    )
+    .await
     {
         Ok(conn_id) => {
             emit_state_changed(&state.events, &instance_id, "connected");
             Json(serde_json::json!({ "connId": conn_id })).into_response()
         }
         Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            if e == "MXU_PRE_ACTION_CANCELLED" {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            },
             Json(serde_json::json!({ "error": e })),
         )
             .into_response(),
     }
 }
 
-/// Resource bundles are selected from the local project, never by directory prefix.
+#[derive(serde::Deserialize)]
+pub(super) struct SetupOwner {
+    run_id: Option<String>,
+}
+
 #[derive(serde::Deserialize)]
 pub(super) struct LoadResources {
+    run_id: Option<String>,
     paths: Box<[String]>,
 }
 
+/// Resource bundles are selected from the local project, never by directory prefix.
 fn resources(project: &AppConfigState, requested: &[String]) -> Option<Vec<String>> {
     let pi = project.interface()?;
     let base = project.base().canonicalize().ok()?;
@@ -305,6 +322,7 @@ pub(super) async fn load_resource(
         &state.maa_state,
         &instance_id,
         &paths,
+        body.run_id.as_deref(),
         on_event,
         Some(&state.events),
     ) {
@@ -313,7 +331,11 @@ pub(super) async fn load_resource(
             Json(serde_json::json!({ "resIds": res_ids })).into_response()
         }
         Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            if e == "MXU_PRE_ACTION_CANCELLED" {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            },
             Json(serde_json::json!({ "error": e })),
         )
             .into_response(),
@@ -324,8 +346,10 @@ pub(super) async fn load_resource(
 pub(super) async fn release_resource(
     State(state): State<WebState>,
     axum::extract::Path(id): axum::extract::Path<String>,
+    axum::extract::Query(owner): axum::extract::Query<SetupOwner>,
 ) -> impl IntoResponse {
-    maapetit_maa::destroy_resource(&state.maa_state, &id).map_err(|_| StatusCode::CONFLICT)?;
+    maapetit_maa::destroy_resource(&state.maa_state, &id, owner.run_id.as_deref())
+        .map_err(|_| StatusCode::CONFLICT)?;
     emit_state_changed(&state.events, &id, "resource-released");
     Ok::<_, StatusCode>(Json(serde_json::json!({"ok":true})))
 }

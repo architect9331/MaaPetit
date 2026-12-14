@@ -391,43 +391,31 @@ fn update_instance_controller(
     instance_id: &str,
     controller: maapetit_hdr::ManagedController,
     new_config: super::types::ControllerConfig,
+    ticket: &Arc<()>,
+    cache: bool,
 ) -> Result<(), String> {
-    let (old_tasker, old_ctrl, cleanup_config) = {
+    // Validate the attempt and publish both references under the same lock.
+    // Native destructors may call back into the instance table, so drop outside it.
+    let retired = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
-        let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
-
-        // 递增代数以取消在途异步 `start_single_agent`，防止旧控制器下的 Agent 在切控后落库。
-        instance.start_generation = instance.start_generation.wrapping_add(1);
-        // 移出旧 tasker 与旧 controller 到锁外析构，避免与 `handle_task_callback` 产生锁序死锁。
-        // 既有 `BoundTasker` / `BoundAgentClient` 各自持有 `ManagedController` 守卫，保证零 UAF。
-        let old_tasker = instance.tasker.take();
-        let old_config = instance.controller_config.clone();
-        let old_ctrl = instance.controller.replace(controller);
-        instance.controller_config = Some(new_config.clone());
-
-        let cleanup_config = old_config.filter(|old| {
-            *old != new_config
-                && !instances
+        let runtime = instances.get_mut(instance_id).ok_or("Instance not found")?;
+        runtime.finish_connection(ticket)?;
+        let mut pool = state.controller_pool.lock().map_err(|e| e.to_string())?;
+        let replaced = cache.then(|| pool.insert(new_config.clone(), controller.clone()));
+        runtime.start_generation = runtime.start_generation.wrapping_add(1);
+        let old_tasker = runtime.tasker.take();
+        let old_ctrl = runtime.controller.replace(controller);
+        let old_config = runtime.controller_config.replace(new_config);
+        let unused = old_config
+            .filter(|old| {
+                !instances
                     .values()
-                    .any(|inst| inst.controller_config.as_ref() == Some(old))
-        });
-        (old_tasker, old_ctrl, cleanup_config)
+                    .any(|i| i.controller_config.as_ref() == Some(old))
+            })
+            .and_then(|old| pool.remove(&old));
+        (old_tasker, old_ctrl, replaced, unused)
     };
-
-    drop(old_tasker);
-    drop(old_ctrl);
-
-    let removed_pool_ctrl = if let Some(old_cfg) = cleanup_config {
-        state.controller_pool.lock().ok().and_then(|mut pool| {
-            let removed = pool.remove(&old_cfg);
-            info!("ControllerPool: removed unused entry for old config");
-            removed
-        })
-    } else {
-        None
-    };
-    drop(removed_pool_ctrl);
-
+    drop(retired);
     Ok(())
 }
 
@@ -1316,35 +1304,21 @@ pub fn release_controller(
             || super::window_hold::is_window_held(state, instance_id)?)
     };
 
-    {
-        let instances = state.instances.lock().map_err(|e| e.to_string())?;
-        match instances.get(instance_id) {
-            Some(instance) if instance.controller.is_some() => {
-                if is_busy(instance)? {
-                    return Ok(ReleaseControllerOutcome::Busy);
-                }
-            }
-            _ => return Ok(ReleaseControllerOutcome::NotConnected),
-        }
-    }
-
-    // Agent 持有控制器守卫，先停掉（同时递增启动代数，作废在途的 Agent 启动）。
-    super::maa_agent::stop_agent(state, instance_id)?;
-
-    let (old_tasker, old_ctrl, cleanup_config) = {
+    let (clients, children, old_tasker, old_ctrl, removed_pool_ctrl) = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
-        // 停 Agent 期间可能刚好开始了任务，再确认一次。
-        match instances.get(instance_id) {
-            Some(instance) if instance.controller.is_some() => {
-                if is_busy(instance)? {
-                    return Ok(ReleaseControllerOutcome::Busy);
-                }
-            }
-            _ => return Ok(ReleaseControllerOutcome::NotConnected),
-        }
         let Some(instance) = instances.get_mut(instance_id) else {
             return Ok(ReleaseControllerOutcome::NotConnected);
         };
+        if is_busy(instance)? {
+            return Ok(ReleaseControllerOutcome::Busy);
+        }
+        instance.connection = None;
+        if instance.controller.is_none() {
+            return Ok(ReleaseControllerOutcome::NotConnected);
+        }
+        instance.start_generation = instance.start_generation.wrapping_add(1);
+        let clients = std::mem::take(&mut instance.agent_clients);
+        let children = std::mem::take(&mut instance.agent_children);
         // 移到锁外析构，避免与 `handle_task_callback` 产生锁序死锁。
         let old_tasker = instance.tasker.take();
         let old_ctrl = instance.controller.take();
@@ -1353,21 +1327,14 @@ pub fn release_controller(
                 .values()
                 .any(|inst| inst.controller_config.as_ref() == Some(cfg))
         });
-        (old_tasker, old_ctrl, cleanup_config)
+        let removed =
+            cleanup_config.and_then(|cfg| state.controller_pool.lock().ok()?.remove(&cfg));
+        (clients, children, old_tasker, old_ctrl, removed)
     };
-
+    super::maa_agent::disconnect_agents(clients, children)?;
     drop(old_tasker);
     drop(old_ctrl);
-
-    let removed_pool_ctrl = cleanup_config.and_then(|cfg| {
-        state
-            .controller_pool
-            .lock()
-            .ok()
-            .and_then(|mut pool| pool.remove(&cfg))
-    });
     drop(removed_pool_ctrl);
-
     info!("release_controller: released instance {}", instance_id);
     Ok(ReleaseControllerOutcome::Released)
 }
@@ -1399,6 +1366,7 @@ pub type MaaCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 /// Try configured window captures in order, publishing one connection result.
 fn connect_win32_ordered(
+    ticket: &Arc<()>,
     state: &MaaState,
     instance_id: &str,
     config: ControllerConfig,
@@ -1543,15 +1511,14 @@ fn connect_win32_ordered(
     // Register the normal sink only after all connection work has completed.
     let sink = on_event.clone();
     controller.add_sink(move |message, detail| sink(message, detail))?;
-    if selected_method.is_some() {
-        let replaced = state
-            .controller_pool
-            .lock()
-            .map_err(|e| e.to_string())?
-            .insert(config.clone(), controller.clone());
-        drop(replaced);
-    }
-    update_instance_controller(state, instance_id, controller, config)?;
+    update_instance_controller(
+        state,
+        instance_id,
+        controller,
+        config,
+        ticket,
+        selected_method.is_some(),
+    )?;
     on_event(
         if selected_method.is_some() {
             "Controller.Action.Succeeded"
@@ -1568,10 +1535,18 @@ fn connect_win32_ordered(
 pub async fn connect_controller(
     state_arc: Arc<MaaState>,
     instance_id: String,
+    run_id: Option<&str>,
     config: ControllerConfig,
     on_event: MaaCallback,
 ) -> Result<i64, String> {
     super::maa_library::ensure_loaded(&state_arc)?;
+    let ticket = state_arc
+        .instances
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get_mut(&instance_id)
+        .ok_or("Instance not found")?
+        .begin_connection(run_id)?;
     let config = normalize_win32_hdr_config(config);
     tokio::task::spawn_blocking(move || {
         // ControllerPool: 检查是否有可复用的已连接控制器
@@ -1591,7 +1566,7 @@ pub async fn connect_controller(
 
             let conn_id = next_synthetic_conn_id();
 
-            update_instance_controller(&state_arc, &instance_id, pooled_ctrl, config)?;
+            update_instance_controller(&state_arc, &instance_id, pooled_ctrl, config,&ticket,false)?;
 
             // 发送合成回调事件，前端无感知
             let details = format!(r#"{{"ctrl_id":{},"action":"Connect"}}"#, conn_id);
@@ -1601,16 +1576,6 @@ pub async fn connect_controller(
             return Ok(conn_id);
         }
 
-        // Pool 中无可用控制器（不存在或已断连），移除过期条目并在锁外析构
-        let stale_pooled = {
-            let mut pool = state_arc
-                .controller_pool
-                .lock()
-                .map_err(|e| e.to_string())?;
-            pool.remove(&config)
-        };
-        drop(stale_pooled);
-
         info!(
             "ControllerPool miss: creating new controller for {:?}",
             config
@@ -1618,7 +1583,7 @@ pub async fn connect_controller(
         if matches!(&config, ControllerConfig::Win32 { screencap_fallbacks, .. }
             if !screencap_fallbacks.is_empty())
         {
-            return connect_win32_ordered(&state_arc, &instance_id, config, &on_event);
+            return connect_win32_ordered(&ticket,&state_arc, &instance_id, config, &on_event);
         }
 
         let controller: maapetit_hdr::ManagedController = match &config {
@@ -1872,20 +1837,7 @@ pub async fn connect_controller(
         // 发起连接
         let conn_id = controller.post_connection().map_err(|e| e.to_string())?;
 
-        // 存入 ControllerPool（被覆盖的旧控制器在锁外析构）
-        let replaced_pooled = {
-            let mut pool = state_arc
-                .controller_pool
-                .lock()
-                .map_err(|e| e.to_string())?;
-            pool.insert(config.clone(), controller.clone())
-        };
-        drop(replaced_pooled);
-
-        // 更新实例状态
-        debug!("Updating instance state...");
-        update_instance_controller(&state_arc, &instance_id, controller, config)?;
-
+        update_instance_controller(&state_arc, &instance_id, controller, config,&ticket,true)?;
         Ok(conn_id)
     })
     .await
@@ -1916,6 +1868,7 @@ pub fn load_resource(
     state: &Arc<MaaState>,
     instance_id: &str,
     paths: &[String],
+    run_id: Option<&str>,
     on_event: MaaCallback,
     events: Option<&Arc<EventBus>>,
 ) -> Result<Vec<i64>, String> {
@@ -1929,6 +1882,7 @@ pub fn load_resource(
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
 
+    instance.check_setup(run_id)?;
     // 创建或获取资源
     if instance.resource.is_none() {
         let res = Resource::new().map_err(|e| e.to_string())?;
@@ -2002,19 +1956,16 @@ pub fn get_resource_hash(state: &MaaState, instance_id: &str) -> Result<Option<S
 }
 
 /// 销毁资源的内部实现（用于切换资源时重新创建）。
-pub fn destroy_resource(state: &MaaState, instance_id: &str) -> Result<(), String> {
+pub fn destroy_resource(
+    state: &MaaState,
+    instance_id: &str,
+    run_id: Option<&str>,
+) -> Result<(), String> {
     let (old_tasker, old_resource) = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
 
-        if instance.active_run.is_some()
-            || instance
-                .tasker
-                .as_ref()
-                .is_some_and(|tasker| tasker.running())
-        {
-            return Err("任务运行时无法释放资源".into());
-        }
+        instance.check_setup(run_id)?;
         // 移出旧 tasker 与资源到锁外析构，避免持锁等待回调线程。
         (instance.tasker.take(), instance.resource.take())
     };
@@ -2159,6 +2110,7 @@ fn stop_matching(
         instance.stop.request();
     }
     instance.pending = None;
+    instance.connection = None;
     instance.start_generation = instance.start_generation.wrapping_add(1);
     // 将剩余 pending 任务标记为 failed，更新整体状态
     {

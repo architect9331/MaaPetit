@@ -211,6 +211,8 @@ def exercise(base: Path) -> None:
             request(prefix + "/tasks/start", {"tasks": [task], "cwd": ".", "run_id": run})
             state = json.loads(request("/api/maa/state"))["instances"]["smoke"]
             assert state["active_run"]["trigger"] == "manual" and state["is_running"]
+            for owner in ({}, {"run_id": aborted}, {"run_id": run}):
+                request(prefix + "/resource/load", {"paths": ["resource"], **owner}, 409)
             request(prefix + "/resource", expected=409, method="DELETE")
             assert state["active_run"]["id"] == run
             assert json.loads(request(prefix + "/tasks/stop", {"run_id": run})) == "requested"

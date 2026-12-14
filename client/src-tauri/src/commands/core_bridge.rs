@@ -328,6 +328,7 @@ pub async fn maa_connect_controller(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
     config: ControllerConfig,
+    run_id: Option<String>,
 ) -> Result<i64, String> {
     info!(
         "maa_connect_controller called, instance_id: {}",
@@ -338,6 +339,7 @@ pub async fn maa_connect_controller(
     let result = maapetit_maa::connect_controller(
         state.inner().clone(),
         instance_id.clone(),
+        run_id.as_deref(),
         config,
         Arc::new(move |msg, detail| emit_callback_event(&events_for_cb, msg, detail)),
     )
@@ -362,12 +364,14 @@ pub fn maa_load_resource(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
     paths: Vec<String>,
+    run_id: Option<String>,
 ) -> Result<Vec<i64>, String> {
     let events_for_cb = events.inner().clone();
     let res_ids = maapetit_maa::load_resource(
         &state,
         &instance_id,
         &paths,
+        run_id.as_deref(),
         Arc::new(move |msg, detail| emit_callback_event(&events_for_cb, msg, detail)),
         Some(events.inner()),
     )?;
@@ -397,8 +401,9 @@ pub fn maa_get_resource_hash(
 pub fn maa_destroy_resource(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
+    run_id: Option<String>,
 ) -> Result<(), String> {
-    maapetit_maa::destroy_resource(&state, &instance_id)
+    maapetit_maa::destroy_resource(&state, &instance_id, run_id.as_deref())
 }
 
 #[tauri::command]
@@ -407,11 +412,16 @@ pub fn maa_run_task(
     events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
-    entry: String,
-    pipeline_override: String,
-    selected_task_id: Option<String>,
+    task: maapetit_maa::TaskConfig,
     run_id: String,
 ) -> Result<i64, String> {
+    let maapetit_maa::TaskConfig {
+        entry,
+        pipeline_override,
+        selected_task_id,
+        ..
+    } = task;
+    maapetit_config::reject_sealed_payload(&pipeline_override)?;
     maapetit_app::check_entry(&project, &entry, false)?;
     project.check_task_secrets(&instance_id, &[selected_task_id.as_deref()])?;
     let result = maapetit_maa::run_task(

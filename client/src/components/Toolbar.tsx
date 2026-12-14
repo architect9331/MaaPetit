@@ -1116,7 +1116,7 @@ export function Toolbar({
 
             let ctrlId: number;
             try {
-              ctrlId = await maaService.connectController(targetId, config);
+              ctrlId = await maaService.connectController(targetId, config, runId);
             } catch (err) {
               unsubscribe();
               throw err;
@@ -1266,7 +1266,7 @@ export function Toolbar({
           // 计算完整的资源路径（包括 controller.attach_resource_path）
           const resourcePaths = computeResourcePaths(resource, controller, basePath);
 
-          const resIds = await maaService.loadResource(targetId, resourcePaths);
+          const resIds = await maaService.loadResource(targetId, resourcePaths, runId);
 
           // 注册 res_id 与资源名的映射
           const resDisplayName = resolveI18nText(resource.label, translations) || resource.name;
@@ -1281,7 +1281,7 @@ export function Toolbar({
             requestedPathCount: resourcePaths.length,
             resIds,
             waitForResult: (resId) => waitForResResult(resId, 60000),
-            destroyResource: (id) => maaService.destroyResource(id),
+            destroyResource: (id) => maaService.destroyResource(id, runId),
           });
           setInstanceResourceLoaded(targetId, loadOutcome.ok);
 

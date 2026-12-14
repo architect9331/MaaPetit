@@ -374,7 +374,7 @@ export const maaService = {
    * @param config 控制器配置
    * @returns 连接请求 ID，通过监听 maa-callback 事件获取完成状态
    */
-  async connectController(instanceId: string, config: ControllerConfig): Promise<number> {
+  async connectController(instanceId: string, config: ControllerConfig, runId?: string): Promise<number> {
     log.info('连接控制器, 实例:', instanceId, '类型:', config.type);
     log.debug('控制器配置:', config);
 
@@ -382,13 +382,14 @@ export const maaService = {
       if (!isTauri()) {
         log.info('浏览器环境，调用 HTTP API 连接控制器');
         const result = await apiPost<{ connId: number }>(
-          `/maa/instances/${instanceId}/connect`,
+          `/maa/instances/${instanceId}/connect` + (runId ? '?run_id=' + encodeURIComponent(runId) : ''),
           config,
         );
         return result.connId;
       }
 
       const ctrlId = await invoke<number>('maa_connect_controller', {
+        runId,
         instanceId,
         config,
       });
@@ -406,7 +407,7 @@ export const maaService = {
    * @param paths 资源路径列表
    * @returns 资源加载请求 ID 列表，通过监听 maa-callback 事件获取完成状态
    */
-  async loadResource(instanceId: string, paths: string[]): Promise<number[]> {
+  async loadResource(instanceId: string, paths: string[], runId?: string): Promise<number[]> {
     log.info('加载资源, 实例:', instanceId, ', 路径数:', paths.length);
     paths.forEach((path, i) => {
       log.debug(`  路径[${i}]: ${path}`);
@@ -414,13 +415,13 @@ export const maaService = {
     if (!isTauri()) {
       const result = await apiPost<{ resIds: number[] }>(
         `/maa/instances/${instanceId}/resource/load`,
-        { paths },
+        { paths, run_id: runId },
       );
       const resIds = result.resIds ?? [];
       log.info('资源加载请求已发送 (HTTP), resIds:', resIds);
       return resIds;
     }
-    const resIds = await invoke<number[]>('maa_load_resource', { instanceId, paths });
+    const resIds = await invoke<number[]>('maa_load_resource', { instanceId, paths, runId });
     log.info('资源加载请求已发送, resIds:', resIds);
     return resIds;
   },
@@ -429,13 +430,13 @@ export const maaService = {
    * 销毁资源（用于切换资源时重新创建）
    * @param instanceId 实例 ID
    */
-  async destroyResource(instanceId: string): Promise<void> {
+  async destroyResource(instanceId: string, runId?: string): Promise<void> {
     if (!isTauri()) {
-      await apiDelete(`/maa/instances/${encodeURIComponent(instanceId)}/resource`);
+      await apiDelete(`/maa/instances/${encodeURIComponent(instanceId)}/resource` + (runId ? '?run_id=' + encodeURIComponent(runId) : ''));
       return;
     }
     log.info('销毁资源, 实例:', instanceId);
-    await invoke('maa_destroy_resource', { instanceId });
+    await invoke('maa_destroy_resource', { instanceId, runId });
     log.info('销毁资源成功:', instanceId);
   },
 
@@ -462,10 +463,11 @@ export const maaService = {
       ', override length:',
       pipelineOverride.length,
     );
+    const task = { entry, pipeline_override: pipelineOverride, selected_task_id: selectedTaskId };
     if (!isTauri()) {
       const result = await apiPost<{ taskIds: number[] }>(
         `/maa/instances/${instanceId}/tasks/run`,
-        { run_id: runId, tasks: [{ entry, pipeline_override: pipelineOverride, selected_task_id: selectedTaskId }] },
+        { run_id: runId, tasks: [task] },
       );
       const taskId = result.taskIds[0] ?? 0;
       log.info('任务已提交 (HTTP), taskId:', taskId);
@@ -474,18 +476,13 @@ export const maaService = {
     const taskId = await invoke<number>('maa_run_task', {
       runId,
       instanceId,
-      entry,
-      pipelineOverride,
-      selectedTaskId: selectedTaskId ?? null,
+      task,
     });
     log.info('任务已提交, taskId:', taskId);
     return taskId;
   },
 
-  /**
-   * 停止任务
-   * @param instanceId 实例 ID
-   */
+  /** Only the browser which began preparation renews its reservation. */
   keepPreparationAlive(instanceId: string, runId: string) {
     if (isTauri()) return;
     const timer = window.setInterval(() => {

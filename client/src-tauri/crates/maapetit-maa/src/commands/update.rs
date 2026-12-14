@@ -93,6 +93,8 @@ impl Drop for Activity {
                 if runtime.active_run.as_ref().is_some_and(|v| v.id == self.id) {
                     runtime.pending = None;
                     runtime.active_run = None;
+                    runtime.preparing = false;
+                    runtime.connection = None;
                 }
             }
         }
@@ -140,6 +142,8 @@ impl<'a> Reservation<'a> {
             runtime.task_run_state = Default::default();
             runtime.stop = Default::default();
             runtime.active_run = Some(run);
+            runtime.preparing = true;
+            runtime.connection = None;
         }
         crate::emit_state_changed(events, self.instance, "preparing");
         Ok(self)
@@ -166,6 +170,15 @@ impl<'a> Reservation<'a> {
         }
         self.check()?;
         let activity = self.activity.as_ref().ok_or("任务尚未开始准备")?;
+        {
+            let mut instances = self.state.instances.lock().map_err(|e| e.to_string())?;
+            let runtime = instances
+                .get_mut(self.instance)
+                .ok_or("Instance not found")?;
+            runtime.check_setup(Some(&activity.id))?;
+            runtime.preparing = false;
+            runtime.connection = None;
+        }
         request.pi_envs.get_or_insert_with(Default::default).insert(
             "PI_MAAPETIT_RUN_PLAN".into(),
             serde_json::json!({
@@ -239,12 +252,7 @@ impl MaaState {
     ) -> Result<crate::StopSignal, String> {
         let instances = self.instances.lock().map_err(|e| e.to_string())?;
         let runtime = instances.get(instance).ok_or("Instance not found")?;
-        if runtime.active_run.as_ref().map(|r| r.id.as_str()) != Some(run)
-            || runtime.stop.requested()
-            || runtime.tasker.as_ref().is_some_and(|t| t.running())
-        {
-            return Err("MXU_PRE_ACTION_CANCELLED".into());
-        }
+        runtime.check_setup(Some(run))?;
         Ok(runtime.stop.clone())
     }
 }
@@ -302,7 +310,7 @@ mod update_activity_tests {
         let snapshot = crate::get_instance_state(&state, "i").unwrap();
         assert!(snapshot.is_running && matches!(snapshot.phase, crate::RunPhase::Preparing));
         assert_eq!(snapshot.active_run.unwrap().id, "run");
-        assert!(crate::destroy_resource(&state, "i").is_err());
+        assert!(crate::destroy_resource(&state, "i", None).is_err());
         assert!(crate::destroy_instance(&state, "i").is_err());
         assert_eq!(
             crate::stop_task(&state, "i", "old").unwrap(),
@@ -330,6 +338,54 @@ mod update_activity_tests {
             crate::RunPhase::Idle
         ));
         assert!(Reservation::acquire(&state, "i").unwrap().check().is_ok());
+    }
+
+    #[test]
+    fn connections_cannot_publish_after_replacement_stop_or_handover() {
+        let state = std::sync::Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        crate::create_instance(&state, "i").unwrap();
+        let mut stale = state
+            .instances
+            .lock()
+            .unwrap()
+            .get_mut("i")
+            .unwrap()
+            .begin_connection(None)
+            .unwrap();
+        for id in ["first", "second"] {
+            let run = crate::ActiveRun {
+                id: id.into(),
+                trigger: crate::RunTrigger::Manual,
+                started_at: 0,
+                policy: None,
+            };
+            let _permit = Reservation::acquire(&state, "i")
+                .unwrap()
+                .begin(run, &events)
+                .unwrap();
+            {
+                let mut instances = state.instances.lock().unwrap();
+                let runtime = instances.get_mut("i").unwrap();
+                assert!(runtime.check_setup(None).is_err());
+                assert!(runtime.check_setup(Some("foreign")).is_err());
+                let older = runtime.begin_connection(Some(id)).unwrap();
+                let latest = runtime.begin_connection(Some(id)).unwrap();
+                assert!(runtime.finish_connection(&stale).is_err());
+                assert!(runtime.finish_connection(&older).is_err());
+                runtime.finish_connection(&latest).unwrap();
+                stale = runtime.begin_connection(Some(id)).unwrap();
+            }
+            crate::stop_task(&state, "i", id).unwrap();
+            assert!(state
+                .instances
+                .lock()
+                .unwrap()
+                .get_mut("i")
+                .unwrap()
+                .finish_connection(&stale)
+                .is_err());
+        }
     }
 
     #[test]

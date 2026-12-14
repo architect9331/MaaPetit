@@ -1567,6 +1567,13 @@ pub fn stop_agent(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(), St
         )
     };
 
+    disconnect_agents(clients, children)
+}
+
+pub(super) fn disconnect_agents(
+    clients: Vec<BoundAgentClient>,
+    children: Vec<std::process::Child>,
+) -> Result<(), String> {
     if clients.is_empty() && children.is_empty() {
         debug!("[stop_agent] No agents to stop");
         return Ok(());

@@ -96,13 +96,15 @@ async function runMinimapNav(signal: AbortSignal): Promise<void> {
       brightness: state.hdrBrightness,
     });
     if (!connection) throw new Error('未找到运行中的游戏窗口，请先启动《星布谷地》。');
-    const ctrlId = await maaService.connectController(INSTANCE_ID, connection.config);
+    runId = await maaService.beginManual(INSTANCE_ID);
+    const ctrlId = await maaService.connectController(INSTANCE_ID, connection.config, runId);
     state.registerCtrlIdName(INSTANCE_ID, ctrlId, connection.deviceName, connection.targetType);
     if (await waitForCtrlResult(ctrlId) !== 'succeeded') throw new Error('连接游戏窗口失败。');
     check();
     const resources = await maaService.loadResource(
       INSTANCE_ID,
       computeResourcePaths(resource, controller, state.basePath),
+      runId,
     );
     const loaded = await Promise.all(resources.map((value) => waitForResResult(value, 60000)));
     if (!resources.length || loaded.some((res) => res !== 'succeeded')) {
@@ -125,7 +127,6 @@ async function runMinimapNav(signal: AbortSignal): Promise<void> {
       translations: state.interfaceTranslations[getInterfaceLangKey(state.language)],
     });
     state.registerEntryTaskName('MaaPetit_MinimapGoto', '小地图定点寻路测试');
-    runId = await maaService.beginManual(INSTANCE_ID);
     const baseOverrides = generateTaskPipelineOverride(
       task,
       pi,

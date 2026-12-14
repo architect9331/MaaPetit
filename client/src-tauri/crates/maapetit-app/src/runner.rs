@@ -249,8 +249,14 @@ impl Runner {
         permit.check()?;
         if !state.connected {
             let config = discover(self.maa.clone(), controller, &instance["savedDevice"]).await?;
-            maa::connect_controller(self.maa.clone(), id.to_owned(), config, callback.clone())
-                .await?;
+            maa::connect_controller(
+                self.maa.clone(),
+                id.to_owned(),
+                Some(&run_id),
+                config,
+                callback.clone(),
+            )
+            .await?;
         }
         if !state.resource_loaded {
             let paths = items(&resource["path"])
@@ -264,7 +270,14 @@ impl Runner {
             if paths.is_empty() {
                 return Err("项目缺少资源路径".into());
             }
-            maa::load_resource(&self.maa, id, &paths, callback, Some(&self.events))?;
+            maa::load_resource(
+                &self.maa,
+                id,
+                &paths,
+                Some(&run_id),
+                callback,
+                Some(&self.events),
+            )?;
         }
         tokio::time::timeout(Duration::from_secs(60), async {
             loop {

@@ -183,7 +183,8 @@ async function reconcile() {
     created = true;
   }
   check();
-  const ctrlId = await maaService.connectController(instanceId, connection.config);
+  pendingRun = await maaService.beginManual(instanceId);
+  const ctrlId = await maaService.connectController(instanceId, connection.config, pendingRun);
   state.registerCtrlIdName(instanceId, ctrlId, connection.deviceName, connection.targetType);
   if (await waitForCtrlResult(ctrlId) !== 'succeeded') throw new Error(i18n.t('residentAssist.error.connectFailed'));
   await syncDisplayProfile(instanceId);
@@ -191,7 +192,7 @@ async function reconcile() {
   const paths = computeResourcePaths(resource, controller, state.basePath);
   const nextResourceKey = JSON.stringify(paths);
   if (resourceKey !== nextResourceKey) {
-    const ids = await maaService.loadResource(instanceId, paths);
+    const ids = await maaService.loadResource(instanceId, paths, pendingRun);
     const results = await Promise.all(ids.map((id) => waitForResResult(id, 60000)));
     if (!ids.length || results.some((result) => result !== 'succeeded')) throw new Error(i18n.t('residentAssist.error.resourceFailed'));
     resourceKey = nextResourceKey;
@@ -221,7 +222,6 @@ async function reconcile() {
     throw new Error(i18n.t('config.lockedRunBlocked', { label: lockedBlocker.label }));
   }
   state.registerEntryTaskName('MaaPetit_Exploration', assistTaskLabel);
-  pendingRun = await maaService.beginManual(instanceId);
   const ids = await maaService.startTasks(instanceId, [{
     entry: 'MaaPetit_Exploration', task_name: 'exploration', selected_task_id: instanceId,
     pipeline_override: generateTaskPipelineOverride(task, runtimeInterface, controller.name, resource.name, state.globalOptionValues),
