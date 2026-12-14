@@ -751,7 +751,9 @@ function App() {
           }));
         }
 
-        if (store.autoClearLogsOnLaunch) {
+        // A browser reload attaches to an existing host. Only a desktop launch
+        // may clear the shared buffer, which other clients can still be reading.
+        if (store.autoClearLogsOnLaunch && isTauri()) {
           for (const instanceId of new Set([
             ...Object.keys(backendLogs || {}), ...Object.keys(store.instanceLogs),
           ])) {
@@ -760,7 +762,10 @@ function App() {
           clearPersistedRuntimeLogs();
           log.info('已清空前端日志展示');
         } else {
-          const restoredPersistentLogs = loadPersistedRuntimeLogs(store.maxLogsPerInstance);
+          if (store.autoClearLogsOnLaunch) clearPersistedRuntimeLogs();
+          const restoredPersistentLogs = store.autoClearLogsOnLaunch
+            ? {}
+            : loadPersistedRuntimeLogs(store.maxLogsPerInstance);
           const mergedLogs = mergeRuntimeLogs(
             store.maxLogsPerInstance,
             store.instanceLogs,
