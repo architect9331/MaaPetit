@@ -610,6 +610,17 @@
               }
             }
           }
+        },
+        {
+          "name": "sweep",
+          "label": "$option.TreeChopping_Orchard.pace_sweep",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "orchard_pace": "sweep"
+              }
+            }
+          }
         }
       ]
     },

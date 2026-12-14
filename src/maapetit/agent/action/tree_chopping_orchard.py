@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import time
+from typing import Any
 
 import cv2
 import numpy as np
@@ -27,9 +28,12 @@ from maapetit.agent.orchard import (
 )
 from maapetit.agent.orchard_harvest import Attempt, HarvestLog
 from maapetit.agent.orchard_flow import MovingPickup, SceneTrack, look_while_walking
-from maapetit.agent.orchard_map import Atlas, OX, OY, Selection, publish, terrain
+from maapetit.agent.orchard_map import (
+    Atlas, NoStand, OX, OY, Selection, local_canopy_fit, publish, terrain, update_progress, version,
+)
 from maapetit.agent.orchard_navigation import Approach, Route, Travel
 from maapetit.agent.orchard_report import RunTiming, save_trial
+from maapetit.agent.orchard_sweep import SweepJournal
 from maapetit.agent.progress_overlay import progress_overlay
 from maapetit.agent.task_control import TaskStopped
 from . import tree_chopping as tc
@@ -44,6 +48,10 @@ class Options:
     auto_eat: bool
     selection: Selection | None
     pace: str = "steady"
+
+    @property
+    def feedback(self) -> bool:
+        return self.pace in ("flow", "sweep")
 
     @classmethod
     def parse(cls, params: Mapping[str, object]) -> Options:
@@ -63,7 +71,7 @@ class Options:
             raise OrchardError("请核对镜头朝向和自动进食设置")
         selection = Selection.parse(str(params.get("orchard_code", ""))) if mode == "orchard_select" else None
         pace = str(params.get("orchard_pace", "steady"))
-        if pace not in ("steady", "flow"):
+        if pace not in ("steady", "flow", "sweep"):
             raise OrchardError("未知林区节奏")
         return cls(mode, interval, limit, 1 if direction == "north" else -1, eat, selection, pace)
 
@@ -88,15 +96,40 @@ class Ledger:
     def _account() -> str:
         return hashlib.sha256(str(load_account_state().get("current_uid") or "default").encode()).hexdigest()[:16]
 
+    def _read(self) -> dict[str, Any]:
+        if self.day != server_day_key() or self._account() != self.account:
+            raise OrchardError("账号或游戏日发生变化，请重新启动任务")
+        if self.file.exists():
+            data = json.loads(self.file.read_text(encoding="utf8"))
+            if data["day"] == self.day:
+                return data
+        return {"day": self.day, "trees": {}}
+
+    def refresh_picker(self, token: str, book: HarvestLog | None = None) -> None:
+        with account_state_lock():
+            data = self._read()
+            results = data.setdefault("results", {})
+            if book is not None and book.attempts:
+                for a in book.attempts:
+                    center = a.tree.center
+                    key = f"{round(center.x)},{round(center.y)}"
+                    if a.reserved and key in data["trees"]:
+                        results[key] = [token, a.status, a.direct.total() + a.recovered.total()]
+                write_json(self.file, data)
+            markers: list[list[object]] = []
+            for key, reserved in data["trees"].items():
+                if reserved:
+                    x, y = map(int, key.split(","))
+                    origin, status, wood = results.get(key, (token, "reserved", 0))
+                    if origin != token:
+                        status, wood = "reserved", 0
+                    markers.append([x, y, status, wood])
+            update_progress(self.folder, token, self.day, markers)
+
     def count(self, tree: Tree, *, reserve: bool = False, batch: int = 1) -> int:
         with account_state_lock():
-            if self.day != server_day_key() or self._account() != self.account:
-                raise OrchardError("账号或游戏日发生变化，请重新启动任务")
-            rows = {}
-            if self.file.exists():
-                data = json.loads(self.file.read_text(encoding="utf8"))
-                if data["day"] == self.day:
-                    rows = data["trees"]
+            data = self._read()
+            rows = data["trees"]
             key = f"{round(tree.center.x)},{round(tree.center.y)}"
             for candidate in rows:
                 x, y = candidate.split(",")
@@ -109,7 +142,7 @@ class Ledger:
                     raise OrchardError("此树位今天已尝试三次")
                 n += batch
                 rows[key] = n
-                write_json(self.file, {"day": self.day, "trees": rows})
+                write_json(self.file, data)
             return n
 
 
@@ -119,6 +152,7 @@ class Controller:
     moving: MovingPickup | None = None
     timing: RunTiming | None = None
     food_ready_at = 0.
+    journal: SweepJournal | None = None
 
     def __init__(self, rt: tc.Runtime, options: Options):
         self.rt = rt
@@ -139,13 +173,15 @@ class Controller:
         subtitle = "　".join(f"{name} × {count}" for name, count in self.book.total.items()) or "尚未拾取"
         attributed = self.book.attributed.total()
         try:
-            label = "B" if self.opts.pace == "flow" else "A"
+            label = {"steady": "A", "flow": "B", "sweep": "C"}[self.opts.pace]
             self.display(f"林区 {label} · {phase}\n已确认 {len(self.book.confirmed)} / {self.goal or '—'}　"
                          f"关联木材 {attributed}　总计 {self.book.total.total()}\n{subtitle}")
         except (OSError, RuntimeError):
             self.display = None
 
     def save_progress(self, *, final: bool = False, finished: bool = False) -> None:
+        if self.journal is not None:
+            self.journal.sync(self.book)
         result: dict[str, object] = {
             "day": self.ledger.day,
             "map": self.opts.selection.version if self.opts.selection else "two_rows",
@@ -155,8 +191,10 @@ class Controller:
         if self.timing is not None:
             result["timing"] = self.timing.summary(self.book, self.goal, time.monotonic(), finished)
         write_json(self.folder / "last_run.json", result)
-        if final and self.timing is not None and self.timing.swing_at:
+        if final and self.timing is not None and (self.timing.swing_at or self.timing.return_checks):
             save_trial(self.folder, self.opts.pace, result)
+            if self.opts.selection:
+                self.ledger.refresh_picker(self.opts.selection.version, self.book)
 
     def guard(self) -> None:
         if self.rt.stopped:
@@ -213,7 +251,7 @@ class Controller:
                 not is_map and self.vision.is_tool_visible(frame, runtime=self.rt)
             )
             stable = stable + 1 if ready else 0
-            if ready and opening and self.opts.pace == "flow":
+            if ready and opening and self.opts.feedback:
                 try:
                     mark = player(frame, scale=self.rt.capture_vertical_scale)
                 except OrchardError:
@@ -235,7 +273,7 @@ class Controller:
         if not map_open(self.rt.capture(), self.rt.capture_vertical_scale):
             raise OrchardError("未确认地图，拒绝切换")
         tc._hold_binding_timed(self.adapter, "map", .14)
-        self.rt.sleep(.10 if self.opts.pace == "flow" else .35)
+        self.rt.sleep(.10 if self.opts.feedback else .35)
         self._wait_map(False)
         self.hud()
 
@@ -244,15 +282,15 @@ class Controller:
         if not map_open(self.rt.capture(), self.rt.capture_vertical_scale):
             self.hud()
             tc._hold_binding_timed(self.adapter, "map", .14)
-            self.rt.sleep(.12 if self.opts.pace == "flow" else .45)
+            self.rt.sleep(.12 if self.opts.feedback else .45)
         frame = self._wait_map(True)
         try:
-            for retry in range(2 if self.opts.pace == "flow" else 1):
+            for retry in range(2 if self.opts.feedback else 1):
                 try:
                     player(frame, scale=self.rt.capture_vertical_scale)
                     break
                 except OrchardError:
-                    if self.opts.pace != "flow" or retry:
+                    if not self.opts.feedback or retry:
                         continue
                     # 快速开图时名牌可能晚于底图出现，再确认后才允许拖动。
                     self.rt.sleep(.23)
@@ -297,19 +335,27 @@ class Controller:
             self.status(f"扫描地图 {i}/{len(offsets)}")
             self.rt.log(f"地图扫描 {i}/{len(offsets)}，已拼接 {len(atlas.frames)} 个视野", detail=i % 4 != 0)
         publish(self.folder, atlas, start)
+        token = version((self.folder/"base.png").read_bytes(), (self.folder/"atlas.png").read_bytes())
+        self.ledger.refresh_picker(token)
         self.rt.log(f"扫描完成，{len(atlas.frames)} 个视野，{len(atlas.points)} 个候选。请打开林区目录的picker.html，黑色区域未覆盖。")
 
     def position(self, base: Frame, goal: Point, canvas: Frame | None) -> Point:
         frame = self.map_frame()
         scale = self.rt.capture_vertical_scale
         try:
+            if self.opts.pace == "sweep":
+                return locate(base, frame, goal, scale, local_canopy_fit)
             return locate(base, frame, goal, scale)
         except OrchardError:
             if canvas is None:
                 raise
         x = max(0, min(canvas.shape[1] - 1280, round(goal.x + OX) - 640))
         y = max(0, min(canvas.shape[0] - 720, round(goal.y + OY) - 360))
-        local = project(register(canvas[y:y+720, x:x+1280], frame), player(frame, scale=scale))
+        patch = canvas[y:y+720, x:x+1280]
+        if self.opts.pace == "sweep":
+            local = locate(patch, frame, None, scale, local_canopy_fit)
+        else:
+            local = project(register(patch, frame), player(frame, scale=scale))
         point = Point(local.x + x - OX, local.y + y - OY)
         if point.distance(goal) > 85:
             raise OrchardError("人物偏离规划路径")
@@ -398,7 +444,7 @@ class Controller:
         """遮挡时先左右分步查看，确认拾取提示。恢复航向后才允许继续走位。"""
         if visible_score(frame) >= .25:
             return
-        if self.opts.pace == "flow":
+        if self.opts.feedback:
             self.probe_canopy(frame)
             return
         dx = dy = 0
@@ -455,19 +501,38 @@ class Controller:
         previous = self.book.attempts[-1].levels if self.book.attempts else ()
         low = previous[-1:] == (0,)
         recheck = previous[-1:] == (1,)
+        sweep = self.opts.pace == "sweep"
+        low_sample = None
+        if sweep and previous[-1:] in ((1,), (2,)):
+            low = True
         for i in range(4):
             if i:
                 self.rt.sleep(.12)
             frame = self.hud()
             status = self.food.inspect_resident(frame, hud_clear=True, now=time.monotonic())
             if not status.hud_visible:
+                low_sample = None
                 if not low and not recheck:
                     return
                 continue
-            if status.hunger_zero or status.low_stamina_toast:
-                low = True
-                if self.opts.pace == "flow" and time.monotonic() < self.food_ready_at:
+            needs_food = status.hunger_zero or status.low_stamina_toast
+            if not needs_food:
+                level = self.energy(frame)
+                if level is None:
+                    low_sample = None
                     continue
+                if level >= (3 if sweep else 1):
+                    return
+                low = True
+                if sweep and 0 < level == low_sample:
+                    needs_food = True
+                low_sample = level
+            if needs_food:
+                low = True
+                if self.opts.feedback and time.monotonic() < self.food_ready_at:
+                    continue
+                if sweep and (not self.opts.auto_eat or not status.food_configured):
+                    raise OrchardError("体力不足三次，未启用补给或快捷栏缺少食物")
                 self.guard()
                 ok, eaten, _ = tc._ensure_stamina(
                     self.rt, self.adapter, self.vision, self.food, frame, auto_eat=self.opts.auto_eat,
@@ -476,13 +541,16 @@ class Controller:
                 if not ok:
                     raise OrchardError("体力不足，无法补给")
                 if eaten:
-                    if self.opts.pace == "flow":
+                    if self.opts.feedback:
                         self.food_ready_at = time.monotonic() + 5.
+                    if sweep:
+                        for _ in range(6):
+                            self.rt.sleep(.15)
+                            restored = self.energy(self.hud())
+                            if restored is not None and restored >= 3:
+                                return
+                        raise OrchardError("补给后未确认体力恢复，未挥斧")
                     return
-            elif (level := self.energy(frame)) is not None:
-                if level > 0:
-                    return
-                low = True
         if low:
             raise OrchardError("无法确认体力已恢复，未挥斧")
 
@@ -510,7 +578,7 @@ class Controller:
             if self.timing is not None:
                 self.timing.swing_at[tree.name] = start
             # 按实际经过时间调度。在松开鼠标之后才做数字 OCR 和写盘。
-            checks = (.65, .92, 1.12, 1.28, 1.80, 1.94, 2.22, duration) if self.opts.pace == "flow" else (
+            checks = (.65, .92, 1.12, 1.28, 1.80, 1.94, 2.22, duration) if self.opts.feedback else (
                 .65, 1.28, 1.94, duration)
             for deadline in checks:
                 if deadline > duration:
@@ -522,7 +590,7 @@ class Controller:
                 sample = self.rt.capture()
                 status = self.food.inspect(sample)
                 exhausted = status.hunger_zero or (
-                    self.opts.pace == "flow" and status.hud_visible and status.low_stamina_toast)
+                    self.opts.feedback and status.hud_visible and status.low_stamina_toast)
                 if deadline in (.65, 1.28, 1.94) or exhausted:
                     samples.append(sample)
                 if exhausted:
@@ -568,6 +636,36 @@ class Controller:
                 break
         return at
 
+    def check_other_side(self, tree: Tree, at: Point, route: Route, travel: Travel,
+                         *, immediate: Attempt | None = None) -> Point:
+        """只拾取。仅在当前目标未切换、位置明确且已确认命中时允许补记当棵。"""
+        self.status(f"{tree.name} · 绕到背面拾取")
+        try:
+            rear = route.approach(at, travel, back_of=tree)
+        except NoStand as error:
+            if self.journal is None:
+                raise
+            self.journal.defer(tree)
+            if self.timing is not None:
+                self.timing.return_blocked += 1
+            self.rt.log(f"{tree.name} 背面暂无安全站位，下次只复查掉落")
+            return error.at
+        before = self.book.total.total()
+        frame = self.hud()
+        if not self.prompt(frame):
+            self.rt.sleep(.16)
+            frame = self.hud()
+        if self.prompt(frame):
+            linked = immediate if route.near_target(rear.tree, rear.at) else None
+            self.collect(frame, linked, recovery=True)
+        if immediate is None and self.timing is not None:
+            self.timing.return_checks += 1
+            self.timing.return_wood += self.book.total.total() - before
+        if self.journal is not None:
+            self.journal.sync(self.book)
+            self.journal.checked(tree)
+        return rear.at
+
     def harvest(self, visit: Approach, route: Route, travel: Travel) -> Point | None:
         tree = visit.tree
         self.ensure_stamina()
@@ -586,7 +684,7 @@ class Controller:
         if not self.prompt(frame):
             self.rt.sleep(.36)
             frame = self.hud()
-        if self.opts.pace == "flow" and attempt.hit and not self.prompt(frame) and visible_score(frame) < .25:
+        if self.opts.feedback and attempt.hit and not self.prompt(frame) and visible_score(frame) < .25:
             self.probe_canopy(frame, attempt)
             frame = self.hud()
         motion = None
@@ -619,8 +717,19 @@ class Controller:
             if self.prompt(current):
                 self.collect(current, attempt, recovery=True)
             # 每次消耗不一定都会掉木材。读数仅用于决定是否多看一次，绝不补算收获。
-            if attempt.direct.total() + attempt.recovered.total() < attempt.levels[0] - attempt.levels[-1]:
+            if self.opts.pace == "sweep" and route.grid is not None:
+                if not attempt.confirmed:
+                    at = travel((), tree.foot())
+                    measured = self.check_other_side(tree, at, route, travel, immediate=attempt)
+            elif attempt.direct.total() + attempt.recovered.total() < attempt.levels[0] - attempt.levels[-1]:
                 measured = self.recover(attempt, route, travel)
+        if self.opts.pace == "sweep" and not attempt.confirmed:
+            reason = "未确认体力下降" if not attempt.hit else "未核实木材到账"
+            self.save_progress()
+            self.rt.log(f"{tree.name} {reason}，保留记录，不重复挥斧")
+            if len(self.book.attempts) >= 3 and not any(a.hit for a in self.book.attempts[-3:]):
+                raise OrchardError("连续三棵未确认命中，请检查朝向、地形与可用体力")
+            return measured
         if not attempt.hit:
             raise OrchardError(f"{tree.name} 未确认体力下降，暂停检查站位、树龄和当日次数")
         if not attempt.confirmed:
@@ -642,7 +751,7 @@ class Controller:
             finished = self._execute_route()
             return finished
         finally:
-            if self.timing.swing_at:
+            if self.timing.swing_at or self.timing.return_checks:
                 try:
                     self.save_progress(final=True, finished=finished)
                 except OSError as err:
@@ -660,16 +769,25 @@ class Controller:
         if selection and canvas is not None:
             live = self.map_frame()
             mark = player(live, scale=self.rt.capture_vertical_scale)
-            at = locate(base, live, mark, self.rt.capture_vertical_scale)
+            if self.opts.pace == "sweep":
+                at = locate(base, live, None, self.rt.capture_vertical_scale, local_canopy_fit)
+            else:
+                at = locate(base, live, mark, self.rt.capture_vertical_scale)
             route = [Tree(f"T{i:02}", p, 1, 40.) for i, p in enumerate(selection.trees, 1)]
             grid, floor = terrain(canvas, selection)
         else:
             at = player(base, scale=self.rt.capture_vertical_scale)
             route = plan(base, at, self.rt.capture_vertical_scale)
             grid = floor = None
+        if self.opts.pace == "sweep":
+            if selection is None:
+                tiles = Atlas(base, self.rt.capture_vertical_scale)
+                selection = Selection("two_rows", [tree.center for tree in route], [])
+                grid, floor = terrain(tiles.image, selection)
+            self.journal = SweepJournal(self.folder, self.ledger.account, self.ledger.day, selection.version)
         attempted = {t.name for t in route if self.ledger.count(t)}
         navigator = Route(route, attempted, heading=self.opts.heading, interval=self.opts.interval,
-                          grid=grid, floor=floor, adaptive=self.opts.pace == "flow")
+                          grid=grid, floor=floor, adaptive=self.opts.feedback, sweep=self.opts.pace == "sweep")
         self.goal = min(len(navigator.remaining), self.opts.limit)
         self.status("核对路线")
         self.rt.log(f"地图识别 {len(route)} 个目标，今日未尝试 {len(navigator.remaining)} 个，本轮上限 {self.opts.limit} 棵")
@@ -680,13 +798,22 @@ class Controller:
             self.play(pulses)
             return self.position(base, goal, canvas)
 
+        pending = self.journal.returns(route, navigator.remaining) if self.journal else []
         for i in range(self.goal):
             self.status(f"前往第 {i+1} 棵")
-            visit = navigator.approach(at, travel, prepare=self.view_steps if self.opts.pace == "flow" else None)
+            visit = navigator.approach(at, travel, prepare=self.view_steps if self.opts.feedback else None)
             measured = self.harvest(visit, navigator, travel)
-            if i + 1 < self.goal:
+            if self.journal:
+                pending = self.journal.returns(route, navigator.remaining)
+            if i + 1 < self.goal or pending:
                 at = measured or self.position(base, visit.tree.foot(), canvas)
-        return True
+        for tree in pending:
+            self.guard()
+            if not self.ledger.count(tree):
+                raise OrchardError("折返目标缺少当日记录")
+            at = self.check_other_side(tree, at, navigator, travel)
+            self.save_progress()
+        return self.journal is None or (not self.journal.blocked and len(self.book.confirmed) == self.goal)
 
 
 def run_orchard(rt: tc.Runtime, params: Mapping[str, object]) -> bool:

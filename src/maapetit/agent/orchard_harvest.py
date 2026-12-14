@@ -27,6 +27,19 @@ class Attempt:
     def confirmed(self) -> bool:
         return self.hit and bool(self.direct or self.recovered)
 
+    @property
+    def observed_cost(self) -> int | None:
+        """预留次数只是输入上限。体力栏消失或读数不可信时不推测实际命中次数。"""
+        return self.levels[0] - self.levels[-1] if self.hit else None
+
+    @property
+    def status(self) -> str:
+        if not self.hit:
+            return "unconfirmed"
+        if not self.confirmed:
+            return "no_receipt"
+        return "verified" if self.observed_cost == 3 else "partial"
+
     def snapshot(self) -> dict[str, object]:
         return {
             "name": self.tree.name,
@@ -35,6 +48,8 @@ class Attempt:
             "side": self.tree.side,
             "reserved": self.reserved,
             "stamina": self.levels,
+            "observed_cost": self.observed_cost,
+            "status": self.status,
             "hit": self.hit,
             "confirmed": self.confirmed,
             "direct": dict(self.direct),

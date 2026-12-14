@@ -13,6 +13,9 @@ button:hover{border-color:#347765}button.active,#copy{color:#fff;background:#176
 #tools{position:absolute;left:18px;top:18px;display:flex;gap:6px}#tools button{min-width:40px}
 #copy,textarea{width:100%}textarea{resize:vertical;min-height:70px;border-radius:8px;border:1px solid #cfdbcf;padding:9px}
 #message{min-height:26px;color:#886327;font-size:13px}hr{border:0;border-top:1px solid #d7e0d4;margin:18px 0}
+#receipts{font-size:13px;background:#e8eee4;border-radius:10px;margin-top:12px;padding:12px}
+#receipts p{margin:6px 0 0}#key{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;margin:6px 0}
+#key span{display:flex;align-items:center;gap:6px}#key i{width:12px;height:12px;border:1px solid #33443e;border-radius:50%}
 @media(max-width:780px){body{display:block}main{height:58dvh}aside{padding:16px}}
 </style>
 <main><canvas id="map"></canvas><div id="tools"><button id="minus">−</button><button id="plus">＋</button><button id="reset">全图</button><button id="here">定位角色</button></div></main>
@@ -20,6 +23,9 @@ button:hover{border-color:#347765}button.active,#copy{color:#fff;background:#176
 <small>MAAPETIT　/　林区规划</small>
 <h1>选择要砍的树</h1>
 <div id="summary"></div>
+<section id="receipts" hidden><b id="stamp"></b><div id="key"></div>
+<p>实心圆显示上次保存的树位记录，数字为关联木材份数。点击可核对。已预留的树位不会重砍。C 模式可再次选中以续捡。任务结束后请刷新本页。</p>
+<label><input type="checkbox" id="pendingOnly">只显示未尝试的候选</label></section>
 <p>空心圆是候选树，金色实心点是已选目标，蓝点是扫描起点。拖动平移，滚轮缩放。黑色区域没有可靠地图数据。</p>
 <div id="modes"><button class="active" data-mode="pick">点选</button> <button data-mode="add">补标</button> <button data-mode="block">禁行区</button></div>
 <p id="hint"></p>
@@ -36,14 +42,31 @@ button:hover{border-color:#347765}button.active,#copy{color:#fff;background:#176
 const data=__MAP_DATA__;
 const el=id=>document.getElementById(id), canvas=el('map'), ctx=canvas.getContext('2d'), img=new Image();
 const selected=[], blocks=[], history=[];
+const results=(data.progress?.trees||[]).map(([u,v,status,wood])=>({p:[u+data.origin[0],v+data.origin[1]],status,wood}));
+const styles={verified:['已到账','#49e6ab'],partial:['消耗不足 3 点','#7fceff'],no_receipt:['缺木材凭证','#ffca74'],unconfirmed:['未确认命中','#ff968c'],reserved:['仅有预留','#dadde3']};
+if(results.length){
+ el('receipts').hidden=false;
+ el('stamp').textContent=data.progress.day+'　·　'+results.length+' 个树位有记录';
+ for(const [s,[label,color]] of Object.entries(styles)){
+  const n=results.filter(r=>r.status===s).length;
+  if(n){const span=document.createElement('span'),i=document.createElement('i');i.style.background=color;span.append(i,label+' '+n);el('key').append(span)}
+ }
+}
 let mode='pick', scale=1, x=0, y=0, start=null;
 el('summary').textContent=data.views+' 个视野　·　'+data.points.length+' 个候选';
 const nearest=(p,list,r)=>list.reduce((best,q)=>{const d=Math.hypot(q[0]-p[0],q[1]-p[1]);if(d<r){r=d;return q}return best},null);
+const past=p=>results.find(r=>Math.hypot(p[0]-r.p[0],p[1]-r.p[1])<12);
+el('pendingOnly').onchange=()=>draw();
 function draw(){
   ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle='#112b29';ctx.fillRect(0,0,canvas.width,canvas.height);
   ctx.setTransform(scale,0,0,scale,x,y);ctx.drawImage(img,0,0);
   function dot(p,r,stroke,fill){ctx.beginPath();ctx.arc(...p,r,0,Math.PI*2);ctx.lineWidth=2/scale;ctx.strokeStyle=stroke;if(fill){ctx.fillStyle=fill;ctx.fill()}ctx.stroke()}
-  for(const p of data.points)dot(p,Math.max(4/scale,9),'#b7ffeac9');
+  for(const p of data.points)if(!past(p))dot(p,Math.max(4/scale,9),'#b7ffeac9');
+  if(!el('pendingOnly').checked)for(const r of results){
+    const color=styles[r.status]?.[1]||'#dadde3';
+    dot(r.p,Math.max(6/scale,10),'#14372b',color);
+    if(scale>.68){ctx.fillStyle='#153e35';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 12px system-ui';ctx.fillText(r.wood||'?',...r.p)}
+  }
   for(const p of blocks)dot(p,24,'#ff7963','#e2433255');
   for(const p of selected)dot(p,Math.max(6/scale,9),'#563912','#ffca4a');
   dot(data.start,Math.max(5/scale,6),'#fff','#2586ff');
@@ -64,13 +87,16 @@ function setMode(m){
 }
 function edit(p){
  const block=mode==='block', list=block?blocks:selected, old=nearest(p,list,block?18:15);
- const q=old||(mode==='pick'?nearest(p,data.points,Math.max(14,8/scale)):p);
+ const matched=past(p);
+ const q=old||(mode==='pick'?(!el('pendingOnly').checked&&matched?matched.p:nearest(p,data.points,Math.max(14,8/scale))):p);
  if(!q)return refresh('附近没有候选，请切到补标。');
+ const record=!block&&!old?past(q):null;
+ if(record&&el('pendingOnly').checked)return refresh('这个树位已有当日记录。');
  if(!old&&list.length>=(block?100:64))return refresh('标记已达上限。');
  if(!old&&!block&&nearest(q,list,16))return refresh('该树位已选中。');
  history.push([selected.slice(),blocks.slice()]);
  if(old)list.splice(list.indexOf(old),1);else list.push(q);
- refresh()
+ refresh(record?(styles[record.status]?.[0]||'已预留')+'，关联木材 '+record.wood+' 份。不会再次挥斧。':'')
 }
 canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);start=[e.offsetX,e.offsetY,x,y]};
 canvas.onpointermove=e=>{if(start){x=start[2]+e.offsetX-start[0];y=start[3]+e.offsetY-start[1];draw()}};
@@ -88,5 +114,5 @@ el('modes').onclick=e=>{if(e.target.dataset.mode)setMode(e.target.dataset.mode)}
 el('undo').onclick=()=>{const a=history.pop();if(a){selected.splice(0,selected.length,...a[0]);blocks.splice(0,blocks.length,...a[1]);refresh()}};
 el('clear').onclick=()=>{history.push([selected.slice(),blocks.slice()]);selected.length=blocks.length=0;refresh()};
 el('copy').onclick=async()=>{el('code').select();try{await navigator.clipboard.writeText(el('code').value);refresh('选树代码已复制。')}catch{el('message').textContent='请按 Ctrl+C 复制选中的代码。'}};
-img.onload=()=>{resize();setMode('pick');window.onresize=resize};img.src='data:image/jpeg;base64,'+data.image;
+img.onload=()=>{resize();setMode('pick');if(results.length){const ref=results[0].p;center(ref,1.35)}window.onresize=resize};img.src='data:image/jpeg;base64,'+data.image;
 </script></html>

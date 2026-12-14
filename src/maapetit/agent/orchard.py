@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter, deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 import math
 import re
@@ -140,7 +140,8 @@ def plan(frame: Frame, at: Point, scale: float = 1.) -> list[Tree]:
     ]
 
 
-def locate(base: Frame, current: Frame, goal: Point, scale: float) -> Point:
+def locate(base: Frame, current: Frame, goal: Point | None, scale: float,
+           refine: Callable[[Frame, Frame, Point, Frame], Point] | None = None) -> Point:
     """地图平移后用分散的地标配准，排除固定按钮与重复树冠造成的伪匹配。"""
     center = base[200:360, 531:794]
     _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(current, center, cv2.TM_CCOEFF_NORMED))
@@ -150,7 +151,9 @@ def locate(base: Frame, current: Frame, goal: Point, scale: float) -> Point:
     mat = register(base, current)
     mark = player(current, scale=scale)
     result = project(mat, mark)
-    if result.distance(goal) > 85:
+    if refine is not None and result.distance(mark) > 45:
+        result = refine(base, current, mark, mat)
+    if goal is not None and result.distance(goal) > 85:
         raise OrchardError("地图位置变化过大")
     return result
 

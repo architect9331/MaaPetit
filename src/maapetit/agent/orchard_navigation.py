@@ -8,7 +8,7 @@ import math
 from .img_types import Frame
 from .orchard import MotionHistory, OrchardError, Point, Pulse, Tree, aligned, movement
 from .orchard_flow import Transfer
-from .orchard_map import cell, clear_segment, next_stop, walkable
+from .orchard_map import NoStand, OX, OY, STEP, cell, clear_segment, next_stop, walkable
 
 # 只有完整执行并重新定位的动作才能进入位移历史。
 Travel = Callable[[tuple[Pulse, ...], Point], Point]
@@ -46,6 +46,12 @@ def _waypoint(grid: Frame, at: Point, tree: Tree, path: list[Point]) -> Point:
     for point in reversed(path[:9]):
         if _in_range(at, point) and clear_segment(grid, at, point):
             return point
+    if not path:
+        # 量化后已在替代站位的格子内，但实际落点可能仍偏离树干几像素。
+        x, y = cell(at)
+        center = Point(x * STEP - OX, y * STEP - OY)
+        if aligned(center, tree, [tree]) and clear_segment(grid, at, center):
+            return center
     raise OrchardError("无法确认下一段路线的地面")
 
 
@@ -53,13 +59,15 @@ class Route:
     """每次只交付一棵已对齐的树。执行方反馈实际落点，走位期间保持同一目标。"""
 
     def __init__(self, trees: list[Tree], attempted: set[str], *, heading: int, interval: int,
-                 grid: Frame | None = None, floor: Frame | None = None, adaptive: bool = False):
+                 grid: Frame | None = None, floor: Frame | None = None, adaptive: bool = False,
+                 sweep: bool = False):
         if (grid is None) != (floor is None) or (grid is not None and floor is not None and grid.shape != floor.shape):
             raise OrchardError("地面与树木地图不一致")
         self.trees = trees
         self.remaining = {t.name: t.center for t in trees if t.name not in attempted}
         self.heading, self.interval = heading, interval
         self.grid, self.floor = grid, floor
+        self.sweep = sweep
         self.history = MotionHistory(separate_axes=adaptive)
         self.overshoots = 0
         self.hold_transfer = False
@@ -104,8 +112,9 @@ class Route:
         if abs(x - tx) + abs(y - ty) > 1:
             raise OrchardError("起点不在已知可通行区域")
         # 量化误差或惯性可能让人物落在刚接近的树干内。只能沿来路退出，不能打通障碍。
-        for _ in range(2):
-            for distance in (15, 13, 11):
+        for attempt in range(2):
+            distances = (18, 16, 14, 12) if self.sweep and attempt else (15, 13, 11)
+            for distance in distances:
                 dest = Point(tree.center.x - tree.side * distance, at.y)
                 if walkable(self.grid, dest) and self._near_tree(tree, at, dest):
                     break
@@ -115,40 +124,119 @@ class Route:
             if not pulses:
                 break
             new = travel(pulses, dest)
-            if new.distance(dest) > 10 or tree.side * (at.x - new.x) < 1:
+            advance = tree.side * (at.x - new.x)
+            if (self.sweep and not attempt and new.distance(at) < 2 and advance >= 0
+                    and self.floor is not None and walkable(self.floor, new)):
+                # 第一段可能只完成起步。已复测、未走反且仍在同侧时才允许一次短退。
+                at = new
+                if walkable(self.grid, at):
+                    return at
+                continue
+            if new.distance(dest) > 10 or advance < 1:
                 break
             at = new
             if walkable(self.grid, at):
                 return at
         raise OrchardError("无法安全离开上一棵树，请确认位置")
 
+    def _successor(self, grid: Frame, at: Point) -> tuple[Tree, list[Point]]:
+        """同列相邻树优先，走到尽头再找同一行的邻列。无路时退回全局寻路。"""
+        if self.last:
+            last = self.last.center
+            adjacent, across = {}, {}
+            for name, point in self.remaining.items():
+                dx, dy = abs(point.x - last.x), abs(point.y - last.y)
+                if dx <= 9 and 24 <= dy <= 46:
+                    adjacent[name] = point
+                if dy <= 13 and 28 <= dx <= 50:
+                    across[name] = point
+            for subset in (adjacent, across):
+                if subset:
+                    try:
+                        tree, path = next_stop(grid, at, subset)
+                        if len(path) <= 15:
+                            return tree, path
+                    except NoStand:
+                        continue
+        return next_stop(grid, at, self.remaining)
+
+    def _brake(self, at: Point, goal: Point, tree: Tree) -> Point:
+        """靠近未知区时先在安全段内减速，复测后用短步完成最后一段。"""
+        if self.floor is None or self.grid is None:
+            return goal
+        x, y = cell(goal)
+        if (x > 0 and y > 0 and x + 1 < self.floor.shape[1] and y + 1 < self.floor.shape[0]
+                and self.floor[y-1:y+2, x-1:x+2].all()):
+            return goal
+        # 格子边缘距离禁行区可能不到一个像素。用仍可对齐的格心消除取整误差。
+        center = Point(x * STEP - OX, y * STEP - OY)
+        if aligned(center, tree, self.trees) and clear_segment(self.grid, at, center):
+            goal = center
+        if at.distance(goal) <= 19:
+            return goal
+        k = 14. / at.distance(goal)
+        intermediate = Point(goal.x + k * (at.x - goal.x), goal.y + k * (at.y - goal.y))
+        return intermediate if clear_segment(self.grid, at, intermediate) else goal
+
+    def _correctable(self, start: Point, goal: Point, end: Point) -> bool:
+        """允许一次同向但步长异常的复位。横向漂移、反向与越过不明区域均停止。"""
+        if (not self.sweep or self.grid is None or not clear_segment(self.grid, start, end)
+                or not clear_segment(self.grid, end, goal) or end.distance(goal) > 24):
+            return False
+        planned = complex(goal.x - start.x, goal.y - start.y)
+        moved = complex(end.x - start.x, end.y - start.y)
+        if not planned or abs(moved) < 2:
+            return False
+        ratio = moved / planned
+        return .05 <= ratio.real <= 1.9 and abs(ratio.imag) <= min(.2, ratio.real * .3)
+
     def approach(self, start: Point, travel: Travel, *,
-                 prepare: Callable[[tuple[Pulse, ...]], tuple[Pulse, ...]] | None = None) -> Approach:
-        if not self.remaining:
+                 prepare: Callable[[tuple[Pulse, ...]], tuple[Pulse, ...]] | None = None,
+                 back_of: Tree | None = None) -> Approach:
+        """折返只能去已处理树位的另一侧，不生成朝向动作，也不消耗待砍队列。"""
+        targets, required_side = self.remaining, None
+        if back_of is not None:
+            if (self.grid is None or back_of.name in targets
+                    or not any(t.name == back_of.name and t.center == back_of.center for t in self.trees)):
+                raise OrchardError("缺少已处理的树位或折返地图")
+            targets, required_side = {back_of.name: back_of.center}, -back_of.side
+        if not targets:
             raise OrchardError("没有剩余树位")
         at = self._depart(start, self.last, travel)
         if self.grid is None:
             tree = next(t for t in self.trees if t.name in self.remaining)
             path = []
+        elif self.sweep and back_of is None:
+            tree, path = self._successor(self.grid, at)
         else:
-            tree, path = next_stop(self.grid, at, self.remaining)
+            tree, path = next_stop(self.grid, at, targets, required_side=required_side)
         stalls = 0
         approaching = False
         backed_out = False
+        corrected_once = False
         for _ in range(45):
+            if (back_of is not None and self.floor is not None and walkable(self.floor, at)
+                    and 3 <= tree.side * (tree.center.x - at.x) <= 17
+                    and abs(at.y-tree.foot().y) <= 8 and at.distance(tree.foot()) <= 17):
+                self.last = tree
+                return Approach(tree, at, ())
             if aligned(at, tree, self.trees):
                 # 树干中心自带阴影，且碰撞后人物不会穿入中心。只检查贴近树干前的地面。
                 gap = tree.side * (tree.center.x - at.x)
                 edge = Point(at.x + tree.side * max(0., gap - 8.), at.y)
                 if not self._near_tree(tree, at, edge):
                     raise OrchardError("到树干之间存在障碍")
-                face = facing_steps(tree, at, self.heading, self.interval, approaching=approaching)
-                del self.remaining[tree.name]
+                face = ()
+                if back_of is None:
+                    face = facing_steps(tree, at, self.heading, self.interval, approaching=approaching)
+                    del self.remaining[tree.name]
                 self.last = tree
                 return Approach(tree, at, face)
             dest = tree.stand()
             if self.grid is not None:
                 dest = _waypoint(self.grid, at, tree, path)
+                if self.sweep:
+                    dest = self._brake(at, dest, tree)
             elif not _in_range(at, dest):
                 # 双排模式跳过已砍树位以后，两次停靠之间可能跨好几棵树。
                 scale = 36 / at.distance(dest)
@@ -168,7 +256,10 @@ class Route:
             if stalls >= 2 and not aligned(new, tree, self.trees):
                 raise OrchardError("连续两次移动无进展，请检查朝向、地形和障碍")
             if not stalls and new.distance(dest) > max(12., at.distance(dest) * .8):
-                raise OrchardError("移动方向或距离与计划不符，请重新定位")
+                if corrected_once or not self._correctable(at, dest, new):
+                    raise OrchardError("移动方向或距离与计划不符，请重新定位")
+                corrected_once = True
+                self.history.history.clear()
             approaching = tree.side * (new.x - at.x) > max(2., abs(new.y - at.y))
             at = new
             if self.grid is not None and not aligned(at, tree, self.trees):
@@ -176,7 +267,8 @@ class Route:
                     at = self._depart(at, tree, travel)
                     approaching = False
                     backed_out = True
-                tree, path = next_stop(self.grid, at, {tree.name: tree.center}, preferred=tree)
+                tree, path = next_stop(self.grid, at, {tree.name: tree.center},
+                                       preferred=tree, required_side=required_side)
         raise OrchardError("未能确认正对树干的站位")
 
     def preview(self, visit: Approach) -> Transfer | None:

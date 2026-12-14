@@ -2,19 +2,22 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Mapping
 from dataclasses import dataclass
 import hashlib
 import heapq
 import json
 import math
+import os
 from pathlib import Path
+from uuid import uuid4
 
 import cv2
 import numpy as np
 
 from . import diagnostics
 from .img_types import Frame
-from .orchard import OrchardError, Point, Tree, player, project, register
+from .orchard import OrchardError, Point, Tree, aligned, player, project, register
 
 # 第一张地图的原点映射到画布中部。仅拷贝可见地形，留黑区域不可走。
 OX, OY = 1024, 800
@@ -32,6 +35,35 @@ def candidates(frame: Frame) -> list[Point]:
     ys, xs = np.where(peaks)
     return [Point(int(x) + 1, int(y) + 3) for x, y in zip(xs, ys)
             if 92 < x < 1160 and 85 < y < 541 and not (x < 470 and y > 465)]
+
+
+def local_canopy_fit(base: Frame, live: Frame, mark: Point, mat: Frame) -> Point:
+    """用角色周围分散且双向最近的树冠修正大范围拖图的局部偏差。"""
+    here = np.array([mark.x, mark.y])
+    a = np.array([[p.x, p.y] for p in candidates(live) if mark.distance(p) <= 145], np.float32)
+    estimate = project(mat, mark)
+    b = np.array([[p.x, p.y] for p in candidates(base) if estimate.distance(p) <= 185], np.float32)
+    if min(len(a), len(b)) < 8:
+        raise OrchardError("拖图后附近的树冠参照不足")
+    predicted = cv2.perspectiveTransform(a[None], mat)[0]
+    dist = np.linalg.norm(predicted[:, None] - b[None], axis=2)
+    indices = np.argmin(dist, axis=1)
+    keep = (dist.min(axis=1) < 14.) & (np.argmin(dist, axis=0)[indices] == np.arange(len(a)))
+    src, dst = a[keep], b[indices[keep]]
+    if len(src) < 8:
+        raise OrchardError("树冠与参考地图未能一一匹配")
+    fit, good = cv2.estimateAffine2D(src, dst, ransacReprojThreshold=3.)
+    if fit is None or good is None or good.sum() < 8 or good.mean() < .6:
+        raise OrchardError("附近树冠位移不一致")
+    hull = cv2.convexHull(src[good.ravel() > 0])
+    if cv2.contourArea(hull) < 2200 or cv2.pointPolygonTest(hull, (mark.x, mark.y), True) < -18:
+        raise OrchardError("拖图后的参照物未覆盖角色附近")
+    q = fit[:, :2] @ here + fit[:, 2]
+    adjusted = Point(float(q[0]), float(q[1]))
+    if (not np.isfinite(fit).all() or np.linalg.norm(fit[:, :2] - np.eye(2), ord=2) > .28
+            or adjusted.distance(estimate) >= 14):
+        raise OrchardError("局部坐标与地图比例不一致")
+    return adjusted
 
 
 def sanitized(frame: Frame, scale: float) -> Frame:
@@ -128,10 +160,34 @@ def publish(folder: Path, atlas: Atlas, start: Point) -> Path:
     points = [[round(p.x + OX), round(p.y + OY)] for p in atlas.points]
     state = dict(version=token, image=image, points=points, start=[round(start.x + OX), round(start.y + OY)],
                  origin=[OX, OY], views=len(atlas.frames))
-    page = Path(__file__).with_name("orchard_picker.html").read_text(encoding="utf8")
     path = folder / "picker.html"
-    path.write_text(page.replace("__MAP_DATA__", json.dumps(state, separators=(",", ":"))), encoding="utf8")
+    _write_picker(path, state)
     return path
+
+
+def _write_picker(path: Path, state: Mapping[str, object]) -> None:
+    page = Path(__file__).with_name("orchard_picker.html").read_text(encoding="utf8")
+    safe = json.dumps(state, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
+    temp = path.with_name(f".picker-{uuid4().hex}.tmp")
+    try:
+        temp.write_text(page.replace("__MAP_DATA__", safe), encoding="utf8")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def update_progress(folder: Path, token: str, day: str, markers: list[list[object]]) -> None:
+    path = folder / "picker.html"
+    if not path.is_file():
+        return
+    # 兼容已有选树页。只解析已有的 JSON，重新套用随包模板。
+    _, sep, raw = path.read_text(encoding="utf8").partition("const data=")
+    if not sep:
+        return
+    state, _ = json.JSONDecoder().raw_decode(raw)
+    if isinstance(state, dict) and state.get("version") == token:
+        state["progress"] = {"day": day, "trees": markers}
+        _write_picker(path, state)
 
 
 @dataclass(frozen=True)
@@ -224,8 +280,16 @@ def ground(image: Frame, selection: Selection) -> Frame:
     return terrain(image, selection)[0]
 
 
+class NoStand(OrchardError):
+    """未发出新的移动指令。保留最近的有效定位，以便跳过不可达的补捡点。"""
+
+    def __init__(self, at: Point):
+        super().__init__("剩余目标没有可达的树旁站位，请检查禁行区、地形和扫描范围")
+        self.at = at
+
+
 def next_stop(grid: Frame, start: Point, remaining: dict[str, Point], *,
-              preferred: Tree | None = None) -> tuple[Tree, list[Point]]:
+              preferred: Tree | None = None, required_side: int | None = None) -> tuple[Tree, list[Point]]:
     """一次多目标 Dijkstra，取最短可达站位。每次仅执行下一小段，再根据实测位置重算。"""
     h, w = grid.shape
     def allowed(c: Cell) -> bool:
@@ -236,8 +300,18 @@ def next_stop(grid: Frame, start: Point, remaining: dict[str, Point], *,
     goals: dict[Cell, Tree] = {}
     for name, point in remaining.items():
         for side in (1, -1):
+            if required_side is not None and side != required_side:
+                continue
             tree = Tree(name, point, side, 40.)
             dest = cell(tree.stand())
+            if required_side is not None and not allowed(dest):
+                # 背面拾取不需要踩中某一个像素。检查相邻格，绝不放宽地面和禁行条件。
+                for x in range(dest[0] - 1, dest[0] + 2):
+                    for y in range(dest[1] - 1, dest[1] + 2):
+                        spot = Point(x * STEP - OX, y * STEP - OY)
+                        if (allowed((x, y)) and aligned(spot, tree, [tree])
+                                and spot.distance(tree.foot()) <= 17):
+                            goals[x, y] = tree
             if (allowed(dest) and (dest not in goals or tree == preferred)
                     and all(point == p or tree.stand().distance(p.tree_foot()) > 14
                             for p in remaining.values() if abs(p.x-point.x) < 32)):
@@ -269,7 +343,7 @@ def next_stop(grid: Frame, start: Point, remaining: dict[str, Point], *,
                 parent[nxt], costs[nxt] = here, value
                 heapq.heappush(queue, (value, nxt))
     if alternate is None:
-        raise OrchardError("剩余目标没有可达的树旁站位，请检查禁行区、地形和扫描范围")
+        raise NoStand(start)
     result = goals[alternate]
     path = []
     here = alternate
