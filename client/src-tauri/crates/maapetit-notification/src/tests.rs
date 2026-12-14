@@ -633,26 +633,16 @@ fn run_async<F: std::future::Future>(future: F) -> F::Output {
 /// 限时接受一个连接，避免客户端提前失败时测试线程永久阻塞在 accept 上。
 fn accept_with_timeout(listener: std::net::TcpListener) -> Option<std::net::TcpStream> {
     listener.set_nonblocking(true).ok()?;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                // Windows (Winsock) 上从非阻塞 TcpListener accept 得到的 TcpStream 会继承非阻塞模式，
-                // 显式恢复阻塞模式并配置超时，避免后续 read/write 偶发 WouldBlock (10035) 或无限阻塞。
-                stream.set_nonblocking(false).ok()?;
-                stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
-                stream.set_write_timeout(Some(Duration::from_secs(5))).ok()?;
-                return Some(stream);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                if Instant::now() >= deadline {
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(_) => return None,
-        }
-    }
+    let timeout = Duration::from_secs(5);
+    let stream = run_async(async {
+        let listener = tokio::net::TcpListener::from_std(listener).ok()?;
+        let (socket, _) = tokio::time::timeout(timeout, listener.accept()).await.ok()?.ok()?;
+        socket.into_std().ok()
+    })?;
+    stream.set_nonblocking(false).ok()?;
+    stream.set_read_timeout(Some(timeout)).ok()?;
+    stream.set_write_timeout(Some(timeout)).ok()?;
+    Some(stream)
 }
 
 /// 读取完整 HTTP 请求（含按 Content-Length 声明的正文），用于确认服务端已收到请求。
@@ -934,12 +924,9 @@ fn local_timeout_is_classified_as_timeout() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("绑定本地端口失败");
     let addr = listener.local_addr().expect("读取本地端口失败");
     let server = std::thread::spawn(move || {
-        if let Some(mut stream) = accept_with_timeout(listener) {
-            let mut buffer = [0u8; 512];
-            let _ = stream.read(&mut buffer);
-            // 保持连接但不发响应，触发客户端请求超时。
-            std::thread::sleep(Duration::from_millis(500));
-        }
+        let mut stream = accept_with_timeout(listener).expect("timeout request");
+        assert!(read_full_http_request(&mut stream).starts_with(b"GET "));
+        assert_eq!(stream.read(&mut [0]).unwrap(), 0, "client must close on timeout");
     });
 
     let client = reqwest::Client::builder()
@@ -971,7 +958,7 @@ fn local_timeout_is_classified_as_timeout() {
 
 #[test]
 fn qq_send_timeout_after_full_request_is_uncertain() {
-    use std::io::Write;
+    use std::io::Read;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
@@ -987,12 +974,7 @@ fn qq_send_timeout_after_full_request_is_uncertain() {
                 String::from_utf8_lossy(&request).contains("super-secret-body"),
                 "服务端应在超时前收到完整请求"
             );
-            // 已收到完整请求，但延迟返回响应头：此时客户端无法判断消息是否已处理。
-            std::thread::sleep(Duration::from_millis(1000));
-            let _ = stream.write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            );
-            let _ = stream.flush();
+            assert_eq!(stream.read(&mut [0]).unwrap(), 0, "client must abandon the request");
         }
     });
 
