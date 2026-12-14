@@ -86,18 +86,6 @@ async fn discover(
     }
 }
 
-/// Read the existing desktop notification format without exposing its fields to browsers.
-pub(super) fn channel(
-    value: &Value,
-    project: Option<&str>,
-) -> Option<maapetit_notification::NotificationConfig> {
-    if value["enabled"] == false {
-        return None;
-    }
-    let opened = maapetit_config::notification(project.unwrap_or_default(), value).ok()?;
-    serde_json::from_value(opened).ok()
-}
-
 /// Borrow host-owned services for the lifetime of a scheduled run.
 struct Runner {
     config: Arc<AppConfigState>,
@@ -587,29 +575,27 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
     started.await.map_err(|_| "启动准备中断".to_string())?
 }
 
-impl RunPlan {
-    /// The host owns completion even after logout.
-    pub async fn start_interactive(
-        self,
-        config: &Arc<AppConfigState>,
-        events: Arc<EventBus>,
-        maa: &Arc<MaaState>,
-        run_id: Option<String>,
-    ) -> Result<Vec<i64>, String> {
-        let run = match run_id {
-            Some(run) => run,
-            None => begin_manual(config, events, maa, self.0.instance_id.clone()).await?,
-        };
-        let (reply, accepted) = tokio::sync::oneshot::channel();
-        maa.submit_prepared(
-            &run,
-            maa::Prepared {
-                request: self.0,
-                reply,
-            },
-        )?;
-        accepted.await.map_err(|_| "启动任务中断".to_string())?
-    }
+/// The host owns completion even after logout.
+pub async fn start_interactive(
+    plan: RunPlan,
+    config: &Arc<AppConfigState>,
+    events: Arc<EventBus>,
+    maa: &Arc<MaaState>,
+    run_id: Option<String>,
+) -> Result<Vec<i64>, String> {
+    let run = match run_id {
+        Some(run) => run,
+        None => begin_manual(config, events, maa, plan.0.instance_id.clone()).await?,
+    };
+    let (reply, accepted) = tokio::sync::oneshot::channel();
+    maa.submit_prepared(
+        &run,
+        maa::Prepared {
+            request: plan.0,
+            reply,
+        },
+    )?;
+    accepted.await.map_err(|_| "启动任务中断".to_string())?
 }
 
 #[cfg(test)]
@@ -698,21 +684,5 @@ mod tests {
         );
         assert!(maa::try_begin_update_install(&runner.maa).unwrap());
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn persisted_webhook_fields_are_decoded_before_dispatch() {
-        let mut raw = json!({"id":"a","type":"customWebhook","url":"enc:v1:JSwhXT11e2YjMSIsJCUqYEQjFwA8DBA="});
-        assert_eq!(
-            channel(&raw, Some("MaaPetit")).unwrap().url.as_deref(),
-            Some("https://example.invalid")
-        );
-        raw["enabled"] = json!(false);
-        assert!(channel(&raw, Some("MaaPetit")).is_none());
-        assert!(channel(
-            &json!({"id":"b","type":"qqBot","appSecret":"enc:v1:!!"}),
-            None
-        )
-        .is_none());
     }
 }

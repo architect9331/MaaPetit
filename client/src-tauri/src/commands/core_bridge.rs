@@ -560,7 +560,7 @@ pub async fn maa_start_tasks(
     reset_state: Option<bool>,
     controller_info: Option<ControllerInfo>,
 ) -> Result<Vec<i64>, String> {
-    maapetit_app::RunPlan::parse(
+    let plan = maapetit_app::RunPlan::parse(
         &project,
         maapetit_maa::TaskStart {
             instance_id,
@@ -572,9 +572,8 @@ pub async fn maa_start_tasks(
             reset_state: reset_state.unwrap_or(true),
             controller_info,
         },
-    )?
-    .start_interactive(&project, events.inner().clone(), &state, run_id)
-    .await
+    )?;
+    maapetit_app::start_interactive(plan, &project, events.inner().clone(), &state, run_id).await
 }
 
 // ============================================================================

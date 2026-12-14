@@ -2,11 +2,22 @@
 use crate::{
     history::{Outcome, Record, Trigger},
     options::items,
-    runner::channel,
 };
 use maapetit_config::AppConfigState;
 use maapetit_maa::TaskStatus;
 use serde_json::Value;
+
+/// Read the existing desktop notification format without exposing its fields to browsers.
+fn channel(
+    value: &Value,
+    project: Option<&str>,
+) -> Option<maapetit_notification::NotificationConfig> {
+    if value["enabled"] == false {
+        return None;
+    }
+    let opened = maapetit_config::notification(project.unwrap_or_default(), value).ok()?;
+    serde_json::from_value(opened).ok()
+}
 
 /// No paths, arguments, arbitrary user labels, or raw native errors in outbound reports.
 pub(super) struct Summary {
@@ -195,6 +206,22 @@ mod tests {
     use super::*;
     use crate::history::Run;
     use serde_json::json;
+
+    #[test]
+    fn persisted_webhook_fields_are_decoded_before_dispatch() {
+        let mut raw = json!({"id":"a","type":"customWebhook","url":"enc:v1:JSwhXT11e2YjMSIsJCUqYEQjFwA8DBA="});
+        assert_eq!(
+            channel(&raw, Some("MaaPetit")).unwrap().url.as_deref(),
+            Some("https://example.invalid")
+        );
+        raw["enabled"] = json!(false);
+        assert!(channel(&raw, Some("MaaPetit")).is_none());
+        assert!(channel(
+            &json!({"id":"b","type":"qqBot","appSecret":"enc:v1:!!"}),
+            None
+        )
+        .is_none());
+    }
 
     #[test]
     fn stopped_and_rejected_runs_use_distinct_preferences() {

@@ -110,14 +110,14 @@ pub(super) async fn start_tasks(
                 .into_response()
         }
     };
-    match plan
-        .start_interactive(
-            &state.app_config,
-            state.events.clone(),
-            &state.maa_state,
-            body.run_id,
-        )
-        .await
+    match maapetit_app::start_interactive(
+        plan,
+        &state.app_config,
+        state.events.clone(),
+        &state.maa_state,
+        body.run_id,
+    )
+    .await
     {
         Ok(task_ids) => Json(serde_json::json!({ "taskIds": task_ids })).into_response(),
         Err(e) => (
