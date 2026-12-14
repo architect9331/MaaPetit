@@ -425,7 +425,7 @@ export interface AppState {
       cachedWlrootsSockets: string[];
       cachedGamescopeInstances: GamescopeInstance[];
     },
-    options?: { skipRunningState?: boolean },
+    options?: { skipRunningState?: boolean; skipRunningFor?: ReadonlySet<string> },
   ) => void;
 
   // 右侧面板折叠状态

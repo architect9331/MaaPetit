@@ -25,6 +25,12 @@ pub fn emit_state_changed(events: &EventBus, instance_id: &str, kind: &str) {
     });
 }
 
+fn emit_task_data_changed(events: &EventBus) {
+    events.emit(CoreEvent::FishingStatsChanged);
+    events.emit(CoreEvent::HarvestStatsChanged);
+    events.emit(CoreEvent::RedeemCodesChanged);
+}
+
 /// 处理 MaaFramework 任务回调，在 Rust 侧更新 TaskRunState（单一真相来源）
 ///
 /// 应在 tasker sink 中调用，在 `emit_callback_event` 之前处理任务状态变更。
@@ -63,8 +69,13 @@ pub fn handle_task_callback(
             Some(i) => i,
             None => return,
         };
-        // task_ids 只保留尚未结束的原生任务；忽略旧队列和重复终态回调。
         let Some(pos) = instance.task_ids.iter().position(|&id| id == task_id) else {
+            // 手动停止会先清空 task_ids，任务退出时仍可能写入最终数据。
+            // 迟到或重复的终态只通知刷新，不参与当前队列和遥测结算。
+            drop(instances);
+            if !is_started {
+                emit_task_data_changed(events);
+            }
             return;
         };
         let state = &mut instance.task_run_state;
@@ -121,9 +132,7 @@ pub fn handle_task_callback(
         super::telemetry::on_task_start(instance_id, task_id);
     } else {
         super::telemetry::on_task_finished(instance_id, task_id, is_succeeded);
-        events.emit(CoreEvent::FishingStatsChanged);
-        events.emit(CoreEvent::HarvestStatsChanged);
-        events.emit(CoreEvent::RedeemCodesChanged);
+        emit_task_data_changed(events);
     }
     if all_done {
         super::telemetry::on_run_finished(instance_id);
@@ -483,6 +492,32 @@ mod tests {
                 }
             }
             assert_eq!(completed, 1);
+        }
+    }
+
+    #[test]
+    fn late_callbacks_after_stop_only_refresh_persisted_data() {
+        let state = Arc::new(MaaState::default());
+        let events = EventBus::new(16);
+        let mut rx = events.subscribe();
+        {
+            let mut instances = state.instances.lock().unwrap();
+            let instance = instances.entry("q".into()).or_default();
+            // 停止已清空 task_ids，但保留本轮历史和取消结果。
+            instance.task_run_state.pending_task_ids.push(1);
+            instance.task_run_state.overall_status = Some("Failed".into());
+        }
+        let details = r#"{"task_id":1}"#;
+        handle_task_callback(&state, &events, "q", "Tasker.Task.Starting", details);
+        assert!(rx.try_recv().is_err());
+        for terminal in ["Tasker.Task.Failed", "Tasker.Task.Succeeded"] {
+            handle_task_callback(&state, &events, "q", terminal, details);
+            assert!(matches!(rx.try_recv(), Ok(CoreEvent::FishingStatsChanged)));
+            assert!(matches!(rx.try_recv(), Ok(CoreEvent::HarvestStatsChanged)));
+            assert!(matches!(rx.try_recv(), Ok(CoreEvent::RedeemCodesChanged)));
+            assert!(rx.try_recv().is_err());
+            let instances = state.instances.lock().unwrap();
+            assert_eq!(instances["q"].task_run_state.overall_status.as_deref(), Some("Failed"));
         }
     }
 

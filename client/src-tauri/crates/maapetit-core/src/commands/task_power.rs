@@ -10,6 +10,7 @@ use windows::Win32::System::Power::{
     PowerClearRequest, PowerCreateRequest, PowerRequestDisplayRequired, PowerRequestSystemRequired,
     PowerSetRequest,
 };
+use windows::Win32::System::SystemServices::POWER_REQUEST_CONTEXT_VERSION;
 use windows::Win32::System::Threading::{
     POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0,
 };
@@ -125,7 +126,7 @@ impl TaskPower {
     fn acquire(display: bool) -> windows::core::Result<Self> {
         let mut reason: Vec<u16> = "MaaPetit task queue is running\0".encode_utf16().collect();
         let context = REASON_CONTEXT {
-            Version: 0,
+            Version: POWER_REQUEST_CONTEXT_VERSION,
             Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
             Reason: REASON_CONTEXT_0 { SimpleReasonString: PWSTR(reason.as_mut_ptr()) },
         };

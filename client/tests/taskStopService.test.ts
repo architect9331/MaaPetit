@@ -162,6 +162,34 @@ describe('taskStopService & maaService.isRunning (Issue #207)', () => {
     expect(mocks.updateInstance).not.toHaveBeenCalled();
   });
 
+  it('cleans up when the instance disappears during Agent shutdown', async () => {
+    vi.spyOn(maaService, 'stopTask').mockResolvedValueOnce('round');
+    vi.spyOn(maaService, 'isRunning')
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error('Instance not found'));
+    vi.spyOn(maaService, 'stopAgent').mockRejectedValueOnce(new Error('Instance not found'));
+
+    await expect(stopInstanceTasks('inst-1')).resolves.toBe(true);
+    expect(mocks.updateInstance).toHaveBeenCalledWith('inst-1', { isRunning: false });
+    expect(mocks.setInstanceTaskStatus).toHaveBeenCalledWith('inst-1', null);
+    expect(mocks.setInstanceCurrentTaskId).toHaveBeenCalledWith('inst-1', null);
+    expect(mocks.clearScheduleExecution).toHaveBeenCalledWith('inst-1');
+    expect(consumeManualStopRequested('inst-1')).toBe(true);
+  });
+
+  it('preserves state when Agent shutdown and the final status check both lose connectivity', async () => {
+    vi.spyOn(maaService, 'stopTask').mockResolvedValueOnce('round');
+    vi.spyOn(maaService, 'isRunning')
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error('network down'));
+    vi.spyOn(maaService, 'stopAgent').mockRejectedValueOnce(new Error('agent unavailable'));
+
+    await expect(stopInstanceTasks('inst-1')).rejects.toThrow('network down');
+    expect(mocks.updateInstance).not.toHaveBeenCalled();
+    expect(mocks.clearScheduleExecution).not.toHaveBeenCalled();
+    expect(consumeManualStopRequested('inst-1')).toBe(false);
+  });
+
   it('still cleans up frontend state when stopAgent throws', async () => {
     vi.spyOn(maaService, 'stopTask').mockResolvedValueOnce('round');
     vi.spyOn(maaService, 'isRunning').mockResolvedValue(false);

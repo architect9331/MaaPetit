@@ -35,6 +35,15 @@ function isInstanceNotFoundError(error: unknown): boolean {
   return message.includes('Instance not found');
 }
 
+async function isStoppedOrMissing(instanceId: string): Promise<boolean> {
+  try {
+    return !(await maaService.isRunning(instanceId));
+  } catch (error) {
+    if (isInstanceNotFoundError(error)) return true;
+    throw error;
+  }
+}
+
 async function waitForTaskStop(instanceId: string, token: string, timeoutMs = STOP_TIMEOUT_MS) {
   const start = Date.now();
   let lastPost = start;
@@ -115,13 +124,9 @@ export async function stopInstanceTasks(instanceId: string): Promise<boolean> {
         }
       }
 
-      // 没有令牌时不得再按实例 ID 盲目重发或断开 Agent（包括兼容旧版后端）。
+      // 没有令牌时只确认一次状态，不轮询、重发或断开 Agent，以免误停新队列。
       if (!token) {
-        try {
-          if (await maaService.isRunning(instanceId)) return false;
-        } catch (error) {
-          if (!isInstanceNotFoundError(error)) throw error;
-        }
+        if (!(await isStoppedOrMissing(instanceId))) return false;
         cleanupTaskState(instanceId);
         succeeded = true;
         return true;
@@ -164,7 +169,7 @@ export async function stopInstanceTasks(instanceId: string): Promise<boolean> {
           if (!await maaService.stopAgent(instanceId, token)) return false;
         } catch (error) {
           log.warn('停止 Agent 失败，重新确认运行状态:', error);
-          if (await maaService.isRunning(instanceId)) return false;
+          if (!(await isStoppedOrMissing(instanceId))) return false;
         }
       }
 

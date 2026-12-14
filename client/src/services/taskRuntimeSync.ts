@@ -3,7 +3,8 @@ import { maaService } from '@/services/maaService';
 
 // 事件刷新、配置同步和启动失败后的恢复共用序号，避免旧快照覆盖新队列。
 let sequence = 0;
-let pendingRunningSync = false;
+// 有运行状态刷新在途时，只保护在该请求之后启动的实例，其他实例仍可接收完成状态。
+let runningSyncExclusions: Set<string> | undefined;
 const pendingRecovery = new Map<string, boolean>();
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let retryDelay = 1000;
@@ -16,12 +17,10 @@ function clearRetry() {
 
 // 新一轮启动不能被上轮尚未返回的空闲快照撤销。
 export function beginTaskStart(instanceId: string) {
-  sequence++;
+  if (runningSyncExclusions) runningSyncExclusions.add(instanceId);
+  else sequence++;
   pendingRecovery.delete(instanceId);
-  if (!pendingRecovery.size) {
-    clearRetry();
-    pendingRunningSync = false;
-  }
+  if (!pendingRecovery.size) clearRetry();
 }
 
 function scheduleRecovery() {
@@ -34,7 +33,7 @@ function scheduleRecovery() {
 }
 
 export async function refreshBackendStates(syncRunning: boolean): Promise<boolean> {
-  if (syncRunning) pendingRunningSync = true;
+  if (syncRunning) runningSyncExclusions = new Set();
   const seq = ++sequence;
   let snapshot = await maaService.getAllStates();
   // 启动时界面会先标记为运行中。短暂断线后重试一次，但不能抢占更新的刷新。
@@ -50,8 +49,12 @@ export async function refreshBackendStates(syncRunning: boolean): Promise<boolea
   }
   clearRetry();
   const state = useAppStore.getState();
-  state.restoreBackendStates(snapshot, { skipRunningState: !pendingRunningSync });
-  pendingRunningSync = false;
+  const exclusions = runningSyncExclusions;
+  runningSyncExclusions = undefined;
+  state.restoreBackendStates(snapshot, {
+    skipRunningState: !exclusions,
+    ...(exclusions?.size ? { skipRunningFor: exclusions } : {}),
+  });
   // 使用最新成功快照结算所有待恢复项，即使原请求已被事件刷新取代。
   for (const [id, cancelled] of pendingRecovery) {
     pendingRecovery.delete(id);

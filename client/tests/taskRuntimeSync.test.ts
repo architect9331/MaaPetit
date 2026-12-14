@@ -86,6 +86,23 @@ describe('start error recovery', () => {
     }
   });
 
+  it('keeps a completion refresh for other instances when a new queue starts', async () => {
+    const data = { instances: { ...snapshot(false).instances, other: snapshot(false).instances.q } };
+    mocks.getAllStates.mockResolvedValueOnce(data);
+    const completion = refreshBackendStates(true);
+    beginTaskStart('other');
+    await expect(completion).resolves.toBe(true);
+    expect(mocks.state.restoreBackendStates).toHaveBeenCalledWith(data, {
+      skipRunningState: false,
+      skipRunningFor: new Set(['other']),
+    });
+    expect(mocks.state.instances[0].isRunning).toBe(false);
+
+    mocks.getAllStates.mockResolvedValueOnce(data);
+    await refreshBackendStates(true);
+    expect(mocks.state.restoreBackendStates).toHaveBeenLastCalledWith(data, { skipRunningState: false });
+  });
+
   it('ignores a late idle snapshot after a newer state event', async () => {
     let release!: (data: ReturnType<typeof snapshot>) => void;
     mocks.getAllStates.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
