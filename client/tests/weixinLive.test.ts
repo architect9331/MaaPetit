@@ -64,6 +64,7 @@ it('keeps one channel switch before manual testing and collapses binding details
   vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
   setWeixinSession('fixture');
   const manual = renderPanel();
+  expect(manual).toContain('微信单聊 · 本机直连');
   expect(manual.match(/role="switch"/g)).toHaveLength(1);
   expect(manual).toContain('是否启用');
   expect(manual).toMatch(/aria-checked="false".*发送测试.*展开编辑/);

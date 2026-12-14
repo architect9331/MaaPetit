@@ -85,7 +85,7 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
               </span>
             </div>
             <span className="truncate text-xs text-text-muted">
-              {id ? '本人单聊 · 本机直连' : error ? '微信通知已暂停' : '扫码验证本人单聊，确认后保存到系统凭据库'}
+              {id ? '微信单聊 · 本机直连' : error ? '微信通知已暂停' : '扫码验证本人单聊，确认后保存到系统凭据库'}
             </span>
           </div>
         </div>
@@ -117,20 +117,20 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
           <p role="alert">{error}</p>
           <button type="button" className={primary} disabled={busy} onClick={() => { setAction('view'); void restoreWeixinSession(); }}>重新读取</button>
         </div>}
+        {!removing && <aside className="space-y-3 rounded-lg bg-bg-elevated px-4 py-3 text-center text-xs leading-5 text-text-secondary">
+          <p className="text-balance"><strong className="block text-text-primary">使用提醒</strong>仅支持向本人微信单聊发送通知。扫码可能影响已有连接，授权失效或网络异常时可能收不到通知，请以客户端记录为准。</p>
+          <p className="text-balance"><strong className="block text-text-primary">隐私说明</strong>MaaPetit 不读取微信通讯录或其他聊天记录。仅在绑定验证时临时接收发给机器人的消息，核对双方标识和校验码，不保存消息正文。账号标识和会话凭据保存在本机系统凭据库。</p>
+        </aside>}
         {id && <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs text-text-secondary">连接对象</span>
-            <span>本人微信 · <code>{recipient}</code></span>
+            <span>微信用户 · <code>{recipient}</code></span>
           </div>
           {action === 'view' && (
             <button type="button" className={button} disabled={disabled}
               onClick={() => { setFeedback(''); setAction('rebind'); }}><QrCode size={14} />重新绑定</button>
           )}
         </div>}
-        {!removing && <aside className="space-y-3 rounded-lg bg-bg-elevated px-4 py-3 text-center text-xs leading-5 text-text-secondary">
-          <p className="text-balance"><strong className="block text-text-primary">使用提醒</strong>仅支持向本人微信单聊发送通知。扫码可能影响已有连接，授权失效或网络异常时可能收不到通知，请以客户端记录为准。</p>
-          <p className="text-balance"><strong className="block text-text-primary">隐私说明</strong>MaaPetit 不读取微信通讯录或其他聊天记录。仅在绑定验证时临时接收发给机器人的消息，核对双方标识和校验码，不保存消息正文。账号标识和会话凭据保存在本机系统凭据库。</p>
-        </aside>}
         {rebinding && <p className="text-xs text-text-secondary">确认后才会替换本机绑定。新绑定默认关闭，请按需重新启用。</p>}
         {removing && <div className="flex flex-wrap items-center gap-2">
           <p className="flex-1 text-xs text-text-secondary">删除本机凭据和渠道开关后需重新扫码。微信端授权需另行撤销。</p>
