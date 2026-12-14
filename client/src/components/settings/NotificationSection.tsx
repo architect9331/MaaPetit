@@ -386,7 +386,9 @@ export function NotificationSection() {
       </div>
 
       {/* 渠道卡片（方案 B：已配默认折叠摘要，未配/新建/扫码中自动展开） */}
-      {configs.map((config) => {
+      {configs.map((config, index) => {
+        const repeatedType = configs.some((other) => other !== config && other.type === config.type);
+        const label = repeatedType ? `${channelName(config)} #${index + 1}` : channelName(config);
         const channelDelivery = Object.prototype.hasOwnProperty.call(notificationHistory.channels, config.id)
           ? notificationHistory.channels[config.id]
           : undefined;
@@ -425,7 +427,7 @@ export function NotificationSection() {
                 <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-semibold text-text-primary truncate">
-                      {channelName(config)}
+                      {label}
                     </span>
                     <span
                       className={clsx(
@@ -453,7 +455,7 @@ export function NotificationSection() {
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-text-secondary">{t('notification.channelAutomatic')}</span>
                   <SwitchButton
-                    ariaLabel={`${channelName(config)} · ${t('notification.channelAutomatic')}`}
+                    ariaLabel={`${label} · ${t('notification.channelAutomatic')}`}
                     value={config.enabled !== false}
                     onChange={(enabled) => updateExternalNotificationConfig(config.id, { ...config, enabled })}
                   />
