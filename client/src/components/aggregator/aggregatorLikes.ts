@@ -40,3 +40,12 @@ export function setAggregatorLikeState(
   else next.delete(key);
   return next;
 }
+
+export function optimisticAggregatorLikeCount(current: number, wasLiked: boolean): { next: number; appliedDelta: number } {
+  const next = Math.max(0, current + (wasLiked ? -1 : 1));
+  return { next, appliedDelta: next - current };
+}
+
+export function rollbackAggregatorLikeCount(current: number, appliedDelta: number): number {
+  return Math.max(0, current - appliedDelta);
+}
