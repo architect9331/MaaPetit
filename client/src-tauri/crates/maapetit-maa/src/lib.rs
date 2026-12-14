@@ -41,7 +41,7 @@ pub use commands::types::{
 };
 pub use commands::utils::{emit_callback_event, emit_config_changed, emit_state_changed};
 pub use events::{
-    AgentOutputEvent, CoreEvent, EventBus, EventSink, MaaCallbackEvent, StateChangedEvent,
+    AgentEventPayload, AgentOutputEvent, RadiantCatchData, CoreEvent, EventBus, EventSink, MaaCallbackEvent, StateChangedEvent,
 };
 
 pub use commands::{maa_core::capture_frame_size, shop_ocr};

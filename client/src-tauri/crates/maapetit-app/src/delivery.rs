@@ -203,29 +203,119 @@ impl Summary {
                 }
             }
         }
-        let project = config.loaded_project_name();
-        let channels = items(&notification["configs"])
-            .iter()
-            .filter_map(|item| {
-                let mut target = channel(item, project)?;
-                if target.kind == "clawbotLive" {
-                    return None;
-                }
-                if target.kind == "qqBot" && target.format.as_deref() == Some("markdown") {
-                    target.qq_markdown = Some(format!("**{title}**\n\n{body}"));
-                }
-                Some(target)
-            })
-            .chain(self.weixin.and_then(|id| {
-                serde_json::from_value(serde_json::json!({"type":"clawbotLive", "id":id})).ok()
-            }))
-            .collect();
-        for receipt in
-            maapetit_notification::send_external_notifications(channels, title, body).await
-        {
-            if !receipt.success {
-                log::warn!("Run report delivery failed for {}", receipt.kind);
+        send(
+            notification,
+            config.loaded_project_name(),
+            self.weixin,
+            title,
+            body,
+        )
+        .await;
+    }
+}
+
+async fn send(
+    notification: &Value,
+    project: Option<&str>,
+    weixin: Option<String>,
+    title: String,
+    body: String,
+) {
+    let channels = items(&notification["configs"])
+        .iter()
+        .filter_map(|item| {
+            let mut target = channel(item, project)?;
+            if target.kind == "clawbotLive" {
+                return None;
             }
+            if target.kind == "qqBot" && target.format.as_deref() == Some("markdown") {
+                target.qq_markdown = Some(format!("**{title}**\n\n{body}"));
+            }
+            Some(target)
+        })
+        .chain(weixin.and_then(|id| {
+            serde_json::from_value(serde_json::json!({"type":"clawbotLive", "id":id})).ok()
+        }))
+        .collect();
+    for receipt in maapetit_notification::send_external_notifications(channels, title, body).await {
+        if !receipt.success {
+            log::warn!("Run report delivery failed for {}", receipt.kind);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Catches(std::collections::VecDeque<(String, String)>);
+
+impl Catches {
+    fn message(
+        &mut self,
+        settings: &Value,
+        event: maapetit_maa::AgentEventPayload,
+    ) -> Option<(String, String)> {
+        let delivery = &settings["externalNotification"]["delivery"];
+        if event.kind != "fishing.radiant_catch"
+            || event.data.mode != "coastal"
+            || delivery["enable"] != true
+            || delivery["sendOnRadiantCatch"] == false
+        {
+            return None;
+        }
+        let key = (event.instance_id, event.event_id);
+        if self.0.contains(&key) {
+            return None;
+        }
+        if self.0.len() == 128 {
+            self.0.pop_front();
+        }
+        self.0.push_back(key);
+        let (title, fallback, place) = match settings["language"].as_str() {
+            Some("en-US") => ("Radiant Catch", "Radiant fish", "Coastal Patrol"),
+            Some("zh-TW") => ("煥彩魚獲", "煥彩魚", "海岸巡邏"),
+            Some("ja-JP") => ("輝く魚獲", "輝く魚", "海岸巡回"),
+            Some("ko-KR") => ("빛나는 어획", "빛나는 물고기", "해안 순찰"),
+            _ => ("焕彩鱼获", "焕彩鱼", "海岸巡逻"),
+        };
+        // Agent text also enters Markdown and webhook templates.
+        let fish = event
+            .data
+            .fish_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| {
+                !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || " -·".contains(c))
+            })
+            .unwrap_or(fallback);
+        Some((format!("✨ {title} ✨"), format!("{fish} · {place}")))
+    }
+}
+
+pub(super) async fn radiant(
+    config: &AppConfigState,
+    events: &mut tokio::sync::broadcast::Receiver<maapetit_maa::AgentEventPayload>,
+) {
+    use tokio::sync::broadcast::error::RecvError;
+    let mut catches = Catches::default();
+    loop {
+        let event = match events.recv().await {
+            Ok(event) => event,
+            Err(RecvError::Closed) => return,
+            Err(RecvError::Lagged(count)) => {
+                log::warn!("Missed {count} agent notifications");
+                continue;
+            }
+        };
+        let snapshot = config.snapshot();
+        let settings = &snapshot.value["settings"];
+        if let Some((title, body)) = catches.message(settings, event) {
+            send(
+                &settings["externalNotification"],
+                config.loaded_project_name(),
+                maapetit_notification::weixin::automatic_recipient(),
+                title,
+                body,
+            )
+            .await;
         }
     }
 }
@@ -272,6 +362,40 @@ mod tests {
     use super::*;
     use crate::history::Run;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn headless_catches_use_channel_preferences_and_deduplicate() {
+        use maapetit_maa::{AgentEventPayload, CoreEvent, EventBus, RadiantCatchData};
+        let bus = EventBus::new(1);
+        let mut events = bus.agent_events();
+        let event = AgentEventPayload {
+            v: 1,
+            event_id: "catch-1".into(),
+            instance_id: "one".into(),
+            kind: "fishing.radiant_catch".into(),
+            occurred_at: "now".into(),
+            data: RadiantCatchData {
+                mode: "coastal".into(),
+                fish_name: Some("青鱼".into()),
+                cast_index: Some(3),
+            },
+        };
+        bus.emit(CoreEvent::AgentEvent(event.clone()));
+        bus.emit(CoreEvent::FishingStatsChanged);
+        let mut catches = Catches::default();
+        let mut settings =
+            json!({"language":"en-US","externalNotification":{"delivery":{"enable":false}}});
+        assert!(catches.message(&settings, event.clone()).is_none());
+        settings["externalNotification"]["delivery"] =
+            json!({"enable":true,"sendOnRadiantCatch":false});
+        assert!(catches.message(&settings, event.clone()).is_none());
+        settings["externalNotification"]["delivery"] = json!({"enable":true});
+        assert_eq!(
+            catches.message(&settings, events.try_recv().unwrap()),
+            Some(("✨ Radiant Catch ✨".into(), "青鱼 · Coastal Patrol".into()))
+        );
+        assert!(catches.message(&settings, event).is_none());
+    }
 
     #[test]
     fn persisted_webhook_fields_are_decoded_before_dispatch() {

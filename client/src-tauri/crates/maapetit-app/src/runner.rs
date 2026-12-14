@@ -442,11 +442,13 @@ pub async fn unattended(
         maa,
         events,
     };
+    let mut catches = runner.events.agent_events();
+    let notifications = super::delivery::radiant(&config, &mut catches);
     let runner = Arc::new(runner);
     let startup = startup.map(|id| runner.dispatch(id, Trigger::Startup, None));
     // Admission is synchronous. Every claimed slot gets a tracked worker, even
     // when another run owns the controller and the outcome is Skipped.
-    let clock = schedule::run(config, move |trigger| {
+    let clock = schedule::run(Arc::clone(&config), move |trigger| {
         let work = runner.dispatch(trigger.instance, Trigger::Schedule, Some(trigger.policy));
         tokio::spawn(async move {
             if let Err(err) = work.await {
@@ -454,6 +456,13 @@ pub async fn unattended(
             }
         });
     });
+    let clock = async {
+        tokio::select! {
+            biased;
+            () = clock => (),
+            () = notifications => (),
+        }
+    };
     tokio::pin!(clock);
     if let Some(work) = startup {
         tokio::select! {

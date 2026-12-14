@@ -170,6 +170,7 @@ pub trait EventSink: Send + Sync + 'static {
 /// 统一事件总线：同时服务于 WebSocket 广播订阅与可选宿主同步接收器。
 pub struct EventBus {
     sender: broadcast::Sender<CoreEvent>,
+    agent: broadcast::Sender<AgentEventPayload>,
     sink: Option<Arc<dyn EventSink>>,
 }
 
@@ -177,7 +178,7 @@ impl EventBus {
     /// 创建纯无头事件总线（仅内部 broadcast，不挂载桌面宿主接收器）。
     pub fn new(capacity: usize) -> Self {
         let (sender, _) = broadcast::channel(capacity);
-        Self { sender, sink: None }
+        Self { sender, agent: broadcast::channel(128).0, sink: None }
     }
 
     /// 创建带外部接收器的事件总线（供 Tauri 桌面壳或测试挂载）。
@@ -185,6 +186,7 @@ impl EventBus {
         let (sender, _) = broadcast::channel(capacity);
         Self {
             sender,
+            agent: broadcast::channel(128).0,
             sink: Some(sink),
         }
     }
@@ -196,10 +198,18 @@ impl EventBus {
 
     /// 发布事件到广播通道及可选外部接收器；返回外部接收器是否投递成功（无接收器时为 `true`）。
     pub fn emit(&self, event: CoreEvent) -> bool {
+        if let CoreEvent::AgentEvent(payload) = &event {
+            let _ = self.agent.send(payload.clone());
+        }
         let sink_ok = self.sink.as_ref().is_none_or(|sink| sink.emit(&event));
         // 无活跃订阅者时 send 返回 Err，这是正常情况，忽略即可。
         let _ = self.sender.send(event);
         sink_ok
+    }
+
+    /// Keep low-volume notifications independent of native callback and log bursts.
+    pub fn agent_events(&self) -> broadcast::Receiver<AgentEventPayload> {
+        self.agent.subscribe()
     }
 
     /// 是否有挂载外部接收器（例如桌面端 WebView 宿主）。

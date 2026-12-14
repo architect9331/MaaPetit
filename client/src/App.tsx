@@ -86,7 +86,6 @@ import {
   showWindow,
 } from '@/utils/windowUtils';
 import { LoadingScreen } from './components/app';
-import { useRadiantCatchNotifier } from '@/utils/useRadiantCatchNotifier';
 import { useAggregatorItemSubscriptionNotifier } from '@/utils/useAggregatorItemSubscriptionNotifier';
 import { DebugOverlaySyncBridge } from '@/components/DebugOverlaySyncBridge';
 import { RadiantCatchAurora } from '@/components/RadiantCatchAurora';
@@ -208,7 +207,6 @@ function App() {
 
   // 启用 MAA 回调日志监听
   useMaaCallbackLogger();
-  useRadiantCatchNotifier();
   useAggregatorItemSubscriptionNotifier();
   useMaaAgentLogger();
 
