@@ -49,7 +49,10 @@ export function RunHistory({ instance }: { instance?: string | null }) {
           </div>
           <div className="text-right">
             <span className={row.outcome === 'completed' ? 'text-success' : 'text-text-primary'}>{t(`runHistory.${row.outcome}`)}</span>
-            {row.expected > 0 && <div className="text-xs text-text-muted">{row.tasks.filter(([, status]) => status === 'Succeeded').length} / {row.expected}</div>}
+            {/* Cooperative cancellation can return Succeeded without reaching the user's target. */}
+            {row.expected > 0 && row.outcome !== 'stopped' && (
+              <div className="text-xs text-text-muted">{row.tasks.filter(([, status]) => status === 'Succeeded').length} / {row.expected}</div>
+            )}
           </div>
         </li>)}
       </ol>
