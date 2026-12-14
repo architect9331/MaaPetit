@@ -1,10 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useSyncExternalStore } from 'react';
 
-// Only an opaque process handle crosses IPC. Never serialize it into notification configs.
-type Session = { id: string; automatic: boolean };
+// The masked recipient is display-only. Delivery uses the opaque process handle.
+type Session = { id: string; automatic: boolean; recipient: string };
 const revoked = '微信会话已失效，请解除本地绑定后重新扫码。';
-const empty = { id: '', automatic: false, error: '', busy: false };
+const empty = { recipient: '', id: '', automatic: false, error: '', busy: false };
 let state = empty;
 const listeners = new Set<() => void>();
 
@@ -20,8 +20,8 @@ const snapshot = () => state;
 export function useWeixinSession() {
   return useSyncExternalStore(subscribeWeixin, snapshot, snapshot);
 }
-export function setWeixinSession(id: string, automatic = false) {
-  publish({ ...empty, id, automatic });
+export function setWeixinSession(id: string, automatic = false, recipient = '') {
+  publish({ ...empty, id, automatic, recipient });
 }
 export function currentWeixin() {
   return import.meta.env.VITE_CLAWBOT_LIVE === '1' && state.id
@@ -44,7 +44,7 @@ async function update(operation: () => Promise<Session | null>) {
   try {
     const saved = await operation();
     if (state !== pending) return false;
-    setWeixinSession(saved?.id ?? '', saved?.automatic);
+    setWeixinSession(saved?.id ?? '', saved?.automatic, saved?.recipient);
     return true;
   } catch (error) {
     if (state !== pending) return false;
@@ -57,16 +57,13 @@ export function restoreWeixinSession() {
   return update(() => invoke<Session | null>('wx_restore'));
 }
 export function confirmWeixin(id: string) {
-  return update(async () => {
-    await invoke('wx_confirm', { id });
-    return { id, automatic: false };
-  });
+  return update(() => invoke<Session>('wx_confirm', { id }));
 }
 export function saveWeixinAutomatic(enabled: boolean) {
-  const { id } = state;
+  const { id, recipient } = state;
   return update(async () => {
     await invoke('wx_set_automatic', { id, enabled });
-    return { id, automatic: enabled };
+    return { id, recipient, automatic: enabled };
   });
 }
 export function unlinkWeixin() {

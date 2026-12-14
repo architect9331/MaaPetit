@@ -124,9 +124,75 @@ struct Session {
     context: String,
     until: Option<Instant>,
     pin: bool,
-    confirmed: bool,
 }
-static STATE: Mutex<Option<Session>> = Mutex::new(None);
+// Changing the active handle invalidates any outstanding verification.
+#[derive(Default)]
+struct Sessions {
+    active: Option<String>,
+    pending: Option<Session>,
+}
+static STATE: Mutex<Sessions> = Mutex::new(Sessions {
+    active: None,
+    pending: None,
+});
+
+impl Sessions {
+    fn check_target(&self, replace_id: Option<&str>) -> Result<()> {
+        if self.active.as_deref() != replace_id {
+            return Err(EXPIRED);
+        }
+        Ok(())
+    }
+
+    fn cancel(&mut self, id: &str) {
+        if self.pending.as_ref().is_some_and(|s| s.id == id) {
+            self.pending = None;
+        }
+    }
+
+    fn activate(&mut self, id: String, binding: &vault::Binding) -> Value {
+        self.pending = None;
+        self.active = Some(id.clone());
+        json!({"id":id,"automatic":binding.automatic,"recipient":masked_owner(&binding.owner)})
+    }
+
+    fn confirm(
+        &mut self,
+        id: String,
+        save: impl FnOnce(&vault::Binding) -> Result<()>,
+    ) -> Result<Value> {
+        let s = self
+            .pending
+            .as_ref()
+            .filter(|s| s.id == id && !s.context.is_empty() && !s.expired())
+            .ok_or(EXPIRED)?;
+        let binding = vault::Binding::new(
+            s.token.clone(),
+            s.owner.clone(),
+            s.bot.clone(),
+            s.context.clone(),
+            false,
+        )?;
+        save(&binding)?;
+        Ok(self.activate(id, &binding))
+    }
+}
+
+fn masked_owner(owner: &str) -> String {
+    let local = owner.split('@').next().unwrap_or_default();
+    if local.len() >= 8 && local.is_ascii() {
+        let tail = &local[local.len() - 4..];
+        if tail
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return format!("••••{tail}");
+        }
+    }
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(owner.as_bytes());
+    format!("指纹 {:02X}{:02X}{:02X}", hash[0], hash[1], hash[2])
+}
 static POLL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 impl Session {
@@ -135,7 +201,7 @@ impl Session {
     }
 
     fn current(id: &str) -> Result<Self> {
-        let mut state = STATE.lock().unwrap();
+        let state = &mut STATE.lock().unwrap().pending;
         if state.as_ref().is_some_and(|s| s.expired()) {
             *state = None;
         }
@@ -146,52 +212,22 @@ impl Session {
             .ok_or(EXPIRED)
     }
     fn commit(self) -> Result<()> {
-        let mut state = STATE.lock().unwrap();
+        let state = &mut STATE.lock().unwrap().pending;
         if !state.as_ref().is_some_and(|v| v.id == self.id) || self.expired() {
             return Err(EXPIRED);
         }
         *state = Some(self);
         Ok(())
     }
-    fn confirm(&mut self) -> Result<()> {
-        if self.context.is_empty() || self.confirmed || self.expired() {
-            return Err(EXPIRED);
-        }
-        let binding = vault::Binding::new(
-            self.token.clone(),
-            self.owner.clone(),
-            self.bot.clone(),
-            self.context.clone(),
-            false,
-        )?;
-        vault::local()?.save(&binding)?;
-        // Drop temporary material. Future sends must successfully read the vault.
-        *self = Self::active(self.id.clone());
-        Ok(())
-    }
-
-    fn active(id: String) -> Self {
-        Self {
-            id,
-            confirmed: true,
-            ..Self::default()
-        }
-    }
-
-    fn matches(&self, id: &str) -> bool {
-        self.id == id
-    }
-
     fn restore() -> Result<Value> {
         let mut state = STATE.lock().unwrap();
         let saved = vault::local()?.load()?;
         let Some(binding) = saved else {
-            *state = None;
+            *state = Sessions::default();
             return Ok(Value::Null);
         };
         let id = random()?;
-        *state = Some(Self::active(id.clone()));
-        Ok(json!({"id":id,"automatic":binding.automatic}))
+        Ok(state.activate(id, &binding))
     }
 
     // Serialize handle validation and credential access with unlink and rebind.
@@ -201,33 +237,25 @@ impl Session {
         operation: impl FnOnce(&vault::Vault, vault::Binding) -> Result<T>,
     ) -> Result<T> {
         let state = STATE.lock().unwrap();
-        if !state.as_ref().is_some_and(|s| s.matches(id) && s.confirmed) {
-            return Err(EXPIRED);
-        }
+        state.check_target(Some(id))?;
         let store = vault::local()?;
         operation(store, store.load()?.ok_or(EXPIRED)?)
     }
-
-    fn cancel(id: &str) {
-        let mut state = STATE.lock().unwrap();
-        if state
-            .as_ref()
-            .is_some_and(|s| s.matches(id) && !s.confirmed)
-        {
-            *state = None;
+}
+pub async fn start(replace_id: Option<String>) -> Result<Value> {
+    let _guard = POLL.try_lock().map_err(|_| "上次请求尚未结束")?;
+    {
+        let state = STATE.lock().unwrap();
+        state.check_target(replace_id.as_deref())?;
+        if vault::local()?.load()?.is_some() != replace_id.is_some() {
+            return Err("微信绑定已变更，请重新读取。");
         }
     }
-}
-pub async fn start() -> Result<Value> {
-    let _guard = POLL.try_lock().map_err(|_| "上次请求尚未结束")?;
-    if vault::local()?.load()?.is_some() {
-        return Err("已保存微信绑定，请先恢复或解除绑定。");
-    }
-    Session::start().await
+    Session::start(replace_id.as_deref()).await
 }
 
 impl Session {
-    async fn start() -> Result<Value> {
+    async fn start(replace_id: Option<&str>) -> Result<Value> {
         let id = random()?;
         let mut s = Self {
             id: id.clone(),
@@ -245,7 +273,9 @@ impl Session {
             .render::<qrcode::render::svg::Color>()
             .min_dimensions(240, 240)
             .build();
-        *STATE.lock().unwrap() = Some(s);
+        let mut state = STATE.lock().unwrap();
+        state.check_target(replace_id)?;
+        state.pending = Some(s);
         Ok(json!({"id":id,"image":format!("data:image/svg+xml;base64,{}",STANDARD.encode(svg))}))
     }
 
@@ -349,7 +379,7 @@ pub async fn poll(id: String, pin: Option<String>) -> Result<Value> {
 
 impl Session {
     async fn poll(mut self, pin: Option<String>) -> Result<Value> {
-        if self.confirmed || !self.context.is_empty() {
+        if !self.context.is_empty() {
             return Err("请确认本人单聊");
         }
         let out = if self.token.is_empty() {
@@ -378,16 +408,14 @@ impl Session {
         Ok(out)
     }
 }
-pub fn confirm(id: String) -> Result<()> {
-    let mut state = STATE.lock().unwrap();
-    state
-        .as_mut()
-        .filter(|s| s.matches(&id))
-        .ok_or(EXPIRED)?
-        .confirm()
+pub fn confirm(id: String) -> Result<Value> {
+    STATE
+        .lock()
+        .unwrap()
+        .confirm(id, |binding| vault::local()?.save(binding))
 }
 pub fn clear(id: String) -> Result<()> {
-    Session::cancel(&id);
+    STATE.lock().unwrap().cancel(&id);
     Ok(())
 }
 
@@ -405,7 +433,7 @@ pub fn set_automatic(id: String, enabled: bool) -> Result<()> {
 
 pub fn unlink() -> Result<()> {
     let mut state = STATE.lock().unwrap();
-    *state = None;
+    *state = Sessions::default();
     vault::local()?.erase()
 }
 
@@ -454,8 +482,8 @@ pub(super) async fn send(id: &str, req: reqwest::RequestBuilder) -> SendOutcome 
     if outcome == SendOutcome::Revoked {
         let mut state = STATE.lock().unwrap();
         // A late reply must not suspend a newly bound account.
-        if state.as_ref().is_some_and(|s| s.confirmed && s.matches(id)) {
-            *state = None;
+        if state.active.as_deref() == Some(id) {
+            *state = Sessions::default();
             if vault::local().and_then(vault::Vault::suspend).is_err() {
                 log::warn!("微信会话已失效，无法保存暂停状态，请解除本地绑定");
             }
@@ -489,7 +517,7 @@ mod tests {
         let out = s.bind(&good).unwrap();
         assert_eq!(out["stage"], "context");
         assert!(!out.to_string().contains("fixture"));
-        assert!(!s.confirmed);
+        assert!(s.context.is_empty());
     }
 
     #[test]
@@ -550,7 +578,7 @@ mod tests {
         let out = s.receive(Ok(json!({"msgs":[{},msg]}))).unwrap();
         assert_eq!(out, json!({"stage":"verify"}));
         assert_eq!(s.context, "fixture");
-        assert!(s.cursor.is_empty() && s.challenge.is_empty() && !s.confirmed);
+        assert!(s.cursor.is_empty() && s.challenge.is_empty());
     }
 
     #[test]
@@ -575,7 +603,7 @@ mod tests {
             .unwrap();
         assert_eq!(s.cursor, "next");
         assert!(out["note"].as_str().unwrap().contains("群消息"));
-        assert!(s.context.is_empty() && !s.confirmed);
+        assert!(s.context.is_empty());
     }
 
     #[test]
@@ -681,5 +709,40 @@ mod tests {
         }
         assert_eq!(get.headers()["ilink-app-id"], "example");
         assert_ne!(metadata()["bot_agent"], "OpenClaw");
+    }
+
+    #[test]
+    fn replacing_requires_the_current_handle_and_explicit_confirmation() {
+        let mut state = Sessions {
+            active: Some("old".into()),
+            pending: None,
+        };
+        assert!(state.check_target(None).is_err());
+        assert!(state.check_target(Some("other")).is_err());
+        state.check_target(Some("old")).unwrap();
+        let next = Session {
+            id: "new".into(),
+            token: "fixture".into(),
+            owner: "testuser1234@im.wechat".into(),
+            bot: "bot".into(),
+            context: "context".into(),
+            ..Default::default()
+        };
+        state.pending = Some(next.clone());
+        state.cancel("new");
+        assert!(state.confirm("new".into(), |_| panic!()).is_err());
+        state.check_target(Some("old")).unwrap();
+        state.pending = Some(next);
+        state.cancel("stale");
+        assert!(state.confirm("new".into(), |_| Err("failed")).is_err());
+        state.check_target(Some("old")).unwrap();
+        let result = state.confirm("new".into(), |_| Ok(())).unwrap();
+        assert_eq!(
+            result,
+            json!({"id":"new","automatic":false,"recipient":"••••1234"})
+        );
+        assert!(state.pending.is_none());
+        assert!(state.check_target(Some("old")).is_err());
+        assert!(masked_owner("short@im.wechat").starts_with("指纹 "));
     }
 }

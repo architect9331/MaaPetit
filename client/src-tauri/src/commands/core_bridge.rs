@@ -931,9 +931,12 @@ fn weixin_requires_live_build_and_main_window() {
 }
 
 #[tauri::command]
-pub async fn wx_start(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
+pub async fn wx_start(
+    window: tauri::WebviewWindow,
+    replace_id: Option<String>,
+) -> Result<Value, &'static str> {
     check_weixin(&window)?;
-    notification::weixin::start().await
+    notification::weixin::start(replace_id).await
 }
 
 #[tauri::command]
@@ -943,7 +946,7 @@ pub async fn wx_poll(window: tauri::WebviewWindow, id: String, pin: Option<Strin
 }
 
 #[tauri::command]
-pub fn wx_confirm(window: tauri::WebviewWindow, id: String) -> Result<(), &'static str> {
+pub fn wx_confirm(window: tauri::WebviewWindow, id: String) -> Result<Value, &'static str> {
     check_weixin(&window)?;
     notification::weixin::confirm(id)
 }

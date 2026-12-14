@@ -41,8 +41,10 @@ export function VerificationCode({ code }: { code: string }) {
 
 export function WeixinLive({ onClose }: { onClose: () => void }) {
   const [editing, setEditing] = useState(false);
-  const { id, error, busy, automatic } = useWeixinSession();
-  const [removing, setRemoving] = useState(false);
+  const { id, error, busy, automatic, recipient } = useWeixinSession();
+  const [action, setAction] = useState<'view' | 'remove' | 'rebind'>('view');
+  const removing = action === 'remove';
+  const rebinding = action === 'rebind';
   const [testing, setTesting] = useState(false);
   const [feedback, setFeedback] = useState('');
   async function test() {
@@ -63,7 +65,7 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
       setTesting(false);
     }
   }
-  const disabled = testing || busy;
+  const disabled = testing || busy || rebinding;
   const expanded = !id || editing;
   const Chevron = expanded ? ChevronUp : ChevronDown;
   return (
@@ -91,13 +93,13 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
               <span>{testing ? '发送中…' : '发送测试'}</span>
             </button>
           </>}
-          {expanded && (id || error) && !removing && (
+          {expanded && error && !removing && (
             <button type="button" className={button + ' mp-btn-ghost text-error'} disabled={disabled}
-              onClick={() => setRemoving(true)}>解除本地绑定</button>
+              onClick={() => setAction('remove')}>解除本地绑定</button>
           )}
           {id ? (
-            <button type="button" className={button + ' mp-btn-ghost'} aria-expanded={expanded}
-              onClick={() => { setEditing(!editing); setRemoving(false); }}>
+            <button type="button" className={button + ' mp-btn-ghost'} disabled={busy} aria-expanded={expanded}
+              onClick={() => { setEditing(!editing); setAction('view'); }}>
               <span>{expanded ? '收起' : '展开编辑'}</span><Chevron className="h-3.5 w-3.5" />
             </button>
           ) : !error && (
@@ -109,26 +111,39 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
       {expanded && <div className="space-y-3 border-t border-border bg-bg-canvas p-4 text-sm text-text-primary">
         {error && <div className="space-y-2">
           <p role="alert">{error}</p>
-          <button type="button" className={primary} disabled={busy} onClick={() => { setRemoving(false); void restoreWeixinSession(); }}>重新读取</button>
+          <button type="button" className={primary} disabled={busy} onClick={() => { setAction('view'); void restoreWeixinSession(); }}>重新读取</button>
         </div>}
-        {id && !removing && <p className="text-xs text-text-muted">绑定保存在系统凭据库。微信授权失效后，请解除绑定并重新扫码。</p>}
+        {id && <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-xs text-text-secondary">连接对象</span>
+            <span>本人微信 · <code>{recipient}</code></span>
+          </div>
+          {action === 'view' && <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={button} disabled={disabled}
+              onClick={() => { setFeedback(''); setAction('rebind'); }}><QrCode size={14} />重新绑定</button>
+            <button type="button" className={button + ' mp-btn-ghost text-error'} disabled={disabled}
+              onClick={() => setAction('remove')}>解除本地绑定</button>
+          </div>}
+        </div>}
+        {rebinding && <p className="text-xs text-text-secondary">确认后才会替换本机绑定。新绑定默认关闭，请按需重新启用。</p>}
         {removing && <div className="flex flex-wrap items-center gap-2">
           <p className="flex-1 text-xs text-text-secondary">删除本机凭据和渠道开关后需重新扫码。微信端授权需另行撤销。</p>
-          <button type="button" className={button} disabled={disabled} onClick={() => setRemoving(false)}>取消</button>
+          <button type="button" className={button} disabled={disabled} onClick={() => setAction('view')}>取消</button>
           <button type="button" className={button + ' text-error'} disabled={disabled} onClick={async () => {
-            setRemoving(false);
+            setAction('view');
             setFeedback('');
             setEditing(false);
             if (await unlinkWeixin()) onClose();
           }}>确认删除</button>
         </div>}
-        {!id && !error && <BindingSteps saving={busy} />}
+        {(!id || rebinding) && !error && <BindingSteps saving={busy} replaceId={id || undefined}
+          onCancel={() => setAction('view')} />}
       </div>}
     </article>
   );
 }
 
-function BindingSteps({ saving }: { saving: boolean }) {
+function BindingSteps({ saving, replaceId, onCancel }: { saving: boolean; replaceId?: string; onCancel: () => void }) {
   const [stage, setStage] = useState<Step>('idle');
   const [consent, setConsent] = useState(false);
   const [image, setImage] = useState('');
@@ -174,7 +189,7 @@ function BindingSteps({ saving }: { saving: boolean }) {
     try {
       if (action === 'start') {
         setStage('starting');
-        const start = await invoke<{ id: string; image: string }>('wx_start');
+        const start = await invoke<{ id: string; image: string }>('wx_start', { replaceId });
         if (generation.current !== seq) { await clear(start.id); return; }
         id.current = start.id;
         setImage(start.image);
@@ -238,9 +253,9 @@ function BindingSteps({ saving }: { saving: boolean }) {
           </button>
         </div>
       )}
-      {binding && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-strong pt-3">
+      {(binding || replaceId) && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-strong pt-3">
         <p className="text-xs text-text-secondary">请在 5 分钟内完成。收起面板将取消未确认的绑定。</p>
-        <button type="button" className={button} disabled={saving} onClick={() => stop()}>取消绑定</button>
+        <button type="button" className={button} disabled={saving} onClick={() => { stop(); onCancel(); }}>{replaceId ? '取消重新绑定' : '取消绑定'}</button>
       </div>}
     </div>
   );

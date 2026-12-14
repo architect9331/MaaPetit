@@ -23,7 +23,7 @@ export function useWeixinPanel(preview: { title: string; content: string }) {
       </button>
     ),
     panel: (existing || open) && (live
-      ? <WeixinLive onClose={() => setOpen(false)} />
+      ? <WeixinLive key={id} onClose={() => setOpen(false)} />
       : <ClawbotLab preview={preview} onClose={() => setOpen(false)} />),
   };
 }

@@ -59,18 +59,19 @@ it('keeps one channel switch before manual testing and collapses binding details
   setWeixinSession('fixture');
   const manual = renderPanel();
   expect(manual.match(/role="switch"/g)).toHaveLength(1);
+  expect(manual).toContain('是否启用');
   expect(manual).toMatch(/aria-checked="false".*发送测试.*展开编辑/);
   expect(manual).not.toMatch(/自动发送任务报告|通知条件|钓鱼统计|解除本地绑定/);
   setWeixinSession('fixture', true);
   expect(renderPanel()).toContain('aria-checked="true"');
 });
 
-it('restores only an opaque handle and the saved preference without sending', async () => {
+it('restores the saved preference without sending or exposing the handle', async () => {
   vi.stubEnv('VITE_CLAWBOT_LIVE', '0');
   await restoreWeixinSession();
   expect(invoke).not.toHaveBeenCalled();
   vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
-  vi.mocked(invoke).mockResolvedValueOnce({ id: 'fresh', automatic: true });
+  vi.mocked(invoke).mockResolvedValueOnce({ id: 'fresh', automatic: true, recipient: '••••1234' });
   expect(await restoreWeixinSession()).toBe(true);
   expect(invoke).toHaveBeenCalledExactlyOnceWith('wx_restore');
   expect(automaticWeixin()).toEqual({ id: 'fresh', type: 'clawbotLive' });
@@ -80,6 +81,7 @@ it('restores only an opaque handle and the saved preference without sending', as
 
 it('persists only confirmed changes and pauses on a failed write or deletion', async () => {
   vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  vi.mocked(invoke).mockResolvedValueOnce({ id: 'fixture', automatic: false, recipient: '••••1234' });
   await confirmWeixin('fixture');
   expect(automaticWeixin()).toBeNull();
   await saveWeixinAutomatic(true);
@@ -109,4 +111,15 @@ it('never keeps an old recipient when recovery fails or returns empty', async ()
   expect(renderPanel()).not.toContain('private-detail');
   expect(await restoreWeixinSession()).toBe(true);
   expect(renderPanel()).toContain('扫码绑定微信');
+});
+
+it('replaces the delivery handle only after confirmation and resets automatic delivery', async () => {
+  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  setWeixinSession('old', true, '••••1234');
+  vi.mocked(invoke).mockResolvedValueOnce({ id: 'new', automatic: false, recipient: '••••5678' });
+  expect(await confirmWeixin('new')).toBe(true);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('wx_confirm', { id: 'new' });
+  expect(automaticWeixin()).toBeNull();
+  expect(currentWeixin()).toEqual({ id: 'new', type: 'clawbotLive' });
+  expect(renderPanel()).not.toMatch(/••••|重新绑定/);
 });
