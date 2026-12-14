@@ -7,6 +7,7 @@ import pytest
 
 from maapetit.agent import star_visit as star
 from maapetit.agent.daily.runtime import OCRHit
+from maapetit.agent.game_view import GameViewport
 from maapetit.agent.star_clipboard import TextClipboard
 from maapetit.agent.task_control import TaskStopped
 
@@ -308,3 +309,60 @@ def test_formatted_clipboard_can_only_be_reused_in_place(value):
             with pytest.raises(star.ClipboardNotice), cb.borrow("ABCD1234"):
                 pytest.fail("Must not replace formatted clipboard data")
     cb.replace.assert_not_called()
+
+
+def test_cancellation_not_swallowed_when_restore_clipboard_busy():
+    cb = fake_clipboard()
+    cb.opened = TextClipboard.opened.__get__(cb)
+    cb.user.OpenClipboard.side_effect = [True, False, False, False, False, False]
+    with (patch("maapetit.agent.star_clipboard.time.sleep"),
+          pytest.raises(TaskStopped),
+          cb.borrow("ABCD1234")):
+        raise TaskStopped("stop")
+    cb.replace.assert_called_once_with("ABCD1234")
+    cb.user.DestroyWindow.assert_called_once()
+
+
+def test_open_clipboard_retries_transient_busy():
+    cb = fake_clipboard()
+    cb.opened = TextClipboard.opened.__get__(cb)
+    cb.user.OpenClipboard.side_effect = [False, False, True]
+    with patch("maapetit.agent.star_clipboard.time.sleep") as sleep:
+        with cb.opened():
+            pass
+    assert cb.user.OpenClipboard.call_count == 3
+    assert sleep.call_count == 2
+    cb.user.CloseClipboard.assert_called_once()
+
+
+def test_history_exclusion_formats_written_and_allowed_on_restore():
+    cb = fake_clipboard()
+    cb._history_formats = (49200, 49201)
+    cb.kernel = Mock()
+    cb.kernel.GlobalAlloc.side_effect = [101, 102]
+    cb.kernel.GlobalLock.return_value = 201
+    cb.kernel.GlobalSize.return_value = 18
+    cb.user.SetClipboardData.return_value = 1
+    cb.snapshot = TextClipboard.snapshot.__get__(cb)
+    cb.user.EnumClipboardFormats.side_effect = [
+        13, 0,
+        13, 49200, 49201, 0,
+    ]
+    with (patch("maapetit.agent.star_clipboard.ct.set_last_error", create=True),
+          patch("maapetit.agent.star_clipboard.ct.get_last_error", return_value=0, create=True),
+          patch("maapetit.agent.star_clipboard.ct.wstring_at", side_effect=["previous", "ABCD1234"]),
+          patch("maapetit.agent.star_clipboard.ct.memmove")):
+        with cb.borrow("ABCD1234"):
+            pass
+    assert [c.args for c in cb.user.SetClipboardData.call_args_list] == [(49200, 101), (49201, 102)]
+    assert [c.args for c in cb.replace.call_args_list] == [("ABCD1234",), ("previous",)]
+
+
+def test_star_visit_home_adapts_to_ultrawide_viewport():
+    rt = Mock(stopped=False, frame_viewport=GameViewport((2560, 1080), 0, 1080))
+    rt.capture.return_value = np.zeros_like(screen())
+    home = [OCRHit("回家", (910, 55, 55, 24))]
+    rt.ocr.side_effect = [home, home]
+    assert star._wait_for_arrival(rt)
+    assert rt.capture.call_count == 2
+    rt.press_key.assert_not_called()

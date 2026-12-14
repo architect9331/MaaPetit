@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.daily.runtime import Runtime, RESOURCE
+from maapetit.agent.game_view import GameViewport
 from maapetit.agent.img_types import Frame
 from maapetit.agent.ort_ctypes import create_ort_session
 from maapetit.agent.star_clipboard import ClipboardNotice, TextClipboard
@@ -16,6 +17,15 @@ from maapetit.agent.task_control import active_session, task_time
 from maapetit.agent.visit_status import has_visit_skip_prompt, star_visit_rejection, visit_status_text
 
 type Point = tuple[int, int]
+
+_RETURN_HOME_ROI = (740, 43, 155, 57)
+
+
+def _home_roi(rt: Runtime) -> tuple[int, int, int, int]:
+    viewport = getattr(rt, "frame_viewport", None)
+    if isinstance(viewport, GameViewport):
+        return viewport.anchor_roi(_RETURN_HOME_ROI)
+    return _RETURN_HOME_ROI
 
 
 def normalize_code(value: object) -> str:
@@ -285,7 +295,8 @@ def _wait_for_arrival(rt: Runtime, *, timeout: float = 90.0) -> bool:
                 rt.log("星空码拜访：已识别到达动画并跳过。")
                 return True
             # Some visits may go straight to the destination without a visible cutscene.
-            home = any(label == "回家" and 740 <= hit.center[0] < 895 and 43 <= hit.center[1] < 100
+            hx, hy, hw, hh = _home_roi(rt)
+            home = any(label == "回家" and hx <= hit.center[0] < hx + hw and hy <= hit.center[1] < hy + hh
                        for label, hit in labels)
             home_frames = home_frames + 1 if home else 0
             if home_frames >= 2:
