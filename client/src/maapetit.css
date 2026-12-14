@@ -52,6 +52,7 @@
 
   /* Responsive desktop shell dimensions (Chapter 8 Scheme 1 / Scheme A) */
   --mp-sidebar-width: 180px;
+  --mp-sidebar-collapsed-width: 56px;
   --mp-queue-width: 320px;
   --mp-log-height: 256px;
 }
@@ -1009,6 +1010,56 @@ html.dark .mp-conn-pill-connecting {
 .mp-resize-h:hover::after,
 .mp-resize-h:active::after {
   background: var(--color-accent);
+}
+
+/* Desktop navigation seam collapse handle (hover/focus reveal, no scrollbar overlap) */
+.mp-sidebar-toggle-zone {
+  position: absolute;
+  inset-block: 0;
+  left: 100%;
+  width: 12px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+}
+.mp-sidebar-toggle {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border-strong);
+  border-left: 0;
+  border-radius: 0 6px 6px 0;
+  background: var(--mp-btn-bg);
+  color: var(--color-text-secondary);
+  box-shadow: var(--mp-shadow-ctrl);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms var(--mp-ease), color 120ms var(--mp-ease),
+    background-color 120ms var(--mp-ease);
+}
+.mp-sidebar-toggle-zone:hover .mp-sidebar-toggle,
+.mp-sidebar-toggle-zone:focus-within .mp-sidebar-toggle {
+  opacity: 1;
+  pointer-events: auto;
+}
+.mp-sidebar-toggle:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  filter: brightness(0.985);
+}
+html.dark .mp-sidebar-toggle:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+@media (any-hover: none) {
+  .mp-sidebar-toggle {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 /* Chapter 8 Pill Modifiers / Dex Card / Search Primitives (dual-theme; base .mp-pill defined above) */
