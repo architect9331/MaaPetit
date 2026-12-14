@@ -63,9 +63,11 @@ import { useMaaCallbackLogger, useMaaAgentLogger } from '@/utils/useMaaCallbackL
 import { subscribeBackendEvent } from '@/utils/backendEvent';
 import i18n, { getInterfaceLangKey } from '@/i18n';
 import { applyTheme, resolveThemeMode, registerCustomAccent, clearCustomAccents } from '@/themes';
+import { isWeixinLab, restoreWeixinSession } from '@/utils/weixinSession';
 import { Toaster, toast } from 'sonner';
 import { loadWebUIAppearance, loadWebUILayout } from '@/services/appearanceStorage';
 import {
+  STARTUP_FREE_NOTICE_LOG_ID,
   clearPersistedRuntimeLogs,
   flushPersistedRuntimeLogs,
   loadPersistedRuntimeLogs,
@@ -86,12 +88,12 @@ import {
 import { LoadingScreen } from './components/app';
 import { useRunResultNotifier } from '@/utils/useRunResultNotifier';
 import { useRadiantCatchNotifier } from '@/utils/useRadiantCatchNotifier';
+import { useAggregatorItemSubscriptionNotifier } from '@/utils/useAggregatorItemSubscriptionNotifier';
 import { DebugOverlaySyncBridge } from '@/components/DebugOverlaySyncBridge';
 import { RadiantCatchAurora } from '@/components/RadiantCatchAurora';
 
 /** Keep in step with SETUP_VERSION in FirstRunSetup, which stays lazily loaded. */
 const SETUP_VERSION = 1;
-const STARTUP_FREE_NOTICE_LOG_ID = 'maapetit-startup-free-notice';
 import { startGlobalCallbackListener } from './components/connection/callbackCache';
 import { defaultConfig, defaultWindowSize, isValidMxuConfig } from '@/types/config';
 
@@ -204,6 +206,7 @@ function App() {
   useMaaCallbackLogger();
   useRunResultNotifier();
   useRadiantCatchNotifier();
+  useAggregatorItemSubscriptionNotifier();
   useMaaAgentLogger();
 
   useEffect(() => {
@@ -856,6 +859,9 @@ function App() {
         }
       }
 
+      if (isTauri() && !isWeixinLab() && !await restoreWeixinSession()) {
+        toast.error('微信绑定恢复失败，请在通知设置中重试。');
+      }
       log.info('加载完成, 项目:', result.interface.name);
       setLoadingState('success');
       // 完成配置加载后，允许后续状态变更自动保存

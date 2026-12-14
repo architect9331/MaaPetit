@@ -22,16 +22,9 @@ struct TauriEventSink(tauri::AppHandle);
 impl events::EventSink for TauriEventSink {
     fn emit(&self, event: &events::CoreEvent) -> bool {
         let (event_name, result) = match event {
-            events::CoreEvent::MaaCallback { message, details } => (
-                "maa-callback",
-                self.0.emit(
-                    "maa-callback",
-                    core_commands::types::MaaCallbackEvent {
-                        message: message.clone(),
-                        details: details.clone(),
-                    },
-                ),
-            ),
+            events::CoreEvent::MaaCallback(event) => {
+                ("maa-callback", self.0.emit("maa-callback", event))
+            }
             events::CoreEvent::AgentOutput {
                 instance_id,
                 stream,
@@ -544,6 +537,13 @@ pub fn run() {
             commands::core_bridge::send_external_notifications_v2,
             commands::core_bridge::test_external_notification,
             commands::core_bridge::test_external_notification_v2,
+            commands::core_bridge::wx_start,
+            commands::core_bridge::wx_poll,
+            commands::core_bridge::wx_confirm,
+            commands::core_bridge::wx_clear,
+            commands::core_bridge::wx_restore,
+            commands::core_bridge::wx_set_automatic,
+            commands::core_bridge::wx_unlink,
             commands::core_bridge::qq_bind_start,
             commands::core_bridge::qq_bind_poll,
             // 系统相关命令
