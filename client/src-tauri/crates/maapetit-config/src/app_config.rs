@@ -167,9 +167,24 @@ impl AppConfigState {
         data: &Path,
         timeout: std::time::Duration,
     ) -> std::io::Result<Self> {
-        use std::fs::TryLockError;
         use std::time::{Duration, Instant};
+        let start = Instant::now();
+        Self::acquire_writer(base, data, || {
+            let remaining = timeout.saturating_sub(start.elapsed());
+            if remaining.is_zero() {
+                return false;
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(50)));
+            true
+        })
+    }
 
+    fn acquire_writer(
+        base: &Path,
+        data: &Path,
+        mut retry: impl FnMut() -> bool,
+    ) -> std::io::Result<Self> {
+        use std::fs::TryLockError;
         let directory = data.join("config");
         std::fs::create_dir_all(&directory)?;
         let writer = std::fs::File::options()
@@ -178,20 +193,16 @@ impl AppConfigState {
             .read(true)
             .write(true)
             .open(directory.join("host.lock"))?;
-        let start = Instant::now();
         loop {
             match writer.try_lock() {
                 Ok(()) => break,
                 Err(TryLockError::Error(error)) => return Err(error),
+                Err(TryLockError::WouldBlock) if retry() => continue,
                 Err(TryLockError::WouldBlock) => {
-                    let remaining = timeout.saturating_sub(start.elapsed());
-                    if remaining.is_zero() {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::WouldBlock,
-                            format!("Another MaaPetit host owns {}", directory.display()),
-                        ));
-                    }
-                    std::thread::sleep(remaining.min(Duration::from_millis(50)));
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::WouldBlock,
+                        format!("Another MaaPetit host owns {}", directory.display()),
+                    ));
                 }
             }
         }
@@ -1219,19 +1230,15 @@ mod ownership {
 
     #[test]
     fn successor_waits_for_the_writer_and_then_excludes_other_hosts() {
-        use std::time::Duration;
         let dir = std::env::temp_dir().join(format!("maapetit-restart-{}", std::process::id()));
         let first = AppConfigState::acquire(&dir, &dir).unwrap();
         assert!(matches!(
-            AppConfigState::acquire_with_timeout(&dir, &dir, Duration::from_millis(10)),
+            AppConfigState::acquire(&dir, &dir),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
         ));
-        let exit = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            drop(first);
-        });
-        let next = AppConfigState::acquire_with_timeout(&dir, &dir, Duration::from_secs(3)).unwrap();
-        exit.join().unwrap();
+        let mut owner = Some(first);
+        let next = AppConfigState::acquire_writer(&dir, &dir, || owner.take().is_some()).unwrap();
+        assert!(owner.is_none(), "the successor must encounter the existing writer");
         assert!(AppConfigState::acquire(&dir, &dir).is_err());
         drop(next);
         std::fs::remove_dir_all(dir).unwrap();
