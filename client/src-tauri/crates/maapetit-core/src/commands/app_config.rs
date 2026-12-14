@@ -681,7 +681,7 @@ impl AppConfigState {
             return Err(SaveConfigError::Message(super::config_secrets::INVALID.into()));
         }
         let baseline = self.config.lock().map_err(|e| e.to_string())?.clone();
-        let (config, lock_status) = super::config_secrets::seal_preserving_locked_with_store(
+        let outcome = super::config_secrets::seal_preserving_locked_with_store(
             store,
             &self.project_name(),
             &baseline,
@@ -689,21 +689,11 @@ impl AppConfigState {
             operation,
             allow_delete_locked,
         )?;
+        let config = outcome.config;
+        let lock_status = outcome.status;
         // 桌面端允许删除含锁定密文的实体，但删除会永久丢弃其他账户的密文。
-        // 滚动备份有 1 天限流，这里在检测到锁定密文减少时强制写一份唯一备份。
-        let baseline_locked = if allow_delete_locked {
-            super::config_secrets::inspect_locked_with_store(
-                store,
-                &self.project_name(),
-                &baseline,
-            )
-            .locked_secrets
-            .len()
-        } else {
-            0
-        };
-        let deletes_locked_secrets =
-            allow_delete_locked && baseline_locked > lock_status.locked_secrets.len();
+        // 滚动备份有 1 天限流，这里基于单次快照集合差在检测到锁定密文被删时强制写一份唯一备份。
+        let deletes_locked_secrets = allow_delete_locked && outcome.deleted_locked_secrets;
         let data_path = self.data_path.lock().map_err(|e| SaveConfigError::Message(e.to_string()))?.clone();
         if data_path.is_empty() {
             return Err(SaveConfigError::Message("数据路径未初始化".to_string()));
@@ -740,10 +730,6 @@ impl AppConfigState {
             }
         }
 
-        // 滚动备份：把磁盘上的上一代配置存进备份池。
-        // 内含 1 天间隔判定，绝大多数保存会在这里直接返回。
-        self.rolling_backup(Path::new(&data_path), &config_filename, &config_path);
-
         if deletes_locked_secrets && config_path.exists() {
             let previous = std::fs::read_to_string(&config_path).map_err(|e| {
                 SaveConfigError::Message(format!("删除锁定密文前读取原配置失败: {}", e))
@@ -757,6 +743,10 @@ impl AppConfigState {
                 })?;
             log::info!("AppConfigState: pre-delete backup written {}", name);
             prune_backups(Path::new(&data_path), &config_filename);
+        } else {
+            // 滚动备份：把磁盘上的上一代配置存进备份池。
+            // 内含 1 天间隔判定，绝大多数保存会在这里直接返回。
+            self.rolling_backup(Path::new(&data_path), &config_filename, &config_path);
         }
 
         let content = serde_json::to_string_pretty(&config)
@@ -793,13 +783,12 @@ impl AppConfigState {
 
         let mut current = self.config.lock().map_err(|e| e.to_string())?.clone();
         // 凭据库临时不可用时，本账户原本可解密的密文也会表现为锁定；
-        // 此时清空会丢失恢复能力，直接中止并提示稍后重试。
-        if super::config_secrets::inspect_locked_with_store(store, &self.project_name(), &current)
-            .store_error
-            .is_some()
-        {
-            return Err("系统凭据库不可用，已中止重置；请稍后重试".to_string());
-        }
+        // 单次快照检查并复用到清理阶段，消除二次扫描的 TOCTOU 窗口。
+        let snap = super::config_secrets::prepare_reset_locked_with_store(
+            store,
+            &self.project_name(),
+            &current,
+        )?;
         let backup_source = if config_path.exists() {
             std::fs::read_to_string(&config_path)
                 .map_err(|e| format!("重置前读取原配置失败，已中止操作: {}", e))?
@@ -815,10 +804,11 @@ impl AppConfigState {
         );
         prune_backups(Path::new(&data_path), &config_filename);
 
-        let opened = super::config_secrets::reset_locked_with_store(
+        let opened = super::config_secrets::apply_reset_locked_with_snapshot(
             store,
             &self.project_name(),
             &mut current,
+            &snap,
         );
         let content =
             serde_json::to_string_pretty(&current).map_err(|e| format!("序列化配置失败: {}", e))?;
@@ -909,6 +899,7 @@ struct BackupEntry {
     name: String,
     path: PathBuf,
     time: NaiveDateTime,
+    suffix: u32,
 }
 
 fn backup_dir(data_path: &Path) -> PathBuf {
@@ -925,19 +916,25 @@ fn make_backup_prefix(config_filename: &str) -> String {
     )
 }
 
-fn parse_backup_timestamp(filename: &str, prefix: &str) -> Option<NaiveDateTime> {
+fn parse_backup_timestamp_and_suffix(filename: &str, prefix: &str) -> Option<(NaiveDateTime, u32)> {
     let stem = filename.strip_prefix(prefix)?.strip_suffix(".json")?;
-    let ts_part = match stem.rsplit_once('-') {
+    let (ts_part, suffix) = match stem.rsplit_once('-') {
         Some((head, tail))
             if !tail.is_empty()
                 && tail.bytes().all(|b| b.is_ascii_digit())
                 && head.len() == 15 =>
         {
-            head
+            (head, tail.parse::<u32>().ok()?)
         }
-        _ => stem,
+        _ => (stem, 0),
     };
-    NaiveDateTime::parse_from_str(ts_part, BACKUP_TIMESTAMP_FORMAT).ok()
+    let time = NaiveDateTime::parse_from_str(ts_part, BACKUP_TIMESTAMP_FORMAT).ok()?;
+    Some((time, suffix))
+}
+
+#[cfg(test)]
+fn parse_backup_timestamp(filename: &str, prefix: &str) -> Option<NaiveDateTime> {
+    parse_backup_timestamp_and_suffix(filename, prefix).map(|(time, _)| time)
 }
 
 /// 供前端展示的备份时间
@@ -945,7 +942,7 @@ fn format_backup_display_time(time: NaiveDateTime) -> String {
     time.format("%Y-%m-%d %H:%M").to_string()
 }
 
-/// 列出该项目的所有备份，按时间从新到旧排序
+/// 列出该项目的所有备份，按时间与同秒数值后缀从新到旧排序
 fn list_backups_newest_first(data_path: &Path, config_filename: &str) -> Vec<BackupEntry> {
     let dir = backup_dir(data_path);
     let prefix = make_backup_prefix(config_filename);
@@ -958,16 +955,22 @@ fn list_backups_newest_first(data_path: &Path, config_filename: &str) -> Vec<Bac
         .filter_map(|entry| entry.ok())
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().to_string();
-            let time = parse_backup_timestamp(&name, &prefix)?;
+            let (time, suffix) = parse_backup_timestamp_and_suffix(&name, &prefix)?;
             Some(BackupEntry {
                 path: dir.join(&name),
                 name,
                 time,
+                suffix,
             })
         })
         .collect();
 
-    backups.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| b.name.cmp(&a.name)));
+    backups.sort_by(|a, b| {
+        b.time
+            .cmp(&a.time)
+            .then_with(|| b.suffix.cmp(&a.suffix))
+            .then_with(|| b.name.cmp(&a.name))
+    });
     backups
 }
 
@@ -992,19 +995,44 @@ fn write_backup(
     Ok(name)
 }
 
-/// 写入不覆盖同秒已有备份的唯一命名备份（供显式重置前强制备份使用）。
+/// 原子写入不覆盖同秒已有备份的唯一命名备份（先写临时文件并 sync，再 hard_link 落位，
+/// 避免写入中途失败在备份池残留截断文件）。
 fn write_backup_unique(
     data_path: &Path,
     config_filename: &str,
     content: &str,
 ) -> Result<String, std::io::Error> {
     use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
     let dir = backup_dir(data_path);
     std::fs::create_dir_all(&dir)?;
     let sanitized = sanitize_backup_content(content)?;
     let prefix = make_backup_prefix(config_filename);
     let ts = Local::now().format(BACKUP_TIMESTAMP_FORMAT);
 
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = dir.join(format!(".{prefix}{ts}.{}.{seq}.tmp", std::process::id()));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut tmp_file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        tmp_file.write_all(sanitized.as_bytes())?;
+        tmp_file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    let mut link_result: Result<String, std::io::Error> = Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "无法生成唯一的备份文件名",
+    ));
     for suffix in 0u32..1000 {
         let name = if suffix == 0 {
             format!("{prefix}{ts}.json")
@@ -1012,24 +1040,20 @@ fn write_backup_unique(
             format!("{prefix}{ts}-{suffix}.json")
         };
         let path = dir.join(&name);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                file.write_all(sanitized.as_bytes())?;
-                file.sync_all()?;
-                return Ok(name);
+        match std::fs::hard_link(&tmp_path, &path) {
+            Ok(()) => {
+                link_result = Ok(name);
+                break;
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
+            Err(e) => {
+                link_result = Err(e);
+                break;
+            }
         }
     }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        "无法生成唯一的备份文件名",
-    ))
+    let _ = std::fs::remove_file(&tmp_path);
+    link_result
 }
 
 fn sanitize_backup_content(content: &str) -> std::io::Result<String> {

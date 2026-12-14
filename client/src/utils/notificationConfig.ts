@@ -6,7 +6,7 @@ import type {
 import { defaultExternalNotificationSettings } from '@/types/config';
 import { generateId } from '@/stores/helpers';
 import { decryptSecret } from '@/utils/secretCrypto';
-import { isChannelLocked, type LockedSecretEntry } from '@/utils/lockedSecrets';
+import { isChannelLocked, makeLegacyChannelId, type LockedSecretEntry } from '@/utils/lockedSecrets';
 
 /**
  * 外部通知配置的加载 / 持久化转换。
@@ -98,12 +98,20 @@ function normalizeSettings(
         )
         .map((c, index) => {
           const hasId = typeof c.id === 'string' && c.id.length > 0;
-          // 缺失 id 且处于锁定态的旧渠道必须保留空串，避免生成随机 id 破坏 Rust AAD 校验与回填匹配
-          const preserveEmptyId = !hasId && isChannelLocked(lockedSecrets, '', index);
+          let resolvedId: string;
+          if (hasId) {
+            resolvedId = c.id;
+          } else if (isChannelLocked(lockedSecrets, '', index)) {
+            // 缺失 id 且处于锁定态的旧渠道分配确定性合成键，既避免删除前序渠道时下标漂移，
+            // 又可在 Rust 保存回填时还原为空串以维持原 AAD（notification::field）。
+            resolvedId = makeLegacyChannelId(index);
+          } else {
+            resolvedId = generateId();
+          }
           return mapConfigFields(
             withFieldDefaults({
               ...c,
-              id: hasId ? c.id : preserveEmptyId ? '' : generateId(),
+              id: resolvedId,
             }),
             map,
           );

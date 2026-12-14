@@ -534,7 +534,13 @@ export const useAppStore = create<AppState>()(
         return true;
       } catch (err) {
         loggers.config.error('重置已锁定加密配置失败:', err);
-        toast.error(i18n.t('config.resetLockedSecretsFailed'));
+        let detail = '';
+        if (err instanceof Error) {
+          detail = err.message;
+        } else if (typeof err === 'string') {
+          detail = err;
+        }
+        toast.error(detail.trim() || i18n.t('config.resetLockedSecretsFailed'));
         return false;
       }
     },
@@ -2537,14 +2543,14 @@ export const useAppStore = create<AppState>()(
       }));
     },
     removeExternalNotificationConfig: (id, index) => {
-      // 旧版无 id 的锁定渠道为保持 AAD 匹配会保留空 id，此时按索引删除。
       set((state) => {
         const configs = state.externalNotification.configs;
-        const next = id
-          ? configs.filter((c) => c.id !== id)
-          : typeof index === 'number' && index >= 0 && index < configs.length
-            ? configs.filter((_, i) => i !== index)
-            : null;
+        let next: typeof configs | null = null;
+        if (id) {
+          next = configs.filter((c) => c.id !== id);
+        } else if (typeof index === 'number' && index >= 0 && index < configs.length) {
+          next = configs.filter((_, i) => i !== index);
+        }
         if (!next) return {};
         return { externalNotification: { ...state.externalNotification, configs: next } };
       });
@@ -3066,7 +3072,9 @@ async function drainConfigSaveQueue(): Promise<boolean> {
       ) {
         toast.error(res.errorMessage || i18n.t('config.lockedMixedKeyRejected'));
         try {
-          const reloaded = await loadConfig(state.dataPath, state.projectInterface.name);
+          const reloaded = await loadConfig(state.dataPath, state.projectInterface.name, {
+            allowFallback: false,
+          });
           const latestState = useAppStore.getState();
           latestState.setLockedSecretStatus({
             lockedSecrets: reloaded.lockedSecrets,

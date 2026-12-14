@@ -584,6 +584,7 @@ function App() {
                 action: {
                   label: t('config.resetLockedSecretsButton'),
                   onClick: () => {
+                    useAppStore.getState().setSettingsTargetSection('notification');
                     setCurrentPage('settings');
                   },
                 },
@@ -1208,7 +1209,19 @@ function App() {
           });
           if (!hadLocked && loaded.lockedSecrets.length > 0) {
             toast.warning(
-              t('config.lockedSecretsBanner', { count: loaded.lockedSecrets.length }),
+              i18n.t('config.lockedSecretsBanner', { count: loaded.lockedSecrets.length }),
+              isTauri()
+                ? {
+                    duration: 10000,
+                    action: {
+                      label: i18n.t('config.resetLockedSecretsButton'),
+                      onClick: () => {
+                        useAppStore.getState().setSettingsTargetSection('notification');
+                        useAppStore.getState().setCurrentPage('settings');
+                      },
+                    },
+                  }
+                : undefined,
             );
           }
           storeState.importConfig(loaded.config, { preserveLocalState: true });

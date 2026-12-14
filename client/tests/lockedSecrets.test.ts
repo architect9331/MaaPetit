@@ -5,6 +5,8 @@ import {
   hasLegacyUnidentifiedLockedPreAction,
   hasLockedSecrets,
   isChannelFieldLocked,
+  makeLegacyChannelId,
+  parseLegacyChannelIndex,
   isChannelLocked,
   isGlobalPasswordOptionLocked,
   isInstanceLocked,
@@ -263,7 +265,7 @@ describe('lockedSecrets utilities', () => {
     expect(findLockedRunBlocker(inst, [safeTask], [], [], pi)).toBeNull();
   });
 
-  it('preserves empty channel id for legacy locked notification channels without synthesizing a new id', () => {
+  it('assigns deterministic synthetic runtime id for legacy id-less locked notification channels', () => {
     const settings = loadExternalNotificationSettings(
       {
         externalNotification: {
@@ -284,7 +286,25 @@ describe('lockedSecrets utilities', () => {
     );
 
     expect(settings.configs).toHaveLength(2);
-    expect(settings.configs[0].id).toBe('');
+    expect(settings.configs[0].id).toBe(makeLegacyChannelId(0));
     expect(settings.configs[1].id).not.toBe('');
+    expect(settings.configs[1].id).not.toBe(makeLegacyChannelId(1));
+  });
+
+  it('matches legacy id-less channels via synthetic runtime ID even after index shifts', () => {
+    const locked: LockedSecretEntry[] = [
+      {
+        scope: { kind: 'externalNotification', channelId: '', index: 1 },
+        field: 'url',
+        reason: 'keyMissing',
+      },
+    ];
+    const syntheticId = makeLegacyChannelId(1);
+    expect(parseLegacyChannelIndex(syntheticId)).toBe(1);
+    expect(parseLegacyChannelIndex('regular-id')).toBeUndefined();
+    // Even after deleting index 0 shifts this channel to index 0, syntheticId still matches original index 1
+    expect(isChannelLocked(locked, syntheticId, 0)).toBe(true);
+    expect(isChannelFieldLocked(locked, syntheticId, 'url', 0)).toBe(true);
+    expect(isChannelFieldLocked(locked, syntheticId, 'headers', 0)).toBe(false);
   });
 });

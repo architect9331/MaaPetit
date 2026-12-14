@@ -18,6 +18,14 @@ const PREFIX: &str = "enc:v2:";
 const LEGACY_V1_PREFIX: &str = "enc:v1:";
 pub const LEGACY_PREACTION_KEY: &str = "__legacy_preaction__";
 pub const LEGACY_PREACTION_INDEX_PREFIX: &str = "__legacy_preaction_idx_";
+const LEGACY_CHANNEL_INDEX_PREFIX: &str = "__legacy_channel_idx_";
+
+fn parse_legacy_channel_index(id: &str) -> Option<usize> {
+    id.strip_prefix(LEGACY_CHANNEL_INDEX_PREFIX)?
+        .strip_suffix("__")?
+        .parse::<usize>()
+        .ok()
+}
 
 pub(super) const INVALID: &str = "无法验证配置密文，请检查系统凭据库或恢复原配置";
 const UNAVAILABLE: &str = "系统凭据库中的配置密钥不可用";
@@ -612,7 +620,7 @@ struct LockedFieldRecord {
 }
 
 #[derive(Default)]
-struct LockedSnapshot {
+pub(super) struct LockedSnapshot {
     records: HashMap<LogicalSecretKey, LockedFieldRecord>,
     ordered: Vec<LockedSecretEntry>,
     store_error: Option<String>,
@@ -1131,15 +1139,36 @@ pub(crate) fn open_lenient(project: &str, config: Value) -> OpenConfigResponse {
     open_lenient_with_store(&OsCredentialStore, project, config)
 }
 
-/// Clear all undecryptable `enc:v2:` fields in-place so the current user can start fresh
-/// with their own KEK. Returns a leniently opened view after clearing.
-pub(super) fn reset_locked_with_store(
+/// Result of sealing while preserving locked `enc:v2:` ciphertexts.
+#[derive(Debug)]
+pub(super) struct SealPreservingOutcome {
+    pub(super) config: Value,
+    pub(super) status: SecretLockStatus,
+    pub(super) deleted_locked_secrets: bool,
+}
+
+/// Inspect locked secrets once for reset, returning `Err` if the OS credential store is
+/// temporarily unavailable so callers can abort before writing backups or mutating disk.
+pub(super) fn prepare_reset_locked_with_store(
+    store: &dyn CredentialStore,
+    project: &str,
+    config: &Value,
+) -> Result<LockedSnapshot, String> {
+    let snap = scan_locked_snapshot(store, project, config);
+    if snap.store_error.is_some() {
+        return Err("系统凭据库不可用，已中止重置；请稍后重试".to_string());
+    }
+    Ok(snap)
+}
+
+/// Clear all undecryptable `enc:v2:` fields in-place using a previously captured snapshot.
+pub(super) fn apply_reset_locked_with_snapshot(
     store: &dyn CredentialStore,
     project: &str,
     config: &mut Value,
+    snap: &LockedSnapshot,
 ) -> OpenConfigResponse {
     remove_legacy_webhooks(config);
-    let snap = scan_locked_snapshot(store, project, config);
 
     // Clear only locked v2 fields (not legacy v1/XOR which can now migrate cleanly)
     let is_locked_v2 = |key: &LogicalSecretKey| {
@@ -1294,6 +1323,17 @@ pub(super) fn reset_locked_with_store(
     open_lenient_with_store(store, project, config.clone())
 }
 
+#[cfg(test)]
+pub(super) fn reset_locked_with_store(
+    store: &dyn CredentialStore,
+    project: &str,
+    config: &mut Value,
+) -> OpenConfigResponse {
+    remove_legacy_webhooks(config);
+    let snap = scan_locked_snapshot(store, project, config);
+    apply_reset_locked_with_snapshot(store, project, config, &snap)
+}
+
 /// Seal or migrate `incoming` while preserving any locked `enc:v2:` secrets from `baseline`
 /// and enforcing the single-KEK invariant.
 pub(super) fn seal_preserving_locked_with_store(
@@ -1303,14 +1343,18 @@ pub(super) fn seal_preserving_locked_with_store(
     mut incoming: Value,
     operation: Operation,
     allow_delete_locked: bool,
-) -> Result<(Value, SecretLockStatus), SecretError> {
+) -> Result<SealPreservingOutcome, SecretError> {
     remove_legacy_webhooks(&mut incoming);
     let snap = scan_locked_snapshot(store, project, baseline);
     if !snap.has_locked_v2 {
         let empty_skips = HashSet::new();
         ConfigCipher::new(store, project, operation, &empty_skips, false)
             .walk(&mut incoming, "", "")?;
-        return Ok((incoming, SecretLockStatus::default()));
+        return Ok(SealPreservingOutcome {
+            config: incoming,
+            status: SecretLockStatus::default(),
+            deleted_locked_secrets: false,
+        });
     }
 
     let mut skip_paths: HashSet<String> = HashSet::new();
@@ -1336,8 +1380,17 @@ pub(super) fn seal_preserving_locked_with_store(
         .and_then(Value::as_array_mut)
     {
         for (idx, channel) in channels.iter_mut().enumerate() {
-            let channel_id = channel["id"].as_str().unwrap_or_default().to_string();
-            let empty_id_index = channel_id.is_empty().then_some(idx);
+            let raw_channel_id = channel["id"].as_str().unwrap_or_default().to_string();
+            let (channel_id, empty_id_index) =
+                if let Some(orig_idx) = parse_legacy_channel_index(&raw_channel_id) {
+                    if let Some(obj) = channel.as_object_mut() {
+                        obj.insert("id".into(), Value::String(String::new()));
+                    }
+                    (String::new(), Some(orig_idx))
+                } else {
+                    let empty_idx = raw_channel_id.is_empty().then_some(idx);
+                    (raw_channel_id, empty_idx)
+                };
             for field in ["url", "headers", "body", "appSecret"] {
                 let key = LogicalSecretKey::ExternalNotification {
                     channel_id: channel_id.clone(),
@@ -1590,15 +1643,13 @@ pub(super) fn seal_preserving_locked_with_store(
         }
     }
 
-    // 4. WebUI must not delete entities containing locked v2 secrets
-    if !allow_delete_locked {
-        let deleted_any_locked_v2 = snap
-            .records
-            .iter()
-            .any(|(k, rec)| !rec.is_legacy_coexisting && !matched_keys.contains(k));
-        if deleted_any_locked_v2 {
-            return Err(SecretError::locked_delete_forbidden());
-        }
+    // 4. Detect locked v2 deletion once; WebUI forbids deleting entities with locked v2 secrets
+    let deleted_any_locked_v2 = snap
+        .records
+        .iter()
+        .any(|(k, rec)| !rec.is_legacy_coexisting && !matched_keys.contains(k));
+    if !allow_delete_locked && deleted_any_locked_v2 {
+        return Err(SecretError::locked_delete_forbidden());
     }
 
     // 5. Determine whether any locked v2 secret remains in `incoming`
@@ -1622,7 +1673,11 @@ pub(super) fn seal_preserving_locked_with_store(
         SecretLockStatus::default()
     };
 
-    Ok((incoming, post_status))
+    Ok(SealPreservingOutcome {
+        config: incoming,
+        status: post_status,
+        deleted_locked_secrets: deleted_any_locked_v2,
+    })
 }
 
 pub(super) fn transform_with_store(

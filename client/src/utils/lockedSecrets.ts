@@ -109,19 +109,44 @@ export function stripSecretErrorPrefix(message: string): string {
   return message.replace(/^\[[a-zA-Z]+\]\s*/, '');
 }
 
+export const LEGACY_CHANNEL_INDEX_PREFIX = '__legacy_channel_idx_';
+
+export function makeLegacyChannelId(index: number): string {
+  return `${LEGACY_CHANNEL_INDEX_PREFIX}${index}__`;
+}
+
+export function parseLegacyChannelIndex(channelId: string): number | undefined {
+  if (!channelId.startsWith(LEGACY_CHANNEL_INDEX_PREFIX) || !channelId.endsWith('__')) {
+    return undefined;
+  }
+  const inner = channelId.slice(LEGACY_CHANNEL_INDEX_PREFIX.length, -2);
+  if (!/^\d+$/.test(inner)) return undefined;
+  return Number.parseInt(inner, 10);
+}
+
+function matchesExternalNotificationScope(
+  entry: LockedSecretEntry,
+  channelId: string,
+  index?: number,
+): boolean {
+  if (entry.scope.kind !== 'externalNotification') return false;
+  const legacyIdx = parseLegacyChannelIndex(channelId);
+  if (legacyIdx !== undefined) {
+    return entry.scope.channelId === '' && entry.scope.index === legacyIdx;
+  }
+  if (channelId) {
+    return entry.scope.channelId === channelId;
+  }
+  return index !== undefined && entry.scope.channelId === '' && entry.scope.index === index;
+}
+
 export function isChannelLocked(
   lockedSecrets: readonly LockedSecretEntry[] | undefined,
   channelId: string,
   index?: number,
 ): boolean {
   if (!lockedSecrets || lockedSecrets.length === 0) return false;
-  return lockedSecrets.some((entry) => {
-    if (entry.scope.kind !== 'externalNotification') return false;
-    if (channelId) {
-      return entry.scope.channelId === channelId;
-    }
-    return index !== undefined && entry.scope.channelId === '' && entry.scope.index === index;
-  });
+  return lockedSecrets.some((entry) => matchesExternalNotificationScope(entry, channelId, index));
 }
 
 export function isChannelFieldLocked(
@@ -131,13 +156,9 @@ export function isChannelFieldLocked(
   index?: number,
 ): boolean {
   if (!lockedSecrets || lockedSecrets.length === 0) return false;
-  return lockedSecrets.some((entry) => {
-    if (entry.scope.kind !== 'externalNotification' || entry.field !== field) return false;
-    if (channelId) {
-      return entry.scope.channelId === channelId;
-    }
-    return index !== undefined && entry.scope.channelId === '' && entry.scope.index === index;
-  });
+  return lockedSecrets.some(
+    (entry) => entry.field === field && matchesExternalNotificationScope(entry, channelId, index),
+  );
 }
 
 export function isSpecialTaskLocked(

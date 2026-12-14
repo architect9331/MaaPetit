@@ -204,7 +204,7 @@ mod multi_account_tests {
         // Account B edits a non-secret setting and saves -> original ciphertexts preserved bit-for-bit
         let mut edited_b = opened_b.config.clone();
         edited_b["settings"]["theme"] = serde_json::json!("dark");
-        let (saved_b, status_b) = seal_preserving_locked_with_store(
+        let SealPreservingOutcome { config: saved_b, status: status_b, .. } = seal_preserving_locked_with_store(
             &store_b,
             "MaaPetit",
             &stored,
@@ -335,7 +335,7 @@ mod multi_account_tests {
             "cdkConfigured": true,
             "cdkLast4": "9999"
         });
-        let (saved, status) = seal_preserving_locked_with_store(
+        let SealPreservingOutcome { config: saved, status, .. } = seal_preserving_locked_with_store(
             &store_b,
             "MaaPetit",
             &stored,
@@ -441,7 +441,7 @@ mod multi_account_tests {
         // Account B can now seal new secrets with its own KEK
         let mut fresh = opened.config;
         fresh["instances"][0]["preActions"][0]["args"] = serde_json::json!("--b-secret");
-        let (sealed_b, status) = seal_preserving_locked_with_store(
+        let SealPreservingOutcome { config: sealed_b, status, .. } = seal_preserving_locked_with_store(
             &store_b,
             "MaaPetit",
             &stored,
@@ -514,5 +514,64 @@ mod multi_account_tests {
         let err2 = open_tasks_with_store(&store_b, "MaaPetit", &no_global, "inst-1", &mut login_tasks)
             .expect_err("omitted selected_task_id must still check matching saved task passwords");
         assert!(err2.kind.is_key_or_store_issue());
+    }
+
+    #[test]
+    fn synthetic_legacy_channel_id_preserves_ciphertext_after_deleting_preceding_channel() {
+        let store_a = MemStore::default();
+        let store_b = MemStore::default();
+        let mut stored = serde_json::json!({
+            "version": "1.0",
+            "settings": {
+                "externalNotification": {
+                    "delivery": { "enable": true },
+                    "configs": [
+                        { "id": "", "type": "customWebhook", "name": "LegacyA", "url": "https://a.example/hook" },
+                        { "id": "", "type": "customWebhook", "name": "LegacyB", "url": "https://b.example/hook" }
+                    ]
+                }
+            },
+            "instances": []
+        });
+        transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+
+        // Account B opens in degraded mode; frontend assigns synthetic IDs `__legacy_channel_idx_0__`
+        // and `__legacy_channel_idx_1__`, then user deletes LegacyA (index 0).
+        let mut incoming = serde_json::json!({
+            "version": "1.0",
+            "settings": {
+                "externalNotification": {
+                    "delivery": { "enable": true },
+                    "configs": [
+                        { "id": "__legacy_channel_idx_1__", "type": "customWebhook", "name": "LegacyB", "url": "" }
+                    ]
+                }
+            },
+            "instances": []
+        });
+
+        let outcome = seal_preserving_locked_with_store(
+            &store_b,
+            "MaaPetit",
+            &stored,
+            incoming.take(),
+            Operation::Seal,
+            true,
+        )
+        .expect("deleting LegacyA must preserve LegacyB via synthetic key");
+        assert!(outcome.deleted_locked_secrets);
+        assert_eq!(outcome.status.locked_secrets.len(), 1);
+        assert_eq!(
+            outcome.config["settings"]["externalNotification"]["configs"][0]["id"],
+            ""
+        );
+
+        // Switching back to Account A must decrypt LegacyB's exact URL (not LegacyA's!)
+        let mut reopened_a = outcome.config;
+        transform_with_store(&store_a, "MaaPetit", &mut reopened_a, Operation::Open).unwrap();
+        assert_eq!(
+            reopened_a["settings"]["externalNotification"]["configs"][0]["url"],
+            "https://b.example/hook"
+        );
     }
 }

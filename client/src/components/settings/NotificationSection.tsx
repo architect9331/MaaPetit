@@ -393,7 +393,8 @@ export function NotificationSection() {
             <div className="pt-1">
               <button
                 type="button"
-                disabled={resettingLocked}
+                disabled={resettingLocked || Boolean(secretStoreError)}
+                title={secretStoreError ?? undefined}
                 onClick={() => setShowResetConfirm(true)}
                 className="mp-btn mp-btn-sm text-error border-error/40 hover:bg-error/10 disabled:opacity-60"
               >

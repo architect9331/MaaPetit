@@ -433,6 +433,11 @@ async function listBackupsNewestFirst(projectName?: string): Promise<BackupEntry
   const entries = await readDir(backupDir);
   const backups: BackupEntry[] = [];
 
+  const parseSuffix = (filename: string): number => {
+    const match = /-(\d+)\.json$/.exec(filename);
+    return match ? Number.parseInt(match[1], 10) : 0;
+  };
+
   for (const entry of entries) {
     if (!entry.name || entry.isDirectory) continue;
     if (!entry.name.startsWith(prefix)) continue;
@@ -441,7 +446,12 @@ async function listBackupsNewestFirst(projectName?: string): Promise<BackupEntry
     backups.push({ name: entry.name, path: joinPath(backupDir, entry.name), time });
   }
 
-  backups.sort((a, b) => b.time.getTime() - a.time.getTime());
+  backups.sort(
+    (a, b) =>
+      b.time.getTime() - a.time.getTime() ||
+      parseSuffix(b.name) - parseSuffix(a.name) ||
+      b.name.localeCompare(a.name),
+  );
   return backups;
 }
 
