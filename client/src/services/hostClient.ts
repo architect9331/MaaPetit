@@ -1,3 +1,4 @@
+import type { SecretLockStatus } from '@/utils/lockedSecrets';
 /** One invocation surface. Only this adapter selects a transport. */
 import { subscribeBackendEvent } from '@/utils/backendEvent';
 import { onJournalChanged, type JournalEvent } from './wsService';
@@ -14,9 +15,14 @@ export function command<T>(name: string, path: string, body?: Record<string, unk
   return apiPost<T>(path, body ?? {});
 }
 
-export async function commitConfig(body: Record<string, unknown>, portable = false): Promise<number> {
-  if (isTauri()) return portable ? invoke<number>('config_import', {payload: body}) : invoke<number>('save_config', body);
-  return (await apiPut<{ revision: number }>('/config', body)).revision;
+type CommitReceipt = SecretLockStatus & { revision: number };
+
+export function commitConfig(body: Record<string, unknown>): Promise<CommitReceipt> {
+  return isTauri() ? invoke('save_config', body) : apiPut('/config', body);
+}
+
+export function importHostConfig(body: Record<string, unknown>) {
+  return isTauri() ? invoke<number>('config_import', { payload: body }) : commitConfig(body);
 }
 
 export function watchJournal(event: JournalEvent, refresh: () => void) {

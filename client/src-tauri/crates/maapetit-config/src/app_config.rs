@@ -20,6 +20,14 @@ pub enum CommitError {
     Persistence,
 }
 
+/// The lock indicators and revision describe the same persisted edit.
+#[derive(serde::Serialize)]
+pub struct CommitReceipt {
+    pub revision: u64,
+    #[serde(flatten)]
+    pub(crate) status: config_secrets::SecretLockStatus,
+}
+
 impl From<String> for CommitError {
     fn from(error: String) -> Self {
         log::error!("Config commit failed: {error}");
@@ -230,12 +238,13 @@ impl AppConfigState {
         revision: u64,
         config: serde_json::Value,
         degraded: bool,
-    ) -> Result<u64, CommitError> {
+    ) -> Result<CommitReceipt, CommitError> {
         self.write_revision(revision, config, Some(degraded), false)
     }
 
     pub fn reset_locked(&self, revision: u64) -> Result<u64, CommitError> {
         self.write_revision(revision, serde_json::Value::Null, None, true)
+            .map(|r| r.revision)
     }
 
     /// Legacy inputs are encoded differently from new desktop submissions.
@@ -478,15 +487,16 @@ impl AppConfigState {
     /// 保存配置到磁盘并更新内存
     pub fn commit(&self, revision: u64, config: serde_json::Value) -> Result<u64, CommitError> {
         self.write_revision(revision, config, None, false)
+            .map(|r| r.revision)
     }
 
-    fn write_revision(
+    pub(crate) fn write_revision(
         &self,
         revision: u64,
         mut config: serde_json::Value,
         desktop: Option<bool>,
         reset: bool,
-    ) -> Result<u64, CommitError> {
+    ) -> Result<CommitReceipt, CommitError> {
         let mut current = self.config.lock().map_err(|e| e.to_string())?;
         if current.revision != revision {
             return Err(CommitError::Conflict {
@@ -500,7 +510,7 @@ impl AppConfigState {
             return Err(CommitError::Invalid(config_secrets::INVALID));
         }
         let project = self.project_name.as_deref().unwrap_or_default();
-        let backup_required = if reset {
+        let (backup_required, status) = if reset {
             let store = config_secrets::store();
             let locked =
                 config_secrets::prepare_reset_locked_with_store(store, project, &current.value)?;
@@ -510,7 +520,7 @@ impl AppConfigState {
             config = (*current.value).clone();
             config_secrets::apply_reset_locked_with_snapshot(store, project, &mut config, &locked);
             self.seal_loaded(&mut config)?;
-            true
+            (true, Default::default())
         } else {
             let result = self.key.prepare(
                 project,
@@ -520,7 +530,10 @@ impl AppConfigState {
                 Operation::Seal,
                 desktop,
             )?;
-            result.deleted_locked_secrets || result.had_legacy_coexisting
+            (
+                result.deleted_locked_secrets || result.had_legacy_coexisting,
+                result.status,
+            )
         };
         let next = revision
             .checked_add(1)
@@ -580,7 +593,10 @@ impl AppConfigState {
             revision: next,
             value: Arc::new(config),
         };
-        Ok(next)
+        Ok(CommitReceipt {
+            revision: next,
+            status,
+        })
     }
 
     /// Names are looked up only in the host-generated catalog. No caller path is joined.

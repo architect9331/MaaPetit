@@ -17,23 +17,25 @@ import type { MxuConfig } from '@/types/config';
 
 const config: MxuConfig = { version: '1.0', instances: [], settings: { theme: 'light', language: 'system' } };
 
+const receipt = (revision: number) => ({ revision, lockedSecrets: [] });
+
 describe('configuration commit queue', () => {
   it('waits for an overlapping save and uses the committed revision', async () => {
-    let release!: (revision: number) => void;
-    invoke.mockImplementationOnce(() => new Promise<number>(resolve => { release = resolve; }))
-      .mockResolvedValueOnce(2);
+    let release!: (revision: ReturnType<typeof receipt>) => void;
+    invoke.mockImplementationOnce(() => new Promise<ReturnType<typeof receipt>>(resolve => { release = resolve; }))
+      .mockResolvedValueOnce(receipt(2));
     const first = saveConfig('/data', config);
     const next = saveConfig('/data', config);
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
-    release(1);
-    expect(await Promise.all([first, next])).toEqual([{ ok: true }, { ok: true }]);
+    release(receipt(1));
+    expect(await Promise.all([first, next])).toEqual([{ ok: true, lockedSecrets: [] }, { ok: true, lockedSecrets: [] }]);
     expect(invoke).toHaveBeenLastCalledWith('save_config', { revision: 1, config, change: expect.any(String) });
   });
 
   it('leaves the revision intact on failure and continues processing', async () => {
-    invoke.mockRejectedValueOnce(new Error('write failed')).mockResolvedValueOnce(3);
+    invoke.mockRejectedValueOnce(new Error('write failed')).mockResolvedValueOnce(receipt(3));
     const before = invoke.mock.calls.length;
-    expect(await Promise.all([saveConfig('/data', config), saveConfig('/data', config)])).toEqual([{ ok: false }, { ok: true }]);
+    expect(await Promise.all([saveConfig('/data', config), saveConfig('/data', config)])).toEqual([{ ok: false }, { ok: true, lockedSecrets: [] }]);
     expect(invoke.mock.calls[before][1].revision).toEqual(invoke.mock.calls[before + 1][1].revision);
   });
 });
@@ -54,4 +56,18 @@ it('does not rebase unsaved edits onto a discarded remote snapshot', async () =>
   expect(configChange(config).revision).toBe(before);
   expect(await refreshConfiguration(() => true)).toBe(true);
   expect(configChange(config).revision).toBe(snapshot.revision);
+});
+
+it('does not adopt another writer’s revision while saving a locked form', async () => {
+  const base = configChange(config).revision + 1;
+  const lockedSecrets = [{ field: 'url' }];
+  invoke.mockResolvedValueOnce({ revision: base, config, lockedSecrets });
+  await refreshConfiguration(() => true);
+  invoke.mockResolvedValueOnce({ revision: base + 1, lockedSecrets })
+    .mockResolvedValueOnce({ revision: base + 2, config, lockedSecrets });
+  const before = invoke.mock.calls.length;
+  expect(await saveConfig('/data', config)).toMatchObject({ ok: true, lockedSecrets });
+  expect(invoke.mock.calls.length - before).toBe(1);
+  expect(configChange(config).revision).toBe(base + 1);
+  expect(needsConfigRefresh({ revision: base + 2, change: 'other' })).toBe(true);
 });

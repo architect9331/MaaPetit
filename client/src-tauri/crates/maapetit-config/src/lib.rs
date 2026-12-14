@@ -4,7 +4,8 @@ mod config_secrets;
 mod credential;
 
 pub use app_config::{
-    take_config_recovery_notice, AppConfigState, CommitError, ConfigRecoveryNotice, Snapshot,
+    take_config_recovery_notice, AppConfigState, CommitError, CommitReceipt, ConfigRecoveryNotice,
+    Snapshot,
 };
 pub use credential::{
     credential_status, delete_credential, get_credential_if_configured, migrate_legacy_at_startup,

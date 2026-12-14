@@ -380,7 +380,7 @@ impl AppConfigState {
     }
 
     /// Merge a complete ordered instance selection against exactly its base revision.
-    pub fn apply_web(&self, change: ConfigChange) -> Result<u64, CommitError> {
+    pub fn apply_web(&self, change: ConfigChange) -> Result<super::CommitReceipt, CommitError> {
         let snapshot = self.snapshot();
         if change.revision != snapshot.revision {
             return Err(CommitError::Conflict {
@@ -500,7 +500,15 @@ impl AppConfigState {
             instances.push(instance);
         }
         config["instances"] = Value::Array(instances);
-        self.commit(change.revision, config)
+        let mut receipt = self.write_revision(change.revision, config, None, false)?;
+        receipt.status.locked_secrets.retain(|e| {
+            !matches!(
+                e.scope,
+                super::config_secrets::LockedSecretScope::ExternalNotification { .. }
+            )
+        });
+        receipt.status.store_error = None;
+        Ok(receipt)
     }
 }
 

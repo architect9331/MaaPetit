@@ -6,7 +6,7 @@ import { loggers } from '@/utils/logger';
 import { parseJsonc, parseJsoncStrict } from '@/utils/jsonc';
 import { joinPath, isTauri, getCacheDir } from '@/utils/paths';
 import { apiPost } from '@/utils/backendApi';
-import { query, commitConfig } from './hostClient';
+import { query, commitConfig, importHostConfig } from './hostClient';
 
 const log = loggers.config;
 
@@ -263,12 +263,11 @@ async function saveConfigInternal(
 ): Promise<SaveConfigResult> {
   try {
     const body = configChange(config);
-    revision = Math.max(revision, await commitConfig(degraded && isTauri() ? { ...body, degraded } : body));
-    if (degraded) {
-      const { lockedSecrets, storeError } = acceptSnapshot(await fetchSnapshot());
-      return { ok: true, lockedSecrets, storeError };
-    }
-    return { ok: true };
+    const receipt = await commitConfig(degraded && isTauri() ? { ...body, degraded } : body);
+    if (receipt.revision < revision) return { ok: true };
+    revision = receipt.revision;
+    degraded = !!receipt.lockedSecrets.length || !!receipt.storeError;
+    return { ok: true, lockedSecrets: receipt.lockedSecrets, storeError: receipt.storeError };
   } catch (error) {
     log.error('保存配置失败:', error);
     if (error && typeof error === 'object' && 'detail' in error) {
@@ -450,7 +449,7 @@ export async function backupConfigBeforeUpdate(
 /** The host applies the portable subset, then broadcasts the new snapshot revision. */
 export async function importConfiguration(config: unknown): Promise<void> {
   if (!isValidMxuConfig(config)) throw new Error('Invalid MaaPetit configuration');
-  await commitConfig({revision, config}, true);
+  await importHostConfig({ revision, config });
 }
 
 async function fetchSnapshot() {
