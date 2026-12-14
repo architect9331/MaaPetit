@@ -127,9 +127,9 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
               onClick={() => { setFeedback(''); setAction('rebind'); }}><QrCode size={14} />重新绑定</button>
           )}
         </div>}
-        {!removing && <aside className="space-y-1 rounded-lg bg-bg-elevated px-3 py-2 text-xs leading-5 text-text-secondary">
-          <p><strong>使用提醒</strong>　仅支持向本人微信单聊发送通知。扫码可能影响已有连接，授权失效或网络异常时可能收不到通知，请以客户端记录为准。</p>
-          <p><strong>隐私说明</strong>　MaaPetit 不读取微信通讯录或其他聊天记录。仅在绑定验证时临时接收发给机器人的消息，核对双方标识和校验码，不保存消息正文。账号标识和会话凭据保存在本机系统凭据库。</p>
+        {!removing && <aside className="space-y-3 rounded-lg bg-bg-elevated px-4 py-3 text-center text-xs leading-5 text-text-secondary">
+          <p className="text-balance"><strong className="block text-text-primary">使用提醒</strong>仅支持向本人微信单聊发送通知。扫码可能影响已有连接，授权失效或网络异常时可能收不到通知，请以客户端记录为准。</p>
+          <p className="text-balance"><strong className="block text-text-primary">隐私说明</strong>MaaPetit 不读取微信通讯录或其他聊天记录。仅在绑定验证时临时接收发给机器人的消息，核对双方标识和校验码，不保存消息正文。账号标识和会话凭据保存在本机系统凭据库。</p>
         </aside>}
         {rebinding && <p className="text-xs text-text-secondary">确认后才会替换本机绑定。新绑定默认关闭，请按需重新启用。</p>}
         {removing && <div className="flex flex-wrap items-center gap-2">

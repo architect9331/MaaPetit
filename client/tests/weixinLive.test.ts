@@ -20,6 +20,7 @@ it('does not start binding or expose a recipient on mount', () => {
   const markup = renderPanel();
   expect(markup).toContain('未绑定');
   expect(markup).toContain('微信 ClawBot（实验性功能）');
+  expect(markup).toMatch(/<aside[^>]*text-center[^>]*>.*使用提醒.*隐私说明.*<\/aside>/);
   expect(markup).toContain('仅支持向本人微信单聊');
   expect(markup).toContain('不读取微信通讯录');
   expect(markup).toContain('不保存消息正文');
