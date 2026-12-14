@@ -1249,7 +1249,7 @@ export function Toolbar({
         releaseExploration = await reserveDailyWindow();
         runId = await maaService.beginManual(targetId);
         endRenewal = maaService.keepPreparationAlive(targetId, runId);
-        updateInstance(targetId, { activeRunId: runId, isRunning: true });
+        updateInstance(targetId, { activeRunId: runId, activeRunStartedAt: Date.now(), isRunning: true });
         await beginPreActionControl(targetId);
         // 在后端登记占用，桌面端空闲断开会跳过正在开始任务的实例（包括 WebUI 发起的）
         releaseWindowHold = await maaService.holdWindow(targetId).catch((err) => {

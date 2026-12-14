@@ -1663,6 +1663,7 @@ export const useAppStore = create<AppState>()(
           selectedTasks: savedTasks,
           isRunning: prevRunningByInstance.get(inst.id)?.isRunning ?? false,
           activeRunId: prevRunningByInstance.get(inst.id)?.activeRunId,
+          activeRunStartedAt: prevRunningByInstance.get(inst.id)?.activeRunStartedAt,
           schedulePolicies: normalizeSchedulePolicies(inst),
           preActions: migratePreActions(inst, 'instances', currentState.lockedSecrets),
         };
@@ -2187,17 +2188,21 @@ export const useAppStore = create<AppState>()(
         const instancePendingTaskIds: Record<string, number[]> = {};
         const instanceCurrentTaskIndex: Record<string, number> = {};
 
-        // 更新实例的 isRunning 状态（仅当有实例的 isRunning 发生变化时才构造新数组）
+        // Keep the host timestamp across reloads and when a new run replaces a running one.
         let instancesChanged = false;
         const mappedInstances = currentState.instances.map((instance) => {
-          const backendState = states.instances[instance.id];
-          if (backendState) {
-            const isRunning = skipRunning(instance.id) ? instance.isRunning : backendState.isRunning;
-            const activeRunId = skipRunning(instance.id) ? instance.activeRunId : backendState.activeRun?.id;
-            if (isRunning !== instance.isRunning || activeRunId !== instance.activeRunId) {
-              instancesChanged = true;
-              return { ...instance, isRunning, activeRunId };
-            }
+          const backend = states.instances[instance.id];
+          if (!backend || skipRunning(instance.id)) return instance;
+          const { isRunning, activeRun } = backend;
+          const activeRunId = activeRun?.id;
+          const activeRunStartedAt = activeRun?.startedAt;
+          if (
+            isRunning !== instance.isRunning ||
+            activeRunId !== instance.activeRunId ||
+            activeRunStartedAt !== instance.activeRunStartedAt
+          ) {
+            instancesChanged = true;
+            return { ...instance, isRunning, activeRunId, activeRunStartedAt };
           }
           return instance;
         });
