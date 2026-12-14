@@ -215,13 +215,27 @@ impl AppConfigState {
             return Err(config_secrets::INVALID.into());
         }
         let snapshot = self.snapshot();
-        let mut value = (*snapshot.value).clone();
-        config_secrets::transform(
+        let opened = config_secrets::open_lenient(
             self.project_name.as_deref().unwrap_or_default(),
-            &mut value,
-            Operation::Open,
-        )?;
-        Ok(serde_json::json!({"revision":snapshot.revision, "config":value}))
+            (*snapshot.value).clone(),
+        );
+        let mut response = serde_json::to_value(opened).map_err(|e| e.to_string())?;
+        response["revision"] = snapshot.revision.into();
+        Ok(response)
+    }
+
+    /// Commit the form against the generation from which its lock indicators were derived.
+    pub fn save_desktop(
+        &self,
+        revision: u64,
+        config: serde_json::Value,
+        degraded: bool,
+    ) -> Result<u64, CommitError> {
+        self.write_revision(revision, config, Some(degraded), false)
+    }
+
+    pub fn reset_locked(&self, revision: u64) -> Result<u64, CommitError> {
+        self.write_revision(revision, serde_json::Value::Null, None, true)
     }
 
     /// Legacy inputs are encoded differently from new desktop submissions.
@@ -462,22 +476,52 @@ impl AppConfigState {
     }
 
     /// 保存配置到磁盘并更新内存
-    pub fn commit(&self, revision: u64, mut config: serde_json::Value) -> Result<u64, CommitError> {
+    pub fn commit(&self, revision: u64, config: serde_json::Value) -> Result<u64, CommitError> {
+        self.write_revision(revision, config, None, false)
+    }
+
+    fn write_revision(
+        &self,
+        revision: u64,
+        mut config: serde_json::Value,
+        desktop: Option<bool>,
+        reset: bool,
+    ) -> Result<u64, CommitError> {
         let mut current = self.config.lock().map_err(|e| e.to_string())?;
         if current.revision != revision {
             return Err(CommitError::Conflict {
                 actual: current.revision,
             });
         }
-        if !is_valid_mxu_config(&config) {
+        if !reset && !is_valid_mxu_config(&config) {
             return Err(CommitError::Invalid("配置结构无效"));
         }
         if self.blocked {
             return Err(CommitError::Invalid(config_secrets::INVALID));
         }
         let project = self.project_name.as_deref().unwrap_or_default();
-        self.key
-            .seal(project, self.interface(), &mut config, Operation::Seal)?;
+        let backup_required = if reset {
+            let store = config_secrets::store();
+            let locked =
+                config_secrets::prepare_reset_locked_with_store(store, project, &current.value)?;
+            if !locked.has_locked_v2 {
+                return Err(CommitError::Invalid("没有锁定的配置，请重新加载"));
+            }
+            config = (*current.value).clone();
+            config_secrets::apply_reset_locked_with_snapshot(store, project, &mut config, &locked);
+            self.seal_loaded(&mut config)?;
+            true
+        } else {
+            let result = self.key.prepare(
+                project,
+                self.interface(),
+                &current.value,
+                &mut config,
+                Operation::Seal,
+                desktop,
+            )?;
+            result.deleted_locked_secrets || result.had_legacy_coexisting
+        };
         let next = revision
             .checked_add(1)
             .ok_or(CommitError::Invalid("版本已耗尽"))?;
@@ -519,7 +563,13 @@ impl AppConfigState {
 
         // 滚动备份：把磁盘上的上一代配置存进备份池。
         // 内含 1 天间隔判定，绝大多数保存会在这里直接返回。
-        self.rolling_backup(Path::new(&data_path), &config_filename, &config_path);
+        if backup_required {
+            let content =
+                serde_json::to_string_pretty(&*current.value).map_err(|e| e.to_string())?;
+            write_backup(data_path, &config_filename, &content).map_err(|e| e.to_string())?;
+        } else {
+            self.rolling_backup(Path::new(&data_path), &config_filename, &config_path);
+        }
 
         let content =
             serde_json::to_string_pretty(&config).map_err(|e| format!("序列化配置失败: {}", e))?;
@@ -652,6 +702,16 @@ fn make_backup_prefix(config_filename: &str) -> String {
 
 fn parse_backup_timestamp(filename: &str, prefix: &str) -> Option<NaiveDateTime> {
     let stem = filename.strip_prefix(prefix)?.strip_suffix(".json")?;
+    let stem = match stem.rsplit_once('-') {
+        Some((ts, suffix))
+            if ts.len() == 15
+                && !suffix.is_empty()
+                && suffix.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            ts
+        }
+        _ => stem,
+    };
     NaiveDateTime::parse_from_str(stem, "%Y%m%d-%H%M%S%.f").ok()
 }
 
@@ -1066,9 +1126,22 @@ mod transaction_tests {
         let bytes = serde_json::to_vec(&tampered).unwrap();
         std::fs::write(&path, &bytes).unwrap();
         let blocked = AppConfigState::acquire(&root, &root).unwrap();
-        assert!(blocked.desktop_config().is_err());
+        let view = blocked.desktop_config().unwrap();
+        assert_eq!(view["lockedSecrets"].as_array().unwrap().len(), 1);
+        assert!(!view.to_string().contains("enc:v2:"));
         assert!(blocked.commit(0, default_config()).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let mut edited = view["config"].clone();
+        edited["settings"]["language"] = "en-US".into();
+        blocked.save_desktop(0, edited, true).unwrap();
+        assert_eq!(
+            blocked.snapshot().value["settings"]["externalNotification"],
+            tampered["settings"]["externalNotification"]
+        );
+        let backups = blocked.backup_names().len();
+        blocked.reset_locked(1).unwrap();
+        assert!(blocked.backup_names().len() > backups);
+        assert!(!blocked.snapshot().value.to_string().contains("enc:v2:"));
         drop(blocked);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1132,4 +1205,8 @@ pub fn read_interface_project_name(dir: &Path) -> Option<String> {
     extract_project_name(&interface)
 }
 
-impl AppConfigState {pub fn loaded_project_name(&self) -> Option<&str> { self.project_name.as_deref() }}
+impl AppConfigState {
+    pub fn loaded_project_name(&self) -> Option<&str> {
+        self.project_name.as_deref()
+    }
+}

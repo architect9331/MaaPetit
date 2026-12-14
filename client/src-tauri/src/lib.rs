@@ -586,6 +586,7 @@ pub fn run() {
             commands::minimap::request_minimap_navigate,
             commands::core_bridge::read_config,
             commands::core_bridge::save_config,
+            commands::core_bridge::reset_locked_config_secrets,
             commands::core_bridge::take_config_recovery_notice,
             // 匿名遥测命令
             commands::core_bridge::telemetry_init,

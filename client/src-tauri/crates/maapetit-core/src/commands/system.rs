@@ -1201,6 +1201,9 @@ pub async fn run_action(
 ) -> Result<i32, String> {
     let use_cmd = use_cmd.unwrap_or(false);
 
+    maapetit_config::reject_sealed_payload(&program)?;
+    maapetit_config::reject_sealed_payload(&args)?;
+
     info!(
         "run_action: instance_id={}, wait={}, use_cmd={}",
         instance_id, wait_for_exit, use_cmd
@@ -1281,6 +1284,10 @@ pub async fn run_pretask(
         instance_id,
         args.len()
     );
+    maapetit_config::reject_sealed_payload(&program)?;
+    for arg in &args {
+        maapetit_config::reject_sealed_payload(arg)?;
+    }
 
     // Windows 下相对可执行路径会相对“父进程当前目录”解析，而非下方设置的 `current_dir`，
     // 因此必须先基于 cwd 把相对 exec（如 `agent/go-service`）拼成绝对路径，复用 Agent

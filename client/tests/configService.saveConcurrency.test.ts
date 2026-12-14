@@ -26,14 +26,14 @@ describe('configuration commit queue', () => {
     const next = saveConfig('/data', config);
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
     release(1);
-    expect(await Promise.all([first, next])).toEqual([true, true]);
+    expect(await Promise.all([first, next])).toEqual([{ ok: true }, { ok: true }]);
     expect(invoke).toHaveBeenLastCalledWith('save_config', { revision: 1, config, change: expect.any(String) });
   });
 
   it('leaves the revision intact on failure and continues processing', async () => {
     invoke.mockRejectedValueOnce(new Error('write failed')).mockResolvedValueOnce(3);
     const before = invoke.mock.calls.length;
-    expect(await Promise.all([saveConfig('/data', config), saveConfig('/data', config)])).toEqual([false, true]);
+    expect(await Promise.all([saveConfig('/data', config), saveConfig('/data', config)])).toEqual([{ ok: false }, { ok: true }]);
     expect(invoke.mock.calls[before][1].revision).toEqual(invoke.mock.calls[before + 1][1].revision);
   });
 });

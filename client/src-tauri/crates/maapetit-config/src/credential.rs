@@ -194,7 +194,6 @@ pub fn clear_os_credentials(project: Option<&str>) -> Result<ClearCredentialsRep
     clear_credentials(&OsCredentialStore, project)
 }
 
-
 pub trait CredentialStore {
     fn list_accounts(&self) -> Result<Vec<String>, String>;
     fn set(&self, account: &str, secret: &str) -> Result<(), String>;
@@ -206,7 +205,9 @@ pub trait CredentialStore {
 pub struct OsCredentialStore;
 
 impl CredentialStore for OsCredentialStore {
-    fn list_accounts(&self) -> Result<Vec<String>, String> { store::list_accounts() }
+    fn list_accounts(&self) -> Result<Vec<String>, String> {
+        store::list_accounts()
+    }
     fn set(&self, account: &str, secret: &str) -> Result<(), String> {
         store::set(account, secret)
     }
@@ -1220,7 +1221,9 @@ pub(super) mod tests {
         store.set("config-v2:MaaPetit", "kek").unwrap();
         store.set("future-kind:MaaPetit", "extra").unwrap();
         store.set("config-v2:OtherProject", "other-kek").unwrap();
-        store.set("mirrorchyan-cdk:OtherProject", "other-cdk").unwrap();
+        store
+            .set("mirrorchyan-cdk:OtherProject", "other-cdk")
+            .unwrap();
 
         let report = clear_credentials(&store, Some("  MaaPetit ")).unwrap();
         assert_eq!(
@@ -1240,7 +1243,10 @@ pub(super) mod tests {
             Some("other-kek")
         );
         assert_eq!(
-            store.get("mirrorchyan-cdk:OtherProject").unwrap().as_deref(),
+            store
+                .get("mirrorchyan-cdk:OtherProject")
+                .unwrap()
+                .as_deref(),
             Some("other-cdk")
         );
     }

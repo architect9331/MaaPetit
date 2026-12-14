@@ -413,10 +413,7 @@ fn build_startup_config(app_config: &AppConfigState) -> Option<TelemetryInitConf
             .and_then(|s| s.get("helpImproveSoftware"))
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
-        let route_telemetry_enabled = settings
-            .and_then(|s| s.get("helpImproveUsageTelemetry").or_else(||s.get("helpImproveCoastalSamples")))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
+        let route_telemetry_enabled = false;
         let channel = settings
             .and_then(|s| s.get("mirrorChyan"))
             .and_then(|m| m.get("channel"))

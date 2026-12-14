@@ -56,9 +56,15 @@ fn environment(project: &AppConfigState, request: &mut TaskStart) {
         ("PI_MAAPETIT_DEV_MODE", settings["devMode"] == true),
         (
             "PI_MAAPETIT_USAGE_TELEMETRY",
-            reports && settings["helpImproveUsageTelemetry"].as_bool().unwrap_or(settings["helpImproveCoastalSamples"] == true),
+            reports
+                && settings["helpImproveUsageTelemetry"]
+                    .as_bool()
+                    .unwrap_or(settings["helpImproveCoastalSamples"] == true),
         ),
-        ("PI_MAAPETIT_COASTAL_SAMPLES", reports && settings["helpImproveCoastalSamples"] == true),
+        (
+            "PI_MAAPETIT_COASTAL_SAMPLES",
+            reports && settings["helpImproveCoastalSamples"] == true,
+        ),
     ] {
         env.insert(key.into(), if enabled { "1" } else { "0" }.into());
     }
@@ -81,7 +87,14 @@ impl RunPlan {
         if request.instance_id.trim().is_empty() || request.tasks.is_empty() {
             return Err("实例和任务不能为空".into());
         }
+        let selected: Vec<_> = request
+            .tasks
+            .iter()
+            .map(|task| task.selected_task_id.as_deref())
+            .collect();
+        project.check_task_secrets(&request.instance_id, &selected)?;
         for task in &request.tasks {
+            maapetit_config::reject_sealed_payload(&task.pipeline_override)?;
             check_entry(project, &task.entry, true)?;
             if task.entry.trim().is_empty() {
                 return Err("任务入口不能为空".into());

@@ -2034,6 +2034,7 @@ pub fn run_task(
     pipeline_override: &str,
     selected_task_id: Option<&str>,
 ) -> Result<i64, String> {
+    maapetit_config::reject_sealed_payload(pipeline_override)?;
     let _task_start = super::update::reserve_task_start(state, super::update::Submission::Append)?;
     let task_id = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
@@ -2161,6 +2162,7 @@ pub fn override_pipeline(
     task_id: i64,
     pipeline_override: &str,
 ) -> Result<bool, String> {
+    maapetit_config::reject_sealed_payload(pipeline_override)?;
     let instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get(instance_id).ok_or("Instance not found")?;
     let tasker = instance.tasker.as_ref().ok_or("Tasker not created")?;

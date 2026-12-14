@@ -105,6 +105,9 @@ fn task_view(task: &Value, project: Option<&Value>) -> Value {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigChange {
+    /// A client may echo GET metadata. Only the host can determine lock state.
+    #[serde(rename = "lockedSecrets")]
+    _locks: Option<serde::de::IgnoredAny>,
     /// Opaque correlation ID. Never used for authorization.
     pub change: Option<String>,
     revision: u64,
@@ -267,7 +270,17 @@ impl AppConfigState {
     /// Project a versioned browser view, excluding credentials even after failed migration.
     pub fn web_config(&self) -> Value {
         let snapshot = self.snapshot();
-        json!({"revision":snapshot.revision,"config":self.project_config(&snapshot.value)})
+        let mut status = super::config_secrets::inspect_locked(
+            self.loaded_project_name().unwrap_or_default(),
+            &snapshot.value,
+        );
+        status.locked_secrets.retain(|entry| {
+            !matches!(
+                entry.scope,
+                super::config_secrets::LockedSecretScope::ExternalNotification { .. }
+            )
+        });
+        json!({"revision":snapshot.revision,"config":self.project_config(&snapshot.value),"lockedSecrets":status.locked_secrets})
     }
 
     /// Backups and live data share the same projection, including nested password filtering.
@@ -532,6 +545,7 @@ mod tests {
         let store = AppConfigState::open(&dir, &dir);
         let config = json!({"settings":{"autoRunOnLaunch":true,"autoStartInstanceId":"main","devMode":true},"instances":[{"id":"main","name":"A","preActions":[{"program":"ignored"}],"schedulePolicies":[{"id":"s","enabled":true,"name":"morning","times":["08:30"],"weekdays":[2]}],"tasks":[{"id":"t","taskName":"test","enabled":true,"optionValues":{"mode":{"type":"switch","value":true}}}]},{"id":"b","name":"B","tasks":[]}]});
         let change = |revision, config| ConfigChange {
+            _locks: None,
             revision,
             config,
             change: None,
@@ -578,6 +592,7 @@ mod tests {
         config["instances"].as_array_mut().unwrap().push(json!({"id":"b","name":"second","tasks":[],"preActions":[{"id":"copy","program":"registered:known","args":"untrusted","useCmd":true}]}));
         store
             .apply_web(ConfigChange {
+                _locks: None,
                 config,
                 change: None,
                 revision: 1,

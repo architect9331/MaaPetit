@@ -192,8 +192,8 @@ fn capture_via_existing_instance(state: &MaaState) -> Option<MaaImageBuffer> {
                 if !ctrl.connected() {
                     return None;
                 }
-                let busy = !inst.task_ids.is_empty()
-                    || inst.tasker.as_ref().is_some_and(|t| t.running());
+                let busy =
+                    !inst.task_ids.is_empty() || inst.tasker.as_ref().is_some_and(|t| t.running());
                 Some((ctrl.clone(), busy))
             })
             .next()?
@@ -239,11 +239,7 @@ fn wrap_connected_win32_controller(
         if !maapetit_hdr::global_config().mode().uses_proxy() {
             return ManagedController::Native(native);
         }
-        match maapetit_hdr::HdrControllerHandle::wrap(
-            native.clone(),
-            hwnd as u64,
-            method,
-        ) {
+        match maapetit_hdr::HdrControllerHandle::wrap(native.clone(), hwnd as u64, method) {
             Ok(hdr_ctrl) => {
                 let _ = hdr_ctrl.set_screenshot_target_short_side(720);
                 let outer_ok = hdr_ctrl
@@ -473,8 +469,7 @@ fn is_noise_text(text: &str) -> bool {
 }
 
 fn has_cjk(text: &str) -> bool {
-    text.chars()
-        .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c))
+    text.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c))
 }
 
 /// Extract the shop item name located directly above the in-game "购买 / 试穿" prompt.
@@ -737,7 +732,9 @@ pub async fn aggregator_capture_shop_item_impl(
         let roi_x = ((width as f64) * 0.48).round() as i32;
         let roi_y = ((height as f64) * 0.25).round() as i32;
         let roi_w = (width - roi_x).max(1);
-        let roi_h = ((height as f64) * 0.62).round().min((height - roi_y) as f64) as i32;
+        let roi_h = ((height as f64) * 0.62)
+            .round()
+            .min((height - roi_y) as f64) as i32;
 
         let boxes = run_ocr_on_roi(&tasker, &image, [roi_x, roi_y, roi_w, roi_h.max(1)])?;
         let raw_texts = boxes.iter().map(|b| b.text.clone()).collect();
@@ -943,10 +940,8 @@ mod tests {
 
     #[test]
     fn has_ocr_model_dir_rejects_empty_resource_dir() {
-        let base = std::env::temp_dir().join(format!(
-            "maapetit-shop-ocr-res-test-{}",
-            std::process::id()
-        ));
+        let base =
+            std::env::temp_dir().join(format!("maapetit-shop-ocr-res-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         assert!(!has_ocr_model_dir(&base));

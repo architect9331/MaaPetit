@@ -1,3 +1,5 @@
+import type { OpenConfigResponse, SaveConfigResult } from '@/utils/lockedSecrets';
+import { command } from './hostClient';
 import type { MxuConfig } from '@/types/config';
 import { defaultConfig, isValidMxuConfig } from '@/types/config';
 import { loggers } from '@/utils/logger';
@@ -23,6 +25,14 @@ const BACKUP_SUBDIR = 'config_backup';
 /** 同一目标配置路径的串行写入队列，防止并发保存互踩临时文件或旧快照反盖新配置 */
 const _saveQueues = new Map<string, Promise<unknown>>();
 let revision = 0;
+let degraded = false;
+
+function acceptSnapshot(snapshot: OpenConfigResponse & { revision: number }) {
+  revision = snapshot.revision;
+  degraded = !!snapshot.lockedSecrets?.length || !!snapshot.storeError;
+  return { ...snapshot, lockedSecrets: snapshot.lockedSecrets ?? [] };
+}
+
 
 /** Shared by regular saves and the page-unload beacon. */
 export function configChange(config: MxuConfig) {
@@ -188,13 +198,12 @@ function getConfigPathSync(dataPath: string, projectName?: string): string {
  * @param basePath 基础路径（exe 所在目录）
  * @param projectName 项目名称（来自 interface.json 的 name 字段）
  */
-export async function loadConfig(basePath: string, projectName?: string): Promise<MxuConfig> {
+export async function loadConfig(basePath: string, projectName?: string, options?: { allowFallback?: boolean }): Promise<OpenConfigResponse> {
   try {
     const snapshot = await fetchSnapshot();
-    revision = snapshot.revision;
-    return snapshot.config;
+    return acceptSnapshot(snapshot);
   } catch (error) {
-    if (isTauri() || !import.meta.env.DEV) throw error;
+    if (options?.allowFallback === false || isTauri() || !import.meta.env.DEV) throw error;
     // 回退：尝试从 public 目录加载（纯前端开发预览模式）
     try {
       const fileName = getConfigFileName(projectName);
@@ -208,7 +217,7 @@ export async function loadConfig(basePath: string, projectName?: string): Promis
           const config = parseJsonc<MxuConfig>(content, fetchPath);
           if (isValidMxuConfig(config)) {
             log.info('配置加载成功（浏览器环境静态文件）');
-            return config;
+            return { config, lockedSecrets: [] };
           }
         }
       }
@@ -217,7 +226,7 @@ export async function loadConfig(basePath: string, projectName?: string): Promis
     }
   }
 
-  return defaultConfig;
+  return { config: defaultConfig, lockedSecrets: [] };
 }
 
 /**
@@ -230,7 +239,7 @@ export function saveConfig(
   basePath: string,
   config: MxuConfig,
   projectName?: string,
-): Promise<boolean> {
+): Promise<SaveConfigResult> {
   const queueKey = isTauri()
     ? `tauri:${getConfigPathSync(basePath, projectName)}`
     : `web:${projectName ?? ''}`;
@@ -251,12 +260,23 @@ async function saveConfigInternal(
   _basePath: string,
   config: MxuConfig,
   projectName?: string,
-): Promise<boolean> {
+): Promise<SaveConfigResult> {
   try {
-    revision = Math.max(revision, await commitConfig(configChange(config)));
-    return true;
+    const body = configChange(config);
+    revision = Math.max(revision, await commitConfig(degraded && isTauri() ? { ...body, degraded } : body));
+    if (degraded) {
+      const { lockedSecrets, storeError } = acceptSnapshot(await fetchSnapshot());
+      return { ok: true, lockedSecrets, storeError };
+    }
+    return { ok: true };
   } catch (error) {
     log.error('保存配置失败:', error);
+    if (error && typeof error === 'object' && 'detail' in error) {
+      const kind = error.detail;
+      if (kind === 'mixedKeyRejected' || kind === 'lockedDeleteForbidden' || kind === 'staleDegradedView') {
+        return { ok: false, errorKind: kind };
+      }
+    }
     if (error && typeof error === 'object' &&
       (('kind' in error && error.kind === 'conflict') || ('status' in error && error.status === 409))) {
       // Let the store finish draining its write queue before fetching the winning revision.
@@ -265,10 +285,10 @@ async function saveConfigInternal(
     if (!isTauri() && import.meta.env.DEV && error instanceof TypeError) {
       try {
         localStorage.setItem(projectName ? `mxu-config-${projectName}` : 'mxu-config', JSON.stringify(config));
-        return true;
-      } catch { return false; }
+        return { ok: true };
+      } catch { return { ok: false }; }
     }
-    return false;
+    return { ok: false };
   }
 }
 
@@ -296,8 +316,14 @@ function formatTimestamp(date: Date): string {
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
 }
 
+export function parseBackupSuffix(filename: string): number {
+  // 只把「时间戳之后的 -N」当作后缀；否则基准文件名的秒字段会被误当成后缀
+  const match = /-\d{8}-\d{6}-(\d+)\.json$/.exec(filename);
+  return match ? Number.parseInt(match[1], 10) : 0;
+}
+
 function parseTimestampFromFilename(filename: string): Date | null {
-  const match = filename.match(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})\.json$/);
+  const match = filename.match(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+|\.\d+)?\.json$/);
   if (!match) return null;
   return new Date(
     Number(match[1]),
@@ -343,7 +369,7 @@ async function listBackupsNewestFirst(projectName?: string): Promise<BackupEntry
     backups.push({ name: entry.name, path: joinPath(backupDir, entry.name), time });
   }
 
-  backups.sort((a, b) => b.time.getTime() - a.time.getTime());
+  backups.sort((a, b) => b.time.getTime() - a.time.getTime() || parseBackupSuffix(b.name) - parseBackupSuffix(a.name));
   return backups;
 }
 
@@ -428,21 +454,30 @@ export async function importConfiguration(config: unknown): Promise<void> {
 }
 
 async function fetchSnapshot() {
-  const snapshot = await query<{ revision: number; config: MxuConfig }>('read_config', '/config');
+  const snapshot = await query<OpenConfigResponse & { revision: number }>('read_config', '/config');
   if (!isValidMxuConfig(snapshot.config)) throw new Error('Invalid host configuration');
   if (snapshot.revision < revision) throw new Error('Stale configuration response');
   return snapshot;
 }
 
 /** Never advance the base revision of edits made during a read. */
-export async function refreshConfiguration(apply: (config: MxuConfig) => boolean): Promise<boolean> {
+export async function refreshConfiguration(apply: (config: MxuConfig, status: OpenConfigResponse) => boolean): Promise<boolean> {
   const snapshot = await fetchSnapshot();
-  if (snapshot.revision < revision || !apply(snapshot.config)) return false;
-  revision = snapshot.revision;
+  if (snapshot.revision < revision || !apply(snapshot.config, snapshot)) return false;
+  acceptSnapshot(snapshot);
   return true;
 }
 
 /** Browser credentials are write-only. Ordinary config saves cannot overwrite them. */
 export async function replaceHostProxy(url: string | null) {
   revision = Math.max(revision, await apiPost<number>('/updates/proxy', { revision, url }));
+}
+
+export async function resetLockedConfigSecrets(basePath: string, projectName?: string) {
+  if (!isTauri()) throw new Error('仅桌面端支持重置已锁定的加密配置');
+  const key = 'tauri:' + getConfigPathSync(basePath, projectName);
+  await _saveQueues.get(key);
+  const { change } = configChange(defaultConfig);
+  revision = await command<number>('reset_locked_config_secrets', '', { revision, change });
+  return acceptSnapshot(await fetchSnapshot());
 }

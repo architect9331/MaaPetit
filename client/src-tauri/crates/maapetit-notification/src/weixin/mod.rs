@@ -544,7 +544,11 @@ pub async fn restore() -> Result<Value> {
 /// Capture a desktop recipient at run start. Delivery rechecks the binding and consent.
 pub fn automatic_recipient() -> Option<String> {
     let state = STATE.lock().ok()?;
-    state.active.as_ref().filter(|active| active.automatic).map(|active| active.id.clone())
+    state
+        .active
+        .as_ref()
+        .filter(|active| active.automatic)
+        .map(|active| active.id.clone())
 }
 
 pub async fn set_automatic(id: String, enabled: bool) -> Result<()> {

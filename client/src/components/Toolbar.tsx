@@ -25,6 +25,7 @@ import { beginTaskStart, registerSubmittedTaskNames } from '@/services/taskRunti
 import { syncDisplayProfile } from '@/services/displayProfileService';
 import { buildTaskOptionSummary } from '@/services/telemetryService';
 import { collectPasswordPlaintextsFromRunnableTasks } from '@/utils/passwordOptionValues';
+import { findLockedRunBlocker } from '@/utils/lockedSecrets';
 import clsx from 'clsx';
 import {
   loggers,
@@ -504,6 +505,17 @@ export function Toolbar({
           addLog(targetId, { type: 'error', message });
         }
         return 'failed';
+      }
+
+      const lockedBlocker = findLockedRunBlocker(
+        targetInstance,
+        compatibleTasks,
+        targetInstance.preActions ?? [],
+        useAppStore.getState().lockedSecrets,
+        projectInterface,
+      );
+      if (lockedBlocker) {
+        return failStart(t('config.lockedRunBlocked', { label: lockedBlocker.label }));
       }
 
       const inputViolations = validateInstanceInputOptions(

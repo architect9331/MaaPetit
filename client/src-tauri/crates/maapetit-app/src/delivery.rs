@@ -77,7 +77,9 @@ impl Summary {
         let settings = &snapshot.value["settings"];
         let notification = &settings["externalNotification"];
         let delivery = &notification["delivery"];
-        if !self.enabled(delivery) || (self.weixin.is_none() && items(&notification["configs"]).is_empty()) {
+        if !self.enabled(delivery)
+            || (self.weixin.is_none() && items(&notification["configs"]).is_empty())
+        {
             return;
         }
         let zh = matches!(
@@ -134,13 +136,17 @@ impl Summary {
             .iter()
             .filter_map(|item| {
                 let mut target = channel(item, project)?;
-                if target.kind == "clawbotLive" { return None; }
+                if target.kind == "clawbotLive" {
+                    return None;
+                }
                 if target.kind == "qqBot" && target.format.as_deref() == Some("markdown") {
                     target.qq_markdown = Some(format!("**{title}**\n\n{body}"));
                 }
                 Some(target)
             })
-            .chain(self.weixin.and_then(|id| serde_json::from_value(serde_json::json!({"type":"clawbotLive", "id":id})).ok()))
+            .chain(self.weixin.and_then(|id| {
+                serde_json::from_value(serde_json::json!({"type":"clawbotLive", "id":id})).ok()
+            }))
             .collect();
         for receipt in
             maapetit_notification::send_external_notifications(channels, title, body).await

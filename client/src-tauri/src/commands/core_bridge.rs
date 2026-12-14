@@ -412,6 +412,7 @@ pub fn maa_run_task(
     selected_task_id: Option<String>,
 ) -> Result<i64, String> {
     maapetit_app::check_entry(&project, &entry, false)?;
+    project.check_task_secrets(&instance_id, &[selected_task_id.as_deref()])?;
     let result = maapetit_maa::run_task(
         state.inner(),
         &instance_id,
@@ -953,7 +954,10 @@ fn require_weixin_access(label: &str, live: bool) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn check_notification_window(window: &tauri::WebviewWindow, configs: &[NotificationConfig]) -> Result<(), &'static str> {
+fn check_notification_window(
+    window: &tauri::WebviewWindow,
+    configs: &[NotificationConfig],
+) -> Result<(), &'static str> {
     if configs.iter().any(|c| c.kind == "clawbotLive") {
         check_weixin(window)?;
     }
@@ -977,7 +981,11 @@ pub async fn wx_start(
 }
 
 #[tauri::command]
-pub async fn wx_poll(window: tauri::WebviewWindow, id: String, pin: Option<String>) -> Result<Value, &'static str> {
+pub async fn wx_poll(
+    window: tauri::WebviewWindow,
+    id: String,
+    pin: Option<String>,
+) -> Result<Value, &'static str> {
     check_weixin(&window)?;
     maapetit_notification::weixin::poll(id, pin).await
 }
@@ -1001,7 +1009,11 @@ pub async fn wx_restore(window: tauri::WebviewWindow) -> Result<Value, &'static 
 }
 
 #[tauri::command]
-pub async fn wx_set_automatic(window: tauri::WebviewWindow, id: String, enabled: bool) -> Result<(), &'static str> {
+pub async fn wx_set_automatic(
+    window: tauri::WebviewWindow,
+    id: String,
+    enabled: bool,
+) -> Result<(), &'static str> {
     check_weixin(&window)?;
     maapetit_notification::weixin::set_automatic(id, enabled).await
 }
@@ -1082,8 +1094,9 @@ pub fn save_config(
     revision: u64,
     config: serde_json::Value,
     change: Option<String>,
+    degraded: Option<bool>,
 ) -> Result<u64, maapetit_config::CommitError> {
-    let next = state.commit(revision, config)?;
+    let next = state.save_desktop(revision, config, degraded.unwrap_or(false))?;
     maapetit_maa::emit_config_changed(&events, next, change);
     Ok(next)
 }
@@ -1194,4 +1207,16 @@ pub async fn maa_capture_frame_size(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn reset_locked_config_secrets(
+    events: State<'_, Arc<maapetit_maa::EventBus>>,
+    state: State<'_, Arc<AppConfigState>>,
+    revision: u64,
+    change: String,
+) -> Result<u64, maapetit_config::CommitError> {
+    let next = state.reset_locked(revision)?;
+    maapetit_maa::emit_config_changed(&events, next, Some(change));
+    Ok(next)
 }

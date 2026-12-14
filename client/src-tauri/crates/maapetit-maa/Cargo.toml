@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+maapetit-config.workspace = true
 maapetit-hdr.workspace = true
 maapetit-platform.workspace = true
 maapetit-storage.workspace = true

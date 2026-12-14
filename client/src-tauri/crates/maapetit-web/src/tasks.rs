@@ -15,6 +15,20 @@ pub(super) async fn run_task(
     {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let selected: Vec<_> = tasks
+        .iter()
+        .map(|task| task.selected_task_id.as_deref())
+        .collect();
+    if state
+        .app_config
+        .check_task_secrets(&instance_id, &selected)
+        .is_err()
+        || tasks
+            .iter()
+            .any(|task| maapetit_config::reject_sealed_payload(&task.pipeline_override).is_err())
+    {
+        return StatusCode::LOCKED.into_response();
+    }
     let mut task_ids = Vec::new();
     let maa = state.maa_state;
 
