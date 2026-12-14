@@ -162,7 +162,8 @@ function renderReport(
     lines.push('');
     if (markdown) lines.push(...qqFishingLines(report.fishing, isCompact));
     else lines.push(formatFishingSummary(report.fishing, isCompact));
-  } else if (report.status === 'progress' && settings.includeFishingStats !== false) {
+  } else if (report.status === 'progress' && settings.includeFishingStats !== false &&
+      !('progressMode' in report && report.progressMode === 'inland_lake')) {
     lines.push('', t('notification.progressStatsUnavailable'));
   }
   return finish(title);

@@ -611,16 +611,14 @@ function isProvenNoFishingActivity(aggregate: FishingAggregate): boolean {
 
 /** 钓鱼账本由 HUD 识别账号，可能与日常任务的账号缓存不同。只凭任务编号和本轮时间跨账本匹配。 */
 async function loadCoastalProgress(
-  start: number, end: number, accountKey: string | null, taskId?: number | null,
+  start: number, end: number, accountKey: string | null, taskId: number,
 ): Promise<FishingSessionEntry[]> {
-  if (!accountKey && !taskId) return [];
   const read = (key: string) => invoke<FishingStatsResponse>('get_fishing_stats', { accountKey: key });
   const key = accountKey ?? 'default';
   const first = await read(key);
   if (first.selected_key !== key) return [];
   const live = (stats: FishingStatsResponse) => collectFishingSessions(stats, start, end, 'coastal_progress');
   const current = live(first);
-  if (!taskId) return current;
   const startSecond = Math.floor(start / 1000) * 1000;
   const matches = (session: FishingSessionEntry) =>
     session.meta?.maa_task_id === taskId && (parseTime(session.started_at) ?? 0) >= startSecond;
@@ -644,15 +642,20 @@ export async function loadFishingAggregate(
   taskId?: number | null,
 ): Promise<FishingAggregate | null> {
   try {
-    const accountKey = useAccountStateStore.getState().data?.account_key ?? null;
-    if (scope === 'coastal_progress') {
+    if (scope === 'coastal_progress' && taskId) {
+      const accountKey = useAccountStateStore.getState().data?.account_key ?? null;
       const live = await loadCoastalProgress(runStartMs, runEndMs, accountKey, taskId);
       if (!live.length || (useAccountStateStore.getState().data?.account_key ?? null) !== accountKey) return null;
       return aggregateFishingSessions(live);
     }
+    const accountKey = useAccountStateStore.getState().data?.account_key ?? null;
+    // Without a key the backend selects the first ledger, which may belong to another account.
+    if (scope === 'coastal_progress' && !accountKey) return null;
     const first = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey });
-    let sessions = collectFishingSessions(first, runStartMs, runEndMs);
-    if (sessions.length === 0) {
+    if (scope === 'coastal_progress' && (first.selected_key !== accountKey ||
+        useAccountStateStore.getState().data?.account_key !== accountKey)) return null;
+    let sessions = collectFishingSessions(first, runStartMs, runEndMs, scope);
+    if (scope === 'completed' && sessions.length === 0) {
       // 优先查最近有记录的账号，最后检查没有更新时间的旧账本。
       const accounts = first.accounts
         .filter(({ key }) => key !== first.selected_key)
