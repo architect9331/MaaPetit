@@ -5,7 +5,7 @@ import { consumeScheduleTrigger } from '@/services/scheduleService';
 import { clearManualStopRequested, consumeManualStopRequested } from '@/services/taskStopService';
 import { useAppStore } from '@/stores/appStore';
 import type { SelectedTask } from '@/types/interface';
-import { loadFishingAggregate } from '@/utils/fishingSummary';
+import { loadFishingAggregate, type FishingProgressScope } from '@/utils/fishingSummary';
 import { loggers } from '@/utils/logger';
 import { buildNotificationReport, type TaskReportEvidence } from '@/utils/notificationReport';
 import { renderPlain } from '@/utils/notificationRenderers';
@@ -321,16 +321,17 @@ export function createRunResultNotifier(): () => void {
     const { delivery, configs } = latest.externalNotification;
     const instance = latest.instances.find((item) => item.id === instanceId);
     const generation = runGeneration.get(instanceId);
-    const progress = timers.get(instanceId);
-    const coastalTaskId = status === 'progress' && progress &&
-      instance?.selectedTasks.some((task) => task.id === progress.taskId && task.taskName === 'fishing_coastal')
+    const progress: { taskId: string; scope?: FishingProgressScope } | undefined = timers.get(instanceId);
+    const taskId = status === 'progress' && progress
       ? latest.findMaaTaskIdBySelectedTaskId(instanceId, progress.taskId)
       : null;
-    // 任务可能先于客户端收到 running 或重设计时器，按编号查找时使用本轮启动时间。
+    // 计时器可能晚于任务启动，按编号查找时使用本轮启动时间。
     const fishing = startedAt === undefined || delivery.includeFishingStats === false
       ? null
-      : coastalTaskId
-        ? await loadFishingAggregate(runStartedAt.get(instanceId) ?? startedAt, endedAt, 'coastal_progress', coastalTaskId)
+      : taskId
+        ? await loadFishingAggregate(
+            runStartedAt.get(instanceId) ?? startedAt, endedAt, progress?.scope ?? 'coastal_progress', taskId,
+          )
       : status === 'progress'
         ? await loadFishingAggregate(startedAt, endedAt, 'coastal_progress')
         : await loadFishingAggregate(startedAt, endedAt);

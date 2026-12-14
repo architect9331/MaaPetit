@@ -610,14 +610,17 @@ function isProvenNoFishingActivity(aggregate: FishingAggregate): boolean {
 }
 
 /** 钓鱼账本由 HUD 识别账号，可能与日常任务的账号缓存不同。只凭任务编号和本轮时间跨账本匹配。 */
-async function loadCoastalProgress(
+export type FishingProgressScope = Exclude<FishingScope, 'completed'>;
+
+async function loadTaskProgress(
+  scope: FishingProgressScope,
   start: number, end: number, accountKey: string | null, taskId: number,
 ): Promise<FishingSessionEntry[]> {
   const read = (key: string) => invoke<FishingStatsResponse>('get_fishing_stats', { accountKey: key });
   const key = accountKey ?? 'default';
   const first = await read(key);
   if (first.selected_key !== key) return [];
-  const live = (stats: FishingStatsResponse) => collectFishingSessions(stats, start, end, 'coastal_progress');
+  const live = (stats: FishingStatsResponse) => collectFishingSessions(stats, start, end, scope);
   const current = live(first);
   const startSecond = Math.floor(start / 1000) * 1000;
   const matches = (session: FishingSessionEntry) =>
@@ -642,9 +645,9 @@ export async function loadFishingAggregate(
   taskId?: number | null,
 ): Promise<FishingAggregate | null> {
   try {
-    if (scope === 'coastal_progress' && taskId) {
+    if (scope !== 'completed' && taskId) {
       const accountKey = useAccountStateStore.getState().data?.account_key ?? null;
-      const live = await loadCoastalProgress(runStartMs, runEndMs, accountKey, taskId);
+      const live = await loadTaskProgress(scope, runStartMs, runEndMs, accountKey, taskId);
       if (!live.length || (useAccountStateStore.getState().data?.account_key ?? null) !== accountKey) return null;
       return aggregateFishingSessions(live);
     }

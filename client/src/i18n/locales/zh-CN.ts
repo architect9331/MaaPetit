@@ -2037,7 +2037,7 @@ export default {
     enable: '启用外部通知',
     enableHint: '运行期间可推送进度，结束时可推送结果。',
     sendWhenStopped: '手动停止任务时发送',
-    progressStatsUnavailable: '暂未获取到本次巡逻的钓鱼统计。',
+    progressStatsUnavailable: '暂未获取到本次钓鱼统计。',
     progressTitle: '海岸巡逻钓鱼中',
     stoppedTitle: '任务已手动停止',
     sendWhenComplete: '运行结束且未记录失败时发送',
