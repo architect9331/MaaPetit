@@ -122,16 +122,19 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 
 1. `options/GameKeys.json`
 2. `options/Runtime.json`
-3. `tasks/StartGame.json`
-4. `tasks/Routine.json`
-5. `tasks/Fishing.json`
-6. `tasks/Cooking.json`
-7. `tasks/TreeChopping.json`
-8. `tasks/CloseGame.json`
-9. `tasks/Daily.json`
-10. `tasks/Exploration.json`
-11. `tasks/Presets.json`
-12. `tasks/AutoRecovery.json`
+3. `options/Gathering.json`
+4. `tasks/StartGame.json`
+5. `tasks/Routine.json`
+6. `tasks/Fishing.json`
+7. `tasks/Cooking.json`
+8. `tasks/TreeChopping.json`
+9. `tasks/CloseGame.json`
+10. `tasks/Daily.json`
+11. `tasks/Exploration.json`
+12. `tasks/Gathering.json`
+13. `tasks/Navigation.json`
+14. `tasks/Presets.json`
+15. `tasks/AutoRecovery.json`
 
 ## Presets Reference (`tasks/Presets.json`)
 
@@ -151,7 +154,7 @@ Applying a preset (`applyPreset`) creates only the tasks listed in `preset.task`
 The tables below are excerpts; the complete task and pretask definitions are authoritative in the `tasks/*.json` fragments imported by `interface.json`.
 
 > [!NOTE]
-> `start_game` is declared under `pretask` in `tasks/StartGame.json` rather than `task`. On Windows it runs `./python/python.exe -m maapetit.agent.start_game`. In `config/mxu-MaaPetit.json` and `ai/mcp_server.py`, its task identifier is prefixed as `__MXU_PRETASK__start_game`. Resident Assist (`MaaPetit_Exploration`) runs from its dedicated sidebar toggle rather than a queue `task` entry, reading its Assist switches from `tasks/Exploration.json`.
+> `start_game` is declared under `pretask` in `tasks/StartGame.json` rather than `task`. On Windows it runs `./python/python.exe -m maapetit.agent.start_game`. In `config/mxu-MaaPetit.json` and `src/maapetit/mcp.py`, its task identifier is prefixed as `__MXU_PRETASK__start_game`. Resident Assist (`MaaPetit_Exploration`) runs from its dedicated sidebar toggle rather than a queue `task` entry, reading its Assist switches from `tasks/Exploration.json`.
 
 | Name | Source File | Pipeline `entry` | Group | Default Check | Options |
 | --- | --- | --- | --- | --- | --- |
@@ -177,13 +180,13 @@ The tables below are excerpts; the complete task and pretask definitions are aut
 
 ## Option Types & Stored Config Representation
 
-Each entry in an `option` map uses one of four schema types (`select` is assumed if `type` is omitted; `ai/mcp_server.py` also accepts `hotkey` objects following the `input` field layout). Task-level values are stored under `instances[].tasks[].optionValues` in `config/mxu-MaaPetit.json`; global options live under root `globalOptionValues`.
+Each entry in an `option` map uses one of four schema types (`select` is assumed if `type` is omitted; `src/maapetit/mcp.py` also accepts `hotkey` objects following the `input` field layout). Task-level values are stored under `instances[].tasks[].optionValues` in `config/mxu-MaaPetit.json`; global options live under root `globalOptionValues`.
 
 | Schema `type` | Schema Fields | Stored Shape in `config/mxu-MaaPetit.json` | `pipeline_override` Mechanism |
 | --- | --- | --- | --- |
 | `select` | `default_case` (`string`), `cases[]` (`name`, `label`, optional child `option[]`, `pipeline_override`) | `{"type": "select", "caseName": "<case>"}` | Applies the selected case's `pipeline_override` |
 | `switch` | `default_case` (`"Yes"` or `"No"`), `cases[]` (`Yes` / `No` with `pipeline_override`) | `{"type": "switch", "value": true \| false}` | UI & MCP store boolean `value` and map `true -> "Yes"`, `false -> "No"` when applying case overrides |
-| `checkbox` | `default_case` (`string[]`), `cases[]` (`name`, `label`, `pipeline_override`) | `{"type": "checkbox", "caseNames": ["..."]}` | Merges `pipeline_override` blocks from every checked case in the order the `cases` are defined (independent of selection order) |
+| `checkbox` | `default_case` (`string[]`), `cases[]` (`name`, `label`, `pipeline_override`) | `{"type": "checkbox", "caseNames": ["..."]}` | Appends `pipeline_override` blocks from every checked case in the order the `cases` are defined (independent of selection order); for ordinary tasks, `client/src/utils/pipelineOverride.ts` deep-merges object-typed `custom_action_param` per node while preserving MaaFramework sequential replacement for all other Pipeline fields |
 | `input` | `inputs[]` (`name`, `label`, `default`, optional `pipeline_type`, regex `verify`, `pattern_msg`), optional `min_filled`, `min_filled_msg`, `pipeline_override` | `{"type": "input", "values": {"<field>": "<text>"}}` | Interpolates `{field_name}` placeholders inside the option's `pipeline_override` (`pipeline_type: "int"` falls back to `0` when empty; `verify` checks non-empty values when `min_filled > 0`) |
 
 Cases on `select` and `switch` options can declare nested `option: ["ChildOptionKey"]` arrays (for example, `CoastalFishing_CustomStop` case `Yes` reveals `CoastalFishing_CustomStopLimits`). Resolvers traverse nested `cases[].option` recursively when collecting a task's valid option keys.
@@ -202,6 +205,11 @@ Cases on `select` and `switch` options can declare nested `option: ["ChildOption
 | `TaskKeepAwake` | `options/Runtime.json` (`runtime_behavior`, Windows only) | `select` | `Off`, `System`, `Display` | `"System"` | — |
 | `GameDisplayProfile` | `options/Runtime.json` (`runtime_behavior`) | `select` | `Windowed16x9`, `Fullscreen16x10`, `Ultrawide` | `"Windowed16x9"` | `MaaPetit_DisplayProfile` |
 | `MouseMotionSpeed` | `options/Runtime.json` (`runtime_behavior`) | `select` | `Instant`, `Brisk`, `Natural`, `Relaxed` | `"Instant"` | `MaaPetit_MouseMotion` |
+| `DirectMLAcceleration` | `options/Runtime.json` (`runtime_behavior`) | `switch` | `Yes`, `No` | `"No"` | `MaaPetit_DirectMLAcceleration` |
+| `NetworkReconnect` | `options/Runtime.json` (`runtime_behavior`) | `switch` | `Yes` (reveals `NetworkReconnectLimits`), `No` | `"Yes"` | `MaaPetit_NetworkReconnect` |
+| `NetworkReconnectLimits` | `options/Runtime.json` (child of `NetworkReconnect`) | `input` | `max_retries` (1–20, `int`), `max_wait_seconds` (10–600, `int`) | `"3"` / `"90"` | `MaaPetit_NetworkReconnect` |
+| `PlayerPositionCalibration` | `options/Runtime.json` (`runtime_behavior`) | `select` | `ImageRecognition`, `AxisIntersection` | `"ImageRecognition"` | `MaaPetit_PlayerPositionCalibration` |
+| `AssistPickupMode` | `tasks/Exploration.json` (`pickup_assist`) | `select` | `tap`, `hold`, `step_forward` | `"tap"` | `MaaPetit_Assist_PickupFilter` |
 | `AssistPickupAllowPick` | `tasks/Exploration.json` (`pickup_assist`) | `switch` | `Yes`, `No` | `"Yes"` | `MaaPetit_Assist_PickupFilter` |
 | `AssistPickupAllowHarvest` | `tasks/Exploration.json` (`pickup_assist`) | `switch` | `Yes`, `No` | `"No"` | `MaaPetit_Assist_PickupFilter` |
 | `AssistPickupAllowSnowball` | `tasks/Exploration.json` (`pickup_assist`) | `switch` | `Yes`, `No` | `"No"` | `MaaPetit_Assist_PickupFilter` |
@@ -209,7 +217,7 @@ Cases on `select` and `switch` options can declare nested `option: ["ChildOption
 | `AssistPickupWhitelist` | `tasks/Exploration.json` (`pickup_assist`) | `input` | `keywords` (string) | `""` | `MaaPetit_Assist_PickupFilter` |
 | `AssistPickupBlacklist` | `tasks/Exploration.json` (`pickup_assist`) | `input` | `keywords` (string) | `""` | `MaaPetit_Assist_PickupFilter` |
 
-`options/GameKeys.json` also defines four per-task keybind selectors (`GameKey_Phone` default `"esc"` with `esc|tab|p|f1`; `GameKey_Map` default `"m"` with `m|tab|g`; `GameKey_Backpack` default `"e"` with `e|b|i|tab`; `GameKey_Interact` default `"f"` with `f|e`). Note that `set_game_keys` in `ai/mcp_server.py` only modifies keys present in `global_option` that start with `GameKey` (currently `GameKey_Skip`).
+`options/GameKeys.json` also defines four per-task keybind selectors (`GameKey_Phone` default `"esc"` with `esc|tab|p|f1`; `GameKey_Map` default `"m"` with `m|tab|g`; `GameKey_Backpack` default `"e"` with `e|b|i|tab`; `GameKey_Interact` default `"f"` with `f|e`). Note that `set_game_keys` in `src/maapetit/mcp.py` only modifies keys present in `global_option` that start with `GameKey` (currently `GameKey_Skip`).
 
 ### Resident Assist Switches (`tasks/Exploration.json`)
 
@@ -222,6 +230,7 @@ All Resident Assist items are `switch` options (`Yes` / `No`) overriding their c
 | `AssistFishing` | Auto-Reel Fishing | `"No"` | `MaaPetit_Assist_Fishing` |
 | `AssistAutoEat` | Auto-Eat Food | `"No"` | `MaaPetit_Assist_AutoEat` |
 | `AssistAutoJump` | Auto-Jump | `"No"` | `MaaPetit_Assist_AutoJump` |
+| `AssistAutoSprint` | Auto-Sprint | `"No"` | `MaaPetit_Assist_AutoSprint` |
 | `AssistAutoCatch` | Auto-Clamming | `"No"` | `MaaPetit_Assist_AutoCatch` |
 | `AssistAutoBug` | Auto-Bug Catching | `"No"` | `MaaPetit_Assist_AutoBug` |
 | `AssistHarvestStats` | Resident Harvest Stats | `"Yes"` | `MaaPetit_Assist_HarvestStats` |
