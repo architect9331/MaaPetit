@@ -3,6 +3,7 @@
 //! 为 HTTP 服务器提供 interface.json 和配置文件的内存缓存，
 //! 与现有 MaaState 并列，由 `app.manage()` 注入。
 
+use super::config_secrets::{self, Operation};
 use chrono::{Local, NaiveDateTime};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -91,6 +92,8 @@ pub struct AppConfigState {
     pub(crate) project_name: Option<String>,
     /// 当前 MXU 配置（原始 JSON，启动时从磁盘加载，变更时写回）
     config: Mutex<Snapshot>,
+    /// Preserve unreadable credentials until the key is restored and the host reopened.
+    blocked: bool,
     /// 配置损坏自愈的结果，等前端取走后清空
     recovery_notice: Mutex<Option<ConfigRecoveryNotice>>,
     /// 下一次允许尝试滚动备份的时刻，仅作为廉价的提前返回缓存
@@ -181,6 +184,7 @@ impl AppConfigState {
             translations: HashMap::new(),
             project_name: None,
             config: Mutex::default(),
+            blocked: false,
             recovery_notice: Mutex::default(),
             next_backup_allowed_at: Mutex::default(),
         };
@@ -206,6 +210,31 @@ impl AppConfigState {
         &self.data
     }
 
+    /// Return editable values only to the local desktop. Never publish this copy.
+    pub fn desktop_config(&self) -> Result<serde_json::Value, String> {
+        if self.blocked {
+            return Err(config_secrets::INVALID.into());
+        }
+        let snapshot = self.snapshot();
+        let mut value = (*snapshot.value).clone();
+        config_secrets::transform(
+            self.project_name.as_deref().unwrap_or_default(),
+            &mut value,
+            Operation::Open,
+        )?;
+        Ok(serde_json::json!({"revision":snapshot.revision, "config":value}))
+    }
+
+    /// Legacy inputs are encoded differently from new desktop submissions.
+    fn seal_loaded(&self, config: &mut serde_json::Value) -> Result<(), String> {
+        let project = self.project_name.as_deref().unwrap_or_default();
+        config_secrets::transform(project, config, Operation::MigrateStored)?;
+        if let Some(pi) = self.interface() {
+            config_secrets::protect_inputs(project, pi, config)?;
+        }
+        Ok(())
+    }
+
     /// Read configuration during construction.
     fn load_config(&mut self, data_dir: &Path) {
         let project_name = &self.project_name;
@@ -219,7 +248,22 @@ impl AppConfigState {
                         log::error!("AppConfigState: config is corrupt (empty or all-NUL bytes)");
                     } else {
                         match serde_json::from_str::<serde_json::Value>(&content) {
-                            Ok(config) if is_valid_mxu_config(&config) => {
+                            Ok(mut config) if is_valid_mxu_config(&config) => {
+                                let original = config.clone();
+                                if let Err(error) = self.seal_loaded(&mut config) {
+                                    log::error!("Configuration unavailable: {error}");
+                                    self.blocked = true;
+                                    return;
+                                }
+                                if config != original && self._writer.is_some() {
+                                    if let Err(error) = serde_json::to_string_pretty(&config)
+                                        .map_err(|e| e.to_string())
+                                        .and_then(|text| atomic_write_config(&config_path, &text))
+                                    {
+                                        log::error!("Cannot persist credential migration: {error}");
+                                        self.blocked = true;
+                                    }
+                                }
                                 log::info!("AppConfigState: config loaded from {:?}", config_path);
                                 self.config
                                     .get_mut()
@@ -271,7 +315,7 @@ impl AppConfigState {
     /// 按时间从新到旧逐个校验，取第一份有效的。必须能继续往前退——同一次崩溃很可能
     /// 把最新那份备份也一起打成全零。
     fn try_recover_config(
-        &self,
+        &mut self,
         data_path: &Path,
         config_filename: &str,
         config_path: &Path,
@@ -310,7 +354,7 @@ impl AppConfigState {
                 continue;
             }
 
-            let parsed = match serde_json::from_str::<serde_json::Value>(&content) {
+            let mut parsed = match serde_json::from_str::<serde_json::Value>(&content) {
                 Ok(v) if is_valid_mxu_config(&v) => v,
                 _ => {
                     log::warn!(
@@ -321,6 +365,12 @@ impl AppConfigState {
                 }
             };
 
+            if let Err(error) = self.seal_loaded(&mut parsed) {
+                log::error!("Backup credentials unavailable: {error}");
+                self.blocked = true;
+                return None;
+            }
+            let content = serde_json::to_string_pretty(&parsed).ok()?;
             // 写回磁盘，让随后读盘的前端直接拿到好文件；写失败也仍然可以用内存里这份
             if let Err(e) = atomic_write_config(config_path, &content) {
                 log::error!("AppConfigState: failed to restore config to disk: {}", e);
@@ -416,7 +466,7 @@ impl AppConfigState {
     }
 
     /// 保存配置到磁盘并更新内存
-    pub fn commit(&self, revision: u64, config: serde_json::Value) -> Result<u64, CommitError> {
+    pub fn commit(&self, revision: u64, mut config: serde_json::Value) -> Result<u64, CommitError> {
         let mut current = self.config.lock().map_err(|e| e.to_string())?;
         if current.revision != revision {
             return Err(CommitError::Conflict {
@@ -426,6 +476,14 @@ impl AppConfigState {
         if !is_valid_mxu_config(&config) {
             return Err(CommitError::Invalid("配置结构无效"));
         }
+        if self.blocked {
+            return Err(CommitError::Invalid(config_secrets::INVALID));
+        }
+        let project = self.project_name.as_deref().unwrap_or_default();
+        if let Some(pi) = self.interface() {
+            config_secrets::protect_inputs(project, pi, &mut config)?;
+        }
+        config_secrets::transform(project, &mut config, Operation::Seal)?;
         let next = revision
             .checked_add(1)
             .ok_or(CommitError::Invalid("版本已耗尽"))?;
@@ -988,6 +1046,45 @@ mod backup_sanitize_tests {
 #[cfg(test)]
 mod transaction_tests {
     use super::*;
+
+    #[test]
+    fn sealed_snapshot_survives_reopen_and_rejects_corrupt_envelopes() {
+        let root = std::env::temp_dir().join(format!(
+            "mp-sealed-{}-{}",
+            std::process::id(),
+            Local::now().timestamp_micros()
+        ));
+        let state = AppConfigState::acquire(&root, &root).unwrap();
+        let mut config = default_config();
+        config["settings"]["externalNotification"] = serde_json::json!({"configs":[{"id":"demo","type":"customWebhook","url":"private-sample"}]});
+        state.commit(0, config).unwrap();
+        let sealed = state.snapshot();
+        assert!(!sealed.value.to_string().contains("private-sample"));
+        assert!(sealed.value.to_string().contains("enc:v2:"));
+        assert!(!state.web_config().to_string().contains("enc:v2:"));
+        drop(state);
+        let state = AppConfigState::acquire(&root, &root).unwrap();
+        assert_eq!(state.snapshot().value, sealed.value);
+        assert_eq!(
+            state.desktop_config().unwrap()["config"]["settings"]["externalNotification"]
+                ["configs"][0]["url"],
+            "private-sample"
+        );
+        let mut tampered = (*sealed.value).clone();
+        tampered["settings"]["externalNotification"]["configs"][0]["id"] = "other".into();
+        assert!(state.commit(0, tampered.clone()).is_err());
+        assert_eq!(state.snapshot().revision, 0);
+        drop(state);
+        let path = root.join("config").join(make_config_filename(None));
+        let bytes = serde_json::to_vec(&tampered).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let blocked = AppConfigState::acquire(&root, &root).unwrap();
+        assert!(blocked.desktop_config().is_err());
+        assert!(blocked.commit(0, default_config()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        drop(blocked);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn concurrent_edits_commit_only_one_generation() {

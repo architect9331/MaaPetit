@@ -103,16 +103,11 @@ impl Options<'_> {
                         let secret = saved["encryptedValues"][name]
                             .as_str()
                             .map(|encoded| {
-                                let prefix = self.project["name"]
-                                    .as_str()
-                                    .filter(|v| !v.is_empty())
-                                    .map_or_else(
-                                        || "MXU-INPUT".to_owned(),
-                                        |name| format!("MXU-INPUT-{name}"),
-                                    );
-                                maapetit_config::decrypt_legacy_secret(
+                                maapetit_config::input_secret(
+                                    self.project["name"].as_str().unwrap_or_default(),
+                                    key,
+                                    name,
                                     encoded,
-                                    &format!("{prefix}-{key}-{name}"),
                                 )
                                 .map_err(|_| format!("无法读取 {key}.{name}"))
                             })

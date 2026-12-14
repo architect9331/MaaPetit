@@ -986,9 +986,8 @@ pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String
 // ============================================================================
 
 #[tauri::command]
-pub fn read_config(state: State<'_, Arc<AppConfigState>>) -> serde_json::Value {
-    let snapshot = state.snapshot();
-    serde_json::json!({"revision":snapshot.revision,"config":&*snapshot.value})
+pub fn read_config(state: State<'_, Arc<AppConfigState>>) -> Result<serde_json::Value, String> {
+    state.desktop_config()
 }
 
 /// Commit before notifying subscribers.

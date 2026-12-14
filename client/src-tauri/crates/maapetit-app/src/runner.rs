@@ -91,26 +91,8 @@ pub(super) fn channel(
     value: &Value,
     project: Option<&str>,
 ) -> Option<maapetit_notification::NotificationConfig> {
-    let mut channel: maapetit_notification::NotificationConfig =
-        serde_json::from_value(value.clone()).ok()?;
-    let key = project.filter(|s| !s.is_empty()).map_or_else(
-        || "MXU-NOTIFICATION".to_owned(),
-        |name| format!("MXU-NOTIFICATION-{name}"),
-    );
-    for field in [
-        &mut channel.url,
-        &mut channel.body,
-        &mut channel.headers,
-        &mut channel.app_secret,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if let Some(encoded) = field.strip_prefix("enc:v1:") {
-            *field = maapetit_config::decrypt_legacy_secret(encoded, &key).ok()?;
-        }
-    }
-    Some(channel)
+    let opened = maapetit_config::notification(project.unwrap_or_default(), value).ok()?;
+    serde_json::from_value(opened).ok()
 }
 
 /// Borrow host-owned services for the lifetime of a scheduled run.

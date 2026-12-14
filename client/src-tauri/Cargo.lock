@@ -3067,8 +3067,10 @@ dependencies = [
 name = "maapetit-config"
 version = "2.7.1-maapetit.25"
 dependencies = [
+ "aes-gcm",
  "base64 0.22.1",
  "chrono",
+ "getrandom 0.2.17",
  "log",
  "maapetit-credentials",
  "maapetit-storage",

@@ -31,7 +31,13 @@ pub async fn action(
         maa,
         id.into(),
         program.into(),
-        action["args"].as_str().unwrap_or_default().into(),
+        maapetit_config::action_arguments(
+            project
+                .interface()
+                .and_then(|pi| pi["name"].as_str())
+                .unwrap_or_default(),
+            action["args"].as_str().unwrap_or_default(),
+        )?,
         Some(project.base().to_string_lossy().into_owned()),
         action["waitForExit"].as_bool().unwrap_or(true),
         action["useCmd"].as_bool(),

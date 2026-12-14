@@ -144,7 +144,7 @@ pub struct MigrationReport {
     pub migrated: Vec<CredentialKind>,
 }
 
-fn normalize_project(project: &str) -> String {
+pub(super) fn normalize_project(project: &str) -> String {
     let trimmed = project.trim();
     if trimmed.is_empty() {
         "default".to_string()
@@ -313,21 +313,33 @@ fn apply_metadata(
 /// 返回删除的字段数量。保留 `credentialStorage` / `credentialVersion` 等非敏感元数据，
 /// 但 `*Last4`、`*Configured` 也一并删除，避免备份泄露凭据是否存在及其尾号。
 pub fn strip_credential_fields(value: &mut Value) -> usize {
+    super::config_secrets::remove_legacy_webhooks(value) + scrub_fields(value, "")
+}
+
+// Keep authenticated envelopes for local rollback. Legacy XOR and plaintext never go into backups.
+fn scrub_fields(value: &mut Value, parent: &str) -> usize {
     match value {
         Value::Object(map) => {
             let mut removed = 0;
-            let keys: Vec<String> = map.keys().cloned().collect();
-            for key in keys {
-                if is_credential_key(&key) {
-                    map.remove(&key);
+            map.retain(|key, child| {
+                let text = child.as_str().unwrap_or_default();
+                let empty_string = child.as_str().is_some_and(str::is_empty);
+                let sensitive = parent == "encryptedValues"
+                    || matches!(key.as_str(), "appSecret" | "headers" | "body" | "args")
+                    || key == "url" && (parent != "proxy" || text.contains('@'));
+                if key == "runResultWebhook"
+                    || is_credential_key(key)
+                    || sensitive && !empty_string && !text.starts_with("enc:v2:")
+                {
                     removed += 1;
-                } else if let Some(child) = map.get_mut(&key) {
-                    removed += strip_credential_fields(child);
+                    return false;
                 }
-            }
+                removed += scrub_fields(child, key);
+                true
+            });
             removed
         }
-        Value::Array(items) => items.iter_mut().map(strip_credential_fields).sum(),
+        Value::Array(items) => items.iter_mut().map(|v| scrub_fields(v, parent)).sum(),
         _ => 0,
     }
 }
@@ -783,13 +795,13 @@ fn restore_previous(account: &str, previous: Option<&str>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::sync::Mutex;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[derive(Default)]
-    struct MemoryStore {
+    pub(crate) struct MemoryStore {
         entries: Mutex<HashMap<String, String>>,
         fail_set: bool,
         fail_get: bool,

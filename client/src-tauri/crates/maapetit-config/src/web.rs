@@ -223,7 +223,6 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
         let old = previous(&previous_settings["configs"], item);
         let (fields, secret) = match item["type"].as_str() {
             Some("customWebhook") => (&["url", "headers", "body"][..], "url"),
-            Some("legacyWebhook") => (&["url"][..], "url"),
             Some("qqBot") => (
                 &["appId", "appSecret", "userOpenid", "format"][..],
                 "appSecret",
@@ -587,7 +586,11 @@ mod tests {
         let snapshot = store.snapshot();
         assert_eq!(snapshot.value["instances"][0]["preActions"], json!([]));
         let copied = &snapshot.value["instances"][1]["preActions"][0];
-        assert_eq!(copied["args"], "private");
+        assert!(copied["args"].as_str().unwrap().starts_with("enc:v2:"));
+        assert_eq!(
+            store.desktop_config().unwrap()["config"]["instances"][1]["preActions"][0]["args"],
+            "private"
+        );
         assert_eq!(copied["program"], "local.exe");
         assert!(copied["useCmd"].is_null());
         assert!(!store.web_config().to_string().contains("private"));
