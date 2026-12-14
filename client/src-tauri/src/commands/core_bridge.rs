@@ -16,7 +16,7 @@ use maapetit_core::commands::{
         AggregatorMutateResponse, AggregatorState,
     },
     app_config::{self, AppConfigState, ConfigRecoveryNotice},
-    config_secrets,
+    config_secrets::{OpenConfigResponse, SecretLockStatus},
     credential::{self, CredentialStatus},
     download::{self, GitHubFetchError},
     file_ops::{self, ExportClientContext},
@@ -724,8 +724,15 @@ pub fn clear_instance_logs(
 pub fn open_config_secrets(
     state: State<'_, Arc<AppConfigState>>,
     config: Value,
-) -> Result<Value, String> {
-    state.transform_config(config, config_secrets::Operation::Open)
+) -> Result<OpenConfigResponse, String> {
+    Ok(state.open_config_lenient(config))
+}
+
+#[tauri::command]
+pub fn load_desktop_config(
+    state: State<'_, Arc<AppConfigState>>,
+) -> Result<OpenConfigResponse, String> {
+    state.load_desktop_config()
 }
 
 #[tauri::command]
@@ -978,8 +985,16 @@ pub fn save_desktop_config(
     events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<AppConfigState>>,
     config: serde_json::Value,
-) -> Result<(), String> {
+) -> Result<SecretLockStatus, String> {
     app_config::save_desktop_config_impl(&events, &state, config)
+}
+
+#[tauri::command]
+pub fn reset_locked_config_secrets(
+    events: State<'_, Arc<EventBus>>,
+    state: State<'_, Arc<AppConfigState>>,
+) -> Result<OpenConfigResponse, String> {
+    app_config::reset_locked_config_secrets_impl(&events, &state)
 }
 
 #[tauri::command]

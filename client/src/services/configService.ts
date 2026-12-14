@@ -4,6 +4,15 @@ import { loggers } from '@/utils/logger';
 import { parseJsonc, parseJsoncStrict } from '@/utils/jsonc';
 import { joinPath, isTauri, getCacheDir } from '@/utils/paths';
 import { apiGet, apiPut } from '@/utils/backendApi';
+import {
+  parseSecretErrorKindFromMessage,
+  stripSecretErrorPrefix,
+  type LockedSecretEntry,
+  type OpenConfigResponse,
+  type SaveConfigResult,
+  type SecretErrorKind,
+  type SecretLockStatus,
+} from '@/utils/lockedSecrets';
 
 const log = loggers.config;
 
@@ -190,52 +199,61 @@ function getConfigPathSync(dataPath: string, projectName?: string): string {
  * @param basePath 基础路径（exe 所在目录）
  * @param projectName 项目名称（来自 interface.json 的 name 字段）
  */
-export async function loadConfig(basePath: string, projectName?: string): Promise<MxuConfig> {
-  if (isTauri()) {
-    const configPath = getConfigPathSync(basePath, projectName);
+function parseWebApiError(err: unknown): { errorKind?: SecretErrorKind; errorMessage?: string } {
+  const raw = err instanceof Error ? err.message : String(err);
+  const idx = raw.indexOf('{');
+  if (idx >= 0) {
+    try {
+      const parsed = JSON.parse(raw.slice(idx)) as {
+        error?: string;
+        errorKind?: SecretErrorKind;
+      };
+      return {
+        errorKind: parsed.errorKind,
+        errorMessage: parsed.error,
+      };
+    } catch {
+      // ignore non-JSON tail
+    }
+  }
+  return { errorMessage: raw };
+}
 
+export async function loadConfig(
+  basePath: string,
+  projectName?: string,
+): Promise<OpenConfigResponse> {
+  if (isTauri()) {
     // 旧版本备份可能含明文或可逆的 CDK / GitHub Token；启动时先清理，避免恢复时带回来。
     await scrubCredentialFieldsFromBackups(projectName);
 
-    log.debug('加载配置, 路径:', configPath);
-
-    const { readTextFile, exists } = await import('@tauri-apps/plugin-fs');
-
-    if (await exists(configPath)) {
-      let content: string | null = null;
-      try {
-        content = await readTextFile(configPath);
-      } catch (err) {
-        log.warn('读取配置文件失败:', err);
-      }
-
-      if (content !== null) {
-        if (isCorruptContent(content)) {
-          log.error('配置文件已损坏：内容为空或全为 NUL 字节');
-        } else {
-          // parseJsonc 解析失败时返回 undefined 而不抛异常，必须校验后再返回，
-          // 否则 undefined 会一路传到调用方访问 config.instances 时才炸。
-          const parsed = parseJsonc<MxuConfig>(content, configPath);
-          if (isValidMxuConfig(parsed)) {
-            log.info('配置加载成功');
-            return openConfigSecrets(parsed);
-          }
-          log.error('配置文件结构无效');
-        }
-      }
-
-      // Rust 已在启动时验证备份并尝试恢复。仍不可读时禁止用默认配置覆盖。
-      throw new Error('配置读取失败，请检查原文件、备份和系统凭据库');
-    } else {
-      log.info('配置文件不存在，使用默认配置');
+    const { invoke } = await import('@tauri-apps/api/core');
+    const opened = await invoke<OpenConfigResponse>('load_desktop_config');
+    if (opened && isValidMxuConfig(opened.config)) {
+      log.info('配置加载成功（桌面端后端权威快照）');
+      return {
+        config: opened.config,
+        lockedSecrets: Array.isArray(opened.lockedSecrets) ? opened.lockedSecrets : [],
+        storeError: opened.storeError ?? null,
+      };
     }
+    throw new Error('配置读取失败，请检查原文件、备份和系统凭据库');
   } else {
-    // 浏览器环境：优先从后端 HTTP API 获取（Tauri 进程运行时提供权威配置）
+    // 浏览器环境：并发从后端 HTTP API 获取权威配置与锁定状态
     try {
-      const config = await apiGet<MxuConfig>('/config');
+      const [config, status] = await Promise.all([
+        apiGet<MxuConfig>('/config'),
+        apiGet<SecretLockStatus>('/config/secret-status').catch(
+          (): SecretLockStatus => ({ lockedSecrets: [], storeError: null }),
+        ),
+      ]);
       if (isValidMxuConfig(config)) {
         log.info('配置加载成功（后端 HTTP API）');
-        return config;
+        return {
+          config,
+          lockedSecrets: Array.isArray(status?.lockedSecrets) ? status.lockedSecrets : [],
+          storeError: status?.storeError ?? null,
+        };
       }
     } catch {
       // API 不可用，继续尝试静态文件
@@ -254,7 +272,7 @@ export async function loadConfig(basePath: string, projectName?: string): Promis
           const config = parseJsonc<MxuConfig>(content, fetchPath);
           if (isValidMxuConfig(config)) {
             log.info('配置加载成功（浏览器环境静态文件）');
-            return config;
+            return { config, lockedSecrets: [], storeError: null };
           }
         }
       }
@@ -263,7 +281,7 @@ export async function loadConfig(basePath: string, projectName?: string): Promis
     }
   }
 
-  return defaultConfig;
+  return { config: defaultConfig, lockedSecrets: [], storeError: null };
 }
 
 /**
@@ -276,7 +294,7 @@ export function saveConfig(
   basePath: string,
   config: MxuConfig,
   projectName?: string,
-): Promise<boolean> {
+): Promise<SaveConfigResult> {
   const queueKey = isTauri()
     ? `tauri:${getConfigPathSync(basePath, projectName)}`
     : `web:${projectName ?? ''}`;
@@ -293,40 +311,74 @@ export function saveConfig(
   return current;
 }
 
-async function saveConfigInternal(config: MxuConfig): Promise<boolean> {
+async function saveConfigInternal(config: MxuConfig): Promise<SaveConfigResult> {
   if (!isTauri()) {
     // WebUI 只向后端保存，失败后保留脏状态。
     try {
       markSelfSave();
-      await apiPut<{ ok: boolean }>('/config', config);
+      const res = await apiPut<{
+        ok: boolean;
+        lockedSecrets?: LockedSecretEntry[];
+        storeError?: string | null;
+      }>('/config', config);
       log.debug('配置已通过后端 API 保存');
-      return true;
-    } catch {
+      return {
+        ok: true,
+        lockedSecrets: Array.isArray(res?.lockedSecrets) ? res.lockedSecrets : undefined,
+        storeError: res?.storeError ?? null,
+      };
+    } catch (err) {
       consumeSelfSave();
-      log.warn('配置保存失败，后端 API 不可用');
-      return false;
+      const parsed = parseWebApiError(err);
+      log.warn('配置保存失败:', parsed.errorMessage ?? err);
+      return {
+        ok: false,
+        errorKind: parsed.errorKind,
+        errorMessage: parsed.errorMessage,
+      };
     }
   }
 
   markSelfSave();
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('save_desktop_config', { config });
-    return true;
+    const status = await invoke<SecretLockStatus | null>('save_desktop_config', { config });
+    return {
+      ok: true,
+      lockedSecrets: Array.isArray(status?.lockedSecrets) ? status.lockedSecrets : [],
+      storeError: status?.storeError ?? null,
+    };
   } catch (err) {
     consumeSelfSave();
+    const raw = err instanceof Error ? err.message : String(err);
+    const errorKind = parseSecretErrorKindFromMessage(raw);
+    const errorMessage = stripSecretErrorPrefix(raw);
     log.error('保存配置文件失败:', err);
-    return false;
+    return {
+      ok: false,
+      errorKind,
+      errorMessage,
+    };
   }
 }
 
-// 只向桌面 IPC 提交明文，凭据库错误必须中止本次读写。
-async function openConfigSecrets(config: MxuConfig): Promise<MxuConfig> {
-  const { invoke } = await import('@tauri-apps/api/core');
+/** 桌面端显式重置当前账户无法解密的锁定敏感字段 */
+export async function resetLockedConfigSecrets(): Promise<OpenConfigResponse> {
+  if (!isTauri()) {
+    throw new Error('仅桌面端支持重置已锁定的加密配置');
+  }
+  markSelfSave();
   try {
-    return await invoke<MxuConfig>('open_config_secrets', { config });
-  } catch (error) {
-    throw new Error(String(error));
+    const { invoke } = await import('@tauri-apps/api/core');
+    const opened = await invoke<OpenConfigResponse>('reset_locked_config_secrets');
+    return {
+      config: opened.config,
+      lockedSecrets: Array.isArray(opened.lockedSecrets) ? opened.lockedSecrets : [],
+      storeError: opened.storeError ?? null,
+    };
+  } catch (err) {
+    consumeSelfSave();
+    throw err;
   }
 }
 
@@ -336,7 +388,7 @@ function formatTimestamp(date: Date): string {
 }
 
 function parseTimestampFromFilename(filename: string): Date | null {
-  const match = filename.match(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})\.json$/);
+  const match = filename.match(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?\.json$/);
   if (!match) return null;
   return new Date(
     Number(match[1]),

@@ -10,7 +10,56 @@ use std::sync::Mutex;
 
 use crate::events::EventBus;
 
-use super::credential_store::OsCredentialStore;
+use super::config_secrets::{OpenConfigResponse, SecretError, SecretErrorKind, SecretLockStatus};
+use super::credential_store::{CredentialStore, OsCredentialStore};
+
+/// 配置保存失败的结构化错误：区分密钥/锁定守卫错误与一般 I/O 或校验错误。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveConfigError {
+    Secret(SecretError),
+    Message(String),
+}
+
+impl SaveConfigError {
+    pub fn error_kind(&self) -> Option<SecretErrorKind> {
+        match self {
+            Self::Secret(err) => Some(err.kind),
+            Self::Message(_) => None,
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Secret(err) => &err.message,
+            Self::Message(msg) => msg,
+        }
+    }
+
+    pub fn to_ipc_string(&self) -> String {
+        match self {
+            Self::Secret(err) => err.to_ipc_string(),
+            Self::Message(msg) => msg.clone(),
+        }
+    }
+}
+
+impl From<SecretError> for SaveConfigError {
+    fn from(value: SecretError) -> Self {
+        Self::Secret(value)
+    }
+}
+
+impl From<String> for SaveConfigError {
+    fn from(value: String) -> Self {
+        Self::Message(value)
+    }
+}
+
+impl From<&str> for SaveConfigError {
+    fn from(value: &str) -> Self {
+        Self::Message(value.to_string())
+    }
+}
 
 /// 备份目录（位于 `{data_path}/cache/` 下）
 const BACKUP_SUBDIR: &str = "config_backup";
@@ -146,9 +195,9 @@ impl AppConfigState {
         &self,
         config: serde_json::Value,
         operation: super::config_secrets::Operation,
-    ) -> Result<(), String> {
+    ) -> Result<SecretLockStatus, SaveConfigError> {
         let _guard = self.write_lock.lock().map_err(|e| e.to_string())?;
-        self.save_config_locked(config, operation)
+        self.save_config_locked_with_store(&OsCredentialStore, config, operation, true)
     }
 
     /// 原子读取、修改、保存配置；`changed` 为 false 时不写盘。
@@ -161,7 +210,8 @@ impl AppConfigState {
         let mut config = self.config.lock().map_err(|e| e.to_string())?.clone();
         let (result, changed) = update(&mut config)?;
         if changed {
-            self.save_config_locked(config, operation)?;
+            self.save_config_locked_with_store(&OsCredentialStore, config, operation, true)
+                .map_err(|e| e.to_ipc_string())?;
         }
         Ok(result)
     }
@@ -171,7 +221,7 @@ impl AppConfigState {
         &self,
         mut config: serde_json::Value,
         operation: super::config_secrets::Operation,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<serde_json::Value, SecretError> {
         super::config_secrets::transform_with_store(
             &OsCredentialStore,
             &self.project_name(),
@@ -179,6 +229,84 @@ impl AppConfigState {
             operation,
         )?;
         Ok(config)
+    }
+
+    /// 桌面端统一配置加载入口：持写锁与磁盘同步（不覆盖损坏保护态），降级解封敏感字段。
+    pub fn load_desktop_config(&self) -> Result<OpenConfigResponse, String> {
+        self.load_desktop_config_with_store(&OsCredentialStore)
+    }
+
+    pub(crate) fn load_desktop_config_with_store(
+        &self,
+        store: &dyn CredentialStore,
+    ) -> Result<OpenConfigResponse, String> {
+        let _guard = self.write_lock.lock().map_err(|e| e.to_string())?;
+        if self.save_blocked.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(super::config_secrets::INVALID.into());
+        }
+        let data_path = self.data_path.lock().map_err(|e| e.to_string())?.clone();
+        if !data_path.is_empty() {
+            let project_name = self.project_name.lock().map_err(|e| e.to_string())?.clone();
+            let config_path = Path::new(&data_path)
+                .join("config")
+                .join(make_config_filename(project_name.as_deref()));
+            if config_path.exists() {
+                match std::fs::read_to_string(&config_path) {
+                    Ok(content) if !is_corrupt_content(&content) => match parse_jsonc(&content) {
+                        Ok(mut disk_config) if is_valid_mxu_config(&disk_config) => {
+                            super::config_secrets::remove_legacy_webhooks(&mut disk_config);
+                            *self.config.lock().map_err(|e| e.to_string())? = disk_config;
+                        }
+                        Ok(_) => {
+                            log::warn!(
+                                "AppConfigState: disk config {:?} has invalid structure; using in-memory snapshot",
+                                config_path
+                            );
+                        }
+                        Err(err) => {
+                            log::warn!(
+                                "AppConfigState: failed to parse disk config {:?}: {}; using in-memory snapshot",
+                                config_path,
+                                err
+                            );
+                        }
+                    },
+                    Ok(_) => {
+                        log::warn!(
+                            "AppConfigState: disk config {:?} looks corrupt; using in-memory snapshot",
+                            config_path
+                        );
+                    }
+                    Err(err) => {
+                        log::warn!(
+                            "AppConfigState: failed to read disk config {:?}: {}; using in-memory snapshot",
+                            config_path,
+                            err
+                        );
+                    }
+                }
+            }
+        }
+        let snapshot = self.config.lock().map_err(|e| e.to_string())?.clone();
+        Ok(super::config_secrets::open_lenient_with_store(
+            store,
+            &self.project_name(),
+            snapshot,
+        ))
+    }
+
+    /// 兼容入口：对传入配置执行降级解封。
+    pub fn open_config_lenient(&self, config: serde_json::Value) -> OpenConfigResponse {
+        super::config_secrets::open_lenient(&self.project_name(), config)
+    }
+
+    /// 查询当前内存配置中的锁定敏感项状态（供 WebUI `GET /api/config/secret-status` 使用）。
+    pub fn secret_lock_status(&self) -> Result<SecretLockStatus, String> {
+        let config = self.config_snapshot()?;
+        Ok(super::config_secrets::inspect_locked(
+            &self.project_name(),
+            &config,
+        ))
     }
 
     /// 从 exe 目录加载 interface.json（含 import 处理）及翻译文件，写入内存
@@ -244,15 +372,6 @@ impl AppConfigState {
                     } else {
                         match parse_jsonc(&content) {
                             Ok(mut config) if is_valid_mxu_config(&config) => {
-                                if self.transform_config(
-                                    config.clone(),
-                                    super::config_secrets::Operation::Open,
-                                )
-                                .is_err()
-                                {
-                                    self.save_blocked
-                                        .store(true, std::sync::atomic::Ordering::Release);
-                                }
                                 if super::config_secrets::remove_legacy_webhooks(&mut config) > 0 {
                                     if let Err(error) = serde_json::to_string_pretty(&config)
                                         .map_err(|error| error.to_string())
@@ -262,6 +381,16 @@ impl AppConfigState {
                                             "Failed to persist retired Webhook removal: {error}"
                                         );
                                     }
+                                }
+                                let lock_status = super::config_secrets::inspect_locked(
+                                    &self.project_name(),
+                                    &config,
+                                );
+                                if !lock_status.locked_secrets.is_empty() {
+                                    log::warn!(
+                                        "AppConfigState: config loaded in degraded mode with {} locked secret field(s)",
+                                        lock_status.locked_secrets.len()
+                                    );
                                 }
                                 log::info!("AppConfigState: config loaded from {:?}", config_path);
                                 *self.config.lock().unwrap() = config;
@@ -333,7 +462,8 @@ impl AppConfigState {
 
             prune_corrupt_files(data_path, config_filename);
         };
-        let mut rejected = false;
+        let mut rejected_malformed = false;
+        let mut fallback_locked_backup: Option<(BackupEntry, serde_json::Value)> = None;
         for backup in list_backups_newest_first(data_path, config_filename) {
             let content = match std::fs::read_to_string(&backup.path) {
                 Ok(c) => c,
@@ -367,14 +497,17 @@ impl AppConfigState {
             };
 
             super::config_secrets::remove_legacy_webhooks(&mut parsed);
-            // 仅验证副本。写回磁盘和缓存的仍是密文。
-            if let Err(error) = self.transform_config(
-                parsed.clone(),
-                super::config_secrets::Operation::Open,
-            ) {
-                rejected = true;
-                if error != super::config_secrets::INVALID {
-                    break;
+            // 全量扫描备份密文，避免前序 KeyMissing 短路掩盖后续 MalformedCiphertext
+            let lock_status = super::config_secrets::inspect_locked(&self.project_name(), &parsed);
+            if !lock_status.locked_secrets.is_empty() {
+                let has_malformed = lock_status
+                    .locked_secrets
+                    .iter()
+                    .any(|entry| entry.reason == SecretErrorKind::MalformedCiphertext);
+                if has_malformed {
+                    rejected_malformed = true;
+                } else if fallback_locked_backup.is_none() {
+                    fallback_locked_backup = Some((backup, parsed));
                 }
                 continue;
             }
@@ -398,7 +531,27 @@ impl AppConfigState {
             return Some(parsed);
         }
 
-        if rejected {
+        if let Some((backup, parsed)) = fallback_locked_backup {
+            let content = serde_json::to_string_pretty(&parsed).ok()?;
+            preserve_corrupt(false);
+            if let Err(e) = atomic_write_config(config_path, &content) {
+                log::error!("AppConfigState: failed to restore config to disk: {}", e);
+                self.save_blocked
+                    .store(true, std::sync::atomic::Ordering::Release);
+                return None;
+            }
+            *self.recovery_notice.lock().unwrap() = Some(ConfigRecoveryNotice {
+                kind: ConfigRecoveryKind::Restored,
+                backup_time: Some(format_backup_display_time(backup.time)),
+            });
+            log::warn!(
+                "AppConfigState: config restored from backup {} in degraded mode (locked secrets preserved)",
+                backup.name
+            );
+            return Some(parsed);
+        }
+
+        if rejected_malformed {
             self.save_blocked
                 .store(true, std::sync::atomic::Ordering::Release);
             log::error!("Cannot authenticate config backups, preserving original file");
@@ -478,7 +631,18 @@ impl AppConfigState {
     }
 
     // WebUI 无权修改桌面通知。读取最新通知与写盘必须持有同一把锁。
-    pub fn save_web_config(&self, mut config: serde_json::Value) -> Result<(), String> {
+    pub fn save_web_config(
+        &self,
+        config: serde_json::Value,
+    ) -> Result<SecretLockStatus, SaveConfigError> {
+        self.save_web_config_with_store(&OsCredentialStore, config)
+    }
+
+    pub(crate) fn save_web_config_with_store(
+        &self,
+        store: &dyn CredentialStore,
+        mut config: serde_json::Value,
+    ) -> Result<SecretLockStatus, SaveConfigError> {
         let _guard = self.write_lock.lock().map_err(|e| e.to_string())?;
         let settings = config["settings"].as_object_mut().ok_or("配置格式错误")?;
         settings.remove("externalNotification");
@@ -488,30 +652,55 @@ impl AppConfigState {
         {
             settings.insert("externalNotification".into(), value.clone());
         }
-        self.save_config_locked(config, super::config_secrets::Operation::Seal)
+        self.save_config_locked_with_store(
+            store,
+            config,
+            super::config_secrets::Operation::Seal,
+            false,
+        )
     }
 
     /// 调用方持有 write_lock，直到磁盘与内存都更新完成。
+    #[cfg(test)]
     fn save_config_locked(
         &self,
         config: serde_json::Value,
         operation: super::config_secrets::Operation,
-    ) -> Result<(), String> {
+    ) -> Result<SecretLockStatus, SaveConfigError> {
+        self.save_config_locked_with_store(&OsCredentialStore, config, operation, true)
+    }
+
+    pub(crate) fn save_config_locked_with_store(
+        &self,
+        store: &dyn CredentialStore,
+        config: serde_json::Value,
+        operation: super::config_secrets::Operation,
+        allow_delete_locked: bool,
+    ) -> Result<SecretLockStatus, SaveConfigError> {
         if self.save_blocked.load(std::sync::atomic::Ordering::Acquire) {
-            return Err(super::config_secrets::INVALID.into());
+            return Err(SaveConfigError::Message(super::config_secrets::INVALID.into()));
         }
-        let config = self.transform_config(config, operation)?;
-        let data_path = self.data_path.lock().unwrap().clone();
+        let baseline = self.config.lock().map_err(|e| e.to_string())?.clone();
+        let (config, lock_status) = super::config_secrets::seal_preserving_locked_with_store(
+            store,
+            &self.project_name(),
+            &baseline,
+            config,
+            operation,
+            allow_delete_locked,
+        )?;
+        let data_path = self.data_path.lock().map_err(|e| SaveConfigError::Message(e.to_string()))?.clone();
         if data_path.is_empty() {
-            return Err("数据路径未初始化".to_string());
+            return Err(SaveConfigError::Message("数据路径未初始化".to_string()));
         }
 
-        let project_name = self.project_name.lock().unwrap().clone();
+        let project_name = self.project_name.lock().map_err(|e| SaveConfigError::Message(e.to_string()))?.clone();
         let config_filename = make_config_filename(project_name.as_deref());
         let config_dir = Path::new(&data_path).join("config");
 
         if !config_dir.exists() {
-            std::fs::create_dir_all(&config_dir).map_err(|e| format!("创建配置目录失败: {}", e))?;
+            std::fs::create_dir_all(&config_dir)
+                .map_err(|e| SaveConfigError::Message(format!("创建配置目录失败: {}", e)))?;
         }
 
         let config_path = config_dir.join(&config_filename);
@@ -530,7 +719,9 @@ impl AppConfigState {
                 .as_array()
                 .is_none_or(|items| !items.is_empty())
             {
-                return Err("拒绝用空实例列表覆盖已有配置".to_string());
+                return Err(SaveConfigError::Message(
+                    "拒绝用空实例列表覆盖已有配置".to_string(),
+                ));
             }
         }
 
@@ -538,14 +729,64 @@ impl AppConfigState {
         // 内含 1 天间隔判定，绝大多数保存会在这里直接返回。
         self.rolling_backup(Path::new(&data_path), &config_filename, &config_path);
 
-        let content =
-            serde_json::to_string_pretty(&config).map_err(|e| format!("序列化配置失败: {}", e))?;
+        let content = serde_json::to_string_pretty(&config)
+            .map_err(|e| SaveConfigError::Message(format!("序列化配置失败: {}", e)))?;
 
-        atomic_write_config(&config_path, &content)?;
+        atomic_write_config(&config_path, &content).map_err(SaveConfigError::Message)?;
 
-        *self.config.lock().unwrap() = config;
+        *self.config.lock().map_err(|e| SaveConfigError::Message(e.to_string()))? = config;
         log::debug!("AppConfigState: config saved to {:?}", config_path);
-        Ok(())
+        Ok(lock_status)
+    }
+
+    /// 显式重置当前账户无法解密的锁定敏感字段：先强制落盘唯一备份（失败即中止），
+    /// 再清空锁定密文并原子写盘。
+    pub(crate) fn reset_locked_secrets_with_store(
+        &self,
+        store: &dyn CredentialStore,
+    ) -> Result<OpenConfigResponse, String> {
+        let _guard = self.write_lock.lock().map_err(|e| e.to_string())?;
+        if self.save_blocked.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(super::config_secrets::INVALID.into());
+        }
+        let data_path = self.data_path.lock().map_err(|e| e.to_string())?.clone();
+        if data_path.is_empty() {
+            return Err("数据路径未初始化".to_string());
+        }
+        let project_name = self.project_name.lock().map_err(|e| e.to_string())?.clone();
+        let config_filename = make_config_filename(project_name.as_deref());
+        let config_dir = Path::new(&data_path).join("config");
+        if !config_dir.exists() {
+            std::fs::create_dir_all(&config_dir).map_err(|e| format!("创建配置目录失败: {}", e))?;
+        }
+        let config_path = config_dir.join(&config_filename);
+
+        let mut current = self.config.lock().map_err(|e| e.to_string())?.clone();
+        let backup_source = if config_path.exists() {
+            std::fs::read_to_string(&config_path)
+                .map_err(|e| format!("重置前读取原配置失败，已中止操作: {}", e))?
+        } else {
+            serde_json::to_string_pretty(&current)
+                .map_err(|e| format!("序列化原配置失败，已中止操作: {}", e))?
+        };
+        let backup_name = write_backup_unique(Path::new(&data_path), &config_filename, &backup_source)
+            .map_err(|e| format!("重置前创建安全备份失败，已中止操作: {}", e))?;
+        log::info!(
+            "AppConfigState: pre-reset backup written {}",
+            backup_name
+        );
+        prune_backups(Path::new(&data_path), &config_filename);
+
+        let opened = super::config_secrets::reset_locked_with_store(
+            store,
+            &self.project_name(),
+            &mut current,
+        );
+        let content =
+            serde_json::to_string_pretty(&current).map_err(|e| format!("序列化配置失败: {}", e))?;
+        atomic_write_config(&config_path, &content)?;
+        *self.config.lock().map_err(|e| e.to_string())? = current;
+        Ok(opened)
     }
 }
 
@@ -562,12 +803,24 @@ pub fn save_desktop_config_impl(
     events: &EventBus,
     state: &AppConfigState,
     config: serde_json::Value,
-) -> Result<(), String> {
-    state.save_config(config, super::config_secrets::Operation::Seal)?;
+) -> Result<SecretLockStatus, String> {
+    let status = state
+        .save_config(config, super::config_secrets::Operation::Seal)
+        .map_err(|e| e.to_ipc_string())?;
 
     super::utils::emit_config_changed(events);
 
-    Ok(())
+    Ok(status)
+}
+
+/// 桌面端显式重置当前账户无法解密的锁定加密配置
+pub fn reset_locked_config_secrets_impl(
+    events: &EventBus,
+    state: &AppConfigState,
+) -> Result<OpenConfigResponse, String> {
+    let opened = state.reset_locked_secrets_with_store(&OsCredentialStore)?;
+    super::utils::emit_config_changed(events);
+    Ok(opened)
 }
 
 /// 取走并清空配置自愈通知（前端启动时调用一次）
@@ -636,7 +889,17 @@ fn make_backup_prefix(config_filename: &str) -> String {
 
 fn parse_backup_timestamp(filename: &str, prefix: &str) -> Option<NaiveDateTime> {
     let stem = filename.strip_prefix(prefix)?.strip_suffix(".json")?;
-    NaiveDateTime::parse_from_str(stem, BACKUP_TIMESTAMP_FORMAT).ok()
+    let ts_part = match stem.rsplit_once('-') {
+        Some((head, tail))
+            if !tail.is_empty()
+                && tail.bytes().all(|b| b.is_ascii_digit())
+                && head.len() == 15 =>
+        {
+            head
+        }
+        _ => stem,
+    };
+    NaiveDateTime::parse_from_str(ts_part, BACKUP_TIMESTAMP_FORMAT).ok()
 }
 
 /// 供前端展示的备份时间
@@ -666,7 +929,7 @@ fn list_backups_newest_first(data_path: &Path, config_filename: &str) -> Vec<Bac
         })
         .collect();
 
-    backups.sort_by_key(|b| std::cmp::Reverse(b.time));
+    backups.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| b.name.cmp(&a.name)));
     backups
 }
 
@@ -689,6 +952,46 @@ fn write_backup(
     );
     std::fs::write(dir.join(&name), sanitize_backup_content(content)?)?;
     Ok(name)
+}
+
+/// 写入不覆盖同秒已有备份的唯一命名备份（供显式重置前强制备份使用）。
+fn write_backup_unique(
+    data_path: &Path,
+    config_filename: &str,
+    content: &str,
+) -> Result<String, std::io::Error> {
+    use std::io::Write;
+    let dir = backup_dir(data_path);
+    std::fs::create_dir_all(&dir)?;
+    let sanitized = sanitize_backup_content(content)?;
+    let prefix = make_backup_prefix(config_filename);
+    let ts = Local::now().format(BACKUP_TIMESTAMP_FORMAT);
+
+    for suffix in 0u32..1000 {
+        let name = if suffix == 0 {
+            format!("{prefix}{ts}.json")
+        } else {
+            format!("{prefix}{ts}-{suffix}.json")
+        };
+        let path = dir.join(&name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                file.write_all(sanitized.as_bytes())?;
+                file.sync_all()?;
+                return Ok(name);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "无法生成唯一的备份文件名",
+    ))
 }
 
 fn sanitize_backup_content(content: &str) -> std::io::Result<String> {
@@ -1188,5 +1491,116 @@ mod interface_project_name_tests {
         std::fs::write(dir.join("interface.json"), r#"{"name": "   "}"#).unwrap();
         assert_eq!(read_interface_project_name(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod reset_and_degraded_tests {
+    use super::*;
+    use crate::commands::credential_store::CredentialStore;
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Mutex;
+
+    static DIR_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    fn fresh_temp_dir(label: &str) -> PathBuf {
+        let seq = DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "maapetit-issue539-{label}-{}-{seq}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[derive(Default)]
+    struct TestStore(Mutex<HashMap<String, String>>);
+
+    impl CredentialStore for TestStore {
+        fn get(&self, account: &str) -> Result<Option<String>, String> {
+            Ok(self.0.lock().unwrap().get(account).cloned())
+        }
+        fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(account.to_string(), secret.to_string());
+            Ok(())
+        }
+        fn delete(&self, account: &str) -> Result<(), String> {
+            self.0.lock().unwrap().remove(account);
+            Ok(())
+        }
+        fn list_accounts(&self) -> Result<Vec<String>, String> {
+            Ok(self.0.lock().unwrap().keys().cloned().collect())
+        }
+    }
+
+    #[test]
+    fn load_desktop_config_and_reset_creates_unique_backups_and_persists_cleanly() {
+        let dir = fresh_temp_dir("reset");
+        let cfg_dir = dir.join("config");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+
+        let store_a = TestStore::default();
+        let store_b = TestStore::default();
+        let mut cfg = serde_json::json!({
+            "version": "1.0",
+            "instances": [{
+                "id": "inst-1",
+                "preActions": [{ "id": "pa-1", "program": "a.exe", "args": "--secret" }],
+                "tasks": []
+            }],
+            "settings": { "theme": "light" }
+        });
+        super::super::config_secrets::transform_with_store(
+            &store_a,
+            "default",
+            &mut cfg,
+            super::super::config_secrets::Operation::Seal,
+        )
+        .unwrap();
+        std::fs::write(cfg_dir.join("mxu.json"), cfg.to_string()).unwrap();
+
+        let state = AppConfigState::default();
+        state.load_config(&dir);
+        assert!(!state.save_blocked.load(Ordering::Acquire));
+
+        let opened = state.load_desktop_config_with_store(&store_b).unwrap();
+        assert_eq!(opened.locked_secrets.len(), 1);
+        assert_eq!(opened.config["instances"][0]["preActions"][0]["args"], "");
+
+        // Trigger two resets back-to-back -> both produce unique backup files without overwriting
+        let after1 = state.reset_locked_secrets_with_store(&store_b).unwrap();
+        assert!(after1.locked_secrets.is_empty());
+        let after2 = state.reset_locked_secrets_with_store(&store_b).unwrap();
+        assert!(after2.locked_secrets.is_empty());
+
+        let backups = list_backups_newest_first(&dir, "mxu.json");
+        assert!(backups.len() >= 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_backup_timestamp_supports_unique_suffix() {
+        let base = parse_backup_timestamp("mxu-20260501-120000.json", "mxu-").unwrap();
+        let suffixed = parse_backup_timestamp("mxu-20260501-120000-1.json", "mxu-").unwrap();
+        assert_eq!(base, suffixed);
+        assert!(parse_backup_timestamp("mxu-20260501-120000-abc.json", "mxu-").is_none());
+    }
+
+    #[test]
+    fn load_desktop_config_returns_err_when_save_blocked() {
+        let store = TestStore::default();
+        let state = AppConfigState::default();
+        state
+            .save_blocked
+            .store(true, std::sync::atomic::Ordering::Release);
+        let err = state
+            .load_desktop_config_with_store(&store)
+            .expect_err("save_blocked must fail closed on load_desktop_config");
+        assert_eq!(err, super::super::config_secrets::INVALID);
     }
 }

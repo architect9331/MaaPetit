@@ -6,6 +6,7 @@ import type {
 import { defaultExternalNotificationSettings } from '@/types/config';
 import { generateId } from '@/stores/helpers';
 import { decryptSecret } from '@/utils/secretCrypto';
+import { isChannelLocked, type LockedSecretEntry } from '@/utils/lockedSecrets';
 
 /**
  * 外部通知配置的加载 / 持久化转换。
@@ -79,6 +80,7 @@ export function withFieldDefaults(config: ExternalNotificationConfig): ExternalN
 function normalizeSettings(
   raw: ExternalNotificationSettings | undefined,
   map: (value: string) => string,
+  lockedSecrets: readonly LockedSecretEntry[] = [],
 ): ExternalNotificationSettings {
   if (!raw || typeof raw !== 'object') {
     return {
@@ -94,15 +96,18 @@ function normalizeSettings(
             typeof c === 'object' &&
             (c.type === 'customWebhook' || c.type === 'qqBot'),
         )
-        .map((c) =>
-          mapConfigFields(
+        .map((c, index) => {
+          const hasId = typeof c.id === 'string' && c.id.length > 0;
+          // 缺失 id 且处于锁定态的旧渠道必须保留空串，避免生成随机 id 破坏 Rust AAD 校验与回填匹配
+          const preserveEmptyId = !hasId && isChannelLocked(lockedSecrets, '', index);
+          return mapConfigFields(
             withFieldDefaults({
               ...c,
-              id: typeof c.id === 'string' && c.id ? c.id : generateId(),
+              id: hasId ? c.id : preserveEmptyId ? '' : generateId(),
             }),
             map,
-          ),
-        )
+          );
+        })
     : [];
   return {
     delivery: {
@@ -121,18 +126,20 @@ function normalizeSettings(
 export function loadExternalNotificationSettings(
   settings: AppSettings,
   projectName?: string,
+  lockedSecrets: readonly LockedSecretEntry[] = [],
 ): ExternalNotificationSettings {
   const raw = settings.externalNotification;
   if (raw?.configs !== undefined && !Array.isArray(raw.configs)) {
     console.warn('[notification] externalNotification 配置结构损坏，已关闭外部通知');
     return normalizeSettings(undefined, (v) => v);
   }
-  return normalizeSettings(raw, (v) => decryptField(v, projectName));
+  return normalizeSettings(raw, (v) => decryptField(v, projectName), lockedSecrets);
 }
 
 /** 生成内存快照。写文件前由 configService 调用 Rust 加密。 */
 export function serializeExternalNotificationSettings(
   settings: ExternalNotificationSettings,
+  lockedSecrets: readonly LockedSecretEntry[] = [],
 ): ExternalNotificationSettings {
-  return normalizeSettings(settings, (v) => v);
+  return normalizeSettings(settings, (v) => v, lockedSecrets);
 }

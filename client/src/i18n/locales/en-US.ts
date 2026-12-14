@@ -1321,6 +1321,17 @@ export default {
     spotFishingRetired: 'Removed Spot Auto-Fishing from: {{names}}. If it was selected and no other regular task could run, helper actions and schedules were disabled. Review before re-enabling them.',
     recoveredFromBackup:
       'The config file was corrupted and has been restored from the {{time}} backup',
+    lockedSecretsBanner: '{{count}} secret field(s) encrypted by another OS account are locked; running in compatibility mode',
+    lockedSecretsDetail: 'Regular settings and tasks work and save normally while preserving original ciphertexts. To configure new secrets on this account, remove locked items or reset locked secrets first.',
+    lockedSecretPlaceholder: 'Locked by another OS account; cannot view or edit here',
+    lockedBadge: 'Locked',
+    lockedMixedKeyRejected: 'Cannot mix secrets encrypted by two different OS accounts; remove locked items or reset locked secrets first',
+    lockedRunBlocked: '"{{label}}" contains secrets encrypted by another OS account and cannot run on this account',
+    lockedRecentlyClosedBlocked: 'Cannot reopen this closed tab while its encrypted secrets are locked by another OS account',
+    lockedImportSecretsStripped: 'Compatibility mode active: sensitive fields in the imported config were skipped',
+    resetLockedSecretsButton: 'Reset Locked Encrypted Secrets',
+    resetLockedSecretsTitle: 'Reset Locked Encrypted Secrets?',
+    resetLockedSecretsConfirm: 'A safety backup will be created before clearing all encrypted fields that cannot be decrypted on this account. Regular settings and tasks are unaffected. Continue?',
     recoveryFailed:
       'The config file was corrupted and no usable backup was found, so it has been reset to defaults',
   },

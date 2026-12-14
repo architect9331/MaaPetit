@@ -1293,6 +1293,17 @@ export default {
   config: {
     spotFishingRetired: '已從以下自動流程移除定點釣魚：{{names}}。若原先勾選了定點釣魚且沒有其他可執行的一般任務，已停用輔助操作和排程。請確認後再啟用。',
     recoveredFromBackup: '設定檔已損壞，已自動還原到 {{time}} 的備份',
+    lockedSecretsBanner: '偵測到 {{count}} 項由其他系統帳戶加密的設定，目前已相容模式啟動',
+    lockedSecretsDetail: '一般設定與任務可正常使用並儲存，原密文將被安全保留；若需在目前帳戶重新設定敏感項目，請先刪除對應鎖定項或重設已鎖定的加密設定。',
+    lockedSecretPlaceholder: '由其他系統帳戶加密鎖定，目前帳戶無法檢視或修改',
+    lockedBadge: '已鎖定',
+    lockedMixedKeyRejected: '目前設定包含其他帳戶加密的敏感項目，無法混合寫入新金鑰；請先刪除鎖定項或重設已鎖定的加密設定',
+    lockedRunBlocked: '任務或前置動作「{{label}}」包含由其他系統帳戶加密的敏感設定，目前帳戶無法執行',
+    lockedRecentlyClosedBlocked: '此最近關閉記錄包含由其他系統帳戶加密的設定，降級模式下無法還原',
+    lockedImportSecretsStripped: '目前處於加密相容模式，已自動略過匯入設定中的敏感欄位',
+    resetLockedSecretsButton: '重設已鎖定的加密設定',
+    resetLockedSecretsTitle: '確認重設已鎖定的加密設定',
+    resetLockedSecretsConfirm: '將先自動建立設定備份，再清空所有目前帳戶無法解密的加密欄位（一般任務與設定不受影響）。原帳戶若需還原可從備份目錄取回。是否繼續？',
     recoveryFailed: '設定檔已損壞且沒有可用的備份，已重設為預設設定',
   },
 

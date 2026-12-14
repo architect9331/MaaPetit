@@ -11,6 +11,7 @@ import { buildNotificationReport, type TaskReportEvidence } from '@/utils/notifi
 import { renderPlain } from '@/utils/notificationRenderers';
 import { notificationSecrets } from '@/utils/notificationText';
 import { dispatchExternalNotification } from '@/utils/sendExternalNotification';
+import { isChannelLocked } from '@/utils/lockedSecrets';
 
 import { isTauri } from '@/utils/paths';
 
@@ -337,7 +338,10 @@ export function createRunResultNotifier(): () => void {
     if (status === 'progress' && (!progress || timers.get(instanceId) !== progress)) return;
     // Store updates replace only the edited channel. Never redirect a pending
     // report to a new destination, and keep the original secrets for redaction.
-    const recipients = configs.filter((config) => current.externalNotification.configs.includes(config));
+    const recipients = configs.filter((config) => {
+      const storeIdx = current.externalNotification.configs.indexOf(config);
+      return storeIdx >= 0 && !isChannelLocked(current.lockedSecrets, config.id, storeIdx);
+    });
     if (!recipients.length) return;
     const report = buildNotificationReport({
       status,
@@ -391,9 +395,14 @@ export function createRunResultNotifier(): () => void {
     timers.delete(id);
   };
   const syncProgress = () => {
-    const { instances, instanceTaskRunStatus, externalNotification } = useAppStore.getState();
+    const { instances, instanceTaskRunStatus, externalNotification, lockedSecrets } =
+      useAppStore.getState();
     const active = new Set<string>();
-    if (externalNotification.delivery.enable && externalNotification.configs.length) {
+    const hasRunnableChannel = externalNotification.configs.some(
+      (config, index) =>
+        config.enabled !== false && !isChannelLocked(lockedSecrets, config.id, index),
+    );
+    if (externalNotification.delivery.enable && hasRunnableChannel) {
       for (const { id, isRunning, selectedTasks } of instances) {
         if (!isRunning) continue;
         let matched: {
@@ -446,7 +455,8 @@ export function createRunResultNotifier(): () => void {
   const unsubscribeProgress = useAppStore.subscribe((state, previous) => {
     if (state.instances !== previous.instances ||
         state.instanceTaskRunStatus !== previous.instanceTaskRunStatus ||
-        state.externalNotification !== previous.externalNotification) syncProgress();
+        state.externalNotification !== previous.externalNotification ||
+        state.lockedSecrets !== previous.lockedSecrets) syncProgress();
   });
   syncProgress();
 

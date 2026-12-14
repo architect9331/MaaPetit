@@ -1,0 +1,518 @@
+use super::*;
+
+mod multi_account_tests {
+    use super::*;
+    use crate::commands::credential_store::CredentialStore;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct MemStore {
+        entries: Mutex<HashMap<String, String>>,
+        fail_msg: Option<String>,
+    }
+
+    impl MemStore {
+        fn failing(msg: &str) -> Self {
+            Self {
+                entries: Mutex::new(HashMap::new()),
+                fail_msg: Some(msg.to_string()),
+            }
+        }
+    }
+
+    impl CredentialStore for MemStore {
+        fn get(&self, account: &str) -> Result<Option<String>, String> {
+            if let Some(msg) = &self.fail_msg {
+                return Err(msg.clone());
+            }
+            Ok(self.entries.lock().unwrap().get(account).cloned())
+        }
+
+        fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+            if let Some(msg) = &self.fail_msg {
+                return Err(msg.clone());
+            }
+            self.entries
+                .lock()
+                .unwrap()
+                .insert(account.to_string(), secret.to_string());
+            Ok(())
+        }
+
+        fn delete(&self, account: &str) -> Result<(), String> {
+            if let Some(msg) = &self.fail_msg {
+                return Err(msg.clone());
+            }
+            self.entries.lock().unwrap().remove(account);
+            Ok(())
+        }
+
+        fn list_accounts(&self) -> Result<Vec<String>, String> {
+            if let Some(msg) = &self.fail_msg {
+                return Err(msg.clone());
+            }
+            Ok(self.entries.lock().unwrap().keys().cloned().collect())
+        }
+    }
+
+    fn sample_rich_config() -> Value {
+        serde_json::json!({
+            "version": "1.0",
+            "settings": {
+                "theme": "light",
+                "externalNotification": {
+                    "delivery": { "enable": true },
+                    "configs": [
+                        {
+                            "id": "ch-1",
+                            "type": "customWebhook",
+                            "enabled": true,
+                            "url": "https://hook.example/secret-1",
+                            "headers": "Authorization: Bearer tok-1",
+                            "body": "{\"msg\":\"hi\"}"
+                        },
+                        {
+                            "type": "customWebhook",
+                            "enabled": true,
+                            "url": "https://hook.example/legacy-no-id"
+                        }
+                    ]
+                }
+            },
+            "globalOptionValues": {
+                "GlobalAuth": {
+                    "values": {},
+                    "encryptedValues": { "apiKey": "global-secret-123" }
+                }
+            },
+            "instances": [
+                {
+                    "id": "inst-1",
+                    "name": "Main",
+                    "preAction": {
+                        "program": "legacy.exe",
+                        "args": "--legacy-token=abc"
+                    },
+                    "preActions": [
+                        { "id": "pa-1", "program": "a.exe", "args": "--pwd=111" },
+                        { "program": "b.exe", "args": "--pwd=222" }
+                    ],
+                    "tasks": [
+                        {
+                            "id": "t-hook",
+                            "taskName": "__MXU_WEBHOOK__",
+                            "optionValues": {
+                                "__MXU_WEBHOOK_OPTION__": {
+                                    "values": { "url": "https://task.example/wh" }
+                                }
+                            }
+                        },
+                        {
+                            "id": "t-launch",
+                            "taskName": "__MXU_LAUNCH__",
+                            "optionValues": {
+                                "__MXU_LAUNCH_OPTION__": {
+                                    "values": { "program": "game.exe", "args": "--auth=xyz" }
+                                },
+                                "__MXU_LAUNCH_CMD_OPTION__": { "value": false }
+                            }
+                        },
+                        {
+                            "id": "t-pw",
+                            "taskName": "DailyTask",
+                            "optionValues": {
+                                "LoginOpt": {
+                                    "values": {},
+                                    "encryptedValues": { "pass": "hunter2" }
+                                }
+                            }
+                        }
+                    ]
+                }
+            ],
+            "recentlyClosed": [
+                {
+                    "id": "inst-closed",
+                    "name": "Closed",
+                    "preActions": [
+                        { "id": "pa-closed", "program": "c.exe", "args": "--closed-secret" }
+                    ],
+                    "tasks": []
+                }
+            ]
+        })
+    }
+
+    #[test]
+    fn multi_account_degraded_open_save_preserves_ciphertexts_for_original_account() {
+        let store_a = MemStore::default();
+        let store_b = MemStore::default();
+        let mut stored = sample_rich_config();
+        transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+
+        // Account B opens leniently: locked fields are blanked, ordinary settings remain intact
+        let opened_b = open_lenient_with_store(&store_b, "MaaPetit", stored.clone());
+        assert_eq!(opened_b.config["settings"]["theme"], "light");
+        assert!(!opened_b.locked_secrets.is_empty());
+        assert!(opened_b
+            .locked_secrets
+            .iter()
+            .all(|e| e.reason == SecretErrorKind::KeyMissing));
+        // Locked notification url blanked, legacy no-id channel keeps no id
+        assert_eq!(
+            opened_b.config["settings"]["externalNotification"]["configs"][0]["url"],
+            ""
+        );
+        assert!(
+            opened_b.config["settings"]["externalNotification"]["configs"][1]
+                .get("id")
+                .is_none()
+        );
+        assert_eq!(
+            opened_b.config["instances"][0]["preAction"]["args"],
+            ""
+        );
+        assert_eq!(
+            opened_b.config["instances"][0]["preActions"][0]["args"],
+            ""
+        );
+        assert_eq!(
+            opened_b.config["instances"][0]["preActions"][1]["args"],
+            ""
+        );
+        assert_eq!(
+            opened_b.config["instances"][0]["tasks"][0]["optionValues"]["__MXU_WEBHOOK_OPTION__"]
+                ["values"]["url"],
+            ""
+        );
+        assert!(
+            opened_b.config["instances"][0]["tasks"][2]["optionValues"]["LoginOpt"]
+                .get("encryptedValues")
+                .is_none()
+        );
+        assert!(
+            opened_b.config["globalOptionValues"]["GlobalAuth"]
+                .get("encryptedValues")
+                .is_none()
+        );
+        assert_eq!(
+            opened_b.config["recentlyClosed"][0]["preActions"][0]["args"],
+            ""
+        );
+
+        // Account B edits a non-secret setting and saves -> original ciphertexts preserved bit-for-bit
+        let mut edited_b = opened_b.config.clone();
+        edited_b["settings"]["theme"] = serde_json::json!("dark");
+        let (saved_b, status_b) = seal_preserving_locked_with_store(
+            &store_b,
+            "MaaPetit",
+            &stored,
+            edited_b,
+            Operation::Seal,
+            true,
+        )
+        .unwrap();
+        assert_eq!(saved_b["settings"]["theme"], "dark");
+        assert_eq!(status_b.locked_secrets.len(), opened_b.locked_secrets.len());
+        assert_eq!(
+            saved_b["settings"]["externalNotification"]["configs"][0]["url"],
+            stored["settings"]["externalNotification"]["configs"][0]["url"]
+        );
+        assert_eq!(
+            saved_b["settings"]["externalNotification"]["configs"][1]["url"],
+            stored["settings"]["externalNotification"]["configs"][1]["url"]
+        );
+        assert_eq!(
+            saved_b["instances"][0]["preAction"]["args"],
+            stored["instances"][0]["preAction"]["args"]
+        );
+        assert_eq!(
+            saved_b["recentlyClosed"][0]["preActions"][0]["args"],
+            stored["recentlyClosed"][0]["preActions"][0]["args"]
+        );
+
+        // Account A re-opens and recovers every original plaintext
+        let opened_a = open_lenient_with_store(&store_a, "MaaPetit", saved_b);
+        assert!(opened_a.locked_secrets.is_empty());
+        assert_eq!(opened_a.config["settings"]["theme"], "dark");
+        assert_eq!(
+            opened_a.config["settings"]["externalNotification"]["configs"][0]["url"],
+            "https://hook.example/secret-1"
+        );
+        assert_eq!(
+            opened_a.config["settings"]["externalNotification"]["configs"][1]["url"],
+            "https://hook.example/legacy-no-id"
+        );
+        assert_eq!(
+            opened_a.config["instances"][0]["preAction"]["args"],
+            "--legacy-token=abc"
+        );
+        assert_eq!(
+            opened_a.config["instances"][0]["preActions"][1]["args"],
+            "--pwd=222"
+        );
+        assert_eq!(
+            opened_a.config["instances"][0]["tasks"][2]["optionValues"]["LoginOpt"]["values"]
+                ["pass"],
+            "hunter2"
+        );
+        assert_eq!(
+            opened_a.config["globalOptionValues"]["GlobalAuth"]["values"]["apiKey"],
+            "global-secret-123"
+        );
+    }
+
+    #[test]
+    fn single_kek_guard_rejects_mixed_key_writes_and_webui_locked_deletes() {
+        let store_a = MemStore::default();
+        let store_b = MemStore::default();
+        let mut stored = sample_rich_config();
+        transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+
+        let opened_b = open_lenient_with_store(&store_b, "MaaPetit", stored.clone());
+
+        // Attempt 1: overwrite a locked field -> MixedKeyRejected
+        let mut overwrite_locked = opened_b.config.clone();
+        overwrite_locked["instances"][0]["preActions"][0]["args"] = serde_json::json!("--new");
+        let err = seal_preserving_locked_with_store(
+            &store_b,
+            "MaaPetit",
+            &stored,
+            overwrite_locked,
+            Operation::Seal,
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, SecretErrorKind::MixedKeyRejected);
+
+        // Attempt 2: add a brand-new secret while locked v2 exists -> MixedKeyRejected
+        let mut add_new_secret = opened_b.config.clone();
+        add_new_secret["settings"]["externalNotification"]["configs"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "ch-new",
+                "type": "customWebhook",
+                "enabled": true,
+                "url": "https://new.example/hook"
+            }));
+        let err2 = seal_preserving_locked_with_store(
+            &store_b,
+            "MaaPetit",
+            &stored,
+            add_new_secret,
+            Operation::Seal,
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(err2.kind, SecretErrorKind::MixedKeyRejected);
+
+        // Attempt 3: WebUI (allow_delete_locked = false) tries to delete a locked instance -> LockedDeleteForbidden
+        let mut web_delete = stored.clone();
+        web_delete["recentlyClosed"] = serde_json::json!([]);
+        let err3 = seal_preserving_locked_with_store(
+            &store_b,
+            "MaaPetit",
+            &stored,
+            web_delete,
+            Operation::Seal,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(err3.kind, SecretErrorKind::LockedDeleteForbidden);
+    }
+
+    #[test]
+    fn migrate_stored_allows_cdk_metadata_update_while_preserving_locked_v2() {
+        let store_a = MemStore::default();
+        let store_b = MemStore::default();
+        let mut stored = sample_rich_config();
+        transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+
+        let mut incoming = stored.clone();
+        incoming["settings"]["mirrorChyan"] = serde_json::json!({
+            "cdkConfigured": true,
+            "cdkLast4": "9999"
+        });
+        let (saved, status) = seal_preserving_locked_with_store(
+            &store_b,
+            "MaaPetit",
+            &stored,
+            incoming,
+            Operation::MigrateStored,
+            true,
+        )
+        .unwrap();
+        assert_eq!(saved["settings"]["mirrorChyan"]["cdkLast4"], "9999");
+        assert!(!status.locked_secrets.is_empty());
+    }
+
+    #[test]
+    fn store_unavailable_records_store_error_without_blocking_open() {
+        let store_a = MemStore::default();
+        let broken_store = MemStore::failing("DBus Secret Service locked");
+        let mut stored = sample_rich_config();
+        transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+
+        let opened = open_lenient_with_store(&broken_store, "MaaPetit", stored);
+        assert!(!opened.locked_secrets.is_empty());
+        assert_eq!(
+            opened.store_error.as_deref(),
+            Some("DBus Secret Service locked")
+        );
+        assert!(opened
+            .locked_secrets
+            .iter()
+            .all(|e| e.reason == SecretErrorKind::StoreUnavailable));
+    }
+
+    #[test]
+    fn open_tasks_active_lookup_blocks_blank_override_and_missing_selected_id() {
+        let store_a = MemStore::default();
+        let store_b = MemStore::default();
+        let mut stored = sample_rich_config();
+        transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+
+        // Blank pipeline_override with locked selected_task_id -> KeyMissing
+        let mut tasks_blank = vec![TaskConfig {
+            task_name: Some("__MXU_WEBHOOK__".into()),
+            entry: "MXU_WEBHOOK".into(),
+            pipeline_override: "[]".into(),
+            options: None,
+            selected_task_id: Some("t-hook".into()),
+        }];
+        let err = open_tasks_with_store(&store_b, "MaaPetit", &stored, "inst-1", &mut tasks_blank)
+            .unwrap_err();
+        assert_eq!(err.kind, SecretErrorKind::KeyMissing);
+
+        // Password option task -> KeyMissing
+        let mut tasks_pw = vec![TaskConfig {
+            task_name: Some("DailyTask".into()),
+            entry: "DailyTask".into(),
+            pipeline_override: "{}".into(),
+            options: None,
+            selected_task_id: Some("t-pw".into()),
+        }];
+        let err_pw = open_tasks_with_store(&store_b, "MaaPetit", &stored, "inst-1", &mut tasks_pw)
+            .unwrap_err();
+        assert_eq!(err_pw.kind, SecretErrorKind::KeyMissing);
+
+        // Missing selected_task_id on MXU_LAUNCH when instance has sealed MXU_LAUNCH
+        // (isolated from globalOptionValues) -> rejected with MalformedCiphertext
+        let mut stored_no_global = stored.clone();
+        stored_no_global["globalOptionValues"] = serde_json::json!({});
+        let mut tasks_none = vec![TaskConfig {
+            task_name: Some("__MXU_LAUNCH__".into()),
+            entry: "MXU_LAUNCH".into(),
+            pipeline_override: "[]".into(),
+            options: None,
+            selected_task_id: None,
+        }];
+        let err_none = open_tasks_with_store(
+            &store_b,
+            "MaaPetit",
+            &stored_no_global,
+            "inst-1",
+            &mut tasks_none,
+        )
+        .unwrap_err();
+        assert_eq!(err_none.kind, SecretErrorKind::MalformedCiphertext);
+    }
+
+    #[test]
+    fn reset_locked_clears_v2_disables_cleared_channel_and_allows_new_kek() {
+        let store_a = MemStore::default();
+        let store_b = MemStore::default();
+        let mut stored = sample_rich_config();
+        transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+
+        let opened = reset_locked_with_store(&store_b, "MaaPetit", &mut stored);
+        assert!(opened.locked_secrets.is_empty());
+        assert_eq!(
+            stored["settings"]["externalNotification"]["configs"][0]["enabled"],
+            false
+        );
+        assert_eq!(
+            stored["settings"]["externalNotification"]["configs"][0]["url"],
+            ""
+        );
+
+        // Account B can now seal new secrets with its own KEK
+        let mut fresh = opened.config;
+        fresh["instances"][0]["preActions"][0]["args"] = serde_json::json!("--b-secret");
+        let (sealed_b, status) = seal_preserving_locked_with_store(
+            &store_b,
+            "MaaPetit",
+            &stored,
+            fresh,
+            Operation::Seal,
+            true,
+        )
+        .unwrap();
+        assert!(status.locked_secrets.is_empty());
+        assert!(sealed_b["instances"][0]["preActions"][0]["args"]
+            .as_str()
+            .unwrap()
+            .starts_with(PREFIX));
+    }
+
+    #[test]
+    fn open_tasks_blocks_locked_global_option_and_omitted_selected_task_id() {
+        let store_a = MemStore::default();
+        let store_b = MemStore::default();
+
+        let mut sealed = serde_json::json!({
+            "version": "1.0",
+            "instances": [{
+                "id": "inst-1",
+                "tasks": [{
+                    "id": "t-login",
+                    "taskName": "LoginTask",
+                    "optionValues": {
+                        "LoginOpt": {
+                            "type": "input",
+                            "values": { "pwd": "" },
+                            "encryptedValues": { "pwd": "secret-pwd" }
+                        }
+                    }
+                }]
+            }],
+            "globalOptionValues": {
+                "GlobalAuth": {
+                    "type": "input",
+                    "values": { "token": "" },
+                    "encryptedValues": { "token": "global-secret" }
+                }
+            }
+        });
+        transform_with_store(&store_a, "MaaPetit", &mut sealed, Operation::Seal)
+            .expect("seal under account A");
+
+        // 1. Account B trying to run an unrelated task is blocked by locked globalOptionValues
+        let mut tasks = vec![crate::commands::types::TaskConfig {
+            task_name: Some("DailyTask".to_string()),
+            entry: "DailyTask".to_string(),
+            pipeline_override: "{}".to_string(),
+            options: None,
+            selected_task_id: None,
+        }];
+        let err = open_tasks_with_store(&store_b, "MaaPetit", &sealed, "inst-1", &mut tasks)
+            .expect_err("locked globalOptionValues must block task run");
+        assert!(err.kind.is_key_or_store_issue());
+
+        // 2. Without globalOptionValues, omitting selected_task_id on LoginTask is still blocked
+        let mut no_global = sealed.clone();
+        no_global["globalOptionValues"] = serde_json::json!({});
+        let mut login_tasks = vec![crate::commands::types::TaskConfig {
+            task_name: Some("LoginTask".to_string()),
+            entry: "LoginTask".to_string(),
+            pipeline_override: "{}".to_string(),
+            options: None,
+            selected_task_id: None,
+        }];
+        let err2 = open_tasks_with_store(&store_b, "MaaPetit", &no_global, "inst-1", &mut login_tasks)
+            .expect_err("omitted selected_task_id must still check matching saved task passwords");
+        assert!(err2.kind.is_key_or_store_issue());
+    }
+}

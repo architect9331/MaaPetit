@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { isTauri } from '@/utils/paths';
+import { hasLockedSecrets, isChannelLocked } from '@/utils/lockedSecrets';
 import { ChevronDown, ChevronUp, Plus, QrCode, Send } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -9,7 +12,6 @@ import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { generateId } from '@/stores/helpers';
 import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
-import { isTauri } from '@/utils/paths';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { buildNotificationPreview } from '@/utils/notificationReport';
@@ -38,7 +40,8 @@ const inputClassName =
   'w-full rounded-[8px] border border-border-strong bg-bg-elevated px-3 py-2 text-xs font-mono text-text-primary placeholder:text-text-muted outline-none focus:border-accent';
 const labelClassName = 'inline-flex items-center gap-1 text-xs font-semibold text-text-secondary mb-1';
 
-function isChannelConfigured(config: ExternalNotificationConfig): boolean {
+function isChannelConfigured(config: ExternalNotificationConfig, locked = false): boolean {
+  if (locked) return true;
   if (config.type === 'qqBot') {
     return Boolean(config.appId && config.appSecret && config.userOpenid);
   }
@@ -78,6 +81,9 @@ export function NotificationSection() {
     updateExternalNotificationConfig,
     removeExternalNotificationConfig,
     notificationHistory,
+    lockedSecrets,
+    secretStoreError,
+    resetLockedConfigSecrets,
   } = useAppStore(
     useShallow((state) => ({
       externalNotification: state.externalNotification,
@@ -86,9 +92,15 @@ export function NotificationSection() {
       updateExternalNotificationConfig: state.updateExternalNotificationConfig,
       removeExternalNotificationConfig: state.removeExternalNotificationConfig,
       notificationHistory: state.notificationDeliveryHistory,
+      lockedSecrets: state.lockedSecrets,
+      secretStoreError: state.secretStoreError,
+      resetLockedConfigSecrets: state.resetLockedConfigSecrets,
     })),
   );
   const { delivery, configs } = externalNotification;
+  const hasLocked = hasLockedSecrets(lockedSecrets);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [resettingLocked, setResettingLocked] = useState(false);
   const [bindStates, setBindStates] = useState<Record<string, BindState>>({});
   // 方案 B：已配渠道默认折叠为摘要行，新建或未配置/扫码中自动展开
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
@@ -105,19 +117,19 @@ export function NotificationSection() {
     };
   }, []);
 
-  const isChannelExpanded = (config: ExternalNotificationConfig): boolean => {
+  const isChannelExpanded = (config: ExternalNotificationConfig, locked = false): boolean => {
     const bindPhase = bindStates[config.id]?.phase;
     if (bindPhase === 'waiting' || bindPhase === 'scanned') return true;
     if (config.id in expandedOverrides) return expandedOverrides[config.id];
-    return !isChannelConfigured(config);
+    return !isChannelConfigured(config, locked);
   };
 
   const pinChannelExpanded = (id: string) => {
     setExpandedOverrides((prev) => (prev[id] === true ? prev : { ...prev, [id]: true }));
   };
 
-  const toggleChannelExpanded = (config: ExternalNotificationConfig) => {
-    const next = !isChannelExpanded(config);
+  const toggleChannelExpanded = (config: ExternalNotificationConfig, locked = false) => {
+    const next = !isChannelExpanded(config, locked);
     if (!next && bindStates[config.id]) {
       stopBindPolling(config.id);
       setBindStates((prev) => {
@@ -368,17 +380,66 @@ export function NotificationSection() {
         </div>
       </div>
 
+      {hasLocked && (
+        <div className="mp-card p-4 border border-warning/40 bg-warning/5 space-y-2">
+          <div className="text-sm font-semibold text-warning">
+            {t('config.lockedSecretsBanner', { count: lockedSecrets.length })}
+          </div>
+          <p className="text-xs text-text-secondary leading-5">
+            {t('config.lockedSecretsDetail')}
+            {secretStoreError ? ` (${secretStoreError})` : ''}
+          </p>
+          {isTauri() && (
+            <div className="pt-1">
+              <button
+                type="button"
+                disabled={resettingLocked}
+                onClick={() => setShowResetConfirm(true)}
+                className="mp-btn mp-btn-sm text-error border-error/40 hover:bg-error/10 disabled:opacity-60"
+              >
+                {t('config.resetLockedSecretsButton')}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={showResetConfirm}
+        title={t('config.resetLockedSecretsTitle')}
+        message={t('config.resetLockedSecretsConfirm')}
+        confirmText={t('config.resetLockedSecretsButton')}
+        cancelText={t('common.cancel')}
+        destructive
+        onCancel={() => setShowResetConfirm(false)}
+        onConfirm={() => {
+          setShowResetConfirm(false);
+          setResettingLocked(true);
+          void resetLockedConfigSecrets().finally(() => setResettingLocked(false));
+        }}
+      />
+
       {/* 渠道列表头（方案 B） */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-sm font-bold text-text-primary">
           推送渠道（{configs.length}）
         </h3>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={handleAdd} className="mp-btn mp-btn-sm">
+          <button
+            type="button"
+            onClick={handleAdd}
+            disabled={hasLocked}
+            className="mp-btn mp-btn-sm disabled:opacity-50"
+          >
             <Plus className="w-3.5 h-3.5" />
             <span>添加{t('notification.channelCustomWebhook')}</span>
           </button>
-          <button type="button" onClick={handleAddQq} className="mp-btn mp-btn-sm">
+          <button
+            type="button"
+            onClick={handleAddQq}
+            disabled={hasLocked}
+            className="mp-btn mp-btn-sm disabled:opacity-50"
+          >
             <Plus className="w-3.5 h-3.5" />
             <span>添加{t('notification.channelQqBot')}</span>
           </button>
@@ -394,10 +455,12 @@ export function NotificationSection() {
           : undefined;
         const testing = notificationHistory.pendingTests.has(config.id);
         const bindState = config.type === 'qqBot' ? bindStates[config.id] : undefined;
-        const configured = isChannelConfigured(config);
-        const expanded = isChannelExpanded(config);
-        const statusText =
-          config.type === 'qqBot'
+        const channelLocked = isChannelLocked(lockedSecrets, config.id, index);
+        const configured = isChannelConfigured(config, channelLocked);
+        const expanded = isChannelExpanded(config, channelLocked);
+        const statusText = channelLocked
+          ? t('config.lockedBadge')
+          : config.type === 'qqBot'
             ? bindState
               ? bindState.phase === 'scanned'
                 ? t('notification.qqBindScanned')
@@ -412,10 +475,10 @@ export function NotificationSection() {
             : configured
               ? '已就绪'
               : '未配置';
-        const statusTone = configured && !bindState ? 'ok' : 'warn';
+        const statusTone = !channelLocked && configured && !bindState ? 'ok' : 'warn';
 
         return (
-          <article key={config.id} className="mp-card">
+          <article key={config.id || `locked-channel-${index}`} className="mp-card">
             <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-4">
               <div className="min-w-0 flex-1 basis-48 flex items-center gap-3">
                 <span
@@ -464,7 +527,7 @@ export function NotificationSection() {
                   <button
                     type="button"
                     onClick={() => void testExternalNotification(config, i18n.resolvedLanguage)}
-                    disabled={testing}
+                    disabled={testing || channelLocked}
                     className="mp-btn mp-btn-sm disabled:opacity-60"
                   >
                     <Send className="w-3.5 h-3.5" />
@@ -485,7 +548,7 @@ export function NotificationSection() {
                 )}
                 <button
                   type="button"
-                  onClick={() => toggleChannelExpanded(config)}
+                  onClick={() => toggleChannelExpanded(config, channelLocked)}
                   className="mp-btn mp-btn-sm mp-btn-ghost"
                 >
                   <span>{expanded ? '收起' : '展开编辑'}</span>
@@ -515,7 +578,12 @@ export function NotificationSection() {
                             url: e.target.value,
                           });
                         }}
-                        placeholder="https://"
+                        disabled={channelLocked || hasLocked}
+                        placeholder={
+                          channelLocked || hasLocked
+                            ? t('config.lockedSecretPlaceholder')
+                            : 'https://'
+                        }
                         className={inputClassName}
                       />
                     </div>
@@ -529,7 +597,12 @@ export function NotificationSection() {
                             headers: e.target.value,
                           })
                         }
-                        placeholder={t('notification.webhookHeadersPlaceholder')}
+                        disabled={channelLocked || hasLocked}
+                        placeholder={
+                          channelLocked || hasLocked
+                            ? t('config.lockedSecretPlaceholder')
+                            : t('notification.webhookHeadersPlaceholder')
+                        }
                         rows={2}
                         className={inputClassName}
                       />
@@ -546,6 +619,12 @@ export function NotificationSection() {
                             ...config,
                             body: e.target.value,
                           })
+                        }
+                        disabled={channelLocked || hasLocked}
+                        placeholder={
+                          channelLocked || hasLocked
+                            ? t('config.lockedSecretPlaceholder')
+                            : undefined
                         }
                         rows={3}
                         className={inputClassName}
@@ -595,8 +674,9 @@ export function NotificationSection() {
                               </span>
                               <button
                                 type="button"
+                                disabled={channelLocked || hasLocked}
                                 onClick={() => void startBind(config)}
-                                className="mp-btn mp-btn-sm"
+                                className="mp-btn mp-btn-sm disabled:opacity-50"
                               >
                                 <QrCode className="w-3.5 h-3.5" />
                                 <span>{t('notification.qqRebind')}</span>
@@ -605,8 +685,9 @@ export function NotificationSection() {
                           ) : (
                             <button
                               type="button"
+                              disabled={channelLocked || hasLocked}
                               onClick={() => void startBind(config)}
-                              className="mp-btn mp-btn-sm"
+                              className="mp-btn mp-btn-sm disabled:opacity-50"
                             >
                               <QrCode className="w-3.5 h-3.5" />
                               <span>{t('notification.qqBindButton')}</span>

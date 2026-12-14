@@ -9,6 +9,7 @@ import { notificationSecrets, sanitizeNotificationText } from '@/utils/notificat
 import i18n from '@/i18n';
 import { loggers } from '@/utils/logger';
 import { normalizeDeliveryResult, type LegacyChannelResult } from '@/utils/notificationDeliveryHistory';
+import { isChannelLocked } from '@/utils/lockedSecrets';
 
 async function deliver(
   configs: ExternalNotificationConfig[],
@@ -37,7 +38,16 @@ export function dispatchExternalNotification(
   source: DeliverySource = 'run',
   context?: { report: NotificationReport; delivery: ExternalNotificationDeliverySettings },
 ): Promise<void> {
-  const enabledConfigs = configs.filter((config) => config.enabled !== false);
+  const state = useAppStore.getState();
+  const lockedSecrets = state.lockedSecrets;
+  const storeConfigs = state.externalNotification?.configs;
+  const enabledConfigs = configs.filter((config, index) => {
+    const storeIdx = storeConfigs ? storeConfigs.indexOf(config) : index;
+    return (
+      config.enabled !== false &&
+      !isChannelLocked(lockedSecrets, config.id, storeIdx >= 0 ? storeIdx : index)
+    );
+  });
   return deliver(enabledConfigs, source, () => {
     let markdown: string | undefined;
     const channels = enabledConfigs.map((raw) => {
@@ -54,7 +64,10 @@ export function dispatchExternalNotification(
 }
 
 export async function testExternalNotification(config: ExternalNotificationConfig, locale?: string): Promise<void> {
-  if (useAppStore.getState().notificationDeliveryHistory.pendingTests.has(config.id)) return;
+  const state = useAppStore.getState();
+  const idx = state.externalNotification?.configs?.indexOf(config) ?? -1;
+  if (isChannelLocked(state.lockedSecrets, config.id, idx >= 0 ? idx : undefined)) return;
+  if (state.notificationDeliveryHistory.pendingTests.has(config.id)) return;
   return deliver([config], 'test', async () => [
     await invoke<ChannelDeliveryResult>('test_external_notification_v2', { config: withFieldDefaults(config), locale }),
   ]);

@@ -1,0 +1,474 @@
+import type { ActionConfig, Instance, OptionDefinition, ProjectInterface, SelectedTask } from '@/types/interface';
+import type { MxuConfig } from '@/types/config';
+
+export const SEALED_SECRET_PREFIX = 'enc:v2:';
+export const LEGACY_PREACTION_KEY = '__legacy_preaction__';
+export const LEGACY_PREACTION_INDEX_PREFIX = '__legacy_preaction_idx_';
+
+export type SecretErrorKind =
+  | 'keyMissing'
+  | 'storeUnavailable'
+  | 'decryptFailed'
+  | 'malformedCiphertext'
+  | 'mixedKeyRejected'
+  | 'lockedDeleteForbidden';
+
+export type ConfigContainer = 'instances' | 'recentlyClosed';
+
+export type LockedSecretScope =
+  | {
+      kind: 'externalNotification';
+      channelId: string;
+      index: number;
+    }
+  | {
+      kind: 'specialTask';
+      container: ConfigContainer;
+      instanceId: string;
+      taskId: string;
+      entry: string;
+      optionKey: string;
+    }
+  | {
+      kind: 'preAction';
+      container: ConfigContainer;
+      instanceId: string;
+      actionKey: string;
+      legacyWithoutId: boolean;
+      index: number;
+    }
+  | {
+      kind: 'passwordOption';
+      container: ConfigContainer;
+      instanceId: string;
+      taskId: string;
+      optionKey: string;
+    }
+  | {
+      kind: 'globalPasswordOption';
+      optionKey: string;
+    };
+
+export interface LockedSecretEntry {
+  scope: LockedSecretScope;
+  field: string;
+  reason: SecretErrorKind;
+}
+
+export interface SecretLockStatus {
+  lockedSecrets: LockedSecretEntry[];
+  storeError?: string | null;
+}
+
+export interface OpenConfigResponse {
+  config: MxuConfig;
+  lockedSecrets: LockedSecretEntry[];
+  storeError?: string | null;
+}
+
+export interface SaveConfigResult {
+  ok: boolean;
+  lockedSecrets?: LockedSecretEntry[];
+  storeError?: string | null;
+  errorKind?: SecretErrorKind;
+  errorMessage?: string;
+}
+
+export interface LockedRunBlocker {
+  kind: 'preAction' | 'specialTask' | 'passwordOption' | 'globalPasswordOption';
+  label: string;
+}
+
+export function isSealedSecretValue(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith(SEALED_SECRET_PREFIX);
+}
+
+export function hasLockedSecrets(lockedSecrets?: readonly LockedSecretEntry[]): boolean {
+  return (lockedSecrets?.length ?? 0) > 0;
+}
+
+export function parseSecretErrorKindFromMessage(message: unknown): SecretErrorKind | undefined {
+  if (typeof message !== 'string') return undefined;
+  const match = /^\[([a-zA-Z]+)\]/.exec(message.trim());
+  if (!match) return undefined;
+  const code = match[1];
+  if (
+    code === 'keyMissing' ||
+    code === 'storeUnavailable' ||
+    code === 'decryptFailed' ||
+    code === 'malformedCiphertext' ||
+    code === 'mixedKeyRejected' ||
+    code === 'lockedDeleteForbidden'
+  ) {
+    return code;
+  }
+  return undefined;
+}
+
+export function stripSecretErrorPrefix(message: string): string {
+  return message.replace(/^\[[a-zA-Z]+\]\s*/, '');
+}
+
+export function isChannelLocked(
+  lockedSecrets: readonly LockedSecretEntry[] | undefined,
+  channelId: string,
+  index?: number,
+): boolean {
+  if (!lockedSecrets || lockedSecrets.length === 0) return false;
+  return lockedSecrets.some((entry) => {
+    if (entry.scope.kind !== 'externalNotification') return false;
+    if (channelId) {
+      return entry.scope.channelId === channelId;
+    }
+    return index !== undefined && entry.scope.channelId === '' && entry.scope.index === index;
+  });
+}
+
+export function isChannelFieldLocked(
+  lockedSecrets: readonly LockedSecretEntry[] | undefined,
+  channelId: string,
+  field: string,
+  index?: number,
+): boolean {
+  if (!lockedSecrets || lockedSecrets.length === 0) return false;
+  return lockedSecrets.some((entry) => {
+    if (entry.scope.kind !== 'externalNotification' || entry.field !== field) return false;
+    if (channelId) {
+      return entry.scope.channelId === channelId;
+    }
+    return index !== undefined && entry.scope.channelId === '' && entry.scope.index === index;
+  });
+}
+
+export function isSpecialTaskLocked(
+  lockedSecrets: readonly LockedSecretEntry[] | undefined,
+  instanceId: string,
+  taskId: string,
+  optionKey?: string,
+  container: ConfigContainer = 'instances',
+): boolean {
+  if (!lockedSecrets || lockedSecrets.length === 0) return false;
+  return lockedSecrets.some(
+    (entry) =>
+      entry.scope.kind === 'specialTask' &&
+      entry.scope.container === container &&
+      entry.scope.instanceId === instanceId &&
+      entry.scope.taskId === taskId &&
+      (optionKey === undefined || entry.scope.optionKey === optionKey),
+  );
+}
+
+export function isPreActionLocked(
+  lockedSecrets: readonly LockedSecretEntry[] | undefined,
+  instanceId: string,
+  actionKey: string,
+  container: ConfigContainer = 'instances',
+): boolean {
+  if (!lockedSecrets || lockedSecrets.length === 0) return false;
+  return lockedSecrets.some(
+    (entry) =>
+      entry.scope.kind === 'preAction' &&
+      entry.scope.container === container &&
+      entry.scope.instanceId === instanceId &&
+      entry.scope.actionKey === actionKey,
+  );
+}
+
+export function hasLegacyUnidentifiedLockedPreAction(
+  lockedSecrets: readonly LockedSecretEntry[] | undefined,
+  instanceId: string,
+  container: ConfigContainer = 'instances',
+): boolean {
+  if (!lockedSecrets || lockedSecrets.length === 0) return false;
+  return lockedSecrets.some(
+    (entry) =>
+      entry.scope.kind === 'preAction' &&
+      entry.scope.container === container &&
+      entry.scope.instanceId === instanceId &&
+      entry.scope.legacyWithoutId,
+  );
+}
+
+export function isPasswordOptionLocked(
+  lockedSecrets: readonly LockedSecretEntry[] | undefined,
+  instanceId: string,
+  taskId: string,
+  optionKey: string,
+  inputName?: string,
+  container: ConfigContainer = 'instances',
+): boolean {
+  if (!lockedSecrets || lockedSecrets.length === 0) return false;
+  return lockedSecrets.some(
+    (entry) =>
+      entry.scope.kind === 'passwordOption' &&
+      entry.scope.container === container &&
+      entry.scope.instanceId === instanceId &&
+      entry.scope.taskId === taskId &&
+      entry.scope.optionKey === optionKey &&
+      (inputName === undefined || entry.field === inputName),
+  );
+}
+
+export function isGlobalPasswordOptionLocked(
+  lockedSecrets: readonly LockedSecretEntry[] | undefined,
+  optionKey: string,
+  inputName?: string,
+): boolean {
+  if (!lockedSecrets || lockedSecrets.length === 0) return false;
+  return lockedSecrets.some(
+    (entry) =>
+      entry.scope.kind === 'globalPasswordOption' &&
+      entry.scope.optionKey === optionKey &&
+      (inputName === undefined || entry.field === inputName),
+  );
+}
+
+export function isInstanceLocked(
+  lockedSecrets: readonly LockedSecretEntry[] | undefined,
+  instanceId: string,
+  container: ConfigContainer = 'instances',
+): boolean {
+  if (!lockedSecrets || lockedSecrets.length === 0) return false;
+  return lockedSecrets.some((entry) => {
+    const s = entry.scope;
+    return (
+      (s.kind === 'specialTask' || s.kind === 'preAction' || s.kind === 'passwordOption') &&
+      s.container === container &&
+      s.instanceId === instanceId
+    );
+  });
+}
+
+export function isRecentlyClosedLocked(
+  lockedSecrets: readonly LockedSecretEntry[] | undefined,
+  instanceId: string,
+): boolean {
+  return isInstanceLocked(lockedSecrets, instanceId, 'recentlyClosed');
+}
+
+export function stripLockedSecretsFromPreAction(
+  action: ActionConfig,
+  instanceId: string,
+  lockedSecrets: readonly LockedSecretEntry[] | undefined,
+): ActionConfig {
+  const locked =
+    isPreActionLocked(lockedSecrets, instanceId, action.id) || isSealedSecretValue(action.args);
+  if (!locked) return { ...action };
+  return {
+    ...action,
+    args: '',
+  };
+}
+
+export function stripLockedSecretsFromTask(
+  task: SelectedTask,
+  instanceId: string,
+  lockedSecrets: readonly LockedSecretEntry[] | undefined,
+): SelectedTask {
+  if (!task.optionValues) return task;
+  const nextOptionValues: typeof task.optionValues = {};
+  for (const [optKey, optVal] of Object.entries(task.optionValues)) {
+    if (optVal.type !== 'input') {
+      nextOptionValues[optKey] = optVal;
+      continue;
+    }
+    const nextVal = {
+      ...optVal,
+      values: { ...optVal.values },
+      ...(optVal.encryptedValues ? { encryptedValues: { ...optVal.encryptedValues } } : {}),
+    };
+
+    if (optKey === '__MXU_WEBHOOK_OPTION__' || optKey === '__MXU_LAUNCH_OPTION__') {
+      const field = optKey === '__MXU_WEBHOOK_OPTION__' ? 'url' : 'args';
+      if (
+        isSpecialTaskLocked(lockedSecrets, instanceId, task.id, optKey) ||
+        isSealedSecretValue(nextVal.values[field])
+      ) {
+        nextVal.values[field] = '';
+      }
+    }
+
+    if (nextVal.encryptedValues) {
+      for (const inputName of Object.keys(nextVal.encryptedValues)) {
+        if (
+          isPasswordOptionLocked(lockedSecrets, instanceId, task.id, optKey, inputName) ||
+          isSealedSecretValue(nextVal.encryptedValues[inputName])
+        ) {
+          delete nextVal.encryptedValues[inputName];
+        }
+      }
+      if (Object.keys(nextVal.encryptedValues).length === 0) {
+        delete nextVal.encryptedValues;
+      }
+    }
+
+    nextOptionValues[optKey] = nextVal;
+  }
+  return {
+    ...task,
+    optionValues: nextOptionValues,
+  };
+}
+
+export function stripLockedSecretsFromInstance(
+  instance: Instance,
+  lockedSecrets: readonly LockedSecretEntry[] | undefined,
+): Instance {
+  return {
+    ...instance,
+    preActions: (instance.preActions ?? []).map((act) =>
+      stripLockedSecretsFromPreAction(act, instance.id, lockedSecrets),
+    ),
+    selectedTasks: instance.selectedTasks.map((task) =>
+      stripLockedSecretsFromTask(task, instance.id, lockedSecrets),
+    ),
+  };
+}
+
+/**
+ * Strip all non-empty sensitive fields from an imported task list / preActions
+ * when the current workspace is in degraded mode (lockedSecrets.length > 0),
+ * preventing imported plaintext secrets from tripping the single-KEK guard.
+ */
+export function stripPlaintextSecretsForDegradedImport(
+  tasks: SelectedTask[],
+  preActions?: ActionConfig[],
+  allOptions?: Record<string, OptionDefinition>,
+): { tasks: SelectedTask[]; preActions?: ActionConfig[]; stripped: boolean } {
+  let stripped = false;
+  const cleanTasks = tasks.map((task) => {
+    if (!task.optionValues) return task;
+    let taskChanged = false;
+    const nextOptionValues = { ...task.optionValues };
+    for (const [optKey, optVal] of Object.entries(task.optionValues)) {
+      if (optVal.type !== 'input') continue;
+      let nextVal = optVal;
+      if (optKey === '__MXU_WEBHOOK_OPTION__' && nextVal.values?.url) {
+        taskChanged = true;
+        stripped = true;
+        nextVal = {
+          ...nextVal,
+          values: { ...nextVal.values, url: '' },
+        };
+      } else if (optKey === '__MXU_LAUNCH_OPTION__' && nextVal.values?.args) {
+        taskChanged = true;
+        stripped = true;
+        nextVal = {
+          ...nextVal,
+          values: { ...nextVal.values, args: '' },
+        };
+      }
+      const optDef = allOptions?.[optKey];
+      if (optDef?.type === 'input' && Array.isArray(optDef.inputs) && nextVal.values) {
+        let pwdChanged = false;
+        const nextValues = { ...nextVal.values };
+        for (const inp of optDef.inputs) {
+          if (inp.password === true && nextValues[inp.name]) {
+            nextValues[inp.name] = '';
+            pwdChanged = true;
+            stripped = true;
+          }
+        }
+        if (pwdChanged) {
+          taskChanged = true;
+          nextVal = { ...nextVal, values: nextValues };
+        }
+      }
+      if (nextVal.encryptedValues && Object.keys(nextVal.encryptedValues).length > 0) {
+        taskChanged = true;
+        stripped = true;
+        const { encryptedValues: _removed, ...rest } = nextVal;
+        nextVal = rest;
+      }
+      if (nextVal !== optVal) {
+        nextOptionValues[optKey] = nextVal;
+      }
+    }
+    return taskChanged ? { ...task, optionValues: nextOptionValues } : task;
+  });
+
+  const cleanPreActions = preActions?.map((act) => {
+    if (act.args) {
+      stripped = true;
+      return { ...act, args: '' };
+    }
+    return act;
+  });
+
+  return { tasks: cleanTasks, preActions: cleanPreActions, stripped };
+}
+
+/**
+ * Pre-run guard invoked before starting any task batch (manual run, rerun, scheduler, tray, hotkey, WebUI).
+ * Returns the first blocking locked secret or `null` if the batch is safe to execute.
+ */
+export function findLockedRunBlocker(
+  instance: Pick<Instance, 'id'>,
+  tasksToRun: readonly SelectedTask[],
+  preActionsToRun: readonly ActionConfig[],
+  lockedSecrets: readonly LockedSecretEntry[] | undefined,
+  projectInterface: ProjectInterface | null | undefined,
+): LockedRunBlocker | null {
+  for (const action of preActionsToRun) {
+    if (
+      action.enabled !== false &&
+      (isPreActionLocked(lockedSecrets, instance.id, action.id) || isSealedSecretValue(action.args))
+    ) {
+      return {
+        kind: 'preAction',
+        label: action.program || action.id,
+      };
+    }
+  }
+
+  for (const task of tasksToRun) {
+    if (isSpecialTaskLocked(lockedSecrets, instance.id, task.id)) {
+      return {
+        kind: 'specialTask',
+        label: task.customName || task.taskName,
+      };
+    }
+    if (task.optionValues) {
+      for (const [optKey, optVal] of Object.entries(task.optionValues)) {
+        if (isPasswordOptionLocked(lockedSecrets, instance.id, task.id, optKey)) {
+          return {
+            kind: 'passwordOption',
+            label: `${task.customName || task.taskName} (${optKey})`,
+          };
+        }
+        if (optVal.type !== 'input') continue;
+        if (
+          (optKey === '__MXU_WEBHOOK_OPTION__' && isSealedSecretValue(optVal.values?.url)) ||
+          (optKey === '__MXU_LAUNCH_OPTION__' && isSealedSecretValue(optVal.values?.args))
+        ) {
+          return {
+            kind: 'specialTask',
+            label: task.customName || task.taskName,
+          };
+        }
+        if (optVal.encryptedValues) {
+          for (const val of Object.values(optVal.encryptedValues)) {
+            if (isSealedSecretValue(val)) {
+              return {
+                kind: 'passwordOption',
+                label: `${task.customName || task.taskName} (${optKey})`,
+              };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const globalOptions = projectInterface?.global_option ?? [];
+  for (const optKey of globalOptions) {
+    if (isGlobalPasswordOptionLocked(lockedSecrets, optKey)) {
+      return {
+        kind: 'globalPasswordOption',
+        label: optKey,
+      };
+    }
+  }
+
+  return null;
+}

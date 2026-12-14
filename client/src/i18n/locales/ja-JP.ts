@@ -1318,6 +1318,17 @@ export default {
     spotFishingRetired: '次のフローから定点釣りを削除しました：{{names}}。定点釣りが有効で、他に実行可能な通常タスクがない場合、補助操作とスケジュールを無効にしました。確認してから再度有効にしてください。',
     recoveredFromBackup:
       '設定ファイルが破損していたため、{{time}} のバックアップから自動的に復元しました',
+    lockedSecretsBanner: '別のOSアカウントで暗号化された {{count}} 件の設定がロックされています（互換モードで起動中）',
+    lockedSecretsDetail: '通常の設定とタスクはそのまま利用・保存でき、元の暗号文は安全に保持されます。このアカウントで機密設定を編集するには、ロック項目を削除するかリセットしてください。',
+    lockedSecretPlaceholder: '別のOSアカウントによりロックされているため表示・編集できません',
+    lockedBadge: 'ロック中',
+    lockedMixedKeyRejected: '別アカウントの暗号化項目と新しい鍵を混在して保存できません。ロック項目を削除またはリセットしてください',
+    lockedRunBlocked: '「{{label}}」は別アカウントで暗号化された機密設定を含むため実行できません',
+    lockedRecentlyClosedBlocked: 'ロックされた暗号化項目を含む履歴は互換モードでは復元できません',
+    lockedImportSecretsStripped: '暗号化互換モードのため、インポート設定内の機密フィールドをスキップしました',
+    resetLockedSecretsButton: 'ロック中の暗号化設定をリセット',
+    resetLockedSecretsTitle: 'ロック中の暗号化設定をリセットしますか？',
+    resetLockedSecretsConfirm: '先にバックアップを作成してから、このアカウントで復号できない暗号化フィールドのみを消去します。通常の設定やタスクは維持されます。続行しますか？',
     recoveryFailed:
       '設定ファイルが破損しており、利用可能なバックアップもないため、既定の設定にリセットしました',
   },

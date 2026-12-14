@@ -1311,6 +1311,17 @@ export default {
   config: {
     spotFishingRetired: '다음 흐름에서 고정 지점 낚시를 제거했습니다: {{names}}. 고정 지점 낚시가 선택되어 있고 실행 가능한 다른 일반 작업이 없는 경우 보조 동작과 일정을 비활성화했습니다. 확인 후 다시 활성화하세요.',
     recoveredFromBackup: '설정 파일이 손상되어 {{time}} 백업에서 자동으로 복원했습니다',
+    lockedSecretsBanner: '다른 OS 계정으로 암호화된 {{count}}개 항목이 잠겨 호환 모드로 실행 중입니다',
+    lockedSecretsDetail: '일반 설정과 작업은 정상적으로 사용·저장되며 기존 암호문은 안전하게 보존됩니다. 현재 계정에서 민감 항목을 새로 설정하려면 잠긴 항목을 삭제하거나 초기화하세요.',
+    lockedSecretPlaceholder: '다른 OS 계정으로 암호화되어 현재 계정에서 보거나 수정할 수 없습니다',
+    lockedBadge: '잠김',
+    lockedMixedKeyRejected: '다른 계정으로 암호화된 항목과 새 키를 혼합 저장할 수 없습니다. 잠긴 항목을 삭제하거나 초기화하세요',
+    lockedRunBlocked: '"{{label}}"에 다른 OS 계정으로 암호화된 민감 설정이 있어 현재 계정에서 실행할 수 없습니다',
+    lockedRecentlyClosedBlocked: '잠긴 암호화 항목이 포함된 최근 닫은 탭은 호환 모드에서 복원할 수 없습니다',
+    lockedImportSecretsStripped: '암호화 호환 모드이므로 가져온 설정의 민감 필드를 자동으로 제외했습니다',
+    resetLockedSecretsButton: '잠긴 암호화 설정 초기화',
+    resetLockedSecretsTitle: '잠긴 암호화 설정을 초기화할까요?',
+    resetLockedSecretsConfirm: '먼저 안전 백업을 생성한 뒤 현재 계정에서 복호화할 수 없는 암호화 필드만 비웁니다. 일반 설정과 작업은 유지됩니다. 계속할까요?',
     recoveryFailed:
       '설정 파일이 손상되었고 사용할 수 있는 백업이 없어 기본 설정으로 초기화했습니다',
   },

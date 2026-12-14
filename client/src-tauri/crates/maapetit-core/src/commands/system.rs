@@ -1417,6 +1417,14 @@ pub async fn run_action_impl(
 ) -> Result<i32, String> {
     let use_cmd = use_cmd.unwrap_or(false);
 
+    if super::config_secrets::has_sealed_prefix(&args) {
+        log::warn!(
+            "run_action: refusing to execute sealed enc:v2: args for instance {}",
+            instance_id
+        );
+        return Err("前置动作参数包含尚未解密的锁定密文，无法在当前账户执行".to_string());
+    }
+
     info!(
         "run_action: instance_id={}, program={}, wait={}, use_cmd={}",
         instance_id, program, wait_for_exit, use_cmd
