@@ -4,6 +4,10 @@ Builds ``client/src/data/handbook/viNames.json``: a ``zh-CN name -> Vietnamese n
 lookup for neighbors, fish, bugs, shore creatures, crops, flowers and recipes,
 plus Vietnamese flower family names keyed by the client's ``FlowerFamilyId``.
 
+Also builds ``client/src/data/aggregatorViNames.json`` for the community market:
+furniture, clothes, outfits, trees and materials (kept separate so the handbook
+bundle stays small).
+
 Entries are paired across locales by gameta's per-item URL slug, then matched to
 the offline handbook data by Simplified Chinese name (falling back to English).
 
@@ -23,8 +27,11 @@ ROOT = Path(__file__).resolve().parents[1]
 HANDBOOK = ROOT / "client" / "src" / "data" / "handbook"
 CACHE = ROOT / ".build" / "gameta"
 OUTPUT = HANDBOOK / "viNames.json"
+MARKET_OUTPUT = ROOT / "client" / "src" / "data" / "aggregatorViNames.json"
 BASE = "https://gameta.gg/petit-planet"
 CATEGORIES = ("neighbors", "fish", "bugs", "shore-creatures", "crops", "flowers", "recipes")
+MARKET_CATEGORIES = ("outfits", "trees")
+MARKET_DATA = ("furniture", "clothes", "materials", "fsets")
 LOCALES = {"vi": "vi/", "zh": "zh-hans/", "en": ""}
 ALT_PREFIX = {"vi": "Petit Planet ", "zh": "星布谷地 "}
 FLOWER_GUIDES = {"breeding", "hair-dye"}
@@ -52,6 +59,7 @@ ZH_VARIANT_ALIASES = {"大花马齿苋": "马齿苋"}
 def fetch(path: str, cache_name: str) -> str:
     cached = CACHE / cache_name
     if not cached.exists():
+        cached.parent.mkdir(parents=True, exist_ok=True)
         request = urllib.request.Request(f"{BASE}/{path}", headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(request, timeout=30) as response:
             cached.write_bytes(response.read())
@@ -76,6 +84,58 @@ def listing(category: str, locale: str) -> dict[str, str]:
         # Flower families are grouped under a text heading; their first tile shows a colour variant.
         names.update({slug: name for slug, name in headings.items() if slug in names})
     return names
+
+
+def data_chunks(names: tuple[str, ...]) -> dict[str, dict[str, str]]:
+    """Locate gameta's bundled ``data/<locale>/<name>.json`` modules via the Nuxt entry chunks.
+
+    Listing pages only server-render the first 100 items, so the full lists come from the JS chunks.
+    Chunk hashes change on every gameta deploy; the mapping is re-read from the current bundle.
+    """
+    page = fetch(f"{LOCALES['vi']}furniture/", "vi-furniture.html")
+    mapping: dict[str, str] = {}
+    for entry in dict.fromkeys(re.findall(r"/petit-planet/_nuxt/([A-Za-z0-9_.-]+\.js)", page)):
+        source = fetch(f"_nuxt/{entry}", f"js/{entry}")
+        mapping.update(re.findall(r'"\.\./data/([a-z-]+/[a-z-]+)\.json":\(\)=>\w+\(\(\)=>import\(`\./([A-Za-z0-9_.-]+\.js)`', source))
+    chunks: dict[str, dict[str, str]] = {}
+    for locale, folder in (("vi", "vi"), ("zh", "zh-hans")):
+        chunks[locale] = {}
+        for name in names:
+            chunk = mapping[f"{folder}/{name}"]
+            chunks[locale][name] = fetch(f"_nuxt/{chunk}", f"js/{chunk}")
+    return chunks
+
+
+def chunk_names(source: str) -> dict[str, str]:
+    """Map ``slug``/``id`` -> ``name`` for every innermost object literal in a data chunk."""
+    names: dict[str, str] = {}
+    # Innermost objects first (furniture list items), then objects holding one level of nested
+    # objects (clothes carry ``where:{...}``), whose nested fields are ignored.
+    innermost = re.findall(r"\{[^{}]*\}", source)
+    one_level = [re.sub(r"\{[^{}]*\}", "", o[1:-1]) for o in re.findall(r"\{(?:[^{}]|\{[^{}]*\})*\}", source)]
+    for obj in innermost + one_level:
+        name = re.search(r"\bname:`([^`]+)`", obj)
+        if not name:
+            continue
+        for key in re.findall(r"\b(?:slug:`([^`]+)`|id:(\d+))", obj):
+            names.setdefault(key[0] or f"id:{key[1]}", name.group(1))
+    return names
+
+
+def market_names() -> dict[str, str]:
+    by_zh: dict[str, str] = {}
+    chunks = data_chunks(MARKET_DATA)
+    for name in MARKET_DATA:
+        zh_names = chunk_names(chunks["zh"][name])
+        for key, vi in chunk_names(chunks["vi"][name]).items():
+            if (zh := zh_names.get(key)) and re.search(r"[\u4e00-\u9fff]", zh):
+                by_zh.setdefault(zh, vi)
+    for category in MARKET_CATEGORIES:
+        zh_names = listing(category, "zh")
+        for slug, vi in listing(category, "vi").items():
+            if zh := zh_names.get(slug):
+                by_zh.setdefault(zh, vi)
+    return by_zh
 
 
 def detail_variants(category: str, slug: str, families: dict[str, dict[str, str]]) -> dict[str, str]:
@@ -164,6 +224,19 @@ def main() -> None:
         newline="\n",
     )
     print(f"Wrote {len(by_zh)} names and {len(flower_families)} flower families to {OUTPUT.relative_to(ROOT)}")
+
+    market = {zh: vi for zh, vi in market_names().items() if zh not in by_zh}
+    MARKET_OUTPUT.write_text(
+        json.dumps(
+            {"source": "https://gameta.gg/petit-planet/vi/", "names": dict(sorted(market.items()))},
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    print(f"Wrote {len(market)} market names to {MARKET_OUTPUT.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

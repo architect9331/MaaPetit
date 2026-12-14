@@ -299,6 +299,27 @@ export default {
       "gotIt": "Đã hiểu"
   },
   aggregator: {
+    retrySync: "Thử đồng bộ lại",
+    catalogCategory: {
+      furniture: "Nội thất",
+      clothing: "Trang phục",
+      sundries: "Tạp hóa",
+      seeds: "Hạt giống",
+      materials: "Nguyên liệu",
+      dishes: "Món ăn",
+      food: "Thực phẩm",
+      blueprints: "Bản vẽ",
+      fences: "Hàng rào",
+    },
+    catalogQuality: {
+      white: "Trắng",
+      green: "Xanh lá",
+      blue: "Xanh lam",
+      purple: "Tím",
+      gold: "Vàng",
+      orange: "Cam",
+      red: "Đỏ",
+    },
     reportRiskAction: "Lưu ý báo cáo",
     reportRiskBannerTitle: "Lưu ý về đăng giá & báo cáo",
     reportRiskBannerBody: "Hãy kiểm tra giá hiện tại trong game trước khi đăng hoặc báo cáo để tránh báo cáo sai hoặc không đúng sự thật.",

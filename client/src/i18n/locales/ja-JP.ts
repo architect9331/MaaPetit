@@ -297,6 +297,27 @@ export default {
       "gotIt": "確認しました"
   },
   aggregator: {
+    retrySync: "同期を再試行",
+    catalogCategory: {
+      furniture: "家具",
+      clothing: "服飾",
+      sundries: "雑貨",
+      seeds: "種",
+      materials: "素材",
+      dishes: "料理",
+      food: "食べ物",
+      blueprints: "設計図",
+      fences: "フェンス",
+    },
+    catalogQuality: {
+      white: "白",
+      green: "緑",
+      blue: "青",
+      purple: "紫",
+      gold: "金",
+      orange: "橙",
+      red: "赤",
+    },
     reportRiskAction: "通報時の注意",
     reportRiskBannerTitle: "価格投稿・通報の注意",
     reportRiskBannerBody: "誤報や虚偽の通報を避けるため、投稿・通報前にゲーム内の最新価格をご確認ください。",

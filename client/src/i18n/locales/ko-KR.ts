@@ -297,6 +297,27 @@ export default {
       "gotIt": "확인"
   },
   aggregator: {
+    retrySync: "동기화 재시도",
+    catalogCategory: {
+      furniture: "가구",
+      clothing: "의류",
+      sundries: "잡화",
+      seeds: "씨앗",
+      materials: "재료",
+      dishes: "요리",
+      food: "음식",
+      blueprints: "도면",
+      fences: "울타리",
+    },
+    catalogQuality: {
+      white: "흰색",
+      green: "초록색",
+      blue: "파란색",
+      purple: "보라색",
+      gold: "금색",
+      orange: "주황색",
+      red: "빨간색",
+    },
     reportRiskAction: "신고 유의사항",
     reportRiskBannerTitle: "시세 등록 및 신고 안내",
     reportRiskBannerBody: "오보나 허위 신고를 피하려면 등록 또는 신고 전에 게임 내 실제 시세를 확인해 주세요.",

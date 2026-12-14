@@ -297,6 +297,27 @@ export default {
       "gotIt": "知道了"
   },
   aggregator: {
+    retrySync: "重試同步",
+    catalogCategory: {
+      furniture: "家具",
+      clothing: "服飾",
+      sundries: "雜貨",
+      seeds: "種子",
+      materials: "材料",
+      dishes: "菜品",
+      food: "食物",
+      blueprints: "圖紙",
+      fences: "圍欄",
+    },
+    catalogQuality: {
+      white: "白色",
+      green: "綠色",
+      blue: "藍色",
+      purple: "紫色",
+      gold: "金色",
+      orange: "橙色",
+      red: "紅色",
+    },
     reportRiskAction: "虛假舉報須知",
     reportRiskBannerTitle: "菜價上報與舉報提示",
     reportRiskBannerBody: "提交或回報前請核對遊戲內即時菜價，避免誤報或虛假舉報。",

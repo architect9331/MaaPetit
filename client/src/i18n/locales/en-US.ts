@@ -297,6 +297,27 @@ export default {
       "gotIt": "Got it"
   },
   aggregator: {
+    retrySync: "Retry sync",
+    catalogCategory: {
+      furniture: "Furniture",
+      clothing: "Clothing",
+      sundries: "Sundries",
+      seeds: "Seeds",
+      materials: "Materials",
+      dishes: "Dishes",
+      food: "Food",
+      blueprints: "Blueprints",
+      fences: "Fences",
+    },
+    catalogQuality: {
+      white: "White",
+      green: "Green",
+      blue: "Blue",
+      purple: "Purple",
+      gold: "Gold",
+      orange: "Orange",
+      red: "Red",
+    },
     reportRiskAction: "Report Notice",
     reportRiskBannerTitle: "Price Posting & Reporting Notice",
     reportRiskBannerBody: "Check current in-game prices before posting or reporting to avoid incorrect or false reports.",
