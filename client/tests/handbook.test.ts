@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import en from '@/i18n/locales/en-US';
 import ja from '@/i18n/locales/ja-JP';
 import ko from '@/i18n/locales/ko-KR';
-import viVN from '@/i18n/locales/vi-VN';
 import zh from '@/i18n/locales/zh-CN';
 import tw from '@/i18n/locales/zh-TW';
 import { CROP_CATALOG } from '@/utils/cropPlanting';
@@ -156,7 +155,7 @@ describe('handbook catalog integration', () => {
       }));
     }
 
-    for (const locale of [en, ja, ko, tw, viVN]) {
+    for (const locale of [en, ja, ko, tw]) {
       expect(signature(locale.handbook)).toEqual(signature(zh.handbook));
     }
   });

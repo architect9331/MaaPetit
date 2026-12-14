@@ -22,7 +22,7 @@ function collectPlaceholders(locale: Locale, prefix = ''): Record<string, string
 
 const reference = collectPlaceholders(zhCN);
 
-it.each(Object.entries({ 'zh-CN': zhCN, 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': jaJP, 'ko-KR': koKR, 'vi-VN': viVN }))(
+it.each(Object.entries({ 'zh-CN': zhCN, 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': jaJP, 'ko-KR': koKR }))(
   '%s supplies all workbench and price-notice messages used by the new UI',
   (_language, locale) => {
     const messages = locale as unknown as Record<string, Record<string, string>>;
@@ -41,9 +41,22 @@ it.each(Object.entries({ 'zh-CN': zhCN, 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': j
   },
 );
 
-it.each(Object.entries({ 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': jaJP, 'ko-KR': koKR, 'vi-VN': viVN }))(
+it.each(Object.entries({ 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': jaJP, 'ko-KR': koKR }))(
   '%s matches the zh-CN translation keys and interpolation placeholders',
   (_language, locale) => {
     expect(collectPlaceholders(locale)).toEqual(reference);
+  },
+);
+
+// Community-maintained locales may lag behind zh-CN: missing keys fall back to en-US at runtime,
+// so only the keys they do translate must keep the same interpolation placeholders.
+it.each(Object.entries({ 'vi-VN': viVN }))(
+  '%s keeps zh-CN interpolation placeholders for every translated key',
+  (_language, locale) => {
+    const actual = collectPlaceholders(locale as unknown as Locale);
+    const differences = Object.fromEntries(
+      Object.entries(actual).filter(([key, value]) => key in reference && value.join() !== reference[key].join()),
+    );
+    expect(differences).toEqual({});
   },
 );

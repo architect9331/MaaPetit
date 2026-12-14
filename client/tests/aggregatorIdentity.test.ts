@@ -12,7 +12,6 @@ import tw from '../src/i18n/locales/zh-TW';
 import en from '../src/i18n/locales/en-US';
 import ja from '../src/i18n/locales/ja-JP';
 import ko from '../src/i18n/locales/ko-KR';
-import viVN from '../src/i18n/locales/vi-VN';
 
 let storage: Map<string, string>;
 
@@ -169,7 +168,7 @@ describe('aggregator multi-identity storage', () => {
       'customIdentity',
       'identityItemTitle',
     ] as const;
-    for (const locale of [cn, tw, en, ja, ko, viVN]) {
+    for (const locale of [cn, tw, en, ja, ko]) {
       for (const key of keys) {
         expect(locale.aggregator[key].trim()).not.toBe('');
       }

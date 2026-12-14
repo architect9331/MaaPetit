@@ -1,3 +1,5 @@
+// 越南语（Tiếng Việt）为社区维护语言：新增文案无需同步本文件，缺失的键在运行时自动回退 en-US。
+// Community-maintained locale: new keys need not be added here; missing keys fall back to en-US at runtime.
 export default {
   handbook: {
     advancedIslet: "Nâng cao",

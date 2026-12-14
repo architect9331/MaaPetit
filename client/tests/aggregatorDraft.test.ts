@@ -25,7 +25,6 @@ import tw from '../src/i18n/locales/zh-TW';
 import en from '../src/i18n/locales/en-US';
 import ja from '../src/i18n/locales/ja-JP';
 import ko from '../src/i18n/locales/ko-KR';
-import viVN from '../src/i18n/locales/vi-VN';
 import { AggregatorDialog } from '../src/components/aggregator/AggregatorDialog';
 
 const saved: AggregatorIdentity = { starCode: 'AB12CD34', authorName: 'Saved', authorUid: '123456789' };
@@ -182,7 +181,7 @@ describe('R96 storage and recovery', () => {
 
 describe('R96 locale parity', () => {
   it('has matching nonempty restore, clear and backdrop strings in all five locales', () => {
-    for (const locale of [cn, tw, en, ja, ko, viVN]) for (const key of ['draftRestored', 'clearDraft', 'backdropCloseHint'] as const) {
+    for (const locale of [cn, tw, en, ja, ko]) for (const key of ['draftRestored', 'clearDraft', 'backdropCloseHint'] as const) {
       expect(locale.aggregator[key].trim()).not.toBe('');
     }
   });

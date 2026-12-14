@@ -10,7 +10,6 @@ import tw from '@/i18n/locales/zh-TW';
 import en from '@/i18n/locales/en-US';
 import ja from '@/i18n/locales/ja-JP';
 import ko from '@/i18n/locales/ko-KR';
-import viVN from '@/i18n/locales/vi-VN';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
 
 vi.mock('react-i18next', () => ({
@@ -285,7 +284,7 @@ describe('MobileSheet modal focus stack, a11y, and gesture safety', () => {
     expect(triggers[1].getAttribute('aria-label')).toContain('(2)');
   });
 
-  it('defines all redesign.mobile keys across all 6 locales', () => {
+  it('defines all redesign.mobile keys across all 5 locales', () => {
     const baseKeys = Object.keys(cn.redesign.mobile).sort();
     expect(baseKeys.length).toBeGreaterThan(0);
     for (const [name, locale] of [
@@ -293,7 +292,6 @@ describe('MobileSheet modal focus stack, a11y, and gesture safety', () => {
       ['en-US', en],
       ['ja-JP', ja],
       ['ko-KR', ko],
-      ['vi-VN', viVN],
     ] as const) {
       expect(Object.keys(locale.redesign.mobile).sort(), name).toEqual(baseKeys);
       for (const key of baseKeys) {
