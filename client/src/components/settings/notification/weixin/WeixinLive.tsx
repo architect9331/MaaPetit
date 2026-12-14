@@ -117,9 +117,13 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
           <p role="alert">{error}</p>
           <button type="button" className={primary} disabled={busy} onClick={() => { setAction('view'); void restoreWeixinSession(); }}>重新读取</button>
         </div>}
-        {!removing && <aside className="space-y-3 rounded-lg bg-bg-elevated px-4 py-3 text-center text-xs leading-5 text-text-secondary">
-          <p className="text-balance"><strong className="block text-text-primary">使用提醒</strong>仅支持向本人微信单聊发送通知。扫码可能影响已有连接，授权失效或网络异常时可能收不到通知，请以客户端记录为准。</p>
-          <p className="text-balance"><strong className="block text-text-primary">隐私说明</strong>MaaPetit 不读取微信通讯录或其他聊天记录。仅在绑定验证时临时接收发给机器人的消息，核对双方标识和校验码，不保存消息正文。账号标识和会话凭据保存在本机系统凭据库。</p>
+        {!removing && <aside className="rounded-lg bg-bg-elevated px-4 py-3 text-left text-xs leading-5 text-text-secondary">
+          <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1">
+            <dt className="font-semibold text-text-primary">使用提醒</dt>
+            <dd>仅支持向微信ClawBot发送通知。扫码可能影响已有连接，授权失效或网络异常时可能收不到通知，请以客户端记录为准。</dd>
+            <dt className="font-semibold text-text-primary">隐私说明</dt>
+            <dd>MaaPetit 不读取微信通讯录或其他聊天记录。仅在绑定验证时临时接收发给机器人的消息，核对双方标识和校验码，不保存消息正文。账号标识和会话凭据保存在本机系统凭据库。</dd>
+          </dl>
         </aside>}
         {id && <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
