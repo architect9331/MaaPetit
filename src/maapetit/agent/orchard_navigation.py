@@ -174,9 +174,14 @@ class Route:
             goal = center
         if at.distance(goal) <= 19:
             return goal
-        k = 14. / at.distance(goal)
-        intermediate = Point(goal.x + k * (at.x - goal.x), goal.y + k * (at.y - goal.y))
-        return intermediate if clear_segment(self.grid, at, intermediate) else goal
+        distance = at.distance(goal)
+        # 格角量化可能拒绝第一处减速点。沿原线每次再退一格，保留可核验的短步。
+        for margin in range(14, math.ceil(distance - 4), STEP):
+            k = margin / distance
+            intermediate = Point(goal.x + k * (at.x - goal.x), goal.y + k * (at.y - goal.y))
+            if clear_segment(self.grid, at, intermediate):
+                return intermediate
+        raise OrchardError("靠近未知区域时找不到安全减速点")
 
     def _correctable(self, start: Point, goal: Point, end: Point) -> bool:
         """允许一次同向但步长异常的复位。横向漂移、反向与越过不明区域均停止。"""

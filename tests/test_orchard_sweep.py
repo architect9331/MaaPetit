@@ -393,3 +393,26 @@ def test_shifted_map_needs_distributed_landmarks_and_still_checks_motion_range(m
     monkeypatch.setattr(orchard_map, "candidates", lambda frame: [Point(635, i) for i in range(92, 375, 24)])
     with pytest.raises(OrchardError):
         locate(base, live, None, 1., orchard_map.local_canopy_fit)
+
+
+def test_braking_tries_shorter_safe_legs_along_a_narrow_passage():
+    import numpy as np
+    from maapetit.agent.orchard_map import cell, clear_segment
+    from maapetit.agent.orchard_navigation import Route
+    # 斜线穿过狭窄拐角时，第一次试探的减速点可能落在被挡的邻格边界上。
+    t = Tree("B", Point(644, 193), -1, 40.)
+    grid = np.ones((285, 400), np.uint8)
+    x, y = cell(Point(632, 208))
+    grid[y:y+2, x-1] = 0
+    grid[y+6, x-1:x+1] = 0
+    at = Point(620.15, 250.4)
+    r = Route([t], {"B"}, heading=1, interval=160, grid=grid, floor=grid.copy(), sweep=True)
+    jumps = []
+    def move(steps, dest):
+        nonlocal at
+        assert clear_segment(grid, at, dest)
+        jumps.append(at.distance(dest))
+        at = dest
+        return at
+    r.approach(at, move, back_of=t)
+    assert len(jumps) > 1 and max(jumps) < 35
