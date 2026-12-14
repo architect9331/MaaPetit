@@ -21,7 +21,8 @@ use maa_framework::resource::Resource;
 use maa_framework::tasker::Tasker;
 use maapetit_hdr::{BoundAgentClient, BoundTasker, ManagedController};
 
-use super::types::{AgentConfig, MaaState, TaskConfig};
+use super::types::{AgentConfig, MaaState, TaskStart};
+use crate::agent::{Agent, Process};
 use super::utils::{emit_instance_callback, handle_task_callback};
 use maapetit_storage::{get_logs_dir, normalize_path};
 use regex::Regex;
@@ -658,62 +659,6 @@ fn classify_runtime_probe(
     Ok(())
 }
 
-/// Every spawned process has an owner, even during a failed or cancelled handshake.
-struct Process(std::process::Child);
-
-impl Process {
-    /// Native connect blocks. Keep a cancellation path to the child before it can
-    /// be published in the instance, without calling SDK methods concurrently.
-    fn handshake<T>(&mut self, stop: &crate::StopSignal, connect: impl FnOnce() -> T) -> T {
-        thread::scope(|scope| {
-            let (done, receiver) = std::sync::mpsc::channel::<()>();
-            scope.spawn(move || {
-                while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
-                    receiver.recv_timeout(Duration::from_millis(100))
-                {
-                    if stop.requested() {
-                        let _ = self.0.kill();
-                        break;
-                    }
-                }
-            });
-            let result = connect();
-            drop(done);
-            result
-        })
-    }
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        if !matches!(self.0.try_wait(), Ok(Some(_))) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-}
-
-struct Client(BoundAgentClient);
-
-impl Drop for Client {
-    fn drop(&mut self) {
-        let _ = self.0.disconnect();
-    }
-}
-
-/// Drop the SDK client before its process, including on partial startup failure.
-pub(super) struct Agent {
-    client: Client,
-    process: Process,
-}
-
-impl Agent {
-    fn disconnect(self) -> Process {
-        drop(self.client);
-        self.process
-    }
-}
-
 /// Owned inputs moved together to the blocking agent launcher.
 struct AgentLaunch {
     events: Arc<EventBus>,
@@ -890,11 +835,10 @@ async fn start_single_agent(
 
         #[cfg(windows)]
         agent_job::assign_child(&child);
-        let mut process = Process(child);
-        let child = &mut process.0;
+        let pid = child.id();
+        let (mut process, stdout, stderr) = Process::attach(child);
 
         // agent 日志文件路径（延迟创建：仅在有实际输出时才打开文件）
-        let pid = child.id();
         let log_filename = format!("mxu-agent-{}-{}.log", agent_index, pid);
         let agent_log_path = Arc::new(get_logs_dir().join(&log_filename));
         let log_file: Arc<Mutex<Option<std::fs::File>>> = Arc::new(Mutex::new(None));
@@ -904,7 +848,7 @@ async fn start_single_agent(
         let event_instance_id = instance_id.clone();
 
         // 在单独线程中读取 stdout
-        if let Some(stdout) = child.stdout.take() {
+        if let Some(stdout) = stdout {
             let lf = log_file.clone();
             let lf_path = agent_log_path.clone();
             let output = output.clone();
@@ -954,7 +898,7 @@ async fn start_single_agent(
         }
 
         // Stderr thread
-        if let Some(stderr) = child.stderr.take() {
+        if let Some(stderr) = stderr {
             let lf = log_file.clone();
             let lf_path = agent_log_path.clone();
             let output = output.clone();
@@ -1017,7 +961,7 @@ async fn start_single_agent(
         }
         let connected = process.handshake(&stop, || client.connect());
         if let Err(e) = connected {
-            let exit_hint = match process.0.try_wait() {
+            let exit_hint = match process.status() {
                 Ok(Some(status)) => match status.code() {
                     Some(code) => format!(
                         "；agent 子进程已退出（退出码 {}，十六进制 0x{:08X}），说明它在建立连接前就结束了",
@@ -1068,20 +1012,19 @@ async fn start_single_agent(
             return Err(e.to_string());
         }
 
-        Ok(Agent { client: Client(bound_client), process })
+        Ok(Agent::new(bound_client, process))
     }).await.map_err(|e| e.to_string())?
 }
 
-/// Validated launch inputs shared by the desktop and HTTP entry points.
-pub struct TaskStart {
-    pub instance_id: String,
-    pub tasks: Vec<TaskConfig>,
-    pub agent_configs: Option<Vec<AgentConfig>>,
-    pub cwd: String,
-    pub tcp_compat_mode: bool,
-    pub pi_envs: Option<HashMap<String, String>>,
-    pub reset_state: bool,
-    pub controller_info: Option<maapetit_telemetry::ControllerInfo>,
+pub(super) struct Jobs {
+    #[cfg(windows)]
+    pub(super) regular: bool,
+    #[cfg(windows)]
+    pub(super) power: Option<super::task_power::TaskPower>,
+    pub(super) ids: Box<[i64]>,
+    pub(super) tasker: BoundTasker,
+    pub(super) _resource: Resource,
+    pub(super) expected: usize,
 }
 
 /// 启动任务的核心实现（Tauri invoke 和 HTTP handler 共享）
@@ -1089,7 +1032,7 @@ pub(super) async fn start_tasks(
     events: Arc<EventBus>,
     maa_state: &Arc<MaaState>,
     start: TaskStart,
-) -> Result<super::types::Jobs, String> {
+) -> Result<Jobs, String> {
     #[cfg(windows)]
     let mut regular = false;
     let TaskStart {
@@ -1342,7 +1285,7 @@ pub(super) async fn start_tasks(
         task_ids_ret.len()
     );
 
-    Ok(super::types::Jobs {
+    Ok(Jobs {
         #[cfg(windows)]
         regular,
         #[cfg(windows)]
@@ -1350,7 +1293,6 @@ pub(super) async fn start_tasks(
         ids: task_ids_ret.into_boxed_slice(),
         tasker,
         _resource: resource,
-        stop,
         expected: tasks.len(),
     })
 }
@@ -1365,40 +1307,19 @@ pub fn stop_agent(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(), St
         instance.start_generation = instance.start_generation.wrapping_add(1);
         std::mem::take(&mut instance.agents)
     };
-    disconnect_agents(maa_state, agents);
+    crate::agent::disconnect_agents(&maa_state.runs, agents);
     Ok(())
 }
 
 /// Unregister custom actions before allowing the next run to register its own.
-/// All children share one grace period and participate in the host shutdown drain.
-pub(super) fn disconnect_agents(state: &MaaState, agents: Vec<Agent>) {
-    if agents.is_empty() {
-        return;
-    }
-    let pending = state.runs.token();
-    let mut children: Vec<_> = agents.into_iter().map(Agent::disconnect).collect();
-    thread::spawn(move || {
-        let _pending = pending;
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            children.retain_mut(|child| matches!(child.0.try_wait(), Ok(None)));
-            if children.is_empty() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-        drop(children);
-    });
-}
-
 #[cfg(all(test, windows))]
 mod agent_job_tests {
     use super::agent_job::create_kill_on_close_job;
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::Threading::WaitForSingleObject;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
     use windows::Win32::System::JobObjects::AssignProcessToJobObject;
 
     #[test]
@@ -1406,7 +1327,7 @@ mod agent_job_tests {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let job = create_kill_on_close_job().expect("create kill-on-close job");
         let mut child = Command::new("cmd.exe")
-            .args(["/c", "ping -n 10 127.0.0.1 >nul"])
+            .args(["/d", "/c", "set /p line="]).stdin(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1419,18 +1340,10 @@ mod agent_job_tests {
             CloseHandle(job).expect("close job handle");
         }
 
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let exited = loop {
-            if let Ok(Some(_)) = child.try_wait() {
-                break true;
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        };
+        // The process handle is valid while child is owned here.
+        let exited = unsafe { WaitForSingleObject(HANDLE(child.as_raw_handle()), 3000) } == WAIT_OBJECT_0;
+        if !exited { let _ = child.kill(); }
+        child.wait().unwrap();
         assert!(exited, "child process should be terminated when job closes");
     }
 }
@@ -1442,24 +1355,26 @@ mod agent_runtime_tests {
     #[test]
     fn cancellation_reaches_the_child_during_native_connect() {
         #[cfg(windows)]
-        let child = {
+        let mut command = {
             use std::os::windows::process::CommandExt;
-            Command::new("ping.exe").args(["-n", "20", "127.0.0.1"])
-                .creation_flags(0x0800_0000).stdout(Stdio::null()).spawn().unwrap()
+            let mut cmd = Command::new("cmd.exe");
+            cmd.args(["/d", "/c", "set /p line="]).creation_flags(0x0800_0000);
+            cmd
         };
         #[cfg(not(windows))]
-        let child = Command::new("sleep").arg("20").spawn().unwrap();
-        let mut process = Process(child);
+        let mut command = Command::new("cat");
+        let child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let (mut process, stdout, _) = Process::attach(child);
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let eof = std::io::copy(&mut stdout.unwrap(), &mut std::io::sink());
+            let _ = tx.send(eof);
+        });
         let stop = crate::StopSignal::default();
         process.handshake(&stop, || {
             stop.set(crate::StopReason::User);
-            thread::sleep(Duration::from_millis(300));
+            rx.recv_timeout(Duration::from_secs(3)).expect("child did not close stdout").unwrap();
         });
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while process.0.try_wait().unwrap().is_none() {
-            assert!(Instant::now() < deadline, "handshake left the child alive");
-            thread::sleep(Duration::from_millis(10));
-        }
     }
 
     #[test]

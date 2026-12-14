@@ -10,7 +10,7 @@ pub(crate) mod maa_core;
 pub(crate) mod discovery;
 pub(crate) mod maa_library;
 pub(crate) mod state;
-pub(crate) mod update;
+pub(crate) mod run;
 mod window_diagnostics;
 pub(crate) mod window_hold;
 

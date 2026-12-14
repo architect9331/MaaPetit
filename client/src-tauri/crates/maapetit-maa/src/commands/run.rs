@@ -1,5 +1,6 @@
 //! Exclusion between task starts and installation.
-use super::types::{InstanceRuntime, MaaState};
+use super::maa_agent::Jobs;
+use super::types::{InstanceRuntime, MaaState, Prepared, TaskStatus};
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -133,55 +134,6 @@ impl Reservation {
         }
         Ok(())
     }
-
-    /// Consuming the reservation prevents submitting a second group with it.
-    pub async fn submit(
-        self,
-        events: std::sync::Arc<crate::EventBus>,
-        mut request: crate::TaskStart,
-    ) -> Result<crate::TaskGroup, String> {
-        if request.instance_id != self.instance {
-            return Err("实例与预约不一致".into());
-        }
-        self.check()?;
-        {
-            let mut instances = self.state.instances.lock().map_err(|e| e.to_string())?;
-            let runtime = instances
-                .get_mut(&self.instance)
-                .ok_or("Instance not found")?;
-            runtime.check_setup(Some(&self.id))?;
-            runtime.preparing = false;
-            runtime.connection = None;
-        }
-        request.pi_envs.get_or_insert_with(Default::default).insert(
-            "PI_MAAPETIT_RUN_PLAN".into(),
-            serde_json::json!({
-                "schema_version":1, "id":self.id, "instance":self.instance,
-                "entries":request.tasks.iter().map(|task|task.entry.as_str()).collect::<Vec<_>>()
-            })
-            .to_string(),
-        );
-        let jobs = match super::maa_agent::start_tasks(events, &self.state, request).await {
-            Ok(jobs) => jobs,
-            Err(error) => {
-                if let Err(cleanup) = super::maa_agent::stop_agent(&self.state, &self.instance) {
-                    log::warn!("Agent cleanup failed: {cleanup}");
-                }
-                self.check()?;
-                return Err(error);
-            }
-        };
-        Ok(crate::TaskGroup {
-            jobs,
-            reservation: self,
-        })
-    }
-}
-
-/// A single handoff from a prepared client to the host-owned run.
-pub struct Prepared {
-    pub request: crate::TaskStart,
-    pub reply: tokio::sync::oneshot::Sender<Result<Vec<i64>, String>>,
 }
 
 impl Reservation {
@@ -258,6 +210,118 @@ pub fn verify_update_restart(state: &MaaState) -> Result<(), String> {
         return Err("检测到任务正在运行，等待任务结束后再自动安装重启。".to_string());
     }
     Ok(())
+}
+
+/// Own the originally submitted IDs and native handles through result collection.
+pub struct TaskGroup {
+    jobs: Jobs,
+    reservation: Reservation,
+}
+
+impl TaskGroup {
+    /// Consuming the reservation prevents submitting a second group with it.
+    pub async fn submit(
+        reservation: Reservation,
+        events: std::sync::Arc<crate::EventBus>,
+        mut request: crate::TaskStart,
+    ) -> Result<Self, String> {
+        if request.instance_id != reservation.instance {
+            return Err("实例与预约不一致".into());
+        }
+        reservation.check()?;
+        {
+            let mut instances = reservation
+                .state
+                .instances
+                .lock()
+                .map_err(|e| e.to_string())?;
+            let runtime = instances
+                .get_mut(&reservation.instance)
+                .ok_or("Instance not found")?;
+            runtime.check_setup(Some(&reservation.id))?;
+            runtime.preparing = false;
+            runtime.connection = None;
+        }
+        request.pi_envs.get_or_insert_with(Default::default).insert(
+            "PI_MAAPETIT_RUN_PLAN".into(),
+            serde_json::json!({
+                "schema_version":1, "id":reservation.id, "instance":reservation.instance,
+                "entries":request.tasks.iter().map(|task|task.entry.as_str()).collect::<Vec<_>>()
+            })
+            .to_string(),
+        );
+        let jobs = match super::maa_agent::start_tasks(events, &reservation.state, request).await {
+            Ok(jobs) => jobs,
+            Err(error) => {
+                if let Err(cleanup) =
+                    super::maa_agent::stop_agent(&reservation.state, &reservation.instance)
+                {
+                    log::warn!("Agent cleanup failed: {cleanup}");
+                }
+                reservation.check()?;
+                return Err(error);
+            }
+        };
+        Ok(Self { jobs, reservation })
+    }
+
+    /// Apply the host setting only to groups with accepted non-resident tasks.
+    #[cfg(windows)]
+    pub fn hold_power(&mut self, mode: Option<&str>) {
+        if self.jobs.regular && !self.stopped() && self.running() {
+            self.jobs.power = super::task_power::TaskPower::for_queue(mode);
+        }
+    }
+
+    /// Release before waiting for native cancellation to settle.
+    #[cfg(windows)]
+    pub fn release_power(&mut self) {
+        self.jobs.power = None;
+    }
+
+    /// IDs accepted by MaaFramework.
+    pub fn ids(&self) -> &[i64] {
+        &self.jobs.ids
+    }
+    /// Includes failed submissions, which have no native ID.
+    pub fn expected(&self) -> usize {
+        self.jobs.expected
+    }
+    /// Query this group's task IDs even if the instance has since been replaced.
+    pub fn statuses(&self) -> Box<[TaskStatus]> {
+        self.jobs
+            .ids
+            .iter()
+            .map(|id| {
+                super::maa_core::task_status(&self.jobs.tasker, *id).unwrap_or(TaskStatus::Failed)
+            })
+            .collect()
+    }
+    /// The stop signal is scoped to the original group.
+    pub fn stopped(&self) -> bool {
+        self.reservation.stop.requested()
+    }
+    pub fn exit_requested(&self) -> bool {
+        self.reservation.stop.exit_requested()
+    }
+    /// Target this group's retained handle even when the requesting client disconnects.
+    pub fn request_stop(&self) -> Result<(), String> {
+        self.jobs
+            .tasker
+            .post_stop()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    /// Pending tasks are included while the framework processes the queue.
+    pub fn running(&mut self) -> bool {
+        // Serialize the final running check with post_task, including late additions.
+        let Some(ids) = self.reservation.finished_ids(&self.jobs.tasker) else {
+            return true;
+        };
+        self.jobs.expected += ids.len().saturating_sub(self.jobs.ids.len());
+        self.jobs.ids = ids;
+        false
+    }
 }
 
 #[cfg(test)]

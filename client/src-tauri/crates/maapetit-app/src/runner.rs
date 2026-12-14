@@ -289,7 +289,7 @@ impl Runner {
         if maa::is_running(&self.maa, id)? {
             return Err("实例正在运行".into());
         }
-        permit.submit(self.events.clone(), plan.0).await
+        maa::TaskGroup::submit(permit, self.events.clone(), plan.0).await
     }
 
     /// Admit triggers in clock order, before spawning work that may run out of order.
@@ -556,7 +556,8 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
         };
         let result = match prepared {
             Some(prepared) => {
-                let result = permit.submit(runner.events.clone(), prepared.request).await;
+                let result =
+                    maa::TaskGroup::submit(permit, runner.events.clone(), prepared.request).await;
                 let _ = prepared.reply.send(
                     result
                         .as_ref()

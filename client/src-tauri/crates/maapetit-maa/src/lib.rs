@@ -2,6 +2,9 @@
 
 mod commands;
 mod events;
+mod stop;
+mod agent;
+pub use stop::{StopReason, StopSignal};
 mod mxu_actions;
 mod stream;
 mod screenshot_service;
@@ -9,7 +12,7 @@ pub use screenshot_service::{screenshot_subscribe, screenshot_unsubscribe};
 
 pub use commands::library_diagnostics::FailureNotice;
 pub use commands::maa_agent::resolve_agent_exec_path;
-pub use commands::maa_agent::{stop_agent, TaskStart};
+pub use commands::maa_agent::{stop_agent};
 pub use commands::discovery::{diagnose_win32_windows, find_adb_devices, find_gamescope_instances, find_win32_windows, find_wlroots_sockets};
 pub use commands::maa_core::{
     check_version, connect_controller, create_instance, destroy_instance, destroy_resource,
@@ -26,11 +29,11 @@ pub use commands::state::{
 pub use commands::types::{
     ActiveRun, AdbDevice, AgentConfig, AllInstanceStates, ConnectionStatus, ControllerConfig,
     GamescopeInstance, InstanceState, LogEntryDto, MaaState, RunPhase,
-    RunTrigger, StopReason, StopSignal, TaskConfig, TaskGroup, TaskStatus,
+    RunTrigger, TaskConfig, TaskStart, Prepared, TaskStatus,
     VersionCheckResult, Win32Window,
 };
-pub use commands::update::{
-    end_update_install, try_begin_update_install, verify_update_restart, AdmissionError, Prepared, Reservation,
+pub use commands::run::{
+    end_update_install, try_begin_update_install, verify_update_restart, AdmissionError, Reservation, TaskGroup,
 };
 pub use commands::library_path::maa_library_filename;
 pub use commands::utils::{emit_callback_event, emit_config_changed, emit_state_changed};

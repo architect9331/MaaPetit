@@ -357,7 +357,7 @@ pub fn release_controller(
             .and_then(|config| unused_controller(state, &instances, &config));
         (agents, old_tasker, old_ctrl, removed)
     };
-    super::maa_agent::disconnect_agents(state, agents);
+    crate::agent::disconnect_agents(&state.runs, agents);
     drop(old_tasker);
     drop(old_ctrl);
     drop(removed_pool_ctrl);

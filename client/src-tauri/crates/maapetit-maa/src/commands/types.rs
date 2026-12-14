@@ -2,6 +2,7 @@
 //!
 //! 包含 Tauri 命令使用的数据结构和枚举
 
+use crate::StopSignal;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -266,11 +267,11 @@ pub struct InstanceRuntime {
     /// 当前控制器的配置（用于 ControllerPool 引用管理）
     pub controller_config: Option<ControllerConfig>,
     pub tasker: Option<BoundTasker>,
-    pub(super) agents: Vec<super::maa_agent::Agent>,
+    pub(super) agents: Vec<crate::agent::Agent>,
     /// 启动批次代数（用于识别 Agent 启动期间穿插的 stop/重启请求）
     pub start_generation: u64,
     /// Present only until the client hands its prepared task list to the host.
-    pub(super) pending: Option<tokio::sync::oneshot::Sender<super::update::Prepared>>,
+    pub(super) pending: Option<tokio::sync::oneshot::Sender<Prepared>>,
     /// New allocation per run, shared with preparation and the native group.
     pub(super) stop: StopSignal,
     /// 任务运行状态（后端管理，单一真相来源）
@@ -452,128 +453,20 @@ pub struct VersionCheckResult {
     pub is_compatible: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum StopReason {
-    #[default]
-    User,
-    PreparationFailed,
-    PreparationCancelled,
-    #[serde(skip)]
-    Expired,
-    #[serde(skip)]
-    Exit,
+/// Validated launch inputs shared by the desktop and HTTP entry points.
+pub struct TaskStart {
+    pub instance_id: String,
+    pub tasks: Vec<TaskConfig>,
+    pub agent_configs: Option<Vec<AgentConfig>>,
+    pub cwd: String,
+    pub tcp_compat_mode: bool,
+    pub pi_envs: Option<HashMap<String, String>>,
+    pub reset_state: bool,
+    pub controller_info: Option<maapetit_telemetry::ControllerInfo>,
 }
 
-/// The first accepted stop belongs to this run, even after the instance is reused.
-#[derive(Default, Clone)]
-pub struct StopSignal(std::sync::Arc<std::sync::OnceLock<StopReason>>);
-
-impl StopSignal {
-    pub(super) fn set(&self, reason: StopReason) {
-        let _ = self.0.set(reason);
-    }
-
-    pub fn reason(&self) -> Option<StopReason> {
-        self.0.get().copied()
-    }
-
-    pub(super) fn exit_requested(&self) -> bool {
-        self.reason() == Some(StopReason::Exit)
-    }
-
-    pub fn requested(&self) -> bool {
-        self.reason().is_some()
-    }
-}
-
-/// Own the originally submitted IDs and native handles through result collection.
-pub struct TaskGroup {
-    pub(super) jobs: Jobs,
-    pub(super) reservation: super::update::Reservation,
-}
-
-pub(super) struct Jobs {
-    #[cfg(windows)]
-    pub(super) regular: bool,
-    #[cfg(windows)]
-    pub(super) power: Option<super::task_power::TaskPower>,
-    pub(super) ids: Box<[i64]>,
-    pub(super) tasker: BoundTasker,
-    pub(super) _resource: Resource,
-    pub(super) stop: StopSignal,
-    pub(super) expected: usize,
-}
-
-impl TaskGroup {
-    /// Apply the host setting only to groups with accepted non-resident tasks.
-    #[cfg(windows)]
-    pub fn hold_power(&mut self, mode: Option<&str>) {
-        if self.jobs.regular && !self.stopped() && self.running() {
-            self.jobs.power = super::task_power::TaskPower::for_queue(mode);
-        }
-    }
-
-    /// Release before waiting for native cancellation to settle.
-    #[cfg(windows)]
-    pub fn release_power(&mut self) {
-        self.jobs.power = None;
-    }
-
-    /// IDs accepted by MaaFramework.
-    pub fn ids(&self) -> &[i64] {
-        &self.jobs.ids
-    }
-    /// Includes failed submissions, which have no native ID.
-    pub fn expected(&self) -> usize {
-        self.jobs.expected
-    }
-    /// Query this group's task IDs even if the instance has since been replaced.
-    pub fn statuses(&self) -> Box<[TaskStatus]> {
-        self.jobs.ids
-            .iter()
-            .map(|id| super::maa_core::task_status(&self.jobs.tasker, *id).unwrap_or(TaskStatus::Failed))
-            .collect()
-    }
-    /// The stop signal is scoped to the original group.
-    pub fn stopped(&self) -> bool {
-        self.jobs.stop.requested()
-    }
-    pub fn exit_requested(&self) -> bool {
-        self.jobs.stop.exit_requested()
-    }
-    /// Target this group's retained handle even when the requesting client disconnects.
-    pub fn request_stop(&self) -> Result<(), String> {
-        self.jobs.tasker
-            .post_stop()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    }
-    /// Pending tasks are included while the framework processes the queue.
-    pub fn running(&mut self) -> bool {
-        // Serialize the final running check with post_task, including late additions.
-        let Some(ids) = self.reservation.finished_ids(&self.jobs.tasker) else {
-            return true;
-        };
-        self.jobs.expected += ids.len().saturating_sub(self.jobs.ids.len());
-        self.jobs.ids = ids;
-        false
-    }
-}
-
-#[cfg(test)]
-mod stop_tests {
-    use super::*;
-    #[test]
-    fn old_observers_cannot_consume_the_next_stop() {
-        let first = StopSignal::default();
-        let observer = first.clone();
-        first.set(crate::StopReason::User);
-        let second = StopSignal::default();
-        assert!(!second.requested());
-        first.set(crate::StopReason::User);
-        assert!(observer.requested());
-        second.set(crate::StopReason::User);
-        assert!(second.requested());
-    }
+/// A single handoff from a prepared client to the host-owned run.
+pub struct Prepared {
+    pub request: crate::TaskStart,
+    pub reply: tokio::sync::oneshot::Sender<Result<Vec<i64>, String>>,
 }
