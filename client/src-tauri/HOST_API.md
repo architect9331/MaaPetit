@@ -31,6 +31,8 @@
 - 手动启动先调用 `tasks/begin`，宿主返回本轮 `run_id`。准备期间 `connect` 和 `DELETE resource` 通过查询参数传入 `run_id`，`resource/load` 在请求体中传入。空闲时允许独立连接和切换资源。旧连接完成时不能替换当前控制器。
 - Win32 和 Gamescope 的项目任务在保存配置后调用 `POST /maa/instances/:id/prepare`，传入 `{kind:"saved", run, revision, selected}`。其中 `selected` 是选中任务的 ID 数组。宿主检查权限和锁屏状态，执行已登记的前置操作，等待设备就绪并连接。桌面端使用 `maa_prepare_saved`。
 - 识别画面比例并保存后，`tasks/start` 携带 `saved_revision`。宿主按该版本重新生成任务参数，核对选中 ID、顺序和入口。未指定版本的自定义任务仍使用原提交格式。
+- 指定 `saved_revision` 时，省略 `agent_configs` 或传入 `null` 会使用项目声明的 Agent，与定时执行一致。显式传入的 Agent 必须匹配项目声明。空数组表示不启动 Agent，依赖自定义动作的任务需要相应的 Agent。
+- 运行计时使用 `active_run.startedAt`（Unix 毫秒）。运行历史以 `outcome` 判断整轮结果。主动停止时，配合退出的底层任务也可能返回 `Succeeded`。
 - Web 发起会话每 20 秒调用 `tasks/renew`，请求体为 `{run_id}`。准备期间撤销会话、会话到期或 90 秒未续期，宿主取消准备。`tasks/start` 提交后由宿主接管。
 - `tasks/run` 用 `{run_id, tasks}` 追加任务，追加的原生任务 ID 纳入本轮记录和通知。`tasks/stop` 用 `{run_id}` 停止指定轮次。准备阶段的清理请求另带 `reason`（`preparationFailed` 或 `preparationCancelled`），仅在宿主尚未接收任务时生效。原生自停动作由宿主核对触发任务的 ID，桌面端结算后退出，daemon 继续服务。
 - 现有 IPC 包含桌面专属的窗口、文件与进程参数。直接批量生成它们的 HTTP 映射会扩大浏览器权限。协议类型生成应以 Rust 的可序列化业务类型为输入，先覆盖配置变更、提交错误和事件，再考虑其余接口。当前保留手写适配，配置以外部分旧命令仍各自返回字符串错误。修改公开字段时需要同时验证两端。
@@ -103,6 +105,8 @@
 - HTTP　`POST /notifications/test`、`POST /notifications/qq/start`、`POST /notifications/qq/poll`
 
 ### 存储与日志
+
+浏览器打开或刷新时读取宿主已有的日志。手动清空实例日志会影响共享缓冲区，其他客户端已经显示的记录可能保留到下次刷新。
 
 - IPC　`clear_log_files`、`cleanup_expired_logs`、`trim_log_budgets`、`get_storage_usage`、`cleanup_cache_artifacts`、`clear_unused_webview2_runtime`、`export_logs`、`log_to_stdout`、`push_log`、`get_all_logs`、`clear_instance_logs`、`maa_set_save_draw`
 - HTTP　`POST /storage/usage`、`POST /storage/cleanup`、`POST /storage/logs`、`POST /maa/save-draw`、`GET /logs`、`POST /logs/:id`、`DELETE /logs/:id`
