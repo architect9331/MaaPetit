@@ -46,7 +46,7 @@ export function VerificationCode({ code }: { code: string }) {
 export function WeixinLive({ onClose }: { onClose: () => void }) {
   const { t, i18n } = useTranslation();
   const [editing, setEditing] = useState(false);
-  const { id, error, busy, automatic, recipient } = useWeixinSession();
+  const { id, error, busy, automatic, recipient, locked } = useWeixinSession();
   const [action, setAction] = useState<'view' | 'remove' | 'rebind'>('view');
   const removing = action === 'remove';
   const rebinding = action === 'rebind';
@@ -84,7 +84,7 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
               <span>{testing ? '发送中…' : '发送测试'}</span>
             </button>
           </>}
-          {expanded && (id || error) && action === 'view' && (
+          {expanded && !locked && (id || error) && action === 'view' && (
             <button type="button" className={button + ' mp-btn-ghost text-error hover:text-error'} disabled={disabled}
               onClick={() => setAction('remove')}>{t('common.delete', '删除')}</button>
           )}

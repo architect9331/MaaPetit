@@ -75,7 +75,6 @@ class ReleaseCacheTests(unittest.TestCase):
             fake_root = Path(tmp) / "repo"
             (fake_root / "client").mkdir(parents=True)
             (fake_root / "client/package.json").write_text('{"version":"1.0.0"}\n', encoding="utf-8")
-            (fake_root / "interface.json").write_text('{"version":"1.0.0"}', encoding="utf-8")
             (fake_root / "build").mkdir(parents=True)
             (fake_root / "build/update-mirrors.json").write_text('{"repository":"a/b"}\n', encoding="utf-8")
             (fake_root / "resource/data").mkdir(parents=True)
@@ -89,11 +88,6 @@ class ReleaseCacheTests(unittest.TestCase):
             with mock.patch.object(release, "ROOT", fake_root):
                 release.save_client_cache(cache_dir, exe, licenses)
                 release.validate_client_cache(cache_dir)
-
-                (fake_root / "interface.json").write_text('{"version":"1.0.1"}', encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "project version mismatch"):
-                    release.validate_client_cache(cache_dir)
-                release.save_client_cache(cache_dir, exe, licenses)
 
                 # Changing update-mirrors.json must invalidate the prebuilt client cache.
                 (fake_root / "build/update-mirrors.json").write_text('{"repository":"a/c"}\n', encoding="utf-8")

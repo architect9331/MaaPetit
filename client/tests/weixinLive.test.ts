@@ -116,6 +116,18 @@ it('persists only confirmed changes and pauses on a failed write or deletion', a
   expect(renderPanel()).toContain('扫码绑定微信');
 });
 
+it('explains a directory conflict and lets the user retry without deleting credentials', async () => {
+  vi.stubEnv('VITE_CLAWBOT_LAB', '0');
+  vi.mocked(invoke).mockRejectedValueOnce('其他进程正在使用此目录的微信绑定，请退出另一实例后重试。');
+  expect(await restoreWeixinSession()).toBe(false);
+  expect(renderPanel()).toContain('退出另一实例');
+  expect(renderPanel()).not.toContain('>删除<');
+  expect(renderPanel()).toContain('重新读取');
+  vi.mocked(invoke).mockResolvedValueOnce({ id: 'retry', automatic: false, recipient: '••••1234' });
+  expect(await restoreWeixinSession()).toBe(true);
+  expect(renderPanel()).toContain('已绑定');
+});
+
 it('never keeps an old recipient when recovery fails or returns empty', async () => {
   vi.stubEnv('VITE_CLAWBOT_LAB', '0');
   setWeixinSession('old', true);

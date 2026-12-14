@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     path::PathBuf,
-    sync::OnceLock,
+    sync::Mutex,
 };
 
 const IO: &str = "微信绑定状态无法读写，请检查数据目录权限。";
@@ -69,14 +69,39 @@ pub(super) struct Vault {
     _lock: File,
 }
 
-pub(super) fn local() -> Result<&'static Vault> {
-    static LOCAL: OnceLock<Vault> = OnceLock::new();
-    if let Some(v) = LOCAL.get() {
-        return Ok(v);
-    }
+static LOCAL: Mutex<Option<Vault>> = Mutex::new(None);
+
+pub(super) fn with_local<T>(operation: impl FnOnce(&Vault) -> Result<T>) -> Result<T> {
+    let mut slot = LOCAL.lock().unwrap();
     let root = utils::get_app_data_dir().map_err(|_| IO)?;
-    let vault = Vault::open(root, super::APP_ID)?;
-    Ok(LOCAL.get_or_init(|| vault))
+    with_vault(&mut slot, root, super::APP_ID, operation)
+}
+
+// Only erase a binding previously observed under our lock. A failed restore
+// in a competing process must not become permission to delete on a later retry.
+pub(super) fn unlink() -> Result<()> {
+    let mut slot = LOCAL.lock().unwrap();
+    slot.as_ref().ok_or(super::EXPIRED)?.erase()?;
+    *slot = None;
+    Ok(())
+}
+
+fn with_vault<T>(
+    slot: &mut Option<Vault>,
+    root: PathBuf,
+    app: &str,
+    operation: impl FnOnce(&Vault) -> Result<T>,
+) -> Result<T> {
+    if slot.is_none() {
+        *slot = Some(Vault::open(root, app)?);
+    }
+    let vault = slot.as_ref().unwrap();
+    let result = operation(vault);
+    // Keep exclusive ownership for active and interrupted transactions only.
+    if matches!(vault.has_record(), Ok(false)) {
+        *slot = None;
+    }
+    result
 }
 
 impl Vault {
@@ -98,22 +123,27 @@ impl Vault {
         let scope = format!("{:x}", hash.finalize());
         let account = format!("clawbot:v1:{scope}");
         let marker = dir.join(format!("clawbot-{scope}.state"));
-        // The earlier desktop preview had one marker for the entire directory.
-        // Claim it only if the matching credential exists, under the directory lock.
-        let legacy = dir.join("clawbot.state");
-        if !marker.try_exists().map_err(|_| IO)?
-            && legacy.try_exists().map_err(|_| IO)?
-            && credential_store::get(&account)
-                .map_err(|_| STORE)?
-                .is_some()
-        {
-            fs::rename(legacy, &marker).map_err(|_| IO)?;
-        }
-        Ok(Self {
+        let vault = Self {
             account,
             marker,
             _lock: lock,
-        })
+        };
+        // The earlier desktop preview had one marker for the entire directory.
+        // Claim it only if the matching credential exists, under the directory lock.
+        let legacy = dir.join("clawbot.state");
+        if !vault.has_record()?
+            && legacy.try_exists().map_err(|_| IO)?
+            && credential_store::get(&vault.account)
+                .map_err(|_| STORE)?
+                .is_some()
+        {
+            fs::rename(legacy, &vault.marker).map_err(|_| IO)?;
+        }
+        Ok(vault)
+    }
+
+    fn has_record(&self) -> Result<bool> {
+        self.marker.try_exists().map_err(|_| IO)
     }
 
     fn mark(&self, status: &str) -> Result<()> {
@@ -185,6 +215,31 @@ mod tests {
         let mut b = Binding::new("t".into(), "o".into(), "b".into(), "c".into(), true).unwrap();
         b.version = 2;
         assert!(b.validate().is_err());
+    }
+
+    #[test]
+    fn empty_probe_releases_directory_but_recovery_keeps_ownership() {
+        let root =
+            std::env::temp_dir().join(format!("wx-lock-{}", super::super::random().unwrap()));
+        fs::create_dir(&root).unwrap();
+        let mut slot = None;
+        assert!(with_vault(&mut slot, root.clone(), "new", Vault::load)
+            .unwrap()
+            .is_none());
+        let old = Vault::open(root.clone(), "previous").unwrap();
+        old.mark(PENDING_WRITE).unwrap();
+        drop(old);
+        assert!(matches!(
+            with_vault(&mut slot, root.clone(), "previous", Vault::load),
+            Err(PENDING)
+        ));
+        assert!(matches!(Vault::open(root.clone(), "new"), Err(LOCKED)));
+        let old = slot.take().unwrap();
+        fs::remove_file(&old.marker).unwrap();
+        drop(old);
+        fs::remove_file(root.join("config/clawbot.lock")).unwrap();
+        fs::remove_dir(root.join("config")).unwrap();
+        fs::remove_dir(root).unwrap();
     }
 
     #[test]

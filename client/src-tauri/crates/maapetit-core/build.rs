@@ -7,23 +7,6 @@ const PLACEHOLDER_INDEX_HTML: &str =
     "<!DOCTYPE html><html><body>Frontend not built. Run <code>pnpm build</code> first.</body></html>";
 
 fn main() {
-    const MANIFEST: &str = "../../../../interface.json";
-    println!("cargo:rerun-if-changed={MANIFEST}");
-    let source = fs::read_to_string(MANIFEST).expect("read MaaPetit interface.json");
-    let manifest: serde_json::Value = serde_json::from_str(source.trim_start_matches('\u{feff}'))
-        .expect("parse MaaPetit interface.json");
-    let version = manifest["version"]
-        .as_str()
-        .expect("missing MaaPetit version");
-    assert!(
-        !version.is_empty()
-            && version.len() <= 56
-            && version
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+')),
-        "invalid MaaPetit version for iLink"
-    );
-    println!("cargo:rustc-env=MAAPETIT_PROJECT_VERSION={version}");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../../../dist");
 

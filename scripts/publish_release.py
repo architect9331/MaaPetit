@@ -399,7 +399,6 @@ def replace_once(path: Path, old: str, new: str):
 
 
 CLIENT_CHANGE_PATHS = (
-    "interface.json",
     "client",
     "build/update-mirrors.json",
     "resource/data/diagnostic_images.json",
@@ -459,9 +458,8 @@ def maybe_bump_client_version(last_published: str | None):
     )
     if verify_tag.returncode != 0:
         return
-    # prepare() writes the embedded project version before committing the release.
     diff = subprocess.run(
-        ["git", "diff", "--quiet", f"refs/tags/{last_tag}", "--", *CLIENT_CHANGE_PATHS],
+        ["git", "diff", "--quiet", f"refs/tags/{last_tag}..HEAD", "--", *CLIENT_CHANGE_PATHS],
         cwd=ROOT,
     )
     if diff.returncode == 0:

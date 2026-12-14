@@ -29,8 +29,8 @@ fn metadata() -> Value {
     json!({"channel_version":concat!("3.0.0-beta-1/MaaPetit-",env!("CARGO_PKG_VERSION")),
  "bot_agent":concat!("MaaPetit/",env!("CARGO_PKG_VERSION"))})
 }
-// Use the release version rather than the independently versioned client crate.
-const APP_ID: &str = concat!("MAAPETIT", env!("MAAPETIT_PROJECT_VERSION"));
+// The iLink application header is stable across MaaPetit releases.
+const APP_ID: &str = "bot";
 
 fn request(path: &str, get: bool) -> Result<reqwest::RequestBuilder> {
     let client = reqwest::Client::builder()
@@ -68,10 +68,16 @@ fn transport_error(e: reqwest::Error) -> &'static str {
 }
 
 async fn response(req: reqwest::RequestBuilder) -> Result<Value> {
-    let mut r = req.send().await.map_err(transport_error)?;
+    let r = req.send().await.map_err(transport_error)?;
     if !r.status().is_success() {
         return Err("微信接口未返回成功状态，请核对应用授权。");
     }
+    let v = read_json(r).await?;
+    check_response(&v)?;
+    Ok(v)
+}
+
+async fn read_json(mut r: reqwest::Response) -> Result<Value> {
     let mut bytes = Vec::new();
     while let Some(data) = r.chunk().await.map_err(transport_error)? {
         if bytes.len() + data.len() > 1024 * 1024 {
@@ -79,9 +85,7 @@ async fn response(req: reqwest::RequestBuilder) -> Result<Value> {
         }
         bytes.extend_from_slice(&data);
     }
-    let v: Value = serde_json::from_slice(&bytes).map_err(|_| "微信响应无法解析为 JSON。")?;
-    check_response(&v)?;
-    Ok(v)
+    serde_json::from_slice(&bytes).map_err(|_| "微信响应无法解析为 JSON。")
 }
 
 fn check_response(v: &Value) -> Result<()> {
@@ -111,6 +115,7 @@ struct Session {
     context: String,
     until: Option<Instant>,
     pin: bool,
+    scanned: bool,
 }
 // Dropping a pending verification closes its receiver and aborts the network wait.
 struct Pending {
@@ -235,7 +240,7 @@ impl Session {
 
     fn restore() -> Result<Value> {
         let mut state = STATE.lock().unwrap();
-        let saved = vault::local()?.load()?;
+        let saved = vault::with_local(vault::Vault::load)?;
         let Some(binding) = saved else {
             *state = Sessions::default();
             return Ok(Value::Null);
@@ -252,8 +257,7 @@ impl Session {
     ) -> Result<T> {
         let state = STATE.lock().unwrap();
         state.check_target(Some(id))?;
-        let store = vault::local()?;
-        operation(store, store.load()?.ok_or(EXPIRED)?)
+        vault::with_local(|store| operation(store, store.load()?.ok_or(EXPIRED)?))
     }
 }
 pub async fn start(replace_id: Option<String>) -> Result<Value> {
@@ -261,7 +265,7 @@ pub async fn start(replace_id: Option<String>) -> Result<Value> {
     {
         let state = STATE.lock().unwrap();
         state.check_target(replace_id.as_deref())?;
-        if vault::local()?.load()?.is_some() != replace_id.is_some() {
+        if vault::with_local(vault::Vault::load)?.is_some() != replace_id.is_some() {
             return Err("微信绑定已变更，请重新读取。");
         }
     }
@@ -293,10 +297,38 @@ impl Session {
         Ok(json!({"id":id,"image":format!("data:image/svg+xml;base64,{}",STANDARD.encode(svg))}))
     }
 
+    fn scan_status(&mut self, reply: Result<Value>) -> Result<Value> {
+        // A PIN submission must never be replayed after a lost response.
+        let submitted_pin = std::mem::take(&mut self.pin);
+        let status = if self.scanned { "scaned" } else { "wait" };
+        match reply {
+            Ok(value) => {
+                self.failures = 0;
+                self.bind(&value)
+            }
+            Err(LONG_POLL_TIMEOUT) if !submitted_pin => Ok(json!({
+                "stage":status, "note":"本次状态查询超时，正在继续等待微信确认，请勿重复扫码。"
+            })),
+            Err(NETWORK) if !submitted_pin && self.failures < 3 => {
+                self.failures += 1;
+                Ok(
+                    json!({"stage":status,"note":"电脑与微信服务的连接暂时中断，正在重新查询扫码状态。"}),
+                )
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     fn bind(&mut self, v: &Value) -> Result<Value> {
         let status = field(v, "status")?;
         match status {
-            "wait" | "scaned" => Ok(json!({"stage":status})),
+            "wait" => Ok(
+                json!({"stage":"wait","note":"微信服务尚未确认扫码。若手机已报错，请取消本次绑定，保留原有连接。"}),
+            ),
+            "scaned" => {
+                self.scanned = true;
+                Ok(json!({"stage":"scaned"}))
+            }
             "need_verifycode" | "confirmed_but_need_verifycode" => {
                 self.pin = true;
                 Ok(json!({"stage":"pin"}))
@@ -411,10 +443,8 @@ impl Session {
                     })
                     .ok_or("PIN 格式错误")?;
                 req = req.query(&[("verify_code", code)]);
-                self.pin = false;
             }
-            let v = response(req).await?;
-            self.bind(&v)?
+            self.scan_status(response(req).await)?
         } else {
             let reply = response(
                 request("getupdates", false)?
@@ -428,10 +458,16 @@ impl Session {
     }
 }
 pub fn confirm(id: String) -> Result<Value> {
-    STATE
-        .lock()
-        .unwrap()
-        .confirm(id, |binding| vault::local()?.save(binding))
+    let mut state = STATE.lock().unwrap();
+    let replacing = state.active.is_some();
+    state.confirm(id, |binding| {
+        vault::with_local(|store| {
+            if store.load()?.is_some() != replacing {
+                return Err("微信绑定已变更，请重新读取。");
+            }
+            store.save(binding)
+        })
+    })
 }
 pub fn clear(id: String) -> Result<()> {
     STATE.lock().unwrap().cancel(&id);
@@ -453,7 +489,7 @@ pub fn set_automatic(id: String, enabled: bool) -> Result<()> {
 pub fn unlink() -> Result<()> {
     let mut state = STATE.lock().unwrap();
     *state = Sessions::default();
-    vault::local()?.erase()
+    vault::unlink()
 }
 
 pub(super) fn prepare(id: &str, text: &str, manual: bool) -> Result<reqwest::RequestBuilder> {
@@ -485,25 +521,47 @@ impl vault::Binding {
 pub(super) enum SendOutcome {
     Candidate,
     Revoked,
-    Unknown,
+    Rejected(i32),
+    Unknown(String),
 }
 
 fn classify(reply: Result<Value>) -> SendOutcome {
-    match reply {
-        Err(REVOKED) => SendOutcome::Revoked,
-        Ok(v) if v["ret"] == 0 => SendOutcome::Candidate,
-        _ => SendOutcome::Unknown,
+    let value = match reply {
+        Ok(value) => value,
+        Err(LONG_POLL_TIMEOUT) => return SendOutcome::Unknown("读取微信响应超时。".into()),
+        Err(NETWORK) => return SendOutcome::Unknown("读取微信响应时连接中断。".into()),
+        Err(_) => return SendOutcome::Unknown("无法解析微信响应。".into()),
+    };
+    match check_response(&value) {
+        Err(REVOKED) => return SendOutcome::Revoked,
+        Ok(()) if value["ret"] == 0 => return SendOutcome::Candidate,
+        _ => (),
     }
+    // Never expose server-supplied error text or arbitrary JSON to the UI.
+    for key in ["errcode", "ret"] {
+        if let Some(code) = value[key].as_i64().and_then(|n| i32::try_from(n).ok()) {
+            if code != 0 {
+                return SendOutcome::Rejected(code);
+            }
+        }
+    }
+    SendOutcome::Unknown("微信响应缺少有效的投递状态。".into())
 }
 
 pub(super) async fn send(id: &str, req: reqwest::RequestBuilder) -> SendOutcome {
-    let outcome = classify(response(req).await);
+    let outcome = match req.send().await {
+        Ok(r) if r.status().is_success() => classify(read_json(r).await),
+        Ok(r) => SendOutcome::Unknown(format!("微信接口返回 HTTP {}。", r.status().as_u16())),
+        Err(e) if e.is_timeout() => SendOutcome::Unknown("微信请求超时。".into()),
+        Err(e) if e.is_connect() => SendOutcome::Unknown("无法连接微信服务。".into()),
+        Err(_) => SendOutcome::Unknown("微信请求未完成。".into()),
+    };
     if outcome == SendOutcome::Revoked {
         let mut state = STATE.lock().unwrap();
         // A late reply must not suspend a newly bound account.
         if state.active.as_deref() == Some(id) {
             *state = Sessions::default();
-            if vault::local().and_then(vault::Vault::suspend).is_err() {
+            if vault::with_local(vault::Vault::suspend).is_err() {
                 log::warn!("微信会话已失效，无法保存暂停状态，请解除本地绑定");
             }
         }
@@ -569,6 +627,35 @@ mod tests {
         let mut bad = good;
         bad["item_list"][0]["text_item"]["text"] = json!("wrong");
         assert!(s.activation(&bad).is_err());
+    }
+
+    #[test]
+    fn scan_queries_survive_timeouts_without_replaying_a_pin() {
+        let mut session = Session::default();
+        assert_eq!(
+            session.scan_status(Err(LONG_POLL_TIMEOUT)).unwrap()["stage"],
+            "wait"
+        );
+        for _ in 0..3 {
+            assert_eq!(session.scan_status(Err(NETWORK)).unwrap()["stage"], "wait");
+        }
+        assert_eq!(session.scan_status(Err(NETWORK)), Err(NETWORK));
+        session.scan_status(Ok(json!({"status":"scaned"}))).unwrap();
+        assert_eq!(
+            session.scan_status(Err(LONG_POLL_TIMEOUT)).unwrap()["stage"],
+            "scaned"
+        );
+        assert_eq!(
+            session.scan_status(Err(NETWORK)).unwrap()["stage"],
+            "scaned"
+        );
+        assert_eq!(session.scan_status(Err(REVOKED)), Err(REVOKED));
+        for error in [NETWORK, LONG_POLL_TIMEOUT] {
+            session
+                .scan_status(Ok(json!({"status":"need_verifycode"})))
+                .unwrap();
+            assert_eq!(session.scan_status(Err(error)), Err(error));
+        }
     }
 
     #[test]
@@ -645,15 +732,24 @@ mod tests {
 
     #[test]
     fn only_explicit_expiry_suspends_delivery() {
-        let reply = |v: Value| classify(check_response(&v).map(|_| v));
+        let reply = |v: Value| classify(Ok(v));
         assert_eq!(reply(json!({"ret": -14})), SendOutcome::Revoked);
         assert_eq!(
             reply(json!({"ret": 0, "errcode": -14})),
             SendOutcome::Revoked
         );
         assert_eq!(reply(json!({"ret": 0})), SendOutcome::Candidate);
-        assert_eq!(reply(json!({})), SendOutcome::Unknown);
-        assert_eq!(classify(Err(NETWORK)), SendOutcome::Unknown);
+        assert_eq!(
+            reply(json!({"ret": -1, "errcode": 42, "errmsg":"private"})),
+            SendOutcome::Rejected(42)
+        );
+        assert_eq!(reply(json!({"ret": -3})), SendOutcome::Rejected(-3));
+        for v in [json!({}), json!({"ret":0,"errcode":"private"})] {
+            assert!(
+                matches!(reply(v), SendOutcome::Unknown(detail) if !detail.contains("private"))
+            );
+        }
+        assert!(matches!(classify(Err(NETWORK)), SendOutcome::Unknown(_)));
     }
 
     #[test]
@@ -682,17 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn identity_uses_project_release_version() {
-        let source = include_str!("../../../../../../../../interface.json");
-        let manifest: Value = serde_json::from_str(source.trim_start_matches('\u{feff}')).unwrap();
-        assert_eq!(
-            APP_ID,
-            format!("MAAPETIT{}", manifest["version"].as_str().unwrap())
-        );
-    }
-
-    #[test]
-    fn all_endpoints_share_the_build_identity() {
+    fn all_endpoints_use_bot_and_identify_maapetit() {
         for (path, get) in [
             ("get_bot_qrcode?bot_type=3", false),
             ("get_qrcode_status", true),
@@ -701,7 +787,7 @@ mod tests {
         ] {
             let req = request(path, get);
             let req = req.unwrap().build().unwrap();
-            assert_eq!(req.headers()["ilink-app-id"], APP_ID);
+            assert_eq!(req.headers()["ilink-app-id"], "bot");
             assert_eq!(req.headers()["ilink-app-clientversion"], "196608");
             assert!(!req.headers().contains_key("authorization"));
         }
@@ -713,10 +799,7 @@ mod tests {
 
     #[test]
     fn polling_has_no_bearer_or_post_headers() {
-        let get = request("get_qrcode_status", true)
-            .unwrap()
-            .build()
-            .unwrap();
+        let get = request("get_qrcode_status", true).unwrap().build().unwrap();
         assert_eq!(get.url().host_str(), Some("ilinkai.weixin.qq.com"));
         for key in ["authorization", "authorizationtype", "x-wechat-uin"] {
             assert!(!get.headers().contains_key(key));
