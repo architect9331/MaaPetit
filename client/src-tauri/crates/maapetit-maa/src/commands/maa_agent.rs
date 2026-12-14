@@ -393,7 +393,7 @@ fn classify_child_exec(child_exec: &str) -> ChildExecKind {
 /// 供 Agent 启动与 pretask 执行共用，确保相对入口的解析行为一致：Windows 下相对
 /// 可执行路径会相对“父进程当前目录”而非子进程 `current_dir` 解析，因此必须在拼好
 /// 绝对路径后再交给 `Command`，否则会出现“系统找不到指定的路径 (os error 3)”。
-pub fn resolve_child_exec_path(child_exec: &str, cwd: &str) -> PathBuf {
+fn resolve_child_exec_path(child_exec: &str, cwd: &str) -> PathBuf {
     match classify_child_exec(child_exec) {
         // 空字符串由上层提前校验；这里保守返回原值，避免误拼 cwd。
         ChildExecKind::Empty => PathBuf::from(child_exec),
@@ -453,23 +453,23 @@ fn resolve_agent_exec_path_with_env(
     PathBuf::from("python3")
 }
 
-/// 解析 Agent 子进程实际使用的解释器。
+/// 解析 Agent 与预任务共用的解释器。
 ///
-/// Windows 保持 `resolve_child_exec_path` 原语义；其它平台在 `child_exec` 指向
+/// 在 `child_exec` 指向
 /// Windows 便携包内置 Python 且该路径不存在时，依次回退到：
 /// `MAAPETIT_PYTHON` → `cwd/python/bin/python3` → `cwd/python/bin/python`
 /// → `cwd/.venv/bin/python3` → `cwd/venv/bin/python3` → PATH 中的 `python3`。
 /// 自定义路径与裸命令保持原样透传。
 #[cfg(not(windows))]
-fn resolve_agent_exec_path(child_exec: &str, cwd: &str) -> PathBuf {
+pub fn resolve_agent_exec_path(child_exec: &str, cwd: &str) -> PathBuf {
     let env_python = std::env::var("MAAPETIT_PYTHON").ok();
     resolve_agent_exec_path_with_env(child_exec, cwd, env_python.as_deref())
 }
 
-/// Windows release 保持 `resolve_child_exec_path` 原语义；
+/// Agent 与预任务在 Windows release 构建中使用配置的可执行文件；
 /// debug 构建在缺少便携包 `./python/python.exe` 时按约定回退到 `.venv/Scripts/python.exe`。
 #[cfg(windows)]
-fn resolve_agent_exec_path(child_exec: &str, cwd: &str) -> PathBuf {
+pub fn resolve_agent_exec_path(child_exec: &str, cwd: &str) -> PathBuf {
     let resolved = resolve_child_exec_path(child_exec, cwd);
     #[cfg(debug_assertions)]
     if !resolved.is_file()
@@ -478,7 +478,7 @@ fn resolve_agent_exec_path(child_exec: &str, cwd: &str) -> PathBuf {
     {
         let root = Path::new(cwd);
         for candidate in [".venv/Scripts/python.exe", "venv/Scripts/python.exe"] {
-            let path = root.join(candidate);
+            let path = normalize_path(&root.join(candidate).to_string_lossy());
             if path.is_file() {
                 return path;
             }
@@ -1815,6 +1815,23 @@ mod agent_runtime_tests {
         assert!(!is_python_executable(Path::new("python3.so")));
         assert!(!is_python_executable(Path::new("python3.12-config")));
         assert!(!is_python_executable(Path::new("./node")));
+    }
+
+    #[cfg(all(windows, debug_assertions))]
+    #[test]
+    fn bundled_python_takes_precedence_over_the_dev_venv() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let resolve = || resolve_agent_exec_path("./python/python.exe", root.to_str().unwrap());
+        let venv = root.join(".venv/Scripts/python.exe");
+        std::fs::create_dir_all(venv.parent().unwrap()).unwrap();
+        std::fs::write(&venv, []).unwrap();
+        assert_eq!(resolve(), venv);
+
+        let bundled = root.join("python/python.exe");
+        std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+        std::fs::write(&bundled, []).unwrap();
+        assert_eq!(resolve(), bundled);
     }
 
     #[cfg(windows)]

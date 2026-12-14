@@ -3163,6 +3163,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "shell-words",
+ "tempfile",
  "tokio",
  "tokio-util",
  "windows 0.61.3",

@@ -6,7 +6,7 @@ mod mxu_actions;
 mod screenshot_service;
 
 pub use commands::library_diagnostics::FailureNotice;
-pub use commands::maa_agent::resolve_child_exec_path;
+pub use commands::maa_agent::resolve_agent_exec_path;
 pub use commands::maa_agent::{stop_agent, AgentOutputEvent, TaskStart};
 pub use commands::maa_core::{
     check_version, connect_controller, create_instance, destroy_instance, destroy_resource,

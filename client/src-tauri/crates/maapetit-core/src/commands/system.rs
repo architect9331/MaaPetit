@@ -378,7 +378,7 @@ pub async fn run_pretask(
     // 因此必须先基于 cwd 把相对 exec（如 `agent/go-service`）拼成绝对路径，复用 Agent
     // 启动时相同的解析逻辑，避免出现“系统找不到指定的路径 (os error 3)”。
     let resolved_program = match cwd {
-        Some(ref dir) => maapetit_maa::resolve_child_exec_path(&program, dir)
+        Some(ref dir) => maapetit_maa::resolve_agent_exec_path(&program, dir)
             .to_string_lossy()
             .into_owned(),
         None => program.clone(),
