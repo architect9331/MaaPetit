@@ -1377,8 +1377,7 @@ fn connect_win32_ordered(
     let conn_id = next_synthetic_conn_id();
     let mut details = serde_json::json!({"ctrl_id": conn_id, "action": "Connect"});
     on_event("Controller.Action.Starting", &details.to_string());
-    let mut last_controller = None;
-    let mut selected_method = None;
+    let mut selected = None;
     let mut failures = Vec::new();
     for method in methods {
         use maa_framework::common::{Win32InputMethod, Win32ScreencapMethod};
@@ -1415,9 +1414,8 @@ fn connect_win32_ordered(
                 false
             }
         };
-        last_controller = Some(controller);
         if connected {
-            selected_method = Some(method);
+            selected = Some((controller, method));
             details["screencap_method"] = name.into();
             details["screencap_fallback"] = (method != *screencap_method).into();
             info!("Win32 screenshot method selected: {name} ({method})");
@@ -1426,82 +1424,61 @@ fn connect_win32_ordered(
         warn!("Win32 screenshot method {name} failed to connect");
         failures.push(format!("{name}: connection failed"));
     }
-    if selected_method.is_none() {
+    let Some((native_controller, method)) = selected else {
         warn!(
             "All Win32 screenshot methods failed: {}",
             failures.join("; ")
         );
-        details["error"] =
-            "游戏截图初始化失败，已尝试全部截图方式（含回退）。请确认游戏窗口未最小化；双屏或双显卡环境请尝试切换无边框窗口或移至主显示器后重试。"
-                .into();
-    }
-    let Some(native_controller) = last_controller else {
+        let error = "游戏截图初始化失败，已尝试全部截图方式（含回退）。请确认游戏窗口未最小化；双屏或双显卡环境请尝试切换无边框窗口或移至主显示器后重试。";
+        details["error"] = error.into();
         on_event("Controller.Action.Failed", &details.to_string());
-        return Err(details["error"]
-            .as_str()
-            .unwrap_or("无法创建游戏截图控制器")
-            .to_string());
+        return Err(error.into());
     };
     #[cfg(windows)]
     let controller: maapetit_hdr::ManagedController = if use_hdr_proxy {
-        if let Some(method) = selected_method {
-            match maapetit_hdr::HdrControllerHandle::wrap(
-                native_controller.clone(),
-                *handle,
-                method,
-            ) {
-                Ok(hdr_ctrl) => {
-                    let _ = hdr_ctrl.set_screenshot_target_short_side(target_short_side);
-                    let outer_ok = hdr_ctrl
-                        .post_connection()
-                        .map(|id| hdr_ctrl.wait(id).succeeded() && hdr_ctrl.connected())
-                        .unwrap_or(false);
-                    if outer_ok {
-                        info!("HDR CustomController proxy attached (target_short_side={target_short_side})");
-                        maapetit_hdr::ManagedController::HdrCustom(hdr_ctrl)
-                    } else {
-                        warn!("HDR CustomController 外层连接失败，回退原生 Win32Controller");
-                        let _ = native_controller.set_screenshot_use_raw_size(false);
-                        let _ =
-                            native_controller.set_screenshot_target_short_side(target_short_side);
-                        maapetit_hdr::ManagedController::Native(native_controller)
-                    }
-                }
-                Err(err) => {
-                    warn!("HDR CustomController 包装失败，回退原生 Win32Controller: {err}");
+        match maapetit_hdr::HdrControllerHandle::wrap(
+            native_controller.clone(),
+            *handle,
+            method,
+        ) {
+            Ok(hdr_ctrl) => {
+                let _ = hdr_ctrl.set_screenshot_target_short_side(target_short_side);
+                let outer_ok = hdr_ctrl
+                    .post_connection()
+                    .map(|id| hdr_ctrl.wait(id).succeeded() && hdr_ctrl.connected())
+                    .unwrap_or(false);
+                if outer_ok {
+                    info!("HDR CustomController proxy attached (target_short_side={target_short_side})");
+                    maapetit_hdr::ManagedController::HdrCustom(hdr_ctrl)
+                } else {
+                    warn!("HDR CustomController 外层连接失败，回退原生 Win32Controller");
                     let _ = native_controller.set_screenshot_use_raw_size(false);
-                    let _ = native_controller.set_screenshot_target_short_side(target_short_side);
+                    let _ =
+                        native_controller.set_screenshot_target_short_side(target_short_side);
                     maapetit_hdr::ManagedController::Native(native_controller)
                 }
             }
-        } else {
-            maapetit_hdr::ManagedController::Native(native_controller)
+            Err(err) => {
+                warn!("HDR CustomController 包装失败，回退原生 Win32Controller: {err}");
+                let _ = native_controller.set_screenshot_use_raw_size(false);
+                let _ = native_controller.set_screenshot_target_short_side(target_short_side);
+                maapetit_hdr::ManagedController::Native(native_controller)
+            }
         }
     } else {
         maapetit_hdr::ManagedController::Native(native_controller)
     };
     #[cfg(not(windows))]
-    let controller = maapetit_hdr::ManagedController::Native(native_controller);
+    let controller = {
+        let _ = method;
+        maapetit_hdr::ManagedController::Native(native_controller)
+    };
     // Internal connection failures are hidden until the fallback chain ends.
     // Register the normal sink only after all connection work has completed.
     let sink = on_event.clone();
     controller.add_sink(move |message, detail| sink(message, detail))?;
-    update_instance_controller(
-        state,
-        instance_id,
-        controller,
-        config,
-        ticket,
-        selected_method.is_some(),
-    )?;
-    on_event(
-        if selected_method.is_some() {
-            "Controller.Action.Succeeded"
-        } else {
-            "Controller.Action.Failed"
-        },
-        &details.to_string(),
-    );
+    update_instance_controller(state, instance_id, controller, config, ticket, true)?;
+    on_event("Controller.Action.Succeeded", &details.to_string());
     Ok(conn_id)
 }
 
