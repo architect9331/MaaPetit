@@ -8,6 +8,21 @@ from collections.abc import Generator
 import sys
 
 
+class ClipboardNotice(OSError):
+    """A fixed, user-facing message. Never include clipboard contents."""
+
+
+def _check_formats(formats: set[int]) -> None:
+    # CF_HDROP takes priority over file preview bitmaps. CF_BITMAP, CF_DIB
+    # and CF_DIBV5 are the standard Windows screenshot formats.
+    if 15 in formats:
+        raise ClipboardNotice("剪贴板中有文件。请先完成文件粘贴，再复制一段纯文本后重试。")
+    if formats & {2, 8, 17}:
+        raise ClipboardNotice("剪贴板中有图片。请先保存图片，再复制一段纯文本后重试。")
+    if formats and (13 not in formats or not formats <= {1, 7, 13, 16}):
+        raise ClipboardNotice("剪贴板含非纯文本内容。请先保存所需内容，再复制一段纯文本后重试。")
+
+
 class TextClipboard:
     """Adapted from Glen Shop's clipboard guard. The window owns EmptyClipboard."""
 
@@ -22,6 +37,7 @@ class TextClipboard:
         u.DestroyWindow.argtypes = [wt.HWND]
         u.OpenClipboard.argtypes = [wt.HWND]
         u.GetClipboardSequenceNumber.restype = wt.DWORD
+        u.GetClipboardOwner.restype = wt.HWND
         u.EnumClipboardFormats.argtypes = [wt.UINT]
         u.EnumClipboardFormats.restype = wt.UINT
         u.GetClipboardData.argtypes = [wt.UINT]
@@ -43,13 +59,13 @@ class TextClipboard:
     @contextmanager
     def opened(self) -> Generator[None]:
         if not self.user.OpenClipboard(self.window):
-            raise OSError("Clipboard busy")
+            raise ClipboardNotice("剪贴板正被占用，请稍后重试。")
         try:
             yield
         finally:
             self.user.CloseClipboard()
 
-    def snapshot(self) -> str | None:
+    def snapshot(self, *, expected: str | None = None) -> str | None:
         formats: set[int] = set()
         fmt = 0
         while True:
@@ -62,8 +78,10 @@ class TextClipboard:
             formats.add(fmt)
         if not formats:
             return None
-        if 13 not in formats or not formats <= {1, 7, 13, 16}:
-            raise OSError("Non-text clipboard")
+        # Rich-text clipboard formats must not be overwritten. If the plain
+        # representation already matches, pasting it requires no modification.
+        if expected is None or 13 not in formats or formats & {2, 8, 15, 17}:
+            _check_formats(formats)
         handle = self.user.GetClipboardData(13)
         size = int(self.kernel.GlobalSize(handle))
         if not 2 <= size <= 1024 * 1024 or size % 2:
@@ -72,9 +90,12 @@ class TextClipboard:
         if not ptr:
             raise OSError("Clipboard read failed")
         try:
-            return ct.wstring_at(ptr, size // 2).split("\0", 1)[0]
+            text = ct.wstring_at(ptr, size // 2).split("\0", 1)[0]
         finally:
             self.kernel.GlobalUnlock(handle)
+        if text != expected:
+            _check_formats(formats)
+        return text
 
     def replace(self, text: str | None) -> None:
         if text is None:
@@ -104,20 +125,27 @@ class TextClipboard:
     def borrow(self, text: str) -> Generator[int]:
         try:
             with self.opened():
-                previous = self.snapshot()
-                try:
-                    self.replace(text)
-                except OSError:
-                    if previous is not None and not self.user.CountClipboardFormats():
-                        self.replace(previous)
-                    raise
-                sequence = int(self.user.GetClipboardSequenceNumber())
+                previous = self.snapshot(expected=text)
+                if previous != text:
+                    try:
+                        self.replace(text)
+                    except OSError:
+                        if previous is not None and not self.user.CountClipboardFormats():
+                            self.replace(previous)
+                        raise
+            if previous == text:
+                # Read-only borrowing: no redundant write, sequence change or restoration.
+                yield int(self.user.GetClipboardSequenceNumber())
+                return
+            # Windows may finalize synthesized formats on CloseClipboard. Sample
+            # afterwards, and verify the owner under lock before restoring text.
             try:
+                sequence = int(self.user.GetClipboardSequenceNumber())
                 yield sequence
             finally:
                 # A concurrent copy takes precedence, including on cancellation.
                 with self.opened():
-                    if self.owned(sequence, text):
+                    if self.user.GetClipboardOwner() == self.window and self.owned(sequence, text):
                         self.replace(previous)
         finally:
             self.user.DestroyWindow(self.window)

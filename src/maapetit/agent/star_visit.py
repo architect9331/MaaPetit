@@ -10,7 +10,8 @@ import numpy as np
 
 from maapetit.agent.daily.runtime import Runtime, RESOURCE
 from maapetit.agent.img_types import Frame
-from maapetit.agent.star_clipboard import TextClipboard
+from maapetit.agent.ort_ctypes import create_ort_session
+from maapetit.agent.star_clipboard import ClipboardNotice, TextClipboard
 from maapetit.agent.task_control import active_session, task_time
 from maapetit.agent.visit_status import has_visit_skip_prompt, star_visit_rejection, visit_status_text
 
@@ -58,19 +59,94 @@ def panel(frame: Frame) -> tuple[Point, Point] | None:
     return None
 
 
-def filled_cells(frame: Frame, paste: Point, visit: Point) -> int:
+def _cell_ink(frame: Frame, paste: Point, visit: Point) -> list[Frame]:
     # Eight evenly spaced slots relative to the paste icon, with a wider centre gap.
     # Inspect ink, not text: never forward the entered code to framework OCR/logs.
     sx = (paste[0] - visit[0]) / 220
     sy = (visit[1] - paste[1]) / 148
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    count = 0
+    cells: list[Frame] = []
     for dx in (-135, -98, -62, -25, 19, 55, 92, 128):
         x, y = visit[0] + round(dx * sx), paste[1]
         w, h = round(14 * sx), round(17 * sy)
         tile = gray[y-h:y+h, x-w:x+w]
-        count += int(np.count_nonzero(tile < 145) > 12)
-    return count
+        cells.append(cv2.resize(tile, (28, 34), interpolation=cv2.INTER_NEAREST))
+    return cells
+
+
+def _filled(tile: Frame) -> bool:
+    # A blinking caret is a single thin upright stroke (3 x 23 at 720p).
+    ink = (tile < 145).astype(np.uint8)
+    _, _, w, h = cv2.boundingRect(ink)
+    return bool(cv2.countNonZero(ink) > 12 and not (w <= 4 and h >= 18))
+
+
+def filled_cells(frame: Frame, paste: Point, visit: Point) -> int:
+    return sum(_filled(tile) for tile in _cell_ink(frame, paste, visit))
+
+
+@lru_cache(maxsize=1)
+def _local_ocr():
+    folder = RESOURCE / "model/ocr"
+    keys = [""] + (folder / "keys.txt").read_text(encoding="utf8").splitlines() + [" "]
+    return create_ort_session((folder / "rec.onnx").read_bytes(), intra_op_threads=2), keys
+
+
+def _matches_target(cells: list[Frame], code: str) -> bool:
+    """Verify an unchanged row locally; no code, crop or OCR text goes to Maa."""
+    glyphs = []
+    for cell in cells:
+        x, y, w, h = cv2.boundingRect((cell < 145).astype(np.uint8))
+        if not w or not h:
+            return False
+        glyph = cv2.resize(cell[y:y+h, x:x+w], (w, 18))
+        glyphs.append(cv2.copyMakeBorder(glyph, 0, 0, 1, 1, cv2.BORDER_CONSTANT, value=(205,)))
+    try:
+        model, keys = _local_ocr()
+        if model is None:
+            return False
+        line = cv2.copyMakeBorder(np.hstack(glyphs), 5, 5, 0, 0, cv2.BORDER_CONSTANT, value=(205,))
+        width = round(line.shape[1] * 48 / line.shape[0])
+        image = cv2.resize(line, (width, 48))
+        blob = np.zeros((1, 3, 48, max(width, 320)), np.float32)
+        blob[0, :, :, :width] = image.astype(np.float32) / 127.5 - 1
+        scores = model.run(blob)[0]
+    except (OSError, RuntimeError, ValueError):
+        return False
+    if scores.ndim != 2 or scores.shape[1] != len(keys):
+        return False
+    # CTC: collapse consecutive equal classes, then remove blank tokens.
+    last = 0
+    chars: list[str] = []
+    for row in scores:
+        k = int(row.argmax())
+        if k and k != last:
+            if not float(row[k]) >= .85:
+                return False
+            chars.append(keys[k])
+        last = k
+    return normalize_code("".join(chars)) == code
+
+
+def _paste_ready(frame: Frame, controls: tuple[Point, Point], previous: list[Frame], *, verify: str = "") -> bool:
+    cells = _cell_ink(frame, *controls)
+    if not all(_filled(tile) for tile in cells):
+        return False
+    # The button may already be enabled for an old code. Compare against the
+    # disabled reference rather than requiring a change since the last click.
+    paste, (x, y) = controls
+    sx, sy = (paste[0] - x) / 220, (y - paste[1]) / 148
+    left, right = x - round(32 * sx), x + round(64 * sx)
+    dy = round(15 * sy)
+    label = cv2.resize(frame[y-dy:y+dy, left:right], (96, 30))
+    gray = cv2.cvtColor(label, cv2.COLOR_BGR2GRAY)
+    if np.mean(cv2.absdiff(gray, _template("star_code_visit"))) <= 18:
+        return False
+    # Re-pasting the same code has no visual delta. Verify rather than trusting a missed click.
+    return not all(_filled(tile) for tile in previous) or any(
+        np.count_nonzero((old < 145) != (new < 145)) >= 32
+        for old, new in zip(previous, cells, strict=True)
+    ) or (bool(verify) and _matches_target(cells, verify))
 
 
 def open_panel(rt: Runtime) -> Frame | None:
@@ -108,7 +184,7 @@ def open_panel(rt: Runtime) -> Frame | None:
 
 
 def visit_by_star_code(runtime: Runtime, star_code: str) -> bool:
-    """Submit a single visit from the world, multiplayer menu or empty code panel.
+    """Submit a single visit from the world, multiplayer menu or code panel.
 
     True means the arrival animation was detected and skipped or the return
     HUD was observed twice. It does not guarantee the world has finished loading.
@@ -138,45 +214,44 @@ def _submit_visit(rt: Runtime, value: str) -> bool:
         rt.log("未找到「使用星空码」，请打开该面板后重试。")
         return False
     paste, target = buttons
-    if filled_cells(frame, paste, target):
-        rt.log("星空码输入框已有内容，请先清空后重试。")
-        return False
-    x, y = target
-    before = frame[y-9:y+9, x-18:x+18].astype(np.float32)
+    # The game replaces the whole row when its paste button is clicked.
+    previous = _cell_ink(frame, paste, target)
     try:
         clipboard = TextClipboard()
-        with clipboard.borrow(code) as sequence:
+        with clipboard.borrow(code):
             if rt.stopped or not rt.click(*paste, post_delay=.32):
                 return False
-            for _ in range(7):
+            for attempt in range(7):
                 if rt.stopped:
                     return False
                 current = rt.capture()
                 controls = panel(current)
-                if controls and filled_cells(current, *controls) == 8:
-                    x, y = controls[1]
-                    # Disabled is grey. Require a real visual state change before submitting.
-                    if np.mean(np.abs(current[y-9:y+9, x-18:x+18] - before)) > 18:
-                        break
+                if controls and _paste_ready(current, controls, previous, verify=code if attempt >= 3 else ""):
+                    break
                 rt.sleep(.16)
             else:
-                rt.log("未确认 8 格均已填入且拜访按钮已启用，未发起拜访。")
+                rt.log("未确认粘贴成功或拜访按钮未启用。若无法核对已有星空码，请清空输入框后重试。")
                 return False
             with clipboard.opened():
-                if not clipboard.owned(sequence, code):
-                    rt.log("粘贴期间剪贴板发生变化，已取消拜访。")
-                    return False
+                # Ownership controls restoration, not whether the game pasted the
+                # requested text. A format change can bump the sequence by itself.
+                same_text = clipboard.snapshot(expected=code) == code
+            if not same_text:
+                rt.log("粘贴期间剪贴板文本已改变，已取消拜访。")
+                return False
+    except ClipboardNotice as notice:
+        rt.log(f"星空码拜访：{notice}")
+        return False
     except OSError:
-        rt.log("无法安全使用或恢复剪贴板，请检查剪贴板内容并重新打开空白输入面板。")
+        rt.log("星空码拜访：无法安全读写或恢复剪贴板，请检查剪贴板后重试。")
         return False
     if rt.stopped:
         return False
     final = rt.capture()
-    if (controls is None or panel(final) != controls or filled_cells(final, *controls) != 8
-            or np.mean(np.abs(final[y-9:y+9, x-18:x+18] - before)) <= 18 or rt.stopped):
+    if controls is None or panel(final) != controls or not _paste_ready(final, controls, previous, verify=code) or rt.stopped:
         rt.log("拜访面板已变化，未发起拜访。")
         return False
-    if not rt.click(x, y, post_delay=0.0):
+    if not rt.click(*controls[1], post_delay=0.0):
         return False
     return _wait_for_arrival(rt)
 

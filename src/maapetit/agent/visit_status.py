@@ -45,7 +45,8 @@ def has_visit_skip_prompt(labels: list[tuple[str, OCRHit]]) -> bool:
 # Additional Star Code variants are intentionally scoped to this flow. Never
 # switch the recovery task to a different friend based on speculative wording.
 _CODE_REJECTIONS = (
-    (re.compile(r"星[空旅]码(?:(?:已)?(?:无效|失效|过期|错误|不存在)|不正确|不可用)|无效的星[空旅]码"), "星空码无效或已过期"),
+    (re.compile(r"星[空旅]码错误"), "当前星空码错误，请重新输入"),
+    (re.compile(r"星[空旅]码(?:(?:已)?(?:无效|失效|过期|不存在)|不正确|不可用)|无效的星[空旅]码"), "星空码无效或已过期"),
     (re.compile(r"星球(?:正在|还在|仍在)?建设中"), "星球正在建设中"),
     (re.compile(r"(?:已关闭|未开启|未开放|关闭了)(?:外来)?(?:访问|拜访)(?:权限)?|(?:不允许|禁止)(?:他人)?(?:访问|拜访)"), "目标未开放访问"),
     (re.compile(r"(?:未|没有|未能)(?:及时)?(?:回应|响应|回复)(?:你的|您的)?(?:访问|拜访)请求|(?:访问|拜访)请求(?:已)?超时"), "拜访请求未获回应"),
