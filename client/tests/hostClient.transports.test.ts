@@ -24,6 +24,14 @@ describe.each([true, false])('host client with desktop=%s', desktop => {
     return fetch;
   }
 
+  it('preserves config validation errors across both transports', async () => {
+    const error = { kind: 'invalid', detail: 'mixedKeyRejected' };
+    const fetch = connect();
+    if (desktop) host.invoke.mockRejectedValueOnce(error);
+    else fetch.mockResolvedValueOnce(Response.json(error, { status: 422 }));
+    await expect(commitConfig({ revision: 5 })).rejects.toMatchObject({ detail: error.detail });
+  });
+
   it('returns the status of the exact saved revision', async () => {
     const receipt = { revision: 6, lockedSecrets: [], storeError: null };
     connect(receipt);

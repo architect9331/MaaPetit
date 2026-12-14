@@ -1974,7 +1974,7 @@ fn protect_inputs(
     cipher: &mut ConfigCipher<'_>,
     pi: &Value,
     config: &mut Value,
-) -> Result<(), String> {
+) -> Result<(), super::CommitError> {
     let Some(options) = pi["option"].as_object() else {
         return Ok(());
     };
@@ -1982,7 +1982,7 @@ fn protect_inputs(
         cipher: &mut ConfigCipher<'_>,
         options: &serde_json::Map<String, Value>,
         values: &mut Value,
-    ) -> Result<(), String> {
+    ) -> Result<(), super::CommitError> {
         for (key, saved) in values.as_object_mut().into_iter().flatten() {
             let Some(def) = options.get(key) else {
                 continue;
@@ -1993,7 +1993,9 @@ fn protect_inputs(
                 .flatten()
                 .filter(|v| v["password"] == true)
             {
-                let name = input["name"].as_str().ok_or(INVALID)?;
+                let name = input["name"]
+                    .as_str()
+                    .ok_or(super::CommitError::Invalid(INVALID))?;
                 if !saved["values"][name]
                     .as_str()
                     .is_some_and(|v| !v.is_empty())
@@ -2001,10 +2003,12 @@ fn protect_inputs(
                     continue;
                 }
                 let mut text = saved["values"][name].take();
-                cipher.field(&mut text, &format!("input:{key}:{name}"), "")?;
+                cipher
+                    .field(&mut text, &format!("input:{key}:{name}"), "")
+                    .map_err(|err| super::CommitError::Invalid(err.kind.as_code()))?;
                 saved["values"][name] = Value::String(String::new());
                 if !saved["encryptedValues"].is_null() && !saved["encryptedValues"].is_object() {
-                    return Err(INVALID.into());
+                    return Err(super::CommitError::Invalid(INVALID));
                 }
                 saved["encryptedValues"][name] = text;
             }
@@ -2014,20 +2018,22 @@ fn protect_inputs(
     if let Some(global) = config.get_mut("globalOptionValues") {
         visit(cipher, options, global)?
     }
-    for instance in config
-        .get_mut("instances")
-        .and_then(Value::as_array_mut)
-        .into_iter()
-        .flatten()
-    {
-        for task in instance
-            .get_mut("tasks")
+    for container in [ConfigContainer::Instances, ConfigContainer::RecentlyClosed] {
+        for instance in config
+            .get_mut(container.key())
             .and_then(Value::as_array_mut)
             .into_iter()
             .flatten()
         {
-            if let Some(values) = task.get_mut("optionValues") {
-                visit(cipher, options, values)?
+            for task in instance
+                .get_mut("tasks")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(values) = task.get_mut("optionValues") {
+                    visit(cipher, options, values)?
+                }
             }
         }
     }
@@ -2056,6 +2062,27 @@ mod tests {
         assert!(pin
             .seal("isolated", None, &mut json!({}), Operation::Seal)
             .is_err());
+    }
+
+    #[test]
+    fn closed_instances_use_the_same_input_protection_and_errors() {
+        let pi = json!({"option":{"login":{"inputs":[{"name":"pin","password":true}]}}});
+        let mut config = json!({"recentlyClosed":[{"tasks":[{"optionValues":{
+            "login":{"values":{"pin":"sample"}}
+        }}]}]});
+        let skips = HashSet::new();
+        let cipher = |locked| ConfigCipher::new(store(), "closed", Operation::Seal, &skips, locked);
+        assert!(matches!(
+            protect_inputs(&mut cipher(true), &pi, &mut config.clone()),
+            Err(crate::CommitError::Invalid("mixedKeyRejected"))
+        ));
+        protect_inputs(&mut cipher(false), &pi, &mut config).unwrap();
+        let login = &config["recentlyClosed"][0]["tasks"][0]["optionValues"]["login"];
+        assert_eq!(login["values"]["pin"], "");
+        assert!(login["encryptedValues"]["pin"]
+            .as_str()
+            .unwrap()
+            .starts_with(PREFIX));
     }
 
     #[test]
