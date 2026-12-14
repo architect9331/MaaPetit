@@ -72,6 +72,7 @@ If the log shows that MaaPetit detected the start or stop hotkey, check the foll
 - **Release game window when idle** (`Settings -> General`, Windows only, on by default): While connected, MaaPetit keeps capturing the game window, which lowers the frame rate on screens that show the mouse cursor, such as the tool wheel or planet building. With this on, MaaPetit disconnects when tasks finish (the run log and task results are kept), reconnects when a task starts, and no longer connects at startup. Resident Assist is not affected. Turn it off to restore the previous behavior: connect at startup and stay connected.
 - **Web Server** (`Settings -> Web Server`): MaaPetit embeds a local HTTP and WebSocket server that is **disabled by default**. Enable it manually in Settings when needed; once enabled, it listens on port **`12701`** by default (stepping up to `12702+` if `12701` is busy) and binds to `127.0.0.1`. Turning on **Allow LAN Access** binds `0.0.0.0` (restart required) so you can view live logs, inspect fishing statistics, and start or stop tasks from a phone or another browser on your local network.
 
+  - Generate a one-time pairing code in **Settings → Web Server** and enter it in the browser. LAN access requires a trusted HTTPS certificate as described below.
   - On desktop, use the active port shown in **Web Server Address**. Server, port, and LAN access changes take effect after a restart. When several addresses are available, MaaPetit favors Ethernet and Wi-Fi. If your phone cannot connect, select the adapter on the same network as your phone. This choice only affects **Copy** and **Open**. The server keeps listening on the same interfaces.
 
 | Wi-Fi recommended | Ethernet selected manually |
@@ -79,7 +80,7 @@ If the log shows that MaaPetit detected the start or stop hotkey, check the foll
 | ![Address list in light mode](../../images/web-server-light.png) | ![Selected Ethernet address in dark mode](../../images/web-server-dark.png) |
 
 > [!CAUTION]
-> Paired devices can view screenshots, logs and control tasks. Protect the terminal output and do not forward the port to the public internet.
+> Pair only devices you trust as local operators. They can view screenshots and logs, change settings and run tasks with the permissions of the MaaPetit process, including administrator privileges when elevated. Keep the pairing code and terminal output private. Do not expose the port to the public internet.
 
 ## Headless service
 
