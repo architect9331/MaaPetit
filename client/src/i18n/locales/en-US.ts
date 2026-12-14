@@ -2378,6 +2378,8 @@ export default {
         "Glenn's Market task incomplete: confirm Glenn's Market is unlocked and Map/Interact keybinds match the game.",
       galactic_bazaar_daily:
         'Galactic Bazaar daily incomplete: confirm Galactic Bazaar is unlocked and travelable on the map.',
+      beachcombing:
+        'Coastal Auto-Beachcombing interrupted: stand on an open beach or shallow shore, ensure tongs are in your tool wheel, and keep backpack space available.',
     },
   },
 

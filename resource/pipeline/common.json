@@ -303,6 +303,20 @@
     "custom_action": "maapetit.recipe_explore",
     "timeout": 7200000
   },
+  "MaaPetit_Beachcombing": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.beachcombing",
+    "custom_action_param": {
+      "max_catches": 20,
+      "patrol_direction": "auto",
+      "auto_eat": true,
+      "record_harvest": true,
+      "confidence_percent": 25,
+      "debug": false
+    },
+    "timeout": 7200000
+  },
   "MaaPetit_AutoCook": {
     "recognition": "DirectHit",
     "action": "Custom",

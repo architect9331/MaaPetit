@@ -1,6 +1,6 @@
 import type { PresetItem } from '@/types/interface';
 
-const STARTER_PRESET_ORDER = ['DailyClaims', 'InlandLakeFishing', 'CoastalFishing', 'AutoCook'] as const;
+const STARTER_PRESET_ORDER = ['DailyClaims', 'InlandLakeFishing', 'CoastalFishing', 'Beachcombing', 'AutoCook'] as const;
 
 export function getStarterPresets(all: readonly PresetItem[]) {
   const byName = new Map(all.map((preset) => [preset.name, preset]));

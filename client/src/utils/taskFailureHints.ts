@@ -15,6 +15,8 @@ export function taskFailureHintKey(entryName: string) {
       return 'taskRuntime.failureHints.crop_market_check';
     case 'galactic_bazaar_daily':
       return 'taskRuntime.failureHints.galactic_bazaar_daily';
+    case 'beachcombing':
+      return 'taskRuntime.failureHints.beachcombing';
     default:
       return null;
   }

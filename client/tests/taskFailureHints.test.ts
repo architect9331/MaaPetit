@@ -16,6 +16,9 @@ describe('buildTaskFailureHint', () => {
     expect(
       buildTaskFailureHint({ entryName: 'galactic_bazaar_daily', taskLabel: '星际商队' }),
     ).toBe('taskRuntime.failureHints.galactic_bazaar_daily');
+    expect(buildTaskFailureHint({ entryName: 'beachcombing', taskLabel: '海岸巡逻自动赶海' })).toBe(
+      'taskRuntime.failureHints.beachcombing',
+    );
   });
 
   it('未识别或缺失入口返回 null', () => {

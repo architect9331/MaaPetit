@@ -80,6 +80,11 @@ from maapetit.agent.coastal_vision import (
     reacquire_nearby_fish,
     analyze_coastline,
     coastal_scene_motion,
+    ahead_corridor_water_ratio as _ahead_corridor_water_ratio,
+    ahead_horizon_ocean_ratio as _ahead_horizon_ocean_ratio,
+    contour_2d_steer_step as _contour_2d_steer_step,
+    fishing_contour_options,
+    should_contour_2d_sprint as _should_contour_2d_sprint,
     detect_fish_shadows,
     detect_ocean_side,
     extend_ocean_with_surf,
@@ -215,18 +220,6 @@ def _safe_release_binding(adapter: ForegroundInput, bind: Binding) -> None:
     adapter._up(bind)
 
 
-def _ahead_corridor_water_ratio(ocean_mask: Frame) -> float:
-    """计算角色正前方行走走廊（相对 1280×720 的 `x=540..740, y=230..410`）内深海占比。"""
-    if ocean_mask.ndim < 2 or ocean_mask.size == 0:
-        return 0.0
-    h, w = ocean_mask.shape[:2]
-    y0, y1 = int(round(h * 230.0 / 720.0)), int(round(h * 410.0 / 720.0))
-    x0, x1 = int(round(w * 540.0 / 1280.0)), int(round(w * 740.0 / 1280.0))
-    if y1 <= y0 or x1 <= x0:
-        return 0.0
-    return float(np.mean(ocean_mask[y0:y1, x0:x1] > 0))
-
-
 def _curved_forward_progress_px(dy_px: float, dx_px: float, angle_deg: float) -> float:
     """按视角旋转半角还原弧线前行的真实前向位移，避免沿弯岸顺畅走弧线被误判为原地停滞。
 
@@ -237,22 +230,6 @@ def _curved_forward_progress_px(dy_px: float, dx_px: float, angle_deg: float) ->
     """
     half_rad = math.radians(float(angle_deg)) * 0.5
     return float(dy_px) * math.cos(half_rad) - float(dx_px) * math.sin(half_rad)
-
-
-def _ahead_horizon_ocean_ratio(ocean_mask: Frame) -> float:
-    """计算画面顶部远海带（`y=0..30%, x=12%..88%`）内海面占比。
-
-    在宽沙滩上若角色面朝大海站在干沙后方，巡逻中段可能完全看不到深海，但画面顶部仍清晰
-    可见一条海面；据此可直接前迈贴回水线，而非先横向大角度乱转把海转出视野。
-    """
-    if ocean_mask.ndim < 2 or ocean_mask.size == 0:
-        return 0.0
-    h, w = ocean_mask.shape[:2]
-    y1 = int(round(h * 0.30))
-    x0, x1 = int(round(w * 0.12)), int(round(w * 0.88))
-    if y1 <= 0 or x1 <= x0:
-        return 0.0
-    return float(np.mean(ocean_mask[:y1, x0:x1] > 0))
 
 
 def _safe_is_sprinting(frame: Frame, *, horizontal_scale: float = 1.0) -> bool:
@@ -342,37 +319,6 @@ def _patrol_steer_step(
         gain = 0.28
         cap = 145
     dx = int(max(-cap, min(cap, round(err * gain))))
-    return (False, False, dx if abs(dx) >= 12 else 0)
-
-
-def _contour_2d_steer_step(
-    ocean_side: str,
-    bearing_deg: float,
-    last_bearing_deg: float,
-) -> tuple[bool, bool, int]:
-    """2D 等高线纯追踪转向律：返回 `(need_pivot, turning_seaward, dx)`。
-
-    - 航向偏角 `|bearing| > 55°`（90° 内凹湾、急转尖峰或刚贴岸大角度回正）时原地平滑转向；
-    - 常规及中急弯道（`<= 55°`）保持步行按真实几何夹角比例转向，持续同向过弯自动提升增益收紧贴岸半径。
-    """
-    b = float(bearing_deg)
-    prev = float(last_bearing_deg)
-    turning_seaward = (ocean_side == "left" and b < -55.0) or (ocean_side == "right" and b > 55.0)
-    if abs(b) > 55.0:
-        dx = int(max(-260, min(260, round(b * 4.5))))
-        return (True, turning_seaward, dx)
-    if abs(b) <= 5.5:
-        return (False, False, 0)
-    if prev * b < 0.0 and abs(prev) < 35.0:
-        gain = 2.0
-        cap = 155
-    elif abs(b) >= 16.0 and prev * b > 0.0:
-        gain = 3.6
-        cap = 195
-    else:
-        gain = 2.6
-        cap = 155
-    dx = int(max(-cap, min(cap, round(b * gain))))
     return (False, False, dx if abs(dx) >= 12 else 0)
 
 
@@ -506,45 +452,6 @@ def _select_inland_nudge_budget(
     if float(ocean_ratio) < 0.10:
         return (0, _INLAND_NUDGE_MIN_OCEAN_RATIO)
     return (3, _INLAND_NUDGE_MIN_OCEAN_RATIO)
-
-
-def _should_contour_2d_sprint(
-    *,
-    walking: bool,
-    plan: Contour2DPlan | None,
-    ocean_ratio: float,
-    ahead_corridor_ratio: float = 0.0,
-    has_fish_candidate: bool = False,
-    fish_confirm_streak: int = 0,
-    turn_in_place: bool = False,
-    stall_ticks: int = 0,
-    currently_sprinting: bool = False,
-    straight_patrol_ticks: int = 5,
-) -> bool:
-    """2D 等高线模式智能奔跑控速：结合 280px 远处弯道前瞻角提前减速，仅在确认拉直的开阔岸道提速。"""
-    if (
-        (not walking)
-        or plan is None
-        or has_fish_candidate
-        or fish_confirm_streak > 0
-        or turn_in_place
-        or stall_ticks > 0
-    ):
-        return False
-    min_ocean = 0.14 if currently_sprinting else 0.18
-    max_corridor = 0.28 if currently_sprinting else 0.18
-    if float(ocean_ratio) < min_ocean or float(ahead_corridor_ratio) >= max_corridor:
-        return False
-    max_dist = 150.0 if currently_sprinting else 110.0
-    if float(plan.dist_to_lane_px) > max_dist:
-        return False
-    max_bearing = 18.0 if currently_sprinting else 12.0
-    max_preview = 25.0 if currently_sprinting else 18.0
-    if abs(float(plan.bearing_deg)) > max_bearing or abs(float(plan.preview_bearing_deg)) > max_preview:
-        return False
-    if (not currently_sprinting) and int(straight_patrol_ticks) < 5:
-        return False
-    return True
 
 
 def _apply_concave_bay_steering(
@@ -4964,19 +4871,13 @@ class CoastalFishingAction(CustomAction):
                 else:
                     pier_seen_ticks = 0
 
-                contour_offset_px = max(55.0, desired_offset_px) + (
-                    65.0 if now < contour_bump_boost_until else 0.0
+                contour = fishing_contour_options(
+                    effective_pier_mask if unified_pier_contour else pier_mask,
+                    offset=desired_offset_px, unified=unified_pier_contour,
+                    bumped=now < contour_bump_boost_until,
                 )
                 contour_plan = (
-                    plan_coastal_contour_2d(
-                        steer_ocean,
-                        ocean_side,
-                        pier_mask=effective_pier_mask if unified_pier_contour else pier_mask,
-                        desired_offset_px=contour_offset_px,
-                        pier_extra_pad_px=52.0 if unified_pier_contour else 16.0,
-                        allow_pier_only=unified_pier_contour,
-                        lookahead_px=135.0 if (unified_pier_contour and effective_has_pier) else 165.0,
-                    )
+                    plan_coastal_contour_2d(steer_ocean, ocean_side, **contour)
                     if (
                         use_contour_2d
                         and (coast.ocean_ratio >= 0.03 or (unified_pier_contour and effective_has_pier))
