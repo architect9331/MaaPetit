@@ -10,7 +10,6 @@ import numpy as np
 
 from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
 from maapetit.agent.action import coastal_fishing as cf_mod
-from maapetit.agent.action import fishing as f_mod
 from maapetit.agent.coastal_ai import PierAbsent
 from maapetit.agent.daily import exploration as exp_mod
 from maapetit.agent import fishing_shared as fs_mod
@@ -19,6 +18,7 @@ from maapetit.agent import food_vision as food_mod
 from maapetit.agent.food_vision import FoodStatus, VK_Z, perform_safe_eat
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import DisplayProfile
+from maapetit.agent.navigation import controller as nav_ctrl
 
 
 class _ClockRuntime:
@@ -246,18 +246,16 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
         # 1) 松键 0.18s 后实时帧仍为 is_fishing_rod_active=True -> 才调用 retract_cast_and_wait。
         for mod, mode_cfg in (
             (cf_mod, cf_mod._COASTAL_MODE_CONFIG),
-            (f_mod, f_mod._SPOT_MODE_CONFIG),
             (bf_mod, bf_mod._BAZAAR_MODE_CONFIG),
         ):
             events.clear(); cap_q[:] = [frame_cast_live, frame_idle]
             with (
-                patch.object(mod, "retract_cast_and_wait", side_effect=lambda *_a, **_kw: events.append("retract") or True),
-                patch.object(mod, "perform_safe_eat", side_effect=_fake_eat),
+                patch.object(fv_mod, "retract_cast_and_wait", side_effect=lambda *_a, **_kw: events.append("retract") or True),
+                patch.object(food_mod, "perform_safe_eat", side_effect=_fake_eat),
             ):
                 mod.try_fallback_eat(
                     rt, fv_food, frame_cast, auto_eat=True, exhausted_recoveries=0, reason="low",
                     mode=mode_cfg, fishing_vision=fv_fish, adapter=ad, dialogue_detector=dlg,
-                    hooks=mod._runtime_hooks(),
                 )
             self.assertEqual(events, ["release", "sleep", "retract", "eat"], mod.__name__)
 
@@ -267,29 +265,27 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
             events.clear(); cap_q[:] = [live_f]
             seen_ref: list[object] = []
             with (
-                patch.object(cf_mod, "retract_cast_and_wait") as m_ret,
-                patch.object(cf_mod, "perform_safe_eat", side_effect=lambda _r, _f, ref, **_kw: seen_ref.append(ref) or (True, 1, ref)),
+                patch.object(fv_mod, "retract_cast_and_wait") as m_ret,
+                patch.object(food_mod, "perform_safe_eat", side_effect=lambda _r, _f, ref, **_kw: seen_ref.append(ref) or (True, 1, ref)),
             ):
                 cf_mod.try_fallback_eat(
                     rt, fv_food, frame_cast, auto_eat=True, exhausted_recoveries=0, reason="low",
                     mode=cf_mod._COASTAL_MODE_CONFIG, fishing_vision=fv_fish, adapter=ad, dialogue_detector=dlg,
-                    hooks=cf_mod._runtime_hooks(),
                 )
             m_ret.assert_not_called()
             self.assertIs(seen_ref[0], live_f)
 
         # 3) rod_action_ready=False（仅 Tab 隐藏）-> 不盲点左键收竿。
         fv_tab_only = SimpleNamespace(tool_tab_ready=True, rod_action_ready=False, is_tool_visible=lambda _f: False)
-        with patch.object(cf_mod, "retract_cast_and_wait") as m_ret2, patch.object(cf_mod, "perform_safe_eat", return_value=(True, 1, frame_cast)):
+        with patch.object(fv_mod, "retract_cast_and_wait") as m_ret2, patch.object(food_mod, "perform_safe_eat", return_value=(True, 1, frame_cast)):
             cf_mod.try_fallback_eat(
                 rt, fv_food, frame_cast, auto_eat=True, exhausted_recoveries=0, reason="low",
                 mode=cf_mod._COASTAL_MODE_CONFIG, fishing_vision=fv_tab_only, adapter=ad, dialogue_detector=dlg,
-                hooks=cf_mod._runtime_hooks(),
             )
         m_ret2.assert_not_called()
 
         # 4) 空闲帧回退进食时仍传递稳定等待 pre_eat_settle_s=0.12 并递增恢复次数。
-        with patch.object(cf_mod, "perform_safe_eat", return_value=(True, 1, frame_idle)) as m_cf:
+        with patch.object(food_mod, "perform_safe_eat", return_value=(True, 1, frame_idle)) as m_cf:
             self.assertEqual(
                 cf_mod.try_fallback_eat(
                     rt,
@@ -302,7 +298,6 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
                     fishing_vision=fv_tab_only,
                     adapter=ad,
                     dialogue_detector=dlg,
-                    hooks=cf_mod._runtime_hooks(),
                 ),
                 fs_mod.FallbackEatRecovered(eaten=1, next_recoveries=1),
             )
@@ -370,7 +365,7 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
             patch.object(cf_mod, "FishingSessionTracker", return_value=SimpleNamespace(finish=lambda *a, **kw: None, try_detect_account=lambda *a, **kw: "default", fish_rarity={})),
             patch.object(cf_mod, "ensure_fishing_rod_equipped", return_value=True),
             patch.object(cf_mod, "pitch_to_top_down"),
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod, "segment_open_ocean", return_value=ocean_left),
             patch.object(cf_mod, "segment_coastal_scene", return_value=(ocean_left, empty_pr)),
             patch.object(cf_mod, "extend_ocean_with_surf", return_value=ocean_left),
@@ -378,7 +373,7 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
             patch.object(cf_mod, "detect_fish_shadows", return_value=[]),
             patch.object(cf_mod, "analyze_coastline", return_value=coast_ok),
             patch.object(cf_mod, "analyze_pier_obstacle", return_value=PierAbsent()),
-            patch.object(cf_mod, "perform_safe_eat", return_value=(True, 0, blank)),
+            patch.object(food_mod, "perform_safe_eat", return_value=(True, 0, blank)),
             patch("maapetit.agent.telemetry.record_task_metrics"),
         ):
             action.run(object(), SimpleNamespace(node_name="coastal_fishing", custom_action_param=json.dumps({})))
@@ -434,7 +429,7 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
                 return food_fn(clock[0], keys_z)
             return FoodStatus(hud_visible=True, hunger_zero=True, food_configured=True)
 
-        fake_food_cls = lambda: SimpleNamespace(
+        fake_food_cls = lambda **_kw: SimpleNamespace(
             ready=True,
             is_hud_visible=lambda f: _inspect_food(f).hud_visible,
             inspect_resident=lambda frame, **kwargs: _inspect_food(frame),
@@ -505,6 +500,30 @@ class TestExplorationAutoEatGuard(unittest.TestCase):
                     self.assertFalse(exp._is_auto_eat_hud_clear(frame, tab_visible=True))
                 frame[y:y + h, 1217:1217 + w] = 0
                 self.assertFalse(vision.is_tool_visible(frame))
+
+    def test_tab_fallback_template_is_squeezed_on_ultrawide(self) -> None:
+        cv2 = fv_mod.cv2
+        if not hasattr(cv2, "resize"):
+            self.skipTest("requires real OpenCV runtime")
+        from maapetit.agent.game_view import GameViewport, hud_roi
+        from maapetit.agent.vision import anisotropic_scale
+
+        vision = fv_mod.FishingVision()
+        self.assertIsNotNone(vision._tool_tab)
+        viewport = GameViewport((3440, 1440), 0, 1440)
+        scale = viewport.horizontal_scale
+        tpl = np.ascontiguousarray(anisotropic_scale(vision._tool_tab, scale_x=scale))
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rx, ry, _rw, _rh = hud_roi(fv_mod.TOOL_TAB_ROI, scale)
+        frame[ry:ry + tpl.shape[0], rx:rx + tpl.shape[1]] = tpl
+
+        exp = object.__new__(exp_mod.Exploration)
+        exp._fishing_vision = None
+        exp._tool_tab_tpl = vision._tool_tab
+        exp._scaled_tool_tab_tpl = {}
+        exp.frame_viewport = viewport
+        self.assertTrue(exp._is_tab_hud_visible(frame))
+        self.assertIn(round(scale, 3), exp._scaled_tool_tab_tpl)
 
     def test_unrelated_hud_block_after_z_does_not_confirm_eating(self) -> None:
         keys_z, _ = self._run_assist_case(

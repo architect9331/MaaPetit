@@ -1,5 +1,12 @@
 export default {
   handbook: {
+    advancedIslet: "Advanced",
+    notVisited: "Not Visited",
+    fruitIndexPill: "Fruit Index",
+    flowerColorPill: "Flower Colors",
+    recipeCollectionPill: "Recipes",
+    creatureCollectionPill: "Creatures",
+    isletVisitPill: "Islets Visited",
     "candidateFormula": "Candidate formula",
     "freeCooking": "Free cooking",
     "isletTierEstimate": "This islet’s rates are unverified. The chart shows the usual distribution.",
@@ -278,6 +285,14 @@ export default {
       "gotIt": "Got it"
   },
   aggregator: {
+    reportRiskAction: "Report Notice",
+    reportRiskBannerTitle: "Price Posting & Reporting Notice",
+    reportRiskBannerBody: "Check current in-game prices before posting or reporting to avoid incorrect or false reports.",
+    reportRiskDialogTitle: "Price Reporting Notice",
+    reportRiskDialogBody: "This notice does not submit or record a report. To report an unusual price, verify it and follow the rules on the original site.",
+    reportRiskTarget: "Listing",
+    reportRiskOpenSite: "Open Original Site",
+    reportRiskAcknowledge: "Got It",
     "tabTitle": "Community market",
     "channelsLabel": "Market channels",
     "channels": {
@@ -298,12 +313,53 @@ export default {
     "identityTitle": "Saved identity",
     "identityHint": "Saved on this device to prefill posts. Ownership credentials also stay on this device.",
     "identitySaved": "Identity saved",
+    "identityLabel": "Label (optional)",
+    "identityLabelPlaceholder": "e.g. Main / Alt",
+    "identityDefault": "Default",
+    "setDefaultIdentity": "Set as default",
+    "addIdentity": "Add identity",
+    "removeIdentity": "Remove identity",
+    "identityEmpty": "No saved identities yet. Click below to add one.",
+    "switchIdentity": "Switch identity",
+    "customIdentity": "Custom / manual",
+    "identityItemTitle": "Identity {{count}}",
     "starCode": "Star code",
     "authorName": "Nickname (optional, up to 15 characters)",
     "authorUid": "Game UID (optional, 9 digits)",
     "publishHint": "Check the details in game before posting. You can manage your own posts from this device.",
     "batchNames": "Item names (1–15 characters each, up to 50)",
     "batchHint": "One per line or comma-separated; duplicates are removed",
+    "catalog": {
+      "checking": "Checking item names against the catalog…",
+      "mismatchTitle": "The following item names do not match the catalog. Click a suggestion to correct:",
+      "clickToCorrect": "Replace with:",
+      "noSuggestions": "No close catalog match found; please verify the full in-game name.",
+      "invalidSubmitHint": "{{count}} item name(s) do not match the catalog. Please correct them above before publishing.",
+      "suggestionsLabel": "Suggested item names"
+    },
+    "ocr": {
+      "captureNow": "Read from game",
+      "capturing": "Recognizing…",
+      "hotkeyLabel": "Hotkey: {{hotkey}}",
+      "pressAnyKey": "Press a key (Esc to cancel)",
+      "hotkeyOn": "Hotkey on",
+      "hotkeyOff": "Hotkey off",
+      "hint": "Stand near a Glenn Shop item showing the Buy prompt and press {{hotkey}} to append it on a new line.",
+      "captured": "Captured item: {{name}}",
+      "duplicate": "\"{{name}}\" is already in the list",
+      "noItemFound": "No shop item name detected on screen. Stand near an item showing the Buy prompt and try again.",
+      "failed": "Failed to capture the game window. Make sure the game is open and not minimized.",
+      "hotkeyUpdated": "Capture hotkey set to {{hotkey}}",
+      "hotkeyFailed": "Could not register global hotkey {{hotkey}} (it may conflict with another app). Click to change it.",
+      "errors": {
+        "maaUnavailable": "Recognition engine is not initialized yet. Please try again shortly.",
+        "toolkitUnavailable": "Window discovery library is unavailable (missing MaaToolkit runtime).",
+        "windowNotFound": "Could not find a running Petit Planet game window.",
+        "captureFailed": "Failed to capture the game window. Make sure it is not minimized.",
+        "resourceNotFound": "Built-in OCR model directory was not found. Please verify installation files.",
+        "recognitionFailed": "OCR recognition failed. Please try again."
+      }
+    },
     "friendRow": "Friend prices · group {{count}}",
     "removeRow": "Remove row",
     "addFriend": "Add friend prices",
@@ -414,6 +470,7 @@ export default {
     workbenchSaveFailed: 'Collection progress could not be saved. Your changes may be lost when the app closes.',
     confirm: 'Confirm',
     cancel: 'Cancel',
+    done: 'Done',
     undo: 'Undo',
     save: 'Save',
     delete: 'Delete',
@@ -456,9 +513,26 @@ export default {
     close: 'Close',
   },
 
+  // Main window pin
+  windowPin: {
+    title: 'Keep on top',
+    pinned: 'Pinned on top',
+    enable: 'Always on top',
+    hint: 'Floats above the game in windowed or borderless fullscreen. Exclusive fullscreen is owned by the system and cannot be covered.',
+    clickThrough: 'Click through while pinned',
+    clickThroughHint: 'Clicks pass straight to the game underneath (placing crops, tapping friendship prompts). Only applies while pinned.',
+    opacity: 'Opacity',
+    altTitle: 'Pinned windows click through by default',
+    altHintBefore: 'Hold',
+    altHintAfter: 'to interact with it temporarily (drag, adjust opacity, unpin). Click-through resumes as soon as you release it.',
+    noPersistHint: 'The pin and opacity are not saved — restarting resets them.',
+    clickThroughRemembered: 'The click-through toggle is remembered.',
+  },
+
   // Settings
   settings: {
     title: 'Settings',
+    autoSaveHint: 'All changes saved automatically',
     appearance: 'Appearance',
     aiAssistant: 'AI Assistant',
     hotkeys: 'Hotkeys',
@@ -526,15 +600,18 @@ export default {
     hotkeysStopTasks: 'Stop Tasks Hotkey',
     hotkeysHint:
       'Effective only on the main screen, used to start/stop tasks of the current instance. Modifier combinations are supported (e.g. Ctrl+F10, Ctrl+Shift+F11); plain F5/F12 remain reserved by the system/browser.',
-    hotkeysConflict: 'Start and stop hotkeys should not be the same. Please choose different keys.',
+    hotkeysConflict:
+      'Choose different shortcuts for starting tasks, stopping tasks and toggling Resident Assist.',
     hotkeysGlobal: 'Global hotkeys',
-    hotkeysGlobalHint: 'Enable hotkeys when window is not focused',
+    hotkeysGlobalHint:
+      'Off by default. Keyboard shortcuts normally work only when MaaPetit has focus. Turn this on to start or stop tasks and toggle Resident Assist while playing or when MaaPetit is minimized. On Windows, turn this on to use the middle or side mouse buttons.',
     hotkeysMouseKeysUnsupported: 'Only keyboard keys and combos are supported on this platform; side buttons and middle click are Windows-only',
     hotkeysWaylandWarning: 'This is a Wayland session: global shortcuts rely on X11 key grabs and may appear enabled while never firing. Prefer the in-app buttons or the tray menu.',
-    hotkeysGlobalOnlyStart: 'only start works in global mode',
+    hotkeysGlobalOnlyStart: 'Only the first action listed for a shared key will run',
     hotkeysGlobalConflict:
-      'Hotkey {{combo}} is already taken, so global hotkeys are currently inactive. Please pick another key, or check whether another program or a duplicate instance is holding this combination.',
-    hotkeysGlobalRegisterFailed: 'Failed to register global hotkey {{combo}}: {{error}}',
+      '{{combo}} is already in use and cannot work globally. Other registered hotkeys still work. Choose another key, or close the app using it (including other copies of MaaPetit) and turn global hotkeys off and back on.',
+    hotkeysGlobalRegisterFailed:
+      'Could not register {{combo}} globally. Other registered hotkeys still work. {{error}}',
     minimizeToTray: 'Minimize to tray on close',
     minimizeToTrayHint: 'Hide to system tray instead of exiting when clicking close button',
     releaseWindowWhenIdle: 'Release game window when idle',
@@ -557,18 +634,15 @@ export default {
     helpImproveSoftware: 'Help Improve the Software',
     helpImproveSoftwareHint:
       'Send crash reports, task statistics, and relevant logs and error screenshots from failed tasks to Sentry for troubleshooting. Logs and screenshots may contain game account information. You can turn this off at any time.',
-    helpImproveDiagnostics: 'Error & Runtime Diagnostics',
+    helpImproveDiagnostics: 'Error & Crash Diagnostics',
     helpImproveDiagnosticsHint:
-      'Send crash reports, task statistics, and failure logs/screenshots (with UID masked) to Sentry for troubleshooting.',
-    helpImproveRouteTelemetry: 'Route & Coordinate Tuning',
-    helpImproveRouteTelemetryHint:
-      'Report waypoint arrival offsets, unstuck events, and pickup interaction stats to analyze stuck spots and fine-tune route coordinates.',
-    helpImproveCoastalSamples: 'Coastal & Weather Visual Sampling',
+      'Send crash stacks, task traces, and failure logs/screenshots (with bottom-right UID masked) for troubleshooting.',
+    helpImproveUsageTelemetry: 'Anonymous Usage & Performance Telemetry',
+    helpImproveUsageTelemetryHint:
+      'Report PII-free task outcomes, fishing/logging efficiency, and display/inference backend stats (at most 24 events/day per device, no UID or paths).',
+    helpImproveCoastalSamples: 'Visual Scene Sampling',
     helpImproveCoastalSamplesHint:
-      'Occasionally upload UID-masked coastal screenshots during coastal fishing patrol (at most 5/day per device) to improve weather, lighting, and fish shadow recognition.',
-    helpImproveBlessingStats: 'Eureka Statistics',
-    helpImproveBlessingStatsHint:
-      'Anonymously report max-level color counts and Bling farming yields to verify iridescent rates and optimize recommendations, without UID or device info.',
+      'Occasionally upload UID-masked key frames during fishing and white-line route tasks (at most 8/day per device, prioritizing misses and dark scenes) to improve fish shadow and white-line vision models.',
     helpImproveSoftwareDisabledHint:
       'Anonymous data reporting is disabled in debug / development builds.',
     maxLogsPerInstance: 'Max logs per instance',
@@ -588,7 +662,10 @@ export default {
     fishingOverlayHint: 'Display a translucent live fishing report HUD above the game window. Excluded from capture so CV recognition and auto clicks remain unaffected.',
     fishingOverlayShowMode: 'Visibility',
     fishingOverlayShowWhenFishing: 'Only while fishing',
-    fishingOverlayShowAlways: 'Always visible (preview)',
+    fishingOverlayShowAlways: 'Always while game is running',
+    fishingOverlayGameOnlyHint: 'Automatically shown only while the game window is open and not minimized. Use desktop preview to adjust appearance before launching.',
+    fishingOverlayStartPreview: 'Desktop preview',
+    fishingOverlayStopPreview: 'Stop preview',
     fishingOverlayPosition: 'Overlay Position',
     fishingOverlayPosTopLeft: 'Top Left',
     fishingOverlayPosTopCenter: 'Top Center',
@@ -661,10 +738,10 @@ export default {
       channelLabel: 'Send To',
       channelAll: 'All channels',
       channelQqBot: 'QQ Bot only',
-      channelWebhook: 'Webhook only (including legacy)',
+      channelWebhook: 'Webhook only',
       channelServerChanMax: 'ServerChan Max only',
       optionLabel: 'Notification Content',
-      optionDescription: 'Sends to the external channels configured in Settings → Notifications; use Send To to limit the channel type. Enable the master switch and configure at least one matching channel first. The title and body support {time}, {instance}, and {project} placeholders. A single channel failure does not block the others; the task fails only when every selected channel fails.',
+      optionDescription: 'Sends to the external channels configured in Settings → Notifications; use Send To to limit the channel type. Enable the master switch and turn on Automatic delivery for at least one matching channel first. The title and body support {time}, {instance}, and {project} placeholders. A single channel failure does not block the others; the task fails only when every selected channel fails.',
       titleLabel: 'Title',
       titlePlaceholder: 'Enter notification title',
       bodyLabel: 'Body',
@@ -1017,7 +1094,7 @@ export default {
     collapse: 'Collapse panels above',
     scrollToLogs: 'View logs',
     freeOpenSourceNotice:
-      '[Free & Open-Source Notice] MaaPetit is 100% free and open-source and is never sold by the authors. If you paid for it, request a refund and report the seller immediately! Repo: https://github.com/architect9331/MaaPetit · Official QQ Groups: 1131051992 / 1139251633 / 1129074063',
+      '[Free & Open-Source Notice] MaaPetit is 100% free and open-source and is never sold by the authors. If you paid for it, request a refund and report the seller immediately! Repo: https://github.com/architect9331/MaaPetit · Official QQ Groups: 1131051992 / 1139251633 / 1129074063 / 1140330401',
     // Log messages
     messages: {
       // Connection messages
@@ -1092,7 +1169,7 @@ export default {
     freeNoticeTitle: 'Free & Open-Source Statement',
     freeNoticeBody:
       'MaaPetit is 100% free and open-source. The authors never sell it on any marketplace or via paid activation keys. If you paid to obtain this software, please request a refund and report the seller immediately!',
-    freeNoticeChannels: 'Official QQ groups: 1131051992 / 1139251633 / 1129074063 · Official repository:',
+    freeNoticeChannels: 'Official QQ groups: 1131051992 / 1139251633 / 1129074063 / 1140330401 · Official repository:',
     freeNoticeMirrorNote:
       'Note: MirrorChyan is only an optional third-party high-speed download mirror. MaaPetit itself is completely free and unaffiliated with any reseller.',
   },
@@ -1220,6 +1297,12 @@ export default {
   },
 
   webserver: {
+    running: 'Running',
+    notListening: 'Not listening',
+    addressHint: 'Choose an address on the same network as your device. This only affects Copy and Open.',
+    copy: 'Copy',
+    copied: 'Copied',
+    open: 'Open',
     title: 'Web Server',
     enabled: 'Enable Web Server',
     enabledHint: 'When disabled, the built-in web server will not start (restart required)',
@@ -1237,6 +1320,7 @@ export default {
 
   // Config self-heal notices
   config: {
+    spotFishingRetired: 'Removed Spot Auto-Fishing from: {{names}}. If it was selected and no other regular task could run, helper actions and schedules were disabled. Review before re-enabling them.',
     recoveredFromBackup:
       'The config file was corrupted and has been restored from the {{time}} backup',
     recoveryFailed:
@@ -1801,6 +1885,11 @@ export default {
         shortLabel: 'Bugs',
         hint: 'Auto left-clicks when holding a Bug Net and the yellow butterfly prompt appears',
       },
+      AssistHarvestStats: {
+        label: 'Resident Harvest Stats',
+        shortLabel: 'Harvest Stats',
+        hint: 'Passively monitors gain toasts and radiant dialogues to track fish, clamming, and bug catches',
+      },
       AssistRhythm: {
         label: 'Auto-Rhythm Challenge',
         shortLabel: 'Rhythm',
@@ -1861,7 +1950,7 @@ export default {
     freeNoticeBody:
       'MaaPetit is 100% free and open-source. The authors never sell it on any marketplace or via paid activation keys. If you paid to obtain this software, please request a refund and report the seller immediately!',
     freeNoticeChannels:
-      'Official repository: https://github.com/architect9331/MaaPetit · Official QQ groups: 1131051992 / 1139251633 / 1129074063',
+      'Official repository: https://github.com/architect9331/MaaPetit · Official QQ groups: 1131051992 / 1139251633 / 1129074063 / 1140330401',
     freeNoticeMirrorNote:
       'Note: MirrorChyan is only an optional third-party high-speed download mirror. MaaPetit itself is completely free and unaffiliated with any reseller.',
     disclaimerBody:
@@ -1876,8 +1965,6 @@ export default {
     groupMarketTitle: "Glenn's Market Price Check",
     groupMarketDetail:
       'Run separately after 12:00 / 20:00 price refreshes to auto-sell above your target ratio',
-    groupFishingTitle: 'Spot Auto-Fishing',
-    groupFishingDetail: 'Face water with a rod equipped to auto-cast, detect bites, and reel in',
     preparePrompt: 'Before starting, please verify:',
     prepareItem1:
       'Keep the game at 16:9 (1920×1080 or 1280×720 windowed/borderless recommended) and disable HDR and filter overlays.',
@@ -1895,7 +1982,7 @@ export default {
     welcomeTitle: 'Welcome to MaaPetit',
     welcomeSubtitle: 'Desktop automation & farming planner for Petit Planet. Finish {{count}} steps to get started.',
     githubRepo: 'Official GitHub Repo',
-    qqGroup: 'Official QQ Groups: 1131051992 / 1139251633 / 1129074063',
+    qqGroup: 'Official QQ Groups: 1131051992 / 1139251633 / 1129074063 / 1140330401',
     agreeContinue: 'Agree & Continue',
     createQueueTitle: 'Create Your First Task Queue',
     recommended: 'Recommended',
@@ -1986,9 +2073,6 @@ export default {
 
   // Webhook & Custom Mirrors
   extraSettings: {
-    runResultWebhook: 'Run Result Webhook',
-    runResultWebhookHint:
-      'Sends a GET request to this URL when a run finishes (skipped on manual stop). Use {title} and {content} as placeholders, e.g. Bark: https://api.day.app/KEY/{title}/{content}. Leave empty to disable.',
     customMirrorsTitle: 'Custom GitHub Mirrors (Optional)',
     customMirrorsCount: '{{count}} active',
     customMirrorsPlaceholder: 'Enter one mirror prefix per line, e.g.:\nhttps://gh-proxy.org',
@@ -2007,6 +2091,11 @@ export default {
 
   // Runtime Task Messages & Hints
   // External notification settings
+  radiantCatch: {
+    notificationTitle: '✨ Radiant Catch ✨',
+    notificationFish: '{{name}} · Coastal Patrol',
+    notificationFallback: 'Radiant fish · Coastal Patrol',
+  },
   notificationReport: {
     detailLevel: 'Notification detail',
     detailCompact: 'Compact',
@@ -2021,9 +2110,6 @@ export default {
     previewPolicy: 'Morning schedule',
     previewFailedTask: 'Open the game',
     previewSuccessfulTask: 'Collect rewards',
-    legacyPreviewLength: 'Sample GET URL after encoding: {{bytes}} bytes',
-    legacyLengthWarning: 'Above 2,000 bytes. Some receivers may reject this request.',
-    legacyLengthHigh: 'Above 4,096 bytes. The receiver or a proxy may reject the request. Sending will still be attempted.',
     reportHidden: 'Hidden',
     reportUnknown: 'Unknown',
     reportScheduleSource: 'Source: schedule “{{policy}}” ({{time}})',
@@ -2032,13 +2118,14 @@ export default {
     reportScheduleFailedCompact: 'Scheduled startup did not complete.',
     reportScheduleAdvice: 'Check the task configuration and run status in MaaPetit.',
     reportTaskTime: 'Task time: {{start}} – {{end}} (about {{duration}})',
-    reportNamedFailedTitle: 'MaaPetit: {{name}}, {{count}} task(s) did not complete.',
-    reportNamedConflictTitle: 'MaaPetit: {{name}}, {{count}} task(s) awaiting result confirmation.',
-    reportNamedMixedTitle: 'MaaPetit: {{name}}, {{failed}} task(s) incomplete, {{conflicts}} awaiting result confirmation.',
-    reportNamedNoFailureTitle: 'MaaPetit: {{name}}, run ended with no recorded failures.',
-    reportNamedScheduleFailedTitle: 'MaaPetit: {{name}}, scheduled start did not finish.',
+    reportNamedFailedTitle: '{{date}}: {{name}}, {{count}} task(s) did not complete.',
+    reportNamedConflictTitle: '{{date}}: {{name}}, {{count}} task(s) awaiting result confirmation.',
+    reportNamedMixedTitle: '{{date}}: {{name}}, {{failed}} task(s) incomplete, {{conflicts}} awaiting result confirmation.',
+    reportNamedNoFailureTitle: '{{date}}: {{name}}, run ended with no recorded failures.',
+    reportNamedScheduleFailedTitle: '{{date}}: {{name}}, scheduled start did not finish.',
     reportSignOff: 'Regards, MaaPetit',
-    reportNoFailureTitle: 'MaaPetit: Run ended with no recorded failures',
+    reportDateTitle: '{{date}}: {{title}}',
+    reportNoFailureTitle: '{{date}}: Run ended with no recorded failures',
     reportCounts: 'Confirmed: {{success}} successful · {{failed}} failed · {{conflicts}} conflicting',
     reportFailedItem: 'Failed: {{task}} — {{reason}}',
     reportFailureAdvice: 'Review the failed or conflicting tasks in MaaPetit.',
@@ -2055,17 +2142,29 @@ export default {
     deliverySegments: "{{accepted}}/{{total}} segments accepted",
     title: 'Notifications',
     enable: 'Enable external notifications',
-    enableHint: 'Push run results to the channels below when a run ends. Nothing is sent when you stop a run manually.',
+    enableHint: 'Send progress during a run and results when it ends.',
+    sendWhenStopped: 'Send when stopped manually',
+    progressTitle: 'Coastal Patrol fishing in progress',
+    stoppedTitle: 'Run stopped manually',
     sendWhenComplete: 'Send when a run ends with no recorded failures',
     sendWhenError: 'Send when any task fails',
+    channelAutomatic: 'Automatic delivery',
     channelCustomWebhook: 'Custom Webhook',
     channelQqBot: 'QQ Bot',
-    channelLegacyWebhook: 'Legacy run-result push',
     channelServerChanMax: 'ServerChan Max',
     serverChanMaxSendKey: 'SendKey',
-    serverChanMaxHint: 'Paste the SendKey starting with scx- from the ServerChan Max console. It is obfuscated at rest and hidden in this field. Uses the official POST /v1/send API.',
+    serverChanMaxHint: 'Paste the SendKey starting with scx- from the ServerChan Max console. It is encrypted with a key held in the system credential store and hidden in this field. Uses the official POST /v1/send API.',
     qqBindButton: 'Bind by QR code',
-    qqBindHint: 'Bind a personal QQ bot through Tencent\'s official QR flow: scan with the QQ account that should receive notifications. After binding, add the bot as a friend in QQ, otherwise sending will fail. The bot messages you the run result in a private chat when a run ends.',
+    qqFormat: 'Message format',
+    qqPlain: 'Plain text',
+    qqExperiment: 'Experimental Markdown · Proactive delivery and mobile and desktop display are unverified. Preview below. Tests send a fixed sample.',
+    qqPartial: 'Some sessions lack records. Recorded totals do not establish a lower bound for this run.',
+    qqFishing: 'Fishing summary',
+    qqDuration: 'Fishing time {{value}}',
+    qqCounts: 'Sessions {{sessions}} · Casts {{casts}} · Caught {{catches}} · Escaped {{escaped}} · Timeouts {{timeouts}}',
+    qqCompactQuality: '🟨Gold {{gold}} · 🟪Purple {{purple}}',
+    qqQuality: '🟨Gold {{gold}} · 🟪Purple {{purple}} · Gold edge {{edge}} · New species {{fresh}}',
+    qqBindHint: 'We recommend creating a separate QQ bot for MaaPetit. Linking a bot already in use may disconnect it from the other app. Scan with the QQ account that should receive notifications, then add the bot as a friend to receive task results by private message.',
     qqScanTip: 'Scan the QR code with mobile QQ',
     qqBindWaiting: 'Waiting for scan…',
     qqBindScanned: 'Scanned — confirm on your phone',
@@ -2076,7 +2175,7 @@ export default {
     qqOpenBindPage: 'Open the binding page in a browser',
     sendTest: 'Send test',
     removeChannel: 'Remove this channel',
-    testTitle: 'MaaPetit: Test notification',
+    testTitle: '{{date}}: Test notification',
     testContent: 'This is a test notification from MaaPetit. Receiving it means this channel is configured correctly.',
     testSending: 'Sending…',
     testSuccess: 'Test notification sent',
@@ -2091,8 +2190,7 @@ export default {
     webhookHeaders: 'Headers (optional)',
     webhookHeadersPlaceholder: 'One per line, e.g. Authorization: Bearer xxx',
     webhookBody: 'Body template',
-    webhookBodyHint: 'Supports {title}, {content} and {time} placeholders (they must sit inside JSON string values); values are JSON-escaped and sent via POST, and the rendered body is validated as JSON before sending. The body may contain secrets, so like the URL and headers it is stored obfuscated (not strong encryption).',
-    legacyHint: 'Migrated automatically from the legacy run-result push: a GET request is sent to this URL when a run ends; {title} and {content} placeholders are supported.',
+    webhookBodyHint: 'Supports {title}, {content} and {time} placeholders (they must sit inside JSON string values); values are JSON-escaped and sent via POST, and the rendered body is validated as JSON before sending. The URL, headers and body are encrypted using a key held in the system credential store.',
   },
 
   taskRuntime: {
@@ -2102,7 +2200,6 @@ export default {
     foregroundOnlyDetailHint:
       'Currently in Background Mode, but this task requires foreground input/camera control. Switch "When Game Loses Focus" back to Auto-Pause or Refocus Game in Settings.',
     foregroundSkippedLog: '"{{taskName}}" requires foreground mode and was skipped in Background Mode',
-    fishingBusy: 'Fishing is currently running. Please stop it first.',
     wardrobeBusy: 'Wardrobe scan is currently running. Please stop it first.',
     untitledWindow: '(Untitled)',
     helpTipLabel: 'Details',
@@ -2111,8 +2208,8 @@ export default {
     invalidDownloadPath: 'Invalid download path',
     screencapTimeout: 'Screen capture timed out',
     loadFailed: 'Loading failed',
-    notifyFailedTitle: 'MaaPetit: {{count}} task(s) did not complete',
-    notifySuccessTitle: 'MaaPetit: Tasks completed',
+    notifyFailedTitle: '{{date}}: {{count}} task(s) did not complete',
+    notifySuccessTitle: '{{date}}: Tasks completed',
     notifyConfig: 'Profile: {{name}}',
     notifySucceeded: 'Completed: {{count}}',
     notifyFailedList: 'Incomplete: {{tasks}}',
@@ -2124,11 +2221,11 @@ export default {
     notifySucceededList: 'Completed {{count}}: {{tasks}}',
     notifyFailedItem: 'Incomplete: {{task}}',
     notifyConflictItem: 'Status conflict, result awaiting confirmation: {{task}}',
-    notifyConflictTitle: 'MaaPetit: {{count}} task(s) awaiting result confirmation',
-    notifyMixedTitle: 'MaaPetit: {{failed}} task(s) incomplete, {{conflicts}} awaiting result confirmation',
+    notifyConflictTitle: '{{date}}: {{count}} task(s) awaiting result confirmation',
+    notifyMixedTitle: '{{date}}: {{failed}} task(s) incomplete, {{conflicts}} awaiting result confirmation',
     notifyFailureGenericReason: 'Check the local run log for details.',
     notifyUnnamedTask: 'Unnamed task',
-    notifyScheduleStartFailedTitle: 'MaaPetit: Scheduled start did not finish',
+    notifyScheduleStartFailedTitle: '{{date}}: Scheduled start did not finish',
     notifyFishingHeader: '— Fishing summary —',
     notifyFishingStats: '{{sessions}} session(s) this run: {{casts}} casts, {{catches}} caught, {{duration}} cumulative fishing time',
     notifyFishingStatsPartial: 'Recorded for the selected overlapping session(s): {{casts}} casts · {{catches}} caught · cumulative fishing time {{duration}}. Some sessions were not recorded; this is not a lower bound for this run',
@@ -2159,13 +2256,15 @@ export default {
         "Glenn's Market task incomplete: confirm Glenn's Market is unlocked and Map/Interact keybinds match the game.",
       galactic_bazaar_daily:
         'Galactic Bazaar daily incomplete: confirm Galactic Bazaar is unlocked and travelable on the map.',
-      fishing_spot:
-        'Spot Auto-Fishing interrupted: stand facing water with a rod equipped and ensure backpack space is available.',
     },
   },
 
   // Flower Hybridization Workbench
   flowerWorkbench: {
+    capacityReferenceTitle: "16×16 flower capacity reference ({{cap}} flowers)",
+    capacityReferenceLoad: "Load {{load}} / {{limit}}",
+    capacityReferenceFlowers: "{{total}} / {{cap}} flowers",
+    capacityReferenceExceeded: "This layout has {{total}} flowers, above the per-block reference of {{cap}}. Check their actual positions and spread them across blocks.",
     title: 'Flower Hybrid Workbench',
     subtitle: 'Multi-generation recipes · Dual space & quantity solver · Yield distribution · Collection tracker',
     closeAria: 'Close Flower Hybrid Workbench',
@@ -2255,6 +2354,9 @@ export default {
     multiRecipeAddTitle: 'Add to multi-color mix',
     multiRecipeRemoveTitle: 'Remove from mix',
     multiRecipeReset: 'Single Recipe',
+    breedingChartLabel: '{{family}} breeding chart',
+    breedingChartSelectRecipe: 'Select recipe: {{name}}',
+    breedingChartRarityLegend: 'Line rarity',
     hubParentTag: 'Shared',
     quantityConstraintTitle: 'Quantity & Solver Constraints',
     quantityLimitLabel: 'Max',
@@ -2311,6 +2413,7 @@ export default {
 
   // Crop & Compost Workbench
   cropWorkbench: {
+    recommendationSafetyNote: "Presets include extra score headroom. Displayed thresholds and estimates keep the existing tier rules; actual in-game output takes precedence.",
     exactFertilizerTier: 'Exact target tier',
     fertilizerTierDiffers: 'Yield differs from the target of {{count}} bags',
     title: 'Crop & Compost Workbench',
@@ -2354,6 +2457,13 @@ export default {
     formKing: '2×2 Dream King',
     formRadiant: 'Radiant King Inducer',
     otherCropShort: 'Other',
+    cellGiant: 'Giant',
+    cellAlien: 'Alien',
+    cellEmpty: 'Empty',
+    cellPending: 'Target',
+    cellKingShort: 'King',
+    cellGiantShort: 'Giant',
+    cellAlienShort: 'Alien',
     formGiantDesc: '≥3 adjacent same crops grant +10 Giant weight (+5 per neighbor), but raise pest risk—water daily or assign Yunguo / Mian Duoli.',
     formAlienDesc: 'Checkerboard mixed planting: +5 Alien weight per different neighbor, -20 pest risk at ≥3 different neighbors, plus +10 Alien weight if fertilized.',
     formKingDesc: 'Unlocked at Lv.6: keep 1 mature Giant and 1 mature Alien of the same crop inside a 2×2 square so the remaining same-crop tile can mature into a Dream King.',
@@ -2407,6 +2517,9 @@ export default {
 
   // Cooking Recipe Workbench
   cookingWorkbench: {
+    pantryExactOnly: "Only recipes explicitly requiring this ingredient",
+    customizedBadge: "Customized",
+    ingredientCost: "Ingredient cost: {{price}} Dough",
     title: 'Cooking Recipe Workbench',
     subtitle: 'All {{count}} dishes stamina & buff lookup · Pantry matcher · Collection tracker',
     closeAria: 'Close Cooking Recipe Workbench',
@@ -2504,6 +2617,7 @@ export default {
       settings: 'Settings',
       expandSidebar: 'Expand sidebar',
       collapseSidebar: 'Collapse sidebar',
+      newInstance: 'New Flow',
       running: 'Running',
     },
     status: {
@@ -2518,6 +2632,8 @@ export default {
       logsDrawer: 'Execution Logs',
       expandLogs: 'Expand logs',
       collapseLogs: 'Collapse logs',
+      selectedRunInOrder: '{{selected}}/{{total}} selected · Run in order',
+      completedProgress: 'Completed {{completed}}/{{total}}',
     },
     hotkey: {
       recording: 'Press a key...',

@@ -1,5 +1,12 @@
 export default {
   handbook: {
+    advancedIslet: "上級",
+    notVisited: "未訪問",
+    fruitIndexPill: "果実図鑑",
+    flowerColorPill: "花色収集",
+    recipeCollectionPill: "レシピ収集",
+    creatureCollectionPill: "生き物収集",
+    isletVisitPill: "星島探訪",
     "candidateFormula": "候補レシピ",
     "freeCooking": "自由調理",
     "isletTierEstimate": "この島の比率は未確認です。図は一般的な比率です。",
@@ -278,6 +285,14 @@ export default {
       "gotIt": "確認しました"
   },
   aggregator: {
+    reportRiskAction: "通報時の注意",
+    reportRiskBannerTitle: "価格投稿・通報の注意",
+    reportRiskBannerBody: "誤報や虚偽の通報を避けるため、投稿・通報前にゲーム内の最新価格をご確認ください。",
+    reportRiskDialogTitle: "価格通報の注意事項",
+    reportRiskDialogBody: "ここでは注意事項のみを表示し、通報の送信・記録は行いません。異常な価格を通報する際は確認のうえ元サイトの規則に従ってください。",
+    reportRiskTarget: "対象の投稿",
+    reportRiskOpenSite: "元のサイトを開く",
+    reportRiskAcknowledge: "確認しました",
     "tabTitle": "コミュニティ市場",
     "channelsLabel": "市場チャンネル",
     "channels": {
@@ -298,12 +313,53 @@ export default {
     "identityTitle": "この端末のプロフィール",
     "identityHint": "投稿用の情報はこの端末にのみ保存します。管理用の認証情報も端末内に保存します。",
     "identitySaved": "プロフィールを保存しました",
+    "identityLabel": "ラベル（任意）",
+    "identityLabelPlaceholder": "例：メイン / サブ",
+    "identityDefault": "デフォルト",
+    "setDefaultIdentity": "デフォルトにする",
+    "addIdentity": "プロフィールを追加",
+    "removeIdentity": "このプロフィールを削除",
+    "identityEmpty": "保存されたプロフィールはまだありません。下から追加できます。",
+    "switchIdentity": "プロフィール切替",
+    "customIdentity": "カスタム / 手入力",
+    "identityItemTitle": "プロフィール {{count}}",
     "starCode": "星空コード",
     "authorName": "ニックネーム（任意・15文字以内）",
     "authorUid": "ゲームUID（任意・数字9桁）",
     "publishHint": "ゲーム内の情報を確認して投稿してください。自分の投稿はこの端末から管理できます。",
     "batchNames": "商品名（各1〜15文字・最大50件）",
     "batchHint": "改行またはカンマで区切ります。重複は除外します",
+    "catalog": {
+      "checking": "標準商品名と照合しています…",
+      "mismatchTitle": "以下の商品名は標準カタログと一致しません。候補をクリックして修正してください：",
+      "clickToCorrect": "候補に置換：",
+      "noSuggestions": "近い商品名が見つかりません。ゲーム内の正式名称を確認してください。",
+      "invalidSubmitHint": "{{count}}件の商品名が標準カタログと一致しません。上の候補から修正してから投稿してください。",
+      "suggestionsLabel": "商品名の候補"
+    },
+    "ocr": {
+      "captureNow": "ゲーム画面から読取",
+      "capturing": "認識中…",
+      "hotkeyLabel": "ショートカット：{{hotkey}}",
+      "pressAnyKey": "新しいキーを押してください（Escで中止）",
+      "hotkeyOn": "ショートカット有効",
+      "hotkeyOff": "ショートカット無効",
+      "hint": "グレン商店で「購入」表示が出ている商品の前で {{hotkey}} を押すと、商品名を改行して自動追加します。",
+      "captured": "商品名を読み取りました：{{name}}",
+      "duplicate": "「{{name}}」はすでにリストにあります",
+      "noItemFound": "ゲーム画面から商品名を認識できませんでした。「購入」表示が出ている状態で再試行してください。",
+      "failed": "ゲーム画面の取得に失敗しました。ウィンドウが最小化されていないか確認してください。",
+      "hotkeyUpdated": "読み取りショートカットを {{hotkey}} に変更しました",
+      "hotkeyFailed": "グローバルショートカット {{hotkey}} の登録に失敗しました（他アプリと競合している可能性があります）。クリックして変更してください。",
+      "errors": {
+        "maaUnavailable": "認識エンジンが未初期化です。しばらくしてから再試行してください。",
+        "toolkitUnavailable": "ウィンドウ検出ライブラリが利用できません（MaaToolkit が不足しています）。",
+        "windowNotFound": "起動中のゲームウィンドウが見つかりません。",
+        "captureFailed": "ゲーム画面を取得できませんでした。ウィンドウが最小化されていないか確認してください。",
+        "resourceNotFound": "内蔵 OCR モデルが見つかりません。インストールファイルを確認してください。",
+        "recognitionFailed": "OCR 認識に失敗しました。もう一度お試しください。"
+      }
+    },
     "friendRow": "フレンド価格・{{count}}組目",
     "removeRow": "行を削除",
     "addFriend": "フレンド価格を追加",
@@ -414,6 +470,7 @@ export default {
     workbenchSaveFailed: 'コレクションの進捗を保存できませんでした。アプリを閉じると今回の変更が失われる可能性があります。',
     confirm: '確定',
     cancel: 'キャンセル',
+    done: '完了',
     undo: '元に戻す',
     save: '保存',
     delete: '削除',
@@ -456,9 +513,26 @@ export default {
     close: '閉じる',
   },
 
+  // メインウィンドウの最前面固定（Pin）
+  windowPin: {
+    title: 'ウィンドウを最前面に固定',
+    pinned: '最前面に固定中',
+    enable: '常に最前面',
+    hint: 'ウィンドウ表示 / ボーダーレス全画面ならゲームの上に表示されます。排他全画面はシステムが占有するため上に重ねられません。',
+    clickThrough: '固定中のマウス透過',
+    clickThroughHint: 'クリックはそのまま下のゲームに届きます（作物の設置や好感度のタップも遮りません）。固定中のみ有効です。',
+    opacity: '不透明度',
+    altTitle: '固定中は既定でマウス透過になります',
+    altHintBefore: '',
+    altHintAfter: 'を押している間だけ操作できます（移動・不透明度の調整・固定解除）。離すとすぐにマウス透過へ戻ります。',
+    noPersistHint: '固定状態と不透明度は保存されません。',
+    clickThroughRemembered: 'マウス透過の設定だけが記憶されます。',
+  },
+
   // 設定
   settings: {
     title: '設定',
+    autoSaveHint: 'すべての変更は自動保存されます',
     appearance: '外観',
     aiAssistant: 'AI アシスタント',
     hotkeys: 'ショートカットキー',
@@ -526,17 +600,16 @@ export default {
     hotkeysStopTasks: 'タスク停止ショートカット',
     hotkeysHint:
       'メイン画面でのみ有効です。現在のインスタンスのタスク開始 / 停止に使用します。Ctrl+F10 や Ctrl+Shift+F11 などの修飾キー付きの組み合わせもサポートします。F5 / F12 単体は引き続きシステム / ブラウザ用に予約されています。',
-    hotkeysConflict:
-      '開始と停止のショートカットは同じキーにしないでください。別のキーを選択してください。',
+    hotkeysConflict: 'タスク開始、タスク停止、常駐アシストの切り替えには別々のキーを割り当ててください。',
     hotkeysGlobal: 'グローバルショートカット',
-    hotkeysGlobalHint: 'ウィンドウ非アクティブ時もショートカットを有効にする',
+    hotkeysGlobalHint:
+      '初期設定はオフです。通常は MaaPetit がアクティブなときだけキー操作が有効です。オンにすると、ゲーム中や最小化中でもタスクの開始・停止や常駐アシストの切り替えができます。Windows でマウスボタンを使う場合もオンにしてください。',
     hotkeysMouseKeysUnsupported: 'この環境ではキーボードのキーと組み合わせのみ使用できます。マウスのサイドボタンと中ボタンは Windows 専用です',
     hotkeysWaylandWarning: '現在は Wayland セッションです。グローバルホットキーは X11 のキーグラブを使うため、「有効」と表示されても実際には反応しない場合があります。アプリ内のボタンかトレイメニューをご利用ください。',
-    hotkeysGlobalOnlyStart: 'グローバルモードでは開始のみ有効',
+    hotkeysGlobalOnlyStart: '同じキーを割り当てると、一覧で一番上の操作だけが実行されます',
     hotkeysGlobalConflict:
-      'ショートカット {{combo}} は既に使用されているため、グローバルショートカットは現在無効です。別のキーに変更するか、他のプログラムや重複起動したインスタンスが占有していないか確認してください。',
-    hotkeysGlobalRegisterFailed:
-      'グローバルショートカット {{combo}} の登録に失敗しました：{{error}}',
+      '{{combo}} は使用中のため、バックグラウンドでは使えません。他の登録済みキーは引き続き使えます。キーを変更するか、このキーを使用しているアプリ（別の MaaPetit を含む）を終了してから、グローバルショートカットをオフにして再度オンにしてください。',
+    hotkeysGlobalRegisterFailed: '{{combo}} をグローバルショートカットに登録できませんでした。他の登録済みキーは引き続き使えます。{{error}}',
     minimizeToTray: '閉じる時にトレイに最小化',
     minimizeToTrayHint: '閉じるボタンをクリックすると、終了せずにシステムトレイに隠れます',
     releaseWindowWhenIdle: 'アイドル時にゲームウィンドウを切断',
@@ -558,18 +631,15 @@ export default {
     helpImproveSoftware: 'ソフトウェアの改善に協力',
     helpImproveSoftwareHint:
       'クラッシュ、タスク統計、失敗したタスクの関連ログとエラースクリーンショットを Sentry に送信し、問題の調査に役立てます。ログや画像にはゲームのアカウント情報が含まれる場合があります。いつでも無効にできます。',
-    helpImproveDiagnostics: 'エラーと実行診断',
+    helpImproveDiagnostics: 'エラーとクラッシュ診断',
     helpImproveDiagnosticsHint:
-      'クラッシュ、タスク統計、失敗したタスクのログとスクリーンショット（UID マスク済み）を Sentry に送信して問題調査に役立てます。',
-    helpImproveRouteTelemetry: 'ルートと座標の最適化',
-    helpImproveRouteTelemetryHint:
-      'ルート各ポイントの到達ズレ、スタック復帰、採集統計を送信し、引っかかりやすい場所の分析と座標の微調整に役立てます。',
-    helpImproveCoastalSamples: '海岸・天候の視覚サンプリング',
+      'クラッシュ情報、タスクトレース、失敗時のログとスクリーンショット（右下 UID マスク済み）を送信して問題調査に役立てます。',
+    helpImproveUsageTelemetry: '匿名機能・パフォーマンス統計',
+    helpImproveUsageTelemetryHint:
+      'UID やパスを含まないタスク成否、釣り・伐採効率、解像度や推論バックエンド統計を送信（1 端末あたり 1 日最大 24 件）し、品質改善に役立てます。',
+    helpImproveCoastalSamples: '視覚シーンサンプリング',
     helpImproveCoastalSamplesHint:
-      '海岸巡回釣り中に右下 UID をマスクしたスクリーンショットを低頻度で送信（1 端末あたり 1 日最大 5 枚）し、天候・時間帯・魚影の認識精度向上に役立てます。',
-    helpImproveBlessingStats: '祝福の輝き統計',
-    helpImproveBlessingStatsHint:
-      '最大レベルの色回数とプーリン獲得量を匿名で送信し、虹色確率の確認と推奨戦略の改善に役立てます（UID や端末情報は含まれません）。',
+      '釣りや白線ルート実行中に右下 UID をマスクしたキーフレーム画像を低頻度で送信（1 端末あたり 1 日最大 8 枚、異常・暗所優先）し、魚影や白線認識モデルの改善に役立てます。',
     helpImproveSoftwareDisabledHint: 'デバッグ / 開発版のため、匿名データ送信は無効になっています',
     maxLogsPerInstance: 'インスタンスあたりのログ上限',
     maxLogsPerInstanceHint: '上限を超えると古いログから自動的に破棄します（推奨 500～2000）',
@@ -587,7 +657,10 @@ export default {
     fishingOverlayHint: 'ゲーム画面上に半透明のリアルタイム釣りレポートを表示します。キャプチャから除外されるため画像認識や自動クリックに影響しません。',
     fishingOverlayShowMode: '表示タイミング',
     fishingOverlayShowWhenFishing: '釣り実行中のみ表示',
-    fishingOverlayShowAlways: '常時表示（プレビュー）',
+    fishingOverlayShowAlways: 'ゲーム起動中は常時表示',
+    fishingOverlayGameOnlyHint: 'ゲームウィンドウが起動中かつ最小化されていない時のみ自動表示します。未起動時はデスクトッププレビューで外観を調整できます。',
+    fishingOverlayStartPreview: 'デスクトッププレビュー',
+    fishingOverlayStopPreview: 'プレビュー終了',
     fishingOverlayPosition: '表示位置',
     fishingOverlayPosTopLeft: '左上',
     fishingOverlayPosTopCenter: '上中央',
@@ -660,10 +733,10 @@ export default {
       channelLabel: '送信先',
       channelAll: 'すべてのチャンネル',
       channelQqBot: 'QQ Bot のみ',
-      channelWebhook: 'Webhook のみ（旧版を含む）',
+      channelWebhook: 'Webhook のみ',
       channelServerChanMax: 'Server酱 Max のみ',
       optionLabel: '通知内容',
-      optionDescription: '「設定 → 通知設定」で設定済みの外部チャンネルに送信します。「送信先」で種類を限定できます。先にマスタースイッチを有効にし、対象のチャンネルを 1 つ以上設定してください。タイトルと本文では {time}、{instance}、{project} を使用できます。1 つのチャンネルが失敗しても他は継続し、選択したチャンネルがすべて失敗した場合のみタスクが失敗します。',
+      optionDescription: '「設定 → 通知設定」で設定済みの外部チャンネルに送信します。「送信先」で種類を限定できます。先にマスタースイッチを有効にし、対象のチャンネルで「自動送信」を 1 つ以上オンにしてください。タイトルと本文では {time}、{instance}、{project} を使用できます。1 つのチャンネルが失敗しても他は継続し、選択したチャンネルがすべて失敗した場合のみタスクが失敗します。',
       titleLabel: '通知タイトル',
       titlePlaceholder: '通知タイトルを入力',
       bodyLabel: '通知本文',
@@ -1021,7 +1094,7 @@ export default {
     collapse: '上部パネルを折りたたむ',
     scrollToLogs: 'ログを表示',
     freeOpenSourceNotice:
-      '【無料オープンソース宣言】MaaPetit は完全無料のオープンソースソフトであり、公式による販売は一切行っていません。有料で購入された場合は直ちに返金申請・通報を行ってください。公式リポジトリ：https://github.com/architect9331/MaaPetit · 公式 QQ グループ：1131051992 / 1139251633 / 1129074063',
+      '【無料オープンソース宣言】MaaPetit は完全無料のオープンソースソフトであり、公式による販売は一切行っていません。有料で購入された場合は直ちに返金申請・通報を行ってください。公式リポジトリ：https://github.com/architect9331/MaaPetit · 公式 QQ グループ：1131051992 / 1139251633 / 1129074063 / 1140330401',
     // ログメッセージ
     messages: {
       // 接続メッセージ
@@ -1096,7 +1169,7 @@ export default {
     freeNoticeTitle: '無料オープンソース・転売防止のお知らせ',
     freeNoticeBody:
       'MaaPetit は完全無料のオープンソースツールです。公式がフリマアプリや通販サイト等で有償販売したり、有料ライセンスキーを発行したりすることは一切ありません。有料で購入された場合は、直ちに返金申請および出品者の通報を行ってください。',
-    freeNoticeChannels: '公式 QQ グループ：1131051992 / 1139251633 / 1129074063 · 公式リポジトリ：',
+    freeNoticeChannels: '公式 QQ グループ：1131051992 / 1139251633 / 1129074063 / 1140330401 · 公式リポジトリ：',
     freeNoticeMirrorNote:
       '※ MirrorChyan は任意のサードパーティ高速ダウンロードミラーであり、ソフト本体は 100% 無料です。',
   },
@@ -1221,6 +1294,12 @@ export default {
   },
 
   webserver: {
+    running: '実行中',
+    notListening: '待受停止中',
+    addressHint: '接続する端末と同じネットワークのアドレスを選択してください。選択はコピーと開く操作にのみ反映されます。',
+    copy: 'コピー',
+    copied: 'コピー済み',
+    open: '開く',
     title: 'Web サーバー',
     enabled: 'Web サーバーを有効化',
     enabledHint: '無効にすると内蔵 Web サーバーは起動しません（再起動後に反映）',
@@ -1238,6 +1317,7 @@ export default {
 
   // 設定の自動修復通知
   config: {
+    spotFishingRetired: '次のフローから定点釣りを削除しました：{{names}}。定点釣りが有効で、他に実行可能な通常タスクがない場合、補助操作とスケジュールを無効にしました。確認してから再度有効にしてください。',
     recoveredFromBackup:
       '設定ファイルが破損していたため、{{time}} のバックアップから自動的に復元しました',
     recoveryFailed:
@@ -1800,6 +1880,11 @@ export default {
         shortLabel: '虫取り',
         hint: '虫取り網装備中に黄色の蝶サインが出ると自動で左クリックします',
       },
+      AssistHarvestStats: {
+        label: '常駐採集統計',
+        shortLabel: '採集統計',
+        hint: '獲得トーストと輝き会話を監視し、釣り・潮干狩り・虫取りの成果を自動記録します',
+      },
       AssistRhythm: {
         label: '自動リズムチャレンジ',
         shortLabel: 'リズム',
@@ -1860,7 +1945,7 @@ export default {
     freeNoticeBody:
       'MaaPetit は完全無料のオープンソースツールです。公式がフリマアプリや通販サイト等で有償販売したり、有料ライセンスキーを発行したりすることは一切ありません。有料で購入された場合は、直ちに返金申請および出品者の通報を行ってください。',
     freeNoticeChannels:
-      '公式リポジトリ：https://github.com/architect9331/MaaPetit · 公式 QQ グループ：1131051992 / 1139251633 / 1129074063',
+      '公式リポジトリ：https://github.com/architect9331/MaaPetit · 公式 QQ グループ：1131051992 / 1139251633 / 1129074063 / 1140330401',
     freeNoticeMirrorNote:
       '※ MirrorChyan は任意のサードパーティ高速ダウンロードミラーであり、ソフト本体は 100% 無料です。',
     disclaimerBody: 'MaaPetit はゲーム開発元とは無関係の非公式オープンソースツールです。スクリーンショットと疑似入力のみを用いてプチプラネットを操作し、ゲームファイルの改変やメモリ読み書きは一切行いませんが、サードパーティツールの利用はゲーム規約に抵触する可能性があります。',
@@ -1871,8 +1956,6 @@ export default {
     groupDailyDetail: '毎日 06:00 更新：月パス、イベントログボ、無料ルーレット券、畑のかかし、スターエクスプレス、グレンの市場、銀河バザール、リトルコーナー、ポスト、ルーミの足跡報酬',
     groupMarketTitle: 'グレンの市場 相場チェック',
     groupMarketDetail: '毎日 12:00 / 20:00 の価格更新後に単独実行し、目標倍率以上で自動出荷',
-    groupFishingTitle: '定点自動釣り',
-    groupFishingDetail: '水辺に向かって釣り竿を構えると、自動でキャスト・ヒット検知・巻き上げを行います',
     preparePrompt: '開始前に以下をご確認ください：',
     prepareItem1: 'ゲーム画面は 16:9（1920×1080 または 1280×720 のウィンドウ／ボーダレス推奨）に保ち、HDR やフィルターオーバーレイをオフにしてください。',
     prepareItem2: 'タスク設定の「スマホキー / マップキー / バッグキー / 決定キー」がゲーム内のキー割り当てと一致しているか確認してください。',
@@ -1886,7 +1969,7 @@ export default {
     welcomeTitle: 'MaaPetit へようこそ',
     welcomeSubtitle: 'プチプラネット向け自動化・栽培プランナー。{{count}} ステップで準備完了です。',
     githubRepo: '公式 GitHub リポジトリ',
-    qqGroup: '公式 QQ グループ：1131051992 / 1139251633 / 1129074063',
+    qqGroup: '公式 QQ グループ：1131051992 / 1139251633 / 1129074063 / 1140330401',
     agreeContinue: '同意して続行',
     createQueueTitle: '最初のタスクキューを作成',
     recommended: 'おすすめ',
@@ -1972,8 +2055,6 @@ export default {
 
   // 追加設定
   extraSettings: {
-    runResultWebhook: '実行結果 Webhook 通知',
-    runResultWebhookHint: '実行完了時にこの URL へ GET リクエストを送信します（手動停止時は送信しません）。{title} と {content} をプレースホルダーとして使用できます（例：Bark の場合 https://api.day.app/KEY/{title}/{content}）。空欄で無効化。',
     customMirrorsTitle: 'カスタム GitHub ミラー（任意）',
     customMirrorsCount: '{{count}} 件有効',
     customMirrorsPlaceholder: '1 行につき 1 つのミラー接頭辞を入力してください。例：\nhttps://gh-proxy.org',
@@ -1989,6 +2070,11 @@ export default {
 
   // タスク実行状態・通知
   // 外部通知設定
+  radiantCatch: {
+    notificationTitle: '✨ 輝く魚獲 ✨',
+    notificationFish: '{{name}} · 海岸巡回',
+    notificationFallback: '輝く魚 · 海岸巡回',
+  },
   notificationReport: {
     detailLevel: '通知の詳細度',
     detailCompact: '簡潔',
@@ -2003,9 +2089,6 @@ export default {
     previewPolicy: '朝のスケジュール',
     previewFailedTask: 'ゲームを起動',
     previewSuccessfulTask: '報酬を受け取る',
-    legacyPreviewLength: 'サンプル GET URL のエンコード後サイズ：{{bytes}} バイト',
-    legacyLengthWarning: '2,000 バイトを超えています。一部の受信側でリクエストが拒否される可能性があります。',
-    legacyLengthHigh: '4,096 バイトを超えています。受信側またはプロキシでリクエストが拒否される可能性があります。送信は引き続き試行します。',
     reportHidden: '非表示',
     reportUnknown: '不明',
     reportScheduleSource: 'ソース：スケジュール「{{policy}}」（{{time}}）',
@@ -2014,13 +2097,14 @@ export default {
     reportScheduleFailedCompact: 'スケジュール起動が完了しませんでした。',
     reportScheduleAdvice: 'MaaPetit でタスク設定と実行状態を確認してください。',
     reportTaskTime: 'タスク時間：{{start}} ～ {{end}}（約 {{duration}}）',
-    reportNamedFailedTitle: 'MaaPetit：{{name}}、{{count}} 件のタスクが未完了です。',
-    reportNamedConflictTitle: 'MaaPetit：{{name}}、{{count}} 件のタスク結果が未確認です。',
-    reportNamedMixedTitle: 'MaaPetit：{{name}}、{{failed}} 件のタスクが未完了、{{conflicts}} 件のタスク結果が未確認です。',
-    reportNamedNoFailureTitle: 'MaaPetit：{{name}}、実行終了、失敗は記録されていません。',
-    reportNamedScheduleFailedTitle: 'MaaPetit：{{name}}、スケジュール起動が完了しませんでした。',
+    reportNamedFailedTitle: '{{date}}：{{name}}、{{count}} 件のタスクが未完了です。',
+    reportNamedConflictTitle: '{{date}}：{{name}}、{{count}} 件のタスク結果が未確認です。',
+    reportNamedMixedTitle: '{{date}}：{{name}}、{{failed}} 件のタスクが未完了、{{conflicts}} 件のタスク結果が未確認です。',
+    reportNamedNoFailureTitle: '{{date}}：{{name}}、実行終了、失敗は記録されていません。',
+    reportNamedScheduleFailedTitle: '{{date}}：{{name}}、スケジュール起動が完了しませんでした。',
     reportSignOff: 'MaaPetit より',
-    reportNoFailureTitle: 'MaaPetit：実行終了、失敗は記録されていません',
+    reportDateTitle: '{{date}}：{{title}}',
+    reportNoFailureTitle: '{{date}}：実行終了、失敗は記録されていません',
     reportCounts: '成功確認 {{success}} 件 · 失敗 {{failed}} 件 · 状態競合 {{conflicts}} 件',
     reportFailedItem: '失敗：{{task}}（{{reason}}）',
     reportFailureAdvice: '失敗または状態競合のタスクを MaaPetit で確認してください。',
@@ -2037,17 +2121,29 @@ export default {
     deliverySegments: "{{accepted}}/{{total}} 件受理",
     title: '通知設定',
     enable: '外部通知を有効化',
-    enableHint: '実行終了時に結果を以下のチャネルへ送信します（手動停止時は送信しません）。',
+    enableHint: '実行中の進捗や終了時の結果を送信します。',
+    sendWhenStopped: '手動停止時に送信',
+    progressTitle: '海岸巡回釣り実行中',
+    stoppedTitle: 'タスクを手動で停止しました',
     sendWhenComplete: '失敗が記録されずに実行が終了したときに送信',
     sendWhenError: 'タスク失敗時に送信',
+    channelAutomatic: '自動送信',
     channelCustomWebhook: 'Custom Webhook',
     channelQqBot: 'QQ ボット',
-    channelLegacyWebhook: '旧・実行結果プッシュ',
     channelServerChanMax: 'Server酱 Max',
     serverChanMaxSendKey: 'SendKey',
-    serverChanMaxHint: 'Server酱 Max コンソールから scx- で始まる SendKey を貼り付けてください。保存時に難読化され、入力欄では非表示になります。公式 POST /v1/send API を使用します。',
+    serverChanMaxHint: 'Server酱 Max コンソールから scx- で始まる SendKey を貼り付けてください。システムの資格情報ストアで管理される鍵で暗号化して保存され、入力欄では非表示になります。公式 POST /v1/send API を使用します。',
     qqBindButton: 'QR コードで連携',
-    qqBindHint: 'Tencent 公式の QR 連携で、あなた専用の QQ ボットを作成します。通知を受け取る QQ でスキャンして連携してください。連携後、QQ でそのボットを友達追加しないと送信に失敗します。実行終了時にボットがプライベートチャットで結果を送信します。',
+    qqFormat: 'メッセージ形式',
+    qqPlain: 'プレーンテキスト',
+    qqExperiment: '試験的な Markdown · 自発送信の権限とスマホ・PC での表示は未検証です。以下は表示例です。テストでは固定サンプルを送ります。',
+    qqPartial: '一部の回に記録がありません。記録の合計は今回の実際の釣果の下限を示しません。',
+    qqFishing: '釣りのまとめ',
+    qqDuration: '釣り時間 {{value}}',
+    qqCounts: '{{sessions}} 回 · 投げ {{casts}} · 釣果 {{catches}} · 逃げ {{escaped}} · 時間切れ {{timeouts}}',
+    qqCompactQuality: '🟨金 {{gold}} · 🟪紫 {{purple}}',
+    qqQuality: '🟨金 {{gold}} · 🟪紫 {{purple}} · 金枠 {{edge}} · 新種 {{fresh}}',
+    qqBindHint: 'MaaPetit 専用の QQ ボットを作成することをおすすめします。他のアプリで使用中のボットを連携すると、そのアプリとの接続が切れる場合があります。通知を受け取る QQ アカウントで QR コードを読み取り、連携後にボットを友だちに追加すると、タスク結果が個人チャットに届きます。',
     qqScanTip: 'モバイル QQ で QR コードをスキャンしてください',
     qqBindWaiting: 'スキャン待ち…',
     qqBindScanned: 'スキャン済み — スマートフォンで確認してください',
@@ -2058,7 +2154,7 @@ export default {
     qqOpenBindPage: 'ブラウザで連携ページを開く',
     sendTest: 'テスト送信',
     removeChannel: 'このチャネルを削除',
-    testTitle: 'MaaPetit：テスト通知',
+    testTitle: '{{date}}：テスト通知',
     testContent: 'MaaPetit からのテスト通知です。受信できればこのチャネルの設定は正しいです。',
     testSending: '送信中…',
     testSuccess: 'テスト通知を送信しました',
@@ -2073,8 +2169,7 @@ export default {
     webhookHeaders: 'ヘッダー（任意）',
     webhookHeadersPlaceholder: '1 行に 1 つ、例：Authorization: Bearer xxx',
     webhookBody: 'ボディテンプレート',
-    webhookBodyHint: '{title}、{content}、{time} プレースホルダー対応（JSON 文字列値の中に置いてください）。JSON 文字列としてエスケープして POST 送信し、送信前に本文が正しい JSON か検証します。本文には秘密情報が含まれる場合があるため、URL やヘッダーと同様に難読化して保存します（強力な暗号化ではありません）。',
-    legacyHint: '旧「実行結果プッシュ」から自動移行されました。実行終了時にこの URL へ GET リクエストを送信します。{title} と {content} が使用できます。',
+    webhookBodyHint: '{title}、{content}、{time} プレースホルダー対応（JSON 文字列値の中に置いてください）。JSON 文字列としてエスケープして POST 送信し、送信前に本文が正しい JSON か検証します。URL、ヘッダー、本文はシステムの資格情報ストアに保管された鍵で暗号化して保存します。',
   },
 
   taskRuntime: {
@@ -2082,7 +2177,6 @@ export default {
     foregroundOnlyShortHint: 'バックグラウンドモードでは純粋な UI 受取系タスクのみ動作します。「自動一時停止」または「ゲームに復帰」に戻すと利用できます',
     foregroundOnlyDetailHint: '現在「バックグラウンド実行」モードです。このタスクにはフォアグラウンドでのマウス・キーボード／視点操作が必要です。設定の「ゲームが非アクティブになった時」を「自動一時停止」または「ゲームに復帰」に切り替えてください。',
     foregroundSkippedLog: '「{{taskName}}」はフォアグラウンド専用のため、バックグラウンドモードではスキップされました',
-    fishingBusy: '現在釣りを実行中です。先に釣りを停止してください。',
     wardrobeBusy: 'クローゼットを読み取り中です。先に読み取りを停止してください。',
     untitledWindow: '(タイトルなし)',
     helpTipLabel: '詳細',
@@ -2091,8 +2185,8 @@ export default {
     invalidDownloadPath: 'ダウンロードパスが無効です',
     screencapTimeout: 'スクリーンショットの取得がタイムアウトしました',
     loadFailed: '読み込みに失敗しました',
-    notifyFailedTitle: 'MaaPetit：{{count}} 件のタスクが未完了です',
-    notifySuccessTitle: 'MaaPetit：タスクが完了しました',
+    notifyFailedTitle: '{{date}}：{{count}} 件のタスクが未完了です',
+    notifySuccessTitle: '{{date}}：タスクが完了しました',
     notifyConfig: '設定：{{name}}',
     notifySucceeded: '完了 {{count}} 件',
     notifyFailedList: '未完了：{{tasks}}',
@@ -2104,11 +2198,11 @@ export default {
     notifySucceededList: '完了 {{count}} 件：{{tasks}}',
     notifyFailedItem: '未完了：{{task}}',
     notifyConflictItem: '状態が競合しています。結果待ち：{{task}}',
-    notifyConflictTitle: 'MaaPetit：{{count}} 件のタスクは結果確認待ちです',
-    notifyMixedTitle: 'MaaPetit：{{failed}} 件未完了、{{conflicts}} 件は結果確認待ちです',
+    notifyConflictTitle: '{{date}}：{{count}} 件のタスクは結果確認待ちです',
+    notifyMixedTitle: '{{date}}：{{failed}} 件未完了、{{conflicts}} 件は結果確認待ちです',
     notifyFailureGenericReason: '詳細はローカルの実行ログを確認してください。',
     notifyUnnamedTask: '名称未設定のタスク',
-    notifyScheduleStartFailedTitle: 'MaaPetit：スケジュール起動が完了しませんでした',
+    notifyScheduleStartFailedTitle: '{{date}}：スケジュール起動が完了しませんでした',
     notifyFishingHeader: '— 釣りまとめ —',
     notifyFishingStats: '今回 {{sessions}} セッション：キャスト {{casts}} 回、釣果 {{catches}} 匹、累計釣り時間 {{duration}}',
     notifyFishingStatsPartial: '選択した重複セッションの記録合計：キャスト {{casts}} · 釣果 {{catches}} · 累計釣り時間 {{duration}}。未記録のセッションがあり、今回の実際の釣果の下限ではありません',
@@ -2135,12 +2229,15 @@ export default {
       daily_routine: '日課一括処理が中断されました：ゲームウィンドウが認識可能な状態か確認し（16:9 ウィンドウ／ボーダレス推奨、HDR・フィルター OFF）、スマホキー設定を見直してください。',
       crop_market_check: 'グレンの市場タスクが未完了です：グレンの市場が解放済みか、マップキーと決定キーがゲーム内設定と一致しているか確認してください。',
       galactic_bazaar_daily: '銀河バザール日課が未完了です：マップ上で銀河バザールが解放され、ワープ可能な状態か確認してください。',
-      fishing_spot: '定点自動釣りが中断されました：水辺に向かって立ち、釣り竿を手持ちにし、バッグに空きがあることを確認してください。',
     },
   },
 
   // 花の交配ワークベンチ
   flowerWorkbench: {
+    capacityReferenceTitle: "16×16 区画の花の上限目安（{{cap}} 株）",
+    capacityReferenceLoad: "負荷 {{load}} / {{limit}}",
+    capacityReferenceFlowers: "{{total}} / {{cap}} 株",
+    capacityReferenceExceeded: "この配置は {{total}} 株で、一区画の目安 {{cap}} 株を超えています。実際の位置を確認し、複数の区画に分けてください。",
     title: '花の交配ワークベンチ',
     subtitle: '全花種の多世代レシピ検索 · 空間＋株数デュアル制約最適配置 · 期待分布試算 · 収集進捗',
     closeAria: '花の交配ワークベンチを閉じる',
@@ -2227,6 +2324,9 @@ export default {
     multiRecipeAddTitle: '多色混植に追加',
     multiRecipeRemoveTitle: '混植から外す',
     multiRecipeReset: '単一レシピに戻す',
+    breedingChartLabel: '{{family}}の育成チャート',
+    breedingChartSelectRecipe: 'レシピを選択：{{name}}',
+    breedingChartRarityLegend: '線のレア度',
     hubParentTag: '共通',
     quantityConstraintTitle: '株数と計算制約',
     quantityLimitLabel: '上限',
@@ -2277,6 +2377,7 @@ export default {
 
   // 作物・堆肥プランナーワークベンチ
   cropWorkbench: {
+    recommendationSafetyNote: "推奨配合には余裕分のスコアを加えています。表示閾値と推計には従来の段階ルールを使うため、実際のゲーム内出力をご確認ください。",
     exactFertilizerTier: '目標の袋数にぴったり一致',
     fertilizerTierDiffers: '実際の袋数が目標の {{count}} 袋と異なります',
     title: '作物・堆肥プランナーワークベンチ',
@@ -2320,6 +2421,13 @@ export default {
     formKing: '2×2 夢幻フルーツキング',
     formRadiant: '輝くフルーツキング誘発陣',
     otherCropShort: '別種',
+    cellGiant: '豊作',
+    cellAlien: '奇異',
+    cellEmpty: '空欄',
+    cellPending: '候補',
+    cellKingShort: '王',
+    cellGiantShort: '豊',
+    cellAlienShort: '奇',
     formGiantDesc: '周囲に同種が 3 株以上あると巨大化の重みが +10（1 株につき +5）されます。ただし同種密集は虫害リスクが上がるため、ユングォ／ミェンドゥオリに管理を任せるか毎日の水やりを徹底しましょう。',
     formAlienDesc: 'チェッカーボード状の混植：周囲の別種 1 株ごとに変異重み +5、別種 3 株以上で虫害リスク -20。さらに肥料を 1 回与えると変異重みが +10 されます。',
     formKingDesc: '栽培 Lv.6 で解放：2×2 の 4 マス内に成熟した「同種の豊作」1 株と「同種の変異」1 株を残し、残りのマスに同種を植えて成熟させると確率で夢幻フルーツキングに合体します。',
@@ -2373,6 +2481,9 @@ export default {
 
   // 料理レシピワークベンチ
   cookingWorkbench: {
+    pantryExactOnly: "この食材が明示されたレシピのみ",
+    customizedBadge: "カスタマイズ済み",
+    ingredientCost: "材料費 {{price}} コイン",
     title: '料理レシピワークベンチ',
     subtitle: '全 {{count}} 品の料理スタミナ＆バフ検索 · 手持ち食材逆引き · 図鑑収集トラッカー',
     closeAria: '料理レシピワークベンチを閉じる',
@@ -2465,6 +2576,7 @@ export default {
       settings: '設定',
       expandSidebar: 'サイドバーを展開',
       collapseSidebar: 'サイドバーを折りたたむ',
+      newInstance: '新規フロー',
       running: '実行中',
     },
     status: {
@@ -2479,6 +2591,8 @@ export default {
       logsDrawer: '実行ログ',
       expandLogs: 'ログを展開',
       collapseLogs: 'ログを折りたたむ',
+      selectedRunInOrder: '{{selected}}/{{total}} 選択中・順番に実行',
+      completedProgress: '完了 {{completed}}/{{total}}',
     },
     hotkey: {
       recording: 'キーを押してください...',

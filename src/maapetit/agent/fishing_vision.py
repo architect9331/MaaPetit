@@ -19,7 +19,8 @@ import cv2
 import numpy as np
 
 from maapetit.agent.img_types import Frame
-from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, RESOURCE
+from maapetit.agent.time_budget import timed_fn
+from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, RESOURCE, capture_original_frame
 from maapetit.agent import debug_hud
 from maapetit.agent.diagnostics import save_image
 from maapetit.agent.fish_rarity import (
@@ -31,15 +32,22 @@ from maapetit.agent.fish_rarity import (
     normalize_fish_lookup_name,
     resolve_truncated_fish_name,
 )
-from maapetit.agent.game_view import scale_bottom_anchored_roi
+from maapetit.agent.game_view import hud_roi, scale_bottom_anchored_roi
+from maapetit.agent.vision import anisotropic_scale
 from maapetit.paths import app_root
 
 if TYPE_CHECKING:
     from maapetit.agent.coastal_vision import CastReticle
-    from maapetit.agent.daily.exploration import DialogueDetector, DialogueHit
+    from maapetit.agent.daily.exploration import DialogueHit
     from maapetit.agent.daily.runtime import Runtime
     from maapetit.agent.food_vision import OCRHitLike
     from maapetit.agent.navigation.controller import ForegroundInput
+    from maapetit.agent.protocols import (
+        DialogueDetectorProtocol,
+        FishingVisionProtocol,
+        ForegroundInputProtocol,
+        RuntimeProtocol,
+    )
 
 
 type ReelNetworkStatus = Literal["failed", "recovered", "stopped"]
@@ -88,7 +96,15 @@ class _InfoController(Protocol):
 
 MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS = ("联机生机值已耗尽",)
 NO_STAMINA_KEYWORDS = ("没有力气时无法使用工具", "out of strength")
-BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
+_DAILY_CARD_MAX_CLICKS = 2
+_DAILY_CARD_TITLES = (
+    "种星月卡每日福利",
+    "月卡每日福利",
+    "每日月卡福利",
+    "季卡每日赠礼",
+    "每日福利领取",
+)
+_DAILY_CARD_PROMPTS = (
     "点击任意处领取奖励",
     "点击任意位置领取奖励",
     "点击任意区域领取奖励",
@@ -101,6 +117,8 @@ BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
     "点击屏幕领取",
     "点击领取奖励",
     "领取今日奖励",
+)
+_REWARD_CONTINUE_PROMPTS = (
     "点击屏幕继续",
     "点击空白处继续",
     "点击任意位置继续",
@@ -108,24 +126,8 @@ BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
     "点击任意区域继续",
     "点击继续",
 )
-BLOCKING_MONTHLY_CARD_CLAIM_KEYWORDS = (
-    "种星月卡每日福利",
-    "月卡每日福利",
-    "每日月卡福利",
-    "每日福利领取",
-    "点击任意处领取奖励",
-    "点击任意位置领取奖励",
-    "点击任意区域领取奖励",
-    "点击空白处领取奖励",
-    "点击屏幕领取奖励",
-    "点击任意处领取",
-    "点击任意位置领取",
-    "点击任意区域领取",
-    "点击空白处领取",
-    "点击屏幕领取",
-    "点击领取奖励",
-    "领取今日奖励",
-)
+BLOCKING_OVERLAY_PROMPT_KEYWORDS = _DAILY_CARD_PROMPTS + _REWARD_CONTINUE_PROMPTS
+BLOCKING_MONTHLY_CARD_CLAIM_KEYWORDS = _DAILY_CARD_TITLES + _DAILY_CARD_PROMPTS
 BLOCKING_PURCHASE_FORBID_KEYWORDS = ("购买", "充值", "支付")
 BLOCKING_OVERLAY_FORBID_KEYWORDS = ("购买", "续费", "充值", "支付", "前往", "退出游戏", "确定退出")
 BLOCKING_EXIT_FORBID_KEYWORDS = ("退出游戏", "确定退出")
@@ -729,10 +731,19 @@ def radiant_screenshot_dir(value: object) -> Path:
     return directory if directory.is_absolute() else app_root() / directory
 
 
-def _save_radiant_screenshot(runtime: _CatchOcrRuntime, frame: Frame | None, directory: Path, *, mask_uid: bool = True) -> None:
-    """Save the OCR evidence frame without taking a new capture or interrupting the task."""
+def _save_radiant_screenshot(
+    runtime: _CatchOcrRuntime, frame: Frame | None, directory: Path, *, mask_uid: bool = True, toast: bool = False,
+) -> None:
+    """Prefer the original game resolution while preserving the matching OCR frame as a fallback."""
     if not isinstance(frame, np.ndarray) or not frame.size:
         return
+    controller = None if getattr(runtime, "stopped", False) else getattr(runtime, "controller", None)
+    raw = capture_original_frame(controller, frame)
+    if raw is not None:
+        # Reeling buffers short-lived toasts. By the time OCR runs, the
+        # live screen may already show the idle HUD without the catch.
+        if not toast or score_catch_toast_frame(cv2.resize(raw, (1280, 720), interpolation=cv2.INTER_AREA)) > 0:
+            frame = raw
     try:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         path = directory / f"{stamp}-{uuid4().hex[:8]}.png"
@@ -755,12 +766,12 @@ def recognize_catch_info(
     """Recognize catch text, optionally saving the first frame with a radiant marker."""
     is_radiant = False
 
-    def note_radiant(info: CatchOcrResult, frame: Frame | None) -> None:
+    def note_radiant(info: CatchOcrResult, frame: Frame | None, *, toast: bool = False) -> None:
         nonlocal is_radiant
         if info.is_radiant and not is_radiant:
             is_radiant = True
             if screenshot_dir is not None:
-                _save_radiant_screenshot(runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid)
+                _save_radiant_screenshot(runtime, frame, screenshot_dir, mask_uid=mask_screenshot_uid, toast=toast)
 
     dialogue_info = _read_catch_dialogue(runtime, dialogue_frame) if dialogue_frame is not None else CatchOcrResult()
     best_name = dialogue_info.name
@@ -782,7 +793,7 @@ def recognize_catch_info(
             single_line=True,
         )
         info = extract_catch_info(t_texts, observed_rarity=frame_rarity)
-        note_radiant(info, frame)
+        note_radiant(info, frame, toast=True)
         best_name = _pick_better_catch_name(best_name, info.name)
         if _is_known_fish_name(best_name) and (screenshot_dir is None or is_radiant):
             return CatchOcrResult(name=best_name, is_radiant=is_radiant)
@@ -798,7 +809,7 @@ def recognize_catch_info(
             single_line=True,
         )
         info = extract_catch_info(s_texts)
-        note_radiant(info, toast_frames[0])
+        note_radiant(info, toast_frames[0], toast=True)
         best_name = _pick_better_catch_name(best_name, info.name)
         if _is_known_fish_name(best_name) and (screenshot_dir is None or is_radiant):
             return CatchOcrResult(name=best_name, is_radiant=is_radiant)
@@ -813,7 +824,7 @@ def recognize_catch_info(
             single_line=True,
         )
         info = extract_catch_info(l_texts)
-        note_radiant(info, live)
+        note_radiant(info, live, toast=True)
         if _is_known_fish_name(info.name):
             return CatchOcrResult(name=info.name, is_radiant=is_radiant)
     return CatchOcrResult(name=best_name, is_radiant=is_radiant)
@@ -878,12 +889,13 @@ def wait_for_catch_dialogue_settle(
 
 def finish_catch_dialogue(
     runtime: _FinishCatchDialogueRuntime,
-    vision: FishingVision,
+    vision: FishingVisionProtocol,
     detect_dialogue: Callable[[Frame], DialogueHit | None],
     *,
     dialogue_frame: Frame | None = None,
     toast_frames: Sequence[Frame] = (),
     recognize_name: bool = False,
+    detect_radiant: bool = False,
     screenshot_dir: Path | None = None,
     mask_screenshot_uid: bool = True,
 ) -> CatchOcrResult:
@@ -919,7 +931,7 @@ def finish_catch_dialogue(
             break
 
     needs_name = recognize_name and (name is None or (bool(toast_frames) and not _is_known_fish_name(name)))
-    needs_radiant = screenshot_dir is not None and not radiant and bool(toast_frames)
+    needs_radiant = (screenshot_dir is not None or detect_radiant) and not radiant and bool(toast_frames)
     if not runtime.stopped and (needs_name or needs_radiant):
         fallback = recognize_catch_info(
             runtime,
@@ -1133,7 +1145,182 @@ class RoundLineLock:
         return self.region
 
 
-def tool_tab_match_scores(frame: Frame, template: Frame) -> tuple[float, float]:
+class ReelBackgroundModel:
+    """Camera-aligned dual-snapshot static redness baseline for side-view reeling.
+
+    Tracks recent non-red frames via 1/4-res phase correlation and builds a dilated
+    pixel-wise `min(aligned_old, latest)` static redness floor across a >=0.30s span:
+    - Static red clutter (wooden pier railings, red posts, dusk pink sand, red outfits)
+      stays red across both snapshots -> preserved in baseline -> suppressed pixel-wise.
+    - A fishing line transitioning white/yellow -> orange -> red (or re-entering red after
+      clearing) is non-red in at least one snapshot -> `min ≈ 0` -> full delta signal.
+    - On low phase-correlation confidence or large camera jumps, fails open (`None`) so
+      single-frame red detection still guards against line snaps without regression.
+    """
+
+    _SUBSAMPLE = 4
+    _OBSERVE_INTERVAL_S = 0.16
+    _MIN_SPAN_S = 0.30
+    _DILATE_KSIZE = 9
+    _MIN_PHASE_RESPONSE = 0.15
+    _MAX_SHIFT_X = 120
+    _MAX_SHIFT_Y = 90
+    MIN_DELTA_RED = 28
+
+    def __init__(self, bounds: tuple[int, int, int, int] = RED_LINE_ROI):
+        self.bounds = bounds
+        _, _, rw, rh = bounds
+        self._sw = max(16, int(rw) // self._SUBSAMPLE)
+        self._sh = max(16, int(rh) // self._SUBSAMPLE)
+        self._hann: Frame | None = None
+        self._kernel: Frame | None = None
+        self._history: deque[tuple[float, Frame, Frame, Frame]] = deque(maxlen=16)
+        self._locked_bg: tuple[Frame, Frame, Frame] | None = None
+        self._last_observe_ts = -1e9
+        self._cached_frame_id: int | None = None
+        self._cached_aligned: tuple[Frame, Frame, tuple[int, int, int, int]] | None = None
+        self.last_shift: tuple[int, int] = (0, 0)
+        self.last_response: float = 0.0
+
+    def reset(self) -> None:
+        self._history.clear()
+        self._locked_bg = None
+        self._last_observe_ts = -1e9
+        self._cached_frame_id = None
+        self._cached_aligned = None
+        self.last_shift = (0, 0)
+        self.last_response = 0.0
+
+    def _valid_frame(self, frame: Frame) -> bool:
+        if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.shape[2] < 3:
+            return False
+        rx, ry, rw, rh = self.bounds
+        fh, fw = frame.shape[:2]
+        return rx >= 0 and ry >= 0 and rw >= 32 and rh >= 32 and (rx + rw) <= fw and (ry + rh) <= fh
+
+    def _small_gray(self, frame: Frame) -> Frame:
+        rx, ry, rw, rh = self.bounds
+        sub = frame[ry : ry + rh : self._SUBSAMPLE, rx : rx + rw : self._SUBSAMPLE]
+        gray = cv2.cvtColor(sub, cv2.COLOR_BGR2GRAY)
+        if gray.shape[1] != self._sw or gray.shape[0] != self._sh:
+            gray = cv2.resize(gray, (self._sw, self._sh), interpolation=cv2.INTER_AREA)
+        return gray.astype(np.float32)
+
+    def _extract_red_maps(self, frame: Frame) -> tuple[Frame, Frame]:
+        rx, ry, rw, rh = self.bounds
+        roi = frame[ry : ry + rh, rx : rx + rw]
+        b_u8 = roi[:, :, 0]
+        g_u8 = roi[:, :, 1]
+        r_u8 = roi[:, :, 2]
+        red_pos = cv2.subtract(r_u8, cv2.max(g_u8, b_u8))
+        rg_pos = cv2.subtract(r_u8, g_u8)
+        return red_pos, rg_pos
+
+    @staticmethod
+    def _shift_u8(img: Frame, dx: int, dy: int) -> Frame:
+        if dx == 0 and dy == 0:
+            return img
+        h, w = img.shape[:2]
+        out = np.zeros_like(img)
+        sx0 = max(0, -dx)
+        sx1 = min(w, w - dx)
+        sy0 = max(0, -dy)
+        sy1 = min(h, h - dy)
+        dx0 = max(0, dx)
+        dx1 = min(w, w + dx)
+        dy0 = max(0, dy)
+        dy1 = min(h, h + dy)
+        if sx1 > sx0 and sy1 > sy0:
+            out[dy0:dy1, dx0:dx1] = img[sy0:sy1, sx0:sx1]
+        return out
+
+    def _align_shift(self, src_small: Frame, dst_small: Frame) -> tuple[int, int, float, bool]:
+        if self._hann is None:
+            self._hann = cv2.createHanningWindow((self._sw, self._sh), cv2.CV_32F)
+        (dx_s, dy_s), resp = cv2.phaseCorrelate(src_small, dst_small, self._hann)
+        dx_f = float(dx_s)
+        dy_f = float(dy_s)
+        resp_f = float(resp)
+        if not (math.isfinite(dx_f) and math.isfinite(dy_f) and math.isfinite(resp_f)):
+            return 0, 0, 0.0, False
+        dx = int(round(dx_f * self._SUBSAMPLE))
+        dy = int(round(dy_f * self._SUBSAMPLE))
+        ok = (
+            resp_f >= self._MIN_PHASE_RESPONSE
+            and abs(dx) <= self._MAX_SHIFT_X
+            and abs(dy) <= self._MAX_SHIFT_Y
+        )
+        return dx, dy, resp_f, ok
+
+    def observe_safe(self, ts: float, frame: Frame) -> bool:
+        """Record a non-red frame and refresh the dilated dual-snapshot static redness floor."""
+        if (ts - self._last_observe_ts) < self._OBSERVE_INTERVAL_S:
+            return False
+        if not self._valid_frame(frame):
+            return False
+        self._last_observe_ts = ts
+        small = self._small_gray(frame)
+        red_pos, rg_pos = self._extract_red_maps(frame)
+        self._history.append((ts, small, red_pos, rg_pos))
+
+        old = self._history[0]
+        for item in self._history:
+            if (ts - item[0]) >= self._MIN_SPAN_S:
+                old = item
+        if old is self._history[-1]:
+            min_red, min_rg = red_pos, rg_pos
+        else:
+            dx, dy, _, ok = self._align_shift(old[1], small)
+            if ok:
+                min_red = np.minimum(self._shift_u8(old[2], dx, dy), red_pos)
+                min_rg = np.minimum(self._shift_u8(old[3], dx, dy), rg_pos)
+            else:
+                min_red, min_rg = red_pos, rg_pos
+
+        if self._kernel is None:
+            self._kernel = cv2.getStructuringElement(
+                cv2.MORPH_ELLIPSE, (self._DILATE_KSIZE, self._DILATE_KSIZE)
+            )
+        self._locked_bg = (
+            small,
+            cv2.dilate(min_red, self._kernel),
+            cv2.dilate(min_rg, self._kernel),
+        )
+        self._cached_frame_id = None
+        self._cached_aligned = None
+        return True
+
+    def aligned_bg(
+        self, frame: Frame
+    ) -> tuple[Frame, Frame, tuple[int, int, int, int]] | None:
+        """Return `(aligned_dilated_red, aligned_dilated_rg, bounds)` or `None` (fail-open)."""
+        if self._locked_bg is None or not self._valid_frame(frame):
+            return None
+        fid = id(frame)
+        if self._cached_frame_id == fid:
+            return self._cached_aligned
+        ref_small, dil_red, dil_rg = self._locked_bg
+        small_cur = self._small_gray(frame)
+        dx, dy, resp, ok = self._align_shift(ref_small, small_cur)
+        self.last_shift = (dx, dy)
+        self.last_response = resp
+        if not ok:
+            self._cached_frame_id = fid
+            self._cached_aligned = None
+            return None
+        aligned = (
+            self._shift_u8(dil_red, dx, dy),
+            self._shift_u8(dil_rg, dx, dy),
+            self.bounds,
+        )
+        self._cached_frame_id = fid
+        self._cached_aligned = aligned
+        return aligned
+
+
+def tool_tab_match_scores(
+    frame: Frame, template: Frame, *, roi: tuple[int, int, int, int] = TOOL_TAB_ROI,
+) -> tuple[float, float]:
     """Match the idle Tab badge, allowing the equipped tool to change above the keycap."""
     def scores(crop: Frame, tpl: Frame) -> tuple[float, float]:
         th, tw = tpl.shape[:2]
@@ -1145,7 +1332,7 @@ def tool_tab_match_scores(frame: Frame, template: Frame) -> tuple[float, float]:
         sq = 1.0 - float(cv2.matchTemplate(patch, tpl, cv2.TM_SQDIFF_NORMED)[0, 0])
         return float(cc), sq
 
-    x, y, w, h = TOOL_TAB_ROI
+    x, y, w, h = roi
     full_scores = scores(frame[y:y + h, x:x + w], template)
     if full_scores[0] >= TOOL_TAB_CC_THRESHOLD and full_scores[1] >= TOOL_TAB_SQ_THRESHOLD:
         return full_scores
@@ -1156,7 +1343,9 @@ def tool_tab_match_scores(frame: Frame, template: Frame) -> tuple[float, float]:
     kh, kw = key_cap.shape[:2]
     if kh == 0:
         return full_scores
-    crop = frame[y:660, x:]
+    # A larger tool above the keycap pushes it below the nominal ROI, so keep the
+    # original 660 px vertical slack while still honouring the mapped HUD x range.
+    crop = frame[y:min(660, frame.shape[0]), x:min(frame.shape[1], x + w)]
     for scale in (1.0, 0.90, 1.10):
         tpl = key_cap if scale == 1.0 else cv2.resize(key_cap, (kw, round(kh * scale)))
         cc, sq = scores(crop, tpl)
@@ -1168,9 +1357,17 @@ def tool_tab_match_scores(frame: Frame, template: Frame) -> tuple[float, float]:
 class FishingVision:
     """Fast local OpenCV detectors for 《星布谷地》 fishing cues (1280x720)."""
 
-    def __init__(self, image_root: Path = RESOURCE / "image" / "fishing", *, fullscreen: bool = False):
+    def __init__(
+        self,
+        image_root: Path = RESOURCE / "image" / "fishing",
+        *,
+        fullscreen: bool = False,
+        horizontal_scale_fn: Callable[[], float] | None = None,
+    ):
         self._fullscreen = fullscreen
         self._image_root = image_root
+        self._horizontal_scale_fn = horizontal_scale_fn
+        self._horizontal_scale = 1.0
         self._bite_templates: list[tuple[float, Frame]] = []
         self._bite_templates_half: list[tuple[float, Frame]] = []
         self._max_bite_dim: int = 32
@@ -1179,6 +1376,20 @@ class FishingVision:
         self._wheel_rod_mask: Frame | None = None
         self._wheel_rod_templates: list[Frame] = []
         self._load_templates()
+
+    def _sync_horizontal_scale(self) -> None:
+        """Reload templates when the ultrawide horizontal squeeze changes.
+
+        Templates are calibrated on 1280x720. An ultrawide capture squeezed back to 1280
+        leaves every glyph `horizontal_scale` narrower, so the same squeeze is baked into
+        the templates. Vision objects are built before the first screenshot, hence the
+        lazy check instead of a constructor argument.
+        """
+        scale_fn = self._horizontal_scale_fn
+        scale = float(scale_fn()) if scale_fn is not None else 1.0
+        if abs(scale - self._horizontal_scale) > 1e-3:
+            self._horizontal_scale = scale
+            self._load_templates()
 
     def _load_bgr(self, filename: str) -> Frame | None:
         path = self._image_root / filename
@@ -1199,15 +1410,26 @@ class FishingVision:
         return np.ascontiguousarray(raw)
 
     def _load_templates(self) -> None:
+        hx = self._horizontal_scale
+        self._bite_templates.clear()
+        self._bite_templates_half.clear()
+        self._rod_action_templates = []
+        self._wheel_rod_templates = []
+        self._tool_tab = None
+        self._wheel_rod_mask = None
         bite = self._load_bgr("bite_icon.png")
         if bite is not None:
             bh, bw = bite.shape[:2]
             max_dim = 0
             for scale in BITE_SCALES:
-                sw = max(8, int(round(bw * scale)))
+                sw = max(8, int(round(bw * scale * hx)))
                 sh = max(8, int(round(bh * scale)))
-                interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
-                scaled = bite if abs(scale - 1.0) < 1e-6 else cv2.resize(bite, (sw, sh), interpolation=interp)
+                interp = cv2.INTER_AREA if scale < 1.0 or hx < 1.0 else cv2.INTER_CUBIC
+                scaled = (
+                    bite
+                    if (sw, sh) == (bw, bh)
+                    else cv2.resize(bite, (sw, sh), interpolation=interp)
+                )
                 scaled_c = np.ascontiguousarray(scaled)
                 self._bite_templates.append((scale, scaled_c))
                 max_dim = max(max_dim, sw, sh)
@@ -1218,26 +1440,20 @@ class FishingVision:
             if max_dim > 0:
                 self._max_bite_dim = max_dim
         self._tool_tab = self._load_bgr("tool_tab.png")
+        if self._tool_tab is not None and abs(hx - 1.0) > 1e-3:
+            th, tw = self._tool_tab.shape[:2]
+            self._tool_tab = np.ascontiguousarray(cv2.resize(
+                self._tool_tab, (max(1, int(round(tw * hx))), th), interpolation=cv2.INTER_AREA))
         rod_action = self._load_gray("rod_action_icon.png")
         if rod_action is not None:
             self._rod_action_templates = [
-                rod_action if scale == 1.0 else
-                cv2.resize(rod_action, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-                for scale in ROD_ACTION_SCALES
+                anisotropic_scale(rod_action, scale, hx) for scale in ROD_ACTION_SCALES
             ]
         wheel_rod = self._load_gray("wheel_rod_icon.png")
         self._wheel_rod_mask = wheel_rod
         if wheel_rod is not None:
             self._wheel_rod_templates = [
-                wheel_rod if scale == 1.0 else
-                cv2.resize(
-                    wheel_rod,
-                    None,
-                    fx=scale,
-                    fy=scale,
-                    interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC,
-                )
-                for scale in WHEEL_ROD_SCALES
+                anisotropic_scale(wheel_rod, scale, hx) for scale in WHEEL_ROD_SCALES
             ]
 
     @property
@@ -1284,6 +1500,7 @@ class FishingVision:
                 )
         return best
 
+    @timed_fn("recognition")
     def detect_bite(self, frame: Frame) -> BiteHit | None:
         """Multi-scale shape + color match for the golden hook bite icon.
 
@@ -1294,6 +1511,7 @@ class FishingVision:
         """
         if not self._bite_templates:
             return None
+        self._sync_horizontal_scale()
         rx, ry, rw, rh = BITE_SEARCH_ROI
         crop = frame[ry : ry + rh, rx : rx + rw]
         ch, cw = crop.shape[:2]
@@ -1397,9 +1615,12 @@ class FishingVision:
         return best
 
     def tool_tab_scores(self, frame: Frame) -> tuple[float, float]:
+        self._sync_horizontal_scale()
         if self._tool_tab is None:
             return (0.0, 0.0)
-        return tool_tab_match_scores(frame, self._tool_tab)
+        return tool_tab_match_scores(
+            frame, self._tool_tab, roi=hud_roi(TOOL_TAB_ROI, self._horizontal_scale),
+        )
 
     def is_tool_visible(
         self,
@@ -1414,7 +1635,10 @@ class FishingVision:
             if cc_score >= TOOL_TAB_CC_THRESHOLD and sq_score >= TOOL_TAB_SQ_THRESHOLD:
                 return True
         if allow_ocr and runtime is not None:
-            hits = runtime.ocr(roi=TOOL_TAB_ROI, frame=frame)
+            self._sync_horizontal_scale()
+            hits = runtime.ocr(
+                roi=hud_roi(TOOL_TAB_ROI, self._horizontal_scale), frame=frame,
+            )
             for hit in hits:
                 if "tab" in hit.text.lower():
                     return True
@@ -1430,7 +1654,8 @@ class FishingVision:
         """Match the skin-independent bottom-right white fishing-rod action silhouette."""
         if not self._rod_action_templates:
             return 0.0
-        rx, ry, rw, rh = roi
+        self._sync_horizontal_scale()
+        rx, ry, rw, rh = hud_roi(roi, self._horizontal_scale)
         crop = frame[ry : ry + rh, rx : rx + rw]
         if not crop.size:
             return 0.0
@@ -1523,6 +1748,7 @@ class FishingVision:
 
     def find_wheel_rod_slot(self, frame: Frame) -> tuple[int, int] | None:
         """Locate the fishing rod icon inside an open Tab radial tool wheel (1280x720)."""
+        self._sync_horizontal_scale()
         templates = self._wheel_rod_templates
         if not templates:
             if self._wheel_rod_mask is None:
@@ -1581,12 +1807,14 @@ class FishingVision:
         region: tuple[int, int, int, int] = RED_LINE_ROI,
         *,
         ignore_segments: Iterable[tuple[int, int, int, int]] = (),
+        bg_model: ReelBackgroundModel | None = None,
     ) -> tuple[int, int, int, int] | None:
         """Detect the taut thin red fishing line (anti-snap signal) and return its 1280x720 segment.
 
-        Combines HSV vivid/AA red masks with continuous two-sided redness-ridge verification
-        (rejecting smooth sunset sand gradients, wet shorelines, bridge edges, and solid red
-        props that binary masks slice into thin contours) plus optional static-background
+        Combines HSV vivid/AA red masks with optional camera-aligned pixel-wise static
+        background redness subtraction (`bg_model`), continuous two-sided redness-ridge
+        verification (rejecting smooth sunset sand gradients, wet shorelines, bridge edges,
+        and solid red props that binary masks slice into thin contours), and static-background
         segment exclusion learned during the guaranteed white-line hookset lift.
         """
         rx, ry, rw, rh = region
@@ -1638,6 +1866,27 @@ class FishingVision:
         raw_red_mask = cv2.bitwise_or(raw_core_mask, mask_cool_crimson)
         if int(cv2.countNonZero(raw_red_mask)) < 60:
             return None
+
+        if bg_model is not None:
+            aligned_bg = bg_model.aligned_bg(frame)
+            if aligned_bg is not None:
+                bg_red, bg_rg, (brx, bry, brw, brh) = aligned_bg
+                ox = rx - brx
+                oy = ry - bry
+                if ox >= 0 and oy >= 0 and (ox + rw) <= brw and (oy + rh) <= brh:
+                    r_u8 = roi[:, :, 2]
+                    g_u8 = roi[:, :, 1]
+                    b_u8 = roi[:, :, 0]
+                    red_pos_u8 = cv2.subtract(r_u8, cv2.max(g_u8, b_u8))
+                    delta_red = cv2.subtract(red_pos_u8, bg_red[oy : oy + rh, ox : ox + rw])
+                    delta_ok = delta_red >= bg_model.MIN_DELTA_RED
+                    if int(cv2.countNonZero(mask_cool_crimson)) > 0:
+                        rg_pos_u8 = cv2.subtract(r_u8, g_u8)
+                        delta_rg = cv2.subtract(rg_pos_u8, bg_rg[oy : oy + rh, ox : ox + rw])
+                        delta_ok = delta_ok | ((mask_cool_crimson > 0) & (delta_rg >= bg_model.MIN_DELTA_RED))
+                    raw_red_mask = cv2.bitwise_and(raw_red_mask, delta_ok.astype(np.uint8) * 255)
+                    if int(cv2.countNonZero(raw_red_mask)) < 60:
+                        return None
 
         redness = r_ch - np.maximum(g_ch, b_ch)
         redness_u8 = np.clip(redness + 128, 0, 255).astype(np.uint8)
@@ -1790,7 +2039,7 @@ class FishingVision:
         return None
 
 
-def set_left_hold(adapter: ForegroundInput, held: bool, *, allow_background: bool = False) -> bool:
+def set_left_hold(adapter: ForegroundInputProtocol, held: bool, *, allow_background: bool = False) -> bool:
     """Idempotently hold or release Left Mouse without cursor warping.
 
     Uses foreground `SendInput` when the game window is focused, and seamlessly
@@ -1820,7 +2069,7 @@ def set_left_hold(adapter: ForegroundInput, held: bool, *, allow_background: boo
     return False
 
 
-def is_idle_hud(vision: FishingVision, frame: Frame) -> bool:
+def is_idle_hud(vision: FishingVisionProtocol, frame: Frame) -> bool:
     """Return True when the bottom-right HUD shows the player is back in idle (not cast/reeling)."""
     if vision.tool_tab_ready and vision.is_tool_visible(frame):
         return True
@@ -1832,7 +2081,7 @@ def is_idle_hud(vision: FishingVision, frame: Frame) -> bool:
 _is_idle_hud = is_idle_hud
 
 
-def make_idle_hud_ready_fn(vision: FishingVision) -> Callable[[Frame], bool] | None:
+def make_idle_hud_ready_fn(vision: FishingVisionProtocol) -> Callable[[Frame], bool] | None:
     """Return a frame predicate checking idle gameplay HUD (`Tab`/rod icon) when templates are ready."""
     if not (vision.tool_tab_ready or vision.rod_action_ready):
         return None
@@ -1840,9 +2089,9 @@ def make_idle_hud_ready_fn(vision: FishingVision) -> Callable[[Frame], bool] | N
 
 
 def make_pre_eat_ready_fn(
-    vision: FishingVision,
+    vision: FishingVisionProtocol,
     *,
-    dialogue_detector: DialogueDetector | None = None,
+    dialogue_detector: DialogueDetectorProtocol | None = None,
     check_map: bool = True,
     check_call_popup: bool = True,
 ) -> Callable[[Frame], bool] | None:
@@ -1877,7 +2126,7 @@ def make_pre_eat_ready_fn(
     return _ready
 
 
-def is_cast_line_active(vision: FishingVision, frame: Frame) -> bool:
+def is_cast_line_active(vision: FishingVisionProtocol, frame: Frame) -> bool:
     """Return True only when the HUD confirms a fishing line is actively cast/aiming (not idle/eating)."""
     if is_idle_hud(vision, frame):
         return False
@@ -1888,12 +2137,12 @@ def is_cast_line_active(vision: FishingVision, frame: Frame) -> bool:
 
 def retract_if_line_still_active(
     runtime: _RetractRuntime,
-    adapter: ForegroundInput | None,
-    vision: FishingVision,
+    adapter: ForegroundInputProtocol | None,
+    vision: FishingVisionProtocol,
     ref_frame: Frame,
     *,
     settle_s: float = 0.18,
-    retract_fn: Callable[[_RetractRuntime, ForegroundInput, FishingVision], bool] | None = None,
+    retract_fn: Callable[[_RetractRuntime, ForegroundInputProtocol, FishingVisionProtocol], bool] | None = None,
 ) -> Frame:
     """松键后二次核验鱼线是否真正在水中；仅确认仍激活时才收竿，返回最新帧。
 
@@ -1924,8 +2173,8 @@ def retract_if_line_still_active(
 
 def retract_cast_and_wait(
     runtime: _RetractRuntime,
-    adapter: ForegroundInput,
-    vision: FishingVision,
+    adapter: ForegroundInputProtocol,
+    vision: FishingVisionProtocol,
     *,
     timeout_s: float = 2.4,
     retries: int = 2,
@@ -2005,9 +2254,64 @@ def _detect_windows_hdr_active(controller: _InfoController | None = None) -> boo
         return False
 
 
+class _ReelToastBuffer:
+    """Buffer candidate fish-gain toast frames during the landing animation."""
+
+    def __init__(self, reel_start: float):
+        self._reel_start = reel_start
+        self._scored: deque[tuple[float, float, Frame]] = deque()
+        self._recent: deque[tuple[float, Frame]] = deque()
+        self._last_scan_at = -1e9
+        self._last_recent_at = -1e9
+
+    @property
+    def detected(self) -> bool:
+        return bool(self._scored)
+
+    def observe(self, img: Frame, ts: float) -> None:
+        if (ts - self._reel_start) < 0.35:
+            return
+        if (ts - self._last_scan_at) >= 0.14:
+            self._last_scan_at = ts
+            cutoff = ts - 4.5
+            while self._scored and self._scored[0][0] < cutoff:
+                self._scored.popleft()
+            sc = score_catch_toast_frame(img)
+            if sc > 0.0:
+                self._scored.append((ts, sc, img))
+        if (ts - self._last_recent_at) >= 0.35:
+            self._last_recent_at = ts
+            cutoff_recent = ts - 3.8
+            while self._recent and self._recent[0][0] < cutoff_recent:
+                self._recent.popleft()
+            self._recent.append((ts, img))
+
+    def select(self, end_ts: float) -> tuple[Frame, ...]:
+        if self._scored:
+            ranked = sorted(self._scored, key=lambda item: item[1], reverse=True)
+            chosen: list[tuple[float, Frame]] = [(ranked[0][0], ranked[0][2])]
+            for ts_c, _, fr_c in ranked[1:]:
+                if abs(ts_c - chosen[0][0]) >= 0.30:
+                    chosen.append((ts_c, fr_c))
+                    break
+            return tuple(fr for _, fr in chosen)
+        if self._recent:
+            # Fallback if toast was shifted out of primary row: pick frames near -2.0s and -1.3s.
+            chosen_fb: list[Frame] = []
+            used_ts: list[float] = []
+            for target_dt in (2.0, 1.3):
+                target_ts = end_ts - target_dt
+                best_ts, best_fr = min(self._recent, key=lambda item: abs(item[0] - target_ts))
+                if all(abs(best_ts - prev_t) >= 0.25 for prev_t in used_ts):
+                    used_ts.append(best_ts)
+                    chosen_fb.append(best_fr)
+            return tuple(chosen_fb)
+        return ()
+
+
 def run_reel_loop(
-    adapter: ForegroundInput,
-    vision: FishingVision,
+    adapter: ForegroundInputProtocol,
+    vision: FishingVisionProtocol,
     *,
     capture_frame: Callable[[], Frame | None],
     sleep_fn: Callable[[float], bool | None],
@@ -2062,6 +2366,7 @@ def run_reel_loop(
     reel_start = now_fn()
     reel_deadline = reel_start + reel_timeout
     line_lock = RoundLineLock(bounds=red_line_bounds)
+    bg_model = ReelBackgroundModel(bounds=red_line_bounds) if isinstance(vision, FishingVision) else None
     bg_ignore_segments: list[tuple[int, int, int, int]] = []
     last_bg_sample_at = -1e9
     tab_visible_streak = 0
@@ -2077,53 +2382,21 @@ def run_reel_loop(
     dialogue_frame: Frame | None = None
     # Track candidate frames showing the left-side fish-gain toast during the landing animation
     # (~1.7–2.1s *before* idle `Tab` returns, lasting ~0.85–0.95s).
-    toast_scored: deque[tuple[float, float, Frame]] = deque()
-    recent_frames: deque[tuple[float, Frame]] = deque()
-    last_toast_scan_at = -1e9
-    last_recent_save_at = -1e9
+    toast_buf = _ReelToastBuffer(reel_start)
+    _observe_toast = toast_buf.observe
 
-    def _observe_toast(img: Frame, ts: float) -> None:
-        nonlocal last_toast_scan_at, last_recent_save_at
-        if (ts - reel_start) < 0.35:
-            return
-        if (ts - last_toast_scan_at) >= 0.14:
-            last_toast_scan_at = ts
-            cutoff = ts - 4.5
-            while toast_scored and toast_scored[0][0] < cutoff:
-                toast_scored.popleft()
-            sc = score_catch_toast_frame(img)
-            if sc > 0.0:
-                toast_scored.append((ts, sc, img))
-        if (ts - last_recent_save_at) >= 0.35:
-            last_recent_save_at = ts
-            cutoff_recent = ts - 3.8
-            while recent_frames and recent_frames[0][0] < cutoff_recent:
-                recent_frames.popleft()
-            recent_frames.append((ts, img))
-
-    def _select_toast_frames(end_ts: float) -> tuple[Frame, ...]:
-        if toast_scored:
-            ranked = sorted(toast_scored, key=lambda item: item[1], reverse=True)
-            chosen: list[tuple[float, Frame]] = [(ranked[0][0], ranked[0][2])]
-            for ts_c, _, fr_c in ranked[1:]:
-                if abs(ts_c - chosen[0][0]) >= 0.30:
-                    chosen.append((ts_c, fr_c))
-                    break
-            return tuple(fr for _, fr in chosen)
-        if recent_frames:
-            # Fallback if toast was shifted out of primary row: pick frames near -2.0s and -1.3s.
-            chosen_fb: list[Frame] = []
-            used_ts: list[float] = []
-            for target_dt in (2.0, 1.3):
-                target_ts = end_ts - target_dt
-                best_ts, best_fr = min(recent_frames, key=lambda item: abs(item[0] - target_ts))
-                if all(abs(best_ts - prev_t) >= 0.25 for prev_t in used_ts):
-                    used_ts.append(best_ts)
-                    chosen_fb.append(best_fr)
-            return tuple(chosen_fb)
-        return ()
-
-    def _detect_red(img: Frame, *, region: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None:
+    def _detect_red(
+        img: Frame,
+        *,
+        region: tuple[int, int, int, int],
+        use_bg_model: bool = True,
+    ) -> tuple[int, int, int, int] | None:
+        if use_bg_model and bg_model is not None and isinstance(vision, FishingVision):
+            if bg_ignore_segments:
+                return vision.detect_red_line(
+                    img, region=region, ignore_segments=tuple(bg_ignore_segments), bg_model=bg_model
+                )
+            return vision.detect_red_line(img, region=region, bg_model=bg_model)
         if bg_ignore_segments:
             return vision.detect_red_line(img, region=region, ignore_segments=tuple(bg_ignore_segments))
         return vision.detect_red_line(img, region=region)
@@ -2322,6 +2595,8 @@ def run_reel_loop(
                         red_active = False
                         red_clear_streak = 0
                         line_lock.reset()
+                        if bg_model is not None:
+                            bg_model.reset()
                         next_popup_check_at = now_fn() + 1.0
                         continue
                     # Visual cue did not match a dismissible popup: back off and resume reeling immediately.
@@ -2335,13 +2610,15 @@ def run_reel_loop(
             # candidate appearing during 0.35..0.95s is guaranteed static background clutter (red
             # outfits, NPCs, bridge railings, sunset edges) and is suppressed for the rest of the round.
             if elapsed < initial_lift_s:
+                if bg_model is not None and elapsed >= 0.50:
+                    bg_model.observe_safe(now, frame)
                 if (
                     0.35 <= elapsed <= min(0.95, initial_lift_s - 0.10)
                     and len(bg_ignore_segments) < 6
                     and (now - last_bg_sample_at) >= 0.20
                 ):
                     last_bg_sample_at = now
-                    bg_seg = _detect_red(frame, region=red_line_bounds)
+                    bg_seg = _detect_red(frame, region=red_line_bounds, use_bg_model=False)
                     if bg_seg is not None and not any(_segments_match_static_bg(bg_seg, old) for old in bg_ignore_segments):
                         bg_ignore_segments.append(bg_seg)
                 if not _hold(True):
@@ -2437,6 +2714,8 @@ def run_reel_loop(
                         red_active = False
                         red_clear_streak = 0
                         line_lock.reset()
+                elif bg_model is not None:
+                    bg_model.observe_safe(now, frame)
 
                 if use_hdr_heartbeat:
                     held_s = (now - hold_started_at) if hold_started_at is not None else 0.0
@@ -2503,8 +2782,8 @@ def run_reel_loop(
         red_events=red_events,
         used_background=used_background,
         dialogue_frame=dialogue_frame,
-        catch_toast_frames=_select_toast_frames(now_fn()) if outcome in ("caught", "new_catch") else (),
-        toast_detected=bool(toast_scored),
+        catch_toast_frames=toast_buf.select(now_fn()) if outcome in ("caught", "new_catch") else (),
+        toast_detected=toast_buf.detected,
     )
 
 
@@ -2718,7 +2997,7 @@ def is_map_overlay_frame(bgr: Frame) -> bool:
     return float(np.mean(lap_b[near_ui] <= 2.5)) >= 0.85
 
 
-def _is_map_blocking(runtime: Runtime, frame: Frame) -> bool:
+def _is_map_blocking(runtime: RuntimeProtocol, frame: Frame) -> bool:
     """Return True when `frame` is the full-screen `M` world map overlay."""
     if (
         frame.ndim != 3
@@ -2756,7 +3035,8 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
     if not lines:
         return None
     joined = "".join(lines)
-    if any(bad in joined for bad in BLOCKING_EXIT_FORBID_KEYWORDS):
+    compact = "".join(joined.split())
+    if any(bad in compact for bad in BLOCKING_EXIT_FORBID_KEYWORDS):
         return None
     if any(kw in joined for kw in FRIEND_SUMMARY_KEYWORDS):
         return "friend_summary"
@@ -2766,13 +3046,13 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
         return "quick_food_panel"
     if _matches_guide_confirm_lines(lines):
         return "guide_confirm"
-    if any(bad in joined for bad in BLOCKING_PURCHASE_FORBID_KEYWORDS):
+    if any(bad in compact for bad in BLOCKING_PURCHASE_FORBID_KEYWORDS):
         return None
     # Explicit daily-claim cues (e.g. 种星月卡每日福利 / 点击空白处领取奖励) stay claimable
     # even when a low-days renewal reminder ("续费"/"前往") also appears on the card.
-    if any(kw in joined for kw in BLOCKING_MONTHLY_CARD_CLAIM_KEYWORDS):
+    if any(kw in compact for kw in BLOCKING_MONTHLY_CARD_CLAIM_KEYWORDS):
         return "monthly_card"
-    if any(bad in joined for bad in BLOCKING_OVERLAY_FORBID_KEYWORDS):
+    if any(bad in compact for bad in BLOCKING_OVERLAY_FORBID_KEYWORDS):
         return None
     if any(kw in joined for kw in ("种星月卡", "每日福利")):
         return "monthly_card"
@@ -2909,7 +3189,7 @@ def has_fishing_blocking_popup_cue(frame: Frame) -> bool:
     return has_fishing_social_popup(frame) or has_fishing_guide_popup(frame)
 
 
-def _matches_friendship_completion(runtime: Runtime, frame: Frame) -> bool:
+def _matches_friendship_completion(runtime: RuntimeProtocol, frame: Frame) -> bool:
     def letters(roi: tuple[int, int, int, int]) -> str:
         hits = runtime.ocr(roi=roi, frame=frame)
         return re.sub(r"[^a-z]", "", "".join(hit.text for hit in hits).casefold())
@@ -2921,7 +3201,7 @@ def _matches_friendship_completion(runtime: Runtime, frame: Frame) -> bool:
     return any(phrase in footer for phrase in ("clickanywheretoclose", "tapanywheretoclose"))
 
 
-def _dismiss_friendship_completion(runtime: Runtime, frame: Frame, *, max_attempts: int) -> tuple[bool, Frame]:
+def _dismiss_friendship_completion(runtime: RuntimeProtocol, frame: Frame, *, max_attempts: int) -> tuple[bool, Frame]:
     """Click the confirmation's empty lower band and verify that its text has cleared."""
     latest = frame
     for attempt in range(max(1, max_attempts)):
@@ -2973,7 +3253,7 @@ def _find_guide_confirm_click_xy(hits: Sequence[OCRHitLike]) -> tuple[int, int] 
     return None
 
 
-def _default_friend_summary_close_xy(runtime: Runtime) -> tuple[int, int]:
+def _default_friend_summary_close_xy(runtime: RuntimeProtocol) -> tuple[int, int]:
     """Compute fallback 1280x720 close-button coordinates scaled for 16:9 / 16:10 viewports."""
     raw_scale = runtime.capture_vertical_scale
     scale = float(raw_scale) if raw_scale > 0 else 1.0
@@ -2983,7 +3263,7 @@ def _default_friend_summary_close_xy(runtime: Runtime) -> tuple[int, int]:
 
 
 def dismiss_fishing_blocking_popup(
-    runtime: Runtime,
+    runtime: RuntimeProtocol,
     frame: Frame | None = None,
     *,
     max_steps: int = 6,
@@ -2999,6 +3279,7 @@ def dismiss_fishing_blocking_popup(
     curr = runtime.capture() if frame is None else frame
 
     dismissed_any = False
+    card_attempts = 0
     friend_summary_attempts = 0
     guide_attempts = 0
     guide_hint_logged = False
@@ -3111,11 +3392,41 @@ def dismiss_fishing_blocking_popup(
             continue
 
         if kind == "monthly_card" and defer_monthly_card_with_skip:
-            # A full-screen guide can intercept the monthly card's usual click.
-            # Give that stack to the bounded recovery loop instead of clicking through it.
-            hits = runtime.ocr(roi=FULL_ROI, frame=curr)
-            if any(normalize_english_ocr_text(hit.text) in _OVERLAY_SKIP_BUTTONS for hit in hits):
+            # Coastal patrol hands stacked guides to the full-screen recovery loop.
+            # Keep this path bounded too: clicking is not proof of dismissal.
+            if card_attempts >= _DAILY_CARD_MAX_CLICKS:
                 return (False, curr)
+            hits = runtime.ocr(roi=FULL_ROI, frame=curr)
+            labels = [_overlay_label(hit.text) for hit in hits]
+            if runtime.stopped or _OVERLAY_SKIP_BUTTONS.intersection(labels):
+                return (False, curr)
+            target_xy = _daily_card_target(hits, labels, retry=card_attempts > 0)
+            if target_xy is None:
+                return (False, curr)
+            clicked = runtime.click(*target_xy, post_delay=0.75, hold_alt=card_attempts > 0)
+            card_attempts += 1
+            if runtime.stopped:
+                return (False, curr)
+            curr = runtime.capture()
+            if not clicked:
+                return (False, curr)
+            prev_overlay_kind = None
+            same_overlay_attempts = 0
+            # The next pass only scans limited ROIs. Check the whole new frame for risks
+            # before allowing any follow-up action or reporting a successful dismissal.
+            remaining = runtime.ocr(roi=FULL_ROI, frame=curr)
+            remaining_labels = [_overlay_label(hit.text) for hit in remaining]
+            if runtime.stopped or _OVERLAY_SKIP_BUTTONS.intersection(remaining_labels):
+                return (False, curr)
+            remaining_kind = _matches_blocking_overlay_texts(hit.text for hit in remaining)
+            if _unknown_overlay_unsafe(remaining_labels):
+                if remaining_kind != "monthly_card" or _daily_card_target(remaining, remaining_labels, retry=True) is None:
+                    return (False, curr)
+            if step == steps - 1:
+                return (remaining_kind is None, curr)
+            runtime.log("检测到月卡/季卡每日领奖提示，已点击并重新检查画面。", detail=True)
+            dismissed_any = True
+            continue
 
         if kind == prev_overlay_kind:
             same_overlay_attempts += 1
@@ -3134,7 +3445,7 @@ def dismiss_fishing_blocking_popup(
             runtime.click(*BLOCKING_DISMISS_ALT_POINTS[alt_idx], post_delay=0.75, hold_alt=True)
 
         dismissed_any = True
-        label = "种星月卡每日福利弹窗" if kind == "monthly_card" else "获得物品/提示弹窗"
+        label = "月卡/季卡每日领奖弹窗" if kind == "monthly_card" else "获得物品/提示弹窗"
         runtime.log(f"检测到{label}遮挡画面，已自动点击领取/关闭并继续挂机。", detail=True)
         curr = runtime.capture()
     return (dismissed_any, curr)
@@ -3155,10 +3466,18 @@ _UNKNOWN_OVERLAY_ENGLISH_FORBIDDEN_RE = re.compile(
 )
 
 
+def _overlay_label(text: str) -> str:
+    """Fold OCR gaps in a whole Skip label without joining other English words."""
+    label = normalize_english_ocr_text(text)
+    compact = label.replace(" ", "")
+    return compact if compact in _OVERLAY_SKIP_BUTTONS else label
+
+
 def _unknown_overlay_unsafe(labels: Sequence[str]) -> bool:
     joined = " ".join(labels)
+    compact = joined.replace(" ", "")
     return bool(
-        any(word in joined for word in _UNKNOWN_OVERLAY_FORBIDDEN)
+        any(word in compact for word in _UNKNOWN_OVERLAY_FORBIDDEN)
         or _ENGLISH_OVERLAY_FORBID_RE.search(joined)
         or _UNKNOWN_OVERLAY_ENGLISH_FORBIDDEN_RE.search(joined)
     )
@@ -3178,6 +3497,45 @@ def _unknown_overlay_button_xy(
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
+def _daily_card_target(
+    hits: Sequence[OCRHit], labels: Sequence[str], *, retry: bool,
+) -> tuple[int, int] | None:
+    """Prefer one verified bottom prompt. Only daily titles justify a missing prompt."""
+    compact = [label.replace(" ", "") for label in labels]
+    x, y, w, h = BLOCKING_MODAL_ROI
+    titles = {
+        label.removeprefix("loomixco") for hit, label in zip(hits, compact)
+        if hit.score >= 0.70 and x <= hit.center[0] < x + w and y <= hit.center[1] < y + h
+    }
+    titled = bool(titles.intersection(_DAILY_CARD_TITLES)) or {"种星月卡", "每日福利"} <= titles
+    # Only a time-left notice on a verified card can be ignored, never a renewal action.
+    checked = [
+        label for label, key in zip(labels, compact)
+        if not (titled and re.fullmatch(r"剩余[0-9]+天可?(?:前往)?续费", key))
+    ]
+    if _unknown_overlay_unsafe(checked):
+        return None
+    renewal_hint = len(checked) != len(labels)
+    english = " ".join(labels)
+    english_card = "planet nurturing pass" in english and "daily reward" in english
+    prompts = [
+        hit for hit, label, key in zip(hits, labels, compact)
+        if key in _DAILY_CARD_PROMPTS or (english_card and _ENGLISH_OVERLAY_PROMPT_RE.fullmatch(label))
+    ]
+    if prompts:
+        if len(prompts) != 1:
+            return None
+        hit = prompts[0]
+        x, y, w, h = BLOCKING_PROMPT_ROI
+        bx, by, bw, bh = hit.box
+        if not (hit.score >= 0.70 and 0 < bw <= w and 0 < bh <= 80
+                and 0 <= bx < bx + bw <= 1280 and 0 <= by < by + bh <= 720
+                and x <= hit.center[0] < x + w and y <= hit.center[1] < y + h):
+            return None
+        return BLOCKING_DISMISS_POINT if retry and not renewal_hint else hit.center
+    return BLOCKING_DISMISS_POINT if titled and not renewal_hint else None
+
+
 def recover_unknown_fishing_overlay(
     runtime: Runtime,
     frame: Frame,
@@ -3186,6 +3544,7 @@ def recover_unknown_fishing_overlay(
 ) -> bool:
     """Recheck the HUD after at most five OCR rounds; never click without a safe label."""
     skipped_stacked_guide = False
+    claim_attempts = 0
     for _ in range(5):
         if runtime.stopped:
             return False
@@ -3193,23 +3552,31 @@ def recover_unknown_fishing_overlay(
             return True
         xy = None
         skipping_stacked_guide = False
+        claiming_card = False
         if not is_map_overlay_frame(frame):
             hits = runtime.ocr(roi=FULL_ROI, frame=frame)
             texts = [hit.text for hit in hits]
-            labels = [normalize_english_ocr_text(t) for t in texts]
-            if not _unknown_overlay_unsafe(labels):
-                monthly_card = _matches_blocking_overlay_texts(texts) == "monthly_card"
-                if monthly_card and _OVERLAY_SKIP_BUTTONS.intersection(labels):
-                    xy = _unknown_overlay_button_xy(hits, labels, _OVERLAY_SKIP_BUTTONS)
-                    skipping_stacked_guide = xy is not None
-                elif monthly_card and skipped_stacked_guide:
-                    # The upper Skip button is absent on this fresh frame. Claim the
-                    # now-visible daily reward using the existing monthly-card point.
-                    xy = BLOCKING_DISMISS_POINT
-                elif not monthly_card:
-                    xy = _unknown_overlay_button_xy(hits, labels, _UNKNOWN_OVERLAY_ACTIONS)
+            labels = [_overlay_label(t) for t in texts]
+            kind = _matches_blocking_overlay_texts(texts)
+            if kind == "monthly_card":
+                if _OVERLAY_SKIP_BUTTONS.intersection(labels):
+                    # A verified claim can excuse a time-left reminder, not a purchase
+                    # action. While the guide is visible, only its Skip button is eligible.
+                    if not _unknown_overlay_unsafe(labels) or _daily_card_target(hits, labels, retry=False) is not None:
+                        xy = _unknown_overlay_button_xy(hits, labels, _OVERLAY_SKIP_BUTTONS)
+                        skipping_stacked_guide = xy is not None
+                elif claim_attempts < _DAILY_CARD_MAX_CLICKS:
+                    xy = _daily_card_target(hits, labels, retry=skipped_stacked_guide or claim_attempts > 0)
+                    claiming_card = xy is not None
+            elif not _unknown_overlay_unsafe(labels):
+                actions = _UNKNOWN_OVERLAY_ACTIONS
+                if claim_attempts and kind == "reward_overlay" and {"获得物品", "恭喜获得"}.intersection(labels):
+                    actions = actions.union(_REWARD_CONTINUE_PROMPTS)
+                xy = _unknown_overlay_button_xy(hits, labels, actions)
         if runtime.stopped:
             return False
+        if claiming_card:
+            claim_attempts += 1
         if xy is not None and runtime.click(*xy, post_delay=0.45, hold_alt=True):
             skipped_stacked_guide |= skipping_stacked_guide
         else:

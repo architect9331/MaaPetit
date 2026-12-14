@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 
@@ -339,7 +339,102 @@ class CatchOcrFilteringTests(unittest.TestCase):
         )
         self.assertEqual(info, fv_mod.CatchOcrResult(name="青鱼", is_radiant=True))
 
-    def test_radiant_toast_saves_the_matching_frame_without_recapturing(self) -> None:
+    def test_radiant_dialogue_saves_original_pixels_and_restores_scale(self) -> None:
+        evidence = np.full((720, 1280, 3), 42, dtype=np.uint8)
+        for height in (1080, 1200):
+            with self.subTest(height=height), tempfile.TemporaryDirectory() as tmp:
+                raw = np.full((height, 1920, 3), 127, dtype=np.uint8)
+                raw[1, 1] = (5, 17, 33)
+                controller = Mock(resolution=(1920, height), cached_image=raw)
+                controller.post_screencap.return_value.wait.return_value.succeeded = True
+                rt = SimpleNamespace(controller=controller, log=Mock())
+                fv_mod._save_radiant_screenshot(rt, evidence, Path(tmp))
+                path, = Path(tmp).glob("*.png")
+                saved = fv_mod.cv2.imdecode(np.fromfile(path, dtype=np.uint8), fv_mod.cv2.IMREAD_COLOR)
+                self.assertEqual(saved.shape, raw.shape)
+                np.testing.assert_array_equal(saved[:-60], raw[:-60])
+                self.assertFalse(saved[-1, -1].any())
+                self.assertTrue(raw[-1, -1].all())
+                self.assertEqual(controller.method_calls, [
+                    call.set_screenshot_use_raw_size(True), call.post_screencap(), call.set_screenshot_use_raw_size(False),
+                ])
+
+    def test_original_capture_falls_back_without_leaving_raw_mode_on(self) -> None:
+        evidence = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for case in ("same_size", "unavailable", "unsupported", "failed", "mismatch", "exception"):
+            with self.subTest(case=case), patch.object(fv_mod, "save_image") as save:
+                resolution = {"same_size": (1280, 720), "unavailable": (0, 0)}.get(case, (1920, 1080))
+                controller = Mock(resolution=resolution, cached_image=evidence.copy())
+                controller.set_screenshot_use_raw_size.return_value = case != "unsupported"
+                controller.post_screencap.return_value.wait.return_value.succeeded = case != "failed"
+                if case == "exception":
+                    controller.post_screencap.side_effect = RuntimeError("capture failed")
+                rt = SimpleNamespace(controller=controller, log=Mock())
+                fv_mod._save_radiant_screenshot(rt, evidence, Path("unused"))
+                self.assertIs(save.call_args.args[1], evidence)
+                toggles = controller.set_screenshot_use_raw_size.call_args_list
+                if case in ("same_size", "unavailable", "unsupported"):
+                    controller.post_screencap.assert_not_called()
+                    self.assertEqual(toggles, [call(True)] if case == "unsupported" else [])
+                else:
+                    self.assertEqual(toggles, [call(True), call(False)])
+
+    def test_original_capture_checks_foreground_before_switching_scale(self) -> None:
+        controller = Mock(resolution=(1920, 1080))
+        rt = SimpleNamespace(controller=controller, log=Mock())
+        with patch("maapetit.agent.daily.runtime.active_session") as active, patch.object(fv_mod, "save_image"):
+            active.return_value.wait.side_effect = tc_mod.TaskStopped()
+            with self.assertRaises(tc_mod.TaskStopped):
+                fv_mod._save_radiant_screenshot(rt, np.zeros((720, 1280, 3), np.uint8), Path("unused"))
+        controller.set_screenshot_use_raw_size.assert_not_called()
+        controller.post_screencap.assert_not_called()
+
+    def test_original_capture_restores_scale_and_propagates_stop(self) -> None:
+        controller = Mock(resolution=(1920, 1080))
+        controller.post_screencap.side_effect = tc_mod.TaskStopped()
+        rt = SimpleNamespace(controller=controller, log=Mock())
+        with self.assertRaises(tc_mod.TaskStopped):
+            fv_mod._save_radiant_screenshot(rt, np.zeros((720, 1280, 3), np.uint8), Path("unused"))
+        self.assertEqual(controller.set_screenshot_use_raw_size.call_args_list, [call(True), call(False)])
+
+    def test_radiant_toast_uses_original_only_while_visible(self) -> None:
+        evidence = np.zeros((720, 1280, 3), dtype=np.uint8)
+        evidence[398:408, 70:125] = 255
+        fv_mod.cv2.circle(evidence, (43, 411), 15, (255, 255, 255), -1)
+        for visible in (True, False):
+            with self.subTest(visible=visible), patch.object(fv_mod, "save_image") as save:
+                raw = fv_mod.cv2.resize(evidence, (2560, 1440)) if visible else np.zeros((1440, 2560, 3), np.uint8)
+                controller = Mock(resolution=(2560, 1440), cached_image=raw)
+                controller.post_screencap.return_value.wait.return_value.succeeded = True
+                rt = _FakeRuntime({fv_mod.CATCH_TOAST_ROI: [_FakeHit("青鱼（焕彩）", (68, 400, 100, 22), 0.99)]})
+                rt.controller = controller
+                rt.log = Mock()
+                fv_mod.recognize_catch_info(rt, toast_frames=(evidence,), screenshot_dir=Path("unused"), mask_screenshot_uid=False)
+                save.assert_called_once()
+                self.assertIs(save.call_args.args[1], raw if visible else evidence)
+                self.assertFalse(save.call_args.kwargs["full_frame"])
+
+    def test_letterboxed_radiant_toast_keeps_native_pixels_and_masks_content_uid(self) -> None:
+        raw = np.zeros((1600, 2560, 3), np.uint8)
+        content = raw[80:-80]
+        content[:] = 45
+        # The top of the toast text band falls outside the ROI if the bars are resized with it.
+        content[792:798, 140:250] = 255
+        fv_mod.cv2.circle(content, (86, 822), 30, (255, 255, 255), -1)
+        content[-40:, -280:] = 240
+        evidence = fv_mod.cv2.resize(content, (1280, 720), interpolation=fv_mod.cv2.INTER_AREA)
+        controller = Mock(resolution=(2560, 1600), cached_image=raw)
+        controller.post_screencap.return_value.wait.return_value.succeeded = True
+        rt = SimpleNamespace(controller=controller, log=Mock())
+        with tempfile.TemporaryDirectory() as tmp:
+            fv_mod._save_radiant_screenshot(rt, evidence, Path(tmp), toast=True)
+            path, = Path(tmp).glob("*.png")
+            saved = fv_mod.cv2.imdecode(np.fromfile(path, np.uint8), fv_mod.cv2.IMREAD_COLOR)
+        expected = content.copy()
+        expected[-40:, -280:] = 0
+        np.testing.assert_array_equal(saved, expected)
+
+    def test_radiant_toast_preserves_evidence_without_controller(self) -> None:
         frame = np.full((720, 1280, 3), 127, dtype=np.uint8)
         rt = _FakeRuntime({fv_mod.CATCH_TOAST_ROI: [
             _FakeHit("Regal Tang (Radiant) x1", (68, 400, 160, 22), 0.99),
@@ -1115,6 +1210,94 @@ class FishingStatsMultiAccountUidTests(unittest.TestCase):
             day_doc = next(iter(doc["days"].values()))
             self.assertEqual(day_doc["sessions"][0]["new_catches"], 1)
 
+    def test_account_resolver_repairs_truncated_uids_and_guards_switching(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fish_cn = root / "config" / "fishing_stats" / "CN" / "102337275.json"
+            fish_cn.parent.mkdir(parents=True, exist_ok=True)
+            fish_cn.write_text("{}", encoding="utf-8")
+
+            resolver = fs_mod.ResidentAccountResolver(root=root)
+            # Right-edge OCR truncation uniquely matching an existing local UID repairs immediately.
+            self.assertEqual(resolver.resolve("CN:102337"), "CN:102337275")
+            self.assertEqual(resolver.resolve("CN:10233727"), "CN:102337275")
+            self.assertEqual(resolver.resolve("CN:102337"), "CN:102337275")
+            # A single noisy read of a different UID must not switch accounts.
+            self.assertEqual(resolver.resolve("CN:200000002"), "CN:102337275")
+            # A second consecutive hit of the new 9-digit UID confirms the switch.
+            self.assertEqual(resolver.resolve("CN:200000002"), "CN:200000002")
+
+            # Ambiguous prefix matching multiple local accounts is ignored rather than creating a stub file.
+            other_cn = root / "config" / "fishing_stats" / "CN" / "102337999.json"
+            other_cn.write_text("{}", encoding="utf-8")
+            ambig = fs_mod.ResidentAccountResolver(root=root)
+            self.assertIsNone(ambig.resolve("CN:102337"))
+
+            # On a clean directory, a single truncated <9-digit read is suppressed until confirmed or full.
+            empty_root = root / "empty"
+            empty_root.mkdir()
+            fresh = fs_mod.ResidentAccountResolver(root=empty_root)
+            self.assertIsNone(fresh.resolve("CN:102337"))
+            self.assertEqual(fresh.resolve("CN:102337275"), "CN:102337275")
+            self.assertEqual(fresh.resolve("CN:10233727"), "CN:102337275")
+
+    def test_account_resolver_guards_trailing_noise_and_resets_pending_on_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            resolver = fs_mod.ResidentAccountResolver(root=root)
+
+            # Confirm a full 9-digit UID first.
+            self.assertEqual(resolver.resolve("CN:102337275"), "CN:102337275")
+
+            # A single frame with a trailing OCR noise digit (10 digits, unknown) must NOT hijack.
+            self.assertEqual(resolver.resolve("CN:1023372750"), "CN:102337275")
+            # A truncated prefix of the current UID confirms we are still on the same account
+            # and clears pending switch hits so non-consecutive noise cannot accumulate.
+            self.assertEqual(resolver.resolve("CN:10233727"), "CN:102337275")
+            self.assertEqual(resolver.resolve("CN:1023372750"), "CN:102337275")
+            # Reading the real 9-digit UID back also clears pending hits.
+            self.assertEqual(resolver.resolve("CN:102337275"), "CN:102337275")
+            self.assertEqual(resolver.resolve("CN:1023372750"), "CN:102337275")
+            # Only two consecutive reads of the new 10-digit UID confirm a switch.
+            self.assertEqual(resolver.resolve("CN:1023372750"), "CN:1023372750")
+
+            # Non-consecutive unrelated UID separated by a truncated prefix does not switch.
+            other_res = fs_mod.ResidentAccountResolver(root=root)
+            self.assertEqual(other_res.resolve("CN:102337275"), "CN:102337275")
+            self.assertEqual(other_res.resolve("CN:200000002"), "CN:102337275")
+            self.assertEqual(other_res.resolve("CN:102337"), "CN:102337275")
+            self.assertEqual(other_res.resolve("CN:200000002"), "CN:102337275")
+            self.assertEqual(other_res.resolve("CN:200000002"), "CN:200000002")
+
+            # A short (<9-digit) confirmed UID still upgrades to its full UID in a single frame.
+            short_res = fs_mod.ResidentAccountResolver(root=root)
+            self.assertIsNone(short_res.resolve("CN:102337"))
+            self.assertIsNone(short_res.resolve("CN:102337"))
+            self.assertEqual(short_res.resolve("CN:102337"), "CN:102337")
+            self.assertEqual(short_res.resolve("CN:102337275"), "CN:102337275")
+
+            # A known longer UID already on disk still upgrades in a single frame.
+            known_long = root / "config" / "fishing_stats" / "CN" / "1023372750.json"
+            known_long.parent.mkdir(parents=True, exist_ok=True)
+            known_long.write_text("{}", encoding="utf-8")
+            known_res = fs_mod.ResidentAccountResolver(root=root)
+            known_res.confirmed_key = "CN:102337275"
+            self.assertEqual(known_res.resolve("CN:1023372750"), "CN:1023372750")
+
+            # Cold-start resolve() only scans the stats directory once.
+            scan_calls = 0
+            orig_list = fs_mod.list_known_account_uids
+
+            def _counting_list(scan_root=None):
+                nonlocal scan_calls
+                scan_calls += 1
+                return orig_list(scan_root)
+
+            with patch.object(fs_mod, "list_known_account_uids", side_effect=_counting_list):
+                cold_res = fs_mod.ResidentAccountResolver(root=root)
+                self.assertIsNone(cold_res.resolve("CN:999888"))
+                self.assertEqual(scan_calls, 1)
+
 
 class FishingStatsLegacyMigrationTests(unittest.TestCase):
     @staticmethod
@@ -1423,6 +1606,516 @@ class FishingStatsLegacyMigrationTests(unittest.TestCase):
             self.assertFalse(fs_mod.migrate_legacy_default_ledger("CN:100000001", root=root3))
             self.assertTrue(fs_mod.stats_path(root3, "default").is_file())
             self.assertFalse(fs_mod.stats_path(root3, "CN:100000001").exists())
+
+
+class StaleRunningSessionReconciliationTests(unittest.TestCase):
+    def test_new_running_session_marks_same_day_stale_running_interrupted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fs_mod.upsert_fishing_session(
+                session_id="crash-1",
+                mode="coastal",
+                started_at="2026-04-17T10:00:00+08:00",
+                day_key="2026-04-17",
+                casts=12,
+                catches=10,
+                duration_secs=300,
+                status="running",
+                fish={"沙丁鱼": 10},
+                root=root,
+            )
+            before_doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            crash_updated_at = before_doc["days"]["2026-04-17"]["sessions"][0]["updated_at"]
+
+            fs_mod.upsert_fishing_session(
+                session_id="live-2",
+                mode="coastal",
+                started_at="2026-04-17T12:00:00+08:00",
+                day_key="2026-04-17",
+                casts=5,
+                catches=5,
+                duration_secs=120,
+                status="running",
+                fish={"红衫鱼": 5},
+                root=root,
+            )
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            sessions = doc["days"]["2026-04-17"]["sessions"]
+            self.assertEqual(len(sessions), 2)
+            self.assertEqual(sessions[0]["session_id"], "crash-1")
+            self.assertEqual(sessions[0]["status"], "interrupted")
+            self.assertEqual(sessions[0]["ended_at"], crash_updated_at)
+            self.assertEqual(sessions[1]["session_id"], "live-2")
+            self.assertEqual(sessions[1]["status"], "running")
+            self.assertIsNone(sessions[1]["ended_at"])
+            self.assertEqual(
+                sum(1 for s in sessions if s["status"] == "running"),
+                1,
+            )
+
+    def test_cross_day_stale_running_session_marked_interrupted_on_next_day_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fs_mod.upsert_fishing_session(
+                session_id="power-loss-yesterday",
+                mode="spot",
+                started_at="2026-04-16T22:00:00+08:00",
+                day_key="2026-04-16",
+                casts=20,
+                catches=18,
+                duration_secs=600,
+                status="running",
+                fish={"沙丁鱼": 18},
+                root=root,
+            )
+            fs_mod.upsert_fishing_session(
+                session_id="today-live",
+                mode="coastal",
+                started_at="2026-04-17T08:00:00+08:00",
+                day_key="2026-04-17",
+                casts=8,
+                catches=7,
+                duration_secs=240,
+                status="running",
+                fish={"红衫鱼": 7},
+                root=root,
+            )
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            old_session = doc["days"]["2026-04-16"]["sessions"][0]
+            new_session = doc["days"]["2026-04-17"]["sessions"][0]
+            self.assertEqual(old_session["status"], "interrupted")
+            self.assertIsNotNone(old_session["ended_at"])
+            self.assertEqual(new_session["status"], "running")
+            self.assertIsNone(new_session["ended_at"])
+            self.assertEqual(doc["totals"]["total_sessions"], 2)
+            self.assertEqual(doc["totals"]["completed_sessions"], 0)
+
+    def test_newer_completed_session_marks_older_running_interrupted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fs_mod.upsert_fishing_session(
+                session_id="stale-run",
+                mode="coastal",
+                started_at="2026-04-17T09:00:00+08:00",
+                day_key="2026-04-17",
+                casts=6,
+                catches=5,
+                duration_secs=180,
+                status="running",
+                root=root,
+            )
+            fs_mod.upsert_fishing_session(
+                session_id="done-later",
+                mode="coastal",
+                started_at="2026-04-17T10:00:00+08:00",
+                ended_at="2026-04-17T10:30:00+08:00",
+                day_key="2026-04-17",
+                casts=30,
+                catches=28,
+                duration_secs=1800,
+                status="completed",
+                root=root,
+            )
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            sessions = doc["days"]["2026-04-17"]["sessions"]
+            self.assertEqual(sessions[0]["status"], "interrupted")
+            self.assertIsNotNone(sessions[0]["ended_at"])
+            self.assertEqual(sessions[1]["status"], "completed")
+            self.assertEqual(doc["totals"]["completed_sessions"], 1)
+
+    def test_repeated_flushes_keep_single_active_session_running(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tracker = fs_mod.FishingSessionTracker(
+                "coastal",
+                record_harvest=True,
+                root=root,
+                min_flush_interval_s=0.0,
+            )
+            tracker.record_catch("沙丁鱼", casts=1)
+            tracker.flush(force=True)
+            tracker.record_catch("红衫鱼", casts=2)
+            tracker.flush(force=True)
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            day_doc = next(iter(doc["days"].values()))
+            self.assertEqual(len(day_doc["sessions"]), 1)
+            self.assertEqual(day_doc["sessions"][0]["status"], "running")
+            self.assertIsNone(day_doc["sessions"][0]["ended_at"])
+
+    def test_legacy_migration_reconciles_stale_running_session(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fs_mod.upsert_fishing_session(
+                session_id="legacy-crash",
+                mode="spot",
+                started_at="2026-04-15T20:00:00+08:00",
+                day_key="2026-04-15",
+                casts=10,
+                catches=9,
+                duration_secs=300,
+                status="running",
+                root=root,
+                account_key="default",
+            )
+            # Newer UID session triggers legacy merge.
+            fs_mod.upsert_fishing_session(
+                session_id="uid-completed",
+                mode="coastal",
+                started_at="2026-04-16T09:00:00+08:00",
+                ended_at="2026-04-16T09:30:00+08:00",
+                day_key="2026-04-16",
+                casts=20,
+                catches=19,
+                duration_secs=1800,
+                status="completed",
+                root=root,
+                account_key="CN:100000001",
+            )
+
+            doc = json.loads(fs_mod.stats_path(root, "CN:100000001").read_text(encoding="utf-8"))
+            self.assertEqual(doc["days"]["2026-04-15"]["sessions"][0]["status"], "interrupted")
+            self.assertIsNotNone(doc["days"]["2026-04-15"]["sessions"][0]["ended_at"])
+            self.assertEqual(doc["days"]["2026-04-16"]["sessions"][0]["status"], "completed")
+
+
+class FishingStatsPollutedNewCatchesCleanupTests(unittest.TestCase):
+    @staticmethod
+    def _write_raw_ledger(
+        root: Path,
+        *,
+        account_key: str,
+        days_sessions: dict[str, list[dict[str, object]]],
+        migrations: list[str] | None = None,
+    ) -> Path:
+        days: dict[str, dict[str, object]] = {}
+        for day_key, sessions in days_sessions.items():
+            days[day_key] = fs_mod._recompute_day({"sessions": sessions})
+        doc: dict[str, object] = {
+            "schema_version": fs_mod.SCHEMA_VERSION,
+            "scope": "fishing_stats",
+            "account_key": account_key,
+            "updated_at": "2026-12-11T10:00:00+08:00",
+            "totals": fs_mod._recompute_totals(days),
+            "days": days,
+        }
+        if migrations is not None:
+            doc["migrations"] = migrations
+        path = fs_mod.stats_path(root, account_key)
+        fs_mod.write_json(path, doc)
+        return path
+
+    @staticmethod
+    def _make_session(
+        session_id: str,
+        *,
+        mode: str = "coastal",
+        started_at: str = "2026-12-11T01:00:00+08:00",
+        updated_at: str | None = None,
+        catches: int,
+        new_catches: int,
+        fish: dict[str, int] | None = None,
+        radiant_fish: dict[str, int] | None = None,
+    ) -> dict[str, object]:
+        stamp = updated_at or started_at
+        entry: dict[str, object] = {
+            "id": f"day-{session_id}",
+            "session_id": session_id,
+            "mode": mode,
+            "started_at": started_at,
+            "updated_at": stamp,
+            "ended_at": stamp,
+            "duration_secs": 600,
+            "status": "completed",
+            "stop_reason": "",
+            "casts": max(catches, 1),
+            "catches": catches,
+            "gold_catches": 0,
+            "new_catches": new_catches,
+            "eats": 0,
+            "escaped": 0,
+            "timeouts": 0,
+            "red_pauses": 0,
+            "record_harvest": True,
+            "fish": dict(fish or {}),
+        }
+        if radiant_fish:
+            entry["radiant_fish"] = dict(radiant_fish)
+        return entry
+
+    def test_polluted_sessions_cleaned_with_backup_and_other_fields_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            s_math = self._make_session(
+                "coastal-392",
+                started_at="2026-12-11T00:30:00+08:00",
+                catches=392,
+                new_catches=392,
+                fish={"沙丁鱼": 200, "红衫鱼": 190, "月亮鱼": 2},
+                radiant_fish={"月亮鱼": 1},
+            )
+            s_window = self._make_session(
+                "coastal-25-empty-fish",
+                started_at="2026-12-11T08:00:00+08:00",
+                catches=25,
+                new_catches=25,
+                fish={},
+            )
+            s_partial = self._make_session(
+                "coastal-25-partial-fish",
+                started_at="2026-12-12T08:00:00+08:00",
+                catches=25,
+                new_catches=25,
+                fish={"沙丁鱼": 1, "红衫鱼": 1},
+            )
+            s_normal = self._make_session(
+                "spot-normal-50",
+                mode="spot",
+                started_at="2026-12-11T09:00:00+08:00",
+                catches=50,
+                new_catches=3,
+                fish={"沙丁鱼": 47, "东星斑": 3},
+            )
+            ledger_path = self._write_raw_ledger(
+                root,
+                account_key="CN:100000001",
+                days_sessions={
+                    "2026-12-11": [s_math, s_window, s_normal],
+                    "2026-12-12": [s_partial],
+                },
+            )
+            original_raw = ledger_path.read_text(encoding="utf-8")
+
+            cleaned = fs_mod.cleanup_polluted_new_catches_ledger("CN:100000001", root=root)
+            self.assertEqual(cleaned, 3)
+
+            backups = list(ledger_path.parent.glob("100000001.new-catches-backup-*.json"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), original_raw)
+
+            doc = json.loads(ledger_path.read_text(encoding="utf-8"))
+            self.assertIn(fs_mod.POLLUTED_NEW_CATCHES_MIGRATION_ID, doc["migrations"])
+            self.assertEqual(doc["totals"]["total_catches"], 492)
+            self.assertEqual(doc["totals"]["total_new_catches"], 3)
+            self.assertEqual(doc["totals"]["total_radiant_catches"], 1)
+            self.assertEqual(doc["totals"]["total_gold_rarity_catches"], 2)
+            self.assertEqual(doc["totals"]["total_purple_catches"], 3)
+            self.assertEqual(doc["totals"]["fish"]["沙丁鱼"]["count"], 248)
+            self.assertEqual(doc["totals"]["by_mode"]["coastal"]["new_catches"], 0)
+            self.assertEqual(doc["totals"]["by_mode"]["spot"]["new_catches"], 3)
+            self.assertEqual(doc["days"]["2026-12-11"]["summary"]["new_catches"], 3)
+            self.assertEqual(doc["days"]["2026-12-12"]["summary"]["new_catches"], 0)
+
+    def test_genuine_beginner_normal_and_pre_bug_sessions_are_not_modified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            s_beginner = self._make_session(
+                "spot-beginner-2",
+                mode="spot",
+                started_at="2026-12-11T08:00:00+08:00",
+                catches=2,
+                new_catches=2,
+                fish={"沙丁鱼": 1, "红衫鱼": 1},
+            )
+            s_normal = self._make_session(
+                "coastal-normal-50",
+                started_at="2026-12-11T09:00:00+08:00",
+                catches=50,
+                new_catches=3,
+                fish={"沙丁鱼": 50},
+            )
+            s_pre_bug = self._make_session(
+                "spot-pre-bug-10",
+                mode="spot",
+                started_at="2026-12-10T22:59:59+08:00",  # 14:59:59Z, before window
+                catches=10,
+                new_catches=10,
+                fish={},
+            )
+            ledger_path = self._write_raw_ledger(
+                root,
+                account_key="default",
+                days_sessions={
+                    "2026-12-10": [s_pre_bug],
+                    "2026-12-11": [s_beginner, s_normal],
+                },
+            )
+            before = ledger_path.read_text(encoding="utf-8")
+
+            cleaned = fs_mod.cleanup_polluted_new_catches_ledger("default", root=root)
+            self.assertEqual(cleaned, 0)
+            self.assertEqual(ledger_path.read_text(encoding="utf-8"), before)
+            self.assertEqual(list(ledger_path.parent.glob("default.new-catches-backup-*.json")), [])
+
+    def test_pre_bug_mathematically_impossible_session_is_still_cleaned(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            s_impossible = self._make_session(
+                "pre-bug-impossible",
+                started_at="2026-12-09T10:00:00+08:00",
+                catches=10,
+                new_catches=10,
+                fish={"沙丁鱼": 2, "红衫鱼": 1},  # max_possible = 2 + (10 - 3) = 9 < 10
+            )
+            ledger_path = self._write_raw_ledger(
+                root,
+                account_key="default",
+                days_sessions={"2026-12-09": [s_impossible]},
+            )
+            self.assertEqual(fs_mod.cleanup_polluted_new_catches_ledger("default", root=root), 1)
+            doc = json.loads(ledger_path.read_text(encoding="utf-8"))
+            self.assertEqual(doc["totals"]["total_new_catches"], 0)
+
+    def test_distinct_high_count_and_post_window_sessions_are_not_cleared(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # (a) catches >= 10 with unidentified == 0 (all distinct fish): Rule 1 proves valid,
+            # Rule 2 must NOT override it even inside the beta.1 time window.
+            distinct_10 = {f"测试鱼种{i}": 1 for i in range(1, 11)}
+            s_all_distinct = self._make_session(
+                "spot-all-distinct-10",
+                mode="spot",
+                started_at="2026-12-11T08:00:00+08:00",
+                catches=10,
+                new_catches=10,
+                fish=distinct_10,
+            )
+            # (b) post-window high-count session with unidentified > 0 must NOT be cleared.
+            s_post_window = self._make_session(
+                "coastal-post-window-15",
+                started_at="2026-12-13T00:00:01+08:00",  # 2026-12-12T16:00:01Z, past upper bound
+                catches=15,
+                new_catches=15,
+                fish={},
+            )
+            ledger_path = self._write_raw_ledger(
+                root,
+                account_key="CN:100000001",
+                days_sessions={
+                    "2026-12-11": [s_all_distinct],
+                    "2026-12-13": [s_post_window],
+                },
+            )
+            before = ledger_path.read_text(encoding="utf-8")
+
+            self.assertFalse(fs_mod.is_polluted_new_catches_session(s_all_distinct))
+            self.assertFalse(fs_mod.is_polluted_new_catches_session(s_post_window))
+            self.assertEqual(fs_mod.cleanup_polluted_new_catches_ledger("CN:100000001", root=root), 0)
+            self.assertEqual(ledger_path.read_text(encoding="utf-8"), before)
+            self.assertEqual(list(ledger_path.parent.glob("100000001.new-catches-backup-*.json")), [])
+
+    def test_idempotency_and_post_migration_sessions_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            s_polluted = self._make_session(
+                "coastal-polluted",
+                started_at="2026-12-11T01:00:00+08:00",
+                catches=20,
+                new_catches=20,
+                fish={"沙丁鱼": 20},
+            )
+            ledger_path = self._write_raw_ledger(
+                root,
+                account_key="CN:100000001",
+                days_sessions={"2026-12-11": [s_polluted]},
+            )
+
+            self.assertEqual(fs_mod.cleanup_polluted_new_catches_ledger("CN:100000001", root=root), 1)
+            backups_after_first = list(ledger_path.parent.glob("100000001.new-catches-backup-*.json"))
+            self.assertEqual(len(backups_after_first), 1)
+
+            # Second cleanup must be a no-op with no second backup.
+            self.assertEqual(fs_mod.cleanup_polluted_new_catches_ledger("CN:100000001", root=root), 0)
+            self.assertEqual(len(list(ledger_path.parent.glob("100000001.new-catches-backup-*.json"))), 1)
+
+            # Post-migration session with catches == new_catches == 12 must NOT be mutated
+            # because the ledger is already marked migrated.
+            ok = fs_mod.upsert_fishing_session(
+                session_id="post-migration-12",
+                mode="spot",
+                started_at="2026-12-12T10:00:00+08:00",
+                day_key="2026-12-12",
+                casts=12,
+                catches=12,
+                new_catches=12,
+                duration_secs=300,
+                status="completed",
+                fish={},
+                root=root,
+                account_key="CN:100000001",
+            )
+            self.assertTrue(ok)
+            self.assertEqual(fs_mod.cleanup_polluted_new_catches_ledger("CN:100000001", root=root), 0)
+            doc = json.loads(ledger_path.read_text(encoding="utf-8"))
+            self.assertEqual(doc["totals"]["total_new_catches"], 12)
+            self.assertEqual(len(list(ledger_path.parent.glob("100000001.new-catches-backup-*.json"))), 1)
+
+    def test_upsert_and_legacy_default_merge_trigger_cleanup_automatically(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_raw_ledger(
+                root,
+                account_key="default",
+                days_sessions={
+                    "2026-12-11": [
+                        self._make_session(
+                            "legacy-polluted",
+                            started_at="2026-12-11T01:00:00+08:00",
+                            catches=40,
+                            new_catches=40,
+                            fish={"沙丁鱼": 40},
+                        )
+                    ]
+                },
+            )
+            # Upserting into the first recognized UID merges default.json and cleans polluted new_catches.
+            ok = fs_mod.upsert_fishing_session(
+                session_id="uid-clean-1",
+                mode="coastal",
+                started_at="2026-12-12T09:00:00+08:00",
+                day_key="2026-12-12",
+                casts=5,
+                catches=5,
+                new_catches=1,
+                duration_secs=300,
+                status="completed",
+                fish={"红衫鱼": 5},
+                root=root,
+                account_key="CN:100000001",
+            )
+            self.assertTrue(ok)
+            doc = json.loads(fs_mod.stats_path(root, "CN:100000001").read_text(encoding="utf-8"))
+            self.assertEqual(doc["totals"]["total_catches"], 45)
+            self.assertEqual(doc["totals"]["total_new_catches"], 1)
+            self.assertIn(fs_mod.POLLUTED_NEW_CATCHES_MIGRATION_ID, doc["migrations"])
+
+        with tempfile.TemporaryDirectory() as tmp2:
+            root2 = Path(tmp2)
+            self._write_raw_ledger(
+                root2,
+                account_key="default",
+                days_sessions={
+                    "2026-12-11": [
+                        self._make_session("d-polluted", catches=15, new_catches=15, fish={"沙丁鱼": 15})
+                    ]
+                },
+            )
+            self._write_raw_ledger(
+                root2,
+                account_key="CN:200000002",
+                days_sessions={
+                    "2026-12-11": [
+                        self._make_session("cn-polluted", catches=30, new_catches=30, fish={"红衫鱼": 30})
+                    ]
+                },
+            )
+            res = fs_mod.cleanup_all_polluted_new_catches_ledgers(root=root2)
+            self.assertEqual(res, {"default": 1, "CN:200000002": 1})
+            # Running again returns empty dict.
+            self.assertEqual(fs_mod.cleanup_all_polluted_new_catches_ledgers(root=root2), {})
 
 
 if __name__ == "__main__":

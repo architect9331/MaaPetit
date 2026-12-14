@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
+import { SelectDropdown } from './ui/SelectDropdown';
 import {
   CalendarDays,
   ChevronLeft,
@@ -33,11 +34,12 @@ import {
   saveFishingProfitSettings,
   type FishingProfitSettings,
 } from '@/utils/fishingProfit';
+import { reconcileStaleRunningDays } from '@/utils/fishingSessionStatus';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FishingProfitCard } from './FishingProfitCard';
 import { Segmented } from './ui/FeaturePage';
 
-export type FishingMode = 'spot' | 'coastal' | 'bazaar_bridge' | 'assist';
+export type FishingMode = 'spot' | 'coastal' | 'bazaar_bridge' | 'inland_lake' | 'assist';
 
 export interface FishingModeBucket {
   sessions: number;
@@ -219,9 +221,9 @@ export const MODE_META: Record<
   { label: string; shortLabel: string; desc: string; tone: string }
 > = {
   spot: {
-    label: '定点自动钓鱼',
-    shortLabel: '定点钓鱼',
-    desc: '原地抛竿、可选落点瞄准鱼影与红线控线',
+    label: '定点钓鱼（历史）',
+    shortLabel: '定点（历史）',
+    desc: '仅展示旧版本保存的定点钓鱼记录',
     tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
   },
   coastal: {
@@ -235,6 +237,12 @@ export const MODE_META: Record<
     shortLabel: '街市绕桥',
     desc: '拱桥四点位自动巡游、抢鱼回避与闭环垂钓',
     tone: 'bg-purple-500/15 text-purple-700 dark:text-purple-300',
+  },
+  inland_lake: {
+    label: '鱼塘自动钓鱼',
+    shortLabel: '鱼塘钓鱼',
+    desc: '沿白线 2D 巡逻、轻量语义分割鱼塘水体并自动靠岸抛竿垂钓',
+    tone: 'bg-teal-500/15 text-teal-700 dark:text-teal-300',
   },
   assist: {
     label: '常驻辅助自动提竿',
@@ -374,7 +382,10 @@ export function FishingReportPanel({
   onChangeProfitSettings?: (next: FishingProfitSettings) => void;
 }) {
   const todayKey = petitServerDayKey();
-  const daysMap = data?.stats?.days ?? {};
+  const daysMap = useMemo(
+    () => reconcileStaleRunningDays(data?.stats?.days),
+    [data?.stats?.days],
+  );
   const availableDayKeys = useMemo(() => Object.keys(daysMap).sort(), [daysMap]);
 
   const [internalMonthKey, setInternalMonthKey] = useState<string>(() => todayKey.slice(0, 7));
@@ -450,6 +461,12 @@ export function FishingReportPanel({
     });
   }, [daysMap, knownFishRarity]);
 
+  useEffect(() => {
+    if (!loading && fishFilter !== 'all' && !availableSpecies.some(([name]) => name === fishFilter)) {
+      setFishFilter('all');
+    }
+  }, [availableSpecies, fishFilter, loading]);
+
   const monthTotals = useMemo(() => {
     let casts = 0;
     let catches = 0;
@@ -516,6 +533,10 @@ export function FishingReportPanel({
   }, [daysMap, fishFilter, knownFishRarity, monthDays]);
 
   const selectedDoc = daysMap[selectedDay];
+  const hasSpotHistory = selectedDoc?.sessions?.some((session) => session.mode === 'spot') ?? false;
+  useEffect(() => {
+    if (!loading && modeFilter === 'spot' && !hasSpotHistory) setModeFilter('all');
+  }, [loading, modeFilter, hasSpotHistory]);
 
   const chartPeak = useMemo(() => {
     let maxVal = 1;
@@ -904,7 +925,7 @@ export function FishingReportPanel({
         <section className="flex-1 min-h-56 rounded-[8px] border border-dashed border-border-strong bg-bg-elevated flex flex-col items-center justify-center text-center gap-3 p-8">
           <h2 className="text-base font-bold text-text-primary">暂无钓鱼统计记录</h2>
           <p className="text-[13px] leading-5 text-text-muted max-w-[440px]">
-            开始运行定点钓鱼、海岸巡逻、街市绕桥或常驻自动提竿后，这里会自动累计每日战报、紫金与焕彩产出、以及全周期鱼种排行。
+            开始运行鱼塘钓鱼、海岸巡逻、街市绕桥或常驻自动提竿后，这里会自动累计每日战报、紫金与焕彩产出、以及全周期鱼种排行。
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
             {onNavigateFlows && (
@@ -1195,10 +1216,11 @@ export function FishingReportPanel({
                     ['all', '全部'],
                     ['coastal', '海岸巡逻'],
                     ['bazaar_bridge', '街市绕桥'],
-                    ['spot', '定点钓鱼'],
+                    ['inland_lake', '鱼塘钓鱼'],
+                    ['spot', MODE_META.spot.shortLabel],
                     ['assist', '常驻提竿'],
                   ] as const
-                ).map(([key, label]) => (
+                ).filter(([key]) => key !== 'spot' || hasSpotHistory).map(([key, label]) => (
                   <button
                     key={key}
                     type="button"
@@ -1218,26 +1240,36 @@ export function FishingReportPanel({
               {/* 鱼种筛选栏 */}
               {availableSpecies.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
-                    <Filter className="h-3.5 w-3.5 text-text-muted" />
-                    <select
-                      aria-label="按鱼种筛选"
-                      value={fishFilter}
-                      onChange={(event) => {
-                        const val = event.target.value;
-                        setFishFilter(val);
-                        if (val !== 'all') setMetric('catches');
-                      }}
-                      className="max-w-52 h-8 rounded-[8px] border border-border-strong bg-bg-elevated px-2.5 text-xs text-text-primary outline-none focus:border-accent"
-                    >
-                      <option value="all">全部鱼种</option>
-                      {availableSpecies.map(([name, total]) => (
-                        <option key={name} value={name}>
-                          {formatFishSelectOption(name, total, knownFishRarity[name])}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <SelectDropdown
+                    ariaLabel="按鱼种筛选"
+                    value={fishFilter}
+                    onChange={(val) => {
+                      setFishFilter(val);
+                      if (val !== 'all') setMetric('catches');
+                    }}
+                    align="start"
+                    minMenuWidth={200}
+                    className="min-w-[160px] max-w-60"
+                    triggerClassName="!h-8 !rounded-[8px] !border-border-strong !bg-bg-elevated !px-2.5 !text-xs !text-text-primary"
+                    triggerLeading={<Filter className="h-3.5 w-3.5 text-text-muted" />}
+                    options={[
+                      { value: 'all', label: '全部鱼种' },
+                      ...availableSpecies.map(([name, total]) => {
+                        const rarity = getFishRarity(name, knownFishRarity[name]);
+                        const dotClass =
+                          rarity === 'gold'
+                            ? 'bg-amber-400'
+                            : rarity === 'purple'
+                              ? 'bg-purple-400'
+                              : 'bg-text-muted/60';
+                        return {
+                          value: name,
+                          label: formatFishSelectOption(name, total, rarity),
+                          leading: <span className={`inline-block h-2 w-2 rounded-full ${dotClass}`} />,
+                        };
+                      }),
+                    ]}
+                  />
                   {fishFilter !== 'all' && (
                     <button
                       type="button"
@@ -1347,7 +1379,7 @@ export function FishingReportPanel({
                     <p>
                       {selectedDoc?.sessions?.length
                         ? '当前筛选条件下没有匹配的钓鱼会话，请切换模式或鱼种筛选。'
-                        : `${selectedDay} 暂无钓鱼记录。运行定点钓鱼、海岸巡逻、街市绕桥或常驻自动提竿后将实时记入此处。`}
+                        : `${selectedDay} 暂无钓鱼记录。运行鱼塘钓鱼、海岸巡逻、街市绕桥或常驻自动提竿后将实时记入此处。`}
                     </p>
                   </div>
                 ) : (
@@ -1390,6 +1422,9 @@ export function FishingReportPanel({
                         },
                         profitSettings,
                       );
+                      const sessionEndTime =
+                        session.ended_at ||
+                        (session.status !== 'running' ? session.updated_at : null);
                       return (
                         <div
                           key={session.id}
@@ -1398,7 +1433,11 @@ export function FishingReportPanel({
                           <div className="flex flex-wrap items-center gap-2 text-[13px]">
                             <span className="font-mono text-xs text-text-muted">
                               {formatTimeOnly(session.started_at)}
-                              {session.ended_at ? ` – ${formatTimeOnly(session.ended_at)}` : ' – 进行中'}
+                              {sessionEndTime
+                                ? ` – ${formatTimeOnly(sessionEndTime)}`
+                                : session.status === 'running'
+                                  ? ' – 进行中'
+                                  : ''}
                             </span>
                             <span className="mp-pill mp-pill-accent">{modeInfo.shortLabel}</span>
                             <span className="font-semibold text-text-primary">
@@ -1513,7 +1552,7 @@ export function FishingReportPanel({
               </div>
 
               <p className="text-xs leading-5 text-text-muted">
-                口径说明：按《星布谷地》每日 06:00 游戏日切分，统一记录定点钓鱼、海岸巡逻、星空街市绕桥与常驻辅助自动提竿的实时渔获进度；长挂机会话随钓随存，中途手动停止或异常退出均保留已钓记录。
+                口径说明：按《星布谷地》每日 06:00 游戏日切分，统一记录鱼塘钓鱼、海岸巡逻、星空街市绕桥与常驻辅助自动提竿的实时渔获进度；长挂机会话随钓随存，中途手动停止或异常退出均保留已钓记录。
               </p>
             </div>
           </section>

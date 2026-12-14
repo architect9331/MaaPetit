@@ -19,7 +19,7 @@ pnpm run dev:app
 - `debug` 构建会自动定位仓库根目录，并在缺少 `maafw/` 与 `python/` 时按约定回退到 `.venv/` 中的 `maa/bin` 与 Python 解释器。
 - 修改 `src/maapetit/` 下的 Python 代码无需重启桌面端（任务停止后重跑即生效）；前端走 Vite HMR；Rust 修改自动增量重编重启。
 - Windows 下若《星布谷地》以管理员权限运行，请从管理员终端（或 `sudo pnpm run dev:app`）启动以获取截屏与输入权限。
-- 离线验证：Python `uv run --frozen pytest` · 前端 `cd client && pnpm test` · Rust `cargo test --manifest-path client/src-tauri/Cargo.toml --lib` · 清单校验 `uv run --no-project python scripts/release.py check`。
+- 离线验证：Python `uv run --frozen ty check` 与 `uv run --frozen pytest` · 前端 `cd client && pnpm test` · Rust `cargo test --manifest-path client/src-tauri/Cargo.toml --lib` · 清单校验 `uv run --no-project python scripts/release.py check`。
 
 ## 构建环境要求
 
@@ -36,7 +36,7 @@ pnpm run dev:app
 
 ## Linux 开发与运行（实验性）
 
-Linux 支持桌面客户端（Tauri 2 + WebKitGTK）、Linux 控制器连接与 Python Agent 任务执行；目前不生成 Linux 发行安装包，也不改动 Windows 默认构建链路与 `scripts/build.ps1`。
+Linux 支持桌面客户端（Tauri 2 + WebKitGTK）、Linux 控制器连接与 Python Agent 任务执行；Linux 便携包由独立工作流构建，不使用 Windows 的 `scripts/build.ps1`。
 
 ### 系统依赖
 
@@ -101,7 +101,7 @@ pnpm run build:app                                      # release: client/src-ta
 - **新版界面（#297）的 Linux 实机走查记录**（2026-12-11，Fedora 45 / GNOME Shell 51.1 / Wayland / WebKitGTK 2.54.3 / 3072×1920 @2x）：
   - 已验证：`:has()`、`color-mix()`、`backdrop-filter`、`@container`、`dvh`、`light-dark()`、`oklch()`、`accent-color`、`scrollbar-width` 全部可用；系统深色模式（`gsettings color-scheme prefer-dark`）能被 WebKit 正确感知；中文字形正常无豆腐块；850 / 1024 / 1280 三档窗口宽度均无横向溢出（`scrollWidth == innerWidth`）；原生标题栏下 `--mp-titlebar-height` 恒为 0，引导页与遮罩层对齐正确。
   - **未覆盖**：X11 会话未实测；托盘图标在未装 AppIndicator 扩展的 GNOME 上是否可见未实测；真机 Portal 屏幕捕获授权弹窗未实测。
-- **Linux 暂不发布可安装的更新包**：GitHub Release 只有 Windows 产物（`.github/workflows/build-linux.yml` 为手动触发），Mirror酱对 `os=linux` 返回 `code 8001`。因此 Linux 上「检查更新」只比对版本号，不提供下载/安装入口；发布 Linux 包后把 `client/src/services/updateService.ts` 的 `platformHasInstallableUpdate()` 改回 `true` 即可恢复。
+- **Linux 便携包与更新**：`build-windows.yml` 发布成功后自动调用 `build-linux.yml`，将同一提交构建的 `MaaPetit-*-linux-x86_64.tar.gz` 附加到该 GitHub Release。解压后运行 `./MaaPetit.sh`。客户端的「检查更新」仍只比对版本，不提供下载或安装入口（见 `client/src/services/updateService.ts` 的 `platformHasInstallableUpdate()`）。
 - **Wayland 下全局快捷键不可靠**：`tauri-plugin-global-shortcut` 的 Linux 实现是 X11 `XGrabKey`，抓不到 Wayland 原生窗口的按键，注册会「成功」但按下去没反应。后端启动时会把会话类型注入 `window.__MAAPETIT_SESSION__`，设置页据此在 Wayland 会话下给出提示，建议改用应用内按钮或托盘菜单。鼠标侧键/中键仅 Windows 可用（`set_mouse_hotkeys` 整体在 `#[cfg(windows)]` 内）。
 - 控制器选型、Flatpak 启动器配合 Gamescope 包装以及 Portal 权限排错见[连接、画面与 HDR](../manual/connection.md#linuxgnome-wayland连接与验证)与[常见问题与排障](../manual/faq.md#linuxgnome-wayland常见问题)。
 
@@ -130,7 +130,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Package
 
 1. 验证主机 Python 版本 `>= 3.11`，调用 `python scripts/release.py check` 核对源码清单、三端版本号、JSON/Python 语法与 OCR 模型 SHA-256。
 2. 核对 Node.js `v24.13.0` 与 pnpm `10.28.0`，在 `client/` 下执行 `pnpm install --frozen-lockfile` 与 `pnpm build:app`（调用 `tauri build --no-bundle -- --locked`）。
-3. 按 `build/runtime.lock.json` 从锁定地址下载嵌入式 Python `3.12.10`（核对 SHA-256，缓存在 `.build/downloads/`），再通过 `uv export --frozen --no-default-groups` 与 `uv pip install --target --require-hashes` 安装 6 个锁定 Windows x64 Python wheels，并将 `maafw` / `MaaAgentBinary` wheel 中的原生库直接移至 `maafw/`。
+3. 按 `build/runtime.lock.json` 从锁定地址下载嵌入式 Python `3.12.10`（核对 SHA-256，缓存在 `.build/downloads/`），再通过 `uv export --frozen --no-default-groups` 与 `uv pip install --target --require-hashes` 安装锁定 Windows x64 Python wheels，并将 `maafw` / `MaaAgentBinary` wheel 中的原生库直接移至 `maafw/`。
 4. 在临时 staging 目录组装运行环境，在真实内嵌 Python 下执行 Agent 模块导入与 MaaFramework 资源加载自检（`verify-runtime`），收集第三方依赖许可证，打包完成后自动清理 staging 目录。
 5. 在 `artifacts/` 下产出运行包、源码包、可选传统安装包与校验清单：
    - `artifacts/MaaPetit-v<interface版本>-win-x86_64.zip`：开箱即用的 Windows x64 便携运行包。
@@ -177,9 +177,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Build
 
 - CPython 嵌入式包（`python_embed_sha256`）：按 `.python-version` 推导 `python-{version}-embed-amd64.zip`
 
-根目录 `pyproject.toml` 与 `uv.lock` 作为全部 Python 依赖及 MaaFramework 原生动态库的单一真源（`[project].dependencies` 仅包含 6 个运行时依赖，`pillow` 等发版/开发辅助依赖隔离在 `[dependency-groups]` 中，不会进入运行包）：
+根目录 `pyproject.toml` 与 `uv.lock` 作为全部 Python 依赖及 MaaFramework 原生动态库的单一真源（`[project].dependencies` 仅包含以下运行时依赖，`pillow` 等发版/开发辅助依赖隔离在 `[dependency-groups]` 中，不会进入运行包）：
 
-- `maafw==5.14.2`、`MaaAgentBinary==1.0.1`、`numpy==1.26.4`、`opencv-python==4.10.0.84`、`scipy==1.13.1`、`StrEnum==0.4.15`
+- `maafw==5.14.2`、`maaagentbinary==1.0.1`、`numpy==1.26.4`、`opencv-python==4.10.0.84`
 
 `scripts/release.py`（Windows）与 `scripts/package_linux.py`（Linux）在打包时执行 `uv export --frozen --no-default-groups` 并通过 `uv pip install --target --require-hashes --only-binary :all:` 安装锁定 wheel 与本地 `maapetit` 包，随后将 `site-packages/maa/bin` 与 `MaaAgentBinary` 直接移至运行包根目录的 `maafw/`（零重复下载、零重复副本）。升级 `maafw` 等依赖只需更新 `pyproject.toml` 并执行 `uv lock`；仅升级嵌入式 CPython 版本时需同步更新 `.python-version` 与 `build/runtime.lock.json`。
 
@@ -207,6 +207,6 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Build
 
 已有 ZIP 或干净 staged 目录可单独编包：`python scripts/release.py installer --input artifacts/MaaPetit-v<版本>-win-x86_64.zip`。编译器按 `MAAPETIT_MAKENSIS`、PATH、`NSISDIR`、Program Files 与 `.build/nsis/*/makensis.exe` 查找，脚本不会安装全局软件。GitHub Actions Windows 2022 使用 `Auto`：找到 NSIS 时记录版本并构建安装器，未找到时跳过可选安装器；发布时安装器一并进入 SHA256SUMS 校验。
 
-安装器使用每用户权限，默认目录为 `%LOCALAPPDATA%\Programs\MaaPetit`；拒绝磁盘根目录、Temp、Program Files 与 Windows 目录。覆盖升级保留 `config/`、`cache/`、`logs/`、`debug/`，卸载默认也保留用户数据（静默 `/S` 不删除用户数据）。安装前须关闭 MaaPetit；安装向导支持简体中文与英文。
+安装器使用每用户权限，默认目录为 `%LOCALAPPDATA%\Programs\MaaPetit`；拒绝磁盘根目录、Temp、Program Files 与 Windows 目录。覆盖升级保留 `config/`、`cache/`、`logs/`、`debug/`、`debug_exports/`，卸载默认也保留这些目录与系统凭据（静默 `/S` 不删除用户数据与系统凭据、绝不触发 UAC，仍会清理指向当前安装目录的旧版注册表启动项，在非管理员权限下则跳过自启动计划任务清理）。所有交互式卸载（无论是否选择删除数据）都会清理指向当前安装目录的自启动计划任务（必要时触发 UAC）与旧版注册表启动项；仅当选择删除数据时才会移除上述运行期目录，且仅当卸载的是已注册主安装实例时才会一并清理对应项目的系统凭据与配置加密主密钥。安装前须关闭 MaaPetit；安装向导支持简体中文与英文。
 
 自动更新默认每 30 分钟静默检查并下载，可在设置中关闭或选择 15/30/60/360 分钟。顶栏进度环只展示下载状态，就绪后变为下载箭头；点击箭头且无任务运行时才应用并重启。软件内更新始终优先 ZIP/增量补丁，不能把 setup.exe 当成补丁。升级后交互启动显示本次更新日志；首次安装与无人值守自启动不会弹出。

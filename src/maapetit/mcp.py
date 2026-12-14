@@ -37,6 +37,10 @@ class ToolError(Exception):
     """A problem the AI can explain to the user or correct."""
 
 
+class InvalidParamsError(Exception):
+    """The request parameters cannot be passed to an MCP method."""
+
+
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
@@ -179,16 +183,18 @@ def running():
     """Whether the app holds the config. Unknown counts as running, so writes stay safe."""
     if os.name == "nt":
         try:
+            # tasklist can use the Windows code page even in Python's UTF-8 mode.
+            # Only the ASCII image name is needed, so keep the output as bytes.
             res = subprocess.run(
                 ["tasklist", "/FI", "IMAGENAME eq MaaPetit.exe", "/NH"],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True, timeout=10,
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
         except (OSError, subprocess.SubprocessError):
             return True
-        if res.returncode != 0:
+        if res.returncode != 0 or not res.stdout:
             return True
-        return "maapetit.exe" in res.stdout.lower()
+        return b"maapetit.exe" in res.stdout.lower()
     if sys.platform.startswith("linux"):
         return _linux_running()
     return True
@@ -257,16 +263,62 @@ def checked_value(key, definition, value):
     raise ToolError(f"选项 {key} 的类型 {kind} 暂不支持修改。")
 
 
+_BACKUP_SECRETS = {"cdk", "cdkEncrypted", "githubPat", "githubPatEncrypted"}
+_BACKUP_METADATA = {"cdkLast4", "cdkConfigured", "githubPatLast4", "githubPatConfigured"}
+
+
+def _remove_legacy_webhooks(config):
+    settings = config.get("settings")
+    if not isinstance(settings, dict):
+        return
+    had_url = "runResultWebhook" in settings
+    settings.pop("runResultWebhook", None)
+    notification = settings.get("externalNotification")
+    if not isinstance(notification, dict) or not isinstance(notification.get("configs"), list):
+        return
+    channels = notification["configs"]
+    kept = [c for c in channels if not isinstance(c, dict) or c.get("type") != "legacyWebhook"]
+    notification["configs"] = kept
+    if not kept and (channels or had_url) and isinstance(notification.get("delivery"), dict):
+        notification["delivery"]["enable"] = False
+
+
+def _prepare_backup(value, parent=""):
+    """Keep local v2 envelopes for rollback, never copy legacy secrets."""
+    if isinstance(value, list):
+        for item in value:
+            _prepare_backup(item, parent)
+    elif isinstance(value, dict):
+        for key, child in list(value.items()):
+            sensitive = (
+                parent == "encryptedValues"
+                or key in {"runResultWebhook", "appSecret", "sendKey", "headers", "body", "args"}
+                or (key == "url" and (parent != "proxy" or "@" in str(child)))
+            )
+            sealed = isinstance(child, str) and child.startswith("enc:v2:")
+            secret = key in _BACKUP_SECRETS
+            if child and (secret or (sensitive and not sealed)):
+                raise ToolError("旧配置含无法完整备份的敏感字段，请先在桌面端保存配置并关闭软件，再重试。")
+            if secret or key in _BACKUP_METADATA:
+                del value[key]
+            else:
+                _prepare_backup(child, key)
+
+
 def save_config(config):
     """Back up, then replace in one step, so a failure leaves the old file intact."""
     BACKUPS.mkdir(parents=True, exist_ok=True)
     backup = BACKUPS / f"mxu-MaaPetit-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:6]}.json"
-    backup.write_bytes(CONFIG.read_bytes())
+    previous = read_json(CONFIG)
+    _remove_legacy_webhooks(previous)
+    _prepare_backup(previous)
+    backup.write_text(json.dumps(previous, ensure_ascii=False, indent=2), encoding="utf-8")
     for old in sorted(BACKUPS.glob("mxu-MaaPetit-*.json"))[:-MAX_BACKUPS]:
         old.unlink(missing_ok=True)
     handle, temp = tempfile.mkstemp(dir=CONFIG.parent, prefix=".mxu-ai-", suffix=".json")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            _remove_legacy_webhooks(config)
             json.dump(config, stream, ensure_ascii=False, indent=2)
         os.replace(temp, CONFIG)
     except BaseException:
@@ -286,7 +338,7 @@ def get_setup_status(_):
         "version": interface["version"], "app_running": is_running, "config_exists": config is not None,
         "can_write": ALLOW_WRITE and not is_running and config is not None, "write_enabled": ALLOW_WRITE,
         "first_run_notice_confirmed": False, "pages": [],
-        "requirements": ["游戏画面为 16:9 窗口模式，推荐 1920×1080 或 1280×720",
+        "requirements": ["游戏画面为 16:9 窗口模式（推荐 1920×1080 或 1280×720）、16:10 全屏或 21:9 超宽屏；画面配置会按窗口分辨率自动识别",
                          "若游戏以管理员权限运行，请同样以管理员权限启动 MaaPetit",
                          "核对「设置 → 任务设置 → 游戏键位与对话辅助」符合当前操作习惯",
                          "所选任务涉及的界面或地图功能（如星空街市、足迹手册）已在游戏内解锁"],
@@ -627,7 +679,12 @@ def schema(name, entry):
 
 
 def handle(message):
-    method, params = message.get("method"), message.get("params") or {}
+    method = message.get("method")
+    params = message.get("params")
+    if params is None:
+        params = {}
+    elif not isinstance(params, dict):
+        raise InvalidParamsError("params must be an object")
     if method == "initialize":
         return {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
                 "serverInfo": {"name": "maapetit", "version": load_interface()["version"]},
@@ -637,11 +694,25 @@ def handle(message):
     if method == "tools/list":
         return {"tools": [schema(name, entry) for name, entry in tools().items()]}
     if method == "tools/call":
-        entry = tools().get(params.get("name"))
+        name = params.get("name")
+        if not isinstance(name, str):
+            return text_result("工具名 name 需要是字符串。", True)
+        entry = tools().get(name)
         if not entry:
-            return text_result(f"没有工具 {params.get('name')}。", True)
+            return text_result(f"没有工具 {name}。", True)
+        arguments = params.get("arguments")
+        if arguments is None:
+            arguments = {}
+        elif not isinstance(arguments, dict):
+            return text_result("工具参数 arguments 需要是 JSON 对象。", True)
+        handler, _, properties, required = entry
+        for key, value in arguments.items():
+            if value is None and key not in required:
+                continue  # Optional page and section accept null as their default.
+            if properties.get(key, {}).get("type") == "string" and not isinstance(value, str):
+                return text_result(f"{key} 需要是字符串。", True)
         try:
-            return text_result(json.dumps(entry[0](params.get("arguments") or {}), ensure_ascii=False, indent=2))
+            return text_result(json.dumps(handler(arguments), ensure_ascii=False, indent=2))
         except ToolError as error:
             return text_result(str(error), True)
         except KeyError as error:
@@ -672,11 +743,13 @@ def main():
             message = json.loads(line)
         except ValueError:
             continue
-        if "id" not in message:
-            continue  # Notifications need no reply.
+        if not isinstance(message, dict) or "id" not in message:
+            continue  # Ignore non-object frames and notifications.
         reply = {"jsonrpc": "2.0", "id": message["id"]}
         try:
             reply["result"] = handle(message)
+        except InvalidParamsError as error:
+            reply["error"] = {"code": -32602, "message": str(error)}
         except LookupError:
             reply["error"] = {"code": -32601, "message": f"Method not found: {message.get('method')}"}
         print(json.dumps(reply, ensure_ascii=False), flush=True)

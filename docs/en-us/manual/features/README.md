@@ -4,13 +4,15 @@ MaaPetit organizes automation into independent tasks grouped inside preset tabs.
 
 ## Built-in Presets
 
-New installations open with four preset tabs on the top bar:
+Click `+` on the top bar to create a tab from a built-in preset:
 
 | Preset Tab | Default Tasks Included | Typical Use |
 | --- | --- | --- |
 | **Daily Claims** | `Claim Mailbox`, `Event Center Check-In & Rewards`, `Claim Loomi Footprints`, `Claim Encyclopedia`, plus `Close Game` (unchecked by default) | One-click daily check-ins after the `06:00` server reset |
-| **Spot Auto-Fishing** | `Spot Auto-Fishing` | Fixed-spot fishing at freshwater rivers, ponds, or Galactic Bazaar pools |
+| **Pond Auto-Fishing** | `Pond Auto-Fishing` | Follow a [white line along the pond bank](pond-fishing.md) and cast at fish shadows |
+| **Auto-Cooking** | `Auto-Cooking` | Cook common ingredients in batches at a stove |
 | **Coastal Patrol Fishing** | `Coastal Patrol Auto-Fishing` | Hands-free shoreline patrol along home-planet or island beaches |
+| **Auto Tree Chopping** | `Auto Tree Chopping` | Follow a [white-line route](tree-chopping.md) and chop trees at marked spots |
 | **Bazaar Bridge Fishing** | `Galactic Bazaar Bridge Auto-Fishing` | Four-corner H-route patrol on the Galactic Bazaar canal arch bridge |
 
 Click `+` (**New Tab**) on the tab bar to create additional tabs for separate routines. Right-click any tab to rename, duplicate, reorder, or share it via **Export Config** and **Import Config** (clipboard text or `.txt` file).
@@ -39,13 +41,13 @@ Once the main HUD is stable after returning home, the default route moves backwa
 
 Click **Add Task** on the bottom bar to append tasks from four feature groups (**Daily Claims**, **Game Control**, **Fishing, Cooking & Chopping**, and **Experimental Tasks**), **Pre-tasks**, or **Special Tasks**:
 
-![Add Task panel](../../../images/add-task.png)
+![Add Task panel](../../../images/add-task-en.png)
 
 Built-in **Special Tasks** let you chain custom workflow steps between game tasks:
 
 - **Countdown** and **Wait Until**: Pause for a fixed number of seconds, or wait until a target wall-clock time (within 24 hours) before running subsequent rows.
 - **Custom Program** and **Kill Process**: Launch external scripts or helper tools (with optional `Wait for Exit`, `Skip if Running`, and `Launch via cmd`), or terminate a specified process or MaaPetit itself on completion.
-- **System Notification**, **External Notification**, and **Webhook**: Post a local desktop notification, send a custom title and body to the external channels configured under **Settings -> Notifications**, or fire a custom HTTP request mid-queue. External Notification can target all channels, QQ Bot only, Webhook only (including legacy), or ServerChan Max only via **Send To**, supports `{time}`, `{instance}`, and `{project}` placeholders and requires the master switch plus at least one matching channel.
+- **System Notification**, **External Notification**, and **Webhook**: Post a local desktop notification, send a custom title and body to the external channels configured under **Settings -> Notifications**, or fire a custom HTTP request mid-queue. External Notification can target all channels, QQ Bot only, Webhook only, or ServerChan Max only via **Send To**, supports `{time}`, `{instance}`, and `{project}` placeholders and requires the master switch plus at least one matching channel with **Automatic delivery** turned on.
 - **Power Action**: Trigger system `Sleep`, `Turn Off Screen`, `Mute` / `Unmute`, `Restart`, or `Shutdown` after an overnight run finishes.
 
 ## Auto Launch & Auto Close
@@ -55,15 +57,20 @@ Add these from **Add Task -> Game Control** (or **Pre-tasks**) for end-to-end un
 - **Launch Game** (`start_game`, Pre-task): Runs before regular queue items. Leave **Official Launcher Path** empty to auto-detect `launcher.exe` (or browse to it manually). Handles launcher updates, game restarts, and main-screen entry within **Launch Timeout (seconds)** (`30` to `900`, default `900`). The timeout clock pauses automatically whenever the game window loses focus.
 - **Close Game** (`close_game`): Place at the bottom of your queue. **Close Method** defaults to `Graceful close, force kill on timeout (Recommended)` (or `Graceful close only`). Force-termination targets only the specific *Petit Planet* process ID attached to the current session and never kills unrelated windows by name.
 
-## Schedules & External Notifications
+## Schedules & Run Result Notifications
 
 - **Scheduled Tasks**: Click **Schedule** on the bottom bar to add one or more policies by **Repeat Days** and **Start Time** (evaluated in your PC's local timezone). Keep MaaPetit open or enable **Settings -> General -> Minimize to tray on close**. To run tasks automatically after Windows boots, configure **Launch at startup** and **Auto-execute on startup** under **Settings -> General**.
-- **External Notifications**: Enable the master switch under **Settings -> Notifications** and configure Custom Webhook, QQ Bot, ServerChan Max, or legacy Webhook channels. ServerChan Max only needs the SendKey starting with `scx-` from its console. A natural run completion can send a run report, schedule-start failure notice, or fishing summary according to the **send when complete / send when failed** conditions. The **External Notification** special task can also send a custom title and body at any queue position. Manual stops do not trigger run-result notifications. Custom Webhook body templates support `{title}`, `{content}`, and `{time}`; legacy Webhook URLs support `{title}` and `{content}`.
+- **Run result notifications** are available under **Settings → Notifications** in the desktop app. Add a Custom Webhook (POST JSON), a QQ Bot, or ServerChan Max (paste the SendKey starting with `scx-` from its console) and choose when to send results. Upgrading removes legacy GET endpoints without converting them to new channels.
+
+| Only legacy GET configured | Other channels configured |
+| --- | --- |
+| ![Notifications disabled after removal](../../../images/notification-light.png) | ![Custom Webhook and QQ Bot retained](../../../images/notification-dark.png) |
 
 ## Feature Guides
 
 - [Daily Claims & Auto-Navigation](daily.md): Mailbox, Event Center, Loomi Footprints, Encyclopedia, Galactic Bazaar social claims, gift codes, and 3D beacon navigation.
-- [Auto-Fishing](fishing.md): Coastal Patrol, Bazaar Bridge, and Spot fishing modes, golden-rim filters, radiant catch tracking, and safe auto-eat.
+- [Auto-Fishing](fishing.md): Coastal Patrol, Pond Auto-Fishing, and Bazaar Bridge fishing modes, golden-rim filters, radiant catch tracking, and safe auto-eat.
+- [Pond Auto-Fishing](pond-fishing.md): Pondside white-line patrol track layout, closed-loop best practices, options, and troubleshooting.
 - [Auto-Cooking](cooking.md): Batch stovetop cooking with configurable ingredient quality ranges and confirmation handling.
 - [Auto Tree Chopping](tree-chopping.md): Chops trees along a white-line route; route layout and options.
 - [Resident Assist (11 Items)](resident-assist.md): Lightweight helpers for manual exploration, global hotkeys, dialogue menu protection, and pickup filters.

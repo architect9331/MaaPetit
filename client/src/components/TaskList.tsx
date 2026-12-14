@@ -1,3 +1,4 @@
+import { migrateSharedTab } from '@/utils/spotFishingMigration';
 import { useCallback, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -178,7 +179,9 @@ function useImportConfigActions(instanceId: string) {
           : await importTabConfigFromClipboard(projectName);
       if (!result) return;
 
-      const { tabName, payload } = result;
+      const { tabName } = result;
+      const migration = migrateSharedTab(result.payload, useAppStore.getState(), instanceId);
+      const { payload } = migration;
 
       const specialTaskDefs = getAllMxuSpecialTasks().map((t) => t.taskDef);
       const specialTaskOptions = getAllMxuSpecialTasksOptions();
@@ -195,10 +198,6 @@ function useImportConfigActions(instanceId: string) {
             return null;
           }
 
-          const defaultValues =
-            taskDef.option && mergedOptions
-              ? initializeAllOptionValues(taskDef.option, mergedOptions)
-              : {};
           const cleanedValues = mergedOptions
             ? decryptPasswordOptionValues(
                 sanitizeOptionValues(task.optionValues, mergedOptions),
@@ -206,14 +205,15 @@ function useImportConfigActions(instanceId: string) {
                 projectName,
               )
             : {};
+          const mergedValues =
+            taskDef.option && mergedOptions
+              ? initializeAllOptionValues(taskDef.option, mergedOptions, { ...cleanedValues })
+              : cleanedValues;
 
           return {
             ...task,
             id: generateId(),
-            optionValues: {
-              ...defaultValues,
-              ...cleanedValues,
-            },
+            optionValues: mergedValues,
             expanded: true,
           };
         })
@@ -229,6 +229,7 @@ function useImportConfigActions(instanceId: string) {
           resourceName: payload.resourceName,
         }),
         preActions: payload.preActions,
+        ...(migration.migrated && { schedulePolicies: migration.schedulePolicies }),
       });
 
       if (payload.controllerName) {
@@ -238,8 +239,13 @@ function useImportConfigActions(instanceId: string) {
         setSelectedResource(instanceId, payload.resourceName);
       }
 
+      const displayName = tabName || t('instance.defaultName');
       renameInstance(instanceId, tabName);
-      toast.success(t('preset.importSuccess'));
+      if (migration.migrated) {
+        toast.warning(t('config.spotFishingRetired', { names: displayName }));
+      } else {
+        toast.success(t('preset.importSuccess'));
+      }
     } catch (err) {
       const errorType = getImportErrorType(err);
       if (errorType === 'project_mismatch') {
