@@ -4,6 +4,7 @@ mod commands;
 mod events;
 mod mxu_actions;
 mod screenshot_service;
+pub use screenshot_service::{screenshot_subscribe, screenshot_unsubscribe};
 
 pub use commands::library_diagnostics::FailureNotice;
 pub use commands::maa_agent::resolve_agent_exec_path;
@@ -14,7 +15,7 @@ pub use commands::maa_core::{
     find_wlroots_sockets, get_cached_image, get_connection_status, get_resource_hash,
     get_task_status, get_version, init, is_resource_loaded, is_running, load_resource,
     override_pipeline, post_click, post_screencap, release_controller, run_task,
-    screenshot_subscribe, screenshot_unsubscribe, set_hdr_capture_settings, set_resource_dir,
+    set_hdr_capture_settings, set_resource_dir,
     stop_task, ReleaseControllerOutcome, StopOutcome,
 };
 pub use commands::maa_library::{

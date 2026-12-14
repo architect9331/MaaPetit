@@ -74,15 +74,19 @@ pub(super) async fn screenshot_subscribe(
         .and_then(|v| v.as_u64())
         .unwrap_or(1000);
 
-    let handle = tokio::runtime::Handle::current();
-    state.maa_state.screenshot_service.subscribe(
-        state.maa_state.clone(),
+    match maapetit_maa::screenshot_subscribe(
+        state.maa_state,
         instance_id,
         subscriber_id,
         interval_ms,
-        handle,
-    );
-    Json(serde_json::json!({ "ok": true })).into_response()
+    ) {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(error) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"error":error})),
+        )
+            .into_response(),
+    }
 }
 
 /// POST /api/maa/instances/:id/screenshot/unsubscribe
@@ -104,9 +108,8 @@ pub(super) async fn screenshot_unsubscribe(
                 .into_response();
         }
     };
-    state
-        .maa_state
-        .screenshot_service
-        .unsubscribe(&instance_id, &subscriber_id);
-    Json(serde_json::json!({ "ok": true })).into_response()
+    match maapetit_maa::screenshot_unsubscribe(&state.maa_state, &instance_id, &subscriber_id) {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }

@@ -257,6 +257,7 @@ pub struct AllInstanceStates {
 /// 实例运行时状态（持有 MaaFramework 对象句柄）
 #[derive(Default)]
 pub struct InstanceRuntime {
+    pub(crate) stream: Option<crate::screenshot_service::Stream>,
     pub(super) active_run: Option<ActiveRun>,
     pub(super) preparing: bool,
     /// Replaced whenever a connection or reservation supersedes an in-flight attempt.
@@ -413,8 +414,6 @@ pub struct MaaState {
     pub portal_restore_token: Mutex<Option<String>>,
     /// 运行日志缓冲区（前端推送，页面刷新后恢复）
     pub log_buffer: Mutex<LogBuffer>,
-    /// 后端统一截图服务（确保每实例只有一份 post_screencap 在运行）
-    pub screenshot_service: crate::screenshot_service::ScreenshotService,
     /// 开始任务期间对游戏窗口的占用（桌面端与 WebUI 共用），空闲断开时跳过被占用的实例
     pub window_holds: Mutex<super::window_hold::WindowHolds>,
 }

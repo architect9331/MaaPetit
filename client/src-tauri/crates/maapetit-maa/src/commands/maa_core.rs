@@ -1317,6 +1317,7 @@ pub fn release_controller(
         let children = std::mem::take(&mut instance.agent_children);
         // 移到锁外析构，避免与 `handle_task_callback` 产生锁序死锁。
         let old_tasker = instance.tasker.take();
+        instance.stream = None;
         let old_ctrl = instance.controller.take();
         let cleanup_config = instance.controller_config.take().filter(|cfg| {
             !instances
@@ -2205,37 +2206,6 @@ pub fn get_cached_image(state: &MaaState, instance_id: &str) -> Result<String, S
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     let base64_str = STANDARD.encode(&data);
     Ok(format!("data:image/png;base64,{}", base64_str))
-}
-
-/// 订阅实例实时截图的内部实现（须在 tokio 运行时上下文中调用）。
-pub fn screenshot_subscribe(
-    state: Arc<MaaState>,
-    instance_id: String,
-    subscriber_id: String,
-    interval_ms: u64,
-) -> Result<(), String> {
-    let handle = tokio::runtime::Handle::try_current()
-        .map_err(|e| format!("tokio runtime unavailable: {e}"))?;
-    state.screenshot_service.subscribe(
-        state.clone(),
-        instance_id,
-        subscriber_id,
-        interval_ms,
-        handle,
-    );
-    Ok(())
-}
-
-/// 取消实例实时截图订阅的内部实现。
-pub fn screenshot_unsubscribe(
-    state: &MaaState,
-    instance_id: &str,
-    subscriber_id: &str,
-) -> Result<(), String> {
-    state
-        .screenshot_service
-        .unsubscribe(instance_id, subscriber_id);
-    Ok(())
 }
 
 pub fn capture_frame_size(state: &MaaState, instance_id: &str) -> Result<[u32; 2], String> {
