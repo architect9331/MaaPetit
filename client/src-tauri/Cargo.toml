@@ -7,14 +7,15 @@ members = [
     "crates/maapetit-aggregator",
     "crates/maapetit-config",
     "crates/maapetit-core",
-    "crates/maapetit-credentials",
     "crates/maapetit-daemon",
-    "crates/maapetit-hdr",
     "crates/maapetit-maa",
     "crates/maapetit-notification",
-    "crates/maapetit-platform",
+    # Leaf adapters for OS facilities and native SDKs. They do not depend on host policy.
+    "crates/system/credentials",
+    "crates/system/hdr",
+    "crates/system/platform",
+    "crates/system/storage",
     "crates/maapetit-routes",
-    "crates/maapetit-storage",
     "crates/maapetit-telemetry",
     "crates/maapetit-update",
     "crates/maapetit-web",
@@ -28,13 +29,13 @@ maapetit-account = { path = "crates/maapetit-account" }
 maapetit-aggregator = { path = "crates/maapetit-aggregator" }
 maapetit-config = { path = "crates/maapetit-config" }
 maapetit-core = { path = "crates/maapetit-core" }
-maapetit-credentials = { path = "crates/maapetit-credentials" }
-maapetit-hdr = { path = "crates/maapetit-hdr" }
+maapetit-credentials = { path = "crates/system/credentials" }
+maapetit-hdr = { path = "crates/system/hdr" }
 maapetit-maa = { path = "crates/maapetit-maa" }
 maapetit-notification = { path = "crates/maapetit-notification" }
-maapetit-platform = { path = "crates/maapetit-platform" }
+maapetit-platform = { path = "crates/system/platform" }
 maapetit-routes = { path = "crates/maapetit-routes" }
-maapetit-storage = { path = "crates/maapetit-storage" }
+maapetit-storage = { path = "crates/system/storage" }
 maapetit-telemetry = { path = "crates/maapetit-telemetry" }
 maapetit-update = { path = "crates/maapetit-update" }
 maapetit-web = { path = "crates/maapetit-web" }
