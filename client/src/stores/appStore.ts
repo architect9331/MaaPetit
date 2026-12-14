@@ -9,6 +9,7 @@ import {
 } from '@/services/configService';
 import {
   isPreActionLocked,
+  isInstanceLocked,
   isRecentlyClosedLocked,
   LEGACY_PREACTION_INDEX_PREFIX,
   LEGACY_PREACTION_KEY,
@@ -515,28 +516,29 @@ export const useAppStore = create<AppState>()(
         lockedSecrets: status.lockedSecrets,
         secretStoreError: status.storeError ?? null,
       }),
-    applyLegacyChannelIdRemap: (remap) =>
-      set((state) => {
-        if (remap.size === 0) return state;
-        const configs = state.externalNotification.configs;
-        const next = remapLegacyChannelIds(configs, remap);
-        if (next.every((config, index) => config === configs[index])) return state;
-        return { externalNotification: { ...state.externalNotification, configs: next } };
-      }),
-    resetLockedConfigSecrets: async () => {
-      if (saveTimeout) {
-        clearTimeout(saveTimeout);
-        saveTimeout = null;
-      }
-      if (_activeConfigSave) {
-        try {
-          await _activeConfigSave;
-        } catch {
-          // ignore in-flight save failure before reset
-        }
-      }
+    applyLegacyChannelIdRemap: (remap) => {
+      const prevImporting = _isImportingConfig;
+      _isImportingConfig = true;
       try {
-        const opened = await resetLockedConfigSecretsApi();
+        set((state) => {
+          if (remap.size === 0) return state;
+          const configs = state.externalNotification.configs;
+          const next = remapLegacyChannelIds(configs, remap);
+          if (next.every((config, index) => config === configs[index])) return state;
+          return { externalNotification: { ...state.externalNotification, configs: next } };
+        });
+      } finally {
+        _isImportingConfig = prevImporting;
+      }
+    },
+    resetLockedConfigSecrets: async () => {
+      await flushPendingConfigBeforeCredentialChange();
+      try {
+        const currentState = get();
+        const opened = await resetLockedConfigSecretsApi(
+          currentState.dataPath,
+          currentState.projectInterface?.name,
+        );
         set({
           lockedSecrets: opened.lockedSecrets,
           secretStoreError: opened.storeError ?? null,
@@ -904,10 +906,28 @@ export const useAppStore = create<AppState>()(
           autoStartUpdate.autoStartRemovedInstanceName = instanceToClose?.name;
         }
 
+        const remappedLockedSecrets = state.lockedSecrets.map((entry) => {
+          const scope = entry.scope;
+          if (
+            (scope.kind === 'specialTask' ||
+              scope.kind === 'preAction' ||
+              scope.kind === 'passwordOption') &&
+            scope.container === 'instances' &&
+            scope.instanceId === id
+          ) {
+            return {
+              ...entry,
+              scope: { ...scope, container: 'recentlyClosed' as const },
+            };
+          }
+          return entry;
+        });
+
         return {
           instances: newInstances,
           activeInstanceId: newActiveId,
           recentlyClosed: newRecentlyClosed,
+          lockedSecrets: remappedLockedSecrets,
           ...autoStartUpdate,
         };
       });
@@ -2686,7 +2706,10 @@ export const useAppStore = create<AppState>()(
       const state = get();
       const closedInstance = state.recentlyClosed.find((i) => i.id === id);
       if (!closedInstance) return null;
-      if (isRecentlyClosedLocked(state.lockedSecrets, id)) {
+      if (
+        isRecentlyClosedLocked(state.lockedSecrets, id) ||
+        isInstanceLocked(state.lockedSecrets, id)
+      ) {
         toast.warning(i18n.t('config.lockedRecentlyClosedBlocked'));
         return null;
       }
@@ -3108,6 +3131,8 @@ async function drainConfigSaveQueue(): Promise<boolean> {
     if (serialized === lastFailedSnapshot) {
       return false;
     }
+    const hadLockedBeforeSave = state.lockedSecrets.length > 0;
+    const hadStoreErrorBeforeSave = Boolean(state.secretStoreError);
     const generation = _configPersistenceGeneration;
     const rawRes = await saveConfig(state.dataPath, config, state.projectInterface.name);
     const res =
@@ -3119,21 +3144,35 @@ async function drainConfigSaveQueue(): Promise<boolean> {
       lastFailedSnapshot = serialized;
       if (
         res.errorKind === 'mixedKeyRejected' ||
-        res.errorKind === 'lockedDeleteForbidden'
+        res.errorKind === 'lockedDeleteForbidden' ||
+        res.errorKind === 'staleDegradedView'
       ) {
-        toast.error(res.errorMessage || i18n.t('config.lockedMixedKeyRejected'));
+        if (res.errorKind === 'lockedDeleteForbidden') {
+          toast.error(i18n.t('config.lockedDeleteForbidden'));
+        } else if (res.errorKind === 'mixedKeyRejected') {
+          toast.error(i18n.t('config.lockedMixedKeyRejected'));
+        }
         try {
           const reloaded = await loadConfig(state.dataPath, state.projectInterface.name, {
             allowFallback: false,
           });
+          if (generation !== _configPersistenceGeneration) {
+            return false;
+          }
           const latestState = useAppStore.getState();
           latestState.setLockedSecretStatus({
             lockedSecrets: reloaded.lockedSecrets,
             storeError: reloaded.storeError,
           });
           latestState.importConfig(reloaded.config, { preserveLocalState: true });
+          if (res.errorKind === 'staleDegradedView') {
+            toast.info(i18n.t('config.staleDegradedViewReloaded'));
+          }
         } catch (reloadErr) {
           loggers.config.warn('保存被锁定守卫拒绝后回滚配置失败:', reloadErr);
+          if (res.errorKind === 'staleDegradedView') {
+            toast.error(i18n.t('config.loadFailed'));
+          }
         }
         return false;
       }
@@ -3145,12 +3184,19 @@ async function drainConfigSaveQueue(): Promise<boolean> {
       continue;
     }
     lastFailedSnapshot = null;
+    const exitedDegraded =
+      res.lockedSecrets !== undefined &&
+      ((hadLockedBeforeSave && res.lockedSecrets.length === 0) ||
+        (hadStoreErrorBeforeSave && !res.storeError));
     if (res.lockedSecrets !== undefined && generation === _configPersistenceGeneration) {
       const latestState = useAppStore.getState();
-      latestState.setLockedSecretStatus({
-        lockedSecrets: res.lockedSecrets,
-        storeError: res.storeError ?? null,
-      });
+      // 退出降级模式时等待重载成功后再清空锁定态，避免重载失败却误判已退出降级。
+      if (!exitedDegraded) {
+        latestState.setLockedSecretStatus({
+          lockedSecrets: res.lockedSecrets,
+          storeError: res.storeError ?? null,
+        });
+      }
       // 保存后磁盘数组顺序即新的运行期下标：按上传快照重映射旧版无 id 渠道的合成键，
       // 否则删除前序渠道后下一次保存会按旧下标匹配，导致锁定状态/密文错位。
       if (legacyIdRemapChanged) {
@@ -3169,6 +3215,23 @@ async function drainConfigSaveQueue(): Promise<boolean> {
         legacyIdRemapChanged && res.lockedSecrets !== undefined
           ? JSON.stringify(config)
           : serialized;
+      if (exitedDegraded) {
+        try {
+          const reloaded = await loadConfig(state.dataPath, state.projectInterface.name, {
+            allowFallback: false,
+          });
+          if (generation === _configPersistenceGeneration) {
+            const latestState = useAppStore.getState();
+            latestState.setLockedSecretStatus({
+              lockedSecrets: reloaded.lockedSecrets,
+              storeError: reloaded.storeError,
+            });
+            latestState.importConfig(reloaded.config, { preserveLocalState: true });
+          }
+        } catch (reloadErr) {
+          loggers.config.warn('退出降级模式后重载配置失败:', reloadErr);
+        }
+      }
     }
     lastSaved = true;
     // 普通防抖保存写完后退出，让后续高频改动继续走 500ms 防抖；

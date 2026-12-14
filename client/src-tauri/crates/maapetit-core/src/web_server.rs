@@ -1240,11 +1240,23 @@ async fn handle_get_config(State(state): State<WebState>) -> impl IntoResponse {
     Json(config).into_response()
 }
 
+fn strip_webui_hidden_locks(status: &mut crate::commands::config_secrets::SecretLockStatus) {
+    status.locked_secrets.retain(|entry| {
+        !matches!(
+            entry.scope,
+            crate::commands::config_secrets::LockedSecretScope::ExternalNotification { .. }
+        )
+    });
+}
+
 /// GET /api/config/secret-status
 /// 返回当前配置中被其他账户加密锁定的敏感项清单（绝不返回明文或密文）
 async fn handle_get_config_secret_status(State(state): State<WebState>) -> impl IntoResponse {
     match state.app_config.secret_lock_status() {
-        Ok(status) => Json(status).into_response(),
+        Ok(mut status) => {
+            strip_webui_hidden_locks(&mut status);
+            Json(status).into_response()
+        }
         Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": error })),
@@ -1263,7 +1275,8 @@ async fn handle_put_config(
         return StatusCode::BAD_REQUEST.into_response();
     }
     match state.app_config.save_web_config(new_config) {
-        Ok(lock_status) => {
+        Ok(mut lock_status) => {
+            strip_webui_hidden_locks(&mut lock_status);
             // 通知所有客户端（WS 浏览器 + 桌面端宿主）配置已变更
             emit_config_changed(&state.events);
             (
@@ -1280,7 +1293,8 @@ async fn handle_put_config(
             let status = match e.error_kind() {
                 Some(
                     crate::commands::config_secrets::SecretErrorKind::MixedKeyRejected
-                    | crate::commands::config_secrets::SecretErrorKind::LockedDeleteForbidden,
+                    | crate::commands::config_secrets::SecretErrorKind::LockedDeleteForbidden
+                    | crate::commands::config_secrets::SecretErrorKind::StaleDegradedView,
                 ) => StatusCode::CONFLICT,
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             };
@@ -1620,13 +1634,16 @@ async fn handle_load_resource(
 fn open_web_tasks_error_response(
     err: crate::commands::config_secrets::SecretError,
 ) -> axum::response::Response {
-    let (status, message) = if err.kind.is_key_or_store_issue() {
-        (
+    let (status, message) = match err.kind {
+        crate::commands::config_secrets::SecretErrorKind::StoreUnavailable => (
+            StatusCode::LOCKED,
+            "系统凭据库当前不可用，无法解密任务中的敏感配置，请先解锁系统凭据库后重试",
+        ),
+        kind if kind.is_key_or_store_issue() => (
             StatusCode::LOCKED,
             "任务包含由其他系统账户加密的敏感配置，当前账户无法解密运行，请在原账户运行或先在桌面端重置已锁定的加密配置",
-        )
-    } else {
-        (StatusCode::CONFLICT, "无法验证任务配置，请刷新后重试")
+        ),
+        _ => (StatusCode::CONFLICT, "无法验证任务配置，请刷新后重试"),
     };
     (
         status,
@@ -1852,6 +1869,16 @@ async fn handle_override_pipeline(
     axum::extract::Path((instance_id, task_id)): axum::extract::Path<(String, i64)>,
     Json(body): Json<OverridePipelineRequest>,
 ) -> impl IntoResponse {
+    if let Err(msg) = crate::commands::config_secrets::reject_sealed_payload(&body.pipeline_override) {
+        return (
+            StatusCode::LOCKED,
+            Json(serde_json::json!({
+                "error": msg,
+                "errorKind": crate::commands::config_secrets::SecretErrorKind::DecryptFailed,
+            })),
+        )
+            .into_response();
+    }
     match override_pipeline_impl(
         &state.maa_state,
         &instance_id,

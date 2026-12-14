@@ -8,7 +8,29 @@ const h = vi.hoisted(() => ({
         dataPath: string,
         config: Record<string, unknown>,
         projectName: string,
-      ) => Promise<boolean | { ok: boolean; lockedSecrets?: unknown[]; storeError?: string | null }>)
+      ) => Promise<
+        | boolean
+        | {
+            ok: boolean;
+            lockedSecrets?: unknown[];
+            storeError?: string | null;
+            errorKind?: string;
+            errorMessage?: string;
+          }
+      >)
+    | null,
+  loadImpl: null as
+    | ((
+        dataPath: string,
+        projectName?: string,
+        options?: { allowFallback?: boolean },
+      ) => Promise<{ config: Record<string, unknown>; lockedSecrets: unknown[]; storeError?: string | null }>)
+    | null,
+  resetImpl: null as
+    | ((
+        dataPath?: string,
+        projectName?: string,
+      ) => Promise<{ config: Record<string, unknown>; lockedSecrets: unknown[]; storeError?: string | null }>)
     | null,
   credentialCalls: [] as Array<{ op: 'set' | 'delete'; kind: string; value?: string }>,
 }));
@@ -32,6 +54,18 @@ vi.mock('@/services/configService', () => ({
     h.saved.push({ dataPath, config, projectName });
     // 与生产返回结构一致，确保 drainConfigSaveQueue 的锁定状态/合成键分支被真正执行
     return { ok: true, lockedSecrets: [] };
+  },
+  loadConfig: async (dataPath: string, projectName?: string, options?: { allowFallback?: boolean }) => {
+    if (h.loadImpl) {
+      return await h.loadImpl(dataPath, projectName, options);
+    }
+    return { config: {}, lockedSecrets: [], storeError: null };
+  },
+  resetLockedConfigSecrets: async (dataPath?: string, projectName?: string) => {
+    if (h.resetImpl) {
+      return await h.resetImpl(dataPath, projectName);
+    }
+    return { config: {}, lockedSecrets: [], storeError: null };
   },
 }));
 
@@ -181,6 +215,8 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     useAppStore.setState(initialState, true);
     h.saved.length = 0;
     h.saveImpl = null;
+    h.loadImpl = null;
+    h.resetImpl = null;
     h.credentialCalls.length = 0;
 
     useAppStore.setState({
@@ -830,5 +866,135 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(windowPin.opacity).toBe(100);
     expect(windowPin.opacityCustomized).toBe(false);
     expect(windowPin.clickThrough).toBe(false);
+  });
+
+  it('reloads full config when saveConfig returns staleDegradedView or exits degraded mode', async () => {
+    setTauriEnv(true);
+    useAppStore.getState().importConfig(makeConfig());
+    useAppStore.getState().setLockedSecretStatus({
+      lockedSecrets: [
+        {
+          scope: {
+            kind: 'preAction',
+            container: 'instances',
+            instanceId: 'tab-1',
+            actionKey: 'pa-1',
+            legacyWithoutId: false,
+            index: 0,
+          },
+          field: 'args',
+          reason: 'storeUnavailable',
+        },
+      ],
+      storeError: 'keychain locked',
+    });
+    useAppStore.getState().setConfigPersistenceReady(true);
+
+    const loadCalls: Array<{ allowFallback?: boolean }> = [];
+    h.loadImpl = async (_dataPath, _projectName, options) => {
+      loadCalls.push(options ?? {});
+      return {
+        config: makeConfig({ settings: { theme: 'light' } }) as unknown as Record<string, unknown>,
+        lockedSecrets: [],
+        storeError: null,
+      };
+    };
+    h.saveImpl = async () => ({ ok: false, errorKind: 'staleDegradedView', errorMessage: 'stale' });
+
+    useAppStore.getState().setTheme('light');
+    await vi.advanceTimersByTimeAsync(600);
+
+    expect(loadCalls).toEqual([{ allowFallback: false }]);
+    expect(useAppStore.getState().lockedSecrets).toEqual([]);
+    expect(useAppStore.getState().secretStoreError).toBeNull();
+  });
+
+  it('blocks reopenRecentlyClosed immediately after removeInstance and flushes before reset', async () => {
+    setTauriEnv(true);
+    useAppStore.getState().importConfig(makeConfig());
+    useAppStore.getState().setLockedSecretStatus({
+      lockedSecrets: [
+        {
+          scope: {
+            kind: 'preAction',
+            container: 'instances',
+            instanceId: 'tab-2',
+            actionKey: 'pa-1',
+            legacyWithoutId: false,
+            index: 0,
+          },
+          field: 'args',
+          reason: 'keyMissing',
+        },
+      ],
+      storeError: null,
+    });
+    useAppStore.getState().setConfigPersistenceReady(true);
+
+    // Close tab-2 and immediately attempt to reopen BEFORE 500ms debounce fires
+    useAppStore.getState().removeInstance('tab-2');
+    expect(useAppStore.getState().reopenRecentlyClosed('tab-2')).toBeNull();
+
+    // Edit theme (within 500ms debounce) then immediately call resetLockedConfigSecrets
+    const callOrder: string[] = [];
+    h.saveImpl = async (dataPath, config, projectName) => {
+      callOrder.push('save');
+      h.saved.push({ dataPath, config, projectName });
+      return { ok: true, lockedSecrets: useAppStore.getState().lockedSecrets };
+    };
+    h.resetImpl = async () => {
+      callOrder.push('reset');
+      return {
+        config: makeConfig({ settings: { theme: 'dark' } }) as unknown as Record<string, unknown>,
+        lockedSecrets: [],
+        storeError: null,
+      };
+    };
+
+    useAppStore.getState().setTheme('light');
+    const ok = await useAppStore.getState().resetLockedConfigSecrets();
+    expect(ok).toBe(true);
+    expect(callOrder).toEqual(['save', 'reset']);
+  });
+
+  it('reloads config with allowFallback=false when exiting degraded view after save clears lockedSecrets', async () => {
+    setTauriEnv(true);
+    useAppStore.getState().importConfig(makeConfig());
+    useAppStore.getState().setLockedSecretStatus({
+      lockedSecrets: [
+        {
+          scope: {
+            kind: 'preAction',
+            container: 'instances',
+            instanceId: 'tab-2',
+            actionKey: 'pa-1',
+            legacyWithoutId: false,
+            index: 0,
+          },
+          field: 'args',
+          reason: 'keyMissing',
+        },
+      ],
+      storeError: null,
+    });
+    useAppStore.getState().setConfigPersistenceReady(true);
+
+    const loadCalls: Array<{ allowFallback?: boolean }> = [];
+    h.saveImpl = async () => ({ ok: true, lockedSecrets: [] });
+    h.loadImpl = async (_dataPath, _projectName, options) => {
+      loadCalls.push({ allowFallback: options?.allowFallback });
+      return {
+        config: makeConfig({ settings: { theme: 'light' } }) as unknown as Record<string, unknown>,
+        lockedSecrets: [],
+        storeError: null,
+      };
+    };
+
+    useAppStore.getState().setTheme('light');
+    await vi.advanceTimersByTimeAsync(600);
+
+    expect(loadCalls).toEqual([{ allowFallback: false }]);
+    expect(useAppStore.getState().lockedSecrets).toEqual([]);
+    expect(useAppStore.getState().secretStoreError).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import type { ActionConfig, Instance, OptionDefinition, ProjectInterface, SelectedTask } from '@/types/interface';
 import type { MxuConfig } from '@/types/config';
+import { isTauri } from '@/utils/paths';
 
 export const SEALED_SECRET_PREFIX = 'enc:v2:';
 export const LEGACY_PREACTION_KEY = '__legacy_preaction__';
@@ -11,7 +12,8 @@ export type SecretErrorKind =
   | 'decryptFailed'
   | 'malformedCiphertext'
   | 'mixedKeyRejected'
-  | 'lockedDeleteForbidden';
+  | 'lockedDeleteForbidden'
+  | 'staleDegradedView';
 
 export type ConfigContainer = 'instances' | 'recentlyClosed';
 
@@ -83,6 +85,15 @@ export function isSealedSecretValue(value: unknown): value is string {
   return typeof value === 'string' && value.startsWith(SEALED_SECRET_PREFIX);
 }
 
+/**
+ * 仅在 Tauri 桌面端将未解封的 `enc:v2:` 密文作为锁定兜底判定。
+ * 健康的单账户 WebUI 下，`GET /api/config` 会原样返回磁盘上的 `enc:v2:` 密文，
+ * 运行期由后端 `open_web_tasks` 解封，不能仅凭前缀误判为其他账户锁定。
+ */
+export function isDesktopSealedSecretValue(value: unknown): value is string {
+  return isTauri() && isSealedSecretValue(value);
+}
+
 export function hasLockedSecrets(lockedSecrets?: readonly LockedSecretEntry[]): boolean {
   return (lockedSecrets?.length ?? 0) > 0;
 }
@@ -98,7 +109,8 @@ export function parseSecretErrorKindFromMessage(message: unknown): SecretErrorKi
     code === 'decryptFailed' ||
     code === 'malformedCiphertext' ||
     code === 'mixedKeyRejected' ||
-    code === 'lockedDeleteForbidden'
+    code === 'lockedDeleteForbidden' ||
+    code === 'staleDegradedView'
   ) {
     return code;
   }
@@ -290,7 +302,8 @@ export function stripLockedSecretsFromPreAction(
   lockedSecrets: readonly LockedSecretEntry[] | undefined,
 ): ActionConfig {
   const locked =
-    isPreActionLocked(lockedSecrets, instanceId, action.id) || isSealedSecretValue(action.args);
+    isPreActionLocked(lockedSecrets, instanceId, action.id) ||
+    isDesktopSealedSecretValue(action.args);
   if (!locked) return { ...action };
   return {
     ...action,
@@ -320,7 +333,7 @@ export function stripLockedSecretsFromTask(
       const field = optKey === '__MXU_WEBHOOK_OPTION__' ? 'url' : 'args';
       if (
         isSpecialTaskLocked(lockedSecrets, instanceId, task.id, optKey) ||
-        isSealedSecretValue(nextVal.values[field])
+        isDesktopSealedSecretValue(nextVal.values[field])
       ) {
         nextVal.values[field] = '';
       }
@@ -330,7 +343,7 @@ export function stripLockedSecretsFromTask(
       for (const inputName of Object.keys(nextVal.encryptedValues)) {
         if (
           isPasswordOptionLocked(lockedSecrets, instanceId, task.id, optKey, inputName) ||
-          isSealedSecretValue(nextVal.encryptedValues[inputName])
+          isDesktopSealedSecretValue(nextVal.encryptedValues[inputName])
         ) {
           delete nextVal.encryptedValues[inputName];
         }
@@ -450,7 +463,8 @@ export function findLockedRunBlocker(
   for (const action of preActionsToRun) {
     if (
       action.enabled !== false &&
-      (isPreActionLocked(lockedSecrets, instance.id, action.id) || isSealedSecretValue(action.args))
+      (isPreActionLocked(lockedSecrets, instance.id, action.id) ||
+        isDesktopSealedSecretValue(action.args))
     ) {
       return {
         kind: 'preAction',
@@ -466,6 +480,21 @@ export function findLockedRunBlocker(
         label: task.customName || task.taskName,
       };
     }
+    if (lockedSecrets) {
+      const lockedTaskPwd = lockedSecrets.find(
+        (entry) =>
+          entry.scope.kind === 'passwordOption' &&
+          entry.scope.container === 'instances' &&
+          entry.scope.instanceId === instance.id &&
+          entry.scope.taskId === task.id,
+      );
+      if (lockedTaskPwd && lockedTaskPwd.scope.kind === 'passwordOption') {
+        return {
+          kind: 'passwordOption',
+          label: `${task.customName || task.taskName} (${lockedTaskPwd.scope.optionKey})`,
+        };
+      }
+    }
     if (task.optionValues) {
       for (const [optKey, optVal] of Object.entries(task.optionValues)) {
         if (isPasswordOptionLocked(lockedSecrets, instance.id, task.id, optKey)) {
@@ -476,8 +505,8 @@ export function findLockedRunBlocker(
         }
         if (optVal.type !== 'input') continue;
         if (
-          (optKey === '__MXU_WEBHOOK_OPTION__' && isSealedSecretValue(optVal.values?.url)) ||
-          (optKey === '__MXU_LAUNCH_OPTION__' && isSealedSecretValue(optVal.values?.args))
+          (optKey === '__MXU_WEBHOOK_OPTION__' && isDesktopSealedSecretValue(optVal.values?.url)) ||
+          (optKey === '__MXU_LAUNCH_OPTION__' && isDesktopSealedSecretValue(optVal.values?.args))
         ) {
           return {
             kind: 'specialTask',
@@ -486,7 +515,7 @@ export function findLockedRunBlocker(
         }
         if (optVal.encryptedValues) {
           for (const val of Object.values(optVal.encryptedValues)) {
-            if (isSealedSecretValue(val)) {
+            if (isDesktopSealedSecretValue(val)) {
               return {
                 kind: 'passwordOption',
                 label: `${task.customName || task.taskName} (${optKey})`,
@@ -505,6 +534,16 @@ export function findLockedRunBlocker(
         kind: 'globalPasswordOption',
         label: optKey,
       };
+    }
+  }
+  if (lockedSecrets) {
+    for (const entry of lockedSecrets) {
+      if (entry.scope.kind === 'globalPasswordOption') {
+        return {
+          kind: 'globalPasswordOption',
+          label: entry.scope.optionKey,
+        };
+      }
     }
   }
 

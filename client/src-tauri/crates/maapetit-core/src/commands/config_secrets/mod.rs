@@ -15,7 +15,6 @@ use std::fmt;
 use std::sync::Mutex;
 
 const PREFIX: &str = "enc:v2:";
-const LEGACY_V1_PREFIX: &str = "enc:v1:";
 pub const LEGACY_PREACTION_KEY: &str = "__legacy_preaction__";
 pub const LEGACY_PREACTION_INDEX_PREFIX: &str = "__legacy_preaction_idx_";
 const LEGACY_CHANNEL_INDEX_PREFIX: &str = "__legacy_channel_idx_";
@@ -32,11 +31,37 @@ const UNAVAILABLE: &str = "系统凭据库中的配置密钥不可用";
 const MIXED_KEY_MSG: &str =
     "当前配置包含其他账户加密的敏感项，无法混合写入新密钥；请先删除锁定项或重置已锁定的加密配置";
 const LOCKED_DELETE_MSG: &str = "WebUI 无权删除包含其他账户加密配置的项，请在桌面端操作";
+const STALE_DEGRADED_MSG: &str =
+    "系统凭据库已恢复，请重新加载配置后再保存，避免覆盖已恢复的加密凭据";
+const SEALED_EXEC_BLOCKED_MSG: &str =
+    "任务或前置动作包含未解密的锁定密文，当前账户无法直接执行";
 
 static KEY_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn has_sealed_prefix(value: &str) -> bool {
     value.starts_with(PREFIX)
+}
+
+/// Reject any string containing an undecrypted `enc:v2:` ciphertext at execution boundaries.
+fn json_contains_sealed_prefix(value: &Value) -> bool {
+    match value {
+        Value::String(s) => s.contains(PREFIX),
+        Value::Array(items) => items.iter().any(json_contains_sealed_prefix),
+        Value::Object(map) => map.values().any(json_contains_sealed_prefix),
+        _ => false,
+    }
+}
+
+pub fn reject_sealed_payload(value: &str) -> Result<(), String> {
+    if value.contains(PREFIX) {
+        return Err(SEALED_EXEC_BLOCKED_MSG.to_string());
+    }
+    if let Ok(parsed) = serde_json::from_str::<Value>(value) {
+        if json_contains_sealed_prefix(&parsed) {
+            return Err(SEALED_EXEC_BLOCKED_MSG.to_string());
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -48,6 +73,7 @@ pub enum SecretErrorKind {
     MalformedCiphertext,
     MixedKeyRejected,
     LockedDeleteForbidden,
+    StaleDegradedView,
 }
 
 impl SecretErrorKind {
@@ -59,6 +85,7 @@ impl SecretErrorKind {
             Self::MalformedCiphertext => "malformedCiphertext",
             Self::MixedKeyRejected => "mixedKeyRejected",
             Self::LockedDeleteForbidden => "lockedDeleteForbidden",
+            Self::StaleDegradedView => "staleDegradedView",
         }
     }
 
@@ -91,6 +118,10 @@ impl SecretError {
 
     pub fn locked_delete_forbidden() -> Self {
         Self::new(SecretErrorKind::LockedDeleteForbidden, LOCKED_DELETE_MSG)
+    }
+
+    pub fn stale_degraded_view() -> Self {
+        Self::new(SecretErrorKind::StaleDegradedView, STALE_DEGRADED_MSG)
     }
 
     pub fn to_ipc_string(&self) -> String {
@@ -279,9 +310,9 @@ fn load_cipher(
     };
     let key = STANDARD
         .decode(encoded)
-        .map_err(|_| SecretError::new(SecretErrorKind::DecryptFailed, UNAVAILABLE))?;
+        .map_err(|_| SecretError::new(SecretErrorKind::StoreUnavailable, UNAVAILABLE))?;
     Aes256Gcm::new_from_slice(&key)
-        .map_err(|_| SecretError::new(SecretErrorKind::DecryptFailed, UNAVAILABLE))
+        .map_err(|_| SecretError::new(SecretErrorKind::StoreUnavailable, UNAVAILABLE))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -624,7 +655,10 @@ pub(super) struct LockedSnapshot {
     records: HashMap<LogicalSecretKey, LockedFieldRecord>,
     ordered: Vec<LockedSecretEntry>,
     store_error: Option<String>,
-    has_locked_v2: bool,
+    pub(super) has_locked_v2: bool,
+    pub(super) decrypted_v2_count: usize,
+    pub(super) has_legacy_candidates: bool,
+    pub(super) has_legacy_coexisting: bool,
 }
 
 fn preaction_key_for_array(action: &Value, index: usize) -> (String, bool) {
@@ -674,31 +708,32 @@ fn scan_locked_snapshot_with_slot(
             return;
         }
         if raw.starts_with(PREFIX) {
-            if let Err(err) = cipher.decrypt_v2(raw, aad) {
-                snap.has_locked_v2 = true;
-                if err.kind == SecretErrorKind::StoreUnavailable && snap.store_error.is_none() {
-                    snap.store_error = Some(err.message.clone());
+            match cipher.decrypt_v2(raw, aad) {
+                Ok(_) => {
+                    snap.decrypted_v2_count += 1;
                 }
-                snap.ordered.push(LockedSecretEntry {
-                    scope: scope.clone(),
-                    field: field.to_string(),
-                    reason: err.kind,
-                });
-                snap.records.insert(
-                    key,
-                    LockedFieldRecord {
-                        raw_value: raw.to_string(),
-                        is_legacy_coexisting: false,
-                    },
-                );
+                Err(err) => {
+                    snap.has_locked_v2 = true;
+                    if err.kind == SecretErrorKind::StoreUnavailable && snap.store_error.is_none() {
+                        snap.store_error = Some(err.message.clone());
+                    }
+                    snap.ordered.push(LockedSecretEntry {
+                        scope: scope.clone(),
+                        field: field.to_string(),
+                        reason: err.kind,
+                    });
+                    snap.records.insert(
+                        key,
+                        LockedFieldRecord {
+                            raw_value: raw.to_string(),
+                            is_legacy_coexisting: false,
+                        },
+                    );
+                }
             }
-        } else if raw.starts_with(LEGACY_V1_PREFIX)
-            || matches!(
-                scope,
-                LockedSecretScope::PasswordOption { .. }
-                    | LockedSecretScope::GlobalPasswordOption { .. }
-            )
-        {
+        } else {
+            // Capture all coexisting legacy/plaintext secrets across all 5 sensitive scopes
+            // so ordinary saves by another account do not trigger false mixedKeyRejected.
             legacy_candidates.push((key, scope, field.to_string(), raw.to_string()));
         }
     };
@@ -878,6 +913,7 @@ fn scan_locked_snapshot_with_slot(
         }
     }
 
+    snap.has_legacy_candidates = !legacy_candidates.is_empty();
     // If any v2 secret is locked, also protect coexisting legacy v1/XOR secrets so saving
     // ordinary settings doesn't submit legacy plaintext and trip the single-KEK guard.
     if snap.has_locked_v2 {
@@ -888,6 +924,7 @@ fn scan_locked_snapshot_with_slot(
             .unwrap_or(SecretErrorKind::KeyMissing);
         for (key, scope, field, raw_value) in legacy_candidates {
             if !snap.records.contains_key(&key) {
+                snap.has_legacy_coexisting = true;
                 snap.ordered.push(LockedSecretEntry {
                     scope,
                     field,
@@ -1093,11 +1130,23 @@ pub(super) fn inspect_locked_with_store(
     project: &str,
     config: &Value,
 ) -> SecretLockStatus {
+    inspect_locked_with_counts_with_store(store, project, config).0
+}
+
+pub(super) fn inspect_locked_with_counts_with_store(
+    store: &dyn CredentialStore,
+    project: &str,
+    config: &Value,
+) -> (SecretLockStatus, usize) {
     let snap = scan_locked_snapshot(store, project, config);
-    SecretLockStatus {
-        locked_secrets: snap.ordered,
-        store_error: snap.store_error,
-    }
+    let decrypted = snap.decrypted_v2_count;
+    (
+        SecretLockStatus {
+            locked_secrets: snap.ordered,
+            store_error: snap.store_error,
+        },
+        decrypted,
+    )
 }
 
 pub(crate) fn inspect_locked(project: &str, config: &Value) -> SecretLockStatus {
@@ -1145,6 +1194,7 @@ pub(super) struct SealPreservingOutcome {
     pub(super) config: Value,
     pub(super) status: SecretLockStatus,
     pub(super) deleted_locked_secrets: bool,
+    pub(super) had_legacy_coexisting: bool,
 }
 
 /// Inspect locked secrets once for reset, returning `Err` if the OS credential store is
@@ -1336,24 +1386,56 @@ pub(super) fn reset_locked_with_store(
 
 /// Seal or migrate `incoming` while preserving any locked `enc:v2:` secrets from `baseline`
 /// and enforcing the single-KEK invariant.
+#[cfg(test)]
 pub(super) fn seal_preserving_locked_with_store(
+    store: &dyn CredentialStore,
+    project: &str,
+    baseline: &Value,
+    incoming: Value,
+    operation: Operation,
+    allow_delete_locked: bool,
+) -> Result<SealPreservingOutcome, SecretError> {
+    seal_preserving_locked_with_store_and_view(
+        store,
+        project,
+        baseline,
+        incoming,
+        operation,
+        allow_delete_locked,
+        false,
+    )
+}
+
+pub(super) fn seal_preserving_locked_with_store_and_view(
     store: &dyn CredentialStore,
     project: &str,
     baseline: &Value,
     mut incoming: Value,
     operation: Operation,
     allow_delete_locked: bool,
+    client_in_degraded_view: bool,
 ) -> Result<SealPreservingOutcome, SecretError> {
     remove_legacy_webhooks(&mut incoming);
-    let snap = scan_locked_snapshot(store, project, baseline);
+    let (snap, slot) = scan_locked_snapshot_with_slot(store, project, baseline);
     if !snap.has_locked_v2 {
+        // If the desktop client last loaded a sanitized degraded view (e.g. while OS keyring
+        // was temporarily locked) and the store has since recovered so baseline v2 secrets are
+        // now decryptable, refuse to overwrite them with the client's blanked "" fields.
+        if client_in_degraded_view
+            && operation == Operation::Seal
+            && (snap.decrypted_v2_count > 0 || snap.has_legacy_candidates)
+        {
+            return Err(SecretError::stale_degraded_view());
+        }
         let empty_skips = HashSet::new();
-        ConfigCipher::new(store, project, operation, &empty_skips, false)
-            .walk(&mut incoming, "", "")?;
+        let mut cipher =
+            ConfigCipher::with_cipher_slot(store, project, operation, &empty_skips, false, slot);
+        cipher.walk(&mut incoming, "", "")?;
         return Ok(SealPreservingOutcome {
             config: incoming,
             status: SecretLockStatus::default(),
             deleted_locked_secrets: false,
+            had_legacy_coexisting: false,
         });
     }
 
@@ -1400,7 +1482,6 @@ pub(super) fn seal_preserving_locked_with_store(
                 let Some((matched_key, rec)) = lookup_record(&key) else {
                     continue;
                 };
-                matched_keys.insert(matched_key);
                 let current = channel
                     .get(field)
                     .and_then(Value::as_str)
@@ -1408,10 +1489,11 @@ pub(super) fn seal_preserving_locked_with_store(
                 if current.is_empty() || current == rec.raw_value {
                     if let Some(obj) = channel.as_object_mut() {
                         obj.insert(field.to_string(), Value::String(rec.raw_value.clone()));
+                        matched_keys.insert(matched_key);
+                        skip_paths.insert(format!(
+                            "/settings/externalNotification/configs/{idx}/{field}"
+                        ));
                     }
-                    skip_paths.insert(format!(
-                        "/settings/externalNotification/configs/{idx}/{field}"
-                    ));
                 } else {
                     return Err(SecretError::mixed_key_rejected());
                 }
@@ -1438,13 +1520,13 @@ pub(super) fn seal_preserving_locked_with_store(
                     action_key: LEGACY_PREACTION_KEY.to_string(),
                 };
                 if let Some((matched_key, rec)) = lookup_record(&key) {
-                    matched_keys.insert(matched_key);
                     let current = pre_action
                         .get("args")
                         .and_then(Value::as_str)
                         .unwrap_or_default();
                     if current.is_empty() || current == rec.raw_value {
                         pre_action.insert("args".into(), Value::String(rec.raw_value.clone()));
+                        matched_keys.insert(matched_key);
                         skip_paths.insert(format!(
                             "/{}/{inst_idx}/preAction/args",
                             container.key()
@@ -1465,7 +1547,6 @@ pub(super) fn seal_preserving_locked_with_store(
                         action_key,
                     };
                     if let Some((matched_key, rec)) = lookup_record(&key) {
-                        matched_keys.insert(matched_key);
                         let current = action
                             .get("args")
                             .and_then(Value::as_str)
@@ -1473,11 +1554,12 @@ pub(super) fn seal_preserving_locked_with_store(
                         if current.is_empty() || current == rec.raw_value {
                             if let Some(obj) = action.as_object_mut() {
                                 obj.insert("args".into(), Value::String(rec.raw_value.clone()));
+                                matched_keys.insert(matched_key);
+                                skip_paths.insert(format!(
+                                    "/{}/{inst_idx}/preActions/{act_idx}/args",
+                                    container.key()
+                                ));
                             }
-                            skip_paths.insert(format!(
-                                "/{}/{inst_idx}/preActions/{act_idx}/args",
-                                container.key()
-                            ));
                         } else {
                             return Err(SecretError::mixed_key_rejected());
                         }
@@ -1489,6 +1571,45 @@ pub(super) fn seal_preserving_locked_with_store(
             if let Some(tasks) = inst.get_mut("tasks").and_then(Value::as_array_mut) {
                 for (task_idx, task) in tasks.iter_mut().enumerate() {
                     let task_id = task["id"].as_str().unwrap_or_default().to_string();
+
+                    // Prefer same-container matches over cross-container matches for PasswordOption.
+                    let mut pw_by_opt: HashMap<(String, String), (LogicalSecretKey, String)> =
+                        HashMap::new();
+                    for (k, rec) in &snap.records {
+                        if let LogicalSecretKey::PasswordOption {
+                            container: rec_container,
+                            instance_id: rid,
+                            task_id: rtid,
+                            option_key: rok,
+                            input_name,
+                        } = k
+                        {
+                            if rid == &instance_id && rtid == &task_id {
+                                let pair = (rok.clone(), input_name.clone());
+                                if *rec_container == container || !pw_by_opt.contains_key(&pair) {
+                                    pw_by_opt.insert(pair, (k.clone(), rec.raw_value.clone()));
+                                }
+                            }
+                        }
+                    }
+
+                    // Re-insert option keys omitted by the frontend after open stripped
+                    // encryptedValues.
+                    if !pw_by_opt.is_empty() {
+                        if let Some(task_obj) = task.as_object_mut() {
+                            let opts_val = task_obj
+                                .entry("optionValues")
+                                .or_insert_with(|| serde_json::json!({}));
+                            if let Some(opts_map) = opts_val.as_object_mut() {
+                                for (opt_key, _) in pw_by_opt.keys() {
+                                    opts_map.entry(opt_key.clone()).or_insert_with(|| {
+                                        serde_json::json!({ "type": "input", "values": {} })
+                                    });
+                                }
+                            }
+                        }
+                    }
+
                     let Some(opts) = task.get_mut("optionValues").and_then(Value::as_object_mut)
                     else {
                         continue;
@@ -1537,27 +1658,17 @@ pub(super) fn seal_preserving_locked_with_store(
                         }
 
                         // Password options in this task option
-                        let matching_pw_keys: Vec<(LogicalSecretKey, String, String)> = snap
-                            .records
+                        let matching_pw_keys: Vec<(LogicalSecretKey, String, String)> = pw_by_opt
                             .iter()
-                            .filter_map(|(k, rec)| match k {
-                                LogicalSecretKey::PasswordOption {
-                                    instance_id: rid,
-                                    task_id: rtid,
-                                    option_key: rok,
-                                    input_name,
-                                    ..
-                                } if rid == &instance_id
-                                    && rtid == &task_id
-                                    && rok == opt_key =>
-                                {
-                                    Some((k.clone(), input_name.clone(), rec.raw_value.clone()))
+                            .filter_map(|((rok, input_name), (k, raw_value))| {
+                                if rok == opt_key {
+                                    Some((k.clone(), input_name.clone(), raw_value.clone()))
+                                } else {
+                                    None
                                 }
-                                _ => None,
                             })
                             .collect();
                         for (matched_key, input_name, raw_value) in matching_pw_keys {
-                            matched_keys.insert(matched_key);
                             let current_enc = opt_val
                                 .get("encryptedValues")
                                 .and_then(|e| e.get(&input_name))
@@ -1579,12 +1690,13 @@ pub(super) fn seal_preserving_locked_with_store(
                                     .or_insert_with(|| serde_json::json!({}));
                                 if let Some(enc_obj) = enc_map.as_object_mut() {
                                     enc_obj.insert(input_name.clone(), Value::String(raw_value));
+                                    matched_keys.insert(matched_key);
+                                    skip_paths.insert(format!(
+                                        "/{}/{inst_idx}/tasks/{task_idx}/optionValues/{opt_key}/encryptedValues/{input_name}",
+                                        container.key()
+                                    ));
                                 }
                             }
-                            skip_paths.insert(format!(
-                                "/{}/{inst_idx}/tasks/{task_idx}/optionValues/{opt_key}/encryptedValues/{input_name}",
-                                container.key()
-                            ));
                         }
                     }
                 }
@@ -1592,53 +1704,61 @@ pub(super) fn seal_preserving_locked_with_store(
         }
     }
 
-    // 3. Backfill globalOptionValues
-    if let Some(global_opts) = incoming
-        .get_mut("globalOptionValues")
-        .and_then(Value::as_object_mut)
-    {
-        for (opt_key, opt_val) in global_opts {
-            let matching_pw_keys: Vec<(LogicalSecretKey, String, String)> = snap
-                .records
-                .iter()
-                .filter_map(|(k, rec)| match k {
-                    LogicalSecretKey::GlobalPasswordOption {
-                        option_key: rok,
-                        input_name,
-                    } if rok == opt_key => {
-                        Some((k.clone(), input_name.clone(), rec.raw_value.clone()))
+    // 3. Backfill globalOptionValues (re-insert omitted global option keys stripped on open)
+    let global_pw_records: Vec<(LogicalSecretKey, String, String, String)> = snap
+        .records
+        .iter()
+        .filter_map(|(k, rec)| match k {
+            LogicalSecretKey::GlobalPasswordOption {
+                option_key,
+                input_name,
+            } => Some((
+                k.clone(),
+                option_key.clone(),
+                input_name.clone(),
+                rec.raw_value.clone(),
+            )),
+            _ => None,
+        })
+        .collect();
+    if !global_pw_records.is_empty() {
+        if let Some(root_obj) = incoming.as_object_mut() {
+            let global_val = root_obj
+                .entry("globalOptionValues")
+                .or_insert_with(|| serde_json::json!({}));
+            if let Some(global_opts) = global_val.as_object_mut() {
+                for (matched_key, opt_key, input_name, raw_value) in global_pw_records {
+                    let opt_val = global_opts
+                        .entry(opt_key.clone())
+                        .or_insert_with(|| serde_json::json!({ "type": "input", "values": {} }));
+                    let current_enc = opt_val
+                        .get("encryptedValues")
+                        .and_then(|e| e.get(&input_name))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let current_plain = opt_val
+                        .get("values")
+                        .and_then(|v| v.get(&input_name))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if !current_plain.is_empty()
+                        || (!current_enc.is_empty() && current_enc != raw_value)
+                    {
+                        return Err(SecretError::mixed_key_rejected());
                     }
-                    _ => None,
-                })
-                .collect();
-            for (matched_key, input_name, raw_value) in matching_pw_keys {
-                matched_keys.insert(matched_key);
-                let current_enc = opt_val
-                    .get("encryptedValues")
-                    .and_then(|e| e.get(&input_name))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let current_plain = opt_val
-                    .get("values")
-                    .and_then(|v| v.get(&input_name))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if !current_plain.is_empty()
-                    || (!current_enc.is_empty() && current_enc != raw_value)
-                {
-                    return Err(SecretError::mixed_key_rejected());
-                }
-                if let Some(opt_obj) = opt_val.as_object_mut() {
-                    let enc_map = opt_obj
-                        .entry("encryptedValues")
-                        .or_insert_with(|| serde_json::json!({}));
-                    if let Some(enc_obj) = enc_map.as_object_mut() {
-                        enc_obj.insert(input_name.clone(), Value::String(raw_value));
+                    if let Some(opt_obj) = opt_val.as_object_mut() {
+                        let enc_map = opt_obj
+                            .entry("encryptedValues")
+                            .or_insert_with(|| serde_json::json!({}));
+                        if let Some(enc_obj) = enc_map.as_object_mut() {
+                            enc_obj.insert(input_name.clone(), Value::String(raw_value));
+                            matched_keys.insert(matched_key);
+                            skip_paths.insert(format!(
+                                "/globalOptionValues/{opt_key}/encryptedValues/{input_name}"
+                            ));
+                        }
                     }
                 }
-                skip_paths.insert(format!(
-                    "/globalOptionValues/{opt_key}/encryptedValues/{input_name}"
-                ));
             }
         }
     }
@@ -1658,14 +1778,15 @@ pub(super) fn seal_preserving_locked_with_store(
         .iter()
         .any(|(k, rec)| !rec.is_legacy_coexisting && matched_keys.contains(k));
 
-    ConfigCipher::new(
+    let mut cipher = ConfigCipher::with_cipher_slot(
         store,
         project,
         operation,
         &skip_paths,
         has_remaining_locked_v2,
-    )
-    .walk(&mut incoming, "", "")?;
+        slot,
+    );
+    cipher.walk(&mut incoming, "", "")?;
 
     let post_status = if has_remaining_locked_v2 {
         inspect_locked_with_store(store, project, &incoming)
@@ -1677,6 +1798,7 @@ pub(super) fn seal_preserving_locked_with_store(
         config: incoming,
         status: post_status,
         deleted_locked_secrets: deleted_any_locked_v2,
+        had_legacy_coexisting: snap.has_legacy_coexisting,
     })
 }
 
@@ -1852,8 +1974,9 @@ pub(super) fn open_tasks_with_store(
             continue;
         } else if let Some(arr) = saved_tasks {
             // Fallback for normal tasks when selected_task_id is omitted or unmatched:
-            // check saved tasks with the same entry/taskName for locked password options.
-            for item in arr.iter().filter(|item| item["taskName"] == task.entry) {
+            // `taskName` (e.g. "daily_routine") and `entry` (e.g. "MaaPetit_DailyRoutine")
+            // generally differ, so conservatively verify all saved tasks on this instance.
+            for item in arr.iter() {
                 if let Some(opts) = item.get("optionValues").and_then(Value::as_object) {
                     for (opt_key, opt_val) in opts {
                         if let Some(enc_map) =

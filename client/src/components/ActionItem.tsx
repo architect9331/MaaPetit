@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import {
   hasLegacyUnidentifiedLockedPreAction,
   hasLockedSecrets,
+  isDesktopSealedSecretValue,
   isPreActionLocked,
   isSealedSecretValue,
 } from '@/utils/lockedSecrets';
@@ -216,6 +217,7 @@ export function ActionItem({
       updateAction,
       showMenu,
       handleRemove,
+      lockedSecrets,
     ],
   );
 
@@ -371,7 +373,7 @@ export function ActionItem({
             {(() => {
               const argsLocked =
                 isPreActionLocked(lockedSecrets, instanceId, currentAction.id) ||
-                isSealedSecretValue(currentAction.args) ||
+                isDesktopSealedSecretValue(currentAction.args) ||
                 hasLockedSecrets(lockedSecrets);
               return (
                 <TextField

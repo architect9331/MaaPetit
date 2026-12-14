@@ -297,6 +297,18 @@ export async function loadConfig(
  * @param config 配置对象
  * @param projectName 项目名称（来自 interface.json 的 name 字段）
  */
+function enqueueConfigOp<T>(queueKey: string, run: () => Promise<T>): Promise<T> {
+  const prev = _saveQueues.get(queueKey) ?? Promise.resolve();
+  const current = prev.catch(() => undefined).then(run);
+  const settled = current.catch(() => undefined).finally(() => {
+    if (_saveQueues.get(queueKey) === settled) {
+      _saveQueues.delete(queueKey);
+    }
+  });
+  _saveQueues.set(queueKey, settled);
+  return current;
+}
+
 export function saveConfig(
   basePath: string,
   config: MxuConfig,
@@ -305,17 +317,7 @@ export function saveConfig(
   const queueKey = isTauri()
     ? `tauri:${getConfigPathSync(basePath, projectName)}`
     : `web:${projectName ?? ''}`;
-  const prev = _saveQueues.get(queueKey) ?? Promise.resolve();
-  const current = prev
-    .catch(() => undefined)
-    .then(() => saveConfigInternal(config));
-  const settled = current.finally(() => {
-    if (_saveQueues.get(queueKey) === settled) {
-      _saveQueues.delete(queueKey);
-    }
-  });
-  _saveQueues.set(queueKey, settled);
-  return current;
+  return enqueueConfigOp(queueKey, () => saveConfigInternal(config));
 }
 
 async function saveConfigInternal(config: MxuConfig): Promise<SaveConfigResult> {
@@ -369,24 +371,34 @@ async function saveConfigInternal(config: MxuConfig): Promise<SaveConfigResult> 
   }
 }
 
-/** 桌面端显式重置当前账户无法解密的锁定敏感字段 */
-export async function resetLockedConfigSecrets(): Promise<OpenConfigResponse> {
+/** 桌面端显式重置当前账户无法解密的锁定敏感字段（与 saveConfig 共用串行队列） */
+export function resetLockedConfigSecrets(
+  basePath?: string,
+  projectName?: string,
+): Promise<OpenConfigResponse> {
   if (!isTauri()) {
-    throw new Error('仅桌面端支持重置已锁定的加密配置');
+    return Promise.reject(new Error('仅桌面端支持重置已锁定的加密配置'));
   }
-  markSelfSave();
-  try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    const opened = await invoke<OpenConfigResponse>('reset_locked_config_secrets');
-    return {
-      config: opened.config,
-      lockedSecrets: Array.isArray(opened.lockedSecrets) ? opened.lockedSecrets : [],
-      storeError: opened.storeError ?? null,
-    };
-  } catch (err) {
-    consumeSelfSave();
-    throw err;
+  const run = async (): Promise<OpenConfigResponse> => {
+    markSelfSave();
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const opened = await invoke<OpenConfigResponse>('reset_locked_config_secrets');
+      return {
+        config: opened.config,
+        lockedSecrets: Array.isArray(opened.lockedSecrets) ? opened.lockedSecrets : [],
+        storeError: opened.storeError ?? null,
+      };
+    } catch (err) {
+      consumeSelfSave();
+      throw err;
+    }
+  };
+  if (!basePath) {
+    return run();
   }
+  const queueKey = `tauri:${getConfigPathSync(basePath, projectName)}`;
+  return enqueueConfigOp(queueKey, run);
 }
 
 function formatTimestamp(date: Date): string {

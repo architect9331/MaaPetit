@@ -351,4 +351,79 @@ describe('lockedSecrets utilities', () => {
     expect(isChannelFieldLocked(locked, syntheticId, 'url', 0)).toBe(true);
     expect(isChannelFieldLocked(locked, syntheticId, 'headers', 0)).toBe(false);
   });
+
+  it('does not treat healthy single-account WebUI enc:v2: values as locked or strip them', () => {
+    // Node test environment has no window.__TAURI_INTERNALS__ (isTauri() === false, WebUI mode).
+    const instance = {
+        id: 'inst-web',
+        name: 'Web',
+        controllerName: 'c',
+        resourceName: 'r',
+        preActions: [
+          { id: 'act-1', name: 'Launch', program: 'foo.exe', args: 'enc:v2:valid', enabled: true } as ActionConfig,
+        ],
+        selectedTasks: [
+          {
+            id: 'task-wh',
+            taskName: '__MXU_WEBHOOK__',
+            enabled: true,
+            optionValues: {
+              __MXU_WEBHOOK_OPTION__: { type: 'input', values: { url: 'enc:v2:hook' } },
+            },
+          } as unknown as SelectedTask,
+          {
+            id: 'task-pw',
+            taskName: 'Login',
+            enabled: true,
+            optionValues: {
+              LoginOpt: {
+                type: 'input',
+                values: { password: '' },
+                encryptedValues: { password: 'enc:v2:pw' },
+              },
+            },
+          } as unknown as SelectedTask,
+        ],
+      } as unknown as Instance;
+
+      expect(
+        findLockedRunBlocker(instance, instance.selectedTasks, instance.preActions ?? [], [], null),
+      ).toBeNull();
+      const cloned = stripLockedSecretsFromInstance(instance, []);
+      expect(cloned.preActions?.[0].args).toBe('enc:v2:valid');
+      expect(cloned.selectedTasks[0].optionValues?.__MXU_WEBHOOK_OPTION__?.values?.url).toBe('enc:v2:hook');
+    expect(cloned.selectedTasks[1].optionValues?.LoginOpt?.encryptedValues?.password).toBe('enc:v2:pw');
+  });
+
+  it('detects locked globalPasswordOption even when projectInterface omits global_option', () => {
+    const inst = { id: 'inst-1' };
+    const safeTask = { id: 'task-ok', taskName: 'Daily', enabled: true } as SelectedTask;
+    const onlyGlobal: LockedSecretEntry[] = [
+      { scope: { kind: 'globalPasswordOption', optionKey: 'HiddenGlobal' }, field: 'token', reason: 'keyMissing' },
+    ];
+    expect(findLockedRunBlocker(inst, [safeTask], [], onlyGlobal, null)).toEqual({
+      kind: 'globalPasswordOption',
+      label: 'HiddenGlobal',
+    });
+    expect(parseSecretErrorKindFromMessage('[staleDegradedView] reload')).toBe('staleDegradedView');
+
+    // Also catches locked task passwordOption when optionValues omits the key after open.
+    const omittedPwdLock: LockedSecretEntry[] = [
+      {
+        scope: {
+          kind: 'passwordOption',
+          container: 'instances',
+          instanceId: 'inst-1',
+          taskId: 'task-ok',
+          optionKey: 'LoginOpt',
+        },
+        field: 'pwd',
+        reason: 'keyMissing',
+      },
+    ];
+    expect(findLockedRunBlocker(inst, [safeTask], [], omittedPwdLock, null)).toEqual({
+      kind: 'passwordOption',
+      label: 'Daily (LoginOpt)',
+    });
+  });
 });

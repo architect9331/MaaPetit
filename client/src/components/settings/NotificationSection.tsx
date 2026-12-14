@@ -48,7 +48,12 @@ function isChannelConfigured(config: ExternalNotificationConfig, locked = false)
   return Boolean(config.url?.trim());
 }
 
-function summarizeChannel(config: ExternalNotificationConfig): string {
+function summarizeChannel(
+  config: ExternalNotificationConfig,
+  locked: boolean,
+  lockedSummary: string,
+): string {
+  if (locked) return lockedSummary;
   if (config.type === 'qqBot') {
     if (config.appId && config.userOpenid) {
       return `AppID ${config.appId} · OpenID …${config.userOpenid.slice(-6)}`;
@@ -510,7 +515,7 @@ export function NotificationSection() {
                   >
                     {bindState
                       ? '扫码绑定成功后自动回填凭据并折叠为摘要行'
-                      : summarizeChannel(config)}
+                      : summarizeChannel(config, channelLocked, t('notification.lockedChannelSummary'))}
                   </div>
                 </div>
               </div>

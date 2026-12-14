@@ -574,4 +574,309 @@ mod multi_account_tests {
             "https://b.example/hook"
         );
     }
+
+    #[test]
+    fn stale_degraded_view_blocks_overwrite_after_store_recovery_and_coexisting_legacy() {
+        let store_a = MemStore::default();
+        let mut stored = serde_json::json!({
+            "version": "1.0",
+            "instances": [{
+                "id": "inst-1",
+                "preActions": [{ "id": "pa-1", "program": "a.exe", "args": "--secret" }],
+                "tasks": []
+            }],
+            "settings": { "theme": "light" }
+        });
+        transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+
+        // Client last loaded a sanitized degraded view (args: "") while store was unavailable,
+        // then store_a recovered and baseline is now decryptable.
+        let mut incoming = stored.clone();
+        incoming["instances"][0]["preActions"][0]["args"] = serde_json::json!("");
+        incoming["settings"]["theme"] = serde_json::json!("dark");
+
+        let err = seal_preserving_locked_with_store_and_view(
+            &store_a,
+            "MaaPetit",
+            &stored,
+            incoming,
+            Operation::Seal,
+            true,
+            true,
+        )
+        .expect_err("must refuse overwriting recovered secrets from stale degraded view");
+        assert_eq!(err.kind, SecretErrorKind::StaleDegradedView);
+
+        // Coexisting legacy secret path: deleting last locked enc:v2: leaves a legacy plaintext
+        // secret on disk; a subsequent stale degraded save with "" must also return StaleDegradedView.
+        let store_b = MemStore::default();
+        let mut mixed = stored.clone();
+        mixed["instances"][0]["preActions"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "pa-legacy",
+                "program": "b.exe",
+                "args": "--legacy-secret"
+            }));
+        let mut save1_in = open_lenient_with_store(&store_b, "MaaPetit", mixed.clone()).config;
+        save1_in["instances"][0]["preActions"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        let save1 = seal_preserving_locked_with_store_and_view(
+            &store_b,
+            "MaaPetit",
+            &mixed,
+            save1_in.clone(),
+            Operation::Seal,
+            true,
+            true,
+        )
+        .expect("deleting last locked v2 preserves coexisting legacy secret");
+        assert!(save1.status.locked_secrets.is_empty());
+        assert!(save1.had_legacy_coexisting);
+        assert_eq!(
+            save1.config["instances"][0]["preActions"][0]["args"],
+            "--legacy-secret"
+        );
+
+        let err_legacy = seal_preserving_locked_with_store_and_view(
+            &store_b,
+            "MaaPetit",
+            &save1.config,
+            save1_in,
+            Operation::Seal,
+            true,
+            true,
+        )
+        .expect_err("stale degraded save must not wipe coexisting legacy secret");
+        assert_eq!(err_legacy.kind, SecretErrorKind::StaleDegradedView);
+    }
+
+    #[test]
+    fn seal_preserving_handles_non_object_encrypted_values_container_priority_and_omitted_option_keys() {
+        let store_a = MemStore::default();
+        let store_b = MemStore::default();
+        let mut stored = serde_json::json!({
+            "version": "1.0",
+            "instances": [{
+                "id": "shared-id",
+                "tasks": [{
+                    "id": "t-1",
+                    "taskName": "Login",
+                    "optionValues": {
+                        "AuthOpt": {
+                            "type": "input",
+                            "values": { "pwd": "" },
+                            "encryptedValues": { "pwd": "active-secret" }
+                        }
+                    }
+                }]
+            }],
+            "recentlyClosed": [{
+                "id": "shared-id",
+                "tasks": [{
+                    "id": "t-1",
+                    "taskName": "Login",
+                    "optionValues": {
+                        "AuthOpt": {
+                            "type": "input",
+                            "values": { "pwd": "" },
+                            "encryptedValues": { "pwd": "closed-secret" }
+                        }
+                    }
+                }]
+            }],
+            "globalOptionValues": {
+                "GlobalAuth": {
+                    "type": "input",
+                    "values": { "token": "" },
+                    "encryptedValues": { "token": "global-secret" }
+                }
+            },
+            "settings": { "theme": "light" }
+        });
+        transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+
+        // 1. Client omits AuthOpt and GlobalAuth after open masked them -> must restore both, not delete
+        let incoming_omitted = serde_json::json!({
+            "version": "1.0",
+            "instances": [{
+                "id": "shared-id",
+                "tasks": [{ "id": "t-1", "taskName": "Login", "optionValues": {} }]
+            }],
+            "recentlyClosed": [{
+                "id": "shared-id",
+                "tasks": [{ "id": "t-1", "taskName": "Login", "optionValues": {} }]
+            }],
+            "globalOptionValues": {},
+            "settings": { "theme": "dark" }
+        });
+        let outcome = seal_preserving_locked_with_store(
+            &store_b,
+            "MaaPetit",
+            &stored,
+            incoming_omitted,
+            Operation::Seal,
+            false,
+        )
+        .expect("omitted optionValues/globalOptionValues keys must be restored");
+        assert!(!outcome.deleted_locked_secrets);
+        let mut reopened_a = outcome.config;
+        transform_with_store(&store_a, "MaaPetit", &mut reopened_a, Operation::Open).unwrap();
+        assert_eq!(
+            reopened_a["instances"][0]["tasks"][0]["optionValues"]["AuthOpt"]["values"]["pwd"],
+            "active-secret"
+        );
+        assert_eq!(
+            reopened_a["recentlyClosed"][0]["tasks"][0]["optionValues"]["AuthOpt"]["values"]["pwd"],
+            "closed-secret"
+        );
+        assert_eq!(
+            reopened_a["globalOptionValues"]["GlobalAuth"]["values"]["token"],
+            "global-secret"
+        );
+
+        // 2. Non-object encryptedValues: null must NOT mark locked secret as preserved
+        let incoming_null = serde_json::json!({
+            "version": "1.0",
+            "instances": [{
+                "id": "shared-id",
+                "tasks": [{
+                    "id": "t-1",
+                    "taskName": "Login",
+                    "optionValues": {
+                        "AuthOpt": { "type": "input", "values": { "pwd": "" }, "encryptedValues": null }
+                    }
+                }]
+            }],
+            "recentlyClosed": [{
+                "id": "shared-id",
+                "tasks": [{ "id": "t-1", "taskName": "Login", "optionValues": {} }]
+            }],
+            "globalOptionValues": {},
+            "settings": { "theme": "dark" }
+        });
+        let err = seal_preserving_locked_with_store(
+            &store_b,
+            "MaaPetit",
+            &stored,
+            incoming_null,
+            Operation::Seal,
+            false,
+        )
+        .expect_err("encryptedValues: null must trigger LockedDeleteForbidden in WebUI");
+        assert_eq!(err.kind, SecretErrorKind::LockedDeleteForbidden);
+    }
+
+    #[test]
+    fn open_tasks_blocks_omitted_selected_task_id_when_task_name_differs_from_entry() {
+        let store_a = MemStore::default();
+        let store_b = MemStore::default();
+        let mut sealed = serde_json::json!({
+            "version": "1.0",
+            "instances": [{
+                "id": "inst-1",
+                "tasks": [{
+                    "id": "t-1",
+                    "taskName": "daily_routine",
+                    "optionValues": {
+                        "LoginOpt": {
+                            "type": "input",
+                            "values": { "pwd": "" },
+                            "encryptedValues": { "pwd": "secret-pwd" }
+                        }
+                    }
+                }]
+            }]
+        });
+        transform_with_store(&store_a, "MaaPetit", &mut sealed, Operation::Seal).unwrap();
+
+        let mut tasks = vec![crate::commands::types::TaskConfig {
+            task_name: Some("daily_routine".to_string()),
+            entry: "MaaPetit_DailyRoutine".to_string(),
+            pipeline_override: "{}".to_string(),
+            options: None,
+            selected_task_id: None,
+        }];
+        let err = open_tasks_with_store(&store_b, "MaaPetit", &sealed, "inst-1", &mut tasks)
+            .expect_err("omitted selected_task_id with entry != taskName must still block");
+        assert!(err.kind.is_key_or_store_issue());
+
+        assert!(reject_sealed_payload("{\"k\":\"enc:v2:abc\"}").is_err());
+        assert!(reject_sealed_payload("{\"k\":\"enc\\u003av2:abc\"}").is_err());
+        assert!(reject_sealed_payload("{\"k\":\"plain\"}").is_ok());
+    }
+
+    #[test]
+    fn coexisting_plaintext_secrets_do_not_trigger_mixed_key_rejected() {
+        let store_a = MemStore::default();
+        let store_b = MemStore::default();
+        let mut stored = serde_json::json!({
+            "version": "1.0",
+            "instances": [{
+                "id": "inst-1",
+                "preActions": [{ "id": "pa-1", "program": "a.exe", "args": "--secret" }],
+                "tasks": []
+            }],
+            "settings": { "theme": "light" }
+        });
+        transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+        // Inject a historical plaintext preAction alongside the locked enc:v2: preAction
+        stored["instances"][0]["preActions"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "pa-legacy",
+                "program": "b.exe",
+                "args": "--historical-plaintext"
+            }));
+
+        let opened_b = open_lenient_with_store(&store_b, "MaaPetit", stored.clone());
+        let mut incoming = opened_b.config;
+        incoming["settings"]["theme"] = serde_json::json!("dark");
+
+        let outcome = seal_preserving_locked_with_store(
+            &store_b,
+            "MaaPetit",
+            &stored,
+            incoming,
+            Operation::Seal,
+            true,
+        )
+        .expect("coexisting historical plaintext must not block ordinary settings save");
+        assert!(outcome.had_legacy_coexisting);
+        assert_eq!(
+            outcome.config["instances"][0]["preActions"][1]["args"],
+            "--historical-plaintext"
+        );
+    }
+
+    #[test]
+    fn corrupt_kek_in_store_reports_store_unavailable() {
+        let store_a = MemStore::default();
+        let mut stored = serde_json::json!({
+            "version": "1.0",
+            "instances": [{
+                "id": "inst-1",
+                "preActions": [{ "id": "pa-1", "program": "a.exe", "args": "--secret" }],
+                "tasks": []
+            }]
+        });
+        transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+
+        let corrupt_store = MemStore::default();
+        let acct = format!(
+            "config-v2:{}",
+            crate::commands::credential::normalize_project("MaaPetit")
+        );
+        corrupt_store.set(&acct, "not-valid-base64!!!").unwrap();
+        let status = inspect_locked_with_store(&corrupt_store, "MaaPetit", &stored);
+        assert!(status.store_error.is_some());
+        assert_eq!(
+            status.locked_secrets[0].reason,
+            SecretErrorKind::StoreUnavailable
+        );
+    }
 }

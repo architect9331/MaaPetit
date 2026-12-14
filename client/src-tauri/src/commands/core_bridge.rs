@@ -390,6 +390,7 @@ pub fn maa_run_task(
     selected_task_id: Option<String>,
 ) -> Result<i64, String> {
     info!("maa_run_task called, entry: {}", entry);
+    maapetit_core::commands::config_secrets::reject_sealed_payload(&pipeline_override)?;
     let result = maa_core::run_task_impl(
         events.inner(),
         state.inner(),
@@ -439,6 +440,7 @@ pub fn maa_override_pipeline(
     task_id: i64,
     pipeline_override: String,
 ) -> Result<bool, String> {
+    maapetit_core::commands::config_secrets::reject_sealed_payload(&pipeline_override)?;
     maa_core::override_pipeline_impl(&state, &instance_id, task_id, &pipeline_override)
 }
 
@@ -531,6 +533,9 @@ pub async fn maa_start_tasks(
     keep_awake: Option<String>,
     controller_info: Option<ControllerInfo>,
 ) -> Result<Vec<i64>, String> {
+    for task in &tasks {
+        maapetit_core::commands::config_secrets::reject_sealed_payload(&task.pipeline_override)?;
+    }
     maa_agent::start_tasks_impl(
         events.inner().clone(),
         &state,

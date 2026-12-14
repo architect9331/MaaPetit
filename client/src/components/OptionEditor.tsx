@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
   hasLockedSecrets,
+  isDesktopSealedSecretValue,
   isGlobalPasswordOptionLocked,
   isPasswordOptionLocked,
   isSealedSecretValue,
@@ -931,7 +932,7 @@ export function OptionEditor({
             (optionKey === '__MXU_WEBHOOK_OPTION__' && input.name === 'url') ||
             (optionKey === '__MXU_LAUNCH_OPTION__' && input.name === 'args');
           const isFieldLocked =
-            isSealedSecretValue(rawInputValue) ||
+            isDesktopSealedSecretValue(rawInputValue) ||
             (isSensitiveSpecialField &&
               isSpecialTaskLocked(lockedSecrets, instanceId, taskId, optionKey)) ||
             (input.password === true &&
